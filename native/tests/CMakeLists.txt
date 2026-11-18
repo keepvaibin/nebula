@@ -202,3 +202,5 @@ target_include_directories(native_star_ball_tilt_tests PRIVATE "${CMAKE_CURRENT_
 # The Star Pointer's speed for the game's rules, the same on every screen shape (P-244).
 native_test(native_star_pointer_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/star_pointer_rules_tests.cpp"
     "${game_src}/Screen/StarPointerController.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+# The kernel's growing table: entries never move, and a reader on another thread reads what the writer published.
+native_test(native_grow_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/grow_table_tests.cpp")
