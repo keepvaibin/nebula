@@ -68,6 +68,11 @@ native_test(native_once_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/once_tests.cpp"
 # coordinate matrix's calc reports whether it made the matrix again.
 native_test(native_material_sources_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/material_sources_tests.cpp"
     "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+# The plain module's sensor pairs: the sweep keeps every pair and its order (P-039), and is timed against the walk.
+native_test(native_sensor_hit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sensor_hit_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
+    "${game_src}/LiveActor/SensorHitChecker.cpp" "${game_src}/LiveActor/HitSensor.cpp" "${game_src}/System/NebulaArena.cpp")
+target_compile_definitions(native_sensor_hit_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
 # The cutscene skip's bound, in steps of play (header only).
