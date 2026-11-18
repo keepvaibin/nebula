@@ -359,6 +359,7 @@ CpuLoad g_cpu_load;
 // The host's process end, a start-again's too: the dump complete, the load stopped.
 void process_ending(void*, std::uint32_t) {
     g_wav.end();
+    harness::join_threads();
     g_cpu_load.end();
 }
 
