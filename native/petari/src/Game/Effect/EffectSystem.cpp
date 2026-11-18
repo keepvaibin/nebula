@@ -36,6 +36,7 @@ ParticleEmitter* EffectSystem::createEmitter(u32 resourceId, u32 groupId, u32 re
 
     MR::Effect::createParticleEmitter(pEmitter, mEmitterManager, Vec3f(0.0f, 0.0f, 0.0f), resourceId, groupId, resourceManagerId);
     if (pEmitter->mEmitter != nullptr) {
+        mEmitterHolder->taken(pEmitter);
         return pEmitter;
     }
 
