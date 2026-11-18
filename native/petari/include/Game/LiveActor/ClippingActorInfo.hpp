@@ -22,6 +22,9 @@ public:
     // The pass under way (1 and up; 0 between passes): a test made in an earlier pass, or none (an actor that joined
     // the targets during the pass), is never taken.
     static u32 sPassStamp;
+    // The scene's judge for the length of a clipping pass, looked up once for all its actors (P-135); null between
+    // passes, when each test looks it up.
+    static ClippingJudge* sPassJudge;
     void testFrustum(const ClippingJudge* pJudge, u32 stamp);
 #endif
 

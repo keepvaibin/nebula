@@ -13,10 +13,20 @@ namespace {
     // Distance a clipping sphere must pass beyond the view volume before an actor that runs is clipped (or stops being
     // drawn while clipped); about the width of a large enemy, more than any camera or actor jitter at an edge.
     const f32 sClipLeaveMargin = 150.0f;
+
+    ClippingJudge* getJudge() {
+#if defined(NEBULA_PLAIN_MODULE)
+        if (ClippingActorInfo::sPassJudge != nullptr) {
+            return ClippingActorInfo::sPassJudge;
+        }
+#endif
+        return MR::getClippingJudge();
+    }
 };  // namespace
 
 #if defined(NEBULA_PLAIN_MODULE)
 u32 ClippingActorInfo::sPassStamp = 0;
+ClippingJudge* ClippingActorInfo::sPassJudge = nullptr;
 
 // Reads only the judge's planes and this actor's sphere, level, view group and flags, which nothing changes while the
 // pass's tests run; writes only this info's results.
@@ -67,7 +77,7 @@ bool ClippingActorInfo::isJudgedToClip() const {
     }
 #endif
     const f32 radius = clipped ? mRadius : mRadius + ::sClipLeaveMargin;
-    return MR::getClippingJudge()->isJudgedToClipFrustum(*mCenter, radius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
+    return ::getJudge()->isJudgedToClipFrustum(*mCenter, radius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
 }
 
 // The level's distances say when an actor runs; the camera says whether it is seen. Past its distance and in view it
@@ -85,7 +95,7 @@ bool ClippingActorInfo::isDrawnWhileClipped() const {
 #endif
     const f32 radius = (mActor->mFlag.mIsDrawnClipped ? mRadius + ::sClipLeaveMargin : mRadius);
     return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
-           !MR::getClippingJudge()->isJudgedToClipFrustum(*mCenter, radius, 0) && const_cast< ClippingActorInfo* >(this)->isGroundShown();
+           !::getJudge()->isJudgedToClipFrustum(*mCenter, radius, 0) && const_cast< ClippingActorInfo* >(this)->isGroundShown();
 }
 
 bool ClippingActorInfo::isGroundShown() {

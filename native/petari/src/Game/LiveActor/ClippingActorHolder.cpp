@@ -64,7 +64,8 @@ void ClippingActorHolder::movement() {
     // Every target's frustum tests first, on the worker threads; then the judgements in list order on this one, each
     // taking its test while the state it was made for holds.
     ::sLastStamp = ::sLastStamp == 0xFFFFFFFFu ? 1 : ::sLastStamp + 1;
-    ::FrustumPass pass = {mTargets, MR::getClippingJudge(), ::sLastStamp};
+    ClippingActorInfo::sPassJudge = MR::getClippingJudge();
+    ::FrustumPass pass = {mTargets, ClippingActorInfo::sPassJudge, ::sLastStamp};
     NebulaHost::parallelFor(static_cast< u32 >(mTargets->mCount), ::sTestGrain, &::testFrustums, &pass);
     ClippingActorInfo::sPassStamp = ::sLastStamp;
 #endif
@@ -73,6 +74,7 @@ void ClippingActorHolder::movement() {
     }
 #if defined(NEBULA_PLAIN_MODULE)
     ClippingActorInfo::sPassStamp = 0;
+    ClippingActorInfo::sPassJudge = nullptr;
 #endif
 }
 
