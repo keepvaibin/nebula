@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Map/CollisionPartIndex.hpp"
 #include "Game/Map/HitInfo.hpp"
 #include "Game/NameObj/NameObj.hpp"
 #include "Game/Util/Array.hpp"
@@ -34,6 +35,9 @@ public:
     // hits made, in the keeper's query order; `room` of them: the buffer is full and more may have hit.
     s32 collectStrikeLine(HitInfo* pHits, s32 room, const Vec3f&, const Vec3f&, const CollisionPartsFilterBase*,
                           const TriangleFilterBase*);
+    // collectStrikeLine into pHits; onlyRead: the parts' index is taken only as it was made, nothing written.
+    s32 collectStrikeLineInto(HitInfo* pHits, s32 room, const Vec3f&, const Vec3f&, const CollisionPartsFilterBase*,
+                              const TriangleFilterBase*, bool onlyRead);
     // Twice the room. The buffer it replaces is kept until the keeper's next movement: a result an earlier query gave
     // (getStrikeInfo) stays readable (P-241).
     void growHitInfo();
@@ -74,4 +78,10 @@ public:
     f32 mRadius;
     Vec3f mMin;
     Vec3f mMax;
+#if defined(NEBULA_PLAIN_MODULE)
+    // The parts by place (P-129), and the count of changes to them: a part taken or let go, or one that moved or
+    // changed its radius.
+    CollisionPartIndex mIndex;
+    u32 mChanges;
+#endif
 };

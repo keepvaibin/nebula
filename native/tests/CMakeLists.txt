@@ -73,6 +73,11 @@ native_test(native_sensor_hit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sensor_hi
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
     "${game_src}/LiveActor/SensorHitChecker.cpp" "${game_src}/LiveActor/HitSensor.cpp" "${game_src}/System/NebulaArena.cpp")
 target_compile_definitions(native_sensor_hit_tests PRIVATE NEBULA_PLAIN_MODULE=1)
+# The plain module's collision parts by place give every part the keeper's tests take, in order (P-129).
+native_test(native_collision_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/collision_index_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
+    "${game_src}/Map/CollisionPartIndex.cpp" "${game_src}/System/NebulaArena.cpp")
+target_compile_definitions(native_collision_index_tests PRIVATE NEBULA_PLAIN_MODULE=1 NEBULA_COLLISION_INDEX_VERIFY=1)
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
 # The cutscene skip's bound, in steps of play (header only).

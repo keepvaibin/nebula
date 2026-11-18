@@ -14,9 +14,24 @@
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/TriangleFilter.hpp"
 
+#if defined(NEBULA_PLAIN_MODULE)
+namespace {
+    // The zone that lists a part makes its index again at its next query (P-129), valid or not: a part that
+    // moved while left out is taken again where it is.
+    void noteMoved(CollisionParts* pParts) {
+        if (pParts->mListZone != nullptr) {
+            pParts->mListZone->mChanges++;
+        }
+    }
+}  // namespace
+#endif
+
 CollisionParts::CollisionParts()
     : mFollowMtx(), mHitSensor(), mIsValid(), mIsUpdate(true), mIsUpdateOnce(), mUseEqualScale(), mIsNotUsingScale(), mStillCount(), mBoundingRadius(-1.0f), mScale(1.0f), mKeeperIndex(-1), mZone() {
     mServer = new KCollisionServer();
+#if defined(NEBULA_PLAIN_MODULE)
+    mListZone = nullptr;
+#endif
 
     mPrevBaseMatrix.identity();
     mBaseMatrix.identity();
@@ -134,6 +149,9 @@ void CollisionParts::resetAllMtxPrivate(const Pos3f& rMatrix) {
     mBaseMatrix.setInline(rMatrix);
     mMatrix.setInline(rMatrix);
     NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
+#if defined(NEBULA_PLAIN_MODULE)
+    noteMoved(this);
+#endif
 }
 
 void CollisionParts::setMtx(const Pos3f& rMatrix) {
@@ -176,6 +194,12 @@ void CollisionParts::updateMtx() {
         mIsUpdateOnce = false;
 
         if (mStillCount < 2) {
+#if defined(NEBULA_PLAIN_MODULE)
+            // A part that keeps its place is not noted: its matrix is written again as it was.
+            if (!MR::isSameMtx(mMatrix.toMtxPtr(), mBaseMatrix.toMtxPtr())) {
+                noteMoved(this);
+            }
+#endif
             mPrevBaseMatrix.setInline(mBaseMatrix);
             mBaseMatrix.setInline(mMatrix);
             NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
@@ -233,6 +257,9 @@ void CollisionParts::updateBoundingSphereRange(Vec3f scale) {
 void CollisionParts::updateBoundingSphereRangePrivate(f32 scale) {
     mScale = scale;
     mBoundingRadius = scale * mServer->mMaxVertexDistance;
+#if defined(NEBULA_PLAIN_MODULE)
+    noteMoved(this);
+#endif
 }
 
 const char* CollisionParts::getHostName() const {
