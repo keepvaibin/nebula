@@ -691,7 +691,7 @@ void CollisionZone::calcMinMaxAndRadius() {
     mRadius = radius;
 }
 
-#if defined(NEBULA_PLAIN_PATHS)
+#if defined(NEBULA_PLAIN_MODULE)
 bool CollisionZone::isMoveOuter(CollisionParts* pParts) const {
     f32 radius = pParts->mBoundingRadius;
     Vec3f position(pParts->getTrans());

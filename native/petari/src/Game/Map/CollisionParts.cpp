@@ -37,7 +37,22 @@ CollisionParts::CollisionParts()
     mBaseMatrix.identity();
     mMatrix.identity();
     NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
+#if defined(NEBULA_PLAIN_MODULE)
+    mInvPrevBaseMatrix.identity();
+    keepInverses();
+#endif
 }
+
+#if defined(NEBULA_PLAIN_MODULE)
+// What the queries made from the matrices at each call (P-132), made when they change: the same operations on the
+// same values. A singular previous matrix leaves the last inverse, as NebulaMtxInverse leaves its output.
+void CollisionParts::keepInverses() {
+    NebulaMtxInverse(mPrevBaseMatrix.toMtxPtr(), mInvPrevBaseMatrix.toMtxPtr());
+    Vec3f scale;
+    mInvBaseMatrix.getScale(scale);
+    mInvAverageScale = (scale.x + scale.y + scale.z) / 3.0f;
+}
+#endif
 
 void CollisionParts::init(const Pos3f& rMatrix, HitSensor* pHitSensor, const void* pKclData, const void* pMapInfo, s32 keeperIndex,
                           bool /*useAutoScale*/) {
@@ -150,6 +165,7 @@ void CollisionParts::resetAllMtxPrivate(const Pos3f& rMatrix) {
     mMatrix.setInline(rMatrix);
     NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
 #if defined(NEBULA_PLAIN_MODULE)
+    keepInverses();
     noteMoved(this);
 #endif
 }
@@ -203,6 +219,9 @@ void CollisionParts::updateMtx() {
             mPrevBaseMatrix.setInline(mBaseMatrix);
             mBaseMatrix.setInline(mMatrix);
             NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
+#if defined(NEBULA_PLAIN_MODULE)
+            keepInverses();
+#endif
         }
     }
 }
@@ -283,9 +302,13 @@ s32 CollisionParts::getPlacementZoneID() const {
 bool CollisionParts::checkStrikePoint(HitInfo* pHitInfo, const Vec3f& rPos) {
     Vec3f localPos;
     mInvBaseMatrix.mult(rPos, localPos);
+#if defined(NEBULA_PLAIN_MODULE)
+    const f32 averageScale = mInvAverageScale;
+#else
     Vec3f scale;
     mInvBaseMatrix.getScale(scale);
     f32 averageScale = (scale.x + scale.y + scale.z) / 3.0f;
+#endif
     f32 distance;
     KC_PrismData* prism = nullptr;
     u8 classification;
@@ -396,15 +419,23 @@ u32 CollisionParts::checkStrikeBall(HitInfo* pHitInfo, u32 maxHits, const Vec3f&
     Pos3f inversePrev;
     Vec3f localPos;
     mInvBaseMatrix.mult(rPos, localPos);
+#if defined(NEBULA_PLAIN_MODULE)
+    const f32 averageScale = mInvAverageScale;
+#else
     Vec3f scale;
     mInvBaseMatrix.getScale(scale);
     f32 averageScale = (scale.x + scale.y + scale.z) / 3.0f;
+#endif
     f32 inverseScale = 1.0f / averageScale;
     radius *= averageScale;
     Vec3f movement(0, 0, 0);
 
     if (checkMovement && mStillCount == 0) {
+#if defined(NEBULA_PLAIN_MODULE)
+        inversePrev = mInvPrevBaseMatrix;
+#else
         NebulaMtxInverse(mPrevBaseMatrix.toMtxPtr(), inversePrev.toMtxPtr());
+#endif
         Vec3f prevPos;
         inversePrev.mult(rPos, prevPos);
         Vec3f localMovement(localPos - prevPos);
@@ -485,9 +516,13 @@ u32 CollisionParts::checkStrikeBallWithThickness(HitInfo* pHitInfo, u32 maxHits,
     u8* const classifications = lists.mClassifications;
     Vec3f localPos;
     mInvBaseMatrix.mult(rPos, localPos);
+#if defined(NEBULA_PLAIN_MODULE)
+    const f32 averageScale = mInvAverageScale;
+#else
     Vec3f scale;
     mInvBaseMatrix.getScale(scale);
     f32 averageScale = (scale.x + scale.y + scale.z) / 3.0f;
+#endif
     f32 scaledRadius = radius * averageScale;
     u32 count = mServer->checkSphereWithThickness(&localPos,scaledRadius, averageScale, maxHits, prisms, distances, classifications, thickness);
     f32 inverseScale = 1.0f / averageScale;

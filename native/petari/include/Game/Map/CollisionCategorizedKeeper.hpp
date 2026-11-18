@@ -69,7 +69,7 @@ public:
     void addParts(CollisionParts*);
     void calcMinMaxAndRadius();
     void calcMinMaxAndRadiusIfMoveOuter(CollisionParts*);
-#if defined(NEBULA_PLAIN_PATHS)
+#if defined(NEBULA_PLAIN_MODULE)
     // Whether the part lies past the box shrunk by its radius: calcMinMaxAndRadiusIfMoveOuter's test.
     bool isMoveOuter(CollisionParts*) const;
 #endif
