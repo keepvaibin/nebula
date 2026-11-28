@@ -27,6 +27,7 @@ pub mod message_merge;
 pub mod mii_parts;
 pub mod merge;
 pub mod clip;
+pub mod constant_rows;
 #[cfg(feature = "proof-tools")]
 mod proof_tests;
 #[cfg(feature = "proof-tools")]

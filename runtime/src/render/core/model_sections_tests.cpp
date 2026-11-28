@@ -84,6 +84,9 @@ Block model(std::uint32_t joints, std::uint32_t envelopes, std::uint32_t binds) 
     const std::uint32_t scalars = b.table.back().at;
     const std::uint32_t values[2] = {5u, 77u};
     std::memcpy(b.bytes.data() + scalars, values, sizeof(values));
+    // A form's rows in final floats and their sources, one each for FROW's three (FRAME-MODEL 2.11).
+    b.add(name("CBLK"), 3u, 16u);
+    b.add(name("CROW"), 3u, 8u);
     return b;
 }
 
@@ -107,10 +110,12 @@ void test_resolved() {
     const auto* header = reinterpret_cast<const NebulaModelHeader*>(bytes.data());
     const NebulaModelSection* geometry = nebula_model_section(header, name("GEOM"));
     check(geometry != nullptr && geometry->at == b.table[21].at && geometry->size == 64u, "nebula_model_section finds GEOM");
-    check(nebula_model_section(header, name("CBLK")) == nullptr, "a section the file does not have is null");
+    check(nebula_model_section(header, name("LGHT")) == nullptr, "a section the file does not have is null");
     check(view.form_count == 1u && view.slot_count == 2u && view.row_count == 3u && view.maps_size == 2u &&
               view.inputs_size == 4u && view.gx_count == 1u && view.coord_count == 1u,
           "the material sections by their counts");
+    check(view.block_count == 3u && view.blocks_at == b.table[25].at && view.source_count == 3u && view.source_stride == 8u,
+          "CBLK and CROW by their counts, one each a FROW row");
 }
 
 void test_read_past() {
@@ -156,11 +161,11 @@ void test_faults() {
     }
     {
         Block b = model(1u, 0u, 0u);
-        b.add(name("CBLK"), 1u, 16u);
+        b.add(name("LGHT"), 1u, 16u);
         NebulaModelView view{};
         const NebulaModelCheck result = view_of(b.finish(), view);
         nebula_model_section_text(result.what, text);
-        check(result.fault == NEBULA_MODEL_UNKNOWN_REQUIRED && std::strcmp(text, "CBLK") == 0,
+        check(result.fault == NEBULA_MODEL_UNKNOWN_REQUIRED && std::strcmp(text, "LGHT") == 0,
               "a required section this reader does not know is named");
     }
     {
@@ -231,6 +236,22 @@ void test_faults() {
     check(range_fault(11u, 20u, 4u, "FROW"), "a form's rows past FROW");
     check(range_fault(11u, 44u, 5u, "FINP"), "a form's inputs past FINP");
     check(range_fault(19u, 16u, 1u, "SAMP"), "a texture naming a sampler past SAMP");
+    // CBLK and CROW: one entry each a FROW row; CBLK a list of four floats, CROW a record that may gain fields.
+    const auto table_fault = [&text](std::uint32_t entry, std::uint32_t count, std::uint32_t stride, const char* named, std::uint32_t fault) {
+        Block b = model(1u, 0u, 0u);
+        b.table[entry].count = count;
+        b.table[entry].stride = stride;
+        b.table[entry].size = count * stride;
+        b.bytes.resize(b.bytes.size() + count * stride);
+        NebulaModelView view{};
+        const NebulaModelCheck result = view_of(b.finish(), view);
+        nebula_model_section_text(result.what, text);
+        return result.fault == fault && (fault == NEBULA_MODEL_FINE || std::strcmp(text, named) == 0);
+    };
+    check(table_fault(25u, 2u, 16u, "CBLK", NEBULA_MODEL_BAD_RANGE), "CBLK with fewer entries than FROW");
+    check(table_fault(26u, 4u, 8u, "CROW", NEBULA_MODEL_BAD_RANGE), "CROW with more entries than FROW");
+    check(table_fault(25u, 3u, 20u, "CBLK", NEBULA_MODEL_BAD_SECTION), "CBLK's entries are four floats exactly");
+    check(table_fault(26u, 3u, 12u, "CROW", NEBULA_MODEL_FINE), "a longer CROW entry is read past");
 }
 
 }  // namespace

@@ -950,8 +950,13 @@ writes.
 **The file.**
 
 - `CBLK`: per form, every row in final floats, as `fillRow` gives it at load for the material's cooked values (colours
-  divided once, the alpha reference a float, the scale rows from the cooked texture sizes, a coordinate's rows from its
-  cooked matrix). The `PLAYER_OPACITY` form's alpha reference is written 0, the pass's edit (`Material.cpp:551-553`).
+  divided once, the alpha reference a float, the scale rows from the cooked texture sizes, a coordinate without a matrix
+  its identity rows). The `PLAYER_OPACITY` form's alpha reference is written 0, the pass's edit (`Material.cpp:551-553`).
+  Three kinds of row are only named, with zeros in `CBLK` and no `AT_LOAD` mark in `CROW`: the ambient pair (global,
+  set at run time); a coordinate's three matrix rows where it has a matrix (they come from `CoordMatrix::calc`, whose
+  sine and cosine are the game's own and which clips rewrite every step; R3.2 builds them from the source); and a scale
+  row whose texture is not the model's (a material table's, known when the table is joined). `--diagnostics
+  material-rows` checks every row marked `AT_LOAD` against `fillRow` as each model loads (corrected at R3.1).
 - `CROW`: per form, per row, its source and how it is written: a coordinate matrix n (three rows, or two for a warp),
   register n, constant n, material colour n, ambient n, fog, fog colour, the replacing pass's values, map n's size (a
   scale row: map n and its scale map, `:350-371`), or none (a row nothing writes, the warp rows when the material has

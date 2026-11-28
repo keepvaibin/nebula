@@ -1,5 +1,6 @@
 //! ModelIr to the flat block native/include/nebula_model.h describes.
 
+use super::constant_rows;
 use super::curves::{self, Curves, Vertex};
 use super::mesh_order;
 use super::model_ir::*;
@@ -620,6 +621,8 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     let mut matrix_entries = Blob(Vec::new());
     let mut warp_entries = Blob(Vec::new());
     let mut row_entries = Blob(Vec::new());
+    let mut block_entries = Blob(Vec::new());
+    let mut source_entries = Blob(Vec::new());
     let mut map_entries = Blob(Vec::new());
     let mut input_entries = Blob(Vec::new());
     let mut matl_names = Vec::with_capacity(ir.materials.len());
@@ -695,8 +698,12 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             form_entries.u32(t.vertex_rows.len() as u32);
             form_entries.u32(count(&row_entries, 4) + t.vertex_rows.len() as u32);
             form_entries.u32(t.pixel_rows.len() as u32);
+            // CBLK and CROW: each row's final floats and its source, one entry for each FROW row (FRAME-MODEL 2.11).
             for &r in t.vertex_rows.iter().chain(&t.pixel_rows) {
                 row_entries.u32(r);
+                let (value, source) = constant_rows::row(m, &material_slot_list, &ir.textures, form.pass, r);
+                block_entries.fs(&value);
+                source_entries.0.extend_from_slice(&source.bytes());
             }
             form_entries.u32(map_entries.0.len() as u32);
             form_entries.u32(t.textures.len() as u32);
@@ -755,6 +762,11 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     b.0.extend_from_slice(&map_entries.0);
     let inputs_at = b.at();
     b.0.extend_from_slice(&input_entries.0);
+    b.align(4);
+    let blocks_at = b.at();
+    b.0.extend_from_slice(&block_entries.0);
+    let sources_at = b.at();
+    b.0.extend_from_slice(&source_entries.0);
     let material_sections = [
         Section::records(*b"MATL", materials_at, count(&matl, MATL_BYTES), MATL_BYTES as u32),
         Section::records(*b"GXMT", gx_at, count(&gx, GX_BYTES), GX_BYTES as u32),
@@ -766,6 +778,8 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         Section::records(*b"FROW", rows_at, count(&row_entries, 4), 4),
         Section::bytes(*b"FTEX", maps_at, map_entries.0.len() as u32),
         Section::bytes(*b"FINP", inputs_at, input_entries.0.len() as u32),
+        Section::records(*b"CBLK", blocks_at, count(&block_entries, 16), 16),
+        Section::records(*b"CROW", sources_at, count(&source_entries, 8), 8),
     ];
     b.align(4);
     let textures_at = b.at();
@@ -1120,7 +1134,7 @@ mod tests {
         let table = sections(&bytes).unwrap();
         let names: Vec<&[u8; 4]> = table.iter().map(|s| &s.name).collect();
         assert_eq!(names, [b"MODL", b"JNTS", b"STEP", b"JMSH", b"DMTX", b"ENVL", b"MIXS", b"IBND", b"IMPT", b"MESH", b"TEXR", b"NAME", b"GEOM", b"TIMG",
-            b"MATL", b"GXMT", b"FORM", b"SLOT", b"GXTG", b"GXTM", b"GXWP", b"FROW", b"FTEX", b"FINP", b"SAMP"]);
+            b"MATL", b"GXMT", b"FORM", b"SLOT", b"GXTG", b"GXTM", b"GXWP", b"FROW", b"FTEX", b"FINP", b"CBLK", b"CROW", b"SAMP"]);
         assert!(table.iter().all(|s| s.flags == SECTION_REQUIRED && u64::from(s.count) * u64::from(s.stride) <= u64::from(s.size)));
         // The arrays in file order, each after the one before, all past the header; the scalars after the images.
         let mut placed: Vec<Section> = table[1..].to_vec();
