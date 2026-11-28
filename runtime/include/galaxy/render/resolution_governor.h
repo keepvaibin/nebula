@@ -83,8 +83,8 @@ public:
         }
         over_ = {};
         // Up: one step, once the next step's pixels at this time per pixel (the fixed part scaled too: an over-estimate)
-        // have stayed under 75 % of the budget.
-        if (step_ != 0u && gpu_ms * area_of(step_ - 1u) / area < 0.75 * budget_ms) {
+        // have stayed under 75 % of the budget; never past the ceiling.
+        if (step_ > highest_ && gpu_ms * area_of(step_ - 1u) / area < 0.75 * budget_ms) {
             room_.add(elapsed);
             if (room_.pictures >= kRoomPictures && room_.ms >= kRoomMs) {
                 change(step_ - 1u);
@@ -96,7 +96,7 @@ public:
     }
     // Back to the whole render size (dynamic resolution turned off or on, a new render size).
     void reset() noexcept {
-        step_ = 0u;
+        step_ = highest_;
         since_change_ = over_ = room_ = {};
     }
     // The smallest share the scene may be drawn at (an upscaler's lowest input size; 8/16 without one). A step below
@@ -106,16 +106,25 @@ public:
         if (step_ > lowest_) {
             change(lowest_);
         }
+        place_ceiling();
     }
-    // A test's step (--diagnostics resolution-steps), held to the floor; the measurements start again.
+    // The largest share the scene may be drawn at (the picture arbiter's ceiling, G10.9: Android's battery game mode; 16
+    // none), never below the floor. A step above it moves down to it at once; no step up passes it.
+    void set_ceiling(unsigned sixteenths) noexcept {
+        ceiling_ = sixteenths;
+        place_ceiling();
+    }
+    // A test's step (--diagnostics resolution-steps), held to the floor and the ceiling; the measurements start again.
     void set_step(unsigned step) noexcept {
-        const unsigned held = std::min(step, lowest_);
+        const unsigned held = std::clamp(step, highest_, lowest_);
         if (held != step_) {
             change(held);
         }
     }
     [[nodiscard]] unsigned step() const noexcept { return step_; }
     [[nodiscard]] unsigned lowest_step() const noexcept { return lowest_; }
+    [[nodiscard]] unsigned highest_step() const noexcept { return highest_; }
+    [[nodiscard]] unsigned ceiling_sixteenths() const noexcept { return kResolutionSixteenths[highest_]; }
     [[nodiscard]] unsigned sixteenths() const noexcept { return kResolutionSixteenths[step_]; }
     [[nodiscard]] unsigned floor_sixteenths() const noexcept { return kResolutionSixteenths[lowest_]; }
 
@@ -136,7 +145,20 @@ private:
         step_ = step;
         since_change_ = over_ = room_ = {};
     }
+    // The ceiling's step: the largest share at or under ceiling_, never past the floor's step.
+    void place_ceiling() noexcept {
+        unsigned step = 0u;
+        while (step + 1u < kResolutionStepCount && kResolutionSixteenths[step] > ceiling_) {
+            ++step;
+        }
+        highest_ = std::min(step, lowest_);
+        if (step_ < highest_) {
+            change(highest_);
+        }
+    }
     unsigned step_ = 0u;
+    unsigned highest_ = 0u;   // the ceiling's step (0: the whole render size)
+    unsigned ceiling_ = 16u;  // the ceiling asked, in sixteenths
     unsigned lowest_ = kResolutionStepCount - 1u;
     Run since_change_;
     Run over_;

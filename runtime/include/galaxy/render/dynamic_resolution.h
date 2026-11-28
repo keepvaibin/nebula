@@ -61,7 +61,11 @@ public:
 private:
     FrameMap choose(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms) noexcept {
         const std::int64_t now = qpc_now();
-        if (!(on || walk_) || extent.empty()) {
+        // The arbiter's ceiling (G10.9: Android's battery game mode): under 16 the share is held there even with dynamic
+        // resolution off, where the GPU's time then moves nothing.
+        const unsigned ceiling = g_resolution_ceiling.load(std::memory_order_relaxed);
+        const bool held = ceiling < 16u;
+        if (!(on || walk_ || held) || extent.empty()) {
             on_ = false;
             return extent;
         }
@@ -77,9 +81,12 @@ private:
             last_qpc_ = now;
         }
         governor_.set_floor(floor);
+        governor_.set_ceiling(ceiling);
         const double picture_ms = static_cast<double>(now - last_qpc_) * 1000.0 / static_cast<double>(qpc_frequency());
         last_qpc_ = now;
-        if (walk_) {
+        if (!on && !walk_) {
+            governor_.set_step(governor_.highest_step());  // held at the ceiling alone
+        } else if (walk_) {
             // Down every step the floor allows and back up, kResolutionStepsPictures scene pictures each.
             const std::uint64_t lowest = governor_.lowest_step();
             const std::uint64_t phase = lowest != 0u ? (walked_++ / kResolutionStepsPictures) % (2u * lowest) : 0u;

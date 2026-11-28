@@ -833,6 +833,18 @@ bool RenderCore::ScheduleView::late_arbiter() const {
     return ::galaxy::diagnosing(::galaxy::kDiagnoseArbiterLate);
 }
 
+int RenderCore::ScheduleView::game_mode() const {
+    return g_game_mode.load(std::memory_order_relaxed);
+}
+
+bool RenderCore::ScheduleView::battery_ignored() const {
+    return ::galaxy::diagnosing(::galaxy::kDiagnoseBatteryIgnored);
+}
+
+void RenderCore::ScheduleView::set_resolution_ceiling(unsigned sixteenths) {
+    g_resolution_ceiling.store(sixteenths, std::memory_order_relaxed);
+}
+
 bool RenderCore::ScheduleView::old_governors() const {
     return ::galaxy::diagnosing(::galaxy::kDiagnoseOldGovernors);
 }

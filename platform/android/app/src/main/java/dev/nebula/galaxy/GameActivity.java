@@ -224,12 +224,55 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     // What the platform offers the game, for its log (G10.3), at start and on each display change: the game mode the player
     // or the system set (GameManager.getGameMode, API 31; -1 without a GameManager) and whether the device can hold
-    // sustained-performance clocks (PowerManager.isSustainedPerformanceModeSupported). Nothing is changed by it.
+    // sustained-performance clocks (PowerManager.isSustainedPerformanceModeSupported). The game reads the mode from it
+    // (G10.9: battery lowers the picture arbiter's resolution ceiling).
     private void reportPlatformOffers() {
         final android.app.GameManager games = getSystemService(android.app.GameManager.class);
         final android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
-        nativePlatformOffers(games != null ? games.getGameMode() : -1, power != null,
+        lastGameMode = games != null ? games.getGameMode() : -1;
+        nativePlatformOffers(lastGameMode, power != null,
             power != null && power.isSustainedPerformanceModeSupported());
+    }
+
+    // The game mode as it changes while the game runs (G10.9). GameManager has no listener (android-36's API: getGameMode
+    // and setGameState only), and a change from the shell (`cmd game mode`) moves no focus, so it is read once a second
+    // while the game is in sight; a change is reported as at start. The Game Dashboard's change also comes with a focus
+    // change (onWindowFocusChanged reports then).
+    private int lastGameMode = -1;
+    private final android.os.Handler gameModeHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable gameModePoll = new Runnable() {
+        @Override
+        public void run() {
+            final android.app.GameManager games = getSystemService(android.app.GameManager.class);
+            final int mode = games != null ? games.getGameMode() : -1;
+            if (mode != lastGameMode) {
+                reportPlatformOffers();
+            }
+            gameModeHandler.postDelayed(this, 1000);
+        }
+    };
+
+    // Called by libmain.so with --diagnostics sustained-performance (G10.9's variant, G10.5m's A/B): sustained clocks
+    // for this window where the device reports support, again at each start (the system lets go of them with the window).
+    private boolean sustainedWanted = false;
+
+    public void sustainedPerformance() {
+        runOnUiThread(() -> {
+            sustainedWanted = true;
+            applySustainedPerformance();
+        });
+    }
+
+    private void applySustainedPerformance() {
+        if (!sustainedWanted) {
+            return;
+        }
+        final android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
+        final boolean supported = power != null && power.isSustainedPerformanceModeSupported();
+        if (supported) {
+            getWindow().setSustainedPerformanceMode(true);
+        }
+        Log.i(TAG, "sustained performance " + (supported ? "on" : "not supported: unchanged"));
     }
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
@@ -380,6 +423,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             nativeSetVisible(true);
             listenToPhoneMotion(true);
             padSensors.start();
+            gameModeHandler.removeCallbacks(gameModePoll);
+            gameModeHandler.postDelayed(gameModePoll, 1000);
+            applySustainedPerformance();
         }
     }
 
@@ -431,6 +477,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     @Override
     protected void onStop() {
         if (!mBrokenLibraries) {
+            gameModeHandler.removeCallbacks(gameModePoll);
             listenToPhoneMotion(false);
             padSensors.stop();
             nativeSetVisible(false);
