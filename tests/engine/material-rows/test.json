@@ -1,0 +1,79 @@
+{
+  "harness": 1,
+  "name": "material-rows",
+  "about": "R3.1 (FRAME-MODEL 2.11): with --diagnostics material-rows every model of four stages (Battlerock, Honeyhive, Beach Bowl, Phantom) and the title is checked as it loads: each CBLK row the importer marks as known at load equals the row the game fills for the same material, and each CROW entry names the source the game reads.",
+  "diagnostics": [
+    "material-rows"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 420,
+  "steps": [
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "BattleShipGalaxy"
+        }
+      },
+      "stage": {
+        "name": "HoneyBeeKingdomGalaxy",
+        "scenario": 1
+      },
+      "timeout": 3000
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "HoneyBeeKingdomGalaxy"
+        }
+      },
+      "stage": {
+        "name": "OceanRingGalaxy",
+        "scenario": 1
+      },
+      "timeout": 3000
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "OceanRingGalaxy"
+        }
+      },
+      "stage": {
+        "name": "PhantomGalaxy",
+        "scenario": 1
+      },
+      "timeout": 3000
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "PhantomGalaxy"
+        }
+      },
+      "end": true,
+      "timeout": 3000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "stage.ready",
+      "count": 4
+    },
+    {
+      "log": "\\[material-rows\\] model \\d+ \\(.*\\): \\d+ materials, \\d+ forms, [1-9]\\d* rows, [1-9]\\d* at load, 0 differ"
+    },
+    {
+      "no_log": "\\[material-rows\\] (differ|model .* [1-9]\\d* differ)"
+    }
+  ]
+}

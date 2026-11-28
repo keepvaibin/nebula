@@ -44,6 +44,125 @@ namespace {
     }
 }  // namespace
 
+namespace {
+    // --diagnostics material-rows (R3.1's proof, FRAME-MODEL 2.11): each form's CBLK rows that CROW marks as known at
+    // load equal the rows Material::fillRow gives the cooked material, with the player opacity pass's edit of the alpha
+    // reference (MaterialDraw::applyEdits), and each CROW entry names the source fillRow reads. Read once.
+    s32 sCheckRows = -1;
+    u32 sCheckedModels = 0;
+
+    bool checkingRows() {
+        if (sCheckRows < 0) {
+            sCheckRows = nebula_host()->option(nebula_host()->user, NEBULA_OPTION_CHECK_MATERIAL_ROWS) != 0 ? 1 : 0;
+        }
+        return sCheckRows != 0;
+    }
+
+    // The source fillRow reads for a row, as CROW names it: source, index, how many rows its matrix has, its row.
+    void sourceOf(u32 row, const NebulaModelGx* pGx, NebulaModelRowSource* pOut) {
+        pOut->rows = 1;
+        pOut->part = 0;
+        pOut->index = 0;
+        if (row >= NEBULA_ROW_COORD) {
+            pOut->source = NEBULA_SOURCE_COORD;
+            pOut->rows = 3;
+            pOut->index = (row - NEBULA_ROW_COORD) / 3;
+            pOut->part = static_cast< u8 >((row - NEBULA_ROW_COORD) % 3);
+        } else if (row >= NEBULA_ROW_WARP) {
+            const u32 warp = (row - NEBULA_ROW_WARP) / 2;
+            const bool has = (pGx->flags & NEBULA_MATERIAL_HAS_INDIRECT) != 0 && warp < pGx->warp_count;
+            pOut->source = has ? NEBULA_SOURCE_WARP : NEBULA_SOURCE_NONE;
+            pOut->rows = has ? 2 : 1;
+            pOut->index = has ? warp : 0;
+            pOut->part = has ? static_cast< u8 >((row - NEBULA_ROW_WARP) % 2) : 0;
+        } else if (row >= NEBULA_ROW_SCALE) {
+            pOut->source = NEBULA_SOURCE_MAP_SIZE;
+            pOut->index = row - NEBULA_ROW_SCALE;
+        } else if (row == NEBULA_ROW_OVERRIDE) {
+            pOut->source = NEBULA_SOURCE_PASS;
+        } else if (row == NEBULA_ROW_ALPHA_REF) {
+            pOut->source = NEBULA_SOURCE_NONE;
+        } else if (row == NEBULA_ROW_FOG_COLOR) {
+            pOut->source = NEBULA_SOURCE_FOG_COLOR;
+        } else if (row == NEBULA_ROW_FOG) {
+            pOut->source = NEBULA_SOURCE_FOG;
+        } else if (row >= NEBULA_ROW_AMBIENT_COLOR) {
+            pOut->source = NEBULA_SOURCE_AMBIENT;
+            pOut->index = (row - NEBULA_ROW_AMBIENT_COLOR) & 1;
+        } else if (row >= NEBULA_ROW_MATERIAL_COLOR) {
+            pOut->source = NEBULA_SOURCE_MATERIAL_COLOR;
+            pOut->index = row - NEBULA_ROW_MATERIAL_COLOR;
+        } else if (row >= NEBULA_ROW_CONSTANT) {
+            pOut->source = NEBULA_SOURCE_CONSTANT;
+            pOut->index = row - NEBULA_ROW_CONSTANT;
+        } else {
+            pOut->source = NEBULA_SOURCE_REGISTER;
+            pOut->index = row;
+        }
+    }
+
+    // A scale row's textures are the model's own: a material table's lie in another model, which fillRow reads only
+    // after the table is joined to it.
+    bool ownSizes(const ModelData* pData, const Material& rMaterial, u32 coord) {
+        const u32 count = pData->mView.texture_count;
+        const u32 number = rMaterial.getTextureIndex(coord);
+        const u32 map = coord < rMaterial.mFile->slot_count ? pData->getSlot(rMaterial.mFile->first_slot + coord).scale_map : NEBULA_SLOT_NO_MAP;
+        const u32 scale = map != NEBULA_SLOT_NO_MAP ? rMaterial.getTextureIndex(map) : NEBULA_NONE32;
+        return (number == NEBULA_NONE32 || number < count) && (scale == NEBULA_NONE32 || scale < count);
+    }
+
+    void checkRows(const ModelData* pData) {
+        const NebulaModelView& rView = pData->mView;
+        const f32 (*pBlocks)[4] = reinterpret_cast< const f32 (*)[4] >(pData->at(rView.blocks_at));
+        const u32* pRows = reinterpret_cast< const u32* >(pData->at(rView.rows_at));
+        u32 forms = 0, rows = 0, atLoad = 0, differ = 0;
+        for (u32 m = 0; m < rView.material_count; m++) {
+            const Material& rMaterial = pData->mMaterials[m];
+            for (u32 f = 0; f < rMaterial.mFile->form_count; f++) {
+                const NebulaModelFormEntry& rForm = pData->getForm(rMaterial.mFile->first_form + f);
+                forms++;
+                for (u32 k = 0; k < rForm.vertex_row_count + rForm.pixel_row_count; k++) {
+                    const u32 at = k < rForm.vertex_row_count ? rForm.first_vertex_row + k : rForm.first_pixel_row + (k - rForm.vertex_row_count);
+                    const u32 row = pRows[at];
+                    const NebulaModelRowSource& rSource = pData->entry< NebulaModelRowSource >(rView.sources_at, rView.source_stride, at);
+                    NebulaModelRowSource expected = {};
+                    sourceOf(row, rMaterial.mGx, &expected);
+                    rows++;
+                    bool same = rSource.source == expected.source && rSource.index == expected.index && rSource.rows == expected.rows &&
+                                rSource.part == expected.part;
+                    f32 filled[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    if ((rSource.flags & NEBULA_SOURCE_AT_LOAD) != 0) {
+                        atLoad++;
+                        if (row >= NEBULA_ROW_SCALE && row < NEBULA_ROW_WARP && !ownSizes(pData, rMaterial, row - NEBULA_ROW_SCALE)) {
+                            same = false;
+                        } else {
+                            rMaterial.fillRow(row, filled);
+                            if (row == NEBULA_ROW_ALPHA_REF && (rForm.pass & NEBULA_FORM_PASS_PLAYER_OPACITY) != 0) {
+                                filled[0] = filled[1] = 0.0f;
+                            }
+                            same = same && memcmp(filled, pBlocks[at], sizeof(filled)) == 0;
+                        }
+                    }
+                    if (!same) {
+                        if (differ < 8) {
+                            nebula_log("[material-rows] differ: material %s form %u row %08x: source %u/%u/%u/%u flags %u, the "
+                                       "fill's %u/%u/%u/%u; CBLK %g %g %g %g, the fill %g %g %g %g\n",
+                                       pData->getMaterialName(m), f, row, rSource.source, rSource.index, rSource.rows, rSource.part,
+                                       rSource.flags, expected.source, expected.index, expected.rows, expected.part, pBlocks[at][0],
+                                       pBlocks[at][1], pBlocks[at][2], pBlocks[at][3], filled[0], filled[1], filled[2], filled[3]);
+                        }
+                        differ++;
+                    }
+                }
+            }
+        }
+        sCheckedModels++;
+        nebula_log("[material-rows] model %u (%s): %u materials, %u forms, %u rows, %u at load, %u differ\n", sCheckedModels,
+                   rView.material_count != 0 ? pData->getMaterialName(0) : "no material", rView.material_count, forms, rows, atLoad,
+                   differ);
+    }
+}  // namespace
+
 u32 nebula_name_hash(const char* pName) {
     u32 hash = 0x811C9DC5u;
     // No name hashes as the empty name does.
@@ -133,6 +252,10 @@ static ModelData* loadFile(void* pFile) {
         for (u32 i = 0; i < pData->mView.material_count; i++) {
             pData->mMaterials[i].init(pData, i);
         }
+    }
+    // Before the game reads anything of CBLK: the cooked rows against its own fill, each material as init left it.
+    if (checkingRows()) {
+        checkRows(pData);
     }
     if (pData->mView.mesh_count != 0) {
         for (u32 i = 0; i < pData->mView.mesh_count; i++) {

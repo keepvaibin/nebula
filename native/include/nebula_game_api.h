@@ -413,6 +413,8 @@ enum {
                                           loading: the scene starts once this is 0 */
     NEBULA_OPTION_SCENE_PIPELINES,     /* 1 while pipelines the game has registered are still to make (the workers raised
                                           meanwhile): the scene starts once this is 0 */
+    NEBULA_OPTION_CHECK_MATERIAL_ROWS, /* --diagnostics material-rows: 1 checks each model's CBLK against the game's own fill
+                                          at load (ModelData.cpp) */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

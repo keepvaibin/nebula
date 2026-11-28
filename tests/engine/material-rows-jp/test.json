@@ -1,0 +1,54 @@
+{
+  "harness": 1,
+  "name": "material-rows-jp",
+  "about": "R3.1: material-rows on the Japanese disc (RMGJ01): the title and two stages (Battlerock, Honeyhive).",
+  "disc": "RMGJ01",
+  "diagnostics": [
+    "material-rows"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "BattleShipGalaxy"
+        }
+      },
+      "stage": {
+        "name": "HoneyBeeKingdomGalaxy",
+        "scenario": 1
+      },
+      "timeout": 3000
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "HoneyBeeKingdomGalaxy"
+        }
+      },
+      "end": true,
+      "timeout": 3000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "stage.ready",
+      "count": 2
+    },
+    {
+      "log": "\\[material-rows\\] model \\d+ \\(.*\\): \\d+ materials, \\d+ forms, [1-9]\\d* rows, [1-9]\\d* at load, 0 differ"
+    },
+    {
+      "no_log": "\\[material-rows\\] (differ|model .* [1-9]\\d* differ)"
+    }
+  ]
+}

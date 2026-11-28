@@ -103,11 +103,13 @@ typedef struct NebulaModelView {
     uint32_t maps_at, maps_size;                      /* FTEX, u8 material map numbers */
     uint32_t inputs_at, inputs_size;                  /* FINP, u8 NEBULA_INPUT_* */
     uint32_t samplers_at, sampler_count;              /* SAMP, NebulaModelSampler (FRAME-MODEL 2.10) */
+    uint32_t blocks_at, block_count;                  /* CBLK, float[4] a FROW row (FRAME-MODEL 2.11) */
+    uint32_t sources_at, source_count;                /* CROW, NebulaModelRowSource a FROW row */
     /* Each record section's stride as written: a reader steps by it, so a field added at a record's end is read past
        (FRAME-MODEL 2.7.2; nebula_model_entry). */
     uint32_t joint_stride, step_stride, draw_matrix_stride, envelope_stride, mix_stride, mesh_stride;
     uint32_t material_stride, gx_stride, form_stride, slot_stride, coord_stride, coord_matrix_stride, warp_stride;
-    uint32_t texture_stride, sampler_stride;
+    uint32_t texture_stride, sampler_stride, source_stride;
 } NebulaModelView;
 
 /* nebula_model_view's answer: NEBULA_MODEL_FINE, or what stops the load and the section (or version) it names. */
@@ -160,6 +162,8 @@ static const NebulaModelSectionUse kNebulaModelSections[] = {
     {NEBULA_MODEL_SECTION('F', 'R', 'O', 'W'), NEBULA_MODEL_VIEW_FIELD(rows_at), NEBULA_MODEL_VIEW_FIELD(row_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_NONE, 4u, 4u, 1u},
     {NEBULA_MODEL_SECTION('F', 'T', 'E', 'X'), NEBULA_MODEL_VIEW_FIELD(maps_at), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(maps_size), NEBULA_MODEL_VIEW_NONE, 1u, 1u, 1u},
     {NEBULA_MODEL_SECTION('F', 'I', 'N', 'P'), NEBULA_MODEL_VIEW_FIELD(inputs_at), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(inputs_size), NEBULA_MODEL_VIEW_NONE, 1u, 1u, 1u},
+    {NEBULA_MODEL_SECTION('C', 'B', 'L', 'K'), NEBULA_MODEL_VIEW_FIELD(blocks_at), NEBULA_MODEL_VIEW_FIELD(block_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_NONE, 16u, 4u, 1u},
+    {NEBULA_MODEL_SECTION('C', 'R', 'O', 'W'), NEBULA_MODEL_VIEW_FIELD(sources_at), NEBULA_MODEL_VIEW_FIELD(source_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(source_stride), 8u, 4u, 0u},
     {NEBULA_MODEL_SECTION('T', 'E', 'X', 'R'), NEBULA_MODEL_VIEW_FIELD(textures_at), NEBULA_MODEL_VIEW_FIELD(texture_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(texture_stride), 20u, 4u, 0u},
     {NEBULA_MODEL_SECTION('S', 'A', 'M', 'P'), NEBULA_MODEL_VIEW_FIELD(samplers_at), NEBULA_MODEL_VIEW_FIELD(sampler_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(sampler_stride), 20u, 4u, 0u},
     {NEBULA_MODEL_SECTION('N', 'A', 'M', 'E'), NEBULA_MODEL_VIEW_FIELD(names_at), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(names_size), NEBULA_MODEL_VIEW_NONE, 1u, 1u, 1u},
@@ -360,6 +364,35 @@ enum {
     NEBULA_ROW_WARP = 2 << 16,     /* + two per warp matrix */
     NEBULA_ROW_COORD = 3 << 16,    /* + three per coordinate */
 };
+
+/* CROW: where a form's row takes its value (FRAME-MODEL 2.11), one for each FROW row; CBLK holds the row in final
+   floats, as Material::fillRow gives it at load for the material's cooked values, where `flags` has
+   NEBULA_SOURCE_AT_LOAD, and zeros where only the game knows it (the ambient pair, a coordinate's matrix). Every row
+   names its source, since game code and mods write any register of any material. */
+enum {
+    NEBULA_SOURCE_NONE = 0,           /* nothing writes it: the alpha reference, a warp row with no warp matrix */
+    NEBULA_SOURCE_REGISTER = 1,       /* index: the stages' register (0 to 2: registers 1 to 3) */
+    NEBULA_SOURCE_CONSTANT = 2,       /* index: constant colour 0 to 3 */
+    NEBULA_SOURCE_MATERIAL_COLOR = 3, /* index: 0 or 1 */
+    NEBULA_SOURCE_AMBIENT = 4,        /* index: 0 or 1, the pair in effect at the draw */
+    NEBULA_SOURCE_FOG = 5,            /* start, end, near, far */
+    NEBULA_SOURCE_FOG_COLOR = 6,
+    NEBULA_SOURCE_PASS = 7,           /* the replacing pass's values */
+    NEBULA_SOURCE_MAP_SIZE = 8,       /* index: map n (a scale row: map n's size and its scale map's, SLOT) */
+    NEBULA_SOURCE_WARP = 9,           /* index: warp matrix n; part: its row, 0 or 1 */
+    NEBULA_SOURCE_COORD = 10,         /* index: coordinate n; part: its matrix's row, 0 to 2 */
+};
+enum {
+    NEBULA_SOURCE_AT_LOAD = 1u << 0,         /* CBLK holds the row's value at load */
+    NEBULA_SOURCE_EYE_ON_BILLBOARD = 1u << 1, /* a coordinate reading the eye under a billboard: the view turns it */
+};
+typedef struct NebulaModelRowSource {
+    uint8_t source; /* NEBULA_SOURCE_* */
+    uint8_t flags;  /* NEBULA_SOURCE_AT_LOAD, NEBULA_SOURCE_EYE_ON_BILLBOARD */
+    uint8_t rows;   /* how it is written: 1 a copy, 3 a row of a coordinate's matrix, 2 a row of a warp matrix */
+    uint8_t part;   /* the row of the matrix, 0 for a copy */
+    uint32_t index;
+} NebulaModelRowSource;
 
 /* A form's vertex inputs after position and matrix. */
 enum {
@@ -568,6 +601,14 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
             check.fault = NEBULA_MODEL_FINE;
         }
     }
+    /* CBLK and CROW hold one entry for each FROW row, in its order. */
+    if (check.fault == NEBULA_MODEL_FINE && view->block_count != view->row_count) {
+        check.fault = NEBULA_MODEL_BAD_RANGE;
+        check.what = NEBULA_MODEL_SECTION('C', 'B', 'L', 'K');
+    } else if (check.fault == NEBULA_MODEL_FINE && view->source_count != view->row_count) {
+        check.fault = NEBULA_MODEL_BAD_RANGE;
+        check.what = NEBULA_MODEL_SECTION('C', 'R', 'O', 'W');
+    }
     for (uint32_t i = 0; i < view->texture_count && check.fault == NEBULA_MODEL_FINE; i++) {
         const NebulaModelTexture* texture =
             (const NebulaModelTexture*)nebula_model_entry(base, view->textures_at, view->texture_stride, i);
@@ -597,4 +638,5 @@ static_assert(sizeof(NebulaModelSampler) == 20);
 static_assert(sizeof(NebulaModelCoordMatrix) == 104);
 static_assert(sizeof(NebulaModelWarp) == 24);
 static_assert(sizeof(NebulaModelFog) == 24);
+static_assert(sizeof(NebulaModelRowSource) == 8);
 #endif
