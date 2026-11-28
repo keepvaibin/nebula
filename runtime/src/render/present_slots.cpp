@@ -189,4 +189,18 @@ void PresentDepth::allow(bool move, bool load) noexcept {
     load_ = load;
 }
 
+unsigned PresentSlots::queued(const std::int64_t* slots, const std::uint32_t* ids, std::size_t count, std::uint32_t self,
+                              std::int64_t next, std::int64_t& first) noexcept {
+    unsigned waiting = 0u;
+    first = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (ids[i] == 0u || ids[i] == self || slots[i] < next) {
+            continue;
+        }
+        ++waiting;
+        first = first == 0 ? slots[i] : std::min(first, slots[i]);
+    }
+    return waiting;
+}
+
 }  // namespace galaxy::render
