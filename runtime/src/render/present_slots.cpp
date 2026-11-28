@@ -103,6 +103,12 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
             need_second_ = need;
         }
         ++window_needs_;
+        // The ready time against the room the depth leaves (G10.6): a need past kTightShare of the depth is a picture
+        // close to its slot, which the arbiter answers before it is late.
+        if (depth_ns_ > 0) {
+            ++window_counted_;
+            if (static_cast<double>(need) > kTightShare * static_cast<double>(depth_ns_)) ++window_tight_;
+        }
     }
     // Windows by the presents' shown times: a second of them at any rate. A gap of more than two windows (a stall, the
     // app out of sight) counts as two.
@@ -142,9 +148,12 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
     if (depth_ns_ > 2 * kGameStepNs + step / 2) {
         deep_ns_ += window_ns;
     }
+    tight_share_ = window_counted_ != 0u ? static_cast<double>(window_tight_) / static_cast<double>(window_counted_) : 0.0;
     window_start_ = actual;
     window_late_ = 0u;
     window_needs_ = 0u;
+    window_counted_ = 0u;
+    window_tight_ = 0u;
     need_top_ = 0;
     need_second_ = 0;
 }

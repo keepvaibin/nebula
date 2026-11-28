@@ -1903,6 +1903,17 @@ at the picture's moment; every platform does the same or says on screen why not.
      G10.4m deleted the two variants of the A/B: the one report a step of before (worse in the median at both rates,
      inside the range of the runs) and the graphics-pipeline session (the tablet's `isFeatureSupported` answers no for
      it; the calls exist on Android 16 and the answer, not the call, decides).
+   - Done at G10.6 (the arbiter acts before a miss): two inputs beside the lates and the headroom of 0.9, each by
+     resolution, a step (the pressure times 0.9) a window. The ready times: a window in which more than a tenth of the
+     pictures used more than three quarters of their room (`FrameSchedule::kTightPictures`, `PresentDepth::kTightShare`:
+     the render thread's time against the slot, and where a display lead or the presents' own depth holds the pictures,
+     each present's need against the depth, `PresentDepth::ready_tight`). The heat forecast: Android's headroom ten
+     seconds on (`thermal_headroom_ahead`, read on the seconds between the one-second reads, one call a second in all)
+     above the headroom now by 0.02, from the device's light threshold on (`AThermal_getThermalHeadroomThresholds`,
+     API 35; 0.7 where the device names none). The share comes back by the same trials with back-off, only from a calm
+     window with neither input. At the floor with nothing left to lower the missed target is set as before; no rate is
+     voted. The arbiter of lates alone stays behind `--diagnostics arbiter-late` until G10.5m's session decides; the
+     planted rising cost is `--diagnostics gpu-ramp` (the render thread's time a picture at the resolution's area).
 6. Fresh input (6.5). The pointer and the menu's cursor are drawn from the newest device sample at the picture's
    moment; the game's logic keeps its per-step value. A mod's free-look camera: the host applies the newest look
    rotation to the picture's view through one call; LumaKit's mark for it waits for the mods' work (parked 11-18).

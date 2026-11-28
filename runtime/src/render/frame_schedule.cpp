@@ -607,8 +607,11 @@ unsigned FrameSchedule::gpu_governor(double& rate, bool stopping, std::int64_t n
 // load moved the clock: P-315), and then to the most that fit at the floor. k comes back by trial, kept when its window
 // keeps its slots and its own GPU reading fits. Pictures late or the
 // render thread's time a picture over the slot (P-318), and a device near its heat limit (P-019), lower the pressure:
-// they act by resolution, never by k. Late windows with the resolution at its floor for ten seconds are the missed
-// target the settings say (target_missed); nothing switches by itself. Judged every half second.
+// they act by resolution, never by k. G10.6 adds two inputs that act before a miss, by resolution too: pictures whose
+// ready times use more than three quarters of their room (kTightPictures), and a heat forecast ten seconds on that
+// rises from the light threshold (kWarmFrom); --diagnostics arbiter-late keeps the arbiter to lates and 0.9 alone.
+// Late windows with the resolution at its floor for ten seconds are the missed target the settings say
+// (target_missed), with its cause in the trace; nothing switches by itself, no rate is voted. Judged every half second.
 unsigned FrameSchedule::arbiter(double& rate, bool stopping, std::int64_t now) {
     const unsigned configured = stopping ? 0u : frames_;
     if (configured == 0u) {
@@ -657,19 +660,34 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
                       : 0.0;
     const bool late = late_share > kLateShare || wall_ms > slot_ms;
     const bool calm = late_share <= kCalmShare && wall_ms < 0.8 * slot_ms;
+    // G10.6's inputs before a miss (off with --diagnostics arbiter-late, the fall-back): the ready times against their
+    // room, the render thread's against the slot and, where a depth holds the pictures, the depth's own figure.
+    const bool early_inputs = !display_.late_arbiter();
+    const double drawn_tight = a.drawn != 0u ? static_cast<double>(a.tight) / static_cast<double>(a.drawn) : 0.0;
+    double depth_tight = 0.0;
+    if (!display_.ready_tight(depth_tight)) {
+        depth_tight = display_lead_ != 0 ? display_depth_.ready_tight() : 0.0;
+    }
+    const double tight_share = std::max(drawn_tight, depth_tight);
+    const bool tight = early_inputs && tight_share > kTightPictures;
     a.window = now;
-    a.slots = a.late = a.drawn = a.spent = 0u;
+    a.slots = a.late = a.drawn = a.spent = a.tight = 0u;
     // The arbiter's own limit (above `most` it limits nothing: the cadence guard's or the display's is lower).
     const unsigned running = std::min(a.cap, most);
     unsigned sixteenths = 16u;
     unsigned floor = 16u;
     const bool scaled = display_.resolution(sixteenths, floor);
     const double headroom = display_.thermal_headroom();
+    // The heat ten seconds on: rising from the light threshold (or kWarmFrom where the device names none) acts before 0.9.
+    const double ahead = early_inputs ? display_.thermal_ahead() : 0.0;
+    const double light = display_.thermal_light() > 0.0 ? display_.thermal_light() : kWarmFrom;
+    const bool warming = ahead > 0.0 && headroom >= light && ahead >= headroom + kWarmingRise;
     const auto say = [&](const char* what) {
         if (trace) {
             std::cerr << "[arbiter] " << what << " k=" << a.cap << " pressure=" << a.pressure << " late=" << late_share
-                      << " wall-ms=" << wall_ms << " slot-ms=" << slot_ms << " sixteenths=" << sixteenths << '/' << floor
-                      << " headroom=" << headroom << '\n';
+                      << " wall-ms=" << wall_ms << " slot-ms=" << slot_ms << " tight=" << tight_share
+                      << " sixteenths=" << sixteenths << '/' << floor << " headroom=" << headroom << " ahead=" << ahead
+                      << '\n';
         }
     };
     // The generated pictures' GPU time scaled to the resolution floor, against the step (resolution first: k answers
@@ -735,7 +753,7 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
     // The pressure: late pictures, a render thread over the slot or a device near its heat limit lower the resolution's
     // share of the slot; a calm, cool window lets a lower one be tried higher, with back-off.
     const bool hot = headroom >= 0.9;
-    if (late || hot) {
+    if (late || hot || tight || warming) {
         if (a.pressure_trial) {
             a.pressure_backoff_s = std::min<std::int64_t>(a.pressure_backoff_s * 2, 64);
             a.pressure_trial = false;
@@ -743,8 +761,15 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
         const double before = a.pressure;
         a.pressure = std::max(kLeastPressure, a.pressure * (late ? 0.85 : 0.9));
         a.pressure_try = now + a.pressure_backoff_s * frequency;
-        if (a.pressure != before) say(late ? "late: resolution falls" : "hot: resolution falls");
-    } else if (calm && headroom < 0.75) {
+        const Acted input = late ? Acted::Late : hot ? Acted::Hot : tight ? Acted::Tight : Acted::Warming;
+        if (a.pressure != before) {
+            if (a.first == Acted::None) a.first = input;
+            say(input == Acted::Late    ? "late: resolution falls"
+                : input == Acted::Hot   ? "hot: resolution falls"
+                : input == Acted::Tight ? "ready times near the slot: resolution falls"
+                                        : "warming (the forecast): resolution falls");
+        }
+    } else if (calm && headroom < 0.75 && (!early_inputs || tight_share <= kTightPictures / 2.0)) {
         if (a.pressure_trial) {
             a.pressure_backoff_s = std::max<std::int64_t>(a.pressure_backoff_s / 2, 2);
             a.pressure_trial = false;
@@ -1124,6 +1149,10 @@ void FrameSchedule::generated_drawn(std::uint64_t spent, bool presented) noexcep
     generated_spent_ += spent;
     arbiter_.spent += spent;
     ++arbiter_.drawn;
+    const std::int64_t slot = slot_period_ > 0 ? slot_period_ : frequency_ / kGameStepsPerSecond;
+    if (static_cast<double>(spent) > PresentDepth::kTightShare * static_cast<double>(slot)) {
+        ++arbiter_.tight;
+    }
     if (presented) {
         ++presented_total_;
     }

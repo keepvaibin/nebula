@@ -1,6 +1,7 @@
 // Tests for galaxy/launch_args.h: the names --diagnostics takes.
 #include "galaxy/launch_args.h"
 
+#include <cstdint>
 #include <iostream>
 #include <string_view>
 
@@ -13,15 +14,15 @@ bool expect(bool condition, const char* message) {
     return condition;
 }
 
-bool parses(std::string_view list, unsigned expected, unsigned share = galaxy::kHintShareDefault) {
-    unsigned what = ~0u;
+bool parses(std::string_view list, std::uint64_t expected, unsigned share = galaxy::kHintShareDefault) {
+    std::uint64_t what = ~std::uint64_t{0};
     unsigned hint_share = galaxy::kHintShareDefault;
     std::string_view unknown;
     return galaxy::diagnostics_from_text(list, what, hint_share, unknown) && what == expected && hint_share == share;
 }
 
 bool refuses(std::string_view list, std::string_view named) {
-    unsigned what = 0u;
+    std::uint64_t what = 0u;
     unsigned hint_share = galaxy::kHintShareDefault;
     std::string_view unknown;
     return !galaxy::diagnostics_from_text(list, what, hint_share, unknown) && unknown == named;
@@ -44,11 +45,11 @@ int main() {
     ok &= expect(refuses("timeline,frame", "frame"), "a prefix is not a name");
     ok &= expect(refuses("Timeline", "Timeline"), "names are lower case");
     ok &= expect(refuses("memory,", ""), "an empty name after a comma");
-    unsigned every = 0u;
+    std::uint64_t every = 0u;
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (kDiagnoseMaterialRows << 1u) - 1u, "every diagnostic has a name");
+    ok &= expect(every == (((kDiagnoseArbiterLate << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");
@@ -74,6 +75,11 @@ int main() {
     ok &= expect(parses("pace-depth", kDiagnosePaceDepth), "the planted deeper queue has its name");
     ok &= expect(parses("pace-fault,pace-depth", kDiagnosePaceFault | kDiagnosePaceDepth), "both planted faults at once");
     ok &= expect(refuses("pace", "pace"), "a prefix of pace-fault is not a name");
+    ok &= expect(parses("gpu-ramp", kDiagnoseGpuRamp), "the planted GPU ramp has its name");
+    ok &= expect(parses("arbiter-late", kDiagnoseArbiterLate), "the arbiter of lates alone has its name");
+    ok &= expect(parses("gpu-ramp,arbiter-late", kDiagnoseGpuRamp | kDiagnoseArbiterLate), "the ramp with the old arbiter");
+    ok &= expect(LaunchArgs{}.diagnostics == 0u, "neither is on by default");
+    ok &= expect(kGpuRampMostMs > 1000.0 / 60.0 && kGpuRampSeconds >= 10.0, "the ramp passes a game step, over seconds");
     ok &= expect(parses("constants-watch", kDiagnoseConstantsWatch), "the constants watch has its name");
     ok &= expect(parses("slot-spin", kDiagnoseSlotSpin), "the slot spin has its name");
     std::cout << (ok ? "launch args tests passed\n" : "launch args tests failed\n");

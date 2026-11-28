@@ -420,6 +420,12 @@ public:
         return display_model_.display_time(present, shown);
     }
     [[nodiscard]] bool take_shown(ShownPicture& picture) noexcept { return display_model_.take_shown(picture); }
+    // The ready-time figure of the presents' own depth (PresentDepth::ready_tight) where they ask their time
+    // (VK_GOOGLE_display_timing); false where they do not: the frame schedule reads its own (G10.6).
+    [[nodiscard]] bool ready_tight(double& share) const noexcept {
+        share = present_timing_.slots.ready_tight();
+        return display_timing_open();
+    }
     // The presents' FIFO queue bounds the display lead (frame_schedule.h present_queue) where present timing reports the
     // presents shown but takes no present's time: one present ahead of the one shown at most (each waits for the last,
     // present_swapchain_image). 0 where presents ask their time: the lead moves only on those shown.

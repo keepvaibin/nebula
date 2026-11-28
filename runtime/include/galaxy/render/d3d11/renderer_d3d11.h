@@ -301,6 +301,11 @@ public:
         return display_model_.display_time(present, shown);
     }
     [[nodiscard]] bool take_shown(ShownPicture& picture) noexcept { return display_model_.take_shown(picture); }
+    // No presents that ask their time: the frame schedule reads its own ready-time figure (G10.6).
+    [[nodiscard]] bool ready_tight(double& share) const noexcept {
+        share = 0.0;
+        return false;
+    }
     // The presents ask no time: the frame latency object's queue paces them (frame_schedule.h present_queue).
     [[nodiscard]] unsigned present_queue() const noexcept;
     [[nodiscard]] bool queue_time(std::int64_t present, std::int64_t& shown) const noexcept {
