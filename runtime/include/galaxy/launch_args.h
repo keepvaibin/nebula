@@ -51,6 +51,8 @@ enum Diagnostic : unsigned {
     kDiagnosePaceDepth = 1u << 24u,  // pace-depth: every picture asks to be shown one refresh later than the depth gives (a
                                      // planted deeper queue: the frame timeline's refreshes row must show it,
                                      // tools/gate/frametimeline.py; not a setting)
+    kDiagnoseMaterialRows = 1u << 25u,  // material-rows: each model's cooked constant rows (CBLK, CROW) checked at load
+                                        // against the game's own fill (ModelData.cpp; R3.1's proof; not a setting)
 };
 
 // The names --diagnostics takes, each one item or a set. "1" is the launcher's recording.
@@ -86,6 +88,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"old-governors", kDiagnoseOldGovernors},
     {"pace-fault", kDiagnosePaceFault},
     {"pace-depth", kDiagnosePaceDepth},
+    {"material-rows", kDiagnoseMaterialRows},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},
