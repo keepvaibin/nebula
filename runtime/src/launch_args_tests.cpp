@@ -49,7 +49,7 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (((kDiagnoseVoteLate << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
+    ok &= expect(every == (((kDiagnoseBatteryIgnored << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");
@@ -100,6 +100,13 @@ int main() {
                  "the bit past 32 is kept whole");
     ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseVoteDefault | kDiagnoseVoteAlways | kDiagnoseVoteLate)) == 0u,
                  "no vote variant is on by default");
+    // G10.9's sustained-performance variant and its planted battery-ignored fault.
+    ok &= expect(parses("sustained-performance", kDiagnoseSustained) && parses("battery-ignored", kDiagnoseBatteryIgnored) &&
+                     parses("sustained-performance,battery-ignored", kDiagnoseSustained | kDiagnoseBatteryIgnored),
+                 "the sustained clocks and the planted battery fault have their names");
+    ok &= expect(refuses("sustained", "sustained"), "a prefix of sustained-performance is not a name");
+    ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseSustained | kDiagnoseBatteryIgnored)) == 0u,
+                 "neither is on by default");
     ok &= expect(parses("constants-watch", kDiagnoseConstantsWatch), "the constants watch has its name");
     ok &= expect(parses("slot-spin", kDiagnoseSlotSpin), "the slot spin has its name");
     std::cout << (ok ? "launch args tests passed\n" : "launch args tests failed\n");
