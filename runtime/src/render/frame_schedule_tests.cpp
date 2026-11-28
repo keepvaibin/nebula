@@ -87,6 +87,10 @@ struct SimDisplay final : ScheduleDisplay {
     double ahead = 0.0;       // G10.6: the forecast ten seconds on, and the device's light threshold (0: not known)
     double light = 0.0;
     bool late_path = false;   // --diagnostics arbiter-late
+    int mode = -1;                // Android's game mode (G10.9)
+    bool ignore_battery = false;  // --diagnostics battery-ignored
+    unsigned ceiling = 16u;       // the ceiling the arbiter gave, and how often
+    unsigned ceilings = 0u;
     bool old_path = false;
     unsigned resolution_changes = 0u;     // the governor's steps taken
     unsigned sixteenths_at_k_fall = 0u;   // the resolution when the schedule first ran fewer than `configured`
@@ -145,6 +149,12 @@ struct SimDisplay final : ScheduleDisplay {
     double thermal_ahead() const override { return ahead; }
     double thermal_light() const override { return light; }
     bool late_arbiter() const override { return late_path; }
+    int game_mode() const override { return mode; }
+    bool battery_ignored() const override { return ignore_battery; }
+    void set_resolution_ceiling(unsigned sixteenths) override {
+        ceiling = sixteenths;
+        ++ceilings;
+    }
     bool old_governors() const override { return old_path; }
     bool temporal_upscaling() const override { return temporal; }
     void suspend_temporal_upscaling(double) override { ++suspended; }
@@ -1932,6 +1942,53 @@ void test_arbiter_warming() {
     check(warmed(0.95, 0.95, 0.0, true).first < 1.0, "0.9 and above: both arbiters lower the resolution");
 }
 
+// G10.9's proof 1 (the test half) and proof 5: the ceiling for each game mode; a run in battery gives dynamic resolution
+// its ceiling once, a return to standard takes it away; the planted battery-ignored build reads the mode and gives none,
+// so it fails the battery case. With the governor, a ceiling holds the share under it however light the GPU's time.
+void test_game_mode_ceiling() {
+    check(FrameSchedule::resolution_ceiling(FrameSchedule::kGameModeBattery, false) == FrameSchedule::kBatteryCeiling &&
+              FrameSchedule::kBatteryCeiling < 16u,
+          "battery: a lower ceiling");
+    bool whole = true;
+    for (const int mode : {-1, 0, 1, 2, 4}) {
+        whole &= FrameSchedule::resolution_ceiling(mode, false) == 16u;
+    }
+    check(whole, "standard, performance, custom, unsupported and not known: the whole render size");
+    check(FrameSchedule::resolution_ceiling(FrameSchedule::kGameModeBattery, true) == 16u,
+          "the planted fault ignores battery (and the battery case refuses it)");
+    const std::vector<std::int64_t> steady{kFrequency / 500};
+    for (const bool planted : {false, true}) {
+        SimDisplay display = display_at(120.0, true);
+        display.gpu_ms = 1.0;
+        display.mode = FrameSchedule::kGameModeBattery;
+        display.ignore_battery = planted;
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(interpolated_frames_per_game_frame(120.0), 0);
+        (void)run(schedule, 240, kFrequency, steady);
+        const bool battery_held = display.ceiling == FrameSchedule::kBatteryCeiling && display.ceilings == 1u;
+        check(planted ? !battery_held : battery_held,
+              planted ? "battery-ignored gives no ceiling in battery mode" : "battery mode gives the ceiling once");
+        display.mode = 1;
+        (void)run(schedule, 240, steps_on(240), steady);
+        check(display.ceiling == 16u && schedule.ceiling() == 16u, "back to standard: the whole render size again");
+    }
+    ResolutionGovernor governor;
+    governor.set_floor(8u);
+    governor.set_ceiling(FrameSchedule::kBatteryCeiling);
+    for (unsigned f = 0; f < 4000u; ++f) {
+        (void)governor.update(0.5, 16.6, 4.0);  // a light GPU: room for the whole size
+    }
+    check(governor.sixteenths() == FrameSchedule::kBatteryCeiling, "a light GPU stays at the ceiling, not above it");
+    governor.set_ceiling(16u);
+    for (unsigned f = 0; f < 4000u; ++f) {
+        (void)governor.update(0.5, 16.6, 4.0);
+    }
+    check(governor.sixteenths() == 16u, "the ceiling gone: the share climbs back to the whole");
+    governor.set_floor(14u);
+    governor.set_ceiling(10u);
+    check(governor.sixteenths() == 14u && governor.ceiling_sixteenths() == 14u, "a ceiling under the floor: the floor holds");
+}
+
 // Proof 3 (P-316): with no in-between pictures left on a 120 Hz display, the 60 frames a second keep every second
 // refresh, one of the two, whatever their lists' lateness, between the arbiter's trials of a higher k: a slot pulled to
 // the moment the list came leaves the vblanks, and the next sequence's nearest vblank can be the other one.
@@ -2011,6 +2068,7 @@ int main() {
     test_arbiter_pressure();
     test_arbiter_before_a_miss();
     test_arbiter_warming();
+    test_game_mode_ceiling();
     test_capped_frames_keep_their_refresh();
     if (failures != 0) {
         std::printf("%d failed\n", failures);

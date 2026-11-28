@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's game modes (the manifest's android.game_mode_config): the game answers battery and performance itself
+     (GameActivity reads the mode; battery lowers the picture arbiter's resolution ceiling, frame_schedule.h). The system's
+     own downscaling and frame-rate override are not wanted: the rate is the player's choice. -->
+<game-mode-config
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:supportsBatteryGameMode="true"
+    android:supportsPerformanceGameMode="true"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false" />

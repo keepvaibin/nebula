@@ -16,6 +16,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | Name | Records |
 |---|---|
 | `arbiter-late` | A test of pacing: the controller of the picture size acts only on late pictures and on a device at its heat limit, as it did before it acted on pictures close to their time and on a rising heat forecast. It is the old way beside the new, for a before and after measure. Records nothing. |
+| `battery-ignored` | A test on Android, not a setting: the game reads the system's game mode but does not lower its picture size in battery mode; the checks of the picture size in battery mode must refuse it. Records nothing. |
 | `constants-watch` | A test, on Direct3D 11: once a frame a small compute job reads a numbered piece of the constant ring and writes back what it saw; a wrong read prints one line starting `[constants] watch` with what was written and what was read, and the test runner fails the run. The gate turns it on for its Direct3D 11 runs (ledger P-332). |
 | `device-faults` | For a lost graphics device: the Direct3D 12 breadcrumbs and page faults (DRED), or the Vulkan vendor's fault data in `logs/device_fault_<vendor>_<device>.bin` beside the settings. |
 | `file-reads` | Each read and map of the game's files, and the sound clock, with the frame it happened in. |
@@ -45,6 +46,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `rt-inputs` | The world's lights in each frame list, checked against their rules and counted every 300 lists (`[rt-inputs] lights` lines). |
 | `scene-loads` | The phases, presses and placed objects of each scene change. |
 | `slot-spin` | A test of pacing: the render thread spins the end of its wait for each picture, as it did before, also where the display holds the picture to its asked time. It is the old way beside the new, for a before and after measure of the render thread's CPU time. |
+| `sustained-performance` | A test of pacing on Android: the game asks the system to hold the processor's clocks steady for long play, where the device says it can, for a before and after measure of heat and pacing. The log says whether the device took it. |
 | `telemetry` | Frame counts in shared memory each second, for `tools/telemetry`. |
 | `thread-cpu` | Each thread's CPU time and context switches, each second. |
 | `timeline` | The frame pipeline's events, written at exit to `timeline-PROCESS-ID.bin`, or to the file `--timeline` names. `tools/perf/timeline_digest.py` reads it. |

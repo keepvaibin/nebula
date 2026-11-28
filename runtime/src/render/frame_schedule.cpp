@@ -690,6 +690,14 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
                       << '\n';
         }
     };
+    // The game mode's ceiling (G10.9), given at each change and logged whether traced or not: a player's mode change.
+    const int mode = display_.game_mode();
+    const unsigned ceiling = resolution_ceiling(mode, display_.battery_ignored());
+    if (ceiling != ceiling_) {
+        ceiling_ = ceiling;
+        display_.set_resolution_ceiling(ceiling);
+        std::cerr << "[arbiter] game mode " << mode << ": the resolution's ceiling " << ceiling << "/16\n";
+    }
     // The generated pictures' GPU time scaled to the resolution floor, against the step (resolution first: k answers
     // only for what the floor cannot take). With the temporal upscaler on generated pictures the frame at t = 1 is one
     // too.
