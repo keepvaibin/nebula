@@ -413,6 +413,10 @@ private:
         [[nodiscard]] bool resolution(unsigned& sixteenths, unsigned& floor) const override;
         void set_resolution_budget(double budget_ms) override;
         [[nodiscard]] double thermal_headroom() const override;
+        [[nodiscard]] double thermal_ahead() const override;
+        [[nodiscard]] double thermal_light() const override;
+        [[nodiscard]] bool ready_tight(double& share) const override;
+        [[nodiscard]] bool late_arbiter() const override;
         [[nodiscard]] bool old_governors() const override;
 
     private:
