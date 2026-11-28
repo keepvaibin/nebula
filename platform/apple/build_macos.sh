@@ -4,7 +4,7 @@
 # host, the game module beside it. Nothing of another system's is in the app.
 #
 #   build_macos.sh -t <tools> -w <work folder> [-a "x86_64 arm64"] [-r] [-s <macOS SDK>] [-j <jobs>] [-x <Xcode>]
-#                  [-m <shipped mods>] [-n]
+#                  [-m <shipped mods>] [-n] [-p "game programs app"]
 #
 #   <tools>  holds toolchain/llvm (LLVM 19+), toolchain/libcxx (build_libcxx.sh's output) and deps (the dependency
 #            checkouts platform/apple/CMakeLists.txt names). cmake, ninja and cargo are taken from PATH.
@@ -19,6 +19,10 @@
 #   -n       an app with no mod support (CMake NEBULA_MODS=OFF; the environment variable NEBULA_MODS=OFF does the same): only
 #            the plain game module, no LumaKit (-m is refused), no .luma type, mod archive type or nebula: link in the
 #            Info.plist, no microphone or camera entitlement and no usage text.
+#   -p       the parts of the build to do (default: all three, in this order). "game": the game modules of each processor
+#            of -a. "programs": the app's program of each processor of -a, with the shaders. "app": Nebula.app and its zip
+#            from what the two other parts left in <work folder> (the same -a). GitHub's Mac jobs do a part each, at the
+#            same time (.github/workflows/check.yml).
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -34,7 +38,8 @@ xcode=
 shipped=
 nomods=
 [ "${NEBULA_MODS:-}" = OFF ] && nomods=1
-while getopts "t:w:a:rs:j:x:m:n" option; do
+parts="game programs app"
+while getopts "t:w:a:rs:j:x:m:np:" option; do
     case "$option" in
     t) tools=$OPTARG ;;
     w) work=$OPTARG ;;
@@ -44,11 +49,27 @@ while getopts "t:w:a:rs:j:x:m:n" option; do
     x) xcode=$OPTARG ;;
     m) shipped=$OPTARG ;;
     n) nomods=1 ;;
-    *) sed -n '6,23p' "$0" >&2; exit 2 ;;
+    p) parts=$OPTARG ;;
+    *) sed -n '6,27p' "$0" >&2; exit 2 ;;
     esac
 done
 if [ -z "$tools" ] || [ -z "$work" ]; then
-    sed -n '6,23p' "$0" >&2
+    sed -n '6,27p' "$0" >&2
+    exit 2
+fi
+part_game=
+part_programs=
+part_app=
+for part in $parts; do
+    case "$part" in
+    game) part_game=1 ;;
+    programs) part_programs=1 ;;
+    app) part_app=1 ;;
+    *) echo "build_macos.sh: -p names the parts game, programs and app, not $part" >&2; exit 2 ;;
+    esac
+done
+if [ -z "$part_game$part_programs$part_app" ]; then
+    echo "build_macos.sh: -p names no part (game, programs, app)" >&2
     exit 2
 fi
 if [ -n "$nomods" ]; then
@@ -76,22 +97,26 @@ done
 host_tree=
 for arch in $ordered; do
     common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$here/toolchain.cmake -DNEBULA_APPLE_LLVM=$tools/toolchain/llvm -DNEBULA_APPLE_LIBCXX=$tools/toolchain/libcxx -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=$arch -DNEBULA_APPLE_SDK=$sdk"
-    # The players' build: ThinLTO for the game module (native/CMakeLists.txt NEBULA_LTO; plain where the linker cannot).
-    # shellcheck disable=SC2086
-    cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_LTO=ON
-    # shellcheck disable=SC2086
-    # Both game modules: the host loads libsmg_game_plain.dylib unless a mod's code needs the rows (no mod support: the
-    # plain one only).
-    if [ -n "$nomods" ]; then
-        cmake --build "$work/macos-$arch/game" --target smg_game_plain $jobs
-    else
-        cmake --build "$work/macos-$arch/game" --target smg_game smg_game_plain $jobs
+    if [ -n "$part_game" ]; then
+        # The players' build: ThinLTO for the game module (native/CMakeLists.txt NEBULA_LTO; plain where the linker cannot).
+        # shellcheck disable=SC2086
+        cmake -S "$root/native" -B "$work/macos-$arch/game" $common -DNEBULA_LTO=ON
+        # shellcheck disable=SC2086
+        # Both game modules: the host loads libsmg_game_plain.dylib unless a mod's code needs the rows (no mod support: the
+        # plain one only).
+        if [ -n "$nomods" ]; then
+            cmake --build "$work/macos-$arch/game" --target smg_game_plain $jobs
+        else
+            cmake --build "$work/macos-$arch/game" --target smg_game smg_game_plain $jobs
+        fi
     fi
     tree="$work/macos-$arch/host"
+    # The build machine's own processor's tree: it holds the shader tools and the shaders (the app takes its libraries).
+    [ "$arch" = "$host_arch" ] && host_tree=$tree
+    [ -n "$part_programs" ] || continue
     if [ "$arch" = "$host_arch" ]; then
         # shellcheck disable=SC2086
         cmake -S "$here" -B "$tree" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_METAL_DEVELOPER_DIR=$xcode"
-        host_tree=$tree
     else
         if [ -z "$host_tree" ]; then
             echo "a build for $arch on a $host_arch machine needs the $host_arch build too (-a \"$host_arch $arch\"): it makes the shader tools" >&2
@@ -103,12 +128,17 @@ for arch in $ordered; do
         cp -Rp "$host_tree/sdl/generated/." "$tree/sdl/generated/"
         cp -Rp "$host_tree/generated/." "$tree/generated/"
         # shellcheck disable=SC2086
-        cmake -S "$here" -B "$tree" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_HOST_TOOLS=$host_tree/host-tools" \
-            "-DNEBULA_METAL_DEVELOPER_DIR=$xcode"
+        cmake -S "$here" -B "$tree" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_HOST_TOOLS=$host_tree/host-tools"             "-DNEBULA_METAL_DEVELOPER_DIR=$xcode"
     fi
     # shellcheck disable=SC2086
     cmake --build "$tree" --target nebula_native $jobs
 done
+
+[ -n "$part_app" ] || exit 0
+if [ -z "$host_tree" ]; then
+    echo "the app needs the $host_arch build too (-a with $host_arch): the shaders it carries are that build's" >&2
+    exit 2
+fi
 
 # The app: the program, and in Contents/Frameworks the game module.
 app="$work/Nebula.app"

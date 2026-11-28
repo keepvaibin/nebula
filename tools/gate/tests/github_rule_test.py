@@ -54,6 +54,8 @@ REAL_RUN_NAMES = [
     "Windows (three renderers, unit tests)", "Linux sanitizers (thread)", "Linux sanitizers (address,undefined)",
     "Linux unit tests", "Mac", "Android (arm64-v8a)", "Android (x86_64)", "Android start check (x86_64 emulator)",
     "FSR 3 shaders (Windows)",
+    # The Mac app's parts (M-019): the programs are the job "Mac".
+    "Mac game module (arm64)", "Mac game module (x86_64)", "Mac app",
 ]
 
 COUNTER = [1000]

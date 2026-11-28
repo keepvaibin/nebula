@@ -391,6 +391,9 @@ jobs:
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^\[display\]' "$d/start.log" || true; exit 1; }
           done
 
+  # The Mac app is built in parts that run at the same time (platform/apple/build_macos.sh -p): "Mac" builds the app's
+  # programs for both processors, "Mac game module" the game modules, one job for each processor, and "Mac app" packs
+  # Nebula.app from what they left and runs the app's checks. All four are of the class must (tools/gate/github_jobs.tsv).
   macos:
     name: Mac
     runs-on: macos-15
@@ -404,7 +407,7 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           name: macos
-          size: 1536M
+          size: 1024M
       - name: Build tools
         run: |
           echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
@@ -447,11 +450,32 @@ jobs:
           key: ${{ steps.libcxx-cache.outputs.cache-primary-key }}
       - name: Dependencies
         run: sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
-      - name: Build Nebula.app
+      # The mods importer's zlib, xz and libarchive are built while CMake configures (cmake/archive_deps.cmake): their
+      # installed folders are kept, under a key of the runner's image, the compiler and the files that decide how they
+      # are built. A folder that holds them is not built again.
+      - name: The importer's archive libraries' key
+        id: archive-key
         run: |
-          mkdir -p "$RUNNER_TEMP/shipped"
-          cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
-          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped"
+          echo "key=archive-deps-macos-$ImageOS-$ImageVersion-llvm$LLVM_VERSION-${{ hashFiles('third_party/archive/**', 'cmake/*.cmake', 'platform/apple/CMakeLists.txt', 'platform/apple/toolchain.cmake', 'platform/apple/build_macos.sh', 'platform/apple/build_libcxx.sh') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the importer's archive libraries
+        id: archive-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/nebula-work/macos-arm64/host/archive-deps
+            ~/nebula-work/macos-x86_64/host/archive-deps
+          key: ${{ steps.archive-key.outputs.key }}
+      # The app's programs, arm64 first: its build makes the shader tools and the shaders the other one takes.
+      - name: Build Nebula.app
+        run: sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -p programs
+      - name: Save the importer's archive libraries
+        if: steps.archive-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/nebula-work/macos-arm64/host/archive-deps
+            ~/nebula-work/macos-x86_64/host/archive-deps
+          key: ${{ steps.archive-key.outputs.key }}
       - name: The compiler cache's hits and misses
         if: always() && steps.cache.outputs.key != ''
         shell: bash
@@ -462,6 +486,116 @@ jobs:
         with:
           path: ${{ runner.temp }}/sccache
           key: ${{ steps.cache.outputs.key }}
+      # Every file the app takes from this job is named: one that was not built fails here.
+      - name: Pack the programs and the shaders
+        run: |
+          tar -C "$WORK" -cf "$RUNNER_TEMP/mac-programs.tar" \
+            macos-arm64/host/Nebula macos-x86_64/host/Nebula \
+            macos-arm64/host/generated/programs_2_4.metallib macos-arm64/host/generated/programs_3_0.metallib \
+            macos-arm64/host/generated/utility.metallib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-programs
+          path: ${{ runner.temp }}/mac-programs.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-game:
+    name: Mac game module (${{ matrix.arch }})
+    runs-on: macos-15
+    timeout-minutes: 300
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          name: macos-game-${{ matrix.arch }}
+          size: 1024M
+      - name: Build tools
+        run: |
+          echo "TOOLS=$HOME/nebula-tools" >> "$GITHUB_ENV"
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
+          brew install ninja
+          llvm="$HOME/nebula-tools/toolchain/llvm"
+          mkdir -p "$llvm"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm.tar.xz" -C "$llvm" --strip-components=1
+          rm "$RUNNER_TEMP/llvm.tar.xz"
+          test "$("$llvm/bin/llvm-config" --version)" = "$LLVM_VERSION"
+          # The row generator's libclang (native/CMakeLists.txt: a cross build looks under LLVM_ROOT).
+          echo "LLVM_ROOT=$llvm" >> "$GITHUB_ENV"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Restore libc++
+        id: libcxx-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/nebula-tools/toolchain/libcxx
+          key: libcxx-macos-universal-${{ env.LLVM_VERSION }}-${{ hashFiles('platform/apple/build_libcxx.sh') }}
+      - name: Build libc++
+        if: steps.libcxx-cache.outputs.cache-hit != 'true'
+        run: |
+          src="$RUNNER_TEMP/llvm-src"
+          mkdir -p "$src"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/llvm-project.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/llvm-project-$LLVM_VERSION.src.tar.xz"
+          tar -xJf "$RUNNER_TEMP/llvm-project.tar.xz" -C "$src" --strip-components 1
+          # One for each processor of the universal app (Intel and Apple silicon).
+          for arch in arm64 x86_64; do
+            sh platform/apple/build_libcxx.sh "$src" "$TOOLS/toolchain/llvm" "$TOOLS/toolchain/libcxx" macos "$arch"
+            rm -rf "$TOOLS/toolchain/libcxx/build-macos-$arch"
+          done
+      - name: Build the game modules
+        run: sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "${{ matrix.arch }}" -p game
+      - name: The compiler cache's hits and misses
+        if: always() && steps.cache.outputs.key != ''
+        shell: bash
+        run: sccache --show-stats
+      - name: Save the compiler cache
+        if: always() && steps.cache.outputs.key != '' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.cache.outputs.key }}
+      - name: Pack the game modules
+        run: |
+          tar -C "$WORK" -cf "$RUNNER_TEMP/mac-game-${{ matrix.arch }}.tar" \
+            "macos-${{ matrix.arch }}/game/libsmg_game.dylib" "macos-${{ matrix.arch }}/game/libsmg_game_plain.dylib"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-game-${{ matrix.arch }}
+          path: ${{ runner.temp }}/mac-game-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-app:
+    name: Mac app
+    needs: [macos, macos-game]
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mac-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/mac-parts
+      - name: Pack Nebula.app
+        run: |
+          echo "WORK=$HOME/nebula-work" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/nebula-work" "$RUNNER_TEMP/shipped"
+          for part in programs game-arm64 game-x86_64; do
+            tar -C "$HOME/nebula-work" -xf "$RUNNER_TEMP/mac-parts/mac-$part.tar"
+          done
+          cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
+          sh platform/apple/build_macos.sh -t "$HOME/nebula-tools" -w "$HOME/nebula-work" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped" -p app
       # The renderer's own shaders come from the app's utility.metallib (P-065): its start takes every one from there and
       # compiles none from its text (utility_library_mtl.mm logs each such compile and the count).
       - name: Start check (Metal)

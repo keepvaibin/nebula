@@ -18,6 +18,9 @@ Linux	must
 Linux unit tests	must
 Linux sanitizers (address,undefined)	must
 Linux sanitizers (thread)	must
+Mac app	must
+Mac game module (arm64)	must
+Mac game module (x86_64)	must
 Rust tests (ubuntu-24.04)	must
 Rust tests (windows-2022)	must
 Android (arm64-v8a)	nightly
