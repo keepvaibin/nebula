@@ -8,6 +8,7 @@
 #include "Game/Ui/ResFont.hpp"
 #include "Game/Ui/WideTextWriter.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <cstdio>
 
 extern "C" {
@@ -77,6 +78,8 @@ namespace Ui {
         mTextBuf = 0;
         mTextBufBytes = 0;
         mTextLen = 0;
+        mRuns = nullptr;
+        mRunsView = TextRuns{nullptr, 0, nullptr, nullptr, nullptr};
         mpFont = 0;
         mFontSize = Size(0, 0);
         SetTextPositionH(1);
@@ -94,6 +97,7 @@ namespace Ui {
     TextBox::~TextBox() {
         SetFont(nullptr);
         FreeStringBuffer();
+        delete mRuns;
     }
 
     const Color8 TextBox::GetVtxColor(u32 idx) const {
@@ -146,7 +150,7 @@ namespace Ui {
         SetupTextColors(&writer);
 
         writer.SetCursor(textRect.left, textRect.top);
-        writer.Print(mTextBuf, mTextLen);
+        writer.PrintRuns(mRunsView, TextRunReader::begin(), TextRunReader::end(mRunsView));
     }
 
     void TextBox::SetupTextColors(WideTextWriter* pWriter) const {
@@ -171,7 +175,7 @@ namespace Ui {
         Rect textRect = GetTextDrawRect(&writer);
 
         writer.SetCursor(textRect.left, textRect.top);
-        writer.Print(mTextBuf, mTextLen);
+        writer.PrintRuns(mRunsView, TextRunReader::begin(), TextRunReader::end(mRunsView));
     }
 
     u32 TextBox::GetStringBufferLength() const {
@@ -231,7 +235,28 @@ namespace Ui {
         mTextLen = pos + chars;
         mTextBuf[mTextLen] = u'\0';
 
+        // The whole text read once into runs (a text set past pos joins what was there).
+        if (mRuns == nullptr) {
+            mRuns = new (NebulaArena::findFromRoot(this), 0) TextRunBuffer();
+        }
+        mRuns->clear();
+        mRuns->addInText(mTextBuf, mTextLen);
+        UpdateTextRuns();
+
         return chars;
+    }
+
+    u32 TextBox::SetMessage(const char16_t* pText, u32 length, const TextRunBuffer& rRuns) {
+        const u32 chars = SetString(pText, 0, length);
+        if (chars == length && mRuns != nullptr) {
+            mRuns->assign(rRuns);
+            UpdateTextRuns();
+        }
+        return chars;
+    }
+
+    void TextBox::UpdateTextRuns() {
+        mRunsView = mRuns != nullptr ? mRuns->view() : TextRuns{nullptr, 0, nullptr, nullptr, nullptr};
     }
 
     void TextBox::SetFont(const Font* pFont) {
@@ -260,7 +285,7 @@ namespace Ui {
         }
         SetupTextWriter(pWriter, isNumber);
 
-        pWriter->CalcStringRect(&rect, mTextBuf, mTextLen);
+        pWriter->CalcRunsRect(&rect, mRunsView, TextRunReader::begin(), TextRunReader::end(mRunsView));
 
         return PlaceTextRect(rect);
     }
