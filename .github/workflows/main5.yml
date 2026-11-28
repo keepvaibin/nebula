@@ -438,7 +438,7 @@ jobs:
     name: Linux package
     if: false
     needs: [release, lumakit, ffx-shaders]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.ffx-shaders.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
+    # if: ${{ !cancelled() && needs.release.result == 'success' && needs.ffx-shaders.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
