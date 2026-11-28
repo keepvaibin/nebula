@@ -119,6 +119,11 @@ public:
     [[nodiscard]] std::int64_t take_deep_ns() noexcept { return take(deep_ns_); }
     // The most a late present missed its slot by since the last call.
     [[nodiscard]] std::int64_t take_late_max() noexcept { return take(late_max_); }
+    // The ready-time figure the arbiter reads (G10.6, frame_schedule.h FrameSchedule::judge_window): the share of the last
+    // whole window's presents whose need was past kTightShare of the depth in effect (0 before a window ended). Above
+    // FrameSchedule::kTightPictures the window's ninetieth percentile of the ready times used more than three quarters of the room.
+    static constexpr double kTightShare = 0.75;
+    [[nodiscard]] double ready_tight() const noexcept { return tight_share_; }
 
 private:
     template <class T>
@@ -140,6 +145,9 @@ private:
     unsigned window_needs_ = 0;    // the needs the window holds, and its two largest
     std::int64_t need_top_ = 0;
     std::int64_t need_second_ = 0;
+    unsigned window_counted_ = 0;  // the window's needs read against a depth, and those past kTightShare of it
+    unsigned window_tight_ = 0;
+    double tight_share_ = 0.0;
     std::array<std::int64_t, kRecentWindows> recent_{};  // the last windows' figures (0: none)
     std::size_t recent_next_ = 0;
     std::int64_t load_now_ = 0;                          // the worst figure of the load in progress
@@ -207,6 +215,8 @@ public:
     [[nodiscard]] unsigned take_steps_in_play() noexcept { return depth_.take_steps_in_play(); }
     [[nodiscard]] unsigned take_quiet_late() noexcept { return depth_.take_quiet_late(); }
     [[nodiscard]] std::int64_t take_deep_ns() noexcept { return depth_.take_deep_ns(); }
+    // The ready-time figure (PresentDepth::ready_tight).
+    [[nodiscard]] double ready_tight() const noexcept { return depth_.ready_tight(); }
 
 private:
     PresentDepth depth_;  // two frame periods at the first present

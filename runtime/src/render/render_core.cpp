@@ -817,6 +817,22 @@ double RenderCore::ScheduleView::thermal_headroom() const {
     return ::galaxy::host::thermal_headroom();
 }
 
+double RenderCore::ScheduleView::thermal_ahead() const {
+    return ::galaxy::host::thermal_headroom_ahead();
+}
+
+double RenderCore::ScheduleView::thermal_light() const {
+    return ::galaxy::host::thermal_light_headroom();
+}
+
+bool RenderCore::ScheduleView::ready_tight(double& share) const {
+    return core_.renderer_.ready_tight(share);
+}
+
+bool RenderCore::ScheduleView::late_arbiter() const {
+    return ::galaxy::diagnosing(::galaxy::kDiagnoseArbiterLate);
+}
+
 bool RenderCore::ScheduleView::old_governors() const {
     return ::galaxy::diagnosing(::galaxy::kDiagnoseOldGovernors);
 }
@@ -901,6 +917,25 @@ void plant_pace_fault() {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     g_pace_fault_due_qpc = galaxy::qpc_now() + 2 * galaxy::qpc_frequency();
+}
+
+// The planted GPU ramp (--diagnostics gpu-ramp, G10.6's proofs): each picture costs the render thread more, from nothing
+// to kGpuRampMostMs at the whole render size over kGpuRampSeconds, then from nothing again; the cost is the resolution's
+// area times that, so a lower resolution answers it as it answers a heavier scene. A spin, not a sleep: a sleep's wake
+// is the timer's, not the cost asked. Render thread only.
+std::int64_t g_gpu_ramp_from_qpc = 0;
+
+void plant_gpu_ramp() {
+    const std::int64_t frequency = galaxy::qpc_frequency();
+    const std::int64_t now = galaxy::qpc_now();
+    if (g_gpu_ramp_from_qpc == 0) g_gpu_ramp_from_qpc = now;
+    const double seconds = static_cast<double>(now - g_gpu_ramp_from_qpc) / static_cast<double>(frequency);
+    const double share = std::fmod(seconds, ::galaxy::kGpuRampSeconds) / ::galaxy::kGpuRampSeconds;
+    const double side = static_cast<double>(std::min(g_resolution_sixteenths.load(std::memory_order_relaxed), 16u)) / 16.0;
+    const double cost_ms = ::galaxy::kGpuRampMostMs * share * side * side;
+    const std::int64_t until = now + static_cast<std::int64_t>(cost_ms * static_cast<double>(frequency) / 1000.0);
+    while (galaxy::qpc_now() < until) {
+    }
 }
 
 }  // namespace
@@ -1098,6 +1133,9 @@ void RenderCore::report_interp_stats() {
 }
 
 bool RenderCore::render_generated_frame(float t) {
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuRamp)) {
+        plant_gpu_ramp();
+    }
     ListEntry& entry = *interp_entry_;
     walk_frame(entry, interp_walk_time(entry, t, true), true);
     note_interp_walked(entry, t);

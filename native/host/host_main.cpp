@@ -5972,7 +5972,7 @@ void read_launch_args(int argc, char** argv) {
             args.software_device = argv[i + 1][0] == '1';
         } else if (key == "--diagnostics") {
             std::string_view unknown;
-            unsigned what = 0u;
+            std::uint64_t what = 0u;
             if (!galaxy::diagnostics_from_text(argv[i + 1], what, args.hint_share, unknown)) {
                 die("--diagnostics: %.*s is not a diagnostic's name or a value it takes (docs/using-nebula/diagnostics.md)", static_cast<int>(unknown.size()), unknown.data());
             }
