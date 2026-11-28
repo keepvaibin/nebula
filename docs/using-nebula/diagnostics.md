@@ -48,6 +48,9 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `telemetry` | Frame counts in shared memory each second, for `tools/telemetry`. |
 | `thread-cpu` | Each thread's CPU time and context switches, each second. |
 | `timeline` | The frame pipeline's events, written at exit to `timeline-PROCESS-ID.bin`, or to the file `--timeline` names. `tools/perf/timeline_digest.py` reads it. |
+| `vote-always` | A test of pacing on Android: at the game's own rates (60 and under) the game's request for the display's rate asks the system to switch at once, not only where it can switch without a visible change. For a before and after measure. Records nothing. |
+| `vote-default` | A test of pacing on Android: at the game's own rates the request for the display's rate is marked as a game's, not as a fixed source such as a video. For a before and after measure. Records nothing. |
+| `vote-late` | A test of the pace checks on Android, not a setting: the request for the display's rate is made 3 seconds after the start, not before the first picture; the tablet's rows of the first seconds must refuse it. |
 
 ## Sets
 

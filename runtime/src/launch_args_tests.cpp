@@ -49,7 +49,7 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (((kDiagnoseQueuePast << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
+    ok &= expect(every == (((kDiagnoseVoteLate << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");
@@ -90,6 +90,16 @@ int main() {
                  "none of the three is on by default");
     ok &= expect(sizeof(LaunchArgs{}.diagnostics) * 8u == 64u && sizeof(DiagnosticName{}.what) * 8u == 64u,
                  "the bits are sixty-four wide where they are kept");
+    // G10.8's vote variants (Android) and its planted late vote, past bit 31.
+    ok &= expect(parses("vote-default", kDiagnoseVoteDefault) && parses("vote-always", kDiagnoseVoteAlways) &&
+                     parses("vote-late", kDiagnoseVoteLate),
+                 "the three votes have their names");
+    ok &= expect(parses("vote-default,vote-always,timeline", kDiagnoseVoteDefault | kDiagnoseVoteAlways | kDiagnoseTimeline),
+                 "two votes beside a name");
+    ok &= expect(kDiagnoseVoteLate == (std::uint64_t{1} << 32u) && parses("vote-late", std::uint64_t{1} << 32u),
+                 "the bit past 32 is kept whole");
+    ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseVoteDefault | kDiagnoseVoteAlways | kDiagnoseVoteLate)) == 0u,
+                 "no vote variant is on by default");
     ok &= expect(parses("constants-watch", kDiagnoseConstantsWatch), "the constants watch has its name");
     ok &= expect(parses("slot-spin", kDiagnoseSlotSpin), "the slot spin has its name");
     std::cout << (ok ? "launch args tests passed\n" : "launch args tests failed\n");
