@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 13:46. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 13:49. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 43 of 160 (27%).
 
@@ -479,12 +479,13 @@ Nothing is blocked.
 
 ## Tool faults
 
-36 tool faults recorded.
+37 tool faults recorded.
 
 The last 20:
 
 | When | Step | Test | What happened | What the agent could not do |
 | --- | --- | --- | --- | --- |
+| 2026-11-28 13:49 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 44, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 43776 2026-11-28 13:44:04 since 1795901974 pid 4377 | - |
 | 2026-11-28 12:47 | mend/M-016 | gate.py | run 1 on mend/M-016: repo,tools (830c532d1) | - |
 | 2026-11-28 10:22 | G7.2 | vulkan | approved on NVIDIA GeForce RTX 5090 driver 610.88.0; these runs: NVIDIA GeForce RTX 5090 driver 610.88.0, unknown driver | - |
 | 2026-11-28 10:22 | G7.2 | d3d12 | approved on NVIDIA GeForce RTX 5090 driver 32.0.16.1088; these runs: NVIDIA GeForce RTX 5090 driver 32.0.16.1088, unknown driver | - |
@@ -504,4 +505,3 @@ The last 20:
 | 2026-11-28 08:00 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
-| 2026-11-27 17:01 | - | (by hand) | G10.4m, 11-27: frametimeline.py's --latency reads (the capture's loop in tools/gate/frametimeline.py Capture, 128 frames each, every second at 120 Hz) lose pictures when the PC is busy: with an Android build running beside, 3 runs read 41% to 57% of the pictures the game counted (clean 87% to 97%), so the rows read gaps as seams and the figure of such a run is not the build's; G10.4m plays a run again when frames/displayed is under 0.85 at 120 Hz or 0.78 at 60 Hz (g104m_check.py) and does not change the loop | - |
