@@ -9,6 +9,7 @@
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
 #include <cstdio>
 #include <Game/Ui/Layout.hpp>
@@ -73,6 +74,12 @@ namespace NebulaUi {
         }
     }
 
+    void setText(TextBox* pText, const TextRuns& rText) {
+        if (pText != nullptr) {
+            LayoutCoreUtil::setTextBoxRuns(pText, rText);
+        }
+    }
+
     void setTextSize(TextBox* pText, f32 size) {
         pText->SetFontSize(Ui::Size(size * cFontAspect, size));
         pText->mCharSpace = size * cCharSpace;
@@ -127,68 +134,66 @@ namespace NebulaUi {
 
     // `pSource` broken into lines at its spaces so that none runs wider than `limit`: the text writer alone breaks
     // anywhere, mid-word. A word wider than a line, and text written without spaces (Japanese, Chinese), keep the
-    // writer's breaks.
-    // A unit of text: one character, or a whole tag (0x1A, then its size in bytes in the next unit's low byte; its
-    // parameters may be zero).
-    s32 unitLength(const char16_t* p) {
-        if (*p == 0x1A && p[1] != 0) {
-            const s32 units = (p[1] & 0xFF) / 2;
-            return units > 0 ? units : 1;
+    // writer's breaks. The text is read into runs once (P-215): a word's tags are its records, bounded by the text's end.
+    void wrapWordRuns(TextRunBuffer* pOut, const TextRuns& rText, f32 limit, f32 (*pLineWidth)(void* pUser, const TextRuns& rLine),
+                      void* pUser) {
+        // The result holds the source's items, one break in place of each run of spaces; a line holds a word more.
+        TextRunBuffer& out = *pOut;
+        out.clear();
+        TextRunBuffer current;  // the result's last line
+        TextRunBuffer line;
+        TextRunReader reader(rText, TextRunReader::end(rText));
+        u16 code = 0;
+        const MessageTagRecord* pTag = nullptr;
+        TextRunPos at = reader.GetPos();  // the place before item
+        TextRunReader::Item item = reader.Next(&code, &pTag);
+        while (item != TextRunReader::Item_End) {
+            const TextRunPos wordBegin = at;
+            while (item != TextRunReader::Item_End && !(item == TextRunReader::Item_Char && code == u' ')) {
+                at = reader.GetPos();
+                item = reader.Next(&code, &pTag);
+            }
+            const TextRunPos wordEnd = at;
+            // The line so far with the word added.
+            const bool started = current.view().mRunNum != 0;
+            line.assign(current);
+            if (started) {
+                line.addCode(u' ');
+            }
+            line.addRuns(rText, wordBegin, wordEnd);
+            if (pLineWidth(pUser, line.view()) > limit && started) {
+                out.addCode(u'\n');
+                current.clear();
+            } else if (started) {
+                out.addCode(u' ');
+                current.addCode(u' ');
+            }
+            out.addRuns(rText, wordBegin, wordEnd);
+            current.addRuns(rText, wordBegin, wordEnd);
+            while (item == TextRunReader::Item_Char && code == u' ') {
+                at = reader.GetPos();
+                item = reader.Next(&code, &pTag);
+            }
         }
-        return 1;
     }
 
-    void wrapWords(TextBox* pText, const char16_t* pSource, f32 limit, f32* pWidth, f32* pHeight) {
-        // The result holds the source's units, one break in place of each run of spaces; a line holds a word more.
-        const s32 sourceLength = static_cast< s32 >(MR::textLength(pSource));
-        const u32 room = static_cast< u32 >(sourceLength) + 3;
-        MR::Text16 outText;
-        MR::Text16 lineText;
-        char16_t* const out = outText.room(room);
-        char16_t* const line = lineText.room(room);
-        s32 length = 0;
-        s32 lineStart = 0;
-        s32 i = 0;
-        while (pSource[i] != 0) {
-            s32 end = i;
-            while (pSource[end] != 0 && pSource[end] != u' ') {
-                end += unitLength(&pSource[end]);
-            }
-            // A tag longer than the text left (a mod's text) ends at the text's end.
-            if (end > sourceLength) {
-                end = sourceLength;
-            }
-            // The line so far with the word added.
-            s32 n = 0;
-            for (s32 k = lineStart; k < length; k++) {
-                line[n++] = out[k];
-            }
-            if (length > lineStart) {
-                line[n++] = u' ';
-            }
-            for (s32 k = i; k < end; k++) {
-                line[n++] = pSource[k];
-            }
-            line[n] = 0;
-            setText(pText, line);
+    namespace {
+        // A line's drawn width in the box (its text set, measured without a limit).
+        f32 boxLineWidth(void* pUser, const TextRuns& rLine) {
+            TextBox* const pText = static_cast< TextBox* >(pUser);
+            setText(pText, rLine);
             f32 width, height;
             measure(pText, 4000.0f, &width, &height);
-            if (width > limit && length > lineStart) {
-                out[length++] = u'\n';
-                lineStart = length;
-            } else if (length > lineStart) {
-                out[length++] = u' ';
-            }
-            for (s32 k = i; k < end; k++) {
-                out[length++] = pSource[k];
-            }
-            i = end;
-            while (pSource[i] == u' ') {
-                i++;
-            }
+            return width;
         }
-        out[length] = 0;
-        setText(pText, out);
+    }  // namespace
+
+    void wrapWords(TextBox* pText, const char16_t* pSource, f32 limit, f32* pWidth, f32* pHeight) {
+        TextRunBuffer source;
+        source.addInText(pSource, 0xFFFFFFFFu);
+        TextRunBuffer out;
+        wrapWordRuns(&out, source.view(), limit, boxLineWidth, pText);
+        setText(pText, out.view());
         measure(pText, limit, pWidth, pHeight);
     }
 

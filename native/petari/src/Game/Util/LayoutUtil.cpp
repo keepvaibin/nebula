@@ -195,6 +195,10 @@ void MR::setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, 
     executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetMessage(pMessage));
 }
 
+void MR::setTextBoxRunsRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText) {
+    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetRuns(rText));
+}
+
 void MR::setTextBoxFormatRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pFormat, ...) {
     MR::Text16 message;
     va_list list;

@@ -13,6 +13,8 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
+#include "Game/Util/MessageTag.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
 #include <cstring>
 #include <Game/Ui/Layout.hpp>
@@ -51,29 +53,12 @@ namespace {
     const s32 cHoldFrames = 270;
     const s32 cHoldFramesQueued = 180;  // when another one waits
 
-    // The game's message tags, as MessageData holds them natively: 0x1A, the tag's byte length and group as two
-    // bytes, the tag id, then 16-bit parameters (an 8-bit one in the high byte).
-    char16_t* addFontSizeTag(char16_t* pDst, u16 size) {
-        pDst[0] = 0x1A;
-        pDst[1] = static_cast< char16_t >(6 | (4 << 8));
-        pDst[2] = size;  // 0: three quarters, 1: the box's size
-        return pDst + 3;
-    }
-
-    char16_t* addColorTag(char16_t* pDst, u8 color) {
-        pDst[0] = 0x1A;
-        pDst[1] = static_cast< char16_t >(8 | (0xFF << 8));
-        pDst[2] = 0;
-        pDst[3] = static_cast< char16_t >(color << 8);  // the game's text colours: 0 white, 4 gold
-        return pDst + 4;
-    }
-
-    char16_t* addString(char16_t* pDst, const char16_t* pSrc) {
-        while (*pSrc != 0) {
-            *pDst++ = *pSrc++;
-        }
-        *pDst = 0;
-        return pDst;
+    // The game's size and colour tags as records: the size is the tag (0: three quarters, 1: the box's size), the colour
+    // the system group's tag 0 with the colour in its parameter's high byte (the game's text colours: 0 white, 4 gold).
+    void addSizeAndColor(TextRunBuffer& rText, u16 size, u8 color) {
+        rText.addTag(MessageTagGroup_FontSize, size, nullptr, 0);
+        const u16 param = static_cast< u16 >(color << 8);
+        rText.addTag(MessageTagGroup_System, 0, &param, 1);
     }
 
     Ui::TextBox* asTextBox(Ui::Pane* pPane) {
@@ -337,20 +322,21 @@ void NebulaAchievementToast::setIcon(const NebulaAchievementIcon* pIcon, f32* pW
     }
 }
 
+void NebulaAchievementToast::makeText(TextRunBuffer& rText, const char16_t* pHeading, const char16_t* pName) {
+    rText.clear();
+    addSizeAndColor(rText, 0, 4);
+    rText.addInText(pHeading, 0xFFFFFFFFu);
+    rText.addCode(u'\n');
+    addSizeAndColor(rText, 1, 0);
+    rText.addInText(pName, 0xFFFFFFFFu);
+}
+
 void NebulaAchievementToast::start(const char16_t* pName, const NebulaAchievementIcon* pIcon) {
-    // The heading and the name, each after its size and colour tags, with the line break between and the terminator.
     MR::Text16 heading;
-    const u32 headingLength = static_cast< u32 >(NebulaUi::getText(heading, "AchievementGet"));
-    MR::Text16 text;
-    char16_t* const pBegin = text.room(3 + 4 + headingLength + 1 + 3 + 4 + static_cast< u32 >(MR::textLength(pName)) + 1);
-    char16_t* pText = addFontSizeTag(pBegin, 0);
-    pText = addColorTag(pText, 4);
-    pText = addString(pText, heading.c_str());
-    pText = addString(pText, u"\n");
-    pText = addFontSizeTag(pText, 1);
-    pText = addColorTag(pText, 0);
-    addString(pText, pName);
-    MR::setTextBoxMessageRecursive(this, "ConfirmC", pBegin);
+    NebulaUi::getText(heading, "AchievementGet");
+    TextRunBuffer text;
+    makeText(text, heading.c_str(), pName);
+    MR::setTextBoxRunsRecursive(this, "ConfirmC", text.view());
 
     f32 textWidth, textHeight, iconWidth, iconHeight;
     setIcon(pIcon, &iconWidth, &iconHeight);

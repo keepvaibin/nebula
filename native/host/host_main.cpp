@@ -36,6 +36,7 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
+#include "message_text.h"
 #if defined(_WIN32)
 #include "crash_watch.h"
 #endif
@@ -2302,44 +2303,8 @@ void svc_game_stage(void*, const char* name) {
 // The Discord application Nebula's status shows under ("Super Mario Galaxy").
 constexpr const char* kDiscordClientId = "1562359210463727617";
 
-// The game's message text (UTF-16, its tags skipped: 0x1A, then the tag's size in bytes in the next unit's high byte)
-// as UTF-8.
-std::string message_utf8(const uint16_t* text) {
-    std::string out;
-    if (text == nullptr) return out;
-    for (size_t i = 0; i < 256u && text[i] != 0u; ++i) {
-        uint32_t c = text[i];
-        if (c == 0x1Au) {
-            const uint32_t units = (static_cast<uint32_t>(text[i + 1u]) >> 8u) / 2u;
-            if (units < 2u) break;
-            i += units - 1u;
-            continue;
-        }
-        if (c >= 0xD800u && c <= 0xDBFFu && text[i + 1u] >= 0xDC00u && text[i + 1u] <= 0xDFFFu) {
-            c = 0x10000u + ((c - 0xD800u) << 10u) + (text[i + 1u] - 0xDC00u);
-            ++i;
-        }
-        if (c < 0x20u) c = ' ';
-        if (c < 0x80u) {
-            out += static_cast<char>(c);
-        } else if (c < 0x800u) {
-            out += static_cast<char>(0xC0u | (c >> 6u));
-            out += static_cast<char>(0x80u | (c & 0x3Fu));
-        } else if (c < 0x10000u) {
-            out += static_cast<char>(0xE0u | (c >> 12u));
-            out += static_cast<char>(0x80u | ((c >> 6u) & 0x3Fu));
-            out += static_cast<char>(0x80u | (c & 0x3Fu));
-        } else {
-            out += static_cast<char>(0xF0u | (c >> 18u));
-            out += static_cast<char>(0x80u | ((c >> 12u) & 0x3Fu));
-            out += static_cast<char>(0x80u | ((c >> 6u) & 0x3Fu));
-            out += static_cast<char>(0x80u | (c & 0x3Fu));
-        }
-    }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
-    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
-    return out;
-}
+// The game's message text as UTF-8 (message_text.h).
+using galaxy::host::message_utf8;
 
 #if defined(NEBULA_HOST_RENDERER)
 std::atomic<bool> gInPlay{false};  // a file is in play on a stage (svc_presence)

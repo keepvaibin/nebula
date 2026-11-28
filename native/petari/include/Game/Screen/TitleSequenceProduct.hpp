@@ -4,6 +4,7 @@
 #include "Game/System/NerveExecutor.hpp"
 
 class NebulaPaneKit;
+class TextRunBuffer;
 class TriggerChecker;
 namespace Ui {
     class Pane;
@@ -12,6 +13,9 @@ namespace Ui {
 
 namespace TitleSequenceProductSub {
     class LogoLayout;
+    // The touch screen's prompt in runs: pText with its first square (U+25A0) the game's tag for A, the picture group's
+    // tag 0 (on Android, the title's "Press A or tap the screen").
+    void makeTapPrompt(TextRunBuffer& rPrompt, const char16_t* pText);
 };  // namespace TitleSequenceProductSub
 
 class TitleSequenceProduct : public NerveExecutor {

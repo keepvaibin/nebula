@@ -4,6 +4,7 @@
 
 class MessageEditorMessageTag;
 class TextRunBuffer;
+struct TextRuns;
 
 namespace MR {
     class Text16;
@@ -22,6 +23,8 @@ namespace ReplaceTagProcessor {
     // The same in runs: the replaced tags' texts as text runs (each read once into runs), the picture as its record;
     // every other tag as its record. No text is written in the form of version 1.
     void ReplaceRuns(TextRunBuffer* pDst, const char16_t* pSrc, RaceTimeText pRaceTime);
+    // The same of a text in runs (a screen's own, built with TextRunBuffer).
+    void ReplaceRuns(TextRunBuffer* pDst, const TextRuns& rSrc, RaceTimeText pRaceTime);
     // argCount is the number of arguments args holds; a tag naming a later one gives the empty text.
     u32 ReplaceArgs(char16_t* pDst, const char16_t* pSrc, va_list args, u32 argCount);
     u32 exePictureGroup(char16_t* pDst, const MessageEditorMessageTag& rTag);
