@@ -56,6 +56,14 @@ enum Diagnostic : std::uint64_t {
                                         // against the game's own fill (ModelData.cpp; R3.1's proof; not a setting)
     kDiagnoseArbiterLate = 1u << 26u,  // arbiter-late: the picture arbiter acts on late pictures and a headroom of 0.9
                                        // alone, as G2.5 wrote it (the fall-back beside G10.6's inputs before a miss)
+    // G10.7's variants of the swap chain's queue on Android (VK_GOOGLE_display_timing; G10.5m's A/B; not settings):
+    kDiagnoseImagesMin = std::uint64_t{1} << 27u,  // images-min: a FIFO swap chain asks the surface's minimum of images,
+                                                   // not the minimum and one
+    kDiagnoseQueueTwo = std::uint64_t{1} << 28u,   // queue-two: a present waits while two presents before it are still
+                                                   // waiting for the display, by their asked slots against Choreographer's
+                                                   // grid (PresentSlots::queued)
+    kDiagnoseQueuePast = std::uint64_t{1} << 29u,  // queue-past: the same bound by the platform's past timings, which come 5
+                                                   // or more pictures late (a planted fault the rows must refuse)
     kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
@@ -102,6 +110,9 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"material-rows", kDiagnoseMaterialRows},
     {"gpu-ramp", kDiagnoseGpuRamp},
     {"arbiter-late", kDiagnoseArbiterLate},
+    {"images-min", kDiagnoseImagesMin},
+    {"queue-two", kDiagnoseQueueTwo},
+    {"queue-past", kDiagnoseQueuePast},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

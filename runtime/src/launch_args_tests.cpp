@@ -49,7 +49,7 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (((kDiagnoseArbiterLate << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
+    ok &= expect(every == (((kDiagnoseQueuePast << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");
@@ -80,6 +80,16 @@ int main() {
     ok &= expect(parses("gpu-ramp,arbiter-late", kDiagnoseGpuRamp | kDiagnoseArbiterLate), "the ramp with the old arbiter");
     ok &= expect(LaunchArgs{}.diagnostics == 0u, "neither is on by default");
     ok &= expect(kGpuRampMostMs > 1000.0 / 60.0 && kGpuRampSeconds >= 10.0, "the ramp passes a game step, over seconds");
+    // G10.7's queue variants (Android's swap chain), each alone and together, off by default; the bits past 32 hold.
+    ok &= expect(parses("images-min", kDiagnoseImagesMin), "the least images has its name");
+    ok &= expect(parses("queue-two", kDiagnoseQueueTwo), "the queue of two has its name");
+    ok &= expect(parses("queue-past", kDiagnoseQueuePast), "the planted bound by past timings has its name");
+    ok &= expect(parses("images-min,queue-two,queue-past", kDiagnoseImagesMin | kDiagnoseQueueTwo | kDiagnoseQueuePast),
+                 "the three at once");
+    ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseImagesMin | kDiagnoseQueueTwo | kDiagnoseQueuePast)) == 0u,
+                 "none of the three is on by default");
+    ok &= expect(sizeof(LaunchArgs{}.diagnostics) * 8u == 64u && sizeof(DiagnosticName{}.what) * 8u == 64u,
+                 "the bits are sixty-four wide where they are kept");
     ok &= expect(parses("constants-watch", kDiagnoseConstantsWatch), "the constants watch has its name");
     ok &= expect(parses("slot-spin", kDiagnoseSlotSpin), "the slot spin has its name");
     std::cout << (ok ? "launch args tests passed\n" : "launch args tests failed\n");
