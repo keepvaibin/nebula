@@ -589,7 +589,7 @@ jobs:
     name: Mac app
     if: false
     needs: [release, lumakit]
-    if: ${{ !cancelled() && needs.release.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
+    # if: ${{ !cancelled() && needs.release.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 300
     env:
@@ -745,7 +745,7 @@ jobs:
     if: false
     needs: [release, macos]
     # The macos job itself ran (its own needs include the skipped lumakit job of a pre-release, which skips what follows it).
-    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    # if: ${{ !cancelled() && needs.macos.result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
