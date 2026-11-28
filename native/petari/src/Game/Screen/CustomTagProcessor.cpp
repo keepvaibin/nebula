@@ -13,6 +13,8 @@
 #include <Game/Ui/TextBox.hpp>
 #include <Game/Ui/TextWriterBase.hpp>
 #include "Game/Util/ByteView.hpp"
+#include "Game/Util/MessageTag.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 
 namespace {
     const f32 mRubyBaseLineOffset = 3.0f;
@@ -295,7 +297,7 @@ namespace Ui {
 }  // namespace Ui
 
 CustomTagProcessor::CustomTagProcessor(Ui::TextBox* textBox)
-    : mAlphaCtrl(), mPlayedSounds(), mColorMappingMin(::toColor8(textBox->GetMaterial()->GetStageColor(0))),
+    : mAlphaCtrl(), mPlayedSounds(), mSoundNum(0), mSoundIndex(0), mColorMappingMin(::toColor8(textBox->GetMaterial()->GetStageColor(0))),
       mColorMappingMax(::toColor8(textBox->GetMaterial()->GetStageColor(1))) {
     mRubyFontWidth = 0.5f * textBox->mFontSize.width;
     mRubyFontHeight = 0.5f * textBox->mFontSize.height;
@@ -335,6 +337,18 @@ CustomTagProcessor::Operation CustomTagProcessor::CalcRect(Ui::Rect* rect, u16 c
 
 void CustomTagProcessor::BeginPrint(const char16_t* pStr) {
     reset(pStr);
+}
+
+void CustomTagProcessor::BeginPrintRuns(const TextRuns* pText) {
+    // Only the box's own text starts the walk again (a string a tag writes in is printed by the same processor).
+    if (pText != &mTextBox->GetTextRuns()) {
+        return;
+    }
+
+    mSoundIndex = 0;
+    mColorIndex = 0;
+    mAlphaCtrl.mWaitTime = 0;
+    mAlphaCtrl.mCharIndex = 0;
 }
 
 bool CustomTagProcessor::NextCharAlpha(u8* pAlpha) {
@@ -395,7 +409,33 @@ void CustomTagProcessor::calcRestRect(const Ui::TextWriterBase< char16_t >& rWri
     rWriter.CalcStringRect(pRect, string, MR::getStringLengthWithMessageTag(string));
 }
 
+namespace {
+    // The box's run tags of a group that name argument `index` (their third and fourth parameter units, high first, as
+    // getParam32(1) reads them), up to four, each given to `set`.
+    template < class Set >
+    void setRunArgs(Ui::TextBox* pBox, u8 group, s32 index, Set set) {
+        TextRunBuffer* const pRuns = pBox->EditTextRuns();
+        if (pRuns == nullptr) {
+            return;
+        }
+        u32 found = 0;
+        for (u32 i = 0; i < pRuns->getTagNum() && found < 4; i++) {
+            const MessageTagRecord& rTag = pRuns->getTag(i);
+            if (rTag.mGroup != group || rTag.mParamNum < 4) {
+                continue;
+            }
+            const u16* const pParams = pRuns->getParams(i);
+            if ((static_cast< u32 >(pParams[2]) << 16 | pParams[3]) == static_cast< u32 >(index)) {
+                set(pRuns, i);
+                found++;
+            }
+        }
+        pBox->UpdateTextRuns();
+    }
+}  // namespace
+
 void CustomTagProcessor::setArgNumber(s32 number, s32 index) {
+    setRunArgs(mTextBox, MessageTagGroup_Number, index, [number](TextRunBuffer* pRuns, u32 tag) { writeBytes< s32 >(pRuns->getParams(tag), number); });
     for (s32 i = 0; i < 4; i++) {
         MessageEditorMessageTag tag = getReplaceTag(mTextBox->mTextBuf, 6, index, i);
         if (!tag.mMessage) {
@@ -407,6 +447,7 @@ void CustomTagProcessor::setArgNumber(s32 number, s32 index) {
 }
 
 void CustomTagProcessor::setArgString(const char16_t* string, s32 index) {
+    setRunArgs(mTextBox, MessageTagGroup_String, index, [string](TextRunBuffer* pRuns, u32 tag) { pRuns->setString(tag, string); });
     for (s32 i = 0; i < 4; i++) {
         MessageEditorMessageTag tag = getReplaceTag(mTextBox->mTextBuf, 7, index, i);
         if (!tag.mMessage) {
@@ -418,8 +459,13 @@ void CustomTagProcessor::setArgString(const char16_t* string, s32 index) {
 }
 
 void CustomTagProcessor::initAlpha(f32 speed, f32 interval, s32 startDelay, s32 endDelay) {
-    mAlphaCtrl.init(MR::countMessageChar(mTextBox->mTextBuf), speed, interval, startDelay, endDelay);
-    mPlayedSounds = 0;
+    mAlphaCtrl.init(static_cast< u32 >(MR::countRunsChar(mTextBox->GetTextRuns())), speed, interval, startDelay, endDelay);
+    const TextRunBuffer* const pRuns = mTextBox->EditTextRuns();
+    mSoundNum = pRuns != nullptr ? pRuns->countTags(MessageTagGroup_Sound) : 0;
+    bool* const pPlayed = mPlayedSounds.room(mSoundNum);
+    for (u32 i = 0; i < mSoundNum; i++) {
+        pPlayed[i] = false;
+    }
     mSoundIndex = 0;
     mColorIndex = 0;
 }
@@ -514,14 +560,17 @@ CustomTagProcessor::Operation CustomTagProcessor::exeSoundGroup(Ui::Rect* rect, 
         return OPERATION_NO_CHAR_SPACE;
     }
 
-    // Only the first eight sounds of a message are tracked (a ninth made no mask before either).
-    if (mSoundIndex >= 8) {
-        return OPERATION_NO_CHAR_SPACE;
+    // Each sound tag of the message has its entry (P-201); a walk that meets more than initAlpha counted (a text set
+    // after it) adds theirs, unplayed.
+    if (mSoundIndex >= mSoundNum) {
+        bool* const pPlayed = mPlayedSounds.room(mSoundIndex + 1);
+        for (u32 i = mSoundNum; i <= mSoundIndex; i++) {
+            pPlayed[i] = false;
+        }
+        mSoundNum = mSoundIndex + 1;
     }
 
-    u8 mask = 1 << mSoundIndex;
-
-    if (mask != static_cast< u8 >(mPlayedSounds & mask)) {
+    if (!mPlayedSounds[mSoundIndex]) {
         MR::FormattedName name;
         if (tag.isRuns()) {
             // The record's string: the parameters to their first 0.
@@ -533,7 +582,7 @@ CustomTagProcessor::Operation CustomTagProcessor::exeSoundGroup(Ui::Rect* rect, 
             MR::convertUTF16ToASCII(name.room(length), tag.getInText().getParamPtr(0), length);
         }
         MR::startSystemSE(name.c_str());
-        mPlayedSounds |= static_cast< u8 >(1 << mSoundIndex);
+        mPlayedSounds[mSoundIndex] = true;
     }
 
     mSoundIndex++;
@@ -816,4 +865,5 @@ CustomTagProcessor::Operation CustomTagProcessor::exeFontGroup(Ui::Rect* rect, c
 
 
 CustomTagProcessor::~CustomTagProcessor() {
+    delete[] mPlayedSounds.mItems;
 }

@@ -4,7 +4,9 @@
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/MemoryUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <cstdio>
 
 namespace ReplaceTagProcessor {
@@ -14,7 +16,9 @@ namespace ReplaceTagProcessor {
             u32 (*mFunction)(char16_t*, const MessageEditorMessageTag&);
         };
 
-        const GroupFunctionInfo sGroupFunctionTable[] = {{5, exeLocalizeGroup}, {9, exeRaceTimeGroup}, {3, exePictureGroup}, {0, nullptr}};
+        // The race time group (9) is Replace's own: its text is the caller's (RaceTimeText).
+        const GroupFunctionInfo sGroupFunctionTable[] = {{5, exeLocalizeGroup}, {3, exePictureGroup}, {0, nullptr}};
+        const u8 cGroupRaceTime = 9;
 
         const GroupFunctionInfo* findGroupFunctionInfo(int group) {
             for (const GroupFunctionInfo* pInfo = sGroupFunctionTable; pInfo->mFunction != nullptr; pInfo++) {
@@ -46,7 +50,7 @@ namespace ReplaceTagProcessor {
         }
     };  // namespace ImplArgs
 
-    u32 getReplaceRoom(const char16_t* pSrc) {
+    u32 getReplaceRoom(const char16_t* pSrc, RaceTimeText pRaceTime) {
         u32 room = 1;
         // A mod's galaxy that names no text for itself.
         for (; pSrc != nullptr && *pSrc != 0 && !MR::isMessageEditorNextTag(pSrc);) {
@@ -55,8 +59,8 @@ namespace ReplaceTagProcessor {
                 const u32 skip = tag.getSkipLength() + 1;
                 if (tag.getGroup() == 5) {
                     room += getLocalizeGroupRoom(tag);
-                } else if (tag.getGroup() == 9) {
-                    room += getRaceTimeGroupRoom(tag);
+                } else if (tag.getGroup() == Impl::cGroupRaceTime) {
+                    room += getRaceTimeGroupRoom(tag, pRaceTime);
                 } else {
                     room += skip;
                 }
@@ -71,7 +75,7 @@ namespace ReplaceTagProcessor {
         return room;
     }
 
-    u32 Replace(char16_t* pDst, const char16_t* pSrc) {
+    u32 Replace(char16_t* pDst, const char16_t* pSrc, RaceTimeText pRaceTime) {
         char16_t* pStart = pDst;
         // A mod's galaxy that names no text for itself.
         if (pSrc == nullptr) {
@@ -87,7 +91,9 @@ namespace ReplaceTagProcessor {
             if (*pSrc == 0x1A) {
                 MessageEditorMessageTag tag(pSrc + 1);
                 const Impl::GroupFunctionInfo* pInfo = Impl::findGroupFunctionInfo(tag.getGroup());
-                if (pInfo != nullptr) {
+                if (tag.getGroup() == Impl::cGroupRaceTime) {
+                    pDst += exeRaceTimeGroup(pDst, tag, pRaceTime);
+                } else if (pInfo != nullptr) {
                     pDst += pInfo->mFunction(pDst, tag);
                 } else {
                     MR::copyMemory(pDst, pSrc, (tag.getSkipLength() + 1) * sizeof(char16_t));
@@ -104,6 +110,45 @@ namespace ReplaceTagProcessor {
 
         *pDst = *pSrc;
         return pDst - pStart;
+    }
+
+    void ReplaceRuns(TextRunBuffer* pDst, const char16_t* pSrc, RaceTimeText pRaceTime) {
+        pDst->clear();
+        // A mod's galaxy that names no text for itself.
+        if (pSrc == nullptr) {
+            return;
+        }
+        const char16_t* const pEnd = pSrc + MR::inTextLength(pSrc, 0xFFFFFFFFu);
+        for (const char16_t* pAt = pSrc; pAt < pEnd && !MR::isMessageEditorNextTag(pAt);) {
+            if (*pAt != cMessageTagEscape) {
+                const char16_t* const pChars = pAt;
+                while (pAt < pEnd && *pAt != cMessageTagEscape) {
+                    pAt++;
+                }
+                pDst->addUnits(pChars, static_cast< u32 >(pAt - pChars));
+                continue;
+            }
+            const InTextTag tag = MR::readInTextTag(pAt, pEnd);
+            MR::Text16 text;
+            if (tag.mGroup == MessageTagGroup_Localize) {
+                const u8 param = tag.mParamNum != 0 ? static_cast< u8 >(tag.mParams[0] >> 8) : 0;
+                const u32 units = exeLocalizeTag(text.room(getLocalizeTagRoom(tag.mTag, param)), tag.mTag, param);
+                pDst->addInText(text.c_str(), units);
+            } else if (tag.mGroup == Impl::cGroupRaceTime) {
+                const char16_t* const pTime = pRaceTime(text, tag.mTag);
+                pDst->addInText(pTime, MR::textLength(pTime));
+            } else if (tag.mGroup == MessageTagGroup_Picture) {
+                // exePictureGroup: the tag alone, its parameters dropped; the player's icon is Mario's or Luigi's.
+                u16 picture = tag.mTag;
+                if (static_cast< char16_t >(tag.mTag + 0x30) == 0x5B) {
+                    picture = MR::isPlayerLuigi() ? 0x1C : 0x12;
+                }
+                pDst->addTag(tag.mGroup, picture, nullptr, 0);
+            } else {
+                pDst->addTag(tag.mGroup, tag.mTag, tag.mParams, tag.mParamNum);
+            }
+            pAt += tag.mUnits;
+        }
     }
 
     u32 ReplaceArgs(char16_t* pDst, const char16_t* pSrc, va_list args, u32 argCount) {
@@ -276,22 +321,20 @@ namespace ReplaceTagProcessor {
         return length;
     }
 
-    namespace {
-        // Tag 5 is the race being run, any other the best time of the race it numbers.
-        const char16_t* makeRaceTime(MR::Text16& rText, const MessageEditorMessageTag& rTag) {
-            return rTag.getTag() == 5 ? MR::makeRaceCurrentTimeString(rText) : MR::makeRaceBestTimeString(rText, rTag.getTag());
-        }
-    }  // namespace
+    // Tag 5 is the race being run, any other the best time of the race it numbers.
+    const char16_t* makeRaceTimeText(MR::Text16& rText, int tag) {
+        return tag == 5 ? MR::makeRaceCurrentTimeString(rText) : MR::makeRaceBestTimeString(rText, tag);
+    }
 
-    u32 getRaceTimeGroupRoom(const MessageEditorMessageTag& rTag) {
+    u32 getRaceTimeGroupRoom(const MessageEditorMessageTag& rTag, RaceTimeText pRaceTime) {
         MR::Text16 text;
-        return stringUnits(makeRaceTime(text, rTag));
+        return stringUnits(pRaceTime(text, rTag.getTag()));
     }
 
     // The whole time, however the language writes it.
-    u32 exeRaceTimeGroup(char16_t* pDst, const MessageEditorMessageTag& rTag) {
+    u32 exeRaceTimeGroup(char16_t* pDst, const MessageEditorMessageTag& rTag, RaceTimeText pRaceTime) {
         MR::Text16 text;
-        const char16_t* pTime = makeRaceTime(text, rTag);
+        const char16_t* pTime = pRaceTime(text, rTag.getTag());
         const u32 units = stringUnits(pTime);
         for (u32 i = 0; i < units; i++) {
             pDst[i] = pTime[i];

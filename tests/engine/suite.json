@@ -28,6 +28,7 @@
     "save-slow-exit-again",
     "text-layout",
     "text-layout-pal",
-    "text-layout-jp"
+    "text-layout-jp",
+    "message-sound-tags"
   ]
 }

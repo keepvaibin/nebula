@@ -1,0 +1,34 @@
+{
+  "harness": 1,
+  "name": "message-sound-tags",
+  "about": "A message with ten sound tags in the talk balloon's text box, walked once by the step's sound pass, plays every one of them: each sound tag has its entry in a list sized to the message (P-201; the u8 mask played only the first eight). MR::checkSoundTags, Game/Screen/TextLayoutCheck.cpp; G7.2b's proof.",
+  "disc": "RMGE01",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::checkSoundTags",
+      "signature": "u32()",
+      "args": [],
+      "fact": "sound.missed"
+    },
+    {
+      "at": 90,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "sound.missed",
+      "is": 0
+    },
+    {
+      "log": "sound tags: 10 of 10 played \\(10 counted\\)",
+      "times": 1
+    }
+  ]
+}

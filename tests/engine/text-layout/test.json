@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "text-layout",
-  "about": "Every message of every language of the US disc, page by page, lays out in the talk balloon's text box glyph for glyph the same from its runs (NMSG version 2) as from the text of version 1: each glyph's character, font, place, scale and colours, each page's rectangle and width (MR::checkTextLayout, Game/Screen/TextLayoutCheck.cpp; G7.2's proof 1).",
+  "about": "Every message of every language of the US disc, page by page, lays out in the talk balloon's text box glyph for glyph the same from its runs (NMSG version 2) as from the text of version 1: each glyph's character, font, place, scale and colours, each page's rectangle and width; and each message read into runs by the game (TextRunBuffer) gives the cook's runs, and its first page replaced as a text box takes it (ReplaceRuns) lays out as Replace's text does (MR::checkTextLayout, Game/Screen/TextLayoutCheck.cpp; G7.2's proof 1, G7.2b's).",
   "stage": {
     "name": "EggStarGalaxy",
     "scenario": 1
