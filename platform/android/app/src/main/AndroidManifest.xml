@@ -66,6 +66,11 @@
         <!-- Profilers (simpleperf, Android Studio) may sample a release build over adb: the shell user only. -->
         <profileable android:shell="true" />
 
+        <!-- Android's game modes, answered by the game (res/xml/game_mode_config.xml, GameActivity). -->
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
+
         <!-- The launcher: setup, play, settings. Standard launch mode: the app's icon brings back a running game
              rather than clearing it. -->
         <activity

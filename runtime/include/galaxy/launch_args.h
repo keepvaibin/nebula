@@ -69,6 +69,11 @@ enum Diagnostic : std::uint64_t {
     kDiagnoseVoteAlways = std::uint64_t{1} << 31u,   // vote-always: the vote switches ALWAYS, not ONLY_IF_SEAMLESS
     kDiagnoseVoteLate = std::uint64_t{1} << 32u,     // vote-late: the vote waits 3 s, past the first windows (the old
                                                      // time: a planted fault the first-window rows must refuse)
+    // G10.9 on Android (G10.5m's A/B; not settings):
+    kDiagnoseSustained = std::uint64_t{1} << 33u,       // sustained-performance: the window asks for sustained clocks
+                                                        // where the device reports support
+    kDiagnoseBatteryIgnored = std::uint64_t{1} << 34u,  // battery-ignored: the game mode is read but battery's ceiling is
+                                                        // not taken (a planted fault the ceiling test and the run refuse)
     kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
@@ -121,6 +126,8 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"vote-default", kDiagnoseVoteDefault},
     {"vote-always", kDiagnoseVoteAlways},
     {"vote-late", kDiagnoseVoteLate},
+    {"sustained-performance", kDiagnoseSustained},
+    {"battery-ignored", kDiagnoseBatteryIgnored},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

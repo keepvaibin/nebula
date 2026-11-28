@@ -77,6 +77,12 @@ inline std::atomic<bool> g_variable_refresh{false};
 // What the display is, as far as it is known (a RefreshKind: the system's answer, else the presents' proof; 0 not known):
 // the first start's even frame rate reads it (render_config.h even_first_frame_rate).
 inline std::atomic<std::uint8_t> g_refresh_kind{0};
+// Android's game mode (GameManager.getGameMode: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom; -1 not
+// known or not Android), from the activity at start and on each change (G10.9); the picture arbiter maps it to a ceiling.
+inline std::atomic<int> g_game_mode{-1};
+// The largest share of the render size dynamic resolution may draw at, in sixteenths (16: the whole), the picture
+// arbiter's (FrameSchedule::resolution_ceiling); under 16 the share is held there even with dynamic resolution off.
+inline std::atomic<unsigned> g_resolution_ceiling{16u};
 // The picture interval (qpc ticks): FrameSchedule::slot_period() as the display model leaves it, written by the render
 // thread's schedule each time it sets it: the vblank grid's slot length (every n-th vblank), or one over the pacer's
 // rate where its own clock runs (a swap chain that tears, a variable refresh at the cap); 0 with no slot clock (no

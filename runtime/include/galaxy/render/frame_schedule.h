@@ -195,6 +195,12 @@ public:
     // The arbiter as G2.5 wrote it, acting on late pictures and on a headroom of 0.9 only (--diagnostics arbiter-late:
     // the fall-back beside G10.6's inputs, for the before measure).
     [[nodiscard]] virtual bool late_arbiter() const { return false; }
+    // Android's game mode (present_clock.h g_game_mode; -1 not known), and the planted fault that reads it but leaves
+    // battery's ceiling out (--diagnostics battery-ignored). G10.9.
+    [[nodiscard]] virtual int game_mode() const { return -1; }
+    [[nodiscard]] virtual bool battery_ignored() const { return false; }
+    // The arbiter's ceiling of the resolution's share, in sixteenths (16: none), for dynamic resolution.
+    virtual void set_resolution_ceiling(unsigned sixteenths) { (void)sixteenths; }
     // The old path beside the arbiter (--diagnostics old-governors): the GPU governor and the present rate's budget.
     [[nodiscard]] virtual bool old_governors() const { return false; }
 };
@@ -346,6 +352,17 @@ public:
     enum class Acted : std::uint8_t { None, Late, Hot, Tight, Warming };
     [[nodiscard]] Acted first_acted() const noexcept { return arbiter_.first; }
 
+    // G10.9: Android's game mode as the resolution's ceiling. Battery (GameManager.GAME_MODE_BATTERY) draws at most
+    // kBatteryCeiling sixteenths of each side (75%, about 56% of the pixels) for less power, whatever the GPU's time;
+    // standard, performance, custom and a mode not known draw up to the whole. No rate changes with it (no 30 Hz vote).
+    static constexpr int kGameModeBattery = 3;
+    static constexpr unsigned kBatteryCeiling = 12u;
+    [[nodiscard]] static constexpr unsigned resolution_ceiling(int game_mode, bool battery_ignored) noexcept {
+        return game_mode == kGameModeBattery && !battery_ignored ? kBatteryCeiling : 16u;
+    }
+    // The ceiling the arbiter last gave (16: none).
+    [[nodiscard]] unsigned ceiling() const noexcept { return ceiling_; }
+
 private:
     unsigned gpu_governor(double& rate, bool stopping, std::int64_t now);
     // The arbiter (FRAME-MODEL 2.16 target 5): the generated pictures a step and dynamic resolution's budget.
@@ -450,6 +467,7 @@ private:
         std::int64_t kept_since = 0;    // calm windows since; 0: none
     };
     Arbiter arbiter_{};
+    unsigned ceiling_ = 16u;  // the game mode's ceiling given to dynamic resolution (G10.9); kept across a restart
     bool old_path_ = false;
 
     // The GPU governor (the old path, --diagnostics old-governors).

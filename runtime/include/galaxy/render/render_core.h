@@ -417,6 +417,9 @@ private:
         [[nodiscard]] double thermal_light() const override;
         [[nodiscard]] bool ready_tight(double& share) const override;
         [[nodiscard]] bool late_arbiter() const override;
+        [[nodiscard]] int game_mode() const override;
+        [[nodiscard]] bool battery_ignored() const override;
+        void set_resolution_ceiling(unsigned sixteenths) override;
         [[nodiscard]] bool old_governors() const override;
 
     private:
