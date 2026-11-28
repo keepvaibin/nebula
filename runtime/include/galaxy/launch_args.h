@@ -64,6 +64,11 @@ enum Diagnostic : std::uint64_t {
                                                    // grid (PresentSlots::queued)
     kDiagnoseQueuePast = std::uint64_t{1} << 29u,  // queue-past: the same bound by the platform's past timings, which come 5
                                                    // or more pictures late (a planted fault the rows must refuse)
+    // G10.8's variants of the frame-rate vote for the game's own frames on Android (G10.5m's A/B; not settings):
+    kDiagnoseVoteDefault = std::uint64_t{1} << 30u,  // vote-default: the vote's compatibility is DEFAULT, not FIXED_SOURCE
+    kDiagnoseVoteAlways = std::uint64_t{1} << 31u,   // vote-always: the vote switches ALWAYS, not ONLY_IF_SEAMLESS
+    kDiagnoseVoteLate = std::uint64_t{1} << 32u,     // vote-late: the vote waits 3 s, past the first windows (the old
+                                                     // time: a planted fault the first-window rows must refuse)
     kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
@@ -113,6 +118,9 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"images-min", kDiagnoseImagesMin},
     {"queue-two", kDiagnoseQueueTwo},
     {"queue-past", kDiagnoseQueuePast},
+    {"vote-default", kDiagnoseVoteDefault},
+    {"vote-always", kDiagnoseVoteAlways},
+    {"vote-late", kDiagnoseVoteLate},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},
