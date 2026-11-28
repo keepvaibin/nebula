@@ -8,6 +8,7 @@
 #include "galaxy/game_step.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -569,7 +570,71 @@ void check_ready_time_proofs() {
     }
 }
 
+// G10.7 (queue-two): the next refresh on a grid, and the queue the asked slots hold. A game that runs ahead of the display
+// (each picture ready at once, each asking the refresh after the one before) fills the queue without the bound, and holds
+// it to kQueueBound with it; a game at 60 on a 120 Hz display at two refreshes' depth never waits.
+void check_queue() {
+    const std::int64_t vsync = std::llround(1e9 / 120.0);
+    const std::int64_t vblank = 1'000'000'000;
+    if (PresentSlots::next_refresh(vblank, vblank, vsync) != vblank ||
+        PresentSlots::next_refresh(vblank + 1, vblank, vsync) != vblank + vsync ||
+        PresentSlots::next_refresh(vblank - 1, vblank, vsync) != vblank ||
+        PresentSlots::next_refresh(vblank - vsync - 1, vblank, vsync) != vblank - vsync ||
+        PresentSlots::next_refresh(vblank + 5, vblank, 0) != vblank + 5) {
+        std::printf("FAIL: the next refresh on the grid\n");
+        ++failures;
+    }
+    constexpr std::size_t kRing = 64;
+    for (const bool bound : {false, true}) {
+        std::array<std::int64_t, kRing> slots{};
+        std::array<std::uint32_t, kRing> ids{};
+        std::int64_t now = vblank;
+        std::int64_t last_slot = vblank;
+        unsigned most = 0u;
+        for (std::uint32_t id = 1; id <= 40; ++id) {
+            std::int64_t first = 0;
+            const std::int64_t slot = last_slot + vsync;  // the refresh after the one before
+            while (bound && PresentSlots::queued(slots.data(), ids.data(), kRing, id,
+                                                 PresentSlots::next_refresh(now, vblank, vsync), first) >=
+                                PresentSlots::kQueueBound) {
+                now = first + 1;  // the wait: until the first waiting picture's refresh has come
+            }
+            slots[id % kRing] = slot;
+            ids[id % kRing] = id;
+            last_slot = slot;
+            most = std::max(most, PresentSlots::queued(slots.data(), ids.data(), kRing, 0u,
+                                                       PresentSlots::next_refresh(now, vblank, vsync), first));
+        }
+        if (bound ? most > PresentSlots::kQueueBound : most < 20u) {
+            std::printf("FAIL: a game ahead of the display, %s: %u pictures waiting at most\n",
+                        bound ? "the queue held" : "no bound", most);
+            ++failures;
+        }
+    }
+    // 60 on 120 Hz, two refreshes deep: each picture presented at its step's start asks the refresh two later.
+    {
+        std::array<std::int64_t, kRing> slots{};
+        std::array<std::uint32_t, kRing> ids{};
+        unsigned waits = 0u;
+        for (std::uint32_t id = 1; id <= 120; ++id) {
+            const std::int64_t now = vblank + static_cast<std::int64_t>(id) * 2 * vsync + 3'000'000;
+            std::int64_t first = 0;
+            if (PresentSlots::queued(slots.data(), ids.data(), kRing, id, PresentSlots::next_refresh(now, vblank, vsync),
+                                     first) >= PresentSlots::kQueueBound) {
+                ++waits;
+            }
+            slots[id % kRing] = vblank + (static_cast<std::int64_t>(id) + 1) * 2 * vsync;
+            ids[id % kRing] = id;
+        }
+        if (waits != 0u) {
+            std::printf("FAIL: 60 on 120 Hz at two refreshes' depth waited %u times\n", waits);
+            ++failures;
+        }
+    }
+}
+
 int main() {
+    check_queue();
     check_swap_queues();
     check_windows_by_time();
     check_moments();

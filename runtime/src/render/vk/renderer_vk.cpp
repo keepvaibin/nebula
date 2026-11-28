@@ -944,8 +944,10 @@ bool RendererVk::create_swapchain() {
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
     // surface's minimum and maximum); FIFO the minimum plus one, so a picture can wait behind the one showing without the
     // next acquire waiting for an image the display has not released (Direct3D's three buffers). The queue's depth is the
-    // pacing's (present_pacer_, the slot clock, the present wait), not this count.
-    std::uint32_t images = mode == VK_PRESENT_MODE_FIFO_KHR ? caps.minImageCount + 1u : 3u;
+    // pacing's (present_pacer_, the slot clock, the present wait), not this count. --diagnostics images-min (G10.7, the
+    // A/B of G10.5m): FIFO takes the minimum alone.
+    const std::uint32_t fifo_extra = ::galaxy::diagnosing(::galaxy::kDiagnoseImagesMin) ? 0u : 1u;
+    std::uint32_t images = mode == VK_PRESENT_MODE_FIFO_KHR ? caps.minImageCount + fifo_extra : 3u;
     images = std::max(images, caps.minImageCount);
     if (caps.maxImageCount != 0u) {
         images = std::min(images, caps.maxImageCount);
@@ -2391,6 +2393,9 @@ void RendererVk::present_swapchain_image() {
         timing.reference[at] = timing.slots.reference();
         timing.requested_id[at] = present_time.presentID;
         timing.requested_period[at] = step;
+        if (::galaxy::diagnosing(::galaxy::kDiagnoseQueueTwo | ::galaxy::kDiagnoseQueuePast)) {
+            bound_present_queue(present_time.presentID, vsync);
+        }
         present_times.swapchainCount = 1;
         present_times.pTimes = &present_time;
         present_times.pNext = info.pNext;
@@ -2699,6 +2704,7 @@ void RendererVk::report_present_timing() {
     }
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto actual = static_cast<std::int64_t>(past[i].actualPresentTime);
+        timing.reported_id = std::max(timing.reported_id, past[i].presentID);
         if (!swapchain_.timed) {  // present timing's reports, where it is there, are the recorder's
             // The display clock's refresh (the vsync the presents are placed on, read again at a mode change) before the
             // driver's cycle duration, which is read once a swap chain and is not the panel's: Android's loader gave 33.33 ms
@@ -2754,10 +2760,65 @@ void RendererVk::report_present_timing() {
                          double(timing.slots.depth_used()) / 1e6, double(timing.slots.take_late_max()) / 1e6,
                          timing.slots.take_steps_in_play(), timing.slots.take_quiet_late(),
                          double(timing.slots.take_deep_ns()) / 1e9);
+            if (timing.bound_logged) {
+                std::fprintf(stderr, "[platform] queue-bound: %u waits, %u ran out of their four refreshes\n",
+                             timing.bound_waits, timing.bound_gave_up);
+                timing.bound_waits = timing.bound_gave_up = 0u;
+            }
             timing.frames = timing.on_slot = timing.late = timing.unrequested = timing.even = 0u;
             timing.duplicates = timing.available_late = timing.delayed_late = timing.intervals = 0u;
             timing.interval_sum = timing.interval_max = timing.margin_sum = 0;
         }
+    }
+}
+
+// G10.7's bounds of the display's queue, diagnostics values for G10.5m's A/B (display timing, Android). queue-two: while
+// PresentSlots::kQueueBound presents before this one still wait for the display (their asked slots at Choreographer's next
+// refresh or later), the present waits for the first of them to be due. queue-past, a planted fault: the presents not yet
+// in the platform's past timings count as waiting, and those come 5 or more pictures late, so it waits where nothing
+// waits. Each wait is four refreshes at most; the slot already asked is kept, so a picture held past it is late.
+void RendererVk::bound_present_queue(std::uint32_t self, std::int64_t vsync) {
+    PresentTiming& timing = present_timing_;
+    if (vsync <= 0) {
+        return;
+    }
+    if (!timing.bound_logged) {
+        timing.bound_logged = true;
+        std::fprintf(stderr, "[platform] queue-bound: %s, %u presents at most waiting\n",
+                     ::galaxy::diagnosing(::galaxy::kDiagnoseQueuePast) ? "by the past timings (planted)"
+                                                                         : "by the asked slots",
+                     PresentSlots::kQueueBound);
+    }
+    const std::int64_t give_up = galaxy::qpc_now() + 4 * vsync;
+    for (;;) {
+        const std::int64_t now = galaxy::qpc_now();
+        if (now >= give_up) {
+            ++timing.bound_gave_up;
+            return;
+        }
+        std::int64_t until = 0;
+        if (::galaxy::diagnosing(::galaxy::kDiagnoseQueuePast)) {
+            report_present_timing();
+            if (self - 1u - std::min(self - 1u, timing.reported_id) < PresentSlots::kQueueBound) {
+                return;
+            }
+            until = now + std::max<std::int64_t>(galaxy::qpc_frequency() / 1000, 1);  // a millisecond, then read again
+        } else {
+            std::int64_t vblank = 0, period = 0;
+            if (!vblank_grid(vblank, period) || period <= 0) {
+                vblank = now;
+                period = vsync;
+            }
+            std::int64_t first = 0;
+            if (PresentSlots::queued(timing.requested.data(), timing.requested_id.data(), timing.requested.size(), self,
+                                     PresentSlots::next_refresh(now, vblank, period), first) < PresentSlots::kQueueBound) {
+                return;
+            }
+            until = first + 1;  // its refresh has come: it is on the display, no longer waiting
+        }
+        ++timing.bound_waits;
+        const std::int64_t wait = std::min(until, give_up) - now;
+        std::this_thread::sleep_for(std::chrono::nanoseconds(galaxy::qpc_to_ns(std::max<std::int64_t>(wait, 0))));
     }
 }
 
