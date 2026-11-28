@@ -27,6 +27,7 @@
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/System/MessageHolder.hpp"
 #include "Game/Screen/NebulaHomeMenu.hpp"
@@ -869,23 +870,8 @@ namespace {
             fromUtf8(rDst, 0, pId);
             return;
         }
-        const u32 length = static_cast< u32 >(MR::textLength(pName));
-        char16_t* const pOut = rDst.room(length + 1);
-        u32 used = 0;
-        for (const char16_t* p = pName; *p != 0;) {
-            if (*p != 0x1A) {
-                pOut[used++] = *p++;
-                continue;
-            }
-            // A tag: its size in bytes after the escape (StringUtil's Tag), at least the escape's own unit; never past
-            // the text's end.
-            u32 units = reinterpret_cast< const u8* >(p)[2] / 2u;
-            units = units > 0 ? units : 1;
-            for (u32 k = 0; k < units && *p != 0; k++) {
-                p++;
-            }
-        }
-        pOut[used] = 0;
+        // Read into runs: its characters, its tags' records left out.
+        MR::getPlainText(rDst, pName);
     }
 
     // The keyboard's key for `key`, in the played language; `controls`: the bindings page's own (Space applies).

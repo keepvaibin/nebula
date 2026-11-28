@@ -113,41 +113,43 @@ namespace ReplaceTagProcessor {
     }
 
     void ReplaceRuns(TextRunBuffer* pDst, const char16_t* pSrc, RaceTimeText pRaceTime) {
+        // A mod's galaxy that names no text for itself is the empty text.
+        TextRunBuffer source;
+        source.addInText(pSrc, 0xFFFFFFFFu);
+        ReplaceRuns(pDst, source.view(), pRaceTime);
+    }
+
+    void ReplaceRuns(TextRunBuffer* pDst, const TextRuns& rSrc, RaceTimeText pRaceTime) {
         pDst->clear();
-        // A mod's galaxy that names no text for itself.
-        if (pSrc == nullptr) {
-            return;
-        }
-        const char16_t* const pEnd = pSrc + MR::inTextLength(pSrc, 0xFFFFFFFFu);
-        for (const char16_t* pAt = pSrc; pAt < pEnd && !MR::isMessageEditorNextTag(pAt);) {
-            if (*pAt != cMessageTagEscape) {
-                const char16_t* const pChars = pAt;
-                while (pAt < pEnd && *pAt != cMessageTagEscape) {
-                    pAt++;
+        const TextRunPos pageEnd = MR::findRunsPageEnd(rSrc, TextRunReader::begin());
+        for (u32 r = 0; r < pageEnd.mRun; r++) {
+            const MessageRun& rRun = rSrc.mRuns[r];
+            if (rRun.mKind == MessageRunKind_Text) {
+                for (u32 i = 0; i < rRun.mCount; i++) {
+                    pDst->addCode(rSrc.getText(rRun)[i]);
                 }
-                pDst->addUnits(pChars, static_cast< u32 >(pAt - pChars));
                 continue;
             }
-            const InTextTag tag = MR::readInTextTag(pAt, pEnd);
+            const MessageTagRecord& rTag = rSrc.getTag(rRun);
+            const u16* const pParams = rSrc.getParams(rTag);
             MR::Text16 text;
-            if (tag.mGroup == MessageTagGroup_Localize) {
-                const u8 param = tag.mParamNum != 0 ? static_cast< u8 >(tag.mParams[0] >> 8) : 0;
-                const u32 units = exeLocalizeTag(text.room(getLocalizeTagRoom(tag.mTag, param)), tag.mTag, param);
+            if (rTag.mGroup == MessageTagGroup_Localize) {
+                const u8 param = rTag.mParamNum != 0 ? static_cast< u8 >(pParams[0] >> 8) : 0;
+                const u32 units = exeLocalizeTag(text.room(getLocalizeTagRoom(rTag.mTag, param)), rTag.mTag, param);
                 pDst->addInText(text.c_str(), units);
-            } else if (tag.mGroup == Impl::cGroupRaceTime) {
-                const char16_t* const pTime = pRaceTime(text, tag.mTag);
+            } else if (rTag.mGroup == Impl::cGroupRaceTime) {
+                const char16_t* const pTime = pRaceTime(text, rTag.mTag);
                 pDst->addInText(pTime, MR::textLength(pTime));
-            } else if (tag.mGroup == MessageTagGroup_Picture) {
+            } else if (rTag.mGroup == MessageTagGroup_Picture) {
                 // exePictureGroup: the tag alone, its parameters dropped; the player's icon is Mario's or Luigi's.
-                u16 picture = tag.mTag;
-                if (static_cast< char16_t >(tag.mTag + 0x30) == 0x5B) {
+                u16 picture = rTag.mTag;
+                if (static_cast< char16_t >(rTag.mTag + 0x30) == 0x5B) {
                     picture = MR::isPlayerLuigi() ? 0x1C : 0x12;
                 }
-                pDst->addTag(tag.mGroup, picture, nullptr, 0);
+                pDst->addTag(rTag.mGroup, picture, nullptr, 0);
             } else {
-                pDst->addTag(tag.mGroup, tag.mTag, tag.mParams, tag.mParamNum);
+                pDst->addRecord(rSrc, rTag);
             }
-            pAt += tag.mUnits;
         }
     }
 

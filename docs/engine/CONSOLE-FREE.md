@@ -542,6 +542,21 @@ What P-202 and P-187 start from (read at 697535a86, 11-19; the form written befo
   the runs, counts the fade's characters from them (`MR::countRunsChar`) and keeps a played entry for each sound tag
   (P-201, `tests/engine/message-sound-tags`). The text-layout tests also compare the game's reading of each message
   into runs with the cook's, and each first page replaced both ways: 0 differ on the three discs.
+- Landing 3 as made (G7.3): a screen builds its text in runs (`TextRunBuffer`: `addTag`, `addRecord`, `addRuns`) and
+  sets it with `LayoutCoreUtil::setTextBoxRuns` (`MR::setTextBoxRunsRecursive`), which replaces its first page on runs
+  (`ReplaceRuns` of a text in runs; the in-text `ReplaceRuns` reads the text into runs and calls it). The box's buffer
+  is written from the runs by the game's one writer of version 1 (`MR::writeInText`, its tags by `MR::writeInTextTag`,
+  the inverse of `readInTextTag`), for the readers that still read version 1 (a box's number check, `ReplaceArgs`'
+  callers, `countMessageLine`), until landing 5. `NebulaUi`'s word wrap (`wrapWordRuns`), the staff roll's columns
+  (`MR::splitRuns`), the achievement toast (`NebulaAchievementToast::makeText`), the title's tap prompt
+  (`TitleSequenceProductSub::makeTapPrompt`) and the settings menu's stage name (`MR::getPlainText`) read and write
+  records only. Two texts keep the form of version 1 because the message API (`MessageHolder`) serves it until landing
+  5: Nebula's talk (`NebulaText`: its tags written by `writeInTextTag`, read by `readInTextTag`, bounded by the text's
+  end) and a mod's text (`nebula_text::parse` reads it item by item into the builder, `NebulaMods`' `wordsOf`, and the
+  units are written from the runs). The game gives the host each name's characters without tags (`MR::getPlainText`);
+  the host's `message_utf8` (`native/host/message_text.h`) skips a tag by its length byte, never past the text's end
+  (P-275). The screen test (`MR::checkScreenTexts`, `tests/engine/screen-texts`, `-pal`, `-jp`) runs every message of
+  every language through each path, old against new.
 - Proof: the text-layout test (every message's glyph sequence and pen positions, old path against new, every
   language and region) identical through landings 1 to 4; the gate's pictures; a fuzz test of malformed tags against
   the cook's parser; the search's count after landing 5.

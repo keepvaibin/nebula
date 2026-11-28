@@ -38,6 +38,23 @@ namespace LayoutCoreUtil {
         return pTextBox->SetMessage(buffer, length, runs);
     }
 
+    u32 setTextBoxRuns(Ui::TextBox* pTextBox, const TextRuns& rText) {
+        TextRunBuffer runs;
+        ReplaceTagProcessor::ReplaceRuns(&runs, rText, ReplaceTagProcessor::makeRaceTimeText);
+        // The box's buffer keeps the text of version 1 beside the runs, written from them (until G7.5).
+        const TextRuns replaced = runs.view();
+        const u32 length = MR::writeInText(replaced, nullptr, 0);
+        char16_t stack[512];
+        MR::Text16 heap;
+        char16_t* const buffer = length + 1 <= 512 ? stack : heap.room(length + 1);
+        MR::writeInText(replaced, buffer, length + 1);
+        if (pTextBox->GetStringBufferLength() != 0 && length > pTextBox->GetStringBufferLength()) {
+            pTextBox->AllocStringBuffer(length);
+        }
+
+        return pTextBox->SetMessage(buffer, length, runs);
+    }
+
     void initTextBoxPane(Ui::TextBox* pTextBox, const char* pMessageId, u32 allocSize, bool keepLayoutText) {
         CustomTagProcessor* processor = new CustomTagProcessor(pTextBox);
 

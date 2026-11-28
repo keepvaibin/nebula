@@ -1,6 +1,10 @@
 #include "Game/Screen/TextLayoutCheck.hpp"
 #include "Game/Screen/CustomTagProcessor.hpp"
+#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
+#include "Game/Screen/NebulaAchievementToast.hpp"
+#include "Game/Screen/NebulaUi.hpp"
 #include "Game/Screen/ReplaceTagProcessor.hpp"
+#include "Game/Screen/TitleSequenceProduct.hpp"
 #include "Game/System/AssetFolder.hpp"
 #include "Game/System/Language.hpp"
 #include "Game/System/LayoutHolder.hpp"
@@ -19,6 +23,7 @@
 #include "Game/Util/TextRuns.hpp"
 #include "Game/Util/TextString.hpp"
 #include <nebula_module.h>
+#include <nebula_text_tags.h>
 #include <string.h>
 
 namespace {
@@ -410,5 +415,367 @@ namespace MR {
         nebula_log("text layout: %u files, %u messages, %u pages, %u glyphs, %u differ\n", all.mFiles, all.mMessages, all.mPages, all.mGlyphs,
                    all.mDiffer);
         return all.mFiles != 0 ? all.mDiffer : 1;
+    }
+}  // namespace MR
+
+namespace {
+    // The screens' readers and writers of the text of version 1 as they were before G7.3, the references of the screen
+    // test (checkScreenTexts): each gives the text the screen made.
+
+    // NebulaText's {message:}: the characters, a tag skipped whole by its length in bytes halved (at least one unit).
+    // (The settings menu's stage name stopped at a 0 in a tag's parameters.)
+    void oldPlain(MR::Text16& rDst, const char16_t* pText) {
+        char16_t* const pOut = rDst.room(MR::inTextLength(pText, 0xFFFFFFFFu) + 1);
+        u32 used = 0;
+        for (const char16_t* p = pText; *p != 0;) {
+            if (*p == cMessageTagEscape && p[1] != 0) {
+                const s32 units = getMessageTagUnits(p[1]);
+                p += units > 0 ? units : 1;
+                continue;
+            }
+            pOut[used++] = *p++;
+        }
+        pOut[used] = 0;
+    }
+
+    // NebulaAchievementToast::start: the size and colour tags written unit by unit around the heading and the name.
+    void oldToast(MR::Text16& rDst, const char16_t* pHeading, const char16_t* pName) {
+        char16_t* p = rDst.room(3 + 4 + static_cast< u32 >(MR::textLength(pHeading)) + 1 + 3 + 4 + static_cast< u32 >(MR::textLength(pName)) + 1);
+        for (u32 part = 0; part < 2; part++) {
+            const char16_t* pText = part == 0 ? pHeading : pName;
+            *p++ = 0x1A;
+            *p++ = static_cast< char16_t >(6 | (4 << 8));
+            *p++ = static_cast< char16_t >(part == 0 ? 0 : 1);
+            *p++ = 0x1A;
+            *p++ = static_cast< char16_t >(8 | (0xFF << 8));
+            *p++ = 0;
+            *p++ = static_cast< char16_t >((part == 0 ? 4 : 0) << 8);
+            while (*pText != 0) {
+                *p++ = *pText++;
+            }
+            if (part == 0) {
+                *p++ = u'\n';
+            }
+        }
+        *p = 0;
+    }
+
+    // TitleSequenceProduct's Android prompt: the first square unit made a picture tag of three units.
+    void oldPrompt(MR::Text16& rDst, const char16_t* pText) {
+        const u32 length = static_cast< u32 >(MR::textLength(pText));
+        char16_t* const pPrompt = rDst.room(length + 3);
+        u32 at = 0;
+        while (pText[at] != 0 && pText[at] != u'■') {
+            at++;
+        }
+        for (u32 i = 0; i <= length; i++) {
+            pPrompt[i] = pText[i];
+        }
+        if (pText[at] != 0) {
+            for (u32 i = length; i > at; i--) {
+                pPrompt[i + 2] = pPrompt[i];
+            }
+            pPrompt[at] = 0x1A;
+            pPrompt[at + 1] = static_cast< char16_t >(6 | (3 << 8));
+            pPrompt[at + 2] = 0x0000;
+        }
+    }
+
+    // StaffRoll::makeLine: the columns one after another in one text, each ended where its '|' was, a tag copied whole.
+    void oldColumns(MR::Text16& rText, const char16_t* pMessage, MR::InlineVector< const char16_t*, 3 >* pColumns) {
+        char16_t* pColumn = rText.room(MR::inTextLength(pMessage, 0xFFFFFFFFu) + 2);
+        pColumns->push_back(pColumn);
+        while (true) {
+            if (*pMessage == 0x1A) {
+                *pColumn++ = *pMessage++;
+                MessageEditorMessageTag tag(pMessage);
+                for (s32 i = 0; i < static_cast< s32 >(tag.getSkipLength()); i++) {
+                    *pColumn = *pMessage;
+                    pMessage++;
+                    pColumn++;
+                }
+                continue;
+            }
+            if (*pMessage != u'|' && *pMessage != u'\0') {
+                *pColumn++ = *pMessage;
+            } else {
+                *pColumn = u'\0';
+                if (*pMessage == u'\0') {
+                    break;
+                }
+                pColumn++;
+                pColumns->push_back(pColumn);
+            }
+            pMessage++;
+        }
+    }
+
+    // The screen test's measure of a line: 7 a character or tag (no box: a box's text is set through Replace, which reads
+    // the scene's race manager).
+    f32 itemWidth(void*, const TextRuns& rLine) {
+        TextRunReader reader(rLine, TextRunReader::end(rLine));
+        u16 code = 0;
+        const MessageTagRecord* pTag = nullptr;
+        u32 items = 0;
+        while (reader.Next(&code, &pTag) != TextRunReader::Item_End) {
+            items++;
+        }
+        return 7.0f * static_cast< f32 >(items);
+    }
+
+    f32 oldItemWidth(const char16_t* pLine) {
+        TextRunBuffer runs;
+        runs.addInText(pLine, 0xFFFFFFFFu);
+        return itemWidth(nullptr, runs.view());
+    }
+
+    // NebulaUi::wrapWords' breaking: a tag stepped over by its claimed length (P-215), the line measured as text.
+    void oldWrap(MR::Text16& rOut, const char16_t* pSource, f32 limit) {
+        const s32 sourceLength = static_cast< s32 >(MR::textLength(pSource));
+        const u32 room = static_cast< u32 >(sourceLength) + 3;
+        MR::Text16 lineText;
+        char16_t* const out = rOut.room(room);
+        char16_t* const line = lineText.room(room);
+        s32 length = 0;
+        s32 lineStart = 0;
+        s32 i = 0;
+        while (pSource[i] != 0) {
+            s32 end = i;
+            while (pSource[end] != 0 && pSource[end] != u' ') {
+                s32 units = 1;
+                if (pSource[end] == 0x1A && pSource[end + 1] != 0) {
+                    units = (pSource[end + 1] & 0xFF) / 2;
+                    units = units > 0 ? units : 1;
+                }
+                end += units;
+            }
+            if (end > sourceLength) {
+                end = sourceLength;
+            }
+            s32 n = 0;
+            for (s32 k = lineStart; k < length; k++) {
+                line[n++] = out[k];
+            }
+            if (length > lineStart) {
+                line[n++] = u' ';
+            }
+            for (s32 k = i; k < end; k++) {
+                line[n++] = pSource[k];
+            }
+            line[n] = 0;
+            const f32 width = oldItemWidth(line);
+            if (width > limit && length > lineStart) {
+                out[length++] = u'\n';
+                lineStart = length;
+            } else if (length > lineStart) {
+                out[length++] = u' ';
+            }
+            for (s32 k = i; k < end; k++) {
+                out[length++] = pSource[k];
+            }
+            i = end;
+            while (pSource[i] == u' ') {
+                i++;
+            }
+        }
+        out[length] = 0;
+    }
+
+    // The old text read into runs as a box reads it, against the new runs.
+    bool sameAsOld(const char16_t* pOld, const TextRuns& rNew) {
+        TextRunBuffer old;
+        old.addInText(pOld, 0xFFFFFFFFu);
+        return sameRuns(old.view(), rNew);
+    }
+
+    // A mod's text read into runs, as NebulaMods' wordsOf builds it.
+    struct ModRunSink {
+        TextRunBuffer* mRuns;
+        void code(uint32_t c) {
+            mRuns->addCode(static_cast< char32_t >(c));
+        }
+        void tag(uint32_t group, uint32_t number, const uint16_t* pParams, uint32_t num) {
+            mRuns->addTag(static_cast< u8 >(group), static_cast< u16 >(number), pParams, num);
+        }
+    };
+
+    // The mod surface's texts of runtime/src/luma_tests.cpp: its tags in brackets, "[[", words that name no tag, UTF-8.
+    const char* const cModTexts[] = {"A[wait 30]B", "[page]", "[color 1]x[color 0]", "[player]", "[icon 7][LARGE]", "[sound SE_A]",
+                                     "[tag 6 5 0 0x1 2]", "[[a] [nope 1] [wait] [wait x] [color 256]", "[wait 1", "\xC3\xA9\xF0\x9F\x98\x80",
+                                     "\xE3\x41[page]"};
+    // NebulaText's tags as it wrote them before G7.3: the player's name ({player}) and the next page.
+    const char16_t cOldPlayerTag[] = {0x1A, 0x0508, 0x0000, 0x0000};
+    const char16_t cOldPageTag[] = {0x1A, 0x0106, 0x0001};
+    const char16_t cToastHeading[] = u"Achievement get!";
+    const char16_t cTapPrompt[] = u"Press ■ or tap the screen ■";
+    // The wrap's width: 24 characters or tags a line.
+    const f32 cWrapLimit = 7.0f * 24.0f;
+
+    // The writers that need no message: NebulaText's two tags, the mod surface's texts (built in runs, written by the
+    // game's writer, against nebula_text::encode), the prompt's own text. The differences.
+    u32 checkWriters() {
+        u32 differ = 0;
+        char16_t units[4];
+        const u16 form = 0;
+        if (MR::writeInTextTag(units, MessageTagGroup_Localize, 0, &form, 1) != 4 || memcmp(units, cOldPlayerTag, sizeof(cOldPlayerTag)) != 0) {
+            nebula_log("screen texts: differs: NebulaText's player tag\n");
+            differ++;
+        }
+        if (MR::writeInTextTag(units, MessageTagGroup_Display, cMessageTagNextPage, nullptr, 0) != 3 ||
+            memcmp(units, cOldPageTag, sizeof(cOldPageTag)) != 0) {
+            nebula_log("screen texts: differs: NebulaText's page tag\n");
+            differ++;
+        }
+        for (const char* pText : cModTexts) {
+            TextRunBuffer runs;
+            ModRunSink sink = {&runs};
+            nebula_text::parse(pText, sink);
+            const u32 units = MR::writeInText(runs.view(), nullptr, 0);
+            MR::Text16 written;
+            MR::writeInText(runs.view(), written.room(units + 1), units + 1);
+            const u32 encodedUnits = nebula_text::encode(pText, nullptr, 0);
+            MR::Text16 encoded;
+            nebula_text::encode(pText, encoded.room(encodedUnits + 1), encodedUnits + 1);
+            if (units != encodedUnits || memcmp(written.c_str(), encoded.c_str(), units * sizeof(char16_t)) != 0) {
+                nebula_log("screen texts: differs: the mod text \"%s\": %u and %u units\n", pText, units, encodedUnits);
+                differ++;
+            }
+        }
+        MR::Text16 old;
+        oldPrompt(old, cTapPrompt);
+        TextRunBuffer prompt;
+        TitleSequenceProductSub::makeTapPrompt(prompt, cTapPrompt);
+        if (!sameAsOld(old.c_str(), prompt.view())) {
+            nebula_log("screen texts: differs: the tap prompt\n");
+            differ++;
+        }
+        return differ;
+    }
+
+    struct ScreenCount {
+        u32 mWritten;
+        u32 mPlain;
+        u32 mColumns;
+        u32 mToast;
+        u32 mPrompt;
+        u32 mWrapped;
+        u32 mCompared;  // the messages the toast, prompt and wrap were compared on
+    };
+
+    // Every message of one message file through each screen's path, old against new. The messages that differ.
+    u32 checkScreenFile(const char* pArchive, const char* pFile, u32* pMessages, u32 told) {
+        const MessageData* const pData = new MessageData(pArchive);
+        ScreenCount count = {0, 0, 0, 0, 0, 0, 0};
+        u32 messages = 0;
+        u32 differ = 0;
+        for (u32 index = 0; index < pData->getMessageNum(); index++) {
+            TextRuns runs;
+            const char16_t* const pText = pData->mText + pData->mMessages[index].mText;
+            u32 before = count.mWritten + count.mPlain + count.mColumns + count.mToast + count.mPrompt + count.mWrapped;
+            if (!MR::getMessageTextRuns(pData->getRunFile(), index, &runs)) {
+                differ++;
+                continue;
+            }
+            messages++;
+            // The game's writer of version 1 writes the message as the disc holds it.
+            const u32 length = MR::inTextLength(pText, 0xFFFFFFFFu);
+            MR::Text16 written;
+            const u32 units = MR::writeInText(runs, written.room(length + 1), length + 1);
+            count.mWritten += units != length || memcmp(written.c_str(), pText, length * sizeof(char16_t)) != 0 ? 1 : 0;
+            // The settings menu's stage name, NebulaText's {message:}, the host's names.
+            MR::Text16 oldText;
+            MR::Text16 newText;
+            oldPlain(oldText, pText);
+            const u32 plainUnits = MR::getPlainText(newText, pText);
+            count.mPlain += plainUnits != MR::textLength(oldText.c_str()) ||
+                                    memcmp(oldText.c_str(), newText.c_str(), plainUnits * sizeof(char16_t)) != 0
+                                ? 1
+                                : 0;
+            // The staff roll's columns.
+            TextRunBuffer line;
+            line.addInText(pText, 0xFFFFFFFFu);
+            const TextRuns lineRuns = line.view();
+            MR::InlineVector< const char16_t*, 3 > oldColumnTexts;
+            MR::Text16 columnsText;
+            oldColumns(columnsText, pText, &oldColumnTexts);
+            MR::InlineVector< TextRunPos, 3 > begins;
+            MR::InlineVector< TextRunPos, 3 > ends;
+            MR::splitRuns(lineRuns, u'|', &begins, &ends);
+            bool columns = oldColumnTexts.size() == ends.size();
+            for (s32 i = 0; columns && i < ends.size(); i++) {
+                TextRunBuffer column;
+                column.addRuns(lineRuns, begins[i], ends[i]);
+                columns = sameAsOld(oldColumnTexts[i], column.view());
+            }
+            count.mColumns += columns ? 0 : 1;
+            // The toast, the prompt and the wrap read their text to its first 0 unit, a tag's parameter's too (the wrap
+            // then stepped past the text's end, P-215): each is compared on the messages whose tags hold no 0.
+            if (MR::textLength(pText) == length) {
+                count.mCompared++;
+                // The achievement toast with the message as its name.
+                oldToast(oldText, cToastHeading, pText);
+                TextRunBuffer toast;
+                NebulaAchievementToast::makeText(toast, cToastHeading, pText);
+                count.mToast += sameAsOld(oldText.c_str(), toast.view()) ? 0 : 1;
+                // The tap prompt with the message as its text.
+                oldPrompt(oldText, pText);
+                TextRunBuffer prompt;
+                TitleSequenceProductSub::makeTapPrompt(prompt, pText);
+                count.mPrompt += sameAsOld(oldText.c_str(), prompt.view()) ? 0 : 1;
+                // NebulaUi's word wrap.
+                oldWrap(oldText, pText, cWrapLimit);
+                TextRunBuffer wrapped;
+                NebulaUi::wrapWordRuns(&wrapped, lineRuns, cWrapLimit, itemWidth, nullptr);
+                count.mWrapped += sameAsOld(oldText.c_str(), wrapped.view()) ? 0 : 1;
+            }
+
+            if (count.mWritten + count.mPlain + count.mColumns + count.mToast + count.mPrompt + count.mWrapped != before) {
+                if (told + differ < cToldDiffers) {
+                    const char* const pName = pData->findMessageName(index);
+                    nebula_log("screen texts: differs: %s %s: written %u, plain %u, columns %u, toast %u, prompt %u, wrapped %u\n", pFile,
+                               pName != nullptr ? pName : "?", count.mWritten, count.mPlain, count.mColumns, count.mToast, count.mPrompt,
+                               count.mWrapped);
+                }
+                differ++;
+            }
+        }
+        nebula_log("screen texts: %s: %u messages, %u differ (%u written, %u plain, %u columns; of %u compared, %u toast, %u prompt, %u wrapped)\n",
+                   pFile, messages, differ, count.mWritten, count.mPlain, count.mColumns, count.mCompared, count.mToast, count.mPrompt,
+                   count.mWrapped);
+        *pMessages += messages;
+        return differ;
+    }
+}  // namespace
+
+namespace MR {
+    u32 checkScreenTexts() {
+        u32 differ = checkWriters();
+        u32 files = 0;
+        u32 messages = 0;
+        AssetFolder* const pSystem = getArchive(cSystemArchive);
+        NebulaArena* const pSystemArena = getArchiveArena(cSystemArchive);
+        for (u32 i = 0; i < getLanguageNum(); i++) {
+            const char* const pPrefix = getLanguagePrefixByIndex(i);
+            const MR::FormattedName game("/%s/MessageData/Message", pPrefix);
+            if (isFileExist(game.c_str(), false)) {
+                differ += checkScreenFile(game.c_str(), game.c_str(), &messages, differ);
+                files++;
+            }
+            const MR::FormattedName system("/%s/MessageData/System", pPrefix);
+            if (pSystem != nullptr && pSystem->findFolder(system.c_str()) >= 0) {
+                const MR::FormattedName mounted("/Memory/TextLayoutCheck/%s", pPrefix);
+                if (sMounted == nullptr) {
+                    sMounted = new bool[getLanguageNum()]();
+                }
+                if (!sMounted[i]) {
+                    addArchive(pSystem->getSubFolder(system.c_str(), pSystemArena), pSystemArena, mounted.c_str());
+                    sMounted[i] = true;
+                }
+                differ += checkScreenFile(mounted.c_str(), system.c_str(), &messages, differ);
+                files++;
+            }
+        }
+        nebula_log("screen texts: %u files, %u messages, %u differ\n", files, messages, differ);
+        return files != 0 ? differ : 1;
     }
 }  // namespace MR

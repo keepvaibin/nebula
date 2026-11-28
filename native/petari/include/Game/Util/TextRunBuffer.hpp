@@ -16,10 +16,18 @@ struct InTextTag {
 };
 
 namespace MR {
+    class Text16;
+
+    // The most parameter units a tag of version 1 holds: its length in bytes is one byte, 6 + 2 a parameter.
+    const u32 cInTextTagParamsMost = 124;
+
     // The tag whose 0x1A is at pTag, the text ending at pEnd.
     InTextTag readInTextTag(const char16_t* pTag, const char16_t* pEnd);
     // The units of a text of version 1 to its end: its first 0 outside a tag (a tag's parameters may hold a 0), or num.
     u32 inTextLength(const char16_t* pText, u32 num);
+    // The one writer of a tag of version 1, as readInTextTag reads it: the 0x1A, its length in bytes and group, its tag,
+    // its parameters (at most cInTextTagParamsMost). Written to pDst unless it is null; returns its units.
+    u32 writeInTextTag(char16_t* pDst, u8 group, u16 tag, const u16* pParams, u32 paramNum);
 }  // namespace MR
 
 // A text in runs the game makes while it plays (a text box's, a replaced message's): the same records as a message
@@ -41,6 +49,10 @@ public:
     void addUnits(const char16_t* pUnits, u32 num);
     // A tag record with its parameters and the string the cook's rules give it; its index.
     u32 addTag(u8 group, u16 tag, const u16* pParams, u32 paramNum);
+    // A record of another text with its parameters and its string as they are; its index.
+    u32 addRecord(const TextRuns& rFrom, const MessageTagRecord& rTag);
+    // The items of rFrom from rBegin up to rEnd (places at whole code points), as they are.
+    void addRuns(const TextRuns& rFrom, const TextRunPos& rBegin, const TextRunPos& rEnd);
     // The text of version 1 (num units, or to its end if sooner: inTextLength), its tags as records.
     void addInText(const char16_t* pText, u32 num);
     // A record's string replaced by pString (to its 0, as code points; null is none).
@@ -71,3 +83,18 @@ private:
     MR::GrowBuffer< u16 > mParams;
     u32 mParamNum;
 };
+
+namespace MR {
+    // The text of version 1 that rText stands for (its records by writeInTextTag), into pDst: room units with the 0, cut
+    // to fit; null measures. Returns the whole text's units without the 0. The form the readers not yet on runs take (a
+    // box's buffer, the message API's text), until G7.5.
+    u32 writeInText(const TextRuns& rText, char16_t* pDst, u32 room);
+    // rText's characters with its tags left out (a code point past U+FFFF as its two units), into rDst; returns its units.
+    u32 getPlainText(Text16& rDst, const TextRuns& rText);
+    // The same of a text of version 1, read into runs (null is the empty text).
+    u32 getPlainText(Text16& rDst, const char16_t* pText);
+    // rText's parts between its characters `separator` (a tag's record is never one): each part's first place in
+    // *pBegins and its end in *pEnds, the separators left out; as many parts as separators and one. The staff roll's
+    // columns ('|').
+    void splitRuns(const TextRuns& rText, u16 separator, InlineVector< TextRunPos, 3 >* pBegins, InlineVector< TextRunPos, 3 >* pEnds);
+}  // namespace MR

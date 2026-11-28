@@ -10,6 +10,7 @@
 #include <NebulaGpu.h>
 
 class NebulaPaneKit;
+class TextRunBuffer;
 
 // What Nebula's own screens (the achievement board, the settings menu) are built from: the game's message font placed
 // by its letters (not its box), the game's windows reshaped and repainted, its buttons stretched to their labels. In
@@ -82,6 +83,8 @@ namespace NebulaUi {
     // A rounded box `w` x `h` centred on (x, y) with corners of `radius`.
     void shape(Pane* pPane, f32 x, f32 y, f32 w, f32 h, f32 radius);
     void setText(TextBox* pText, const char16_t* pString);
+    // A text in runs (built with TextRunBuffer), set as a message is.
+    void setText(TextBox* pText, const TextRuns& rText);
     void setTextSize(TextBox* pText, f32 size);
     // `anchor`: the pane's base point and the text's place in it, 0-8 row by row from the top left (4 the centre).
     void setAnchor(TextBox* pText, s32 anchor);
@@ -94,8 +97,9 @@ namespace NebulaUi {
     f32 glyphCentre(f32 y, f32 size);
     // The lines a measured box holds at `size`.
     s32 countLines(f32 height, f32 size);
-    // A unit of text: one character, or a whole tag (its parameters may be zero).
-    s32 unitLength(const char16_t* p);
+    // wrapWords' breaking of a text in runs into *pOut, a line's drawn width given by pLineWidth(pUser, line).
+    void wrapWordRuns(TextRunBuffer* pOut, const TextRuns& rText, f32 limit, f32 (*pLineWidth)(void* pUser, const TextRuns& rLine),
+                      void* pUser);
     // `pSource` set broken into lines at its spaces so that none runs wider than `limit`.
     void wrapWords(TextBox* pText, const char16_t* pSource, f32 limit, f32* pWidth, f32* pHeight);
     // A box's font size for picture-font glyphs `size` high.

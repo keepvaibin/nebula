@@ -60,6 +60,10 @@ galaxy_test(galaxy_bounded_call_tests SOURCES ${rt}/bounded_call_tests.cpp)
 galaxy_test(galaxy_save_format_tests SOURCES ${rt}/save_format_tests.cpp)
 target_include_directories(galaxy_save_format_tests PRIVATE "${galaxy_root}/native/petari/include")
 galaxy_test(galaxy_launch_args_tests SOURCES ${rt}/launch_args_tests.cpp)
+# The host's reading of the game's message text (native/host/message_text.h, header only): a tag skipped by its length,
+# never past the text's end (P-275).
+galaxy_test(galaxy_message_text_tests SOURCES "${galaxy_root}/native/host/message_text_tests.cpp")
+target_include_directories(galaxy_message_text_tests PRIVATE "${galaxy_root}/native/host")
 # The guard's word scan (native/host/luma_guard_words.h) on stacks laid out as luma_guard_call lays them out (M-027).
 galaxy_test(galaxy_luma_guard_words_tests SOURCES "${galaxy_root}/native/host/luma_guard_words_tests.cpp")
 target_include_directories(galaxy_luma_guard_words_tests PRIVATE "${galaxy_root}/native/host" "${galaxy_root}/native/include")

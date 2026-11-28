@@ -4,6 +4,8 @@
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/Util/MessageTag.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
 #include <Game/Ui/TextBox.hpp>
 #include "Game/LiveActor/Nerve.hpp"
@@ -44,6 +46,30 @@ namespace {
 };  // namespace
 
 namespace TitleSequenceProductSub {
+    void makeTapPrompt(TextRunBuffer& rPrompt, const char16_t* pText) {
+        TextRunBuffer source;
+        source.addInText(pText, 0xFFFFFFFFu);
+        const TextRuns text = source.view();
+        rPrompt.clear();
+        bool placed = false;
+        for (u32 r = 0; r < text.mRunNum; r++) {
+            const MessageRun& rRun = text.mRuns[r];
+            if (rRun.mKind != MessageRunKind_Text) {
+                rPrompt.addRecord(text, text.getTag(rRun));
+                continue;
+            }
+            for (u32 i = 0; i < rRun.mCount; i++) {
+                const char32_t code = text.getText(rRun)[i];
+                if (!placed && code == U'■') {
+                    rPrompt.addTag(MessageTagGroup_Picture, 0, nullptr, 0);
+                    placed = true;
+                } else {
+                    rPrompt.addCode(code);
+                }
+            }
+        }
+    }
+
     LogoLayout::LogoLayout() : SimpleLayout("ロゴ", "TitleLogo", 2, -1) {
         initEffectKeeper(1, "TitleLogo", nullptr);
         kill();
@@ -71,31 +97,15 @@ TitleSequenceProduct::TitleSequenceProduct()
     mPressStartLayout->initWithoutIter();
 #if defined(__ANDROID__)
     // "Press A or tap the screen": one thumb starts the game. The game's own tag for A, whichever device shows it.
-    MR::Text16 prompt;
-    NebulaUi::getText(prompt, "PressATap");
-    s32 at = 0;
-    while (prompt.c_str()[at] != 0 && prompt.c_str()[at] != u'\u25A0') {
-        at++;
-    }
-    if (prompt.c_str()[at] != 0) {
-        s32 end = at + 1;
-        while (prompt.c_str()[end] != 0) {
-            end++;
-        }
-        // The tag takes three units where the square was one.
-        char16_t* const pPrompt = prompt.grow(static_cast< u32 >(end) + 1, static_cast< u32 >(end) + 3);
-        for (s32 i = end; i > at; i--) {
-            pPrompt[i + 2] = pPrompt[i];
-        }
-        pPrompt[at] = 0x1A;
-        pPrompt[at + 1] = static_cast< char16_t >(6 | (3 << 8));
-        pPrompt[at + 2] = 0x0000;
-    }
+    MR::Text16 promptText;
+    NebulaUi::getText(promptText, "PressATap");
+    TextRunBuffer prompt;
+    TitleSequenceProductSub::makeTapPrompt(prompt, promptText.c_str());
     // The layout's boxes hold the prompt they ship with, or the room it needs.
-    const u32 promptLength = static_cast< u32 >(MR::textLength(prompt.c_str()));
+    const u32 promptLength = MR::writeInText(prompt.view(), nullptr, 0);
     allocPromptBuffer(mPressStartLayout, "TxtStart", promptLength);
     allocPromptBuffer(mPressStartLayout, "ShaStart", promptLength);
-    MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.c_str());
+    MR::setTextBoxRunsRecursive(mPressStartLayout, "PressAB", prompt.view());
 #else
     MR::Text16 prompt;
     NebulaUi::getText(prompt, "PressAnyStart");
