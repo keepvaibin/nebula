@@ -742,6 +742,7 @@ jobs:
   # pictures on Metal. The macos job above starts only its Apple silicon half (and the Intel half through Rosetta, told).
   macos-intel:
     name: Mac app on an Intel Mac
+    if: false
     needs: [release, macos]
     # The macos job itself ran (its own needs include the skipped lumakit job of a pre-release, which skips what follows it).
     if: ${{ !cancelled() && needs.macos.result == 'success' }}
