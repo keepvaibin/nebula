@@ -14,10 +14,13 @@
                               check, a planned check that runs, a fault of the tool and a check owed are judged as before; the pass
                               of a quarantined check is kept after a move (keep_quarantine), once for a main commit, a failure never
   the_commands                gate.py hands the counters file and the live rows to pace.py's run and keep
+  dry_runs                    a dry run opens no counters file, shown under the live-state guard with a planted record, which stays refused
+                              to an open of it; a real run reads the counters as it starts (M-020)
 """
 import contextlib
 import io
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -327,6 +330,61 @@ class GateChecks(unittest.TestCase):
         finally:
             gate.subprocess.run = real_run
             pace.judge = saved
+
+
+# A dry run in a process of its own, with the live-state guard and a planted record that counts as the live one: the guard is the real
+# one (selftest_guard.py), so what it refuses here is what harness/self refuses. Its arguments: the tools' folder, the planted record,
+# the guard's log. Last it opens the record itself, which must stay refused.
+DRY_CHILD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import selftest_guard as guard
+planted = guard.normal(sys.argv[2])
+real = guard.reaches_live_state
+guard.reaches_live_state = lambda event, path: real(event, path) or guard.normal(path) == planted
+guard.install(sys.argv[3])
+import gate
+known, planned, _ = gate.read_lists()
+args = gate.parser().parse_args(["--main", "--tablet", "T"])
+args.mode = "main"
+print("checks of the dry run: %d" % len(gate.run_checks(args, known, planned, dry=True).needs))
+with open(sys.argv[3], encoding="utf-8") as seen:
+    print("refused by then: %d" % len(seen.readlines()))
+try:
+    open(sys.argv[2], encoding="utf-8").close()
+    print("the record opened")
+except RuntimeError as error:
+    print(error)
+"""
+
+
+class DryRuns(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = pathlib.Path(self.tmp.name)
+        self.counters = self.t / "runs" / gate.QUARANTINE_FILE
+        quarantine.keep(self.counters, "check", {"pace/new-check": True}, "m0")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_dry_run_opens_no_counters_file(self):
+        log = self.t / "guard.log"
+        done = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", DRY_CHILD, str(HERE.parent), str(self.counters), str(log)],
+                              env=dict(os.environ, NEBULA_GATE_WORK=str(self.t / "runs")), capture_output=True, text=True,
+                              encoding="utf-8", timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        said = done.stdout.splitlines()
+        self.assertGreater(int(said[0].split(": ")[1]), 20, "the dry run named its checks")
+        self.assertEqual(said[1], "refused by then: 0", "the dry run reached no record")
+        self.assertTrue(said[2].startswith("a self-test reached the live state: open "), "an open of the record stays refused: " + said[2])
+        self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_a_real_run_reads_the_counters_as_it_starts(self):
+        with unittest.mock.patch.object(gate, "run_starts_game", lambda selected: False),                 unittest.mock.patch.object(gate, "locked_part", lambda *a: False),                 unittest.mock.patch.object(gate.Gate, "write", lambda self: None), quiet():
+            g = gate.run_checks(gate_args(self.t / "runs"), {}, {}, set())
+        self.counters.unlink()
+        self.assertEqual(g.quarantine.passes("check", "pace/new-check"), 1, "read before the first check, not at it")
 
 
 def main():

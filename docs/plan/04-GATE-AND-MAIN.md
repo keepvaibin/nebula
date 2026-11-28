@@ -896,6 +896,8 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
   write the counters. The counters are `quarantine.tsv` in the gate's work folder (next to `pace-history.tsv`): kind, name, the
   time first seen, the passes and the main commits that gave them; a name is written there at its first landing with 0 passes. A
   counters file that cannot be written is one line in `tool-faults.tsv` and changes nothing about the landing.
+  A run that judges reads the counters as it starts; a dry run (the gate's own list of a run's checks and their needs) opens no
+  counters file, so a tool's self-test that makes one does not reach the record in the gate's work folder.
 - **A plant run.** `gate.py --live-row NAME` (repeated for each name; `pace.py run` and `digest` take the same option, and the gate
   hands its own on) makes the named row or check live in that run, whatever its count: a planted fault in a new row is then
   refused on the plant branch, and the counters are not touched because nothing moved. The plant of the step or mend that adds a row

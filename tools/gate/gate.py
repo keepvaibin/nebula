@@ -1991,9 +1991,10 @@ def quarantine_file(args):
     return str(pathlib.Path(work) / QUARANTINE_FILE) if work else ""
 
 
-def quarantine_of(args):
-    """What is new in this run (quarantine.Quarantine): the counters file of the gate's work folder, the names a plant run makes live."""
-    return quarantine.Quarantine(quarantine_file(args), getattr(args, "live_row", None) or ())
+def quarantine_of(args, dry=False):
+    """What is new in this run (quarantine.Quarantine): the counters file of the gate's work folder, the names a plant run makes live.
+    A dry run's reads the counters only if a name is asked, which a dry run never does."""
+    return quarantine.Quarantine(quarantine_file(args), getattr(args, "live_row", None) or (), deferred=dry)
 
 
 def pace_quarantine_args(args):
@@ -4678,7 +4679,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     side by side (section 7), each renderer's engine tests and tours in a lane of their own, each other disc's tour,
     the mod tests per renderer, the Android build with the tablet; then what compares their runs. A dry run returns the
     Gate (its names and needs) without running any."""
-    g = Gate(args, dry=dry, known=known, planned=planned, selected=selected, quarantined=quarantine_of(args))
+    g = Gate(args, dry=dry, known=known, planned=planned, selected=selected, quarantined=quarantine_of(args, dry))
     level = args.mode
     if not dry and run_starts_game(selected):
         soak = 1 if level in ("long", "final") and (selected is None or "soak" in selected) else 0

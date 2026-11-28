@@ -13,6 +13,9 @@ once. A failure counts for nothing and takes nothing away. A plant run, a tool's
 `keep`. A name in a plant run's `--live-row` is live there whatever its count: the plant branch's planted fault in a new row is
 refused, and main's counters are never touched.
 
+A dry run (the names and needs of a run, which judges nothing) opens no counters file: its Quarantine is made `deferred` and reads the
+counters only if a name is asked. So a self-test that makes a dry run with the default work folder does not reach the live record.
+
 An unreadable live file makes every name live: a fault of the tool never makes a check see less.
 """
 import datetime
@@ -31,19 +34,27 @@ VERDICT = "quarantined: report only (%d of %d passes on main)"
 class Quarantine:
     """What is live and what each quarantined name has passed. `counters`: the counters file ("" for none: every unlisted name has 0
     passes); `forced`: names that are live whatever their count (the plant run's --live-row); `live`: the live file's lines
-    (kind, pattern), None when it cannot be read (everything is live)."""
+    (kind, pattern), None when it cannot be read (everything is live); `deferred`: the counters file is read at the first name asked, not
+    here (a dry run asks for none)."""
 
-    def __init__(self, counters="", forced=(), live_file=None):
+    def __init__(self, counters="", forced=(), live_file=None, deferred=False):
         self.counters = str(counters) if counters else ""
         self.forced = tuple(forced or ())
         self.live = read_live(live_file or LIVE_FILE)
-        self.counts = read_counters(self.counters)
+        self._counts = None if deferred else read_counters(self.counters)
+
+    @property
+    def counts(self):
+        """The counters, {(kind, name): ...}."""
+        if self._counts is None:
+            self._counts = read_counters(self.counters)
+        return self._counts
 
     @classmethod
     def inert(cls):
         """A quarantine that holds nothing back: every name is live (a Gate made by a test, not by the gate's run_checks)."""
         q = cls.__new__(cls)
-        q.counters, q.forced, q.live, q.counts = "", (), None, {}
+        q.counters, q.forced, q.live, q._counts = "", (), None, {}
         return q
 
     def passes(self, kind, name):
