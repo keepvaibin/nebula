@@ -173,6 +173,33 @@ namespace MR {
         return count;
     }
 
+    s32 countRunsChar(const TextRuns& rText) {
+        s32 count = 0;
+        for (u32 i = 0; i < rText.mRunNum; i++) {
+            const MessageRun& rRun = rText.mRuns[i];
+            if (rRun.mKind == MessageRunKind_Text) {
+                for (u32 c = 0; c < rRun.mCount; c++) {
+                    count += rText.getText(rRun)[c] > 0xFFFF ? 2 : 1;
+                }
+                continue;
+            }
+            const MessageTagRecord& rTag = rText.getTag(rRun);
+            if (rTag.mGroup == MessageTagGroup_Picture) {
+                count++;
+            } else if (rTag.mGroup == MessageTagGroup_Number) {
+                count += countMessageFigure(rTag.mParamNum >= 2 ? readBytes< s32 >(rText.getParams(rTag)) : 0);
+            } else if (rTag.mGroup == MessageTagGroup_Localize) {
+                count += 3;
+            } else if (rTag.mGroup == MessageTagGroup_String) {
+                MR::Text16 string;
+                count += MessageTagView(rTag, rText).getString(string) != 0 ? countMessageChar(string.c_str()) : 0;
+            } else if (rTag.mGroup == MessageTagGroup_Display && rTag.mTag == cMessageTagNextPage) {
+                break;
+            }
+        }
+        return count;
+    }
+
     s32 countMessageChar(const char16_t* pMessage) {
         if (pMessage == nullptr) {
             return 0;

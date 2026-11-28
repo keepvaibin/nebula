@@ -3,6 +3,9 @@
 #include "Game/Ui/UiCommon.hpp"
 #include "Game/Ui/Pane.hpp"
 #include "Game/Util/Color.hpp"
+#include "Game/Util/TextRuns.hpp"
+
+class TextRunBuffer;
 
 namespace Ui {
     class Font;
@@ -34,6 +37,19 @@ namespace Ui {
         virtual void FreeStringBuffer();
         virtual u32 SetString(const char16_t*, u32 dstIdx = 0);
         virtual u32 SetString(const char16_t*, u32, u32);
+        // A message the game composed in both forms: its text (as SetString sets it) and the same text in runs, which the
+        // box takes whole (a text cut to the buffer is read again into runs). Returns the units set.
+        u32 SetMessage(const char16_t* pText, u32 length, const TextRunBuffer& rRuns);
+        // The box's text in runs, which it measures and draws (NMSG version 2's form; mTextBuf keeps the same text of
+        // version 1 for the readers not yet on runs, until G7.5). Good until the text changes.
+        const TextRuns& GetTextRuns() const {
+            return mRunsView;
+        }
+        // The runs to change in place (CustomTagProcessor's arguments; null before the first text); UpdateTextRuns after.
+        TextRunBuffer* EditTextRuns() {
+            return mRuns;
+        }
+        void UpdateTextRuns();
 
         const Rect GetTextDrawRect(TextWriterBase< char16_t >*) const;
         // The writer as the box prints with it: its font, size, spaces, width limit (none for a number), draw flag and
@@ -93,6 +109,8 @@ namespace Ui {
         TagProcessorBase< char16_t >* mpTagProcessor;
         u32 mTextBufBytes;
         u32 mTextLen;
+        TextRunBuffer* mRuns;  // made at the first text
+        TextRuns mRunsView;
         u8 mTextPosition;
         union {
             struct {

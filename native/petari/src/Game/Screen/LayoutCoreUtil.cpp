@@ -6,6 +6,7 @@
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <cstring>
 #include <nebula_math.h>
 
@@ -22,16 +23,19 @@ namespace LayoutCoreUtil {
     u32 setTextBoxMessage(Ui::TextBox* pTextBox, const char16_t* pMsg) {
         char16_t stack[512];  // the common case on the stack; past it the text is made in a Text16, whole
         MR::Text16 heap;
-        const u32 room = ReplaceTagProcessor::getReplaceRoom(pMsg);
+        const u32 room = ReplaceTagProcessor::getReplaceRoom(pMsg, ReplaceTagProcessor::makeRaceTimeText);
         char16_t* const buffer = room <= 512 ? stack : heap.room(room);
-        ReplaceTagProcessor::Replace(buffer, pMsg);
+        ReplaceTagProcessor::Replace(buffer, pMsg, ReplaceTagProcessor::makeRaceTimeText);
         const u32 length = static_cast< u32 >(MR::getStringLengthWithMessageTag(buffer));
         // A box that has a string buffer holds whatever is set; its buffer grows to the text.
         if (pTextBox->GetStringBufferLength() != 0 && length > pTextBox->GetStringBufferLength()) {
             pTextBox->AllocStringBuffer(length);
         }
 
-        return pTextBox->SetString(buffer, 0, length);
+        // The box draws the runs Replace composes; its buffer keeps the text of version 1 beside them (until G7.5).
+        TextRunBuffer runs;
+        ReplaceTagProcessor::ReplaceRuns(&runs, pMsg, ReplaceTagProcessor::makeRaceTimeText);
+        return pTextBox->SetMessage(buffer, length, runs);
     }
 
     void initTextBoxPane(Ui::TextBox* pTextBox, const char* pMessageId, u32 allocSize, bool keepLayoutText) {
