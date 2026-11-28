@@ -951,7 +951,7 @@ void RendererD3D11::flush_draws() {
     d3d11::Context& device = d3d11::Context::get();
     // Diagnostic (NEBULA_D3D11_FLUSH_PASSES=1, with --diagnostics gpu-passes): the GPU time of each flush's buffer uploads is
     // billed to "uploads" and of its draws to "camera" (the camera pass is not used here), the rest stays with the pass.
-    static const bool flush_marks = GetEnvironmentVariableA("NEBULA_D3D11_FLUSH_PASSES", nullptr, 0u) != 0u;
+    static const bool flush_marks = d3d11::env_flag("NEBULA_D3D11_FLUSH_PASSES");
     if (flush_marks) {
         stamp_pass(GpuPass::Uploads);
     }

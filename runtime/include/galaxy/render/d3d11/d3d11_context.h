@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -338,6 +339,20 @@ private:
 // The stages bind_place binds at. The compute stage's constants are bound by ComputeConstants alone.
 inline constexpr unsigned kVertexConstants = 1u;
 inline constexpr unsigned kPixelConstants = 2u;
+
+// A diagnostic switch (NEBULA_D3D11_*): on when the variable is set to anything but empty, 0, false, no or off. (Set to 0 it
+// is off: a variable that merely exists is not a request.)
+inline bool env_flag(const char* name) {
+    char value[16]{};
+    const DWORD length = GetEnvironmentVariableA(name, value, static_cast<DWORD>(sizeof(value)));
+    if (length == 0u) {
+        return false;
+    }
+    if (length >= sizeof(value)) {
+        return true;
+    }
+    return !(_stricmp(value, "0") == 0 || _stricmp(value, "false") == 0 || _stricmp(value, "no") == 0 || _stricmp(value, "off") == 0);
+}
 
 // `place` (Context::put_constants) at constant slot `slot` of each stage in `stages`, through the Context's helper
 // (`context` is the Context's own immediate context: the call is Context::bind_place).

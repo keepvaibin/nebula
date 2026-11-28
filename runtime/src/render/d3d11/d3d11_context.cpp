@@ -51,6 +51,23 @@ void set_name(ID3D11DeviceChild* object, const char* name) {
     }
 }
 
+// Writes `width` bytes of the constant arena from constant `first` into `scratch` (a DEFAULT constant buffer of that width) with
+// UpdateSubresource, the driver's own small-update path: a Map DISCARD for every draw makes a new allocation each time, which on
+// WDDM 1.1 costs milliseconds. A tail that runs past the arena's end is copied through a zero-padded temporary.
+void fill_scratch(ID3D11DeviceContext* context, ID3D11Buffer* scratch, std::size_t width, const std::byte* arena,
+                  std::size_t arena_bytes, UINT first) {
+    const std::size_t at = static_cast<std::size_t>(first) * 16u;
+    if (at + width <= arena_bytes) {
+        context->UpdateSubresource(scratch, 0u, nullptr, arena + at, 0u, 0u);
+        return;
+    }
+    std::vector<std::byte> tail(width, std::byte{0});
+    if (at < arena_bytes) {
+        std::memcpy(tail.data(), arena + at, std::min(width, arena_bytes - at));
+    }
+    context->UpdateSubresource(scratch, 0u, nullptr, tail.data(), 0u, 0u);
+}
+
 bool starts_with_nocase(const std::string& text, const char* prefix) {
     const std::size_t n = std::strlen(prefix);
     return text.size() >= n && _strnicmp(text.c_str(), prefix, n) == 0;
@@ -458,11 +475,18 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
         return false;
     }
     // The diagnostic switches in this process's environment, said so that a switch left set is not mistaken for the renderer.
-    for (const char* name : {"NEBULA_D3D11_FULL_UPLOAD", "NEBULA_D3D11_NO_GAME_BLOOM"}) {
-        if (GetEnvironmentVariableA(name, nullptr, 0u) != 0u) {
-            std::cout << "[gpu] WARNING: diagnostic switch " << name << " is set"
-                      << (std::strcmp(name, "NEBULA_D3D11_FULL_UPLOAD") == 0 ? " (whole-buffer uploads: slow)" : " (the game's glow is skipped)")
+    for (const char* name : {"NEBULA_D3D11_FULL_UPLOAD", "NEBULA_D3D11_NO_GAME_BLOOM", "NEBULA_D3D11_VERIFY", "NEBULA_D3D11_VERIFY_TEXTURES",
+                             "NEBULA_D3D11_FLUSH_PASSES"}) {
+        const bool exists = GetEnvironmentVariableA(name, nullptr, 0u) != 0u;
+        if (env_flag(name)) {
+            std::cout << "[gpu] WARNING: diagnostic switch " << name << " is ON"
+                      << (std::strcmp(name, "NEBULA_D3D11_FULL_UPLOAD") == 0       ? " (whole-buffer uploads: slow)"
+                          : std::strcmp(name, "NEBULA_D3D11_NO_GAME_BLOOM") == 0   ? " (the game's glow is skipped)"
+                          : std::strcmp(name, "NEBULA_D3D11_FLUSH_PASSES") == 0    ? " (GPU timestamps around every flush)"
+                                                                                   : " (reads back GPU data: slow)")
                       << '\n';
+        } else if (exists) {
+            std::cout << "[gpu] diagnostic switch " << name << " is set but off\n";
         }
     }
     std::cout << "[gpu] Direct3D 11 on " << device_name_ << ", feature level " << level_name(caps_.level)
@@ -795,7 +819,7 @@ void Context::upload_written() {
         guard.lock();
     }
     std::vector<void*>& pages = written_pages_;
-    static const bool full_upload = GetEnvironmentVariableA("NEBULA_D3D11_FULL_UPLOAD", nullptr, 0u) != 0u;
+    static const bool full_upload = env_flag("NEBULA_D3D11_FULL_UPLOAD");
     if (pages.size() < 4096u) {
         pages.resize(4096u);
     }
@@ -1094,9 +1118,8 @@ ID3D11Buffer* Context::dynamic_scratch(unsigned index, std::size_t bytes) noexce
     if (dynamic_scratch_[index] == nullptr || dynamic_scratch_bytes_[index] < want) {
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = static_cast<UINT>(want);
-        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.Usage = D3D11_USAGE_DEFAULT;  // written by UpdateSubresource (fill_scratch), never mapped
         desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ComPtr<ID3D11Buffer> made;
         if (FAILED(device_->CreateBuffer(&desc, nullptr, &made))) {
             return nullptr;
@@ -1157,18 +1180,12 @@ void Context::bind_place(unsigned stages, UINT slot, const ConstantPlace& place)
     }
     const std::size_t bytes = static_cast<std::size_t>(std::min<UINT>(place.count, 4096u)) * 16u;
     ID3D11Buffer* const scratch = dynamic_scratch(slot, bytes);
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (scratch == nullptr || FAILED(immediate_->Map(scratch, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped))) {
+    if (scratch == nullptr) {
         ++diag.place_failures;
         bind_scratch(stages, slot, nullptr);
         return;
     }
-    auto* const out = static_cast<std::byte*>(mapped.pData);
-    std::memcpy(out, ring_arena_.data() + static_cast<std::size_t>(place.first) * 16u, bytes);
-    if (dynamic_scratch_bytes_[slot] > bytes) {
-        std::memset(out + bytes, 0, dynamic_scratch_bytes_[slot] - bytes);
-    }
-    immediate_->Unmap(scratch, 0u);
+    fill_scratch(immediate_.Get(), scratch, dynamic_scratch_bytes_[slot], ring_arena_.data(), ring_arena_.size(), place.first);
     bind_scratch(stages, slot, scratch);
 }
 
@@ -1188,16 +1205,10 @@ void Context::bind_compute_place(const ConstantPlace& place, bool clear_after) n
     }
     const std::size_t bytes = static_cast<std::size_t>(std::min<UINT>(place.count, 4096u)) * 16u;
     ID3D11Buffer* const scratch = dynamic_scratch(kComputeScratch, bytes);
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (scratch == nullptr || FAILED(immediate_->Map(scratch, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped))) {
+    if (scratch == nullptr) {
         return;
     }
-    auto* const out = static_cast<std::byte*>(mapped.pData);
-    std::memcpy(out, ring_arena_.data() + static_cast<std::size_t>(place.first) * 16u, bytes);
-    if (dynamic_scratch_bytes_[kComputeScratch] > bytes) {
-        std::memset(out + bytes, 0, dynamic_scratch_bytes_[kComputeScratch] - bytes);
-    }
-    immediate_->Unmap(scratch, 0u);
+    fill_scratch(immediate_.Get(), scratch, dynamic_scratch_bytes_[kComputeScratch], ring_arena_.data(), ring_arena_.size(), place.first);
     immediate_->CSSetConstantBuffers(0u, 1u, &scratch);
 }
 
@@ -1230,7 +1241,7 @@ void Context::bind_buffer_window(unsigned stages, UINT slot, ID3D11Buffer* sourc
 }
 
 void Context::verify_against_shadow(Buffer* buffer, BufferUse use, std::uint64_t offset, std::uint64_t bytes, const char* label) {
-    static const bool enabled = GetEnvironmentVariableA("NEBULA_D3D11_VERIFY", nullptr, 0u) != 0u;
+    static const bool enabled = env_flag("NEBULA_D3D11_VERIFY");
     if (!enabled || buffer == nullptr || buffer->shadow == nullptr || offset >= buffer->size) {
         return;
     }

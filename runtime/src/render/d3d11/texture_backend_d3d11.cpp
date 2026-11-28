@@ -220,7 +220,7 @@ void TextureBackend::record_upload(d3d11::Texture* texture, bool, const UploadCh
         }
         const std::uint32_t rows = blocks ? (h + 3u) / 4u : h;
         upload_list_->UpdateSubresource(texture->texture.Get(), level, nullptr, source, pitch, pitch * rows);
-        static const bool verify = GetEnvironmentVariableA("NEBULA_D3D11_VERIFY_TEXTURES", nullptr, 0u) != 0u;
+        static const bool verify = d3d11::env_flag("NEBULA_D3D11_VERIFY_TEXTURES");
         if (verify) {
             verify_texture_level(texture, level, w, h, blocks, source, pitch);
         }
