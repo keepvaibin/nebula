@@ -6,7 +6,8 @@ on small scripts written here. No game, no build.
   scripts_play_side_by_side        two scripts that each wait for the other's mark both pass; one at a time neither could
   planted_failures_are_refused     among passing scripts side by side, a failing one, one that reaches the live state and one that
                                    raises are each named, and the check does not pass
-  each_has_its_own_temp_folder     every script's temporary folder is another, is where tempfile makes its files, and is gone after it
+  each_has_its_own_temp_folder     the temporary folder of every script that plays beside others is another, is where tempfile makes
+                                   its files, and is gone after it; a script that plays alone keeps the machine's
   alone_scripts_play_by_themselves a script the check names `alone` starts after every other has ended, and no two alone ones overlap
   the_log_holds_every_output       the check's log holds each script's whole output and its exit code and seconds
   a_run_that_judges_time_...       a landing or main run that holds a pacing or speed check plays them one at a time
@@ -88,8 +89,9 @@ class Cases(unittest.TestCase):
 
     def test_each_has_its_own_temp_folder(self):
         names = ["a_test", "b_test", "c_test"]
-        passed, detail, _ = self.run_scripts([self.script(n) for n in names], workers=3, alone=("c_test",))
+        passed, detail, _ = self.run_scripts([self.script(n) for n in names + ["d_alone_test"]], workers=3, alone=("d_alone_test",))
         self.assertTrue(passed, detail)
+        self.assertEqual(os.path.normcase(self.said("d_alone_test")["temp"]), os.path.normcase(tempfile.gettempdir()))
         folders = [self.said(n)["temp"] for n in names]
         self.assertEqual(len(set(folders)), 3, folders)
         for name, folder in zip(names, folders):

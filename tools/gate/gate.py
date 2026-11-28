@@ -1228,7 +1228,7 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
     script whose log is not empty fails whatever its exit code, and the detail names the script and the first path.
     `workers` above 1 (mend M-017): that many scripts play side by side, the largest files started first, each with a temporary
     folder of its own (TEMP, TMP, TMPDIR) and an output file of its own (self-<name>.log), appended whole to the check's log when
-    it ends; the scripts `alone` names (by file stem) play after them, one at a time."""
+    it ends; the scripts `alone` names (by file stem) play after them, one at a time, in the machine's temporary folder."""
     def fn(log):
         below = getattr(LANE, "below_normal", False)
         writing = threading.Lock()
@@ -1245,8 +1245,9 @@ def scripts(g, paths, extra=(), workers=1, alone=()):
             if workers > 1:
                 own = g.work / ("self-%s.log" % path.stem)
                 own.write_bytes(b"")
-                temp = tempfile.mkdtemp(prefix="self-")
-                env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+                if path.stem not in alone:
+                    temp = tempfile.mkdtemp(prefix="self-")
+                    env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
             LANE.below_normal = below      # a thread of the pool starts its program as the lane does
             started = time.monotonic()
             try:
@@ -1292,9 +1293,11 @@ HARNESS_SELF = sorted([*(TREE / "tools" / "lumacore").glob("harness_*_test.py"),
                        *(TREE / "tools" / "test_driver" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "gate" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "measure" / "tests").glob("*_test.py")])
-# The harness's own tests that play by themselves, after the others (scripts' `alone`): each shares something of the machine
-# with whatever runs beside it, or judges real seconds. By file stem, with why.
-HARNESS_ALONE = {}
+# The harness's own tests that play by themselves, after the others, in the machine's own temporary folder (scripts' `alone`):
+# each shares something of the machine with whatever runs beside it, or depends on that folder. By file stem, with why.
+HARNESS_ALONE = {
+    "cmake_copy_guard_test": "reads a sentence in CMake's wrapped message, whose line breaks move with the temporary folder's length",
+}
 
 
 def self_workers(g=None):

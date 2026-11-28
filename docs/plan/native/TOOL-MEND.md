@@ -191,8 +191,8 @@ From your folder, on the branch `mend/M-00N`, clean:
 
 It runs the references check, the census and the strictness check, each refused in seconds with the lines, and hands
 the branch to the gate with `--who "mend M-00N"`, the tablet and the waiting options. Run it as a background command
-with no time limit. Expect 15 to 30 minutes in the gate's line for a change under `tools/` (the check `harness/self`
-is the longest part).
+with no time limit. Expect 10 to 20 minutes in the gate's line for a change under `tools/` (the check `harness/self`
+took 4.3 minutes on 11-28).
 
 - A refusal in seconds: read the lines, supply what is missing, run it again.
 - When the sheet says `plan.py` itself is at fault, `mend land` cannot run. Run by hand what it runs, from your folder:
