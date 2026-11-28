@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "galaxy/game_step.h"
+#include "galaxy/step_lock.h"
 #include "galaxy/render/renderer_choice.h"
+#include "galaxy/render/variable_refresh.h"
 
 namespace galaxy::render {
 
@@ -179,6 +181,19 @@ inline double present_frame_rate(float max_fps, unsigned vsync_interval, double 
                                  : (refresh_hz > 1.0 ? std::max(refresh_hz, kGameStepRate) : kGameStepRate);
     if (vsync_interval != 0u && refresh_hz > 1.0) rate = std::min(rate, refresh_hz);
     return rate;
+}
+
+// The frame rate a first start takes (brief AD point 3, G10.8): the picture rate a player gets by default is even. The
+// game's own 60 is even on a display that shows a whole number of refreshes a step (step_lock.h, to 0.2%) and on one whose
+// refresh varies; on a fixed display at any other rate (144, 165, 75, 50 Hz) 60 cannot be, so there the default is the
+// display's own rate (0): in-between pictures on, a new picture each refresh, the game still stepping at 60. Any rate but
+// the default, and a display whose kind is not known yet, stays as it is.
+[[nodiscard]] constexpr float even_first_frame_rate(float max_fps, double refresh_hz, RefreshKind kind) noexcept {
+    if (max_fps != static_cast<float>(kGameStepsPerSecond) || kind != RefreshKind::kFixed || !(refresh_hz > 1.0)) {
+        return max_fps;
+    }
+    const auto refresh_ns = static_cast<std::int64_t>(1e9 / refresh_hz + 0.5);
+    return step_lock_refreshes(kGameStepNs, refresh_ns, false, false) > 0 ? max_fps : 0.0f;
 }
 
 // Interpolated frames between two game frames with no bound: an unlimited present rate, where the GPU and the next game
