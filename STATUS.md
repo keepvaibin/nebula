@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 15:10. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 15:12. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 44 of 160 (28%).
 
@@ -8,6 +8,7 @@ Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy 
 
 In work now:
 - G6.7 The surround law (P-193) (agent 1)
+- G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test (agent 2)
 
 ## Packages
 
@@ -149,7 +150,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-- G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test: hard: pictures/tour-RMGJ01/d3d12: 3 undeclared Japanese pictures changed (018 arrive, 095 after, 097 after); the new ones show P-373's correct furigana, the approved ones the garbled ruby; sheet said no gate picture shows ruby (report: D:/NebulaWork/plan/native/hard/G7.2.md)
+Nothing is blocked.
 
 ## Tool mends
 
@@ -172,7 +173,7 @@ Nothing waits for the owner.
 | M-015 | closed | - | gate: quarantine: a new refusing row or check is report only until it has passed on main 5 times | 0 | 133 | 5fbb024aa |
 | M-016 | closed | - | plan.py: a tools-only mend blocks only the steps whose files it touches; the others go on (next, start, stack, land) | 0 | 415 | 20034bb7d |
 
-## Decisions (186)
+## Decisions (190)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -360,8 +361,12 @@ Nothing waits for the owner.
 - 2026-11-27 G10.5: The margin rule is deleted with no switch beside it; its old cases are replaced; that the old rule fails proof 1 (a) is shown by arithmetic (Android's told margin is under a refresh, the old rule stepped down only at a refresh and 2 ms), not by running it (because the card's Old path says this step deletes it; a switch would keep two rules through the landing's proofs for no measure WRITER.md lets the writer run)
 - 2026-11-27 G10.5: The design matches Swappy's where the owner's plan of 11-27 asks: the depth is fixed in play, every presentation time is a whole number of refreshes after the picture's moment on the Choreographer's vsync grid (PresentClock.grid, the display clock), and it changes only at covered moments; the depth starts at two game steps (two refreshes at 60 Hz) and is then sized by the needs, never under G10.3's floor (12 ms rounded up to refreshes) (because the owner's plan of 11-27 (the coordinator's hand-off section A item 1); a fixed 2 at 60 Hz whatever the ready times would leave a 20 ms ready time late every picture, so the needs size it at covered moments, as Swappy's pipeline is sized by its own fence waits; the Swappy A/B of G10.5m decides between them)
 - 2026-11-28 G10.5: The pace check's strict rules are new rows beside the live ones, born in quarantine: 'display lead in play, covered flag', 'loads, no miss or jump', 'against the stored baseline, both rates' (jumps a minute held to 0 at 120 and 60 Hz, the mean refreshes by their bound) and the recorded 'present depth'; the live rows 'display lead in play', 'loads' and 'against the stored baseline' keep M-012's one change, M-013's gross break and BASELINE_GROSS until the new rows have 5 passes on main; the switch LOADS is gone; pace/tablet refuses by the held baseline row once it is live; plant runs name the new rows with --live-row (because M-015 landed after the card was written: a row changed to judge more is given a new name beside the old one, the old one keeps refusing and the new one starts at 0 of 5, and section 18 names exactly these G10.5 rows; removing the stopgaps in the live rows would make them refuse untried figures from the first landing, the chance refusals M-015 exists to stop; the removal of the old rows and their stopgaps is owed to the step after the new rows go live)
+- 2026-11-28 R3.1: CBLK writes only what the cooked material settles; the ambient pair, a coordinate's three matrix rows where it has a matrix, and a scale row of a texture the model does not hold are named in CROW without NEBULA_SOURCE_AT_LOAD and are zeros in CBLK; FRAME-MODEL 2.11's line 'a coordinate's rows from its cooked matrix' is corrected to this (because the card names the ambient pair and the matrix rows as only named; a matrix row is CoordMatrix::calc's result (the game's own sine and cosine, rewritten by clips each step), so a float the cook wrote would be a second copy of that code to keep equal, and R3.2 builds the rows from the source; a material table's textures are another model's)
+- 2026-11-28 R3.1: The store version goes from 43 to 44 (runtime/include/galaxy/store_version.inc) (because the card's plan decision store +1: every model gains CBLK and CROW, whose counts the reader checks against FROW's)
+- 2026-11-28 R3.1: The test build's verify switch is --diagnostics material-rows (kDiagnoseMaterialRows, bit 25), read by the game as NEBULA_OPTION_CHECK_MATERIAL_ROWS once; the landing runs it in three engine tests (material-rows on RMGE01, -pal on RMGP01, -jp on RMGJ01) that need no logged difference (because no verify-switch mechanism existed; a diagnostics name reaches every renderer and the tablet without a separate build, and an engine test makes the gate run it on every landing)
+- 2026-11-28 R3.1: Proof 1's 'every model of the US disc' is met by: the rule's unit tests in constant_rows.rs (each kind of row and the CROW bytes), the reader's count check (CBLK and CROW each have FROW's count, refused otherwise) on every model the game loads, and proof 2's load check against the game's own fillRow on the models of the four US stages, the title and two stages on each other disc (because the card names no tool for a dump of the game's fill; comparing in the game itself checks against fillRow directly, not a restated copy; it covers the models those stages load, not every model of the disc, which is weaker and said so in the hand-off sheet)
 
-## Checks changed during the run (112)
+## Checks changed during the run (113)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -475,6 +480,7 @@ Nothing waits for the owner.
 - 2026-11-28 G10.5 tools/gate/tests/frametimeline_test.py: a block added after the shipped-baseline cases: the held row through gate.pace_tablet_reading at 60 Hz, quarantined (refuses nothing, named as would have failed) and live with --live-row (the sleep refused by the jumps, the depth plant by the mean refreshes, the mode change and the unknown misses by both, the same run passes); at 120 Hz 110 and 0.5 jumps a minute refused against the held 0 where the stored bound is 120; frametimeline.judge with and without held bounds (allowed by docs/plan/native/05-NATIVE-LANE-G.md, G10.5 (the covered flag; proof 6: M-012, M-013 and BASELINE_GROSS end; proof 7: a row that sees the plants); docs/plan/04-GATE-AND-MAIN.md section 18 (M-015: 'a row changed to judge more is given a new name beside the old one', and its line naming G10.5's rows); PLAN-2026-11-20/briefs/AD-invisible-pacing.md bars 1 and 2)
 - 2026-11-28 G10.5 tools/gate/tests/quarantine_test.py: two expectations that every real row of pace.py is live ('the quarantine holds only the test's new row'; 'no quarantine line in the output') now allow G10.5's own new rows beside it (real_new_rows: the covered lead row, the held loads row, the held baseline row, the depth row), each named (allowed by docs/plan/04-GATE-AND-MAIN.md section 18 (G10.5's rows are born in quarantine))
 - 2026-11-28 G10.5 tools/gate/gate.py: pace_tablet_reading refuses by the row 'against the stored baseline, both rates' beside the old baseline row and the row of what the platform offers (allowed by docs/plan/native/05-NATIVE-LANE-G.md, G10.5 (the covered flag; proof 6: M-012, M-013 and BASELINE_GROSS end; proof 7: a row that sees the plants); docs/plan/04-GATE-AND-MAIN.md section 18 (M-015: 'a row changed to judge more is given a new name beside the old one', and its line naming G10.5's rows); PLAN-2026-11-20/briefs/AD-invisible-pacing.md bars 1 and 2)
+- 2026-11-28 R3.1 runtime/src/render/core/model_sections_tests.cpp: the test model has the sections CBLK and CROW (table entries 25 and 26); the examples of an unknown required section and a null section name LGHT where they named CBLK; four new faults: CBLK or CROW of a count other than FROW's (BAD_RANGE), CBLK of a stride other than 16 (BAD_SECTION), and CROW of a longer stride read (FINE) (allowed by the R3.1 card (CBLK and CROW), docs/engine/FRAME-MODEL.md section 2.11)
 
 ## Tool faults
 
