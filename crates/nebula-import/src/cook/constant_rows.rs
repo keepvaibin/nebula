@@ -83,7 +83,7 @@ pub fn row(m: &MaterialIr, slots: &[(u32, u16, u8)], textures: &[TextureIr], pas
         let (coord, r) = (at / 3, at % 3);
         let place = m.coords.get(coord as usize).map_or(COORD_IDENTITY, |c| c.matrix);
         let source = RowSource { source: SOURCE_COORD, flags: 0, rows: 3, part: r as u8, index: coord };
-        // Material::init makes a matrix for each GXTM entry's slot; the last entry of a slot gives its mode.
+        // Material::init makes a matrix for each cooked coordinate matrix's slot; the last one of a slot gives its mode.
         let matrix = if place == COORD_IDENTITY { None } else { m.matrices.iter().rev().find(|t| u32::from(t.slot) == place) };
         return match matrix {
             Some(t) => {
