@@ -307,6 +307,10 @@ public:
         return false;
     }
     [[nodiscard]] bool take_shown(ShownPicture&) noexcept { return false; }
+    [[nodiscard]] bool ready_tight(double& share) const noexcept {
+        share = 0.0;
+        return false;
+    }
     [[nodiscard]] unsigned present_queue() const noexcept { return 0u; }
     [[nodiscard]] bool queue_time(std::int64_t, std::int64_t& shown) const noexcept {
         shown = 0;
