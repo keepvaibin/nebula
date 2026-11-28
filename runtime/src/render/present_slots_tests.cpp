@@ -397,6 +397,10 @@ struct Stage {
     unsigned steps = 0;
     unsigned quiet_late = 0;
     std::int64_t deep_ns = 0;
+    unsigned images = 0u;               // the swap chain's images (0: as many as the depth asks)
+    bool told_images = true;            // the clock is told them (PresentClock::images; false: the depth before)
+    std::deque<std::int64_t> shown_at;  // the latest presents' shown times, the newest last
+    unsigned lost = 0u;                 // slots no picture was drawn for: the render thread waited for an image past them
     // `covered`: 1 a closed wipe or a scene loading, 0 play, -1 a game that does not tell (lead_covered).
     void play(std::int64_t ns, std::int64_t ready_ns, int covered) {
         for (const std::int64_t end = moment + ns; moment < end; moment += vsync) {
@@ -415,15 +419,26 @@ struct Stage {
             clock.grid = grid;
             clock.vsync = vsync;
             clock.step = vsync;
+            clock.images = told_images ? images : 0u;
             const std::int64_t slot = slots.place(clock);
             const std::int64_t reference = slots.reference();
             if (slots.take_skip()) moment += vsync;
-            const std::int64_t ready = clock.moment + ready_ns;
+            // An image to draw into: one is free once the picture presented images - 1 ago is on the display (the one
+            // before it let go, the ones after it waiting for their slots). The wait is in the picture's ready time.
+            std::int64_t start = clock.moment;
+            if (images > 1u && shown_at.size() >= images - 1u) {
+                start = std::max(start, shown_at[shown_at.size() - (images - 1u)]);
+            }
+            const std::int64_t ready = start + ready_ns;
             const std::int64_t earliest = grid + (ready + latch - grid + vsync - 1) / vsync * vsync;
             const std::int64_t actual = std::max(earliest, slot);
             if (actual > slot + vsync / 2) ++late;
             const Told t = told(actual, ready, latch, vsync);
             feedback.push_back({slot, t.earliest, actual, PresentSlots::need_of(t.earliest, t.margin, reference)});
+            shown_at.push_back(actual);
+            if (shown_at.size() > 16u) shown_at.pop_front();
+            // The next picture is drawn for a slot after the wait: the slots it passed have none.
+            for (; moment + vsync < start; moment += vsync) ++lost;
         }
     }
     [[nodiscard]] long long refreshes() const { return (slots.depth_used() + vsync / 2) / vsync; }
@@ -494,6 +509,34 @@ void check_ready_time_proofs() {
         st.play(3 * s, 12'000'000, 0);
         st.play(3 * s, 30'000'000, 0);
         if (st.refreshes() != 3 || st.steps != 1u) fail("(c) a burst past the 2 s: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
+    }
+    // (d) The depth is at most what the swap chain's images hold (PresentClock::images): 120 Hz, 5 images, a picture each
+    // refresh, ready 9 ms after its moment (three refreshes with the latch and the guard). A load's hitches of 45 ms (its
+    // worst kept for the next four loads) ask seven refreshes. Not told the images (the depth before), a picture at seven
+    // waits three refreshes for an image, slots pass with no picture drawn, and the wait in its need asks six or more again:
+    // G10.5's tablet run at 120 Hz, six refreshes for its last minute and a fifth of the pictures never shown. Told them,
+    // four refreshes at the most, and in play no picture waits or is late.
+    for (const bool told_images : {false, true}) {
+        Stage st(120.0);
+        st.images = 5u;
+        st.told_images = told_images;
+        st.play(3 * s, 9'000'000, 1);
+        st.play(2 * s, 45'000'000, 1);
+        st.play(2 * s, 9'000'000, 1);
+        const unsigned late = st.late, lost = st.lost;
+        st.play(10 * s, 9'000'000, 0);
+        const long long refreshes = st.refreshes();
+        const unsigned lost_in_play = st.lost - lost, late_in_play = st.late - late;
+        if (!told_images && (refreshes < 6 || lost_in_play == 0u)) {
+            std::printf("FAIL: G10.5 proof 1 (d): not told the images: %lld refreshes, %u slots lost (6 or more and some "
+                        "wanted: the fault this proof is about)\n", refreshes, lost_in_play);
+            ++failures;
+        }
+        if (told_images && (refreshes > 4 || lost_in_play != 0u || late_in_play != 0u || st.steps != 0u)) {
+            std::printf("FAIL: G10.5 proof 1 (d): told 5 images: %lld refreshes (4 at most), %u slots lost, %u late, %u steps "
+                        "in play (none wanted)\n", refreshes, lost_in_play, late_in_play, st.steps);
+            ++failures;
+        }
     }
 }
 

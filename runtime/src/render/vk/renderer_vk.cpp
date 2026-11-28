@@ -2380,6 +2380,7 @@ void RendererVk::present_swapchain_image() {
         clock.frame_start = frame_start;
         clock.period = period;
         clock.step = step;
+        clock.images = static_cast<std::uint32_t>(swapchain_.images.size());
         const std::int64_t slot = timing.slots.place(clock);
         timing.vsync_ns = vsync;
         present_time.presentID = ++timing.next_id;

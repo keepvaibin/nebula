@@ -50,6 +50,11 @@ struct PresentClock {
     std::int64_t frame_start = 0;  // a game frame: the latest frame start on the game's frame grid
     std::int64_t period = 0;       // the game's frame period
     std::int64_t step = 0;         // one present period (1 s / the present rate)
+    // The swap chain's images (0: not known). The depth is at most images - 1 present periods: at a depth of d periods a
+    // picture is drawn while d - 1 wait for their slots and one is on the display, so a deeper one finds no image free and
+    // its render thread waits for the display, which counts in its need and asks a depth deeper still (G10.5's 120 Hz
+    // tablet run: 5 images, a picture each refresh, the depth held at 6 refreshes, a fifth of the pictures never shown).
+    std::uint32_t images = 0;
 };
 
 // The depth from a picture's moment to the refresh asked for it, set by past presentations (observe): PresentSlots' and
@@ -83,7 +88,8 @@ public:
     static constexpr std::int64_t kQuietNs = 2'000'000'000;
 
     // The depth in whole `unit`s, at least `least` and at most `most` (both rounded up to whole units): `initial` at the
-    // first call, then what observe() left.
+    // first call, then what observe() left. observe() holds the depth it sets within the latest call's `most` as well, so
+    // a step up at the most is no step (and no event) and a target above it is no time spent deeper.
     [[nodiscard]] std::int64_t depth(std::int64_t initial, std::int64_t least, std::int64_t most,
                                      std::int64_t unit) noexcept;
     // A past presentation of a timed present: the slot it asked for, the earliest it could have been shown
@@ -127,6 +133,7 @@ private:
     bool depth_set_ = false;       // depth_ns_ holds a depth (`initial` at the first call)
     std::int64_t depth_ns_ = 0;    // the depth wanted, in whole units (vsyncs or present periods)
     std::int64_t unit_ = 0;        // the unit of the latest depth()
+    std::int64_t most_ = 0;        // the most of the latest depth() (0: none yet)
     std::int64_t step_ns_ = 0;     // the present period of the latest observe()
     std::int64_t window_start_ = 0;  // the first shown time of the window (0: none yet)
     unsigned window_late_ = 0;

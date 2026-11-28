@@ -26,6 +26,7 @@ std::int64_t PresentDepth::depth(std::int64_t initial, std::int64_t least, std::
     const std::int64_t depth = std::max(least, (whole + (depth_ns_ - whole * unit > unit / 32 ? 1 : 0)) * unit);
     depth_ns_ = depth;
     unit_ = unit;
+    most_ = std::max(least, most);
     return depth;
 }
 
@@ -33,7 +34,12 @@ std::int64_t PresentSlots::place(const PresentClock& clock) noexcept {
     const std::int64_t period = clock.by_moment ? kGameStepNs : clock.period;
     // The depth in whole vsyncs for a picture timed by its moment, in whole present periods for a game frame.
     const std::int64_t unit = std::max<std::int64_t>(1, clock.by_moment ? clock.vsync : clock.step);
-    const std::int64_t depth = depth_.depth(2 * period, kLeastDepthNs, 4 * period, unit);
+    // Four frame periods at most, and no more than the swap chain's images hold (PresentClock::images).
+    std::int64_t most = 4 * period;
+    if (clock.images > 1u) {
+        most = std::min(most, static_cast<std::int64_t>(clock.images - 1u) * std::max<std::int64_t>(clock.step, unit));
+    }
+    const std::int64_t depth = depth_.depth(2 * period, kLeastDepthNs, most, unit);
     std::int64_t slot = 0;
     skip_ = false;
     if (clock.by_moment) {
@@ -119,15 +125,19 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
     if (move_) {
         const std::int64_t wanted = target();
         if (wanted > 0) {
-            depth_ns_ = wanted;
+            depth_ns_ = most_ > 0 ? std::min(wanted, most_) : wanted;
         }
         stepped_ = false;
     } else if (window_late_ >= 2u && !stepped_) {
         // In play: one step up to stop repeated misses, one reported event (brief AD); a later late window of the same
-        // stretch waits for the next moment the depth may move, whose target holds its needs.
-        depth_ns_ += unit_ > 0 ? unit_ : step;
+        // stretch waits for the next moment the depth may move, whose target holds its needs. At the most it is no step.
+        const std::int64_t up = depth_ns_ + (unit_ > 0 ? unit_ : step);
+        const std::int64_t held = most_ > 0 ? std::min(up, std::max(most_, depth_ns_)) : up;
         stepped_ = true;
-        ++steps_in_play_;
+        if (held > depth_ns_) {
+            depth_ns_ = held;
+            ++steps_in_play_;
+        }
     }
     if (depth_ns_ > 2 * kGameStepNs + step / 2) {
         deep_ns_ += window_ns;
