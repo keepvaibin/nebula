@@ -171,7 +171,7 @@ Nothing waits for the owner.
 | M-013 | closed | - | pace/pc and pace/tablet loads row: report only until G10.5, with a gross-break guard | 0 | 58 | 94deca863 |
 | M-014 | closed | - | plan.py fill rule: the writer may write later steps whose package needs are met while the next step in order waits on a device measurement or its own landing | 0 | 73 | 1fbef91c9 |
 | M-015 | closed | - | gate: quarantine: a new refusing row or check is report only until it has passed on main 5 times | 0 | 133 | 5fbb024aa |
-| M-016 | open | - | plan.py: a tools-only mend blocks only the steps whose files it touches; the others go on (next, start, stack, land) | 0 | 414 | - |
+| M-016 | closed | - | plan.py: a tools-only mend blocks only the steps whose files it touches; the others go on (next, start, stack, land) | 0 | 415 | 20034bb7d |
 
 ## Decisions (179)
 
