@@ -701,7 +701,7 @@ def _settle_one(lv, live, row, rule_for, delete_candidate, logs_of, say, now, li
                 first = first_log_line(logs_of(finding.job_id))
             except (*ANSWER_ERRORS, KeyError):
                 pass
-            step = next((b.split("/", 1)[1] for b in branches.replace(",", " ").split() if b.startswith("native/")), "-")
+            step = next((b.split("/", 1)[1] for b in branches.replace(",", " ").split() if b.startswith(("native/", "batch/"))), "-")
             repair, new = lv.add_repair(
                 live, "github", "fail", "github/" + finding.job, "-", step, sha, str(folder or "-"), "-",
                 repair_note(finding.state, sha, branches, first),

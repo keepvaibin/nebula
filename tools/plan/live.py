@@ -15,6 +15,8 @@ it a temporary folder), never in an untracked file inside one work folder:
     stack-<agent>.tsv step, after, base, time            the steps of a section written before any of them lands (plan.py stack, mend
                       M-007), in the order written: the branch is native/<step>, `after` the step written before it, `base` the
                       commit its own commits stand on (the tip of native/<after> when it was made)
+    batch.tsv         step, branch, code, agent, section, time, pid   the batch of written steps in the gate's hands (plan.py batch,
+                      mend M-018): one batch at a time, removed when the gate has answered
     handoff/<ID>.md   a step's hand-off sheet, written by its writer for its lander and fixer (plan.py handoff)
     hard/<ID>.md      the report of a failure the lander may not fix, for the fixer (plan.py hard)
     owed.tsv          time, agent, step, text            what only a person or other hardware can check
@@ -327,6 +329,40 @@ def drop_record(live, agent, step=None):
         old = read_record(live, agent)
         if old is not None and (step is None or old["step"] == step):
             record_path(live, agent).unlink(missing_ok=True)
+
+
+# ---- the batch in the gate's hands -----------------------------------------------------------------------------------
+# One batch at a time (`plan.py batch`, mend M-018): a line for each of its steps from before its branches are made until the gate
+# has answered. `branch` and the commits are empty while the branches are being made.
+
+BATCH_COLUMNS = ["step", "branch", "code", "agent", "section", "time", "pid"]
+
+
+def batch_path(live):
+    return pathlib.Path(live) / "batch.tsv"
+
+
+def read_batch(live):
+    return read_rows(batch_path(live), BATCH_COLUMNS)
+
+
+def take_batch(live, rows):
+    """Writes `rows` as the batch when no batch stands: True when written."""
+    with locked(live):
+        if read_batch(live):
+            return False
+        write_rows(batch_path(live), BATCH_COLUMNS, rows)
+        return True
+
+
+def write_batch(live, rows):
+    with locked(live):
+        write_rows(batch_path(live), BATCH_COLUMNS, rows)
+
+
+def drop_batch(live):
+    with locked(live):
+        batch_path(live).unlink(missing_ok=True)
 
 
 # ---- the step written ahead ---------------------------------------------------------------------------------------------

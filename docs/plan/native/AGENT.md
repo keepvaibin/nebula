@@ -801,6 +801,12 @@ step has its own branch on the last step written. The stack lands in the order w
 waits until the step it stands on has landed and while a stacked step of package G10 (a pacing step) has its needs landed, so the
 lander lands the G10 step first (`PLAN status` and `PLAN stack --list` list it first). A fill step lands when the gate is free.
 
+The batch (mend M-018): `PLAN batch <ID> <ID> ...` lands written steps with one run of the gate, each from its branch
+`native/<ID>`, without checking out or writing any work folder: up to 4 steps of either agent, the steps of package G10 in a batch
+of their own, up to 6. A step in it needs what a single landing needs (its own commits, a clean folder where its branch is checked
+out, the hand-off sheet, its needs landed or in the batch). A batch that fails is halved: what passes lands, the failed step is
+named, a step that needs it is held (`LANDER.md` section 1b; `docs/plan/04-GATE-AND-MAIN.md` section 15).
+
 | Simple: the lander fixes it, at most 2 tries a step | Hard: `PLAN hard <ID> "<line>"`, a report of at most 30 lines, then the fixer |
 | --- | --- |
 | a missing line of the strictness log, a document or the ledger; a repository check's message on a document or a tool's text; a declared picture whose `PICTURES-CHANGE.txt` line is missing; a landing not judged (once more; again: the mend, section 9) | any game, engine, picture, step-hash, replay, speed, crash or lost-draw failure the sheet did not predict; a rule of the code; commits that do not apply on main; any fix under `runtime/`, `native/`, `platform/` or `crates/`, or of a test's expectation |

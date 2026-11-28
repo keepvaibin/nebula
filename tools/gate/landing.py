@@ -33,6 +33,14 @@ and the other half joins U. When S is one branch it is named failed; when S is e
 becomes S. A batch of three with the fault in the first or the last branch takes three runs; in the middle, four (one run for
 each branch that must be proved).
 
+Batches of written steps (mend M-018, `plan.py batch`). A branch named batch/<ID> is the step tool's own: its tip is the step's
+state commit `Plan: step <ID> landed`, whose message says `Own-base: <sha>` (only the commits after it are replayed: the step's
+own, never those of a step under it) and, when the step needs other branches of its batch, `Needs-branch: <names>`. The runner
+puts a needed branch first. A branch whose needed branch is neither on the run's temporary branch nor landed is held (`conflict`,
+"held: it needs ...", not judged), so a step never lands without the steps it needs, also while a batch is halved. A state commit
+of a batch branch that does not apply because a row beside its own changed is made again on steps.tsv as the run has it (the row
+of its own step, the same message). The same failure three times is counted under native/<ID>.
+
 For each caller the last lines are the KIND lines of the runs that decided its branches and one VERDICT line; the exit code is
 0 landed, 1 fail, 2 not judged (a branch that does not apply or a tool or machine fault), 3 the same failure three times
 (tools/plan/failures.py: the signature of a failed branch is its first failing check and that check's first error line; a tool
@@ -43,6 +51,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -104,6 +113,70 @@ def cell(text):
 
 PLANT_PREFIX = "plant/"      # a planted fault (docs/plan/native/TOOL-MEND-PLANTS.md): judged by hand, never landed
 PLANT_REFUSAL = "a branch named plant/... is a planted fault and never lands (docs/plan/native/TOOL-MEND-PLANTS.md)"
+
+
+BATCH_PREFIX = "batch/"      # a branch the step tool made for one step of a batch (`plan.py batch`, mend M-018)
+OWN_BASE = "Own-base:"
+NEEDS_BRANCH = "Needs-branch:"
+STEPS_FILE = "docs/plan/native/steps.tsv"
+STATE_SUBJECT = re.compile(r"^Plan: step (\S+) landed$")
+
+
+def store_key(branch):
+    """The name a branch's failures are counted under: a batch branch is its step's (native/<ID>)."""
+    return "native/" + branch[len(BATCH_PREFIX):] if branch.startswith(BATCH_PREFIX) else branch
+
+
+def batch_words(repo, tree, branch, sha):
+    """(own base, [needed branches]) as the tip of a batch branch says them; ("", []) for any other branch."""
+    base, needs = "", []
+    if branch.startswith(BATCH_PREFIX):
+        for line in repo.out(tree, "log", "-1", "--format=%B", sha).splitlines():
+            if line.startswith(OWN_BASE):
+                base = line[len(OWN_BASE):].strip()
+            elif line.startswith(NEEDS_BRANCH):
+                needs += line[len(NEEDS_BRANCH):].split()
+    return base, needs
+
+
+def needs_first(names, needs):
+    """`names` with every branch of `names` that another needs before it; else in the order given."""
+    out, seen = [], set()
+
+    def put(name):
+        if name not in seen:
+            seen.add(name)
+            for needed in needs.get(name, []):
+                if needed in names:
+                    put(needed)
+            out.append(name)
+    for name in names:
+        put(name)
+    return out
+
+
+def replay_state(repo, tree, commit):
+    """A batch branch's state commit that did not apply: its one change, the row of its step in steps.tsv, is made on the file as
+    it stands and committed with the commit's own message. True when that was done."""
+    m = STATE_SUBJECT.match(repo.out(tree, "log", "-1", "--format=%s", commit))
+    if not m or repo.out(tree, "show", "--name-only", "--format=", commit).split() != [STEPS_FILE]:
+        return False
+
+    def mine(line):
+        cells = line.split("\t")
+        return len(cells) > 1 and cells[1] == m.group(1)
+    theirs = [line for line in repo.out(tree, "show", "%s:%s" % (commit, STEPS_FILE)).splitlines() if mine(line)]
+    path = pathlib.Path(tree) / STEPS_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    at = [i for i, line in enumerate(lines) if mine(line)]
+    if len(theirs) != 1 or len(at) != 1:
+        return False
+    lines[at[0]] = theirs[0]
+    path.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
+    return repo.ok(tree, "add", STEPS_FILE) and repo.ok(tree, "commit", "--allow-empty", "-C", commit)
 
 
 def plant_branches(names):
@@ -379,9 +452,11 @@ class Prepared:
         self.order, self.tips, self.conflicts, self.empty = [], {}, {}, []
 
 
-def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=None, fetch=True):
+def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=None, fetch=True, landed=None):
     """Starts the temporary branch at main and replays each branch's own commits on top, in order. A branch that does not
-    apply is undone and left out (the files are named); a branch with no commit of its own is already on main."""
+    apply is undone and left out (the files are named); a branch with no commit of its own is already on main. A batch branch's
+    own commits are those after its `Own-base`; one that needs a branch which is not on the temporary branch and for which
+    `landed(name)` is not true is left out as held."""
     tree = pathlib.Path(tree)
     out = Prepared()
     resolve = resolve or (lambda b: resolve_branch(repo, tree, b))
@@ -394,12 +469,19 @@ def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=N
     if r.returncode != 0:
         raise RuntimeError("git checkout %s at %s: %s" % (temp, main_ref, (r.stderr or r.stdout).strip()[-300:]))
     out.base = repo.out(tree, "rev-parse", "HEAD")
-    for b in branches:
-        sha = resolve(b)
+    shas = {b: resolve(b) for b in branches}
+    words = {b: batch_words(repo, tree, b, shas[b]) if shas[b] else ("", []) for b in branches}
+    for b in needs_first(list(branches), {b: w[1] for b, w in words.items()}):
+        sha = shas[b]
         if not sha:
             out.conflicts[b] = "the branch %s is not in the repository" % b
             continue
-        base = repo.out(tree, "merge-base", main_ref, sha)
+        own, needs = words[b]
+        missing = [n for n in needs if n not in out.order and n not in out.empty and not (landed and landed(n))]
+        if missing:
+            out.conflicts[b] = "held: it needs %s, which did not land" % ", ".join(missing)
+            continue
+        base = own or repo.out(tree, "merge-base", main_ref, sha)
         commits = repo.out(tree, "rev-list", "--reverse", "--no-merges", "%s..%s" % (base, sha)).split() if base else []
         if not base:
             out.conflicts[b] = "the branch has no merge base with %s" % main_ref
@@ -411,6 +493,11 @@ def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=N
         bad = ""
         for c in commits:
             r = repo.run(tree, "cherry-pick", "--allow-empty", "--keep-redundant-commits", c)
+            if (r.returncode != 0 and b.startswith(BATCH_PREFIX)
+                    and repo.out(tree, "diff", "--name-only", "--diff-filter=U").split() == [STEPS_FILE]):
+                repo.run(tree, "cherry-pick", "--abort")
+                if replay_state(repo, tree, c):
+                    continue
             if r.returncode != 0:
                 files = repo.out(tree, "diff", "--name-only", "--diff-filter=U").split()
                 bad = "does not apply on %s: %s" % (main_ref, ", ".join(files) if files else (r.stderr or r.stdout).strip()[-200:])
@@ -567,7 +654,8 @@ class Landing:
             if r is None:
                 code = max(code, EXIT_NOT_JUDGED, key=_rank)
             elif r["state"] == FAILED:
-                code = max(code, EXIT_SAME_THREE if self.store.count(r["branch"]) >= failures.STOP_AFTER else EXIT_FAIL, key=_rank)
+                again = self.store.count(store_key(r["branch"])) >= failures.STOP_AFTER
+                code = max(code, EXIT_SAME_THREE if again else EXIT_FAIL, key=_rank)
             elif r["state"] != LANDED:
                 code = max(code, EXIT_NOT_JUDGED, key=_rank)
         return code
@@ -658,13 +746,14 @@ class Landing:
         if why:
             self.queue.requeue(set(names), why)
             return Outcome("nj", names, Result("not-judged", [], [("landing/tree", "tool", why)]))
-        prep = prepare(self.repo, tree, names, self.main_ref)
+        prep = prepare(self.repo, tree, names, self.main_ref,
+                       landed=lambda b: (self.queue.row(b) or {}).get("state") == LANDED)
         for b, why in prep.conflicts.items():
             self.queue.finish(b, CONFLICT, note=why)
             self.say("gate.py: %s: %s" % (b, why))
         for b in prep.empty:
             self.queue.finish(b, LANDED, note="no commit of its own: main holds it already")
-            self.store.clear(b)
+            self.store.clear(store_key(b))
             asked = [n for n in also_names(getattr(self, "alsos", {}).get(b, "")) if n not in WORDS]
             if asked:
                 # Nothing was run for this branch (main holds it already), so what it asked for by --also was not run either.
@@ -699,7 +788,7 @@ class Landing:
         if result.verdict == "pass" and result.moved:
             for b in prep.order:
                 self.queue.finish(b, LANDED, prep.tips[b], result.run_folder, "main moved to %s" % result.moved[:9])
-                self.store.clear(b)
+                self.store.clear(store_key(b))
             return Outcome("pass", prep.order, result)
         if result.verdict == "pass":      # a red job of GitHub, or a repository rule at the push: the batch's checks passed, its landing did not
             result.failures = [("pre-push" if result.why_kind == "hook" else "github", "fail", result.why)]
@@ -717,7 +806,8 @@ class Landing:
         if self.faults is None:
             return
         agent = getattr(self, "agents", {}).get(names[0], "1")
-        step = names[0][len("native/"):] if names and names[0].startswith("native/") else ""
+        first = store_key(names[0]) if names else ""
+        step = first[len("native/"):] if first.startswith("native/") else ""
         for line in result.lines:
             parsed = kinds.parse_kind_line(line)
             if parsed and parsed[0] in ("tool", "env") and not not_failure(parsed[3]):
@@ -733,7 +823,7 @@ class Landing:
         first = counted[0] if counted else ("landing", "FAIL", result.why or "the checks failed")
         note = "%s: %s" % ((found[0][0], found[0][1]) if found else (first[0], first[2]))
         self.queue.finish(branch, FAILED, run_folder=result.run_folder, note=note)
-        outcome = self.store.record(branch, counted or [first])
+        outcome = self.store.record(store_key(branch), counted or [first])
         self.say("gate.py: %s failed: %s%s" % (branch, note, (" (the same failure %d times in a row)" % outcome.count) if outcome.counted else ""))
         self.last[branch] = result
 

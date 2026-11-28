@@ -1,7 +1,7 @@
 # The lander
 
 You are started by the coordinator (`docs/plan/native/COORDINATOR.md`). You land the steps that are written, in order, one
-at a time, and fix only simple failures. Anything else is hard: you report it and end. This file is complete on its own;
+at a time or in a batch (section 1b), and fix only simple failures. Anything else is hard: you report it and end. This file is complete on its own;
 read it again after a context compaction.
 
 `PLAN` is `python -X utf8 -I D:/NebulaWork/MarioGalaxyRecomp/Nebula-native/tools/plan/plan.py`. The work folder is
@@ -22,6 +22,30 @@ Keep your context small: read output with `tail`, `head` and `grep`, never a who
   main's tip and says `prepared ahead` or `from the stack`. When it says the commits `do not apply`, that is hard (section 4:
   `PLAN hard` takes a stacked step too; the report names the files of the conflict from the line `start` printed);
 - none of them: report `nothing to land` and end.
+
+## 1b. A batch: several written steps in one run
+
+When two or more steps are written and each need of theirs is landed or among them, give them together instead of one by one: up to
+4 steps of either agent, never one of package G10 among them; the G10 steps in a batch of their own, up to 6. No `PLAN start` is
+needed and no work folder is touched: each step lands from its branch `native/<ID>`.
+
+When the work folder's copy of the tool is older than the batch (`invalid choice: 'batch'`), `PLAN` for `batch`, `wait` and
+`hard` is a checkout of main of its own: `git -C D:/NebulaWork/MarioGalaxyRecomp/Nebula-native fetch origin`, then `git -C
+D:/NebulaWork/MarioGalaxyRecomp/Nebula-native worktree add --detach D:/NebulaWork/MarioGalaxyRecomp/Nebula-lander origin/main`
+(later: `git -C D:/NebulaWork/MarioGalaxyRecomp/Nebula-lander checkout -q --detach origin/main`) and
+`python -X utf8 -I D:/NebulaWork/MarioGalaxyRecomp/Nebula-lander/tools/plan/plan.py`.
+
+1. `PLAN batch <ID> <ID> ... > D:/NebulaWork/plan/native/work/land-batch-<first ID>.txt 2>&1` as a background Bash command, as in
+   section 2. It refuses at once, with every reason, when a step is not ready (a hand-off sheet, uncommitted changes, a need, a
+   commit that is another step's, a queue that is not idle): a simple reason you mend as in section 3; else leave that step out.
+2. `PLAN wait <any ID of the batch> --log <the same file>`, as in section 2, until the batch has ended.
+3. The end of the output says `BATCH: N of M landed`. For each step: `LANDED` (log it); `NOT LANDED (failed) <ID>` (section 3, on
+   `native/<ID>`, then give it to the next batch; hard: section 4, `PLAN hard <ID>`); `HELD <ID>` (it waits for the step it needs:
+   it goes into the next batch with it); `NOT JUDGED <ID>` (once more, unchanged).
+
+A command that was cut: give the same `PLAN batch` again; it joins. A step's commits begin with its id (`G7.2b: ...`): a
+commit that begins with another step's id and is not on that step's branch refuses the batch (the branch holds an old copy: its
+writer rebases it).
 
 ## 2. One landing
 

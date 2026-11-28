@@ -532,6 +532,43 @@ for the branch (`tools/plan/failures.py`); the third in a row stops the retries.
 and is written to `D:/NebulaWork/plan/native/tool-faults.tsv` at once. `plan.py land` makes this one call, and can be run again at any time: it never resets the agent's work folder. The tool's own commit (`Plan: step X landed`, only `steps.tsv`, the step's row `landed` with the code's commit) is made once; a tip that already is that commit is handed over as it is, and fix commits on top of it get a second one that corrects the code's commit. A step is `landed` only when `origin/main` says so; the folder's own `steps.tsv` saying `landed` for a step main does not have means the landing has not passed, and the step is `started`. Just before the gate is called the tool writes a landing record (`landing-<agent>.tsv` in the step tool's live folder: step, branch, the tip handed over, time, process id) and removes it when the gate has answered. While it stands, `land` joins the landing (`joined the landing of X, in the queue since HH:MM`: the queue does not take a branch twice, so the gate's call attaches to the row and waits for its end), `status` and `next` begin with `LANDING RUNNING: X since HH:MM. Run plan.py land X to wait for its end.`, and `start` refuses. A record whose queue row has ended and whose process is gone is dropped. When the landing that was joined judged an older tip than the folder has now and failed, the present tip is landed in the same call; when it passed, the later commits are named as not on main. When `origin/main` already holds the step (the gate finished without the tool), `land` does what follows a pass now (the landings list, the claim, the page: once for each step id) and ends with `LANDED (found on main)`. `plan.py card ID` prints any step's card, its package's rows and the checks it needs, and changes nothing. A branch that changes a file under `tests/replays/` is refused unless the step's card says the replay changes (`re-record`, `recorded again`, `replay changes` or `new reference`), and then a commit message of the landing must contain `replay reference`. The extra checks of `docs/plan/native/step-checks.tsv` go to the gate as `--also`. `plan.py owed ID "text"` writes what only a person or other hardware can check to `owed.tsv`; `status`, `STATUS.md` and the page list it, and it blocks nothing. Each agent runs `plan.py` from its own work folder (`Nebula-native`, `Nebula-native-2`); `next`, `start`, `status` and `land` read what has landed from `origin/main` as well as from that folder, so a landing of one agent is seen by the other at once. `--quick` and `--main`
 still work unchanged until package T10 removes them.
 
+**A batch of written steps (mend M-018).** `plan.py batch ID [ID ...]` lands written steps of either agent with one call of
+`gate.py land`, each from its branch `native/<ID>`. The branch is only read: no work folder is checked out, written or asked to be
+clean for a step it is not on, so a step lands while its agent's folder is on a later step. A batch holds at most 4 steps; the steps
+of a pacing package (G10) go only in a batch of their own package, at most 6 (G10.6 to G10.9s and G10.5m).
+
+- Refused as a whole, every reason printed, nothing committed or queued: a step that is `blocked`, has no branch or no commit of its
+  own, has uncommitted changes in the work folder that is on its branch, has no complete hand-off sheet, is held by an open mend,
+  needs a step that is neither landed nor in the batch, holds a commit of another step that the step's branch does not hold; a
+  landing queue that has a waiting or running branch or a live runner; a batch already in the gate's hands; and whatever `land`
+  refuses of a step's own commits (the ledger, the references, the replay reference, the code checks, the strictness check, the
+  protected files).
+- Order: a step comes after the steps of the batch it needs by the plan, whose commits its branch holds, or on which it was stacked.
+- For each step the tool makes `batch/<ID>` in a work folder of its own (`D:/NebulaWork/MarioGalaxyRecomp/Nebula-batch`, made once):
+  `origin/main`, the commits of the batch's steps it needs, its own commits, and the state commit, whose message says `Own-base:`
+  (only the commits after it are replayed) and `Needs-branch:`. A step's own commits are those that neither main (also not as the
+  same change under another id), a landed step's branch or code commit, an earlier step of the batch nor the commit it was stacked
+  on holds. A step whose commits do not apply without an earlier step of the batch needs it.
+- One run: the union of the checks of the changed files and of the steps' extra checks (`step-checks.tsv`); the section's full check
+  when landing the steps one after another would have had one (in a batch of 4: always). `gate.py` is called from the batch folder
+  on `origin/main`.
+- The runner halves a batch that fails (above). A step that needs a branch which did not land is held (`conflict`, `held: it needs
+  batch/<ID>`): it is never run without it. The failed step is named with its `KIND` lines; its failure is counted under
+  `native/<ID>`, as a single landing's.
+- Each step main has afterwards is recorded landed with its own code commit (steps.tsv on main, the landings list with the batch's
+  time shared among them, the live state, the stack row, the claim, the page). The others stay as they were.
+- While it plays the tool keeps `batch.tsv` in the live folder: `batch` of the same steps joins it, `wait ID` waits for it, `status`
+  begins `BATCH RUNNING`, and `land`, `start`, `blocked` and `hard` of its steps are refused. The writers go on with other steps.
+- Exit codes: 0 all landed, 1 a step failed (others may have landed), 3 the same failure three times, 4 not judged.
+
+**Append-only tables merge by union (mend M-018).** `docs/plan/.gitattributes` marks `docs/plan/native/decisions.tsv` and
+`docs/plan/strictness-log.tsv` `merge=union` (git's built-in driver): two branches that each added lines at the end apply onto each
+other with both lines kept, in a rebase and in the runner's replay on its temporary branch (G10.5 was refused twice on 11-28 as
+`does not apply` for nothing but such lines). Marked is only a table whose lines are never changed, removed or sorted afterwards and
+that has no key column. Not marked, because a union would keep both the old and the new form of a line or break its order or its
+key: the ledger, `steps.tsv`, `placement.tsv`, `step-checks.tsv`, the approved pictures, the gate's lists and tables in
+`tools/gate/`, the localisation tables and the generated or recorded tables of the game and the tests.
+
 **A step written ahead.** While the landing of the item in work (a step or a repair) is in the gate's hands, `plan.py ahead` makes the branch of the step that follows it on top of the tip being tested, in the agent's work folder, and prints that step's card, its checks and its commands; nothing of it is landed, claimed or pushed, and one step is written ahead at a time. `plan.py start` of that step takes the branch up once the item is on main (its own commits are moved onto main when main has the item under other ids or does not have it), `plan.py land` of the item works from the ahead branch without writing to its working tree, and `next`, `status` and `blocked` name the ahead step.
 
 **A step's or repair's extra checks.** `gate.py land BRANCH --also NAMES` (`plan.py land` sends it) runs the named checks in this

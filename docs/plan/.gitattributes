@@ -1,0 +1,5 @@
+# Append-only tables: when two branches each added lines at the end, both stay (git's built-in union driver; a merge, a rebase and
+# the gate's replay of branches use it). A table belongs here only when its lines are never changed, removed or sorted afterwards
+# and no column is a key: the ledger, steps.tsv, placement.tsv, step-checks.tsv, the sorted and keyed tables elsewhere do not.
+/strictness-log.tsv merge=union
+/native/decisions.tsv merge=union
