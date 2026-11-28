@@ -1,12 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-28 13:45. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 13:46. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 43 of 160 (27%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- G6.7 The surround law (P-193) (agent 1)
 - G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test (agent 2)
 
 ## Packages
@@ -149,7 +150,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-- G6.7 The surround law (P-193): hard: build/windows + github Linux sanitizers: galaxy_speaker_law_tests aborts with an AddressSanitizer heap-buffer-overflow on the GitHub Linux ASAN/UBSAN job (run 45652159093); the Windows gate stopped on it (report: D:/NebulaWork/plan/native/hard/G6.7.md)
+Nothing is blocked.
 
 ## Tool mends
 
