@@ -1153,9 +1153,15 @@ private:
         unsigned intervals = 0;
         std::int64_t interval_sum = 0, interval_max = 0, margin_sum = 0;
         unsigned even = 0;  // shown one frame period after the frame before
+        std::uint32_t reported_id = 0;  // the newest presentID the past timings have given
+        bool bound_logged = false;      // bound_present_queue's line, once
+        unsigned bound_waits = 0;       // its waits and the waits that ran out (four refreshes), each report
+        unsigned bound_gave_up = 0;
     };
     PresentTiming present_timing_;
     void report_present_timing();
+    // G10.7's queue bounds (--diagnostics queue-two, queue-past): the present of `self` waits (renderer_vk.cpp).
+    void bound_present_queue(std::uint32_t self, std::int64_t vsync);
     // Every ten seconds ([vk-gpu]): the GPU's frame time (timestamps), and how often the scene target pass reopened (each
     // reopening loads and stores the whole scene target on a tiled GPU) and the scene target was copied.
     galaxy::ClockInterval cpu_report_{10'000};  // the report every ten seconds
