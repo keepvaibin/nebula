@@ -20,6 +20,7 @@
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/SequenceUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <cstring>
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/System/NebulaFrameGen.hpp"
@@ -244,7 +245,13 @@ namespace {
         const s32 scenario = MR::getCurrentScenarioNo();
         const char16_t* pGalaxy = MR::getGalaxyNameOnCurrentLanguage(pStage);
         const char16_t* pStar = scenario > 0 ? MR::getScenarioNameOnCurrentLanguage(pStage, scenario) : nullptr;
-        NebulaHost::presence(reinterpret_cast< const u16* >(pGalaxy), reinterpret_cast< const u16* >(pStar), MR::getPowerStarNum());
+        // The names' characters, their tags left out (read into runs), as the host takes them (P-275).
+        MR::Text16 galaxy;
+        MR::Text16 star;
+        MR::getPlainText(galaxy, pGalaxy);
+        MR::getPlainText(star, pStar);
+        NebulaHost::presence(pGalaxy != nullptr ? reinterpret_cast< const u16* >(galaxy.c_str()) : nullptr,
+                             pStar != nullptr ? reinterpret_cast< const u16* >(star.c_str()) : nullptr, MR::getPowerStarNum());
     }
 };  // namespace
 
@@ -271,11 +278,14 @@ void GameScene::answerGalaxySelectNames() {
     }
     MR::FormattedName id;
     u32 stars = 0;
+    // Each name's characters, its tags left out (read into runs), as the host takes them (P-275).
+    MR::Text16 name;
     for (u32 i = 0; ::getGalaxySelectStage(i, &id, &stars) != 0; ++i) {
-        NebulaHost::galaxySelectName(i, 0, reinterpret_cast< const u16* >(MR::getGalaxyNameOnCurrentLanguage(id.c_str())));
+        MR::getPlainText(name, MR::getGalaxyNameOnCurrentLanguage(id.c_str()));
+        NebulaHost::galaxySelectName(i, 0, reinterpret_cast< const u16* >(name.c_str()));
         for (u32 star = 1; star <= stars; ++star) {
-            NebulaHost::galaxySelectName(i, star,
-                                         reinterpret_cast< const u16* >(MR::getScenarioNameOnCurrentLanguage(id.c_str(), star)));
+            MR::getPlainText(name, MR::getScenarioNameOnCurrentLanguage(id.c_str(), star));
+            NebulaHost::galaxySelectName(i, star, reinterpret_cast< const u16* >(name.c_str()));
         }
     }
 }

@@ -1,5 +1,6 @@
 #include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/MessageTag.hpp"
+#include "Game/Util/StringUtil.hpp"
 
 namespace {
     // The groups (and the tag) whose tags name a string, as the cook names them (cook/message.rs tag_string).
@@ -77,6 +78,124 @@ namespace MR {
             at += 1 + (length >= 2 ? (length - 2) / 2 : 0);
         }
         return at < num ? at : num;
+    }
+
+    u32 writeInTextTag(char16_t* pDst, u8 group, u16 tag, const u16* pParams, u32 paramNum) {
+        const u32 params = paramNum < cInTextTagParamsMost ? paramNum : cInTextTagParamsMost;
+        if (pDst != nullptr) {
+            pDst[0] = cMessageTagEscape;
+            pDst[1] = makeMessageTagHead(group, 6 + 2 * params);
+            pDst[2] = static_cast< char16_t >(tag);
+            for (u32 i = 0; i < params; i++) {
+                pDst[3 + i] = static_cast< char16_t >(pParams[i]);
+            }
+        }
+        return 3 + params;
+    }
+}  // namespace MR
+
+namespace {
+    // Units of a text written into a room (with its 0): an item (a character's units, a tag) whole or not at all, and
+    // nothing after one that did not fit; every unit counted.
+    struct UnitWriter {
+        char16_t* mDst;
+        u32 mRoom;
+        u32 mCount;
+        u32 mWritten;
+
+        void put(const char16_t* pUnits, u32 num) {
+            if (mDst != nullptr && mWritten == mCount && mCount + num < mRoom) {
+                for (u32 i = 0; i < num; i++) {
+                    mDst[mCount + i] = pUnits[i];
+                }
+                mWritten += num;
+            }
+            mCount += num;
+        }
+
+        void putCode(char32_t code) {
+            char16_t units[2];
+            if (code > 0xFFFF) {
+                const u32 bits = static_cast< u32 >(code) - 0x10000;
+                units[0] = static_cast< char16_t >(0xD800 | ((bits >> 10) & 0x3FF));
+                units[1] = static_cast< char16_t >(0xDC00 | (bits & 0x3FF));
+                put(units, 2);
+            } else {
+                units[0] = static_cast< char16_t >(code);
+                put(units, 1);
+            }
+        }
+
+        void end() {
+            if (mDst != nullptr && mRoom != 0) {
+                mDst[mWritten] = 0;
+            }
+        }
+    };
+}  // namespace
+
+namespace MR {
+    u32 writeInText(const TextRuns& rText, char16_t* pDst, u32 room) {
+        UnitWriter writer = {pDst, room, 0, 0};
+        for (u32 r = 0; r < rText.mRunNum; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
+            if (rRun.mKind == MessageRunKind_Text) {
+                const char32_t* const pCodes = rText.getText(rRun);
+                for (u32 i = 0; i < rRun.mCount; i++) {
+                    writer.putCode(pCodes[i]);
+                }
+            } else {
+                const MessageTagRecord& rTag = rText.getTag(rRun);
+                char16_t units[3 + cInTextTagParamsMost];
+                writer.put(units, writeInTextTag(units, rTag.mGroup, rTag.mTag, rText.getParams(rTag), rTag.mParamNum));
+            }
+        }
+        writer.end();
+        return writer.mCount;
+    }
+
+    u32 getPlainText(Text16& rDst, const TextRuns& rText) {
+        UnitWriter measure = {nullptr, 0, 0, 0};
+        for (u32 r = 0; r < rText.mRunNum; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
+            for (u32 i = 0; rRun.mKind == MessageRunKind_Text && i < rRun.mCount; i++) {
+                measure.putCode(rText.getText(rRun)[i]);
+            }
+        }
+        UnitWriter writer = {rDst.room(measure.mCount + 1), measure.mCount + 1, 0, 0};
+        for (u32 r = 0; r < rText.mRunNum; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
+            for (u32 i = 0; rRun.mKind == MessageRunKind_Text && i < rRun.mCount; i++) {
+                writer.putCode(rText.getText(rRun)[i]);
+            }
+        }
+        writer.end();
+        return writer.mCount;
+    }
+
+    u32 getPlainText(Text16& rDst, const char16_t* pText) {
+        TextRunBuffer runs;
+        runs.addInText(pText, 0xFFFFFFFFu);
+        return getPlainText(rDst, runs.view());
+    }
+
+    void splitRuns(const TextRuns& rText, u16 separator, InlineVector< TextRunPos, 3 >* pBegins, InlineVector< TextRunPos, 3 >* pEnds) {
+        TextRunReader reader(rText, TextRunReader::end(rText));
+        pBegins->push_back(reader.GetPos());
+        u16 code = 0;
+        const MessageTagRecord* pTag = nullptr;
+        for (;;) {
+            const TextRunPos at = reader.GetPos();
+            const TextRunReader::Item item = reader.Next(&code, &pTag);
+            if (item == TextRunReader::Item_End) {
+                pEnds->push_back(at);
+                return;
+            }
+            if (item == TextRunReader::Item_Char && code == separator) {
+                pEnds->push_back(at);
+                pBegins->push_back(reader.GetPos());
+            }
+        }
     }
 }  // namespace MR
 
@@ -168,6 +287,49 @@ u32 TextRunBuffer::addTag(u8 group, u16 tag, const u16* pParams, u32 paramNum) {
     mTags.room(mTagNum + 1)[mTagNum++] = record;
     mRuns.room(mRunNum + 1)[mRunNum++] = MessageRun{MessageRunKind_Tag, index, 1};
     return index;
+}
+
+u32 TextRunBuffer::addRecord(const TextRuns& rFrom, const MessageTagRecord& rTag) {
+    MessageTagRecord record = rTag;
+    const u16* const pParams = rFrom.getParams(rTag);
+    u16* const pTo = mParams.room(mParamNum + rTag.mParamNum);
+    for (u32 i = 0; i < rTag.mParamNum; i++) {
+        pTo[mParamNum + i] = pParams[i];
+    }
+    record.mParam = mParamNum;
+    mParamNum += rTag.mParamNum;
+
+    const char32_t* const pString = rFrom.getString(rTag);
+    char32_t* const pCodes = mCodes.room(mCodeNum + rTag.mStringNum + 1);
+    record.mString = mCodeNum;
+    for (u32 i = 0; i < rTag.mStringNum; i++) {
+        pCodes[mCodeNum++] = pString[i];
+    }
+    pCodes[mCodeNum++] = 0;
+
+    const u32 index = mTagNum;
+    mTags.room(mTagNum + 1)[mTagNum++] = record;
+    mRuns.room(mRunNum + 1)[mRunNum++] = MessageRun{MessageRunKind_Tag, index, 1};
+    return index;
+}
+
+void TextRunBuffer::addRuns(const TextRuns& rFrom, const TextRunPos& rBegin, const TextRunPos& rEnd) {
+    const TextRunPos begin = TextRunReader::normal(rFrom, rBegin);
+    const TextRunPos end = TextRunReader::normal(rFrom, rEnd);
+    for (u32 r = begin.mRun; r < rFrom.mRunNum && r <= end.mRun; r++) {
+        const MessageRun& rRun = rFrom.mRuns[r];
+        if (rRun.mKind != MessageRunKind_Text) {
+            if (r < end.mRun) {
+                addRecord(rFrom, rFrom.getTag(rRun));
+            }
+            continue;
+        }
+        const u32 first = r == begin.mRun ? begin.mCode : 0;
+        const u32 last = r == end.mRun ? end.mCode : rRun.mCount;
+        for (u32 i = first; i < last; i++) {
+            addCode(rFrom.getText(rRun)[i]);
+        }
+    }
 }
 
 void TextRunBuffer::addInText(const char16_t* pText, u32 num) {

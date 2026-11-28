@@ -39,6 +39,7 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Util/PlacementUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/EffectUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
@@ -333,12 +334,27 @@ namespace {
         return 0;
     }
 
-    // UTF-8 as the game's UTF-16 with the game's message tags written in brackets (nebula_text_tags.h), kept as copyText
-    // keeps text.
+    // A mod's text read into runs (nebula_text::parse into the game's one builder, TextRunBuffer).
+    struct TextRunSink {
+        TextRunBuffer* mRuns;
+        void code(uint32_t c) {
+            mRuns->addCode(static_cast< char32_t >(c));
+        }
+        void tag(uint32_t group, uint32_t number, const uint16_t* pParams, uint32_t num) {
+            mRuns->addTag(static_cast< u8 >(group), static_cast< u16 >(number), pParams, num);
+        }
+    };
+
+    // UTF-8 with the game's message tags written in brackets (nebula_text_tags.h) built in runs, kept as copyText keeps
+    // text in the form of version 1 the message API serves (MessageHolder), written from the runs (until G7.5).
     const char16_t* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::root()) {
-        const u32 units = nebula_text::encode(pUtf8, nullptr, 0);
+        TextRunBuffer runs;
+        TextRunSink sink = {&runs};
+        nebula_text::parse(pUtf8, sink);
+        const TextRuns text = runs.view();
+        const u32 units = MR::writeInText(text, nullptr, 0);
         char16_t* pWords = new (pArena, 0) char16_t[units + 1];
-        nebula_text::encode(pUtf8, pWords, units + 1);
+        MR::writeInText(text, pWords, units + 1);
         return pWords;
     }
 

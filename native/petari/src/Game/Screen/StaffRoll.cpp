@@ -3,7 +3,6 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/InformationMessage.hpp"
-#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
 #include "Game/System/GameSequenceFunction.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include "Game/System/Language.hpp"
@@ -20,6 +19,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
 #include <cstdio>
 #include "Game/System/LumaCore.hpp"
@@ -628,43 +628,14 @@ bool StaffRoll::tryGenerateLine() {
 void StaffRoll::makeLine() {
     StaffRollLine* pLine;
     MR::Text16 message;
-    const char16_t* pMessage = ::getLine(message, mMsg, mMsgLine);
-    s32 columnCount = 0;
-    // The columns one after another in a single text, each ended where its '|' was; the text holds the line's units
-    // once and the last column's end.
-    MR::Text16 columnsText;
-    char16_t* pColumn = columnsText.room(static_cast< u32 >(MR::textLength(pMessage)) + 2);
-    MR::InlineVector< const char16_t*, 3 > columns;
-    columns.push_back(pColumn);
-
-    while (true) {
-        if (*pMessage == 0x1A) {
-            *pColumn++ = *pMessage++;
-            MessageEditorMessageTag tag(pMessage);
-            for (s32 i = 0; i < static_cast< s32 >(tag.getSkipLength()); i++) {
-                *pColumn = *pMessage;
-                pMessage++;
-                pColumn++;
-            }
-
-            continue;
-        }
-
-        if (*pMessage != u'|' && *pMessage != u'\0') {
-            *pColumn++ = *pMessage;
-        } else {
-            *pColumn = u'\0';
-            columnCount++;
-            if (*pMessage == u'\0') {
-                break;
-            }
-
-            pColumn++;
-            columns.push_back(pColumn);
-        }
-
-        pMessage++;
-    }
+    // The line read into runs once; its columns are its parts between '|' characters, a tag's record whole in its column.
+    TextRunBuffer line;
+    line.addInText(::getLine(message, mMsg, mMsgLine), 0xFFFFFFFFu);
+    const TextRuns text = line.view();
+    MR::InlineVector< TextRunPos, 3 > begins;
+    MR::InlineVector< TextRunPos, 3 > ends;
+    MR::splitRuns(text, u'|', &begins, &ends);
+    const s32 columnCount = ends.size();
 
     for (s32 i = 0; i < columnCount; i++) {
         s32 positionX = MR::getScreenWidth() / 2;
@@ -688,7 +659,9 @@ void StaffRoll::makeLine() {
             break;
         }
         pLine->setPositionX(positionX);
-        MR::setTextBoxMessageRecursive(pLine, ::cPaneNameText, columns[i]);
+        TextRunBuffer column;
+        column.addRuns(text, begins[i], ends[i]);
+        MR::setTextBoxRunsRecursive(pLine, ::cPaneNameText, column.view());
         pLine->appear();
     }
 }

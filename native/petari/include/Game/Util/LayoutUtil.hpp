@@ -47,6 +47,19 @@ private:
     const char16_t* mMessage;
 };
 
+class TextBoxRecursiveSetRuns : public TextBoxRecursiveOperation {
+public:
+    TextBoxRecursiveSetRuns(const TextRuns& rText) : mText(rText) {
+    }
+
+    virtual void execute(Ui::TextBox* pTextBox) const override {
+        LayoutCoreUtil::setTextBoxRuns(pTextBox, mText);
+    }
+
+private:
+    const TextRuns& mText;
+};
+
 class TextBoxRecursiveSetArgNumber : public TextBoxRecursiveOperation {
 public:
     /// @brief Creates a new `TextBoxRecursiveSetArgNumber`.
@@ -141,6 +154,8 @@ namespace MR {
     void setTextBoxLayoutMessageRecursive(LayoutActor*, const char*, const char*);
     void setTextBoxSystemMessageRecursive(LayoutActor*, const char*, const char*);
     void setTextBoxMessageRecursive(LayoutActor*, const char*, const char16_t*);
+    // A text in runs (LayoutCoreUtil::setTextBoxRuns) in each text box of that name.
+    void setTextBoxRunsRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText);
     void setTextBoxFormatRecursive(LayoutActor*, const char*, const char16_t*, ...);
     void setTextBoxArgNumberRecursive(LayoutActor*, const char*, s32, s32);
     void setTextBoxArgStringRecursive(LayoutActor*, const char*, const char16_t*, s32);
