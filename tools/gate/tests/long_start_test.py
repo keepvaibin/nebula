@@ -58,6 +58,7 @@ if start is not None:
         args = gate.parser().parse_args(["--main", "--move", "--tablet", "R0", "--work", str(work), "--board", str(t / "B.md"),
                                          "--long-lock", str(t / "long.lock"), "--status", ""])
         started = []
+        args.queue_file, args.runner_lock = str(t / "landing-queue.tsv"), str(t / "landing-runner.lock")   # never the live queue
 
         def popen(cmd, cwd=None, **kw):
             started.append((cmd, cwd, kw))
@@ -128,6 +129,39 @@ if start is not None:
         cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=later + datetime.timedelta(hours=1))
         check(cmd is None and len(started) == 4 and "less than 20 hours ago" in what,
               "a start by hand counts for the 20-hour rule of a move: %s" % what)
+
+        # A long run starts only when the landing queue is empty and no landing runs (mend M-017).
+        queue, runner = pathlib.Path(args.queue_file), pathlib.Path(args.runner_lock)
+
+        def rows(*branches):
+            queue.write_text("time\tbranch\tagent\tstate\tcommit\trun folder\tnote\talso\n" + "".join(
+                "t\t%s\t1\t%s\tc\t\t\t\n" % b for b in branches), encoding="utf-8")
+
+        free = now + datetime.timedelta(days=9)
+        (long_tree / "f.txt").write_text("changed again", encoding="utf-8")
+        rows(("native/B", "waiting"), ("mend/own", "running"))
+        args.covers = "mend/own"
+        cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=free)
+        check(cmd is None and len(started) == 4 and "1 waiting (native/B)" in what and "queue is empty" in what,
+              "a branch that waits in the landing queue stops a start: %s" % what)
+        check((long_tree / "f.txt").read_text(encoding="utf-8") == "changed again", "and the long tree is left alone")
+        cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=free, why="by hand")
+        check(cmd is None and len(started) == 4 and "1 waiting (native/B)" in what, "a start by hand waits for the queue too: %s" % what)
+        runner.mkdir()
+        (runner / "holder.txt").write_text("landing runner pid %d" % os.getpid(), encoding="utf-8")
+        rows(("native/C", "running"), ("mend/own", "running"), ("native/D", "landed"))
+        cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=free)
+        check(cmd is None and len(started) == 4 and "1 running (native/C)" in what and "mend/own" not in what,
+              "another branch that runs stops a start; the move's own row is not named: %s" % what)
+        rows(("mend/own", "running"), ("native/D", "landed"), ("native/E", "failed"))
+        cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=free)
+        check(cmd is not None and len(started) == 5, "the move's own running row alone: the run starts: %s" % what)
+        (work / "long-started.txt").unlink()
+        args.move = False
+        cmd, what = start(c2, args, tree=long_tree, source=source, popen=popen, now=free + datetime.timedelta(days=2))
+        check(cmd is None and len(started) == 5 and "1 running (mend/own)" in what,
+              "without a move no row is the run's own: %s" % what)
+        args.move = True
         sh(git, "-C", str(source), "worktree", "remove", "--force", str(long_tree))
 
 # The form of the command: no reason, or no such commit, starts nothing and gives 2.

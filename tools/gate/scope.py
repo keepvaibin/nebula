@@ -35,10 +35,11 @@ GROUPS = {
              ["unit/windows", "unit/game"]),
     "start": ("a start of each of the three renderers",
               ["start/*"]),
-    "engine1": ("the engine tests on Direct3D 12, with their pictures",
-                ["engine/d3d12", "pictures/engine/d3d12"]),
-    "engine3": ("the engine tests on the three renderers, with their pictures",
-                ["engine/*", "pictures/engine/*"]),
+    # Some engine tests name another disc (`"disc"` in their test.json): that disc's data comes with the group (mend M-017).
+    "engine1": ("the engine tests on Direct3D 12, with their pictures and the other discs' data",
+                ["engine/d3d12", "pictures/engine/d3d12", "data/RMGP01", "data/RMGJ01"]),
+    "engine3": ("the engine tests on the three renderers, with their pictures and the other discs' data",
+                ["engine/*", "pictures/engine/*", "data/RMGP01", "data/RMGJ01"]),
     "tour1": ("the 12-stop tour on Direct3D 12, with its pictures and its replays",
               ["tour/d3d12", "pictures/tour/d3d12", "replays/d3d12", "pictures/declared"]),
     "tour3": ("the 12-stop tour on the three renderers, with pictures and replays (the other two renderers' replays "

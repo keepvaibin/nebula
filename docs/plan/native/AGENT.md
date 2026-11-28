@@ -490,7 +490,7 @@ A failed test is run again alone, and on main's build, before the landing judges
 About once a day the long run plays what a landing does not: every stop of the game on the PC and on the
 tablet, the other discs, the memory-fault build, two hours of endurance. It plays in short pieces between
 landings. What it finds red comes to you as a REPAIR card that names the landing it was traced to, where
-it could be traced (section 6).
+it could be traced (section 6). It starts only after a landing that leaves the landing queue empty.
 
 The machine tests one thing at a time. When your landing or one of your commands says that a lock is held and
 that it waits, that is normal: your own landing or a piece of the long run has the machine. Wait. Never end a
