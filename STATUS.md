@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 14:32. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 14:34. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 43 of 160 (27%).
 
@@ -8,7 +8,6 @@ Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy 
 
 In work now:
 - G6.7 The surround law (P-193) (agent 1)
-- G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test (agent 2)
 
 ## Packages
 
@@ -150,7 +149,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-Nothing is blocked.
+- G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test: hard: pictures/tour-RMGJ01/d3d12: 3 undeclared Japanese pictures changed (018 arrive, 095 after, 097 after); the new ones show P-373's correct furigana, the approved ones the garbled ruby; sheet said no gate picture shows ruby (report: D:/NebulaWork/plan/native/hard/G7.2.md)
 
 ## Tool mends
 
