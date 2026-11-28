@@ -74,6 +74,9 @@ inline std::atomic<std::int64_t> g_pacing_quiet_qpc{0};
 // The display varies its refresh with the presents (render/variable_refresh.h: the system's answer, else the presents'
 // proof): any frame rate shows evenly, and the game's step is never locked to the display (galaxy/step_lock.h).
 inline std::atomic<bool> g_variable_refresh{false};
+// What the display is, as far as it is known (a RefreshKind: the system's answer, else the presents' proof; 0 not known):
+// the first start's even frame rate reads it (render_config.h even_first_frame_rate).
+inline std::atomic<std::uint8_t> g_refresh_kind{0};
 // The picture interval (qpc ticks): FrameSchedule::slot_period() as the display model leaves it, written by the render
 // thread's schedule each time it sets it: the vblank grid's slot length (every n-th vblank), or one over the pacer's
 // rate where its own clock runs (a swap chain that tears, a variable refresh at the cap); 0 with no slot clock (no

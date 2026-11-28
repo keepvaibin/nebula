@@ -424,6 +424,8 @@ bool RefreshAnswer::update(double mode_hz, bool can_vary, bool ask, RefreshKind 
     }
     variable_ = variable;
     g_variable_refresh.store(variable, std::memory_order_relaxed);
+    g_refresh_kind.store(static_cast<std::uint8_t>(system != RefreshKind::kUnknown ? system : proved_),
+                         std::memory_order_relaxed);
     return variable;
 }
 

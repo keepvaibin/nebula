@@ -479,6 +479,10 @@ private:
         unsigned restarts = 0u;       // timings started again for a changed setting
     };
     FirstStartCalibration calibration_;
+    // The first start's frame rate (render_config.h even_first_frame_rate, G10.8): taken once the display's kind is known;
+    // true after it is taken or where it is not to be (not a first start, a benchmark, a test's start). Render thread.
+    bool even_rate_done_ = false;
+    void choose_even_first_rate();
     void calibrate_first_start(bool scene, double walk_ms);
     void end_first_start_calibration(unsigned height, const char* why, bool performance = false);
     std::uint64_t interp_presented_ = 0;        // since the last stats report

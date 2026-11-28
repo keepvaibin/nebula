@@ -661,6 +661,32 @@ int main() {
                          galaxy::render::first_start_internal_height(false, 1080u) == 0u,
                      "the first start's table: 480 lines shared, 1080 dedicated, match display on outputs no taller");
     {
+        // Brief AD point 3 (G10.8): the default 60 stays where it is even and turns to the display's own rate where a fixed
+        // refresh cannot show it evenly; a rate the player set, a variable display and one not known yet stay.
+        using galaxy::render::RefreshKind;
+        using galaxy::render::even_first_frame_rate;
+        bool even = true;
+        for (const double hz : {60.0, 59.94, 120.0, 119.88, 180.0, 240.0, 360.0}) {
+            even &= even_first_frame_rate(60.0f, hz, RefreshKind::kFixed) == 60.0f;
+        }
+        bool uneven = true;
+        for (const double hz : {144.0, 165.0, 75.0, 50.0, 90.0, 100.0, 61.0, 170.0}) {
+            uneven &= even_first_frame_rate(60.0f, hz, RefreshKind::kFixed) == 0.0f;
+        }
+        passed &= expect(even, "the default 60 stays on a fixed display of a whole number of refreshes a step");
+        passed &= expect(uneven, "the default 60 turns to the display's rate on a fixed 144, 165, 75, 50, 90, 100, 61 and 170 Hz");
+        passed &= expect(even_first_frame_rate(60.0f, 144.0, RefreshKind::kVariable) == 60.0f &&
+                             even_first_frame_rate(60.0f, 144.0, RefreshKind::kUnknown) == 60.0f &&
+                             even_first_frame_rate(60.0f, 0.0, RefreshKind::kFixed) == 60.0f,
+                         "a variable display, one not known and no refresh leave the default");
+        passed &= expect(even_first_frame_rate(30.0f, 144.0, RefreshKind::kFixed) == 30.0f &&
+                             even_first_frame_rate(144.0f, 165.0, RefreshKind::kFixed) == 144.0f &&
+                             even_first_frame_rate(0.0f, 144.0, RefreshKind::kFixed) == 0.0f &&
+                             even_first_frame_rate(galaxy::render::kUnlimitedFrameRate, 144.0, RefreshKind::kFixed) ==
+                                 galaxy::render::kUnlimitedFrameRate,
+                         "a rate other than the default is never changed");
+    }
+    {
         galaxy::render::RenderConfig preset{};
         preset.upscaler = 2u;
         preset.aa_mode = 1u;
