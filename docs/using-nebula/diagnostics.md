@@ -15,12 +15,14 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 
 | Name | Records |
 |---|---|
+| `arbiter-late` | A test of pacing: the controller of the picture size acts only on late pictures and on a device at its heat limit, as it did before it acted on pictures close to their time and on a rising heat forecast. It is the old way beside the new, for a before and after measure. Records nothing. |
 | `constants-watch` | A test, on Direct3D 11: once a frame a small compute job reads a numbered piece of the constant ring and writes back what it saw; a wrong read prints one line starting `[constants] watch` with what was written and what was read, and the test runner fails the run. The gate turns it on for its Direct3D 11 runs (ledger P-332). |
 | `device-faults` | For a lost graphics device: the Direct3D 12 breadcrumbs and page faults (DRED), or the Vulkan vendor's fault data in `logs/device_fault_<vendor>_<device>.bin` beside the settings. |
 | `file-reads` | Each read and map of the game's files, and the sound clock, with the frame it happened in. |
 | `frame-tails` | A histogram of frame intervals every 2 seconds. |
 | `frame-times` | Each frame's time. |
 | `gpu-passes` | GPU time for each pass, and shader invocation counts (`gpu-pass-ms` and `gpu-stats` in the present statistics). |
+| `gpu-ramp` | A test of pacing, not a setting: each picture costs more, from nothing to 24 ms at the whole picture size over 40 seconds, then from nothing again; a smaller picture size costs less in proportion to its area, so the controller of the picture size can answer it. Records nothing. |
 | `hdr-highlights` | With HDR output, screenshots and test captures show where the picture goes past the white level: the picture in grey, and each brighter pixel yellow up to 2 times the white level, orange up to 4, red up to 8, magenta above. |
 | `heaps` | Everything `memory` records, plus the process heaps by block size. |
 | `hint-share-N` | A test of the performance hint on Android, not a setting: the hint session's target is N per cent of its cycle (a picture's slot, or the game step without in-between pictures), a whole number from 10 to 100. Without it the target is the whole cycle (100), which the A/B on the tablet kept. Records nothing. |

@@ -195,9 +195,15 @@ std::size_t perf_hint_work_cpu(galaxy::ThreadCpuSample* out, std::size_t capacit
 // game and render threads never do. False elsewhere.
 [[nodiscard]] bool perf_hint_on_battery() noexcept;
 // The device's thermal headroom for the picture arbiter (P-019, FRAME-MODEL 2.16 target 5): Android's
-// AThermal_getThermalHeadroom forecast a second on, read once a second off the frame threads (1 is where the device
+// AThermal_getThermalHeadroom forecast a second on, read every other second off the frame threads (1 is where the device
 // throttles); 0 where it is not known (before the first read, Android before 11, every other platform). Any thread.
 [[nodiscard]] double thermal_headroom() noexcept;
+// The same forecast ten seconds on (G10.6), read by the same thread on the seconds between, so the system is asked once
+// a second as before; 0 where it is not known. Any thread, after thermal_headroom asked once.
+[[nodiscard]] double thermal_headroom_ahead() noexcept;
+// The headroom at which the device's light throttling begins (AThermal_getThermalHeadroomThresholds' status 1, API 35,
+// read once by the heat reader); 0 where it is not known. Any thread.
+[[nodiscard]] double thermal_light_headroom() noexcept;
 // What the platform offers the frame's pacing, logged (G10.3): `[platform] hint-features:` (APerformanceHint_isFeatureSupported
 // for each feature the NDK lists), `[platform] hint-calls:` (which of the newer hint and thermal calls the system has) and
 // `[platform] thermal-thresholds:` (AThermal_getThermalHeadroomThresholds), each with its value or "not supported (<why>)",

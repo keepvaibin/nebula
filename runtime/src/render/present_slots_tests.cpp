@@ -380,6 +380,35 @@ void check_need_of() {
     }
 }
 
+// G10.6: the ready-time figure the arbiter reads. In play at two refreshes, a window of needs at half the depth leaves
+// none past three quarters of it; a window with one need in five at nine tenths of it gives about a fifth, past the
+// arbiter's tenth; the depth itself holds (no picture was late).
+void check_ready_tight() {
+    const std::int64_t vsync = std::llround(1e9 / 60.0);
+    PresentDepth depth;
+    depth.allow(false, false);
+    const std::int64_t d = depth.depth(2 * vsync, PresentSlots::kLeastDepthNs, 4 * vsync, vsync);
+    std::int64_t at = 1'000'000'000;
+    const auto feed = [&](int n, int tight_every) {
+        for (int i = 0; i < n; ++i) {
+            const std::int64_t need = tight_every != 0 && i % tight_every == 0 ? d * 9 / 10 : d / 2;
+            depth.observe(at, at, at, need, vsync, vsync / 2);
+            at += vsync;
+        }
+    };
+    const bool none_before = depth.ready_tight() == 0.0;
+    feed(61, 0);
+    const double calm = depth.ready_tight();
+    feed(60, 5);
+    const double tight = depth.ready_tight();
+    const std::int64_t after = depth.depth(2 * vsync, PresentSlots::kLeastDepthNs, 4 * vsync, vsync);
+    if (!none_before || calm != 0.0 || tight < 0.15 || tight > 0.25 || after != d) {
+        std::printf("FAIL: the ready-time figure: before %d, calm %.3f, one in five tight %.3f (0.15 to 0.25), depth %.2f ms of %.2f\n",
+                    none_before ? 1 : 0, calm, tight, after / 1e6, d / 1e6);
+        ++failures;
+    }
+}
+
 // G10.5's proof 1 on a simulated display that latches a picture a refresh and 2 ms before the refresh it shows (the
 // compositor latches at the vsync before), pictures a vsync apart each ready a set time after its moment, the presentation
 // times back three presents later, and two pictures due at one refresh: the newer shown (the queue drops the older).
@@ -545,6 +574,7 @@ int main() {
     check_windows_by_time();
     check_moments();
     check_need_of();
+    check_ready_tight();
     check_ready_time_proofs();
     // Refresh rates that are and are not multiples of 60, fractional ones, and pictures one and two vsyncs apart.
     const double rates[] = {59.94, 60.0, 72.0, 75.0, 90.0, 100.0, 119.88, 120.0, 143.98, 144.0, 165.0, 170.0, 180.0,
