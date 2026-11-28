@@ -218,6 +218,26 @@ public:
     // The ready-time figure (PresentDepth::ready_tight).
     [[nodiscard]] double ready_tight() const noexcept { return depth_.ready_tight(); }
 
+    // The queue the display holds (G10.7's variant queue-two, a diagnostics value): the presents made whose asked slot is
+    // at the next refresh or later are still waiting for the display. A present waits while kQueueBound of them are, so
+    // the queue never holds more than kQueueBound with it. The game's own present log is the account: the platform's past
+    // timings come 5 or more pictures late.
+    static constexpr unsigned kQueueBound = 2u;
+    // The next refresh at or after `now` on the display's grid (a vblank and the period); `now` where the period is 0.
+    [[nodiscard]] static constexpr std::int64_t next_refresh(std::int64_t now, std::int64_t vblank,
+                                                             std::int64_t period) noexcept {
+        if (period <= 0) {
+            return now;
+        }
+        const std::int64_t since = now - vblank;
+        const std::int64_t whole = since <= 0 ? -((-since) / period) : (since + period - 1) / period;
+        return vblank + whole * period;
+    }
+    // The waiting presents among `count` asked slots by present id (an id of 0: none), leaving out `self`, against the
+    // next refresh; `first` the earliest of their slots (0 when none waits).
+    [[nodiscard]] static unsigned queued(const std::int64_t* slots, const std::uint32_t* ids, std::size_t count,
+                                         std::uint32_t self, std::int64_t next, std::int64_t& first) noexcept;
+
 private:
     PresentDepth depth_;  // two frame periods at the first present
     bool skip_ = false;
