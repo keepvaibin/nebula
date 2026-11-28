@@ -476,13 +476,14 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
     }
     // The diagnostic switches in this process's environment, said so that a switch left set is not mistaken for the renderer.
     for (const char* name : {"NEBULA_D3D11_FULL_UPLOAD", "NEBULA_D3D11_NO_GAME_BLOOM", "NEBULA_D3D11_VERIFY", "NEBULA_D3D11_VERIFY_TEXTURES",
-                             "NEBULA_D3D11_FLUSH_PASSES"}) {
+                             "NEBULA_D3D11_FLUSH_PASSES", "NEBULA_D3D11_TRACE_DRAWS"}) {
         const bool exists = GetEnvironmentVariableA(name, nullptr, 0u) != 0u;
         if (env_flag(name)) {
             std::cout << "[gpu] WARNING: diagnostic switch " << name << " is ON"
                       << (std::strcmp(name, "NEBULA_D3D11_FULL_UPLOAD") == 0       ? " (whole-buffer uploads: slow)"
                           : std::strcmp(name, "NEBULA_D3D11_NO_GAME_BLOOM") == 0   ? " (the game's glow is skipped)"
                           : std::strcmp(name, "NEBULA_D3D11_FLUSH_PASSES") == 0    ? " (GPU timestamps around every flush)"
+                          : std::strcmp(name, "NEBULA_D3D11_TRACE_DRAWS") == 0     ? " (prints each draw's state)"
                                                                                    : " (reads back GPU data: slow)")
                       << '\n';
         } else if (exists) {

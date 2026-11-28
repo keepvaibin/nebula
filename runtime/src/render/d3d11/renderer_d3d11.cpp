@@ -973,6 +973,48 @@ void RendererD3D11::flush_draws() {
     std::size_t written = write_roots(0u, true);
     bind_root(root_carried_first_);
     D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    // Diagnostic (NEBULA_D3D11_TRACE_DRAWS=1): each draw's state, for the first 400 draws: what pass it is in, the target, the
+    // viewport and scissor, the pipeline's depth, blend and cull state, and the texture table it runs with.
+    static const bool trace = d3d11::env_flag("NEBULA_D3D11_TRACE_DRAWS");
+    static int traced = 0;
+    const d3d11::Pipeline* traced_pipeline = nullptr;
+    gpu::ViewportRect traced_viewport{};
+    D3D11_RECT traced_scissor{};
+    unsigned traced_real = 0u, traced_null = 0u;
+    const auto trace_draw = [&](std::size_t index, const char* kind, UINT count, UINT instances) {
+        if (!trace || traced >= 400) {
+            return;
+        }
+        ++traced;
+        std::cout << "[trace] flush " << device.diag.flushes << " op " << index << ' ' << kind << " count " << count << " instances " << instances
+                  << " | pass " << static_cast<int>(current_pass_) << " scene-open " << (scene_pass_open_ ? 1 : 0) << " target-pass "
+                  << (target_pass_active_ ? 1 : 0) << " output-scene " << (output_scene_active_ ? 1 : 0) << " wide " << (scene_.wide ? 1 : 0)
+                  << " | target " << (scene_.color ? scene_.color->width : 0u) << 'x' << (scene_.color ? scene_.color->height : 0u) << " samples "
+                  << scene_.samples << " | viewport " << traced_viewport.x << ',' << traced_viewport.y << ' ' << traced_viewport.width << 'x'
+                  << traced_viewport.height << " depth " << traced_viewport.min_depth << '-' << traced_viewport.max_depth << " scissor "
+                  << traced_scissor.left << ',' << traced_scissor.top << ',' << traced_scissor.right << ',' << traced_scissor.bottom;
+        if (traced_pipeline != nullptr) {
+            D3D11_DEPTH_STENCIL_DESC depth{};
+            D3D11_BLEND_DESC blend{};
+            D3D11_RASTERIZER_DESC raster{};
+            if (traced_pipeline->depth_stencil != nullptr) {
+                traced_pipeline->depth_stencil->GetDesc(&depth);
+            }
+            if (traced_pipeline->blend != nullptr) {
+                traced_pipeline->blend->GetDesc(&blend);
+            }
+            if (traced_pipeline->rasterizer != nullptr) {
+                traced_pipeline->rasterizer->GetDesc(&raster);
+            }
+            std::cout << " | ps " << (traced_pipeline->pixel != nullptr ? 1 : 0) << " depth enable " << depth.DepthEnable << " func "
+                      << static_cast<int>(depth.DepthFunc) << " write " << static_cast<int>(depth.DepthWriteMask) << " stencil "
+                      << depth.StencilEnable << " | blend " << blend.RenderTarget[0].BlendEnable << " mask "
+                      << static_cast<unsigned>(blend.RenderTarget[0].RenderTargetWriteMask) << " src " << static_cast<int>(blend.RenderTarget[0].SrcBlend)
+                      << " dst " << static_cast<int>(blend.RenderTarget[0].DestBlend) << " | cull " << static_cast<int>(raster.CullMode)
+                      << " front-ccw " << raster.FrontCounterClockwise << " depth-clip " << raster.DepthClipEnable;
+        }
+        std::cout << " | textures " << traced_real << " real, " << traced_null << " null\n";
+    };
     for (std::size_t index = 0; index < pass_ops_.size(); ++index) {
         const gpu::DrawOp& op = pass_ops_[index];
         switch (op.kind) {
@@ -981,6 +1023,7 @@ void RendererD3D11::flush_draws() {
             if (pipeline == nullptr) {
                 break;
             }
+            traced_pipeline = pipeline;
             ctx->IASetInputLayout(pipeline->input.Get());
             ctx->VSSetShader(pipeline->vertex.Get(), nullptr, 0u);
             ctx->PSSetShader(pipeline->pixel.Get(), nullptr, 0u);
@@ -1024,8 +1067,10 @@ void RendererD3D11::flush_draws() {
                     void* const null_view = mirrored_store_->backend().null_view();
                     d3d11::Context::Diagnostics& diagnostics = device.diag;
                     ++diagnostics.tables_run;
+                    traced_real = traced_null = 0u;
                     for (std::uint32_t i = 0; i < textures->count; ++i) {
                         (textures->items[i] == null_view ? diagnostics.run_null : diagnostics.run_real) += 1u;
+                        (textures->items[i] == null_view ? traced_null : traced_real) += 1u;
                     }
                 }
                 ctx->PSSetShaderResources(0u, textures->count,
@@ -1043,6 +1088,7 @@ void RendererD3D11::flush_draws() {
             gpu::Rect rect;
             std::memcpy(&rect, op.w, sizeof(rect));
             const D3D11_RECT scissor{rect.left, rect.top, rect.right, rect.bottom};
+            traced_scissor = scissor;
             ctx->RSSetScissorRects(1u, &scissor);
             break;
         }
@@ -1050,6 +1096,7 @@ void RendererD3D11::flush_draws() {
             gpu::ViewportRect rect;
             std::memcpy(&rect, op.w, sizeof(rect));
             const D3D11_VIEWPORT viewport{rect.x, rect.y, rect.width, rect.height, rect.min_depth, rect.max_depth};
+            traced_viewport = rect;
             ctx->RSSetViewports(1u, &viewport);
             break;
         }
@@ -1069,10 +1116,12 @@ void RendererD3D11::flush_draws() {
         }
         case gpu::DrawOp::Kind::DrawIndexed:
             ++drawn;
+            trace_draw(index, "indexed", op.w[0], op.w[1]);
             ctx->DrawIndexedInstanced(op.w[0], op.w[1], op.w[2], static_cast<INT>(op.w[3]), 0u);
             break;
         case gpu::DrawOp::Kind::Draw:
             ++drawn;
+            trace_draw(index, "arrays", op.w[0], op.w[1]);
             ctx->DrawInstanced(op.w[0], op.w[1], op.w[2], 0u);
             break;
         case gpu::DrawOp::Kind::Arrays:
