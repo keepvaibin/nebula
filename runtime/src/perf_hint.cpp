@@ -505,6 +505,8 @@ namespace {
 // of its own: AThermal_getThermalHeadroom may take a binder call, which no frame thread waits for. The system answers
 // at most once a second; a refused read (NaN) keeps 0. The same thread writes the platform's offer (perf_hint_report_platform).
 std::atomic<double> g_headroom{0.0};
+std::atomic<double> g_headroom_ahead{0.0};   // forecast ten seconds on (G10.6)
+std::atomic<double> g_light_headroom{0.0};   // where status "light" begins (the thresholds API)
 std::once_flag g_thermal_started;
 // The reader's two jobs: the headroom, from the first thermal_headroom on (the arbiter's), and a report of the platform's offer
 // when one is asked. g_reader_wake wakes it at once for either.
@@ -593,6 +595,21 @@ void report_thermal_thresholds(void* library, void* manager) {
     std::fprintf(stderr, "[platform] thermal-thresholds:%s\n", line.c_str());
 }
 
+// The headroom at which status "light" begins, for the arbiter's forecast input (G10.6); 0 where the list has none.
+double light_headroom(void* library, void* manager) {
+    const auto thresholds = reinterpret_cast<Thresholds>(dlsym(library, "AThermal_getThermalHeadroomThresholds"));
+    const HeadroomThreshold* list = nullptr;
+    std::size_t size = 0;
+    if (thresholds == nullptr || manager == nullptr || thresholds(manager, &list, &size) != 0 || list == nullptr) {
+        return 0.0;
+    }
+    for (std::size_t i = 0; i < size; ++i) {
+        const float value = list[i].headroom;
+        if (list[i].status == 1 && value == value && value > 0.0f) return static_cast<double>(value);
+    }
+    return 0.0;
+}
+
 void start_thermal_reader() {
     void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
     if (library == nullptr) {
@@ -607,9 +624,13 @@ void start_thermal_reader() {
     }
     void* const manager = acquire != nullptr ? acquire() : nullptr;
     const Headroom read_headroom = manager != nullptr ? headroom : nullptr;
+    g_light_headroom.store(light_headroom(library, manager), std::memory_order_relaxed);
     std::thread([library, manager, read_headroom] {
         // The headroom's next read: at once when it is first wanted, then once a second, as before the offer shared the thread.
         std::chrono::steady_clock::time_point next_read{};
+        // The reads take turns: the forecast a second on, then ten seconds on (G10.6), one call a second in all, each
+        // figure two seconds old at most.
+        bool ahead_turn = false;
         for (;;) {
             bool platform = false;
             bool heat = false;
@@ -633,10 +654,12 @@ void start_thermal_reader() {
             if (heat) {
                 next_read = std::chrono::steady_clock::now() + std::chrono::seconds(1);
                 if (read_headroom != nullptr) {
-                    // The forecast one second on: the arbiter acts before the device throttles.
-                    const float read = read_headroom(manager, 1);
-                    g_headroom.store(read == read && read >= 0.0f ? static_cast<double>(read) : 0.0,
-                                     std::memory_order_relaxed);
+                    // The forecast one second on: the arbiter acts before the device throttles; ten seconds on: it acts
+                    // while the heat is still rising (G10.6).
+                    const float read = read_headroom(manager, ahead_turn ? 10 : 1);
+                    const double value = read == read && read >= 0.0f ? static_cast<double>(read) : 0.0;
+                    (ahead_turn ? g_headroom_ahead : g_headroom).store(value, std::memory_order_relaxed);
+                    ahead_turn = !ahead_turn;
                 }
             }
         }
@@ -673,6 +696,14 @@ double thermal_headroom() noexcept {
     return g_headroom.load(std::memory_order_relaxed);
 }
 
+double thermal_headroom_ahead() noexcept {
+    return g_headroom_ahead.load(std::memory_order_relaxed);
+}
+
+double thermal_light_headroom() noexcept {
+    return g_light_headroom.load(std::memory_order_relaxed);
+}
+
 void perf_hint_report_platform() noexcept {
     want(true);
     start_reader_once();
@@ -681,6 +712,14 @@ void perf_hint_report_platform() noexcept {
 // No platform here gives the app its thermal headroom to read (Windows, Linux, Apple; the benchmark's own heat measure
 // is not a live input): 0, not known.
 double thermal_headroom() noexcept {
+    return 0.0;
+}
+
+double thermal_headroom_ahead() noexcept {
+    return 0.0;
+}
+
+double thermal_light_headroom() noexcept {
     return 0.0;
 }
 

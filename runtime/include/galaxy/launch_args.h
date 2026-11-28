@@ -3,6 +3,7 @@
 // thread starts; everything after reads it.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -11,8 +12,8 @@
 namespace galaxy {
 
 // --diagnostics <what>[,<what>] (docs/using-nebula/diagnostics.md): what a run records, into the log and the diagnostics folder
-// (platform_paths.h). Nothing is recorded without it.
-enum Diagnostic : unsigned {
+// (platform_paths.h). Nothing is recorded without it. Sixty-four bits: the pacing variants of G10.6 to G10.9 passed 32.
+enum Diagnostic : std::uint64_t {
     kDiagnoseTimeline = 1u << 0u,        // timeline: the frame pipeline's events, written at exit (frame_timeline.h)
     kDiagnoseFrameTails = 1u << 1u,      // frame-tails: the frame intervals' histogram every 2 s
     kDiagnosePointerLatency = 1u << 2u,  // pointer-latency: the pointer's selection to the picture showing it
@@ -53,14 +54,24 @@ enum Diagnostic : unsigned {
                                      // tools/gate/frametimeline.py; not a setting)
     kDiagnoseMaterialRows = 1u << 25u,  // material-rows: each model's cooked constant rows (CBLK, CROW) checked at load
                                         // against the game's own fill (ModelData.cpp; R3.1's proof; not a setting)
+    kDiagnoseArbiterLate = 1u << 26u,  // arbiter-late: the picture arbiter acts on late pictures and a headroom of 0.9
+                                       // alone, as G2.5 wrote it (the fall-back beside G10.6's inputs before a miss)
+    kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
+                                                  // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
+                                                  // (a planted rising draw cost that dynamic resolution answers: G10.6's
+                                                  // proofs; not a setting)
 };
+// gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
+// the seconds given, then starts again from nothing.
+inline constexpr double kGpuRampMostMs = 24.0;
+inline constexpr double kGpuRampSeconds = 40.0;
 
 // The names --diagnostics takes, each one item or a set. "1" is the launcher's recording.
 struct DiagnosticName {
     std::string_view name;
-    unsigned what;
+    std::uint64_t what;
 };
-inline constexpr unsigned kDiagnoseFrames =
+inline constexpr std::uint64_t kDiagnoseFrames =
     kDiagnoseTimeline | kDiagnoseFrameTails | kDiagnosePointerLatency | kDiagnosePresentStats | kDiagnoseFrameTimes;
 inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"timeline", kDiagnoseTimeline},
@@ -89,6 +100,8 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"pace-fault", kDiagnosePaceFault},
     {"pace-depth", kDiagnosePaceDepth},
     {"material-rows", kDiagnoseMaterialRows},
+    {"gpu-ramp", kDiagnoseGpuRamp},
+    {"arbiter-late", kDiagnoseArbiterLate},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},
@@ -125,7 +138,7 @@ inline constexpr unsigned kHintShareLeast = 10u;
 
 // The items a comma-separated list names, and the hint's share where an item gives it (`hint_share` is left as it is
 // otherwise); false (and `unknown` the first item it does not take) when one is not a name or a share it takes.
-[[nodiscard]] inline bool diagnostics_from_text(std::string_view list, unsigned& what, unsigned& hint_share,
+[[nodiscard]] inline bool diagnostics_from_text(std::string_view list, std::uint64_t& what, unsigned& hint_share,
                                                 std::string_view& unknown) noexcept {
     what = 0u;
     if (list.empty()) {
@@ -162,7 +175,7 @@ struct LaunchArgs {
     std::filesystem::path settings;     // --settings: the folder of config.ini and runtime_settings.ini; empty: the data folder
     std::filesystem::path crash_dumps;  // --crash-dumps: crash dumps and reports; empty: <data>/crashes
     std::filesystem::path timeline;     // --timeline: the recorded timeline's file; empty: the diagnostics folder's
-    unsigned diagnostics = 0u;          // --diagnostics: Diagnostic bits
+    std::uint64_t diagnostics = 0u;     // --diagnostics: Diagnostic bits
     unsigned hint_share = kHintShareDefault;  // --diagnostics hint-share-N: the hint target's share of its cycle, per cent
     unsigned gpu_validation = 0u;       // --gpu-validation: 1 the graphics API's validation layer, 2 also Direct3D 12's GPU-based
     bool console_log = false;           // --console-log 1: the log stays on the console, not logs/latest.log
@@ -232,7 +245,7 @@ inline constexpr unsigned kResolutionStepsPictures = 120u;
 }
 
 // Whether this run records any of `what` (Diagnostic bits).
-[[nodiscard]] inline bool diagnosing(unsigned what) noexcept {
+[[nodiscard]] inline bool diagnosing(std::uint64_t what) noexcept {
     return (g_launch_args.diagnostics & what) != 0u;
 }
 

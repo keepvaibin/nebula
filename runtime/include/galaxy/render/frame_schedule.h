@@ -182,6 +182,19 @@ public:
     virtual void set_resolution_budget(double budget_ms) { (void)budget_ms; }
     // The device's thermal headroom (Android's AThermal_getThermalHeadroom: 1 is where it throttles; 0: not known).
     [[nodiscard]] virtual double thermal_headroom() const { return 0.0; }
+    // The same forecast ten seconds on (G10.6; 0: not known), and the headroom at which the device's light throttling
+    // begins (AThermal_getThermalHeadroomThresholds, API 35; 0: not known).
+    [[nodiscard]] virtual double thermal_ahead() const { return 0.0; }
+    [[nodiscard]] virtual double thermal_light() const { return 0.0; }
+    // The ready-time figure of the renderer's own present depth, where its presents ask their time (PresentDepth::
+    // ready_tight); false where they do not (the schedule reads its display lead's).
+    [[nodiscard]] virtual bool ready_tight(double& share) const {
+        share = 0.0;
+        return false;
+    }
+    // The arbiter as G2.5 wrote it, acting on late pictures and on a headroom of 0.9 only (--diagnostics arbiter-late:
+    // the fall-back beside G10.6's inputs, for the before measure).
+    [[nodiscard]] virtual bool late_arbiter() const { return false; }
     // The old path beside the arbiter (--diagnostics old-governors): the GPU governor and the present rate's budget.
     [[nodiscard]] virtual bool old_governors() const { return false; }
 };
@@ -320,6 +333,18 @@ public:
     static constexpr double kLeastPressure = 0.5;
     static constexpr double kLateShare = 0.05;
     static constexpr double kCalmShare = 0.01;
+    // G10.6, the inputs that act before a miss. A window in which more than kTightPictures of the pictures used more than
+    // PresentDepth::kTightShare of their room (the render thread's time against the slot; where a display lead or the
+    // presents' own depth holds them, their ready times against it) lowers the resolution a step: its ninetieth
+    // percentile is past three quarters of the room. A forecast ten seconds on that is above the headroom now by
+    // kWarmingRise, from kWarmFrom (or the device's light threshold) on, lowers it a step before the headroom reaches
+    // 0.9. The share comes back by the same trials with back-off, only from a window with neither.
+    static constexpr double kTightPictures = 0.1;
+    static constexpr double kWarmFrom = 0.7;
+    static constexpr double kWarmingRise = 0.02;
+    // The input that first lowered the resolution's share since the governors started (None: none yet).
+    enum class Acted : std::uint8_t { None, Late, Hot, Tight, Warming };
+    [[nodiscard]] Acted first_acted() const noexcept { return arbiter_.first; }
 
 private:
     unsigned gpu_governor(double& rate, bool stopping, std::int64_t now);
@@ -410,6 +435,8 @@ private:
         std::uint64_t late = 0;
         std::uint64_t drawn = 0;
         std::uint64_t spent = 0;
+        std::uint64_t tight = 0;  // pictures drawn whose render-thread time was past kTightShare of the slot
+        Acted first = Acted::None;
         std::int64_t settle_until = 0;
         unsigned over = 0;  // windows in a row the GPU time at the floor did not fit
         unsigned trial_from = kNoLimit;
