@@ -84,6 +84,9 @@ struct SimDisplay final : ScheduleDisplay {
     ResolutionGovernor governor;
     double budget_ms = -1.0;
     double headroom = 0.0;
+    double ahead = 0.0;       // G10.6: the forecast ten seconds on, and the device's light threshold (0: not known)
+    double light = 0.0;
+    bool late_path = false;   // --diagnostics arbiter-late
     bool old_path = false;
     unsigned resolution_changes = 0u;     // the governor's steps taken
     unsigned sixteenths_at_k_fall = 0u;   // the resolution when the schedule first ran fewer than `configured`
@@ -139,6 +142,9 @@ struct SimDisplay final : ScheduleDisplay {
         }
     }
     double thermal_headroom() const override { return headroom; }
+    double thermal_ahead() const override { return ahead; }
+    double thermal_light() const override { return light; }
+    bool late_arbiter() const override { return late_path; }
     bool old_governors() const override { return old_path; }
     bool temporal_upscaling() const override { return temporal; }
     void suspend_temporal_upscaling(double) override { ++suspended; }
@@ -1851,6 +1857,81 @@ void test_arbiter_pressure() {
     check(schedule.resolution_pressure() == 1.0, "cool again: the share comes back");
 }
 
+// G10.6's proof 1: a ramp of the render thread's time a picture at 120 Hz (an 8.33 ms slot), half a millisecond more
+// each second from 4 ms. A picture is late once its time passes the slot (8.5 ms on). The arbiter's first step down of
+// the resolution comes from the ready times past three quarters of the slot (6.5 ms), before the first late picture; it
+// returns by trial once the ramp is gone. The same ramp with the arbiter of lates alone (--diagnostics arbiter-late) steps
+// down only at the first late picture: it fails the proof.
+struct RampResult {
+    double fell_at_ms = 0.0;  // the ramp's time a picture when the resolution's share first fell (0: never)
+    FrameSchedule::Acted first = FrameSchedule::Acted::None;
+    double back = 0.0;        // the share after the ramp
+};
+
+RampResult ramp(bool late_path) {
+    const std::vector<std::int64_t> steady{kFrequency / 500};
+    SimDisplay display = display_at(120.0, true);
+    display.gpu_ms = 1.0;
+    display.late_path = late_path;
+    FrameSchedule schedule(display, kFrequency);
+    schedule.configure(interpolated_frames_per_game_frame(120.0), 0);
+    RampResult result;
+    int steps = 0;
+    (void)run(schedule, 120, kFrequency, steady, kFrequency * 4 / 1000);
+    steps += 120;
+    for (double ms = 4.0; ms <= 10.0 + 1e-9; ms += 0.5) {
+        (void)run(schedule, 60, steps_on(steps), steady, static_cast<std::int64_t>(ms * static_cast<double>(kFrequency) / 1000.0));
+        steps += 60;
+        if (result.fell_at_ms == 0.0 && schedule.resolution_pressure() < 1.0) {
+            result.fell_at_ms = ms;
+            result.first = schedule.first_acted();
+        }
+    }
+    (void)run(schedule, 3600, steps_on(steps), steady, kFrequency * 4 / 1000);
+    result.back = schedule.resolution_pressure();
+    return result;
+}
+
+void test_arbiter_before_a_miss() {
+    const double slot_ms = 1000.0 / 120.0;
+    const double first_late_ms = 8.5;  // the ramp's first time over the slot
+    const RampResult early = ramp(false);
+    check(early.fell_at_ms > 0.0 && early.fell_at_ms < first_late_ms && early.fell_at_ms > 0.75 * slot_ms - 0.5,
+          "the ramp: the resolution steps down at the ready times past three quarters of the slot, before the first late picture");
+    check(early.first == FrameSchedule::Acted::Tight, "and the input that acted is the ready times");
+    check(early.back == 1.0, "the ramp gone: the share comes back by trial");
+    const RampResult late = ramp(true);
+    check(late.fell_at_ms >= first_late_ms && late.first == FrameSchedule::Acted::Late,
+          "the arbiter of lates alone steps down only at the first late picture (the old arbiter fails the proof)");
+}
+
+// G10.6's proof 3: a device warming from 0.72 with the forecast ten seconds on at 0.80 lowers the resolution before the
+// headroom reaches 0.9, and says the forecast acted; the arbiter of lates alone waits for 0.9. Below the device's light
+// threshold (0.75 here) the same forecast acts on nothing; a forecast that is not rising acts on nothing.
+void test_arbiter_warming() {
+    const std::vector<std::int64_t> steady{kFrequency / 500};
+    const auto warmed = [&](double headroom, double ahead, double light, bool late_path) {
+        SimDisplay display = display_at(120.0, true);
+        display.gpu_ms = 1.0;
+        display.headroom = headroom;
+        display.ahead = ahead;
+        display.light = light;
+        display.late_path = late_path;
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(interpolated_frames_per_game_frame(120.0), 0);
+        (void)run(schedule, 300, kFrequency, steady);
+        return std::make_pair(schedule.resolution_pressure(), schedule.first_acted());
+    };
+    const auto rising = warmed(0.72, 0.80, 0.0, false);
+    check(rising.first < 1.0 && rising.second == FrameSchedule::Acted::Warming,
+          "headroom 0.72 and climbing (0.80 ten seconds on): the resolution falls before 0.9, by the forecast");
+    check(warmed(0.72, 0.80, 0.0, true).first == 1.0, "the arbiter of lates alone: nothing until 0.9");
+    check(warmed(0.72, 0.80, 0.75, false).first == 1.0, "below the device's light threshold the forecast acts on nothing");
+    check(warmed(0.72, 0.72, 0.0, false).first == 1.0 && warmed(0.85, 0.80, 0.0, false).first == 1.0,
+          "a forecast that is not rising acts on nothing");
+    check(warmed(0.95, 0.95, 0.0, true).first < 1.0, "0.9 and above: both arbiters lower the resolution");
+}
+
 // Proof 3 (P-316): with no in-between pictures left on a 120 Hz display, the 60 frames a second keep every second
 // refresh, one of the two, whatever their lists' lateness, between the arbiter's trials of a higher k: a slot pulled to
 // the moment the list came leaves the vblanks, and the next sequence's nearest vblank can be the other one.
@@ -1928,6 +2009,8 @@ int main() {
     test_arbiter_resolution_first();
     test_arbiter_returns_by_trial();
     test_arbiter_pressure();
+    test_arbiter_before_a_miss();
+    test_arbiter_warming();
     test_capped_frames_keep_their_refresh();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
