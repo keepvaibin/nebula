@@ -770,6 +770,15 @@ void RendererD3D11::gpu_pass(GpuPass pass) {
     frame.pass_marks[frame.pass_mark_count++] = pass;
 }
 
+void RendererD3D11::stamp_pass(GpuPass pass) {
+    Frame& frame = frames_[frame_slot_];
+    if (!pass_times_.timed() || frame.pass_mark_count >= frame.pass_queries.size()) {
+        return;
+    }
+    context()->End(frame.pass_queries[frame.pass_mark_count].Get());
+    frame.pass_marks[frame.pass_mark_count++] = pass;
+}
+
 // The slot's last frame's pass times (its fence passed), to the frame's last timestamp.
 void RendererD3D11::read_pass_times(Frame& frame, UINT64 frequency, UINT64 frame_end) {
     const unsigned marks = frame.pass_mark_count;
@@ -940,7 +949,16 @@ void RendererD3D11::flush_draws() {
         return;
     }
     d3d11::Context& device = d3d11::Context::get();
+    // Diagnostic (NEBULA_D3D11_FLUSH_PASSES=1, with --diagnostics gpu-passes): the GPU time of each flush's buffer uploads is
+    // billed to "uploads" and of its draws to "camera" (the camera pass is not used here), the rest stays with the pass.
+    static const bool flush_marks = GetEnvironmentVariableA("NEBULA_D3D11_FLUSH_PASSES", nullptr, 0u) != 0u;
+    if (flush_marks) {
+        stamp_pass(GpuPass::Uploads);
+    }
     device.upload_written();
+    if (flush_marks) {
+        stamp_pass(GpuPass::Camera);
+    }
     // The draws go to the scene target: a multisampled one's resolve is stale from here.
     scene_.color_dirty |= scene_.samples > 1u;
     ID3D11DeviceContext* const ctx = context();
@@ -1063,6 +1081,9 @@ void RendererD3D11::flush_draws() {
     }
     {
         // The first flushes, then every 300th: draws issued, and the constant bindings that fell back to an empty slot.
+        if (flush_marks) {
+            stamp_pass(current_pass_);
+        }
         static std::uint64_t flushes = 0u, total = 0u, big = 0u;
         total += drawn;
         device.diag.draws += drawn;

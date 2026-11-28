@@ -459,6 +459,8 @@ private:
     void report_present_stats(double pace_wait_ms, double present_ms);
     void grow_rings();
     void gpu_pass(GpuPass pass);
+    // A timestamp that bills the time after it to `pass`, without flushing the draws (flush_draws' own marks).
+    void stamp_pass(GpuPass pass);
     // The picture as the window shows it, drawn into `target`: black, the picture in its content rectangle through the
     // post chain or the plain blit.
     void draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width, unsigned height,
