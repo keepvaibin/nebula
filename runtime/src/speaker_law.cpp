@@ -280,16 +280,16 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
         // way as theirs.
         const bool fading = block.fade_out != 0u;
         const PlayedLayout& form = fading ? block.form : form_;
-        const bool speakers_changed = !std::equal(speakers.begin(), speakers.end(), speakers_.begin(), speakers_.end());
         if (block.form.placed() &&
-            (!gains_valid_ || form != gains_form_ || fading != gains_fading_ || speakers_changed)) {
+            (!gains_valid_ || form != gains_form_ || fading != gains_fading_ ||
+             !std::equal(speakers.begin(), speakers.end(), gains_speakers_.begin(), gains_speakers_.end()))) {
             // The new gains; a block that does not fade in or out moves to them over 10 ms from the gains each speaker
             // had (0 for a speaker that was not there).
             std::vector<float> from(channels * kMixBuses, 0.0f);
             for (std::size_t channel = 0; channel < channels && gains_valid_; ++channel) {
-                const auto was = std::find(speakers_.begin(), speakers_.end(), speakers[channel]);
-                if (was != speakers_.end()) {
-                    const auto at = static_cast<std::size_t>(was - speakers_.begin()) * kMixBuses;
+                const auto was = std::find(gains_speakers_.begin(), gains_speakers_.end(), speakers[channel]);
+                if (was != gains_speakers_.end()) {
+                    const auto at = static_cast<std::size_t>(was - gains_speakers_.begin()) * kMixBuses;
                     std::copy_n(gains_.begin() + static_cast<std::ptrdiff_t>(at), kMixBuses,
                                 from.begin() + static_cast<std::ptrdiff_t>(channel * kMixBuses));
                 }
@@ -297,14 +297,12 @@ std::size_t SpeakerStage::pull(float* out, std::span<const Speaker> speakers, st
             const bool move = gains_valid_ && gains_form_.placed() && !fading && !gains_fading_ &&
                               block.fade_in_done + block.read >= block.fade_in;
             make_gains(form, speakers, fading ? std::uint8_t{0xFFu} : speaker_kinds(speakers), gains_);
+            gains_speakers_.assign(speakers.begin(), speakers.end());
             gains_from_ = std::move(from);
             move_left_ = move ? fade_frames_ : 0u;
             gains_form_ = form;
             gains_fading_ = fading;
             gains_valid_ = true;
-        }
-        if (speakers_changed) {
-            speakers_.assign(speakers.begin(), speakers.end());
         }
         const std::size_t take = std::min(block.end - block.read, frames - written);
         const float* front = block.front.data() + block.read * 2u;
