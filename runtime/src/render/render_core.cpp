@@ -940,6 +940,36 @@ void plant_gpu_ramp() {
 
 }  // namespace
 
+// A first start on a display where the game's 60 cannot be even takes the display's own rate (brief AD point 3), once the
+// display's kind is known (the system's answer or the presents' proof, g_refresh_kind), and saves it, as the first start's
+// height is saved: it is then the player's setting, shown on the menu and theirs to change. A player who chose a rate
+// before (config.ini) is never changed.
+void RenderCore::choose_even_first_rate() {
+    if (!render_config_first_start() || !galaxy::ordinary_start() || galaxy::bench::running()) {
+        even_rate_done_ = true;
+        return;
+    }
+    const auto kind = static_cast<RefreshKind>(g_refresh_kind.load(std::memory_order_relaxed));
+    const double hz = renderer_.display_refresh_hz();
+    if (kind == RefreshKind::kUnknown || !(hz > 1.0)) {
+        return;
+    }
+    even_rate_done_ = true;
+    RenderConfig chosen = get_render_config_chosen();
+    const float rate = even_first_frame_rate(chosen.max_fps, hz, kind);
+    if (rate == chosen.max_fps) {
+        return;
+    }
+    chosen.max_fps = rate;
+    set_render_config(chosen);
+    if (calibration_.stage != 0u) {
+        calibration_.armed.max_fps = rate;  // the calibration's own copy: not a change of the player's
+    }
+    (void)save_render_config_to_file();
+    std::fprintf(stderr, "[settings] first start: %.2f Hz, a fixed refresh 60 is uneven on: frame rate the display's own "
+                 "(in-between pictures)\n", hz);
+}
+
 void RenderCore::advance_interp_sequence(bool flush) {
     const std::int64_t now = galaxy::qpc_now();
     SchedulePicture picture = schedule_.next(now, flush);
@@ -1463,6 +1493,9 @@ void RenderCore::render_loop() {
         }
         if (::galaxy::diagnosing(::galaxy::kDiagnosePaceFault)) {
             plant_pace_fault();
+        }
+        if (!even_rate_done_) [[unlikely]] {
+            choose_even_first_rate();
         }
         // Out of sight (minimised: the host stopped the game; covered: the game goes on and its frames are drawn but not presented,
         // RendererD3D12::present_to_swap_chain): no picture of its own is presented, no generated frame is made, and nothing

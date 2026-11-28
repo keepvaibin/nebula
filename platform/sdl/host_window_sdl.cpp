@@ -43,6 +43,7 @@ namespace galaxy::render::vk {
 #include "galaxy/render/render_config.h"
 #include "galaxy/render_api.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/launch_args.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/runtime_settings.h"
 #include "galaxy/path_text.h"
@@ -396,10 +397,26 @@ std::atomic<bool> g_display_arr{false};
 // The surface's frame-rate vote for the frame-rate setting (max_fps; 0: the display's own; unlimited: the panel's
 // fastest). The game's own frames (galaxy::own_frame_rate: up to the step rate) are a fixed source, so a variable-rate
 // panel shows each for the same time; interpolated rates are the app's own rate, switched to at once (the player chose
-// it) rather than at the next seamless moment.
+// it) rather than at the next seamless moment. The vote is made with the surface, before its first picture
+// (create_vulkan_surface), and again when the setting changes; each vote marks a mode change for the depth
+// (g_pacing_quiet_qpc, PresentDepth::quiet): the late pictures of the 2 s after it do not deepen it. G10.8's A/B for the
+// game's own frames (diagnostics values, G10.5m): vote-default votes DEFAULT in place of FIXED_SOURCE, vote-always
+// switches ALWAYS in place of ONLY_IF_SEAMLESS.
 void vote_frame_rate(ANativeWindow* native, float max_fps) {
+    galaxy::render::g_pacing_quiet_qpc.store(galaxy::qpc_now(), std::memory_order_relaxed);
     if (galaxy::own_frame_rate(max_fps)) {
-        ANativeWindow_setFrameRate(native, max_fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        const bool by_default = galaxy::diagnosing(galaxy::kDiagnoseVoteDefault);
+        const bool always = galaxy::diagnosing(galaxy::kDiagnoseVoteAlways);
+        if (!by_default && !always) {
+            ANativeWindow_setFrameRate(native, max_fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            return;
+        }
+        ANativeWindow_setFrameRateWithChangeStrategy(
+            native, max_fps,
+            by_default ? ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT : ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+            always ? ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS : ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+        std::fprintf(stderr, "[display] vote %.0f: %s, %s\n", static_cast<double>(max_fps),
+                     by_default ? "DEFAULT" : "FIXED_SOURCE", always ? "ALWAYS" : "ONLY_IF_SEAMLESS");
         return;
     }
     const float rate = max_fps > 0.0f && std::isfinite(max_fps) ? max_fps : g_panel_fastest_hz.load(std::memory_order_relaxed);
@@ -410,11 +427,27 @@ void vote_frame_rate(ANativeWindow* native, float max_fps) {
 // The setting last given to the display (-1: none yet).
 float g_display_rate_applied = -1.0f;
 
+// --diagnostics vote-late (G10.8's planted fault, G10.5m): the vote is made after the first windows, the old time: no vote
+// with the surface, and the first pump's vote waits kVoteLateSeconds from the first time one was asked.
+constexpr std::int64_t kVoteLateSeconds = 3;
+std::int64_t g_vote_late_until = 0;
+[[nodiscard]] bool vote_held_late() noexcept {
+    if (!galaxy::diagnosing(galaxy::kDiagnoseVoteLate)) {
+        return false;
+    }
+    const std::int64_t now = galaxy::qpc_now();
+    if (g_vote_late_until == 0) {
+        g_vote_late_until = now + kVoteLateSeconds * galaxy::qpc_frequency();
+        std::fprintf(stderr, "[display] vote held %lld s (vote-late)\n", static_cast<long long>(kVoteLateSeconds));
+    }
+    return now < g_vote_late_until;
+}
+
 // The frame-rate setting as the display's, whenever it changes: the surface's vote, and the activity's display mode
 // (GameActivity.displayRateChanged). Once a pump; while the surface is away the change waits for it.
 void sync_display_rate() {
     const float max_fps = galaxy::render::get_render_config().max_fps;
-    if (max_fps == g_display_rate_applied || g_window == nullptr ||
+    if (max_fps == g_display_rate_applied || g_window == nullptr || vote_held_late() ||
         galaxy::render::host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         return;
     }
@@ -2679,7 +2712,10 @@ VkSurfaceKHR create_vulkan_surface(VkInstance instance, NativeWindow window) {
         return VK_NULL_HANDLE;
     }
 #if defined(__ANDROID__)
-    // A new surface has no vote: it gets the setting's (sync_display_rate's rule).
+    // A new surface has no vote: it gets the setting's (sync_display_rate's rule), before its first picture.
+    if (galaxy::sdl::vote_held_late()) {
+        return surface;
+    }
     if (auto* native = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
             SDL_GetWindowProperties(static_cast<SDL_Window*>(window)), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER,
             nullptr))) {
