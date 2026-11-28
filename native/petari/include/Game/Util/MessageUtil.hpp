@@ -1,5 +1,6 @@
 #pragma once
 
+struct TextRuns;
 
 namespace MR {
     class FormattedName;
@@ -17,6 +18,9 @@ namespace MR {
     u32 getMessageLineLength(const char16_t* pMessage, u32 line);
     s32 countMessageLine(const char16_t*);
     s32 countMessageChar(const char16_t*);
+    // countMessageChar of a text in runs (the characters a fade walks: a code point past U+FFFF as two, a picture as one,
+    // a number as its figures, a player's name as three, a string argument as its characters; to the next page).
+    s32 countRunsChar(const TextRuns& rText);
     s32 countMessageFigure(s32);
     const char16_t* getNextMessagePage(const char16_t*);
     const char16_t* getGalaxyNameOnCurrentLanguage(const char*);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Screen/MessageTagSkipTagProcessor.hpp"
+#include "Game/Util/Array.hpp"
 #include <NebulaGpuTypes.h>
 
 namespace Ui {
@@ -35,6 +36,8 @@ public:
     virtual Operation Process(u16, ContextType*) override;
     virtual Operation CalcRect(Ui::Rect*, u16, ContextType*) override;
     virtual void BeginPrint(const char16_t* pStr) override;
+    // The box's own text in runs begins: as BeginPrint for its text of version 1 (reset).
+    virtual void BeginPrintRuns(const TextRuns* pText) override;
     virtual bool NextCharAlpha(u8* pAlpha) override;
     // A tag of a text in runs: the group functions as for a tag of version 1, on its record.
     virtual Operation ProcessRunTag(const MessageTagRecord& rTag, ContextType* pContext) override;
@@ -43,6 +46,8 @@ public:
     // The rectangle of the page's text after the tag (the display group's offset and centre measure it).
     void calcRestRect(const Ui::TextWriterBase< char16_t >& rWriter, Ui::Rect* pRect, const MessageTagView& rTag, ContextType* pContext) const;
 
+    // The box's number or string argument `index` (its tags of group 6 or 7 that name it, up to four), in its runs (a
+    // number tag's value, a string tag's own string) and in its text of version 1.
     void setArgNumber(s32, s32);
     void setArgString(const char16_t*, s32);
     void initAlpha(f32, f32, s32, s32);
@@ -85,8 +90,11 @@ public:
     bool mIsSoundPass;
     CustomTagAlphaCtrl mAlphaCtrl;
     Ui::TextBox* mTextBox;
-    u8 mPlayedSounds;
-    u8 mSoundIndex;
+    // Which of the message's sound tags have played, one entry a tag (P-201): sized to the box's sound tags at
+    // initAlpha, grown if a walk meets more.
+    MR::GrowBuffer< bool > mPlayedSounds;
+    u32 mSoundNum;
+    u32 mSoundIndex;
     u8 mColorIndex;
     NebulaColor8 mColorMappingMin;
     NebulaColor8 mColorMappingMax;

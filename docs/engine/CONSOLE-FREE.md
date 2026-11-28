@@ -300,7 +300,7 @@ Each: where; what of it is the console's; the modern form; row; state; proof.
 | The depth of field's 8-bit indirect lookup | `DepthOfFieldBlur.cpp:99-141`, `frame_depth.hlsl`, `dof_final.hlsl`, `ImageEffectLocalUtil.cpp:113-124` | the depth copied to 8 bits and moved through an indirect matrix into a 128x2 ramp texture | the final pass reads the depth at full precision and weighs the blur from the two distances | P-198 | open | not yet |
 | `IndDummy.tpl` found by address | `LayoutManager.cpp:597-642` | the archive as a blob of bytes, a resource known by where it lies | the layout's texture list names it; the swap goes by that entry | P-199 | open | not yet |
 | Language panes in 128 bits | `LayoutManager.cpp:34-130`, `:645-705` | a fixed `BitFlag<128>` for a layout's panes | marks sized to the pane's children | P-200 | open | not yet |
-| Eight sound tags a message | `CustomTagProcessor.cpp:483-499` | a u8 mask of played sound tags | a mask or list sized to the message's tags | P-201 | open | not yet |
+| Eight sound tags a message | `CustomTagProcessor.cpp:483-499` | a u8 mask of played sound tags | a mask or list sized to the message's tags | P-201 | fixed (G7.2b) | `CustomTagProcessor::mPlayedSounds`, a list sized to the box's sound tags at `initAlpha` and grown if a walk meets more; `tests/engine/message-sound-tags` (ten sound tags, all played; the mask played eight) |
 | Message tags as in-text records | `MessageTagSkipTagProcessor.cpp:5-77`; `ReplaceTagProcessor.cpp:49-72`, `:139-161`, `:239-321`; `NebulaUi.cpp:133-139`; `StaffRoll.cpp:646-657`; `TitleSequenceProduct.cpp:76-93`; `NebulaSettingsMenu.cpp:889-901` | the message editor's binary records (0x1A, a length byte, 16-bit parameters, 4-byte string tokens) inside the text | a message parsed once into text runs and typed tag records, each holding its own string | P-202 | open | not yet |
 | Movie cues on one frame | `MoviePlayingSequence.cpp:335-350`, `DemoPadRumbler.cpp:23-30`, `MovieStream.cpp:194-217`, `MoviePlayerSimple.cpp:72-74` | a cue fires only when the shown frame equals its start; a hitch passes it | a cue fires when the movie's place crosses its start, read from the movie's position | P-203 | open | not yet |
 | Names by 16-bit hashes | `PaneEffectKeeper.cpp:107-116`, `MultiEmitter.cpp:243-245`, `AudSeKeeper.cpp:58`, `:81` | names compared by the low 16 bits of a hash | by name, as `MultiSceneEffectKeeper.cpp:77-80` does | P-204 | open | not yet |
@@ -532,6 +532,16 @@ What P-202 and P-187 start from (read at 697535a86, 11-19; the form written befo
   message and system message of every language of each disc both ways in the talk balloon's text box and compares
   each glyph's character, font, place, scale and colours: 0 differ on RMGE01, RMGP01 and RMGJ01. The second part
   (the text boxes hold runs; Replace and the arguments on runs; the sound tags as a list, P-201) follows.
+- Landing 2 as made, its second part (G7.2b): a text box holds its text in runs (`TextRunBuffer`,
+  `native/petari/include/Game/Util/TextRunBuffer.hpp`, the game's one reader of in-text tags into runs, by the cook's
+  rules) and measures and draws from them (`PrintRuns`, `CalcRunsRect`); `mTextBuf` stays beside them for the readers
+  not yet on runs (a box's number check; `ReplaceArgs`' callers, whose text reaches a box through `SetString`, until
+  landing 3). `ReplaceTagProcessor::ReplaceRuns` composes a message's first page in runs (the player's name and race
+  times as text runs, the player's picture swapped), and `LayoutCoreUtil::setTextBoxMessage` gives both forms to the
+  box; the race time is the caller's (`RaceTimeText`). `CustomTagProcessor` writes its number and string arguments into
+  the runs, counts the fade's characters from them (`MR::countRunsChar`) and keeps a played entry for each sound tag
+  (P-201, `tests/engine/message-sound-tags`). The text-layout tests also compare the game's reading of each message
+  into runs with the cook's, and each first page replaced both ways: 0 differ on the three discs.
 - Proof: the text-layout test (every message's glyph sequence and pen positions, old path against new, every
   language and region) identical through landings 1 to 4; the gate's pictures; a fuzz test of malformed tags against
   the cook's parser; the search's count after landing 5.
