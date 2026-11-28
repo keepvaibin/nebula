@@ -27,6 +27,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import gamedata  # noqa: E402
 import gate  # noqa: E402
+import scope  # noqa: E402
 
 GIT = gate.GIT
 
@@ -173,6 +174,34 @@ class Cases(unittest.TestCase):
         args = gate.parser().parse_args(["--main", "--tablet", "T", "--pak", "X"])
         args.mode = "main"
         self.assertNotIn("data/RMGE01", gate.run_checks(args, known, planned, dry=True).needs, "--pak names the data: no check")
+
+    def test_a_landing_gets_the_other_discs_data(self):
+        """Mend M-017: a landing's engine tests name the other discs, so the landing's level has their data checks and the engine
+        groups select them; the other discs' tours stay the main level's."""
+        known, planned, _ = gate.read_lists()
+        args = gate.parser().parse_args(["--main", "--tablet", "T"])
+        args.mode = gate.LAND_LEVEL
+        needs = gate.run_checks(args, known, planned, dry=True).needs
+        for disc in gate.REGION_DISCS:
+            self.assertEqual(tuple(needs.get("data/%s" % disc, ())), ("build/windows",), "the landing's level has data/%s" % disc)
+            self.assertFalse([n for n in needs if n.startswith(("tour-%s/" % disc, "pictures/tour-%s/" % disc))],
+                             "no tour of %s at a landing's level" % disc)
+        for groups in (["engine1"], ["engine3"]):
+            chosen = scope.select(needs, groups)
+            self.assertTrue({"data/RMGP01", "data/RMGJ01", "build/windows", "data/RMGE01"} <= chosen, (groups, sorted(chosen)))
+        for groups in (["tour1"], ["tour3"], ["repo"], ["tools"], ["tablet12"]):
+            self.assertFalse({"data/RMGP01", "data/RMGJ01"} & scope.select(needs, groups), "%s plays no engine test" % groups)
+        args = gate.parser().parse_args(["--main", "--tablet", "T", "--paks", "RMGP01=X"])
+        args.mode = gate.LAND_LEVEL
+        self.assertNotIn("data/RMGP01", gate.run_checks(args, known, planned, dry=True).needs, "--paks names the data: no check")
+
+    def test_a_disc_that_is_not_here_stays_env(self):
+        """Mend M-017: the data of a disc whose image is missing cannot be made: env (not judged), and no pak is named for it."""
+        gamedata.DISC_IMAGES["RMGJ01"] = self.t / "nothere.rvz"
+        g = self.gate()
+        self.assertFalse(self.run_check(g, "RMGJ01"))
+        self.assertEqual((g.results[-1]["check"], g.results[-1]["state"]), ("data/RMGJ01", "env"))
+        self.assertNotIn("RMGJ01", g.paks_text())
 
     def test_data_command(self):
         out = io.StringIO()

@@ -328,17 +328,30 @@ def mark_used(changes_path, used):
 # --- Judging -------------------------------------------------------------------------------------------------------------
 
 
+def unplayed(run):
+    """Whether a run says nothing about the machine its place and renderer were drawn on: it took no picture, and it is of
+    kind env (not-run, device-lost, too-slow) or names no graphics card (mend M-017). A run with a picture always counts."""
+    return not shown_pictures(run.folder) and (run.result.get("kind") == "env" or adapter_of(run.result) == "unknown")
+
+
+def never_started(run):
+    """An unplayed run of kind env that names no graphics card: the test was refused before the game started."""
+    return unplayed(run) and run.result.get("kind") == "env" and adapter_of(run.result) == "unknown"
+
+
 def judge(args, manifest=None):
     """Every picture of the runs, judged: [dict] with kind (same, new, declared, changed, missing, machine), key (the listing's
     name), and for pictures their place, suite, test, renderer, picture, png, w, h, sha, machine, old (the approved row's
-    sha or None), message."""
+    sha or None), message. The machine of a place and renderer is that of its runs that played (unplayed); when none did,
+    that of all of them."""
     import numpy as np
     machines, approved = manifest if manifest is not None else read_manifest(args.manifest)
     declarations = read_declarations(getattr(args, "changes", None))
     runs = runs_in(args.runs, args.renderer, args.place)
     items, seen, other_machine = [], set(), set()
     for place, renderer in sorted({(r.place, r.renderer) for r in runs}):
-        here = {r.machine for r in runs if (r.place, r.renderer) == (place, renderer)}
+        of_pair = [r for r in runs if (r.place, r.renderer) == (place, renderer)]
+        here = {r.machine for r in ([r for r in of_pair if not unplayed(r)] or of_pair)}
         want = machines.get((place, renderer))
         if want is None:
             items.append({"kind": "machine", "key": renderer, "message": "no approved pictures for this renderer at %s" % place})
@@ -384,10 +397,16 @@ def judge(args, manifest=None):
                             + "; " + item["message"])
     if getattr(args, "complete", False):
         suites = {(r.place, r.suite, r.renderer) for r in runs}
+        refused = {(r.place, r.suite, r.test, r.renderer): r.result.get("reason", "") for r in runs if never_started(r)}
         for place, suite, test, renderer, name in sorted(approved):
             if (place, suite, renderer) in suites and (place, suite, test, renderer, name) not in seen:
-                items.append({"kind": "missing", "key": "/".join((suite, test, renderer, name)),
-                              "message": "approved, but the runs took no such picture"})
+                key = "/".join((suite, test, renderer, name))
+                if (place, suite, test, renderer) in refused:
+                    # The machine's line, not a difference: the test was not played (env, as the run itself says).
+                    items.append({"kind": "machine", "key": key, "message": "approved, but the test was not played: %s" % (
+                        refused[(place, suite, test, renderer)])})
+                else:
+                    items.append({"kind": "missing", "key": key, "message": "approved, but the runs took no such picture"})
     return items
 
 

@@ -222,6 +222,7 @@ class JobTests(unittest.TestCase):
             t = pathlib.Path(tmp)
             args = gate.parser().parse_args(["--main", "--tablet", "T", "--work", str(t), "--gate-lock", str(t / "gate.lock"),
                                              "--long-lock", str(t / "long.lock"), "--board", "", "--status", ""])
+            args.queue_file, args.runner_lock = str(t / "landing-queue.tsv"), str(t / "landing-runner.lock")   # never the live queue
             tree = t / "Nebula-long"
             tree.mkdir()
             sha = "b" * 40

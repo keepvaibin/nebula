@@ -127,6 +127,59 @@ def main():
     code, out = tool("check", "--runs", work, "--store", store, "--manifest", old, "--complete")
     check(code == 0 and "pictures: 4 of 4 the same" in out, "rows without a place read as the PC's", out)
 
+    # A test that did not play does not decide the machine (mend M-017): a not-run result names no card and holds no picture.
+    shutil.rmtree(work / "runs")
+    alone, listed = root / "m017.tsv", ["--runs", work, "--store", store]
+    listed += ["--manifest", alone]
+
+    def unplayed_run(test, verdict="not-run", kind="env", gpu="unknown", driver=""):
+        run = work / "runs" / "tour" / test / "d3d12"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "result.json").write_text(json.dumps({"test": test, "renderer": "d3d12", "verdict": verdict, "kind": kind,
+                                                     "reason": "needs disc RMGJ01", "gpu": gpu, "driver": driver}), encoding="utf-8")
+
+    make_run(work, "001-A-1", {})
+    make_run(work, "002-B-1", {})
+    code, out = tool("approve", *listed)
+    check(code == 0 and "approved 4 pictures" in out, "M-017: the approved pictures of two tests", out)
+    shutil.rmtree(work / "runs" / "tour" / "002-B-1")
+    unplayed_run("002-B-1")
+    code, out = tool("check", *listed)
+    check(code == 0 and "pictures: 2 of 2 the same" in out and "machine" not in out,
+          "M-017: a test that was not played leaves the played ones judged", out)
+    code, out = tool("check", *listed, "--complete")
+    check(code == 1 and "machine  tour/002-B-1/d3d12/after  approved, but the test was not played: needs disc RMGJ01" in out
+          and "pictures: 2 of 2 the same" in out and "missing" not in out,
+          "M-017: with --complete its approved pictures are the machine's line (env), neither missing nor passed over", out)
+    unplayed_run("002-B-1", gpu='"Test GPU" vram-mb=1', driver="1.2.3", kind="env", verdict="device-lost")
+    code, out = tool("check", *listed, "--complete")
+    check(code == 1 and "missing  tour/002-B-1/d3d12/after" in out, "M-017: a run that started and took no picture is missing, as before", out)
+    unplayed_run("002-B-1", verdict="crashed", kind="fail")
+    code, out = tool("check", *listed, "--complete")
+    check(code == 1 and "missing  tour/002-B-1/d3d12/after" in out, "M-017: a failed run that names no card: its pictures are missing", out)
+    # Two played runs on two drivers are refused, with or without an unplayed one beside them.
+    make_run(work, "002-B-1", {}, driver="9.9.9")
+    unplayed_run("003-C-1")
+    code, out = tool("check", *listed)
+    check(code == 1 and "approved on Test GPU driver 1.2.3; these runs: Test GPU driver 1.2.3, Test GPU driver 9.9.9" in out,
+          "M-017: a played run on another driver still fails the machine line", out)
+    make_run(work, "001-A-1", {}, driver="9.9.9")
+    code, out = tool("check", *listed)
+    check(code == 1 and "these runs: Test GPU driver 9.9.9" in out and "pictures: 0 of 0" in out,
+          "M-017: all played runs on another driver, one unplayed beside them: refused", out)
+    # A run with a picture counts, whatever it says of itself.
+    make_run(work, "001-A-1", {})
+    make_run(work, "002-B-1", {}, verdict="too-slow", driver="9.9.9")
+    result = work / "runs" / "tour" / "002-B-1" / "d3d12" / "result.json"
+    result.write_text(json.dumps(dict(json.loads(result.read_text(encoding="utf-8")), kind="env")), encoding="utf-8")
+    code, out = tool("check", *listed)
+    check(code == 1 and "Test GPU driver 9.9.9" in out and "machine  d3d12" in out, "M-017: an env run with pictures decides the machine", out)
+    # Nothing played: the machine's line, as before.
+    shutil.rmtree(work / "runs")
+    unplayed_run("001-A-1")
+    code, out = tool("check", *listed)
+    check(code == 1 and "machine  d3d12" in out and "unknown driver" in out, "M-017: nothing played: the machine's line (env)", out)
+
     print("\n".join(failed) if failed else "pictures: every case holds")
     return 1 if failed else 0
 

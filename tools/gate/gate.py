@@ -109,6 +109,7 @@ passed and whose move of main did not happen ends `VERDICT fail` (exit 1) only w
 moved, the push could not reach GitHub, a lock, GitHub not finishing) nothing was judged: `VERDICT not-judged`, exit 2.
 """
 import argparse
+import concurrent.futures
 import contextlib
 import ctypes
 import datetime
@@ -1212,26 +1213,67 @@ GUARDED = HERE / "tests" / "guarded.py"
 GUARD_LOG = "guard-%s.log"      # beside the script's work folder (a script may remove its own folder, with the log in it)
 
 
-def scripts(g, paths, extra=()):
+def remove_temp(folder):
+    """Removes a self-test's temporary folder; read-only files (git's objects) too. What a process still holds is left."""
+    def writable(function, path, _):
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o700)
+            function(path)
+    shutil.rmtree(folder, onerror=writable)
+
+
+def scripts(g, paths, extra=(), workers=1, alone=()):
     """Python self-tests without the game, each with its own work folder: passes when every one exits 0 and none reached the live
     state. Each script starts through tests/guarded.py with NEBULA_SELF_TEST=1 and a log file of its own (selftest_guard.py): a
-    script whose log is not empty fails whatever its exit code, and the detail names the script and the first path."""
+    script whose log is not empty fails whatever its exit code, and the detail names the script and the first path.
+    `workers` above 1 (mend M-017): that many scripts play side by side, the largest files started first, each with a temporary
+    folder of its own (TEMP, TMP, TMPDIR) and an output file of its own (self-<name>.log), appended whole to the check's log when
+    it ends; the scripts `alone` names (by file stem) play after them, one at a time."""
     def fn(log):
-        bad, reached = [], []
-        for path in paths:
+        below = getattr(LANE, "below_normal", False)
+        writing = threading.Lock()
+
+        def one(path):
+            """(passed, why it reached the live state or "") of one script."""
             out = g.work / ("self-" + path.stem)
             out.mkdir(parents=True, exist_ok=True)
             guard_log = g.work / (GUARD_LOG % path.stem)
             guard_log.write_text("", encoding="utf-8")
             args = [a.replace("{out}", str(out)) for a in extra]
-            code = run([sys.executable, "-X", "utf8", "-I", GUARDED, path, *args], log, cwd=TREE, timeout=900,
-                       env={"NEBULA_SELF_TEST": "1", "NEBULA_SELF_TEST_LOG": str(guard_log)})
+            env = {"NEBULA_SELF_TEST": "1", "NEBULA_SELF_TEST_LOG": str(guard_log)}
+            own, temp = log, None
+            if workers > 1:
+                own = g.work / ("self-%s.log" % path.stem)
+                own.write_bytes(b"")
+                temp = tempfile.mkdtemp(prefix="self-")
+                env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
+            LANE.below_normal = below      # a thread of the pool starts its program as the lane does
+            started = time.monotonic()
+            try:
+                code = run([sys.executable, "-X", "utf8", "-I", GUARDED, path, *args], own, cwd=TREE, timeout=900, env=env)
+            finally:
+                if temp is not None:
+                    remove_temp(temp)
+            if workers > 1:
+                with writing, open(log, "ab") as f:
+                    f.write(pathlib.Path(own).read_bytes())
+                    f.write(("\n(self-test %s: exit %d in %.1f s)\n" % (path.stem, code, time.monotonic() - started)).encode())
             touched = next((l.strip() for l in guard_log.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()), "")
             if touched:
-                reached.append("%s reached the live state: %s" % (path.stem, touched))
-                bad.append(path.stem)
-            elif code != 0:
-                bad.append(path.stem)
+                return False, "%s reached the live state: %s" % (path.stem, touched)
+            return code == 0, ""
+
+        results = {}
+        if workers > 1:
+            together = sorted((p for p in paths if p.stem not in alone), key=lambda p: -p.stat().st_size)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                for path, result in zip(together, pool.map(one, together)):
+                    results[path] = result
+        for path in paths:
+            if path not in results:
+                results[path] = one(path)
+        bad = [p.stem for p in paths if not results[p][0]]
+        reached = [results[p][1] for p in paths if results[p][1]]
         detail = "%d of %d pass" % (len(paths) - len(bad), len(paths))
         if not paths:
             return False, "no script to run: nothing ran", None, "tool"
@@ -1250,6 +1292,26 @@ HARNESS_SELF = sorted([*(TREE / "tools" / "lumacore").glob("harness_*_test.py"),
                        *(TREE / "tools" / "test_driver" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "gate" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "measure" / "tests").glob("*_test.py")])
+# The harness's own tests that play by themselves, after the others (scripts' `alone`): each shares something of the machine
+# with whatever runs beside it, or judges real seconds. By file stem, with why.
+HARNESS_ALONE = {}
+
+
+def self_workers(g=None):
+    """How many of harness/self's scripts play side by side: half the processors, at least one. In a run that also judges
+    pacing or speed (times_something) they play one at a time: those checks go on beside the self-tests."""
+    return 1 if g is not None and times_something(g) else max(1, (os.cpu_count() or 2) // 2)
+
+
+def times_something(g):
+    """Whether this run holds a check that judges time: pacing or speed, on the PC or the tablet (a run of a level that
+    measures, MEASURE_LEVELS, with every check of its level or with one of these among the selected)."""
+    if getattr(g, "level", None) not in MEASURE_LEVELS:      # a stand-in run object without a level judges nothing
+        return False
+    timed = (PACE_PC_CHECK, PACE_TABLET_CHECK, MEASURE_PC_CHECK, MEASURE_TABLET_CHECK, ANCHOR_CHECK)
+    return g.selected is None or any(name in g.selected for name in timed)
+
+
 # The game description's tools on their fixtures, with the game build's compile commands.
 DESCRIPTION_SELF = sorted((TREE / "tools" / "lumacore").glob("*_fixture_test.py"))
 
@@ -3149,8 +3211,20 @@ def long_command(sha, args, tree=LONG_TREE):
 LONG_BY_HAND_GAP_MINUTES = 10.0
 
 
+def long_start_busy(args):
+    """"" when no long run's start has to wait for a landing, else the landing queue's line (mend M-017): a row waiting, or
+    running under a runner that lives (long_parts.LandingWatch). A move's own rows are not another landing: the run's --covers
+    names them, and they are `running` until the runner has read the move."""
+    own = {n.strip() for n in str(getattr(args, "covers", "") or "").split(",") if n.strip()} if getattr(args, "move", False) else set()
+    watch = landing_watch(args)
+    rows = watch.rows
+    watch.rows = lambda: [(branch, state) for branch, state in rows() if not (state == landing.RUNNING and branch in own)]
+    return watch.busy()
+
+
 def start_long(sha, args, tree=LONG_TREE, source=TREE, popen=subprocess.Popen, now=None, why=""):
-    """After a move: when a long run is due and the long lock is free, brings the long run's tree to `sha` and starts
+    """After a move: when a long run is due, the long lock is free and no other landing waits or runs (long_start_busy), brings
+    the long run's tree to `sha` and starts
     the run there, detached and below normal priority (it lowers itself too, below_normal), its output in
     <work>/long-<sha>.log. Returns (command or None, what happened) for the board.
     `why` (gate.py long-start): a start by hand. The 20-hour rule is not asked, and the reason is written after the commit in
@@ -3166,6 +3240,9 @@ def start_long(sha, args, tree=LONG_TREE, source=TREE, popen=subprocess.Popen, n
         return None, "no long run is due: the last one started less than %d hours ago" % LONG_EVERY_HOURS
     if not long_lock_free(args.long_lock):
         return None, "the long lock is held (%s)" % lock_holder(args.long_lock)[0]
+    busy = long_start_busy(args)
+    if busy:
+        return None, "%s: a long run starts only when the queue is empty and no landing runs" % busy
     problem = long_tree_at(sha, tree, source)
     if problem is not None:
         return None, "its tree %s could not be brought to %s: %s" % (tree, sha[:9], problem)
@@ -3631,8 +3708,10 @@ def build_part(g):
     # key, so a change of the importer is played on the data it makes). Nothing that runs the game can run without it.
     if not g.args.pak and g.check("data/RMGE01", data_check(g, US_DISC), ("build/windows",)) is False:
         return False
+    # The other discs' data at a landing's level too (mend M-017): its engine tests name those discs. Their tours stay the main
+    # level's; a landing whose groups hold no engine test leaves these checks out (tools/gate/scope.py).
     if not g.args.paks:
-        for disc in REGION_DISCS if g.level != LAND_LEVEL else ():
+        for disc in REGION_DISCS:
             g.check("data/%s" % disc, data_check(g, disc), ("build/windows",))
     return True
 
@@ -3672,7 +3751,7 @@ def cpu_lane(g, discs_proved, with_self=True):
 
 
 def self_checks(g):
-    g.check("harness/self", scripts(g, HARNESS_SELF, ("--work", "{out}")))
+    g.check("harness/self", scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE))
     commands = pathlib.Path(g.args.build_root) / "game" / "compile_commands.json"
     g.check("description/self", scripts(g, DESCRIPTION_SELF, ("--commands", str(commands), "--out", "{out}")),
             ("build/windows",))
@@ -5331,7 +5410,8 @@ class GateChecker:
                "--status", a.status, "--gate-lock", a.gate_lock, "--long-lock", a.long_lock, "--tablet-lock", a.tablet_lock,
                "--tablet-wait", str(a.tablet_wait), "--paks", a.paks, "--discs", a.discs, "--jobs", a.jobs,
                "--wait", str(a.wait), "--github-wait", str(a.github_wait),
-               "--landing-runner", str(os.getpid()), "--runner-lock", str(getattr(a, "runner_lock", landing.RUNNER_LOCK))]
+               "--landing-runner", str(os.getpid()), "--runner-lock", str(getattr(a, "runner_lock", landing.RUNNER_LOCK)),
+               "--queue-file", str(getattr(a, "queue_file", landing.QUEUE))]
         if a.pak:
             cmd += ["--pak", a.pak]
         if a.tablet:

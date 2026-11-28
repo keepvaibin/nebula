@@ -93,7 +93,7 @@ Your folder is `D:/NebulaWork/MarioGalaxyRecomp/Nebula-mend`. Never the agent's 
    phrase what breaking change you saw it catch.
 3. Change the tool. Run the test again: it passes. Keep that output too.
 4. Run the whole self-test file of every tool you changed and of every tool that uses it. The landing runs the whole
-   set of the tools' self-tests (the check `harness/self`, about 16 minutes); it must pass there.
+   set of the tools' self-tests (the check `harness/self`, several scripts side by side); it must pass there.
 5. Documents: the manual `docs/plan/04-GATE-AND-MAIN.md` says what the tool does now (the section that described it
    is changed, not a new one added beside it), and `docs/plan/native/AGENT.md` where the agent would see a
    difference. A file or line you name in a document must exist: `python -X utf8 -I tools/verify/doc_refs.py <file>`.
@@ -191,8 +191,8 @@ From your folder, on the branch `mend/M-00N`, clean:
 
 It runs the references check, the census and the strictness check, each refused in seconds with the lines, and hands
 the branch to the gate with `--who "mend M-00N"`, the tablet and the waiting options. Run it as a background command
-with no time limit. Expect 20 to 30 minutes in the gate's line for a change under `tools/` (the check `harness/self`
-alone takes about 16).
+with no time limit. Expect 15 to 30 minutes in the gate's line for a change under `tools/` (the check `harness/self`
+is the longest part).
 
 - A refusal in seconds: read the lines, supply what is missing, run it again.
 - When the sheet says `plan.py` itself is at fault, `mend land` cannot run. Run by hand what it runs, from your folder:

@@ -206,7 +206,10 @@ declares it. A picture with no approved copy is `new`: it never fails a run.
   machine, never by the name a run gave its suite. A picture approved from any passing run counts everywhere.
 - *The machine is part of the key.* A row belongs to a place (the PC or the tablet, taken from the run's platform) and the
   adapter and driver that place's `machine` row names for the renderer. The PC's and the tablet's Vulkan pictures are two sets
-  of rows. A run on an adapter or driver no row names is `env`, and its pictures are not judged.
+  of rows. A run on an adapter or driver no row names is `env`, and its pictures are not judged. A run that took no picture and
+  is of kind env (a test not run: its disc is not given) or names no graphics card does not decide which adapter and driver a
+  place and renderer drew on (mend M-017): the runs that played do; when none played, all of them do, as an `env` line. With a
+  level that wants every approved picture, the pictures of a test that was refused before the game started are `env` too.
 - *Declaring a change.* The branch has a file `PICTURES-CHANGE.txt` at its root, one line for each picture or pattern:
   `<suite>/<stop> <picture> <place> <renderer> <disc> :: <reason>`. Each of the five words is a shell-style pattern, and `*` or
   `all` is any. The suite and stop are the test's own place and name without the disc (`tour/010-CannonFleetGalaxy-1`,
@@ -423,6 +426,7 @@ for this rule). It starts by itself after a move: the landing's last lines say t
 speed is judged in every landing (the pair on the PC, the tablet's own measure) and at the end of each package (`speed/anchor`). One long run
 at a time, under `D:\NebulaWork\plan\long.lock` (a lock whose process has ended is taken over).
 A start by hand, for a day on which the twenty hours stand in the way (a run that died after its start was written): `gate.py long-start --why TEXT [--sha COMMIT]`. It asks no twenty hours, writes the reason after the commit in the marker that stops a second start for twenty hours, and is stopped by a long lock held by a process that runs and by a start of the last ten minutes.
+Neither starts a run while a branch waits in the landing queue (a row that waits after a run that judged nothing counts too) or another landing runs (`gate.long_start_busy`, mend M-017); the move's own rows do not count. The run stays due, and the next move that finds the queue clear starts it.
 
 **The long run gives way to landings (package B15).** No part holds the machine longer than 7 minutes (`tools/gate/long_parts.py`:
 `PIECE_SECONDS`, the seconds per stop taken from the long runs on record). A part whose list of stops would take longer is played as
@@ -476,7 +480,9 @@ part. `python -X utf8 -I tools/gate/scope.py --base origin/main` prints the grou
 land` is a step's unless the caller gives `--section`. A step's landing runs its groups without `validate`, `measure_pc` and
 `measure_tablet` (`scope.step_plan`), and a change that can move a picture is of the landing's own level (`LAND_LEVEL`): the build,
 the unit tests, a start on each renderer, the engine tests on the three renderers, the 12 quick stops on the three renderers with
-their pictures and replays, the Android build, the tablet's 12 stops beside them, and `pictures/declared`. `--section` (the step
+their pictures and replays, the Android build, the tablet's 12 stops beside them, and `pictures/declared`. With the engine tests
+(the groups `engine1` and `engine3`) a landing finds or makes the other discs' data too (`data/RMGP01`, `data/RMGJ01`; mend
+M-017), because some engine tests name another disc; the other discs' tours stay the main level's. `--section` (the step
 tool gives it at the last step of a package of the native plan, or at the fourth step landed since the last check:
 `tools/plan/plan.py`, `is_section_check`, the count in the live folder's `section-since.txt`) adds the group `section`, which
 brings every picture group, `validate`, `android` and both speed measures whatever the changed files are (`scope.section_plan`), and
@@ -650,6 +656,8 @@ The old rule that own work takes the gate lock, and its helper `lockrun.py`, are
 A landing's output is line-buffered (`gate.unbuffer_output`) and its children run unbuffered, so each check's line is on the screen, or in the file the output goes to, when the check ends.
 
 **A self-test never reaches the live state.** The live state is `D:/NebulaWork/plan` (board, locks, the landing queue and its runner lock, the failure store, the step tool's folder with its claims, landings and repairs) and the files directly in `D:/NebulaWork/build/gate-runs` (the history; a run folder and what is below it are free). A self-test that reads or writes them behaves differently inside a real landing (the runner's lock is held) and, later, when an agent has filled them. `tools/gate/selftest_guard.py` makes it impossible: a `sys.addaudithook` hook refuses every event that opens, lists, makes, renames, copies or removes a path there, appends `<event> <path>` to the file named by `NEBULA_SELF_TEST_LOG` and raises `RuntimeError`. The `harness/self` and `description/self` checks start every script through `tools/gate/tests/guarded.py` with `NEBULA_SELF_TEST=1` and a log of its own; a script whose log is not empty fails whatever its exit code, and the check's detail names the script and the first path. Every tool a self-test starts as a child process calls `install_if_asked()` first in its `main()`, so the guard follows it. There is no exception list: a test that trips gets temporary paths (`gate.py land --runner-lock`, `--queue-file`, `--failures`, `--live`, `--landing-tree`, `--board`, `--status`, `--gate-lock`).
+
+**The self-tests side by side (mend M-017).** `harness/self` starts its scripts several at a time, half the logical processors (16 on this PC; `self_workers`), the largest files first. Each script has a work folder, a guard log, a temporary folder of its own (`TEMP`, `TMP`, `TMPDIR`, removed when it ends) and an output file (`self-<name>.log`), which is appended whole to the check's log with its exit code and seconds when it ends; the detail names the failed scripts in the list's order. A script is ended after 900 seconds. A script that shares a fixed path with another, or judges real seconds, is named in `HARNESS_ALONE` in `tools/gate/gate.py` with its reason and plays after the others, one at a time. In a run that also holds a pacing or speed check (`pace/pc`, `pace/tablet`, `measure/step/pc`, `measure/step/tablet`, `speed/anchor`) the scripts play one at a time, because those checks go on beside them. `description/self` plays one at a time. Self-test: `tools/gate/tests/selftest_parallel_test.py`.
 
 **The machine (package T5).** A run that starts the game first asks the machine whether it can carry the run (`machine_ready` in
 `gate.py`, the readings in `tools/gate/machine.py`); a run of documents, builds and tools only never asks. The points come in
