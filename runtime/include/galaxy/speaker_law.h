@@ -170,8 +170,10 @@ private:
     std::size_t pending_fade_in_ = 0;  // the next block pushed starts with this fade in
     std::vector<Block> blocks_;
     // The placed form's speaker gains as last used, per channel and bus, and the move to new ones (move_left_ frames
-    // from gains_from_) when the speakers or the layout change and the mixer's output does not.
-    std::vector<Speaker> speakers_;
+    // from gains_from_) when the speakers or the layout change and the mixer's output does not. gains_speakers_ are the
+    // channels gains_ were made for, in their order: only a placed block makes gains, so the speakers a two-channel block
+    // played on never name them.
+    std::vector<Speaker> gains_speakers_;
     PlayedLayout gains_form_{};
     bool gains_fading_ = false;
     bool gains_valid_ = false;
