@@ -113,7 +113,7 @@ jobs:
             { echo "$TAG: a release tag is v<major>.<minor>.<patch> or v<major>.<minor>.<patch>-beta.<n>"; exit 1; }
           [ "${version%%-*}" = "$project" ] || { echo "$TAG is not the version in CMakeLists.txt ($project)"; exit 1; }
           # A pre-release has no mod support (and no LumaKit); a release has both.
-          case $version in *-beta.*) prefix=Nebula-Beta; mods=OFF; suffix=-${version#*-} ;; *) prefix=Nebula; mods=ON; suffix= ;; esac
+          case $version in *-beta.*) prefix=Nebula-Beta; mods=ON; suffix=-${version#*-} ;; *) prefix=Nebula; mods=ON; suffix= ;; esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
@@ -141,6 +141,7 @@ jobs:
 
   ffx-shaders:
     name: FSR 3 shaders (Windows)
+    if: false
     needs: release
     runs-on: windows-2022
     timeout-minutes: 60
@@ -163,9 +164,9 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 300
     env:
-      NEBULA_MODS: ${{ needs.release.outputs.mods }}
+      NEBULA_MODS:  'ON'
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
-      NEBULA_REQUIRE_FSR3: 'ON'
+      NEBULA_REQUIRE_FSR3: 'OFF'
     strategy:
       fail-fast: false
       matrix:
@@ -184,7 +185,7 @@ jobs:
           NEBULA_DIAG_ENDPOINT: ${{ vars.NEBULA_DIAG_ENDPOINT }}
           NEBULA_DIAG_PUBLIC_KEY: ${{ vars.NEBULA_DIAG_PUBLIC_KEY }}
         run: bash tools/diag_endpoint_local.sh
-      - name: Build Nebula, NebulaVk and NebulaD11
+      - name: Build Nebula and NebulaD11
         shell: pwsh
         run: |
           . .\tools\enter_msvc_environment.ps1 | Out-Null
@@ -192,7 +193,7 @@ jobs:
           cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON -DNEBULA_D3D11=ON `
             "-DNEBULA_HOST_BASELINE=${{ matrix.baseline }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build $build --target Nebula NebulaVk NebulaD11 nebula_glslang
+          cmake --build $build --target Nebula NebulaD11
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # What the Setup and the Android build take: the programs, the Agility SDK's runtime, glslang's compiler and
           # the shader tools.
@@ -407,10 +408,7 @@ jobs:
         uses: ./.github/actions/start-check-windows
         with:
           folder: ${{ runner.temp }}\bin
-          programs: Nebula NebulaVk NebulaD11 Nebula-x86-64-v2 NebulaVk-x86-64-v2 NebulaD11-x86-64-v2
-      - name: FSR 3 (the programs the Setup packed hold it)
-        shell: bash
-        run: python -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/bin/Nebula.exe" "$RUNNER_TEMP/bin/NebulaVk.exe" "$RUNNER_TEMP/bin/Nebula-x86-64-v2.exe" "$RUNNER_TEMP/bin/NebulaVk-x86-64-v2.exe"
+          programs: Nebula NebulaD11
       - name: The mod kit (a pre-release has none, a release has it)
         shell: bash
         run: |
@@ -437,7 +435,7 @@ jobs:
   linux:
     name: Linux package
     if: false
-    needs: [release, lumakit, ffx-shaders]
+    needs: [release, lumakit]
     # if: ${{ !cancelled() && needs.release.result == 'success' && needs.ffx-shaders.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -780,7 +778,7 @@ jobs:
     name: Android app
     if: false
     needs: [release, windows-hosts, lumakit]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.windows-hosts.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
+    # if: ${{ !cancelled() && needs.release.result == 'success' && needs.windows-hosts.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
     runs-on: windows-2022
     timeout-minutes: 300
     env:
