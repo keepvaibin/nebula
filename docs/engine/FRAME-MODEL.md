@@ -1693,7 +1693,13 @@ at the picture's moment; every platform does the same or says on screen why not.
      change (Android's Choreographer callback, the PC's vblank period) or a stage load (`svc_game_stage`) count no late
      picture and size nothing (`PresentDepth::quiet`). A need more than two game steps above the depth is a stall's and
      sizes nothing. A depth above two game steps is the fault state, each second counted. Pause and camera cuts are not
-     yet moments: the game tells neither to the renderer (G2.7).
+     yet moments: the game tells neither to the renderer (G2.7). The depth is at most what its bound allows, the target
+     and a step in play as well (a step at the bound is no step): on Vulkan with presentation times four frame periods
+     and no more than the swap chain's images less one, in present periods (`PresentClock::images`). A deeper one has a picture
+     drawn while more wait than the images hold: its render thread waits for the display, the wait counts in its need
+     and asks the same depth again (G10.5's first landing, 11-28: the tablet at 120 Hz with 5 images and a picture each
+     refresh held 6 refreshes for its last minute, a fifth of the pictures never shown, refreshes from step 4.33 a
+     picture against the baseline's bound of 4.19; the bound there is 4 refreshes).
    - The references hold the lead (`display_delay_qpc`): it moves toward the lead by the step delay's bounds (2 % of a
      step a frame up, 1 % down), at once where none was held, so a sequence's first picture starts after its list came
      and the content keeps to the wall clock when the lead moves.
