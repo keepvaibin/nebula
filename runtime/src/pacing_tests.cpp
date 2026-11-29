@@ -4,6 +4,7 @@
 #include "galaxy/pacing.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/pace_fault.h"
 #include "galaxy/render/present_clock.h"
 
 #include <cmath>
