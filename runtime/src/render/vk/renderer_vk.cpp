@@ -2086,6 +2086,7 @@ void RendererVk::begin_frame() {
     scene_pass_open_ = false;
     held_pass_ = HeldPass{};
     pass_depth_unstored_ = false;
+    pass_took_held_depth_ = false;
     swap_image_ = UINT32_MAX;
     scene_drawn_ = false;
 }

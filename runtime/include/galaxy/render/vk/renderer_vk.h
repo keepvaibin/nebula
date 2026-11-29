@@ -502,6 +502,9 @@ private:
     bool scene_depth_needed_ = true;
     bool scene_depth_dies_ = false;
     bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth unstored
+    // The open scene pass began with the held depth clear (or cleared the depth while one was held): left unstored, the
+    // clear is held again as it ends, so whatever opens next still finds the depth cleared.
+    bool pass_took_held_depth_ = false;
     // A late depth clear held back (defer_scene_depth_clear) for the scene set's depth image it was asked of.
     bool depth_clear_held_ = false;
     std::uint32_t depth_clear_held_rgba_ = 0u;
