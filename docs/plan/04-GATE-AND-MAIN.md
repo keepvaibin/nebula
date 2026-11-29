@@ -909,6 +909,9 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
   refused on the plant branch, and the counters are not touched because nothing moved. The plant of the step or mend that adds a row
   is still owed (`docs/plan/native/TOOL-MEND-PLANTS.md`, recipe 12 shows the way); the first landing of the row passes while the row
   is quarantined, and the plant shows that it refuses once it is live.
+- **An owed row** (G10.5m). A quarantined row that a step owes, an owner's bar the build does not meet yet, has a line in
+  `tools/gate/quarantine-owners.tsv`: its verdict ends `, owed by <step>` and the run's quarantine record names the step. The
+  rule is the same for it.
 - **Rows to be quarantined.** G10.5 adds the lead row with the covered flag, the jumps at 0 and the refreshes of the tablet's
   baseline at the rate where they refuse again: each under a name that is not in the live file, so each starts at 0 of 5.
 

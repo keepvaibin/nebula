@@ -13,7 +13,7 @@
       on each renderer, or on an Android device,
       then digests the runs. With --apk and --pak the device's run installs the test app with the pak inside the device's
       lock and removes it after, as measure.py's tablet run does. --diagnostics: the game's --diagnostics for every run
-      (`pace-fault`: the render thread sleeps 20 ms once every 2 s, the planted stutter the checks must refuse). --again: a
+      (`pace-fault`: the render thread sleeps four refreshes once every 2 s, the planted stutter the checks must refuse). --again: a
       renderer whose run has a FAIL row is played once more and the second run decides (the first stays in WORK/first).
       A device run also writes the game's timeline (--diagnostics timeline: its step moments) and takes the platform's records
       of the frames (tools/gate/frametimeline.py: Perfetto's FrameTimeline trace, SurfaceFlinger's --latency history).
@@ -79,9 +79,13 @@ The gate's two checks (tools/gate/gate.py):
                refreshes from a step to the screen); another row beyond its bound is said and refuses nothing, except that the
                jumps a minute refuse a gross break, a figure above BASELINE_GROSS (twice the highest clean run on record). A baseline that cannot judge a run (another method, no frames) is still the tool's fault.
                G10.5 adds HELD_BASELINE_ROW beside it (born in quarantine; the old row and BASELINE_GROSS stay until it is live):
-               at 120 and 60 Hz the mean refreshes from a step to the screen refuse by their bound, and the jumps a minute are held
-               to 0 (BASELINE_HELD, brief AD bar 2) whatever the stored bound; it refuses the planted 20 ms sleep at both rates
-               (by the jumps) and the depth plant (by the mean refreshes). A device run also records the renderer's depth report.
+               at 120 and 60 Hz the mean refreshes from a step to the screen and the jumps a minute refuse by their bounds
+               (HELD_BASELINE_REFUSES), and at 60 Hz the jumps are held to 0 whatever the stored bound (BASELINE_HELD). The stored
+               file holds the bounds of the gate's own length, clean 80 s runs of tests/pace/tablet.json; a 5-minute suite is read
+               against tests/pace/tablet-base-300.json (G10.5m, the planner's order of 11-28). The owner's two bars are rows of
+               their own, born in quarantine, each naming the step that owes it (quarantine-owners.tsv): OWNER_60_ROW, no second
+               at a depth above two game steps at 60 Hz (G10.11), and OWNER_120_ROW, no jump the screen shows at 120 Hz
+               (G10.12). A device run also records the renderer's depth report.
                G10.3 adds a second row, "what the platform offers": a device run whose log lacks a line of what the platform
                offers (PLATFORM_KINDS) is refused by it, which pace/tablet refuses by.
 """
@@ -160,13 +164,18 @@ BASELINE_ROW = "against the stored baseline"
 # = 284 a minute; 60 Hz: 2 x 28 = 56). This row and BASELINE_GROSS stay until HELD_BASELINE_ROW is live (M-015).
 BASELINE_REFUSES = {"120": ("refreshes_mean",), "60": ()}
 BASELINE_GROSS = {"120": {"jumps_per_minute": 284.0}, "60": {"jumps_per_minute": 56.0}}
-# G10.5's row beside it, born in quarantine (M-015): the lead held still in play takes the noise out of the clean runs, so at both rates
-# the mean refreshes refuse by their bound (the depth plant, --diagnostics pace-depth, asks every picture a refresh later) and the jumps
-# a minute refuse any jump (BASELINE_HELD, brief AD bar 2: target 0; the planted sleep makes jumps at both rates). No gross break.
+# G10.5's row beside it, born in quarantine (M-015): at both rates the mean refreshes (the depth plant, --diagnostics pace-depth, asks
+# every picture a refresh later) and the jumps a minute (the planted sleep, --diagnostics pace-fault) refuse by their bounds, and at
+# 60 Hz, where the clean tablet makes none, the jumps are held to 0 whatever the stored bound (BASELINE_HELD, brief AD bar 2). No gross
+# break. Brief AD's 0 jumps at 120 Hz is the owner's bar and a row of its own until G10.12 meets it (OWNER_120_ROW).
 HELD_BASELINE_ROW = "against the stored baseline, both rates"
 HELD_BASELINE_REFUSES = {"120": ("refreshes_mean", "jumps_per_minute"), "60": ("refreshes_mean", "jumps_per_minute")}
-# Rows held to a bound of their own, whatever the stored baseline's runs spread over: the jumps a minute at 0 (brief AD bar 2).
-BASELINE_HELD = {"jumps_per_minute": 0.0}
+# Rows held to a bound of their own, by rate, whatever the stored baseline's runs spread over: the jumps a minute at 0 at 60 Hz.
+BASELINE_HELD = {"60": {"jumps_per_minute": 0.0}}
+# The owner's bars (G10.5m, the planner's order of 11-28): shown and judged in every device run at their rate, born in quarantine, each
+# with the step that owes it in quarantine-owners.tsv. A bar met on five landings in a row makes its row live.
+OWNER_60_ROW = "owner bar: two refreshes at 60 Hz"
+OWNER_120_ROW = "owner bar: no jumps at 120 Hz"
 SCREEN_ROW = "what the screen showed"
 # What the platform offers the pacing (G10.3): the game's `[platform] <kind>: <value>` lines (perf_hint.cpp, display_clock.cpp,
 # host_window_sdl.cpp, renderer_vk.cpp), printed in each run's header. A device run must hold one line of each PLATFORM_KINDS with a
@@ -459,6 +468,28 @@ def platform_row(lines, refresh_ms):
             "FAIL" if missing else "pass")
 
 
+def owner_row(run, refresh_ms):
+    """The owner's bar of a device run's rate, or None at another rate. 60 Hz: no second at a depth above two game steps, by the
+    renderer's depth report (three refreshes from step to screen; the platform's mean beside it). 120 Hz: no jump among the
+    pictures SurfaceFlinger showed."""
+    hz = 1000.0 / refresh_ms if refresh_ms else 0.0
+    report = run.get("frametimeline") or {}
+    if 55 <= hz <= 65:
+        depth, mean = run.get("depth"), report.get("refreshes_mean")
+        target = "0.0 s above two steps"
+        if depth is None:
+            return (OWNER_60_ROW, "-", target, "not measured: the [present-timing] lines carry no depth")
+        value = "%.1f s above two steps%s" % (depth[2], "" if mean is None else ", mean %.2f refreshes" % mean)
+        return (OWNER_60_ROW, value, target, "pass" if depth[2] == 0 else "FAIL")
+    if 110 <= hz <= 130:
+        jumps = (report.get("shown") or {}).get("jumps_per_minute")
+        target = "0 jumps a minute on the screen"
+        if jumps is None:
+            return (OWNER_120_ROW, "-", target, "not measured: no present times of the screen")
+        return (OWNER_120_ROW, "%.1f jumps a minute" % jumps, target, "pass" if jumps == 0 else "FAIL")
+    return None
+
+
 def share_text(n, frames):
     return "%d (%.3f%%)" % (n, 100.0 * n / frames) if frames else "%d" % n
 
@@ -512,11 +543,11 @@ def frametimeline_rows(run, base=None, base_name=""):
 
 def baseline_row(report, base, base_name, held=False):
     """The row of a device run against the stored baseline: BASELINE_ROW (live: BASELINE_REFUSES, and BASELINE_GROSS's gross break
-    of the jumps), or with HELD G10.5's HELD_BASELINE_ROW (born in quarantine: HELD_BASELINE_REFUSES at both rates, the jumps a
-    minute held to BASELINE_HELD's 0, no gross break). A row beyond its bound that refuses nothing at the rate is said."""
-    bounds = BASELINE_HELD if held else None
+    of the jumps), or with HELD G10.5's HELD_BASELINE_ROW (born in quarantine: HELD_BASELINE_REFUSES at both rates, the rows of
+    BASELINE_HELD held to their own bound at their rate, no gross break). A row beyond its bound that refuses nothing is said."""
+    bounds = BASELINE_HELD.get(frametimeline.rate_of(report)) if held else None
     verdict, text = frametimeline.judge(report, base, bounds)
-    target = "no row beyond its bound (the median of the runs in %s plus their range%s)" % (base_name, "; jumps a minute 0" if held else "")
+    target = "no row beyond its bound (the median of the runs in %s plus their range%s)" % (base_name, "; jumps a minute 0" if bounds else "")
     if verdict == "FAIL":
         beyond = frametimeline.rows_beyond(report, base, bounds)
         rate = frametimeline.rate_of(report)
@@ -611,6 +642,9 @@ def judge(run, history=None, base=None, base_name=""):
         rows.append(platform_row(run.get("platform", []), refresh))
         rows.append(depth_row(run.get("depth")))
         rows += frametimeline_rows(run, base, base_name)
+        owed = owner_row(run, refresh)
+        if owed is not None:
+            rows.append(owed)
     return rows
 
 

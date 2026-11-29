@@ -50,7 +50,8 @@ THE BASELINE (`frametimeline.py baseline RUN_FOLDER... --out FILE`): the reports
 rows 1 to 4 summed, the frames of each cause, the shares (late, three refreshes or more, unnamed) of the runs together, each run's
 rows (ROWS: those shares, the mean refreshes from the step to the screen, and what the screen showed, below) and the bound of each
 row, the median of the runs plus their range (max - min; G10.4m's range rule), for the mean refreshes the largest of the runs
-plus their range (FROM_MOST, G10.5m). tests/pace/tablet-base.json is such a file;
+plus their range (FROM_MOST, G10.5m). A baseline judges runs of its own length (G10.5m): tests/pace/tablet-base.json holds the
+bounds of clean 80 s runs (the gate's tests/pace/tablet.json), tests/pace/tablet-base-300.json those of the 5-minute suites. Each is such a file;
 judge() says FAIL when a row of a run is beyond the bound of its rate (rows_beyond names them) and pace.py decides which rows refuse.
 
 WHAT THE SCREEN SHOWED (G10.4m; shown_events, pair_verdict, classify_late, episodes, `frametimeline.py classify`): FrameTimeline's labels

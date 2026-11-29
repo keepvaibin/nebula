@@ -590,7 +590,7 @@ def main():
                   "as shipped at 120 Hz, %s jumps a minute: %s: %s" % (jumps, want, said[pace.BASELINE_ROW]))
         pace.BASELINE_GROSS = GROSS_SHIPPED
         # G10.5's row beside the live one, pace.HELD_BASELINE_ROW (born in quarantine, M-015): at both rates the mean refreshes and the
-        # jumps a minute refuse, the jumps held to 0 (pace.BASELINE_HELD). Through the gate's own reading at 60 Hz: quarantined it refuses
+        # jumps a minute refuse, the jumps held to 0 at 60 Hz (pace.BASELINE_HELD). Through the gate's own reading at 60 Hz: quarantined it refuses
         # nothing and is named as "would have failed"; live (a plant run's --live-row) it refuses the sleep (by the jumps), the depth
         # plant (by the mean refreshes), the mode change and the unknown misses (by both), and the same run passes.
         held = pace.HELD_BASELINE_ROW
@@ -618,13 +618,14 @@ def main():
         hot_jumps = lambda jumps, events=340.0: {"frametimeline": dict(hot, shown={"pairs": 9, "repeated": 1, "skipped": 0, "shifted": 0,
                                                                                    "events_per_minute": events, "jumps_per_minute": jumps}),
                                                  "present_timing": None}
-        for jumps, events, want, says in ((110.0, 340.0, "FAIL", "refusing: jumps_per_minute"), (0.5, 340.0, "FAIL", "refusing: jumps_per_minute"),
+        for jumps, events, want, says in ((110.0, 340.0, "pass", ""), (130.0, 340.0, "FAIL", "refusing: jumps_per_minute"),
                                           (0.0, 900.0, "recorded", "a report: events_per_minute")):
             said = {m: (v, verdict) for m, v, _t, verdict in pace.frametimeline_rows(hot_jumps(jumps, events), cold, "base.json")}
-            check(said[held][1] == want and says in said[held][0] and "(bound 0.0)" in said[held][0],
+            check(said[held][1] == want and says in said[held][0] and "(bound 120.0)" in said[held][0],
                   "the held row at 120 Hz, %s jumps and %s events a minute (stored bound 120): %s: %s" % (jumps, events, want, said[held]))
-        check(ft.judge(hot_jumps(110.0)["frametimeline"], cold)[0] == "pass" and ft.judge(hot_jumps(110.0)["frametimeline"], cold, pace.BASELINE_HELD)[0] == "FAIL",
-              "frametimeline.judge: the stored bound where nothing holds the row, the held 0 where it does")
+        check(ft.judge(hot_jumps(110.0)["frametimeline"], cold)[0] == "pass"
+              and ft.judge(hot_jumps(110.0)["frametimeline"], cold, {"jumps_per_minute": 0.0})[0] == "FAIL",
+              "frametimeline.judge: the stored bound where nothing holds the row, a held 0 where it does")
         # A run the baseline could not judge (another method) is the tool's, never a pass.
         other = dict(json.loads(stored.read_text(encoding="utf-8")), method="frametimeline")
         stored.write_text(json.dumps(other), encoding="utf-8")
