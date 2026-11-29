@@ -11,8 +11,9 @@ namespace MR {
     char16_t* copyText(char16_t* pDst, const char16_t* pSrc, size_t count);
 
     // Writes at most `length` characters with the terminator; the characters written without it, or -1 when it did not
-    // fit (pDst then ends at its last character). Conversions: %d %i %u %x %X %c %s (narrow), %ls (text), %%, with the
-    // flags 0 - and a width; at anything else after a %, the rest of the format is copied as it stands and ends the text.
+    // fit (pDst then ends at its last character). Conversions: %d %i %u %x %X %c (a code point) %s (narrow), %ls (text),
+    // %%, with the flags 0 - and a width; at anything else after a %, the rest of the format is copied as it stands and
+    // ends the text.
     // pDst may also be an argument at the same position (the game appends to a text that way).
     int formatText(char16_t* pDst, size_t length, const char16_t* pFormat, ...);
     int formatTextV(char16_t* pDst, size_t length, const char16_t* pFormat, va_list args);

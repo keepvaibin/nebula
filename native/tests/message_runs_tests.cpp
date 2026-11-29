@@ -4,6 +4,8 @@
 // crate's test the_game_reads_the_runs_the_cook_writes keeps equal to the cook's bytes): each message's runs, written back
 // in the in-text form of version 1, are the file's own text to its 0; and attach refuses a file whose runs are not whole.
 #include "Game/System/MessageHolder.hpp"
+#include "Game/Ui/CharStrmReader.hpp"
+#include "Game/Util/TextRuns.hpp"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -147,11 +149,53 @@ namespace {
         MessageRunFile none;
         expect(!none.attach(nullptr, 0) && !none.attach(cFixture, static_cast< u32 >(sizeof(MessageFileHeader) - 1)), "no file", 12);
     }
+
+    // Both readers give the first message's characters as code points (P-187): the run reader each text run's code
+    // point, version 1's reader (CharStrmReader, the font's UTF-16) a surrogate pair as one, a lone surrogate as itself.
+    void testReadersGiveCodePoints() {
+        MessageRunFile file;
+        file.attach(cFixture, static_cast< u32 >(sizeof(cFixture)));
+        TextRuns text;
+        expect(MR::getMessageTextRuns(file, 0, &text), "the first message's runs", 0);
+        TextRunReader runs(text, TextRunReader::end(text));
+        std::vector< u32 > fromRuns;
+        u32 code = 0;
+        const MessageTagRecord* pTag = nullptr;
+        for (TextRunReader::Item item = runs.Next(&code, &pTag); item != TextRunReader::Item_End; item = runs.Next(&code, &pTag)) {
+            if (item == TextRunReader::Item_Char) {
+                fromRuns.push_back(code);
+            }
+        }
+        const std::vector< u32 > cWant = {'H', 'i', 0x8A9E, 0x1F600, 0xD800};
+        expect(fromRuns.size() >= 5 && std::vector< u32 >(fromRuns.begin(), fromRuns.begin() + 5) == cWant, "the run reader's code points",
+               static_cast< u32 >(fromRuns.size()));
+
+        // Version 1's text of the same message, from its pair on.
+        const MessageFileHeader* pHeader = reinterpret_cast< const MessageFileHeader* >(cFixture);
+        const MessageRecord* pMessages = reinterpret_cast< const MessageRecord* >(cFixture + pHeader->mMessageOffset);
+        const char16_t* pText = reinterpret_cast< const char16_t* >(cFixture + pHeader->mTextOffset) + pMessages[0].mText;
+        // Its tags hold 0 units, so the pair is looked for inside the file's text, not to the first 0.
+        const char16_t* const pTextEnd = reinterpret_cast< const char16_t* >(cFixture + pHeader->mTextOffset) + pHeader->mTextNum;
+        const char16_t* pPair = pText;
+        while (pPair < pTextEnd && *pPair != 0xD83D) {
+            pPair++;
+        }
+        expect(pPair < pTextEnd, "version 1's text has the pair", 0);
+        if (pPair >= pTextEnd) {
+            return;
+        }
+        Ui::CharStrmReader reader(&Ui::CharStrmReader::ReadNextCharUTF16);
+        reader.Set(pPair);
+        const Ui::CharCode smile = reader.Next();
+        const Ui::CharCode lone = reader.Next();
+        expect(smile == 0x1F600 && lone == 0xD800 && reader.GetCurrentPos() == pPair + 3, "version 1's reader's code points", smile);
+    }
 }  // namespace
 
 int main() {
     testRunsAreTheText();
     testBrokenRunsAreRefused();
+    testReadersGiveCodePoints();
     if (sFailures != 0) {
         printf("%d failure(s)\n", sFailures);
         return 1;

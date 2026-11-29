@@ -167,7 +167,8 @@ What is read so far (at a1f423dd8):
   characters as 16-bit codes (`CharStrmReader.cpp:10-33`: UTF-8 of up to three bytes, UTF-16 units, CP1252), the
   console's font code range: no character past U+FFFF can be shown, though the host's own reader of the same text
   joins surrogate pairs (`host_main.cpp:2159-2172`, `message_utf8`). Nothing shown today is past U+FFFF (the 14
-  languages' texts and the host's are inside it); the limit is the console font format's: P-187. A glyph's sheet is still found by
+  languages' texts and the host's are inside it); the limit is the console font format's: P-187 (fixed by G7.4: code
+  points through the readers and the font, `NFNT` version 2 by range). A glyph's sheet is still found by
   the address of its bytes (`ResFontBase.cpp:186-191`), as P-155's textures.
 - Sound. `Game/Sound` is a native engine over the host's mixer (`SoundEngine.cpp`, `SoundVoices.cpp`, 9,062 lines in
   the folder): memory from the game's arena (`SoundMemory.cpp`), commands through a ring. The host mixer
@@ -574,6 +575,20 @@ What P-202 and P-187 start from (read at 697535a86, 11-19; the form written befo
   the host's `message_utf8` (`native/host/message_text.h`) skips a tag by its length byte, never past the text's end
   (P-275). The screen test (`MR::checkScreenTexts`, `tests/engine/screen-texts`, `-pal`, `-jp`) runs every message of
   every language through each path, old against new.
+- Landing 4 as made (G7.4): a character is its code point (`Ui::CharCode`, 32-bit) from the readers to the font.
+  `CharStrmReader` reads UTF-8 of up to four bytes (a missing continuation byte gives U+FFFD) and UTF-16 with a
+  surrogate pair as one code point (a lone surrogate keeps its value, as the cook keeps it); `TextRunReader` gives a
+  text run's code point whole (`TextRunPos` has no half place). The tag processors, `Font` and the writers take
+  `CharCode`. The cooked font is `NFNT` version 2 (`FontResourceFormat.hpp`, the cook's `native_data::font_write`):
+  ranges of codes by code, each with its run of 32-bit glyph entries, found by a binary search; the metrics are 16 bits
+  (line feed, heights, cells, baseline) and so are a glyph's widths. Version 1 is not kept beside it: every font is the
+  store's own cook (the game's from the disc, a mod's by `font_cook`), and the store version is raised, so a store of
+  version 1 fonts is cooked again; `ResFont` refuses any other version. A mod's font is cooked straight to version 2
+  (its sheets made distance sheets by the store's own `formats::font_sheets`), with any code point and its metrics up
+  to 16 bits (the largest size is now bounded by a sheet's 1024 pixels). `%c` of the text formatter writes a code point
+  (a pair past U+FFFF), and the update notice reaches the game a code point a call (`notice_code_points`). The picture
+  font's extra codes are ranges joined with the font's own (`ResFontBase::WidenCodes`). Proof:
+  `native/tests/font_code_points_tests.cpp` reads U+1F600 from the font the cook writes, with its own glyph and widths.
 - Proof: the text-layout test (every message's glyph sequence and pen positions, old path against new, every
   language and region) identical through landings 1 to 4; the gate's pictures; a fuzz test of malformed tags against
   the cook's parser; the search's count after landing 5.

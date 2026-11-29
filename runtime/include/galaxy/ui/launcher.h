@@ -31,7 +31,7 @@ void launcher_choose(unsigned answer) noexcept;
 // An update was found (any thread): its version and notes (UTF-8) for the notice's page; `installs`: this install updates
 // itself (the page's Update, LauncherModel::kChoiceUpdate), else the page only tells.
 void launcher_offer_update(std::string_view version, std::string_view notes, bool installs);
-// The notice's texts for the game: `which` 0 the version, 1 the notes; the UTF-16 unit at `index`, 0 past the end.
+// The notice's texts for the game: `which` 0 the version, 1 the notes; the code point at `index`, 0 past the end.
 [[nodiscard]] unsigned launcher_text(unsigned which, unsigned index) noexcept;
 
 }  // namespace galaxy::ui

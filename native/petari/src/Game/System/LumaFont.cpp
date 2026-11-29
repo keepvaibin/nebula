@@ -96,24 +96,24 @@ namespace luma::font {
             virtual void SetDefaultCharWidths(const Ui::CharWidths& rWidths) override {
                 (void)rWidths;
             }
-            virtual bool SetAlternateChar(u16 ch) override {
+            virtual bool SetAlternateChar(Ui::CharCode ch) override {
                 (void)ch;
                 return false;
             }
             virtual void SetLineFeed(int lf) override {
                 (void)lf;
             }
-            virtual int GetCharWidth(u16 ch) const override {
+            virtual int GetCharWidth(Ui::CharCode ch) const override {
                 return GetCharWidths(ch).charWidth;
             }
-            virtual const Ui::CharWidths GetCharWidths(u16 ch) const override {
+            virtual const Ui::CharWidths GetCharWidths(Ui::CharCode ch) const override {
                 const Ui::Font* const pLender = lender(ch);
                 if (pLender == nullptr) {
                     return mOwn.GetCharWidths(ch);
                 }
                 return scaled(pLender->GetCharWidths(ch), scaleOf(*pLender));
             }
-            virtual void GetGlyph(Ui::Glyph* pGlyph, u16 ch) const override {
+            virtual void GetGlyph(Ui::Glyph* pGlyph, Ui::CharCode ch) const override {
                 const Ui::Font* const pLender = lender(ch);
                 if (pLender == nullptr) {
                     mOwn.GetGlyph(pGlyph, ch);
@@ -123,7 +123,7 @@ namespace luma::font {
                 const f32 scale = scaleOf(*pLender);
                 // Its picture stays its own cell (glyphWidth and height in the lender's sheet pixels): drawn `scale` times
                 // as large, its baseline on this font's; left and advance in this font's pixels.
-                const u8 cell = pGlyph->widths.glyphWidth;
+                const u16 cell = pGlyph->widths.glyphWidth;
                 pGlyph->widths = scaled(pGlyph->widths, scale);
                 pGlyph->widths.glyphWidth = cell;
                 pGlyph->scale = scale;
@@ -136,6 +136,10 @@ namespace luma::font {
                 return mOwn.GetEncoding();
             }
             virtual int GetKerning(Ui::CharCode left, Ui::CharCode right) const override {
+                // The .kern holds pairs of codes up to U+FFFF (the cook kerns below U+3000).
+                if (left > 0xFFFF || right > 0xFFFF) {
+                    return 0;
+                }
                 const u32 pair = static_cast< u32 >(left) << 16 | right;
                 u32 low = 0;
                 u32 high = mKernCount;
@@ -182,9 +186,9 @@ namespace luma::font {
 
             static Ui::CharWidths scaled(const Ui::CharWidths& rWidths, f32 scale) {
                 Ui::CharWidths out = rWidths;
-                out.left = static_cast< s8 >(round(rWidths.left * scale, -128, 127));
-                out.charWidth = static_cast< s8 >(round(rWidths.charWidth * scale, -128, 127));
-                out.glyphWidth = static_cast< u8 >(round(rWidths.glyphWidth * scale, 0, 255));
+                out.left = static_cast< s16 >(round(rWidths.left * scale, -32768, 32767));
+                out.charWidth = static_cast< s16 >(round(rWidths.charWidth * scale, -32768, 32767));
+                out.glyphWidth = static_cast< u16 >(round(rWidths.glyphWidth * scale, 0, 65535));
                 return out;
             }
         };

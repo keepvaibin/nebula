@@ -7,39 +7,51 @@ namespace Ui {
         }
     };  // namespace
 
-    u16 CharStrmReader::ReadNextCharUTF8() {
-        u16 code;
-        if ((GetChar< u8 >() & 0x80) == 0) {
-            code = GetChar< u8 >();
-            StepStrm< u8 >();
-        } else if ((GetChar< u8 >() & 0xE0) == 0xC0) {
-            code = static_cast< u16 >(((GetChar< u8 >(0) & 0x1F) << 6) | ((GetChar< u8 >(1) & 0x3F)));
-            StepStrm< u8 >(2);
-        } else {
-            code = static_cast< u16 >(((GetChar< u8 >(0) & 0x1F) << 12) | ((GetChar< u8 >(1) & 0x3F) << 6) | ((GetChar< u8 >(2) & 0x3F)));
-            StepStrm< u8 >(3);
+    CharCode CharStrmReader::ReadNextCharUTF8() {
+        const u8 lead = GetChar< u8 >();
+        // The lead byte's length; a continuation byte missing (the text's 0 among them) makes the lead U+FFFD alone.
+        const int length = lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : (lead & 0xF8) == 0xF0 ? 4 : 0;
+        CharCode code = length == 1 ? lead : length == 2 ? (lead & 0x1Fu) : length == 3 ? (lead & 0x0Fu) : (lead & 0x07u);
+        for (int k = 1; k < length; k++) {
+            const u8 next = GetChar< u8 >(k);
+            if ((next & 0xC0) != 0x80) {
+                StepStrm< u8 >();
+                return 0xFFFD;
+            }
+            code = (code << 6) | (next & 0x3Fu);
         }
-
+        if (length == 0) {
+            StepStrm< u8 >();
+            return 0xFFFD;
+        }
+        StepStrm< u8 >(length);
         return code;
     }
 
-    u16 CharStrmReader::ReadNextCharUTF16() {
-        u16 code = GetChar< u16 >();
+    CharCode CharStrmReader::ReadNextCharUTF16() {
+        const CharCode unit = GetChar< u16 >();
+        if (unit >= 0xD800 && unit < 0xDC00) {
+            const CharCode low = GetChar< u16 >(1);
+            if (low >= 0xDC00 && low < 0xE000) {
+                StepStrm< u16 >(2);
+                return 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+            }
+        }
         StepStrm< u16 >();
-        return code;
+        return unit;
     }
 
-    u16 CharStrmReader::ReadNextCharCP1252() {
-        u16 code = GetChar< u8 >();
+    CharCode CharStrmReader::ReadNextCharCP1252() {
+        const CharCode code = GetChar< u8 >();
         StepStrm< u8 >();
         return code;
     }
 
-    u16 CharStrmReader::ReadNextCharSJIS() {
-        u16 code;
+    CharCode CharStrmReader::ReadNextCharSJIS() {
+        CharCode code;
 
         if (IsSJISLeadByte(GetChar< u8 >())) {
-            code = static_cast< u16 >((GetChar< u8 >(0) << 8) | GetChar< u8 >(1));
+            code = (static_cast< CharCode >(GetChar< u8 >(0)) << 8) | GetChar< u8 >(1);
             StepStrm< u8 >(2);
         } else {
             code = GetChar< u8 >();

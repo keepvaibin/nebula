@@ -361,7 +361,7 @@ fn modern_files(change: &Change, bytes: &[u8], base: Option<&Path>) -> Result<Ve
         super::refuse::record(super::refuse::CookFact::Movie { path: files[0].0.clone(), source: change.path.clone(), facts });
         return Ok(files);
     }
-    // Name.font.json in a mod's assets: a font, Luma/<id>/<path>.brfnt (the store cooks it as the game's fonts) with
+    // Name.font.json in a mod's assets: a font, Luma/<id>/<path>.brfnt (cooked as the store cooks the game's fonts) with
     // its kerning (.kern) and fallback (.fallback) beside it (screens.md section 2a). The font file it names is read
     // beside it.
     if super::font_cook::is_font_source(&lower) {
@@ -1382,10 +1382,9 @@ mod tests {
         let _ = take_facts();
         let made = modern_files(&change, br#"{"file": "Title.ttf", "size": 32}"#, None).unwrap();
         let places: Vec<(&str, bool)> = made.iter().map(|(p, _, done)| (p.as_str(), *done)).collect();
-        assert_eq!(places, [("Luma/my.mod/fonts/Title.brfnt", false), ("Luma/my.mod/fonts/Title.kern", true), ("Luma/my.mod/fonts/Title.fallback", true)]);
-        // The store's cook makes the BRFNT the game's font form.
-        let items = super::super::cook_entry(&made[0].0, made[0].1.clone(), &mut Stats::default()).unwrap();
-        assert!(items.iter().any(|i| i.bytes.as_deref().is_some_and(|b| b.starts_with(b"NFNT"))));
+        assert_eq!(places, [("Luma/my.mod/fonts/Title.brfnt", true), ("Luma/my.mod/fonts/Title.kern", true), ("Luma/my.mod/fonts/Title.fallback", true)]);
+        // The game's font layout, as the store cooks the game's fonts.
+        assert!(made[0].1.starts_with(b"NFNT"));
         let facts = take_facts();
         assert!(facts.iter().any(|f| matches!(f, CookFact::Font { path, facts, .. } if path == "Luma/my.mod/fonts/Title.brfnt" && facts.glyphs == 3)), "{facts:?}");
         // A font is a mod's asset, never a game file.

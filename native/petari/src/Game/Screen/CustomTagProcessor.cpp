@@ -315,7 +315,7 @@ CustomTagProcessor::CustomTagProcessor(Ui::TextBox* textBox)
     mTextBox = textBox;
 }
 
-CustomTagProcessor::Operation CustomTagProcessor::CalcRect(Ui::Rect* rect, u16 code, ContextType* context) {
+CustomTagProcessor::Operation CustomTagProcessor::CalcRect(Ui::Rect* rect, Ui::CharCode code, ContextType* context) {
     if (isIgnoreTag(code, context)) {
         return MessageTagSkipTagProcessor::CalcRect(rect, code, context);
     }
@@ -357,7 +357,7 @@ bool CustomTagProcessor::NextCharAlpha(u8* pAlpha) {
     return true;
 }
 
-CustomTagProcessor::Operation CustomTagProcessor::Process(u16 code, ContextType* context) {
+CustomTagProcessor::Operation CustomTagProcessor::Process(Ui::CharCode code, ContextType* context) {
     if (isIgnoreTag(code, context)) {
         return MessageTagSkipTagProcessor::Process(code, context);
     }
@@ -504,7 +504,7 @@ MessageEditorMessageTag CustomTagProcessor::getReplaceTag(const char16_t* string
     return MessageEditorMessageTag(static_cast< const char16_t* >(nullptr));
 }
 
-bool CustomTagProcessor::isIgnoreTag(u16 code, ContextType* context) const {
+bool CustomTagProcessor::isIgnoreTag(Ui::CharCode code, ContextType* context) const {
     if (code != 0x1A) {
         return true;
     }
@@ -749,11 +749,21 @@ CustomTagProcessor::Operation CustomTagProcessor::exeSystemGroupRuby(Ui::Rect* r
         rubyLength = static_cast< s32 >(tag.getString(rubyString));
         TextRunReader reader(*context->runs, TextRunReader::end(*context->runs));
         reader.Set(context->runPos);
+        // The count is of UTF-16 units, as the text of version 1 holds them: a code point past U+FFFF is two, and
+        // one that no longer fits ends the base.
         s32 units = 0;
-        u16 code = 0;
+        Ui::CharCode code = 0;
         const MessageTagRecord* pNextTag = nullptr;
         while (units < baseLength && reader.Next(&code, &pNextTag) == TextRunReader::Item_Char) {
-            base[units++] = static_cast< char16_t >(code);
+            if (code > 0xFFFF) {
+                if (units + 2 > baseLength) {
+                    break;
+                }
+                base[units++] = static_cast< char16_t >(0xD800 + ((code - 0x10000) >> 10));
+                base[units++] = static_cast< char16_t >(0xDC00 + ((code - 0x10000) & 0x3FF));
+            } else {
+                base[units++] = static_cast< char16_t >(code);
+            }
         }
         baseLength = units;
     } else {

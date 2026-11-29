@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Ui/CharStrmReader.hpp"
 #include "Game/Ui/Rect.hpp"
 #include <NebulaGpu.h>
 #include <nebula_math.h>
@@ -40,8 +41,8 @@ namespace Ui {
         TagProcessorBase();
 
         virtual ~TagProcessorBase();
-        virtual Operation Process(u16, ContextType*);
-        virtual Operation CalcRect(Rect*, u16, ContextType*);
+        virtual Operation Process(CharCode, ContextType*);
+        virtual Operation CalcRect(Rect*, CharCode, ContextType*);
         // A print starts over `str` (TextWriterBase::PrintImpl): a processor that fades characters in starts its count.
         virtual void BeginPrint(const CharType*) {}
         // The alpha of the next character printed, when this processor sets one (and counts the character); false: the

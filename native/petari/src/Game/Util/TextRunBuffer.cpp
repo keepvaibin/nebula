@@ -182,7 +182,7 @@ namespace MR {
     void splitRuns(const TextRuns& rText, u16 separator, InlineVector< TextRunPos, 3 >* pBegins, InlineVector< TextRunPos, 3 >* pEnds) {
         TextRunReader reader(rText, TextRunReader::end(rText));
         pBegins->push_back(reader.GetPos());
-        u16 code = 0;
+        u32 code = 0;
         const MessageTagRecord* pTag = nullptr;
         for (;;) {
             const TextRunPos at = reader.GetPos();

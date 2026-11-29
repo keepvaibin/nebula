@@ -9,8 +9,8 @@ public:
     virtual ~MessageTagSkipTagProcessor() {
     }
 
-    virtual Ui::TagProcessorBase< char16_t >::Operation Process(u16, ContextType*);
-    virtual Ui::TagProcessorBase< char16_t >::Operation CalcRect(Ui::Rect*, u16, ContextType*);
+    virtual Ui::TagProcessorBase< char16_t >::Operation Process(Ui::CharCode, ContextType*);
+    virtual Ui::TagProcessorBase< char16_t >::Operation CalcRect(Ui::Rect*, Ui::CharCode, ContextType*);
 
     Ui::TagProcessorBase< char16_t >::Operation skipTag(Ui::Rect*, ContextType*, bool);
 };

@@ -685,14 +685,13 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Events.TooMany` | {file} has {count} events; a clip has at most {max} |
 | `Cook.Events.Twice` | {where}: event {event} at frame {frame} is given twice |
 | `Cook.Failed` | the game's file cannot be made from it: {detail} |
-| `Cook.Font.Beyond` | {where}: {char} is past U+FFFF, and the game's text draws characters up to U+FFFF |
 | `Cook.Font.Code` | {where} is "{value}": a character is given as a number or as U+ and its hexadecimal code (U+00E9) |
 | `Cook.Font.KernCut` | {uri} has {count} kerning pairs; the {max} that move most are kept |
 | `Cook.Font.Missing` | {uri} has no glyph for {count} of the characters asked for ({chars}); {fallback} draws them |
 | `Cook.Font.NoGlyph` | {uri} draws none of the characters asked for (Latin, and the source's chars and ranges) |
 | `Cook.Font.NotAsset` | {file}: a font goes in a layer's assets folder (assets/<path>.font.json); a text names it Luma/<id>/<path> |
 | `Cook.Font.RangeOrder` | {where}: the first character comes after the last |
-| `Cook.Font.TooLarge` | {uri} at size {size} is more than the game's fonts hold (a line or a character up to 127 pixels, a cell up to 255); the largest size that fits is {most} |
+| `Cook.Font.TooLarge` | {uri} at size {size} is more than the game's fonts hold (a character's cell up to 1022 pixels); the largest size that fits is {most} |
 | `Cook.Font.TooMany` | {uri} at size {size} has {count} characters, and at most {max} fit: ask for fewer characters or a smaller size |
 | `Cook.Font.Unreadable` | {uri} is not a TrueType or OpenType font that can be read |
 | `Cook.Image.Kind` | the image {image} is neither PNG nor JPEG |
