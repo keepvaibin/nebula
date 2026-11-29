@@ -49,7 +49,8 @@ baseline names both.
 THE BASELINE (`frametimeline.py baseline RUN_FOLDER... --out FILE`): the reports of several runs by the display's rate (60, 120):
 rows 1 to 4 summed, the frames of each cause, the shares (late, three refreshes or more, unnamed) of the runs together, each run's
 rows (ROWS: those shares, the mean refreshes from the step to the screen, and what the screen showed, below) and the bound of each
-row, the median of the runs plus their range (max - min; G10.4m's range rule). tests/pace/tablet-base.json is such a file;
+row, the median of the runs plus their range (max - min; G10.4m's range rule), for the mean refreshes the largest of the runs
+plus their range (FROM_MOST, G10.5m). tests/pace/tablet-base.json is such a file;
 judge() says FAIL when a row of a run is beyond the bound of its rate (rows_beyond names them) and pace.py decides which rows refuse.
 
 WHAT THE SCREEN SHOWED (G10.4m; shown_events, pair_verdict, classify_late, episodes, `frametimeline.py classify`): FrameTimeline's labels
@@ -610,10 +611,17 @@ def row_values(report):
     return values
 
 
-def bound_of(values):
+# The rows whose bound is the clean runs' largest figure plus their range, not their median plus it (G10.5m, the planner's bar change
+# of 11-28): the mean refreshes from a step to the screen, which the depth plant (--diagnostics pace-depth) must lie beyond at both
+# rates once the depth is held still in play.
+FROM_MOST = ("refreshes_mean",)
+
+
+def bound_of(values, row=None):
     """The bound a baseline sets for a row: the median of its runs plus their range (max - min), the range rule of G10.4m (d): a run
-    is no worse than the baseline until it is beyond what the baseline's own runs spread over."""
-    return median(values) + spread(values)
+    is no worse than the baseline until it is beyond what the baseline's own runs spread over. A row of FROM_MOST: the largest of
+    its runs plus their range."""
+    return (max(values) if row in FROM_MOST else median(values)) + spread(values)
 
 
 def baseline(reports, made=None):
@@ -653,7 +661,7 @@ def baseline(reports, made=None):
         for row in ROWS:
             values = [v[row] for v in total["runs_rows"] if v.get(row) is not None]
             if len(values) >= 2:
-                total["bounds"][row] = bound_of(values)
+                total["bounds"][row] = bound_of(values, row)
     return {"format": FORMAT, "method": method, "start": start, "made": made or datetime.date.today().isoformat(), "rates": rates}
 
 
