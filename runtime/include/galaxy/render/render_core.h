@@ -254,10 +254,6 @@ private:
     std::vector<core::TextureLists::Place> released_lists_;
     void give_up_released_lists();
     void walk_frame(ListEntry& entry, const core::WalkTime& time, bool present);
-    // G10.13's pre-roll (--diagnostics load-pre-roll): a scene's first list after a load, drawn unseen while the screen is
-    // covered (render_core.cpp).
-    void pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk);
-    bool pre_roll_due_ = false;  // a list arrived while a scene loaded; no scene list since
     // A picture of `list` was presented: the second of a 3-D scene after a load ends g_load_end_pending (G10.13).
     void note_load_end_shown(const NebulaFrameList& list) noexcept;
     unsigned load_end_shown_ = 0u;

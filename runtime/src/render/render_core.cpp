@@ -2248,41 +2248,14 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     renderer_.bind_scene();
 }
 
-// G10.13's pre-roll, an A/B (--diagnostics load-pre-roll): a scene load's first list that draws a 3-D scene once the load
-// has ended is drawn unseen and unpresented, again and again, for up to half a second (at most kWalks times), before its
-// own picture is drawn and shown. The screen holds the load's picture meanwhile. Its draws' first uses (pipelines bound,
-// images and buffers first touched) are paid behind it, and the GPU's clock rises before the scene shows. The game waits
-// for the render thread (submit), and the steps it misses are dropped (g_load_end_pending holds the step clock): the scene
-// starts from where it was.
-void RenderCore::pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk) {
+// G10.13: the second picture of a 3-D scene presented after a load ends g_load_end_pending (the step clock's hold); a
+// picture presented while a scene loads starts the count again.
+void RenderCore::note_load_end_shown(const NebulaFrameList& list) noexcept {
     if (g_scene_loading.load(std::memory_order_relaxed) == 1) {
-        pre_roll_due_ = true;
         load_end_shown_ = 0u;
         return;
     }
-    if ((chunk.list->flags & NEBULA_FRAME_HAS_SCENE) == 0u || !pre_roll_due_) {
-        return;
-    }
-    pre_roll_due_ = false;
-    if (!galaxy::diagnosing(galaxy::kDiagnoseLoadPreRoll) || chunk.black || chunk.prerecorded_movie ||
-        galaxy::bench::running()) {
-        return;
-    }
-    constexpr unsigned kWalks = 60u;
-    const std::int64_t began = galaxy::qpc_now();
-    const std::int64_t most = galaxy::qpc_frequency() / 2;
-    unsigned walks = 0u;
-    while (walks < kWalks && galaxy::qpc_now() - began < most) {
-        walk_frame(entry, core::WalkTime{}, false);
-        ++walks;
-    }
-    std::fprintf(stderr, "[load] pre-roll: the scene's first list drawn %u times unseen in %.1f ms\n", walks,
-                 static_cast<double>(galaxy::qpc_now() - began) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()));
-}
-
-void RenderCore::note_load_end_shown(const NebulaFrameList& list) noexcept {
-    if ((list.flags & NEBULA_FRAME_HAS_SCENE) == 0u || g_scene_loading.load(std::memory_order_relaxed) == 1 ||
-        g_load_end_pending.load(std::memory_order_relaxed) != 1) {
+    if ((list.flags & NEBULA_FRAME_HAS_SCENE) == 0u || g_load_end_pending.load(std::memory_order_relaxed) != 1) {
         return;
     }
     if (++load_end_shown_ >= 2u) {
@@ -2385,7 +2358,6 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     ListEntry& entry = list_arrived(chunk);
     entry.still_run = still_run;
     const NebulaFrameList& list = *chunk.list;
-    pre_roll_load_end(entry, chunk);
     bool shows = (list.flags & NEBULA_FRAME_HOLD) == 0u;
     if (shows) {
         shows = false;

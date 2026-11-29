@@ -88,7 +88,7 @@ enum Diagnostic : std::uint64_t {
     // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
-    // G10.14's bits are 38 to 40, G10.13's 41; G10.12's switches take 42 to 45.
+    // G10.14's bits are 38 to 40; G10.12's switches take 42 to 45 (they land in one batch), and 41 is free.
     // G10.14 (not a setting): a test's run takes the first start's probe and settings although its settings file is there
     // (render_core.cpp; the tablet's proofs at the first start's settings)
     kDiagnoseFirstStart = std::uint64_t{1} << 38u,
@@ -111,10 +111,6 @@ enum Diagnostic : std::uint64_t {
     // pass shows one flat colour where the picture goes, so a screen capture shows the controls over the same pixels in
     // either design, while the probe sizes the window and touches every control
     kDiagnoseOverlayProbe = std::uint64_t{1} << 45u,
-    // G10.13's pre-roll (not a setting): the first list of a scene after a load, while the screen is still covered, is drawn
-    // unseen and unpresented for up to half a second before its picture shows (render_core.cpp pre_roll_load_end), for
-    // its A/B
-    kDiagnoseLoadPreRoll = std::uint64_t{1} << 41u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -174,7 +170,6 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"present-plain", kDiagnosePresentPlain},
     {"vote-fixed", kDiagnoseVoteFixed},
     {"overlay-probe", kDiagnoseOverlayProbe},
-    {"load-pre-roll", kDiagnoseLoadPreRoll},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},
