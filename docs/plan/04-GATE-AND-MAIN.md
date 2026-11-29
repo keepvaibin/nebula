@@ -1004,9 +1004,28 @@ this PC, a `measure.lock` that another process holds is waited for, up to 60 min
 check, the Windows build and unit tests too (they prove the bins this PC's game checks play), runs on this PC. Self-test:
 `tools/gate/tests/icarus_test.py`.
 
-**Lock.** `D:/NebulaWork/plan/icarus.lock` (a folder with `holder.txt`), held while the lane uses Icarus, beside `gate.lock`. The
-lane takes no other lock. A holder whose process has ended is taken over; a lock taken by hand holds, and the landing goes on without
-Icarus. A task `NebulaRun` or `NebulaLane` running on Icarus is busy.
+**Lock.** `D:/NebulaWork/plan/icarus.lock` (a folder with `holder.txt`), held while the lane or a writer's build uses Icarus, beside
+`gate.lock`. The lane takes no other lock. A holder whose process has ended is taken over; a lock taken by hand holds, and the landing
+goes on without Icarus. A task `NebulaRun` or `NebulaLane` running on Icarus is busy. The lane goes before a writer (mend M-036): where
+the holder's line begins `icarus writer`, the lane leaves `icarus.lock.wanted` beside the lock and waits up to 5 minutes; the writer
+stops its run there and frees the lock. A `NebulaWriter` task that still runs when the lane has the lock (its writer's process ended) is
+ended first, with its builds, by its stop file.
+
+**A writer's build (mend M-036).** So that a step's build does not wait for this PC:
+
+`python -X utf8 -I tools/gate/icarus_writer.py --folder <work folder> [--unit <name> ...] [--no-android] [--out <folder>]`
+
+The work folder as it is (uncommitted and new files too, ignored ones not; made into a commit through a copy of the index, so nothing in
+the folder changes) goes to the mirror's ref `from-pc/writer` and is built in the lane's work folder and build folders on Icarus: the
+Windows build, every Windows unit test, the game's and the Rust tests (or only the unit-test programs the command names), and the Android
+test app as the gate builds it (`build_apk.ps1 -Debuggable -Harness`, arm64, the release key given as '', the launcher's JVM tests).
+Brought back to `D:/NebulaWork/build/icarus/writer/<folder's name>`: `bins/` (the `--bin` of the tour and the engine tests),
+in the folder `android` the test app `Nebula.apk`, signed again on this PC with its Android debug key so it installs over an app built
+here, and `test-bin-arm64-v8a` (`--android-bin`); `logs/` and `result.json`. No credential or key goes to Icarus. The last line: `VERDICT pass` (exit 0), `VERDICT fail`
+(exit 1: a compiler's or a test's line, named above it) or `NOT JUDGED: ... build here as before` (exit 2: Icarus away, busy for longer
+than `--wait` minutes, a step the machine could not run, a fault of the tool). It takes `icarus.lock` and no other lock; before it brings
+the files back it waits while a speed measure runs here. A writer's pass is no proof for a landing: the lane and the main gate judge the
+landing as before. Self-test: `tools/gate/tests/icarus_writer_test.py`.
 
 **By hand.** `python -X utf8 -I tools/gate/icarus.py check <commit or branch> [--steps self]` proves one commit's tree and lands
 nothing (exit 0 pass, 1 a step failed, 2 not judged). `gate.py land --icarus off`, or `NEBULA_ICARUS=off`, switches the lane off. A
