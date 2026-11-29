@@ -218,6 +218,7 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <TargetConditionals.h>
 #include <mach-o/dyld.h>
 #elif defined(__linux__)
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #endif
 #include <sys/wait.h>
@@ -2844,21 +2845,56 @@ int svc_galaxy_select_names_wanted(void*) { return 0; }
 void svc_galaxy_select_name(void*, uint32_t, uint32_t, const uint16_t*) {}
 #endif
 
+// The calling thread's load costs (load_cost): registration time is counted only under --diagnostics scene-loads.
+thread_local NebulaLoadCost tLoadCost{};
+
+class RegisterSpan {
+public:
+    RegisterSpan() : start_(::galaxy::diagnosing(::galaxy::kDiagnoseSceneLoads) ? Clock::now() : Clock::time_point{}) {}
+    ~RegisterSpan() {
+        if (start_ == Clock::time_point{}) {
+            return;
+        }
+        tLoadCost.register_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start_).count());
+        ++tLoadCost.registers;
+    }
+    RegisterSpan(const RegisterSpan&) = delete;
+    RegisterSpan& operator=(const RegisterSpan&) = delete;
+
+private:
+    Clock::time_point start_;
+};
+
+void svc_load_cost(void*, NebulaLoadCost* cost) {
+    *cost = tLoadCost;
+#if defined(__linux__)
+    // Linux and Android count a thread's major faults (pages read from the drive); the other systems count them per
+    // process only, or with the soft faults mixed in.
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) == 0) {
+        cost->page_reads = static_cast<uint64_t>(usage.ru_majflt);
+    }
+#endif
+}
+
 // What the game draws from, registered once. A service reads what it is given before it returns.
 #if defined(NEBULA_HOST_RENDERER)
 uint32_t svc_model_register(void*, const void* file, uint32_t* first_mesh) {
+    const RegisterSpan span;
     return galaxy::render::registries().model_register(file, first_mesh);
 }
 void svc_model_free(void*, uint32_t model) {
     galaxy::render::registries().model_free(model);
 }
 uint32_t svc_mesh_register(void*, const NebulaFrameMesh* mesh) {
+    const RegisterSpan span;
     return galaxy::render::registries().mesh_register(*mesh);
 }
 void svc_mesh_free(void*, uint32_t mesh) {
     galaxy::render::registries().mesh_free(mesh);
 }
 uint32_t svc_texture_register(void*, const NebulaTextureImage* image) {
+    const RegisterSpan span;
     return galaxy::render::textures().register_image(*image);
 }
 void svc_texture_update(void*, uint32_t texture, const void* bytes, uint32_t size) {
@@ -6596,6 +6632,7 @@ int main(int argc, char** argv) {
     services.frame_begun = svc_frame_begun;
     services.save_request = svc_save_request;
     services.save_wait = svc_save_wait;
+    services.load_cost = svc_load_cost;
     services.system_setting = svc_system_setting;
     services.input_read = svc_input_read;
     services.input_control = svc_input_control;

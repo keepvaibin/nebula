@@ -24,7 +24,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 164u
+#define NEBULA_GAME_API_VERSION 165u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -864,6 +864,17 @@ typedef enum NebulaClearChannels {
     NEBULA_CLEAR_DEPTH = 4u
 } NebulaClearChannels;
 
+/* What the calling thread has spent so far on a load's file and registration work (load_cost; --diagnostics
+   scene-loads reads the difference over each measured phase). */
+typedef struct NebulaLoadCost {
+    uint64_t page_reads;     /* major page faults: pages the system read from the drive (0 where it does not count them
+                                per thread) */
+    uint64_t register_ns;    /* inside model_register, mesh_register and texture_register; counted only under
+                                --diagnostics scene-loads */
+    uint32_t registers;      /* those calls */
+    uint32_t reserved;
+} NebulaLoadCost;
+
 typedef struct NebulaHostServices {
     uint32_t version;
     uint32_t size;
@@ -1088,6 +1099,8 @@ typedef struct NebulaHostServices {
     /* Returns once a save_request's `status` has left NEBULA_SAVE_PENDING, the thread asleep meanwhile (an acquire
        load: the request's buffer and length are the host's result). Game thread. */
     void (*save_wait)(void* user, const int32_t* status);
+    /* The calling thread's load costs so far (NebulaLoadCost). Any thread. */
+    void (*load_cost)(void* user, NebulaLoadCost* cost);
 } NebulaHostServices;
 
 

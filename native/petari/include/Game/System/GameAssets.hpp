@@ -47,4 +47,6 @@ namespace GameAssets {
     // current arena when null): null when there is no such file. A block has a zero past the file.
     void* load(const char* pPath, u8* pDst, u32 maxLength, NebulaArena* pArena, u32* pSize);
     void* load(s32 entry, u8* pDst, u32 maxLength, NebulaArena* pArena, u32* pSize);
+    // The files load has given so far and their bytes (mapped views and copies alike): --diagnostics scene-loads.
+    void loadCounts(u32* pFiles, u64* pBytes);
 }  // namespace GameAssets

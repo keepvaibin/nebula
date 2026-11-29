@@ -255,6 +255,16 @@ namespace GameAssets {
         sHeld[sHeldCount++] = {hashPath(pPath), pCopy, pFolder, pArena, game};
     }
 
+    namespace {
+        u32 sLoadedFiles;
+        u64 sLoadedBytes;
+    }  // namespace
+
+    void loadCounts(u32* pFiles, u64* pBytes) {
+        *pFiles = sLoadedFiles;
+        *pBytes = sLoadedBytes;
+    }
+
     void* load(s32 entry, u8* pDst, u32 maxLength, NebulaArena* pArena, u32* pSize) {
         File file;
         if (!open(entry, &file)) {
@@ -264,6 +274,8 @@ namespace GameAssets {
         if (pDst == nullptr && maxLength == 0 && file.mLength >= cMappedFrom) {
             void* const pMapped = loadMapped(entry, file.mLength, pArena);
             if (pMapped != nullptr) {
+                ++sLoadedFiles;
+                sLoadedBytes += file.mLength;
                 if (pSize != nullptr) {
                     *pSize = file.mLength;
                 }
@@ -284,6 +296,8 @@ namespace GameAssets {
         if (read(&file, pDst, static_cast< s32 >(size), 0) < 0) {
             nebula_fatal("file %d cannot be read: the game's content is damaged", entry);
         }
+        ++sLoadedFiles;
+        sLoadedBytes += size;
 
         if (pSize != nullptr) {
             *pSize = size;
