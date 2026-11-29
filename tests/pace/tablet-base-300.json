@@ -1,0 +1,144 @@
+{
+ "format": 2,
+ "method": "latency",
+ "start": "step",
+ "made": "2026-11-28",
+ "rates": {
+  "60": {
+   "runs": 3,
+   "frames": 44829,
+   "refresh_frames": 44829,
+   "refreshes": {
+    "1 or less": 538,
+    "2": 37278,
+    "3": 7012,
+    "4 or more": 1
+   },
+   "causes": {
+    "App Deadline Missed": 0,
+    "SurfaceFlinger CPU Deadline Missed": 0,
+    "SurfaceFlinger GPU Deadline Missed": 0,
+    "Display HAL": 0,
+    "Prediction Error": 0,
+    "ModeChange in progress": 0,
+    "Dropped Frame": 0,
+    "Unknown": 0
+   },
+   "misses": 0,
+   "buffer_stuffing": 0,
+   "gpu_composition": 0,
+   "gpu_frames": 0,
+   "latched_unsignaled": null,
+   "most": {
+    "late_share": 0.0,
+    "three_refresh_share": 0.17410005293806247,
+    "unnamed_share": 0.0
+   },
+   "runs_rows": [
+    {
+     "late_share": 0.0,
+     "three_refresh_share": 0.1646076568015205,
+     "unnamed_share": 0.0,
+     "refreshes_mean": 2.146,
+     "events_per_minute": 1.477,
+     "jumps_per_minute": 0.0
+    },
+    {
+     "late_share": 0.0,
+     "three_refresh_share": 0.17410005293806247,
+     "unnamed_share": 0.0,
+     "refreshes_mean": 2.1528,
+     "events_per_minute": 1.68,
+     "jumps_per_minute": 0.0
+    },
+    {
+     "late_share": 0.0,
+     "three_refresh_share": 0.13059726393059726,
+     "unnamed_share": 0.0,
+     "refreshes_mean": 2.1074,
+     "events_per_minute": 1.694,
+     "jumps_per_minute": 0.0
+    }
+   ],
+   "late_share": 0.0,
+   "three_refresh_share": 0.1564389123112271,
+   "unnamed_share": 0.0,
+   "bounds": {
+    "late_share": 0.0,
+    "three_refresh_share": 0.20811044580898572,
+    "unnamed_share": 0.0,
+    "refreshes_mean": 2.1982,
+    "events_per_minute": 1.8969999999999998,
+    "jumps_per_minute": 0.0
+   }
+  },
+  "120": {
+   "runs": 3,
+   "frames": 87341,
+   "refresh_frames": 87341,
+   "refreshes": {
+    "1 or less": 16,
+    "2": 835,
+    "3": 36918,
+    "4 or more": 49572
+   },
+   "causes": {
+    "App Deadline Missed": 3,
+    "SurfaceFlinger CPU Deadline Missed": 0,
+    "SurfaceFlinger GPU Deadline Missed": 0,
+    "Display HAL": 0,
+    "Prediction Error": 0,
+    "ModeChange in progress": 0,
+    "Dropped Frame": 0,
+    "Unknown": 23276
+   },
+   "misses": 23279,
+   "buffer_stuffing": 0,
+   "gpu_composition": 0,
+   "gpu_frames": 0,
+   "latched_unsignaled": null,
+   "most": {
+    "late_share": 0.341361363404429,
+    "three_refresh_share": 0.9982730597318163,
+    "unnamed_share": 0.3413273463278566
+   },
+   "runs_rows": [
+    {
+     "late_share": 0.20009151062931155,
+     "three_refresh_share": 0.9779670561734478,
+     "unnamed_share": 0.2000563142334225,
+     "refreshes_mean": 3.4709,
+     "events_per_minute": 239.678,
+     "jumps_per_minute": 88.302
+    },
+    {
+     "late_share": 0.341361363404429,
+     "three_refresh_share": 0.9940810286763956,
+     "unnamed_share": 0.3413273463278566,
+     "refreshes_mean": 3.5826,
+     "events_per_minute": 220.354,
+     "jumps_per_minute": 105.262
+    },
+    {
+     "late_share": 0.25595963700392793,
+     "three_refresh_share": 0.9982730597318163,
+     "unnamed_share": 0.25592577543004197,
+     "refreshes_mean": 3.5404,
+     "events_per_minute": 197.919,
+     "jumps_per_minute": 81.369
+    }
+   ],
+   "late_share": 0.2665300374394614,
+   "three_refresh_share": 0.9902565805291902,
+   "unnamed_share": 0.26649568930971707,
+   "bounds": {
+    "late_share": 0.3972294897790454,
+    "three_refresh_share": 1.0143870322347641,
+    "unnamed_share": 0.39719680752447606,
+    "refreshes_mean": 3.6942999999999997,
+    "events_per_minute": 262.113,
+    "jumps_per_minute": 112.19500000000001
+   }
+  }
+ }
+}
