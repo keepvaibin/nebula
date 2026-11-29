@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-29 12:45. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 13:02. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 54 of 164 (33%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -301,7 +301,7 @@ No tool was mended.
 - 2026-11-29 G10.11: Far drawing stays as it is (an object out of the level's running distance is drawn stopped while the camera sees it); the A/B switch far-hidden lost and is not merged. The curve cut (refined triangles of curved surfaces only where they change the outline by half a pixel, commit d51eb6d94 on native/G10.11-with-curve-cut) and the budget tie (3bcfe1a1d) move to G10.15, behind its fade (because hiding far objects as the console did made the tablet's 60 Hz pacing worse (A-001: refreshes mean 2.67 against 2.35) and brings back the pop-in. The curve cut changed 878 of the landing's 1100 PC pictures: far off, the plain mesh's shading differs from the refined one's as well as its outline, so a mesh crossing the line changes between two pictures; G10.15's fade and pop-in check cover it (the planner's choice of 11-29 about 06:50))
 - 2026-11-29 G10.11: G10.11 lands as the GPU cost cut it proves; the after-load bar (two refreshes at 60 Hz after a stage load) moves to G10.14, whose quarantined row owns it (because after the cuts the tablet still shows three refreshes for 35-39 % of frames in every 80 s run: the pictures are late only in the window after the stage load (GPU 12-14 ms at 220-240 MHz), then the depth holds at three while the play needs it reads stay above two refreshes (39-47 ms), falling to 29-31 ms once it steps down (t60_cut, t60_flat, t60_d11b); the planner's order of 11-29 about 06:00)
 
-## Checks changed during the run (147)
+## Checks changed during the run (153)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -450,6 +450,12 @@ No tool was mended.
 - 2026-11-29 G10.13 added tools/gate/tests/plan_names_test.py: the names of G3.7 are read as sanitizer/tour, soak/long and speed/anchor, no longer with stress first; stress is now asked of G10.13 (allowed by the planner's answer of 11-29 (about 00:30) to G10.11's interim report, item 1: the load part of G3.7, with its stress check, becomes the step G10.13 (commit 99cfc33a1), docs/plan/native/05-NATIVE-LANE-G.md)
 - 2026-11-29 G10.13 added docs/plan/native/step-checks.tsv: G3.7's line stress is moved to G10.13; G3.7's lines sanitizer/tour and soak/long are kept and now read proof 2, not proof 3 (allowed by the planner's answer of 11-29 (about 00:30) to G10.11's interim report, item 1: the load part of G3.7 becomes the step G10.13 (commit 99cfc33a1), docs/plan/native/05-NATIVE-LANE-G.md)
 - 2026-11-29 M-030 tools/measure/quiet.py: a copy of the game whose every thread the system shows suspended no longer counts as a busy machine; a running one and every build tool count as before (allowed by sheet M-030, 'What it must do' 3; docs/plan/04-GATE-AND-MAIN.md section 14)
+- 2026-11-29 M-032 tools/gate/scope.py: a section's check runs the full tour, debug layers and speed measures only for render or game code; pace/tablet is left out of a batch without Android, render or pacing code (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 M-032 tools/gate/tests/gate_pictures_set_test.py: a section's check of documents is expected at the landing level with no game check, no longer at the main level with the whole set (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 M-032 tools/gate/tests/landing_test.py: the section check that runs the whole set is now of a game file, no longer of a document (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 M-032 tools/gate/icarus.py: the lane runs beside the main gate, which no longer waits for it before its checks and stops its run when it failed; harness/self runs on this PC unless an earlier proof is filed (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 M-032 tools/gate/gate.py: a move in the day starts no long run and a long run's part takes gate.lock only from 01:00 to 06:45, so main is checked by the long run at night only (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 M-032 docs/plan/native/AGENT.md: an A/B asks 3 alternated runs a side, not the cards' 5, and only speed or pacing steps run one (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
 
 ## Tool faults
 
