@@ -123,6 +123,14 @@ final class Harness {
         return run != null && ("," + diagnostics(new File(folder(activity, run), "diagnostics.txt")) + ",").contains("," + name + ",");
     }
 
+    /** The overlay probe (OverlayProbe) when this harness run's --diagnostics names overlay-probe. */
+    static void probe(Activity activity, TouchControlsView controls, android.view.SurfaceView surface) {
+        final String run = run(activity);
+        if (run != null && diagnosing(activity, "overlay-probe")) {
+            new OverlayProbe(activity, controls, surface, folder(activity, run)).start();
+        }
+    }
+
     /** diagnostics.txt's one line of names ("timeline,frame-times"), or "" without the file. */
     private static String diagnostics(File file) {
         if (!file.isFile()) {

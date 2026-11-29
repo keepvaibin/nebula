@@ -1,0 +1,26 @@
+{
+  "harness": 1,
+  "name": "overlay-120",
+  "about": "The touch controls' probe at 120 pictures a second (G10.12, test builds' OverlayProbe): in the Good Egg the window takes every aspect and three smaller sizes, upright too; at each the controls' places are logged for a screen capture over one flat colour, and every control is touched, with one finger and three. The probe's lines are in probe.txt.",
+  "time": "real",
+  "visible": true,
+  "settings": [
+    "GALAXY_MAX_FPS=120",
+    "GALAXY_VSYNC_INTERVAL=1"
+  ],
+  "diagnostics": [
+    "overlay-probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 480,
+  "steps": [
+    {
+      "at": 13200,
+      "end": true
+    }
+  ],
+  "expect": []
+}
