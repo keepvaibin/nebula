@@ -135,9 +135,11 @@ final class OverlayProbe extends Thread {
     }
 
     private void probeShape(int[] s) {
+        // The screen's whole area as it is turned now (the largest window), not the window's present size: each shape is
+        // made from the screen, not from the shape before (B-004: 4:3 came out 2100x1575 after 16:9, 1280x720 as 1280x394).
         final int[] whole = onUi(() -> {
-            final View decor = activity.getWindow().getDecorView();
-            return new int[] {decor.getWidth(), decor.getHeight()};
+            final android.graphics.Rect bounds = activity.getWindowManager().getMaximumWindowMetrics().getBounds();
+            return new int[] {bounds.width(), bounds.height()};
         });
         int width = whole[0], height = whole[1];
         if (s[3] == 1) {

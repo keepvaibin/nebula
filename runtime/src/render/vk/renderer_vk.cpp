@@ -889,6 +889,20 @@ bool RendererVk::create_swapchain() {
     }
     vk::check(caps_result, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     VkExtent2D extent = caps.currentExtent;
+#if defined(__ANDROID__)
+    // Android's surface answers with the size it learnt at its last queued picture (the Surface keeps the default buffer
+    // size the queue gave back then), so right after a resize it is one size behind; a window's own surface (one layer,
+    // G10.12) shows a picture of the old size unscaled, cropped or short, until the next resize. The size the system gave
+    // the window (surfaceChanged, through SDL's size event: window_width_) is the size to make; both are in the window's
+    // own orientation, which the transform below turns. B-004 on the tablet: swap chains of 2800x1752 under a 2800x1575
+    // window, one step behind at every size.
+    if (window_width_ != 0u && window_height_ != 0u && extent.width != UINT32_MAX &&
+        (extent.width != window_width_ || extent.height != window_height_)) {
+        std::fprintf(stderr, "[vulkan] the surface reports %ux%u, the window is %ux%u: the window's size is made\n", extent.width,
+                     extent.height, window_width_, window_height_);
+        extent = {window_width_, window_height_};
+    }
+#endif
     if (extent.width == UINT32_MAX) {
         // The surface sets no size (Wayland): the window's last size, else the one it had when it was made.
         const vk::Extent2 chosen = vk::swapchain_extent({extent.width, extent.height}, {window_width_, window_height_},
@@ -1489,6 +1503,11 @@ void RendererVk::release_surface() noexcept {
     vkDestroySurfaceKHR(context.instance(), surface_, nullptr);
     surface_ = VK_NULL_HANDLE;
     host_window::surface_overdue.store(false, std::memory_order_release);  // nothing of this surface is presented now
+#if defined(__ANDROID__)
+    // The next surface reports its own size when it connects; the window's size is taken again from its next size event.
+    window_width_ = 0u;
+    window_height_ = 0u;
+#endif
     std::fprintf(stderr, "[vulkan] window surface released\n");
 }
 
