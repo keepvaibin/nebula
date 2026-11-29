@@ -485,9 +485,11 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     VkClearValue values[3]{};  // an aux target clears to zero
     // The frame's own depth (not a target's, not a motion pass's attachments).
     const bool frame_depth = aux == 0u && !target_pass_active_;
+    pass_took_held_depth_ = false;
     if (frame_depth && depth_clear_held_ && depth_clear_held_image_ == static_cast<const void*>(scene_.depth.get())) {
         // The held late clear: a pass clearing the depth itself replaces it; one that loads the depth clears it instead.
         depth_clear_held_ = false;
+        pass_took_held_depth_ = true;
         if (clear == nullptr && clear_depth == 0u) {
             const SceneClearValues held = make_scene_clear_values(depth_clear_held_rgba_, 0u);
             const auto& passes = discard_color ? draw_layout_.discard_depth_clear_passes : draw_layout_.depth_clear_passes;
@@ -584,6 +586,9 @@ void RendererVk::end_scene_pass(const char* caller) {
     if (!scene_pass_open_) {
         return;
     }
+    // An unstored depth that began cleared by the held clear stays that clear for the next opening.
+    depth_clear_held_ |= pass_took_held_depth_ && (held_pass_.open ? !scene_depth_needed_ : pass_depth_unstored_);
+    pass_took_held_depth_ = false;
     pass_depth_unstored_ = false;
     if (held_pass_.open) {
         scene_pass_closed_by_ = caller;
@@ -732,7 +737,11 @@ void RendererVk::clear_scene(std::uint32_t clear_rgba,
     const bool whole = rect.offset.x == 0 && rect.offset.y == 0 && rect.extent.width == static_cast<std::uint32_t>(scene_w) &&
                        rect.extent.height == static_cast<std::uint32_t>(scene_h);
     const bool every_channel = color_enable && (alpha_enable || !has_alpha);
-    if (!scene_pass_open_ && every_channel && depth_enable && whole) {
+    // A depth clear held back for this depth (defer_scene_depth_clear) is made by the same opening: the pass begins with
+    // both cleared, which a tiled GPU does for nothing, where the colour alone would be a drawn clear.
+    const bool held_depth = !scene_pass_open_ && !target_pass_active_ && depth_clear_held_ &&
+                            depth_clear_held_image_ == static_cast<const void*>(scene_.depth.get());
+    if (!scene_pass_open_ && every_channel && (depth_enable || held_depth) && whole) {
         begin_scene_pass(&clear);
         return;
     }
