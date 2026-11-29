@@ -23,7 +23,20 @@ void transition(VkCommandBuffer commands, vk::Texture& texture, VkImageLayout to
     texture.layout = to;
 }
 
+std::atomic<std::uint64_t> g_uploads{0};
+std::atomic<std::uint64_t> g_upload_texels{0};
+
 }  // namespace
+
+// renderer_vk.h: [present-stats]' counts.
+std::uint64_t vk_texture_uploads() noexcept;
+std::uint64_t vk_texture_upload_texels() noexcept;
+std::uint64_t vk_texture_uploads() noexcept {
+    return g_uploads.load(std::memory_order_relaxed);
+}
+std::uint64_t vk_texture_upload_texels() noexcept {
+    return g_upload_texels.load(std::memory_order_relaxed);
+}
 
 namespace {
 
@@ -352,6 +365,8 @@ bool TextureBackend::poolable(vk::Texture* texture, std::uint32_t& width, std::u
 void TextureBackend::record_upload(vk::Texture* texture, bool reused, const UploadChunk& staging,
                                    std::uint64_t offset, std::uint32_t width, std::uint32_t height, unsigned levels,
                                    const std::uint64_t* offsets, const std::uint32_t* pitches) {
+    g_uploads.fetch_add(1u, std::memory_order_relaxed);
+    g_upload_texels.fetch_add(std::uint64_t{width} * height, std::memory_order_relaxed);
     // A reused pooled texture was last sampled; a new one has no contents to keep.
     if (!reused) {
         texture->layout = VK_IMAGE_LAYOUT_UNDEFINED;

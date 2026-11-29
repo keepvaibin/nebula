@@ -2176,6 +2176,30 @@ std::int64_t present_step_ns(const RenderConfig& cfg, double refresh_hz) {
     return std::max<std::int64_t>(1, std::llround(1e9 / rate));
 }
 
+// --diagnostics present-records (G10.5m's trace of pictures never shown): one line for each timed present, "P id desired
+// slot called step", and one for each past timing read back, "R id desired actual earliest margin", after a "Q count
+// newest-id" line for each read; nanoseconds of CLOCK_MONOTONIC (SurfaceFlinger's --latency clock). Render thread only;
+// opened at the first present, flushed at each [present-timing] line. Null when off or not opened.
+std::FILE* g_present_records = nullptr;
+bool g_present_records_tried = false;
+
+std::FILE* present_records() {
+    if (!g_present_records_tried) {
+        g_present_records_tried = true;
+        if (::galaxy::diagnosing(::galaxy::kDiagnosePresentRecords)) {
+            const std::filesystem::path folder = ::galaxy::nebula_diagnostics_directory();
+            if (!folder.empty()) {
+                const std::filesystem::path path =
+                    folder / ("present-records-" + std::to_string(::galaxy::current_process_id()) + ".txt");
+                g_present_records = std::fopen(path.string().c_str(), "w");
+                std::fprintf(stderr, "[present-records] %s: %s\n", path.string().c_str(),
+                             g_present_records != nullptr ? "open" : "not opened");
+            }
+        }
+    }
+    return g_present_records;
+}
+
 }  // namespace
 
 bool RendererVk::present_timing_open() const noexcept {
@@ -2393,6 +2417,11 @@ void RendererVk::present_swapchain_image() {
         timing.reference[at] = timing.slots.reference();
         timing.requested_id[at] = present_time.presentID;
         timing.requested_period[at] = step;
+        if (std::FILE* records = present_records()) {
+            std::fprintf(records, "P %u %llu %lld %lld %lld\n", present_time.presentID,
+                         static_cast<unsigned long long>(present_time.desiredPresentTime), static_cast<long long>(slot),
+                         static_cast<long long>(now), static_cast<long long>(step));
+        }
         if (::galaxy::diagnosing(::galaxy::kDiagnoseQueueTwo | ::galaxy::kDiagnoseQueuePast)) {
             bound_present_queue(present_time.presentID, vsync);
         }
@@ -2702,8 +2731,19 @@ void RendererVk::report_present_timing() {
         timing.quiet_seen = quiet;
         timing.slots.quiet(galaxy::qpc_to_ns(quiet));
     }
+    std::FILE* const records = present_records();
+    if (records != nullptr) {
+        std::fprintf(records, "Q %u %u\n", count, timing.next_id);
+    }
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto actual = static_cast<std::int64_t>(past[i].actualPresentTime);
+        if (records != nullptr) {
+            std::fprintf(records, "R %u %llu %llu %llu %llu\n", past[i].presentID,
+                         static_cast<unsigned long long>(past[i].desiredPresentTime),
+                         static_cast<unsigned long long>(past[i].actualPresentTime),
+                         static_cast<unsigned long long>(past[i].earliestPresentTime),
+                         static_cast<unsigned long long>(past[i].presentMargin));
+        }
         timing.reported_id = std::max(timing.reported_id, past[i].presentID);
         if (!swapchain_.timed) {  // present timing's reports, where it is there, are the recorder's
             // The display clock's refresh (the vsync the presents are placed on, read again at a mode change) before the
@@ -2747,6 +2787,9 @@ void RendererVk::report_present_timing() {
         timing.last_actual = actual;
         ++timing.frames;
         if (timing.report.due()) {
+            if (records != nullptr) {
+                std::fflush(records);
+            }
             std::fprintf(stderr, "[present-timing] %u frames: %u shown at their requested slot, %u late, %u without one "
                          "(unmatched); %u at the target interval; actual-hz %.2f, interval-max %.2f ms, duplicate-times %u; "
                          "late(available/delayed)=%u/%u margin %.2f ms (driver refresh %.2f, display %.2f ms); "
@@ -2874,6 +2917,14 @@ void RendererVk::report_present_stats() {
                 << ",cs:" << st[3] / profiled;
         stats_sum_.fill(0.0);
     }
+    // The window's pipelines made and texture uploads (G10.5m's trace of the GPU after a stage load).
+    static std::uint64_t pipelines_start = 0, uploads_start = 0, texels_start = 0;
+    const std::uint64_t pipelines = vk_pipelines_made(), uploads = vk_texture_uploads(), texels = vk_texture_upload_texels();
+    message << " pipelines-made=" << pipelines - pipelines_start << " uploads=" << uploads - uploads_start
+            << " upload-mtexels=" << static_cast<double>(texels - texels_start) / 1e6;
+    pipelines_start = pipelines;
+    uploads_start = uploads;
+    texels_start = texels;
     message << " api=vulkan\n";
     std::cerr << message.str();
     new_pictures_start = progress.new_pictures_shown;
