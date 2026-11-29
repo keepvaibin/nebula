@@ -289,6 +289,32 @@ final class TouchControlsView extends View {
         invalidate();
     }
 
+    // The test driver's overlay probe (OverlayProbe, test builds, G10.12): while set, what the fingers hold is kept here
+    // ({buttons, stick x, stick y}) and drawn, but not given to the game, so touching every control changes nothing in play.
+    float[] probe;
+
+    /** Each control's place in the view, {x, y, radius} each: the buttons in their order (buttonBit), the D-pad, the stick at rest. */
+    float[] places() {
+        final float[] out = new float[(buttons.size() + 2) * 3];
+        for (int i = 0; i < buttons.size(); ++i) {
+            out[i * 3] = buttons.get(i).x;
+            out[i * 3 + 1] = buttons.get(i).y;
+            out[i * 3 + 2] = buttons.get(i).radius;
+        }
+        final int d = buttons.size() * 3;
+        out[d] = dpadX;
+        out[d + 1] = dpadY;
+        out[d + 2] = dpadRadius;
+        out[d + 3] = stickRestX;
+        out[d + 4] = stickRestY;
+        out[d + 5] = stickRadius;
+        return out;
+    }
+
+    int buttonBit(int index) {
+        return buttons.get(index).bit;
+    }
+
     // Drawn into the game's frame, a change is drawn once at the next frame of the view's thread, however many came before.
     @Override
     public void invalidate() {
@@ -882,6 +908,18 @@ final class TouchControlsView extends View {
     }
 
     private void publish(int bits, float sx, float sy) {
+        if (probe != null) {
+            probe[0] = bits;
+            probe[1] = sx;
+            probe[2] = sy;
+            if (bits != heldButtons || sx != stickX || sy != stickY) {
+                heldButtons = bits;
+                stickX = sx;
+                stickY = sy;
+                invalidate();
+            }
+            return;
+        }
         final int pressed = bits & ~heldButtons;
         if (pressed != 0 && haptics) {
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
