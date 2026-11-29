@@ -100,13 +100,11 @@ int main() {
                  "the bit past 32 is kept whole");
     ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseVoteDefault | kDiagnoseVoteAlways | kDiagnoseVoteLate)) == 0u,
                  "no vote variant is on by default");
-    // G10.9's sustained-performance variant and its planted battery-ignored fault.
-    ok &= expect(parses("sustained-performance", kDiagnoseSustained) && parses("battery-ignored", kDiagnoseBatteryIgnored) &&
-                     parses("sustained-performance,battery-ignored", kDiagnoseSustained | kDiagnoseBatteryIgnored),
-                 "the sustained clocks and the planted battery fault have their names");
-    ok &= expect(refuses("sustained", "sustained"), "a prefix of sustained-performance is not a name");
-    ok &= expect((LaunchArgs{}.diagnostics & (kDiagnoseSustained | kDiagnoseBatteryIgnored)) == 0u,
-                 "neither is on by default");
+    // G10.9's planted battery-ignored fault; the sustained-performance switch is deleted (G10.5m).
+    ok &= expect(parses("battery-ignored", kDiagnoseBatteryIgnored) && parses("battery-ignored,frames", kDiagnoseBatteryIgnored | kDiagnoseFrames),
+                 "the planted battery fault has its name");
+    ok &= expect(refuses("sustained-performance", "sustained-performance"), "the deleted switch is no name");
+    ok &= expect((LaunchArgs{}.diagnostics & kDiagnoseBatteryIgnored) == 0u, "it is not on by default");
     ok &= expect(parses("constants-watch", kDiagnoseConstantsWatch), "the constants watch has its name");
     ok &= expect(parses("slot-spin", kDiagnoseSlotSpin), "the slot spin has its name");
     std::cout << (ok ? "launch args tests passed\n" : "launch args tests failed\n");

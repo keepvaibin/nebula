@@ -443,18 +443,6 @@ std::int64_t g_vote_late_until = 0;
     return now < g_vote_late_until;
 }
 
-// --diagnostics sustained-performance (G10.9's variant, G10.5m's A/B; not a setting): the activity asks the window for
-// sustained-performance clocks where the device reports support (GameActivity.sustainedPerformance, which logs the
-// answer). Once, at the first pump.
-void ask_sustained_performance() {
-    static bool asked = false;
-    if (asked || !galaxy::diagnosing(galaxy::kDiagnoseSustained)) {
-        return;
-    }
-    asked = true;
-    call_activity("sustainedPerformance");
-}
-
 // The frame-rate setting as the display's, whenever it changes: the surface's vote, and the activity's display mode
 // (GameActivity.displayRateChanged). Once a pump; while the surface is away the change waits for it.
 void sync_display_rate() {
@@ -1524,7 +1512,6 @@ void pump_events(int timeout_ms) noexcept {
     const std::int64_t wait_start = galaxy::render::vk::thread_cpu_ns();
 #if defined(__ANDROID__)
     sync_display_rate();
-    ask_sustained_performance();
     // SDL's timed event wait polls without sleeping on Android, keeping a core busy: the events are pumped here and
     // the thread blocks between pumps until an event is pushed or a request left (g_pump_wake, P-281), `timeout_ms` at
     // most (what only a pump reads: sensors, pads SDL polls). A wake from before this look is dropped: the look sees
