@@ -1267,6 +1267,17 @@ private:
     std::array<double, 4> stats_sum_{};
     std::array<std::array<GpuPass, kGpuPassSlots>, kFramesInFlight> pass_marks_{};
     std::array<unsigned, kFramesInFlight> pass_mark_count_{};
+    // gpu-passes: each mark's name (the opener a scene target pass was begun by, else the pass's log name), and the GPU
+    // time by name over the [vk-gpu] report's window ([vk-pass-split]): the scene target's passes apart, never split.
+    struct PassSplit {
+        const char* name;
+        double ms;
+        unsigned count;
+    };
+    std::array<std::array<const char*, kGpuPassSlots>, kFramesInFlight> pass_labels_{};
+    const char* next_mark_label_ = nullptr;
+    std::vector<PassSplit> pass_split_;
+    unsigned pass_split_frames_ = 0u;
     GpuPass current_pass_ = GpuPass::Scene;
     bool pass_recording_ = false;  // between begin_frame and end_frame
     // The settings page's timing: asked for by gpu_timing_wanted_ (every frame is profiled while it is); the page's

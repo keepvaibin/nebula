@@ -556,6 +556,10 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
                                              top + static_cast<std::int32_t>(view.scissor[3]), map);
     entry.empty = rect.empty() || !scaled.valid();
     entry.scissor = gpu::rect(rect.left, rect.top, rect.right, rect.bottom);
+    // --diagnostics scene-pixels-off: a perspective view's draws keep their vertices and lose their pixels (one pixel left).
+    if (view.orthographic == 0u && !entry.empty && ::galaxy::diagnosing(::galaxy::kDiagnoseScenePixelsOff)) {
+        entry.scissor = gpu::rect(rect.left, rect.top, rect.left + 1, rect.top + 1);
+    }
 
     const UploadRing::Allocation out = renderer_.constant_ring().allocate(sizeof(core::ViewRows), 256u);
     core::ViewRows rows{};
