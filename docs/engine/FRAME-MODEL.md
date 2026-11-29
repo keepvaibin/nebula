@@ -1569,7 +1569,11 @@ file 00 4.3 holds on the PC and the tablet.
      the mode less mode² / 3600 (:175-179).
 5. What is measured. The pacing recorder is on in every run on every renderer and writes the `[pace]` measures of
    file 00 4.3 every ten seconds (`pacing_recorder.h:4-24`). The timeline is Windows only (I-012). A pointer's
-   latency from its sample to its picture is counted (`render_core.cpp:476-487`).
+   latency from its sample to its picture is counted (`render_core.cpp:476-487`). Of the missed refreshes,
+   `missed_still` counts those while the screen held one picture (`list_still.h`: during a closed wipe or a scene load,
+   the late picture, the one before it and every picture between them from lists that draw the same, with no image
+   written again, no movie frame, no pipeline newly made and no draw by a program of its own); a miss while the picture
+   changes is counted as before, and `tools/gate/pace.py` reads `missed` without `missed_still`.
 6. Waits. A wait to a slot sleeps and then spins the last margin, which follows the timer's lateness between 100 µs
    and 2 ms (`precise_wait.h:38-50`, :72-86); M4 measured the render thread at 163 ms of CPU a second at 120 pictures
    a second on the PC, and it has not been measured on a phone. With VSync off and a cap, `PresentPacer` sleeps up to

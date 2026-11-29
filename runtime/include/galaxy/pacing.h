@@ -26,6 +26,10 @@ struct Picture {
     // Shown across a load, a scene change or a mode change: drawn while a closed wipe covered the screen, the first present
     // of a new swap chain, or the first shown at another refresh period. Its change of animation offset is no jump.
     bool seam = false;
+    // The run of the same picture it belongs to (render/list_still.h, G10.13): pictures with the same number other than 0
+    // show the same; 0 a moving picture, or not known. A refresh missed while the screen held one run shows nothing to a
+    // player.
+    std::uint64_t still_run = 0;
 };
 
 // One frame thread's processor time spent working in a window, in nanoseconds (perf_hint.h: from its mark of work to its mark of
@@ -60,6 +64,10 @@ struct Summary {
     // they were due at (the one before's display moment + the refreshes asked): the call was in time, so the refresh was
     // missed by the system (its compositor, another program), as far as the call's time can tell. The rest are the game's.
     std::uint64_t missed_system = 0;
+    // Of missed_refreshes, not the system's, those whose late picture, the one held before it and every picture presented
+    // between them are of one still run (Picture::still_run): the screen did not change, so no player saw them (G10.13;
+    // tools/gate/pace.py counts missed without them).
+    std::uint64_t missed_still = 0;
     // Jumps (brief AD bar 2): two pictures shown one after the other whose (display moment - content moment) differ by more
     // than 1 ms, neither of them a seam (Picture::seam). The first displayed picture of a window is compared with the last
     // of the window before (Window::next). jump_max_us: the largest such change, seams left out, in microseconds.

@@ -64,6 +64,7 @@ struct DisplayTexture {
     std::uint64_t frame_stamp = 0;  // frame index of the last copy into it
     PointerResponseStamp pointer_response{};
     bool prerecorded_movie{};
+    std::uint64_t still_run = 0;  // its list's run of the same picture (list_still.h); 0 none
     std::uint64_t picture_number = 0;  // monotonically published copy order
     // Render thread only: the serial last counted as presented, so each copy's first presentation counts once.
     mutable std::uint64_t last_shown_number =
