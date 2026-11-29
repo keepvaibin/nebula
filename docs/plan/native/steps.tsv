@@ -44,7 +44,7 @@ order	step	package	title	package_needs	card_file	state	commit
 43	G10.5	G10	The depth rule from ready time, stepping back down by trying	S0.2	05-NATIVE-LANE-G.md	landed	711bf652f
 44	G10.6	G10	The arbiter acts before a miss: ready-time percentile and thermal forecast	S0.2	05-NATIVE-LANE-G.md	open	
 45	G10.7	G10	Image count and queue bound, where G10.2 shows buffer stuffing	S0.2	05-NATIVE-LANE-G.md	open	
-46	G10.8	G10	The frame-rate vote at 60 Hz	S0.2	05-NATIVE-LANE-G.md	open	
+46	G10.8	G10	The frame-rate vote at 60 Hz	S0.2	05-NATIVE-LANE-G.md	landed	d4b84e276
 47	G10.9	G10	Game Mode, sustained performance, and the weak-device heat tests	S0.2	05-NATIVE-LANE-G.md	open	
 48	G10.5m	G10	The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B	S0.2	05-NATIVE-LANE-G.md	open	
 49	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
