@@ -1105,7 +1105,13 @@ SchedulePicture FrameSchedule::next(std::int64_t now, bool flush) {
         if (sequence_.lead > 0.0 && slot_period_ > 0) {
             reference = first_tick_from(slot, slot_period_, reference);
         }
-        if (flush || !sequence_.active || t_at(slot, reference, sequence_.lead) > 1e-3) {
+        // A playing sequence with no generated pictures shows nothing before its frame: replaced at its slot it is never
+        // seen. Its frame shows first, and the waiting one begins at the next slot. Replaced, a slot clock on the frames'
+        // own anchor (begin_waiting) whose ticks fall after the next list's reference replaced every sequence unseen
+        // while the game went on (G10.5m: 2.5 s with no picture at 120 Hz, the cadence guard at no in-between pictures,
+        // 150 of 155 sequences superseded; the [schedule] line showed t 1.16 to 1.21 of a sequence never shown).
+        const bool frame_unseen = sequence_.active && sequence_.generated == 0u;
+        if (flush || !sequence_.active || (!frame_unseen && t_at(slot, reference, sequence_.lead) > 1e-3)) {
             picture.kind = SchedulePicture::Kind::Begin;
             picture.slot = slot;
             picture.flush = flush;
