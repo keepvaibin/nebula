@@ -50,12 +50,14 @@ int main() {
         every |= entry.what;
     }
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
-    ok &= expect(every == (kDiagnoseOverlayProbe << 1u) - 1u, "every diagnostic has a name");
+    // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
+    // line is every == (kDiagnoseOverlayProbe << 1u) - 1u.
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseOverlayProbe << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.
     ok &= expect(parses("sf-window-above,present-plain,vote-fixed", kDiagnoseWindowAbove | kDiagnosePresentPlain | kDiagnoseVoteFixed) &&
-                     kDiagnoseWindowAbove == (std::uint64_t{1} << 38u) &&
+                     kDiagnoseWindowAbove == (std::uint64_t{1} << 42u) &&
                      (LaunchArgs{}.diagnostics & (kDiagnoseWindowAbove | kDiagnosePresentPlain | kDiagnoseVoteFixed)) == 0u,
                  "the SurfaceFlinger variants have their names and are off by default");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
