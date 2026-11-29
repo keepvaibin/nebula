@@ -252,6 +252,10 @@ private:
     std::vector<core::TextureLists::Place> released_lists_;
     void give_up_released_lists();
     void walk_frame(ListEntry& entry, const core::WalkTime& time, bool present);
+    // G10.13's pre-roll (--diagnostics load-pre-roll): a scene's first list after a load, drawn unseen while the screen is
+    // covered (render_core.cpp).
+    void pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk);
+    bool scene_listed_ = false;  // the list before drew a 3-D scene
     void scan_list(core::ListData& now);
     void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);

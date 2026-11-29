@@ -475,11 +475,15 @@ bool wait_display_frame(std::int64_t period_ns, std::int64_t& last_ns, bool in_b
     std::int64_t target = 0;
     std::int64_t frame_period = 0;
     std::int64_t dropped = 0;
-    if (!grid.next_slot(period_ns, last_ns, now_ns(), in_between, galaxy::render::g_variable_refresh.load(std::memory_order_relaxed), target, frame_period, &dropped)) {
+    // A covered screen drops a step's lateness rather than running it back to back (FrameDue::catch_up_limit, G10.13);
+    // only a drop beyond the quarter second, or one in play, is told.
+    const bool covered = galaxy::render::lead_covered() == 1;
+    if (!grid.next_slot(period_ns, last_ns, now_ns(), in_between, galaxy::render::g_variable_refresh.load(std::memory_order_relaxed), target, frame_period, &dropped,
+                        galaxy::FrameDue::catch_up_limit(covered, period_ns))) {
         g_frame_slot_ns.store(0, std::memory_order_relaxed);
         return false;
     }
-    if (dropped > 0) {
+    if (dropped > 0 && (!covered || dropped > galaxy::FrameDue::kCatchUpNs)) {
         std::fprintf(stderr,
                      "[pacing] the game's steps were %.0f ms behind the display's vsync: those steps are dropped\n",
                      static_cast<double>(dropped) / 1e6);

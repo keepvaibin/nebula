@@ -2246,6 +2246,32 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     renderer_.bind_scene();
 }
 
+// G10.13's pre-roll, an A/B (--diagnostics load-pre-roll): the first list that draws a 3-D scene after one that drew none
+// (a load's black, the title's start), while the screen is still covered or the scene loads, is drawn unseen and
+// unpresented, again and again, for up to half a second (at most kWalks times) before its own picture is drawn and shown.
+// Its draws' first uses (pipelines bound, images and buffers first touched) are paid behind the still picture, and the
+// GPU's clock rises before the scene shows. The game waits for the render thread meanwhile (submit), and the steps it
+// missed under the covered screen are dropped (FrameDue::catch_up_limit): the scene starts from where it was.
+void RenderCore::pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk) {
+    const bool scene = (chunk.list->flags & NEBULA_FRAME_HAS_SCENE) != 0u;
+    const bool first = scene && !scene_listed_;
+    scene_listed_ = scene;
+    if (!first || !galaxy::diagnosing(galaxy::kDiagnoseLoadPreRoll) || lead_covered() != 1 || chunk.black ||
+        chunk.prerecorded_movie || galaxy::bench::running()) {
+        return;
+    }
+    constexpr unsigned kWalks = 60u;
+    const std::int64_t began = galaxy::qpc_now();
+    const std::int64_t most = galaxy::qpc_frequency() / 2;
+    unsigned walks = 0u;
+    while (walks < kWalks && galaxy::qpc_now() - began < most) {
+        walk_frame(entry, core::WalkTime{}, false);
+        ++walks;
+    }
+    std::fprintf(stderr, "[load] pre-roll: the scene's first list drawn %u times unseen in %.1f ms\n", walks,
+                 static_cast<double>(galaxy::qpc_now() - began) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()));
+}
+
 // One frame on the display's clock: `entry` at its time, into a picture. Real frames (t = 1) end what the list writes.
 void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool present) {
     render_pointer_response_ = entry.pointer_response;
@@ -2317,6 +2343,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     }
     ListEntry& entry = list_arrived(chunk);
     const NebulaFrameList& list = *chunk.list;
+    pre_roll_load_end(entry, chunk);
     bool shows = (list.flags & NEBULA_FRAME_HOLD) == 0u;
     if (shows) {
         shows = false;
