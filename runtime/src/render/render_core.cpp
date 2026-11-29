@@ -222,11 +222,12 @@ bool RenderCore::initialize(int w, int h) {
     boot_step("pipelines");
     cap_texture_packs();
 
-    // The first start (no config.ini, and no back end chose for it): a conservative height now, measured in the first 3D scene.
-    // Not in a benchmark (it sets every height itself; bench::start runs before this, with the arguments).
+    // The first start (no config.ini, and no back end chose for it; or --diagnostics first-start): a conservative height
+    // now, measured in the first 3D scene. Not in a benchmark (it sets every height itself; bench::start runs before this,
+    // with the arguments).
     if (const RenderConfig chosen = get_render_config_chosen();
-        render_config_first_start() && chosen.upscaler == 0u && chosen.internal_height == 0u && start_frame.height > 0u &&
-        galaxy::ordinary_start() && !galaxy::bench::running()) {
+        ((render_config_first_start() && galaxy::ordinary_start()) || galaxy::diagnosing(galaxy::kDiagnoseFirstStart)) &&
+        chosen.upscaler == 0u && chosen.internal_height == 0u && start_frame.height > 0u && !galaxy::bench::running()) {
         const bool shared = device_unified_memory();
         calibration_ = {};
         // The picture's size on the window (the renderer's output, which internal_extent scales).
