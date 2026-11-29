@@ -1015,6 +1015,40 @@ void RendererD3D11::flush_draws() {
         }
         std::cout << " | textures " << traced_real << " real, " << traced_null << " null\n";
     };
+    // Diagnostic (NEBULA_D3D11_TINT_DRAWS=1): in a flush of 8 draws or more, draw number n writes only the colour channels of
+    // mask 1 + n % 7 (red, green, blue, then their pairs), without blending, so the picture shows which draw covers which part.
+    static const bool tint = d3d11::env_flag("NEBULA_D3D11_TINT_DRAWS");
+    std::size_t tint_draws = 0u;
+    if (tint) {
+        for (const gpu::DrawOp& scan : pass_ops_) {
+            tint_draws += scan.kind == gpu::DrawOp::Kind::DrawIndexed || scan.kind == gpu::DrawOp::Kind::Draw ? 1u : 0u;
+        }
+    }
+    const auto apply_tint = [&](std::size_t ordinal, UINT count) {
+        if (!tint || tint_draws < 8u) {
+            return;
+        }
+        static d3d11::ComPtr<ID3D11BlendState> states[8];
+        const unsigned mask = 1u + static_cast<unsigned>(ordinal % 7u);
+        if (states[mask] == nullptr) {
+            D3D11_BLEND_DESC desc{};
+            desc.RenderTarget[0].BlendEnable = FALSE;
+            desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+            desc.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+            desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+            desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+            desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            desc.RenderTarget[0].RenderTargetWriteMask = static_cast<UINT8>(mask);
+            device.device()->CreateBlendState(&desc, &states[mask]);
+        }
+        ctx->OMSetBlendState(states[mask].Get(), nullptr, 0xFFFFFFFFu);
+        static int said = 0;
+        if (said++ < 60) {
+            static const char* const kColours[8] = {"", "red", "green", "yellow", "blue", "magenta", "cyan", "white"};
+            std::cout << "[tint] draw " << ordinal << " (" << count << " indices/vertices) shows as " << kColours[mask] << '\n';
+        }
+    };
     for (std::size_t index = 0; index < pass_ops_.size(); ++index) {
         const gpu::DrawOp& op = pass_ops_[index];
         switch (op.kind) {
@@ -1117,11 +1151,13 @@ void RendererD3D11::flush_draws() {
         case gpu::DrawOp::Kind::DrawIndexed:
             ++drawn;
             trace_draw(index, "indexed", op.w[0], op.w[1]);
+            apply_tint(drawn - 1u, op.w[0]);
             ctx->DrawIndexedInstanced(op.w[0], op.w[1], op.w[2], static_cast<INT>(op.w[3]), 0u);
             break;
         case gpu::DrawOp::Kind::Draw:
             ++drawn;
             trace_draw(index, "arrays", op.w[0], op.w[1]);
+            apply_tint(drawn - 1u, op.w[0]);
             ctx->DrawInstanced(op.w[0], op.w[1], op.w[2], 0u);
             break;
         case gpu::DrawOp::Kind::Arrays:
