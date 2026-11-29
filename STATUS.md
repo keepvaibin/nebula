@@ -43,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-28 17:13 | G7.2b | Landing 2b: text boxes hold runs (with P-201) | 8853ff9bf | 0d34ef209 |
 | 2026-11-28 17:13 | G7.2 | Landing 2: the writer and the tag processors on runs, and the text-layout test | 0208b4a74 | 4c008084f |
 | 2026-11-28 15:10 | R3.1 | The cook writes `CBLK` and `CROW`; a load-time check proves them | 08bf224fe | 9bb2e06d6 |
 | 2026-11-28 13:45 | G10.5 | The depth rule from ready time, stepping back down by trying | 711bf652f | c59fe4db4 |
@@ -52,7 +53,6 @@ In work now:
 | 2026-11-27 02:05 | G10.3 | What the platform and the device offer, logged | 4a5719722 | efb4869f6 |
 | 2026-11-26 21:03 | G10.2m | The first FrameTimeline trace, row 1's method, the stored baseline | 91282cc48 | c28f8b737 |
 | 2026-11-26 17:37 | G10.2 | FrameTimeline attribution and the baseline report | d6f15dcd1 | d8d2c6ec8 |
-| 2026-11-26 12:19 | G10.1 | Pacing in the gate: the PC's match run on every landing, the tablet's at 60 and 120 Hz | e687fdc7a | 7ca0d4e54 |
 
 ## Repairs
 
