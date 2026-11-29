@@ -37,6 +37,7 @@
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace galaxy::render {
@@ -109,6 +110,8 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
         info.layers = 1;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         vk::check(vkCreateFramebuffer(device, &info, nullptr, &framebuffer), "scene target framebuffer");
+        const std::string what = "scene target, " + std::to_string(views.size()) + " attachments";
+        vk::Context::get().note_tiles(framebuffer, what.c_str(), width, height);
         return framebuffer;
     };
     const VkImageView single[2] = {color->target_view, depth->target_view};
@@ -1811,6 +1814,8 @@ bool RendererVk::ensure_wide_set(SceneSet& set, VkFormat format) {
     info.height = height;
     info.layers = 1;
     vk::check(vkCreateFramebuffer(device, &info, nullptr, &set.framebuffer), "wide scene framebuffer");
+    vk::Context::get().note_tiles(set.framebuffer, scene_.samples > 1u ? "wide scene, 3 attachments" : "wide scene, 2 attachments",
+                                  width, height);
     run_one_time([&](VkCommandBuffer commands) {
         for (const vk::Texture* target : {color.get(), ms_color.get()}) {
             if (target == nullptr) continue;

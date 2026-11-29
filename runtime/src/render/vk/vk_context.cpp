@@ -35,6 +35,8 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <mutex>
+#include <set>
 #include <string>
 
 #if !defined(_WIN32)
@@ -989,6 +991,18 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             gpu_calibration_ = 2;
         }
     }
+    // --diagnostics gpu-passes (G10.11): a tiler's tiles for each framebuffer (note_tiles), where the driver offers them.
+    VkPhysicalDeviceTilePropertiesFeaturesQCOM tiles{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TILE_PROPERTIES_FEATURES_QCOM};
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) && has_device_extension(physical_, VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &tiles;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        tile_properties_ = tiles.tileProperties == VK_TRUE;
+        if (tile_properties_) {
+            device_extensions.push_back(VK_QCOM_TILE_PROPERTIES_EXTENSION_NAME);
+        }
+        tiles.pNext = nullptr;
+    }
     // A present mode per present (the surface side was enabled on the instance): swapchain maintenance 1 and its feature.
     VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swap_maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
     if (surface_maintenance_) {
@@ -1144,6 +1158,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (pipeline_libraries_) {
         pipeline_library.pNext = const_cast<void*>(device_info.pNext);
         device_info.pNext = &pipeline_library;
+    }
+    if (tile_properties_) {
+        tiles.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &tiles;
     }
     if (timeline_wanted && !core_12) {
         timeline_features.pNext = const_cast<void*>(device_info.pNext);
@@ -2136,6 +2154,37 @@ void Context::release_address(std::uint64_t address) noexcept {
     if (!page) return;
     page->slots[id & (kAddressPageSize - 1u)].store(VK_NULL_HANDLE, std::memory_order_release);
     free_address_ids_.push_back(static_cast<std::uint32_t>(id));
+}
+
+void Context::note_tiles(VkFramebuffer framebuffer, const char* what, std::uint32_t width, std::uint32_t height) const {
+    if (!tile_properties_ || framebuffer == VK_NULL_HANDLE || vkGetFramebufferTilePropertiesQCOM == nullptr) {
+        return;
+    }
+    static std::mutex lock;
+    static std::set<std::string> logged;
+    const std::string key = std::string(what) + " " + std::to_string(width) + "x" + std::to_string(height);
+    {
+        const std::lock_guard guard(lock);
+        if (!logged.insert(key).second) {
+            return;
+        }
+    }
+    std::uint32_t count = 0u;
+    vkGetFramebufferTilePropertiesQCOM(device_, framebuffer, &count, nullptr);
+    std::vector<VkTilePropertiesQCOM> tiles(count, VkTilePropertiesQCOM{VK_STRUCTURE_TYPE_TILE_PROPERTIES_QCOM});
+    if (count != 0u) {
+        vkGetFramebufferTilePropertiesQCOM(device_, framebuffer, &count, tiles.data());
+    }
+    std::string text = "[vk-tiles] " + key + ":";
+    for (std::uint32_t s = 0; s < count; ++s) {
+        const VkTilePropertiesQCOM& t = tiles[s];
+        const std::uint32_t across = t.tileSize.width != 0u ? (width + t.tileSize.width - 1u) / t.tileSize.width : 0u;
+        const std::uint32_t down = t.tileSize.height != 0u ? (height + t.tileSize.height - 1u) / t.tileSize.height : 0u;
+        text += " subpass " + std::to_string(s) + " tile " + std::to_string(t.tileSize.width) + "x" +
+                std::to_string(t.tileSize.height) + " apron " + std::to_string(t.apronSize.width) + "x" +
+                std::to_string(t.apronSize.height) + " = " + std::to_string(across) + "x" + std::to_string(down) + " tiles;";
+    }
+    std::fprintf(stderr, "%s\n", text.c_str());
 }
 
 void Context::set_name(VkObjectType type, std::uint64_t handle, const char* name) const noexcept {
