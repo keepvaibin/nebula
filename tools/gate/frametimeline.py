@@ -15,12 +15,14 @@ device run). After the harness's "frame 0" line: SurfaceFlinger's layer list (`d
 the game's layer (pick_layer); Perfetto starts in the background (`perfetto --background --txt -c - -o TRACE_REMOTE`, the config
 of trace_config on stdin through Device.shell_input) with the FrameTimeline source (android.surfaceflinger.frametimeline) in a
 buffer of its own and an ftrace part (power/cpu_frequency, power/gpu_frequency, sched/sched_switch; atrace gfx and view for the
-test app). While the game runs, `dumpsys SurfaceFlinger --latency <layer>` (128 frames each) every second at 120 Hz, every 2 s at
-60 (the game's [display] refresh-hz line), appended to sf-latency.txt. At the end: the last --latency read, `dumpsys
-SurfaceFlinger --frametimeline -jank` (sf-jank.txt), Perfetto stopped (SIGTERM ends its trace), the wait until its process has
-ended and the trace's size has stood still (wait_written), the trace pulled into the run folder (frametimeline.pftrace) and its
-size checked against the device's. capture.json says what was done and what failed; a capture that fails is never a verdict on the
-game. The shell user may not be allowed every ftrace event: Perfetto leaves out what it may not read, and G10.2m's first trace
+test app). A reading loop of the tablet's own shell starts (loop_script; M-031): `dumpsys SurfaceFlinger --latency <layer>` (the
+last 127 pictures; 1.06 s at 120 Hz) again half a second after each read above 90 Hz, a second after it else, appended to a file on
+the tablet. No read waits for the PC, so a busy PC loses no picture. At the end: the loop is stopped (its run file removed; it
+reads once more) and its file pulled into the run folder (sf-latency.txt), `dumpsys SurfaceFlinger --frametimeline -jank`
+(sf-jank.txt), Perfetto stopped (SIGTERM ends its trace), the wait until its process has ended and the trace's size has stood
+still (wait_written), the trace pulled into the run folder (frametimeline.pftrace) and its size checked against the device's.
+capture.json says what was done and what failed (`latency_loop`: "whole" when the loop read from the capture's start to its stop);
+a capture that fails is never a verdict on the game. The shell user may not be allowed every ftrace event: Perfetto leaves out what it may not read, and G10.2m's first trace
 on the tablet says which. The layer's name (pick_layer) is the bare name of the listing's line in any Android 12 to 16 format.
 
 THE READING (read, `frametimeline.py read RUN_FOLDER`). The trace processor (Perfetto's trace_processor_shell; its path from
@@ -32,7 +34,8 @@ runs it; everything after reads its tables. Then, by the method (--method):
                  start (expected_frame_timeline_slice, the same surface_frame_token); its cause from its jank_type and
                  present_type.
   latency        SurfaceFlinger's --latency history of the layer (desired present, actual present, frame ready; ns,
-                 CLOCK_MONOTONIC): late when shown more than a refresh after the time it asked for (the game asks its slot less
+                 CLOCK_MONOTONIC). A read of a full history that shares no picture with the reads before it came too late: what lay
+                 between was not seen, so the pair of pictures across it is a seam, unmeasured (`lost_reads`, a note). Late when shown more than a refresh after the time it asked for (the game asks its slot less
                  half a vsync, renderer_vk.cpp); its cause from the display frame shown at the same moment (the trace's
                  SurfaceFlinger rows, which exist with or without app rows) and App Deadline Missed when the frame was ready
                  after the time it asked for.
@@ -103,10 +106,18 @@ ROWS = SHARES + ("refreshes_mean", "events_per_minute", "jumps_per_minute")
 # The game's timeline (runtime/include/galaxy/frame_timeline.h): its events and header.
 WALK_BEGIN, STEP_WAIT_END = 29, 32
 FRAME_ZERO = re.compile(r"harness: frame 0 is game frame (\d+)")
-REFRESH_HZ = re.compile(r"\[display\] refresh-hz=(\d+)")
 SETTLE_SECONDS = 60                  # how long the capture waits for Perfetto to write its trace out after SIGTERM
 SETTLED = 3                          # reads of the trace's size, half a second apart, that must agree
 NEVER = 1 << 62                      # --latency's "pending" (INT64_MAX) and anything past it
+# The reading loop on the tablet (M-031, loop_script). Its files: <LOOP_REMOTE>-<token>.sh and .txt; LOOP_RUN holds the token of
+# the one loop that goes on.
+LOOP_REMOTE = "/data/local/tmp/nebula-sf-latency"
+LOOP_RUN = LOOP_REMOTE + ".run"
+LOOP_END = "# end"                   # the last line of a loop that has ended
+LOOP_FAST_PERIOD_NS = 11000000       # a refresh shorter than this (above 90 Hz): the shorter sleep
+LOOP_SLEEPS = (0.5, 1)               # the sleep after a read, above 90 Hz and else: about half of what 127 pictures last
+LOOP_SPARE_SECONDS = 600             # a loop nobody stops (the PC gone) ends this long after the capture's own length
+LOOP_STOP_SECONDS = 15               # how long the capture waits for a stopped loop's end line
 BOOTTIME, MONOTONIC = 6, 3           # Perfetto's builtin clock ids (clock_snapshot)
 FORMAT = 2         # 2 (G10.4m): the baseline holds each run's rows and their bounds; a report is read the same in both
 
@@ -201,13 +212,16 @@ def cause_of(flags, late):
 def read_latency(text):
     """SurfaceFlinger's --latency reads (sf-latency.txt): (period_ns or None, frames, from_ns). Each read is a "# read" line, the
     display's period, then rows of desired present, actual present and frame ready (ns). Frames are kept once (reads overlap),
-    pending ones left out; from_ns is the newest present of the first read (before it: the frames before the capture began)."""
+    pending ones left out; from_ns is the newest present of the first read (before it: the frames before the capture began).
+    A frame has "gap_before" when pictures before it may have been lost (lost_before): its read came too late."""
     periods, frames, from_ns, first = [], {}, None, None
     block = -1
+    reads = []  # the rows of each read, as written
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("# read"):
             block += 1
+            reads.append([])
             continue
         parts = line.split()
         if not parts or not all(re.fullmatch(r"-?\d+", p) for p in parts):
@@ -220,6 +234,8 @@ def read_latency(text):
         if len(values) < 3:
             continue
         desired, actual, ready = values[:3]
+        if reads:
+            reads[-1].append((desired, actual, ready))
         if actual <= 0 or actual >= NEVER or ready <= 0 or ready >= NEVER:
             continue
         if block <= 0:
@@ -227,8 +243,31 @@ def read_latency(text):
         frames[(actual, ready, desired)] = {"desired": desired if 0 < desired < NEVER else None, "present": actual, "ready": ready}
     if block > 0 and first is not None:
         from_ns = first
+    after = set(lost_before(reads))
+    for f in frames.values():
+        if f["present"] in after:
+            f["gap_before"] = True
     kept = [f for k, f in sorted(frames.items()) if from_ns is None or k[0] > from_ns]
     return (statistics.median(periods) if periods else None), kept, from_ns
+
+
+def lost_before(reads):
+    """The present times before which pictures may be lost. `reads`: each read's rows (desired, actual, ready). A read meets the
+    reads before it when it holds a picture no newer than their newest, or a time asked that one of them held (a picture pending
+    then). A read that meets none and whose history is full (no row of zeros) came too late: its oldest picture is returned. A
+    history not yet full holds every picture of its layer, so nothing can be lost before it."""
+    newest, asked, out = None, set(), []
+    for rows in reads:
+        shown = [actual for _d, actual, ready in rows if 0 < actual < NEVER and 0 < ready < NEVER]
+        if not shown:
+            continue
+        desired = {d for d, _a, _r in rows if 0 < d < NEVER}
+        full = all(any(row) for row in rows)
+        if newest is not None and full and min(shown) > newest and not desired & asked:
+            out.append(min(shown))
+        newest = max(shown) if newest is None else max(newest, max(shown))
+        asked = desired
+    return out
 
 
 def jank_dump_counts(text):
@@ -402,6 +441,10 @@ def report_of(tables, latency_text, jank_text, starts, method="auto", start="ste
         out["latched_unsignaled"] = sum(unsignaled)
     out.update(shares(out))
     out["shown"] = shown_events(frames_lat, period) if frames_lat and period else None
+    lost = sum(1 for f in frames_lat[1:] if f.get("gap_before"))
+    if lost:
+        notes.append("%d --latency reads came too late for the screen's history: the pictures between were not seen, the pair "
+                     "across each gap is unmeasured" % lost)
     return out
 
 
@@ -419,7 +462,7 @@ def pair_verdict(before, now, period):
     picture before for two refreshes or more; "skipped" when the game's moment moved on more than the screen's did (a picture
     between them was never shown); "shifted" when (shown - asked) changed by over 1 ms in any other way; else "on time": one new
     picture a refresh, as asked, whatever its distance from the time first asked for."""
-    if before.get("desired") is None or now.get("desired") is None or not period:
+    if before.get("desired") is None or now.get("desired") is None or not period or now.get("gap_before"):
         return None
     held = now["present"] - before["present"]
     asked = now["desired"] - before["desired"]
@@ -437,7 +480,7 @@ def pair_verdict(before, now, period):
 def shown_events(frames, period):
     """The screen's events of a run, from its --latency frames in the order shown: the pairs of pictures shown one after the other
     by verdict (pair_verdict), the pairs whose (shown - asked) changed by over 1 ms (`jumps`, bar 2; a repeat can be one), the
-    pairs across a seam, `events` = repeated + skipped + shifted (bar 1's repeated or skipped pictures and the other jumps, each pair
+    pairs across a seam, among them the `lost_reads` gaps of a read that came too late (read_latency), `events` = repeated + skipped + shifted (bar 1's repeated or skipped pictures and the other jumps, each pair
     once) and the figure the A/B judges: events a minute of the pictures judged."""
     counts = {v: 0 for v in VERDICTS}
     jumps = seams = 0
@@ -455,6 +498,7 @@ def shown_events(frames, period):
     minutes = covered / 6e10
     return {"pairs": sum(counts.values()), "seams": seams, "repeated": counts["repeated"], "skipped": counts["skipped"],
             "shifted": counts["shifted"], "on_time": counts["on time"], "jumps": jumps, "events": events,
+            "lost_reads": sum(1 for f in frames[1:] if f.get("gap_before")),
             "minutes": round(minutes, 3), "events_per_minute": round(events / minutes, 3) if minutes else None,
             "jumps_per_minute": round(jumps / minutes, 3) if minutes else None}
 
@@ -573,6 +617,12 @@ def read(run_folder, method="auto", start="step", processor="", refresh_ms=None,
     if not capture.is_file():
         return None
     notes = []
+    try:
+        loop = json.loads(capture.read_text(encoding="utf-8")).get("latency_loop")
+    except (OSError, ValueError, AttributeError):
+        loop = None  # a capture.json that cannot be read says nothing of the loop
+    if loop not in (None, "whole"):
+        notes.append("the --latency record may not cover the run: the reading loop %s" % loop)
     tables = {}
     trace = folder / TRACE_FILE
     command = processor_path(processor)
@@ -782,42 +832,53 @@ def pick_layer(listing, package):
     return window[0] if window else ""
 
 
+def loop_script(layer, out, token, seconds):
+    """The tablet's reading loop (sh, toybox): one `dumpsys SurfaceFlinger --latency` of the layer after another into `out`, each
+    under a "# read N at <the tablet's time> exit C" line, while LOOP_RUN holds `token` and for `seconds` at most; the read in
+    which it sees that it is to end is its last, then LOOP_END."""
+    return ("end=$(($(date +%%s)+%(seconds)d))\n"
+            "n=0\n"
+            "while :; do\n"
+            "  t=$(date +%%s.%%N)\n"
+            "  go=1\n"
+            '  [ "$(cat %(run)s 2>/dev/null)" = %(token)s ] && [ "${t%%.*}" -lt "$end" ] || go=0\n'
+            "  r=$(dumpsys SurfaceFlinger --latency %(layer)s 2>&1)\n"
+            "  c=$?\n"
+            '  echo "# read $n at $t exit $c\n'
+            '$r" >>%(out)s\n'
+            "  [ $go = 1 ] || break\n"
+            "  n=$((n+1))\n"
+            "  p=${r%%%%[!0-9]*}\n"
+            '  if [ "${p:-0}" -gt 0 ] && [ "${p:-0}" -lt %(period)d ]; then sleep %(fast)s; else sleep %(slow)s; fi\n'
+            "done\n"
+            "echo '%(done)s' >>%(out)s\n") % {
+                "seconds": seconds, "run": LOOP_RUN, "token": token, "layer": shlex.quote(layer), "out": out,
+                "period": LOOP_FAST_PERIOD_NS, "fast": LOOP_SLEEPS[0], "slow": LOOP_SLEEPS[1], "done": LOOP_END}
+
+
 class Capture:
     """One device run's capture (see the module's help). `device` is the harness's Device (shell, shell_input, adb, log_find);
-    poll() is called with the game's process id and the log's tail at each progress look (every 2 s), tick() at every turn of
-    the harness's loop between them (half a second apart: --latency holds 128 frames, 1.07 s at 120 Hz), finish() once at the
-    run's end. No call raises: what fails is written into capture.json."""
+    poll() is called with the game's process id and the log's tail at each progress look (every 2 s) until the capture has
+    started, finish() once at the run's end. The --latency reads are the tablet's own loop (loop_script), which no call of the PC
+    times. No call raises: what fails is written into capture.json."""
 
     def __init__(self, device, run_folder, package, limit_seconds, clock=time.time):
         self.device, self.folder, self.package, self.clock = device, pathlib.Path(run_folder), package, clock
         self.duration_ms = int((limit_seconds + 60) * 1000)
-        self.started, self.pid, self.layer, self.interval, self.next_read, self.reads = False, "", "", 1.0, 0.0, 0
-        self.said = {"started": None, "layer": None, "perfetto": None, "latency_reads": 0, "trace": None, "errors": []}
+        self.started, self.pid, self.layer, self.loop_pid, self.loop_files = False, "", "", "", None
+        self.said = {"started": None, "layer": None, "perfetto": None, "latency_loop": None, "latency_reads": 0, "trace": None,
+                     "errors": []}
 
     def _error(self, what, error):
         self.said["errors"].append("%s: %s" % (what, str(error)[:200]))
 
     def poll(self, game_pid, log_text=""):
         try:
-            hz = REFRESH_HZ.findall(log_text or "")
-            if hz:
-                self.interval = 1.0 if int(hz[-1]) > 90 else 2.0
             if not self.started:
                 if FRAME_ZERO.search(log_text or "") or self.device.log_find(game_pid, "harness: frame 0 is game frame"):
                     self.start()
-                return
-            if self.layer and self.clock() >= self.next_read:
-                self.read_latency()
         except Exception as error:  # noqa: BLE001 - a capture never stops the run
             self._error("poll", error)
-
-    def tick(self):
-        """Between two progress looks: the --latency read when it is due, once the capture has started."""
-        try:
-            if self.started and self.layer and self.clock() >= self.next_read:
-                self.read_latency()
-        except Exception as error:  # noqa: BLE001 - a capture never stops the run
-            self._error("tick", error)
 
     def start(self):
         self.started = True
@@ -838,15 +899,62 @@ class Capture:
         self.pid = found[-1] if code == 0 and found else ""
         self.said["perfetto"] = "pid %s" % self.pid if self.pid else "not started (exit %s): %s" % (code, out.strip()[:200])
         if self.layer:
-            self.read_latency()
+            self.start_loop()
 
-    def read_latency(self):
-        code, out = self.device.shell("dumpsys SurfaceFlinger --latency %s" % shlex.quote(self.layer), timeout=30)
-        with open(self.folder / "sf-latency.txt", "a", encoding="utf-8", newline="\n") as f:
-            f.write("# read %d at %.3f exit %s\n%s\n" % (self.reads, self.clock(), code, out.strip()))
-        self.reads += 1
-        self.said["latency_reads"] = self.reads
-        self.next_read = self.clock() + self.interval
+    def start_loop(self):
+        """Writes the reading loop to the tablet and starts it in the background, free of this adb call."""
+        self.said["latency_loop"] = "not started"
+        token = "%d-%d" % (int(self.clock() * 1000), os.getpid())
+        script, out = "%s-%s.sh" % (LOOP_REMOTE, token), "%s-%s.txt" % (LOOP_REMOTE, token)
+        self.loop_files = (script, out)
+        # There from the start, empty until the loop's file is pulled over it: a tool beside a run takes it as the capture's start.
+        (self.folder / "sf-latency.txt").write_bytes(b"")
+        text = loop_script(self.layer, out, token, self.duration_ms // 1000 + LOOP_SPARE_SECONDS)
+        code, said = self.device.shell_input("cat > %s" % script, text, timeout=60)
+        if code == 0:
+            code, said = self.device.shell("echo %s > %s" % (token, LOOP_RUN), timeout=30)
+        if code == 0:
+            code, said = self.device.shell("nohup sh %s </dev/null >/dev/null 2>&1 & echo $!" % script, timeout=30)
+        words = said.split()
+        if code != 0 or not words or not words[-1].isdigit():
+            self._error("latency loop", "not started (exit %s): %s" % (code, said.strip()[:200]))
+            return
+        self.loop_pid = words[-1]
+        self.said["latency_loop"] = "started"
+
+    def loop_ended(self):
+        code, last = self.device.shell("tail -n 1 %s" % self.loop_files[1], timeout=30)
+        return code == 0 and last.strip() == LOOP_END
+
+    def stop_loop(self, sleep=time.sleep):
+        """Stops the tablet's loop (its run file removed: it reads once more and ends), waits for its end line, pulls its file
+        into the run folder (sf-latency.txt) and removes what it left on the tablet."""
+        script, out = self.loop_files
+        early = self.loop_pid and self.loop_ended()
+        self.device.shell("rm -f %s" % LOOP_RUN, timeout=30)
+        ended = False
+        for _ in range(LOOP_STOP_SECONDS * 4 if self.loop_pid else 0):
+            ended = self.loop_ended()
+            if ended:
+                break
+            sleep(0.25)
+        local = self.folder / "sf-latency.txt"
+        pulled = self.device.adb("pull", out, str(local), timeout=600)
+        if pulled.returncode == 0 and local.is_file():
+            lines = local.read_text(encoding="utf-8", errors="replace").splitlines()
+            self.said["latency_reads"] = sum(1 for line in lines if line.startswith("# read "))
+        else:
+            self._error("latency loop", "its file was not pulled: %s" % pulled.stderr.decode("utf-8", "replace").strip()[:200])
+        if self.loop_pid:
+            wrong = ("ended before the run did" if early else "gave no end line" if not ended else
+                     "left no reads on the PC" if not self.said["latency_reads"] else "")
+            self.said["latency_loop"] = wrong or "whole"
+            if wrong:
+                self._error("latency loop", "the reading loop %s" % wrong)
+            if not ended:
+                # Only the loop this capture started: its process, while it is still this script's.
+                self.device.shell("grep -q %s /proc/%s/cmdline && kill %s" % (script, self.loop_pid, self.loop_pid), timeout=30)
+        self.device.shell("rm -f %s %s" % (script, out), timeout=30)
 
     def remote_size(self):
         """The trace's size on the device in bytes, None when it cannot be read."""
@@ -876,8 +984,8 @@ class Capture:
     def finish(self, sleep=time.sleep):
         try:
             if self.started:
-                if self.layer:
-                    self.read_latency()
+                if self.loop_files:
+                    self.stop_loop(sleep)
                 _code, jank = self.device.shell("dumpsys SurfaceFlinger --frametimeline -jank", timeout=60)
                 (self.folder / "sf-jank.txt").write_text(jank, encoding="utf-8")
                 if sf_traced():

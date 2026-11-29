@@ -550,9 +550,11 @@ def frametimeline_rows(run, base=None, base_name=""):
         rows.append(("buffer stuffing", share_text(report["buffer_stuffing"], frames), "counted, not a miss", "recorded"))
     shown = report.get("shown")
     if shown:
-        rows.append((SCREEN_ROW, "%d pairs of pictures: %d repeated, %d skipped, %d shifted; %.1f events and %.1f jumps a minute" % (
+        lost = "; %d gaps of late reads unmeasured" % shown["lost_reads"] if shown.get("lost_reads") else ""
+        rows.append((SCREEN_ROW, "%d pairs of pictures: %d repeated, %d skipped, %d shifted; %.1f events and %.1f jumps a minute%s" % (
             shown["pairs"], shown["repeated"], shown["skipped"], shown["shifted"], shown["events_per_minute"] or 0.0,
-            shown["jumps_per_minute"] or 0.0), "from the present times SurfaceFlinger recorded, beside the late share", "recorded"))
+            shown["jumps_per_minute"] or 0.0, lost), "from the present times SurfaceFlinger recorded, beside the late share",
+            "recorded"))
     game = run.get("present_timing")
     if game is not None:
         rows.append(("misses by the game's lines", "%d late of %d: %d available late, %d delayed late" % (game[1], game[0], game[2], game[3]),

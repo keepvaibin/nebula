@@ -168,6 +168,155 @@ def ab_cases():
     results.append("A/B rule and power rule: wins only beyond the larger range, a rise only beyond the baseline's range, chosen %s" % choice)
 
 
+class LoopTablet:
+    """A 120 Hz tablet on a clock of its own: picture k is shown at BASE + k refreshes and `dumpsys SurfaceFlinger --latency` gives
+    the last 127 of them. Its shell reads by itself every LOOP seconds from the start of a reading loop (a script written with
+    shell_input and started with nohup) until the run file is removed, whatever the PC does meanwhile."""
+    P, BASE, ROWS, LOOP = 8333333, 1000000000, 127, 0.55
+    LAYER = "SurfaceView[dev.nebula.galaxy.test/x](BLAST)#7"
+
+    def __init__(self):
+        self.now, self.script, self.begun, self.ended = 100.0, "", None, None
+
+    def latency(self, at):
+        shown = int((at - 100.0) * 1e9) // self.P
+        rows = ["%d\t%d\t%d" % (t - self.P // 2, t, t - 2 * self.P)
+                for t in (self.BASE + k * self.P for k in range(max(0, shown - self.ROWS), shown))]
+        return "\n".join([str(self.P)] + ["0\t0\t0"] * (self.ROWS - len(rows)) + rows)
+
+    def written(self):
+        out, n, at = "", 0, self.begun
+        while at is not None and at <= (self.now if self.ended is None else self.ended):
+            out += "# read %d at %.3f exit 0\n%s\n" % (n, at, self.latency(at))
+            n, at = n + 1, at + self.LOOP
+        return out + ("# end\n" if self.ended is not None else "")
+
+    def shell(self, command, timeout=600):
+        if command.startswith("dumpsys SurfaceFlinger --list"):
+            return 0, self.LAYER + "\n"
+        if command.startswith("dumpsys SurfaceFlinger --latency"):
+            return 0, self.latency(self.now) + "\n"
+        if command.startswith("nohup sh "):
+            self.begun = self.now
+            return 0, "777\n"
+        if (command.startswith("rm -f ") and getattr(ft, "LOOP_RUN", "-") in command.split()
+                and self.begun is not None and self.ended is None):
+            self.ended = self.now
+        if command.startswith("tail -n 1 "):
+            return 0, "# end\n" if self.ended is not None else "1\t2\t3\n"
+        if command.startswith("stat -c %s"):
+            return 0, "5\n"
+        if command.startswith("[ -d /proc/"):
+            return 1, ""
+        return 0, ""
+
+    def shell_input(self, command, text, timeout=600):
+        if command.startswith("cat > "):
+            self.script = text
+            return 0, ""
+        return 0, "4242\n"
+
+    def log_find(self, pid, text):
+        return False
+
+    def adb(self, *args, timeout=600, stdin=None):
+        text = self.written() if "sf-latency" in args[1] else "trace"
+        pathlib.Path(args[2]).write_bytes(text.encode("utf-8"))
+        return type("R", (), {"returncode": 0, "stderr": b""})()
+
+
+def drive(cap, tablet, seconds):
+    """The harness's loop (luma_test_android.py): a look every 2 s, half a second apart a tick where the capture has one."""
+    for turn in range(int(seconds * 2)):
+        tablet.now += 0.5
+        if turn % 4 == 0:
+            cap.poll("4321", "[display] refresh-hz=120\nextension: harness: frame 0 is game frame 900\n")
+        elif hasattr(cap, "tick"):
+            cap.tick()
+
+
+def loop_cases():
+    """M-031: the frame record does not depend on how busy the PC is; a read that came too late is counted unmeasured."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        tablet = LoopTablet()
+        cap = ft.Capture(tablet, root, "dev.nebula.galaxy.test", 80, clock=lambda: tablet.now)
+        drive(cap, tablet, 10)
+        check((root / "sf-latency.txt").is_file(), "the run folder holds sf-latency.txt from the capture's start")
+        tablet.now += 13.0  # the PC asks nothing for 13 s (T-001: no request in the tablet's adbd log)
+        drive(cap, tablet, 10)
+        cap.finish(sleep=lambda s: setattr(tablet, "now", tablet.now + s))
+        period, frames, _ = ft.read_latency((root / "sf-latency.txt").read_text(encoding="utf-8"))
+        longest = max(b["present"] - a["present"] for a, b in zip(frames, frames[1:]))
+        check(longest == LoopTablet.P,
+              "a PC that stalls 13 s mid-run: no gap in the record (longest %.3f s between two pictures)" % (longest / 1e9))
+        said = json.loads((root / "capture.json").read_text(encoding="utf-8"))
+        check(said.get("latency_loop") == "whole" and said["latency_reads"] > 40 and not said["errors"],
+              "capture.json: the tablet's loop covered the run: %s" % said)
+        check(LoopTablet.LAYER in tablet.script and "dumpsys SurfaceFlinger --latency '" in tablet.script
+              and getattr(ft, "LOOP_RUN", "-") in tablet.script and "# end" in tablet.script,
+              "the loop's script: the layer quoted, the run file, the end line")
+        results.append("a 13 s stall of the PC: longest time between two pictures %.3f s, %d reads" % (longest / 1e9, said["latency_reads"]))
+        # A loop that was gone before the run's end is said.
+        gone = LoopTablet()
+        folder = root / "gone"
+        folder.mkdir()
+        cap = ft.Capture(gone, folder, "dev.nebula.galaxy.test", 80, clock=lambda: gone.now)
+        drive(cap, gone, 4)
+        gone.ended = gone.now  # the loop ended on the tablet before the capture asked it to
+        drive(cap, gone, 4)
+        cap.finish(sleep=lambda s: None)
+        said = json.loads((folder / "capture.json").read_text(encoding="utf-8"))
+        check(said.get("latency_loop") != "whole" and any("loop" in e for e in said["errors"]),
+              "a reading loop that ended by itself: an error in capture.json: %s" % said)
+
+    # Reads that came too late: what lies between them was not seen, so no picture pair across it is judged.
+    q = LoopTablet.P
+
+    def block(n, pictures, zeros=0, pending=None, hold_after=None):
+        rows = ["0\t0\t0"] * zeros
+        for k in pictures:
+            t = 1000000000 + (k + (4 if hold_after is not None and k > hold_after else 0)) * q
+            asked = 1000000000 + k * q - q // 2
+            rows.append("%d\t%d\t%d" % (asked, t, t - 2 * q))
+        if pending is not None:
+            rows.append("%d\t%d\t%d" % (1000000000 + pending * q - q // 2, 2 ** 63 - 1, 1000000000 + pending * q - 2 * q))
+        return "# read %d at %d.000 exit 0\n%d\n%s\n" % (n, n, q, "\n".join(rows))
+
+    def shown_of(text):
+        period, frames, _ = ft.read_latency(text)
+        return ft.shown_events(frames, period), frames
+
+    start = block(0, range(0, 127))
+    # 5 pictures lost between the reads (227 to 231): the pair across them looks like one picture held 6 refreshes.
+    late = start + block(1, range(100, 227)) + block(2, range(232, 359))
+    shown, frames = shown_of(late)
+    check(shown["events"] == 0 and shown.get("lost_reads") == 1 and shown["seams"] == 1,
+          "a read that came too late: the pair across the lost pictures is unmeasured, no event: %s" % shown)
+    after = [f["present"] for f in frames if f.get("gap_before")]
+    check(after == [1000000000 + 232 * q], "the first picture after the loss carries the mark, no other: %s" % after)
+    verdicts = [r["verdict"] for r in ft.classify_late([dict(f, desired=f["present"] - 2 * q) if f.get("desired") else f
+                                                        for f in frames], q) if r["present_ns"] == 1000000000 + 232 * q]
+    check(verdicts == ["seam"], "classify: the picture after the loss is a seam: %s" % verdicts)
+    notes = ft.report_of({}, late, "", [], "latency")["notes"]
+    check(any("too late" in n for n in notes), "the report says that reads came too late: %s" % notes)
+    # What must stay refused: a picture held 5 refreshes that the reads saw is a repeat, also at the edge of two reads.
+    seen = start + block(1, range(100, 227), hold_after=180)
+    shown, _ = shown_of(seen)
+    check(shown["repeated"] == 1 and shown.get("lost_reads") == 0, "a held picture inside overlapping reads: still counted: %s" % shown)
+    edge = start + block(1, range(100, 227), hold_after=226) + block(2, range(226, 353), hold_after=226)
+    shown, _ = shown_of(edge)
+    check(shown["repeated"] == 1 and shown.get("lost_reads") == 0, "reads sharing one picture: nothing lost, the hold counted: %s" % shown)
+    # A ring that has not filled yet holds all its history: nothing can be lost.
+    young = block(0, range(0, 20), zeros=107) + block(1, range(5, 31), zeros=101) + block(2, range(36, 70), zeros=93)
+    shown, _ = shown_of(young)
+    check(shown.get("lost_reads") == 0 and shown["repeated"] == 1, "a ring not yet full: nothing was lost, the hold counted: %s" % shown)
+    # The picture that was pending at one read is the oldest of the next: the reads meet.
+    meet = start + block(1, range(100, 226), pending=226) + block(2, range(226, 353))
+    shown, _ = shown_of(meet)
+    check(shown.get("lost_reads") == 0 and shown["seams"] == 0, "a pending picture shared by two reads: nothing lost: %s" % shown)
+
+
 def main():
     os.environ.pop(ft.PROCESSOR_ENV, None)  # the test never reaches a real trace processor
     with tempfile.TemporaryDirectory() as tmp:
@@ -330,18 +479,22 @@ def main():
         check('name: "android.surfaceflinger.frametimeline" target_buffer: 0' in config and 'ftrace_events: "sched/sched_switch"' in config
               and 'atrace_apps: "dev.nebula.galaxy.test"' in config and "duration_ms: 90000" in config, "the trace's config")
 
-        # The capture on a scripted device: frame 0 starts it (the layer, Perfetto in the background, a --latency read), polls read
-        # --latency again, the end stops Perfetto and pulls the trace; capture.json says what was done.
+        # The capture on a scripted device: frame 0 starts it (the layer, Perfetto in the background, the tablet's reading loop),
+        # polls read nothing, the end stops the loop and Perfetto and pulls both files; capture.json says what was done.
         class Device:
             def __init__(self):
-                self.calls = []
+                self.calls, self.stopped = [], False
 
             def shell(self, command, timeout=600):
                 self.calls.append(command)
                 if command.startswith("dumpsys SurfaceFlinger --list"):
                     return 0, listing
-                if command.startswith("dumpsys SurfaceFlinger --latency"):
-                    return 0, "%d\n1\t2\t3\n" % P
+                if command.startswith("nohup sh "):
+                    return 0, "777\n"
+                if command.startswith("rm -f ") and ft.LOOP_RUN in command.split():
+                    self.stopped = True
+                if command.startswith("tail -n 1 "):
+                    return 0, "# end\n" if self.stopped else "1\t2\t3\n"
                 if command.startswith("kill -0"):
                     return 1, ""
                 if command.startswith("[ -d /proc/"):
@@ -352,6 +505,9 @@ def main():
 
             def shell_input(self, command, text, timeout=600):
                 self.calls.append(command)
+                if command.startswith("cat > "):
+                    self.script = text
+                    return 0, ""
                 self.config = text
                 return 0, "4242\n"
 
@@ -360,7 +516,8 @@ def main():
 
             def adb(self, *args, timeout=600, stdin=None):
                 self.calls.append(" ".join(args))
-                pathlib.Path(args[2]).write_text("trace", encoding="utf-8")
+                pathlib.Path(args[2]).write_text("# read 0 at 1.0 exit 0\n%d\n1\t2\t3\n# end\n" % P
+                                                 if "sf-latency" in args[1] else "trace", encoding="utf-8")
                 return type("R", (), {"returncode": 0, "stderr": b""})()
         now = [100.0]
         dev = Device()
@@ -369,23 +526,21 @@ def main():
         cap = ft.Capture(dev, cap_folder, "dev.nebula.galaxy.test", 420, clock=lambda: now[0])
         cap.poll("4321", "[display] refresh-hz=120\n")
         check(not cap.started, "no frame 0 yet: nothing started")
-        cap.tick()
-        check(not cap.started and cap.reads == 0 and not dev.calls, "a tick before frame 0 does nothing: %s" % dev.calls)
+        check(not dev.calls, "a look before frame 0 asks the device nothing: %s" % dev.calls)
         cap.poll("4321", "extension: harness: frame 0 is game frame 900\n")
-        now[0] += 0.5
-        cap.tick()
-        check(cap.reads == 1, "a tick half a second after a read: not due yet (%d reads)" % cap.reads)
-        now[0] += 0.5
-        cap.tick()
-        check(cap.reads == 2, "a tick a second after a read at 120 Hz: the next --latency read, between the 2 s looks (%d)" % cap.reads)
-        now[0] += 0.5
+        started = len(dev.calls)
+        now[0] += 2.0
         cap.poll("4321", "")
+        check(sum(1 for c in dev.calls if c.startswith("nohup sh ")) == 1 and len(dev.calls) == started
+              and not any(c.startswith("dumpsys SurfaceFlinger --latency") for c in dev.calls),
+              "the reading loop started once on the device; a later look asks nothing, the PC reads no --latency: %s" % dev.calls)
         cap.finish(sleep=lambda s: None)
         said = json.loads((cap_folder / "capture.json").read_text(encoding="utf-8"))
-        check(said["perfetto"] == "pid 4242" and said["trace"] == "pulled" and said["latency_reads"] == 3 and not said["errors"]
+        check(said["perfetto"] == "pid 4242" and said["trace"] == "pulled" and said["latency_reads"] == 1
+              and said["latency_loop"] == "whole" and not said["errors"]
               and (cap_folder / ft.TRACE_FILE).is_file() and "kill -TERM 4242" in dev.calls and "duration_ms: 480000" in dev.config,
-              "the capture: Perfetto started and stopped, three --latency reads (1 s apart at 120 Hz), the trace pulled: %s %s" % (said, dev.calls))
-        check(any(c.startswith("dumpsys SurfaceFlinger --latency 'SurfaceView[") for c in dev.calls), "the layer's name quoted for the shell")
+              "the capture: Perfetto started and stopped, the loop's file pulled, the trace pulled: %s %s" % (said, dev.calls))
+        check("dumpsys SurfaceFlinger --latency 'SurfaceView[" in dev.script, "the layer's name quoted for the shell")
         off = root / "cap-off"
         off.mkdir()
         never = ft.Capture(Device(), off, "dev.nebula.galaxy.test", 420)
@@ -662,6 +817,7 @@ def main():
 
     shown_cases()
     ab_cases()
+    loop_cases()
 
     for r in results:
         print("  " + r)

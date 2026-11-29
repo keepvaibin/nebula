@@ -37,7 +37,8 @@ folder, writes the plan and judges the files that come back; this module only mo
      game stepping is judged by the game's speed (not-reached, kind fail, at 80% of full speed or more; else too-slow, kind
      env, which the gate runs again alone). With LUMA_TEST_FRAMETIMELINE=1 (tools/gate/pace.py's device runs) the platform's
      records of the frames are taken from the harness's frame 0 to the end (tools/gate/frametimeline.py Capture): Perfetto's
-     FrameTimeline trace and SurfaceFlinger's --latency history into the run's folder, a capture that fails no verdict;
+     FrameTimeline trace and SurfaceFlinger's --latency history (read by a loop on the tablet itself) into the run's folder,
+     a capture that fails no verdict;
   3. how the process ended comes from Android's own record (ApplicationExitInfo), which Android writes a little after
      the process is gone: it is waited for until the record is there, at most EXIT_RECORD_SECONDS; a record that never
      comes is the verdict no-exit-record (kind tool), never a verdict on the game;
@@ -501,8 +502,6 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
                 if past and not (quiet is not None and quiet > lt.STALL_SECONDS):
                     limit_hit = True
                     break
-            elif capture is not None:
-                capture.tick()  # --latency every second at 120 Hz, between the 2 s looks
         elif game_pid:
             found, ended = device.exit_record(game_pid, clock, sleep)
             (run_folder / "exit-info.txt").write_text(device.exit_seen, encoding="utf-8")
