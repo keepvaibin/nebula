@@ -15,6 +15,7 @@ std::int64_t PresentDepth::depth(std::int64_t initial, std::int64_t least, std::
     if (!depth_set_) {
         depth_set_ = true;
         depth_ns_ = initial;
+        initial_ns_ = initial;
     }
     least = (least + unit - 1) / unit * unit;
     depth_ns_ = std::clamp(depth_ns_, least, std::max(least, most));
@@ -93,6 +94,7 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
             ++quiet_late_;
         } else if (missed <= 2 * kGameStepNs) {
             ++window_late_;
+            ++late_;
         }
     }
     if (!quiet && need > 0 && need - depth_ns_ <= 2 * kGameStepNs) {
@@ -122,10 +124,12 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
     }
     if (window_needs_ != 0u) {
         const std::int64_t figure = window_needs_ >= 2u ? need_second_ : need_top_;
-        recent_[recent_next_] = figure;
-        recent_next_ = (recent_next_ + 1u) % recent_.size();
         if (load_) {
             load_now_ = std::max(load_now_, figure);
+        } else {
+            recent_[recent_next_] = figure;
+            recent_next_ = (recent_next_ + 1u) % recent_.size();
+            play_figure_max_ = std::max(play_figure_max_, figure);
         }
     }
     if (move_) {
@@ -133,16 +137,33 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
         if (wanted > 0) {
             depth_ns_ = most_ > 0 ? std::min(wanted, most_) : wanted;
         }
-        stepped_ = false;
-    } else if (window_late_ >= 2u && !stepped_) {
-        // In play: one step up to stop repeated misses, one reported event (brief AD); a later late window of the same
-        // stretch waits for the next moment the depth may move, whose target holds its needs. At the most it is no step.
-        const std::int64_t up = depth_ns_ + (unit_ > 0 ? unit_ : step);
-        const std::int64_t held = most_ > 0 ? std::min(up, std::max(most_, depth_ns_)) : up;
-        stepped_ = true;
-        if (held > depth_ns_) {
-            depth_ns_ = held;
-            ++steps_in_play_;
+        late_windows_ = 0u;
+        play_windows_ = 0u;
+    } else {
+        // In play (brief AD: the depth holds there): one step of a unit for a lasting spell, one reported event. Up after
+        // kSpellLate of the last kSpellWindows windows had two or more late presents; down after kRecentWindows windows
+        // with none such whose needs (the target) ask a lower depth. At the most a step up is no step.
+        late_windows_ = ((late_windows_ << 1u) | (window_late_ >= 2u ? 1u : 0u)) & ((1u << kSpellWindows) - 1u);
+        ++play_windows_;
+        const std::int64_t unit = unit_ > 0 ? unit_ : step;
+        unsigned spell = 0u;
+        for (unsigned bits = late_windows_; bits != 0u; bits &= bits - 1u) ++spell;
+        if (spell >= kSpellLate) {
+            const std::int64_t up = depth_ns_ + unit;
+            const std::int64_t held = most_ > 0 ? std::min(up, std::max(most_, depth_ns_)) : up;
+            late_windows_ = 0u;
+            play_windows_ = 0u;
+            if (held > depth_ns_) {
+                depth_ns_ = held;
+                ++steps_in_play_;
+            }
+        } else if (late_windows_ == 0u && play_windows_ >= kRecentWindows) {
+            const std::int64_t wanted = target();
+            if (wanted > 0 && wanted < depth_ns_) {
+                depth_ns_ -= unit;
+                play_windows_ = 0u;
+                ++steps_in_play_;
+            }
         }
     }
     if (depth_ns_ > 2 * kGameStepNs + step / 2) {
@@ -159,9 +180,12 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
 }
 
 std::int64_t PresentDepth::target() const noexcept {
-    std::int64_t worst = load_now_;
+    std::int64_t worst = 0;
     for (const std::int64_t figure : recent_) worst = std::max(worst, figure);
-    for (const std::int64_t figure : loads_) worst = std::max(worst, figure);
+    if (load_) {
+        worst = std::max(worst, load_now_);
+        for (const std::int64_t figure : loads_) worst = std::max(worst, figure);
+    }
     const std::int64_t unit = unit_ > 0 ? unit_ : step_ns_;
     if (worst <= 0 || unit <= 0) {
         return 0;
@@ -178,15 +202,34 @@ void PresentDepth::lower(std::int64_t by) noexcept {
 }
 
 void PresentDepth::allow(bool move, bool load) noexcept {
-    if (load_ && !load && load_now_ > 0) {
+    const bool ended = load_ && !load;
+    if (ended && load_now_ > 0) {
         loads_[loads_next_] = load_now_;
         loads_next_ = (loads_next_ + 1u) % loads_.size();
     }
-    if (load_ && !load) {
+    if (ended) {
         load_now_ = 0;
     }
     move_ = move;
     load_ = load;
+    // A load's end: play's target at once, while the screen is still covered (a load ends under a closed wipe, which can
+    // open before the next window ends).
+    if (ended) {
+        to_play_target();
+    }
+}
+
+void PresentDepth::to_play_target() noexcept {
+    if (!depth_set_) {
+        return;
+    }
+    const std::int64_t wanted = target();
+    const std::int64_t unit = unit_ > 0 ? unit_ : step_ns_;
+    // No window of play told a need yet (the boot's load comes first): play's depth before any, the first depth().
+    const std::int64_t to = wanted > 0 ? wanted : unit > 0 ? (initial_ns_ + unit - 1) / unit * unit : initial_ns_;
+    depth_ns_ = most_ > 0 ? std::min(to, most_) : to;
+    late_windows_ = 0u;
+    play_windows_ = 0u;
 }
 
 unsigned PresentSlots::queued(const std::int64_t* slots, const std::uint32_t* ids, std::size_t count, std::uint32_t self,

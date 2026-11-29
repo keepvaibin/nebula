@@ -2751,7 +2751,8 @@ void RendererVk::report_present_timing() {
                          "(unmatched); %u at the target interval; actual-hz %.2f, interval-max %.2f ms, duplicate-times %u; "
                          "late(available/delayed)=%u/%u margin %.2f ms (driver refresh %.2f, display %.2f ms); "
                          "pipeline %.2f ms (a late frame missed its slot by %.2f at most); depth: steps in play %u, "
-                         "late after a mode change or stage load %u, seconds above two steps %.1f\n",
+                         "late after a mode change or stage load %u, seconds above two steps %.1f, play's largest need "
+                         "%.2f ms, target %.2f ms\n",
                          timing.frames, timing.on_slot, timing.late, timing.unrequested, timing.even,
                          timing.interval_sum > 0 ? 1e9 * timing.intervals / double(timing.interval_sum) : 0.0,
                          double(timing.interval_max) / 1e6, timing.duplicates, timing.available_late, timing.delayed_late,
@@ -2759,7 +2760,8 @@ void RendererVk::report_present_timing() {
                          double(timing.refresh_ns) / 1e6, double(timing.vsync_ns) / 1e6,
                          double(timing.slots.depth_used()) / 1e6, double(timing.slots.take_late_max()) / 1e6,
                          timing.slots.take_steps_in_play(), timing.slots.take_quiet_late(),
-                         double(timing.slots.take_deep_ns()) / 1e9);
+                         double(timing.slots.take_deep_ns()) / 1e9, double(timing.slots.take_play_figure_max()) / 1e6,
+                         double(timing.slots.target()) / 1e6);
             if (timing.bound_logged) {
                 std::fprintf(stderr, "[platform] queue-bound: %u waits, %u ran out of their four refreshes\n",
                              timing.bound_waits, timing.bound_gave_up);
