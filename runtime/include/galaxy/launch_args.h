@@ -73,6 +73,9 @@ enum Diagnostic : std::uint64_t {
     // it, and the ADPF thermal headroom the arbiter reads does that job on Android 12 and later):
     kDiagnoseBatteryIgnored = std::uint64_t{1} << 33u,  // battery-ignored: the game mode is read but battery's ceiling is
                                                         // not taken (a planted fault the ceiling test and the run refuse)
+    // G10.5m's trace on Vulkan with display timing (Android): each timed present (its id, asked time, call time) and each
+    // past timing read back, one line each, to present-records-<pid>.txt (renderer_vk.cpp present_records)
+    kDiagnosePresentRecords = std::uint64_t{1} << 34u,
     kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
@@ -126,6 +129,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"vote-always", kDiagnoseVoteAlways},
     {"vote-late", kDiagnoseVoteLate},
     {"battery-ignored", kDiagnoseBatteryIgnored},
+    {"present-records", kDiagnosePresentRecords},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

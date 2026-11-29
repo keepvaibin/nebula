@@ -35,6 +35,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `pace-depth` | A test of the pace checks, not a setting: where pictures ask the display for their time (Vulkan with display timing, as on Android), every picture asks to be shown one refresh later than the game's lead gives, a queue one refresh deeper that the tablet's frame timeline rows (`tools/gate/frametimeline.py`) must show as three refreshes at 60 Hz. Records nothing. |
 | `pipelines` | The pipelines the run created, written at exit to `pipelines-PROCESS-ID.bin`. `tools/dev/site_pipelines.py` reads it. |
 | `pointer-latency` | The time from the pointer selecting something to the picture that shows it. |
+| `present-records` | On Vulkan with the display's timing (Android): each timed present, with its number, the time it asks to be shown and when it was made, and each shown time the system reports back, one line each in `present-records-<process ID>.txt`. |
 | `present-stats` | Presented frames, new frames, and GPU and CPU times, each second. |
 | `frame-plans` | Every 60th frame list's shape (each pass's kind, target and what it reads, each run of like draws' pipeline state) and the plans the renderer made of it, in `frame-plans-<process>.txt`. No game content. A tour's file is a fixture of the walk plan test (`runtime/src/render/core/testdata/frame-plans`).
 | `programs-drawn` | Each pair of shader programs a draw asks for, once. A stage compiles only those. |

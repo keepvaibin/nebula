@@ -68,6 +68,12 @@ namespace galaxy::render {
 class TextureStore;
 struct TextureHandle;
 
+// Counts since the start for [present-stats]' window (G10.5m's trace of the GPU after a stage load): whole graphics
+// pipelines made (pipelines_vk.cpp) and textures uploaded with their texels (texture_backend_vk.cpp). Any thread.
+std::uint64_t vk_pipelines_made() noexcept;
+std::uint64_t vk_texture_uploads() noexcept;
+std::uint64_t vk_texture_upload_texels() noexcept;
+
 namespace vk {
 
 // What PipelineCacheVk builds pipelines against (RendererVk::root_signature()).
