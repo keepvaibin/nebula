@@ -1895,6 +1895,7 @@ void RenderCore::walk_show() {
     }
     ++walk_view_stamp_;
     picture->pointer_response = render_pointer_response_;
+    picture->still_run = render_still_run_;
     picture->prerecorded_movie = render_movie_content_;
     display_pictures_.mark_display_copied(*picture, frame_index_);
     if (real) {

@@ -4,6 +4,7 @@
 #include "galaxy/pacing.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/list_still.h"
 #include "galaxy/render/pace_fault.h"
 #include "galaxy/render/present_clock.h"
 
@@ -45,6 +46,159 @@ galaxy::pacing::Window sixty(int n, int latency, int late, int lost = -1) {
         w.add_picture(p);
     }
     return w;
+}
+
+// Ten pictures at 60 Hz, one a step; those from `late` on shown a refresh later than asked (one missed refresh, before
+// picture `late`). Each takes its still run from `runs` (pacing.h Picture::still_run).
+galaxy::pacing::Summary held(const std::vector<std::uint64_t>& runs, int late, bool called_early = false) {
+    galaxy::pacing::Window w;
+    for (int i = 0; i < static_cast<int>(runs.size()); ++i) {
+        galaxy::pacing::Picture p;
+        p.content_qpc = at(i * kStep);
+        p.asked_qpc = at(1'000'000.0 + i * kStep);
+        p.displayed_qpc = at(1'000'000.0 + (i + (i >= late ? 1 : 0)) * kStep);
+        p.called_qpc = called_early ? p.asked_qpc - 2 * kRefresh60 : p.asked_qpc + 2 * kRefresh60;
+        p.still_run = runs[static_cast<std::size_t>(i)];
+        w.add_picture(p);
+    }
+    return w.summarize(kRefresh60, kHz);
+}
+
+// A list as a load draws it: one pass of one item, a block with one joint, rows of constants and one ring vertex. A copy
+// of it at other addresses draws the same.
+struct List {
+    NebulaFramePass pass{};
+    NebulaFrameItem item{};
+    float joints[3][4]{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
+    std::uint32_t scale_flags = ~0u;
+    NebulaFrameBlock block{};
+    float rows[2][4]{{1, 1, 1, 1}, {0, 0, 0, 1}};
+    std::uint32_t coord_rows = 0u;
+    NebulaFrameConstants constants{};
+    float ring[4]{10, 20, 0, 1};  // a moving overlay's corner: the scenario select, the pointer, a loading mark
+    NebulaCall call{};
+    NebulaFrameList list{};
+    List() {
+        pass.kind = NEBULA_PASS_DRAW;
+        pass.item_count = 1;
+        item.count = 1;
+        block.joint_count = 1;
+        constants.slot = NEBULA_NONE32;
+        constants.vertex_rows = 1;
+        constants.pixel_rows = 1;
+        constants.coord_row_count = 1;
+    }
+    const NebulaFrameList* built() {
+        block.joints = joints;
+        block.scale_flags = &scale_flags;
+        constants.rows = rows;
+        constants.coord_rows = &coord_rows;
+        list.passes = &pass;
+        list.pass_count = 1;
+        list.items = &item;
+        list.item_count = 1;
+        list.blocks = &block;
+        list.block_count = 1;
+        list.constants = &constants;
+        list.constants_count = 1;
+        list.ring_vertices = ring;
+        list.ring_vertex_bytes = sizeof(ring);
+        return &list;
+    }
+};
+
+bool still_cases() {
+    bool ok = true;
+    // The count: a miss between two pictures of one still run is counted apart; anything else stays a player's miss.
+    {
+        const galaxy::pacing::Summary s = held({7, 7, 7, 7, 7, 7, 7, 7, 7, 7}, 5);
+        ok &= expect(s.missed_refreshes == 1 && s.missed_still == 1 && s.missed_system == 0, "a miss on a still picture");
+        ok &= expect(held({0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 5).missed_still == 0, "a moving miss is not still");
+        ok &= expect(held({7, 7, 7, 7, 7, 0, 0, 0, 0, 0}, 5).missed_still == 0, "the late picture moving: a player's miss");
+        ok &= expect(held({0, 0, 0, 0, 0, 7, 7, 7, 7, 7}, 5).missed_still == 0, "the held picture moving: a player's miss");
+        ok &= expect(held({7, 7, 7, 7, 7, 8, 8, 8, 8, 8}, 5).missed_still == 0, "two runs: the picture changed");
+        const galaxy::pacing::Summary system = held({7, 7, 7, 7, 7, 7, 7, 7, 7, 7}, 5, true);
+        ok &= expect(system.missed_system == 1 && system.missed_still == 0, "the system's miss stays the system's");
+        // A picture between the two with no display report (it may have been on the screen) breaks the run.
+        galaxy::pacing::Window w;
+        for (int i = 0; i < 3; ++i) {
+            galaxy::pacing::Picture p;
+            p.asked_qpc = at(1'000'000.0 + i * kStep);
+            p.displayed_qpc = i == 0 ? p.asked_qpc : i == 1 ? 0 : at(1'000'000.0 + 4 * kStep);
+            p.still_run = i == 1 ? 0u : 7u;
+            w.add_picture(p);
+        }
+        const galaxy::pacing::Summary s2 = w.summarize(kRefresh60, kHz);
+        ok &= expect(s2.missed_refreshes == 2 && s2.missed_still == 0, "a moving picture between the two: a player's miss");
+    }
+    // The lists: the same draws while covered are one run; any change of what is drawn is a moving picture.
+    {
+        galaxy::render::ListStill still;
+        List a, b, c;
+        ok &= expect(still.arrive(a.built(), true, false) == 0u, "the first covered list: moving");
+        const std::uint64_t run = still.arrive(b.built(), true, false);
+        ok &= expect(run != 0u, "the same draws at other addresses: still");
+        c.list.game_frame = 99;
+        ok &= expect(still.arrive(c.built(), true, false) == run, "again: the same run (the host's frame number aside)");
+        ok &= expect(still.arrive(a.built(), false, false) == 0u, "in play: never still");
+        ok &= expect(still.arrive(a.built(), true, false) == 0u, "the first covered list after play: moving");
+        const std::uint64_t next = still.arrive(a.built(), true, false);
+        ok &= expect(next != 0u && next != run, "a new run after play");
+        ok &= expect(still.arrive(a.built(), true, true) == 0u, "an image written again: moving");
+        ok &= expect(still.arrive(nullptr, true, false) == 0u, "no list: moving");
+    }
+    // Each thing a moving overlay changes, behind the same pointers.
+    const auto moves = [&ok](void (*change)(List&), const char* what) {
+        galaxy::render::ListStill still;
+        List a;
+        (void)still.arrive(a.built(), true, false);
+        const bool was = still.arrive(a.built(), true, false) != 0u;
+        change(a);
+        ok &= expect(was && still.arrive(a.built(), true, false) == 0u, what);
+    };
+    moves([](List& l) { l.ring[0] += 1.0f; }, "a ring vertex moved (an overlay over a black load)");
+    moves([](List& l) { l.joints[0][3] += 1.0f; }, "a joint moved behind the same pointer");
+    moves([](List& l) { l.scale_flags = 0u; }, "a scale flag changed");
+    moves([](List& l) { l.rows[1][3] = 0.5f; }, "a material's row changed (a fade, a blink)");
+    moves([](List& l) { l.coord_rows = 1u; }, "a coordinate row changed");
+    moves([](List& l) { l.item.textures = 3u; }, "an item changed");
+    moves([](List& l) { l.pass.clear_rgba = 0xFFFFFFFFu; }, "a pass changed");
+    moves([](List& l) { l.list.flags = NEBULA_FRAME_CAMERA_CUT; }, "the list's flags changed");
+    moves([](List& l) { l.list.native_calls = &l.call; l.list.native_call_count = 1; }, "a native call draws by itself");
+    {
+        galaxy::render::ListStill still;
+        List a;
+        a.pass.kind = NEBULA_PASS_POST;
+        (void)still.arrive(a.built(), true, false);
+        ok &= expect(still.arrive(a.built(), true, false) == 0u, "a post program draws by itself: never still");
+    }
+    // The recorder: the line carries missed_still; a picture not told its run is moving.
+    for (const bool told : {true, false}) {
+        static std::vector<std::string> lines;
+        lines.clear();
+        galaxy::pacing::reset_for_test([](const std::string& text) { lines.push_back(text); });
+        const std::int64_t f = galaxy::qpc_frequency();
+        const std::int64_t base = galaxy::qpc_now() - 20 * f;
+        const auto moment = [&](int i) { return base + static_cast<std::int64_t>(std::llround(i * static_cast<double>(f) / 60.0)); };
+        for (int i = 0; i <= 601; ++i) {
+            galaxy::pacing::step(moment(i));
+            // Picture 300 on, shown a refresh later than asked; its call after its refresh was due (the game's miss).
+            galaxy::pacing::describe(moment(i + 1000), moment(i), moment(i), false);
+            if (told) galaxy::pacing::shows_still_run(5);
+            galaxy::pacing::presented(static_cast<std::uint64_t>(i + 1));
+            galaxy::pacing::displayed(static_cast<std::uint64_t>(i + 1), moment(i + (i >= 300 ? 1 : 0)) - 30 * f, f / 60);
+        }
+        const std::string l = lines.empty() ? std::string{} : lines.front();
+        const auto value = [&l](const char* key) {
+            const std::string k = std::string(" ") + key + "=";
+            const std::size_t found = l.find(k);
+            return found == std::string::npos ? -1.0 : std::strtod(l.c_str() + found + k.size(), nullptr);
+        };
+        ok &= expect(value("missed") == 1.0 && value("missed_system") == 0.0 && value("missed_still") == (told ? 1.0 : 0.0),
+                     told ? "the line: the miss on a still picture" : "the line: no run told, a player's miss");
+        galaxy::pacing::reset_for_test(nullptr);
+    }
+    return ok;
 }
 
 }  // namespace
@@ -560,6 +714,8 @@ int main() {
         for (std::int64_t ms = 0; ms <= 80'000; ++ms) run.take(kHz + ms * (kHz / 1000), kHz, 120.0);
         ok &= expect(run.fired() == 40, "pace-fault: 40 firings in 80 s");
     }
+
+    ok &= still_cases();
 
     std::printf("%s\n", ok ? "pacing: every case holds" : "pacing: FAILED");
     return ok ? 0 : 1;
