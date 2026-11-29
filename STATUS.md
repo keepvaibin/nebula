@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-29 13:49. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 13:53. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 54 of 164 (33%).
+Steps landed: 54 of 165 (33%).
 
 In work now: Nothing started.
 
@@ -17,7 +17,7 @@ In work now: Nothing started.
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
 | G6 | 2 | 8 |
-| G10 | 13 | 18 |
+| G10 | 13 | 19 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
 | R4 | 0 | 10 |
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (234)
+## Decisions (236)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -300,8 +300,10 @@ No tool was mended.
 - 2026-11-29 G10.11: On Vulkan the scene's depth is stored only where a later pass of the frame reads it (the walk plan's used, needed and dies bits per pass); a pass whose depth dies inside it ends with DONT_CARE, and a late depth clear is held and made as the next pass opens, with its colour clear where both are asked (because the tablet's frame-picture pass stored and cleared a depth nothing read: GPU frame median in play 8.52 -> 7.65 ms and in the stage's first seconds 9.68 -> 9.10-9.22 (-0.85 ms, 10 %; runs d9c, d11a, d11b alternating), menus as before; the PC's passes the same within noise (pc60_split9 against pc60_split11); no picture changes (the quick tour with game data that has no curve bow matched every Vulkan picture))
 - 2026-11-29 G10.11: Far drawing stays as it is (an object out of the level's running distance is drawn stopped while the camera sees it); the A/B switch far-hidden lost and is not merged. The curve cut (refined triangles of curved surfaces only where they change the outline by half a pixel, commit d51eb6d94 on native/G10.11-with-curve-cut) and the budget tie (3bcfe1a1d) move to G10.15, behind its fade (because hiding far objects as the console did made the tablet's 60 Hz pacing worse (A-001: refreshes mean 2.67 against 2.35) and brings back the pop-in. The curve cut changed 878 of the landing's 1100 PC pictures: far off, the plain mesh's shading differs from the refined one's as well as its outline, so a mesh crossing the line changes between two pictures; G10.15's fade and pop-in check cover it (the planner's choice of 11-29 about 06:50))
 - 2026-11-29 G10.11: G10.11 lands as the GPU cost cut it proves; the after-load bar (two refreshes at 60 Hz after a stage load) moves to G10.14, whose quarantined row owns it (because after the cuts the tablet still shows three refreshes for 35-39 % of frames in every 80 s run: the pictures are late only in the window after the stage load (GPU 12-14 ms at 220-240 MHz), then the depth holds at three while the play needs it reads stay above two refreshes (39-47 ms), falling to 29-31 ms once it steps down (t60_cut, t60_flat, t60_d11b); the planner's order of 11-29 about 06:00)
+- 2026-11-29 G10.16: The step G10.16 is added at place 54: the draw-back and the present's full-screen copy cut on all four renderers (because on the tablet the two copies are about a third of the frame in the spell after a stage load (G10.14's split, run a8_split); the owner's plan change of 11-29: the first free writer takes it)
+- 2026-11-29 G10.12: G10.12 lands as one layer on Android; the bar of no jumps at 120 Hz moves to G10.16, whose quarantined row owns it; G10.12, G10.14 and G10.15 stand before G10.13 (because one layer cut 120 Hz jumps from 81.5 to 49.9 a minute (3 runs an arm) and the touch controls' probe passed 468 of 468; the bar of 0 is not met; each Android step lands when it is ready (the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16))
 
-## Checks changed during the run (153)
+## Checks changed during the run (159)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -456,6 +458,12 @@ No tool was mended.
 - 2026-11-29 M-032 tools/gate/icarus.py: the lane runs beside the main gate, which no longer waits for it before its checks and stops its run when it failed; harness/self runs on this PC unless an earlier proof is filed (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
 - 2026-11-29 M-032 tools/gate/gate.py: a move in the day starts no long run and a long run's part takes gate.lock only from 01:00 to 06:45, so main is checked by the long run at night only (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
 - 2026-11-29 M-032 docs/plan/native/AGENT.md: an A/B asks 3 alternated runs a side, not the cards' 5, and only speed or pacing steps run one (allowed by the owner's order of 11-29, mend sheet M-032; docs/plan/04-GATE-AND-MAIN.md sections 14, 15 and 19)
+- 2026-11-29 G10.12 narrowed tools/gate/quarantine-owners.tsv: the row 'owner bar: no jumps at 120 Hz' is owed by G10.16, not G10.12 (its bar unchanged) (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
+- 2026-11-29 G10.12 narrowed tools/gate/tests/quarantine_test.py: test_the_owners_rows_name_their_step expects G10.16 as the 120 Hz row's owner, not G10.12 (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
+- 2026-11-29 G10.12 narrowed tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 165 are read (154 cards), no longer 12 to 164 (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
+- 2026-11-29 G10.16 added tools/gate/tests/plan_test.py: the plan is read as 165 steps, no longer 164 (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
+- 2026-11-29 G10.12 narrowed docs/plan/native/step-checks.tsv: G10.16 has the line pace/tablet (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
+- 2026-11-29 M-031 tools/gate/tests/frametimeline_test.py: the capture test's expected calls: the PC makes no --latency read of its own (before: three reads, 1 s apart, through tick()); the tablet's loop is started once, stopped and its file pulled, latency_reads is the pulled file's count, latency_loop is whole; the layer's quoting is checked in the loop's script (allowed by sheet M-031, 'What it must do'; docs/plan/04-GATE-AND-MAIN.md section 10)
 
 ## Tool faults
 
