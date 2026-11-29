@@ -42,6 +42,7 @@ In work now: Nothing started.
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-29 01:49 | G10.7 | Image count and queue bound, where G10.2 shows buffer stuffing | bacf96561 | e558bf960 |
 | 2026-11-29 01:49 | G10.6 | The arbiter acts before a miss: ready-time percentile and thermal forecast | 13d449671 | 071d01047 |
 | 2026-11-28 18:06 | G6.7 | The surround law (P-193) | b07bdbde8 | b9f71a652 |
 | 2026-11-28 17:13 | G7.3 | Landing 3: the screens, the host and the mod surface on runs | 7c0df1de2 | 80aa6078c |
@@ -51,7 +52,6 @@ In work now: Nothing started.
 | 2026-11-28 13:45 | G10.5 | The depth rule from ready time, stepping back down by trying | 711bf652f | c59fe4db4 |
 | 2026-11-28 04:28 | G7.1 | Landing 1: `NMSG` version 2 beside version 1 | 75022c7a0 | b67540b38 |
 | 2026-11-27 20:35 | G10.4m | G10.3's tablet proofs, how the late share is classified, the baseline rows, the hint's target by A/B | 12ec266de | c458313f2 |
-| 2026-11-27 07:30 | G10.4 | The performance hint's target, by A/B | c08a9b8cd | 03c3155f7 |
 
 ## Repairs
 
