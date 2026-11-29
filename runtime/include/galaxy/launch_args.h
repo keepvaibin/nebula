@@ -75,7 +75,8 @@ enum Diagnostic : std::uint64_t {
     kDiagnoseBatteryIgnored = std::uint64_t{1} << 33u,  // battery-ignored: the game mode is read but battery's ceiling is
                                                         // not taken (a planted fault the ceiling test and the run refuse)
     // G10.5m's trace on Vulkan with display timing (Android): each timed present (its id, asked time, call time) and each
-    // past timing read back, one line each, to present-records-<pid>.txt (renderer_vk.cpp present_records)
+    // past timing read back, one line each, to present-records-<pid>.txt (renderer_vk.cpp present_records); G10.11 adds each
+    // frame's GPU start, wait for the acquired image and end, and its waits on acquire and on the frame slot
     kDiagnosePresentRecords = std::uint64_t{1} << 34u,
     // G10.5m's A/B of the past timings' read (not a setting): read after every present, not every 4th (Android's loader
     // keeps 10 records and loses some unread; renderer_vk.cpp present)

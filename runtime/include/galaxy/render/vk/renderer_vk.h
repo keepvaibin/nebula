@@ -54,6 +54,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <future>
 #include <memory>
@@ -1211,6 +1212,28 @@ private:
     VkQueryPool timestamps_ = VK_NULL_HANDLE;
     std::array<bool, kFramesInFlight> timestamp_pending_{};
     double timestamp_period_ns_ = 0.0;
+    // --diagnostics present-records (G10.11): what each frame slot's last frame waited on, for its G line (renderer_vk.cpp
+    // write_frame_record): the runtime's clock before the submission, the wall time in image acquire and in the wait for
+    // the slot, the timed present that showed it (0: none), and a timestamp at colour output, where the GPU has waited
+    // for the acquired image (the submission waits for it at that stage).
+    struct FrameRecord {
+        std::int64_t submit = 0;
+        std::int64_t acquire_ns = 0;
+        std::int64_t slot_wait_ns = 0;
+        std::uint32_t present_id = 0;
+        unsigned sixteenths = 16u;  // the scene's share of its targets' sides (dynamic resolution) when it was submitted
+    };
+    std::array<FrameRecord, kFramesInFlight> frame_records_{};
+    VkQueryPool record_queries_ = VK_NULL_HANDLE;
+    // The GPU's clock read with the runtime's (calibrated timestamps), again every second; ok false where it cannot be read.
+    struct GpuClock {
+        std::int64_t read_at = 0;
+        std::uint64_t device = 0;
+        std::int64_t runtime = 0;
+        bool ok = false;
+    } gpu_clock_;
+    bool calibrate_gpu_clock();
+    void write_frame_record(std::FILE* records, const std::uint64_t ticks[2]);
     // --diagnostics gpu-passes: GPU time by pass for present-stats' gpu-pass-ms (RendererD3D12's). A mark starts a pass in
     // the frame's commands; the time to the next mark (or the frame's end) is that pass's. The curved surfaces' sort,
     // in the upload commands, takes the two queries after the frame's marks.
