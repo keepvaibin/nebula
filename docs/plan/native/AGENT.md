@@ -444,6 +444,13 @@ lists every file and line the document names that does not exist. `PLAN land` ru
 `.md`, `.txt` and `.rst` file and on your commit messages before it hands the branch to the gate, so make it
 pass first.
 
+**Which suites a landing runs, and A/Bs (the owner's order of 11-29).** The tablet's pacing check runs only where the landing changes
+Android, render or pacing code, and a section's full check only where it changes render or game code; documents, tools and plan files
+get the repository checks and the tools' self-tests (`docs/plan/04-GATE-AND-MAIN.md` section 15). A check your card asks for that the
+gate left out this way is met by that line of the landing's output (say so with `PLAN decide`). An A/B is 3 alternated runs a side, and
+only in a step whose purpose is speed or pacing; no other step runs a tablet A/B. Where a card asks for 5 runs, 3 hold. The long run
+runs at night only (01:00 to 07:00); a red quarantined row never causes a second try.
+
 **A new row or check is quarantined.** A pacing row or a gate check that is new (its name is not in `tools/gate/quarantine-live.tsv`)
 shows `quarantined: report only (n of 5 passes on main)` and refuses nothing until it has passed on 5 landings that moved main; a
 line of that kind in a landing's output is no failure, and a failure it would have had is printed beside it. A step that adds a row or
@@ -807,10 +814,10 @@ of their own, up to 6. A step in it needs what a single landing needs (its own c
 out, the hand-off sheet, its needs landed or in the batch). A batch that fails is halved: what passes lands, the failed step is
 named, a step that needs it is held (`LANDER.md` section 1b; `docs/plan/04-GATE-AND-MAIN.md` section 15).
 
-The second PC (mend M-024): before the main gate, the landing's runner proves the tip on Icarus (the Windows build and unit tests,
-harness/self, the Linux build, unit tests and both sanitizer sets). A `KIND fail icarus/<step>` line is a failure of the change's like
+The second PC (mend M-024, M-032): beside the main gate, the tip is proved on Icarus (the Windows build and unit tests,
+harness/self, the Linux build, unit tests and both sanitizer sets); main moves only when both passed. A `KIND fail icarus/<step>` line is a failure of the change's like
 any other: its logs are in the folder the line above it names, and the fix goes on the step's branch. A line `gate.py: Icarus: ...`
-saying nothing was proved needs nothing: the main gate runs every check itself (`docs/plan/04-GATE-AND-MAIN.md` section 19).
+saying nothing was proved needs nothing: the main gate runs every check itself, as always (`docs/plan/04-GATE-AND-MAIN.md` section 19).
 
 | Simple: the lander fixes it, at most 2 tries a step | Hard: `PLAN hard <ID> "<line>"`, a report of at most 30 lines, then the fixer |
 | --- | --- |

@@ -71,7 +71,8 @@ class Level(Case):
             # A step's landing of a change that can move a picture plays the 12 quick stops (mend M-006); its section's check the main level.
             self.assertEqual(gate.landing_level(scope.step_plan(plan(*paths)), []), gate.LAND_LEVEL, paths)
             self.assertEqual(gate.landing_level(scope.section_plan(plan(*paths)), []), "main", paths)
-        self.assertEqual(gate.landing_level(scope.section_plan(plan("docs/a.md")), []), "main", "a section's check of documents too")
+        self.assertEqual(gate.landing_level(scope.section_plan(plan("docs/a.md")), []), gate.LAND_LEVEL,
+                         "a section's check of documents alone has no full tour (mend M-032, the owner's order)")
         self.assertEqual(gate.landing_level(plan("docs/a.md"), ["stress"]), "main", "a check asked for by name keeps the main level")
 
     def test_a_steps_landing_plays_the_quick_stops_everywhere_and_leaves_the_rest_to_the_section(self):
@@ -92,8 +93,8 @@ class Level(Case):
         got = chosen(scope.section_plan(step))
         self.assertTrue((must | section_only) <= got, sorted((must | section_only) - got))
         got = chosen(scope.section_plan(scope.plan_for(["docs/a.md"], TABLE)))
-        self.assertTrue((must | section_only) - {"unit/windows"} <= got,
-                        "a section's check runs the whole set whatever its files: %s" % sorted((must | section_only) - got))
+        self.assertFalse((must | section_only) & got,
+                         "a section's check of documents runs no game check (mend M-032): %s" % sorted((must | section_only) & got))
 
 
 class Siblings(Case):

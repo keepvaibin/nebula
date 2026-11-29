@@ -800,7 +800,13 @@ class Landing:
         also_all = also_names(*[getattr(self, "alsos", {}).get(b, "") for b in prep.order])
         first = GITHUB_FIRST in also_all
         section = SECTION_CHECK in also_all
-        also = ",".join(n for n in also_all if n not in WORDS)
+        asked, left = scope.also_for(plan, [n for n in also_all if n not in WORDS])
+        also = ",".join(asked)
+        if left:
+            self.say("gate.py: %s left out: no changed file is Android, render or pacing code (the owner's order of 11-29)" % ", ".join(left))
+        if section and not scope.holds(plan, scope.GAME_CODE):
+            self.say("gate.py: the section's full check: no full picture tour, debug layers or speed measure, since no changed file is "
+                     "render or game code (the owner's order of 11-29)")
         plan = scope.section_plan(plan) if section else scope.step_plan(plan)
         if first:
             plan = scope.with_group(plan, scope.GITHUB_FIRST)

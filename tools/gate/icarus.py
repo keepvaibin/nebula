@@ -1,20 +1,22 @@
-"""icarus.py: the Icarus lane (mend M-024): a batch's tree is proved on the second PC before it takes the main gate.
+"""icarus.py: the Icarus lane (mend M-024): a batch's tree is proved on the second PC, beside the main gate (mend M-032).
 
     python -X utf8 -I tools/gate/icarus.py check REF [--steps all|self]     prove one commit's tree by hand (it lands nothing)
 
-`gate.py land`'s runner calls Lane.precheck on the tip it made, before it starts the main gate (landing.Landing's `precheck`). On
+The main gate of a landing (gate.py --main --move --icarus HOST, as `gate.py land`'s runner starts it) calls Lane.precheck on its
+commit in a thread beside its own checks (gate.IcarusBeside); main moves only when both have passed. On
 Icarus, for that exact commit: the Windows build, the Windows unit tests (the engine's and the game's), harness/self, and in WSL
 the Linux build and unit tests plain, under address,undefined and under thread (tools/gate/icarus_remote.py, icarus_linux.sh). A
 plan with no build but with the tools' self-tests runs harness/self alone; a plan with neither runs nothing there.
 
 What a run there says:
-  a step failed        the batch fails with `KIND fail icarus/<step>`, the logs' folder named; the main gate is not run;
-  every step passed    the proof is filed under the tree's hash, and the main gate runs;
+  a step failed        the batch fails with `KIND fail icarus/<step>`, the logs' folder named; main does not move;
+  every step passed    the proof is filed under the tree's hash;
   anything else        (Icarus away, busy, the lock held, a step the machine could not run, no end within the limit, a fault of this
-                       lane) one line says it and the main gate runs as it would without Icarus. The lane never blocks a landing.
+                       lane) one line says it and the landing is judged by the main gate alone. The lane never blocks it.
 
-The main gate leaves out one check, harness/self, and only where a proof of the identical tree (git's tree hash, clean) says it
-passed there: its row then reads `proved on Icarus: ...` (proved()). Every other check runs on this PC.
+A main gate that did not pass stops the run there. A main gate leaves out one check, harness/self, and only where a proof of the
+identical tree (git's tree hash, clean), filed by an earlier run, says it passed there: its row then reads
+`proved on Icarus: ...` (proved()). Every other check runs on this PC.
 
 The lane holds D:/NebulaWork/plan/icarus.lock (a folder with holder.txt), beside the gate's lock. It never takes gate.lock or
 tablet.lock, and plays no picture, tablet or pacing check. NEBULA_ICARUS=off switches it off.
@@ -223,8 +225,9 @@ def lane_script(commit, steps, out):
 class Ssh:
     """Icarus as the lane reaches it. `run` here replaces subprocess.run in a test."""
 
-    def __init__(self, host=HOST, limit=LIMIT_MINUTES, run=subprocess.run, clock=time.time, sleep=time.sleep):
+    def __init__(self, host=HOST, limit=LIMIT_MINUTES, run=subprocess.run, clock=time.time, sleep=time.sleep, cancel=None):
         self.host, self.limit, self.process, self.clock, self.sleep = host, limit, run, clock, sleep
+        self.cancel = cancel      # a threading.Event the main gate sets when it did not pass: the run there is stopped
 
     def call(self, command, timeout, env=None, cwd=None):
         """(exit code, output) of a program; 255 for one that did not answer in time."""
@@ -281,6 +284,9 @@ class Ssh:
                 if silent >= 5:
                     raise NotJudged("away: no answer five times while the run went on there")
                 self.sleep(POLL_SECONDS)
+            if not ended and self.cancel is not None and self.cancel.is_set():
+                self.powershell("Stop-ScheduledTask -TaskName %s" % TASK)
+                raise NotJudged("stopped: the main gate failed, so the run there is not waited for")
             if not ended and self.clock() >= deadline:
                 self.powershell("Stop-ScheduledTask -TaskName %s" % TASK)
                 say("gate.py: Icarus: no end in %g minutes: the lane's task there is stopped" % self.limit)

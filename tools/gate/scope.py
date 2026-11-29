@@ -106,6 +106,13 @@ FULL = "full"
 NOT_FULL = "-full"
 # The groups that switch GitHub's part on, and the one that makes the move wait for it.
 GITHUB, GITHUB_FIRST = "github", "github-first"
+# The owner's order of 11-29 (mend M-032): a section's full picture tour only for render or game code, and the tablet's pacing check
+# (PACED_CHECK, asked for by name) only for Android, render or pacing code. A change of documents, tools or plan files holds neither.
+GAME_CODE = ("native/**", "runtime/**", "platform/sdl/**", "platform/apple/**", "platform/linux/**", "crates/**", "third_party/**",
+             "CMakeLists.txt", "cmake/**", "PICTURES-CHANGE.txt", "tests/replays/**", "tests/engine/**")
+PACING_CODE = ("platform/**", "runtime/**", "native/host/**", "third_party/**", "CMakeLists.txt", "cmake/**", "tests/android/**",
+               "tests/pace/**", "tools/gate/pace.py", "tools/gate/frametimeline.py")
+PACED_CHECK = "pace/tablet"
 # The groups every run has, whatever the table says: the cheap repository checks (the audit, the code checks, the scripts).
 ALWAYS = ("repo",)
 # Checks that are taken with a group whose pictures they read; the checks they name as needs are not pulled in by them.
@@ -289,9 +296,27 @@ def step_plan(plan):
     return Plan([g for g in plan.groups if g not in STEP_LEAVES], False, plan.unmatched, plan.why)
 
 
+def holds(plan, patterns):
+    """Whether a changed file of the plan matches one of `patterns`. True too for a full plan (a file no row names may be
+    anything) and for a plan whose files are not known (groups given by hand): then what is asked runs."""
+    if plan.full or not plan.why:
+        return True
+    return any(path_matches(path, pattern) for path in plan.why for pattern in patterns)
+
+
 def section_plan(plan):
-    """The plan of a section's full check: the plan with the group `section` and all it brings."""
+    """The plan of a section's full check: the plan with the group `section` and all it brings, where a changed file is render or
+    game code (GAME_CODE); else the step's plan (no full tour, no debug layers, no speed measure)."""
+    if not holds(plan, GAME_CODE):
+        return step_plan(plan)
     return with_group(plan, SECTION)
+
+
+def also_for(plan, names):
+    """(the checks asked for by name that the plan's files call for, those left out): PACED_CHECK only for PACING_CODE."""
+    if holds(plan, PACING_CODE):
+        return list(names), []
+    return [n for n in names if n != PACED_CHECK], [n for n in names if n == PACED_CHECK]
 
 
 def github_form(plan):

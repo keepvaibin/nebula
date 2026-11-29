@@ -549,13 +549,14 @@ class Cases(unittest.TestCase):
         land(w, ["feat/odd"])
         self.assertTrue(w.checker.calls[-1]["groups"].startswith("full"), "a file no row names")
 
-    def test_a_section_check_runs_the_whole_set_whatever_its_files_and_names_no_check(self):
+    def test_a_section_check_of_game_code_runs_the_whole_set_and_names_no_check(self):
         w = self.w
-        w.branch("feat/last", {"docs/last.md": "l"})
+        w.branch("feat/last", {"native/last.cpp": "l"})
         L = w.landing()
         self.assertEqual(L.land(["feat/last"], also=landing.SECTION_CHECK), 0)
         call = w.checker.calls[-1]
-        self.assertEqual(call["groups"], "repo,engine3,tour3,pictures,validate,android,tablet12,measure_pc,measure_tablet,section")
+        self.assertEqual(call["groups"],
+                         "repo,build,unit,start,engine3,tour3,pictures,validate,android,tablet12,github,measure_pc,measure_tablet,section")
         self.assertEqual(call["also"], "", "the word names no check")
 
     # --- the queue file ---------------------------------------------------------------------------------------------

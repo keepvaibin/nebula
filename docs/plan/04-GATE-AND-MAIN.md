@@ -44,7 +44,7 @@ This is how teams that ship large software keep a main branch healthy (trunk-bas
 |---|---|---|---|---|
 | 1 | Quick gate | 6 minutes | While working, and before asking for a main gate | Whether a commit may ask for a main gate |
 | 2 | Main gate | 30 minutes | To move main | Whether main moves |
-| 3 | Long run | About 3 hours, in the background | On main's newest commit, again and again | Whether main is green or red |
+| 3 | Long run | About 3 hours, in the background | Once a night, on the commit of the move that starts it (section 14) | Whether main is green or red |
 | 4 | Final check | As long as it takes | At the end of a package that changes speed or pacing, and at the very end | "Done" (00-READ-FIRST 4.2 to 4.5) |
 
 ### 3.1 Quick gate (as today, plus a quick set of mod tests)
@@ -420,8 +420,13 @@ first move.
 
 ## 14. Who starts the long run
 
-Whoever moves main starts it, if none is running and the last one started twenty hours ago or more (a run with `--only` is not a long run
-for this rule). It starts by itself after a move: the landing's last lines say that a long run started, where its log is
+Once a night (mend M-032, the owner's order of 11-29). Whoever moves main starts it, if the move is between 01:00 and 06:45, none is
+running and the last one started twenty hours ago or more (a run with `--only` is not a long run
+for this rule). A move at any other time starts none: its last lines say that the run stays due. A night with no such move starts none by
+itself; `gate.py long-start` by hand starts it, at about 01:00. A long run's part takes `gate.lock` only between 01:00 and 06:45
+(`gate.LONG_NIGHT`): outside those hours it waits, holding no lock, and a run not ended by then goes on the next night. The rule holds
+for every long run on the machine's own gate lock, also one started by hand; `--long-night off` (or other hours) changes it for one run,
+for a plant run in the day. Self-test: `tools/gate/tests/landing_suites_test.py`. It starts by itself after a night move: the landing's last lines say that a long run started, where its log is
 (`gate-runs/long-<sha>.log`), and that it gives way to landings. A move starts no speed measure, and the long run has no speed part either:
 speed is judged in every landing (the pair on the PC, the tablet's own measure) and at the end of each package (`speed/anchor`). One long run
 at a time, under `D:\NebulaWork\plan\long.lock` (a lock whose process has ended is taken over).
@@ -477,6 +482,19 @@ everything the main gate runs on the native game (every renderer's engine tests 
 build and the tablet's short part). The full set on three renderers, three discs and the tablet is also the nightly run's first
 part. `python -X utf8 -I tools/gate/scope.py --base origin/main` prints the groups and the checks of the branch you are in.
 
+**Suites by the paths a batch changes (mend M-032, the owner's order of 11-29).** The tablet's pacing check (`pace/tablet`, asked
+for by name) runs only where a changed file is Android, render or pacing code (`scope.PACING_CODE`: `platform/`, `runtime/`,
+`native/host/`, `third_party/`, the CMake files, `tests/android/`, `tests/pace/`, `tools/gate/pace.py`, `tools/gate/frametimeline.py`);
+a section's full check (every stop of the tour, the debug layers, the speed measures) only where a changed file is render or game code
+(`scope.GAME_CODE`: `native/`, `runtime/`, `platform/sdl`, `platform/apple`, `platform/linux`, `crates/`, `third_party/`, the CMake
+files). A file no row names, and groups given by hand, count as both. A batch of documents, tools or plan files runs the repository
+checks (with the strictness check) and, for a tool, the self-tests, also as a section's check; a step's landing of code keeps its 12
+quick stops as before. The runner says each thing it leaves out. A section's check left out this way is still counted as done by the
+step tool, so the next full check comes up to four steps later. Self-test: `tools/gate/tests/landing_suites_test.py`.
+
+**A/Bs (the same order).** An A/B is 3 alternated runs a side, and only in a step whose purpose is speed or pacing; no other step runs
+a tablet A/B. Where an older step card asks for more, 3 holds (`docs/plan/native/AGENT.md`).
+
 **Two tiers: a step's landing and the section's full check (mend M-006, the owner's order of 11-23).** A landing through `gate.py
 land` is a step's unless the caller gives `--section`. A step's landing runs its groups without `validate`, `measure_pc` and
 `measure_tablet` (`scope.step_plan`), and a change that can move a picture is of the landing's own level (`LAND_LEVEL`): the build,
@@ -486,8 +504,8 @@ their pictures and replays, the Android build, the tablet's 12 stops beside them
 M-017), because some engine tests name another disc; the other discs' tours stay the main level's. `--section` (the step
 tool gives it at the last step of a package of the native plan, or at the fourth step landed since the last check:
 `tools/plan/plan.py`, `is_section_check`, the count in the live folder's `section-since.txt`) adds the group `section`, which
-brings every picture group, `validate`, `android` and both speed measures whatever the changed files are (`scope.section_plan`), and
-the landing is of the main level: every stop of the tour on the three renderers, the other discs, the debug layers, the tablet and
+brings every picture group, `validate`, `android` and both speed measures where a changed file is render or game code
+(`scope.section_plan`, above), and the landing is of the main level: every stop of the tour on the three renderers, the other discs, the debug layers, the tablet and
 both measures, judged against the last section's check. While a section's check is the step in work, `plan.py ahead` writes no step
 of the next package. A fault the 12 stops did not reach lands with the step and is found by the section's check, which then fails
 on the last step's landing: the cause may be in any step since the last check, and it is mended on that step's branch.
@@ -909,6 +927,8 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
   counters file that cannot be written is one line in `tool-faults.tsv` and changes nothing about the landing.
   A run that judges reads the counters as it starts; a dry run (the gate's own list of a run's checks and their needs) opens no
   counters file, so a tool's self-test that makes one does not reach the record in the gate's work folder.
+- **No second run.** A quarantined row's FAIL is no FAIL row, so `pace.py --again` plays nothing again for it, and a quarantined
+  check that failed is not run again.
 - **A plant run.** `gate.py --live-row NAME` (repeated for each name; `pace.py run` and `digest` take the same option, and the gate
   hands its own on) makes the named row or check live in that run, whatever its count: a planted fault in a new row is then
   refused on the plant branch, and the counters are not touched because nothing moved. The plant of the step or mend that adds a row
@@ -923,15 +943,16 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
 Self-test: `tools/gate/tests/quarantine_test.py` (a new name, 4 passes, the 5th, a retry of one commit, an existing row at once, a
 failure that counts nothing, a plant run with the name live, the commands).
 
-## 19. The Icarus lane: a batch is proved on the second PC first (mend M-024)
+## 19. The Icarus lane: a batch is proved on the second PC beside the main gate (mend M-024, M-032)
 
 The planner's order of 11-28 (Phase 2, with Linux, as the owner allowed it on 11-29): the owner's second PC, `icarus` over SSH,
-proves a batch before it takes the main gate, so a fault only Linux builds shows comes back before GitHub, and harness/self leaves
-this PC. The lane is `tools/gate/icarus.py` (this PC's side), `tools/gate/icarus_remote.py` and `tools/gate/icarus_linux.sh` (run on
+proves a batch while the main gate judges it, so a fault only Linux builds shows comes back before GitHub. The lane is `tools/gate/icarus.py` (this PC's side), `tools/gate/icarus_remote.py` and `tools/gate/icarus_linux.sh` (run on
 Icarus from the tree they prove). Icarus has no D: drive and no tablet; no picture check, tablet run or pacing figure runs there.
 
-**When.** `gate.py land`'s runner, after it has made the tip on its temporary branch and picked the plan, calls the lane before the
-main gate (`landing.Landing`'s `precheck`). A plan with the group `build`, or a full plan: the Windows build, the Windows unit tests
+**When.** `gate.py land`'s runner hands the host to the main gate it starts (`--icarus`), and that run calls the lane for its commit
+in a thread beside its own checks (`gate.IcarusBeside`); no check waits for it. Main moves only when both have passed: after its own
+checks the run frees `gate.lock`, waits for the lane's end, and a refusal there is a failed check `icarus/<step>` of the run. A run
+that did not pass stops the lane's task on Icarus. A plan with the group `build`, or a full plan: the Windows build, the Windows unit tests
 (`unit/windows`, `unit/game`, by `ctest.ps1`), in WSL the Linux build and unit tests plain, under address,undefined and under thread
 (`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs), then harness/self alone (the gate's own list and
 function). A plan with the tools' self-tests and no build: harness/self alone. A plan of documents: nothing. The commit reaches Icarus
@@ -941,11 +962,12 @@ by `git push` to the bare mirror there, to the lane's own ref `from-pc/icarus` (
 
 | On Icarus | The landing |
 | --- | --- |
-| every asked step passed | the proof is filed (`D:/NebulaWork/build/icarus/proofs/<tree>.json`) and the main gate runs |
-| a step failed: a compiler or test message, or a self-test that failed twice, the second time alone | the batch fails with `KIND fail icarus/<step> - :: <first error line>`; the main gate is not run; main stays; a batch of several is halved as for any failure, and the branch at fault goes back to its writer with the logs' folder (`D:/NebulaWork/build/icarus/runs/<time>-<commit>`) |
-| Icarus away or busy, `icarus.lock` held, a step the machine could not run (`env`), a self-test that failed once and passed alone (`flake`), no end within 45 minutes, a fault of the lane itself | one line `gate.py: Icarus: ...` and the main gate runs every check, as without Icarus. The lane never fails or holds a landing for these |
+| every asked step passed | the proof is filed (`D:/NebulaWork/build/icarus/proofs/<tree>.json`) and main may move |
+| a step failed: a compiler or test message, or a self-test that failed twice, the second time alone | the batch fails with `KIND fail icarus/<step> - :: <first error line>`, whatever the main gate says; main stays; a batch of several is halved as for any failure, and the branch at fault goes back to its writer with the logs' folder (`D:/NebulaWork/build/icarus/runs/<time>-<commit>`) |
+| Icarus away or busy, `icarus.lock` held, a step the machine could not run (`env`), a self-test that failed once and passed alone (`flake`), no end within 45 minutes, a fault of the lane itself | one line `gate.py: Icarus: ...` and the main gate alone judges the landing, as without Icarus. The lane never fails a landing for these |
 
-**What the main gate leaves out.** One check: `harness/self`, and only in a run that moves main (or one given `--icarus-proofs
+**What the main gate leaves out.** One check, and only where an earlier run filed the proof before the check starts (else it runs
+here beside the lane): `harness/self`, in a run that moves main (or one given `--icarus-proofs
 <folder>`), on a clean tree, where the proof filed under that tree's git hash says the run ended, names that very tree and has
 `harness/self` passed. Its row then reads `proved on Icarus: tree <hash>, 120 of 120 pass in N s there; logs <folder>`. A missing,
 failed, unfinished, damaged or other tree's proof: the gate runs the check itself. Every other check, the Windows build and unit tests

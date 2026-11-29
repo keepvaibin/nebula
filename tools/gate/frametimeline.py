@@ -510,9 +510,9 @@ def median(values):
 def ab_wins(baseline_values, variant_values, lower_is_better=True):
     """True when a variant beats the baseline on the A/B row: its median is better than the baseline's by MORE than the larger of
     the two ranges (max - min). A tie, or a win inside the range, is no win: the baseline stays. At least 2 runs of each (a range
-    of one run is 0); the card asks for 5."""
+    of one run is 0); the rule asks for 3 alternated runs a side (docs/plan/native/AGENT.md, mend M-032)."""
     if len(baseline_values) < 2 or len(variant_values) < 2:
-        raise ValueError("the A/B rule needs at least 2 runs of each (the card: 5)")
+        raise ValueError("the A/B rule needs at least 2 runs of each (the rule asks for 3)")
     margin = max(spread(baseline_values), spread(variant_values))
     gain = median(baseline_values) - median(variant_values)
     return (gain if lower_is_better else -gain) > margin
@@ -522,7 +522,7 @@ def power_raises(baseline_values, variant_values):
     """True when a variant raises a power measure (a heat slope or forecast, a CPU or GPU clock: a higher value costs more) by MORE
     than the baseline's own range: its median above the baseline's by more than max - min of the baseline's runs."""
     if len(baseline_values) < 2 or len(variant_values) < 2:
-        raise ValueError("the power rule needs at least 2 runs of each (the card: 5)")
+        raise ValueError("the power rule needs at least 2 runs of each (the rule asks for 3)")
     return median(variant_values) - median(baseline_values) > spread(baseline_values)
 
 

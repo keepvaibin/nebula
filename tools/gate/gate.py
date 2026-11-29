@@ -3237,6 +3237,37 @@ def long_command(sha, args, tree=LONG_TREE):
     return cmd + (["--tablet", args.tablet] if args.tablet else [])
 
 
+# The owner's order of 11-29 (mend M-032): the long run once a night. A move starts it, and a part of it takes gate.lock, only
+# inside the night's window; the window closes 15 minutes before 07:00, so a piece taken last has ended by then.
+LONG_NIGHT = "01:00-06:45"
+LIVE_GATE_LOCK = "D:/NebulaWork/plan/gate.lock"
+
+
+def window_text(text):
+    """--long-night's value: `off`, or HH:MM-HH:MM."""
+    if text != "off" and not re.match(r"^[0-2]\d:[0-5]\d-[0-2]\d:[0-5]\d$", text):
+        raise argparse.ArgumentTypeError("HH:MM-HH:MM or off, not %r" % text)
+    return text
+
+
+def long_night(args):
+    """The window of this run's long-run rule, "" for none: --long-night when given, else LONG_NIGHT for a run on the machine's
+    own gate lock outside a self-test."""
+    given = getattr(args, "long_night", None)
+    if given is None:
+        live = pathlib.Path(getattr(args, "gate_lock", "") or ".") == pathlib.Path(LIVE_GATE_LOCK)
+        given = LONG_NIGHT if live and os.environ.get("NEBULA_SELF_TEST") != "1" else "off"
+    return "" if given == "off" else given
+
+
+def night_now(window, when):
+    """Whether `when` is inside the window (always, with no window)."""
+    if not window:
+        return True
+    first, last = window.split("-")
+    return first <= when.strftime("%H:%M") < last
+
+
 LONG_BY_HAND_GAP_MINUTES = 10.0
 LONG_HELD = "long-held.tsv"   # in the gate's work folder: one line for each automatic start a hold stopped
 
@@ -3336,6 +3367,8 @@ def start_long(sha, args, tree=LONG_TREE, source=TREE, popen=subprocess.Popen, n
     held = "" if why else start_long_held(args, sha, now)
     if held:
         return None, held
+    if not why and not night_now(long_night(args), now or datetime.datetime.now()):
+        return None, "a move starts the long run only at night (%s): main %s stays due (gate.py long-start)" % (long_night(args), sha[:9])
     if not long_lock_free(args.long_lock):
         return None, "the long lock is held (%s)" % lock_holder(args.long_lock)[0]
     busy = long_start_busy(args)
@@ -3877,6 +3910,39 @@ def cpu_lane(g, discs_proved, with_self=True):
     return lane
 
 
+ICARUS_STOP_SECONDS = 600    # how long a run that did not pass waits for the lane to stop its task there
+
+
+class IcarusBeside:
+    """The Icarus lane beside a landing's own checks (mend M-032, the owner's order of 11-29): started with them, never waited
+    for by them; main moves only when both have passed. What the lane says nothing of refuses nothing (icarus.py)."""
+
+    def __init__(self, host, plan, commit, names, make=None):
+        self.cancel, self.refused = threading.Event(), []
+        make = make or (lambda host, cancel: icarus.Lane(icarus.Ssh(host, cancel=cancel)))
+        lane = make(host, self.cancel)
+
+        def go():
+            outcome = lane.precheck(TREE, commit, plan, names)
+            if outcome is not None:
+                self.refused = [(check, message) for check, _, message in outcome.failures]
+        self.thread = threading.Thread(target=go, name="icarus", daemon=True)
+        self.thread.start()
+
+    def end(self, wait):
+        """[(check, message)] Icarus refused. `wait` False (this run did not pass): the run there is stopped."""
+        if not wait and self.thread.is_alive():
+            self.cancel.set()
+        self.thread.join(None if wait else ICARUS_STOP_SECONDS)
+        return list(self.refused)
+
+
+def icarus_rows(g, refused):
+    """Each step Icarus refused as a failed check of the run: the verdict follows, and main does not move."""
+    for check, message in refused:
+        g.late(check, "fail", message)
+
+
 def proved_or(g, name, fn):
     """`fn`, or, in a landing whose tree the Icarus lane proved check `name` on, the pass that says so (icarus.proved, mend M-024)."""
     def check(log):
@@ -4312,7 +4378,11 @@ def locked_part(g, name, fn):
     watch = landing_watch(g.args)
     started = PART_CLOCK()
     deadline = started + 60.0 * g.args.wait
+    window = long_night(g.args)
     while True:
+        # Never in the day (mend M-032): the part waits for the night before it looks for the lock; --wait counts from then.
+        if wait_for_night(window, name):
+            deadline = PART_CLOCK() + 60.0 * g.args.wait
         # Landings first (B15 point 10): the part does not take the lock while a branch waits or runs in the landing queue. A branch
         # that arrives between the look and the lock is let go first too: the lock is given back and the look made again.
         why = long_parts.wait_clear(watch, max(0.0, (deadline - PART_CLOCK()) / 60.0), say=print, sleep=PART_SLEEP, clock=PART_CLOCK,
@@ -4326,10 +4396,11 @@ def locked_part(g, name, fn):
             g.record("part/" + name, "env", 0.0, "not run: " + held)
             return None
         landed, measured = watch.busy(), measure_busy(g.args)
-        if not landed and not measured:
+        day = bool(window) and not night_now(window, datetime.datetime.fromtimestamp(PART_CLOCK()))
+        if not landed and not measured and not day:
             break
         free_gate_lock(g.args.gate_lock, holder, g.args.board, g.args.who,
-                       "part %s: %s came first" % (name, "a landing" if landed else "a speed measure"))
+                       "part %s: %s came first" % (name, "a landing" if landed else "a speed measure" if measured else "the day"))
     taken = PART_CLOCK()
     try:
         return fn()
@@ -4337,6 +4408,18 @@ def locked_part(g, name, fn):
         if hasattr(g, "part_log"):
             g.part_log.append({"part": name, "waited": round(taken - started, 1), "held": round(PART_CLOCK() - taken, 1)})
         free_gate_lock(g.args.gate_lock, holder, g.args.board, g.args.who, "part %s done" % name)
+
+
+def wait_for_night(window, name):
+    """Waits, holding no lock, while a long run's part may not take gate.lock. True when it waited."""
+    def open_now():
+        return night_now(window, datetime.datetime.fromtimestamp(PART_CLOCK()))
+    if not window or open_now():
+        return False
+    print("gate.py: long run part %s waits: the long run takes gate.lock only at night (%s)" % (name, window), flush=True)
+    while not open_now():
+        PART_SLEEP(PART_POLL[0])
+    return True
 
 
 # The long run's clock and sleep, which a self-test replaces.
@@ -4997,7 +5080,7 @@ def parser(land=False):
                        help="the folder of tool-faults.tsv (the step tool's live folder)")
         p.add_argument("--wait-minutes", type=float, default=600.0, help="how long a caller waits for another runner")
         p.add_argument("--icarus", default=None,
-                       help="the second PC every batch is proved on before the main gate (tools/gate/icarus.py): its SSH name, or 'off'; "
+                       help="the second PC every batch is proved on beside the main gate (tools/gate/icarus.py): its SSH name, or 'off'; "
                             "by default NEBULA_ICARUS, else '%s' for the machine's own queue" % icarus.HOST)
     mode = p.add_mutually_exclusive_group(required=not land)
     for level in LEVELS:
@@ -5028,6 +5111,7 @@ def parser(land=False):
         p.add_argument("--runner-lock", default=str(landing.RUNNER_LOCK), help=argparse.SUPPRESS)
         p.add_argument("--queue-file", default=str(landing.QUEUE),
                        help="the long run: the landing queue its parts look at before they take the gate lock")
+        p.add_argument("--icarus", default="", help=argparse.SUPPRESS)   # the landing runner's: the second PC, beside this run
     p.add_argument("--icarus-proofs", default=None,
                    help="the folder of the Icarus lane's proofs: harness/self is left out where one of this very tree says it passed. "
                         "By default a landing reads %s and no other run reads any" % icarus.PROOFS)
@@ -5073,7 +5157,10 @@ def parser(land=False):
                                                                    "machine check is env, a tablet part is owed")
     p.add_argument("--android-deps", default=os.environ.get("NEBULA_GATE_ANDROID_DEPS", "D:/NebulaWork/deps"),
                    help="build_apk.ps1 -Deps: SDL, Vulkan-Headers, volk, VMA and glslang's sources")
-    p.add_argument("--gate-lock", default=os.environ.get("NEBULA_GATE_LOCK", "D:/NebulaWork/plan/gate.lock"),
+    p.add_argument("--long-night", type=window_text, default=None,
+                   help="the long run: the hours (HH:MM-HH:MM, or off) in which a move starts it and its parts take gate.lock; by "
+                        "default %s on the machine's own gate lock" % LONG_NIGHT)
+    p.add_argument("--gate-lock", default=os.environ.get("NEBULA_GATE_LOCK", LIVE_GATE_LOCK),
                    help="the lock one main gate (or final check) at a time holds")
     p.add_argument("--long-lock", default=os.environ.get("NEBULA_GATE_LONG_LOCK", "D:/NebulaWork/plan/long.lock"),
                    help="the lock one long run (or final check) at a time holds")
@@ -5190,6 +5277,12 @@ def run_main(argv, left):
         except scope.ScopeError as error:
             return refuse("tools/gate/scope.tsv or --scope is wrong:\n  " + "\n  ".join(error.problems))
         print("gate.py: scope: " + "; ".join(scope.describe(plan)), flush=True)
+        if args.scope == "auto" and also:
+            also, left_out = scope.also_for(plan, also)
+            if left_out:
+                args.also = ",".join(also)
+                print("gate.py: %s left out: no changed file is Android, render or pacing code (the owner's order of 11-29)" %
+                      ", ".join(left_out), flush=True)
         if not plan.full and plan.takes_pictures and not plan.is_section:
             print("gate.py: the change can move a picture: a step's landing plays the 12 quick stops on the three renderers and the "
                   "tablet's 12 stops, with their pictures and replays; the rest of the main level's pictures, the debug layers and the "
@@ -5321,6 +5414,9 @@ def run_main(argv, left):
         return 1
     code, summary, g, moved_line = 2, "it ended before writing a result", None, None
     watch = GithubWatch(rule, candidate).start() if rule is not None else None
+    host, beside = getattr(args, "icarus", ""), None
+    if args.move and plan is not None and host not in ("", "off", None):
+        beside = IcarusBeside(host, plan, commit, [args.covers])
     try:
         try:
             g = run_checks(args, known, planned, selected)
@@ -5342,6 +5438,18 @@ def run_main(argv, left):
             code, summary = 1, "stopped: " + watch.red
             board_line(args.board, "%s NOTICE: main gate %s on %s stopped: %s." % (args.who, g.name, commit[:9],
                                                                                     watch.red))
+        if beside is not None:
+            ran_clean = code == 0
+            if ran_clean:
+                # The machine is free while this process waits for Icarus; main moves only when both have passed.
+                for lock in taken:
+                    free_gate_lock(lock, holder, args.board, args.who, "its checks passed; it waits for Icarus")
+                taken = []
+            refused = beside.end(wait=ran_clean)
+            if refused:
+                icarus_rows(g, refused)
+                code, summary = g.code, "refused on Icarus: " + ", ".join(check for check, _ in refused)
+                board_line(args.board, "%s NOTICE: main gate %s on %s: %s." % (args.who, g.name, commit[:9], summary))
         if args.mode == "long" and not patterns and g is not None:
             long_results_step(g, args)
         owed = [r["check"] for r in g.results if r["state"] == "owed"]
@@ -5457,6 +5565,8 @@ def run_main(argv, left):
                 elif what.startswith("its tree"):
                     board_line(args.board, "%s NOTICE: main moved to %s; no long run started: %s." % (args.who, landed[:9], what))
     finally:
+        if beside is not None:
+            beside.end(wait=False)
         if g is not None and g.runs_held:
             g.prune_runs()
         for lock in taken:
@@ -5573,6 +5683,9 @@ class GateChecker:
             cmd += ["--mods", a.mods]
         if getattr(a, "icarus_proofs", None) is not None:
             cmd += ["--icarus-proofs", a.icarus_proofs]
+        host = icarus.host_of(a) if hasattr(a, "queue_file") else ""
+        if host:
+            cmd += ["--icarus", host]
         if a.github_again:
             cmd += ["--github-again", "--live", a.live, "--agent", a.agent]
         if also:
@@ -5641,11 +5754,9 @@ def land_main(argv):
     sys.path.insert(0, str(TREE / "tools" / "plan"))
     import failures  # noqa: E402 - tools/plan/failures.py: the step tool's rule, in one place
     queue = landing.Queue(args.queue_file)
-    host = icarus.host_of(args)
-    lane = icarus.Lane(icarus.Ssh(host)) if host else None
     runner = landing.Landing(queue, GateChecker(args), landing.Repo(GIT), source=TREE, tree=args.landing_tree,
                              store=failures.Store(args.failures), faults=fault_writer(args.live),
-                             runner=landing.FolderLock(args.runner_lock), precheck=lane.precheck if lane else None)
+                             runner=landing.FolderLock(args.runner_lock))
     if args.queue:
         return runner.run_only_queue()
     return runner.land(args.branches, args.agent, args.wait_minutes, also=",".join(also))
