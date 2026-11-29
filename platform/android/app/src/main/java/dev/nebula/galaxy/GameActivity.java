@@ -364,6 +364,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         }
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        Harness.probe(this, controls, mSurface);  // a test run's overlay probe (--diagnostics overlay-probe); nothing in a shipped build
 
         reportInputDevices();
         applyInputMode();
