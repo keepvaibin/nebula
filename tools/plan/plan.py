@@ -3509,9 +3509,15 @@ def is_section_check(a, steps, s):
     return section_since(a) + 1 >= SECTION_EVERY
 
 
-def section_after_pass(a, section):
-    """The count after a step's pass: 0 after a section's full check, one more after a step's landing."""
-    lv.atomic_write(live_dir(a.live) / SECTION_SINCE, "%d\n" % (0 if section else section_since(a) + 1))
+def section_after_pass(a, section, lines=()):
+    """The count after a step's pass: 0 after a section's full check, one more after a step's landing. A check the gate's output
+    (`lines`) says it left out (landing.SECTION_LEFT_OUT: no changed file was render or game code) is not done (mend M-033): the
+    count stays high enough that the next step's landing is the full check."""
+    if section and any(landing.SECTION_LEFT_OUT in line for line in lines):
+        n = max(section_since(a) + 1, SECTION_EVERY - 1)
+    else:
+        n = 0 if section else section_since(a) + 1
+    lv.atomic_write(live_dir(a.live) / SECTION_SINCE, "%d\n" % n)
 
 
 SPEED_CHECKS = ("measure/", "speed/")
@@ -3559,7 +3565,7 @@ def finish_landing(a, s, code_commit, verdict, seconds, summary, section=None, w
     # that step's own); what is landed is read from origin/main, and the live folder has the rest.
     set_state(a.tree, a.id, "landed", code_commit, live=a.live, write_file=write_file)
     lv.add_landing(live_dir(a.live), a.id, code_commit, seconds, agent, main=verdict.commit or "-", figures=figures_line(verdict))
-    section_after_pass(a, section)
+    section_after_pass(a, section, verdict.lines)
     settle_claim(a, read_steps(a.tree, a.live), s, agent, renew=renew)
     refresh_page(a)
     say("LANDED %s as %s%s in %d s. Verdict by kind: %s." % (

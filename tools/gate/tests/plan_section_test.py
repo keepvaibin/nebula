@@ -20,6 +20,8 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import landing  # noqa: E402
 import plan_ahead_test as base  # noqa: E402
 from plan_ahead_test import AheadBase, plan  # noqa: E402
 from plan_fixture import ledger_row, ready_a1, setup_module, teardown_module, write_steps  # noqa: E402
@@ -99,6 +101,21 @@ class CountTest(SectionBase):
         self.assertIn("the landing of A.2 is the full check of package A, and the next step, B.1, is of package B", said[-1])
         self.assertFalse(plan.branch_exists(self.folder, "refs/heads/native/B.1"), "no step of the next package was written")
         self.assertEqual(self.since(), "0", "the section's check sets the count back")
+
+
+class LeftOutTest(SectionBase):
+    def test_a_check_left_out_for_lack_of_game_code_is_not_counted_done(self):
+        ready_a1(self.t)
+        self.set_since(3)
+        verdict = passed_verdict("1111111111")
+        verdict.lines = list(verdict.lines) + ["gate.py: %s, debug layers or speed measure, since no changed file is render or "
+                                               "game code" % landing.SECTION_LEFT_OUT]
+        self.results = [verdict]
+        self.hooks = [self.pass_moving_main()]
+        code, text = self.land()
+        self.assertEqual(code, 0, text)
+        self.assertIn("--section", self.calls[-1]["options"])
+        self.assertEqual(self.since(), "4", "the count is not set back: the next step's landing is the full check")
 
 
 if __name__ == "__main__":

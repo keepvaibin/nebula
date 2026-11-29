@@ -489,8 +489,22 @@ a section's full check (every stop of the tour, the debug layers, the speed meas
 (`scope.GAME_CODE`: `native/`, `runtime/`, `platform/sdl`, `platform/apple`, `platform/linux`, `crates/`, `third_party/`, the CMake
 files). A file no row names, and groups given by hand, count as both. A batch of documents, tools or plan files runs the repository
 checks (with the strictness check) and, for a tool, the self-tests, also as a section's check; a step's landing of code keeps its 12
-quick stops as before. The runner says each thing it leaves out. A section's check left out this way is still counted as done by the
-step tool, so the next full check comes up to four steps later. Self-test: `tools/gate/tests/landing_suites_test.py`.
+quick stops as before. The runner says each thing it leaves out. A section's check left out this way is not counted as done by the
+step tool (mend M-033): the next step's landing is the full check (`plan.py` `section_after_pass`). Self-test: `tools/gate/tests/landing_suites_test.py`.
+
+**The tablet's tour and the other discs' tours by the changed files (mend M-033, the owner's order of 11-29).** Wherever this
+manual says the tablet's 12 stops of a landing: the tablet (and `tour/tablet-pc`, `replays/tablet`, `pictures/tablet`) plays 4 of
+them (`gate.py` `TABLET_SHORT_STOPS`: a hub, water, lava, the heaviest stop) unless a changed file is Vulkan drawing
+(`scope.VULKAN_DRAWING` less `scope.NOT_VULKAN_DRAWING`: the renderers' code and shaders under `runtime/` that Vulkan compiles,
+`platform/sdl/`, `platform/android/`, a shader file of `native/`, `third_party/`, the CMake files, `tests/android/`, the tour
+writer and list); then the 12. A landing of the main level plays the tours of RMGP01 and RMGJ01 only where a changed file is text,
+region or data code (`scope.REGION_CODE`: `crates/`, `tests/engine/`, the user interface, files of `native/` and `runtime/` whose
+path names messages, text, fonts, layouts, regions, languages, strings, resources, archives, data, files, assets, discs or paks,
+third-party code, the CMake files, the tour and game-data tools), or where `--also` names a check of theirs; their game data and
+the engine tests that name those discs are as before. Nothing is left out while the tree holds `PICTURES-CHANGE.txt`, when a
+changed file is named by no row of `tools/gate/scope.tsv`, when the changed files are not known, or in a full run; the long run
+plays every stop. The gate reads the changed files itself (from the merge base with `origin/main`) and says what it leaves out.
+Self-test: `tools/gate/tests/landing_tours_test.py`.
 
 **A/Bs (the same order).** An A/B is 3 alternated runs a side, and only in a step whose purpose is speed or pacing; no other step runs
 a tablet A/B. Where an older step card asks for more, 3 holds (`docs/plan/native/AGENT.md`).
