@@ -252,29 +252,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         }
     };
 
-    // Called by libmain.so with --diagnostics sustained-performance (G10.9's variant, G10.5m's A/B): sustained clocks
-    // for this window where the device reports support, again at each start (the system lets go of them with the window).
-    private boolean sustainedWanted = false;
-
-    public void sustainedPerformance() {
-        runOnUiThread(() -> {
-            sustainedWanted = true;
-            applySustainedPerformance();
-        });
-    }
-
-    private void applySustainedPerformance() {
-        if (!sustainedWanted) {
-            return;
-        }
-        final android.os.PowerManager power = getSystemService(android.os.PowerManager.class);
-        final boolean supported = power != null && power.isSustainedPerformanceModeSupported();
-        if (supported) {
-            getWindow().setSustainedPerformanceMode(true);
-        }
-        Log.i(TAG, "sustained performance " + (supported ? "on" : "not supported: unchanged"));
-    }
-
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override
         public void onDisplayAdded(int displayId) {}
@@ -425,7 +402,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             padSensors.start();
             gameModeHandler.removeCallbacks(gameModePoll);
             gameModeHandler.postDelayed(gameModePoll, 1000);
-            applySustainedPerformance();
         }
     }
 
