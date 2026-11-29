@@ -1032,7 +1032,20 @@ void RendererD3D11::flush_draws() {
         const DWORD length = GetEnvironmentVariableA("NEBULA_D3D11_SKIP_BLENDED", value, static_cast<DWORD>(sizeof(value)));
         return length != 0u && length < sizeof(value) ? std::atoi(value) : 0;
     }();
+    // NEBULA_D3D11_SKIP_PIXEL=<hex program id>: draws that run that pixel program are not made.
+    static const std::uint64_t skip_pixel = [] {
+        char value[32]{};
+        const DWORD length = GetEnvironmentVariableA("NEBULA_D3D11_SKIP_PIXEL", value, static_cast<DWORD>(sizeof(value)));
+        return length != 0u && length < sizeof(value) ? std::strtoull(value, nullptr, 16) : std::uint64_t{0};
+    }();
     const auto skipped = [&](UINT count) {
+        if (skip_pixel != 0u && traced_pipeline != nullptr && traced_pipeline->pixel_id == skip_pixel) {
+            static int said = 0;
+            if (said++ < 10) {
+                std::cout << "[skip] draw of " << count << " indices with pixel program " << std::hex << skip_pixel << std::dec << '\n';
+            }
+            return true;
+        }
         if (skip_mode == 0 || traced_pipeline == nullptr || traced_pipeline->blend == nullptr) {
             return false;
         }
@@ -1115,7 +1128,9 @@ void RendererD3D11::flush_draws() {
             return;
         }
         std::string what = std::string(kind) + " " + std::to_string(count) + " x" + std::to_string(instances) + " viewport " +
-                           std::to_string(static_cast<int>(traced_viewport.width)) + "x" + std::to_string(static_cast<int>(traced_viewport.height));
+                           std::to_string(static_cast<int>(traced_viewport.width)) + "x" + std::to_string(static_cast<int>(traced_viewport.height)) +
+                           " scissor " + std::to_string(traced_scissor.left) + "," + std::to_string(traced_scissor.top) + "-" +
+                           std::to_string(traced_scissor.right) + "," + std::to_string(traced_scissor.bottom);
         if (traced_pipeline != nullptr) {
             D3D11_BLEND_DESC blend{};
             D3D11_DEPTH_STENCIL_DESC depth{};

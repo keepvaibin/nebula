@@ -476,7 +476,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
     }
     // The diagnostic switches in this process's environment, said so that a switch left set is not mistaken for the renderer.
     for (const char* name : {"NEBULA_D3D11_FULL_UPLOAD", "NEBULA_D3D11_NO_GAME_BLOOM", "NEBULA_D3D11_VERIFY", "NEBULA_D3D11_VERIFY_TEXTURES",
-                             "NEBULA_D3D11_FLUSH_PASSES", "NEBULA_D3D11_TRACE_DRAWS", "NEBULA_D3D11_TINT_DRAWS", "NEBULA_D3D11_SKIP_BLENDED", "NEBULA_D3D11_WINDOWS_FROM_SYSTEM", "NEBULA_D3D11_DRAW_TIMES"}) {
+                             "NEBULA_D3D11_FLUSH_PASSES", "NEBULA_D3D11_TRACE_DRAWS", "NEBULA_D3D11_TINT_DRAWS", "NEBULA_D3D11_SKIP_BLENDED", "NEBULA_D3D11_WINDOWS_FROM_SYSTEM", "NEBULA_D3D11_DRAW_TIMES", "NEBULA_D3D11_SKIP_PIXEL"}) {
         const bool exists = GetEnvironmentVariableA(name, nullptr, 0u) != 0u;
         if (env_flag(name)) {
             std::cout << "[gpu] WARNING: diagnostic switch " << name << " is ON"
