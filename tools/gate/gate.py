@@ -5111,7 +5111,9 @@ def parser(land=False):
         p.add_argument("--runner-lock", default=str(landing.RUNNER_LOCK), help=argparse.SUPPRESS)
         p.add_argument("--queue-file", default=str(landing.QUEUE),
                        help="the long run: the landing queue its parts look at before they take the gate lock")
-        p.add_argument("--icarus", default="", help=argparse.SUPPRESS)   # the landing runner's: the second PC, beside this run
+        p.add_argument("--icarus", default="",
+                       help="--scope: the second PC (its SSH name) whose lane runs beside this run; `gate.py land`'s runner gives it, "
+                            "and a plant run may")
     p.add_argument("--icarus-proofs", default=None,
                    help="the folder of the Icarus lane's proofs: harness/self is left out where one of this very tree says it passed. "
                         "By default a landing reads %s and no other run reads any" % icarus.PROOFS)
@@ -5415,7 +5417,7 @@ def run_main(argv, left):
     code, summary, g, moved_line = 2, "it ended before writing a result", None, None
     watch = GithubWatch(rule, candidate).start() if rule is not None else None
     host, beside = getattr(args, "icarus", ""), None
-    if args.move and plan is not None and host not in ("", "off", None):
+    if plan is not None and host not in ("", "off", None):
         beside = IcarusBeside(host, plan, commit, [args.covers])
     try:
         try:
