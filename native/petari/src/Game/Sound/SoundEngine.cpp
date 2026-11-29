@@ -126,11 +126,14 @@ void SoundEngine::setupWaveBanks(u32 count, NebulaArena* pArena) {
 void SoundEngine::setupWaveBank(u32 index, const WaveBankFile* pFile, u32 size, NebulaArena* pArena) {
     const u32 ids = pFile->mIdCount;
     const u32 groups = pFile->mGroupCount;
-    s32* current = static_cast< s32* >(zeroed(pArena, sizeof(s32) * (ids + 1), 16));
-    u32* live = static_cast< u32* >(zeroed(pArena, sizeof(u32) * (groups + 1), 16));
-    const u8** data = static_cast< const u8** >(zeroed(pArena, sizeof(u8*) * (groups + 1), 16));
-    u32* dataBytes = static_cast< u32* >(zeroed(pArena, sizeof(u32) * (groups + 1), 16));
-    if (index >= mWaveBankCount || !mWaveBanks[index].setup(pFile, size, current, live, data, dataBytes)) {
+    WaveBank::Memory memory;
+    memory.mCurrent = static_cast< s32* >(zeroed(pArena, sizeof(s32) * (ids + 1), 16));
+    memory.mHolder = static_cast< s32* >(zeroed(pArena, sizeof(s32) * (ids + 1), 16));
+    memory.mNextHolder = static_cast< s32* >(zeroed(pArena, sizeof(s32) * (pFile->mWaveCount + 1), 16));
+    memory.mLive = static_cast< u32* >(zeroed(pArena, sizeof(u32) * (groups + 1), 16));
+    memory.mData = static_cast< const u8** >(zeroed(pArena, sizeof(u8*) * (groups + 1), 16));
+    memory.mDataBytes = static_cast< u32* >(zeroed(pArena, sizeof(u32) * (groups + 1), 16));
+    if (index >= mWaveBankCount || !mWaveBanks[index].setup(pFile, size, memory)) {
         NEBULA_PANIC("a wave bank not cooked by this version of the importer");
     }
 }
