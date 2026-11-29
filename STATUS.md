@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-29 02:41. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 03:10. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 53 of 161 (33%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -294,7 +294,7 @@ No tool was mended.
 - 2026-11-28 G10.5m: The stored tablet baseline of the gate (tests/pace/tablet-base.json) holds the bounds of five clean 80 s runs of tests/pace/tablet.json; the 5-minute bounds stand beside it (tablet-base-300.json) for the 5-minute suites. The owner's bars are quarantined rows of their own with their steps: no second above two steps at 60 Hz (G10.11), no jump on the screen at 120 Hz (G10.12); the held row sets the 120 Hz jumps against the stored bound and keeps 0 at 60 Hz (because the planner's fourth order of 11-28. The 5-minute bounds refused every clean 80 s run at 60 Hz (mean 2.35 against 2.20) and the held 0 every clean run at 120 Hz. Re-check of 11-28: five clean runs pass (120 Hz jumps 86 to 114 a minute against 123, mean 3.40 to 3.62 against 3.84; 60 Hz mean 2.33 to 2.36 against 2.38, no jump); pace-fault of four refreshes refused 3 of 3 at 120 Hz by the jumps (141 to 160) and at 60 Hz by the mean (3.41 to 3.79) and the jumps (15 to 24), by the held row made live; pace-depth refused 3 of 3 at 120 Hz by the live row's mean (4.00 to 4.04) and at 60 Hz by the held row's (3.18 to 3.26). The game's late presents sorted ours against the system's do not see the 120 Hz plant (ours 66 to 79 against 18 to 94 clean))
 - 2026-11-28 G10.11: Two steps are added to package G10 after G10.5m: G10.11 at place 49 (60 Hz: two refreshes in play after loads; the records of the third order's item 1 first, then the fix by their reading: our gap or wait, the governor by ADPF A/B, a pass that does not scale; the first start; dynamic resolution off by the player) and G10.12 at place 50 (120 Hz: 0 jumps in play; the first miss of each stuffing chain from SurfaceFlinger's Prev*Missed values and missed-frame counts given a cause, the game's fixed and the outside shown; no lost past-timing record). G10.10 moves to place 51 and needs G10.12, so its matrix runs on the build that meets both bars; the plan has 161 steps (because the planner's third order of 11-28 (about 18:45, item 2): the G10 batch lands with the repair, and the two bars still open (60 Hz three refreshes for about 40 s after the Honeyhive load; 88 to 105 jumps a minute at 120 Hz) become new rows that the same writer starts at once; Android is not called done until both meet the owner's bars; the bars are not changed)
 
-## Checks changed during the run (134)
+## Checks changed during the run (136)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -430,6 +430,8 @@ No tool was mended.
 - 2026-11-29 M-024 tools/gate/icarus.py: new: the Icarus lane proves a batch tip on the second PC before the main gate (Windows build and unit tests, Linux plain and both sanitizer sets, harness/self) and a step that fails there fails the batch; the main gate leaves out harness/self alone, and only on the identical clean tree whose proof says it passed there; the guard now lists tools/gate/icarus* (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
 - 2026-11-29 M-024 tools/gate/icarus_remote.py: new: the run on Icarus: the gate's own Windows build, unit tests and harness/self function on the proven commit; a self-test that fails twice fails the step, one that then passes alone is flake and proves nothing (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
 - 2026-11-29 M-024 tools/gate/icarus_linux.sh: new: the Linux step on Icarus: check.yml's unit and sanitizer jobs and the game's unit tests on the proven commit (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
+- 2026-11-29 M-026 tools/gate/tests/measure_wait_test.py: the planted ended process is started and its handle kept (two lines that started it and let it go are removed); a case added that its number still names it (allowed by D:/NebulaWork/plan/native/mends/M-026.md point 1; docs/plan/native/TOOL-MEND.md sections 4 and 5)
+- 2026-11-29 M-026 tools/measure/band.py: the tablet's render thread: once a key has five trusted runs of cpu_render_picture_ms (processor time per picture drawn) measure.py judges it and shows cpu_render_ms; with fewer, or no pictures counted, cpu_render_ms is judged as before; the values are read from a file beside the history, and a line without a figure is no number (allowed by D:/NebulaWork/plan/native/mends/M-026.md point 2 and plan/native/work/speed-trace-1129.md; docs/plan/04-GATE-AND-MAIN.md section 10)
 
 ## Tool faults
 
