@@ -541,7 +541,7 @@ still work unchanged until package T10 removes them.
 **A batch of written steps (mend M-018).** `plan.py batch ID [ID ...]` lands written steps of either agent with one call of
 `gate.py land`, each from its branch `native/<ID>`. The branch is only read: no work folder is checked out, written or asked to be
 clean for a step it is not on, so a step lands while its agent's folder is on a later step. A batch holds at most 4 steps; the steps
-of a pacing package (G10) go only in a batch of their own package, at most 6 (G10.6 to G10.9s and G10.5m).
+of a pacing package (G10) go only in a batch of their own package, at most 6 (G10.6 to G10.9 and G10.5m).
 
 - Refused as a whole, every reason printed, nothing committed or queued: a step that is `blocked`, has no branch or no commit of its
   own, has uncommitted changes in the work folder that is on its branch, has no complete hand-off sheet, is held by an open mend,
