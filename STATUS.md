@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-29 14:36. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 15:04. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 54 of 165 (33%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -303,7 +303,7 @@ No tool was mended.
 - 2026-11-29 G10.16: The step G10.16 is added at place 54: the draw-back and the present's full-screen copy cut on all four renderers (because on the tablet the two copies are about a third of the frame in the spell after a stage load (G10.14's split, run a8_split); the owner's plan change of 11-29: the first free writer takes it)
 - 2026-11-29 G10.12: G10.12 lands as one layer on Android; the bar of no jumps at 120 Hz moves to G10.16, whose quarantined row owns it; G10.12, G10.14 and G10.15 stand before G10.13 (because one layer cut 120 Hz jumps from 81.5 to 49.9 a minute (3 runs an arm) and the touch controls' probe passed 468 of 468; the bar of 0 is not met; each Android step lands when it is ready (the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16))
 
-## Checks changed during the run (159)
+## Checks changed during the run (158)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -463,7 +463,6 @@ No tool was mended.
 - 2026-11-29 G10.12 narrowed tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 165 are read (154 cards), no longer 12 to 164 (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
 - 2026-11-29 G10.16 added tools/gate/tests/plan_test.py: the plan is read as 165 steps, no longer 164 (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
 - 2026-11-29 G10.12 narrowed docs/plan/native/step-checks.tsv: G10.16 has the line pace/tablet (allowed by the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16; docs/plan/native/05-NATIVE-LANE-G.md)
-- 2026-11-29 M-034 tools/gate/pace.py: a window's missed is read without the line's missed_still (never more than missed - missed_system); the loads rows name the still ones beside (allowed by the owner's order of 11-29 (a load may take as long as it needs if nothing visible stutters), sheet M-034; docs/plan/04-GATE-AND-MAIN.md section 15)
 
 ## Tool faults
 
