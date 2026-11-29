@@ -1272,6 +1272,14 @@ bool RendererVk::create_swapchain() {
                                                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
                                                          false, false, false);
             }
+            if (overlay_pipeline_ != VK_NULL_HANDLE) {
+                vkDestroyPipeline(device, overlay_pipeline_, nullptr);
+                overlay_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs,
+                                                            vk::UtilitySpirv::OverlayPs,
+                                                            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+                                                            true, false, false);
+            }
         }
     }
     for (VkImage image : swapchain_.images) {
@@ -1626,6 +1634,8 @@ bool RendererVk::create_utility_pipelines() {
     }
     blit_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs, vk::UtilitySpirv::BlitPs,
                                              kAll, false, false, false);
+    overlay_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs,
+                                                vk::UtilitySpirv::OverlayPs, kAll, true, false, false);
     return true;
 }
 
@@ -1711,7 +1721,7 @@ void RendererVk::shutdown() {
         pictures_.clear();
         for (VkPipeline* pipeline : {&conversion_pipeline_, &display_filter_pipeline_,
                                      &conversion_pipeline_wide_, &display_filter_pipeline_wide_,
-             &depth_resolve_pipeline_, &blit_pipeline_, &depth_copy_pipeline_}) {
+             &depth_resolve_pipeline_, &blit_pipeline_, &overlay_pipeline_, &depth_copy_pipeline_}) {
             if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
@@ -1744,6 +1754,9 @@ void RendererVk::shutdown() {
         fg_hudless_scene_color_.reset();
         fg_hudless_display_.reset();
         fg_hudless_target_.reset();
+        overlay_texture_.reset();
+        overlay_staging_ = {};
+        overlay_picture_ = {};  // a new device takes the overlay again from its newest publication
         turn_source_ = VK_NULL_HANDLE;
         zero_vertices_.reset();
         frame_pass_targets_.clear();
@@ -3479,6 +3492,106 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
     return true;
 }
 
+// The platform overlay's newest publication (render/touch_overlay.h, G10.12) into its texture, before the present pass:
+// each piece at its place, from this frame slot's staging buffer (the slot's last frame is past on the GPU when it comes
+// round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
+void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
+    if (!touch_overlay::take(overlay_picture_.version, overlay_picture_) || overlay_picture_.pieces.empty()) {
+        return;
+    }
+    vk::Context& context = vk::Context::get();
+    const touch_overlay::Picture& picture = overlay_picture_;
+    const auto width = static_cast<std::uint32_t>(picture.view_width);
+    const auto height = static_cast<std::uint32_t>(picture.view_height);
+    bool made = false;
+    if (!overlay_texture_ || overlay_texture_->width != width || overlay_texture_->height != height) {
+        overlay_texture_ = context.create_texture(width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, false,
+                                                  "touch overlay");
+        made = true;
+    }
+    std::shared_ptr<vk::Buffer>& staging = overlay_staging_[frame_slot_];
+    const std::uint64_t bytes = picture.pixels.size();
+    if (overlay_texture_ && (!staging || staging->size < bytes)) {
+        staging = context.create_buffer(std::max<std::uint64_t>(bytes, std::uint64_t{1} << 20u), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                        "touch overlay upload");
+    }
+    if (!overlay_texture_ || !staging) {
+        overlay_picture_.pieces.clear();  // nothing drawn from a texture that was not written
+        return;
+    }
+    std::memcpy(staging->mapped, picture.pixels.data(), bytes);
+    std::vector<VkBufferImageCopy> copies;
+    copies.reserve(picture.pieces.size());
+    for (const touch_overlay::Piece& piece : picture.pieces) {
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = piece.offset;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageOffset = {piece.x, piece.y, 0};
+        copy.imageExtent = {static_cast<std::uint32_t>(piece.width), static_cast<std::uint32_t>(piece.height), 1u};
+        copies.push_back(copy);
+    }
+    if (made) {
+        image_barrier(commands, overlay_texture_->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                      VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 1u);
+    } else {
+        image_barrier(commands, overlay_texture_->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::PixelRead, gpu::Use::CopyDest,
+                      gpu::Contents::Keep, 1u);
+    }
+    vkCmdCopyBufferToImage(commands, staging->buffer, overlay_texture_->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           static_cast<std::uint32_t>(copies.size()), copies.data());
+    image_barrier(commands, overlay_texture_->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::CopyDest, gpu::Use::PixelRead,
+                  gpu::Contents::Keep, 1u);
+}
+
+// The platform overlay over the picture, inside the present pass: its texture spread over the whole swap chain image and
+// turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor), blended source-over. The view's
+// pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch in the view still do not overlap.
+void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h) {
+    const touch_overlay::Picture& picture = overlay_picture_;
+    if (picture.pieces.empty() || !overlay_texture_ || overlay_pipeline_ == VK_NULL_HANDLE || present_black_ ||
+        picture.view_width <= 0 || picture.view_height <= 0) {
+        return;
+    }
+    const VkRect2D whole = turned_rect(swapchain_.transform, bb_w, bb_h, 0, 0, bb_w, bb_h);
+    const VkViewport viewport{static_cast<float>(whole.offset.x),
+                              static_cast<float>(whole.offset.y) + static_cast<float>(whole.extent.height),
+                              static_cast<float>(whole.extent.width), -static_cast<float>(whole.extent.height), 0.0f, 1.0f};
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    const VkDescriptorSet set = allocate_frame_set(utility_set_layout_);
+    const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, overlay_texture_->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image_info;
+    vkUpdateDescriptorSets(vk::Context::get().device(), 1, &write, 0, nullptr);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
+    struct {
+        std::uint32_t transform;
+        float paper_white;
+    } constants{static_cast<std::uint32_t>(swapchain_.transform),
+                swapchain_.hdr ? static_cast<float>(hdr_output_.paper_white_nits) : 0.0f};
+    vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+    const double sx = static_cast<double>(bb_w) / picture.view_width;
+    const double sy = static_cast<double>(bb_h) / picture.view_height;
+    for (const touch_overlay::Piece& piece : picture.pieces) {
+        const int left = static_cast<int>(std::lround(piece.x * sx));
+        const int top = static_cast<int>(std::lround(piece.y * sy));
+        const int right = std::min(bb_w, static_cast<int>(std::lround((piece.x + piece.width) * sx)));
+        const int bottom = std::min(bb_h, static_cast<int>(std::lround((piece.y + piece.height) * sy)));
+        if (right <= left || bottom <= top) {
+            continue;
+        }
+        const VkRect2D scissor = turned_rect(swapchain_.transform, bb_w, bb_h, left, top, right - left, bottom - top);
+        vkCmdSetScissor(commands, 0, 1, &scissor);
+        vkCmdDraw(commands, 3, 1, 0, 0);
+    }
+}
+
 bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, bool black) {
     end_layer_2d();  // a frame that took no picture after its 2D layer
     const GpuPassScope pass{*this, GpuPass::Present};
@@ -3580,6 +3693,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
                                      true, allocate);
     }
 
+    upload_touch_overlay(commands);
     VkClearValue clear{};
     clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -3626,6 +3740,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
             vkCmdDraw(commands, 3, 1, 0, 0);
         }
     }
+    draw_touch_overlay(commands, bb_w, bb_h);
     vkCmdEndRenderPass(commands);
     host_window::native_settings_present();
     reset_draw_bindings();

@@ -97,6 +97,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeFilesPicked(byte[][] paths);
     static native byte[] nativeSaveCopyFile();
     static native void nativeCopySaved(int result);
+    static native void nativeTouchOverlay(java.nio.ByteBuffer sheet, int width, int height, int stride, int[] pieces, int count,
+                                          int viewWidth, int viewHeight);
 
     // The settings' Import (pickFiles) and Export (saveCopy): request codes of their own beside SDL's.
     private static final int PICK_FILES_REQUEST = 0x4E42;
@@ -110,6 +112,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private String controlsMode = "auto";
     private boolean realWiimote;  // a real Wii Remote (WiimoteUsb) is in the player's hand
     private boolean controlsWanted = true;   // the player's choice in the HOME Menu
+    // The game draws into the window's own surface (G10.12: one layer for SurfaceFlinger, the touch controls drawn into the
+    // game's frame); false only for the A/B's old way (--diagnostics sf-window-above: SDL's SurfaceView under the window).
+    private boolean oneLayer;
 
     @Override
     protected String[] getLibraries() {
@@ -289,8 +294,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        // --diagnostics sf-one-layer (G10.12's A/B; test runs only): one layer of ours for SurfaceFlinger.
-        if (Harness.diagnosing(this, "sf-one-layer")) {
+        oneLayer = !Harness.diagnosing(this, "sf-window-above");
+        if (oneLayer) {
             ((GameSurface) mSurface).takeWindowSurface(this);
         }
         // No touch boost (Android 15): a touch would raise the panel to its fastest rate and the idle timer drop it
@@ -353,6 +358,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             }
         });
         controls.configure(prefs.getFloat(GameFiles.CONTROLS_OPACITY, 0.6f), prefs.getBoolean(GameFiles.CONTROLS_HAPTICS, true));
+        if (oneLayer) {
+            controls.drawIntoFrame(GameActivity::nativeTouchOverlay);
+            takeSurfaceInput();
+        }
         mLayout.addView(controls, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -846,6 +855,18 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         return super.dispatchKeyEvent(event);
     }
 
+    // One layer: SDL's SurfaceView is not shown, so it can hold no focus; the content view takes its place for the input that
+    // goes to the focused view: keys, controller motion and captured pointer motion go to SDL's own handlers as the
+    // SurfaceView sent them (SDL captures the pointer on the content view already).
+    private void takeSurfaceInput() {
+        mLayout.setFocusable(true);
+        mLayout.setFocusableInTouchMode(true);
+        mLayout.setOnKeyListener(mSurface);
+        mLayout.setOnGenericMotionListener(SDLActivity.getMotionListener());
+        mLayout.setOnCapturedPointerListener((view, event) -> mSurface.onCapturedPointerEvent(event));
+        mLayout.requestFocus();
+    }
+
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (fromController(event.getSource()) && "auto".equals(controlsMode)) {
@@ -860,14 +881,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             super(context);
         }
 
-        // The activity window's own surface once the game took it (sf-one-layer), else null: then SDL's own.
+        // The activity window's own surface once the game took it (one layer), else null: then SDL's own.
         private volatile SurfaceHolder windowHolder;
 
         /**
-         * --diagnostics sf-one-layer (G10.12's A/B): the game's pictures go into the activity window's own surface
-         * (Window.takeSurface: the window's views are no longer drawn, input still reaches them), and this SurfaceView,
-         * kept INVISIBLE, makes no surface of its own: one layer of ours for SurfaceFlinger, not the window above a
-         * SurfaceView. The touch controls are not drawn; the game's own screens are.
+         * The game's pictures go into the activity window's own surface (Window.takeSurface: the window's views are no longer
+         * drawn, input still reaches them), and this SurfaceView, kept INVISIBLE, makes no surface of its own: one layer of
+         * ours for SurfaceFlinger, not a window above a SurfaceView (G10.12). The touch controls are drawn into the game's
+         * frame (TouchControlsView.drawIntoFrame); keys and controller motion reach SDL through the activity.
          */
         void takeWindowSurface(android.app.Activity activity) {
             setVisibility(android.view.View.INVISIBLE);
@@ -894,7 +915,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 @Override
                 public void surfaceRedrawNeeded(SurfaceHolder holder) {}
             });
-            Log.i(TAG, "sf-one-layer: the game draws into the window's own surface");
+            Log.i(TAG, "one layer: the game draws into the window's own surface");
         }
 
         @Override

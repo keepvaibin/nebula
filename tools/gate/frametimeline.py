@@ -776,7 +776,7 @@ def pick_layer(listing, package):
     views.sort(key=lambda n: "(BLAST)" not in n)
     if views:
         return views[0]
-    # No SurfaceView (G10.12's sf-one-layer: the game draws into the activity window's own surface): the window's buffer
+    # No SurfaceView (G10.12's one layer: the game draws into the activity window's own surface): the window's buffer
     # layer, which ViewRootImpl names "<package>/<activity>$_<pid>".
     window = [n for n in names if n.startswith(package + "/") and "$_" in n]
     return window[0] if window else ""
