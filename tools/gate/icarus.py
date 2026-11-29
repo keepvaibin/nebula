@@ -1,0 +1,324 @@
+"""icarus.py: the Icarus lane (mend M-024): a batch's tree is proved on the second PC before it takes the main gate.
+
+    python -X utf8 -I tools/gate/icarus.py check REF [--steps all|self]     prove one commit's tree by hand (it lands nothing)
+
+`gate.py land`'s runner calls Lane.precheck on the tip it made, before it starts the main gate (landing.Landing's `precheck`). On
+Icarus, for that exact commit: the Windows build, the Windows unit tests (the engine's and the game's), harness/self, and in WSL
+the Linux build and unit tests plain, under address,undefined and under thread (tools/gate/icarus_remote.py, icarus_linux.sh). A
+plan with no build but with the tools' self-tests runs harness/self alone; a plan with neither runs nothing there.
+
+What a run there says:
+  a step failed        the batch fails with `KIND fail icarus/<step>`, the logs' folder named; the main gate is not run;
+  every step passed    the proof is filed under the tree's hash, and the main gate runs;
+  anything else        (Icarus away, busy, the lock held, a step the machine could not run, no end within the limit, a fault of this
+                       lane) one line says it and the main gate runs as it would without Icarus. The lane never blocks a landing.
+
+The main gate leaves out one check, harness/self, and only where a proof of the identical tree (git's tree hash, clean) says it
+passed there: its row then reads `proved on Icarus: ...` (proved()). Every other check runs on this PC.
+
+The lane holds D:/NebulaWork/plan/icarus.lock (a folder with holder.txt), beside the gate's lock. It never takes gate.lock or
+tablet.lock, and plays no picture, tablet or pacing check. NEBULA_ICARUS=off switches it off.
+"""
+import argparse
+import base64
+import datetime
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import landing  # noqa: E402
+
+HOST = "icarus"
+ROOT = pathlib.Path("D:/NebulaWork/build/icarus")       # runs/<time>-<commit>: the logs; proofs/<tree>.json
+PROOFS = ROOT / "proofs"
+LOCK = landing.PLAN_DIR / "icarus.lock"
+
+WINDOWS_STEPS = ("build/windows", "unit/windows", "unit/game")
+LINUX_STEPS = ("linux/plain", "linux/asan", "linux/thread")
+SELF_STEP = "harness/self"
+ALL_STEPS = WINDOWS_STEPS + LINUX_STEPS + (SELF_STEP,)
+LEAVES_OUT = (SELF_STEP,)       # the checks of the main gate a proof of the identical tree stands for. Nothing else.
+PASS, FAIL = "pass", "fail"
+
+SSH = "C:/Windows/System32/OpenSSH/ssh.exe"
+SCP = "C:/Windows/System32/OpenSSH/scp.exe"
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
+MIRROR = "C:/NebulaWork/mirror/nebula.git"
+MIRROR_RECEIVE = "C:/NebulaWork/mirror/receive-pack.cmd"
+MIRROR_REF = "refs/heads/from-pc/icarus"         # the lane's own ref: never a branch of the repository's name
+REMOTE_TREE = "C:/NebulaWork/MarioGalaxyRecomp/Nebula"
+REMOTE_ICARUS = "C:/NebulaWork/icarus"
+SESSION_RUN = REMOTE_ICARUS + "/session-run.ps1"     # starts a script in the signed-in session (made when Icarus was set up)
+TASK = "NebulaLane"
+OTHER_TASKS = ("NebulaRun",)                      # a run started there by hand: Icarus is busy
+LIMIT_MINUTES = 45.0                             # a cold build of everything took 30 minutes there (11-29)
+POLL_SECONDS = 60
+
+
+class NotJudged(Exception):
+    """The run there says nothing of the change: Icarus is away or busy, or the machine or this lane failed."""
+
+
+def host_of(args):
+    """The lane's host for a `gate.py land`, "" for no lane: --icarus when given, else NEBULA_ICARUS, else HOST for the machine's own
+    queue outside a self-test. `off` is no lane."""
+    given = getattr(args, "icarus", None)
+    if given is None:
+        given = os.environ.get("NEBULA_ICARUS")
+    if given is None:
+        if os.environ.get("NEBULA_SELF_TEST") == "1" or str(args.queue_file) != str(landing.QUEUE):
+            return ""
+        given = HOST
+    return "" if given == "off" else given
+
+
+# The proofs -------------------------------------------------------------------------------------------------------------
+
+
+def load_proof(folder, tree):
+    """The proof filed for `tree` in `folder`: a run that ended, of that very tree. None for anything else."""
+    path = pathlib.Path(folder) / ("%s.json" % tree)
+    try:
+        if not path.is_file():
+            return None
+        proof = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(proof, dict) or proof.get("complete") is not True or proof.get("tree") != tree or not tree:
+        return None
+    return proof if isinstance(proof.get("checks"), dict) else None
+
+
+def proved(args, dirty, tree, check):
+    """What the main gate's row of `check` says when Icarus proved it, else None (the gate runs the check). Only a check of
+    LEAVES_OUT, only for a clean tree whose hash the proof holds, and only in a landing (a run that moves main) or in a run that names
+    a folder of proofs (--icarus-proofs)."""
+    folder = getattr(args, "icarus_proofs", None)
+    if folder is None:
+        if not getattr(args, "move", False) or os.environ.get("NEBULA_SELF_TEST") == "1":
+            return None
+        folder = PROOFS
+    if not folder or dirty or check not in LEAVES_OUT:
+        return None
+    proof = load_proof(folder, tree)
+    row = proof["checks"].get(check) if proof else None
+    if not isinstance(row, dict) or row.get("state") != PASS:
+        return None
+    return "proved on Icarus: tree %s, %s in %.0f s there; logs %s" % (tree[:12], row.get("detail", ""), row.get("seconds", 0.0),
+                                                                    proof.get("run", ""))
+
+
+def steps_for(plan):
+    """What runs on Icarus before a main gate of this plan."""
+    if plan.full or "build" in plan.groups:
+        return ALL_STEPS
+    return (SELF_STEP,) if "tools" in plan.groups else ()
+
+
+# The lane ---------------------------------------------------------------------------------------------------------------
+
+
+class Lane:
+    """One use of Icarus for a tip: `remote.run(repo tree, commit, tree hash, steps, run folder, say)` gives the result
+    ({"commit", "tree", "complete", "checks": {step: {"state", "detail", "seconds", "log"}}}) or raises NotJudged."""
+
+    def __init__(self, remote, root=ROOT, lock=LOCK, say=print, clock=time.time):
+        self.remote, self.say, self.clock = remote, say, clock
+        self.root, self.lock = pathlib.Path(root), pathlib.Path(lock)
+
+    def precheck(self, repo_tree, tip, plan, names):
+        """None: the main gate runs. A landing.Result of verdict fail: a step failed on Icarus."""
+        steps = steps_for(plan)
+        if not steps:
+            return None
+        try:
+            outcome = self.prove(repo_tree, tip, steps, names)
+        except NotJudged as why:
+            self.say("gate.py: Icarus: %s: nothing is proved there, the main gate runs every check" % why)
+            return None
+        except Exception as error:  # noqa: BLE001 - a fault of this lane never blocks a landing
+            self.say("gate.py: Icarus: the lane broke: %s: %s: nothing is proved there, the main gate runs every check" % (
+                type(error).__name__, error))
+            return None
+        return outcome
+
+    def prove(self, repo_tree, tip, steps, names):
+        r = subprocess.run([landing.GIT, "-C", str(repo_tree), "rev-parse", "%s^{commit}" % tip, "%s^{tree}" % tip],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise NotJudged("%s is no commit of %s" % (tip, repo_tree))
+        commit, tree = r.stdout.split()
+        before = load_proof(self.root / "proofs", tree)
+        if before and all(before["checks"].get(s, {}).get("state") == PASS for s in steps):
+            self.say("gate.py: Icarus: tree %s is proved on Icarus already (logs %s)" % (tree[:12], before.get("run", "")))
+            return None
+        lock = landing.FolderLock(self.lock)
+        if not lock.try_take("icarus lane: %s %s" % (", ".join(names), commit[:9])):
+            raise NotJudged("busy: the lock %s is held: %s" % (self.lock, lock.holder()[0]))
+        started = self.clock()
+        try:
+            folder = self.root / "runs" / ("%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"), commit[:9]))
+            folder.mkdir(parents=True, exist_ok=True)
+            self.say("gate.py: Icarus: %s on tree %s (commit %s) before the main gate; logs %s" % (
+                ", ".join(steps), tree[:12], commit[:9], folder))
+            result = self.remote.run(repo_tree, commit, tree, steps, folder, self.say)
+        finally:
+            lock.free()
+        if result.get("tree") != tree or result.get("commit") != commit:
+            raise NotJudged("the result is of another commit or tree (%s, %s)" % (result.get("commit"), result.get("tree")))
+        minutes = (self.clock() - started) / 60.0
+        checks = result.get("checks", {})
+        for s in steps:
+            row = checks.get(s)
+            self.say("gate.py: Icarus: %-14s %-5s %6.0f s  %s" % (s, row["state"], row.get("seconds", 0.0), row.get("detail", ""))
+                     if row else "gate.py: Icarus: %-14s not run" % s)
+        if result.get("complete") is True:
+            proofs = self.root / "proofs"
+            proofs.mkdir(parents=True, exist_ok=True)
+            (proofs / ("%s.json" % tree)).write_text(json.dumps(dict(result, run=str(folder), minutes=round(minutes, 1)), indent=1) + "\n",
+                                                     encoding="utf-8")
+        failed = [(s, checks[s]) for s in steps if checks.get(s, {}).get("state") == FAIL]
+        if failed:
+            lines = ["KIND fail icarus/%s - :: %s" % (s, " ".join(str(row.get("detail", "")).split())) for s, row in failed]
+            (folder / "verdict.json").write_text(json.dumps({"verdict": "fail", "lines": lines}, indent=1) + "\n", encoding="utf-8")
+            self.say("gate.py: Icarus refused tree %s after %.1f minutes (%s): the main gate was not run; the logs are in %s" % (
+                tree[:12], minutes, ", ".join(s for s, _ in failed), folder))
+            return landing.Result("fail", lines, [("icarus/" + s, "fail", " ".join(str(row.get("detail", "")).split()))
+                                                  for s, row in failed], folder)
+        short = [s for s in steps if checks.get(s, {}).get("state") != PASS]
+        if result.get("complete") is not True or short:
+            raise NotJudged("not proved whole after %.1f minutes (%s)" % (minutes, ", ".join(short) or "the run did not end"))
+        self.say("gate.py: Icarus: tree %s is proved on Icarus (%d steps, %.1f minutes)" % (tree[:12], len(steps), minutes))
+        return None
+
+
+# Icarus over SSH ----------------------------------------------------------------------------------------------------------
+
+
+def push_command(commit, host=HOST, git=landing.GIT):
+    """The push to Icarus's mirror: to the lane's own ref, forced (the last run's commit is not its parent)."""
+    return [git, "push", "-q", "--force", "--receive-pack=%s" % MIRROR_RECEIVE, "%s:%s" % (host, MIRROR),
+            "%s:%s" % (commit, MIRROR_REF)]
+
+
+def lane_script(commit, steps, out):
+    """The script session-run.ps1 starts there: the commit checked out in Icarus's own work folder, then that tree's own runner."""
+    return "\r\n".join((
+        "$ErrorActionPreference = 'Continue'",
+        "$tree = '%s'" % REMOTE_TREE,
+        "git -C $tree fetch -q origin %s" % MIRROR_REF.replace("refs/heads/", ""),
+        "if ($LASTEXITCODE) { 'lane: git fetch failed'; exit 2 }",
+        "git -C $tree checkout -q -f --detach %s" % commit,
+        "if ($LASTEXITCODE) { 'lane: git checkout failed'; exit 2 }",
+        "python -X utf8 -I \"$tree/tools/gate/icarus_remote.py\" --tree $tree --commit %s --steps %s --out %s" % (
+            commit, ",".join(steps), out),
+        "exit $LASTEXITCODE", ""))
+
+
+class Ssh:
+    """Icarus as the lane reaches it. `run` here replaces subprocess.run in a test."""
+
+    def __init__(self, host=HOST, limit=LIMIT_MINUTES, run=subprocess.run, clock=time.time, sleep=time.sleep):
+        self.host, self.limit, self.process, self.clock, self.sleep = host, limit, run, clock, sleep
+
+    def call(self, command, timeout, env=None, cwd=None):
+        """(exit code, output) of a program; 255 for one that did not answer in time."""
+        try:
+            r = self.process(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                             cwd=cwd, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return 255, "no answer in %d s" % timeout
+        return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
+
+    def powershell(self, script, timeout=60):
+        encoded = base64.b64encode(("$ProgressPreference='SilentlyContinue'\n" + script).encode("utf-16-le")).decode("ascii")
+        return self.call([SSH, *SSH_OPTIONS, self.host, "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+                          "-EncodedCommand " + encoded], timeout)
+
+    def session(self, arguments, timeout=60):
+        return self.powershell("& '%s' %s\nexit $LASTEXITCODE" % (SESSION_RUN, arguments), timeout)
+
+    def run(self, repo_tree, commit, tree_hash, steps, folder, say):
+        names = ",".join("'%s'" % n for n in (TASK,) + OTHER_TASKS)
+        code, text = self.powershell(
+            "if (-not (Test-Path '%s')) { 'no session-run.ps1'; exit 4 }\n"
+            "Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' } | "
+            "ForEach-Object { 'running ' + $_.TaskName }\nexit 0" % (SESSION_RUN, names))
+        if code != 0:
+            raise NotJudged("away: %s" % (text.splitlines() or ["ssh exited %d" % code])[-1])
+        if "running " in text:
+            raise NotJudged("busy: %s" % ", ".join(l for l in text.splitlines() if l.startswith("running ")))
+        env = dict(os.environ, GIT_SSH=SSH, GIT_TERMINAL_PROMPT="0")
+        code, text = self.call(push_command(commit, self.host), 900, env=env, cwd=str(repo_tree))
+        if code != 0:
+            raise NotJudged("the commit could not be pushed to Icarus's mirror: %s" % (text.splitlines() or [str(code)])[-1])
+        remote = "%s/lane/%s" % (REMOTE_ICARUS, folder.name)
+        script = folder / "lane.ps1"
+        script.write_text(lane_script(commit, steps, remote + "/out"), encoding="ascii", newline="")
+        code, text = self.powershell("New-Item -ItemType Directory -Force '%s' | Out-Null" % remote)
+        if code == 0:
+            code, text = self.call([SCP, "-q", *SSH_OPTIONS, str(script), "%s:%s/lane.ps1" % (self.host, remote)], 60)
+        log = "%s/session.log" % remote
+        if code == 0:
+            code, text = self.session("-Script '%s/lane.ps1' -Log '%s' -Name %s" % (remote, log, TASK), 120)
+        if code != 0:
+            raise NotJudged("the run could not be started there: %s" % (text.splitlines() or [str(code)])[-1])
+        deadline = self.clock() + 60.0 * self.limit
+        silent, ended = 0, False
+        while not ended:
+            code, text = self.session("-Status -Log '%s' -Name %s -Wait %d" % (log, TASK, POLL_SECONDS), POLL_SECONDS + 60)
+            if "session-run: ended" in text:
+                ended = True
+            elif "session-run: still running" in text:
+                silent = 0
+            else:
+                silent += 1
+                if silent >= 5:
+                    raise NotJudged("away: no answer five times while the run went on there")
+                self.sleep(POLL_SECONDS)
+            if not ended and self.clock() >= deadline:
+                self.powershell("Stop-ScheduledTask -TaskName %s" % TASK)
+                say("gate.py: Icarus: no end in %g minutes: the lane's task there is stopped" % self.limit)
+                break
+        code, text = self.call([SCP, "-q", "-r", *SSH_OPTIONS, "%s:%s/." % (self.host, remote), str(folder)], 600)
+        try:
+            return json.loads((folder / "out" / "result.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            tail = ""
+            try:
+                tail = (folder / "session.log").read_text(encoding="utf-8-sig", errors="replace").strip().splitlines()[-1]
+            except (OSError, IndexError):
+                pass
+            raise NotJudged("no result came back (%s)" % (tail or text or "the run wrote none"))
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="icarus.py", description=__doc__.split("\n")[0])
+    p.add_argument("command", choices=("check",))
+    p.add_argument("ref", help="the commit whose tree is proved")
+    p.add_argument("--steps", choices=("all", "self"), default="all")
+    p.add_argument("--tree", default=str(HERE.parent.parent), help="the work folder the commit is pushed from")
+    p.add_argument("--root", default=str(ROOT))
+    p.add_argument("--lock", default=str(LOCK))
+    p.add_argument("--limit", type=float, default=LIMIT_MINUTES)
+    a = p.parse_args(argv)
+    sys.stdout.reconfigure(line_buffering=True)
+    lane = Lane(Ssh(limit=a.limit), root=a.root, lock=a.lock)
+    try:
+        result = lane.prove(a.tree, a.ref, ALL_STEPS if a.steps == "all" else (SELF_STEP,), [a.ref])
+    except NotJudged as why:
+        print("icarus.py: not judged: %s" % why)
+        return 2
+    for line in result.lines if result else []:
+        print(line)
+    print("VERDICT %s" % ("fail" if result else "pass"))
+    return 1 if result else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

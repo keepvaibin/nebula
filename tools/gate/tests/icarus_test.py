@@ -1,0 +1,362 @@
+"""icarus_test.py: the Icarus lane (tools/gate/icarus.py, mend M-024), without Icarus, a build, a graphics card or a tablet.
+
+    python -X utf8 -I tools/gate/tests/icarus_test.py [--work FOLDER]
+
+The second PC is a fake: it records what it was asked and hands back the result the case plants. The lock folder, the runs and the
+proofs are temporary folders; the gate's check runs for real on a Gate object whose tree hash the case reads from this tree.
+
+The gate (gate.py harness/self):
+  a_proof_of_this_tree_is_taken       a landing's run records harness/self pass, `proved on Icarus`, and starts no script
+  another_tree_is_not_taken           a proof filed under this tree's name that says another tree, or filed under another name, is not
+                                      used: the scripts run here
+  a_failed_or_missing_proof_runs_here the check failed there, failed once and passed alone there, was not run there, the run there did
+                                      not end, the file is damaged or absent: the scripts run here
+  a_dirty_tree_runs_here              uncommitted changes: the scripts run here
+  only_a_landing_takes_it             a run that does not move main takes no proof unless --icarus-proofs names the folder
+  nothing_else_is_left_out            unit/windows, unit/game and description/self run here whatever the proof says
+The lane before the main gate (icarus.Lane.precheck, landing.Landing):
+  which_steps                         a build or full plan: every step; a tools plan: harness/self; documents: nothing
+  a_pass_goes_on                      every step passed: the main gate runs, the proof is filed under the tree's name
+  a_fail_goes_back                    a step failed there: the batch is failed with KIND icarus/<step>, the log's folder is named, the
+                                      main gate is not run, main does not move
+  away_busy_broken_go_on              unreachable, busy, the lock held, a step that is env, a result that did not end, a lane that
+                                      raised: the main gate runs, nothing is failed
+  the_lock                            icarus.lock holds a holder.txt while the lane runs and is gone after; gate.lock is never made
+  a_proof_is_not_made_twice           a tree already proved whole is not run again
+  a_planted_branch_never_pushed       the lane pushes only to its own ref of the mirror
+  the_default_is_off_in_a_self_test   no lane for a queue of its own or under NEBULA_SELF_TEST
+Exit 0 when every case holds.
+"""
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import gate  # noqa: E402
+import icarus  # noqa: E402
+import landing  # noqa: E402
+import scope  # noqa: E402
+
+GIT = gate.GIT
+WORK = None
+
+
+def folder():
+    return pathlib.Path(tempfile.mkdtemp(dir=WORK))
+
+
+def checks(**states):
+    """The checks of a result: every step passes unless `states` (names with _ for /) says otherwise."""
+    out = {name: {"state": "pass", "detail": "ok", "seconds": 1.0, "log": name.replace("/", "-") + ".log"} for name in icarus.ALL_STEPS}
+    for key, state in states.items():
+        name = key.replace("_", "/", 1)
+        if state is None:
+            del out[name]
+        else:
+            out[name] = dict(out[name], state=state, detail="planted %s" % state)
+    return out
+
+
+# The gate ----------------------------------------------------------------------------------------------------------------
+
+
+def run_harness(proofs, move=True, given=True, dirty=False):
+    """harness/self as a landing's run has it, the scripts replaced by a fake that records that it ran. Returns (row, ran)."""
+    ran = []
+    real = gate.scripts
+
+    def fake(g, paths, extra=(), workers=1, alone=()):
+        def fn(log):
+            if paths is gate.HARNESS_SELF:
+                ran.append("scripts")
+            return True, "ran here"
+        return fn
+    work = folder()
+    args = argparse.Namespace(mode="land", only="", serial=False, work=str(work), build_root=str(work / "build"), out=None, mods="off",
+                              move=move, icarus_proofs=str(proofs) if given else None)
+    gate.scripts = fake
+    try:
+        g = gate.Gate(args)
+        g.dirty = dirty
+        gate.self_checks(g)
+    finally:
+        gate.scripts = real
+    rows = {r["check"]: r for r in g.results}
+    return rows["harness/self"], ran
+
+
+def tree_now():
+    return gate.git("rev-parse", "HEAD^{tree}")
+
+
+def file_proof(proofs, name, tree, result_checks, complete=True):
+    proofs.mkdir(parents=True, exist_ok=True)
+    body = {"tree": tree, "commit": "c" * 40, "complete": complete, "run": "R", "checks": result_checks}
+    (proofs / ("%s.json" % name)).write_text(json.dumps(body), encoding="utf-8")
+
+
+class GateTakesAProof(unittest.TestCase):
+    def test_a_proof_of_this_tree_is_taken(self):
+        proofs = folder()
+        file_proof(proofs, tree_now(), tree_now(), checks())
+        row, ran = run_harness(proofs)
+        self.assertEqual((row["state"], ran), ("pass", []), row)
+        self.assertTrue(row["detail"].startswith("proved on Icarus: tree %s" % tree_now()[:12]), row["detail"])
+
+    def test_another_tree_is_not_taken(self):
+        for name, said in ((tree_now(), "0" * 40), ("0" * 40, "0" * 40), ("0" * 40, tree_now())):
+            proofs = folder()
+            file_proof(proofs, name, said, checks())
+            row, ran = run_harness(proofs)
+            self.assertEqual((row["detail"], ran), ("ran here", ["scripts"]), (name, said))
+
+    def test_a_failed_or_missing_proof_runs_here(self):
+        cases = [dict(result_checks=checks(harness_self=s)) for s in ("fail", "flake", "env", None)]
+        cases.append(dict(result_checks=checks(), complete=False))
+        for case in cases:
+            proofs = folder()
+            file_proof(proofs, tree_now(), tree_now(), **case)
+            self.assertEqual(run_harness(proofs)[1], ["scripts"], case)
+        damaged = folder()
+        (damaged / ("%s.json" % tree_now())).write_text("{", encoding="utf-8")
+        self.assertEqual(run_harness(damaged)[1], ["scripts"])
+        self.assertEqual(run_harness(folder())[1], ["scripts"])
+
+    def test_a_dirty_tree_runs_here(self):
+        proofs = folder()
+        file_proof(proofs, tree_now(), tree_now(), checks())
+        self.assertEqual(run_harness(proofs, dirty=True)[1], ["scripts"])
+
+    def test_only_a_landing_takes_it(self):
+        proofs = folder()
+        file_proof(proofs, tree_now(), tree_now(), checks())
+        was = icarus.PROOFS
+        icarus.PROOFS = proofs
+        env = os.environ.pop("NEBULA_SELF_TEST", None)
+        try:
+            self.assertEqual(run_harness(proofs, move=False, given=False)[1], ["scripts"])
+            self.assertEqual(run_harness(proofs, move=True, given=False)[1], [])
+            self.assertEqual(run_harness(proofs, move=False, given=True)[1], [])
+            os.environ["NEBULA_SELF_TEST"] = "1"
+            self.assertEqual(run_harness(proofs, move=True, given=False)[1], ["scripts"])
+        finally:
+            icarus.PROOFS = was
+            os.environ.pop("NEBULA_SELF_TEST", None)
+            if env is not None:
+                os.environ["NEBULA_SELF_TEST"] = env
+
+    def test_nothing_else_is_left_out(self):
+        proofs = folder()
+        file_proof(proofs, tree_now(), tree_now(), checks())
+        g = types.SimpleNamespace(args=argparse.Namespace(icarus_proofs=str(proofs), move=True), dirty=False)
+        for name in ("unit/windows", "unit/game", "description/self", "build/windows"):
+            self.assertIsNone(icarus.proved(g.args, g.dirty, tree_now(), name), name)
+        self.assertIsNotNone(icarus.proved(g.args, g.dirty, tree_now(), "harness/self"))
+
+
+# The lane ----------------------------------------------------------------------------------------------------------------
+
+
+class FakeRemote:
+    """The second PC: `answer(commit, tree, steps)` gives the result's checks; `away`/`busy`/`breaks` plant what stops a run."""
+
+    def __init__(self, result=None, away="", busy="", breaks=False, complete=True):
+        self.result, self.away, self.busy, self.breaks, self.complete = result, away, busy, breaks, complete
+        self.asked, self.during = [], None
+
+    def run(self, repo_tree, commit, tree_hash, steps, folder_, say):
+        self.asked.append((commit, tree_hash, steps))
+        if self.during:
+            self.during()
+        if self.breaks:
+            raise OSError("planted")
+        if self.away:
+            raise icarus.NotJudged("away: " + self.away)
+        if self.busy:
+            raise icarus.NotJudged("busy: " + self.busy)
+        got = self.result if self.result is not None else checks()
+        return {"commit": commit, "tree": tree_hash, "complete": self.complete, "checks": {k: v for k, v in got.items() if k in steps}}
+
+
+def git(tree, *args):
+    return subprocess.run([GIT, "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class World:
+    def __init__(self):
+        self.t = folder()
+        self.tree = self.t / "tree"
+        self.tree.mkdir()
+        git(self.tree, "init", "-q", "-b", "main")
+        git(self.tree, "config", "user.email", "t@t")
+        git(self.tree, "config", "user.name", "t")
+        (self.tree / "a.txt").write_text("a\n", encoding="utf-8")
+        git(self.tree, "add", "-A")
+        git(self.tree, "commit", "-qm", "base")
+        self.tip = git(self.tree, "rev-parse", "HEAD")
+        self.hash = git(self.tree, "rev-parse", "HEAD^{tree}")
+        self.root = self.t / "icarus"
+        self.lock = self.t / "plan" / "icarus.lock"
+        self.said = []
+
+    def lane(self, remote):
+        return icarus.Lane(remote, root=self.root, lock=self.lock, say=self.said.append)
+
+    def plan(self, *groups, full=False):
+        return scope.Plan(list(groups), full, [], {})
+
+
+class TheLane(unittest.TestCase):
+    def test_which_steps(self):
+        w = World()
+        self.assertEqual(icarus.steps_for(w.plan("repo", "build", "unit")), icarus.ALL_STEPS)
+        self.assertEqual(icarus.steps_for(w.plan(full=True)), icarus.ALL_STEPS)
+        self.assertEqual(icarus.steps_for(w.plan("repo", "tools")), ("harness/self",))
+        self.assertEqual(icarus.steps_for(w.plan("repo")), ())
+        remote = FakeRemote()
+        self.assertIsNone(w.lane(remote).precheck(w.tree, w.tip, w.plan("repo"), ["b"]))
+        self.assertEqual(remote.asked, [])
+
+    def test_a_pass_goes_on(self):
+        w = World()
+        remote = FakeRemote()
+        self.assertIsNone(w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"]))
+        self.assertEqual(remote.asked, [(w.tip, w.hash, icarus.ALL_STEPS)])
+        proof = json.loads((w.root / "proofs" / ("%s.json" % w.hash)).read_text(encoding="utf-8"))
+        self.assertEqual((proof["tree"], proof["complete"], proof["checks"]["linux/asan"]["state"]), (w.hash, True, "pass"))
+        self.assertTrue(any("proved on Icarus" in line for line in w.said), w.said)
+
+    def test_a_fail_goes_back(self):
+        for step in icarus.ALL_STEPS:
+            w = World()
+            planted = checks()
+            planted[step] = dict(planted[step], state="fail", detail="planted fault")
+            result = w.lane(FakeRemote(planted)).precheck(w.tree, w.tip, w.plan("build"), ["b"])
+            self.assertEqual(result.verdict, "fail", step)
+            self.assertEqual(result.failures, [("icarus/" + step, "fail", "planted fault")])
+            self.assertEqual(result.lines, ["KIND fail icarus/%s - :: planted fault" % step])
+            self.assertEqual(json.loads((pathlib.Path(result.run_folder) / "verdict.json").read_text(encoding="utf-8"))["lines"], result.lines)
+            self.assertTrue(any(result.run_folder in line for line in w.said), w.said)
+            self.assertFalse(result.moved)
+
+    def test_away_busy_broken_go_on(self):
+        env = checks(linux_plain="env")
+        cases = [FakeRemote(away="no route"), FakeRemote(busy="a task runs"), FakeRemote(breaks=True), FakeRemote(env),
+                 FakeRemote(complete=False), FakeRemote(checks(harness_self="flake")), FakeRemote(checks(linux_thread=None))]
+        for remote in cases:
+            w = World()
+            self.assertIsNone(w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"]), vars(remote))
+            self.assertTrue(any("the main gate runs" in line for line in w.said), w.said)
+            self.assertFalse(w.lock.exists())
+        w = World()
+        w.lock.mkdir(parents=True)
+        (w.lock / "holder.txt").write_text("by hand\n", encoding="utf-8")
+        remote = FakeRemote()
+        self.assertIsNone(w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"]))
+        self.assertEqual(remote.asked, [])
+        self.assertTrue(w.lock.exists(), "a lock this run did not take stays")
+
+    def test_the_lock(self):
+        w = World()
+        remote, seen = FakeRemote(), []
+        remote.during = lambda: seen.append(((w.lock / "holder.txt").read_text(encoding="utf-8"), sorted(p.name for p in w.lock.parent.iterdir())))
+        w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["batch/X"])
+        self.assertIn("batch/X", seen[0][0])
+        self.assertIn("pid %d" % os.getpid(), seen[0][0])
+        self.assertEqual(seen[0][1], ["icarus.lock"])
+        self.assertFalse(w.lock.exists())
+
+    def test_a_proof_is_not_made_twice(self):
+        w = World()
+        remote = FakeRemote()
+        w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"])
+        w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"])
+        self.assertEqual(len(remote.asked), 1)
+        # A tree proved for harness/self alone is run again for a plan that needs every step.
+        w, remote = World(), FakeRemote()
+        w.lane(remote).precheck(w.tree, w.tip, w.plan("tools"), ["b"])
+        w.lane(remote).precheck(w.tree, w.tip, w.plan("build"), ["b"])
+        self.assertEqual([a[2] for a in remote.asked], [("harness/self",), icarus.ALL_STEPS])
+
+    def test_a_planted_branch_never_pushed(self):
+        command = icarus.push_command("a" * 40)
+        self.assertEqual(command[-1], "%s:refs/heads/from-pc/icarus" % ("a" * 40))
+        self.assertEqual(command[-2], "%s:%s" % (icarus.HOST, icarus.MIRROR))
+        self.assertNotIn("origin", command)
+
+    def test_the_default_is_off_in_a_self_test(self):
+        env = {k: os.environ.pop(k, None) for k in ("NEBULA_SELF_TEST", "NEBULA_ICARUS")}
+        try:
+            args = argparse.Namespace(queue_file=str(landing.QUEUE), icarus=None)
+            self.assertEqual(icarus.host_of(args), "icarus")
+            self.assertEqual(icarus.host_of(argparse.Namespace(queue_file="x/queue.tsv", icarus=None)), "")
+            os.environ["NEBULA_SELF_TEST"] = "1"
+            self.assertEqual(icarus.host_of(args), "")
+            del os.environ["NEBULA_SELF_TEST"]
+            os.environ["NEBULA_ICARUS"] = "off"
+            self.assertEqual(icarus.host_of(args), "")
+        finally:
+            for k, v in env.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+
+
+class TheLandingAsks(unittest.TestCase):
+    """landing.Landing with a lane: the main gate's checker runs only after the lane let the tip pass."""
+
+    def landing(self, remote):
+        w = World()
+        origin = w.t / "origin.git"
+        subprocess.run([GIT, "clone", "-q", "--bare", str(w.tree), str(origin)], check=True)
+        git(w.tree, "remote", "add", "origin", str(origin))
+        git(w.tree, "fetch", "-q", "origin")
+        git(w.tree, "checkout", "-q", "-b", "work")
+        (w.tree / "native").mkdir()
+        (w.tree / "native" / "x.cpp").write_text("int x;\n", encoding="utf-8")
+        git(w.tree, "add", "-A")
+        git(w.tree, "commit", "-qm", "step")
+        calls = []
+
+        class Checker:
+            def run(self, tree, tip, names, groups_text, also=""):
+                calls.append(tip)
+                run = w.t / "gate-run"
+                run.mkdir(exist_ok=True)
+                return landing.Result("pass", [], [], run, moved=tip)
+        runner = landing.Landing(landing.Queue(w.t / "queue.tsv"), Checker(), landing.Repo(GIT), source=w.tree, tree=w.t / "landing",
+                                 store=landing.failures.Store(w.t / "failures.tsv"), runner=landing.FolderLock(w.t / "runner.lock"),
+                                 say=w.said.append, precheck=w.lane(remote).precheck,
+                                 table=scope.Table([("native/**", ("build", "unit"), 1)]))
+        return w, runner, calls
+
+    def test_a_fail_never_reaches_the_main_gate(self):
+        w, runner, calls = self.landing(FakeRemote(checks(unit_windows="fail")))
+        self.assertEqual(runner.land(["work"], "1"), landing.EXIT_FAIL, w.said)
+        self.assertEqual(calls, [])
+        self.assertIn("KIND fail icarus/unit/windows - :: planted fail", w.said)
+        self.assertEqual(runner.queue.row("work")["state"], "failed")
+
+    def test_a_pass_and_an_absence_reach_the_main_gate(self):
+        for remote in (FakeRemote(), FakeRemote(away="no route")):
+            w, runner, calls = self.landing(remote)
+            self.assertEqual(runner.land(["work"], "1"), landing.EXIT_LANDED, w.said)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(remote.asked[0][1], git(w.t / "landing", "rev-parse", "%s^{tree}" % calls[0]))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--work")
+    given, rest = parser.parse_known_args()
+    if given.work:
+        WORK = given.work
+        pathlib.Path(WORK).mkdir(parents=True, exist_ok=True)
+    unittest.main(argv=[sys.argv[0], *rest], verbosity=2)

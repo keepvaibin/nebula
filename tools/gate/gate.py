@@ -133,6 +133,7 @@ import coverage as coverage_tool  # noqa: E402
 import gate_tour  # noqa: E402
 import gamedata  # noqa: E402
 import github_rule  # noqa: E402
+import icarus  # noqa: E402
 import kinds  # noqa: E402
 import landing  # noqa: E402
 import lockholder  # noqa: E402
@@ -3788,8 +3789,20 @@ def cpu_lane(g, discs_proved, with_self=True):
     return lane
 
 
+def proved_or(g, name, fn):
+    """`fn`, or, in a landing whose tree the Icarus lane proved check `name` on, the pass that says so (icarus.proved, mend M-024)."""
+    def check(log):
+        said = icarus.proved(g.args, g.dirty, git("rev-parse", "HEAD^{tree}"), name)
+        if said is None:
+            return fn(log)
+        pathlib.Path(log).write_text(said + "\n", encoding="utf-8")
+        return True, said
+    return check
+
+
 def self_checks(g):
-    g.check("harness/self", scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE))
+    g.check("harness/self", proved_or(g, "harness/self",
+                                      scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE)))
     commands = pathlib.Path(g.args.build_root) / "game" / "compile_commands.json"
     g.check("description/self", scripts(g, DESCRIPTION_SELF, ("--commands", str(commands), "--out", "{out}")),
             ("build/windows",))
@@ -4891,6 +4904,9 @@ def parser(land=False):
         p.add_argument("--live", default=os.environ.get("NEBULA_LIVE", "D:/NebulaWork/plan/native"),
                        help="the folder of tool-faults.tsv (the step tool's live folder)")
         p.add_argument("--wait-minutes", type=float, default=600.0, help="how long a caller waits for another runner")
+        p.add_argument("--icarus", default=None,
+                       help="the second PC every batch is proved on before the main gate (tools/gate/icarus.py): its SSH name, or 'off'; "
+                            "by default NEBULA_ICARUS, else '%s' for the machine's own queue" % icarus.HOST)
     mode = p.add_mutually_exclusive_group(required=not land)
     for level in LEVELS:
         mode.add_argument("--" + level, dest="mode", action="store_const", const=level)
@@ -4920,6 +4936,9 @@ def parser(land=False):
         p.add_argument("--runner-lock", default=str(landing.RUNNER_LOCK), help=argparse.SUPPRESS)
         p.add_argument("--queue-file", default=str(landing.QUEUE),
                        help="the long run: the landing queue its parts look at before they take the gate lock")
+    p.add_argument("--icarus-proofs", default=None,
+                   help="the folder of the Icarus lane's proofs: harness/self is left out where one of this very tree says it passed. "
+                        "By default a landing reads %s and no other run reads any" % icarus.PROOFS)
     p.add_argument("--only", default="", help="only these checks (shell patterns, comma-separated) and what they need")
     p.add_argument("--scope", default="",
                    help="--main: only the checks of the groups a change needs (tools/gate/scope.py): GROUP[,GROUP...], 'auto' "
@@ -5456,6 +5475,8 @@ class GateChecker:
             cmd += ["--tablet", a.tablet]
         if a.mods:
             cmd += ["--mods", a.mods]
+        if getattr(a, "icarus_proofs", None) is not None:
+            cmd += ["--icarus-proofs", a.icarus_proofs]
         if a.github_again:
             cmd += ["--github-again", "--live", a.live, "--agent", a.agent]
         if also:
@@ -5524,9 +5545,11 @@ def land_main(argv):
     sys.path.insert(0, str(TREE / "tools" / "plan"))
     import failures  # noqa: E402 - tools/plan/failures.py: the step tool's rule, in one place
     queue = landing.Queue(args.queue_file)
+    host = icarus.host_of(args)
+    lane = icarus.Lane(icarus.Ssh(host)) if host else None
     runner = landing.Landing(queue, GateChecker(args), landing.Repo(GIT), source=TREE, tree=args.landing_tree,
                              store=failures.Store(args.failures), faults=fault_writer(args.live),
-                             runner=landing.FolderLock(args.runner_lock))
+                             runner=landing.FolderLock(args.runner_lock), precheck=lane.precheck if lane else None)
     if args.queue:
         return runner.run_only_queue()
     return runner.land(args.branches, args.agent, args.wait_minutes, also=",".join(also))

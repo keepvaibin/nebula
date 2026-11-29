@@ -14,7 +14,9 @@ waits until its branches reach an end state. The runner:
   2. in the work folder the gate owns (D:/NebulaWork/MarioGalaxyRecomp/Nebula-landing) starts a temporary branch at
      origin/main and replays each branch's own commits on top, in order (history stays a straight line). A branch that does
      not apply cleanly is taken out as `conflict`, with the names of the files (it is not judged; the others go on);
-  3. picks the checks from the union of the batch's changed files (tools/gate/scope.py) and runs them once on the tip
+  3. picks the checks from the union of the batch's changed files (tools/gate/scope.py); the tip is first proved on the second
+     PC when it is there and free (`precheck`, tools/gate/icarus.py; a step that fails there fails the batch and nothing more
+     runs); then runs the checks once on the tip
      (`gate.py --main --move --scope ...` of the landing tree: the run's own move of main, with the pictures' approval and
      GitHub's rule, is the landing);
   4. VERDICT pass: every branch is `landed` with its new commit. VERDICT fail with one branch: it is `failed`. With several:
@@ -570,8 +572,10 @@ class Landing:
     run_folder)` records a tool or machine fault at once."""
 
     def __init__(self, queue, checker, repo=None, source=None, tree=LANDING_TREE, store=None, runner=None, faults=None,
-                 say=print, sleep=time.sleep, clock=time.time, alive=process_alive, poll=5.0, main_ref=MAIN_REF, table=None):
+                 say=print, sleep=time.sleep, clock=time.time, alive=process_alive, poll=5.0, main_ref=MAIN_REF, table=None,
+                 precheck=None):
         self.queue, self.checker = queue, checker
+        self.precheck = precheck      # precheck(tree, tip, plan, names): None, or the Result that fails the tip before the checker runs
         self.repo = repo or Repo()
         self.source = source
         self.tree = pathlib.Path(tree)
@@ -777,7 +781,9 @@ class Landing:
         self.say("gate.py: run %d on %s: %s%s (%s)" % (self.runs, ", ".join(prep.order), plan.text(),
                                                       " and, asked for by name: %s" % also if also else "", prep.tip[:9]) +
                  ("; GitHub first (asked for)" if first else ""))
-        result = self.checker.run(tree, prep.tip, list(prep.order), plan.text(), **({"also": also} if also else {}))
+        result = self.precheck(tree, prep.tip, plan, list(prep.order)) if self.precheck else None     # the Icarus lane (mend M-024)
+        if result is None:
+            result = self.checker.run(tree, prep.tip, list(prep.order), plan.text(), **({"also": also} if also else {}))
         for b in prep.order:
             self.last[b] = result
         if result.verdict == "not-judged" or (result.verdict == "pass" and not result.moved and result.why_kind not in ("github", "hook")):
