@@ -2478,7 +2478,10 @@ void RendererVk::present_swapchain_image() {
         const std::int64_t slot = timing.slots.place(clock);
         timing.vsync_ns = vsync;
         present_time.presentID = ++timing.next_id;
-        present_time.desiredPresentTime = static_cast<std::uint64_t>(slot - vsync / 2);
+        // --diagnostics present-plain (G10.12's A/B): no asked time, so the platform takes the picture as plain FIFO (an
+        // automatic timestamp: one picture a refresh, shown at the first after it is ready); the id is still recorded.
+        present_time.desiredPresentTime =
+            ::galaxy::diagnosing(::galaxy::kDiagnosePresentPlain) ? 0u : static_cast<std::uint64_t>(slot - vsync / 2);
         const auto at = present_time.presentID % timing.requested.size();
         timing.requested[at] = slot;
         timing.called[at] = now;

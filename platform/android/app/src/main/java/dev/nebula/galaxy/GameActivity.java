@@ -289,6 +289,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // --diagnostics sf-one-layer (G10.12's A/B; test runs only): one layer of ours for SurfaceFlinger.
+        if (Harness.diagnosing(this, "sf-one-layer")) {
+            ((GameSurface) mSurface).takeWindowSurface(this);
+        }
         // No touch boost (Android 15): a touch would raise the panel to its fastest rate and the idle timer drop it
         // again, a refresh-rate switch each time, while the game's rate is the frame-rate setting's either way.
         if (android.os.Build.VERSION.SDK_INT >= 35) {
@@ -854,6 +858,49 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static final class GameSurface extends SDLSurface {
         GameSurface(Context context) {
             super(context);
+        }
+
+        // The activity window's own surface once the game took it (sf-one-layer), else null: then SDL's own.
+        private volatile SurfaceHolder windowHolder;
+
+        /**
+         * --diagnostics sf-one-layer (G10.12's A/B): the game's pictures go into the activity window's own surface
+         * (Window.takeSurface: the window's views are no longer drawn, input still reaches them), and this SurfaceView,
+         * kept INVISIBLE, makes no surface of its own: one layer of ours for SurfaceFlinger, not the window above a
+         * SurfaceView. The touch controls are not drawn; the game's own screens are.
+         */
+        void takeWindowSurface(android.app.Activity activity) {
+            setVisibility(android.view.View.INVISIBLE);
+            activity.getWindow().setFormat(android.graphics.PixelFormat.OPAQUE);
+            activity.getWindow().takeSurface(new SurfaceHolder.Callback2() {
+                @Override
+                public void surfaceCreated(SurfaceHolder holder) {
+                    windowHolder = holder;
+                    GameSurface.this.surfaceCreated(holder);
+                }
+
+                @Override
+                public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                    windowHolder = holder;
+                    GameSurface.this.surfaceChanged(holder, format, width, height);
+                }
+
+                @Override
+                public void surfaceDestroyed(SurfaceHolder holder) {
+                    GameSurface.this.surfaceDestroyed(holder);
+                    windowHolder = null;
+                }
+
+                @Override
+                public void surfaceRedrawNeeded(SurfaceHolder holder) {}
+            });
+            Log.i(TAG, "sf-one-layer: the game draws into the window's own surface");
+        }
+
+        @Override
+        protected Surface getNativeSurface() {
+            final SurfaceHolder holder = windowHolder;
+            return holder != null ? holder.getSurface() : super.getNativeSurface();
         }
 
         @Override

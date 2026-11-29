@@ -16,4 +16,8 @@ final class Harness {
     static String[] arguments(Activity activity) {
         return null;
     }
+
+    static boolean diagnosing(Activity activity, String name) {
+        return false;
+    }
 }
