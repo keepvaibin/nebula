@@ -738,7 +738,10 @@ def trace_config(duration_ms, apps, sf=False):
     second; DISCARD keeps the start of the run when a buffer fills. With `sf` (G10.12), the trace is written out every second
     to the file, so neither buffer fills in a run, and the ftrace part adds binder transactions and wake-ups."""
     atrace_apps = " ".join('atrace_apps: "%s"' % a for a in apps)
-    stream = "write_into_file: true\nfile_write_period_ms: 1000\nflush_period_ms: 10000\n" if sf else ""
+    # The processes and their threads (which process a binder transaction came from and went to) in the ftrace part's buffer.
+    stream = ("write_into_file: true\nfile_write_period_ms: 1000\nflush_period_ms: 10000\n"
+              'data_sources { config { name: "linux.process_stats" target_buffer: 1 process_stats_config {\n'
+              "    scan_all_processes_on_start: true } } }\n") if sf else ""
     extra = ('    ftrace_events: "binder/binder_transaction" ftrace_events: "binder/binder_transaction_received"\n'
              '    ftrace_events: "sched/sched_waking" atrace_categories: "aidl" atrace_categories: "binder_driver"\n') if sf else ""
     return ("buffers { size_kb: 16384 fill_policy: DISCARD }\n"
