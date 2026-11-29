@@ -170,6 +170,26 @@ fn the_disc_cooks() {
             word(seq, 4), word(seq, 5), word(seq, 2), word(seq, 6), word(seq, 7), word(seq, 8), word(seq, 9)
         );
     }
+    // Each wave names the group whose waves it is among.
+    for path in &archives {
+        let file = archive(&read(path)).unwrap();
+        let mut banks = 0;
+        for at in file.windows(4).enumerate().filter(|(_, w)| *w == WAVE_BANK_MAGIC).map(|(at, _)| at) {
+            let bank = &file[at..];
+            let (groups, waves) = (word(bank, 3) as usize, word(bank, 4) as usize);
+            let mut count = 0;
+            for g in 0..groups {
+                let (first, n) = (word(bank, 8 + 3 * g + 1) as usize, word(bank, 8 + 3 * g + 2) as usize);
+                for w in first..first + n {
+                    assert_eq!(word(bank, 8 + 3 * groups + 10 * w + 9) as usize, g);
+                }
+                count += n;
+            }
+            assert_eq!(count, waves);
+            banks += 1;
+        }
+        println!("{path}: {banks} wave banks, each wave's group its own");
+    }
     let (mut count, mut ops, mut tracks, mut slots, mut stack, mut envelope) = (0, 0, 0, 0, 0, 0);
     for member in archive::members(&read(&format!("{files}/AudioRes/Seqs/JaiSeq.arc"))).unwrap() {
         let name = format!("AudioRes/Seqs/JaiSeq.arc/{}", member.path.rsplit('/').next().unwrap());

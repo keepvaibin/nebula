@@ -199,7 +199,7 @@ struct BankOsc {
 // highest active group holds it.
 struct WaveBankFile {
     static const u32 cMagic = 0x4b42574e;  // "NWBK"
-    static const u32 cVersion = 2;
+    static const u32 cVersion = 3;
 
     u32 mMagic;
     u32 mVersion;
@@ -232,8 +232,9 @@ struct WaveEntry {
     u32 mLoopStart;
     u32 mLoopEnd;
     u32 mSampleCount;
+    u32 mGroup;         // the group whose waves it is among
 };
-static_assert(sizeof(WaveEntry) == 36, "NWBK wave");
+static_assert(sizeof(WaveEntry) == 40, "NWBK wave");
 
 // The sound archive (AudioRes/SMR): the sound table with its names, the effect programs, the banks and the wave banks.
 // The table and the name table were two trees of the same numbering that need not agree: each level keeps both counts, and

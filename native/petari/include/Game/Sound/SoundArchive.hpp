@@ -2,6 +2,7 @@
 
 #include "Game/Sound/SeqSource.hpp"
 #include "Game/Sound/SoundData.hpp"
+#include "Game/Sound/SoundStaticMap.hpp"
 
 class AssetFolder;
 class NebulaArena;
@@ -57,6 +58,7 @@ private:
     AssetFolder* mSeqArchive = nullptr;
     const SoundArchiveFile* mFile = nullptr;
     const SoundStatic* mStatics = nullptr;
+    SoundStaticMap mStaticMap;
     const WaveBankFile* const* mWaveBanks = nullptr;
     EffectSource mEffects;
     SoundTable* mSoundTable = nullptr;

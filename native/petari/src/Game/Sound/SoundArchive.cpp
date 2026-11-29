@@ -65,6 +65,7 @@ void SoundArchive::load(const char* pPath) {
     for (u32 i = 0; i < pFile->mStaticCount; i++) {
         checkedProgram(part(pFile, mStatics[i].mFile), mStatics[i].mBytes);
     }
+    mStaticMap.build(mStatics, pFile->mStaticCount, new (mArena, 0) u32[SoundStaticMap::slotCount(pFile->mStaticCount)]);
     if (pFile->mEffects != 0) {
         mEffects.mFile = checkedProgram(part(pFile, pFile->mEffects), pFile->mEffectBytes);
     }
@@ -129,11 +130,9 @@ void SoundArchive::setWaveGroups(u32 waveBank, u32 groups, bool live) {
 }
 
 bool SoundArchive::getSeqData(SoundID id, SeqData* pOut) {
-    for (u32 i = 0; mFile != nullptr && i < mFile->mStaticCount; i++) {
-        if (mStatics[i].mSoundId == static_cast< u32 >(id)) {
-            pOut->set(reinterpret_cast< const SeqFile* >(part(mFile, mStatics[i].mFile)), 0);
-            return true;
-        }
+    if (const SoundStatic* pStatic = mStaticMap.find(static_cast< u32 >(id))) {
+        pOut->set(reinterpret_cast< const SeqFile* >(part(mFile, pStatic->mFile)), 0);
+        return true;
     }
     AssetFolder::Item item;
     if (mSeqArchive != nullptr && mSeqArchive->getItem(mSeqArchive->getEntry(), StdSoundInfo::getInstance()->getBgmSeqResourceID(id), &item)) {
