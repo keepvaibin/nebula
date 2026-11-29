@@ -101,7 +101,9 @@ Summary Window::summarize(std::int64_t reported_refresh_qpc, std::int64_t freque
     std::vector<double> generated_render;
     const Picture* last = nullptr;
     const Picture* shown_before = has_before_ ? &before_ : nullptr;  // the picture shown before, for the jumps
+    std::uint64_t held_run = 0;  // the still run of the last shown picture and all presented since it; 0 broken or none
     for (const Picture& p : pictures_) {
+        if (p.still_run != held_run) held_run = 0;
         (p.generated ? generated_render : render).push_back(static_cast<double>(p.render_ns) / 1000.0);
         if (p.generated) ++s.generated;
         if (p.displayed_qpc < 0) {
@@ -135,12 +137,15 @@ Summary Window::summarize(std::int64_t reported_refresh_qpc, std::int64_t freque
                 const double due = static_cast<double>(last->displayed_qpc) + static_cast<double>(asked) * period;
                 if (p.called_qpc != 0 && static_cast<double>(p.called_qpc) + period / 2.0 <= due) {
                     s.missed_system += static_cast<std::uint64_t>(shown - asked);
+                } else if (held_run != 0) {
+                    s.missed_still += static_cast<std::uint64_t>(shown - asked);
                 }
             } else if (shown == asked) {
                 ++s.on_time;
             }
         }
         last = &p;
+        held_run = p.still_run;
     }
     if (!offsets.empty()) {
         std::vector<double> sorted = offsets;

@@ -178,6 +178,11 @@ void describe(std::int64_t asked_qpc, std::int64_t content_qpc, std::int64_t ste
     r.described = true;
 }
 
+void shows_still_run(std::uint64_t run) noexcept {
+    Recorder& r = recorder();
+    if (r.described) r.next.still_run = run;
+}
+
 void presented(std::uint64_t id) noexcept {
     Recorder& r = recorder();
     if (!r.described) return;
@@ -236,10 +241,10 @@ void not_shown(std::uint64_t id) noexcept {
 }
 
 std::string line(const Summary& s) {
-    char text[832];
+    char text[896];
     int used = std::snprintf(text, sizeof(text),
                   "[pace] seconds=%.6f steps=%llu steps_per_second=%.4f pictures=%llu displayed=%llu unreported=%llu generated=%llu "
-                  "refresh_ms=%.3f on_time=%llu missed=%llu doubled=%llu missed_system=%llu jumps=%llu jump_max_us=%.1f "
+                  "refresh_ms=%.3f on_time=%llu missed=%llu doubled=%llu missed_system=%llu missed_still=%llu jumps=%llu jump_max_us=%.1f "
                   "animation_within_1ms=%.4f animation_p99_us=%.1f "
                   "delay_avg_us=%.1f delay_p99_us=%.1f render_avg_us=%.1f render_p99_us=%.1f generated_render_avg_us=%.1f "
                   "generated_render_p99_us=%.1f step_work_avg_us=%.1f step_work_p99_us=%.1f step_work_max_us=%.1f",
@@ -247,7 +252,8 @@ std::string line(const Summary& s) {
                   static_cast<unsigned long long>(s.pictures), static_cast<unsigned long long>(s.displayed),
                   static_cast<unsigned long long>(s.unreported), static_cast<unsigned long long>(s.generated), s.refresh_ms, static_cast<unsigned long long>(s.on_time),
                   static_cast<unsigned long long>(s.missed_refreshes), static_cast<unsigned long long>(s.doubled_pictures),
-                  static_cast<unsigned long long>(s.missed_system), static_cast<unsigned long long>(s.jumps), s.jump_max_us,
+                  static_cast<unsigned long long>(s.missed_system), static_cast<unsigned long long>(s.missed_still),
+                  static_cast<unsigned long long>(s.jumps), s.jump_max_us,
                   s.animation_within_1ms, s.animation_p99_us, s.delay_avg_us, s.delay_p99_us, s.render_avg_us,
                   s.render_p99_us, s.generated_render_avg_us, s.generated_render_p99_us, s.step_work_avg_us,
                   s.step_work_p99_us, s.step_work_max_us);

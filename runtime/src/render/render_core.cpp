@@ -1775,6 +1775,7 @@ void RenderCore::present_black_picture(bool in_frame) {
         renderer_.begin_frame();
     }
     renderer_.present(layout, !snapshot_path.empty(), true);
+    still_after_black_ = true;
     if (!snapshot_path.empty()) {
         renderer_.set_debug_capture_paths({});
     }
@@ -1831,6 +1832,7 @@ void RenderCore::present_cached_display_on_thread(
     if (count_game_display_present) {
         const std::int64_t when = asked != 0 ? asked : galaxy::qpc_now();
         galaxy::pacing::describe(when, content_moment_qpc(step, 1.0, when), step, false);
+        galaxy::pacing::shows_still_run(presented_still_run(*selected));
     }
     // Present-only frames acquire no display picture textures, so DisplayPictures retirement advances with
     // render frames only; otherwise render-then-present would age pictures twice per frame.
@@ -2295,6 +2297,7 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
     render_pointer_response_ = entry.pointer_response;
     render_movie_content_ = entry.prerecorded_movie;
     render_movie_frame_ = entry.movie_frame;
+    render_still_run_ = entry.still_run;
     begin_walk_frame(entry);
     galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, time.generated ? 1u : 0u);
     galaxy::pacing::walk_began();
@@ -2308,6 +2311,7 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
         }
+        galaxy::pacing::shows_still_run(presented_still_run(*selected));
         renderer_.present(selected, !snapshot_path.empty());
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths({});
@@ -2337,6 +2341,23 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
     }
 }
 
+// G10.13 (list_still.h): the run of the same picture an arriving list belongs to. An image written again or a movie frame
+// changes what the same list shows; the pacing record's Picture::still_run.
+std::uint64_t RenderCore::list_still_run(const FrameChunk& chunk) {
+    const bool changed = chunk.prerecorded_movie || TextureStore::updates_images(chunk.texture_ops.get());
+    return list_still_.arrive(chunk.list, lead_covered() == 1, changed);
+}
+
+// The run of a picture about to be presented: 0 when a pipeline was made since the picture presented before (a draw left out
+// then may show now) or a black picture went to the screen since (the screen changed between the two).
+std::uint64_t RenderCore::presented_still_run(const DisplayTexture& picture) noexcept {
+    const std::uint64_t made = pipelines_.created();
+    const bool unchanged = made == still_pipelines_ && !still_after_black_;
+    still_pipelines_ = made;
+    still_after_black_ = false;
+    return unchanged ? picture.still_run : 0u;
+}
+
 void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // An extension's lose_gpu_device: Direct3D 12 removes its device; the others have no call for that, so Vulkan's next
     // submission reports VK_ERROR_DEVICE_LOST, Direct3D 11's next present DXGI_ERROR_DEVICE_REMOVED and Metal's next
@@ -2360,7 +2381,9 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
             schedule_.forget_walked();
         }
     }
+    const std::uint64_t still_run = list_still_run(chunk);  // before list_arrived takes the chunk's operations
     ListEntry& entry = list_arrived(chunk);
+    entry.still_run = still_run;
     const NebulaFrameList& list = *chunk.list;
     pre_roll_load_end(entry, chunk);
     bool shows = (list.flags & NEBULA_FRAME_HOLD) == 0u;
@@ -2398,6 +2421,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     render_pointer_response_ = entry.pointer_response;
     render_movie_content_ = entry.prerecorded_movie;
     render_movie_frame_ = entry.movie_frame;
+    render_still_run_ = entry.still_run;
     const std::int64_t frame_began = galaxy::qpc_now();
     begin_walk_frame(entry);
     const std::int64_t walk_began = calibration_.stage != 0u ? galaxy::qpc_now() : 0;
@@ -2445,6 +2469,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
                                        : step != 0                  ? step
                                                                     : galaxy::qpc_now();
             galaxy::pacing::describe(asked, content_moment_qpc(step, 1.0, asked), step, false);
+            galaxy::pacing::shows_still_run(presented_still_run(*selected_display));
         }
         renderer_.present(selected_display, !snapshot_path.empty());
         if (!snapshot_path.empty()) {

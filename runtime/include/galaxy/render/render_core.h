@@ -6,6 +6,7 @@
 // render_frame() call rather than leaving a frozen display.
 
 #include "galaxy/platform_time.h"
+#include "galaxy/render/list_still.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/movie_playback.h"
@@ -216,6 +217,7 @@ private:
         PointerResponseStamp pointer_response{};
         bool prerecorded_movie = false;
         MovieFrameMark movie_frame{};
+        std::uint64_t still_run = 0u;  // its picture's run (list_still.h); 0 a moving one
         // What the services queued before this list, applied at its first walk.
         core::RegistryOps registry_ops;
         std::shared_ptr<TextureStore::Ops> texture_ops;
@@ -511,6 +513,13 @@ private:
     bool even_rate_done_ = false;
     void choose_even_first_rate();
     void calibrate_first_start(bool scene, double walk_ms);
+    // G10.13 (list_still.h): the runs of the same picture, for the pacing record. Render thread.
+    [[nodiscard]] std::uint64_t list_still_run(const FrameChunk& chunk);
+    [[nodiscard]] std::uint64_t presented_still_run(const DisplayTexture& picture) noexcept;
+    ListStill list_still_;
+    std::uint64_t render_still_run_ = 0u;  // the walked list's, for the picture it draws
+    std::uint64_t still_pipelines_ = 0u;   // the pipelines made when the last picture was presented
+    bool still_after_black_ = false;
     void end_first_start_calibration(unsigned height, const char* why, bool performance = false);
     std::uint64_t interp_presented_ = 0;        // since the last stats report
     std::uint64_t interp_dropped_ = 0;

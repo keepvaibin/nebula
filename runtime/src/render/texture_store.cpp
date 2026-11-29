@@ -282,6 +282,15 @@ struct TextureStore::Ops {
     std::uint64_t serial = 0u;  // the operations handed out up to and with these (queued_ops)
 };
 
+bool TextureStore::updates_images(const Ops* ops) noexcept {
+    if (ops == nullptr) {
+        return false;
+    }
+    return std::any_of(ops->list.begin(), ops->list.end(), [](const Op& op) {
+        return op.kind == Op::Kind::Update || op.kind == Op::Kind::BuiltIn || (op.kind == Op::Kind::Create && op.resize);
+    });
+}
+
 bool TextureStore::initialize(gpu::Device* device, DeviceGate& gate) {
     gate_ = &gate;
     next_srv_index_ = 0u;
