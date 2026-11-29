@@ -315,7 +315,7 @@ def main():
                 "parentId=158349 relativeParentId=158346 z=-2}\n")
         check(ft.pick_layer(real, "dev.nebula.galaxy.test") == "d4c3c SurfaceView[dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity]@0(BLAST)#158351",
               "the tablet's own listing: the name --latency answers for: %r" % ft.pick_layer(real, "dev.nebula.galaxy.test"))
-        # G10.12's sf-one-layer: no SurfaceView, the game in the activity window's own buffer layer.
+        # G10.12's one layer: no SurfaceView, the game in the activity window's own buffer layer.
         window = "dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity$_31926#183439"
         one = ("RequestedLayerState{%s parentId=183438}\n"
                "RequestedLayerState{e527189 dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity#183438 parentId=183427}\n"

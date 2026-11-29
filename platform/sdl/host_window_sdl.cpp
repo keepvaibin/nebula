@@ -69,6 +69,7 @@ namespace galaxy::render::vk {
 
 #if defined(__ANDROID__)
 #include "galaxy/perf_hint.h"
+#include "galaxy/render/touch_overlay.h"
 
 #include <android/log.h>
 #include <android/native_window.h>
@@ -2044,6 +2045,29 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSurf
 // The panel's fastest refresh rate at its resolution (on start and whenever the display changes).
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePanelRate(JNIEnv*, jclass, jfloat hz) {
     galaxy::sdl::g_panel_fastest_hz.store(hz > 1.0f ? hz : 0.0f, std::memory_order_relaxed);
+}
+
+// The touch controls as the activity drew them (TouchControlsView, G10.12), whenever they change: a sheet of premultiplied
+// RGBA8 (a direct buffer, `stride` bytes a row) and per piece six ints (render/touch_overlay.h make_picture). The renderer
+// draws them into the swap chain image over the picture: the game's window has no view drawn above its surface.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTouchOverlay(JNIEnv* env, jclass, jobject sheet,
+                                                                                         jint sheet_width, jint sheet_height,
+                                                                                         jint stride, jintArray pieces, jint count,
+                                                                                         jint view_width, jint view_height) {
+    const auto* pixels = sheet != nullptr ? static_cast<const std::uint8_t*>(env->GetDirectBufferAddress(sheet)) : nullptr;
+    const jlong capacity = sheet != nullptr ? env->GetDirectBufferCapacity(sheet) : 0;
+    const jsize meta_length = pieces != nullptr ? env->GetArrayLength(pieces) : 0;
+    if (count < 0 || count * 6 > meta_length || (count > 0 && (pixels == nullptr || stride < sheet_width * 4 ||
+                                                               static_cast<jlong>(stride) * sheet_height > capacity))) {
+        galaxy::render::touch_overlay::publish({});
+        return;
+    }
+    std::vector<jint> meta(static_cast<std::size_t>(count) * 6u);
+    if (count > 0) {
+        env->GetIntArrayRegion(pieces, 0, count * 6, meta.data());
+    }
+    galaxy::render::touch_overlay::publish(galaxy::render::touch_overlay::make_picture(
+        view_width, view_height, pixels, sheet_width, sheet_height, static_cast<std::size_t>(stride), meta.data(), count));
 }
 
 // The game's step rate (galaxy::kGameStepRate), the one number the activity's fall-back setting and display mode read.
