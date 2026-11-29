@@ -50,7 +50,8 @@ value, its target and pass, FAIL, recorded, or not measured (and why). The bars 
   - COVERED_LEAD_ROW "display lead in play, covered flag" (G10.5, born in quarantine): the line's covered flag says whose a change
     is (`covered=1`: a closed wipe or a scene loading, a load's; `covered=0`: play's; a line without it is a load's between the
     wipe closing and the scene ready). In play one step up is filed "lead moved" where its [pace] window shows LEAD_MISSES missed
-    refreshes of the game's (the one step up to stop repeated misses); every other change in play fails.
+    refreshes of the game's (the one step up to stop repeated misses), and so is one step down after it (G10.5m: the clean spell
+    after a late one takes the depth back down in play); every other change in play fails.
   - "animation error" (within 1 ms of the run's median) is a report only since brief AD, and so is the in-between delay's p99
     in a run whose lead moved in play (two leads in one figure: the lead row judges). With the lead still the delay is judged
     against its bound as before.
@@ -238,7 +239,7 @@ def lead_row(leads, covered=False):
     play = [l for l in leads if not l["load"]]
     at_load = len(leads) - len(play)
     name = COVERED_LEAD_ROW if covered else LEAD_ROW
-    target = ("no change in play; one step up after %d misses reported" % LEAD_MISSES if covered
+    target = ("no change in play; one step up after %d misses, and one down after it, reported" % LEAD_MISSES if covered
               else "no change in play; one change reported")
     if not play:
         return (name, "no change%s" % (", %d at loads" % at_load if at_load else ""), target, "pass")
@@ -247,7 +248,9 @@ def lead_row(leads, covered=False):
     text = ", ".join("%d->%d refreshes" % (l["before"], l["after"]) for l in play)
     value = "%s in play%s" % (text, ", %d at loads" % at_load if at_load else "")
     if covered:
-        ok = not downs and len(ups) == 1 and ups[0]["misses"] is not None and ups[0]["misses"] >= LEAD_MISSES
+        # The step down a clean spell makes after the step up (PresentDepth, G10.5m) comes after it, one at most.
+        ok = (len(ups) == 1 and ups[0]["misses"] is not None and ups[0]["misses"] >= LEAD_MISSES and len(downs) <= 1
+              and (not downs or play.index(downs[0]) > play.index(ups[0])))
     else:
         # M-012's stopgap, removed with this row once COVERED_LEAD_ROW is live: one change in a run, either way, is a report.
         ok = len(play) == 1
