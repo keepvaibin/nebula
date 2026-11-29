@@ -47,18 +47,29 @@ public:
     // (P-274). Further behind is a load or a stall: those steps are dropped and the clock starts again from now.
     static constexpr std::int64_t kCatchUpNs = 250'000'000;
 
+    // How far behind the clock may fall and run what it missed back to back now: kCatchUpNs in play; one step while the
+    // screen is covered or a scene loads (render/present_clock.h lead_covered() == 1, G10.13). There the picture holds
+    // while the game waits (a load's slice, the new scene's first frame), and the steps it missed are dropped: the game
+    // takes up from the moment its picture can show again, so no run of steps back to back follows the black.
+    [[nodiscard]] static constexpr std::int64_t catch_up_limit(bool covered, std::int64_t period_ns) noexcept {
+        return covered ? period_ns : kCatchUpNs;
+    }
+
     // The wait ended at `now_ns`: the next frame is one period after the one just due (catch_up). Returns the time
     // dropped, 0 when none.
-    [[nodiscard]] std::int64_t waited(std::int64_t now_ns, std::int64_t period_ns) noexcept {
+    [[nodiscard]] std::int64_t waited(std::int64_t now_ns, std::int64_t period_ns,
+                                      std::int64_t limit_ns = kCatchUpNs) noexcept {
         next_ns_ += period_ns;
-        return catch_up(now_ns, period_ns);
+        return catch_up(now_ns, period_ns, limit_ns);
     }
 
     // The next frame kept due at its moment, even past (the steps missed then run back to back), unless the clock is
-    // more than kCatchUpNs behind `now_ns`: it is then one period from now. Returns the time dropped, 0 when none.
-    [[nodiscard]] std::int64_t catch_up(std::int64_t now_ns, std::int64_t period_ns) noexcept {
+    // more than `limit_ns` (catch_up_limit) behind `now_ns`: it is then one period from now. Returns the time dropped, 0
+    // when none.
+    [[nodiscard]] std::int64_t catch_up(std::int64_t now_ns, std::int64_t period_ns,
+                                        std::int64_t limit_ns = kCatchUpNs) noexcept {
         const std::int64_t behind = now_ns - next_ns_;
-        if (behind <= kCatchUpNs) return 0;
+        if (behind <= limit_ns) return 0;
         next_ns_ = now_ns + period_ns;
         return behind;
     }
