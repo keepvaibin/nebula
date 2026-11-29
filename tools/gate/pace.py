@@ -128,6 +128,13 @@ COVERED_LEAD_ROW = "display lead in play, covered flag"
 PRESENT_DEPTH = re.compile(r"\[present-timing\] .*?depth: steps in play (\d+), late after a mode change or stage load (\d+), "
                            r"seconds above two steps ([0-9.]+)")
 DEPTH_ROW = "present depth"
+# No picture held on the screen over a second (the coordinator's order of 11-29 after T-001), at every rate, from the game's own
+# present times (VK_GOOGLE_display_timing's actual times in the [present-timing] lines' interval-max, every window from the start,
+# the loads' too): the compositor's --latency rows hold only the last 128 pictures (1.07 s at 120 Hz), so a late read of them loses
+# pictures and showed T-001's 12.4 s "stall" where the game's present times show none. Born in quarantine (quarantine.py).
+STALL_ROW = "no picture held over a second"
+PRESENT_INTERVAL = re.compile(r"\[present-timing\] .*?interval-max ([0-9.]+) ms")
+STALL_MS = 1000.0
 # Display reports must cover this share of a run's pictures before its display measures are judged.
 COVERAGE = 0.99
 # Every window from the start shows at least this share of the pictures its rate asks for.
@@ -408,6 +415,25 @@ def depth_of(log_text):
     return sums
 
 
+def interval_max_of(log_text):
+    """The longest time between two pictures the screen showed, in ms, over every [present-timing] window of the run (the boot's
+    and the loads' too); None where no line carries it."""
+    longest = None
+    for line in log_text.splitlines():
+        m = PRESENT_INTERVAL.search(line)
+        if m:
+            longest = max(longest or 0.0, float(m.group(1)))
+    return longest
+
+
+def stall_row(longest):
+    """STALL_ROW of a device run: the longest picture on the screen against a second."""
+    target = "under %.0f ms" % STALL_MS
+    if longest is None:
+        return (STALL_ROW, "-", target, "not measured: no [present-timing] lines")
+    return (STALL_ROW, "longest %.1f ms" % longest, target, "pass" if longest < STALL_MS else "FAIL")
+
+
 def depth_row(depth):
     """DEPTH_ROW of a device run (G10.5): the renderer's own count of its steps up in play, the lates it left out after a mode change
     or a stage load, and the seconds deeper than two game steps (the fault state brief AD names). Recorded: the lead rows and the
@@ -641,6 +667,7 @@ def judge(run, history=None, base=None, base_name=""):
     if on_device:
         rows.append(platform_row(run.get("platform", []), refresh))
         rows.append(depth_row(run.get("depth")))
+        rows.append(stall_row(run.get("interval_max")))
         rows += frametimeline_rows(run, base, base_name)
         owed = owner_row(run, refresh)
         if owed is not None:
@@ -707,6 +734,7 @@ def read_runs(work, history=None, reading=None):
                                                       figures.get("refresh_ms") or None)
             run["present_timing"] = present_timing_of(text)
             run["depth"] = depth_of(text)
+            run["interval_max"] = interval_max_of(text)
         run["rows"] = judge(run, history, reading["base"], reading["base_name"])
         run["rows"], run["quarantine"] = quarantine.apply_rows(run["rows"], reading["quarantine"])
         runs.append(run)

@@ -3307,6 +3307,11 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
             begin_scene_pass_with(0u, nullptr, true);
             bloom_.draw_back(commands_, scene_pass, samples_log2,
                              [this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); }, *picture, w, h);
+            if (::galaxy::diagnosing(::galaxy::kDiagnoseFramePassSplit)) {
+                // No timestamp splits a pass on a tiled GPU: the test ends it here and opens it again, loading the frame.
+                end_scene_pass("draw_back");
+                begin_scene_pass_with(0u, nullptr, false, "after_draw_back");
+            }
             reset_draw_bindings();
             bind_scene();
             return publish_frame_pass(params, std::move(picture), textures);

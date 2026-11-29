@@ -49,6 +49,9 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
+    ok &= expect(parses("first-start,tight-whole,frame-pass-split",
+                        kDiagnoseFirstStart | kDiagnoseTightWhole | kDiagnoseFramePassSplit),
+                 "G10.14's A/B names");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
     // line is every == (kDiagnoseOverlayProbe << 1u) - 1u.
