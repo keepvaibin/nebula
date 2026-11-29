@@ -242,7 +242,7 @@ N-1084, P-034, P-042, P-078, P-163, P-274, P-311 to P-318, P-019, P-281, P-363, 
   with R5 and R7 landing 2. Landing 9 (the default stays 60, the owner 11-22; the settings show only where they act)
   is the last, after the measures hold.
 
-**G10 Android pacing perfected.** Rows: P-334, P-335 (the tablet's timeline events and its refresh reading; both closed at G10.2), N-1083 (a load's drive reads inside a step; closed at G10.13, moved from G3 on 11-29).
+**G10 Android pacing perfected.** Rows: P-334, P-335 (the tablet's timeline events and its refresh reading; both closed at G10.2).
 - Eighteen steps at places 37 to 54, after G6.7 and before G1: the pacing measures in the gate (G10.1), FrameTimeline and SurfaceFlinger
   attribution with a baseline report (G10.2), the first trace, row 1's method and the stored baseline, measured on the tablet (G10.2m), what the platform offers, logged (G10.3), the performance hint's target by A/B (G10.4), G10.3's tablet proofs, the classification of the late share, the baseline rows and the A/B itself, measured on the tablet (G10.4m),
   the depth rule from ready time (G10.5), an arbiter that acts before a miss (G10.6), image count and queue bound where buffer stuffing
@@ -251,9 +251,9 @@ N-1084, P-034, P-042, P-078, P-163, P-274, P-311 to P-318, P-019, P-281, P-363, 
   before a picture is late. No 30 Hz vote: a rate is the owner's choice and nothing switches by itself.
 - Design: the research and decisions of brief AB (`PLAN-2026-11-20/briefs/AB-research-android-pacing.md`, `AB-decisions.md`), held in each card; it needs G2.5 only.
 
-**G3 The game step on the cores.** Rows: P-040, P-146, P-283, P-265, P-241.
+**G3 The game step on the cores.** Rows: P-040, P-146, P-283, P-265, P-241, N-1083 (a load's drive reads inside a step).
 - One worker pool; results applied in list order, so the game is the same on one core or many. The loads' read-ahead
-  and the stage load on the load worker moved to G10.13 on 11-29.
+  and the stage load on the load worker are G3.7's (at G10.13 from 11-29, about 00:30, to about 16:00).
 - For a player: headroom on weak PCs and the tablet; no hitch when a stage streams in.
 - Design: FRAME-MODEL 2.17, seven landings. Landing 4 (animation) waits for R5, which changes the same file.
 
@@ -310,7 +310,7 @@ onto the result. (not used: one agent does every step)
 | `render_core.cpp` | R1.2, R3, R7 | S0.2, G2, G10 | S0.2, then R1.2 (15), then G2 (23 to 34), G10 (37 to 54: the fault switch in G10.1, the arbiter in G10.6, the first start's probe in G10.14 and the detail levels in G10.15), G2.6 and G2.7 (56, 57), then R3, R7 |
 | `Model.cpp` | R1, R5 | G3 landing 4 | R5 |
 | `FrameList.cpp`, `nebula_frame_list.h` | R3.2, R4, R4v.1, R5.1, R6.1, R7.1 | G2 landings 6 and 7, G3 landing 6 | G2.6 and G2.7 (56, 57) first; different parts; whoever lands second moves |
-| `host_main.cpp` | R7 landing 7 | G2 landings 1 and 3, G6.7, G10.2 (the step loop's timeline events), G10.4 (the hint's calls) and G10.13 (the read-ahead), G1.1 and G1.4, G3 landing 7 | G, in the order of `steps.tsv` (23, 25 to 32, 36, 38, 41, 50, 53, 56, 106), then R7.7 (123) |
+| `host_main.cpp` | R7 landing 7 | G2 landings 1 and 3, G6.7, G10.2 (the step loop's timeline events), G10.4 (the hint's calls) and G10.13 (the load-end hold), G1.1 and G1.4, G3 landing 7 (the read-ahead) | G, in the order of `steps.tsv` (23, 25 to 32, 36, 38, 41, 50, 53, 56, 106), then R7.7 (123) |
 | `host_window_sdl.cpp`, `GameActivity.java` | none | G2.3.6 (event pump, surface hand-over), G2.3.7 (the vote and the fall-back that read the step rate: moved from G2.9 on 11-23), G10.3, G10.8 and G10.9 (what the activity reports, the frame-rate vote, Game Mode), G1.1 and G1.4 | G2.3.6 and G2.3.7 (30, 31), then G10.3, G10.8 and G10.9 (40, 46, 47), then G1 (51, 54) |
 | The clipping files (`ClippingJudge`, `ClippingActorHolder`) | none | G3 landing 2, G5 | G3 |
 | `LensFlare.cpp`, the probe code in the renderers | none after S0.2 | S0.2 | S0.2, before R touches the renderers |
