@@ -1,14 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-28 16:16. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 17:13. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 44 of 160 (28%).
+Steps landed: 47 of 160 (29%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
 - G6.7 The surround law (P-193) (agent 1)
-- G7.2 Landing 2: the writer and the tag processors on runs, and the text-layout test (agent 2)
 
 ## Packages
 
@@ -35,7 +34,7 @@ In work now:
 | R8 | 0 | 6 |
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
-| G7 | 1 | 6 |
+| G7 | 4 | 6 |
 | G8 | 0 | 4 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
@@ -44,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-28 17:13 | G7.2 | Landing 2: the writer and the tag processors on runs, and the text-layout test | 0208b4a74 | 4c008084f |
 | 2026-11-28 15:10 | R3.1 | The cook writes `CBLK` and `CROW`; a load-time check proves them | 08bf224fe | 9bb2e06d6 |
 | 2026-11-28 13:45 | G10.5 | The depth rule from ready time, stepping back down by trying | 711bf652f | c59fe4db4 |
 | 2026-11-28 04:28 | G7.1 | Landing 1: `NMSG` version 2 beside version 1 | 75022c7a0 | b67540b38 |
@@ -53,7 +53,6 @@ In work now:
 | 2026-11-26 21:03 | G10.2m | The first FrameTimeline trace, row 1's method, the stored baseline | 91282cc48 | c28f8b737 |
 | 2026-11-26 17:37 | G10.2 | FrameTimeline attribution and the baseline report | d6f15dcd1 | d8d2c6ec8 |
 | 2026-11-26 12:19 | G10.1 | Pacing in the gate: the PC's match run on every landing, the tablet's at 60 and 120 Hz | e687fdc7a | 7ca0d4e54 |
-| 2026-11-26 07:56 | R-009 |  | e8371d2a7 | aa544956e |
 
 ## Repairs
 
