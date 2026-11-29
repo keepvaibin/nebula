@@ -58,6 +58,15 @@ inline std::atomic<int> g_screen_covered{-1};
 // end to the new one's start, the boot's title to galaxy load among them (no wipe covers it), 0 while a scene plays, -1
 // not told.
 inline std::atomic<int> g_scene_loading{-1};
+// G10.13: a load's end is not yet shown: 1 from a step of a scene load (g_scene_loading) until the second picture of a
+// 3-D scene after it has been presented (RenderCore note_load_end_shown), or 2 s of steps after it (the host's frame wait,
+// should no such picture come). A load ends with no wipe closed and the scene controller in play: neither flag above
+// says it, though the screen still holds the load's picture until the new scene's first frame is drawn.
+inline std::atomic<int> g_load_end_pending{0};
+// The step clock drops a lateness of more than a step instead of running the steps back to back (FrameDue::
+// catch_up_limit): a closed wipe covers the screen, a scene loads, or a load's end is not yet shown. Set by the host's
+// frame wait each step, read by the display clocks (platform/sdl, platform/apple display_clock).
+inline std::atomic<bool> g_step_clock_held{false};
 // The display lead's and the presentation times' depth's moment to move (brief AD: only where no motion is on screen to
 // follow): 1 while a closed wipe covers the screen or a scene loads, 0 in play, -1 neither told (a test, a game that never
 // tells). The `[display-lead]` line carries it (covered=0/1).
