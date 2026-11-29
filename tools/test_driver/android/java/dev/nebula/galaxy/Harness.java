@@ -117,6 +117,12 @@ final class Harness {
         return arguments.toArray(new String[0]);
     }
 
+    /** Whether this harness run's --diagnostics names `name` (the Java half's A/B switches, G10.12); false on any other start. */
+    static boolean diagnosing(Activity activity, String name) {
+        final String run = run(activity);
+        return run != null && ("," + diagnostics(new File(folder(activity, run), "diagnostics.txt")) + ",").contains("," + name + ",");
+    }
+
     /** diagnostics.txt's one line of names ("timeline,frame-times"), or "" without the file. */
     private static String diagnostics(File file) {
         if (!file.isFile()) {

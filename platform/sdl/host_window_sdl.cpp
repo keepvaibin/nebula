@@ -420,8 +420,12 @@ void vote_frame_rate(ANativeWindow* native, float max_fps) {
         return;
     }
     const float rate = max_fps > 0.0f && std::isfinite(max_fps) ? max_fps : g_panel_fastest_hz.load(std::memory_order_relaxed);
-    ANativeWindow_setFrameRateWithChangeStrategy(native, rate, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
-                                                 ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS);
+    // --diagnostics vote-fixed (G10.12's A/B): the rate pinned as a fixed source, beside the activity's display mode.
+    const bool fixed = galaxy::diagnosing(galaxy::kDiagnoseVoteFixed);
+    ANativeWindow_setFrameRateWithChangeStrategy(
+        native, rate, fixed ? ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE : ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
+        ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS);
+    std::fprintf(stderr, "[display] vote %.0f: %s, ALWAYS\n", static_cast<double>(rate), fixed ? "FIXED_SOURCE" : "DEFAULT");
 }
 
 // The setting last given to the display (-1: none yet).

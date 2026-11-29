@@ -49,8 +49,13 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (kDiagnoseScenePixelsOff << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
+    ok &= expect(every == (kDiagnoseVoteFixed << 1u) - 1u, "every diagnostic has a name");
+    // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.
+    ok &= expect(parses("sf-one-layer,present-plain,vote-fixed", kDiagnoseOneLayer | kDiagnosePresentPlain | kDiagnoseVoteFixed) &&
+                     kDiagnoseOneLayer == (std::uint64_t{1} << 38u) &&
+                     (LaunchArgs{}.diagnostics & (kDiagnoseOneLayer | kDiagnosePresentPlain | kDiagnoseVoteFixed)) == 0u,
+                 "the SurfaceFlinger variants have their names and are off by default");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");
     ok &= expect(parses("timeline", kDiagnoseTimeline, 100u), "a list without the share leaves it at 100");
