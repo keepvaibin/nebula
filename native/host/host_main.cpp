@@ -1303,11 +1303,18 @@ void svc_frame_wait(void*) {
         // The hints' budget is the frame the clock keeps now (the short boot frame, then the game step).
         galaxy::host::perf_hint_set_target(period.count());
         const std::int64_t now_ns = clock_ns();
+        // While the screen is covered or a scene loads, a step's lateness is dropped, not run back to back (G10.13).
+#if defined(NEBULA_HOST_RENDERER)
+        const bool covered = galaxy::render::lead_covered() == 1;
+#else
+        const bool covered = false;
+#endif
+        const std::int64_t catch_up_ns = galaxy::FrameDue::catch_up_limit(covered, period.count());
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
         frame_due.set_next(next_frame_start(frame_due.next(), period));
-        std::int64_t dropped_ns = frame_due.catch_up(now_ns, period.count());
+        std::int64_t dropped_ns = frame_due.catch_up(now_ns, period.count(), catch_up_ns);
 #else
-        std::int64_t dropped_ns = frame_due.waited(now_ns, period.count());
+        std::int64_t dropped_ns = frame_due.waited(now_ns, period.count(), catch_up_ns);
 #endif
         [[maybe_unused]] const auto now = Clock::now();  // a length of time only (the pacing line's window)
 #if defined(NEBULA_HOST_SDL)
@@ -1350,7 +1357,7 @@ void svc_frame_wait(void*) {
             window_began = now;
         }
 #endif
-        if (dropped_ns > 0) {
+        if (dropped_ns > 0 && (!covered || dropped_ns > galaxy::FrameDue::kCatchUpNs)) {
             char text[160];
             std::snprintf(text, sizeof(text),
                           "the steps were %lld ms behind their due moments (at most %lld ms are run back to back): they "

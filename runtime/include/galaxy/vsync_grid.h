@@ -77,15 +77,17 @@ struct VsyncGrid {
     // The frame slot after `last` (0: none yet) for frames `period` apart, at `now`: the first vsync at least one frame
     // period (less half a vsync) after the last slot. A clock that fell behind keeps its slots, as the host's clock keeps
     // its due moments (FrameDue::catch_up, P-274): a slot already past is returned, so the frames it missed run back to
-    // back; further behind than FrameDue::kCatchUpNs (a suspended app, a load) the slots start again from now, and
-    // `dropped`, when given, is set to the time dropped. `frame_period`: the period in whole vsyncs. False, and the host's
+    // back; further behind than `catch_up_ns` (FrameDue::catch_up_limit: a quarter second, a step while the screen is
+    // covered; a suspended app, a load) the slots start again from now, and `dropped`, when given, is set to the time
+    // dropped. `frame_period`: the period in whole vsyncs. False, and the host's
     // own clock runs the frames, when there is no grid (no vsync yet, or none for a quarter second: out of sight, the
     // display asleep) or the step does not lock to it (galaxy/step_lock.h: `in_between`, in-between pictures on;
     // 59.94, 60, 120 or 240 Hz keep the game on the grid with them off; at 50, 61, 75 or 90 Hz the host's clock runs it;
     // `variable`, a display whose refreshes follow the pictures: never locked, I-007).
     [[nodiscard]] bool next_slot(std::int64_t period, std::int64_t last, std::int64_t now, bool in_between,
                                  bool variable, std::int64_t& slot, std::int64_t& frame_period,
-                                 std::int64_t* dropped = nullptr) const noexcept {
+                                 std::int64_t* dropped = nullptr,
+                                 std::int64_t catch_up_ns = FrameDue::kCatchUpNs) const noexcept {
         if (vsync_ns == 0 || interval_ns == 0 || now - vsync_ns > 250000000) {
             return false;
         }
@@ -94,7 +96,7 @@ struct VsyncGrid {
             return false;
         }
         std::int64_t earliest = last + period - interval_ns / 2;
-        if (last == 0 || earliest < now - FrameDue::kCatchUpNs) {
+        if (last == 0 || earliest < now - catch_up_ns) {
             if (last != 0 && dropped != nullptr) {
                 *dropped = now - earliest;
             }
