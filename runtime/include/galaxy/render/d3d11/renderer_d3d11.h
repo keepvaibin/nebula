@@ -235,6 +235,10 @@ public:
     [[nodiscard]] bool begin_motion_scene() { return false; }
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t) { return false; }
     [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t) { return false; }
+    // plan_scene_depth's flags: an immediate-mode GPU writes no tile out as a pass ends, so nothing is dropped here.
+    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return false; }
+    void set_scene_depth_needed(bool, bool) noexcept {}
+    void settle_scene_depth() noexcept {}
     void reset_temporal_history() noexcept {}
     void set_present_game_frame(bool game_frame) noexcept { present_game_frame_ = game_frame; }
     // A present rate above 60: pictures between game steps.

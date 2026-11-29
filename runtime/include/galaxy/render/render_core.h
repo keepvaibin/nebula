@@ -538,6 +538,7 @@ private:
     // matrices): the view (3x4 rows, the game's), its projection terms and viewport; `post_scene_known_` false before a
     // scene in this list.
     bool post_scene_known_ = false;
+    bool scene_depth_planned_ = true;  // the walk follows the list's plan_scene_depth (false: a held-back clear was refused)
     SceneView post_scene_view_{};
     std::array<float, 12> post_scene_camera_{};
     bool post_scene_ortho_ = false;
