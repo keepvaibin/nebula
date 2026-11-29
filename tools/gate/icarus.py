@@ -23,6 +23,9 @@ a pace measure (gate.harness_self). Every other check runs on this PC.
 
 The lane holds D:/NebulaWork/plan/icarus.lock (a folder with holder.txt), beside the gate's lock. It never takes gate.lock or
 tablet.lock, and plays no picture, tablet or pacing check. NEBULA_ICARUS=off switches it off.
+
+A writer's build (tools/gate/icarus_writer.py, mend M-036) takes the same lock. The lane goes first: it leaves its mark
+(wanted_path), the writer stops its run there and frees the lock; a writer's run that nobody holds the lock for is ended there.
 """
 import argparse
 import base64
@@ -37,6 +40,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import landing  # noqa: E402
+import lockholder  # noqa: E402
 
 HOST = "icarus"
 ROOT = pathlib.Path("D:/NebulaWork/build/icarus")       # runs/<time>-<commit>: the logs; proofs/<tree>.json
@@ -65,6 +69,11 @@ LIMIT_MINUTES = 45.0                             # a cold build of everything to
 POLL_SECONDS = 60
 BUSY_MINUTES = 30.0                              # how long a main gate that needs harness/self's verdict waits for a busy Icarus
 NONE = "none"                                    # self_verdict: Icarus gave no verdict
+WRITER_MARK = "icarus writer"                    # how a writer's holder line in icarus.lock begins
+WRITER_TASK = "NebulaWriter"                     # a writer's task there
+WRITER_STOP = REMOTE_ICARUS + "/writer.stop"     # a writer's run there ends when this file appears
+YIELD_SECONDS = 300.0                            # the longest the lane waits for a writer to stop and free the lock
+YIELD_POLL = 2.0
 
 
 class NotJudged(Exception):
@@ -72,7 +81,44 @@ class NotJudged(Exception):
 
 
 class Busy(NotJudged):
-    """Icarus is there and runs something else (the lock, or a task there): it is free again later."""
+    """Icarus is there and runs something else (the lock, or a task there): it is free again later. A writer waits for it."""
+
+
+def wanted_path(lock):
+    """The file beside the lock by which the lane asks a writer for it: `... pid N since S ...`."""
+    return pathlib.Path(str(lock) + ".wanted")
+
+
+def release(lock, sleep=time.sleep):
+    """Frees a lock this process took, again until it is gone: Windows does not remove a file the other side is reading just then."""
+    for _ in range(50):
+        text, pid = lock.holder()
+        if pid == lock.pid:
+            lock.free()
+        elif text or not lock.path.exists():
+            return
+        else:
+            sleep(0.2)                  # no holder line: another's folder just made (its line follows), or ours half removed
+            if not lock.holder()[0]:
+                try:
+                    lock.path.rmdir()
+                except OSError:
+                    pass
+            continue
+        sleep(0.02)
+
+
+def end_writer_script():
+    """PowerShell for Icarus: a writer's task that runs there is asked to end (its stop file), waited for, and stopped; one line
+    `writer still runs` when it will not."""
+    return "\n".join((
+        "if ((Get-ScheduledTask -TaskName %(task)s -ErrorAction SilentlyContinue).State -eq 'Running') {",
+        "  Set-Content -LiteralPath '%(stop)s' -Value 'stop'",
+        "  foreach ($i in 1..60) { if ((Get-ScheduledTask -TaskName %(task)s).State -ne 'Running') { break }; Start-Sleep 2 }",
+        "  if ((Get-ScheduledTask -TaskName %(task)s).State -eq 'Running') {",
+        "    Stop-ScheduledTask -TaskName %(task)s; Start-Sleep 5; 'writer still runs'",
+        "  } else { 'writer ended' }",
+        "}")) % {"task": WRITER_TASK, "stop": WRITER_STOP}
 
 
 def host_of(args):
@@ -162,8 +208,8 @@ class Lane:
     """One use of Icarus for a tip: `remote.run(repo tree, commit, tree hash, steps, run folder, say)` gives the result
     ({"commit", "tree", "complete", "checks": {step: {"state", "detail", "seconds", "log"}}}) or raises NotJudged."""
 
-    def __init__(self, remote, root=ROOT, lock=LOCK, say=print, clock=time.time):
-        self.remote, self.say, self.clock = remote, say, clock
+    def __init__(self, remote, root=ROOT, lock=LOCK, say=print, clock=time.time, sleep=time.sleep):
+        self.remote, self.say, self.clock, self.sleep = remote, say, clock, sleep
         self.root, self.lock = pathlib.Path(root), pathlib.Path(lock)
         # What the last run said, for self_verdict: the tree it ran, its steps' rows and its logs' folder; else why there is none.
         self.ran, self.rows, self.folder = "", {}, ""
@@ -230,6 +276,25 @@ class Lane:
                 self.why, self.busy = str(why), isinstance(why, Busy)
             except Exception as error:  # noqa: BLE001 - a fault of this lane is no verdict
                 self.why, self.busy = "the lane broke: %s: %s" % (type(error).__name__, error), False
+    def take_from_writer(self, lock, what):
+        """A writer holds the lock: the lane's mark asks it to stop; True when the lock was had within YIELD_SECONDS."""
+        if not lock.holder()[0].startswith(WRITER_MARK):
+            return False
+        mark = wanted_path(self.lock)
+        mark.write_text("%s %s\n" % (what, lockholder.named(os.getpid())), encoding="utf-8")
+        self.say("gate.py: Icarus: a writer's build holds the lock (%s): the lane asks for it" % lock.holder()[0])
+        try:
+            end = self.clock() + YIELD_SECONDS
+            while self.clock() < end:
+                self.sleep(YIELD_POLL)
+                if lock.try_take(what):
+                    return True
+                text = lock.holder()[0]
+                if text and not text.startswith(WRITER_MARK):
+                    break
+            return False
+        finally:
+            mark.unlink(missing_ok=True)
 
     def prove(self, repo_tree, tip, steps, names):
         r = subprocess.run([landing.GIT, "-C", str(repo_tree), "rev-parse", "%s^{commit}" % tip, "%s^{tree}" % tip],
@@ -242,7 +307,8 @@ class Lane:
             self.say("gate.py: Icarus: tree %s is proved on Icarus already (logs %s)" % (tree[:12], before.get("run", "")))
             return None
         lock = landing.FolderLock(self.lock)
-        if not lock.try_take("icarus lane: %s %s" % (", ".join(names), commit[:9])):
+        what = "icarus lane: %s %s" % (", ".join(names), commit[:9])
+        if not lock.try_take(what) and not self.take_from_writer(lock, what):
             raise Busy("busy: the lock %s is held: %s" % (self.lock, lock.holder()[0]))
         started = self.clock()
         try:
@@ -252,7 +318,7 @@ class Lane:
                 ", ".join(steps), tree[:12], commit[:9], folder))
             result = self.remote.run(repo_tree, commit, tree, steps, folder, self.say)
         finally:
-            lock.free()
+            release(lock)
         if result.get("tree") != tree or result.get("commit") != commit:
             raise NotJudged("the result is of another commit or tree (%s, %s)" % (result.get("commit"), result.get("tree")))
         minutes = (self.clock() - started) / 60.0
@@ -332,9 +398,11 @@ class Ssh:
     def run(self, repo_tree, commit, tree_hash, steps, folder, say):
         names = ",".join("'%s'" % n for n in (TASK,) + OTHER_TASKS)
         code, text = self.powershell(
-            "if (-not (Test-Path '%s')) { 'no session-run.ps1'; exit 4 }\n"
+            "if (-not (Test-Path '%s')) { 'no session-run.ps1'; exit 4 }\n%s\n"
             "Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Running' } | "
-            "ForEach-Object { 'running ' + $_.TaskName }\nexit 0" % (SESSION_RUN, names))
+            "ForEach-Object { 'running ' + $_.TaskName }\nexit 0" % (SESSION_RUN, end_writer_script(), names), 200)
+        if "writer still runs" in text:
+            raise Busy("busy: a writer's run there does not end")
         if code != 0:
             raise NotJudged("away: %s" % (text.splitlines() or ["ssh exited %d" % code])[-1])
         if "running " in text:

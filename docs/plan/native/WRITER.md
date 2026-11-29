@@ -29,6 +29,14 @@ landing, that is the lander's, not yours.
    the quick tour (12 stops) on all three PC renderers (d3d12, d3d11, vulkan); and `PLAN check` whole. A command that can run
    longer than 10 minutes (the build, `PLAN check`) runs as a background Bash command with a timeout of 1800000; wait for its
    end. Never run the full test set, the tablet or a landing.
+   Build on Icarus, the second PC, so you do not wait for this one (a background command with a timeout of 10800000):
+   `python -X utf8 -I D:/NebulaWork/MarioGalaxyRecomp/Nebula-lander/tools/gate/icarus_writer.py --folder D:/NebulaWork/MarioGalaxyRecomp/Nebula-native`
+   (`--folder` is your work folder; it is built as it is, committed or not). It runs the Windows build, every unit test (or each
+   `--unit <name>`) and the Android test app (`--no-android` leaves that out when you need none). `VERDICT pass`: the build and the unit
+   tests are proven; run `PLAN check --no-units`, and give the tour and an engine test
+   `--bin D:/NebulaWork/build/icarus/writer/<your folder's name>/bins` in place of your build folder's. The test app is there too, in
+   `android` (`Nebula.apk`, `test-bin-arm64-v8a`). `VERDICT fail`: the lines name what to mend. `NOT JUDGED`: build here with your own
+   commands, as before. A landing goes first on Icarus: your build then stops and starts again by itself.
 5. Audit your whole change once, line by line (`git diff <the step's base>`, the commit the branch was made on), as AGENT.md
    4.1 point 6 says. Bring the ledger up to date. Commit; the folder must hold no uncommitted change.
 6. The hand-off sheet: `PLAN handoff <ID>` prints its path and makes it with its four headings. Fill each:
@@ -58,7 +66,7 @@ clean, on the last step's branch. Do not land, do not push, do not start a helpe
 
 ## 4. Never
 
-Never run `PLAN land`, `PLAN ahead` or `git push`; never touch tags, stashes, `refs/keep`, or the branches `mods/*`, `link/*`,
+Never run `PLAN land`, `PLAN ahead` or `git push` (the push `icarus_writer.py` makes to the second PC is its own); never touch tags, stashes, `refs/keep`, or the branches `mods/*`, `link/*`,
 `app/*`, `ray-tracing`, `f-rt-*`; never commit with an attribution line (`Co-Authored-By`, `Claude-Session`) or skip a hook;
 Python only as `python -X utf8 -I`; keep each file's line ends. Never change a test's expectation to make it pass, unless the
 card changes what the test checks.
