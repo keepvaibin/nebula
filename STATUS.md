@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-29 09:47. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 10:32. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 53 of 164 (32%).
+Steps landed: 54 of 164 (33%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
@@ -19,7 +19,7 @@ In work now: Nothing started.
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
 | G6 | 2 | 8 |
-| G10 | 12 | 18 |
+| G10 | 13 | 18 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
 | R4 | 0 | 10 |
@@ -42,6 +42,7 @@ In work now: Nothing started.
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-29 10:32 | G10.11 | The GPU's cost on the tablet cut: the scene's depth stored only where a later pass reads it | 61d7e2f02 | 3f9816134 |
 | 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
 | 2026-11-29 01:49 | G10.9 | Game Mode, sustained performance, and the weak-device heat tests | 49ff73818 | 242acbb6e |
 | 2026-11-29 01:49 | G10.8 | The frame-rate vote at 60 Hz | d4b84e276 | 07711d95e |
@@ -51,7 +52,6 @@ In work now: Nothing started.
 | 2026-11-28 17:13 | G7.3 | Landing 3: the screens, the host and the mod surface on runs | 7c0df1de2 | 80aa6078c |
 | 2026-11-28 17:13 | G7.2b | Landing 2b: text boxes hold runs (with P-201) | 8853ff9bf | 0d34ef209 |
 | 2026-11-28 17:13 | G7.2 | Landing 2: the writer and the tag processors on runs, and the text-layout test | 0208b4a74 | 4c008084f |
-| 2026-11-28 15:10 | R3.1 | The cook writes `CBLK` and `CROW`; a load-time check proves them | 08bf224fe | 9bb2e06d6 |
 
 ## Repairs
 
