@@ -311,6 +311,10 @@ public:
         share = 0.0;
         return false;
     }
+    [[nodiscard]] bool take_late_presents(unsigned& late) noexcept {
+        late = 0u;
+        return false;
+    }
     [[nodiscard]] unsigned present_queue() const noexcept { return 0u; }
     [[nodiscard]] bool queue_time(std::int64_t, std::int64_t& shown) const noexcept {
         shown = 0;
