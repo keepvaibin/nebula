@@ -327,8 +327,9 @@ void check_moments() {
     // 4.17 ms and the 1 ms guard: two refreshes.
     if (const auto d = run(depth, 1'500'000'000, vsync, 0); refreshes(d) != 2) fail("a wipe takes it to the needs", d, 2);
     depth.allow(false, false);
-    // In play late by two refreshes (needing 3.5): two late windows are no lasting spell; the third is, one step up.
-    if (const auto d = run(depth, 2'500'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 2) fail("two late windows hold it", d, 2);
+    // In play late by two refreshes (needing 3.5): two late windows are no lasting spell; the third is, one step up. (Shown
+    // two refreshes late, the windows close two presents sooner: 2 s holds two windows, 2.5 s three.)
+    if (const auto d = run(depth, 2'000'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 2) fail("two late windows hold it", d, 2);
     if (const auto d = run(depth, 1'000'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 3) fail("one step up in play", d, 3);
     if (const unsigned steps = depth.take_steps_in_play(); steps != 1u) fail("one step up is one event", steps * vsync, 1);
     depth.allow(true, true);
@@ -516,8 +517,9 @@ void check_ready_time_proofs() {
     {
         Stage st(60.0);
         st.play(3 * s, 20'000'000, 1);
+        st.play(1, 20'000'000, 0);  // one picture in play: the load has ended (allow)
         if (st.refreshes() != 2) fail("(b) the boot load's end: play's depth before any need, refreshes", st.refreshes(), 2);
-        st.play(4 * s, 20'000'000, 0);
+        st.play(4 * s - 1, 20'000'000, 0);
         if (st.refreshes() != 3 || st.steps != 1u) fail("(b) the late spell: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
         const unsigned late = st.late;
         const std::int64_t deep = st.deep_ns;
