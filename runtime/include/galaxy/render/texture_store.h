@@ -81,6 +81,9 @@ public:
     [[nodiscard]] static constexpr bool is_target(std::uint32_t id) noexcept { return (id & kTargetBit) != 0u; }
 
     struct Ops;
+    // The operations change an image some draw may show (an update, a built-in painting, one made again smaller or whole):
+    // a list drawn with them is no repeat of the one before (render_core.cpp list_still_run). Null: none.
+    [[nodiscard]] static bool updates_images(const Ops* ops) noexcept;
 
     bool initialize(gpu::Device* device, DeviceGate& gate);
     void shutdown();
