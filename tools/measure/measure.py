@@ -80,6 +80,11 @@ The Android game writes the game-frame and step-wait events as the Windows game 
 figures are the timeline's too. A timeline of an older Android build has none: there the stage's first frame is found by the
 render thread's content-time events, and the step figures are the [pace] lines' (step_ms the median of the windows' average step
 work, step_p99_ms the median of their 99th percentile).
+  pictures_per_step, cpu_render_picture_ms
+                  the tablet: pictures drawn per game step (shown) and the render thread's processor time per picture (the median
+                  over the windows of cpu_render_us_per_step x steps / pictures). With five trusted runs of the key that have it,
+                  cpu_render_picture_ms is judged and cpu_render_ms is shown; until then, and for a run that counted no picture,
+                  cpu_render_ms stays judged. Both stand beside the history in <history>-pictures.tsv; the PC's runs keep neither
 Every figure is better lower (band.py FIGURES names the bad side of each); each is compared on its own, with the band's
 floor (band.py FLOORS). A history line written before cpu_ms existed has that cell empty (never 0); it is no baseline for it.
 
@@ -296,6 +301,11 @@ def figures(run_folder, span_steps=None):
         steps_total = sum(w.get("steps", 0.0) for w in windows)
         if steps_total > 0:
             f["pictures_per_step"] = sum(w.get("pictures", 0.0) for w in windows) / steps_total
+        # The render thread's processor time per picture drawn: a window's time per step times its steps over its pictures.
+        each = [w["cpu_render_us_per_step"] * w["steps"] / w["pictures"] for w in windows
+                if "cpu_render_us_per_step" in w and w.get("steps", 0.0) > 0 and w.get("pictures", 0.0) > 0]
+        if each:
+            f[band.PICTURE_FIGURE] = statistics.median(each) / 1000.0
     timeline = run_folder / "timeline.bin"
     if zero and timeline.is_file():
         f.update(timeline_figures(timeline, int(zero.group(1)), span_steps))
@@ -356,7 +366,7 @@ def history_row(f, commit, device, renderer, rate, run_folder, now=None, context
     def num(key, form="%.2f"):
         return form % f[key] if key in f else "-"
     context = context or {}
-    return {"commit": commit, "time": (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M"), "device": device,
+    row = {"commit": commit, "time": (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M"), "device": device,
             "renderer": renderer, "rate": rate, "refresh_hz": num("refresh_hz", "%.1f"), "gap_max_ms": num("gap_max_ms"),
             "gap_p99_ms": num("gap_p99_ms"), "late_per_min": num("late_per_min"), "step_max_ms": num("step_max_ms"),
             "steps_over_18": num("steps_over_18", "%d"), "render_ms": num("render_ms", "%.3f"),
@@ -366,6 +376,9 @@ def history_row(f, commit, device, renderer, rate, run_folder, now=None, context
             "step_ms": num("step_ms", "%.3f"), "step_p99_ms": num("step_p99_ms", "%.3f"), "anchor": "",
             "cpu_ms": num("cpu_ms", "%.3f"), "cpu_work_ms": num("cpu_work_ms", "%.3f"),
             "cpu_game_ms": num("cpu_game_ms", "%.3f"), "cpu_render_ms": num("cpu_render_ms", "%.3f")}
+    if device == "tablet":  # the picture values, which stand beside the history (band.pictures_path)
+        row.update({name: num(name, "%.3f") for name in band.PICTURE_VALUES})
+    return row
 
 
 def history_line(f, commit, device, renderer, rate, run_folder, now=None, context=None, marks=None):
@@ -562,7 +575,43 @@ def judge_figures(row, figures_found, earlier_rows):
             entry["anchor"] = band.anchor_judge(value, band.anchor_values(earlier_rows, key, name), band.FIGURES[name],
                                                 floor)
         out.append(entry)
+    if row.get("device") == "tablet":
+        out = judge_pictures(out, key, figures_found, earlier_rows)
     return out
+
+
+def judge_pictures(verdicts, key, figures_found, earlier_rows):
+    """The tablet's render thread (mend M-026): `verdicts` with the render time per picture and the pictures per step added.
+    With LEAST_RUNS trusted runs per picture behind it (and a value in this run), the time per picture is judged, by the
+    rule of every figure, and the time per step is shown; else the time per step stays judged and per picture is shown."""
+    name, shown = band.PICTURE_FIGURE, band.PICTURES_PER_STEP
+    value, floor = figures_found.get(name), band.FLOORS[band.STEP_FIGURE]
+    earlier = band.trusted_values(earlier_rows, key, name)
+    per_picture = value is not None and len(earlier) >= band.LEAST_RUNS
+    verdict = band.judge(value, earlier, "higher", floor)
+    entry = {"figure": name, "value": value, "median": verdict["median"], "band": verdict["band"], "judged": per_picture,
+             "verdict": verdict["verdict"] if per_picture or value is None else "not judged", "earlier": len(earlier),
+             "anchor": None}
+    if per_picture:
+        entry["anchor"] = band.anchor_judge(value, band.anchor_values(earlier_rows, key, name), "higher", floor)
+        for other in verdicts:
+            if other["figure"] == band.STEP_FIGURE:
+                other.update(judged=False, anchor=None,
+                             verdict="not judged" if other["value"] is not None else other["verdict"])
+    count = {"figure": shown, "value": figures_found.get(shown), "median": None, "band": None, "judged": False,
+             "verdict": "not judged" if figures_found.get(shown) is not None else "not measured", "earlier": 0, "anchor": None}
+    return verdicts + [entry, count]
+
+
+def picture_say(verdicts):
+    """How a tablet run's render thread was judged, in words; "" for a run that is no tablet's."""
+    entry = next((v for v in verdicts if v["figure"] == band.PICTURE_FIGURE), None)
+    if entry is None:
+        return ""
+    if entry["judged"]:
+        return "render thread: judged per picture (%d trusted earlier runs)" % entry["earlier"]
+    return "render thread: judged per step until %d trusted runs per picture (%d earlier%s)" % (
+        band.LEAST_RUNS, entry["earlier"], "" if entry["value"] is not None else ", none counted in this run")
 
 
 def say_number(v):
@@ -596,6 +645,8 @@ def print_run(label, device_name, renderer, code, verdicts):
         elif v["verdict"] == "no baseline yet":
             what += " (%d trusted earlier)" % v["earlier"]
         print("  %-14s %-10s %s" % (v["figure"], say_number(v["value"]), what))
+    if picture_say(verdicts):
+        print("  " + picture_say(verdicts))
     state, lines = anchor_state(verdicts)
     if state != "ok":
         print("  anchor: not enough lines (%d of %d)" % (lines, band.ANCHOR_LEAST_LINES))
@@ -890,6 +941,14 @@ def stopped_result(args, work, why):
     write_result(work, args, EXIT_TOOL, {n: failed_outcome("tool", why) for n in names})
 
 
+def empty_pending(path):
+    """The pending file with its header and no line, and nothing beside it (an earlier measure's picture values)."""
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(TAB.join(COLUMNS) + "\n", encoding="utf-8", newline="\n")
+    band.pictures_path(path).unlink(missing_ok=True)
+
+
 def run(args):
     work = pathlib.Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
@@ -918,8 +977,7 @@ def run(args):
         try:
             if getattr(args, "pending", ""):
                 # This landing's lines only: a file left by an earlier measure at the same path is not kept again.
-                pathlib.Path(args.pending).parent.mkdir(parents=True, exist_ok=True)
-                pathlib.Path(args.pending).write_text(TAB.join(COLUMNS) + "\n", encoding="utf-8", newline="\n")
+                empty_pending(args.pending)
             code, said = measure_runs(args, work)
             summary = "; ".join(said)
         except Exception as e:  # the exit code 1 means WORSE: a fault of the tool is 2
@@ -1597,7 +1655,7 @@ def main(argv=None):
     f = figures(args.run_folder)
     print(json.dumps(f, indent=1))
     if args.history:
-        add_history(args.history, history_line(f, args.commit, args.device, pathlib.Path(args.run_folder).name, "120",
+        add_history(args.history, history_row(f, args.commit, args.device, pathlib.Path(args.run_folder).name, "120",
                                                args.run_folder))
     return 0
 

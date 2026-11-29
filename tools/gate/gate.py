@@ -1641,6 +1641,12 @@ def measure_figures_text(state, figures):
         else:
             parts.append("%s %s (median %s)" % (name, kinds.say_number(f["value"]), kinds.say_number(f["median"])))
     says = ["%s: %s" % (n, f["anchor"]["says"]) for n, f in judged if isinstance(f.get("anchor"), dict) and f["anchor"].get("says")]
+    # The tablet's render thread (M-026): pictures per step, and the time per step or per picture that is not judged, stand
+    # beside the judged figures.
+    if "cpu_render_picture_ms" in figures:
+        parts += ["%s %s (shown)" % (n, kinds.say_number(figures[n]["value"]))
+                  for n in ("pictures_per_step", "cpu_render_ms", "cpu_render_picture_ms")
+                  if n in figures and not figures[n].get("judged") and figures[n].get("value") is not None]
     head = {"ok": "holds", "better": "better", "no-baseline": "no baseline yet"}[state]
     return "%s: %s" % (head, "; ".join(parts + says) if parts or says else "no judged figure")
 

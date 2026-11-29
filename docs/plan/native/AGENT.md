@@ -222,7 +222,7 @@ A kind you may see in the output:
 - `worse`: the speed check found a figure slower than the last judged build's, three rounds in a row. It is
   treated like `fail`: find what your change costs and remove the cost. A step may not make the game slower.
   The line names the renderer and the figure: `cpu_game_ms` is the game thread's work for one step,
-  `cpu_render_ms` the render thread's, `cpu_work_ms` both together; `render_ms` and `gpu_ms` are the time to
+  `cpu_render_ms` the render thread's (on the tablet, once five trusted runs have it, `cpu_render_picture_ms` instead: the render thread's work for one picture, so that drawing more pictures a step is not judged as a dearer picture), `cpu_work_ms` both together; `render_ms` and `gpu_ms` are the time to
   draw a picture, on the processor and on the graphics card; `gap_p99_ms` and `late_per_min` say how evenly
   the pictures arrive; `memory_mb` is the memory in use. The check can be wrong: two builds of the same code
   have measured up to 5% apart in one round. So when you have read your change against the figure and the
