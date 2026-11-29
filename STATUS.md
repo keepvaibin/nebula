@@ -42,6 +42,7 @@ In work now: Nothing started.
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
 | 2026-11-29 01:49 | G10.9 | Game Mode, sustained performance, and the weak-device heat tests | 49ff73818 | 242acbb6e |
 | 2026-11-29 01:49 | G10.8 | The frame-rate vote at 60 Hz | d4b84e276 | 07711d95e |
 | 2026-11-29 01:49 | G10.7 | Image count and queue bound, where G10.2 shows buffer stuffing | bacf96561 | e558bf960 |
@@ -51,7 +52,6 @@ In work now: Nothing started.
 | 2026-11-28 17:13 | G7.2b | Landing 2b: text boxes hold runs (with P-201) | 8853ff9bf | 0d34ef209 |
 | 2026-11-28 17:13 | G7.2 | Landing 2: the writer and the tag processors on runs, and the text-layout test | 0208b4a74 | 4c008084f |
 | 2026-11-28 15:10 | R3.1 | The cook writes `CBLK` and `CROW`; a load-time check proves them | 08bf224fe | 9bb2e06d6 |
-| 2026-11-28 13:45 | G10.5 | The depth rule from ready time, stepping back down by trying | 711bf652f | c59fe4db4 |
 
 ## Repairs
 
