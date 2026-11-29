@@ -388,6 +388,21 @@ private:
     std::uint32_t view_flags_ = 0u;  // ViewRows::view_flags
     bool target_open_ = false;
     std::uint64_t stat_items_culled_ = 0u, stat_draws_no_pipeline_ = 0u;
+    // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
+    // ([draw-counts], G10.11). Triangles are indices / 3 (vertices / 3 without indices), lines and points as the same.
+    struct DrawCounts {
+        std::uint64_t walks = 0u, draw_passes = 0u, target_passes = 0u, items = 0u, culled = 0u, draws = 0u, instances = 0u;
+        std::uint64_t tris_asked = 0u, tris_drawn = 0u, refined_draws = 0u, refined_extra = 0u;
+        std::uint64_t pipeline_changes = 0u, material_changes = 0u, texture_changes = 0u;
+        std::uint64_t asked_scene = 0u, drawn_scene = 0u, asked_target = 0u, drawn_target = 0u;
+    };
+    DrawCounts draw_counts_{};
+    bool count_draws_ = false;  // sampled at each walk's start
+    const void* count_last_pipeline_ = nullptr;
+    std::uint32_t count_last_material_ = NEBULA_NONE32, count_last_textures_ = NEBULA_NONE32;
+    void report_draw_counts();
+    void count_draw(const NebulaFrameItem& item, const core::GpuMesh* mesh, const NebulaFramePass& pass, const void* pipeline,
+                    std::uint32_t instances, std::uint32_t ring_indices) noexcept;
 
     // Render thread: the chunk being rendered ended a game frame (a new picture).
     bool picture_made_in_chunk_ = false;

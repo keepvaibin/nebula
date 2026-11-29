@@ -80,6 +80,20 @@ struct PlanLookup {
 // diagnostics folder's frame-plans-<pid>.txt; a tour's file becomes walk_plan_tests' fixtures (ledger P-044).
 constexpr std::uint32_t kFramePlanEvery = 60u;
 
+// --diagnostics gpu-passes: a [draw-counts] line every kDrawCountWalks walks (two seconds of pictures at 60).
+constexpr std::uint64_t kDrawCountWalks = 120u;
+
+// The triangles a list's item asks for as the game made it (the plain mesh, never the refined one): indices / 3.
+std::uint64_t plain_triangles(const NebulaFrameItem& item, const core::GpuMesh* mesh) noexcept {
+    if ((item.flags & NEBULA_ITEM_INSTANCES) != 0u) {
+        return static_cast<std::uint64_t>(item.count / 3u) * item.ring_count;
+    }
+    if (mesh == nullptr) {
+        return item.count / 3u;
+    }
+    return (mesh->index_count != 0u ? mesh->index_count : mesh->vertex_count) / 3u;
+}
+
 void write_frame_plan(const NebulaFrameList& list, const PlanLookup& lookup, const core::ListData& now) {
     const std::filesystem::path folder = ::galaxy::nebula_diagnostics_directory();
     if (folder.empty()) {
@@ -1097,7 +1111,50 @@ void RenderCore::submit_recorded(unsigned workers) {
     renderer_.parallel_record_end();
 }
 
+// --diagnostics gpu-passes: one draw as walk_draw_items issues it ([draw-counts]).
+void RenderCore::count_draw(const NebulaFrameItem& item, const core::GpuMesh* mesh, const NebulaFramePass& pass,
+                            const void* pipeline, std::uint32_t instances, std::uint32_t ring_indices) noexcept {
+    DrawCounts& c = draw_counts_;
+    ++c.draws;
+    c.instances += instances;
+    std::uint64_t tris = 0u;
+    if ((item.flags & NEBULA_ITEM_INSTANCES) != 0u) {
+        tris = static_cast<std::uint64_t>(item.count / 3u) * item.ring_count;
+    } else if (mesh == nullptr) {
+        tris = ring_indices / 3u;
+    } else {
+        const bool refined = curved_refine_ && mesh->site_stride == 0u && mesh->refined_index_count != 0u &&
+                             (item.flags & NEBULA_ITEM_PLAIN_MESH) == 0u;
+        const std::uint64_t plain = plain_triangles(item, mesh) * instances;
+        tris = refined ? static_cast<std::uint64_t>(mesh->refined_index_count / 3u) * instances : plain;
+        if (refined) {
+            ++c.refined_draws;
+            c.refined_extra += tris - std::min(tris, plain);
+        }
+    }
+    c.tris_drawn += tris;
+    (pass.layer == NEBULA_LAYER_TARGET ? c.drawn_target : c.drawn_scene) += tris;
+    c.pipeline_changes += pipeline != count_last_pipeline_ ? 1u : 0u;
+    c.material_changes += item.constants != count_last_material_ ? 1u : 0u;
+    c.texture_changes += item.textures != count_last_textures_ ? 1u : 0u;
+    count_last_pipeline_ = pipeline;
+    count_last_material_ = item.constants;
+    count_last_textures_ = item.textures;
+}
+
 void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
+    if (count_draws_) [[unlikely]] {
+        const NebulaFrameList& list = *walk_.now->list;
+        ++draw_counts_.draw_passes;
+        draw_counts_.items += pass.item_count;
+        for (std::uint32_t i = pass.first_item; i < pass.first_item + pass.item_count; ++i) {
+            const NebulaFrameItem& item = list.items[i];
+            const bool own_mesh = (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u;
+            const std::uint64_t tris = plain_triangles(item, own_mesh ? &registries_.mesh(item.mesh) : nullptr);
+            draw_counts_.tris_asked += tris;
+            (pass.layer == NEBULA_LAYER_TARGET ? draw_counts_.asked_target : draw_counts_.asked_scene) += tris;
+        }
+    }
     const unsigned workers = recording_workers(pass);
     if (workers == 0u) {
         DirectDraws draws(renderer_.encoder(), renderer_);
@@ -1137,6 +1194,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const WalkView& view = walk_view(item.view, pass);
         if (view.empty || (mesh != nullptr && mesh->positions == 0u) || item_culled(item, pass, state, mesh)) {
             ++stat_items_culled_;
+            if (count_draws_) [[unlikely]] {
+                ++draw_counts_.culled;
+            }
             ++i;
             continue;
         }
@@ -1184,6 +1244,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             instances = merge_ring_run(i, end, entry.matrix_at, ring_index_count);
         }
 
+        if (count_draws_) [[unlikely]] {
+            count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u);
+        }
         encoder.set_draw_aux(aux);
         renderer_.note_scene_draw(state);
         encoder.set_pipeline(pipeline);
@@ -1463,6 +1526,9 @@ void RenderCore::walk_target_begin(const NebulaFramePass& pass) {
     }
     target_open_ = true;
     ++walk_view_stamp_;
+    if (count_draws_) [[unlikely]] {
+        ++draw_counts_.target_passes;
+    }
     renderer_.clear_scene(pass.clear_rgba, true, true, true, 0u, 0u, kFrameUnits, kFrameUnits, 1u);
 }
 
@@ -1478,6 +1544,12 @@ void RenderCore::walk_target_end(std::uint32_t channels) {
 void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time) {
     prepare_walk(now, before, time);
     const NebulaFrameList& list = *now.list;
+    count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses);
+    if (count_draws_) [[unlikely]] {
+        ++draw_counts_.walks;
+        count_last_pipeline_ = nullptr;
+        count_last_material_ = count_last_textures_ = NEBULA_NONE32;
+    }
     target_open_ = false;
     post_scene_known_ = false;
     if (walk_picture_list_ == &list && walk_picture_frame_ == list.game_frame) {
@@ -1522,6 +1594,23 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     if (target_open_) {
         walk_target_end(target_channels);
     }
+    if (count_draws_ && draw_counts_.walks >= kDrawCountWalks) [[unlikely]] {
+        report_draw_counts();
+    }
+}
+
+void RenderCore::report_draw_counts() {
+    const DrawCounts& c = draw_counts_;
+    const double w = static_cast<double>(std::max<std::uint64_t>(c.walks, 1u));
+    std::fprintf(stderr,
+                 "[draw-counts] walks=%llu a walk: draw-passes=%.1f target-passes=%.1f items=%.1f culled=%.1f draws=%.1f "
+                 "instances=%.1f tris-asked=%.0f tris-drawn=%.0f (asked/drawn: frame layers %.0f/%.0f, targets %.0f/%.0f) refined-draws=%.1f "
+                 "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f\n",
+                 static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.target_passes / w, c.items / w, c.culled / w,
+                 c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
+                 c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
+                 c.material_changes / w, c.texture_changes / w);
+    draw_counts_ = DrawCounts{};
 }
 
 void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target_channels) {
