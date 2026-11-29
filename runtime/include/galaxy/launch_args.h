@@ -76,6 +76,9 @@ enum Diagnostic : std::uint64_t {
     // G10.5m's trace on Vulkan with display timing (Android): each timed present (its id, asked time, call time) and each
     // past timing read back, one line each, to present-records-<pid>.txt (renderer_vk.cpp present_records)
     kDiagnosePresentRecords = std::uint64_t{1} << 34u,
+    // G10.5m's A/B of the past timings' read (not a setting): read after every present, not every 4th (Android's loader
+    // keeps 10 records and loses some unread; renderer_vk.cpp present)
+    kDiagnoseTimingEvery = std::uint64_t{1} << 35u,
     kDiagnoseGpuRamp = std::uint64_t{1} << 36u,  // gpu-ramp: each picture costs the render thread more, from nothing to
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
@@ -130,6 +133,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"vote-late", kDiagnoseVoteLate},
     {"battery-ignored", kDiagnoseBatteryIgnored},
     {"present-records", kDiagnosePresentRecords},
+    {"timing-every", kDiagnoseTimingEvery},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

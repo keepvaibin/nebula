@@ -238,14 +238,14 @@ void not_shown(std::uint64_t id) noexcept {
 std::string line(const Summary& s) {
     char text[832];
     int used = std::snprintf(text, sizeof(text),
-                  "[pace] seconds=%.6f steps=%llu steps_per_second=%.4f pictures=%llu displayed=%llu generated=%llu "
+                  "[pace] seconds=%.6f steps=%llu steps_per_second=%.4f pictures=%llu displayed=%llu unreported=%llu generated=%llu "
                   "refresh_ms=%.3f on_time=%llu missed=%llu doubled=%llu missed_system=%llu jumps=%llu jump_max_us=%.1f "
                   "animation_within_1ms=%.4f animation_p99_us=%.1f "
                   "delay_avg_us=%.1f delay_p99_us=%.1f render_avg_us=%.1f render_p99_us=%.1f generated_render_avg_us=%.1f "
                   "generated_render_p99_us=%.1f step_work_avg_us=%.1f step_work_p99_us=%.1f step_work_max_us=%.1f",
                   s.seconds, static_cast<unsigned long long>(s.steps), s.steps_per_second,
                   static_cast<unsigned long long>(s.pictures), static_cast<unsigned long long>(s.displayed),
-                  static_cast<unsigned long long>(s.generated), s.refresh_ms, static_cast<unsigned long long>(s.on_time),
+                  static_cast<unsigned long long>(s.unreported), static_cast<unsigned long long>(s.generated), s.refresh_ms, static_cast<unsigned long long>(s.on_time),
                   static_cast<unsigned long long>(s.missed_refreshes), static_cast<unsigned long long>(s.doubled_pictures),
                   static_cast<unsigned long long>(s.missed_system), static_cast<unsigned long long>(s.jumps), s.jump_max_us,
                   s.animation_within_1ms, s.animation_p99_us, s.delay_avg_us, s.delay_p99_us, s.render_avg_us,

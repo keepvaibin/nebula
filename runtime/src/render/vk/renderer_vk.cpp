@@ -2588,7 +2588,8 @@ void RendererVk::present_swapchain_image() {
         report_present_times();
     }
     // Android keeps only the last few frames' timings: read them often (where its display timing is the one in use).
-    if (context.display_timing() && !swapchain_.ask_time && present_timing_.next_id % 4u == 0u) {
+    if (context.display_timing() && !swapchain_.ask_time &&
+        (present_timing_.next_id % 4u == 0u || ::galaxy::diagnosing(::galaxy::kDiagnoseTimingEvery))) {
         report_present_timing();
     }
     if (!window_shown_ && window_ != nullptr && !host_window::hidden_window_mode_enabled()) {
