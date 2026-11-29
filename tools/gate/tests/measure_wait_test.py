@@ -9,6 +9,8 @@ build_windows.ps1, luma_test.py run, measure.py take_lock). Planted lock folders
   ended_holder_does_not_count     a holder.txt "pid N" whose process has ended: no wait (and measure.py takes the lock over)
   holder_without_pid_counts       a holder.txt with no pid: held
   callers_that_never_wait         NEBULA_NO_MEASURE_WAIT set: skipped
+  ended_number_is_not_given_again  (Windows) the number of the ended process of the planted dead holders still names that process, so
+                                  no script beside this one can be given it
   real_process_check              this process is alive, a process that ended is not
   measure_take_lock_writes_pid    measure.py's lock names the process; a lock of an ended holder is taken over; a live one is refused
   command_line                    measure_wait.py as a program: waits and says it; free: silent
@@ -37,6 +39,27 @@ failed = []
 def check(ok, what):
     if not ok:
         failed.append(what)
+
+
+def ended_process():
+    """(the number of a process that has ended, what keeps it) for the planted dead holders: while the Popen object is alive its
+    handle is open, and Windows gives the number of a process with an open handle to nobody else."""
+    process = subprocess.Popen([sys.executable, "-X", "utf8", "-I", "-c", "pass"])
+    process.wait()
+    return process.pid, process
+
+
+def still_named(pid):
+    """Windows: whether the number still names a process object (a number that names one is given to no other process)."""
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = k32.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if handle:
+        k32.CloseHandle(handle)
+    return bool(handle)
 
 
 def main():
@@ -73,6 +96,16 @@ def main():
                 shutil.rmtree(lock, ignore_errors=True)
         result = measure_wait.wait(lock, minutes, said.append, sleep, clock.time, 10.0, environ or {}, alive)
         return result, clock, said
+
+    # The one ended process of every planted dead holder below.
+    ended, keeps_the_number = ended_process()
+
+    # ended_number_is_not_given_again: harness/self plays scripts side by side (mend M-017), and they draw numbers from the table the
+    # planted holder's number is from. A number given again makes the planted dead holder a live one (M-026: the build script's check
+    # waited on a number that measure.py had just called ended).
+    if os.name == "nt":
+        check(still_named(ended), "the ended process's number is kept: a script beside this one can be given it, and the planted "
+              "dead holder then lives (%d)" % ended)
 
     # free_lock_does_not_wait
     result, clock, said = waiting(work / "nothing" / "measure.lock")
@@ -115,8 +148,6 @@ def main():
     check(result == "skipped" and said == [] and clock.sleeps == [], "the gate's variable: never waits: %s" % result)
 
     # real_process_check
-    done = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
-    ended = int(done.stdout.strip())
     check(measure_wait.process_alive(os.getpid()) and not measure_wait.process_alive(ended),
           "this process is alive, one that ended is not (%d)" % ended)
 
