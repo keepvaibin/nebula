@@ -22,7 +22,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `file-reads` | Each read and map of the game's files, and the sound clock, with the frame it happened in. |
 | `frame-tails` | A histogram of frame intervals every 2 seconds. |
 | `frame-times` | Each frame's time. |
-| `gpu-passes` | GPU time for each pass, and shader invocation counts (`gpu-pass-ms` and `gpu-stats` in the present statistics). |
+| `gpu-passes` | GPU time for each pass, and shader invocation counts (`gpu-pass-ms` and `gpu-stats` in the present statistics). Every 120 frame lists, what the draw walks drew against what the lists asked: items, draws, triangles, refined triangles of curved surfaces, and pipeline, material and texture changes (`[draw-counts]`). On Vulkan with `VK_QCOM_tile_properties`, each framebuffer's tile size and count, once (`[vk-tiles]`). On Vulkan, the GPU time of each scene target pass by what opened it (`[vk-pass-split]`, beside `[vk-gpu]`), and the GPU's own counters the driver offers, named once (`[vk-counters]`). |
 | `gpu-ramp` | A test of pacing, not a setting: each picture costs more, from nothing to 24 ms at the whole picture size over 40 seconds, then from nothing again; a smaller picture size costs less in proportion to its area, so the controller of the picture size can answer it. Records nothing. |
 | `hdr-highlights` | With HDR output, screenshots and test captures show where the picture goes past the white level: the picture in grey, and each brighter pixel yellow up to 2 times the white level, orange up to 4, red up to 8, magenta above. |
 | `heaps` | Everything `memory` records, plus the process heaps by block size. |
@@ -45,7 +45,8 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `ring-stress` | A test: the upload rings are made again every 5 frames, so a test run proves that old rings outlive every frame that reads them. |
 | `resolution-steps` | A test: dynamic resolution is on and walks every step from the whole render size to the smallest the upscaler allows and back, 120 pictures each, whatever the GPU's time. Each change is logged. |
 | `rt-inputs` | The world's lights in each frame list, checked against their rules and counted every 300 lists (`[rt-inputs] lights` lines). |
-| `scene-loads` | The phases, presses and placed objects of each scene change. |
+| `scene-loads` | The phases, presses and placed objects of each scene change. A phase of 1 ms or more is logged with the pages the system read from the drive in it (Linux and Android), its time in model and image registration, and the files it loaded. |
+| `scene-pixels-off` | A test, not a setting: the game's draws in the 3-D views are cut to one pixel, so the GPU time left is their vertex and draw work. For a measure of where a frame's GPU time goes; the picture is wrong. |
 | `slot-spin` | A test of pacing: the render thread spins the end of its wait for each picture, as it did before, also where the display holds the picture to its asked time. It is the old way beside the new, for a before and after measure of the render thread's CPU time. |
 | `telemetry` | Frame counts in shared memory each second, for `tools/telemetry`. |
 | `timing-every` | A test of pacing on Android, not a setting: the game reads the system's reports of when pictures were shown after every picture, not after every fourth. Records nothing. |

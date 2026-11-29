@@ -2172,6 +2172,18 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
             }
             line.write(stderr);
         }
+        if (pass_split_frames_ != 0u) {
+            std::sort(pass_split_.begin(), pass_split_.end(), [](const PassSplit& a, const PassSplit& b) { return a.ms > b.ms; });
+            const double frames = static_cast<double>(pass_split_frames_);
+            galaxy::whole_lines::Line line;
+            line.add("[vk-pass-split] %u frames, GPU ms a frame by the pass a mark began (times a frame):", pass_split_frames_);
+            for (const PassSplit& split : pass_split_) {
+                line.add(" %s %.3f (%.2f);", split.name, split.ms / frames, static_cast<double>(split.count) / frames);
+            }
+            line.write(stderr);
+            pass_split_.clear();
+            pass_split_frames_ = 0u;
+        }
         if (!trace_present_stats_enabled() && pass_times_.window_frames() != 0u) {
             galaxy::whole_lines::Line line;
             line.add("[gpu-profile] %u sampled submissions; GPU ms:", pass_times_.window_frames());
@@ -3082,6 +3094,9 @@ unsigned RendererVk::gpu_pass_mark(GpuPass pass, bool pass_begins) {
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pass_queries_,
                         frame_slot_ * kGpuPassSlots + marks);
     pass_marks_[frame_slot_][marks] = pass;
+    pass_labels_[frame_slot_][marks] = next_mark_label_ != nullptr ? next_mark_label_
+                                       : pass != GpuPass::Count   ? kGpuPassLogNames[static_cast<std::size_t>(pass)]
+                                                                  : "end";
     return marks++;
 }
 
@@ -3129,6 +3144,25 @@ void RendererVk::read_gpu_passes() {
                                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         pass_times_.add_frame(gpu_pass_ms(ticks.data(), pass_marks_[frame_slot_].data(), marks - 1u, ms_per_tick),
                               frame_scene_drawn_[frame_slot_] && !frame_generated_[frame_slot_]);
+        if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
+            // Each interval, by the name of the mark that began it (the same names add up, whichever literal holds them).
+            for (unsigned i = 0; i + 1u < marks; ++i) {
+                if (ticks[i + 1u] < ticks[i] || pass_marks_[frame_slot_][i] == GpuPass::Count) {
+                    continue;
+                }
+                const char* const name = pass_labels_[frame_slot_][i];
+                const double ms = static_cast<double>(ticks[i + 1u] - ticks[i]) * ms_per_tick;
+                auto it = std::find_if(pass_split_.begin(), pass_split_.end(),
+                                       [name](const PassSplit& s) { return std::strcmp(s.name, name) == 0; });
+                if (it == pass_split_.end()) {
+                    pass_split_.push_back(PassSplit{name, 0.0, 0u});
+                    it = pass_split_.end() - 1;
+                }
+                it->ms += ms;
+                ++it->count;
+            }
+            ++pass_split_frames_;
+        }
     }
     pass_mark_count_[frame_slot_] = 0u;
     std::array<std::uint64_t, 4> counts{};

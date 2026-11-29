@@ -85,6 +85,9 @@ enum Diagnostic : std::uint64_t {
                                                   // kGpuRampMostMs over kGpuRampSeconds and again, at the resolution's area
                                                   // (a planted rising draw cost that dynamic resolution answers: G10.6's
                                                   // proofs; not a setting)
+    // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
+    // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
+    kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -136,6 +139,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"battery-ignored", kDiagnoseBatteryIgnored},
     {"present-records", kDiagnosePresentRecords},
     {"timing-every", kDiagnoseTimingEvery},
+    {"scene-pixels-off", kDiagnoseScenePixelsOff},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},
