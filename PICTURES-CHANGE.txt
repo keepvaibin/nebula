@@ -1,3 +1,0 @@
-tour/018-CosmosGardenGalaxy-4 arrive pc * RMGJ01 :: P-373: the furigana are read from the right bytes of the disc; the approved picture held garbled ruby
-tour/095-SurfingLv1Galaxy-1 after pc * RMGJ01 :: P-373: the furigana are read from the right bytes of the disc; the approved picture held garbled ruby
-tour/097-TamakoroExLv1Galaxy-1 after pc * RMGJ01 :: P-373: the furigana are read from the right bytes of the disc; the approved picture held garbled ruby
