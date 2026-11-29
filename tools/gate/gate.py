@@ -172,6 +172,9 @@ QUICK_STOPS = [
     "SandClockGalaxy 1", "IceVolcanoGalaxy 1", "HellProminenceGalaxy 1", "TeresaMario2DGalaxy 1",
     "SurfingLv1Galaxy 1", "CannonFleetGalaxy 1", "OceanPhantomCaveGalaxy 4", "FactoryGalaxy 1",
 ]
+# The tablet's tour of a landing that changes no Vulkan drawing (mend M-033, the owner's order of 11-29): a hub, water, lava and
+# the heaviest stop, of the twelve.
+TABLET_SHORT_STOPS = ["HoneyBeeKingdomGalaxy 1", "OceanRingGalaxy 1", "HellProminenceGalaxy 1", "OceanPhantomCaveGalaxy 4"]
 # The other regions' discs: their tours run on Direct3D 12 at the main level, since a region changes the game's data
 # (text, layouts, fonts), not what a renderer does with it; the long run plays them on every renderer. --quick plays
 # two of their stops (a hub and the heaviest).
@@ -4954,7 +4957,9 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         if not quick:
             # The main level's tablet part is the twelve quick stops; the long run's (and the final check's) all of them. In a landing the PC's
             # half of the part (tour/tablet-pc) and the speed pair are played by the PC beside the tablet's lane (B14 part 3).
-            tablet_stops = QUICK_STOPS if level in ("main", LAND_LEVEL) else None
+            tablet_stops = tablet_stops_of(args) if level in ("main", LAND_LEVEL) else None
+            if level == "main" and tablet_stops == TABLET_SHORT_STOPS:
+                g.partial.add(("tour-tablet", "vulkan"))     # fewer stops: its pictures are not asked to be complete
             lanes.append(android_lane(g, tablet_stops, pc_tail=level not in MEASURE_LEVELS))
         if level in ("long", "final"):
             lanes += [sanitizer_lane(g), coverage_lane(g)]
@@ -5052,6 +5057,21 @@ def landing_level(plan, also):
     return "main" if also or (plan.takes_pictures and plan.is_section) else LAND_LEVEL
 
 
+def narrow_tours(args, paths, table, tree):
+    """What a landing's changed files leave out of its tours (mend M-033): `args.tablet_short` (the tablet plays
+    TABLET_SHORT_STOPS) when no Vulkan drawing changed, `args.leave_regions` (no tour of the other discs) when no text,
+    region or data code changed. Neither while the tree declares a picture change (PICTURES-CHANGE.txt: every approved
+    picture it may move is taken) or when the changed files are not known."""
+    declared = (pathlib.Path(tree) / picture_tool.CHANGES_NAME).is_file()
+    args.tablet_short = not declared and scope.untouched(paths, table, scope.VULKAN_DRAWING, scope.NOT_VULKAN_DRAWING)
+    args.leave_regions = not declared and scope.untouched(paths, table, scope.REGION_CODE)
+
+
+def tablet_stops_of(args):
+    """The stops of the tablet's tour at a main gate or a landing."""
+    return TABLET_SHORT_STOPS if getattr(args, "tablet_short", False) else QUICK_STOPS
+
+
 def landing_selection(args, plan, also, known, planned):
     """The checks of a landing with a plan that is not full: those of the plan's groups, and those `also` names, each with what
     it needs, from a dry run of the level the landing has (args.mode: the main level when there is an --also, else the landing's
@@ -5059,6 +5079,9 @@ def landing_selection(args, plan, also, known, planned):
     dry = run_checks(args, known, planned, dry=True)
     shutil.rmtree(dry.work, ignore_errors=True)
     selected = scope.select(dry.needs, plan.groups)
+    if getattr(args, "leave_regions", False):
+        theirs = [p % d for d in REGION_DISCS for p in ("tour-%s/*", "pictures/tour-%s/*")]
+        selected = {n for n in selected if not any(fnmatch.fnmatchcase(n, p) for p in theirs)}
     if also:
         patterns = [p for n in also for p in (ALSO_PARTS[n].checks if n in ALSO_PARTS else (n,))]
         selected |= select(dry.needs, patterns)
@@ -5295,7 +5318,15 @@ def run_main(argv, left):
                   "12 stops%s)" % (", and every stop a PICTURES-CHANGE.txt line names on the other discs' Direct3D 11 and Vulkan"
                                    if (pathlib.Path(TREE) / picture_tool.CHANGES_NAME).is_file() else ""), flush=True)
         if not plan.full:
+            changed, why = scope.changed_paths(GIT, TREE, MAIN_REF)
+            narrow_tours(args, [] if why else changed, scope.read_table(), TREE)
+            if args.tablet_short and "tablet12" in plan.groups:
+                print("gate.py: no changed file is Vulkan drawing: the tablet's tour plays %d stops, not the 12 named here (the owner's "
+                      "order of 11-29)" % len(TABLET_SHORT_STOPS), flush=True)
             args.mode = landing_level(plan, also)
+            if args.leave_regions and args.mode == "main":
+                print("gate.py: no changed file is text, region or data code: no tour of %s unless asked for by name (the owner's order "
+                      "of 11-29)" % " or ".join(REGION_DISCS), flush=True)
         if also and not plan.full:
             print("gate.py: and, asked for by name: %s. The landing keeps the main level so that they run as the nightly run runs "
                   "them (every stop of a tour)." % ", ".join(also), flush=True)

@@ -211,6 +211,9 @@ GITHUB_FIRST = "@github-first"
 # `gate.py land --section` travels the same way: the batch it is in is the section's full check (scope.section_plan: the main level's
 # whole set); a batch without it is a step's landing (scope.step_plan). It names no check.
 SECTION_CHECK = "@section"
+# What the runner says of a section's check it left out (no changed file is render or game code): the step tool then does not count
+# that check as done (tools/plan/plan.py section_after_pass).
+SECTION_LEFT_OUT = "the section's full check: no full picture tour"
 WORDS = (GITHUB_FIRST, SECTION_CHECK)
 
 
@@ -805,8 +808,8 @@ class Landing:
         if left:
             self.say("gate.py: %s left out: no changed file is Android, render or pacing code (the owner's order of 11-29)" % ", ".join(left))
         if section and not scope.holds(plan, scope.GAME_CODE):
-            self.say("gate.py: the section's full check: no full picture tour, debug layers or speed measure, since no changed file is "
-                     "render or game code (the owner's order of 11-29)")
+            self.say("gate.py: %s, debug layers or speed measure, since no changed file is render or game code (the owner's order of "
+                     "11-29)" % SECTION_LEFT_OUT)
         plan = scope.section_plan(plan) if section else scope.step_plan(plan)
         if first:
             plan = scope.with_group(plan, scope.GITHUB_FIRST)

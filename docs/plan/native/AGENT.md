@@ -351,7 +351,7 @@ session is an order; an answer to such a question is written in your log and the
   the shaders, the SDL host, the importer that cooks the game's data; the recordings; the tests and tools that play the
   tours) is judged at its own landing on the engine tests and the 12 quick stops of the three renderers and the tablet,
   and at its section's full check against every picture the main level compares: every stop of the tour on the three
-  renderers of the US disc, both other discs on Direct3D 12 and the tablet's 12 stops (section 4.1 point 8). No picture
+  renderers of the US disc, both other discs on Direct3D 12 (only for text, region or data code, or a declared picture change) and the tablet's stops (12 for Vulkan drawing or a declared change, else 4) (section 4.1 point 8). No picture
   may differ from its approved one unless a line of `PICTURES-CHANGE.txt` declares it; a difference nobody declared
   fails, whichever renderer, disc or place it is on. The landing plays that set and is its judge: you do not play all
   of it before a hand-in. Before you hand in, play the quick tour (the `tour` command of `PLAN commands`). When your
@@ -487,7 +487,7 @@ work at the same time.
 | engine tests with their pictures (one renderer, or three) | each part of the engine draws and behaves as approved |
 | the tour: 12 stops of the game (on the three renderers and the tablet when the step can move a picture; every stop when the step has an extra check; at the section's full check every stop on every renderer, the other discs and the tablet's 12 stops), pictures and replays | the game plays exactly as recorded, on each renderer, and no picture differs that the step did not declare |
 | the debug layers (renderer changes; at the section's full check) | no misuse of the graphics API |
-| Android build; on the tablet a start and the 12 stops (a change that can move a picture, Vulkan and Android changes), and at the section's full check the tablet's speed measure | it runs on a real device as it does on the PC |
+| Android build; on the tablet a start and 4 of the stops, the 12 when Vulkan drawing changed or a picture change is declared (a change that can move a picture, Vulkan and Android changes), and at the section's full check the tablet's speed measure | it runs on a real device as it does on the PC |
 | the speed check on the PC (at the section's full check) | the game's and the renderer's work for one step is not slower than the last judged build's (both builds run side by side) |
 | extra checks, only where the card's proof needs them: under load (`stress`), the memory-fault build (`sanitizer/tour`), the endurance run (`soak`, `soak/long`), the software graphics device (`replays/software`), a time rate of 2 against a rate of 1 (`replays/rates`), the comparison with the build of the plan's start (`speed/anchor`) | listed by `PLAN next` when your step has one |
 

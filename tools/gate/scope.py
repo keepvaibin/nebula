@@ -113,6 +113,18 @@ GAME_CODE = ("native/**", "runtime/**", "platform/sdl/**", "platform/apple/**", 
 PACING_CODE = ("platform/**", "runtime/**", "native/host/**", "third_party/**", "CMakeLists.txt", "cmake/**", "tests/android/**",
                "tests/pace/**", "tools/gate/pace.py", "tools/gate/frametimeline.py")
 PACED_CHECK = "pace/tablet"
+# The owner's order of 11-29 (mend M-033). The tablet's tour plays 4 stops unless Vulkan drawing changed (VULKAN_DRAWING, less
+# the files only Direct3D or Metal compile), and the other discs' tours are played only for text, region or data code (REGION_CODE).
+VULKAN_DRAWING = ("runtime/**render**", "platform/sdl/**", "platform/android/**", "native/**shader**", "native/**Shader**",
+                  "third_party/**", "CMakeLists.txt", "cmake/**", "tests/android/**", "tools/gate/gate_tour.py",
+                  "tools/verify/tours/**")
+NOT_VULKAN_DRAWING = ("runtime/**d3d11**", "runtime/**d3d12**", "runtime/**dxgi**", "runtime/**/mtl/**")
+REGION_CODE = ("crates/**", "tests/engine/**", "tools/verify/tours/**", "tools/gate/gate_tour.py", "tools/gate/gamedata.py",
+               "third_party/**", "CMakeLists.txt", "cmake/**", "runtime/src/ui/**", "runtime/include/galaxy/ui/**") + tuple(
+    "%s/**%s**" % (root, word) for root in ("native", "runtime")
+    for name in ("message", "text", "font", "layout", "region", "lang", "locale", "string", "resource", "archive", "data", "file",
+                 "asset", "disc", "pak")
+    for word in (name, name.capitalize()))
 # The groups every run has, whatever the table says: the cheap repository checks (the audit, the code checks, the scripts).
 ALWAYS = ("repo",)
 # Checks that are taken with a group whose pictures they read; the checks they name as needs are not pulled in by them.
@@ -302,6 +314,16 @@ def holds(plan, patterns):
     if plan.full or not plan.why:
         return True
     return any(path_matches(path, pattern) for path in plan.why for pattern in patterns)
+
+
+def untouched(paths, table, patterns, but=()):
+    """Whether the changed files are known, each is named by a row of the table, and none matches `patterns` (a file that
+    matches `but` does not count): only then may what `patterns` guard be left out."""
+    paths = [p.replace("\\", "/") for p in paths if p and p.strip()]
+    if not paths or plan_for(paths, table).unmatched:
+        return False
+    return not any(any(path_matches(path, p) for p in patterns) and not any(path_matches(path, p) for p in but)
+                   for path in paths)
 
 
 def section_plan(plan):
