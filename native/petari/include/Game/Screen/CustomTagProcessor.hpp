@@ -33,8 +33,8 @@ public:
     CustomTagProcessor(Ui::TextBox*);
 
     virtual ~CustomTagProcessor();
-    virtual Operation Process(u16, ContextType*) override;
-    virtual Operation CalcRect(Ui::Rect*, u16, ContextType*) override;
+    virtual Operation Process(Ui::CharCode, ContextType*) override;
+    virtual Operation CalcRect(Ui::Rect*, Ui::CharCode, ContextType*) override;
     virtual void BeginPrint(const char16_t* pStr) override;
     // The box's own text in runs begins: as BeginPrint for its text of version 1 (reset).
     virtual void BeginPrintRuns(const TextRuns* pText) override;
@@ -53,7 +53,7 @@ public:
     void initAlpha(f32, f32, s32, s32);
     void reset(const char16_t*);
     MessageEditorMessageTag getReplaceTag(const char16_t*, s32, s32, s32) const;
-    bool isIgnoreTag(u16, ContextType*) const;
+    bool isIgnoreTag(Ui::CharCode, ContextType*) const;
     bool writeString(Ui::Rect*, const char16_t*, ContextType*);
     Operation exeDisplayGroup(Ui::Rect*, const MessageTagView&, ContextType*);
     Operation exeSoundGroup(Ui::Rect*, const MessageTagView&, ContextType*);

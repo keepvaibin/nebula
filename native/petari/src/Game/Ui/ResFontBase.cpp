@@ -3,14 +3,14 @@
 
 namespace Ui {
     namespace detail {
-        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr) {
+        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr), mMissingBeyondNum(0) {
             mTables.pSheets = nullptr;
             mTables.sheetNum = 0;
             mTables.pGlyphs = nullptr;
             mTables.glyphNum = 0;
-            mTables.pPages = nullptr;
-            mTables.pPageBlocks = nullptr;
-            mTables.pageBlockNum = 0;
+            mTables.pRanges = nullptr;
+            mTables.rangeNum = 0;
+            mTables.pCodeGlyphs = nullptr;
             for (u32 i = 0; i < sizeof(mMissingLogged) / sizeof(mMissingLogged[0]); i++) {
                 mMissingLogged[i] = 0;
             }
@@ -27,15 +27,9 @@ namespace Ui {
             mTables.sheetNum = pFile->sheetNum;
             mTables.pGlyphs = reinterpret_cast< FontGlyph* >(pBase + pFile->glyphs);
             mTables.glyphNum = pFile->glyphNum;
-            mTables.pPages = reinterpret_cast< u16* >(pBase + pFile->pages);
-            mTables.pPageBlocks = reinterpret_cast< u16* >(pBase + pFile->pageBlocks);
-            mTables.pageBlockNum = 0;
-            for (u32 hi = 0; hi < 256; hi++) {
-                const u16 page = mTables.pPages[hi];
-                if (page != cNoGlyph && page + 1u > mTables.pageBlockNum) {
-                    mTables.pageBlockNum = page + 1u;
-                }
-            }
+            mTables.pRanges = reinterpret_cast< FontCodeRange* >(pBase + pFile->ranges);
+            mTables.rangeNum = pFile->rangeNum;
+            mTables.pCodeGlyphs = reinterpret_cast< GlyphIndex* >(pBase + pFile->codeGlyphs);
         }
 
         void* ResFontBase::RemoveResourceBuffer() {
@@ -46,9 +40,9 @@ namespace Ui {
             mTables.sheetNum = 0;
             mTables.pGlyphs = nullptr;
             mTables.glyphNum = 0;
-            mTables.pPages = nullptr;
-            mTables.pPageBlocks = nullptr;
-            mTables.pageBlockNum = 0;
+            mTables.pRanges = nullptr;
+            mTables.rangeNum = 0;
+            mTables.pCodeGlyphs = nullptr;
             return pUserData;
         }
 
@@ -109,7 +103,7 @@ namespace Ui {
         }
 
         bool ResFontBase::SetAlternateChar(CharCode c) {
-            const u16 index = FindGlyphIndex(c);
+            const GlyphIndex index = FindGlyphIndex(c);
             if (index != cNoGlyph) {
                 mFile->alterGlyph = index;
                 return true;
@@ -118,7 +112,7 @@ namespace Ui {
         }
 
         void ResFontBase::SetLineFeed(int linefeed) {
-            mFile->linefeed = static_cast< s8 >(linefeed);
+            mFile->linefeed = static_cast< s16 >(linefeed);
         }
 
         int ResFontBase::GetCharWidth(CharCode c) const {
@@ -129,7 +123,7 @@ namespace Ui {
             return GetCharWidthsFromIndex(GetGlyphIndex(c));
         }
 
-        void ResFontBase::GetGlyph(Glyph* pGlyph, u16 ch) const {
+        void ResFontBase::GetGlyph(Glyph* pGlyph, CharCode ch) const {
             GetGlyphFromIndex(pGlyph, GetGlyphIndex(ch));
         }
 
@@ -141,14 +135,14 @@ namespace Ui {
             return static_cast< FontEncoding >(mFile->encoding);
         }
 
-        u16 ResFontBase::GetGlyphIndex(u16 ch) const {
-            const u16 index = FindGlyphIndex(ch);
+        GlyphIndex ResFontBase::GetGlyphIndex(CharCode ch) const {
+            const GlyphIndex index = FindGlyphIndex(ch);
             if (index != cNoGlyph) {
                 return index;
             }
             // A no-break space (French "50 %") draws as the font's space; line breaking still keeps it.
             if (ch == 0x00A0 || ch == 0x202F) {
-                const u16 space = FindGlyphIndex(0x20);
+                const GlyphIndex space = FindGlyphIndex(0x20);
                 if (space != cNoGlyph) {
                     return space;
                 }
@@ -156,31 +150,136 @@ namespace Ui {
             // Text that draws a code the font has no glyph for shows the alternate: said once a code, with the
             // font's cell (messagefont26 26x32, menufont64 59x63, cinemafont26 27x33): a tour in each language proves
             // its text drawable (tools/nebula_text.py --fonts checks the table against the game's fonts).
-            u32& bits = mMissingLogged[ch >> 5];
-            const u32 bit = 1u << (ch & 31u);
-            if (ch >= 0x20 && (bits & bit) == 0) {
+            bool first = false;
+            if (ch < 0x10000) {
+                u32& bits = mMissingLogged[ch >> 5];
+                const u32 bit = 1u << (ch & 31u);
+                first = (bits & bit) == 0;
                 bits |= bit;
+            } else {
+                first = mMissingBeyondNum < cMissingBeyond;
+                for (u32 i = 0; i < mMissingBeyondNum && first; i++) {
+                    first = mMissingBeyond[i] != ch;
+                }
+                if (first) {
+                    mMissingBeyond[mMissingBeyondNum++] = ch;
+                }
+            }
+            if (ch >= 0x20 && first) {
                 nebula_log("[font] no glyph U+%04X in the %ux%u font\n", static_cast< unsigned >(ch),
                              static_cast< unsigned >(mFile->cellWidth), static_cast< unsigned >(mFile->cellHeight));
             }
             return mFile->alterGlyph;
         }
 
-        u16* ResFontBase::GlyphSlot(CharCode c) const {
-            const u16 page = mTables.pPages[c >> 8];
-            return page != cNoGlyph ? &mTables.pPageBlocks[page * 256u + (c & 0xFFu)] : nullptr;
+        GlyphIndex* ResFontBase::GlyphSlot(CharCode c) const {
+            // The last range whose first code is at or below c.
+            u32 low = 0;
+            u32 high = mTables.rangeNum;
+            while (low < high) {
+                const u32 middle = low + (high - low) / 2;
+                if (mTables.pRanges[middle].first <= c) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            if (low == 0) {
+                return nullptr;
+            }
+            const FontCodeRange& rRange = mTables.pRanges[low - 1];
+            return c <= rRange.last ? &mTables.pCodeGlyphs[rRange.entry + (c - rRange.first)] : nullptr;
         }
 
-        u16 ResFontBase::FindGlyphIndex(u16 ch) const {
-            const u16* pSlot = GlyphSlot(ch);
+        GlyphIndex ResFontBase::FindGlyphIndex(CharCode ch) const {
+            const GlyphIndex* pSlot = GlyphSlot(ch);
             return pSlot != nullptr ? *pSlot : cNoGlyph;
         }
 
-        const CharWidths& ResFontBase::GetCharWidthsFromIndex(u16 index) const {
+        u32 ResFontBase::JoinCodes(const CodeSpan* pSpans, u32 spanNum, FontCodeRange* pRanges, u32* pEntryNum) const {
+            // The spans by their first code, walked beside the ranges (by code already): the next item by first code
+            // joins the range being made when it starts at most one code past that range's end.
+            CodeSpan spans[cMaxCodeSpans];
+            u32 spanCount = 0;
+            for (u32 i = 0; i < spanNum && i < cMaxCodeSpans; i++) {
+                u32 at = spanCount++;
+                while (at > 0 && spans[at - 1].first > pSpans[i].first) {
+                    spans[at] = spans[at - 1];
+                    at--;
+                }
+                spans[at] = pSpans[i];
+            }
+            u32 count = 0;
+            u32 entries = 0;
+            u32 range = 0;
+            u32 span = 0;
+            bool open = false;
+            CharCode first = 0;
+            CharCode last = 0;
+            for (;;) {
+                const bool more = range < mTables.rangeNum || span < spanCount;
+                CharCode itemFirst = 0;
+                CharCode itemLast = 0;
+                if (more) {
+                    const bool fromRange =
+                        span >= spanCount || (range < mTables.rangeNum && mTables.pRanges[range].first <= spans[span].first);
+                    itemFirst = fromRange ? mTables.pRanges[range].first : spans[span].first;
+                    itemLast = fromRange ? mTables.pRanges[range].last : spans[span].last;
+                    if (fromRange) {
+                        range++;
+                    } else {
+                        span++;
+                    }
+                    if (open && itemFirst <= last + 1) {
+                        last = itemLast > last ? itemLast : last;
+                        continue;
+                    }
+                }
+                if (open) {
+                    if (pRanges != nullptr) {
+                        pRanges[count] = FontCodeRange{first, last, entries};
+                    }
+                    count++;
+                    entries += last - first + 1;
+                }
+                if (!more) {
+                    break;
+                }
+                open = true;
+                first = itemFirst;
+                last = itemLast;
+            }
+            *pEntryNum = entries;
+            return count;
+        }
+
+        u32 ResFontBase::WidenedCodeBytes(const CodeSpan* pSpans, u32 spanNum) const {
+            u32 entries = 0;
+            const u32 ranges = JoinCodes(pSpans, spanNum, nullptr, &entries);
+            return ranges * static_cast< u32 >(sizeof(FontCodeRange)) + entries * static_cast< u32 >(sizeof(GlyphIndex));
+        }
+
+        void ResFontBase::WidenCodes(const CodeSpan* pSpans, u32 spanNum, void* pMemory) {
+            u32 entries = 0;
+            FontCodeRange* const pRanges = static_cast< FontCodeRange* >(pMemory);
+            const u32 rangeNum = JoinCodes(pSpans, spanNum, pRanges, &entries);
+            GlyphIndex* const pEntries = reinterpret_cast< GlyphIndex* >(pRanges + rangeNum);
+            // Each code's glyph as the lookup has it, before the new tables are handed to it.
+            for (u32 r = 0; r < rangeNum; r++) {
+                for (u32 k = 0; k <= pRanges[r].last - pRanges[r].first; k++) {
+                    pEntries[pRanges[r].entry + k] = FindGlyphIndex(pRanges[r].first + k);
+                }
+            }
+            mTables.pRanges = pRanges;
+            mTables.rangeNum = rangeNum;
+            mTables.pCodeGlyphs = pEntries;
+        }
+
+        const CharWidths& ResFontBase::GetCharWidthsFromIndex(GlyphIndex index) const {
             return index < mTables.glyphNum ? mTables.pGlyphs[index].widths : mFile->defaultWidth;
         }
 
-        void ResFontBase::GetGlyphFromIndex(Glyph* pGlyph, u16 index) const {
+        void ResFontBase::GetGlyphFromIndex(Glyph* pGlyph, GlyphIndex index) const {
             // A glyph past the table (an alternate the font lacks) draws the first.
             const FontGlyph& rGlyph = mTables.pGlyphs[index < mTables.glyphNum ? index : 0];
             pGlyph->pTexture = mTables.pSheets + rGlyph.sheet * mFile->sheetSize;

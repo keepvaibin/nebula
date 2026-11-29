@@ -178,8 +178,8 @@ namespace {
         TextRunReader a(rA, TextRunReader::end(rA));
         TextRunReader b(rB, TextRunReader::end(rB));
         for (;;) {
-            u16 codeA = 0;
-            u16 codeB = 0;
+            Ui::CharCode codeA = 0;
+            Ui::CharCode codeB = 0;
             const MessageTagRecord* pTagA = nullptr;
             const MessageTagRecord* pTagB = nullptr;
             const TextRunReader::Item itemA = a.Next(&codeA, &pTagA);
@@ -514,7 +514,7 @@ namespace {
     // the scene's race manager).
     f32 itemWidth(void*, const TextRuns& rLine) {
         TextRunReader reader(rLine, TextRunReader::end(rLine));
-        u16 code = 0;
+        Ui::CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         u32 items = 0;
         while (reader.Next(&code, &pTag) != TextRunReader::Item_End) {

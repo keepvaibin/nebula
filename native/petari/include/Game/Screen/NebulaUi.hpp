@@ -112,7 +112,7 @@ namespace NebulaUi {
     bool inkOffset(const TextBox* pText, f32* pX, f32* pY, f32* pWidth = nullptr, f32* pHeight = nullptr);
     // `code`'s ink box as the font's shader draws it, in its cell's pixels, right and bottom its far edges (false when
     // there is none to read). A distance sheet is read at its own size, its edge where the field crosses one half.
-    bool glyphInkBox(const Ui::Font* pFont, u16 code, f32* pLeft, f32* pTop, f32* pRight, f32* pBottom);
+    bool glyphInkBox(const Ui::Font* pFont, Ui::CharCode code, f32* pLeft, f32* pTop, f32* pRight, f32* pBottom);
     // `pString`'s letters side by side as the font's writer sets them (`space` between them, in the font's pixels),
     // their ink boxes joined: in the font's pixels from the first cell's top left, and the cursor after the last
     // letter. False without ink, or (`strict`) when a letter's ink cannot be read.

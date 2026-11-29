@@ -2,7 +2,10 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <mutex>
+#include <string>
+#include <string_view>
 
 namespace galaxy::ui {
 
@@ -174,5 +177,40 @@ private:
         visible.store(false, std::memory_order_release);
     }
 };
+
+// The update notice's text for the game (launcher_text): UTF-8 as code points, at most `limit` UTF-16 units of them
+// (the game's room) and `lines` lines, without control characters but line breaks; a malformed sequence becomes U+FFFD.
+inline std::u32string notice_code_points(std::string_view text, std::size_t limit, std::size_t lines) {
+    std::u32string out;
+    std::size_t units = 0;
+    std::size_t breaks = 0;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const std::size_t length = lead < 0x80u ? 1u : (lead >> 5) == 0x6u ? 2u : (lead >> 4) == 0xEu ? 3u : (lead >> 3) == 0x1Eu ? 4u : 0u;
+        char32_t code = length == 1u ? lead : length == 2u ? (lead & 0x1Fu) : length == 3u ? (lead & 0x0Fu) : (lead & 0x07u);
+        bool valid = length != 0u && i + length <= text.size();
+        for (std::size_t k = 1; valid && k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            valid = (next & 0xC0u) == 0x80u;
+            code = (code << 6) | (next & 0x3Fu);
+        }
+        constexpr char32_t kLeast[] = {0, 0, 0x80, 0x800, 0x10000};
+        valid = valid && code >= kLeast[length] && code <= 0x10FFFFu && (code < 0xD800u || code > 0xDFFFu);
+        i += valid ? length : 1u;
+        if (!valid) {
+            code = 0xFFFDu;
+        } else if (code < 0x20u && code != u'\n') {
+            continue;  // control characters: the game's text writer reads U+001A as a tag's start
+        }
+        const std::size_t width = code > 0xFFFFu ? 2u : 1u;
+        if (units + width > limit || (code == u'\n' && ++breaks >= lines)) {
+            break;
+        }
+        units += width;
+        out.push_back(code);
+    }
+    return out;
+}
 
 }  // namespace galaxy::ui

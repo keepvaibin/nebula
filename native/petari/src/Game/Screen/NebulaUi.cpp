@@ -143,7 +143,7 @@ namespace NebulaUi {
         TextRunBuffer current;  // the result's last line
         TextRunBuffer line;
         TextRunReader reader(rText, TextRunReader::end(rText));
-        u16 code = 0;
+        Ui::CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         TextRunPos at = reader.GetPos();  // the place before item
         TextRunReader::Item item = reader.Next(&code, &pTag);
@@ -240,7 +240,7 @@ namespace NebulaUi {
     // its top, right and bottom the far edges); false when the picture cannot be read or holds no ink. A distance sheet
     // (Font::GetFieldRange) is larger than the glyph's sheet size, its texels finer; its edge is where the field crosses
     // one half between two texels' centres, as the GPU samples it. A picture's ink is a texel at a quarter or more.
-    bool glyphInkBox(const Ui::Font* pFont, u16 code, f32* pLeft, f32* pTop, f32* pRight, f32* pBottom) {
+    bool glyphInkBox(const Ui::Font* pFont, Ui::CharCode code, f32* pLeft, f32* pTop, f32* pRight, f32* pBottom) {
         Ui::Glyph glyph;
         pFont->GetGlyph(&glyph, code);
         const u8* pData = static_cast< const u8* >(glyph.pTexture);
@@ -357,13 +357,18 @@ namespace NebulaUi {
         f32 right = -1e9f;
         f32 top = 1e9f;
         f32 bottom = -1e9f;
-        for (const char16_t* p = pString; *p != 0; p++) {
-            const Ui::CharWidths widths = pFont->GetCharWidths(static_cast< u16 >(*p));
-            if (p != pString) {
+        // The letters as code points (a surrogate pair is one).
+        Ui::CharStrmReader reader(&Ui::CharStrmReader::ReadNextCharUTF16);
+        reader.Set(pString);
+        bool first = true;
+        for (Ui::CharCode code = reader.Next(); code != 0; code = reader.Next()) {
+            const Ui::CharWidths widths = pFont->GetCharWidths(code);
+            if (!first) {
                 cursor += space;
             }
+            first = false;
             f32 l, t, r, b;
-            if (glyphInkBox(pFont, static_cast< u16 >(*p), &l, &t, &r, &b)) {
+            if (glyphInkBox(pFont, code, &l, &t, &r, &b)) {
                 left = cursor + widths.left + l < left ? cursor + widths.left + l : left;
                 right = cursor + widths.left + r > right ? cursor + widths.left + r : right;
                 top = t < top ? t : top;

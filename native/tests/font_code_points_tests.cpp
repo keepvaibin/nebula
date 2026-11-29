@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A character past U+FFFF drawn from a test font (P-187): the font the cook writes (font_code_points_fixture.inc,
+// crates/nebula-import cook/font_cook_tests.rs code_points_font, which that crate's test
+// the_game_reads_the_font_the_cook_writes keeps equal to the cook's bytes) loaded as the game loads its fonts (ResFont),
+// and text read with the font's reader (CharStrmReader): U+1F600 finds its own glyph, cell and widths from UTF-16 (a
+// surrogate pair) and from UTF-8 (four bytes); a code the font lacks draws the alternate; the picture font's widening
+// (ResFontBase::WidenCodes, NebulaIcons) keeps every code's glyph and gives its spans entries.
+#include "Game/Ui/ResFont.hpp"
+
+#include <stdio.h>
+#include <string.h>
+#include <vector>
+
+extern "C" void nebula_log(const char* format, ...) {
+    (void)format;
+}
+
+namespace {
+    int sFailures;
+
+    void expect(bool ok, const char* pWhat, u32 value) {
+        if (!ok) {
+            printf("FAIL %s (%u)\n", pWhat, static_cast< unsigned >(value));
+            sFailures++;
+        }
+    }
+
+    alignas(32) u8 sFont[] = {
+#include "font_code_points_fixture.inc"
+    };
+
+    // The fixture's codes in order: the space glyph 0, "A" 1, U+1F600 2.
+    const Ui::CharCode cSmile = 0x1F600;
+
+    void testTheFontFindsCodePoints(Ui::ResFont& rFont) {
+        const Ui::FontFile& rFile = *rFont.GetFile();
+        expect(rFile.version == Ui::cFontVersion && rFile.glyphNum >= 3, "the cook's font", rFile.glyphNum);
+        expect(rFont.FindGlyphIndex(0x20) == 0 && rFont.FindGlyphIndex(0x41) == 1 && rFont.FindGlyphIndex(cSmile) == 2,
+               "each code's glyph", rFont.FindGlyphIndex(cSmile));
+        expect(rFont.HasGlyph(cSmile) && !rFont.HasGlyph(cSmile + 1) && !rFont.HasGlyph(cSmile - 1) && !rFont.HasGlyph(0x42) &&
+                   !rFont.HasGlyph(0x10FFFF),
+               "only the codes it maps", 0);
+        // At 8 pixels an em: the glyph's ink 0 to 7 pixels with its 2 of margin each side, its pen step 900 units.
+        const Ui::CharWidths widths = rFont.GetCharWidths(cSmile);
+        expect(widths.left == -2 && widths.glyphWidth == 11 && widths.charWidth == 7, "U+1F600's widths", widths.glyphWidth);
+        Ui::Glyph glyph;
+        rFont.GetGlyph(&glyph, cSmile);
+        // The third cell across: two cells of 11 pixels and their gaps before it.
+        expect(glyph.cellX == 2 * (rFile.cellWidth + 1) + 1 && glyph.cellY == 1 && glyph.widths.charWidth == 7, "U+1F600's cell",
+               glyph.cellX);
+        expect(glyph.pTexture == rFont.GetTables().pSheets, "on the first sheet", 0);
+        expect(rFont.GetGlyphIndex(cSmile + 1) == rFile.alterGlyph, "a code it lacks draws the alternate", rFile.alterGlyph);
+    }
+
+    void testTheReaderGivesCodePoints(const Ui::ResFont& rFont) {
+        expect(rFont.GetEncoding() == Ui::FONT_ENCODING_UTF16, "the font reads UTF-16", rFont.GetEncoding());
+        Ui::CharStrmReader reader = rFont.GetCharStrmReader();
+        const char16_t cText[] = u"A\U0001F600 \xD800";
+        reader.Set(cText);
+        const Ui::CharCode a = reader.Next();
+        const Ui::CharCode smile = reader.Next();
+        expect(a == 0x41 && smile == cSmile && reader.GetCurrentPos() == cText + 3, "a surrogate pair is one code point", smile);
+        const Ui::CharCode space = reader.Next();
+        const Ui::CharCode lone = reader.Next();
+        expect(space == 0x20 && lone == 0xD800 && reader.GetCurrentPos() == cText + 5, "a lone surrogate keeps its value", lone);
+
+        Ui::CharStrmReader utf8(&Ui::CharStrmReader::ReadNextCharUTF8);
+        const char cBytes[] = "A\xF0\x9F\x98\x80\xC3\xA9\xE3\x81\x82\x80";
+        utf8.Set(cBytes);
+        const Ui::CharCode codes[] = {utf8.Next(), utf8.Next(), utf8.Next(), utf8.Next(), utf8.Next()};
+        expect(codes[0] == 0x41 && codes[1] == cSmile && codes[2] == 0xE9 && codes[3] == 0x3042 && codes[4] == 0xFFFD &&
+                   utf8.GetCurrentPos() == cBytes + 11,
+               "UTF-8 of one to four bytes; a stray continuation byte is U+FFFD", codes[1]);
+    }
+
+    void testWideningKeepsTheCodes(Ui::ResFont& rFont) {
+        const Ui::ResFont::CodeSpan spans[2] = {{0xE000, 0xE00F}, {0x30, 0x49}};
+        std::vector< u32 > memory(rFont.WidenedCodeBytes(spans, 2) / sizeof(u32) + 1);
+        const u32 before = rFont.GetTables().rangeNum;
+        rFont.WidenCodes(spans, 2, memory.data());
+        // The space; 0x30 to 0x49 joined with "A"'s; the keys' span; U+1F600.
+        expect(before == 3 && rFont.GetTables().rangeNum == 4, "the spans join the ranges they meet", rFont.GetTables().rangeNum);
+        expect(rFont.FindGlyphIndex(0x20) == 0 && rFont.FindGlyphIndex(0x41) == 1 && rFont.FindGlyphIndex(cSmile) == 2,
+               "every code keeps its glyph", rFont.FindGlyphIndex(0x41));
+        expect(rFont.GlyphSlot(0x30) != nullptr && *rFont.GlyphSlot(0x30) == Ui::cNoGlyph && rFont.GlyphSlot(0xE00F) != nullptr &&
+                   rFont.GlyphSlot(0xE010) == nullptr && rFont.GlyphSlot(0x2F) == nullptr,
+               "each span's codes have an entry, none past them", 0);
+        *rFont.GlyphSlot(0xE003) = 1;
+        expect(rFont.FindGlyphIndex(0xE003) == 1 && rFont.FindGlyphIndex(0xE004) == Ui::cNoGlyph, "an entry set is the code's glyph", 0);
+    }
+}  // namespace
+
+int main() {
+    // The font keeps a bit for each code below U+10000 it has logged: 8 KiB, kept off the stack.
+    static Ui::ResFont font;
+    expect(font.SetResource(sFont), "the font loads", 0);
+    if (font.GetFile() == nullptr) {
+        printf("FAIL the font does not load\n");
+        return 1;
+    }
+    testTheFontFindsCodePoints(font);
+    testTheReaderGivesCodePoints(font);
+    testWideningKeepsTheCodes(font);
+    if (sFailures == 0) {
+        printf("Font code point tests passed\n");
+    }
+    return sFailures != 0;
+}

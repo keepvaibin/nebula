@@ -5,12 +5,16 @@
 #include <nebula_math.h>
 
 namespace Ui {
+    // A character: its code point (any of U+0000 to U+10FFFF; a lone surrogate keeps its value).
+    typedef u32 CharCode;
+
+    // Reads a text in the encoding of its font a character at a time.
     class CharStrmReader {
     public:
         CharStrmReader(const CharStrmReader& rhs) : mCharStrm(rhs.mCharStrm), mReadFunc(rhs.mReadFunc) {
         }
 
-        typedef u16 (CharStrmReader::*ReadNextCharFunc)();
+        typedef CharCode (CharStrmReader::*ReadNextCharFunc)();
 
         explicit CharStrmReader(ReadNextCharFunc func) : mCharStrm(NULL), mReadFunc(func) {
         }
@@ -35,7 +39,7 @@ namespace Ui {
             mCharStrm = stream;
         }
 
-        u16 Next() {
+        CharCode Next() {
             return (this->*mReadFunc)();
         }
 
@@ -43,10 +47,12 @@ namespace Ui {
             return mCharStrm;
         }
 
-        u16 ReadNextCharUTF8();
-        u16 ReadNextCharUTF16();
-        u16 ReadNextCharCP1252();
-        u16 ReadNextCharSJIS();
+        // UTF-8 of up to four bytes; UTF-16 with a surrogate pair read as one code point; CP1252 and Shift-JIS as the
+        // codes their fonts map (a byte, or a Shift-JIS lead byte and the next).
+        CharCode ReadNextCharUTF8();
+        CharCode ReadNextCharUTF16();
+        CharCode ReadNextCharCP1252();
+        CharCode ReadNextCharSJIS();
 
         const void* mCharStrm;
         const ReadNextCharFunc mReadFunc;

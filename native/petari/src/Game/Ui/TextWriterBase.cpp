@@ -277,7 +277,7 @@ namespace Ui {
         // An item of a text in runs given to the processor: a tag as its record, a code under ' ' as itself. pRect: measured.
         template < typename CharType >
         typename TagProcessorBase< CharType >::Operation processRunItem(TagProcessorBase< CharType >* pProcessor, Rect* pRect, bool isTag,
-                                                                        u16 code, const MessageTagRecord* pTag, PrintContext< CharType >* pContext) {
+                                                                        CharCode code, const MessageTagRecord* pTag, PrintContext< CharType >* pContext) {
             if (pRect != nullptr) {
                 return isTag ? pProcessor->CalcRectRunTag(pRect, *pTag, pContext) : pProcessor->CalcRect(pRect, code, pContext);
             }
@@ -329,7 +329,7 @@ namespace Ui {
         pRect->top = Min(0.0f, GetLineHeight());
         pRect->bottom = Max(0.0f, GetLineHeight());
 
-        u16 code = 0;
+        CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         for (typename TextRunReader::Item item = reader.Next(&code, &pTag); item != TextRunReader::Item_End;) {
             const bool isTag = item == TextRunReader::Item_Tag;
@@ -433,7 +433,7 @@ namespace Ui {
     f32 TextWriterBase< CharType >::CalcRunsWordWidth(TextRunReader reader) const {
         f32 width = 0.0f;
         CharCode prevCode = 0;
-        u16 code = 0;
+        CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         while (reader.Next(&code, &pTag) == TextRunReader::Item_Char && code > ' ') {
             const int kern = prevCode != 0 ? GetFont()->GetKerning(prevCode, code) : 0;
@@ -562,7 +562,7 @@ namespace Ui {
         const u8 alpha = GetAlpha();
         mTagProcessor->BeginPrintRuns(&rText);
 
-        u16 code = 0;
+        CharCode code = 0;
         const MessageTagRecord* pTag = nullptr;
         for (typename TextRunReader::Item item = reader.Next(&code, &pTag); item != TextRunReader::Item_End;) {
             const bool isTag = item == TextRunReader::Item_Tag;
