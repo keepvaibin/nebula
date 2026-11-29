@@ -46,7 +46,7 @@ order	step	package	title	package_needs	card_file	state	commit
 45	G10.7	G10	Image count and queue bound, where G10.2 shows buffer stuffing	S0.2	05-NATIVE-LANE-G.md	landed	bacf96561
 46	G10.8	G10	The frame-rate vote at 60 Hz	S0.2	05-NATIVE-LANE-G.md	landed	d4b84e276
 47	G10.9	G10	Game Mode, sustained performance, and the weak-device heat tests	S0.2	05-NATIVE-LANE-G.md	landed	49ff73818
-48	G10.5m	G10	The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B	S0.2	05-NATIVE-LANE-G.md	open	
+48	G10.5m	G10	The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B	S0.2	05-NATIVE-LANE-G.md	landed	e1cbb2080
 49	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
 50	G1.1	G1	The record: the device's own motion, a pointer in the picture's terms, one fixed space for speed	S0.2	05-NATIVE-LANE-G.md	open	
 51	G1.2	G1	Connection, language, rumble and battery, behaviour by input	S0.2	05-NATIVE-LANE-G.md	open	
