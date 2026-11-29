@@ -2,10 +2,12 @@
 package dev.nebula.galaxy;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.SystemClock;
@@ -14,6 +16,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -84,6 +87,27 @@ final class TouchControlsView extends View {
             this.homeIcon = homeIcon;
         }
     }
+
+    /**
+     * The game's frame the controls are drawn into (G10.12): the game owns the window's only surface, so this view is never
+     * drawn by the window; each change is drawn into pieces and handed to the renderer (render/touch_overlay.h).
+     */
+    interface Overlay {
+        /**
+         * `sheet`: premultiplied RGBA8 rows of `stride` bytes, `width` x `height`; `pieces`: six ints a piece (its place in the
+         * sheet, its size, its place in the view), `count` of them; the view's size. A count of 0 hides the overlay.
+         */
+        void show(ByteBuffer sheet, int width, int height, int stride, int[] pieces, int count, int viewWidth, int viewHeight);
+    }
+
+    private Overlay overlay;
+    private boolean overlayDue;
+    private Bitmap overlaySheet;
+    private Canvas overlayCanvas;
+    private ByteBuffer overlayPixels;
+    private final ArrayList<RectF> overlayRects = new ArrayList<>();
+    private int[] overlayPieces = new int[0];
+    private final Runnable overlayDraw = this::drawOverlay;
 
     private final Listener listener;
     private final float dp;
@@ -254,6 +278,129 @@ final class TouchControlsView extends View {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         layoutControls(width, height);
+        if (overlay != null) {
+            invalidate();
+        }
+    }
+
+    /** From now on the controls are drawn into the game's frame through `sink` (GameActivity: the window's one layer). */
+    void drawIntoFrame(Overlay sink) {
+        overlay = sink;
+        invalidate();
+    }
+
+    // Drawn into the game's frame, a change is drawn once at the next frame of the view's thread, however many came before.
+    @Override
+    public void invalidate() {
+        if (overlay == null) {
+            super.invalidate();
+            return;
+        }
+        if (!overlayDue) {
+            overlayDue = true;
+            postOnAnimation(overlayDraw);
+        }
+    }
+
+    // The rectangles the controls cover now (each control with its outline, the stick with its knob's reach, the editor's
+    // ring), merged until none overlap, so each pixel of the overlay is drawn and blended once.
+    private void collectOverlayRects() {
+        overlayRects.clear();
+        if (!arranging && !shown) {
+            return;
+        }
+        final float margin = (arranging ? 14.0f : 3.0f) * dp;
+        for (Button button : buttons) {
+            if (pointerScreen && !arranging && button != buttons.get(HOME_BUTTON)) {
+                continue;
+            }
+            addOverlayRect(button.x, button.y, button.radius + margin);
+        }
+        if (!pointerScreen || arranging) {
+            addOverlayRect(dpadX, dpadY, dpadRadius + margin);
+            final boolean held = stickPointer >= 0 && !arranging;
+            addOverlayRect(held ? stickBaseX : stickRestX, held ? stickBaseY : stickRestY, stickRadius * 1.44f + margin);
+        }
+        for (boolean merged = true; merged; ) {
+            merged = false;
+            for (int i = 0; i < overlayRects.size() && !merged; ++i) {
+                for (int j = i + 1; j < overlayRects.size(); ++j) {
+                    final RectF a = overlayRects.get(i);
+                    final RectF b = overlayRects.get(j);
+                    if (a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom) {
+                        a.union(b);
+                        overlayRects.remove(j);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private void addOverlayRect(float x, float y, float reach) {
+        final RectF r = new RectF((float) Math.floor(x - reach), (float) Math.floor(y - reach), (float) Math.ceil(x + reach),
+                (float) Math.ceil(y + reach));
+        if (r.intersect(0, 0, getWidth(), getHeight())) {
+            overlayRects.add(r);
+        }
+    }
+
+    // The controls as they are now, drawn into a sheet piece by piece (each piece the whole drawing, cut to its rectangle and
+    // moved to its place in the sheet: rows of pieces, the view's width wide) and handed over.
+    private void drawOverlay() {
+        overlayDue = false;
+        if (overlay == null || getWidth() <= 0 || getHeight() <= 0) {
+            return;
+        }
+        collectOverlayRects();
+        final int width = getWidth();
+        final int count = overlayRects.size();
+        if (overlayPieces.length < count * 6) {
+            overlayPieces = new int[count * 6];
+        }
+        int x = 0, y = 0, rowHeight = 0;
+        for (int i = 0; i < count; ++i) {
+            final RectF r = overlayRects.get(i);
+            final int w = (int) r.width();
+            final int h = (int) r.height();
+            if (x + w > width) {
+                x = 0;
+                y += rowHeight;
+                rowHeight = 0;
+            }
+            overlayPieces[i * 6] = x;
+            overlayPieces[i * 6 + 1] = y;
+            overlayPieces[i * 6 + 2] = w;
+            overlayPieces[i * 6 + 3] = h;
+            overlayPieces[i * 6 + 4] = (int) r.left;
+            overlayPieces[i * 6 + 5] = (int) r.top;
+            x += w;
+            rowHeight = Math.max(rowHeight, h);
+        }
+        final int height = Math.max(1, y + rowHeight);
+        if (count == 0) {
+            overlay.show(null, 0, 0, 0, overlayPieces, 0, width, getHeight());
+            return;
+        }
+        if (overlaySheet == null || overlaySheet.getWidth() != width || overlaySheet.getHeight() < height) {
+            overlaySheet = Bitmap.createBitmap(width, (height + 63) / 64 * 64, Bitmap.Config.ARGB_8888);
+            overlayCanvas = new Canvas(overlaySheet);
+            overlayPixels = ByteBuffer.allocateDirect(overlaySheet.getByteCount());
+        }
+        for (int i = 0; i < count; ++i) {
+            final int[] p = overlayPieces;
+            overlayCanvas.save();
+            overlayCanvas.clipRect(p[i * 6], p[i * 6 + 1], p[i * 6] + p[i * 6 + 2], p[i * 6 + 1] + p[i * 6 + 3]);
+            overlayCanvas.drawColor(0, PorterDuff.Mode.CLEAR);
+            overlayCanvas.translate(p[i * 6] - p[i * 6 + 4], p[i * 6 + 1] - p[i * 6 + 5]);
+            onDraw(overlayCanvas);
+            overlayCanvas.restore();
+        }
+        overlayPixels.rewind();
+        overlaySheet.copyPixelsToBuffer(overlayPixels);
+        overlay.show(overlayPixels, overlaySheet.getWidth(), overlaySheet.getHeight(), overlaySheet.getRowBytes(), overlayPieces,
+                count, width, getHeight());
     }
 
     // The size a screen starts at: controls in proportion to it, so a small phone isn't covered by them.

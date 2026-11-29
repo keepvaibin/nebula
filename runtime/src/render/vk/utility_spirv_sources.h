@@ -45,6 +45,27 @@ V main(uint id : SV_VertexID) {
 }
 )HLSL";
 
+// The platform overlay over the picture (render/touch_overlay.h, G10.12: the touch controls), drawn with PresentVs into each
+// piece's rectangle and blended source-over: straight-alpha RGBA8 in sRGB. On an HDR10 swap chain (`paper_white` above 0,
+// in nits) its colour is taken to linear light, BT.2020 and PQ at the paper white, the picture's own encoding there.
+constexpr char kOverlayPs[] = R"HLSL(
+cbuffer C : register(b0) { uint transform; float paper_white; };
+Texture2D t : register(t0);
+SamplerState s : register(s0);
+struct V { float4 pos:SV_Position; float2 uv:TEXCOORD0; };
+float4 main(V v) : SV_Target {
+    float4 c = t.Sample(s, v.uv);
+    if (paper_white > 0.0) {
+        float3 lin = lerp(c.rgb / 12.92, pow((c.rgb + 0.055) / 1.055, 2.4), step(0.04045, c.rgb));
+        float3 wide = float3(dot(float3(0.6274, 0.3293, 0.0433), lin), dot(float3(0.0691, 0.9195, 0.0114), lin),
+                             dot(float3(0.0164, 0.0880, 0.8956), lin));
+        float3 p = pow(max(wide * (paper_white / 10000.0), 0.0), 0.1593017578125);
+        c.rgb = pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
+    }
+    return c;
+}
+)HLSL";
+
 // The depth resolve: each pixel's sample 0.
 constexpr char kDepthResolvePs[] = R"HLSL(
 Texture2DMS<float> t0 : register(t0);
