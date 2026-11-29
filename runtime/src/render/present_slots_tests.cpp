@@ -6,6 +6,7 @@
 #include "galaxy/render/present_slots.h"
 
 #include "galaxy/game_step.h"
+#include "galaxy/launch_args.h"
 
 #include <algorithm>
 #include <array>
@@ -363,6 +364,30 @@ void check_moments() {
     if (const unsigned steps = untold.take_steps_in_play(); steps != 0u) fail("not told: no step in play", steps * vsync, 0);
 }
 
+// G10.14, lever 1: the tight figure is the GPU's time against the room the depth leaves it. At 60 Hz and two refreshes, a
+// need of 30 ms of which 8 ms is the GPU's is not tight (8 of 11.3 ms), though it is 0.9 of the depth (tight against the
+// whole depth, --diagnostics tight-whole); 11 ms of GPU in a need of 33 is (11 of 11.3).
+void check_tight_gpu_room() {
+    const std::int64_t vsync = 16'666'667;
+    const auto share = [vsync](std::uint64_t diagnostics, std::int64_t gpu) {
+        galaxy::g_launch_args.diagnostics = diagnostics;
+        PresentDepth depth;
+        depth.allow(false, false);
+        for (std::int64_t t = 1'000'000'000; t < 3'500'000'000; t += vsync) {
+            (void)depth.depth(2 * vsync, vsync, 4 * vsync, vsync);
+            depth.gpu(gpu);
+            depth.observe(t, t, t, 22'000'000 + gpu, vsync, vsync / 2);
+        }
+        galaxy::g_launch_args.diagnostics = 0u;
+        return depth.ready_tight();
+    };
+    if (share(0u, 8'000'000) != 0.0 || share(galaxy::kDiagnoseTightWhole, 8'000'000) != 1.0 || share(0u, 11'000'000) != 1.0) {
+        std::printf("FAIL: the tight figure against the GPU's room: %.2f (0 wanted), whole depth %.2f (1), at 11 ms %.2f (1)\n",
+                    share(0u, 8'000'000), share(galaxy::kDiagnoseTightWhole, 8'000'000), share(0u, 11'000'000));
+        ++failures;
+    }
+}
+
 // The need is the same however late a present was shown (a refresh or two after the earliest it could have been: the
 // depth plant, --diagnostics pace-depth, asks one later): Android tells the margin against the earliest refresh, and from
 // the refresh that showed it the need would be the depth asked.
@@ -651,6 +676,7 @@ int main() {
     check_swap_queues();
     check_windows_by_time();
     check_moments();
+    check_tight_gpu_room();
     check_need_of();
     check_ready_tight();
     check_ready_time_proofs();

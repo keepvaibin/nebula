@@ -557,6 +557,17 @@ def main():
     check(pace.depth_of("[present-timing] 1 frames: 0 late") is None and pace.depth_row(None)[3].startswith("not measured"),
           "no depth report: not measured")
     check(pace.depth_row((1, 2, 2.5))[3] == "recorded", "the depth row is a report")
+    # No picture held over a second (11-29, T-001): the game's own present times, every window from the start; a planted
+    # 1.2 s hold in a load's window refuses, 117 ms passes, no lines is not measured.
+    held_log = "\n".join(["[present-timing] 1167 frames: x; actual-hz 116.60, interval-max 16.67 ms, duplicate-times 0",
+                          "extension: harness: frame 0 is game frame 900",
+                          "[present-timing] 1070 frames: x; actual-hz 107.18, interval-max 116.67 ms, duplicate-times 0"])
+    check(pace.interval_max_of(held_log) == 116.67 and pace.stall_row(116.67)[3] == "pass", "117 ms on the screen passes")
+    planted = held_log.replace("interval-max 16.67 ms", "interval-max 1200.00 ms")
+    check(pace.interval_max_of(planted) == 1200.0 and pace.stall_row(pace.interval_max_of(planted))[3] == "FAIL",
+          "a picture held 1.2 s, in the boot's window too, refuses")
+    check(pace.interval_max_of("[present-timing] 1 frames: 0 late") is None and pace.stall_row(None)[3].startswith("not measured"),
+          "no present times: not measured")
 
     if failures:
         print("pace_test.py: FAILED:\n  " + "\n  ".join(failures))

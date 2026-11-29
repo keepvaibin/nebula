@@ -105,11 +105,18 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
             need_second_ = need;
         }
         ++window_needs_;
-        // The ready time against the room the depth leaves (G10.6): a need past kTightShare of the depth is a picture
-        // close to its slot, which the arbiter answers before it is late.
+        // The ready time against the room the depth leaves (G10.6): a picture close to its slot, which the arbiter answers
+        // before it is late, by resolution. G10.14: the GPU's time past kTightShare of the room the depth leaves it (the
+        // depth less the need's other part: the CPU's and the compositor's, which no resolution moves). Against the whole
+        // depth (where no GPU time is told, or --diagnostics tight-whole) a 60 Hz need of two refreshes is mostly that
+        // other part: the tablet's needs in clean play were 0.84 to 0.93 of the depth, every window tight, the
+        // resolution's pressure held at its least with no picture late.
         if (depth_ns_ > 0) {
             ++window_counted_;
-            if (static_cast<double>(need) > kTightShare * static_cast<double>(depth_ns_)) ++window_tight_;
+            const bool whole = gpu_ns_ <= 0 || ::galaxy::diagnosing(::galaxy::kDiagnoseTightWhole);
+            const double used = static_cast<double>(whole ? need : gpu_ns_);
+            const double room = static_cast<double>(whole ? depth_ns_ : depth_ns_ - (need - gpu_ns_));
+            if (used > kTightShare * room) ++window_tight_;
         }
     }
     // Windows by the presents' shown times: a second of them at any rate. A gap of more than two windows (a stall, the
