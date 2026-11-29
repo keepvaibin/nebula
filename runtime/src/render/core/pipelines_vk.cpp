@@ -26,6 +26,16 @@
 #include <unordered_map>
 #include <vector>
 
+namespace galaxy::render {
+namespace {
+std::atomic<std::uint64_t> g_pipelines_made{0};
+}  // namespace
+
+std::uint64_t vk_pipelines_made() noexcept {
+    return g_pipelines_made.load(std::memory_order_relaxed);
+}
+}  // namespace galaxy::render
+
 namespace galaxy::render::core {
 namespace {
 
@@ -657,6 +667,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
             linked.basePipelineIndex = -1;
             VkPipeline whole = VK_NULL_HANDLE;
             if (vkCreateGraphicsPipelines(device, cache, 1u, &linked, nullptr, &whole) == VK_SUCCESS) {
+                g_pipelines_made.fetch_add(1u, std::memory_order_relaxed);
                 std::lock_guard guard(lock_);
                 owned_.push_back(whole);
                 return whole;
@@ -684,6 +695,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
                      static_cast<unsigned long long>(desc.vertex), static_cast<unsigned long long>(desc.pixel), state, variant, aux);
         return nullptr;
     }
+    g_pipelines_made.fetch_add(1u, std::memory_order_relaxed);
     std::lock_guard guard(lock_);
     owned_.push_back(pipeline);
     return pipeline;
