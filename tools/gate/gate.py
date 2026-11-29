@@ -1949,13 +1949,13 @@ def measure_pc(g):
 # stores tests/pace/tablet-base.json, then refused only by the row against it (pace.BASELINE_ROW) and by the row of what the
 # platform offers (pace.PLATFORM_ROW, G10.3: a line of the game's report of the platform missing).
 # `--pace-fault` plays both with the planted stutter (--diagnostics pace-fault): the checks must then fail, their own proof.
-# The row against the stored baseline refuses by rate and row (pace.BASELINE_REFUSES, G10.4m: at 120 Hz the rows the planted 20 ms sleep lay
-# beyond the bound of in every plant run, at 60 Hz none; the others are a report, M-011): with a stored file pace/tablet refuses what
-# pace_tablet_reading names below (a baseline that cannot judge a run is the tool's), and `--pace-fault` is refused by pace/pc, and by
-# pace/tablet at 120 Hz (the mean refreshes from a step to the screen; the jumps the present times show only as a gross break, above 284 a minute), not at 60 Hz.
-# G10.5 adds pace.HELD_BASELINE_ROW beside it (born in quarantine): at 120 and 60 Hz the mean refreshes and the jumps a minute, held to 0
-# (pace.BASELINE_HELD); pace/tablet refuses by it too once it is live, and a plant run's `--live-row` makes it refuse the planted sleep at
-# both rates and the depth plant there.
+# The row against the stored baseline refuses by rate and row (pace.BASELINE_REFUSES, G10.4m: at 120 Hz the mean refreshes, at 60 Hz
+# none; the others are a report, M-011): with a stored file pace/tablet refuses what pace_tablet_reading names below (a baseline that
+# cannot judge a run is the tool's). The jumps the present times show refuse there only as a gross break (pace.BASELINE_GROSS).
+# G10.5 adds pace.HELD_BASELINE_ROW beside it (born in quarantine): at 120 and 60 Hz the rows of pace.HELD_BASELINE_REFUSES against
+# the bounds of clean 80 s runs; pace/tablet refuses by it too once it is live, and a plant run's `--live-row` makes it refuse the
+# planted sleep and the depth plant. The owner's bars (pace.OWNER_60_ROW, pace.OWNER_120_ROW) are quarantined rows owed by their steps
+# (quarantine-owners.tsv).
 # A row or a check that is new is report only until it has passed on main 5 times (tools/gate/quarantine.py, `--live-row`, section 18 of
 # docs/plan/04-GATE-AND-MAIN.md): the two pace checks hand pace.py the counters file and the rows a plant run makes live, and after a move
 # keep_pace and keep_quarantine write the passes.
@@ -2127,11 +2127,13 @@ def pace_tablet_part(g):
 
 def pace_tablet_reading(work, code, stored):
     """pace/tablet's verdict from its run of pace.py. With a stored baseline only the rows against it (and G10.5's held row beside the
-    old one, quarantined until it is live) and the row of what the platform offers (G10.3) refuse, and a run the baseline row could not judge (another method, no frames: "not measured") is the tool's.
+    old one, quarantined until it is live), the owner's bars (quarantined until they are live) and the row of what the platform offers
+    (G10.3) refuse, and a run the baseline row could not judge (another method, no frames: "not measured") is the tool's.
     Without one (until G10.2m stores it) the rows are recorded and refuse nothing."""
     if stored:
         passed, detail, tests, kind = pace_reading(work, code, ("vulkan",),
-                                                   refusing=(pace_tool.BASELINE_ROW, pace_tool.HELD_BASELINE_ROW, pace_tool.PLATFORM_ROW))
+                                                   refusing=(pace_tool.BASELINE_ROW, pace_tool.HELD_BASELINE_ROW, pace_tool.PLATFORM_ROW,
+                                                             pace_tool.OWNER_60_ROW, pace_tool.OWNER_120_ROW))
         try:
             runs = json.loads((pathlib.Path(work) / "pace.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):

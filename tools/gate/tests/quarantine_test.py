@@ -53,7 +53,7 @@ def write_run(work, jumps=0):
 def real_new_rows():
     """The rows of pace.py that a step added after the live file was made (they are born in quarantine): G10.5's four (a PC run has
     only the first two)."""
-    return (pace.COVERED_LEAD_ROW, pace.HELD_LOADS_ROW, pace.HELD_BASELINE_ROW, pace.DEPTH_ROW)
+    return (pace.COVERED_LEAD_ROW, pace.HELD_LOADS_ROW, pace.HELD_BASELINE_ROW, pace.DEPTH_ROW, pace.OWNER_60_ROW, pace.OWNER_120_ROW)
 
 
 def with_new_row(verdict):
@@ -165,6 +165,30 @@ class Counting(unittest.TestCase):
         said = [line for line in out.getvalue().splitlines() if "quarantine" in line]
         self.assertTrue(all(any(name in line for name in real_new_rows()) for line in said),
                         "only the rows pace.py adds since M-015 are quarantined: %s" % said)
+
+    def test_the_owners_rows_name_their_step(self):
+        """G10.5m: the owner's bars are quarantined rows, each with the step that owes it in the quarantine record; live after 5
+        passes or by --live-row, as any new row, and the gate's tablet check refuses by them then."""
+        owed = {pace.OWNER_60_ROW: "G10.11", pace.OWNER_120_ROW: "G10.12"}
+        self.assertEqual(quarantine.read_owners(quarantine.OWNERS_FILE), {("row", name): step for name, step in owed.items()})
+        rows = [(name, "a value", "a target", "FAIL") for name in owed] + [(NEW_ROW, "a value", "a target", "FAIL")]
+        said, info = quarantine.apply_rows(rows, quarantine.Quarantine(str(self.counters)))
+        verdicts = {r[0]: r[3] for r in said}
+        for name, step in owed.items():
+            self.assertEqual(verdicts[name], "quarantined: report only (0 of 5 passes on main), owed by " + step)
+            self.assertEqual(info[name], {"passes": 0, "verdict": "FAIL", "owner": step})
+        self.assertEqual((verdicts[NEW_ROW], info[NEW_ROW]), ("quarantined: report only (0 of 5 passes on main)",
+                                                             {"passes": 0, "verdict": "FAIL"}))
+        live, _info = quarantine.apply_rows(rows, quarantine.Quarantine(str(self.counters), list(owed)))
+        self.assertEqual([r[3] for r in live][:2], ["FAIL", "FAIL"])
+        work = self.t / "pace-tablet"
+        work.mkdir()
+        (work / "pace-run.json").write_text(json.dumps({"harness_exit": {"vulkan": 0}}), encoding="utf-8")
+        for name in owed:
+            (work / "pace.json").write_text(json.dumps([{"renderer": "vulkan", "run_key": "k", "rows": [[name, "v", "t", "FAIL"]]}]),
+                                            encoding="utf-8")
+            passed, detail, _tests, kind = gate.pace_tablet_reading(work, 1, stored=True)
+            self.assertEqual((passed, kind), (False, "fail"), "a live owner's row refuses in pace/tablet: " + detail)
 
     def test_pace_keep_counts_a_pass_once(self):
         saved = pace.judge
