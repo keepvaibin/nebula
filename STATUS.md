@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 16:07. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 16:16. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 44 of 160 (28%).
 
@@ -485,12 +485,13 @@ Nothing is blocked.
 
 ## Tool faults
 
-39 tool faults recorded.
+40 tool faults recorded.
 
 The last 20:
 
 | When | Step | Test | What happened | What the agent could not do |
 | --- | --- | --- | --- | --- |
+| 2026-11-28 16:16 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 45, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 36232 2026-11-28 16:12:11 since 1795911130 pid 3623 | - |
 | 2026-11-28 16:07 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 45, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 29800 2026-11-28 16:05:49 since 1795910749 pid 2980 | - |
 | 2026-11-28 14:32 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 44, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 29668 2026-11-28 14:27:34 since 1795903923 pid 2966 | - |
 | 2026-11-28 13:49 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 44, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 43776 2026-11-28 13:44:04 since 1795901974 pid 4377 | - |
@@ -510,4 +511,3 @@ The last 20:
 | 2026-11-28 08:00 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
-| 2026-11-28 08:00 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
