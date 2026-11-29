@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -1017,6 +1018,28 @@ void RendererD3D11::flush_draws() {
     };
     // Diagnostic (NEBULA_D3D11_TINT_DRAWS=1): in a flush of 8 draws or more, draw number n writes only the colour channels of
     // mask 1 + n % 7 (red, green, blue, then their pairs), without blending, so the picture shows which draw covers which part.
+    // Diagnostic (NEBULA_D3D11_SKIP_BLENDED=1: draws that blend with ONE as the destination factor, the additive ones; =2: every
+    // draw that blends) are not made, to see which blended draws put the white on the picture.
+    static const int skip_mode = [] {
+        char value[16]{};
+        const DWORD length = GetEnvironmentVariableA("NEBULA_D3D11_SKIP_BLENDED", value, static_cast<DWORD>(sizeof(value)));
+        return length != 0u && length < sizeof(value) ? std::atoi(value) : 0;
+    }();
+    const auto skipped = [&](UINT count) {
+        if (skip_mode == 0 || traced_pipeline == nullptr || traced_pipeline->blend == nullptr) {
+            return false;
+        }
+        D3D11_BLEND_DESC blend{};
+        traced_pipeline->blend->GetDesc(&blend);
+        const D3D11_RENDER_TARGET_BLEND_DESC& rt = blend.RenderTarget[0];
+        const bool skip = rt.BlendEnable != FALSE && (skip_mode == 2 || rt.DestBlend == D3D11_BLEND_ONE);
+        static int said = 0;
+        if (skip && said++ < 40) {
+            std::cout << "[skip] blended draw of " << count << " indices/vertices: src " << static_cast<int>(rt.SrcBlend) << " dst "
+                      << static_cast<int>(rt.DestBlend) << '\n';
+        }
+        return skip;
+    };
     static const bool tint = d3d11::env_flag("NEBULA_D3D11_TINT_DRAWS");
     std::size_t tint_draws = 0u;
     if (tint) {
@@ -1152,12 +1175,18 @@ void RendererD3D11::flush_draws() {
             ++drawn;
             trace_draw(index, "indexed", op.w[0], op.w[1]);
             apply_tint(drawn - 1u, op.w[0]);
+            if (skipped(op.w[0])) {
+                break;
+            }
             ctx->DrawIndexedInstanced(op.w[0], op.w[1], op.w[2], static_cast<INT>(op.w[3]), 0u);
             break;
         case gpu::DrawOp::Kind::Draw:
             ++drawn;
             trace_draw(index, "arrays", op.w[0], op.w[1]);
             apply_tint(drawn - 1u, op.w[0]);
+            if (skipped(op.w[0])) {
+                break;
+            }
             ctx->DrawInstanced(op.w[0], op.w[1], op.w[2], 0u);
             break;
         case gpu::DrawOp::Kind::Arrays:
