@@ -640,41 +640,47 @@ bool RendererVk::create_layouts() {
         info.pSubpasses = &subpass;
         info.dependencyCount = 2;
         info.pDependencies = dependencies;
-        vk::check(vkCreateRenderPass(device, &info, nullptr,
-                                     wide                ? &draw_layout_.wide_passes[samples_log2]
-                                     : target            ? &draw_layout_.target_pass
-                                     : samples_log2 != 0u ? &draw_layout_.ms_passes[samples_log2]
-                                                         : &draw_layout_.scene_pass),
-                  "scene target render pass");
+        // Each scene pass and its twin that leaves the depth unstored (set_scene_depth_needed); a target's pass has none.
+        const auto make = [&](VkRenderPass* out, const char* what) {
+            vk::check(vkCreateRenderPass(device, &info, nullptr, out), what);
+            if (target) {
+                return;
+            }
+            const VkAttachmentStoreOp stored = attachments[1].storeOp;
+            attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            VkRenderPass twin = VK_NULL_HANDLE;
+            vk::check(vkCreateRenderPass(device, &info, nullptr, &twin), "scene pass, depth unstored");
+            attachments[1].storeOp = stored;
+            depth_unstored_[*out] = twin;
+        };
+        make(wide                 ? &draw_layout_.wide_passes[samples_log2]
+             : target             ? &draw_layout_.target_pass
+             : samples_log2 != 0u ? &draw_layout_.ms_passes[samples_log2]
+                                  : &draw_layout_.scene_pass,
+             "scene target render pass");
         if (!target) {
             attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            vk::check(vkCreateRenderPass(device, &info, nullptr,
-                &draw_layout_.discard_color_passes[wide ? 1u : 0u][samples_log2]), "colour replacement render pass");
+            make(&draw_layout_.discard_color_passes[wide ? 1u : 0u][samples_log2], "colour replacement render pass");
             attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            vk::check(vkCreateRenderPass(device, &info, nullptr,
-                &draw_layout_.depth_clear_passes[0][wide ? 1u : 0u][samples_log2]), "depth clearing render pass");
+            make(&draw_layout_.depth_clear_passes[0][wide ? 1u : 0u][samples_log2], "depth clearing render pass");
             attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            vk::check(vkCreateRenderPass(device, &info, nullptr,
-                &draw_layout_.depth_clear_passes[1][wide ? 1u : 0u][samples_log2]), "depth and stencil clearing render pass");
+            make(&draw_layout_.depth_clear_passes[1][wide ? 1u : 0u][samples_log2], "depth and stencil clearing render pass");
             attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            vk::check(vkCreateRenderPass(device, &info, nullptr,
-                &draw_layout_.discard_depth_clear_passes[1][wide ? 1u : 0u][samples_log2]),
+            make(&draw_layout_.discard_depth_clear_passes[1][wide ? 1u : 0u][samples_log2],
                 "colour replacement, depth and stencil clearing render pass");
             attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            vk::check(vkCreateRenderPass(device, &info, nullptr,
-                &draw_layout_.discard_depth_clear_passes[0][wide ? 1u : 0u][samples_log2]),
+            make(&draw_layout_.discard_depth_clear_passes[0][wide ? 1u : 0u][samples_log2],
                 "colour replacement and depth clearing render pass");
         }
         attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        vk::check(vkCreateRenderPass(device, &info, nullptr,
-                                     wide                ? &draw_layout_.wide_passes_clear[samples_log2]
-                                     : target            ? &draw_layout_.target_pass_clear
-                                     : samples_log2 != 0u ? &draw_layout_.ms_passes_clear[samples_log2]
-                                                         : &draw_layout_.scene_pass_clear),
-                  "scene target clearing render pass");
+        make(wide                 ? &draw_layout_.wide_passes_clear[samples_log2]
+             : target             ? &draw_layout_.target_pass_clear
+             : samples_log2 != 0u ? &draw_layout_.ms_passes_clear[samples_log2]
+                                  : &draw_layout_.scene_pass_clear,
+             "scene target clearing render pass");
     }
     // The single-sample depth target alone (resolve_scene_depth): the colour is neither loaded nor stored.
     {
@@ -1794,6 +1800,10 @@ void RendererVk::shutdown() {
               draw_layout_.target_pass, draw_layout_.target_pass_clear}) {
             if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
         }
+        for (const auto& [pass, twin] : depth_unstored_) {
+            vkDestroyRenderPass(device, twin, nullptr);
+        }
+        depth_unstored_.clear();
         wide_base_sampled_ = false;
         for (auto* group : {&draw_layout_.discard_color_passes, &draw_layout_.depth_clear_passes[0],
                             &draw_layout_.depth_clear_passes[1], &draw_layout_.discard_depth_clear_passes[0],
@@ -2074,6 +2084,8 @@ void RendererVk::begin_frame() {
     encoder_.attach(frame.commands);
     reset_draw_bindings();
     scene_pass_open_ = false;
+    held_pass_ = HeldPass{};
+    pass_depth_unstored_ = false;
     swap_image_ = UINT32_MAX;
     scene_drawn_ = false;
 }
@@ -3064,6 +3076,9 @@ void RendererVk::gpu_pass(GpuPass pass) {
 // A scope ends. A scene pass it opened and leaves open goes on with the outer work (the scene's geometry after the camera's
 // widen or the bloom's composite); no timestamp splits a pass on a tiled GPU, so that whole pass is billed to the outer.
 void RendererVk::gpu_pass_restore(GpuPass outer) {
+    if (held_pass_.open && held_pass_.mark == current_pass_) {
+        held_pass_.mark = outer;  // its opening mark is written as it ends
+    }
     if (scene_pass_open_ && open_pass_mark_ < pass_mark_count_[frame_slot_] &&
         pass_marks_[frame_slot_][open_pass_mark_] == current_pass_) {
         pass_marks_[frame_slot_][open_pass_mark_] = outer;
@@ -3123,9 +3138,7 @@ void RendererVk::prepare_gpu_pass_queries() {
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         info.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
         info.queryCount = kFramesInFlight;
-        info.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT |
-            VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT | VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT |
-            VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
+        info.pipelineStatistics = kStatsQueryFlags;
         vk::check(vkCreateQueryPool(device, &info, nullptr, &stats_queries_), "GPU invocation query pool");
     }
 }

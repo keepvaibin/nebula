@@ -1569,10 +1569,16 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         const PlanLookup lookup{registries_};
         core::plan_early_targets(list, lookup, now.early_targets);
         core::plan_late_depth_clears(list, lookup, now.late_depth_clears);
+        // The scene's end is taken to read the depth: whether it does follows settings that change within a list's walks.
+        core::plan_scene_depth(list, lookup, now.late_depth_clears, renderer_.defers_late_depth_clears(), true,
+                               now.scene_depth);
         if (::galaxy::diagnosing(::galaxy::kDiagnoseFramePlans) && list.game_frame % kFramePlanEvery == 0u) [[unlikely]] {
             write_frame_plan(list, lookup, now);
         }
     }
+    // Until the list's first pass the depth may hold what the list before left for it.
+    scene_depth_planned_ = true;
+    renderer_.set_scene_depth_needed(true, false);
     for (const core::ListData::EarlyTargets& run : now.early_targets) {
         if (run.scene != NEBULA_NONE32) {
             set_scene_sky(list.passes[run.scene]);  // as its views had it in place
@@ -1592,6 +1598,13 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             }
             p = now.early_targets[next_early++].end - 1u;  // drawn first
             continue;
+        }
+        // What the renderer may drop of the frame's depth (plan_scene_depth), while the plan holds.
+        const std::uint8_t depth = p < now.scene_depth.size() ? now.scene_depth[p] : core::kDepthNeeded;
+        renderer_.set_scene_depth_needed(!scene_depth_planned_ || (depth & core::kDepthNeeded) != 0u,
+                                         scene_depth_planned_ && (depth & core::kDepthDies) != 0u);
+        if ((depth & core::kDepthUsed) != 0u) {
+            renderer_.settle_scene_depth();  // a clear the renderer held back is made before the depth is read
         }
         walk_pass(now, p, target_channels);
     }
@@ -1654,9 +1667,14 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             }
             bool depth = (pass.clear_channels & 4u) != 0u;
             if (depth && !target_open_ &&
-                std::find(now.late_depth_clears.begin(), now.late_depth_clears.end(), p) != now.late_depth_clears.end() &&
-                renderer_.defer_scene_depth_clear(pass.clear_rgba)) {
-                depth = false;
+                std::find(now.late_depth_clears.begin(), now.late_depth_clears.end(), p) != now.late_depth_clears.end()) {
+                if (renderer_.defer_scene_depth_clear(pass.clear_rgba)) {
+                    depth = false;
+                } else if (renderer_.defers_late_depth_clears()) {
+                    // The plan took this clear as held back: the rest of the list keeps the depth.
+                    scene_depth_planned_ = false;
+                    renderer_.set_scene_depth_needed(true, false);
+                }
             }
             if ((!starts_hdr || !renderer_.begin_wide_scene(true, &clear)) &&
                 (!starts_scene || starts_hdr || !renderer_.begin_cleared_motion_scene(pass.clear_rgba)) &&

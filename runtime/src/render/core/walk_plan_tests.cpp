@@ -184,6 +184,78 @@ void test_early_targets() {
     }
 }
 
+std::vector<std::uint8_t> depth_of(List& l, bool deferred, bool scene_end_reads = true) {
+    std::vector<std::uint32_t> clears;
+    plan_late_depth_clears(l.done(), Lookup{}, clears);
+    std::vector<std::uint8_t> out{7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u};  // a plan replaces what was there
+    plan_scene_depth(l.done(), Lookup{}, clears, deferred, scene_end_reads, out);
+    return out;
+}
+
+void test_scene_depth() {
+    {
+        // A frame as the game makes it (HoneyBeeKingdomGalaxy): the scene, a copy for the refraction and its draws, the
+        // scene's end, the HUD's late clear and its 2D draws.
+        List l;
+        l.clear(5u);                          // 0
+        l.pass(NEBULA_PASS_SCENE_BEGIN);      // 1
+        l.draw({{2u, 0u}, {1u, 0u}}, NEBULA_LAYER_SCENE);  // 2
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetA;  // 3
+        l.draw({{1u, 1u}}, NEBULA_LAYER_SCENE);  // 4
+        l.pass(NEBULA_PASS_SCENE_END);        // 5
+        l.clear(4u);                          // 6: late
+        l.draw({{0u, 0u}});                   // 7
+        l.pass(NEBULA_PASS_SHOW);             // 8
+        const auto held = depth_of(l, true);
+        check(held.size() == 9u, "one entry a pass");
+        const auto needed = [&](std::uint32_t p) { return (held[p] & kDepthNeeded) != 0u; };
+        const auto dies = [&](std::uint32_t p) { return (held[p] & kDepthDies) != 0u; };
+        check(needed(0) && needed(2) && needed(3) && needed(4) && needed(5), "the depth is needed through the scene's end");
+        check(!needed(6) && !needed(7) && !needed(8), "after a held late clear nothing needs it, the next list neither");
+        check(dies(0) && dies(4), "and it dies later in the list");
+        check((held[2] & kDepthUsed) != 0u && (held[3] & kDepthUsed) == 0u && (held[7] & kDepthUsed) == 0u,
+              "draws testing it use it; a colour copy and 2D draws do not");
+        const auto in_place = depth_of(l, false);
+        bool all = true;
+        for (const std::uint8_t bits : in_place) {
+            all = all && (bits & kDepthNeeded) != 0u && (bits & kDepthDies) == 0u;
+        }
+        check(all, "a late clear made where it stands leaves the depth for the next list: needed throughout");
+        const auto no_end_read = depth_of(l, true, false);
+        check((no_end_read[5] & kDepthUsed) == 0u && (no_end_read[5] & kDepthNeeded) == 0u,
+              "a scene end that reads no depth does not need it");
+        check((no_end_read[4] & kDepthNeeded) != 0u, "the last draw testing it needs it");
+    }
+    {
+        // A whole clear ends what came before it; draws after it need its depth again.
+        List l;
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);  // 0
+        l.draw({{0u, 0u}});                      // 1: 2D
+        l.clear(5u);                             // 2
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 3
+        const auto d = depth_of(l, true);
+        check((d[0] & kDepthNeeded) != 0u, "a depth write is needed by itself");
+        check((d[1] & kDepthNeeded) == 0u && (d[1] & kDepthDies) != 0u, "between the last use and a whole clear it is dead");
+        check((d[2] & kDepthNeeded) != 0u && (d[3] & kDepthNeeded) != 0u, "a clear made in place and its readers need it");
+        check((d[3] & kDepthDies) == 0u, "no late clear: the next list may read it");
+    }
+    {
+        // A target pass reading the frame's depth, the bloom, a post program, a native call: each uses it.
+        List l;
+        l.target(kTargetA, {{0u, 0u}}).over_frame_depth = kTargetB;
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);
+        l.pass(NEBULA_PASS_POST);
+        l.pass(NEBULA_PASS_NATIVE);
+        l.pass(NEBULA_PASS_OPAQUE_END);
+        const auto d = depth_of(l, true);
+        bool used = true;
+        for (const std::uint8_t bits : d) {
+            used = used && (bits & kDepthUsed) != 0u;
+        }
+        check(used, "over-frame depth, bloom, post, native and the opaque end read the depth");
+    }
+}
+
 void test_late_depth_clears() {
     {
         // The HUD's clear before 2D draws that leave depth alone.
@@ -347,6 +419,7 @@ void test_recorded_lists() {
 int main() {
     test_early_targets();
     test_late_depth_clears();
+    test_scene_depth();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");

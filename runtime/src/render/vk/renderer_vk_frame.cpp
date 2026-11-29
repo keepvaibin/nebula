@@ -482,24 +482,77 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
     begin.framebuffer = aux != 0u ? motion_framebuffer(aux) : scene_framebuffer();
     scene_pass_aux_ = aux;
+    VkClearValue values[3]{};  // an aux target clears to zero
+    // The frame's own depth (not a target's, not a motion pass's attachments).
+    const bool frame_depth = aux == 0u && !target_pass_active_;
+    if (frame_depth && depth_clear_held_ && depth_clear_held_image_ == static_cast<const void*>(scene_.depth.get())) {
+        // The held late clear: a pass clearing the depth itself replaces it; one that loads the depth clears it instead.
+        depth_clear_held_ = false;
+        if (clear == nullptr && clear_depth == 0u) {
+            const SceneClearValues held = make_scene_clear_values(depth_clear_held_rgba_, 0u);
+            const auto& passes = discard_color ? draw_layout_.discard_depth_clear_passes : draw_layout_.depth_clear_passes;
+            begin.renderPass = passes[depth_clear_held_kind_ - 1u][scene_.wide ? 1u : 0u][scene_samples_log2()];
+            values[1].depthStencil = {held.reversed_depth, 0u};
+            begin.clearValueCount = 2u;
+            begin.pClearValues = values;
+            scene_.depth_dirty |= scene_.samples > 1u;
+        }
+    }
     // Loading a pass, tone mapping and AO compositing do not modify depth.
     // Native depth-writing draws and explicit clears invalidate the resolved image.
     scene_.depth_dirty |= clear != nullptr && scene_.samples > 1u;
     // The set's drawn part: the scene target (dynamic resolution's rectangle of it), or a target pass's smaller target
     // (E-07). Nothing is read past it.
     begin.renderArea = {{0, 0}, scene_part()};
-    VkClearValue values[3]{};  // an aux target clears to zero
     if (clear != nullptr) {
         std::memcpy(values[0].color.float32, clear->color.data(), sizeof(float) * 4u);
         values[1].depthStencil = {clear->reversed_depth, 0u};  // reversed-Z, as clear_scene's
         begin.clearValueCount = aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
-    next_mark_label_ = caller;
-    open_pass_mark_ = gpu_pass_mark(current_pass_, true);
-    next_mark_label_ = nullptr;
-    vkCmdBeginRenderPass(commands, &begin,
-                         secondary ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
+    // The depth no pass after this one reads: the pass leaves it unstored. One whose depth dies later in the list is held
+    // (recorded in a secondary command buffer, begun as it ends with the depth's store as the walk then has it). Not
+    // while the frame's statistics query runs without inherited queries.
+    const bool stats_open = profile_frame_ && stats_queries_ != VK_NULL_HANDLE;
+    pass_depth_unstored_ = false;
+    if (frame_depth && !secondary && !scene_depth_needed_) {
+        begin.renderPass = depth_unstored(begin.renderPass);
+        pass_depth_unstored_ = true;
+    } else if (frame_depth && !secondary && scene_depth_dies_ && depth_unstored(begin.renderPass) != begin.renderPass &&
+               (!stats_open || vk::Context::get().inherited_queries())) {
+        const VkCommandBuffer held = take_record_commands();
+        if (held != VK_NULL_HANDLE) {
+            VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+            inherit.renderPass = begin.renderPass;
+            inherit.subpass = 0u;
+            inherit.framebuffer = begin.framebuffer;
+            if (stats_open) {
+                inherit.pipelineStatistics = kStatsQueryFlags;
+            }
+            VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+            info.pInheritanceInfo = &inherit;
+            vk::check(vkBeginCommandBuffer(held, &info), "vkBeginCommandBuffer (held scene pass)");
+            held_pass_.open = true;
+            held_pass_.commands = held;
+            held_pass_.pass = begin.renderPass;
+            held_pass_.framebuffer = begin.framebuffer;
+            held_pass_.area = begin.renderArea;
+            held_pass_.value_count = begin.clearValueCount;
+            std::memcpy(held_pass_.values.data(), values, sizeof(values));
+            held_pass_.caller = caller;
+            held_pass_.mark = current_pass_;
+            commands_ = held;
+            encoder_.attach(held);
+        }
+    }
+    if (!held_pass_.open) {
+        next_mark_label_ = caller;
+        open_pass_mark_ = gpu_pass_mark(current_pass_, true);
+        next_mark_label_ = nullptr;
+        vkCmdBeginRenderPass(commands, &begin,
+                             secondary ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
+    }
     scene_pass_open_ = true;
     ++gpu_window_.passes;
     for (GpuWindow::Open& open : gpu_window_.opens) {
@@ -517,12 +570,13 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     if (secondary) {
         return;  // only secondary command buffers run in this pass: each sets its own dynamic state
     }
-    // Dynamic state and bindings outlive the pass, but the renderer's own passes in between changed them.
+    // Dynamic state and bindings outlive the pass, but the renderer's own passes in between changed them (a held pass's
+    // secondary command buffer inherits none).
     if (bound_.viewport_valid) {
-        vkCmdSetViewport(commands, 0, 1, &bound_.viewport);
+        vkCmdSetViewport(commands_, 0, 1, &bound_.viewport);
     }
     if (bound_.scissor_valid) {
-        vkCmdSetScissor(commands, 0, 1, &bound_.scissor);
+        vkCmdSetScissor(commands_, 0, 1, &bound_.scissor);
     }
 }
 
@@ -530,11 +584,105 @@ void RendererVk::end_scene_pass(const char* caller) {
     if (!scene_pass_open_) {
         return;
     }
+    pass_depth_unstored_ = false;
+    if (held_pass_.open) {
+        scene_pass_closed_by_ = caller;
+        end_held_pass();
+        return;
+    }
     vkCmdEndRenderPass(commands_);
     scene_pass_open_ = false;
     open_pass_mark_ = kNoPassMark;
     scene_pass_closed_by_ = caller;
     gpu_pass(current_pass_);
+}
+
+// The held pass ends: begun in the frame's command buffer with its depth stored only if the walk still needs it, its
+// recorded draws run, ended. Its timestamps stand where an inline pass's would.
+void RendererVk::end_held_pass() {
+    vk::check(vkEndCommandBuffer(held_pass_.commands), "vkEndCommandBuffer (held scene pass)");
+    const VkCommandBuffer frame = frames_[frame_slot_].commands;
+    commands_ = frame;
+    encoder_.attach(frame);
+    scene_pass_open_ = false;
+    held_pass_.open = false;
+    const GpuPass at_end = current_pass_;
+    next_mark_label_ = held_pass_.caller;
+    (void)gpu_pass_mark(held_pass_.mark, true);
+    next_mark_label_ = nullptr;
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass = scene_depth_needed_ ? held_pass_.pass : depth_unstored(held_pass_.pass);
+    begin.framebuffer = held_pass_.framebuffer;
+    begin.renderArea = held_pass_.area;
+    begin.clearValueCount = held_pass_.value_count;
+    begin.pClearValues = held_pass_.value_count != 0u ? held_pass_.values.data() : nullptr;
+    vkCmdBeginRenderPass(frame, &begin, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    vkCmdExecuteCommands(frame, 1u, &held_pass_.commands);
+    vkCmdEndRenderPass(frame);
+    held_pass_.commands = VK_NULL_HANDLE;
+    open_pass_mark_ = kNoPassMark;
+    current_pass_ = at_end;
+    gpu_pass(current_pass_);
+}
+
+VkCommandBuffer RendererVk::take_record_commands() {
+    constexpr unsigned kMaxRecordBuffers = 256u;
+    std::vector<RecordCommands>& list = record_commands_[frame_slot_];
+    if (record_used_[frame_slot_] >= kMaxRecordBuffers) {
+        return VK_NULL_HANDLE;
+    }
+    const VkDevice device = vk::Context::get().device();
+    while (list.size() <= record_used_[frame_slot_]) {
+        RecordCommands made;
+        VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        pool_info.queueFamilyIndex = vk::Context::get().queue_family();
+        vk::check(vkCreateCommandPool(device, &pool_info, nullptr, &made.pool), "vkCreateCommandPool (held pass)");
+        VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        allocate.commandPool = made.pool;
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+        allocate.commandBufferCount = 1u;
+        const VkResult result = vkAllocateCommandBuffers(device, &allocate, &made.commands);
+        if (result != VK_SUCCESS) {
+            vkDestroyCommandPool(device, made.pool, nullptr);
+            vk::check(result, "vkAllocateCommandBuffers (held pass)");
+        }
+        list.push_back(made);
+    }
+    return list[record_used_[frame_slot_]++].commands;
+}
+
+void RendererVk::set_scene_depth_needed(bool needed, bool dies) {
+    if (needed && scene_pass_open_ && pass_depth_unstored_) {
+        end_scene_pass("depth needed again");
+    }
+    scene_depth_needed_ = needed;
+    scene_depth_dies_ = dies;
+}
+
+bool RendererVk::defer_scene_depth_clear(std::uint32_t clear_rgba) {
+    // The plain scene set only: the output, wide and 2D-layer sets trade places with it before the next list reads it.
+    if (target_pass_active_ || output_scene_active_ || wide_live_ || layer2d_live_ || !scene_.depth) {
+        return false;
+    }
+    depth_clear_held_ = true;
+    depth_clear_held_rgba_ = clear_rgba;
+    // As clear_scene would make it: the depth-clearing draw keeps the stencil, vkCmdClearAttachments clears it.
+    depth_clear_held_kind_ = scene_utility_pipeline(SceneUtility::ClearDepth) != VK_NULL_HANDLE ? 1u : 2u;
+    depth_clear_held_image_ = scene_.depth.get();
+    return true;
+}
+
+void RendererVk::settle_scene_depth() {
+    if (!depth_clear_held_ || target_pass_active_ || depth_clear_held_image_ != static_cast<const void*>(scene_.depth.get())) {
+        return;
+    }
+    if (!scene_pass_open_) {
+        begin_scene_pass_with(0u, nullptr, false, "settle_scene_depth");  // opens with the held clear
+        return;
+    }
+    depth_clear_held_ = false;
+    clear_scene(depth_clear_held_rgba_, false, false, true, 0u, 0u, 0u, 0u, 0u);
 }
 
 void RendererVk::reset_draw_bindings() noexcept {
@@ -1410,8 +1558,8 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
             return;
         }
     }
-    const VkCommandBuffer commands = commands_;
     end_scene_pass();
+    const VkCommandBuffer commands = commands_;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = color_pass_;
     begin.framebuffer = framebuffer_for(*fg_hudless_display_);
