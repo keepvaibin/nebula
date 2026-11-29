@@ -25,6 +25,7 @@ The lane before the main gate (icarus.Lane.precheck, landing.Landing):
   a_proof_is_not_made_twice           a tree already proved whole is not run again
   a_planted_branch_never_pushed       the lane pushes only to its own ref of the mirror
   the_default_is_off_in_a_self_test   no lane for a queue of its own or under NEBULA_SELF_TEST
+  the_first_error_line                a sanitizer's report before ctest's line; no test number, seconds, process number or address
 Exit 0 when every case holds.
 """
 import argparse
@@ -41,6 +42,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import gate  # noqa: E402
 import icarus  # noqa: E402
+import icarus_remote  # noqa: E402
 import landing  # noqa: E402
 import scope  # noqa: E402
 
@@ -307,6 +309,25 @@ class TheLane(unittest.TestCase):
                 os.environ.pop(k, None)
                 if v is not None:
                     os.environ[k] = v
+
+
+class TheFirstError(unittest.TestCase):
+    """The line a failed step is named by: the same for the same fault whatever the run, a sanitizer's report before ctest's line."""
+
+    def test_the_report_before_ctests_line(self):
+        log = ("10/85 Test #10: galaxy_work_cpu_tests ..................Subprocess aborted***Exception:   0.01 sec\n"
+               "=================\n"
+               "==2341==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x7a983c7e0020 at pc 0x57cdc9aa58b5\n")
+        self.assertEqual(icarus_remote.first_error(log),
+                         "ERROR: AddressSanitizer: heap-buffer-overflow on address 0x.. at pc 0x..")
+
+    def test_a_ctest_line_without_its_numbers(self):
+        for number, seconds in (("10", "0.01"), ("57", "2.50")):
+            log = "%s/85 Test #%s: galaxy_x_tests ......***Failed   %s sec\n" % (number, number, seconds)
+            self.assertEqual(icarus_remote.first_error(log), "galaxy_x_tests ......***Failed")
+
+    def test_a_compiler_line(self):
+        self.assertEqual(icarus_remote.first_error("ok\n/root/a.cpp:3:2: error: planted\n"), "/root/a.cpp:3:2: error: planted")
 
 
 class TheLandingAsks(unittest.TestCase):

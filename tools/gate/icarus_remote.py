@@ -35,18 +35,22 @@ DISTRIBUTION = "Ubuntu-24.04"
 LINUX_TREE = "/root/nebula"
 LIMITS = {"build/windows": 2400, "unit/windows": 900, "unit/game": 600, "linux/plain": 1500, "linux/asan": 1800, "linux/thread": 1800}
 POWERSHELL = ("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")
-FIRST_ERROR = re.compile(r"error C\d|error LNK|: error:|: fatal error|\berror: |ERROR: \w+Sanitizer|WARNING: ThreadSanitizer|runtime error:|"
-                         r"\*\*\*Failed|\*\*\*Exception|\*\*\*Timeout|CMake Error")
+SANITIZER_REPORT = re.compile(r"ERROR: \w+Sanitizer|WARNING: ThreadSanitizer|runtime error:")
+FIRST_ERROR = re.compile(r"error C\d|error LNK|: error:|: fatal error|\berror: |\*\*\*Failed|\*\*\*Exception|\*\*\*Timeout|CMake Error")
 
 
 def first_error(text):
-    """The first line of a log that says what failed, without what changes from run to run (a test's seconds, a process's number)."""
-    for line in text.splitlines():
-        if FIRST_ERROR.search(line) and not line.startswith("sccache: error"):
-            line = re.sub(r"==\d+==", "", line)
-            line = re.sub(r"\s+\d+(\.\d+)? sec\b", "", line)
-            line = re.sub(r"\b0x[0-9a-f]{6,}\b", "0x..", line)
-            return " ".join(line.split())[:200]
+    """The line of a log that says what failed: a sanitizer's first report, else the first compiler's or test's line; without what
+    changes from run to run (a test's number and seconds, a process's number, addresses)."""
+    lines = text.splitlines()
+    for pattern in (SANITIZER_REPORT, FIRST_ERROR):
+        for line in lines:
+            if pattern.search(line) and not line.startswith("sccache: error"):
+                line = re.sub(r"==\d+==", "", line)
+                line = re.sub(r"^\s*\d+/\d+ Test\s+#\d+: ", "", line)
+                line = re.sub(r"\s+\d+(\.\d+)? sec\b", "", line)
+                line = re.sub(r"\b0x[0-9a-f]{6,}\b", "0x..", line)
+                return " ".join(line.split())[:200].rstrip(" :")
     return ""
 
 
