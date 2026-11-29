@@ -1003,6 +1003,27 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         }
         tiles.pNext = nullptr;
     }
+    // --diagnostics gpu-passes (G10.11): the GPU's own counters the driver offers through VK_KHR_performance_query, named
+    // once ([vk-counters]), so a split of the GPU's time by unit (vertex, binning, low-resolution depth, fetch) knows what it
+    // can read. Only listed: no counter is enabled or read.
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
+        if (!has_device_extension(physical_, VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME) ||
+            vkEnumeratePhysicalDeviceQueueFamilyPerformanceQueryCountersKHR == nullptr) {
+            std::fprintf(stderr, "[vk-counters] VK_KHR_performance_query not offered\n");
+        } else {
+            std::uint32_t count = 0u;
+            vkEnumeratePhysicalDeviceQueueFamilyPerformanceQueryCountersKHR(physical_, queue_family_, &count, nullptr, nullptr);
+            std::vector<VkPerformanceCounterKHR> counters(count, VkPerformanceCounterKHR{VK_STRUCTURE_TYPE_PERFORMANCE_COUNTER_KHR});
+            std::vector<VkPerformanceCounterDescriptionKHR> names(
+                count, VkPerformanceCounterDescriptionKHR{VK_STRUCTURE_TYPE_PERFORMANCE_COUNTER_DESCRIPTION_KHR});
+            vkEnumeratePhysicalDeviceQueueFamilyPerformanceQueryCountersKHR(physical_, queue_family_, &count, counters.data(),
+                                                                             names.data());
+            std::fprintf(stderr, "[vk-counters] %u counters on the graphics queue\n", count);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::fprintf(stderr, "[vk-counters] %u %s / %s\n", i, names[i].category, names[i].name);
+            }
+        }
+    }
     // A present mode per present (the surface side was enabled on the instance): swapchain maintenance 1 and its feature.
     VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swap_maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
     if (surface_maintenance_) {

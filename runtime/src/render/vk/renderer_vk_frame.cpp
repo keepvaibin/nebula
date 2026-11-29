@@ -495,7 +495,9 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
         begin.clearValueCount = aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
+    next_mark_label_ = caller;
     open_pass_mark_ = gpu_pass_mark(current_pass_, true);
+    next_mark_label_ = nullptr;
     vkCmdBeginRenderPass(commands, &begin,
                          secondary ? VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS : VK_SUBPASS_CONTENTS_INLINE);
     scene_pass_open_ = true;
