@@ -21,7 +21,7 @@ const SEQ_VERSION: u32 = 4;
 const BANK_MAGIC: &[u8; 4] = b"NBNK";
 const BANK_VERSION: u32 = 1;
 const WAVE_BANK_MAGIC: &[u8; 4] = b"NWBK";
-const WAVE_BANK_VERSION: u32 = 2;
+const WAVE_BANK_VERSION: u32 = 3;
 const ARCHIVE_MAGIC: &[u8; 4] = b"NSND";
 const ARCHIVE_VERSION: u32 = 2;
 const ME_MAGIC: &[u8; 4] = b"NMES";
@@ -1402,6 +1402,7 @@ fn wave_bank_file(b: &[u8], base: usize, number: u32, layout: &BTreeMap<String, 
             put32(&mut waves, be32(b, wave + 0x14)?);
             put32(&mut waves, be32(b, wave + 0x18)?);
             put32(&mut waves, be32(b, wave + 0x1C)?);
+            put32(&mut waves, g as u32);
             ids = ids.max(id + 1);
         }
         wave_count += count as u32;

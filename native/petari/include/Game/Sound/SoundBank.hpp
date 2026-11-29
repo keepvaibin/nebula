@@ -17,11 +17,20 @@ struct InstParams {
 };
 
 // A wave bank's waves by id and the groups that hold them. A group is live while its file is mapped; a wave id belongs to the
-// last group made live that holds it.
+// last group made live that holds it, and when that one goes, to the highest live group that does.
 class WaveBank {
 public:
-    // `pCurrent` (mIdCount s32), `pLive` (mGroupCount u32) and `pData` (mGroupCount pointers): the caller's memory.
-    bool setup(const WaveBankFile* pFile, u32 size, s32* pCurrent, u32* pLive, const u8** pData, u32* pDataBytes);
+    // The caller's memory: for each id (mIdCount) its wave now and the last of its waves; for each wave (mWaveCount) the
+    // wave of its id before it; for each group (mGroupCount) whether it is live, its data and the data's size.
+    struct Memory {
+        s32* mCurrent;
+        s32* mHolder;
+        s32* mNextHolder;
+        u32* mLive;
+        const u8** mData;
+        u32* mDataBytes;
+    };
+    bool setup(const WaveBankFile* pFile, u32 size, const Memory& rMemory);
     void activate(u32 group, const u8* pData, u32 bytes);
     void deactivate(u32 group);
     u32 groupCount() const {
@@ -34,11 +43,15 @@ public:
     const WaveEntry* find(u32 id, const u32** ppLive, const u8** ppWave, const u8** ppEnd) const;
 
 private:
+    s32 liveHolder(u32 id) const;
+
     const WaveBankFile* mFile = nullptr;
     const WaveGroup* mGroups = nullptr;
     const WaveEntry* mWaves = nullptr;
     const char* mNames = nullptr;
     s32* mCurrent = nullptr;
+    s32* mHolder = nullptr;
+    s32* mNextHolder = nullptr;
     u32* mLive = nullptr;
     const u8** mData = nullptr;
     u32* mDataBytes = nullptr;
