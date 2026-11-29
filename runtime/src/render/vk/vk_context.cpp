@@ -658,6 +658,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     bc_textures_ = available.textureCompressionBC == VK_TRUE;
     astc_textures_ = available.textureCompressionASTC_LDR == VK_TRUE;
     pipeline_statistics_ = available.pipelineStatisticsQuery == VK_TRUE;
+    // A secondary command buffer run while the frame's statistics query is open (RendererVk's held scene pass).
+    enabled.inheritedQueries = available.inheritedQueries;
+    inherited_queries_ = available.inheritedQueries == VK_TRUE;
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};

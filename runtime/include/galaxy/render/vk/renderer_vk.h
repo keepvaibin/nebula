@@ -341,9 +341,17 @@ public:
     // would end at begin_motion_scene for a transfer clear of the motion targets and the motion pass load them all again.
     // False when the scene will not run temporal here (clear_scene clears).
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t clear_rgba);
-    // The walk's late depth clear (plan_late_depth_clears) is cleared where it stands: nothing holds the scene pass open
-    // past it (the held depth probes went with S0.2.6).
-    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t) noexcept { return false; }
+    // The walk's late depth clear (plan_late_depth_clears) is held back: the next scene pass that keeps the depth opens with
+    // it (its load a clear, which a tiled GPU makes in tile memory), or settle_scene_depth makes it before a read.
+    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t clear_rgba);
+    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return true; }
+    // plan_scene_depth's flags for the pass being walked: whether the frame's depth and stencil are needed after it, and
+    // whether they stop being needed later in the list. A scene pass open then is recorded in a secondary command buffer
+    // and begun as it ends, its depth stored only when still needed (the frame's last pass, after the HUD's late clear).
+    // A pass opened with its depth unstored ends where the depth is needed again (a whole clear made in place opens the
+    // next one).
+    void set_scene_depth_needed(bool needed, bool dies);
+    void settle_scene_depth();
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
@@ -472,6 +480,39 @@ private:
     };
     std::array<std::vector<RecordCommands>, kFramesInFlight> record_commands_;
     std::array<unsigned, kFramesInFlight> record_used_{};
+    // The frame's statistics query (--diagnostics gpu-passes): vertex, clipped primitives, fragment, compute.
+    static constexpr VkQueryPipelineStatisticFlags kStatsQueryFlags =
+        VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |
+        VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
+    // One more of the slot's secondary command buffers (record_commands_), or none past kMaxRecordBuffers.
+    [[nodiscard]] VkCommandBuffer take_record_commands();
+    // The held scene pass (set_scene_depth_needed): recorded in `commands`, begun with `begin` as it ends.
+    struct HeldPass {
+        bool open = false;
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        VkRenderPass pass = VK_NULL_HANDLE;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkRect2D area{};
+        std::array<VkClearValue, 3> values{};
+        std::uint32_t value_count = 0u;
+        const char* caller = nullptr;
+        GpuPass mark = GpuPass::Count;  // the pass its opening timestamp names
+    } held_pass_;
+    void end_held_pass();
+    bool scene_depth_needed_ = true;
+    bool scene_depth_dies_ = false;
+    bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth unstored
+    // A late depth clear held back (defer_scene_depth_clear) for the scene set's depth image it was asked of.
+    bool depth_clear_held_ = false;
+    std::uint32_t depth_clear_held_rgba_ = 0u;
+    unsigned depth_clear_held_kind_ = 1u;  // depth_clear_passes' index + 1: 1 the stencil kept, 2 the stencil cleared too
+    const void* depth_clear_held_image_ = nullptr;
+    // Each scene pass's twin that leaves the depth unstored (its stencil stored): compatible, the same loads.
+    std::unordered_map<VkRenderPass, VkRenderPass> depth_unstored_;
+    [[nodiscard]] VkRenderPass depth_unstored(VkRenderPass pass) const noexcept {
+        const auto found = depth_unstored_.find(pass);
+        return found != depth_unstored_.end() ? found->second : pass;
+    }
     unsigned record_base_ = 0u;
     std::vector<std::uint8_t> record_aux_;
     std::uint8_t record_variant_ = 0u;

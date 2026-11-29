@@ -191,6 +191,7 @@ struct ListData {
     bool targets_planned = false;
     std::vector<EarlyTargets> early_targets;
     std::vector<std::uint32_t> late_depth_clears;
+    std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_scene_depth)
 
     // Read once from the list.
     bool scanned = false;

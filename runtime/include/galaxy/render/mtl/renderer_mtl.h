@@ -245,6 +245,11 @@ public:
     // The walk's late depth clear (plan_late_depth_clears) is cleared where it stands: nothing holds the scene pass open
     // past it (the held depth probes went with S0.2.6).
     [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t) noexcept { return false; }
+    // plan_scene_depth's flags: not followed yet (Metal can choose a store action as its encoder ends:
+    // MTLStoreActionUnknown, then setDepthStoreAction).
+    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return false; }
+    void set_scene_depth_needed(bool, bool) noexcept {}
+    void settle_scene_depth() noexcept {}
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.

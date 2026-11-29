@@ -158,6 +158,7 @@ public:
     [[nodiscard]] bool storage_extended_formats() const noexcept { return storage_extended_formats_; }
     // pipelineStatisticsQuery: --diagnostics gpu-passes' shader invocation counts.
     [[nodiscard]] bool pipeline_statistics() const noexcept { return pipeline_statistics_; }
+    [[nodiscard]] bool inherited_queries() const noexcept { return inherited_queries_; }
     [[nodiscard]] bool depth_clamp() const noexcept { return depth_clamp_; }
     // VK_EXT_depth_clip_enable: clamping without giving up clipping (D3D's rasterizer).
     [[nodiscard]] bool depth_clip_enable() const noexcept { return depth_clip_enable_; }
@@ -344,6 +345,7 @@ private:
     bool sampler_anisotropy_ = false;
     bool storage_extended_formats_ = false;
     bool pipeline_statistics_ = false;
+    bool inherited_queries_ = false;
     bool bc_textures_ = false;
     bool astc_textures_ = false;
     bool memory_budget_ = false;
