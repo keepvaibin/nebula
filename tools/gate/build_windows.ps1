@@ -32,6 +32,9 @@ param(
     # Sanitizers for the game modules (clang -fsanitize=...), e.g. address,undefined; empty for none.
     [string]$Sanitize = "",
     [switch]$Coverage,
+    # A file to write once the shader tools an Android build runs on this machine are built: they are then built before the rest of the
+    # MSVC build (gate.py starts the Android build beside this one when the file appears). Empty: no such step.
+    [string]$HostToolsReady = "",
     # The compiler cache in front of clang and cl (N-1049): one cache for every tree and build folder, keyed by the
     # paths as they are. Empty, or no such program: none.
     [string]$Sccache = "D:/NebulaWork/tools/sccache/sccache.exe",
@@ -158,6 +161,11 @@ if (-not (Test-Path "$msvc/build.ninja") -or -not (Test-Path "$msvc/CMakeCache.t
         "`"-DNEBULA_EXTRA_CMAKE=$Tree/tools/test_driver/test_driver.cmake`"") "$Root/msvc.configure.log"
 }
 if ((& $counting) -ne [bool]$Coverage) { "msvc: $msvc is not configured with NEBULA_COVERAGE=$([bool]$Coverage)"; exit 1 }
+if ($HostToolsReady) {
+    $before = $script:failed + $script:cacheOnly
+    Step "host tools" "`"$cmake`" --build `"$msvc`" -j $half --target galaxy_native_spirv galaxy_utility_spirv" "$Root/host-tools.log"
+    if ($script:failed + $script:cacheOnly -eq $before) { Set-Content -Path $HostToolsReady -Value "built" -Encoding ascii }
+}
 $msvcWatch = [Diagnostics.Stopwatch]::StartNew()
 $msvcRun = Start-Step "`"$cmake`" --build `"$msvc`" -j $half -- -k 0" "$Root/msvc.build.log"
 Finish-Step "game" $gameRun "$Root/game.build.log" $gameWatch "`"$cmake`" --build `"$game`" --target all -j $half -- -k 0"

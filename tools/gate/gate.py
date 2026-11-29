@@ -1022,7 +1022,7 @@ def build_failure(text):
     return total, ("%s: %s" % (step, said) if said else last_line(text))[:200]
 
 
-def build_windows(g, root=None, bin_dir=None, sanitize="", coverage=False):
+def build_windows(g, root=None, bin_dir=None, sanitize="", coverage=False, ready=None):
     """The game modules (clang) and every Windows program with the unit tests and the test extension (MSVC), into the
     build root; then the bin folder the harness runs. `sanitize`: the game modules with those sanitizers, `coverage`:
     counting the lines and functions they run, each in a build root and bin folder of its own."""
@@ -1036,7 +1036,8 @@ def build_windows(g, root=None, bin_dir=None, sanitize="", coverage=False):
         pak = ["-Pak", g.args.pak] if g.args.pak else []
         code = run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", HERE / "build_windows.ps1",
                     "-Tree", TREE, "-Root", root, "-Bin", bin_dir, *pak, "-Jobs", g.args.jobs, *seed]
-                   + (["-Sanitize", sanitize] if sanitize else []) + (["-Coverage"] if coverage else []), log)
+                   + (["-Sanitize", sanitize] if sanitize else []) + (["-Coverage"] if coverage else [])
+                   + (["-HostToolsReady", ready] if ready else []), log)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         fails = [l for l in text.splitlines() if l.startswith("FAILED:")]
         cache_again(g, text, "build/windows-asan" if sanitize else "build/windows-coverage" if coverage else "build/windows")
@@ -2355,6 +2356,58 @@ def build_android(g):
             return False, last_line(text)
         return True, "%s (%.1f MB); JVM tests %d of %d" % (apk, apk.stat().st_size / 1e6, counts[0], counts[0])
     return fn
+
+
+class EarlyAndroid:
+    """build/android beside build/windows (mend M-033, the owner's order of 11-29). The Android build runs the shader tools of this
+    run's Windows build: it starts when that build has written `mark` (they are built), or when it has ended and passed. A
+    Windows build that fails before the mark starts none. `check` is the row's function: it gives the early build's result once;
+    a second run of the check (the tests' second run) builds again."""
+
+    def __init__(self, g, build=None, poll=1.0):
+        self.mark = pathlib.Path(g.args.build_root) / "host-tools.ready"
+        self.mark.parent.mkdir(parents=True, exist_ok=True)
+        self.mark.unlink(missing_ok=True)
+        self.log = g.work / "build-android-early.log"
+        self.build, self.poll = build or build_android(g), poll
+        self.over, self.passed = threading.Event(), False
+        self.out, self.error, self.seconds, self.taken = None, None, 0.0, False
+        self.thread = threading.Thread(target=self._go, name="android-early", daemon=True)
+        self.thread.start()
+
+    def _go(self):
+        while not self.mark.is_file():
+            if self.over.wait(self.poll) and not self.mark.is_file():
+                if self.passed:
+                    break
+                return
+        started = time.time()
+        try:
+            self.out = self.build(self.log)
+        except Exception as e:  # noqa: BLE001 - raised again in the check, which says it as the tool's
+            self.error = e
+        self.seconds = time.time() - started
+
+    def windows_over(self, passed):
+        """The Windows build has ended. When the run cannot go on (`passed` False) this waits for what has started."""
+        self.passed = passed
+        self.over.set()
+        if not passed:
+            self.thread.join()
+
+    def check(self, again):
+        def fn(log):
+            if self.taken:
+                return again(log)
+            self.taken = True
+            self.thread.join()
+            if self.error is not None:
+                raise self.error
+            if self.out is None:
+                return again(log)
+            shutil.copyfile(self.log, log)
+            return (self.out[0], "%s; built beside the Windows build, %d s" % (self.out[1], self.seconds)) + tuple(self.out[2:])
+        return fn
 
 
 def device_step(g, step):
@@ -3865,11 +3918,23 @@ def build_part(g):
     g.check("repo/scripts", parse_scripts(g))
     g.check("repo/code", repo_code(g))
     g.check("repo/strictness", repo_strictness(g))
-    if not g.args.no_build and g.check("build/windows", build_windows(g)) is False:
-        return False
+    early = None
+    if not (g.args.no_build or g.dry) and g.args.mode not in ("quick", "long") and g.wanted("build/android"):
+        early = g.early_android = EarlyAndroid(g)
+    if not g.args.no_build:
+        built = False
+        try:
+            built = g.check("build/windows", build_windows(g, ready=early.mark if early else None)) is not False
+        finally:
+            if early:
+                early.windows_over(built)
+        if not built:
+            return False
     # The game data by key, found or made with this build's importer (a disc's data under the tree's own importer is another
     # key, so a change of the importer is played on the data it makes). Nothing that runs the game can run without it.
     if not g.args.pak and g.check("data/RMGE01", data_check(g, US_DISC), ("build/windows",)) is False:
+        if early:
+            early.thread.join()      # nothing of this run goes on after it ends
         return False
     # The other discs' data at a landing's level too (mend M-017): its engine tests name those discs. Their tours stay the main
     # level's; a landing whose groups hold no engine test leaves these checks out (tools/gate/scope.py).
@@ -4211,7 +4276,9 @@ def android_lane(g, stops, pc_tail=True):
             if not pc_tail:
                 g.tablet_screen = read_tablet_screen(g)
                 g.tablet_screen_read.set()
-            g.android_built = g.args.no_build or g.check("build/android", build_android(g)) is not False
+            early = getattr(g, "early_android", None)
+            build = early.check(build_android(g)) if early else build_android(g)
+            g.android_built = g.args.no_build or g.check("build/android", build) is not False
             if not pc_tail:
                 g.android_over.set()
             measure_tablet(g)
