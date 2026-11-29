@@ -83,7 +83,7 @@ The earlier order put four things in places that would have forced work to be do
    G6.8 at 140). It does not go into a second beta: the owner (11-22): "just beta 1 so far", no second beta is
    planned.
 6. **Android pacing perfected (G10) stands directly after the surround steps, before G1.** The owner (11-25: "I will not accept 3 instead of two and just 99.8%") wants
-   the tablet's pacing perfected now, on weak devices too, ahead of other writing. G10 (fourteen steps, places 37 to 50) needs only G2.5, which has landed: it is its own
+   the tablet's pacing perfected now, on weak devices too, ahead of other writing. G10 (fifteen steps, places 37 to 51) needs only G2.5, which has landed: it is its own
    package because G2's file order would make it wait for G2.6 to G2.9, and G2.8 needs 55 renderer steps. Its first step puts the pacing measures into the gate and its
    second makes the platform's own account of every late picture the measure, so each later step is judged by named causes, not by the game's own figure.
 
@@ -238,15 +238,15 @@ N-1084, P-034, P-042, P-078, P-163, P-274, P-311 to P-318, P-019, P-281, P-363, 
 - For a player: even frame pacing at every refresh rate, less delay between a step and its picture, one governor
   that lowers resolution before it drops pictures, a pointer that moves at the display's rate.
 - Design: FRAME-MODEL 2.16, nine landings. Landings 1 to 5 (the tablet's pacing, orders 23 to 34; landing 3 is eight steps since 11-24) stand directly
-  after R1 and R2, before G1 and the surround steps; landings 6 and 7 stand at 56 and 57, after G1 (G10, places 37 to 50, is the Android pacing package that stands between G6.7 and G1). Landing 8 comes
+  after R1 and R2, before G1 and the surround steps; landings 6 and 7 stand at 56 and 57, after G1 (G10, places 37 to 51, is the Android pacing package that stands between G6.7 and G1). Landing 8 comes
   with R5 and R7 landing 2. Landing 9 (the default stays 60, the owner 11-22; the settings show only where they act)
   is the last, after the measures hold.
 
 **G10 Android pacing perfected.** Rows: P-334, P-335 (the tablet's timeline events and its refresh reading; both closed at G10.2).
-- Thirteen steps at places 37 to 49, after G6.7 and before G1: the pacing measures in the gate (G10.1), FrameTimeline and SurfaceFlinger
+- Fifteen steps at places 37 to 51, after G6.7 and before G1: the pacing measures in the gate (G10.1), FrameTimeline and SurfaceFlinger
   attribution with a baseline report (G10.2), the first trace, row 1's method and the stored baseline, measured on the tablet (G10.2m), what the platform offers, logged (G10.3), the performance hint's target by A/B (G10.4), G10.3's tablet proofs, the classification of the late share, the baseline rows and the A/B itself, measured on the tablet (G10.4m),
   the depth rule from ready time (G10.5), an arbiter that acts before a miss (G10.6), image count and queue bound where buffer stuffing
-  shows (G10.7), the frame-rate vote at 60 Hz (G10.8), Game Mode and sustained performance (G10.9), the one tablet session for G10.5 to G10.9 that traces the display stall to a named cause (G10.5m) and the acceptance matrix (G10.10).
+  shows (G10.7), the frame-rate vote at 60 Hz (G10.8), Game Mode and sustained performance (G10.9), the one tablet session for G10.5 to G10.9 that traces the display stall to a named cause (G10.5m), two refreshes at 60 Hz in play after loads (G10.11), no jumps at 120 Hz with the first miss of each stuffing chain given a cause (G10.12) and the acceptance matrix (G10.10).
 - For a player: two refreshes from step to screen at 60 Hz in every frame, no late picture the game causes at 120 or 60 Hz, detail lowered
   before a picture is late. No 30 Hz vote: a rate is the owner's choice and nothing switches by itself.
 - Design: the research and decisions of brief AB (`PLAN-2026-11-20/briefs/AB-research-android-pacing.md`, `AB-decisions.md`), held in each card; it needs G2.5 only.
@@ -307,7 +307,7 @@ onto the result. (not used: one agent does every step)
 | File | Lane R | Lane G | Who goes first |
 | --- | --- | --- | --- |
 | The four renderers' frame and present code | R1, R2.1, R2.2, R7 | G2 landings 1 to 5 | R1 and R2 (orders 14 to 22), then G2 landings 1 to 5 (23 to 34), then R7 |
-| `render_core.cpp` | R1.2, R3, R7 | S0.2, G2, G10 | S0.2, then R1.2 (15), then G2 (23 to 34), G10 (37 to 50: the fault switch in G10.1 and the arbiter in G10.6), G2.6 and G2.7 (56, 57), then R3, R7 |
+| `render_core.cpp` | R1.2, R3, R7 | S0.2, G2, G10 | S0.2, then R1.2 (15), then G2 (23 to 34), G10 (37 to 51: the fault switch in G10.1 and the arbiter in G10.6), G2.6 and G2.7 (56, 57), then R3, R7 |
 | `Model.cpp` | R1, R5 | G3 landing 4 | R5 |
 | `FrameList.cpp`, `nebula_frame_list.h` | R3.2, R4, R4v.1, R5.1, R6.1, R7.1 | G2 landings 6 and 7, G3 landing 6 | G2.6 and G2.7 (56, 57) first; different parts; whoever lands second moves |
 | `host_main.cpp` | R7 landing 7 | G2 landings 1 and 3, G6.7, G10.2 (the step loop's timeline events) and G10.4 (the hint's calls), G1.1 and G1.4, G3 landing 7 | G, in the order of `steps.tsv` (23, 25 to 32, 36, 38, 41, 51, 54, 104), then R7.7 (121) |
