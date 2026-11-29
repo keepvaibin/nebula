@@ -3,6 +3,8 @@
 // The times of the load measurements (--diagnostics scene-loads).
 namespace NebulaLoadTrace {
     // Measurements of scene construction, without changing its ordering.
+    // A phase of 1 ms or more is logged with what it spent on files and registration (NebulaLoadCost): the pages the
+    // system read from the drive, the time in model, mesh and image registration, and the files loaded and their size.
     class Scope {
     public:
         explicit Scope(const char* name);
@@ -10,6 +12,11 @@ namespace NebulaLoadTrace {
     private:
         const char* mName;
         unsigned long long mStart;
+        unsigned long long mPageReads;
+        unsigned long long mRegisterNs;
+        unsigned long long mBytes;
+        unsigned int mRegisters;
+        unsigned int mFiles;
     };
     template<class F> void measure(const char* name, F&& work) { Scope span(name); work(); }
     void frame();

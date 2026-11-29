@@ -6,6 +6,7 @@
 
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/GameAssets.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
@@ -38,11 +39,36 @@ namespace {
 }  // namespace
 
 namespace NebulaLoadTrace {
-    Scope::Scope(const char* name) : mName(name), mStart(enabled() ? nebula_host()->clock_ns(nebula_host()->user) : 0) {}
+    Scope::Scope(const char* name)
+        : mName(name), mStart(0), mPageReads(0), mRegisterNs(0), mBytes(0), mRegisters(0), mFiles(0) {
+        if (!enabled()) return;
+        const NebulaHostServices* const host = nebula_host();
+        NebulaLoadCost cost = {};
+        host->load_cost(host->user, &cost);
+        u32 files = 0;
+        u64 bytes = 0;
+        GameAssets::loadCounts(&files, &bytes);
+        mPageReads = cost.page_reads;
+        mRegisterNs = cost.register_ns;
+        mRegisters = cost.registers;
+        mFiles = files;
+        mBytes = bytes;
+        mStart = host->clock_ns(host->user);
+    }
     Scope::~Scope() {
         if (!mStart) return;
-        const auto elapsed = nebula_host()->clock_ns(nebula_host()->user) - mStart;
-        if (elapsed >= 1000000ull) nebula_log("load-phase: %s %.3f ms\n", mName, elapsed / 1000000.0);
+        const NebulaHostServices* const host = nebula_host();
+        const auto elapsed = host->clock_ns(host->user) - mStart;
+        if (elapsed < 1000000ull) return;
+        NebulaLoadCost cost = {};
+        host->load_cost(host->user, &cost);
+        u32 files = 0;
+        u64 bytes = 0;
+        GameAssets::loadCounts(&files, &bytes);
+        nebula_log("load-phase: %s %.3f ms, page reads %llu, registering %.3f ms (%u), files %u (%.2f MB)\n", mName,
+                   elapsed / 1000000.0, static_cast< unsigned long long >(cost.page_reads - mPageReads),
+                   (cost.register_ns - mRegisterNs) / 1000000.0, cost.registers - mRegisters, files - mFiles,
+                   (bytes - mBytes) / (1024.0 * 1024.0));
     }
     void frame() {
         if (enabled() && (MR::isPressedJump(0) || MR::isPressedFire(0))) {
