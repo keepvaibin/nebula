@@ -514,8 +514,9 @@ void Context::shutdown() noexcept {
     ring_arena_.clear();
     ring_arena_.shrink_to_fit();
     dynamic_scratch_ = {};
-    dynamic_scratch_bytes_ = {};
     copy_scratch_ = {};
+    dynamic_next_ = {};
+    copy_next_ = {};
     upload_scratch_ = {};
     upload_scratch_bytes_ = {};
     ring_bytes_ = 0u;
@@ -1110,7 +1111,7 @@ Context::ConstantPlace Context::put_constants(const void* data, std::size_t byte
     return place;
 }
 
-ID3D11Buffer* Context::dynamic_scratch(unsigned index, std::size_t bytes) noexcept {
+Context::ScratchEntry* Context::dynamic_scratch(unsigned index, std::size_t bytes) noexcept {
     if (index >= kScratchSlots || bytes == 0u || bytes > 65536u) {
         return nullptr;
     }
@@ -1118,7 +1119,9 @@ ID3D11Buffer* Context::dynamic_scratch(unsigned index, std::size_t bytes) noexce
     while (want < bytes) {
         want <<= 1u;
     }
-    if (dynamic_scratch_[index] == nullptr || dynamic_scratch_bytes_[index] < want) {
+    ScratchEntry& entry = dynamic_scratch_[index][dynamic_next_[index]];
+    dynamic_next_[index] = (dynamic_next_[index] + 1u) % kScratchPool;
+    if (entry.buffer == nullptr || entry.bytes < want) {
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = static_cast<UINT>(want);
         desc.Usage = D3D11_USAGE_DEFAULT;  // written by UpdateSubresource (fill_scratch), never mapped
@@ -1127,17 +1130,19 @@ ID3D11Buffer* Context::dynamic_scratch(unsigned index, std::size_t bytes) noexce
         if (FAILED(device_->CreateBuffer(&desc, nullptr, &made))) {
             return nullptr;
         }
-        dynamic_scratch_[index] = std::move(made);
-        dynamic_scratch_bytes_[index] = want;
+        entry.buffer = std::move(made);
+        entry.bytes = want;
     }
-    return dynamic_scratch_[index].Get();
+    return &entry;
 }
 
 ID3D11Buffer* Context::copy_scratch(unsigned index) noexcept {
     if (index >= kScratchSlots) {
         return nullptr;
     }
-    if (copy_scratch_[index] == nullptr) {
+    ComPtr<ID3D11Buffer>& entry = copy_scratch_[index][copy_next_[index]];
+    copy_next_[index] = (copy_next_[index] + 1u) % kScratchPool;
+    if (entry == nullptr) {
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = kMostBoundConstants * 16u;
         desc.Usage = D3D11_USAGE_DEFAULT;
@@ -1146,9 +1151,9 @@ ID3D11Buffer* Context::copy_scratch(unsigned index) noexcept {
         if (FAILED(device_->CreateBuffer(&desc, nullptr, &made))) {
             return nullptr;
         }
-        copy_scratch_[index] = std::move(made);
+        entry = std::move(made);
     }
-    return copy_scratch_[index].Get();
+    return entry.Get();
 }
 
 void Context::bind_scratch(unsigned stages, UINT slot, ID3D11Buffer* buffer) noexcept {
@@ -1182,14 +1187,14 @@ void Context::bind_place(unsigned stages, UINT slot, const ConstantPlace& place)
         return;
     }
     const std::size_t bytes = static_cast<std::size_t>(std::min<UINT>(place.count, 4096u)) * 16u;
-    ID3D11Buffer* const scratch = dynamic_scratch(slot, bytes);
+    ScratchEntry* const scratch = dynamic_scratch(slot, bytes);
     if (scratch == nullptr) {
         ++diag.place_failures;
         bind_scratch(stages, slot, nullptr);
         return;
     }
-    fill_scratch(immediate_.Get(), scratch, dynamic_scratch_bytes_[slot], ring_arena_.data(), ring_arena_.size(), place.first);
-    bind_scratch(stages, slot, scratch);
+    fill_scratch(immediate_.Get(), scratch->buffer.Get(), scratch->bytes, ring_arena_.data(), ring_arena_.size(), place.first);
+    bind_scratch(stages, slot, scratch->buffer.Get());
 }
 
 void Context::bind_compute_place(const ConstantPlace& place, bool clear_after) noexcept {
@@ -1207,12 +1212,13 @@ void Context::bind_compute_place(const ConstantPlace& place, bool clear_after) n
         return;
     }
     const std::size_t bytes = static_cast<std::size_t>(std::min<UINT>(place.count, 4096u)) * 16u;
-    ID3D11Buffer* const scratch = dynamic_scratch(kComputeScratch, bytes);
+    ScratchEntry* const scratch = dynamic_scratch(kComputeScratch, bytes);
     if (scratch == nullptr) {
         return;
     }
-    fill_scratch(immediate_.Get(), scratch, dynamic_scratch_bytes_[kComputeScratch], ring_arena_.data(), ring_arena_.size(), place.first);
-    immediate_->CSSetConstantBuffers(0u, 1u, &scratch);
+    fill_scratch(immediate_.Get(), scratch->buffer.Get(), scratch->bytes, ring_arena_.data(), ring_arena_.size(), place.first);
+    ID3D11Buffer* const compute_buffer = scratch->buffer.Get();
+    immediate_->CSSetConstantBuffers(0u, 1u, &compute_buffer);
 }
 
 void Context::bind_buffer_window(unsigned stages, UINT slot, ID3D11Buffer* source, UINT first, UINT count) noexcept {

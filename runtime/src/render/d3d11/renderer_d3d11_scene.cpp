@@ -300,6 +300,17 @@ void RendererD3D11::bind_scene() {
 // 0), a rectangle of it by the depth clear's draw (stencil 0 too). Into the multisampled targets with MSAA.
 void RendererD3D11::clear_scene(std::uint32_t clear_rgba, bool color_enable, bool alpha_enable, bool depth_enable,
                                 unsigned rect_x, unsigned rect_y, unsigned rect_w, unsigned rect_h, std::uint8_t pixel_format) {
+    {
+        // NEBULA_D3D11_TRACE_DRAWS: the scene clears, the first 300.
+        static const bool trace = d3d11::env_flag("NEBULA_D3D11_TRACE_DRAWS");
+        static int traced = 0;
+        if (trace && traced++ < 300) {
+            std::cout << "[trace] clear_scene rgba=0x" << std::hex << clear_rgba << std::dec << " color " << (color_enable ? 1 : 0) << " alpha "
+                      << (alpha_enable ? 1 : 0) << " depth " << (depth_enable ? 1 : 0) << " rect " << rect_x << ',' << rect_y << ' ' << rect_w
+                      << 'x' << rect_h << " format " << static_cast<unsigned>(pixel_format) << " target "
+                      << (scene_.color ? scene_.color->width : 0u) << 'x' << (scene_.color ? scene_.color->height : 0u) << '\n';
+        }
+    }
     if (!scene_.color) {
         return;
     }
@@ -947,6 +958,14 @@ void RendererD3D11::record_scene_ao() {
 // The game's bloom on the scene target's single-sample colour (MSAA resolves it first); the composite lands on every
 // sample of a multisampled scene target (renderer_d3d12.cpp game_bloom).
 void RendererD3D11::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b) {
+    {
+        static const bool trace = d3d11::env_flag("NEBULA_D3D11_TRACE_DRAWS");
+        static int traced = 0;
+        if (trace && traced++ < 300) {
+            std::cout << "[trace] game_bloom kind " << kind << " a=0x" << std::hex << a << " b=0x" << b << std::dec << " ready "
+                      << (bloom_.ready() ? 1 : 0) << " scene " << (scene_.color ? 1 : 0) << '\n';
+        }
+    }
     if (!bloom_.ready() || !scene_.color) {
         return;
     }

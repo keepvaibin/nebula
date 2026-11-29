@@ -280,7 +280,15 @@ private:
     // kMostBoundConstants constants that bind_buffer_window copies into.
     static constexpr unsigned kScratchSlots = 5u;
     static constexpr unsigned kComputeScratch = 4u;
-    [[nodiscard]] ID3D11Buffer* dynamic_scratch(unsigned index, std::size_t bytes) noexcept;
+    // Each slot has a ring of kScratchPool buffers, and every binding takes the next one: a draw's constants are written into
+    // a buffer no draw still queued is reading, so the write never waits for the GPU (one buffer rewritten for every draw
+    // made each write wait for the draw before it).
+    static constexpr unsigned kScratchPool = 256u;
+    struct ScratchEntry {
+        ComPtr<ID3D11Buffer> buffer;
+        std::size_t bytes = 0u;
+    };
+    [[nodiscard]] ScratchEntry* dynamic_scratch(unsigned index, std::size_t bytes) noexcept;
     [[nodiscard]] ID3D11Buffer* copy_scratch(unsigned index) noexcept;
     void bind_scratch(unsigned stages, UINT slot, ID3D11Buffer* buffer) noexcept;
     // A DYNAMIC buffer of at least `bytes` that upload_written packs a buffer's written runs into and copies them out of.
@@ -307,9 +315,10 @@ private:
     std::vector<RingMark> ring_marks_;  // oldest first
     std::size_t ring_piece_at_ = 0u;    // the open piece (begin_constants to end_constants): its offset and size
     std::size_t ring_piece_bytes_ = 0u;
-    std::array<ComPtr<ID3D11Buffer>, kScratchSlots> dynamic_scratch_{};
-    std::array<std::size_t, kScratchSlots> dynamic_scratch_bytes_{};
-    std::array<ComPtr<ID3D11Buffer>, kScratchSlots> copy_scratch_{};
+    std::array<std::array<ScratchEntry, kScratchPool>, kScratchSlots> dynamic_scratch_{};
+    std::array<std::array<ComPtr<ID3D11Buffer>, kScratchPool>, kScratchSlots> copy_scratch_{};
+    std::array<unsigned, kScratchSlots> dynamic_next_{};
+    std::array<unsigned, kScratchSlots> copy_next_{};
 
     ComPtr<IDXGIFactory1> factory_;
     ComPtr<IDXGIAdapter1> adapter_;
