@@ -188,6 +188,9 @@ public:
     // Calibrated timestamps enabled (0 none, 1 VK_KHR_calibrated_timestamps, 2 VK_EXT_calibrated_timestamps): with present
     // timing, or for --diagnostics present-records (the GPU's start and end of each frame in the presents' clock).
     [[nodiscard]] int gpu_calibration() const noexcept { return gpu_calibration_; }
+    // --diagnostics gpu-passes on a device with VK_QCOM_tile_properties (G10.11's bin count): a framebuffer's tiles, logged
+    // once for each name and size as [vk-tiles]. Without the extension or the diagnostic, nothing.
+    void note_tiles(VkFramebuffer framebuffer, const char* what, std::uint32_t width, std::uint32_t height) const;
     // Present timing's presentAtAbsoluteTime, enabled: a present may ask the refresh it is shown at, where its surface
     // takes it (renderer_vk.cpp create_swapchain, present_swapchain_image).
     [[nodiscard]] bool present_at_time() const noexcept { return present_at_time_; }
@@ -350,6 +353,7 @@ private:
     bool present_wait_ = false;             // VK_KHR_present_wait and present_id, enabled
     bool present_timing_ = false;           // VK_EXT_present_timing, present_id2 and present_wait2, enabled
     int gpu_calibration_ = 0;               // calibrated timestamps enabled: 1 the KHR name, 2 the EXT name
+    bool tile_properties_ = false;          // VK_QCOM_tile_properties, enabled for --diagnostics gpu-passes
     bool present_at_time_ = false;          // present timing's presentAtAbsoluteTime feature, enabled
     bool surface_capabilities2_ = false;    // VK_KHR_get_surface_capabilities2 on the instance
     bool pipeline_libraries_ = false;       // VK_EXT_graphics_pipeline_library, enabled, fast linking

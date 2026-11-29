@@ -1286,6 +1286,7 @@ bool RendererVk::create_swapchain() {
         fb_info.layers = 1;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         vk::check(vkCreateFramebuffer(device, &fb_info, nullptr, &framebuffer), "swapchain framebuffer");
+        vk::Context::get().note_tiles(framebuffer, "swap chain", image_extent.width, image_extent.height);
         swapchain_.framebuffers.push_back(framebuffer);
         VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VkSemaphore rendered = VK_NULL_HANDLE;
