@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-29 01:50. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 01:57. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 53 of 159 (33%).
+Steps landed: 53 of 161 (33%).
 
 In work now: Nothing started.
 
@@ -17,7 +17,7 @@ In work now: Nothing started.
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
 | G6 | 2 | 8 |
-| G10 | 12 | 13 |
+| G10 | 12 | 15 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
 | R4 | 0 | 10 |
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (226)
+## Decisions (227)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -292,8 +292,9 @@ No tool was mended.
 - 2026-11-28 G10.5m: The picture arbiter judges at every rate: FrameSchedule::arbiter no longer returns before judging with no in-between pictures, and frame_alone counts a game frame presented alone (render thread time, the renderer's late presents) (because at 60 Hz, the weak devices' rate, the arbiter never ran (frames_ == 0) and RenderCore never drove the schedule, so dynamic resolution's budget and the game mode's ceiling never acted (G10.9 proof 1 failed at 60))
 - 2026-11-28 G10.5m: The mean refreshes' bound of the stored tablet baseline is the largest of its clean runs plus their range (frametimeline.FROM_MOST), the other rows' the median plus the range as before (because the planner's bar change of 11-28: remake the baseline from the repaired build and set the refreshes_mean bars from its clean runs, the clean maximum plus their spread, replacing 4.19)
 - 2026-11-28 G10.5m: The stored tablet baseline of the gate (tests/pace/tablet-base.json) holds the bounds of five clean 80 s runs of tests/pace/tablet.json; the 5-minute bounds stand beside it (tablet-base-300.json) for the 5-minute suites. The owner's bars are quarantined rows of their own with their steps: no second above two steps at 60 Hz (G10.11), no jump on the screen at 120 Hz (G10.12); the held row sets the 120 Hz jumps against the stored bound and keeps 0 at 60 Hz (because the planner's fourth order of 11-28. The 5-minute bounds refused every clean 80 s run at 60 Hz (mean 2.35 against 2.20) and the held 0 every clean run at 120 Hz. Re-check of 11-28: five clean runs pass (120 Hz jumps 86 to 114 a minute against 123, mean 3.40 to 3.62 against 3.84; 60 Hz mean 2.33 to 2.36 against 2.38, no jump); pace-fault of four refreshes refused 3 of 3 at 120 Hz by the jumps (141 to 160) and at 60 Hz by the mean (3.41 to 3.79) and the jumps (15 to 24), by the held row made live; pace-depth refused 3 of 3 at 120 Hz by the live row's mean (4.00 to 4.04) and at 60 Hz by the held row's (3.18 to 3.26). The game's late presents sorted ours against the system's do not see the 120 Hz plant (ours 66 to 79 against 18 to 94 clean))
+- 2026-11-28 G10.11: Two steps are added to package G10 after G10.5m: G10.11 at place 49 (60 Hz: two refreshes in play after loads; the records of the third order's item 1 first, then the fix by their reading: our gap or wait, the governor by ADPF A/B, a pass that does not scale; the first start; dynamic resolution off by the player) and G10.12 at place 50 (120 Hz: 0 jumps in play; the first miss of each stuffing chain from SurfaceFlinger's Prev*Missed values and missed-frame counts given a cause, the game's fixed and the outside shown; no lost past-timing record). G10.10 moves to place 51 and needs G10.12, so its matrix runs on the build that meets both bars; the plan has 161 steps (because the planner's third order of 11-28 (about 18:45, item 2): the G10 batch lands with the repair, and the two bars still open (60 Hz three refreshes for about 40 s after the Honeyhive load; 88 to 105 jumps a minute at 120 Hz) become new rows that the same writer starts at once; Android is not called done until both meet the owner's bars; the bars are not changed)
 
-## Checks changed during the run (132)
+## Checks changed during the run (130)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -423,10 +424,8 @@ No tool was mended.
 - 2026-11-29 G10.5m tools/gate/tests/frametimeline_test.py: the held row's case at 60 Hz now reads the stored bound where it read a held 0 at both rates (110 jumps a minute pass the stored 120, 130 fail it; the old case failed 110 and 0.5); the held 0 is passed to judge by hand where it holds; new case: the mean refreshes' bound is the largest clean run plus the runs' range (allowed by the card, docs/plan/native/05-NATIVE-LANE-G.md, G10.5m, and the planner's order of 11-28 22:50, items 3 and 4 (bounds by test length; the owner's bars as quarantined rows with their steps, never deleted))
 - 2026-11-29 G10.5m tools/gate/tests/pace_test.py: the held row at 120 Hz: a clean run with 100 jumps a minute now passes against the stored 160 and 170 fail (was: any jump refused by the held 0); at 60 Hz one jump is still refused by the held 0; new cases: the owner's two bars as rows of their own, and the step down after a step up in the covered lead row (allowed by the card, docs/plan/native/05-NATIVE-LANE-G.md, G10.5m, and the planner's order of 11-28 22:50, items 3 and 4 (bounds by test length; the owner's bars as quarantined rows with their steps, never deleted))
 - 2026-11-29 G10.5m tools/gate/tests/quarantine_test.py: the list of new rows grows by the two owner rows; new test: each owner row names its step in the verdict and the record, and refuses in pace/tablet once live (allowed by the card, docs/plan/native/05-NATIVE-LANE-G.md, G10.5m, and the planner's order of 11-28 22:50, items 3 and 4 (bounds by test length; the owner's bars as quarantined rows with their steps, never deleted))
-- 2026-11-29 M-024 tools/gate/icarus.py, tools/gate/icarus_remote.py, tools/gate/icarus_linux.sh, tools/gate/gate.py, tools/gate/landing.py, tools/gate/strictness.tsv: new: the Icarus lane proves a batch tip on the second PC before the main gate (Windows build and unit tests, Linux plain and both sanitizer sets, harness/self) and a step that fails there fails the batch; the main gate leaves out harness/self alone, and only on the identical clean tree whose proof says it passed there; the guard now lists tools/gate/icarus* (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
-- 2026-11-29 M-024 tools/gate/icarus.py: new: the Icarus lane proves a batch tip on the second PC before the main gate (Windows build and unit tests, Linux plain and both sanitizer sets, harness/self) and a step that fails there fails the batch; the main gate leaves out harness/self alone, and only on the identical clean tree whose proof says it passed there; the guard now lists tools/gate/icarus* (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
-- 2026-11-29 M-024 tools/gate/icarus_remote.py: new: the run on Icarus: the gate's own Windows build, unit tests and harness/self function on the proven commit; a self-test that fails twice fails the step, one that then passes alone is flake and proves nothing (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
-- 2026-11-29 M-024 tools/gate/icarus_linux.sh: new: the Linux step on Icarus: check.yml's unit and sanitizer jobs and the game's unit tests on the proven commit (allowed by D:/NebulaWork/plan/native/mends/M-024.md and the planner order of 11-28, Phase 2, with the owner yes to Linux on 11-29; docs/plan/04-GATE-AND-MAIN.md section 19)
+- 2026-11-28 G10.11 and G10.12 added tools/gate/tests/plan_test.py: the real plan is read as 161 steps in orders 1 to 161 and 161 card headings, not 159 (the test names, the counts, the docstring) (allowed by the planner's third order of 11-28 (about 18:45, item 2): two bars G10.5m's session left open become the steps G10.11 and G10.12, docs/plan/native/05-NATIVE-LANE-G.md and 02-NATIVE-OVERVIEW.md)
+- 2026-11-28 G10.11 and G10.12 added tools/gate/tests/plan_cards_test.py: the real cards read are those of places 12 to 161, not 12 to 159 (LAST_STEP, the function cards_12_to_161, the count test now 150 cards) (allowed by the planner's third order of 11-28 (about 18:45, item 2): two bars G10.5m's session left open become the steps G10.11 and G10.12, docs/plan/native/05-NATIVE-LANE-G.md and 02-NATIVE-OVERVIEW.md)
 
 ## Tool faults
 
