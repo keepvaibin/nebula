@@ -829,6 +829,10 @@ bool RenderCore::ScheduleView::ready_tight(double& share) const {
     return core_.renderer_.ready_tight(share);
 }
 
+bool RenderCore::ScheduleView::late_presents(unsigned& late) {
+    return core_.renderer_.take_late_presents(late);
+}
+
 bool RenderCore::ScheduleView::late_arbiter() const {
     return ::galaxy::diagnosing(::galaxy::kDiagnoseArbiterLate);
 }
@@ -991,8 +995,10 @@ void RenderCore::advance_interp_sequence(bool flush) {
         picture = schedule_.next(now, flush);
     }
     if (picture.kind == SchedulePicture::Kind::None || picture.kind == SchedulePicture::Kind::Begin) {
+        note_schedule_stall(now);
         return;
     }
+    interp_picture_qpc_ = now;
     const std::int64_t slot = picture.slot;
     const double t = picture.t;
     const std::int64_t step_qpc = schedule_.sequence().step_qpc;
@@ -1038,6 +1044,25 @@ void RenderCore::advance_interp_sequence(bool flush) {
     interp_presenting_real_ = false;
     ++interp_sequences_;
     report_interp_stats();
+}
+
+// A list came and the schedule gave no picture for half a second or more (G10.5m item 3: under a planted GPU load the
+// game went on and no picture was presented for up to 16 s): one line a second while it lasts, with what holds it.
+void RenderCore::note_schedule_stall(std::int64_t now) {
+    const std::int64_t frequency = galaxy::qpc_frequency();
+    if (interp_picture_qpc_ == 0 || now - interp_picture_qpc_ < frequency / 2 || now - interp_stall_said_qpc_ < frequency) {
+        return;
+    }
+    interp_stall_said_qpc_ = now;
+    const ScheduleSequence& sequence = schedule_.sequence();
+    const auto ms = [frequency](std::int64_t ticks) { return static_cast<double>(ticks) * 1000.0 / static_cast<double>(frequency); };
+    std::fprintf(stderr, "[schedule] no picture for %.0f ms: slot due in %.1f ms (shown at +%.1f), lead %.1f ms, slot %.2f ms, "
+                 "playing %d (generated %u, shown %u, reference %+.1f ms, t %.3f), waiting %d, k cap %u
+",
+                 ms(now - interp_picture_qpc_), ms(schedule_.slot_due() - now), ms(schedule_.slot_shown() - now),
+                 ms(schedule_.display_lead()), ms(schedule_.slot_period()), sequence.active ? 1 : 0, sequence.generated,
+                 sequence.next, ms(sequence.frame_qpc - now), schedule_.slot_t(), schedule_.waiting() ? 1 : 0,
+                 schedule_.gpu_cap());
 }
 
 // The presentation times lower their depth by one picture fewer (PresentSlots::take_skip): the next slot is skipped,
@@ -2315,6 +2340,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // A list the game does not show yet (black, the start skipping frames), shown by the present the next step asks
     // for, or none with in-between pictures: walked as it comes, after the sequences end.
     interp_list_shown_ = false;
+    interp_picture_qpc_ = 0;  // no sequence: no stall of the schedule's to tell
     end_interp_sequences();
 
     // Presents with this frame only when asked or when a frame's end presents (not while the output is black, the settings
@@ -2322,6 +2348,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     render_pointer_response_ = entry.pointer_response;
     render_movie_content_ = entry.prerecorded_movie;
     render_movie_frame_ = entry.movie_frame;
+    const std::int64_t frame_began = galaxy::qpc_now();
     begin_walk_frame(entry);
     const std::int64_t walk_began = calibration_.stage != 0u ? galaxy::qpc_now() : 0;
     galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
@@ -2386,6 +2413,13 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     if (presents && present_swap_chain && selected_display != nullptr) {
         note_picture_shown(*selected_display);
         last_presented_slot_.store(selected_display->slot, std::memory_order_relaxed);
+    }
+    if (present_swap_chain && !interp_on_ && !interp_stopping_) {
+        // No sequence plays this frame (no in-between pictures): the arbiter judges it alone.
+        const RenderConfig cfg = get_render_config();
+        const std::int64_t now = galaxy::qpc_now();
+        schedule_.frame_alone(now, static_cast<std::uint64_t>(now - frame_began),
+                              present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, renderer_.display_refresh_hz()));
     }
     // The step's list walked and handed to the display: its work ends here for the host's frame phase.
     g_step_work.record(chunk.list_step_qpc, galaxy::qpc_now());

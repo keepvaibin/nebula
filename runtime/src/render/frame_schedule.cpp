@@ -355,8 +355,8 @@ void FrameSchedule::begin_waiting(std::int64_t now) {
         fit_rate_to_vblanks();  // a rate the governors lowered
     }
     // Dynamic resolution's budget is the slot in use, at the arbiter's pressure (I-010: one budget for k and the
-    // resolution); the old path leaves it to the present rate's.
-    display_.set_resolution_budget(!old_path_ && frames_ != 0u && std::isfinite(rate) && rate > 0.0
+    // resolution), at every rate; the old path leaves it to the present rate's.
+    display_.set_resolution_budget(!old_path_ && std::isfinite(rate) && rate > 0.0
                                        ? 1000.0 / rate * arbiter_.pressure
                                        : 0.0);
     sequence_.next = 0u;
@@ -614,13 +614,15 @@ unsigned FrameSchedule::gpu_governor(double& rate, bool stopping, std::int64_t n
 // (target_missed), with its cause in the trace; nothing switches by itself, no rate is voted. Judged every half second.
 unsigned FrameSchedule::arbiter(double& rate, bool stopping, std::int64_t now) {
     const unsigned configured = stopping ? 0u : frames_;
-    if (configured == 0u) {
-        return 0u;
-    }
-    const unsigned display_most = arbiter_most(configured);
+    const unsigned display_most = configured != 0u ? arbiter_most(configured) : 0u;
     const unsigned most = std::min(display_most, cadence_cap_);
+    // Judged at every rate: with no in-between pictures (k of 0, the rate of 60 and under) the pressure, dynamic
+    // resolution's budget and the game mode's ceiling still answer (G10.5m), only k has nothing to move.
     if (!display_.benchmark() && now - arbiter_.window >= frequency_ / 2) {
         judge_window(most, now);
+    }
+    if (configured == 0u) {
+        return 0u;
     }
     // A benchmark shows as many generated pictures as the GPU makes (render_config.h apply_benchmark_presenting).
     const unsigned generated = display_.benchmark() ? most : std::min(most, arbiter_.cap);
@@ -1165,6 +1167,28 @@ void FrameSchedule::generated_drawn(std::uint64_t spent, bool presented) noexcep
         ++presented_total_;
     }
     ++sequence_.next;
+}
+
+void FrameSchedule::frame_alone(std::int64_t now, std::uint64_t spent, double rate) {
+    Arbiter& a = arbiter_;
+    ++a.slots;
+    a.spent += spent;
+    ++a.drawn;
+    const std::int64_t period = frequency_ / kGameStepsPerSecond;
+    if (static_cast<double>(spent) > PresentDepth::kTightShare * static_cast<double>(period)) {
+        ++a.tight;
+    }
+    unsigned late = 0u;
+    if (display_.late_presents(late)) {
+        a.late += late;
+    }
+    old_path_ = display_.old_governors();
+    if (old_path_) {
+        return;
+    }
+    double asked = rate;
+    (void)arbiter(asked, false, now);
+    display_.set_resolution_budget(std::isfinite(rate) && rate > 0.0 ? 1000.0 / rate * a.pressure : 0.0);
 }
 
 // Only within a sequence: the next sequence starts its slots at the vblank nearest its frame (begin_waiting).

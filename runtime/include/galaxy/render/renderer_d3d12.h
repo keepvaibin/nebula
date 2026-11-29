@@ -659,6 +659,10 @@ public:
         share = 0.0;
         return false;
     }
+    [[nodiscard]] bool take_late_presents(unsigned& late) noexcept {
+        late = 0u;
+        return false;
+    }
     // The presents ask no time: the frame latency object's queue paces them (frame_schedule.h present_queue).
     [[nodiscard]] unsigned present_queue() const noexcept;
     [[nodiscard]] bool queue_time(std::int64_t present, std::int64_t& shown) const noexcept {
