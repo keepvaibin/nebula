@@ -1253,6 +1253,25 @@ void svc_frame_wait(void*) {
     for (;;) {
         // The step's work ends here: the wait for the next is not work to the performance hints.
         galaxy::host::perf_hint_busy(false);
+        // G10.13: the step clock is held (FrameDue::catch_up_limit) while a closed wipe covers the screen, a scene loads, or
+        // a load's end is not yet shown (present_clock.h g_load_end_pending; 2 s of steps at most). Read before the wait, for
+        // the display clock's slot, and after it, for the host clock's.
+#if defined(NEBULA_HOST_RENDERER)
+        static std::uint32_t load_end_steps = 0u;
+        constexpr std::uint32_t kLoadEndMostSteps = 120u;
+        if (galaxy::render::g_scene_loading.load(std::memory_order_relaxed) == 1) {
+            galaxy::render::g_load_end_pending.store(1, std::memory_order_relaxed);
+            load_end_steps = 0u;
+        } else if (galaxy::render::g_load_end_pending.load(std::memory_order_relaxed) == 1 &&
+                   ++load_end_steps > kLoadEndMostSteps) {
+            galaxy::render::g_load_end_pending.store(0, std::memory_order_relaxed);
+        }
+        const bool covered = galaxy::render::lead_covered() == 1 ||
+                             galaxy::render::g_load_end_pending.load(std::memory_order_relaxed) == 1;
+        galaxy::render::g_step_clock_held.store(covered, std::memory_order_relaxed);
+#else
+        const bool covered = false;
+#endif
         // The step's moment on the runtime's clock: the display's vsync it waited for, else the host clock's due time,
         // reached by a precise wait (precise_wait.h: a timer woken late would start the step late).
         std::int64_t due_qpc = 0;
@@ -1303,12 +1322,7 @@ void svc_frame_wait(void*) {
         // The hints' budget is the frame the clock keeps now (the short boot frame, then the game step).
         galaxy::host::perf_hint_set_target(period.count());
         const std::int64_t now_ns = clock_ns();
-        // While the screen is covered or a scene loads, a step's lateness is dropped, not run back to back (G10.13).
-#if defined(NEBULA_HOST_RENDERER)
-        const bool covered = galaxy::render::lead_covered() == 1;
-#else
-        const bool covered = false;
-#endif
+        // While the step clock is held (above), a step's lateness is dropped, not run back to back (G10.13).
         const std::int64_t catch_up_ns = galaxy::FrameDue::catch_up_limit(covered, period.count());
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
         frame_due.set_next(next_frame_start(frame_due.next(), period));

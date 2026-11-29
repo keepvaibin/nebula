@@ -2246,18 +2246,24 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     renderer_.bind_scene();
 }
 
-// G10.13's pre-roll, an A/B (--diagnostics load-pre-roll): the first list that draws a 3-D scene after one that drew none
-// (a load's black, the title's start), while the screen is still covered or the scene loads, is drawn unseen and
-// unpresented, again and again, for up to half a second (at most kWalks times) before its own picture is drawn and shown.
-// Its draws' first uses (pipelines bound, images and buffers first touched) are paid behind the still picture, and the
-// GPU's clock rises before the scene shows. The game waits for the render thread meanwhile (submit), and the steps it
-// missed under the covered screen are dropped (FrameDue::catch_up_limit): the scene starts from where it was.
+// G10.13's pre-roll, an A/B (--diagnostics load-pre-roll): a scene load's first list that draws a 3-D scene once the load
+// has ended is drawn unseen and unpresented, again and again, for up to half a second (at most kWalks times), before its
+// own picture is drawn and shown. The screen holds the load's picture meanwhile. Its draws' first uses (pipelines bound,
+// images and buffers first touched) are paid behind it, and the GPU's clock rises before the scene shows. The game waits
+// for the render thread (submit), and the steps it misses are dropped (g_load_end_pending holds the step clock): the scene
+// starts from where it was.
 void RenderCore::pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk) {
-    const bool scene = (chunk.list->flags & NEBULA_FRAME_HAS_SCENE) != 0u;
-    const bool first = scene && !scene_listed_;
-    scene_listed_ = scene;
-    if (!first || !galaxy::diagnosing(galaxy::kDiagnoseLoadPreRoll) || lead_covered() != 1 || chunk.black ||
-        chunk.prerecorded_movie || galaxy::bench::running()) {
+    if (g_scene_loading.load(std::memory_order_relaxed) == 1) {
+        pre_roll_due_ = true;
+        load_end_shown_ = 0u;
+        return;
+    }
+    if ((chunk.list->flags & NEBULA_FRAME_HAS_SCENE) == 0u || !pre_roll_due_) {
+        return;
+    }
+    pre_roll_due_ = false;
+    if (!galaxy::diagnosing(galaxy::kDiagnoseLoadPreRoll) || chunk.black || chunk.prerecorded_movie ||
+        galaxy::bench::running()) {
         return;
     }
     constexpr unsigned kWalks = 60u;
@@ -2270,6 +2276,18 @@ void RenderCore::pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk) {
     }
     std::fprintf(stderr, "[load] pre-roll: the scene's first list drawn %u times unseen in %.1f ms\n", walks,
                  static_cast<double>(galaxy::qpc_now() - began) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()));
+}
+
+void RenderCore::note_load_end_shown(const NebulaFrameList& list) noexcept {
+    if ((list.flags & NEBULA_FRAME_HAS_SCENE) == 0u || g_scene_loading.load(std::memory_order_relaxed) == 1 ||
+        g_load_end_pending.load(std::memory_order_relaxed) != 1) {
+        return;
+    }
+    if (++load_end_shown_ >= 2u) {
+        load_end_shown_ = 0u;
+        g_load_end_pending.store(0, std::memory_order_relaxed);
+        std::fputs("[load] the scene's first pictures shown: the step clock catches up again\n", stderr);
+    }
 }
 
 // One frame on the display's clock: `entry` at its time, into a picture. Real frames (t = 1) end what the list writes.
@@ -2303,6 +2321,7 @@ void RenderCore::walk_frame(ListEntry& entry, const core::WalkTime& time, bool p
         nullptr, time.generated);
     galaxy::pacing::drop_description();
     if (selected != nullptr && real) {
+        note_load_end_shown(*entry.data.list);
         note_picture_shown(*selected);
         last_presented_slot_.store(selected->slot, std::memory_order_relaxed);
     } else if (selected != nullptr) {
@@ -2442,6 +2461,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         nullptr);
     galaxy::pacing::drop_description();
     if (presents && present_swap_chain && selected_display != nullptr) {
+        note_load_end_shown(list);
         note_picture_shown(*selected_display);
         last_presented_slot_.store(selected_display->slot, std::memory_order_relaxed);
     }

@@ -255,7 +255,10 @@ private:
     // G10.13's pre-roll (--diagnostics load-pre-roll): a scene's first list after a load, drawn unseen while the screen is
     // covered (render_core.cpp).
     void pre_roll_load_end(ListEntry& entry, const FrameChunk& chunk);
-    bool scene_listed_ = false;  // the list before drew a 3-D scene
+    bool pre_roll_due_ = false;  // a list arrived while a scene loaded; no scene list since
+    // A picture of `list` was presented: the second of a 3-D scene after a load ends g_load_end_pending (G10.13).
+    void note_load_end_shown(const NebulaFrameList& list) noexcept;
+    unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
     void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
