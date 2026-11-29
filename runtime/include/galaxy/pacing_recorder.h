@@ -6,7 +6,7 @@
 // renderer's report of when a picture reached the display, and every ten seconds of steps writes one [pace] line with
 // the measures of galaxy::pacing::Summary (pacing.h):
 //
-//   [pace] seconds=9.983333 steps=600 steps_per_second=60.0000 pictures=1201 displayed=1199 generated=600
+//   [pace] seconds=9.983333 steps=600 steps_per_second=60.0000 pictures=1201 displayed=1199 unreported=0 generated=600
 //          refresh_ms=8.333 on_time=1197 missed=0 doubled=0 missed_system=0 jumps=0 jump_max_us=120.0
 //          animation_within_1ms=1.0000 animation_p99_us=85.0
 //          delay_avg_us=24310.2 delay_p99_us=25120.0 render_avg_us=2950.1 render_p99_us=3400.0

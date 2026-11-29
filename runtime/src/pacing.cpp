@@ -108,7 +108,10 @@ Summary Window::summarize(std::int64_t reported_refresh_qpc, std::int64_t freque
             ++s.doubled_pictures;  // the renderer knows it never reached the display
             continue;
         }
-        if (p.displayed_qpc == 0) continue;
+        if (p.displayed_qpc == 0) {
+            ++s.unreported;
+            continue;
+        }
         ++s.displayed;
         const double offset = static_cast<double>(p.displayed_qpc - p.content_qpc) * us_per_tick;
         offsets.push_back(offset);
