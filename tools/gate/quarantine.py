@@ -16,6 +16,9 @@ refused, and main's counters are never touched.
 A dry run (the names and needs of a run, which judges nothing) opens no counters file: its Quarantine is made `deferred` and reads the
 counters only if a name is asked. So a self-test that makes a dry run with the default work folder does not reach the live record.
 
+A quarantined name that a step owes (an owner's bar the build does not meet yet) has a line in quarantine-owners.tsv (kind, name,
+step, bar): the verdict and the run's quarantine record name the step. The rule above is the same for it.
+
 An unreadable live file makes every name live: a fault of the tool never makes a check see less.
 """
 import datetime
@@ -25,10 +28,12 @@ import pathlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 LIVE_FILE = HERE / "quarantine-live.tsv"
+OWNERS_FILE = HERE / "quarantine-owners.tsv"
 NEEDED = 5
 COLUMNS = ("kind", "name", "first_seen", "passes", "commits")
 KINDS = ("row", "check")
 VERDICT = "quarantined: report only (%d of %d passes on main)"
+OWED = ", owed by %s"
 
 
 class Quarantine:
@@ -37,11 +42,14 @@ class Quarantine:
     (kind, pattern), None when it cannot be read (everything is live); `deferred`: the counters file is read at the first name asked, not
     here (a dry run asks for none)."""
 
-    def __init__(self, counters="", forced=(), live_file=None, deferred=False):
+    owners = {}
+
+    def __init__(self, counters="", forced=(), live_file=None, deferred=False, owners_file=None):
         self.counters = str(counters) if counters else ""
         self.forced = tuple(forced or ())
         self.live = read_live(live_file or LIVE_FILE)
         self._counts = None if deferred else read_counters(self.counters)
+        self.owners = read_owners(owners_file or OWNERS_FILE)
 
     @property
     def counts(self):
@@ -83,6 +91,16 @@ def read_live(path):
     return out or None
 
 
+def read_owners(path):
+    """{(kind, name): step} of the owners file; {} where it cannot be read (a row is then quarantined as any new one)."""
+    try:
+        lines = pathlib.Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    cells = [line.split("\t") for line in lines if line.strip() and not line.startswith("#")]
+    return {(c[0], c[1]): c[2] for c in cells if len(c) == 4 and c[0] in KINDS}
+
+
 def read_counters(path):
     """{(kind, name): {first_seen, passes, commits}} of the counters file; {} where there is none."""
     out = {}
@@ -111,7 +129,11 @@ def apply_rows(rows, quarantine):
             out.append(row)
             continue
         info[measure] = {"passes": n, "verdict": verdict}
-        out.append((measure, value, target, VERDICT % (n, NEEDED)))
+        text, step = VERDICT % (n, NEEDED), quarantine.owners.get(("row", measure))
+        if step:
+            info[measure]["owner"] = step
+            text += OWED % step
+        out.append((measure, value, target, text))
     return out, info
 
 

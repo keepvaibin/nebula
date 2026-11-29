@@ -512,19 +512,31 @@ def main():
           "the same run at 60 Hz: beyond its bounds and a report, nothing refused: %s" % (sleepy60[pace.BASELINE_ROW],))
 
     # G10.5's row beside it, HELD_BASELINE_ROW (born in quarantine, M-015; the live row above and BASELINE_GROSS stay until it is live):
-    # at 120 and 60 Hz the mean refreshes refuse by their bound and the jumps a minute are held to 0 (BASELINE_HELD, brief AD bar 2)
-    # whatever the stored bound. It refuses the planted sleep at 60 Hz (by the jumps) and the depth plant (by the mean refreshes).
+    # at 120 and 60 Hz the mean refreshes and the jumps a minute refuse by their bounds, and at 60 Hz the jumps are held to 0
+    # (BASELINE_HELD) whatever the stored bound. It refuses the planted sleep at 60 Hz (by the jumps) and the depth plant (by the mean
+    # refreshes). The 0 jumps at 120 Hz is the owner's bar, a row of its own (G10.5m).
     held = pace.HELD_BASELINE_ROW
     check(pace.HELD_BASELINE_REFUSES == {"120": ("refreshes_mean", "jumps_per_minute"), "60": ("refreshes_mean", "jumps_per_minute")}
-          and all(row in ft.ROWS for rows in pace.HELD_BASELINE_REFUSES.values() for row in rows) and pace.BASELINE_HELD == {"jumps_per_minute": 0.0},
-          "the held row: the mean refreshes and the jumps at both rates, the jumps held to 0: %s" % (pace.HELD_BASELINE_REFUSES,))
-    check(clean[held][1] == "FAIL" and "refusing: jumps_per_minute" in clean[held][0],
-          "the clean 120 Hz run with 100 jumps a minute: within the stored 160, refused by the held 0: %s" % (clean[held],))
-    still = device_rows(120, 0.1, 4.0, 300.0, 0.0)
-    check(still[held][1] == "pass" and still[pace.BASELINE_ROW][1] == "pass", "a 120 Hz run with no jump: both rows pass: %s" % (still[held],))
-    one = device_rows(120, 0.1, 4.0, 300.0, 0.5)  # one jump in a two-minute run
-    check(one[held][1] == "FAIL" and "(bound 0.0)" in one[held][0] and one[pace.BASELINE_ROW][1] == "pass",
-          "one jump in a run at 120 Hz: refused by the held 0, passed by the live row's stored 160: %s" % (one[held],))
+          and all(row in ft.ROWS for rows in pace.HELD_BASELINE_REFUSES.values() for row in rows)
+          and pace.BASELINE_HELD == {"60": {"jumps_per_minute": 0.0}},
+          "the held row: the mean refreshes and the jumps at both rates, the jumps held to 0 at 60 Hz: %s" % (pace.HELD_BASELINE_REFUSES,))
+    check(clean[held][1] == "pass" and "(bound 160.0)" in clean[held][0],
+          "the clean 120 Hz run with 100 jumps a minute: within the stored 160, the held row passes: %s" % (clean[held],))
+    over = device_rows(120, 0.1, 4.0, 300.0, 170.0)
+    check(over[held][1] == "FAIL" and "refusing: jumps_per_minute" in over[held][0] and over[pace.BASELINE_ROW][1] == "recorded",
+          "170 jumps a minute at 120 Hz against the stored 160: refused by the held row, a report in the live one: %s" % (over[held],))
+    one = device_rows(60, 0.0, 3.0, 5.0, 0.5)  # one jump in a two-minute run
+    check(one[held][1] == "FAIL" and "(bound 0.0)" in one[held][0], "one jump in a run at 60 Hz: refused by the held 0: %s" % (one[held],))
+    # The owner's bars (G10.5m): a row for each rate, judged from the renderer's depth report at 60 Hz and the screen's jumps at 120.
+    def owed(hz, depth=None, jumps=None):
+        run = {"depth": depth, "frametimeline": {"refreshes_mean": 2.15, "shown": {} if jumps is None else {"jumps_per_minute": jumps}}}
+        return pace.owner_row(run, 1000.0 / hz)
+    check(owed(60, (0, 0, 0.0))[::3] == (pace.OWNER_60_ROW, "pass") and owed(60, (1, 4, 50.0))[3] == "FAIL"
+          and "50.0 s above two steps, mean 2.15 refreshes" in owed(60, (1, 4, 50.0))[1] and owed(60)[3].startswith("not measured"),
+          "the owner's 60 Hz bar: no second above two steps")
+    check(owed(120, jumps=0.0)[::3] == (pace.OWNER_120_ROW, "pass") and owed(120, jumps=0.75)[3] == "FAIL"
+          and owed(120)[3].startswith("not measured"), "the owner's 120 Hz bar: no jump on the screen")
+    check(owed(90, (0, 0, 0.0), 0.0) is None and pace.owner_row({}, 0.0) is None, "no owner's bar at another rate")
     check(sleepy60[held][1] == "FAIL" and "refusing: refreshes_mean, jumps_per_minute" in sleepy60[held][0]
           and "late_share" not in sleepy60[held][0].split("refusing:")[1],
           "the sleep's run at 60 Hz: refused by the held row (the late share beyond its bound refuses nothing): %s" % (sleepy60[held],))
