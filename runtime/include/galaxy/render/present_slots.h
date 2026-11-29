@@ -71,15 +71,17 @@ struct PresentClock {
 // it says what a lower depth would have given (the margin a present had says only how far it was from the depth it
 // asked). A window's figure is the need all its presents but one were within (the second largest: a depth under it
 // would have left two late, which raises it). The depth the ready times ask for (target) is the least whole unit at or
-// above the largest figure of the last 8 windows (8 s: a burst in play leaves it 8 s after it ended, so a moment the depth
-// may move after that takes it back to what the ready times ask) and of the last four loads, with a 1 ms guard: the
-// worst ready time the scene transitions measure sizes it (brief AD; G3.7's load worker shrinks it by the same rule). It
-// moves to that target
-// only while moving is allowed (allow: a closed wipe, a scene loading, a game that does not tell), at each window's end,
-// down as well as up. In play it holds, but for one step up of a unit after a window with two or more presents not
-// ready by their slot, one reported event (steps_in_play); later late windows of the same stretch of play wait for the
-// next moment it may move, whose target holds their needs. A depth above two game steps (three refreshes at 60 Hz) is a
-// fault state, each second there counted (take_deep_ns), and its way back is the next moment it may move.
+// above the largest figure of the last 8 windows that were not a load's (8 s: a burst in play leaves it 8 s after it
+// ended), with a 1 ms guard. While a scene loads the target also holds that load's windows and the worst of the last four
+// loads, so a load starts at the depth loads needed; when the load ends the target is play's again at once (G10.5m: a
+// load's figures in every later target held 60 Hz at three refreshes from the first scene load to the run's end, 140 to
+// 302 s of each 300 s). It moves to that target only while moving is allowed (allow: a closed wipe, a scene loading, a
+// game that does not tell), at each window's end and at a load's end, down as well as up. In play it holds, but for a
+// lasting late spell and a clean one, each one step of a unit and one reported event (steps_in_play): up after three of
+// the last four windows had two or more presents not ready by their slot (a planted 20 ms every 2 s, half the windows,
+// is the fault the pace checks refuse, not a depth to hide it in), down after kRecentWindows windows with none such
+// whose needs ask a lower depth. A depth above two game steps (three refreshes at 60 Hz) is a fault state, each second
+// there counted (take_deep_ns).
 class PresentDepth {
 public:
     // The guard above the ready times (the card's "plus a 1 ms guard").
@@ -111,8 +113,12 @@ public:
     void allow(bool move, bool load) noexcept;
     // The depth the ready times ask for (above); 0 before any present told its need.
     [[nodiscard]] std::int64_t target() const noexcept;
-    // The steps up in play since the last call (each a reported event).
+    // The steps up and down in play since the last call (each a reported event).
     [[nodiscard]] unsigned take_steps_in_play() noexcept { return take(steps_in_play_); }
+    // The largest window figure of play (not a load's) since the last call: what the depth in play is sized by, for the log.
+    [[nodiscard]] std::int64_t take_play_figure_max() noexcept { return take(play_figure_max_); }
+    // The presents not ready by their slot outside the quiet times since the last call (the arbiter's at 60, frame_alone).
+    [[nodiscard]] unsigned take_late() noexcept { return take(late_); }
     // The presents late within kQuietNs of a mode change or a stage load since the last call (named misses).
     [[nodiscard]] unsigned take_quiet_late() noexcept { return take(quiet_late_); }
     // The time spent at a depth above two game steps since the last call (a named miss each second).
@@ -135,7 +141,12 @@ private:
     static constexpr std::int64_t kWindowNs = 1'000'000'000;
     static constexpr std::size_t kRecentWindows = 8;
     static constexpr std::size_t kLoadsKept = 4;
+    // A lasting late spell: this many of the last kSpellWindows windows with two or more late presents.
+    static constexpr unsigned kSpellWindows = 4u;
+    static constexpr unsigned kSpellLate = 3u;
+    void to_play_target() noexcept;
     bool depth_set_ = false;       // depth_ns_ holds a depth (`initial` at the first call)
+    std::int64_t initial_ns_ = 0;  // that `initial`: play's depth before play told a need
     std::int64_t depth_ns_ = 0;    // the depth wanted, in whole units (vsyncs or present periods)
     std::int64_t unit_ = 0;        // the unit of the latest depth()
     std::int64_t most_ = 0;        // the most of the latest depth() (0: none yet)
@@ -148,14 +159,17 @@ private:
     unsigned window_counted_ = 0;  // the window's needs read against a depth, and those past kTightShare of it
     unsigned window_tight_ = 0;
     double tight_share_ = 0.0;
-    std::array<std::int64_t, kRecentWindows> recent_{};  // the last windows' figures (0: none)
+    std::array<std::int64_t, kRecentWindows> recent_{};  // the last figures of windows not a load's (0: none)
     std::size_t recent_next_ = 0;
     std::int64_t load_now_ = 0;                          // the worst figure of the load in progress
     std::array<std::int64_t, kLoadsKept> loads_{};       // the worst figure of each of the last loads
     std::size_t loads_next_ = 0;
     bool move_ = true;
     bool load_ = false;
-    bool stepped_ = false;          // a step up in this stretch of play
+    unsigned late_windows_ = 0u;    // the last kSpellWindows windows in play, a bit each: two or more late (newest lowest)
+    unsigned play_windows_ = 0u;    // windows in play since play began or the depth last stepped there
+    std::int64_t play_figure_max_ = 0;
+    unsigned late_ = 0u;
     std::int64_t quiet_at_ = 0;
     unsigned steps_in_play_ = 0;
     unsigned quiet_late_ = 0;
@@ -215,6 +229,9 @@ public:
     [[nodiscard]] unsigned take_steps_in_play() noexcept { return depth_.take_steps_in_play(); }
     [[nodiscard]] unsigned take_quiet_late() noexcept { return depth_.take_quiet_late(); }
     [[nodiscard]] std::int64_t take_deep_ns() noexcept { return depth_.take_deep_ns(); }
+    [[nodiscard]] std::int64_t take_play_figure_max() noexcept { return depth_.take_play_figure_max(); }
+    [[nodiscard]] unsigned take_late() noexcept { return depth_.take_late(); }
+    [[nodiscard]] std::int64_t target() const noexcept { return depth_.target(); }
     // The ready-time figure (PresentDepth::ready_tight).
     [[nodiscard]] double ready_tight() const noexcept { return depth_.ready_tight(); }
 
