@@ -416,6 +416,7 @@ private:
         [[nodiscard]] double thermal_ahead() const override;
         [[nodiscard]] double thermal_light() const override;
         [[nodiscard]] bool ready_tight(double& share) const override;
+        [[nodiscard]] bool late_presents(unsigned& late) override;
         [[nodiscard]] bool late_arbiter() const override;
         [[nodiscard]] int game_mode() const override;
         [[nodiscard]] bool battery_ignored() const override;
@@ -450,6 +451,7 @@ private:
     std::uint64_t interp_slot_to_vblank_samples_ = 0;
     void note_present_vblank(std::int64_t slot);
     void skip_slot_for_depth();
+    void note_schedule_stall(std::int64_t now);
     void supersede_interp_sequence();
     // `entry`'s sequence starts at its arrival (FrameChunk::list_asked_qpc, list_step_qpc): at once, or waiting for its
     // reference while the playing one goes on.
@@ -501,6 +503,8 @@ private:
     void note_interp_real_present();
     void report_interp_stats();
     std::int64_t interp_stats_qpc_ = 0;
+    std::int64_t interp_picture_qpc_ = 0;    // the last picture the schedule gave (0: none yet)
+    std::int64_t interp_stall_said_qpc_ = 0; // the last [schedule] stall line
     // Render thread: steps the interpolation sequence of the latest frame
     // (one generated frame or the real frame when due; `flush` presents the real
     // frame now and drops the remaining generated frames).

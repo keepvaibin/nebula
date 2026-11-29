@@ -186,6 +186,12 @@ public:
     // begins (AThermal_getThermalHeadroomThresholds, API 35; 0: not known).
     [[nodiscard]] virtual double thermal_ahead() const { return 0.0; }
     [[nodiscard]] virtual double thermal_light() const { return 0.0; }
+    // The presents not ready by their slot since the last call, where the presents ask their time (PresentDepth's count);
+    // false where they do not. Read for game frames presented alone (FrameSchedule::frame_alone).
+    [[nodiscard]] virtual bool late_presents(unsigned& late) {
+        late = 0u;
+        return false;
+    }
     // The ready-time figure of the renderer's own present depth, where its presents ask their time (PresentDepth::
     // ready_tight); false where they do not (the schedule reads its display lead's).
     [[nodiscard]] virtual bool ready_tight(double& share) const {
@@ -284,6 +290,11 @@ public:
     [[nodiscard]] SchedulePicture next(std::int64_t now, bool flush);
     // A generated picture was drawn in `spent` ticks; `presented`: it reached the swap chain.
     void generated_drawn(std::uint64_t spent, bool presented) noexcept;
+    // A game frame presented alone, with no sequence (no in-between pictures: a present rate of 60 and under), drawn in
+    // `spent` ticks at the present rate `rate`: the arbiter counts it with the renderer's late presents and judges as at
+    // every rate, so dynamic resolution's budget and the game mode's ceiling act at 60 too (G10.5m: at 60 Hz, the weak
+    // devices' rate, neither ever acted, G10.9 proof 1).
+    void frame_alone(std::int64_t now, std::uint64_t spent, double rate);
     // The presentation times lower their depth by one picture: the next slot is skipped (PresentSlots::take_skip).
     void skip_slot() noexcept;
 

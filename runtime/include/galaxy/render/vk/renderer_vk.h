@@ -426,6 +426,11 @@ public:
         share = present_timing_.slots.ready_tight();
         return display_timing_open();
     }
+    // The presents not ready by their slot since the last call (PresentDepth's count), where they ask their time.
+    [[nodiscard]] bool take_late_presents(unsigned& late) noexcept {
+        late = present_timing_.slots.take_late();
+        return display_timing_open();
+    }
     // The presents' FIFO queue bounds the display lead (frame_schedule.h present_queue) where present timing reports the
     // presents shown but takes no present's time: one present ahead of the one shown at most (each waits for the last,
     // present_swapchain_image). 0 where presents ask their time: the lead moves only on those shown.
