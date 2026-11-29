@@ -84,7 +84,7 @@ The gate's two checks (tools/gate/gate.py):
                file holds the bounds of the gate's own length, clean 80 s runs of tests/pace/tablet.json; a 5-minute suite is read
                against tests/pace/tablet-base-300.json (G10.5m, the planner's order of 11-28). The owner's two bars are rows of
                their own, born in quarantine, each naming the step that owes it (quarantine-owners.tsv): OWNER_60_ROW, no second
-               at a depth above two game steps at 60 Hz (G10.11), and OWNER_120_ROW, no jump the screen shows at 120 Hz
+               at a depth above two game steps at 60 Hz (G10.14; G10.11's until 11-29), and OWNER_120_ROW, no jump the screen shows at 120 Hz
                (G10.12). A device run also records the renderer's depth report.
                G10.3 adds a second row, "what the platform offers": a device run whose log lacks a line of what the platform
                offers (PLATFORM_KINDS) is refused by it, which pace/tablet refuses by.

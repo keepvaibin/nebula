@@ -169,7 +169,7 @@ class Counting(unittest.TestCase):
     def test_the_owners_rows_name_their_step(self):
         """G10.5m: the owner's bars are quarantined rows, each with the step that owes it in the quarantine record; live after 5
         passes or by --live-row, as any new row, and the gate's tablet check refuses by them then."""
-        owed = {pace.OWNER_60_ROW: "G10.11", pace.OWNER_120_ROW: "G10.12"}
+        owed = {pace.OWNER_60_ROW: "G10.14", pace.OWNER_120_ROW: "G10.12"}
         self.assertEqual(quarantine.read_owners(quarantine.OWNERS_FILE), {("row", name): step for name, step in owed.items()})
         rows = [(name, "a value", "a target", "FAIL") for name in owed] + [(NEW_ROW, "a value", "a target", "FAIL")]
         said, info = quarantine.apply_rows(rows, quarantine.Quarantine(str(self.counters)))
