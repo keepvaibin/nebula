@@ -506,6 +506,13 @@ changed file is named by no row of `tools/gate/scope.tsv`, when the changed file
 plays every stop. The gate reads the changed files itself (from the merge base with `origin/main`) and says what it leaves out.
 Self-test: `tools/gate/tests/landing_tours_test.py`.
 
+**The Android build beside the Windows build (mend M-033, the same order).** In a run with an Android part, `build/windows`
+first builds the two shader tools the Android build runs on this machine (`galaxy_native_spirv`, `galaxy_utility_spirv`;
+`build_windows.ps1 -HostToolsReady`) and writes `host-tools.ready` in the build root; `build/android` starts at that moment,
+beside the rest of the Windows build (`gate.py` `EarlyAndroid`), and its row, in the Android lane as before, says how long it
+took. A Windows build that fails before the mark starts none, and a run waits for what it started. The quick level, the long run
+and `--no-build` are as before. Self-test: `tools/gate/tests/early_android_test.py`.
+
 **A/Bs (the same order).** An A/B is 3 alternated runs a side, and only in a step whose purpose is speed or pacing; no other step runs
 a tablet A/B. Where an older step card asks for more, 3 holds (`docs/plan/native/AGENT.md`).
 
