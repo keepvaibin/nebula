@@ -926,6 +926,12 @@ void RendererD3D11::bind_constants(unsigned slot, gpu::Address address, bool ver
         buffer = nullptr;
     }
     d3d11::Context::get().verify_against_shadow(at.buffer, d3d11::BufferUse::Constants, at.offset, std::uint64_t{count} * 16u, "view constants");
+    static const bool from_system = d3d11::env_flag("NEBULA_D3D11_WINDOWS_FROM_SYSTEM");
+    if (from_system) {
+        d3d11::Context::get().bind_buffer_window_system((vertex ? d3d11::kVertexConstants : 0u) | (pixel ? d3d11::kPixelConstants : 0u), slot,
+                                                        at.buffer, first, count);
+        return;
+    }
     // Direct3D 11.0 has no binding at an offset: the window is copied into the slot's own constant buffer.
     d3d11::Context::get().bind_buffer_window((vertex ? d3d11::kVertexConstants : 0u) | (pixel ? d3d11::kPixelConstants : 0u), slot,
                                              buffer, first, count);
@@ -1103,6 +1109,12 @@ void RendererD3D11::flush_draws() {
                 const UINT count = at.buffer != nullptr ? constants_in(at.buffer->size, at.offset) : 0u;
                 device.verify_against_shadow(at.buffer, d3d11::BufferUse::Constants, at.offset, std::uint64_t{std::min(count, 32u)} * 16u,
                                              i == 0u ? "material b1" : "material b2");
+                static const bool from_system = d3d11::env_flag("NEBULA_D3D11_WINDOWS_FROM_SYSTEM");
+                if (from_system) {
+                    device.bind_buffer_window_system(d3d11::kVertexConstants | d3d11::kPixelConstants, 1u + i, count != 0u ? at.buffer : nullptr,
+                                                     static_cast<UINT>(at.offset / 16u), count);
+                    continue;
+                }
                 device.bind_buffer_window(d3d11::kVertexConstants | d3d11::kPixelConstants, 1u + i,
                                           count != 0u ? at.buffer->bound(d3d11::BufferUse::Constants) : nullptr,
                                           static_cast<UINT>(at.offset / 16u), count);
@@ -1215,7 +1227,7 @@ void RendererD3D11::flush_draws() {
                       << " (" << d.upload_bytes / 1024u << " KB), textures made " << d.textures_made << " (filled " << d.textures_filled
                       << "), views written " << d.views_written << " released " << d.views_released << ", table slots " << d.table_slots
                       << " (missed " << d.table_missed << "), tables run " << d.tables_run << " (slots with a texture " << d.run_real << ", with the null texture " << d.run_null << "), constants path " << device.caps().path << " (offset binds " << d.offset_binds
-                      << "); ms in uploads " << ms(d.upload_ticks) << ", binds " << ms(d.bind_ticks)
+                      << "); ms in uploads " << ms(d.upload_ticks) << ", binds " << ms(d.bind_ticks) << " (places " << ms(d.place_ticks) << ", windows " << ms(d.window_ticks) << ")"
                       << ", present " << ms(d.present_ticks) << "; upload_written: lock " << ms(d.lock_ticks) << ", GetWriteWatch "
                       << ms(d.watch_ticks) << " over " << d.buffers_watched << " buffers (" << d.bytes_watched / (1024u * 1024u)
                       << " MB); fence waits " << ms(d.wait_ticks) << '\n';

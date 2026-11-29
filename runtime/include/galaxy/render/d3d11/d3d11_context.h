@@ -227,6 +227,11 @@ public:
     // constant buffer, in the order of the commands around it (the copy is recorded between the draws, so a draw already
     // recorded reads what it was recorded with). A null source or no constants empties the slot.
     void bind_buffer_window(unsigned stages, UINT slot, ID3D11Buffer* source, UINT first, UINT count) noexcept;
+    // As bind_buffer_window, but the window's bytes come from `buffer`'s upload memory (system memory) through UpdateSubresource
+    // into the slot's next pooled constant buffer: no video-memory copy of the buffer is needed or read. (The upload memory
+    // does not change between a flush's start and its draws: the verify run found it equal to the video copy.)
+    // NEBULA_D3D11_WINDOWS_FROM_SYSTEM=1 selects it.
+    void bind_buffer_window_system(unsigned stages, UINT slot, Buffer* buffer, UINT first, UINT count) noexcept;
 
     // Counts the constant bindings above make (the renderer prints them now and then): bindings made, and those that fell
     // back to an empty slot because a buffer or its Map was missing.
@@ -242,6 +247,7 @@ public:
         std::uint64_t views_written = 0u, views_released = 0u, textures_made = 0u, textures_filled = 0u;
         std::uint64_t offset_binds = 0u;                                // bindings made at an offset (the 11.1 path)
         std::uint64_t uploads = 0u, upload_bytes = 0u;                  // upload_written: buffers brought up to date, bytes
+        std::uint64_t place_ticks = 0u, window_ticks = 0u;               // inside bind_place, inside the window binds (also in bind_ticks)
         std::uint64_t upload_ticks = 0u, bind_ticks = 0u, present_ticks = 0u;  // QueryPerformanceCounter ticks spent
         std::uint64_t lock_ticks = 0u, watch_ticks = 0u, wait_ticks = 0u;       // in upload_written: the lock, GetWriteWatch; in wait()
         std::uint64_t buffers_watched = 0u, bytes_watched = 0u;                  // buffers whose pages GetWriteWatch read, their bytes

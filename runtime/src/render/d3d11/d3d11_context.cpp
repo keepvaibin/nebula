@@ -476,7 +476,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
     }
     // The diagnostic switches in this process's environment, said so that a switch left set is not mistaken for the renderer.
     for (const char* name : {"NEBULA_D3D11_FULL_UPLOAD", "NEBULA_D3D11_NO_GAME_BLOOM", "NEBULA_D3D11_VERIFY", "NEBULA_D3D11_VERIFY_TEXTURES",
-                             "NEBULA_D3D11_FLUSH_PASSES", "NEBULA_D3D11_TRACE_DRAWS", "NEBULA_D3D11_TINT_DRAWS", "NEBULA_D3D11_SKIP_BLENDED"}) {
+                             "NEBULA_D3D11_FLUSH_PASSES", "NEBULA_D3D11_TRACE_DRAWS", "NEBULA_D3D11_TINT_DRAWS", "NEBULA_D3D11_SKIP_BLENDED", "NEBULA_D3D11_WINDOWS_FROM_SYSTEM"}) {
         const bool exists = GetEnvironmentVariableA(name, nullptr, 0u) != 0u;
         if (env_flag(name)) {
             std::cout << "[gpu] WARNING: diagnostic switch " << name << " is ON"
@@ -1167,6 +1167,7 @@ void Context::bind_scratch(unsigned stages, UINT slot, ID3D11Buffer* buffer) noe
 
 void Context::bind_place(unsigned stages, UINT slot, const ConstantPlace& place) noexcept {
     const TickSpan span(diag.bind_ticks);
+    const TickSpan place_span(diag.place_ticks);
     ++diag.places;
     if (gpu_ring_ != nullptr && immediate1_ != nullptr && slot < kComputeScratch && place.buffer != nullptr && place.count != 0u) {
         ID3D11Buffer* const ring = gpu_ring_.Get();
@@ -1221,8 +1222,35 @@ void Context::bind_compute_place(const ConstantPlace& place, bool clear_after) n
     immediate_->CSSetConstantBuffers(0u, 1u, &compute_buffer);
 }
 
+void Context::bind_buffer_window_system(unsigned stages, UINT slot, Buffer* buffer, UINT first, UINT count) noexcept {
+    const TickSpan span(diag.bind_ticks);
+    const TickSpan window_span(diag.window_ticks);
+    ++diag.windows;
+    ID3D11Buffer* const scratch = slot < kComputeScratch && buffer != nullptr && buffer->shadow != nullptr && count != 0u ? copy_scratch(slot) : nullptr;
+    if (scratch == nullptr) {
+        ++diag.window_failures;
+        bind_scratch(stages, slot, nullptr);
+        return;
+    }
+    // The scratch is kMostBoundConstants constants wide and UpdateSubresource reads all of it: a window near the end of the
+    // upload memory goes through a zero-padded temporary.
+    const std::size_t width = static_cast<std::size_t>(kMostBoundConstants) * 16u;
+    const std::uint64_t at = static_cast<std::uint64_t>(first) * 16u;
+    if (at + width <= buffer->size) {
+        immediate_->UpdateSubresource(scratch, 0u, nullptr, buffer->shadow + at, 0u, 0u);
+    } else {
+        std::vector<std::byte> tail(width, std::byte{0});
+        if (at < buffer->size) {
+            std::memcpy(tail.data(), buffer->shadow + at, static_cast<std::size_t>(std::min<std::uint64_t>(width, buffer->size - at)));
+        }
+        immediate_->UpdateSubresource(scratch, 0u, nullptr, tail.data(), 0u, 0u);
+    }
+    bind_scratch(stages, slot, scratch);
+}
+
 void Context::bind_buffer_window(unsigned stages, UINT slot, ID3D11Buffer* source, UINT first, UINT count) noexcept {
     const TickSpan span(diag.bind_ticks);
+    const TickSpan window_span(diag.window_ticks);
     ++diag.windows;
     if (caps_.offsetting && immediate1_ != nullptr && slot < kComputeScratch && source != nullptr && (first & 15u) == 0u &&
         (count & ~15u) != 0u) {
