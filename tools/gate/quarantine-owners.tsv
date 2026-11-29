@@ -3,4 +3,4 @@
 # before its row is in quarantine-live.tsv.
 kind	name	step	bar
 row	owner bar: two refreshes at 60 Hz	G10.14	no second of play above two refreshes from step to screen at 60 Hz, after loads too
-row	owner bar: no jumps at 120 Hz	G10.12	no jump among the pictures the screen shows at 120 Hz
+row	owner bar: no jumps at 120 Hz	G10.16	no jump among the pictures the screen shows at 120 Hz

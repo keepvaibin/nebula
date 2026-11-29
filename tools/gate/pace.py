@@ -85,7 +85,7 @@ The gate's two checks (tools/gate/gate.py):
                against tests/pace/tablet-base-300.json (G10.5m, the planner's order of 11-28). The owner's two bars are rows of
                their own, born in quarantine, each naming the step that owes it (quarantine-owners.tsv): OWNER_60_ROW, no second
                at a depth above two game steps at 60 Hz (G10.14; G10.11's until 11-29), and OWNER_120_ROW, no jump the screen shows at 120 Hz
-               (G10.12). A device run also records the renderer's depth report.
+               (G10.16; G10.12's until 11-29). A device run also records the renderer's depth report.
                G10.3 adds a second row, "what the platform offers": a device run whose log lacks a line of what the platform
                offers (PLATFORM_KINDS) is refused by it, which pace/tablet refuses by.
 """
@@ -167,7 +167,7 @@ BASELINE_GROSS = {"120": {"jumps_per_minute": 284.0}, "60": {"jumps_per_minute":
 # G10.5's row beside it, born in quarantine (M-015): at both rates the mean refreshes (the depth plant, --diagnostics pace-depth, asks
 # every picture a refresh later) and the jumps a minute (the planted sleep, --diagnostics pace-fault) refuse by their bounds, and at
 # 60 Hz, where the clean tablet makes none, the jumps are held to 0 whatever the stored bound (BASELINE_HELD, brief AD bar 2). No gross
-# break. Brief AD's 0 jumps at 120 Hz is the owner's bar and a row of its own until G10.12 meets it (OWNER_120_ROW).
+# break. Brief AD's 0 jumps at 120 Hz is the owner's bar and a row of its own until G10.16 meets it (OWNER_120_ROW).
 HELD_BASELINE_ROW = "against the stored baseline, both rates"
 HELD_BASELINE_REFUSES = {"120": ("refreshes_mean", "jumps_per_minute"), "60": ("refreshes_mean", "jumps_per_minute")}
 # Rows held to a bound of their own, by rate, whatever the stored baseline's runs spread over: the jumps a minute at 0 at 60 Hz.
