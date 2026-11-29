@@ -48,7 +48,7 @@ order	step	package	title	package_needs	card_file	state	commit
 47	G10.9	G10	Game Mode, sustained performance, and the weak-device heat tests	S0.2	05-NATIVE-LANE-G.md	landed	49ff73818
 48	G10.5m	G10	The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B	S0.2	05-NATIVE-LANE-G.md	landed	e1cbb2080
 49	G10.11	G10	The GPU's cost on the tablet cut: the scene's depth stored only where a later pass reads it	S0.2	05-NATIVE-LANE-G.md	landed	61d7e2f02
-50	G10.12	G10	120 Hz on Android: the game and the touch controls in one layer, fewer jumps	S0.2	05-NATIVE-LANE-G.md	open	
+50	G10.12	G10	120 Hz on Android: the game and the touch controls in one layer, fewer jumps	S0.2	05-NATIVE-LANE-G.md	landed	ea01c0331
 51	G10.14	G10	The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load	S0.2	05-NATIVE-LANE-G.md	open	
 52	G10.15	G10	Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops	S0.2	05-NATIVE-LANE-G.md	open	
 53	G10.13	G10	The stage load off the frame step: its files read ahead, the stage loaded on the load worker	S0.2	05-NATIVE-LANE-G.md	open	
