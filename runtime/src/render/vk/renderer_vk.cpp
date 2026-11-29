@@ -1634,8 +1634,12 @@ bool RendererVk::create_utility_pipelines() {
     }
     blit_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs, vk::UtilitySpirv::BlitPs,
                                              kAll, false, false, false);
+#if defined(__ANDROID__)
+    // Only Android's activity hands the renderer an overlay (its touch controls); elsewhere the pipeline is never made, and
+    // the present pass takes and draws nothing (create_swapchain re-makes it only where it was made).
     overlay_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs,
                                                 vk::UtilitySpirv::OverlayPs, kAll, true, false, false);
+#endif
     return true;
 }
 
@@ -1754,9 +1758,11 @@ void RendererVk::shutdown() {
         fg_hudless_scene_color_.reset();
         fg_hudless_display_.reset();
         fg_hudless_target_.reset();
+#if defined(__ANDROID__)
         overlay_texture_.reset();
         overlay_staging_ = {};
         overlay_picture_ = {};  // a new device takes the overlay again from its newest publication
+#endif
         turn_source_ = VK_NULL_HANDLE;
         zero_vertices_.reset();
         frame_pass_targets_.clear();
@@ -3492,6 +3498,7 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
     return true;
 }
 
+#if defined(__ANDROID__)
 // The platform overlay's newest publication (render/touch_overlay.h, G10.12) into its texture, before the present pass:
 // each piece at its place, from this frame slot's staging buffer (the slot's last frame is past on the GPU when it comes
 // round). A hidden overlay (no pieces) uploads nothing; its draw reads nothing.
@@ -3591,6 +3598,7 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
         vkCmdDraw(commands, 3, 1, 0, 0);
     }
 }
+#endif
 
 bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, bool black) {
     end_layer_2d();  // a frame that took no picture after its 2D layer
@@ -3693,7 +3701,9 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
                                      true, allocate);
     }
 
+#if defined(__ANDROID__)
     upload_touch_overlay(commands);
+#endif
     VkClearValue clear{};
     clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -3740,7 +3750,17 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
             vkCmdDraw(commands, 3, 1, 0, 0);
         }
     }
+#if defined(__ANDROID__)
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseOverlayProbe)) {
+        // --diagnostics overlay-probe: one flat colour over the whole image where the picture was, the same in either design
+        // (sf-window-above's window draws the controls over it, or the overlay below does), so two screen captures differ
+        // only where the controls are drawn differently.
+        const VkClearAttachment flat{VK_IMAGE_ASPECT_COLOR_BIT, 0, VkClearValue{{{0.20f, 0.40f, 0.60f, 1.0f}}}};
+        const VkClearRect whole{{{0, 0}, swapchain_.image}, 0, 1};
+        vkCmdClearAttachments(commands, 1, &flat, 1, &whole);
+    }
     draw_touch_overlay(commands, bb_w, bb_h);
+#endif
     vkCmdEndRenderPass(commands);
     host_window::native_settings_present();
     reset_draw_bindings();

@@ -96,6 +96,10 @@ enum Diagnostic : std::uint64_t {
                                                       // FIFO: the display shows it at the first refresh after it is ready
     kDiagnoseVoteFixed = std::uint64_t{1} << 40u,    // vote-fixed: an interpolated rate's vote is FIXED_SOURCE (with the
                                                      // activity's preferredDisplayModeId), not DEFAULT
+    // overlay-probe: the touch controls' test (G10.12, Android test builds: the test driver's OverlayProbe): the present
+    // pass shows one flat colour where the picture goes, so a screen capture shows the controls over the same pixels in
+    // either design, while the probe sizes the window and touches every control
+    kDiagnoseOverlayProbe = std::uint64_t{1} << 40u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -151,6 +155,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"sf-one-layer", kDiagnoseOneLayer},
     {"present-plain", kDiagnosePresentPlain},
     {"vote-fixed", kDiagnoseVoteFixed},
+    {"overlay-probe", kDiagnoseOverlayProbe},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

@@ -20,4 +20,6 @@ final class Harness {
     static boolean diagnosing(Activity activity, String name) {
         return false;
     }
+
+    static void probe(Activity activity, TouchControlsView controls, android.view.SurfaceView surface) {}
 }
