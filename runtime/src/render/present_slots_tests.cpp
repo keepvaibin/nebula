@@ -517,9 +517,11 @@ void check_ready_time_proofs() {
     {
         Stage st(60.0);
         st.play(3 * s, 20'000'000, 1);
-        st.play(1, 20'000'000, 0);  // one picture in play: the load has ended (allow)
+        // Two pictures in play: the load has ended (allow); the second is placed at the lower depth (the first's slot comes
+        // a vsync after the last one's, PresentSlots::place, and skips one).
+        st.play(3 * st.vsync, 20'000'000, 0);
         if (st.refreshes() != 2) fail("(b) the boot load's end: play's depth before any need, refreshes", st.refreshes(), 2);
-        st.play(4 * s - 1, 20'000'000, 0);
+        st.play(4 * s - 3 * st.vsync, 20'000'000, 0);
         if (st.refreshes() != 3 || st.steps != 1u) fail("(b) the late spell: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
         const unsigned late = st.late;
         const std::int64_t deep = st.deep_ns;

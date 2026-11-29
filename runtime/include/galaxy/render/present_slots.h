@@ -166,7 +166,8 @@ private:
     std::size_t loads_next_ = 0;
     bool move_ = true;
     bool load_ = false;
-    unsigned late_windows_ = 0u;    // the last kSpellWindows windows in play, a bit each: two or more late (newest lowest)
+    bool window_loaded_ = false;    // a load was in progress in this window (its figure is not play's)
+    unsigned late_windows_ = 0u;   // the last kSpellWindows windows in play, a bit each: two or more late (newest lowest)
     unsigned play_windows_ = 0u;    // windows in play since play began or the depth last stepped there
     std::int64_t play_figure_max_ = 0;
     unsigned late_ = 0u;

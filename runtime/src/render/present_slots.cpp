@@ -126,7 +126,7 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
         const std::int64_t figure = window_needs_ >= 2u ? need_second_ : need_top_;
         if (load_) {
             load_now_ = std::max(load_now_, figure);
-        } else {
+        } else if (!window_loaded_) {  // a window a load ended in sizes neither the load nor play
             recent_[recent_next_] = figure;
             recent_next_ = (recent_next_ + 1u) % recent_.size();
             play_figure_max_ = std::max(play_figure_max_, figure);
@@ -171,6 +171,7 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
     }
     tight_share_ = window_counted_ != 0u ? static_cast<double>(window_tight_) / static_cast<double>(window_counted_) : 0.0;
     window_start_ = actual;
+    window_loaded_ = load_;
     window_late_ = 0u;
     window_needs_ = 0u;
     window_counted_ = 0u;
@@ -212,6 +213,7 @@ void PresentDepth::allow(bool move, bool load) noexcept {
     }
     move_ = move;
     load_ = load;
+    window_loaded_ = window_loaded_ || load;
     // A load's end: play's target at once, while the screen is still covered (a load ends under a closed wipe, which can
     // open before the next window ends).
     if (ended) {
