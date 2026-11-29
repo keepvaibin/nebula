@@ -166,7 +166,7 @@ class Lane:
         try:
             folder = self.root / "runs" / ("%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"), commit[:9]))
             folder.mkdir(parents=True, exist_ok=True)
-            self.say("gate.py: Icarus: %s on tree %s (commit %s) before the main gate; logs %s" % (
+            self.say("gate.py: Icarus: %s on tree %s (commit %s) beside the main gate; logs %s" % (
                 ", ".join(steps), tree[:12], commit[:9], folder))
             result = self.remote.run(repo_tree, commit, tree, steps, folder, self.say)
         finally:
@@ -188,7 +188,7 @@ class Lane:
         if failed:
             lines = ["KIND fail icarus/%s - :: %s" % (s, " ".join(str(row.get("detail", "")).split())) for s, row in failed]
             (folder / "verdict.json").write_text(json.dumps({"verdict": "fail", "lines": lines}, indent=1) + "\n", encoding="utf-8")
-            self.say("gate.py: Icarus refused tree %s after %.1f minutes (%s): the main gate was not run; the logs are in %s" % (
+            self.say("gate.py: Icarus refused tree %s after %.1f minutes (%s): main does not move; the logs are in %s" % (
                 tree[:12], minutes, ", ".join(s for s, _ in failed), folder))
             return landing.Result("fail", lines, [("icarus/" + s, "fail", " ".join(str(row.get("detail", "")).split()))
                                                   for s, row in failed], folder)
