@@ -31,3 +31,4 @@ tools/**/tests/**	removed	*	a changed or deleted line of an existing self-test c
 tools/lumacore/harness_*_test.py	removed	*	a changed or deleted line of an existing self-test can make it pass what it refused
 tools/lumacore/*_fixture_test.py	removed	*	a changed or deleted line of an existing self-test can make it pass what it refused
 tests/replays/rate-stops.txt	removed	*	a removed line takes a stop out of the rate check (replays/rates)
+tools/gate/icarus*	any	*	the Icarus lane says which check a landing may leave out as proved on the second PC

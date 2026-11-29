@@ -917,3 +917,40 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
 
 Self-test: `tools/gate/tests/quarantine_test.py` (a new name, 4 passes, the 5th, a retry of one commit, an existing row at once, a
 failure that counts nothing, a plant run with the name live, the commands).
+
+## 19. The Icarus lane: a batch is proved on the second PC first (mend M-024)
+
+The planner's order of 11-28 (Phase 2, with Linux, as the owner allowed it on 11-29): the owner's second PC, `icarus` over SSH,
+proves a batch before it takes the main gate, so a fault only Linux builds shows comes back before GitHub, and harness/self leaves
+this PC. The lane is `tools/gate/icarus.py` (this PC's side), `tools/gate/icarus_remote.py` and `tools/gate/icarus_linux.sh` (run on
+Icarus from the tree they prove). Icarus has no D: drive and no tablet; no picture check, tablet run or pacing figure runs there.
+
+**When.** `gate.py land`'s runner, after it has made the tip on its temporary branch and picked the plan, calls the lane before the
+main gate (`landing.Landing`'s `precheck`). A plan with the group `build`, or a full plan: the Windows build, the Windows unit tests
+(`unit/windows`, `unit/game`, by `ctest.ps1`), in WSL the Linux build and unit tests plain, under address,undefined and under thread
+(`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs), then harness/self alone (the gate's own list and
+function). A plan with the tools' self-tests and no build: harness/self alone. A plan of documents: nothing. The commit reaches Icarus
+by `git push` to the bare mirror there, to the lane's own ref `from-pc/icarus` (no branch of GitHub's is touched).
+
+**What follows.**
+
+| On Icarus | The landing |
+| --- | --- |
+| every asked step passed | the proof is filed (`D:/NebulaWork/build/icarus/proofs/<tree>.json`) and the main gate runs |
+| a step failed: a compiler or test message, or a self-test that failed twice, the second time alone | the batch fails with `KIND fail icarus/<step> - :: <first error line>`; the main gate is not run; main stays; a batch of several is halved as for any failure, and the branch at fault goes back to its writer with the logs' folder (`D:/NebulaWork/build/icarus/runs/<time>-<commit>`) |
+| Icarus away or busy, `icarus.lock` held, a step the machine could not run (`env`), a self-test that failed once and passed alone (`flake`), no end within 45 minutes, a fault of the lane itself | one line `gate.py: Icarus: ...` and the main gate runs every check, as without Icarus. The lane never fails or holds a landing for these |
+
+**What the main gate leaves out.** One check: `harness/self`, and only in a run that moves main (or one given `--icarus-proofs
+<folder>`), on a clean tree, where the proof filed under that tree's git hash says the run ended, names that very tree and has
+`harness/self` passed. Its row then reads `proved on Icarus: tree <hash>, 120 of 120 pass in N s there; logs <folder>`. A missing,
+failed, unfinished, damaged or other tree's proof: the gate runs the check itself. Every other check, the Windows build and unit tests
+too (they prove the bins this PC's game checks play), runs on this PC.
+
+**Lock.** `D:/NebulaWork/plan/icarus.lock` (a folder with `holder.txt`), held while the lane uses Icarus, beside `gate.lock`. The
+lane takes no other lock. A holder whose process has ended is taken over; a lock taken by hand holds, and the landing goes on without
+Icarus. A task `NebulaRun` or `NebulaLane` running on Icarus is busy.
+
+**By hand.** `python -X utf8 -I tools/gate/icarus.py check <commit or branch> [--steps self]` proves one commit's tree and lands
+nothing (exit 0 pass, 1 a step failed, 2 not judged). `gate.py land --icarus off`, or `NEBULA_ICARUS=off`, switches the lane off. A
+queue file other than the machine's own, and a run under `NEBULA_SELF_TEST`, have no lane. Self-test:
+`tools/gate/tests/icarus_test.py`.

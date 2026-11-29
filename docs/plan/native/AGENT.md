@@ -807,6 +807,11 @@ of their own, up to 6. A step in it needs what a single landing needs (its own c
 out, the hand-off sheet, its needs landed or in the batch). A batch that fails is halved: what passes lands, the failed step is
 named, a step that needs it is held (`LANDER.md` section 1b; `docs/plan/04-GATE-AND-MAIN.md` section 15).
 
+The second PC (mend M-024): before the main gate, the landing's runner proves the tip on Icarus (the Windows build and unit tests,
+harness/self, the Linux build, unit tests and both sanitizer sets). A `KIND fail icarus/<step>` line is a failure of the change's like
+any other: its logs are in the folder the line above it names, and the fix goes on the step's branch. A line `gate.py: Icarus: ...`
+saying nothing was proved needs nothing: the main gate runs every check itself (`docs/plan/04-GATE-AND-MAIN.md` section 19).
+
 | Simple: the lander fixes it, at most 2 tries a step | Hard: `PLAN hard <ID> "<line>"`, a report of at most 30 lines, then the fixer |
 | --- | --- |
 | a missing line of the strictness log, a document or the ledger; a repository check's message on a document or a tool's text; a declared picture whose `PICTURES-CHANGE.txt` line is missing; a landing not judged (once more; again: the mend, section 9) | any game, engine, picture, step-hash, replay, speed, crash or lost-draw failure the sheet did not predict; a rule of the code; commits that do not apply on main; any fix under `runtime/`, `native/`, `platform/` or `crates/`, or of a test's expectation |
