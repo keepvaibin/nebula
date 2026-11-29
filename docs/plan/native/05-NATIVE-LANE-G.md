@@ -862,6 +862,19 @@ Today the tablet at 120 Hz shows 62 late pictures of about 31,000 in five minute
   5. Each lever that was tried has its A/B line in `docs/plan/native/decisions.tsv` (5 alternated runs a side, by the function of G10.4m's part (d)); the GPU clock, the CPU clocks and the heat measures of G10.4m's part (e) stay within the baseline's range.
   6. Through the real tool at 60 Hz the clean build passes `pace/tablet` and the planted 20 ms render sleep (`--diagnostics pace-fault`) is refused, 3 runs each.
   7. The unit tests of every file changed pass, `present_slots_tests.cpp` with a case of a need raised by the depth itself; the game step's time and the walk's, on the PC and the tablet, before and after: never slower; a PC renderer's picture unchanged (the quick tour) where shared code is touched.
+- **As handed in (11-29, the owner's cuts of 12:35 and 12:49: only the levers that win go in, judged on A-009, 3 runs a side at 60 Hz).**
+  - What it delivers:
+    - dynamic resolution's tight figure: the GPU's time against the room the depth leaves it, not the ready time against the whole depth. It acts only with dynamic resolution on;
+    - three test switches (`first-start`, `tight-whole`, `frame-pass-split`, bits 38 to 40);
+    - the pace row `no picture held over a second`, read from the game's own present times and quarantined. T-001's stalls over 1 s were gaps in SurfaceFlinger's 128-row reads, not frozen pictures.
+  - What it does not deliver:
+    - dynamic resolution on by default;
+    - the first start's probe rebuild (the first start stays main's);
+    - the depth's way down predicted from the GPU time;
+    - the hint's target (never measured);
+    - the after-load bar: main's 2.36 refreshes mean at 60 Hz stands.
+  - The cause: every dynamic-resolution-on run carried the new depth rule. That rule read its overhead maximum only at play's least depth, the title's, where a boot hitch read about 28 ms. The stale maximum held every prediction high: about 45 ms of depth through all of play, against 2.36 refreshes mean for main's rule.
+  - Dynamic resolution on is A/B'd again right after the hand-in, with main's depth rule and the display's lines, against main, 3 runs a side at 60 and 120 Hz. If it wins at one rate and is never worse at the other, it comes as G10.14b (the default and its first-start line), and the bars are judged on it. Otherwise the bars stay with G10.16 and G10.13.
 - **For a player.** A first start picks a picture size the device can hold, with dynamic resolution on; a 60 Hz device keeps two refreshes from a press after a stage load, as in the rest of play.
 - **Read first.** G10.11's notes and sheet; Icarus item C1 (`owner-items.md`); the benchmark screen's fit; G10.4m's parts (d) and (e).
 
