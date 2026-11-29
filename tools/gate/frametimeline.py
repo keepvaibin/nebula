@@ -722,17 +722,35 @@ def judge(report, base, held=None):
 # The capture
 
 
-def trace_config(duration_ms, apps):
+# G10.12's SurfaceFlinger trace (the environment's NEBULA_TRACE_SF=1, for its A/B runs): the whole run written out as it goes
+# (write_into_file: the ftrace part no longer stops at about 20 s when its buffer fills), with the binder transactions of
+# every process (each of ours to SurfaceFlinger is one setTransactionState or a query: counted per frame), the scheduler's
+# wake-ups, and dumpsys SurfaceFlinger at the start and the end (its missed-frame counts).
+SF_TRACE_ENV = "NEBULA_TRACE_SF"
+
+
+def sf_traced():
+    return os.environ.get(SF_TRACE_ENV, "") == "1"
+
+
+def trace_config(duration_ms, apps, sf=False):
     """Perfetto's text config: FrameTimeline in a buffer of its own (the ftrace part cannot crowd it out), the ftrace part in the
-    second; DISCARD keeps the start of the run when a buffer fills."""
+    second; DISCARD keeps the start of the run when a buffer fills. With `sf` (G10.12), the trace is written out every second
+    to the file, so neither buffer fills in a run, and the ftrace part adds binder transactions and wake-ups."""
     atrace_apps = " ".join('atrace_apps: "%s"' % a for a in apps)
+    stream = "write_into_file: true\nfile_write_period_ms: 1000\nflush_period_ms: 10000\n" if sf else ""
+    extra = ('    ftrace_events: "binder/binder_transaction" ftrace_events: "binder/binder_transaction_received"\n'
+             '    ftrace_events: "sched/sched_waking" atrace_categories: "aidl" atrace_categories: "binder_driver"\n') if sf else ""
     return ("buffers { size_kb: 16384 fill_policy: DISCARD }\n"
-            "buffers { size_kb: 65536 fill_policy: DISCARD }\n"
+            "buffers { size_kb: %d fill_policy: DISCARD }\n"
+            "%s"
             "duration_ms: %d\n"
             'data_sources { config { name: "android.surfaceflinger.frametimeline" target_buffer: 0 } }\n'
             'data_sources { config { name: "linux.ftrace" target_buffer: 1 ftrace_config {\n'
             '    ftrace_events: "power/cpu_frequency" ftrace_events: "power/gpu_frequency" ftrace_events: "sched/sched_switch"\n'
-            '    atrace_categories: "gfx" atrace_categories: "view" %s } } }\n' % (duration_ms, atrace_apps))
+            '%s'
+            '    atrace_categories: "gfx" atrace_categories: "view" %s } } }\n' % (131072 if sf else 65536, stream, duration_ms, extra,
+                                                                                    atrace_apps))
 
 
 LAYER_LINE = re.compile(r"RequestedLayerState\{(.*?)(?: parentId=.*)?\}?\s*$")
@@ -751,9 +769,14 @@ def pick_layer(listing, package):
     """The game's layer in `dumpsys SurfaceFlinger --list`: a SurfaceView of the package, the BLAST one first, never its
     "Background for" layer; "" when there is none. Its bare name, whatever the listing's format (layer_name)."""
     names = [layer_name(l) for l in listing.splitlines()]
-    names = [n for n in names if package in n and "SurfaceView" in n and not n.startswith("Background")]
-    names.sort(key=lambda n: "(BLAST)" not in n)
-    return names[0] if names else ""
+    views = [n for n in names if package in n and "SurfaceView" in n and not n.startswith("Background")]
+    views.sort(key=lambda n: "(BLAST)" not in n)
+    if views:
+        return views[0]
+    # No SurfaceView (G10.12's sf-one-layer: the game draws into the activity window's own surface): the window's buffer
+    # layer, which ViewRootImpl names "<package>/<activity>$_<pid>".
+    window = [n for n in names if n.startswith(package + "/") and "$_" in n]
+    return window[0] if window else ""
 
 
 class Capture:
@@ -801,8 +824,11 @@ class Capture:
         self.layer = pick_layer(listing, self.package)
         self.said["layer"] = self.layer or None
         if not self.layer:
-            self._error("layer", "no SurfaceView of %s in dumpsys SurfaceFlinger --list (exit %s)" % (self.package, code))
-        config = trace_config(self.duration_ms, [self.package, self.package + ":game"])
+            self._error("layer", "no SurfaceView or window layer of %s in dumpsys SurfaceFlinger --list (exit %s)" % (self.package, code))
+        if sf_traced():
+            _code, dump = self.device.shell("dumpsys SurfaceFlinger", timeout=60)
+            (self.folder / "sf-dump-start.txt").write_text(dump, encoding="utf-8")
+        config = trace_config(self.duration_ms, [self.package, self.package + ":game"], sf_traced())
         (self.folder / "trace-config.txt").write_text(config, encoding="utf-8")
         code, out = self.device.shell_input("perfetto --background --txt -c - -o %s" % TRACE_REMOTE, config, timeout=60)
         found = re.findall(r"\b(\d+)\b", out.strip().splitlines()[-1]) if out.strip() else []
@@ -851,6 +877,9 @@ class Capture:
                     self.read_latency()
                 _code, jank = self.device.shell("dumpsys SurfaceFlinger --frametimeline -jank", timeout=60)
                 (self.folder / "sf-jank.txt").write_text(jank, encoding="utf-8")
+                if sf_traced():
+                    _code, dump = self.device.shell("dumpsys SurfaceFlinger", timeout=60)
+                    (self.folder / "sf-dump-end.txt").write_text(dump, encoding="utf-8")
                 if self.pid:
                     self.device.shell("kill -TERM %s" % self.pid, timeout=30)
                     settled = self.wait_written(sleep)

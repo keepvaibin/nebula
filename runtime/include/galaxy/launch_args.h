@@ -88,6 +88,14 @@ enum Diagnostic : std::uint64_t {
     // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
+    // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings):
+    kDiagnoseOneLayer = std::uint64_t{1} << 38u,     // sf-one-layer: the game draws into the activity window's own surface
+                                                     // (Window.takeSurface), no SurfaceView and no window drawn above it:
+                                                     // one layer of ours for SurfaceFlinger (GameActivity.java)
+    kDiagnosePresentPlain = std::uint64_t{1} << 39u,  // present-plain: each present asks no time (desiredPresentTime 0), plain
+                                                      // FIFO: the display shows it at the first refresh after it is ready
+    kDiagnoseVoteFixed = std::uint64_t{1} << 40u,    // vote-fixed: an interpolated rate's vote is FIXED_SOURCE (with the
+                                                     // activity's preferredDisplayModeId), not DEFAULT
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -140,6 +148,9 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"present-records", kDiagnosePresentRecords},
     {"timing-every", kDiagnoseTimingEvery},
     {"scene-pixels-off", kDiagnoseScenePixelsOff},
+    {"sf-one-layer", kDiagnoseOneLayer},
+    {"present-plain", kDiagnosePresentPlain},
+    {"vote-fixed", kDiagnoseVoteFixed},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

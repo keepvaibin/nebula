@@ -315,7 +315,18 @@ def main():
                 "parentId=158349 relativeParentId=158346 z=-2}\n")
         check(ft.pick_layer(real, "dev.nebula.galaxy.test") == "d4c3c SurfaceView[dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity]@0(BLAST)#158351",
               "the tablet's own listing: the name --latency answers for: %r" % ft.pick_layer(real, "dev.nebula.galaxy.test"))
+        # G10.12's sf-one-layer: no SurfaceView, the game in the activity window's own buffer layer.
+        window = "dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity$_31926#183439"
+        one = ("RequestedLayerState{%s parentId=183438}\n"
+               "RequestedLayerState{e527189 dev.nebula.galaxy.test/dev.nebula.galaxy.GameActivity#183438 parentId=183427}\n"
+               "RequestedLayerState{2d4693e dev.nebula.galaxy/dev.nebula.galaxy.LauncherActivity#123876 parentId=123861}\n" % window)
+        check(ft.pick_layer(one, "dev.nebula.galaxy.test") == window, "no SurfaceView: the window's buffer layer: %r" % ft.pick_layer(one, "dev.nebula.galaxy.test"))
+        check(ft.pick_layer(one + listing16, "dev.nebula.galaxy.test") == game, "a SurfaceView comes before the window's layer")
+        sf = ft.trace_config(90000, ["dev.nebula.galaxy.test"], sf=True)
+        check("write_into_file: true" in sf and 'ftrace_events: "binder/binder_transaction"' in sf and "size_kb: 131072" in sf
+              and "duration_ms: 90000" in sf, "G10.12's SurfaceFlinger trace: written out as it goes, with binder transactions")
         config = ft.trace_config(90000, ["dev.nebula.galaxy.test"])
+        check("write_into_file" not in config and "binder" not in config, "the gate's trace is as it was")
         check('name: "android.surfaceflinger.frametimeline" target_buffer: 0' in config and 'ftrace_events: "sched/sched_switch"' in config
               and 'atrace_apps: "dev.nebula.galaxy.test"' in config and "duration_ms: 90000" in config, "the trace's config")
 
