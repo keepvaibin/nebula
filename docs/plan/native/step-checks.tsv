@@ -19,9 +19,10 @@ G3.5	sanitizer/tour	proof 2: the sanitizer clean over the tour
 G3.5	soak	proof 2: the `soak` check passes
 G3.6	sanitizer/tour	proof 2: the sanitizer clean over the tour
 G3.6	soak	proof 2: the `soak` check passes
-G3.7	stress	proof 2: the step hash at play's first step equal on a fast and a slowed machine
-G3.7	sanitizer/tour	proof 3: the sanitizer clean over the tour
-G3.7	soak/long	proof 3: the `soak/long` check passes
+G3.7	sanitizer/tour	proof 2: the sanitizer clean over the tour
+G3.7	soak/long	proof 2: the `soak/long` check passes
+G10.13	stress	proof 2: the step hash at play's first step equal on a fast and a slowed machine
+G10.13	sanitizer/tour	proof 3: the sanitizer clean over the tour
 G4.0	sanitizer/tour	proof 3: tour stop 059 run again with the sanitizer build mended
 G4.3	sanitizer/tour	proof 5: the sanitizer build still sees the arenas
 G5.2	soak	proof 3: the `soak` check passes with the switch on
@@ -65,5 +66,6 @@ G10.7	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of 
 G10.8	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.9	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.11	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
+G10.13	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.12	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.10	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1); proof 8: a build worse than the final figures is refused

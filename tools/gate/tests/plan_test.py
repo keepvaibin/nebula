@@ -1,6 +1,6 @@
 """plan_test.py: tools/plan/plan.py, the step tool of the native plan (package T13).
 
-Two kinds of test. The plan's own files (docs/plan/native: 161 steps, their cards) are read as they are: every step has
+Two kinds of test. The plan's own files (docs/plan/native: 162 steps, their cards) are read as they are: every step has
 its card, every need names something, and ten and more real cards give the rows they must give. The commands run in a
 temporary git tree made here (a bare origin, a plan tree, work folders, a small ledger with CRLF line ends) with the
 landing step replaced by a fake: no game, no build, no network, not the real ledger, no gate run.
@@ -68,9 +68,9 @@ class RealPlanTest(unittest.TestCase):
     def setUpClass(cls):
         cls.steps = open_steps(TREE)
 
-    def test_the_plan_is_161_steps_in_one_order_with_every_step_open_at_the_start(self):
-        self.assertEqual(len(self.steps), 161)  # 159 until the night of 11-28 (G10.11 and G10.12 added), 160 until 11-28 (G10.9s dropped); before: 138 until 11-24 (G2.3 became eight steps), 145 until 11-25 (package G10, ten steps), 155 until 11-26 (G10.2m), 156 until 11-27 (G10.4m), 157 until 11-27 (G10.5m), 158 until 11-28 (G10.9s), 159 until 11-28 (G7.2b)
-        self.assertEqual([int(s["order"]) for s in self.steps], list(range(1, 162)))
+    def test_the_plan_is_162_steps_in_one_order_with_every_step_open_at_the_start(self):
+        self.assertEqual(len(self.steps), 162)  # 161 until 11-29 (G10.13 split out of G3.7), 159 until the night of 11-28 (G10.11 and G10.12 added), 160 until 11-28 (G10.9s dropped); before: 138 until 11-24 (G2.3 became eight steps), 145 until 11-25 (package G10, ten steps), 155 until 11-26 (G10.2m), 156 until 11-27 (G10.4m), 157 until 11-27 (G10.5m), 158 until 11-28 (G10.9s), 159 until 11-28 (G7.2b)
+        self.assertEqual([int(s["order"]) for s in self.steps], list(range(1, 163)))
         self.assertEqual(self.steps[0]["step"], "S0.1.1")
         self.assertEqual({s["state"] for s in self.steps}, {"open"})
         self.assertEqual({s["commit"] for s in self.steps}, {""})
@@ -87,7 +87,7 @@ class RealPlanTest(unittest.TestCase):
             for line in (plan.native(TREE) / name).read_text(encoding="utf-8").splitlines():
                 if line.startswith("### ") and not line.startswith("### Rows of this package"):
                     headings += 1
-        self.assertEqual(headings, 161, "a card with no step, or a step with no card")
+        self.assertEqual(headings, 162, "a card with no step, or a step with no card")
 
     def test_every_need_names_steps_and_a_step_never_needs_a_later_one_of_a_different_package_unless_the_plan_says(self):
         ids = {s["step"] for s in self.steps}
@@ -147,7 +147,8 @@ class RealPlanTest(unittest.TestCase):
         "G2.5": (["I-010", "P-315", "P-316", "P-318", "P-019"], []),    # P-069 is named inside a bracket only
         "G2.8": (["I-003"], []),                                         # "(R5's row; it closes here)"
         "G3.1": (["P-265"], ["P-040", "P-146"]),
-        "G3.7": (["N-1083", "P-283", "P-260", "P-040", "P-146", "P-241"], []),
+        "G3.7": (["P-283", "P-040", "P-146", "P-241"], []),          # N-1083 and P-260 moved to G10.13 on 11-29
+        "G10.13": (["N-1083", "P-260"], []),
         "G5.3": (["P-248"], ["P-191"]),                                  # three "(part)" and "The row closes here"
         "R7.3": (["P-006", "P-055", "P-031", "P-053", "P-025", "P-063", "P-290", "P-296"], ["P-239", "P-297"]),
         "R7.7": (["P-054", "P-030", "P-049", "P-050", "P-057", "N-1081", "P-305", "P-297"], ["P-028"]),
@@ -1345,10 +1346,10 @@ class StatusTest(unittest.TestCase):
             self.assertIn("- none yet", text)
             self.assertIn("- A.1 First step", text)
 
-    def test_status_of_the_real_plan_says_161(self):
+    def test_status_of_the_real_plan_says_162(self):
         with at_the_start()[0], at_the_start()[1]:
             text = plan.status_text(TREE)
-        self.assertIn("Steps landed: 0 of 161.", text)
+        self.assertIn("Steps landed: 0 of 162.", text)
         self.assertIn("- S0.1.1 Land `rows/p022c` and `rows/p022d` as one batch", text)
 
 

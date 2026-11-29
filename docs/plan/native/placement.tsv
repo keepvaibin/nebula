@@ -310,7 +310,7 @@ P-256	G5
 P-294	S0.2
 P-340	S0.2
 P-309	R3
-N-1083	G3	F7 landing 7
+N-1083	G10	G10.13 (F7 landing 7's read-ahead, moved ahead on 11-29)
 P-009	B4
 P-032	B4
 P-087	B4

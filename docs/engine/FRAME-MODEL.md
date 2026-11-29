@@ -2029,7 +2029,7 @@ sensors found by position, P-129 to P-141) are faster single-threaded work and a
 4. Animation without callbacks.
 5. Particles without callbacks.
 6. The frame list's recorders.
-7. Loads read ahead.
+7. Loads read ahead (moved ahead of the pool, with the stage load on the load worker, to plan step G10.13 on 11-29).
 
 **Proof.** The replay's step hash identical with workers off, on, and at one, two and every core, over the tour and
 the replay suite; the frame list's hash identical the same way; the thread sanitizer clean over the tour (the SDL
