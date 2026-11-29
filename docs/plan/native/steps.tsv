@@ -143,7 +143,7 @@ order	step	package	title	package_needs	card_file	state	commit
 142	G7.1	G7	Landing 1: `NMSG` version 2 beside version 1	S0.1	05-NATIVE-LANE-G.md	landed	75022c7a0
 143	G7.2	G7	Landing 2: the writer and the tag processors on runs, and the text-layout test	S0.1	05-NATIVE-LANE-G.md	open	
 144	G7.2b	G7	Landing 2b: text boxes hold runs (with P-201)	S0.1	05-NATIVE-LANE-G.md	open	
-145	G7.3	G7	Landing 3: the screens, the host and the mod surface on runs	S0.1	05-NATIVE-LANE-G.md	open	
+145	G7.3	G7	Landing 3: the screens, the host and the mod surface on runs	S0.1	05-NATIVE-LANE-G.md	landed	7c0df1de2
 146	G7.4	G7	Landing 4: code points through the font (P-187)	S0.1	05-NATIVE-LANE-G.md	open	
 147	G7.5	G7	Landing 5: version 1 and the in-text format deleted	S0.1	05-NATIVE-LANE-G.md	open	
 148	G8.1	G8	The save as named, sized records with a version (P-205, P-232)	S0.1	05-NATIVE-LANE-G.md	open	
