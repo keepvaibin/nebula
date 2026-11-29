@@ -134,6 +134,8 @@ VkSampler create_sampler(VkDevice device, VkFilter filter, VkSamplerMipmapMode m
     return sampler;
 }
 
+std::FILE* present_records();  // below, with the present's records
+
 }  // namespace
 
 bool RendererVk::initialize(int window_width, int window_height, const FrameMap& frame) {
@@ -192,6 +194,10 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
             query_info.queryCount = kFramesInFlight * 2u;
             vk::check(vkCreateQueryPool(device, &query_info, nullptr, &timestamps_), "vkCreateQueryPool");
             timestamp_period_ns_ = vk::Context::get().properties().limits.timestampPeriod;
+            if (::galaxy::diagnosing(::galaxy::kDiagnosePresentRecords)) {
+                query_info.queryCount = kFramesInFlight;
+                vk::check(vkCreateQueryPool(device, &query_info, nullptr, &record_queries_), "vkCreateQueryPool (records)");
+            }
         }
         // The rings are Vulkan buffers with GPU addresses; their sizes follow the D3D12 renderer's. The vertex and row rings
         // keep the last frame readable for motion.
@@ -1766,6 +1772,8 @@ void RendererVk::shutdown() {
         persistent_overflow_.clear();
         if (timestamps_ != VK_NULL_HANDLE) vkDestroyQueryPool(device, timestamps_, nullptr);
         timestamps_ = VK_NULL_HANDLE;
+        if (record_queries_ != VK_NULL_HANDLE) vkDestroyQueryPool(device, record_queries_, nullptr);
+        record_queries_ = VK_NULL_HANDLE;
         if (pass_queries_ != VK_NULL_HANDLE) vkDestroyQueryPool(device, pass_queries_, nullptr);
         pass_queries_ = VK_NULL_HANDLE;
         if (stats_queries_ != VK_NULL_HANDLE) vkDestroyQueryPool(device, stats_queries_, nullptr);
@@ -1940,22 +1948,31 @@ void RendererVk::begin_frame() {
     frame_ = &frame;
     vk::Context& context = vk::Context::get();
     const VkDevice device = context.device();
+    std::FILE* const records = record_queries_ != VK_NULL_HANDLE ? present_records() : nullptr;
+    std::int64_t slot_wait_ns = 0;
     if (frame.fence != 0u) {
         // --diagnostics timeline: a wait for the slot's last frame, as Direct3D 12 records it (a = its fence value).
         const bool timeline_slot_wait = galaxy::timeline::enabled() && completed_fence_value() < frame.fence;
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitBegin, frame.fence);
         }
+        const std::int64_t wait_from = records != nullptr ? galaxy::qpc_now() : 0;
         wait_for_fence_value(frame.fence);
+        if (records != nullptr) {
+            slot_wait_ns = galaxy::qpc_to_ns(galaxy::qpc_now() - wait_from);
+        }
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitEnd, frame.fence);
         }
     }
     if (timestamp_pending_[frame_slot_] && timestamps_ != VK_NULL_HANDLE) {
         std::uint64_t ticks[2]{};
-        if (vkGetQueryPoolResults(device, timestamps_, frame_slot_ * 2u, 2u, sizeof(ticks), ticks,
-                                  sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
-            ticks[1] >= ticks[0]) {
+        const bool read = vkGetQueryPoolResults(device, timestamps_, frame_slot_ * 2u, 2u, sizeof(ticks), ticks,
+                                                sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+        if (records != nullptr && read) {
+            write_frame_record(records, ticks);
+        }
+        if (read && ticks[1] >= ticks[0]) {
             const double gpu_ms = static_cast<double>(ticks[1] - ticks[0]) * timestamp_period_ns_ / 1'000'000.0;
             frame_gpu_.add(gpu_ms, frame_scene_drawn_[frame_slot_], frame_generated_[frame_slot_]);
             stats_.gpu_ms += gpu_ms;
@@ -1966,6 +1983,8 @@ void RendererVk::begin_frame() {
         }
         timestamp_pending_[frame_slot_] = false;
     }
+    frame_records_[frame_slot_] = FrameRecord{};
+    frame_records_[frame_slot_].slot_wait_ns = slot_wait_ns;
     read_gpu_passes();
     prepare_gpu_pass_queries();
     {
@@ -2020,6 +2039,10 @@ void RendererVk::begin_frame() {
     if (timestamps_ != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(frame.commands, timestamps_, frame_slot_ * 2u, 2u);
         vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps_, frame_slot_ * 2u);
+        if (record_queries_ != VK_NULL_HANDLE) {
+            vkCmdResetQueryPool(frame.commands, record_queries_, frame_slot_, 1u);
+            vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, record_queries_, frame_slot_);
+        }
     }
     pass_recording_ = false;
     if (profile_frame_) {
@@ -2081,6 +2104,10 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
     if (presenting) {
         vk::streamline_vk::mark_submit_start();
     }
+    if (record_queries_ != VK_NULL_HANDLE) {
+        frame_records_[frame_slot_].submit = galaxy::qpc_now();
+        frame_records_[frame_slot_].sixteenths = dynamic_resolution_.sixteenths();
+    }
     const std::uint64_t fence = presenting
         ? context.submit_frame(buffers, frame.acquired, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                                swapchain_.rendered[swap_image_], transfer_wait)
@@ -2100,7 +2127,11 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
         on_submitted(submission_context, fence);
     }
     if (presenting) {
+        const std::uint32_t id_before = present_timing_.next_id;
         present_swapchain_image();
+        if (present_timing_.next_id != id_before) {
+            frame_records_[frame_slot_].present_id = present_timing_.next_id;
+        }
     }
     surface_lock_ = {};  // an image acquired but not presented
     swap_image_ = UINT32_MAX;
@@ -2178,7 +2209,10 @@ std::int64_t present_step_ns(const RenderConfig& cfg, double refresh_hz) {
 
 // --diagnostics present-records (G10.5m's trace of pictures never shown): one line for each timed present, "P id desired
 // slot called step", and one for each past timing read back, "R id desired actual earliest margin", after a "Q count
-// newest-id" line for each read; nanoseconds of CLOCK_MONOTONIC (SurfaceFlinger's --latency clock). Render thread only;
+// newest-id" line for each read; nanoseconds of CLOCK_MONOTONIC (SurfaceFlinger's --latency clock). G10.11 adds a "G"
+// line for each frame whose GPU timestamps are read back (write_frame_record: its submission, the GPU's start, its wait
+// for the acquired image and its end, the waits on acquire and on the frame slot, its resolution) and a first "C wall
+// monotonic" line. Render thread only;
 // opened at the first present, flushed at each [present-timing] line. Null when off or not opened.
 std::FILE* g_present_records = nullptr;
 bool g_present_records_tried = false;
@@ -2194,6 +2228,14 @@ std::FILE* present_records() {
                 g_present_records = std::fopen(path.string().c_str(), "w");
                 std::fprintf(stderr, "[present-records] %s: %s\n", path.string().c_str(),
                              g_present_records != nullptr ? "open" : "not opened");
+                if (g_present_records != nullptr) {
+                    // "C wall monotonic": the system's wall clock and the records' clock read together, so samples taken
+                    // beside the run on the wall clock (the GPU's clock and busy share) are placed on the records' (G10.11).
+                    const auto wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                          std::chrono::system_clock::now().time_since_epoch()).count();
+                    std::fprintf(g_present_records, "C %lld %lld\n", static_cast<long long>(wall),
+                                 static_cast<long long>(::galaxy::qpc_now()));
+                }
             }
         }
     }
@@ -2631,6 +2673,73 @@ bool RendererVk::calibrate_present_clock() {
     swapchain_.calibration_qpc = static_cast<std::int64_t>(times[1]);
     return true;
 #endif
+}
+
+// --diagnostics present-records (G10.11): the GPU's clock (VK_TIME_DOMAIN_DEVICE) and the runtime's read together by
+// calibrated timestamps, again every second so neither clock's drift adds up; false where the device has none enabled
+// (vk_context.cpp gpu_calibration) or the read failed (the last good read is kept).
+bool RendererVk::calibrate_gpu_clock() {
+#if defined(__APPLE__)
+    return false;
+#else
+    const int kind = vk::Context::get().gpu_calibration();
+    const std::int64_t now = galaxy::qpc_now();
+    if (kind == 0 || (gpu_clock_.read_at != 0 && now - gpu_clock_.read_at < galaxy::qpc_frequency())) {
+        return gpu_clock_.ok;
+    }
+    gpu_clock_.read_at = now;
+#if defined(_WIN32)
+    constexpr VkTimeDomainKHR runtime_clock = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+    constexpr VkTimeDomainKHR runtime_clock = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+    std::array<VkCalibratedTimestampInfoKHR, 2> infos{};
+    infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    infos[0].timeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
+    infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+    infos[1].timeDomain = runtime_clock;
+    std::array<std::uint64_t, 2> times{};
+    std::uint64_t deviation = 0;
+    const VkDevice device = vk::Context::get().device();
+    const VkResult result = kind == 1 ? vkGetCalibratedTimestampsKHR(device, 2u, infos.data(), times.data(), &deviation)
+                                      : vkGetCalibratedTimestampsEXT(device, 2u, infos.data(), times.data(), &deviation);
+    if (result == VK_SUCCESS) {
+        gpu_clock_.device = times[0];
+        gpu_clock_.runtime = static_cast<std::int64_t>(times[1]);
+        gpu_clock_.ok = true;
+    }
+    return gpu_clock_.ok;
+#endif
+}
+
+// --diagnostics present-records (G10.11): one line "G present-id submit begin colour end acquire slot-wait clock sixteenths" for the
+// slot's last frame, as its timestamps are read back. submit is the runtime's clock before the submission (the P lines'
+// clock); begin and end are the GPU's timestamps at the top and the bottom of the frame's commands, and colour one at
+// colour output at their start, which the GPU passes only once it has the acquired image (the submission waits for it at
+// that stage), so colour - begin is the GPU's wait for the image and the uploads; sixteenths is the scene's share of its
+// targets' sides (dynamic resolution) at the submission. With clock 1 the three are in the
+// runtime's clock (calibrated timestamps); with clock 0 in the GPU's own nanoseconds, where only their differences mean
+// anything. colour is -1 where its query gave nothing. acquire and slot-wait are the render thread's wall time in image
+// acquire and in the wait for the slot's frame before it, in ns. present-id is the timed present that showed the frame,
+// 0 for none.
+void RendererVk::write_frame_record(std::FILE* records, const std::uint64_t ticks[2]) {
+    std::uint64_t colour = 0;
+    const bool coloured = vkGetQueryPoolResults(vk::Context::get().device(), record_queries_, frame_slot_, 1u, sizeof(colour),
+                                                &colour, sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+    const bool calibrated = calibrate_gpu_clock();
+    const auto moment = [&](std::uint64_t t) -> long long {
+        if (!calibrated) {
+            return std::llround(static_cast<double>(t) * timestamp_period_ns_);
+        }
+        const double ns = static_cast<double>(static_cast<std::int64_t>(t - gpu_clock_.device)) * timestamp_period_ns_;
+        return static_cast<long long>(gpu_clock_.runtime) +
+               std::llround(ns * static_cast<double>(galaxy::qpc_frequency()) / 1e9);
+    };
+    const FrameRecord& record = frame_records_[frame_slot_];
+    std::fprintf(records, "G %u %lld %lld %lld %lld %lld %lld %d %u\n", record.present_id, static_cast<long long>(record.submit),
+                 moment(ticks[0]), coloured ? moment(colour) : -1ll, moment(ticks[1]),
+                 static_cast<long long>(record.acquire_ns), static_cast<long long>(record.slot_wait_ns), calibrated ? 1 : 0,
+                 record.sixteenths);
 }
 
 // Present timing's results (VK_EXT_present_timing): each finished present's moment at the swap chain's stage, in the
@@ -3345,6 +3454,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     // A second at most: an image the presentation engine never returns (a surface going away) skips the frame.
     constexpr std::uint64_t kAcquireTimeoutNs = 1'000'000'000ull;
     const std::int64_t acquire_cpu = vk::thread_cpu_ns();
+    const std::int64_t acquire_from = record_queries_ != VK_NULL_HANDLE ? galaxy::qpc_now() : 0;
     VkResult result = VK_SUCCESS;
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
@@ -3355,6 +3465,9 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, acquired ? image : 0u, acquired ? 0u : 1u);
     }
     vk::note_driver_cpu(vk::DriverCall::Acquire, vk::thread_cpu_ns() - acquire_cpu);
+    if (record_queries_ != VK_NULL_HANDLE) {
+        frame_records_[frame_slot_].acquire_ns = galaxy::qpc_to_ns(galaxy::qpc_now() - acquire_from);
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR || result == VK_TIMEOUT ||
         result == VK_NOT_READY) {
         swapchain_dirty_ = true;

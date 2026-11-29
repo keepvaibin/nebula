@@ -976,6 +976,19 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         present_timing.presentAtAbsoluteTime = present_at_time_ ? VK_TRUE : VK_FALSE;
         present_timing.presentAtRelativeTime = VK_FALSE;
     }
+    // --diagnostics present-records (G10.11's trace): the GPU's timestamps read in the presents' clock, by calibrated
+    // timestamps under either name, where present timing has not enabled them already. Off, the device is made as before.
+    if (present_timing_) {
+        gpu_calibration_ = 1;
+    } else if (::galaxy::diagnosing(::galaxy::kDiagnosePresentRecords)) {
+        if (has_device_extension(physical_, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+            device_extensions.push_back(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+            gpu_calibration_ = 1;
+        } else if (has_device_extension(physical_, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+            device_extensions.push_back(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+            gpu_calibration_ = 2;
+        }
+    }
     // A present mode per present (the surface side was enabled on the instance): swapchain maintenance 1 and its feature.
     VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swap_maintenance{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
     if (surface_maintenance_) {
