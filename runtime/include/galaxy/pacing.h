@@ -41,6 +41,10 @@ struct Summary {
     double steps_per_second = 0.0;
     std::uint64_t pictures = 0;
     std::uint64_t displayed = 0;         // pictures whose display moment is known
+    // Pictures whose display moment never came (no report, or a renderer that cannot tell): unknown, not unseen. Android's
+    // loader loses past-timing records of pictures it showed (G10.5m: every 4th in a deeper queue), so pictures less
+    // displayed is no count of pictures a player missed; those are doubled_pictures.
+    std::uint64_t unreported = 0;
     // Animation error: each displayed picture's (display moment - content moment) against the window's median of it
     // (the pipeline's fixed delay), in microseconds.
     double animation_within_1ms = 0.0;   // the share of displayed pictures within 1 ms

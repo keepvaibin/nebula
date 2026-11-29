@@ -49,7 +49,7 @@ int main() {
     for (const DiagnosticName& entry : kDiagnosticNames) {
         every |= entry.what;
     }
-    ok &= expect(every == (((kDiagnosePresentRecords << 1u) - 1u) | kDiagnoseGpuRamp), "every diagnostic has a name");
+    ok &= expect(every == (kDiagnoseGpuRamp << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("material-rows", kDiagnoseMaterialRows), "the constant rows' load check has its name");
     // The hint's target as a share of its cycle (G10.4): a whole per cent from 10 to 100, 100 when not given.
     ok &= expect(LaunchArgs{}.hint_share == 100u && kHintShareDefault == 100u, "the hint's share is 100 by default");

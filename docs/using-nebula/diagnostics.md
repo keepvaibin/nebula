@@ -48,6 +48,7 @@ Files go to the `diagnostics` folder in Nebula's data folder, named with the pro
 | `scene-loads` | The phases, presses and placed objects of each scene change. |
 | `slot-spin` | A test of pacing: the render thread spins the end of its wait for each picture, as it did before, also where the display holds the picture to its asked time. It is the old way beside the new, for a before and after measure of the render thread's CPU time. |
 | `telemetry` | Frame counts in shared memory each second, for `tools/telemetry`. |
+| `timing-every` | A test of pacing on Android, not a setting: the game reads the system's reports of when pictures were shown after every picture, not after every fourth. Records nothing. |
 | `thread-cpu` | Each thread's CPU time and context switches, each second. |
 | `timeline` | The frame pipeline's events, written at exit to `timeline-PROCESS-ID.bin`, or to the file `--timeline` names. `tools/perf/timeline_digest.py` reads it. |
 | `vote-always` | A test of pacing on Android: at the game's own rates (60 and under) the game's request for the display's rate asks the system to switch at once, not only where it can switch without a visible change. For a before and after measure. Records nothing. |
@@ -80,7 +81,7 @@ Every ten seconds of play the log has a `[pace]` line, on every platform and ren
 | Field | What |
 |---|---|
 | `steps_per_second` | The game's speed: steps over the window's own time. |
-| `pictures`, `displayed`, `generated` | Pictures presented, those the renderer reported reaching the display, and in-between ones. |
+| `pictures`, `displayed`, `unreported`, `generated` | Pictures presented, those the renderer reported reaching the display, those with no report (not known, not missed: Android's past timings lose some records of pictures it showed), and in-between ones. |
 | `on_time`, `missed`, `doubled` | Pictures shown the number of refreshes after the one before that was asked for; refreshes a picture stayed on longer; pictures never seen. |
 | `animation_within_1ms`, `animation_p99_us` | The game time each picture shows against the moment it reached the display, against the window's usual gap. |
 | `delay_avg_us`, `delay_p99_us` | From the start of the step a picture shows to its moment on the display. |

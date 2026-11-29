@@ -29,8 +29,8 @@ bool expect(bool ok, const char* what) {
 bool close_to(double a, double b, double within) { return std::abs(a - b) <= within; }
 
 // n steps at 60 a second; one real picture per step, shown `latency` refreshes after its step began; picture `late`
-// (when not negative) one refresh later than that.
-galaxy::pacing::Window sixty(int n, int latency, int late) {
+// (when not negative) one refresh later than that; picture `lost` (when not negative) with no report (displayed 0).
+galaxy::pacing::Window sixty(int n, int latency, int late, int lost = -1) {
     galaxy::pacing::Window w;
     for (int i = 0; i < n; ++i) {
         const double step = 1'000'000.0 + i * kStep;
@@ -39,7 +39,7 @@ galaxy::pacing::Window sixty(int n, int latency, int late) {
         p.step_qpc = at(step);
         p.content_qpc = at(step);
         p.asked_qpc = at(step + latency * kStep);
-        p.displayed_qpc = at(step + (latency + (i == late ? 1 : 0)) * kStep);
+        p.displayed_qpc = i == lost ? 0 : at(step + (latency + (i == late ? 1 : 0)) * kStep);
         p.render_ns = 2'000'000;
         w.add_picture(p);
     }
@@ -135,6 +135,16 @@ int main() {
         w.add_picture(p);
         const galaxy::pacing::Summary s = w.summarize(kRefresh60, kHz);
         ok &= expect(s.pictures == 11 && s.displayed == 10 && s.doubled_pictures == 1, "never shown: doubled");
+    }
+
+    // A picture whose report never came (Android's loader lost its record, G10.5m) is unreported: not displayed, not doubled,
+    // and the next shown picture is judged against the last shown one by the refreshes asked: no miss, no jump.
+    {
+        const galaxy::pacing::Summary even = sixty(601, 2, -1).summarize(kRefresh60, kHz);
+        const galaxy::pacing::Summary s = sixty(601, 2, -1, 300).summarize(kRefresh60, kHz);  // the 300th's report lost
+        ok &= expect(s.pictures == even.pictures && s.displayed + 1 == even.displayed && s.unreported == 1 &&
+                         s.doubled_pictures == 0 && s.missed_refreshes == 0 && s.jumps == 0 && even.unreported == 0,
+                     "a lost report: unreported, no miss, no jump, no doubled picture");
     }
 
     // Jumps (brief AD bar 2): the picture a refresh late changes (display - content) by a refresh, and the one after it
