@@ -309,6 +309,8 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
     auto pipeline = std::make_unique<gpu::Pipeline>();
     pipeline->vertex = vertex;
     pipeline->pixel = pixel;
+    pipeline->vertex_id = desc.vertex;
+    pipeline->pixel_id = desc.pixel;
     pipeline->input = input;
     if (FAILED(device->CreateBlendState(&blend, &pipeline->blend)) || FAILED(device->CreateRasterizerState(&raster, &pipeline->rasterizer)) ||
         FAILED(device->CreateDepthStencilState(&depth, &pipeline->depth_stencil))) {

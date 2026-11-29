@@ -988,6 +988,7 @@ void RendererD3D11::flush_draws() {
     gpu::ViewportRect traced_viewport{};
     D3D11_RECT traced_scissor{};
     unsigned traced_real = 0u, traced_null = 0u;
+    ID3D11ShaderResourceView* traced_first = nullptr;  // the first real texture of the last table
     const auto trace_draw = [&](std::size_t index, const char* kind, UINT count, UINT instances) {
         if (!trace || traced >= 400) {
             return;
@@ -1013,7 +1014,7 @@ void RendererD3D11::flush_draws() {
             if (traced_pipeline->rasterizer != nullptr) {
                 traced_pipeline->rasterizer->GetDesc(&raster);
             }
-            std::cout << " | ps " << (traced_pipeline->pixel != nullptr ? 1 : 0) << " depth enable " << depth.DepthEnable << " func "
+            std::cout << " | ids " << std::hex << traced_pipeline->vertex_id << '/' << traced_pipeline->pixel_id << std::dec << " ps " << (traced_pipeline->pixel != nullptr ? 1 : 0) << " depth enable " << depth.DepthEnable << " func "
                       << static_cast<int>(depth.DepthFunc) << " write " << static_cast<int>(depth.DepthWriteMask) << " stencil "
                       << depth.StencilEnable << " | blend " << blend.RenderTarget[0].BlendEnable << " mask "
                       << static_cast<unsigned>(blend.RenderTarget[0].RenderTargetWriteMask) << " src " << static_cast<int>(blend.RenderTarget[0].SrcBlend)
@@ -1124,11 +1125,26 @@ void RendererD3D11::flush_draws() {
             if (traced_pipeline->depth_stencil != nullptr) {
                 traced_pipeline->depth_stencil->GetDesc(&depth);
             }
+            char ids[64];
+            std::snprintf(ids, sizeof(ids), " vs %llx ps-id %llx", static_cast<unsigned long long>(traced_pipeline->vertex_id),
+                          static_cast<unsigned long long>(traced_pipeline->pixel_id));
+            what += ids;
             what += " blend " + std::to_string(blend.RenderTarget[0].BlendEnable) + " src " + std::to_string(static_cast<int>(blend.RenderTarget[0].SrcBlend)) +
                     " dst " + std::to_string(static_cast<int>(blend.RenderTarget[0].DestBlend)) + " depth " + std::to_string(depth.DepthEnable) +
                     " ps " + std::to_string(traced_pipeline->pixel != nullptr ? 1 : 0);
         }
         what += " textures " + std::to_string(traced_real) + " real";
+        if (traced_first != nullptr) {
+            d3d11::ComPtr<ID3D11Resource> resource;
+            traced_first->GetResource(&resource);
+            d3d11::ComPtr<ID3D11Texture2D> texture2d;
+            if (resource != nullptr && SUCCEEDED(resource.As(&texture2d))) {
+                D3D11_TEXTURE2D_DESC texture_desc{};
+                texture2d->GetDesc(&texture_desc);
+                what += " (first " + std::to_string(texture_desc.Width) + "x" + std::to_string(texture_desc.Height) + " format " +
+                        std::to_string(static_cast<int>(texture_desc.Format)) + " levels " + std::to_string(texture_desc.MipLevels) + ")";
+            }
+        }
         timing.what = std::move(what);
         ctx->End(timing.before.Get());
         timings.push_back(std::move(timing));
@@ -1197,7 +1213,11 @@ void RendererD3D11::flush_draws() {
                     d3d11::Context::Diagnostics& diagnostics = device.diag;
                     ++diagnostics.tables_run;
                     traced_real = traced_null = 0u;
+                    traced_first = nullptr;
                     for (std::uint32_t i = 0; i < textures->count; ++i) {
+                        if (traced_first == nullptr && textures->items[i] != null_view) {
+                            traced_first = static_cast<ID3D11ShaderResourceView*>(textures->items[i]);
+                        }
                         (textures->items[i] == null_view ? diagnostics.run_null : diagnostics.run_real) += 1u;
                         (textures->items[i] == null_view ? traced_null : traced_real) += 1u;
                     }

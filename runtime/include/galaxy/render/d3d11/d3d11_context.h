@@ -105,6 +105,8 @@ struct Pipeline {
     D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
     std::uint32_t stencil_reference = 0u;
     std::uint32_t sample_mask = 0xFFFFFFFFu;
+    std::uint64_t vertex_id = 0u;  // the programs' ids (the names of their files in src/render/programs), for the draw trace
+    std::uint64_t pixel_id = 0u;
 };
 
 // A draw's own table (the programs' NEBULA_BOUND_TABLES form): up to kBoundTableSlots views or samplers bound from slot 0
