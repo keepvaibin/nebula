@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 17:13. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 17:17. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 47 of 160 (29%).
 
@@ -173,7 +173,7 @@ Nothing is blocked.
 | M-016 | closed | - | plan.py: a tools-only mend blocks only the steps whose files it touches; the others go on (next, start, stack, land) | 0 | 415 | 20034bb7d |
 | M-021 | closed | - | four gate self-tests opened the live quarantine record (sheet M-020, made by hand) | 0 | 0 | e222e2069 |
 
-## Decisions (190)
+## Decisions (208)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -365,6 +365,24 @@ Nothing is blocked.
 - 2026-11-28 R3.1: The store version goes from 43 to 44 (runtime/include/galaxy/store_version.inc) (because the card's plan decision store +1: every model gains CBLK and CROW, whose counts the reader checks against FROW's)
 - 2026-11-28 R3.1: The test build's verify switch is --diagnostics material-rows (kDiagnoseMaterialRows, bit 25), read by the game as NEBULA_OPTION_CHECK_MATERIAL_ROWS once; the landing runs it in three engine tests (material-rows on RMGE01, -pal on RMGP01, -jp on RMGJ01) that need no logged difference (because no verify-switch mechanism existed; a diagnostics name reaches every renderer and the tablet without a separate build, and an engine test makes the gate run it on every landing)
 - 2026-11-28 R3.1: Proof 1's 'every model of the US disc' is met by: the rule's unit tests in constant_rows.rs (each kind of row and the CROW bytes), the reader's count check (CBLK and CROW each have FROW's count, refused otherwise) on every model the game loads, and proof 2's load check against the game's own fillRow on the models of the four US stages, the title and two stages on each other disc (because the card names no tool for a dump of the game's fill; comparing in the game itself checks against fillRow directly, not a restated copy; it covers the models those stages load, not every model of the disc, which is weaker and said so in the hand-off sheet)
+- 2026-11-28 G7.2: G7.2 is split: G7.2a (the writer and tag processors walk runs beside the text, the text-layout test, P-215 on runs, P-237's three message helpers, P-373) is this commit; G7.2b (text boxes hold runs, Replace and the arguments on runs, the sound tags as a list sized to the message, P-201 and proof 3) follows (because the boxes holding runs changes every setter of a box's text (Replace, setArgNumber, setArgString, initAlpha, reset, PrintSilent) and the draw at once; proof 1 needs both paths side by side first, and the user's order said to stop at the whole part and name the split)
+- 2026-11-28 G7.2: A code point past U+FFFF is handed to the writer and processors as two UTF-16 units until G7.4 (because the font and the processors' 16-bit code are G7.4's (P-187); this keeps the layout of version 1 glyph for glyph)
+- 2026-11-28 G7.2: The base tag processor skips a run tag (OPERATION_DEFAULT); only CustomTagProcessor knows tag groups (because the version-1 base processor sees a tag only as its escape code and draws nothing for it)
+- 2026-11-28 G7.2: CustomTagProcessor's group functions take one MessageTagView of an in-text tag or a run record, each written once (because two copies of every group function would drift; the view reads parameters bounded on records)
+- 2026-11-28 G7.2: The text-layout test is an engine test per disc calling MR::checkTextLayout: a silent writer records each glyph (CharWriter::sGlyphRecorder) from both paths in the talk balloon's text box, built from its layout without a LayoutManager (because proof 1 compares glyphs and pen positions on the disc's own text of every language; a LayoutManager's text boxes reach RaceManager through Replace, which the harness refuses to call without)
+- 2026-11-28 G7.2: On runs the ruby's base is at most its count of characters from the tag, stopping at a tag or the page's end; a string record with no units is no text (because P-215: a tag's claimed length is not trusted; a string tag not yet set names no token on the old path either)
+- 2026-11-28 G7.2: A ruby's reading is read as the disc lays it out (a count byte, then big-endian units from byte 1) by both the game's old path and the cook, and the store version is raised to 45 (44 went to R3.1, landed first) (because the text-layout test found both wrong on RMGJ01 (P-373); a game.pak cooked with G7.1's reading must be set up again)
+- 2026-11-28 G7.2: MR::getMessageLine copies a tag whole or not at all within its room and StaffRoll measures the line first (getMessageLineLength); addNumberFontTag takes its room (because P-237: a copy bounded by its room cannot be told from a cut line, so the caller sizes the room from the line)
+- 2026-11-28 G7.2b: A text box holds its text in runs (TextRunBuffer) and keeps mTextBuf beside them; it measures and draws from the runs (because a box's number check and ReplaceArgs' callers still read the text of version 1 (landing 3); G7.5 deletes it)
+- 2026-11-28 G7.2b: Replace, ReplaceRuns and their room take the race time as a function (RaceTimeText; the game passes makeRaceTimeText) (because the race time needs the scene's race manager; the layout test replaces every message without one and gives both forms the same time)
+- 2026-11-28 G7.2b: ReplaceArgs stays in-text; its callers' text is read into runs once, when SetString sets it in a box (because its callers take char16 text (G7.3's readers: NebulaUi, the settings menu, the staff roll, the title); they move with landing 3)
+- 2026-11-28 G7.2b: The played sound tags are a list sized to the box's sound tags at initAlpha, grown when a walk meets more (P-201) (because the message decides the count; a text set after initAlpha still plays every tag; no cap is left)
+- 2026-11-28 G7.2b: The game reads an in-text tag into runs by the cook's rules (TextRunBuffer: the strings of sound, font and ruby tags; a lone surrogate kept; a 0 in a tag's parameters does not end the text), checked against the cook's runs for every message of the three discs (because one reader, the same as the cook's, so a box's runs equal the file's; the text-layout tests compare them)
+- 2026-11-28 G7.3: A screen's text is built in runs and set with LayoutCoreUtil::setTextBoxRuns (ReplaceRuns of a text in runs); the box's buffer of version 1 is written from the runs by MR::writeInText, the one writer of version 1 (tags by MR::writeInTextTag, the inverse of readInTextTag), until G7.5 (because the box's number check, ReplaceArgs' callers and countMessageLine still read mTextBuf; deriving it from the runs keeps one source of a box's text, written in one place)
+- 2026-11-28 G7.3: Nebula's talk (NebulaText) and a mod's text stay texts of version 1 at their edge: NebulaText writes its two tags with writeInTextTag and reads tags with readInTextTag; the mod surface reads its text item by item (nebula_text::parse) into TextRunBuffer and its units are written from the runs (because both are served by the message API (MessageHolder::getMessage), whose callers take version 1 until G7.5; their tags no longer come from unit arithmetic of their own)
+- 2026-11-28 G7.3: The game sends the host each name's characters without tags (MR::getPlainText); the host's message_utf8 moves to native/host/message_text.h, skips a tag by its length byte (the low byte; it read the group in the high byte) bounded by the units that remain, and has a unit test (galaxy_message_text_tests) (because P-275's fix and proof 3: the host is another program and cannot read the game's records; a test needs the function apart from host_main.cpp)
+- 2026-11-28 G7.3: Proof 2 is the screen test MR::checkScreenTexts (tests/engine/screen-texts, -pal, -jp): every message of every language through each screen's path on runs against the path before G7.3 on version 1 (kept as references in the test), read into runs as a box reads it; the toast, the prompt and the wrap are compared on the messages whose tags hold no 0, and the wrap by a width of 7 an item (because the gate's tour shows none of the settings menu, the toast, the staff roll or the Android prompt; the old toast, prompt and wrap read to the first 0 unit, a tag's parameter's too (the wrap then stepped past the text, P-215), so they differ there by design; a box's text is set through Replace, which reads the scene's race manager the harness refuses)
+- 2026-11-28 G7.3: The settings menu's stage name now keeps the characters after a tag with a 0 parameter (the old strip stopped there); NebulaText's {message:} strip read whole, as before (because both read the text into runs by the one reader; no galaxy name of the three discs is known to hold such a tag, the screen test compares the strip on every message)
 
 ## Checks changed during the run (113)
 
@@ -484,12 +502,13 @@ Nothing is blocked.
 
 ## Tool faults
 
-40 tool faults recorded.
+41 tool faults recorded.
 
 The last 20:
 
 | When | Step | Test | What happened | What the agent could not do |
 | --- | --- | --- | --- | --- |
+| 2026-11-28 17:17 | G6.7 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 45, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 34564 2026-11-28 17:16:55 since 1795915015 pid 3456 | - |
 | 2026-11-28 16:16 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 45, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 36232 2026-11-28 16:12:11 since 1795911130 pid 3623 | - |
 | 2026-11-28 16:07 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 45, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 29800 2026-11-28 16:05:49 since 1795910749 pid 2980 | - |
 | 2026-11-28 14:32 | G7.2 | machine/tablet | the test data on the tablet is store version 43, this tree's is store version 44, and pushing it again failed: the device's lock D:/NebulaWork/plan/tablet.lock is held: measure.py pace pid 29668 2026-11-28 14:27:34 since 1795903923 pid 2966 | - |
@@ -509,4 +528,3 @@ The last 20:
 | 2026-11-28 08:00 | G7.2 | d3d11 | approved on NVIDIA GeForce RTX 5090 driver 32.0.16.1088; these runs: NVIDIA GeForce RTX 5090 driver 32.0.16.1088, unknown driver | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
 | 2026-11-28 08:00 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
-| 2026-11-28 08:00 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
