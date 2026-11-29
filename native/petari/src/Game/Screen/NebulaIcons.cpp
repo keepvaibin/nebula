@@ -1509,7 +1509,7 @@ namespace {
     // The picture font as we extend it.
     struct Font {
         Ui::ResFont* mFont;
-        u16* mSlot[NEBULA_BUTTON_ICONS];  // each icon code's glyph entry (ResFontBase::GlyphSlot)
+        Ui::GlyphIndex* mSlot[NEBULA_BUTTON_ICONS];  // each icon code's glyph entry (ResFontBase::GlyphSlot)
         u8* mSheets;                  // the font's sheets (their records as they were), then ours: records mSheetBytes apart
         s32 mSheetBytes;
         s32 mSheetWidth;
@@ -1530,7 +1530,7 @@ namespace {
         char mKeyNames[NEBULA_BUTTON_ICONS][NEBULA_KEY_NAME_CHARS];
         s32 mGlyphWidth;  // every icon of ours, as A's cell has it
         s32 mGlyphHeight;
-        u16 mOriginal[cMapLast - cMapFirst + 1];  // each code's own glyph
+        Ui::GlyphIndex mOriginal[cMapLast - cMapFirst + 1];  // each code's own glyph
         bool mPainted[cFamilies][cAtlasIcons];
         bool mFamilyDrawn[cFamilies];
     };
@@ -1539,16 +1539,16 @@ namespace {
     s32 sFontState = FontUnread;
     NebulaButtonIcons sShown;  // zero: the game's own
 
-    u16 originalGlyph(s32 icon) {
+    Ui::GlyphIndex originalGlyph(s32 icon) {
         return sFont.mOriginal[cCodes[icon] - cMapFirst];
     }
 
-    u16 atlasGlyph(s32 family, s32 slot) {
-        return static_cast< u16 >((sFont.mFirstSheet + family * sFont.mFamilySheets) * sFont.mCells + slot);
+    Ui::GlyphIndex atlasGlyph(s32 family, s32 slot) {
+        return static_cast< Ui::GlyphIndex >((sFont.mFirstSheet + family * sFont.mFamilySheets) * sFont.mCells + slot);
     }
 
     // A glyph's cell, in its sheet's pixels.
-    void cellOf(u16 glyph, u8** ppSheet, s32* pX, s32* pY) {
+    void cellOf(Ui::GlyphIndex glyph, u8** ppSheet, s32* pX, s32* pY) {
         const s32 cell = glyph % sFont.mCells;
         *ppSheet = sFont.mSheets + (glyph / sFont.mCells) * sFont.mSheetBytes;
         *pX = (cell % sFont.mRow) * (sFont.mCellWidth + 1) + 1;
@@ -1616,7 +1616,7 @@ namespace {
         f.mKeySheets = fixedSheets + (followingCells + f.mCells - 1) / f.mCells;
         const s32 sheets = f.mKeyFirstSheet + f.mKeySheets;
         const u32 glyphs = static_cast< u32 >(sheets * f.mCells);
-        if (glyphs >= Ui::cNoGlyph) {
+        if (sheets > 0xFFFF) {
             return FontUnusable;
         }
         const Ui::CharWidths widths = pFont->GetCharWidths(cCodes[0]);
@@ -1625,25 +1625,17 @@ namespace {
         }
         f.mGlyphWidth = widths.glyphWidth < f.mCellWidth ? widths.glyphWidth : f.mCellWidth;
         f.mGlyphHeight = f.mCellHeight;
-        for (u16 code = cMapFirst; code <= cMapLast; code++) {
+        for (Ui::CharCode code = cMapFirst; code <= cMapLast; code++) {
             f.mOriginal[code - cMapFirst] = pFont->FindGlyphIndex(code);
         }
-        // The pages our codes need that the font lacks: the icons' (cMapFirst on) and the keys' (cKeyCodeFirst on).
-        const u32 keyLast = NebulaIcons::cKeyCodeFirst + cKeyCells - 1;
-        u32 addedPages = 0;
-        for (u32 hi = 0; hi < 256; hi++) {
-            const bool ours = (hi >= (cMapFirst >> 8) && hi <= (cMapLast >> 8)) || (hi >= (NebulaIcons::cKeyCodeFirst >> 8) && hi <= (keyLast >> 8));
-            if (ours && rOld.pPages[hi] == Ui::cNoGlyph) {
-                addedPages++;
-            }
-        }
-        // One block that lasts the game (the permanent arena): the sheets, the glyphs, the pages
-        // and their blocks.
+        // The codes ours need an entry for, whether or not the font has them: the icons' (cMapFirst on) and the keys'
+        // (cKeyCodeFirst on).
+        const Ui::ResFont::CodeSpan spans[2] = {{cMapFirst, cMapLast},
+                                                {NebulaIcons::cKeyCodeFirst, NebulaIcons::cKeyCodeFirst + cKeyCells - 1}};
+        // One block that lasts the game (the permanent arena): the sheets, the glyphs, the code ranges and their entries.
         const u32 sheetsBytes = static_cast< u32 >(sheets * f.mSheetBytes);
         const u32 glyphBytes = glyphs * static_cast< u32 >(sizeof(Ui::FontGlyph));
-        const u32 pageBytes = 256u * sizeof(u16);
-        const u32 blockNum = rOld.pageBlockNum + addedPages;
-        const u32 bytes = sheetsBytes + glyphBytes + pageBytes + blockNum * pageBytes;
+        const u32 bytes = sheetsBytes + glyphBytes + pFont->WidenedCodeBytes(spans, 2);
         u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 16, Arenas::permanent()));
         memcpy(pBlock, rOld.pSheets, static_cast< size_t >(f.mFirstSheet) * f.mSheetBytes);
         memset(pBlock + f.mFirstSheet * f.mSheetBytes, 0, sheetsBytes - f.mFirstSheet * f.mSheetBytes);
@@ -1660,36 +1652,19 @@ namespace {
             pGlyphs[index].cellX = static_cast< u16 >((cell % f.mRow) * (f.mCellWidth + 1) + 1);
             pGlyphs[index].cellY = static_cast< u16 >((cell / f.mRow) * (f.mCellHeight + 1) + 1);
             pGlyphs[index].widths = widths;
-            pGlyphs[index].reserved = 0;
         }
-        u16* pPages = reinterpret_cast< u16* >(pBlock + sheetsBytes + glyphBytes);
-        u16* pPageBlocks = pPages + 256;
-        memcpy(pPages, rOld.pPages, pageBytes);
-        memcpy(pPageBlocks, rOld.pPageBlocks, rOld.pageBlockNum * pageBytes);
-        u32 nextPage = rOld.pageBlockNum;
-        for (u32 hi = 0; hi < 256; hi++) {
-            const bool ours = (hi >= (cMapFirst >> 8) && hi <= (cMapLast >> 8)) || (hi >= (NebulaIcons::cKeyCodeFirst >> 8) && hi <= (keyLast >> 8));
-            if (ours && pPages[hi] == Ui::cNoGlyph) {
-                pPages[hi] = static_cast< u16 >(nextPage);
-                for (u32 lo = 0; lo < 256; lo++) {
-                    pPageBlocks[nextPage * 256u + lo] = Ui::cNoGlyph;
-                }
-                nextPage++;
-            }
-        }
-        Ui::ResFont::Tables tables;
+        // The code ranges first, from the font's own: then the sheets and glyphs it reads are handed over.
+        pFont->WidenCodes(spans, 2, pBlock + sheetsBytes + glyphBytes);
+        Ui::ResFont::Tables tables = pFont->GetTables();
         tables.pSheets = pBlock;
         tables.sheetNum = static_cast< u16 >(sheets);
         tables.pGlyphs = pGlyphs;
         tables.glyphNum = glyphs;
-        tables.pPages = pPages;
-        tables.pPageBlocks = pPageBlocks;
-        tables.pageBlockNum = blockNum;
         pFont->SetTables(tables);
         // The keys' codes (the menu's own keys) and the icons' (their own glyphs until a family shows).
         for (s32 slot = 0; slot < cKeyCells; slot++) {
-            *pFont->GlyphSlot(static_cast< u16 >(NebulaIcons::cKeyCodeFirst + slot)) =
-                static_cast< u16 >(f.mKeyFirstSheet * f.mCells + f.mKeyCell[keyHasCell(slot) ? slot : cKeyNamed]);
+            *pFont->GlyphSlot(NebulaIcons::cKeyCodeFirst + slot) =
+                static_cast< Ui::GlyphIndex >(f.mKeyFirstSheet * f.mCells + f.mKeyCell[keyHasCell(slot) ? slot : cKeyNamed]);
         }
         for (s32 i = 0; i < NEBULA_BUTTON_ICONS; i++) {
             f.mSlot[i] = pFont->GlyphSlot(cCodes[i]);
@@ -1723,8 +1698,8 @@ namespace {
         sFont.mFamilyDrawn[family] = true;
     }
 
-    u16 keyGlyph(s32 slot) {
-        return static_cast< u16 >(sFont.mKeyFirstSheet * sFont.mCells + sFont.mKeyCell[slot]);
+    Ui::GlyphIndex keyGlyph(s32 slot) {
+        return static_cast< Ui::GlyphIndex >(sFont.mKeyFirstSheet * sFont.mCells + sFont.mKeyCell[slot]);
     }
 
     // Each of our sheets once it has been drawn from, painted eight times larger, a band of rows per update and with
@@ -1947,7 +1922,7 @@ namespace {
 
     // The glyph icon `icon` shows on the keyboard: its key's (a key without its own icon: the icon's named cell), the
     // Control Pad's four keys, or its own.
-    u16 keyboardGlyph(s32 icon, s32 glyph, s32 place) {
+    Ui::GlyphIndex keyboardGlyph(s32 icon, s32 glyph, s32 place) {
         if (glyph == NEBULA_ICON_KEY && place < NEBULA_KEYS) {
             return keyGlyph(keyHasCell(place) ? place : cKeyNamed + icon);
         }
@@ -1959,7 +1934,7 @@ namespace {
 
     // The glyph icon `icon` shows: ours, the game's icon in its place (Plus, Minus, HOME or the Control Pad, which a Nintendo
     // controller's look like), or its own.
-    u16 shownGlyph(s32 family, s32 icon, s32 glyph, s32 place, s32 model = NEBULA_ICON_MODEL_STANDARD) {
+    Ui::GlyphIndex shownGlyph(s32 family, s32 icon, s32 glyph, s32 place, s32 model = NEBULA_ICON_MODEL_STANDARD) {
         if (family < 0 || glyph == NEBULA_ICON_KEEP) {
             return originalGlyph(icon);
         }
@@ -1982,7 +1957,7 @@ namespace {
     bool sPicturesShown = false;
 
     // The font's glyph `glyph` scaled into the canvas (an icon the style borrows from the game's).
-    void paintFromGlyph(Canvas& rCanvas, u16 glyph) {
+    void paintFromGlyph(Canvas& rCanvas, Ui::GlyphIndex glyph) {
         rCanvas.clear();
         u8* pSheet;
         s32 cellX, cellY;

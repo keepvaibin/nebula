@@ -16,8 +16,8 @@
 //! - TPL (layout textures, after cook::formats::tpl rewrote the images): the version (2142000 reads in host order
 //!   once cooked), the image count and table, each image header's size, format, data offset, wraps, filters and
 //!   LOD bias, and a palette header where there is one.
-//! - BRFNT (fonts, after cook::formats::font made the sheets records): the flat layout "NFNT" (font_native): header,
-//!   code pages, glyph table, sheets.
+//! - BRFNT (fonts, after cook::formats::font made the sheets records): the flat layout "NFNT" (font_native, font_write):
+//!   header, code ranges, glyph table, sheets.
 //! - J3D animations (BCK, BCA, BTK, BRK, BPK, BPA, BTP, BVA, BLK, BLA, BXK, BXA): headers, counts, offsets and the
 //!   16-bit and float arrays by block type, the name tables (j3d_animation).
 //! - J3D models and material tables (BMD, BDL, BMT; j3d_model): headers, block headers, INF1, JNT1, EVP1, DRW1 and
@@ -237,25 +237,187 @@ pub fn tpl_host(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The font layout's version ("NFNT").
-pub const FONT_VERSION: u32 = 1;
-const FONT_HEADER: usize = 0x40;
-const NO_GLYPH: u16 = 0xFFFF;
+pub const FONT_VERSION: u32 = 2;
+const FONT_HEADER: usize = 0x60;
+/// A code's entry in a range when it has no glyph.
+pub const NO_GLYPH: u32 = u32::MAX;
+/// Codes without a glyph that a range runs on over (each an entry of 4 bytes) before a new range (12 bytes) starts.
+const RANGE_GAP: u32 = 3;
 
-/// A font (BRFNT, after cook::formats::font made its sheets records) in the game's native layout "NFNT"
-/// (nw4r/ut/fontResourceFormat.h FontFile), host order, every place an offset from the file's start:
-/// - header (0x40 bytes): "NFNT", version, size; font type, line feed, u16 alternate glyph; the default widths (left,
-///   glyph width, char width) and the encoding; height, width, ascent and the sheets' distance range (cook::distance,
-///   0 for pictures); cell width and height, baseline, widest char; u16 sheet format, sheet count, sheet width and
-///   height (source pixels), cells across and down; u32 sheet stride and glyph count; the places of the pages, the
-///   page blocks, the glyphs and the sheets.
-/// - pages: u16[256], a code's high byte to its page block (0xFFFF: no code there);
-/// - page blocks: u16[256] each, the code's low byte to its glyph (0xFFFF: none);
-/// - glyphs (10 bytes): u16 sheet, cell x and y (source pixels), then left, glyph width, char width, a spare byte;
+/// A glyph's widths in the font's pixels: where its cell starts right of the pen, its cell's inked width and the pen's
+/// step (FontResourceFormat.hpp CharWidths).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GlyphWidths {
+    pub left: i16,
+    pub glyph: u16,
+    pub advance: i16,
+}
+
+/// A font as the game's layout "NFNT" holds it (font_write): what the disc's BRFNT gives (font_native) and what a mod's
+/// font draws (cook::font_cook). Sizes are the font's pixels; the sheets' are their source pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontModel {
+    pub font_type: u8,
+    /// How the font's own text is read (Font.hpp FontEncoding).
+    pub encoding: u8,
+    /// The sheets' distance range in their texels (cook::distance), 0 when they are pictures.
+    pub field_range: u8,
+    pub linefeed: i16,
+    pub height: u16,
+    pub width: u16,
+    pub ascent: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+    /// The cell's baseline row.
+    pub baseline: i16,
+    pub widest: u16,
+    pub default_widths: GlyphWidths,
+    /// The glyph a code without one draws.
+    pub alternate: u32,
+    /// The source font's sheet format (cook::texture::Format's code).
+    pub sheet_format: u16,
+    pub sheet_width: u16,
+    pub sheet_height: u16,
+    /// Cells across and down a sheet, each `cell_width` x `cell_height` after a gap pixel.
+    pub across: u16,
+    pub down: u16,
+    pub sheet_count: u16,
+    pub sheet_stride: u32,
+    /// The sheets' records (texture::field_record or cook_sheet), `sheet_stride` apart.
+    pub sheets: Vec<u8>,
+    /// Each glyph's widths: `sheet_count * across * down` of them, a sheet's cells row by row.
+    pub glyphs: Vec<GlyphWidths>,
+    /// Each code with a glyph, and its glyph, by code.
+    pub codes: Vec<(u32, u32)>,
+}
+
+/// A font in the game's native layout "NFNT" (FontResourceFormat.hpp FontFile), host order, every place an offset from
+/// the file's start:
+/// - header (0x60 bytes): "NFNT", version, size; u8 font type, encoding, the sheets' distance range and a spare; i16
+///   line feed, u16 height, width and ascent; u16 cell width and height, i16 baseline, u16 widest char; the default
+///   widths (i16 left, u16 glyph width, i16 char width); u16 sheet format; u32 alternate glyph; u16 sheet count, sheet
+///   width and height (source pixels), cells across and down, a spare; u32 sheet stride, glyph count and range count;
+///   the places of the ranges, the code glyphs, the glyphs and the sheets; spare to 0x60.
+/// - ranges (12 bytes, by code, apart): u32 first and last code, u32 the first code's entry in the code glyphs;
+/// - code glyphs: u32 each, a range's codes in order (NO_GLYPH: none);
+/// - glyphs (12 bytes): u16 sheet, cell x and y (source pixels), then the widths as the default's;
 /// - sheets: the records, the stride apart, from a 32-byte boundary.
-/// A code's glyph is what the disc's code maps (CMAP, in their chain from FINF) gave it: the first map whose range
-/// holds the code decides, as the console's lookup did. A glyph's widths are the first width table's (CWDH) holding
-/// it, else the font's default. A glyph past the sheets reads as none.
+///
+/// A code finds its range by a binary search and its glyph in one read. Codes are 32-bit: any code point.
+pub fn font_write(font: &FontModel) -> Result<Vec<u8>> {
+    let cells = font.across as usize * font.down as usize;
+    if cells == 0 || font.glyphs.len() != font.sheet_count as usize * cells || font.glyphs.len() >= NO_GLYPH as usize {
+        bail!("a font of {} glyphs on {} sheets of {} x {} cells", font.glyphs.len(), font.sheet_count, font.across, font.down);
+    }
+    if font.sheets.len() != font.sheet_count as usize * font.sheet_stride as usize {
+        bail!("a font's sheets are {} bytes, not {} of {}", font.sheets.len(), font.sheet_count, font.sheet_stride);
+    }
+    // Ranges: a code joins the range before it across at most RANGE_GAP codes without a glyph.
+    let mut ranges: Vec<(u32, u32, u32)> = Vec::new();
+    let mut entries: Vec<u32> = Vec::new();
+    for &(code, glyph) in &font.codes {
+        if glyph as usize >= font.glyphs.len() {
+            bail!("code U+{code:04X}: glyph {glyph} past the font's {}", font.glyphs.len());
+        }
+        match ranges.last_mut() {
+            Some(range) if code <= range.1 => bail!("the font's codes are not in order at U+{code:04X}"),
+            Some(range) if code - range.1 <= RANGE_GAP + 1 => {
+                entries.extend(std::iter::repeat_n(NO_GLYPH, (code - range.1 - 1) as usize));
+                entries.push(glyph);
+                range.1 = code;
+            }
+            _ => {
+                ranges.push((code, code, entries.len() as u32));
+                entries.push(glyph);
+            }
+        }
+    }
+
+    let mut out = vec![0u8; FONT_HEADER];
+    out[0..4].copy_from_slice(b"NFNT");
+    out[4..8].copy_from_slice(&FONT_VERSION.to_le_bytes());
+    out[0xC] = font.font_type;
+    out[0xD] = font.encoding;
+    out[0xE] = font.field_range;
+    let put16 = |out: &mut Vec<u8>, at: usize, v: u16| out[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    let put32 = |out: &mut Vec<u8>, at: usize, v: u32| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    let w = font.default_widths;
+    for (k, v) in [
+        font.linefeed as u16,
+        font.height,
+        font.width,
+        font.ascent,
+        font.cell_width,
+        font.cell_height,
+        font.baseline as u16,
+        font.widest,
+        w.left as u16,
+        w.glyph,
+        w.advance as u16,
+        font.sheet_format,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        put16(&mut out, 0x10 + 2 * k, v);
+    }
+    put32(&mut out, 0x28, font.alternate);
+    for (k, v) in [font.sheet_count, font.sheet_width, font.sheet_height, font.across, font.down].into_iter().enumerate() {
+        put16(&mut out, 0x2C + 2 * k, v);
+    }
+    put32(&mut out, 0x38, font.sheet_stride);
+    put32(&mut out, 0x3C, font.glyphs.len() as u32);
+    put32(&mut out, 0x40, ranges.len() as u32);
+    let ranges_at = out.len();
+    for &(first, last, entry) in &ranges {
+        for v in [first, last, entry] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let entries_at = out.len();
+    for &glyph in &entries {
+        out.extend_from_slice(&glyph.to_le_bytes());
+    }
+    let glyphs_at = out.len();
+    let (cell_width, cell_height, across) = (font.cell_width as usize, font.cell_height as usize, font.across as usize);
+    for (index, widths) in font.glyphs.iter().enumerate() {
+        let (sheet, cell) = (index / cells, index % cells);
+        let x = (cell % across) * (cell_width + 1) + 1;
+        let y = (cell / across) * (cell_height + 1) + 1;
+        for v in [sheet, x, y] {
+            out.extend_from_slice(&u16::try_from(v).context("a font's cell past 65535 pixels")?.to_le_bytes());
+        }
+        for v in [widths.left as u16, widths.glyph, widths.advance as u16] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out.resize((out.len() + 31) & !31, 0);
+    let sheets_at = out.len();
+    out.extend_from_slice(&font.sheets);
+    out.resize((out.len() + 31) & !31, 0);
+    for (k, place) in [ranges_at, entries_at, glyphs_at, sheets_at].into_iter().enumerate() {
+        put32(&mut out, 0x44 + 4 * k, place as u32);
+    }
+    let size = out.len() as u32;
+    put32(&mut out, 8, size);
+    Ok(out)
+}
+
+/// A font (BRFNT, after cook::formats::font made its sheets records) in the game's native layout (font_write). A code's
+/// glyph is what the disc's code maps (CMAP, in their chain from FINF) gave it: the first map whose range holds the code
+/// decides, as the console's lookup did. A glyph's widths are the first width table's (CWDH) holding it, else the font's
+/// default. A glyph past the sheets reads as none.
 pub fn font_native(bytes: &[u8]) -> Result<Vec<u8>> {
+    font_write(&font_of_brfnt(bytes)?)
+}
+
+/// The disc's widths: i8 left, u8 glyph width, i8 char width.
+fn disc_widths(w: &[u8]) -> GlyphWidths {
+    GlyphWidths { left: i16::from(w[0] as i8), glyph: u16::from(w[1]), advance: i16::from(w[2] as i8) }
+}
+
+/// A BRFNT (its sheets records, cook::formats::font) as the font it holds.
+fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
     if bytes.len() < 0x10 || &bytes[0..4] != b"RFNT" {
         bail!("not a font");
     }
@@ -281,21 +443,20 @@ pub fn font_native(bytes: &[u8]) -> Result<Vec<u8>> {
     let g = tglp.context("a font without TGLP")?;
     part(bytes, f, f + 0x18)?;
     part(bytes, g, g + 0x18)?;
-    let (cell_width, cell_height) = (bytes[g] as usize, bytes[g + 1] as usize);
     let sheet_size = be32(bytes, g + 4)? as usize;
-    let sheet_count = be16(bytes, g + 8)? as usize;
+    let sheet_count = be16(bytes, g + 8)?;
     let format = be16(bytes, g + 10)?;
-    let across = be16(bytes, g + 12)? as usize;
-    let down = be16(bytes, g + 14)? as usize;
+    let across = be16(bytes, g + 12)?;
+    let down = be16(bytes, g + 14)?;
     let image = be32(bytes, g + 20)? as usize;
-    let cells = across * down;
-    let glyph_count = sheet_count * cells;
-    if cells == 0 || glyph_count > NO_GLYPH as usize {
+    let cells = across as usize * down as usize;
+    let glyph_count = sheet_count as usize * cells;
+    if cells == 0 || glyph_count >= NO_GLYPH as usize {
         bail!("a font of {sheet_count} sheets of {across} x {down} cells");
     }
     // Widths: the first table holding a glyph decides.
-    let default: [u8; 3] = part(bytes, f + 4, f + 7)?.try_into().unwrap();
-    let mut widths = vec![None::<[u8; 3]>; glyph_count];
+    let default = disc_widths(part(bytes, f + 4, f + 7)?);
+    let mut widths = vec![None::<GlyphWidths>; glyph_count];
     let mut next = be32(bytes, f + 0xC)? as usize;
     let mut walked = 0;
     while next != 0 {
@@ -305,18 +466,19 @@ pub fn font_native(bytes: &[u8]) -> Result<Vec<u8>> {
         }
         let (first, last) = (be16(bytes, next)? as usize, be16(bytes, next + 2)? as usize);
         for index in first..=last {
-            let w = part(bytes, next + 8 + 3 * (index - first), next + 11 + 3 * (index - first))?;
+            let w = disc_widths(part(bytes, next + 8 + 3 * (index - first), next + 11 + 3 * (index - first))?);
             if let Some(slot) = widths.get_mut(index) {
                 if slot.is_none() {
-                    *slot = Some(w.try_into().unwrap());
+                    *slot = Some(w);
                 }
             }
         }
         next = be32(bytes, next + 4)? as usize;
     }
     // Codes: the first map whose range holds a code decides it (`owner`: that map's place in the chain).
+    const DISC_NONE: u16 = 0xFFFF;
     let mut owner = vec![u32::MAX; 0x10000];
-    let mut glyph_of = vec![NO_GLYPH; 0x10000];
+    let mut glyph_of = vec![DISC_NONE; 0x10000];
     let mut next = be32(bytes, f + 0x10)? as usize;
     let mut map = 0u32;
     while next != 0 {
@@ -336,7 +498,7 @@ pub fn font_native(bytes: &[u8]) -> Result<Vec<u8>> {
             glyph_of[code as usize] = match method {
                 0 => be16(bytes, info)?.wrapping_add(code - first),
                 1 => be16(bytes, info + 2 * (code - first) as usize)?,
-                _ => NO_GLYPH, // a scan names its codes below
+                _ => DISC_NONE, // a scan names its codes below
             };
         }
         if method == 2 {
@@ -350,62 +512,38 @@ pub fn font_native(bytes: &[u8]) -> Result<Vec<u8>> {
         next = be32(bytes, next + 8)? as usize;
         map += 1;
     }
-    for glyph in glyph_of.iter_mut() {
-        if *glyph as usize >= glyph_count {
-            *glyph = NO_GLYPH;
-        }
-    }
-
-    let mut out = vec![0u8; FONT_HEADER];
-    out[0..4].copy_from_slice(b"NFNT");
-    out[4..8].copy_from_slice(&FONT_VERSION.to_le_bytes());
-    out[0xC] = bytes[f]; // font type
-    out[0xD] = bytes[f + 1]; // line feed
-    out[0xE..0x10].copy_from_slice(&be16(bytes, f + 2)?.to_le_bytes()); // alternate glyph
-    out[0x10..0x14].copy_from_slice(part(bytes, f + 4, f + 8)?); // default widths, encoding
-    out[0x14..0x17].copy_from_slice(part(bytes, f + 0x14, f + 0x17)?); // height, width, ascent
-    out[0x17] = if Format::from_code(format as u32).is_some_and(distance::is_field_format) { distance::RANGE as u8 } else { 0 };
-    out[0x18..0x1C].copy_from_slice(part(bytes, g, g + 4)?); // cell width, height, baseline, widest char
-    for (k, v) in [format, sheet_count as u16, be16(bytes, g + 16)?, be16(bytes, g + 18)?, across as u16, down as u16]
-        .iter()
-        .enumerate()
-    {
-        out[0x1C + 2 * k..0x1E + 2 * k].copy_from_slice(&v.to_le_bytes());
-    }
-    out[0x28..0x2C].copy_from_slice(&(sheet_size as u32).to_le_bytes());
-    out[0x2C..0x30].copy_from_slice(&(glyph_count as u32).to_le_bytes());
-    // Pages, then a block for each high byte with a code.
-    let pages_at = out.len();
-    out.resize(pages_at + 512, 0xFF);
-    let used: Vec<usize> = (0..256).filter(|&hi| glyph_of[hi * 256..hi * 256 + 256].iter().any(|&gl| gl != NO_GLYPH)).collect();
-    let blocks_at = out.len();
-    for (n, &hi) in used.iter().enumerate() {
-        out[pages_at + 2 * hi..pages_at + 2 * hi + 2].copy_from_slice(&(n as u16).to_le_bytes());
-        for lo in 0..256 {
-            out.extend_from_slice(&glyph_of[hi * 256 + lo].to_le_bytes());
-        }
-    }
-    let glyphs_at = out.len();
-    for index in 0..glyph_count {
-        let (sheet, cell) = (index / cells, index % cells);
-        let x = (cell % across) * (cell_width + 1) + 1;
-        let y = (cell / across) * (cell_height + 1) + 1;
-        for v in [sheet, x, y] {
-            out.extend_from_slice(&(v as u16).to_le_bytes());
-        }
-        out.extend_from_slice(&widths[index].unwrap_or(default));
-        out.push(0);
-    }
-    out.resize((out.len() + 31) & !31, 0);
-    let sheets_at = out.len();
-    out.extend_from_slice(bytes.get(image..image + sheet_count * sheet_size).context("font sheets past the file's end")?);
-    out.resize((out.len() + 31) & !31, 0);
-    for (k, place) in [pages_at, blocks_at, glyphs_at, sheets_at].iter().enumerate() {
-        out[0x30 + 4 * k..0x34 + 4 * k].copy_from_slice(&(*place as u32).to_le_bytes());
-    }
-    let size = out.len() as u32;
-    out[8..12].copy_from_slice(&size.to_le_bytes());
-    Ok(out)
+    let codes = (0..0x10000u32)
+        .filter_map(|code| {
+            let glyph = glyph_of[code as usize];
+            (glyph != DISC_NONE && (glyph as usize) < glyph_count).then_some((code, u32::from(glyph)))
+        })
+        .collect();
+    let field = Format::from_code(format as u32).is_some_and(distance::is_field_format);
+    Ok(FontModel {
+        font_type: bytes[f],
+        encoding: bytes[f + 7],
+        field_range: if field { distance::RANGE as u8 } else { 0 },
+        linefeed: i16::from(bytes[f + 1] as i8),
+        height: u16::from(bytes[f + 0x14]),
+        width: u16::from(bytes[f + 0x15]),
+        ascent: u16::from(bytes[f + 0x16]),
+        cell_width: u16::from(bytes[g]),
+        cell_height: u16::from(bytes[g + 1]),
+        baseline: i16::from(bytes[g + 2] as i8),
+        widest: u16::from(bytes[g + 3]),
+        default_widths: default,
+        alternate: u32::from(be16(bytes, f + 2)?),
+        sheet_format: format,
+        sheet_width: be16(bytes, g + 16)?,
+        sheet_height: be16(bytes, g + 18)?,
+        across,
+        down,
+        sheet_count,
+        sheet_stride: sheet_size as u32,
+        sheets: bytes.get(image..image + sheet_count as usize * sheet_size).context("font sheets past the file's end")?.to_vec(),
+        glyphs: widths.into_iter().map(|w| w.unwrap_or(default)).collect(),
+        codes,
+    })
 }
 
 /// The J3D animation types (file header bytes 4-8) the game loads (J3DAnmLoaderDataBase::load).
@@ -665,35 +803,80 @@ mod font_tests {
     fn le32(b: &[u8], at: usize) -> usize {
         u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
     }
-    fn glyph_of(n: &[u8], code: u16) -> u16 {
-        let page = le16(n, le32(n, 0x30) + 2 * (code as usize >> 8));
-        if page == 0xFFFF {
-            return 0xFFFF;
+    /// A code's glyph as the game finds it (ResFontBase::FindGlyphIndex): its range, then its entry.
+    fn glyph_of(n: &[u8], code: u32) -> u32 {
+        let (ranges, entries) = (le32(n, 0x44), le32(n, 0x48));
+        for r in 0..le32(n, 0x40) {
+            let at = ranges + 12 * r;
+            let (first, last, entry) = (le32(n, at) as u32, le32(n, at + 4) as u32, le32(n, at + 8));
+            if (first..=last).contains(&code) {
+                return le32(n, entries + 4 * (entry + (code - first) as usize)) as u32;
+            }
         }
-        le16(n, le32(n, 0x34) + 512 * page as usize + 2 * (code as usize & 255))
+        NO_GLYPH
     }
 
     #[test]
     fn codes_and_widths_decide_as_the_chain_did() {
         let n = font_native(&sample()).unwrap();
         assert_eq!(&n[0..4], b"NFNT");
+        assert_eq!(le32(&n, 4), 2);
         assert_eq!(le32(&n, 8), n.len());
-        assert_eq!((n[0xC], n[0xD], le16(&n, 0xE)), (1, 20, 3));
-        assert_eq!(&n[0x10..0x17], &[0, 4, 5, 1, 16, 15, 12]);
-        assert_eq!(n[0x17], 0, "a colour font has no distance range");
-        assert_eq!(le32(&n, 0x2C), 4, "one sheet of 2 x 2 cells");
+        assert_eq!((n[0xC], n[0xD]), (1, 1), "font type, encoding");
+        assert_eq!(n[0xE], 0, "a colour font has no distance range");
+        // Line feed, height, width, ascent; the default widths; the alternate glyph.
+        assert_eq!([le16(&n, 0x10), le16(&n, 0x12), le16(&n, 0x14), le16(&n, 0x16)], [20, 16, 15, 12]);
+        assert_eq!([le16(&n, 0x20), le16(&n, 0x22), le16(&n, 0x24)], [0, 4, 5]);
+        assert_eq!(le32(&n, 0x28), 3);
+        assert_eq!(le32(&n, 0x3C), 4, "one sheet of 2 x 2 cells");
         // 'A' and 'B' from the direct map; 'C' from the table (the scan's 'C' comes later); 0x3042 from the scan.
         assert_eq!([glyph_of(&n, 0x41), glyph_of(&n, 0x42), glyph_of(&n, 0x43), glyph_of(&n, 0x3042)], [1, 2, 0, 0]);
         // In the scan's range but not in it, and outside every map.
-        assert_eq!([glyph_of(&n, 0x44), glyph_of(&n, 0x20)], [0xFFFF, 0xFFFF]);
+        assert_eq!([glyph_of(&n, 0x44), glyph_of(&n, 0x20)], [NO_GLYPH, NO_GLYPH]);
+        // 'A' to 'C' are one range, 0x3042 another.
+        assert_eq!(le32(&n, 0x40), 2);
         // Glyph 3: sheet 0, cell (1, 1) -> (6, 6); default widths. Glyph 2: the first table's.
-        let glyphs = le32(&n, 0x38);
-        assert_eq!(&n[glyphs + 30..glyphs + 40], &[0, 0, 6, 0, 6, 0, 0, 4, 5, 0]);
-        assert_eq!(&n[glyphs + 20..glyphs + 30], &[0, 0, 1, 0, 6, 0, 4, 5, 6, 0]);
+        let glyphs = le32(&n, 0x4C);
+        assert_eq!(&n[glyphs + 36..glyphs + 48], &[0, 0, 6, 0, 6, 0, 0, 0, 4, 0, 5, 0]);
+        assert_eq!(&n[glyphs + 24..glyphs + 36], &[0, 0, 1, 0, 6, 0, 4, 0, 5, 0, 6, 0]);
         // The sheet, from a 32-byte boundary.
-        let sheets = le32(&n, 0x3C);
+        let sheets = le32(&n, 0x50);
         assert_eq!(sheets % 32, 0);
         assert_eq!(n[sheets..sheets + 32], (0..32u8).map(|i| i ^ 0x5A).collect::<Vec<_>>()[..]);
+    }
+
+    #[test]
+    fn codes_past_u_ffff_and_wide_widths_keep_their_values() {
+        let w = |left, glyph, advance| GlyphWidths { left, glyph, advance };
+        let font = FontModel {
+            linefeed: 300,
+            height: 260,
+            ascent: 200,
+            cell_width: 280,
+            cell_height: 270,
+            baseline: 210,
+            widest: 290,
+            across: 1,
+            down: 1,
+            sheet_count: 3,
+            sheet_stride: 32,
+            sheets: vec![7; 96],
+            glyphs: vec![w(-200, 280, 250), w(0, 0, 0), w(3, 4, 5)],
+            codes: vec![(0x41, 2), (0x44, 1), (0x1F600, 0), (0x10FFFF, 1)],
+            ..FontModel::default()
+        };
+        let n = font_write(&font).unwrap();
+        assert_eq!([le16(&n, 0x10), le16(&n, 0x12), le16(&n, 0x18), le16(&n, 0x1A), le16(&n, 0x1C), le16(&n, 0x1E)], [300, 260, 280, 270, 210, 290]);
+        assert_eq!([glyph_of(&n, 0x41), glyph_of(&n, 0x44), glyph_of(&n, 0x1F600), glyph_of(&n, 0x10FFFF)], [2, 1, 0, 1]);
+        // Two codes without a glyph inside the first range; past it and between ranges, none.
+        assert_eq!([glyph_of(&n, 0x42), glyph_of(&n, 0x45), glyph_of(&n, 0x1F5FF), glyph_of(&n, 0x1F601)], [NO_GLYPH; 4]);
+        assert_eq!(le32(&n, 0x40), 3);
+        let glyphs = le32(&n, 0x4C);
+        assert_eq!(&n[glyphs..glyphs + 12], &[0, 0, 1, 0, 1, 0, 0x38, 0xFF, 24, 1, 250, 0]);
+        // Codes out of order, a glyph past the font and sheets of another size are refused.
+        assert!(font_write(&FontModel { codes: vec![(0x42, 0), (0x41, 0)], ..font.clone() }).is_err());
+        assert!(font_write(&FontModel { codes: vec![(0x42, 3)], ..font.clone() }).is_err());
+        assert!(font_write(&FontModel { sheets: vec![0; 64], ..font }).is_err());
     }
 }
 

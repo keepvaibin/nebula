@@ -358,7 +358,7 @@ enum {
     NEBULA_HOME_MENU_LAUNCHER_POLL, /* its choice: -1 none yet, 0 play (the boot goes on to the title), 1 quit, 2 the
                                        benchmark (the game quits; the host starts again into it) */
     NEBULA_HOME_MENU_LAUNCHER_TEXT, /* value: bits 16-31 which (0 the update's version, 1 its notes), bits 0-15 a
-                                       position: its UTF-16 unit there, 0 past the end */
+                                       position: its code point there, 0 past the end */
     /* The title's press: 1 when the host shows the update the start's check found, its notice alone over the title (the
        launcher's view, page 1). LAUNCHER_POLL then answers 0 for Later (the game goes on) or 3 for Update. Once a
        session. */

@@ -28,17 +28,16 @@ struct TextRuns {
     }
 };
 
-// A place in a text in runs: before the run mRun's item (a tag, or a text run's code point mCode; of a code point past
-// U+FFFF, its second UTF-16 unit when mLow). A place has one form (TextRunReader::normal): a text run's end is the next
-// run's start, so two places are equal when they are the same place.
+// A place in a text in runs: before the run mRun's item (a tag, or a text run's code point mCode). A place has one form
+// (TextRunReader::normal): a text run's end is the next run's start, so two places are equal when they are the same
+// place.
 struct TextRunPos {
     u32 mRun;
     u32 mCode;
-    u32 mLow;
 };
 
 inline bool operator==(const TextRunPos& rA, const TextRunPos& rB) {
-    return rA.mRun == rB.mRun && rA.mCode == rB.mCode && rA.mLow == rB.mLow;
+    return rA.mRun == rB.mRun && rA.mCode == rB.mCode;
 }
 
 inline bool operator!=(const TextRunPos& rA, const TextRunPos& rB) {
@@ -49,12 +48,11 @@ inline bool operator<(const TextRunPos& rA, const TextRunPos& rB) {
     if (rA.mRun != rB.mRun) {
         return rA.mRun < rB.mRun;
     }
-    return rA.mCode != rB.mCode ? rA.mCode < rB.mCode : rA.mLow < rB.mLow;
+    return rA.mCode < rB.mCode;
 }
 
-// Reads a text in runs item by item up to an end, as CharStrmReader reads the text of version 1: a character as the
-// UTF-16 unit that text holds (a code point past U+FFFF as its two surrogates, as version 1 has them, until the font
-// takes code points, G7.4), a tag as its record.
+// Reads a text in runs item by item up to an end, as CharStrmReader reads the text of version 1: a character as its
+// code point, a tag as its record.
 class TextRunReader {
 public:
     enum Item {
@@ -80,38 +78,27 @@ public:
         return *mText;
     }
 
-    // The next item and the place after it: a character (*pCode), a tag (*ppTag), or the end.
-    Item Next(u16* pCode, const MessageTagRecord** ppTag) {
+    // The next item and the place after it: a character (*pCode, its code point), a tag (*ppTag), or the end.
+    Item Next(u32* pCode, const MessageTagRecord** ppTag) {
         if (!(mPos < mEnd)) {
             return Item_End;
         }
         const MessageRun& rRun = mText->mRuns[mPos.mRun];
         if (rRun.mKind != MessageRunKind_Text) {
             *ppTag = &mText->getTag(rRun);
-            mPos = normal(*mText, TextRunPos{mPos.mRun + 1, 0, 0});
+            mPos = normal(*mText, TextRunPos{mPos.mRun + 1, 0});
             return Item_Tag;
         }
-        const char32_t code = mText->getText(rRun)[mPos.mCode];
-        if (code > 0xFFFF) {
-            const u32 bits = static_cast< u32 >(code) - 0x10000;
-            if (mPos.mLow == 0) {
-                *pCode = static_cast< u16 >(0xD800 | ((bits >> 10) & 0x3FF));
-                mPos.mLow = 1;
-                return Item_Char;
-            }
-            *pCode = static_cast< u16 >(0xDC00 | (bits & 0x3FF));
-        } else {
-            *pCode = static_cast< u16 >(code);
-        }
-        mPos = normal(*mText, TextRunPos{mPos.mRun, mPos.mCode + 1, 0});
+        *pCode = static_cast< u32 >(mText->getText(rRun)[mPos.mCode]);
+        mPos = normal(*mText, TextRunPos{mPos.mRun, mPos.mCode + 1});
         return Item_Char;
     }
 
     static TextRunPos begin() {
-        return TextRunPos{0, 0, 0};
+        return TextRunPos{0, 0};
     }
     static TextRunPos end(const TextRuns& rText) {
-        return TextRunPos{rText.mRunNum, 0, 0};
+        return TextRunPos{rText.mRunNum, 0};
     }
 
     // The place in its one form: past a text run's last code point (or in an empty text run) is the next run's start; a
@@ -121,15 +108,12 @@ public:
             const MessageRun& rRun = rText.mRuns[pos.mRun];
             if (rRun.mKind == MessageRunKind_Text) {
                 if (pos.mCode < rRun.mCount) {
-                    if (pos.mLow != 0 && rText.getText(rRun)[pos.mCode] <= 0xFFFF) {
-                        pos.mLow = 0;
-                    }
                     return pos;
                 }
-            } else if (pos.mCode == 0 && pos.mLow == 0) {
+            } else if (pos.mCode == 0) {
                 return pos;
             }
-            pos = TextRunPos{pos.mRun + 1, 0, 0};
+            pos = TextRunPos{pos.mRun + 1, 0};
         }
         return end(rText);
     }

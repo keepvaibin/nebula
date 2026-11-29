@@ -12,7 +12,7 @@ namespace Ui {
     }
 
     template < typename CharType >
-    typename TagProcessorBase< CharType >::Operation TagProcessorBase< CharType >::Process(u16 code, ContextType* context) {
+    typename TagProcessorBase< CharType >::Operation TagProcessorBase< CharType >::Process(CharCode code, ContextType* context) {
         switch (code) {
         case '\n': {
             ProcessLinefeed(context);
@@ -33,7 +33,7 @@ namespace Ui {
     }
 
     template < typename CharType >
-    typename TagProcessorBase< CharType >::Operation TagProcessorBase< CharType >::CalcRect(Rect* pRect, u16 code, ContextType* context) {
+    typename TagProcessorBase< CharType >::Operation TagProcessorBase< CharType >::CalcRect(Rect* pRect, CharCode code, ContextType* context) {
         switch (code) {
         case '\n': {
             TextWriterBase< CharType >& writer = *context->writer;

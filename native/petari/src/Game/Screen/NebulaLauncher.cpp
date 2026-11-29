@@ -104,12 +104,22 @@ namespace NebulaLauncher {
 
     s32 readText(u32 which, char16_t* pText, s32 capacity) {
         s32 length = 0;
-        while (length + 1 < capacity) {
-            const s32 unit = request(NEBULA_HOME_MENU_LAUNCHER_TEXT, which << 16 | static_cast< u32 >(length));
-            if (unit == 0) {
+        // The host gives code points; the text holds them as UTF-16, a code point past U+FFFF as its pair (whole or
+        // not at all).
+        for (u32 index = 0; length + 1 < capacity; index++) {
+            const u32 code = static_cast< u32 >(request(NEBULA_HOME_MENU_LAUNCHER_TEXT, which << 16 | index));
+            if (code == 0) {
                 break;
             }
-            pText[length++] = static_cast< char16_t >(unit);
+            if (code > 0xFFFF) {
+                if (length + 2 >= capacity) {
+                    break;
+                }
+                pText[length++] = static_cast< char16_t >(0xD800 + ((code - 0x10000) >> 10));
+                pText[length++] = static_cast< char16_t >(0xDC00 + ((code - 0x10000) & 0x3FF));
+            } else {
+                pText[length++] = static_cast< char16_t >(code);
+            }
         }
         if (capacity > 0) {
             pText[length] = 0;

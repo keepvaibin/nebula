@@ -35,46 +35,8 @@ LauncherModel s_model;
 std::atomic<bool> s_enabled{false};
 std::atomic<bool> s_opened{false};
 std::mutex s_text_mutex;
-std::u16string s_version;
-std::u16string s_notes;
-
-// UTF-8 as UTF-16, at most `limit` units and `lines` lines, without control characters but line breaks; a malformed
-// sequence becomes U+FFFD.
-std::u16string utf16_of(std::string_view text, std::size_t limit, std::size_t lines) {
-    std::u16string out;
-    std::size_t breaks = 0;
-    std::size_t i = 0;
-    while (i < text.size()) {
-        const auto lead = static_cast<unsigned char>(text[i]);
-        const std::size_t length = lead < 0x80u ? 1u : (lead >> 5) == 0x6u ? 2u : (lead >> 4) == 0xEu ? 3u : (lead >> 3) == 0x1Eu ? 4u : 0u;
-        char32_t code = length == 1u ? lead : length == 2u ? (lead & 0x1Fu) : length == 3u ? (lead & 0x0Fu) : (lead & 0x07u);
-        bool valid = length != 0u && i + length <= text.size();
-        for (std::size_t k = 1; valid && k < length; ++k) {
-            const auto next = static_cast<unsigned char>(text[i + k]);
-            valid = (next & 0xC0u) == 0x80u;
-            code = (code << 6) | (next & 0x3Fu);
-        }
-        constexpr char32_t kLeast[] = {0, 0, 0x80, 0x800, 0x10000};
-        valid = valid && code >= kLeast[length] && code <= 0x10FFFFu && (code < 0xD800u || code > 0xDFFFu);
-        i += valid ? length : 1u;
-        if (!valid) {
-            code = 0xFFFDu;
-        } else if (code < 0x20u && code != u'\n') {
-            continue;  // control characters: the game's text writer reads U+001A as a tag's start
-        }
-        const std::size_t units = code > 0xFFFFu ? 2u : 1u;
-        if (out.size() + units > limit || (code == u'\n' && ++breaks >= lines)) {
-            break;
-        }
-        if (units == 2u) {
-            out.push_back(static_cast<char16_t>(0xD800u + ((code - 0x10000u) >> 10)));
-            out.push_back(static_cast<char16_t>(0xDC00u + ((code - 0x10000u) & 0x3FFu)));
-        } else {
-            out.push_back(static_cast<char16_t>(code));
-        }
-    }
-    return out;
-}
+std::u32string s_version;
+std::u32string s_notes;
 
 void apply(LauncherModel::Effect effect) {
     switch (effect) {
@@ -153,15 +115,15 @@ bool launcher_key(std::uintptr_t key, bool was_down, bool accept) noexcept {
 void launcher_offer_update(std::string_view version, std::string_view notes, bool installs) {
     {
         const std::lock_guard<std::mutex> lock(s_text_mutex);
-        s_version = utf16_of(version, kVersionUnits, 1u);
-        s_notes = utf16_of(notes, kNotesUnits, kNotesLines);
+        s_version = notice_code_points(version, kVersionUnits, 1u);
+        s_notes = notice_code_points(notes, kNotesUnits, kNotesLines);
     }
     s_model.offer_notice(installs);
 }
 
 unsigned launcher_text(unsigned which, unsigned index) noexcept {
     const std::lock_guard<std::mutex> lock(s_text_mutex);
-    const std::u16string& text = which == 0u ? s_version : s_notes;
+    const std::u32string& text = which == 0u ? s_version : s_notes;
     return index < text.size() ? text[index] : 0u;
 }
 

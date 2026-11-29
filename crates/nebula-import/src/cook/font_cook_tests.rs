@@ -168,32 +168,37 @@ fn table(json: Value) -> Vec<u8> {
 fn a_fonts_glyphs_become_the_games_font_form() {
     let (files, facts) = cook_with(r#"{"file":"Title.ttf","size":40}"#, plain_font()).unwrap();
     let names: Vec<(&str, bool)> = files.iter().map(|(p, _, done)| (p.as_str(), *done)).collect();
-    assert_eq!(names, [("Luma/my.mod/fonts/Title.brfnt", false), ("Luma/my.mod/fonts/Title.kern", true), ("Luma/my.mod/fonts/Title.fallback", true)]);
+    assert_eq!(names, [("Luma/my.mod/fonts/Title.brfnt", true), ("Luma/my.mod/fonts/Title.kern", true), ("Luma/my.mod/fonts/Title.fallback", true)]);
     assert_eq!(facts, FontFacts { glyphs: 3, sheets: 1, kern: 1, size: 40, missing: 0, fallback: "MessageFont26".into() });
 
-    // The store cooks it as it cooks the game's fonts: distance sheets, then NFNT.
-    let brfnt = &files[0].1;
-    let mut stats = crate::cook::Stats::default();
-    let textured = crate::cook::formats::font(brfnt, "Title", &mut stats).unwrap();
-    let n = crate::cook::native_data::font_native(&textured).unwrap();
+    // The game's font layout, with distance sheets as the store makes the game's.
+    let n = &files[0].1;
+    let le16 = |at: usize| u16::from_le_bytes([n[at], n[at + 1]]);
+    let le32 = |at: usize| u32::from_le_bytes(n[at..at + 4].try_into().unwrap()) as usize;
     assert_eq!(&n[0..4], b"NFNT");
     // 40 pixels an em: ascent 32, descent 8, line 40; as wide as high; a distance font.
-    assert_eq!((n[0xD], n[0x14], n[0x15], n[0x16], n[0x17]), (40, 40, 40, 32, crate::cook::distance::RANGE as u8));
+    assert_eq!((le16(0x10), le16(0x12), le16(0x14), le16(0x16), n[0xE]), (40, 40, 40, 32, crate::cook::distance::RANGE as u8));
     // Cells: the widest ink (the triangle, 20 px) and the margin; the tallest (28 px) above the baseline and none below.
-    assert_eq!((n[0x18], n[0x19], n[0x1A]), (24, 32, 30));
-    assert_eq!(u32::from_le_bytes(n[0x2C..0x30].try_into().unwrap()), 3);
+    assert_eq!((le16(0x18), le16(0x1A), le16(0x1C)), (24, 32, 30));
+    assert_eq!(le32(0x3C), 3);
 
     // Codes in order: space 0, A 1, V 2; "A" sits 4 px right of the cursor less the margin, 16 + 4 wide, 24 on.
-    let glyphs_at = u32::from_le_bytes(n[0x38..0x3C].try_into().unwrap()) as usize;
-    let a = &n[glyphs_at + 10..glyphs_at + 20];
-    assert_eq!((a[6] as i8, a[7], a[8] as i8), (2, 20, 24));
-    let space = &n[glyphs_at..glyphs_at + 10];
-    assert_eq!((space[6] as i8, space[7], space[8] as i8), (0, 0, 10));
+    let glyphs_at = le32(0x4C);
+    let widths = |glyph: usize| {
+        let at = glyphs_at + 12 * glyph + 6;
+        (le16(at) as i16, le16(at + 2), le16(at + 4) as i16)
+    };
+    assert_eq!((widths(1), widths(0)), ((2, 20, 24), (0, 0, 10)));
 
-    // The square's middle is ink, the cell's corner is not (read from the BRFNT's I8 sheet).
-    let g = 0x10 + 0x20 + 8;
-    let (width, image) = (u16::from_be_bytes([brfnt[g + 16], brfnt[g + 17]]) as usize, u32::from_be_bytes(brfnt[g + 20..g + 24].try_into().unwrap()) as usize);
-    let pixel = |x: usize, y: usize| brfnt[image + (y / 4) * (width / 8) * 32 + (x / 8) * 32 + (y % 4) * 8 + x % 8];
+    // The square's middle is ink, the cell's corner is not.
+    let source = plain_font();
+    let face = Face::parse(&source, 0).unwrap();
+    let codes: Vec<(u32, GlyphId)> = [0x20, 0x41, 0x56].iter().map(|&c| (c, face.glyph_index(char::from_u32(c).unwrap()).unwrap())).collect();
+    let m = Metrics::of(&face, &codes, 40).unwrap();
+    let l = SheetLayout::of(m.cell_width, m.cell_height, codes.len());
+    assert_eq!(l.width, le16(0x2E) as usize);
+    let sheets = draw(&face, &codes, &m, &l);
+    let pixel = |x: usize, y: usize| sheets[0][y * l.width + x];
     let (cell_x, cell_y) = (1 + 25, 1); // the second cell
     assert_eq!(pixel(cell_x + 10, cell_y + 16), 255);
     assert_eq!(pixel(cell_x, cell_y), 0);
@@ -235,8 +240,9 @@ fn every_character_the_font_maps_with_all() {
 
 #[test]
 fn a_font_too_large_for_the_games_form_says_the_largest_size() {
-    // An advance of 1500 units is 144 px at 96: past the 127 a width holds; 84 is the most (126 px).
-    let glyphs = [TestGlyph { advance: 500, contours: vec![] }, TestGlyph { advance: 1500, contours: vec![vec![(0, 0), (0, 500), (400, 500)]] }];
+    // Ink 12000 units wide is 1152 px at 96: its cell (and margins) is past a sheet's 1024 px with its gap pixels; 84
+    // is the most (1008 px of ink).
+    let glyphs = [TestGlyph { advance: 500, contours: vec![] }, TestGlyph { advance: 500, contours: vec![vec![(0, 0), (0, 500), (12000, 500)]] }];
     let error = cook_with(r#"{"file":"Title.ttf","size":96}"#, test_font(&glyphs, &[(0x41, 1)], &[])).unwrap_err();
     let (why, args) = said(&error);
     assert_eq!(why, "Cook.Font.TooLarge");
@@ -254,8 +260,8 @@ fn a_font_source_is_refused_with_where_and_why() {
         (r#"{"file":"Title.ttf","fallback":"Arial"}"#, "Cook.Effect.Choice"),
         (r#"{"file":"Title.ttf","glyphs":{"ranges":[["U+0041","U+0030"]]}}"#, "Cook.Font.RangeOrder"),
         (r#"{"file":"Title.ttf","glyphs":{"ranges":[["A","Z"]]}}"#, "Cook.Font.Code"),
-        (r#"{"file":"Title.ttf","glyphs":{"chars":"😀"}}"#, "Cook.Font.Beyond"),
-        (r#"{"file":"Title.ttf","glyphs":{"ranges":[[65536,65537]]}}"#, "Cook.Font.Beyond"),
+        (r#"{"file":"Title.ttf","glyphs":{"ranges":[["U+110000","U+110001"]]}}"#, "Cook.Font.Code"),
+        (r#"{"file":"Title.ttf","glyphs":{"ranges":[[65536,1114112]]}}"#, "Cook.Effect.Range"),
     ];
     for (json, why) in cases {
         let error = cook_with(json, plain_font()).unwrap_err();
@@ -267,6 +273,51 @@ fn a_font_source_is_refused_with_where_and_why() {
     let glyphs = [TestGlyph { advance: 500, contours: vec![] }, TestGlyph { advance: 500, contours: vec![vec![(0, 0), (0, 500), (400, 500)]] }];
     let error = cook_with(r#"{"file":"Title.ttf"}"#, test_font(&glyphs, &[(0x4E00, 1)], &[])).unwrap_err();
     assert_eq!(said(&error).0, "Cook.Font.NoGlyph");
+}
+
+/// The test font of native/tests/font_code_points_tests.cpp: "A", a character past U+FFFF (U+1F600) and a space.
+fn code_points_font() -> Vec<u8> {
+    let glyphs = [
+        TestGlyph { advance: 500, contours: vec![] },
+        TestGlyph { advance: 600, contours: vec![vec![(100, 0), (100, 700), (500, 700), (500, 0)]] },
+        TestGlyph { advance: 900, contours: vec![vec![(50, 0), (50, 800), (850, 800), (850, 0)]] },
+        TestGlyph { advance: 250, contours: vec![] },
+    ];
+    test_font(&glyphs, &[(0x41, 1), (0x1F600, 2), (0x20, 3)], &[])
+}
+
+#[test]
+fn a_character_past_u_ffff_has_its_glyph() {
+    let (files, facts) = cook_with(r#"{"file":"Title.ttf","size":8,"glyphs":{"chars":"😀"}}"#, code_points_font()).unwrap();
+    assert_eq!((facts.glyphs, facts.missing), (3, 0));
+    let n = &files[0].1;
+    let le32 = |at: usize| u32::from_le_bytes(n[at..at + 4].try_into().unwrap());
+    // Codes in order: space 0, A 1, U+1F600 2; two ranges (the space and "A" are too far apart for one), then U+1F600's.
+    let (ranges, entries) = (le32(0x44) as usize, le32(0x48) as usize);
+    assert_eq!(le32(0x40), 3);
+    assert_eq!([le32(ranges + 24), le32(ranges + 28)], [0x1F600, 0x1F600]);
+    assert_eq!(le32(entries + 4 * le32(ranges + 32) as usize), 2);
+    // With "all", the font's every code, U+1F600 with them.
+    let (_, facts) = cook_with(r#"{"file":"Title.ttf","glyphs":{"all":true}}"#, code_points_font()).unwrap();
+    assert_eq!(facts.glyphs, 3);
+}
+
+/// The game reads this font in native/tests/font_code_points_tests.cpp, as that test includes its bytes
+/// (font_code_points_fixture.inc). When they differ, the test prints the file as it must be.
+#[test]
+fn the_game_reads_the_font_the_cook_writes() {
+    let (files, _) = cook_with(r#"{"file":"Title.ttf","size":8,"glyphs":{"chars":"😀"}}"#, code_points_font()).unwrap();
+    let mut text = String::from("// The cook's NFNT of crates/nebula-import cook/font_cook_tests.rs code_points_font at size 8 (the test\n// the_game_reads_the_font_the_cook_writes prints it when it differs).\n");
+    for line in files[0].1.chunks(16) {
+        let words: Vec<String> = line.iter().map(|b| format!("0x{b:02x},")).collect();
+        text.push_str(&words.join(" "));
+        text.push('\n');
+    }
+    let file = include_str!("../../../../native/tests/font_code_points_fixture.inc").replace('\r', "");
+    if file != text {
+        println!("{text}");
+    }
+    assert!(file == text, "native/tests/font_code_points_fixture.inc is not the cook's: the test printed it as it must be");
 }
 
 #[test]

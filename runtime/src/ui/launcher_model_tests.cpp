@@ -110,6 +110,14 @@ int main() {
         tells.open();
         check(tells.view() == static_cast<int>(Model::kNoticePage | Model::kLauncherView), "without install: Back only");
         check(tells.key(LauncherAction::Accept, false) == Model::Effect::None && tells.poll() == -1, "its answer goes back");
+
+        // The notice's text reaches the game as whole code points (launcher_text), counted in the game's UTF-16 units.
+        using galaxy::ui::notice_code_points;
+        check(notice_code_points("A\xF0\x9F\x98\x80" "B", 8, 1) == U"A\U0001F600B", "a code point past U+FFFF is one");
+        check(notice_code_points("A\xF0\x9F\x98\x80" "B", 2, 1) == U"A", "one that does not fit the room ends the text");
+        check(notice_code_points("a\x01" "b\nc\nd", 16, 2) == U"ab\nc", "control characters out; the lines' limit");
+        check(notice_code_points("\xC0\x80\xED\xA0\x80" "x", 16, 1) == U"�����x",
+              "an overlong form and a surrogate are U+FFFD a byte");
     } catch (const std::exception& failure) {
         std::cerr << "launcher_model_tests: " << failure.what() << '\n';
         return 1;

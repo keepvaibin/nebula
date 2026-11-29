@@ -51,6 +51,13 @@ int main() {
     n = MR::formatText(buffer, 64, u"[%c]", 0);
     expect(buffer, "[]", n, 2, "%c 0");
 
+    // %c keeps its argument's code point: past U+FFFF it is a surrogate pair, past U+10FFFF U+FFFD.
+    n = MR::formatText(buffer, 64, u"%c%c%c", 0x41, 0x1F600, 0x110000);
+    if (n != 4 || buffer[0] != u'A' || buffer[1] != 0xD83D || buffer[2] != 0xDE00 || buffer[3] != 0xFFFD || buffer[4] != 0) {
+        printf("FAIL %%c of a code point: count %d\n", n);
+        sFailures++;
+    }
+
     if (MR::textLength(u"abc") != 3) {
         printf("FAIL textLength\n");
         sFailures++;

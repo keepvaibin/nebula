@@ -14,7 +14,8 @@ namespace NebulaLauncher {
     void update();
     // The title waits: the home screen shows, or the game is leaving from it.
     bool isHolding();
-    // The notice's texts (0 the update's version, 1 its notes) into `pText`, at most `capacity` units with the end; the length.
+    // The notice's texts (0 the update's version, 1 its notes) into `pText` as UTF-16, at most `capacity` units with the end;
+    // the length.
     s32 readText(u32 which, char16_t* pText, s32 capacity);
     // Each frame no reset runs, past the boot: true once when the host asks the game back to its title (the benchmark in
     // the running game; GameSystemRestartProcess).

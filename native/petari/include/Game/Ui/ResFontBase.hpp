@@ -14,10 +14,18 @@ namespace Ui {
                 u16 sheetNum;
                 FontGlyph* pGlyphs;
                 u32 glyphNum;
-                u16* pPages;
-                u16* pPageBlocks;
-                u32 pageBlockNum;
+                FontCodeRange* pRanges;  // by code, apart
+                u32 rangeNum;
+                GlyphIndex* pCodeGlyphs;
             };
+
+            // Codes first to last, which a font's owner gives entries of their own (WidenCodes).
+            struct CodeSpan {
+                CharCode first;
+                CharCode last;
+            };
+            // The most spans WidenCodes takes.
+            static const u32 cMaxCodeSpans = 8;
 
             ResFontBase();
 
@@ -47,12 +55,18 @@ namespace Ui {
             void SetResourceBuffer(void* pBuffer, FontFile* pFile);
             void* RemoveResourceBuffer();
             // A code's glyph, cNoGlyph without one; GetGlyphIndex gives the alternate glyph instead.
-            u16 FindGlyphIndex(CharCode c) const;
-            u16 GetGlyphIndex(u16) const;
-            const CharWidths& GetCharWidthsFromIndex(u16 index) const;
-            void GetGlyphFromIndex(Glyph* pGlyph, u16 index) const;
-            // The entry naming a code's glyph, to change it; nullptr when no page holds the code's high byte.
-            u16* GlyphSlot(CharCode c) const;
+            GlyphIndex FindGlyphIndex(CharCode c) const;
+            GlyphIndex GetGlyphIndex(CharCode c) const;
+            const CharWidths& GetCharWidthsFromIndex(GlyphIndex index) const;
+            void GetGlyphFromIndex(Glyph* pGlyph, GlyphIndex index) const;
+            // The entry naming a code's glyph, to change it; nullptr when no range holds the code.
+            GlyphIndex* GlyphSlot(CharCode c) const;
+            // The bytes WidenCodes writes for these spans (at most cMaxCodeSpans).
+            u32 WidenedCodeBytes(const CodeSpan* pSpans, u32 spanNum) const;
+            // Ranges and their entries that hold every code the lookup holds, with its glyph, and every code of the
+            // spans (cNoGlyph where it has none), written to pMemory (WidenedCodeBytes of it, 4-byte aligned) and handed
+            // to the lookup: GlyphSlot then gives each span's codes an entry.
+            void WidenCodes(const CodeSpan* pSpans, u32 spanNum, void* pMemory);
 
             const FontFile* GetFile() const {
                 return mFile;
@@ -73,8 +87,17 @@ namespace Ui {
             void* mResource;
             FontFile* mFile;
             Tables mTables;
-            // The codes text asked this font for without a glyph, a bit each (every code once in the log).
+            // The codes text asked this font for without a glyph, below U+10000 a bit each, past it the first
+            // cMissingBeyond (every code once in the log; past those, none).
+            static const u32 cMissingBeyond = 16;
             mutable u32 mMissingLogged[0x10000 / 32];
+            mutable CharCode mMissingBeyond[cMissingBeyond];
+            mutable u32 mMissingBeyondNum;
+
+        private:
+            // The ranges that hold the lookup's ranges and the spans, joined where they meet or touch, written to
+            // pRanges (with their entries counted from 0) unless null; their count, and their entries' in *pEntryNum.
+            u32 JoinCodes(const CodeSpan* pSpans, u32 spanNum, FontCodeRange* pRanges, u32* pEntryNum) const;
         };
     };  // namespace detail
 }  // namespace Ui

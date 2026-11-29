@@ -272,7 +272,7 @@ namespace MR {
     }
 
     TextRunPos findRunsPageEnd(const TextRuns& rText, const TextRunPos& rFrom) {
-        for (TextRunPos pos = TextRunReader::normal(rText, rFrom); pos.mRun < rText.mRunNum; pos = TextRunReader::normal(rText, TextRunPos{pos.mRun + 1, 0, 0})) {
+        for (TextRunPos pos = TextRunReader::normal(rText, rFrom); pos.mRun < rText.mRunNum; pos = TextRunReader::normal(rText, TextRunPos{pos.mRun + 1, 0})) {
             const MessageRun& rRun = rText.mRuns[pos.mRun];
             if (rRun.mKind == MessageRunKind_Tag && rText.getTag(rRun).mGroup == MessageTagGroup_Display &&
                 rText.getTag(rRun).mTag == cMessageTagNextPage) {
@@ -288,9 +288,9 @@ namespace MR {
             return false;
         }
         TextRunReader reader(rText, TextRunReader::end(rText));
-        reader.Set(TextRunPos{pageEnd.mRun + 1, 0, 0});
+        reader.Set(TextRunPos{pageEnd.mRun + 1, 0});
         const TextRunPos after = reader.GetPos();
-        u16 code = 0;
+        u32 code = 0;
         const MessageTagRecord* pTag = nullptr;
         *pNext = reader.Next(&code, &pTag) == TextRunReader::Item_Char && code == u'\n' ? reader.GetPos() : after;
         return true;

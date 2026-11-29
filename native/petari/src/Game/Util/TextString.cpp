@@ -106,9 +106,15 @@ namespace MR {
                 out.put(u'%');
                 break;
             case u'c': {
-                const char16_t c = static_cast< char16_t >(va_arg(args, int));
-                if (c != 0) {
-                    out.put(c);
+                // A code point: past U+FFFF as its surrogate pair, past U+10FFFF as U+FFFD.
+                const unsigned int c = static_cast< unsigned int >(va_arg(args, int));
+                if (c > 0x10FFFFu) {
+                    out.put(u'�');
+                } else if (c > 0xFFFFu) {
+                    out.put(static_cast< char16_t >(0xD800u + ((c - 0x10000u) >> 10)));
+                    out.put(static_cast< char16_t >(0xDC00u + ((c - 0x10000u) & 0x3FFu)));
+                } else if (c != 0) {
+                    out.put(static_cast< char16_t >(c));
                 }
                 break;
             }

@@ -6,8 +6,6 @@
 #include <nebula_math.h>
 
 namespace Ui {
-    typedef u16 CharCode;
-
     enum FontEncoding {
         FONT_ENCODING_UTF8,
         FONT_ENCODING_UTF16,
@@ -22,7 +20,7 @@ namespace Ui {
     struct Glyph {
         void* pTexture;
         CharWidths widths;
-        u8 height;
+        u16 height;
         u8 texFormat;
         u16 texWidth;
         u16 texHeight;
@@ -60,11 +58,11 @@ namespace Ui {
         virtual int GetLineFeed() const = 0;
         virtual const CharWidths GetDefaultCharWidths() const = 0;
         virtual void SetDefaultCharWidths(const CharWidths& rWidths) = 0;
-        virtual bool SetAlternateChar(u16 ch) = 0;
+        virtual bool SetAlternateChar(CharCode ch) = 0;
         virtual void SetLineFeed(int lf) = 0;
-        virtual int GetCharWidth(u16 ch) const = 0;
-        virtual const CharWidths GetCharWidths(u16 ch) const = 0;
-        virtual void GetGlyph(Glyph* pGlyph, u16 ch) const = 0;
+        virtual int GetCharWidth(CharCode ch) const = 0;
+        virtual const CharWidths GetCharWidths(CharCode ch) const = 0;
+        virtual void GetGlyph(Glyph* pGlyph, CharCode ch) const = 0;
         virtual bool HasGlyph(CharCode c) const = 0;
         virtual FontEncoding GetEncoding() const = 0;
         // What is added between `left` and `right` written in a row, in the font's pixels (a mod font's .kern; the

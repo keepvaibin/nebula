@@ -149,7 +149,7 @@ u32 MessageTagView::getString(MR::Text16& rDst) const {
 MessageTagSkipTagProcessor::MessageTagSkipTagProcessor() : Ui::TagProcessorBase< char16_t >() {
 }
 
-Ui::TagProcessorBase< char16_t >::Operation MessageTagSkipTagProcessor::CalcRect(Ui::Rect* pRect, u16 code, ContextType* pPrintContext) {
+Ui::TagProcessorBase< char16_t >::Operation MessageTagSkipTagProcessor::CalcRect(Ui::Rect* pRect, Ui::CharCode code, ContextType* pPrintContext) {
     if (code != 0x1A) {
         return Ui::TagProcessorBase< char16_t >::CalcRect(pRect, code, pPrintContext);
     } else {
@@ -157,7 +157,7 @@ Ui::TagProcessorBase< char16_t >::Operation MessageTagSkipTagProcessor::CalcRect
     }
 }
 
-Ui::TagProcessorBase< char16_t >::Operation MessageTagSkipTagProcessor::Process(u16 code, ContextType* pPrintContext) {
+Ui::TagProcessorBase< char16_t >::Operation MessageTagSkipTagProcessor::Process(Ui::CharCode code, ContextType* pPrintContext) {
     if (code != 0x1A) {
         return Ui::TagProcessorBase< char16_t >::Process(code, pPrintContext);
     } else {

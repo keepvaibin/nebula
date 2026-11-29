@@ -1,6 +1,7 @@
 //! A mod's font (docs/modding/how-tos/adding-screens-and-fonts.md): `Luma/<id>/<path>.font.json` names a TrueType or OpenType
-//! file beside it. The cook draws the characters it asks for into the game's own font form, a BRFNT with intensity
-//! sheets, which the store then cooks as it cooks the game's fonts (single-channel distance sheets, NFNT). Beside it go
+//! file beside it. The cook draws the characters it asks for (any code point) into intensity sheets and writes the
+//! game's font layout, NFNT, with them as single-channel distance sheets, as the store cooks the game's fonts
+//! (cook::formats::font_sheets, cook::native_data::font_write). Beside it go
 //! `<path>.kern`, the font's pair kerning, and `<path>.fallback`, the game font that draws what the font lacks (the
 //! files the run time reads, docs/modding/reference/services/ui.md).
 //!
@@ -10,7 +11,10 @@
 //! `height` (and `width` across), so a layout's `font_size` N makes the font's ascent plus descent N high.
 
 use super::particle_json::{as_int, at_index, at_key, choice, list, missing, object, only, text};
+use super::distance;
+use super::native_data::{self, FontModel, GlyphWidths};
 use super::refuse::{note, refuse};
+use super::texture::{Format, Image};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -67,8 +71,8 @@ pub fn is_asset_source(path: &str) -> bool {
     lower.starts_with("luma/") && [".ttf", ".otf", ".ttc", ".otc"].iter().any(|e| lower.ends_with(e))
 }
 
-/// The files a font source makes: (`<path>.brfnt`, the BRFNT for the store's font cook), (`<path>.kern`, NTBL),
-/// (`<path>.fallback`, the fallback's name and a line end), each with whether it is the store's already.
+/// The files a font source makes: (`<path>.brfnt`, the font as NFNT), (`<path>.kern`, NTBL), (`<path>.fallback`, the
+/// fallback's name and a line end), each the store's already.
 pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<(Made, FontFacts)> {
     let root: Value = serde_json::from_slice(json).map_err(|e| refuse("Cook.Model.Json", &[("line", e.line().to_string()), ("column", e.column().to_string())]))?;
     let map = object(&root, "/")?;
@@ -90,11 +94,11 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
     let face = Face::parse(&bytes, 0).map_err(|_| refuse("Cook.Font.Unreadable", &[("uri", uri.to_string())]))?;
 
     // The characters: Latin and what the source asks for (or every one the font maps), each the font draws.
-    let mut wanted: BTreeMap<u16, GlyphId> = BTreeMap::new();
+    let mut wanted: BTreeMap<u32, GlyphId> = BTreeMap::new();
     for &(first, last) in &LATIN {
         for code in first..=last {
             if let Some(g) = char::from_u32(code).and_then(|c| face.glyph_index(c)) {
-                wanted.insert(code as u16, g);
+                wanted.insert(code, g);
             }
         }
     }
@@ -102,10 +106,8 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         if let Some(cmap) = face.tables().cmap {
             for table in cmap.subtables.into_iter().filter(|t| t.is_unicode()) {
                 table.codepoints(|code| {
-                    if code <= 0xFFFF && !is_surrogate(code) {
-                        if let Some(g) = char::from_u32(code).and_then(|c| face.glyph_index(c)) {
-                            wanted.insert(code as u16, g);
-                        }
+                    if let Some(g) = char::from_u32(code).and_then(|c| face.glyph_index(c)) {
+                        wanted.insert(code, g);
                     }
                 });
             }
@@ -115,7 +117,7 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
     for &code in &asked {
         match char::from_u32(code).and_then(|c| face.glyph_index(c)) {
             Some(g) => {
-                wanted.insert(code as u16, g);
+                wanted.insert(code, g);
             }
             None => lacking.push(code),
         }
@@ -131,7 +133,7 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         note("Cook.Font.Missing", &[("uri", uri.to_string()), ("count", lacking.len().to_string()), ("chars", chars), ("fallback", fallback.to_string())]);
     }
 
-    let codes: Vec<(u16, GlyphId)> = wanted.into_iter().collect();
+    let codes: Vec<(u32, GlyphId)> = wanted.into_iter().collect();
     let metrics = match Metrics::of(&face, &codes, size) {
         Ok(m) => m,
         Err(()) => {
@@ -144,7 +146,7 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
         let fits = MOST_SHEETS * layout.across * layout.down;
         return Err(refuse("Cook.Font.TooMany", &[("uri", uri.to_string()), ("count", codes.len().to_string()), ("max", fits.to_string()), ("size", size.to_string())]));
     }
-    let brfnt = write_brfnt(&face, &codes, &metrics, &layout);
+    let font = native_data::font_write(&font_model(&face, &codes, &metrics, &layout)?)?;
     let mut kern = kerning(&face, &codes, f64::from(size) / f64::from(face.units_per_em().max(1)));
     if kern.len() > MOST_KERNS {
         // The pairs that move most are kept.
@@ -158,7 +160,7 @@ pub fn cook(json: &[u8], path: &str, file: &dyn Fn(&str) -> Option<Vec<u8>>) -> 
     let facts = FontFacts { glyphs: codes.len(), sheets: layout.sheets, kern: kern.len(), size, missing: lacking.len(), fallback: fallback.to_string() };
     Ok((
         vec![
-            (format!("{stem}.brfnt"), brfnt, false),
+            (format!("{stem}.brfnt"), font, true),
             (format!("{stem}.kern"), kern_table(&kern)?, true),
             (format!("{stem}.fallback"), format!("{fallback}
 ").into_bytes(), true),
@@ -181,8 +183,8 @@ fn code_of(v: &Value, at: &str) -> Result<u32> {
         }
         _ => return Err(refuse("Cook.Font.Code", &[("where", at.to_string()), ("value", super::particle_json::shown(v))])),
     };
-    if code > 0xFFFF || is_surrogate(code) {
-        return Err(refuse("Cook.Font.Beyond", &[("where", at.to_string()), ("char", format!("U+{code:04X}"))]));
+    if code > 0x10FFFF {
+        return Err(refuse("Cook.Font.Code", &[("where", at.to_string()), ("value", format!("U+{code:04X}"))]));
     }
     Ok(code)
 }
@@ -197,12 +199,8 @@ fn asked_codes(glyphs: Option<&Value>) -> Result<(Vec<u32>, bool)> {
     if let Some(chars) = map.get("chars") {
         let where_ = at_key(at, "chars");
         for c in text(chars, &where_)?.chars() {
-            let code = c as u32;
-            if code > 0xFFFF {
-                return Err(refuse("Cook.Font.Beyond", &[("where", where_), ("char", format!("U+{code:04X}"))]));
-            }
             if !c.is_control() {
-                codes.push(code);
+                codes.push(c as u32);
             }
         }
     }
@@ -231,26 +229,27 @@ fn asked_codes(glyphs: Option<&Value>) -> Result<(Vec<u32>, bool)> {
     Ok((codes, all))
 }
 
-/// A font's sizes in pixels at one size, each within what the game's font form holds.
+/// A font's sizes in pixels at one size. The game's font layout holds each in 16 bits (native_data::FontModel); a cell
+/// must fit a sheet.
 struct Metrics {
     scale: f32,
     /// The line's top to its baseline, and its baseline to its bottom (the font's ascender and descender).
-    ascent: u8,
-    descent: u8,
-    linefeed: i8,
-    cell_width: u8,
-    cell_height: u8,
+    ascent: u16,
+    descent: u16,
+    linefeed: i16,
+    cell_width: u16,
+    cell_height: u16,
     /// The cell's baseline row: the highest ink's top above it, and the margin.
-    baseline: u8,
-    widest: u8,
-    /// Each glyph's (left, glyph width, char width), in the order of the codes.
-    widths: Vec<[u8; 3]>,
+    baseline: u16,
+    widest: u16,
+    /// Each glyph's widths, in the order of the codes.
+    widths: Vec<GlyphWidths>,
     /// Each glyph's left edge in source pixels: where its cell's column 0 is.
     origin_x: Vec<i32>,
 }
 
 impl Metrics {
-    fn of(face: &Face, codes: &[(u16, GlyphId)], size: u32) -> std::result::Result<Self, ()> {
+    fn of(face: &Face, codes: &[(u32, GlyphId)], size: u32) -> std::result::Result<Self, ()> {
         let scale = size as f32 / f32::from(face.units_per_em().max(1));
         let px = |v: i16| f32::from(v) * scale;
         let ascent = px(face.ascender()).round();
@@ -280,15 +279,16 @@ impl Metrics {
                 Some((x0, x1)) => (x0 - MARGIN, x1 - x0 + 2 * MARGIN),
                 None => (0, 0),
             };
-            if !(-128..=127).contains(&left) || !(0..=127).contains(&advance) {
+            let wide = |v: i32| (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&v);
+            if !wide(left) || !wide(advance) || advance < 0 {
                 return Err(());
             }
             widest = widest.max(advance);
-            widths.push([left as i8 as u8, width as u8, advance as u8]);
+            widths.push(GlyphWidths { left: left as i16, glyph: width as u16, advance: advance as i16 });
             origin_x.push(left);
         }
-        let fits = |v: f32, most: f32| v >= 0.0 && v <= most;
-        if !fits(ascent + descent, 255.0) || !fits(ascent, 255.0) || !fits(linefeed, 127.0) || cell_width > 255 || cell_height > 255 || baseline > 127 {
+        let fits = |v: f32| (0.0..=f32::from(i16::MAX)).contains(&v);
+        if !fits(ascent + descent) || !fits(linefeed) {
             return Err(());
         }
         // A cell must fit a sheet with its gap pixel.
@@ -297,13 +297,13 @@ impl Metrics {
         }
         Ok(Metrics {
             scale,
-            ascent: ascent as u8,
-            descent: descent as u8,
-            linefeed: linefeed as i8,
-            cell_width: cell_width.max(1) as u8,
-            cell_height: cell_height.max(1) as u8,
-            baseline: baseline as u8,
-            widest: widest as u8,
+            ascent: ascent as u16,
+            descent: descent as u16,
+            linefeed: linefeed as i16,
+            cell_width: cell_width.max(1) as u16,
+            cell_height: cell_height.max(1) as u16,
+            baseline: baseline as u16,
+            widest: widest as u16,
             widths,
             origin_x,
         })
@@ -320,7 +320,7 @@ struct SheetLayout {
 }
 
 impl SheetLayout {
-    fn of(cell_width: u8, cell_height: u8, glyphs: usize) -> Self {
+    fn of(cell_width: u16, cell_height: u16, glyphs: usize) -> Self {
         let (cw, ch) = (cell_width as usize + 1, cell_height as usize + 1);
         let across = ((SHEET_MOST - 1) / cw).clamp(1, glyphs.max(1));
         let rows = glyphs.div_ceil(across);
@@ -458,27 +458,9 @@ fn span(cells: &mut [f32], from: f32, to: f32, weight: f32) {
     }
 }
 
-fn put16(out: &mut [u8], at: usize, v: u16) {
-    out[at..at + 2].copy_from_slice(&v.to_be_bytes());
-}
-
-fn put32(out: &mut [u8], at: usize, v: u32) {
-    out[at..at + 4].copy_from_slice(&v.to_be_bytes());
-}
-
-fn block(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) -> usize {
-    let at = out.len();
-    out.extend_from_slice(kind);
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(data);
-    out.resize(out.len().next_multiple_of(4), 0);
-    let size = (out.len() - at) as u32;
-    put32(out, at + 4, size);
-    at + 8
-}
-
-/// The font as the game's BRFNT: FINF, TGLP (I8 sheets in GX tiles), CWDH and one CMAP that lists its codes.
-fn write_brfnt(face: &Face, codes: &[(u16, GlyphId)], m: &Metrics, l: &SheetLayout) -> Vec<u8> {
+/// The glyphs' coverage on their sheets, a byte a pixel, row by row (`l.width` across), a glyph in each cell in the
+/// order of the codes.
+fn draw(face: &Face, codes: &[(u32, GlyphId)], m: &Metrics, l: &SheetLayout) -> Vec<Vec<u8>> {
     let (cw, ch) = (m.cell_width as usize, m.cell_height as usize);
     let mut pixels = vec![vec![0u8; l.width * l.height]; l.sheets];
     for (index, &(_, glyph)) in codes.iter().enumerate() {
@@ -497,93 +479,68 @@ fn write_brfnt(face: &Face, codes: &[(u16, GlyphId)], m: &Metrics, l: &SheetLayo
             }
         }
     }
-    let sheet_size = l.width * l.height;
-    let mut images = Vec::with_capacity(sheet_size * l.sheets);
-    for sheet in &pixels {
-        for ty in 0..l.height / 4 {
-            for tx in 0..l.width / 8 {
-                for py in 0..4 {
-                    let at = (ty * 4 + py) * l.width + tx * 8;
-                    images.extend_from_slice(&sheet[at..at + 8]);
+    pixels
+}
+
+/// The font in the game's layout: its glyphs drawn (draw) into I8 sheets in GX tiles, as the game's fonts have them,
+/// made distance sheets as the store makes the game's (formats::font_sheets); every code with its glyph.
+fn font_model(face: &Face, codes: &[(u32, GlyphId)], m: &Metrics, l: &SheetLayout) -> Result<FontModel> {
+    let (cw, ch) = (m.cell_width as usize, m.cell_height as usize);
+    let tiled: Vec<Vec<u8>> = draw(face, codes, m, l)
+        .iter()
+        .map(|sheet| {
+            let mut tiles = Vec::with_capacity(sheet.len());
+            for ty in 0..l.height / 4 {
+                for tx in 0..l.width / 8 {
+                    for py in 0..4 {
+                        let at = (ty * 4 + py) * l.width + tx * 8;
+                        tiles.extend_from_slice(&sheet[at..at + 8]);
+                    }
                 }
             }
-        }
-    }
+            tiles
+        })
+        .collect();
+    let images: Vec<Image> = tiled.iter().map(|data| Image { format: Format::I8, width: l.width as u32, height: l.height as u32, levels: 1, data, palette: None }).collect();
+    let cells = distance::Cells { width: cw as u32, height: ch as u32, across: l.across as u32, down: l.down as u32 };
+    let (sheets, stride) = super::formats::font_sheets(&images, cells, "", &mut super::Stats::default())?;
 
-    let alternate = ['\u{FFFD}', '?', ' ']
-        .iter()
-        .find_map(|&c| codes.iter().position(|&(code, _)| code == c as u16))
-        .unwrap_or(0) as u16;
-    let mut out = vec![0u8; 0x10];
-    out[0..4].copy_from_slice(b"RFNT");
-    put16(&mut out, 4, 0xFEFF);
-    put16(&mut out, 6, 0x0104);
-    put16(&mut out, 0xC, 0x10);
-    put16(&mut out, 0xE, 4);
-    let finf = block(&mut out, b"FINF", &[0; 0x18]);
-
-    let mut tglp = vec![0u8; 0x18];
-    tglp[0] = m.cell_width;
-    tglp[1] = m.cell_height;
-    tglp[2] = m.baseline;
-    tglp[3] = m.widest;
-    put32(&mut tglp, 4, sheet_size as u32);
-    put16(&mut tglp, 8, l.sheets as u16);
-    put16(&mut tglp, 10, 1); // I8
-    put16(&mut tglp, 12, l.across as u16);
-    put16(&mut tglp, 14, l.down as u16);
-    put16(&mut tglp, 16, l.width as u16);
-    put16(&mut tglp, 18, l.height as u16);
-    // The sheets start 32-aligned after the block's own fields.
-    let tglp_at = out.len();
-    let images_at = (tglp_at + 8 + 0x18).next_multiple_of(32);
-    put32(&mut tglp, 20, images_at as u32);
-    tglp.resize(images_at - tglp_at - 8, 0);
-    tglp.extend_from_slice(&images);
-    let glyph_data = block(&mut out, b"TGLP", &tglp);
-
-    let mut cwdh = vec![0u8; 8];
-    put16(&mut cwdh, 0, 0);
-    put16(&mut cwdh, 2, (codes.len() - 1) as u16);
-    for w in &m.widths {
-        cwdh.extend_from_slice(w);
-    }
-    let width_data = block(&mut out, b"CWDH", &cwdh);
-
-    let mut cmap = vec![0u8; 0xC];
-    put16(&mut cmap, 0, codes[0].0);
-    put16(&mut cmap, 2, codes[codes.len() - 1].0);
-    put16(&mut cmap, 4, 2); // a scan: (code, glyph) pairs
-    cmap.extend_from_slice(&(codes.len() as u16).to_be_bytes());
-    for (index, &(code, _)) in codes.iter().enumerate() {
-        cmap.extend_from_slice(&code.to_be_bytes());
-        cmap.extend_from_slice(&(index as u16).to_be_bytes());
-    }
-    let map_data = block(&mut out, b"CMAP", &cmap);
-
-    let f = finf;
-    out[f] = 1; // a font of glyph sheets
-    out[f + 1] = m.linefeed as u8;
-    put16(&mut out, f + 2, alternate);
-    out[f + 4..f + 7].copy_from_slice(&m.widths[alternate as usize]);
-    out[f + 7] = 1; // UTF-16
-    put32(&mut out, f + 8, glyph_data as u32);
-    put32(&mut out, f + 0xC, width_data as u32);
-    put32(&mut out, f + 0x10, map_data as u32);
+    let alternate = ['\u{FFFD}', '?', ' '].iter().find_map(|&c| codes.iter().position(|&(code, _)| code == c as u32)).unwrap_or(0);
+    let mut glyphs = m.widths.clone();
+    glyphs.resize(l.sheets * l.across * l.down, m.widths[alternate]);
     let height = m.ascent + m.descent;
-    out[f + 0x14] = height;
-    // As wide as high: a font size of [n, n] keeps the font's shapes.
-    out[f + 0x15] = height;
-    out[f + 0x16] = m.ascent;
-    let size = out.len() as u32;
-    put32(&mut out, 8, size);
-    out
+    Ok(FontModel {
+        font_type: 1, // a font of glyph sheets
+        encoding: 1,  // UTF-16
+        field_range: if distance::is_field_format(Format::I8) { distance::RANGE as u8 } else { 0 },
+        linefeed: m.linefeed,
+        height,
+        // As wide as high: a font size of [n, n] keeps the font's shapes.
+        width: height,
+        ascent: m.ascent,
+        cell_width: m.cell_width,
+        cell_height: m.cell_height,
+        baseline: m.baseline as i16,
+        widest: m.widest,
+        default_widths: m.widths[alternate],
+        alternate: alternate as u32,
+        sheet_format: Format::I8 as u16,
+        sheet_width: l.width as u16,
+        sheet_height: l.height as u16,
+        across: l.across as u16,
+        down: l.down as u16,
+        sheet_count: l.sheets as u16,
+        sheet_stride: stride as u32,
+        sheets,
+        glyphs,
+        codes: codes.iter().enumerate().map(|(index, &(code, _))| (code, index as u32)).collect(),
+    })
 }
 
 /// The font's pair kerning between its characters below KERN_BELOW, in whole source pixels: its glyph positioning table's `kern` feature's
 /// pair adjustments, or (with none) its `kern` table's horizontal pairs. Pairs of 0 are left out.
-fn kerning(face: &Face, codes: &[(u16, GlyphId)], scale: f64) -> Vec<(u16, u16, i32)> {
-    let kerned: Vec<(u16, GlyphId)> = codes.iter().copied().filter(|&(c, _)| u32::from(c) < KERN_BELOW).collect();
+fn kerning(face: &Face, codes: &[(u32, GlyphId)], scale: f64) -> Vec<(u16, u16, i32)> {
+    let kerned: Vec<(u16, GlyphId)> = codes.iter().filter(|&&(c, _)| c < KERN_BELOW).map(|&(c, g)| (c as u16, g)).collect();
     let mut pairs: BTreeMap<(u16, u16), i32> = BTreeMap::new();
     let mut from_gpos = false;
     if let Some(gpos) = face.tables().gpos {
