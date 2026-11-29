@@ -102,7 +102,18 @@ final class OverlayProbe extends Thread {
                     });
                     SystemClock.sleep(TURN_MS);
                 }
-                probeShape(s);
+                try {
+                    probeShape(s);
+                } catch (RuntimeException failed) {  // one shape's fault is written down and counted; the others still run
+                    ++checks;
+                    say("shape " + shape + " failed: " + failed);
+                    onUi(() -> {
+                        if (controls.isArranging()) {
+                            controls.finishArranging(false);
+                        }
+                        return null;
+                    });
+                }
                 ++shape;
             }
         } catch (RuntimeException failed) {
@@ -232,7 +243,8 @@ final class OverlayProbe extends Thread {
     }
 
     private void expect(String what, int bits, float x, float y) {
-        instrumentation.waitForIdleSync();
+        // The events are handled on the UI thread before this read runs there (an app's own Instrumentation has no
+        // message queue to wait on: waitForIdleSync threw a NullPointerException on the tablet, B-004 p_new_120).
         final float[] held = onUi(() -> controls.probe.clone());
         final boolean ok = (int) held[0] == bits && Math.abs(held[1] - x) <= 0.05f && Math.abs(held[2] - y) <= 0.05f;
         ++checks;
