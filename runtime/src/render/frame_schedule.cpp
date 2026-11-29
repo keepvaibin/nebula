@@ -526,6 +526,7 @@ void FrameSchedule::observe_shown() {
     // load leaves the late pictures of the next 2 s out.
     const int covered = lead_covered();
     display_depth_.allow(covered != 0, covered == 1);
+    display_depth_.gpu(static_cast<std::int64_t>(display_.generated_gpu_ms() * 1e6));
     const std::int64_t quiet = g_pacing_quiet_qpc.load(std::memory_order_relaxed);
     if (quiet != quiet_seen_) {
         quiet_seen_ = quiet;

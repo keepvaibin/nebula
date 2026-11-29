@@ -88,6 +88,17 @@ enum Diagnostic : std::uint64_t {
     // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
+    // G10.14's bits are 38 to 40; G10.12's switches take 42 to 45 (they land in one batch), and 41 is free.
+    // G10.14 (not a setting): a test's run takes the first start's probe and settings although its settings file is there
+    // (render_core.cpp; the tablet's proofs at the first start's settings)
+    kDiagnoseFirstStart = std::uint64_t{1} << 38u,
+    // G10.14 (not a setting): the ready times' tight figure against the whole depth, as G10.6 wrote it, not the
+    // GPU's time against the room the depth leaves it (present_slots.cpp), for its A/B
+    kDiagnoseTightWhole = std::uint64_t{1} << 39u,
+    // G10.14's lever d (not a setting): the frame pass ends after the frame is drawn back into the scene's new image and
+    // opens again loading it, so gpu-passes times the draw-back apart from the composite, effects and 2D layer (one
+    // store and one load more than a frame without it)
+    kDiagnoseFramePassSplit = std::uint64_t{1} << 40u,
     // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings; 38-41 are G10.14's):
     kDiagnoseWindowAbove = std::uint64_t{1} << 42u,  // sf-window-above: the old two layers, SDL's SurfaceView under the
                                                      // activity's window and the touch controls drawn by the window (the
@@ -152,6 +163,9 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"present-records", kDiagnosePresentRecords},
     {"timing-every", kDiagnoseTimingEvery},
     {"scene-pixels-off", kDiagnoseScenePixelsOff},
+    {"first-start", kDiagnoseFirstStart},
+    {"tight-whole", kDiagnoseTightWhole},
+    {"frame-pass-split", kDiagnoseFramePassSplit},
     {"sf-window-above", kDiagnoseWindowAbove},
     {"present-plain", kDiagnosePresentPlain},
     {"vote-fixed", kDiagnoseVoteFixed},

@@ -2903,6 +2903,7 @@ void RendererVk::report_present_timing() {
     // the presentation times' clock.
     const int covered = lead_covered();
     timing.slots.allow(covered != 0, covered == 1);
+    timing.slots.gpu(static_cast<std::int64_t>(frame_gpu_.scene_ema_ms() * 1e6));
     const std::int64_t quiet = g_pacing_quiet_qpc.load(std::memory_order_relaxed);
     if (quiet != timing.quiet_seen) {
         timing.quiet_seen = quiet;
