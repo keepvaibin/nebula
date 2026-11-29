@@ -115,6 +115,7 @@ def build_tools():
         top.commands = {"land": Node(gate.parser(land=True)), "data": Node(capture(gamedata.main, ["list"])),
                         "speed-base": Node(capture(speedbase.main, ["show"])), "long-results": Node(long_results.build_parser()),
                         "long-start": Node(gate.long_start_parser())}
+        top.commands.update({"long-hold": Node(gate.long_hold_parser()), "long-release": Node(gate.long_hold_parser(release=True))})
         return {"gate": top, "plan": Node(plan.parser()), "measure": Node(capture(measure.main, ["keep", "x"]))}
 
 

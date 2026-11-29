@@ -16,10 +16,18 @@ import csv
 import io
 import json
 import os
+import pathlib
 import re
 import subprocess
+import sys
 import threading
 import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gate"))
+try:
+    import yielding  # a long run's game that stands still (mend M-030)
+finally:
+    sys.path.pop(0)
 
 # A compiler or build tool: while one runs, the machine's speed is not the game's alone.
 BUILD_TOOLS = ("cl.exe", "clang.exe", "clang++.exe", "clang-cl.exe", "link.exe", "lld-link.exe", "ninja.exe",
@@ -67,14 +75,17 @@ def descendants(procs, root):
     return below
 
 
-def busy_programs(procs, own_pid):
+def busy_programs(procs, own_pid, suspended=None):
     """What runs that makes the machine not quiet: ["cl.exe (pid 12)", ...] (a build tool, a java running gradle, a game
-    program that is not below this measure's own process)."""
+    program that is not below this measure's own process). `suspended(pid)`: a game program whose every thread is suspended
+    runs nothing and does not count (tools/gate/yielding.py: a long run's game standing still); a build tool always counts."""
     own = descendants(procs, own_pid) | {own_pid}
     found = []
     for p in procs:
         name = p["name"].lower()
         if p["pid"] in own:
+            continue
+        if name in GAME_PROGRAMS and suspended is not None and suspended(p["pid"]):
             continue
         if name in BUILD_TOOLS or name in GAME_PROGRAMS or (name == "java.exe" and "gradle" in p["cmd"].lower()):
             found.append("%s (pid %d)" % (p["name"], p["pid"]))
@@ -82,7 +93,7 @@ def busy_programs(procs, own_pid):
 
 
 def wait_quiet(lister=list_processes, sleep=time.sleep, clock=time.monotonic, own_pid=None, minutes=WAIT_MINUTES,
-               every=LOOK_SECONDS, say=print):
+               every=LOOK_SECONDS, say=print, suspended=yielding.suspended):
     """Look now and every `every` seconds until nothing is running that makes the machine busy, up to `minutes`.
     (True, "") when quiet, (False, why) when the time passed (why names what still ran, or that the list was not
     readable)."""
@@ -92,7 +103,7 @@ def wait_quiet(lister=list_processes, sleep=time.sleep, clock=time.monotonic, ow
         procs = lister()
         if procs is None:
             return False, "the process list could not be read"
-        busy = busy_programs(procs, own_pid)
+        busy = busy_programs(procs, own_pid, suspended)
         if not busy:
             return True, ""
         what = ", ".join(busy[:6]) + (" and %d more" % (len(busy) - 6) if len(busy) > 6 else "")
@@ -320,7 +331,7 @@ class Machine:
 
     def wait_quiet(self):
         return wait_quiet(minutes=self.minutes, own_pid=self.own_pid, **{k: v for k, v in self.fakes.items()
-                                                                     if k in ("lister", "sleep", "clock", "say")})
+                                                                     if k in ("lister", "sleep", "clock", "say", "suspended")})
 
     def card_use(self):
         return card_use(own_pid=self.own_pid, **{k: v for k, v in self.fakes.items() if k in ("reader", "lister")})

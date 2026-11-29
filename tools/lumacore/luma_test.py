@@ -146,6 +146,7 @@ KINDS = {"pass": "pass", "fail": "fail", "crashed": "fail", "timeout": "fail", "
 HANG_SECONDS = 120.0
 STALL_SECONDS = 10.0
 OUTPUT_SECONDS = 60.0
+STOOD_SLACK = 5.0  # stalls_in: how far after the step read at a suspension its gap may begin
 # The game takes 60 steps a second (galaxy/game_step.h kGameStepsPerSecond). A run that reaches its time limit with its end
 # not reached is judged by how much game time it got: at FULL_SPEED_SHARE of full speed or more the machine was not the
 # reason (not-reached, fail); under it the run is too-slow, which the gate runs again alone.
@@ -1743,6 +1744,20 @@ def build_store_version(bin_folder):
     return int((TREE / "runtime" / "include" / "galaxy" / "store_version.inc").read_text(encoding="utf-8").strip()), "this tree's"
 
 
+def run_pause(args):
+    """The pauses of a run for --yield-lock (tools/gate/yielding.py), or None: no lock named, or not Windows."""
+    lock = getattr(args, "yield_lock", None)
+    if not lock or platform.system() != "Windows":
+        return None
+    _gate = str(pathlib.Path(__file__).resolve().parents[1] / "gate")
+    sys.path.insert(0, _gate)
+    try:
+        import yielding
+    finally:
+        sys.path.remove(_gate)
+    return yielding.Pause(lock, say=lambda text: print(text, flush=True))
+
+
 def run_one(test, renderer, args, run_folder, previous):
     """Starts the game for one test and renderer; returns what the checks need."""
     if renderer not in EXES:
@@ -1866,8 +1881,12 @@ def run_one(test, renderer, args, run_folder, previous):
     if platform.system() == "Linux":
         # The importer's library is opened by name (dlopen "libnebula_import.so"), SDL's beside the game.
         env["LD_LIBRARY_PATH"] = os.pathsep.join([str(run_folder / "bin")] + [p for p in [os.environ.get("LD_LIBRARY_PATH")] if p])
+    # A run that stands still while a speed measure runs (--yield-lock, tools/gate/yielding.py): the game's own limit holds the
+    # time it may stand, since its clock goes on.
+    pause = run_pause(args)
+    standing = 0 if pause is None else int(pause.limit)
     command = [str(run_folder / "bin" / exe.name), "--pak", pak, "--saves", str(run_folder / "saves"),
-               "--seconds", str(int(math.ceil(test["limit"])) + int(HANG_SECONDS) + 30), "--settings", str(settings),
+               "--seconds", str(int(math.ceil(test["limit"])) + int(HANG_SECONDS) + 30 + standing), "--settings", str(settings),
                "--crash-dumps", str(run_folder), "--extension", str(run_folder / "bin" / HOST["extension"])] + imports
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
     command += ["--no-focus", "1"]
@@ -1901,7 +1920,10 @@ def run_one(test, renderer, args, run_folder, previous):
     else:
         # No window flag elsewhere: the host takes a hidden start from its arguments (docs/using-nebula/command-line-arguments.md).
         command += ["--hidden", "1"]
+    if pause is not None and not pause.wait_free():
+        raise EnvRefused("the measurement lock stayed held %g minutes: the game was not started" % (pause.limit / 60.0))
     began = time.time()
+    waited = 0.0 if pause is None else pause.total
     with (run_folder / "run.log").open("wb") as log:
         try:
             process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, **hidden)
@@ -1917,13 +1939,18 @@ def run_one(test, renderer, args, run_folder, previous):
                 watcher = threading.Thread(target=watch_window, args=(run_folder, process.pid, watched), daemon=True)
                 watcher.start()
             try:
-                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, test["limit"])
+                code, starts, unwatched, steps = watch_run(process, run_folder, exe.name, test["limit"], pause=pause)
             finally:
                 if watcher is not None:
                     watched.set()
                     watcher.join(5)
-    seconds = time.time() - began
+    if steps.get("measure_held"):
+        raise EnvRefused("the measurement lock stayed held %g minutes while the run stood still: the game was ended" % (pause.limit / 60.0))
+    # The time the game stood still for a speed measure is not the run's.
+    still = 0.0 if pause is None else pause.total - waited
+    seconds = time.time() - began - still
     return {"code": code, "seconds": seconds, "frozen": frozen, "mods": mod_ids, "exe": exe.name, "starts": starts,
+            **({"yielded_seconds": pause.total} if pause is not None and pause.total else {}),
             "unwatched": unwatched, **steps}
 
 
@@ -1955,6 +1982,14 @@ class Progress:
         self.frame = None
         self.stamp = None
         self.last = None
+        self.still = 0.0      # seconds of this process, up to its last step, that it stood still for a speed measure
+        self.pending = 0.0    # the same after the last step: counted with the next one
+
+    def excuse(self, seconds):
+        """The game stood still `seconds` for a speed measure: that is no pause of its own, nor time it was slow in."""
+        self.pending += seconds
+        if self.last is not None:
+            self.last += seconds
 
     def poll(self):
         """Reads what the file has gained since the last poll (whole lines only)."""
@@ -1986,6 +2021,7 @@ class Progress:
             if self.stamp is not None and stamp <= self.stamp:
                 continue
             self.stamp, self.frame, self.last = stamp, int(m.group(2)), self.clock()
+            self.still, self.pending = self.still + self.pending, 0.0
 
     def quiet(self):
         """Seconds since the last step was seen; None when this process has taken none."""
@@ -1996,16 +2032,19 @@ class Progress:
         speed: the steps it had completed divided by the host's seconds at the last step line (steps a second, over this
         process's whole run; the host's frame count is the game's own step count, not the pictures drawn: the line's
         "renderer frames" is that)."""
-        rate = self.frame / self.stamp if self.frame and self.stamp else None
+        rate = self.frame / max(1.0, self.stamp - self.still) if self.frame and self.stamp else None
         return {"stepped": self.last is not None, "quiet": self.quiet(), "frame": self.frame, "rate": rate}
 
 
-def stalls_in(log_lines, after=STALL_SECONDS):
+def stalls_in(log_lines, after=STALL_SECONDS, stood=()):
     """[(seconds, frame)] for each pause between two progress lines of one process of more than `after` seconds on the
     host's own clock (the lines are a second apart while the game steps), the frame being the last step before it. A line
     whose time is before the one before, and the host's start line (START_LINE), are another process (the game starting
-    again): no pause is read across it."""
+    again): no pause is read across it. `stood`: [(the host's time of the last step before, seconds)] for each time the runner
+    suspended the game for a speed measure: that many seconds, once, come out of the long gap that begins at that step (or in the
+    STOOD_SLACK seconds after it: a line the game had not yet handed over). What is left is judged as any pause."""
     found, stamp, frame = [], None, None
+    left = list(stood)
     for line in log_lines:
         if START_LINE in line:
             stamp = None
@@ -2015,7 +2054,13 @@ def stalls_in(log_lines, after=STALL_SECONDS):
             continue
         now = float(m.group(1))
         if stamp is not None and now >= stamp and now - stamp > after:
-            found.append((int(now - stamp), frame))
+            gap = now - stamp
+            for entry in list(left):
+                if entry[0] <= stamp <= entry[0] + STOOD_SLACK:
+                    gap -= entry[1]
+                    left.remove(entry)
+            if gap > after:
+                found.append((int(gap), frame))
         stamp, frame = now, int(m.group(2))
     return found
 
@@ -2186,7 +2231,7 @@ def watch_window(run_folder, first_pid, done, desktop=None, pids=None, now=time.
         (run_folder / "window-watch.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_after=HANG_SECONDS, dump=hang_dump):
+def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_after=HANG_SECONDS, dump=hang_dump, pause=None):
     """The run's game to its end: the process the runner started and each one that took its place (the host's
     start-again: mods cooked, a mod's code chose other layers). The host writes "<process id> <creation time>" of the new
     process to <crash dumps>/restarted, the run folder here, just after starting it and before its own end. The new
@@ -2208,7 +2253,11 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
 
     Returns (the last process's exit code, or None when one was ended at its limit or as hung; processes started; why one
     could not be watched, or None; {"stepped", "quiet", "frame", "rate" as Progress.snapshot gives them, "limit_hit", and
-    "hung": None, or {"seconds", "frame", "dumps"} for a process ended as hung})."""
+    "hung": None, or {"seconds", "frame", "dumps"} for a process ended as hung}).
+
+    `pause` (yielding.Pause, --yield-lock): while its lock is held the game's processes are suspended; the time is added to the limit
+    and is no pause of the game's (Progress.excuse; "stood": what stalls_in leaves out). A lock held past the pause's limit ends the
+    game, and the dict says "measure_held"."""
     marker = run_folder / "restarted"
     seen = set()
     waiting = []
@@ -2253,6 +2302,18 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
         return True
 
     progress = Progress(run_folder / "run.log", clock)
+    stood = []
+
+    def result(hung, limit_hit, measure_held=False):
+        extra = {} if pause is None else {"stood": list(stood), "measure_held": measure_held}
+        return dict(progress.snapshot(), hung=hung, limit_hit=limit_hit, **extra)
+
+    def ended(process):
+        try:
+            process.wait(timeout=0)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
     hung = None
     limit_hit = False
     process = first
@@ -2277,6 +2338,25 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
                         process.kill()
                         process.wait()
                         break
+                    if pause is not None and pause.held() is not None:
+                        at = []
+
+                        def once_still():
+                            progress.poll()
+                            at.append(progress.stamp)
+                        seconds, free = pause.stand_still(lambda: [process.pid] + [w.pid for w in waiting],
+                                                          lambda: ended(process), once_still)
+                        if at and at[0] is not None:
+                            stood.append((at[0], seconds))
+                        progress.excuse(seconds)
+                        deadline += seconds
+                        if not free:
+                            # Never beside the measure: the run ends here, and the caller says why.
+                            process.kill()
+                            process.wait()
+                            end_all(waiting)
+                            return None, state["starts"], state["unwatched"], result(None, False, True)
+                        continue
                     quiet = progress.quiet()
                     if quiet is not None and quiet >= hang_after:
                         # Alive, and no step for hang_after seconds: hung. The dump step first, then the end.
@@ -2300,14 +2380,14 @@ def watch_run(first, run_folder, exe_name, limit, clock=time.monotonic, hang_aft
         if code is None:
             # Ended at its limit, or as hung: what took its place goes too, so no process of the run outlives it.
             end_all(waiting)
-            return None, state["starts"], state["unwatched"], dict(progress.snapshot(), hung=hung, limit_hit=limit_hit)
+            return None, state["starts"], state["unwatched"], result(hung, limit_hit)
         look(True)
         look_exec()
         if state["unwatched"] is not None:
             end_all(waiting)
-            return code, state["starts"], state["unwatched"], dict(progress.snapshot(), hung=None, limit_hit=False)
+            return code, state["starts"], state["unwatched"], result(None, False)
         if not waiting:
-            return code, state["starts"], None, dict(progress.snapshot(), hung=None, limit_hit=False)
+            return code, state["starts"], None, result(None, False)
         process = waiting.pop(0)
 
 
@@ -2639,7 +2719,7 @@ def evaluate(test, renderer, run_folder, ran):
     dumps = sorted(p.name for p in run_folder.glob("*.dmp") if not p.name.startswith("nebula-hang-"))
     # A pause of HANG_SECONDS or more in the game's step lines is a hang, whether or not the runner was watching (the runner
     # ends a game as hung at that point, so a log with such a pause is one it did not watch).
-    long_gaps = [seconds for seconds, _ in stalls_in(log_lines) if seconds >= HANG_SECONDS]
+    long_gaps = [seconds for seconds, _ in stalls_in(log_lines, stood=ran.get("stood", ())) if seconds >= HANG_SECONDS]
     stop = by_key.get("harness.stop", [])
     end = by_key.get("harness.end", [])
     crash_lines = [line for line in log_lines if CRASH_LINE.match(line)]
@@ -3108,11 +3188,12 @@ def run_tests(args):
                                 print("harness: %s left in %s: held by %s" % (p.name, p.parent, held), flush=True)
                 setup = {f["key"]: f["value"] for f in facts if f.get("key", "").startswith("setup.")}
                 report(run_folder, test["name"], test["proves"], renderer, verdict, reason, checks, args,
-                       {"setup": setup, "stalls": run_stalls(run_folder), "frames": max([f.get("frame", -1) for f in facts] or [-1]),
+                       {"setup": setup, "stalls": run_stalls(run_folder, ran.get("stood", ())), "frames": max([f.get("frame", -1) for f in facts] or [-1]),
                         "seconds": round(ran.get("seconds", 0.0), 2), "pictures": pictures,
                         "binaries": ran.get("frozen", {}), "exit": ran.get("code"), "starts": ran.get("starts"),
                         "test_path": test_path_of(folder), "not_on_this_system": test["not_here"], "limit_seconds": test["limit"],
-                        "limit_scale": args.limit_scale, "test_json": test["raw"], **({"retried": retried} if retried else {})})
+                        "limit_scale": args.limit_scale, "test_json": test["raw"], **({"retried": retried} if retried else {}),
+                        **({"yielded_seconds": round(ran["yielded_seconds"], 1)} if ran.get("yielded_seconds") else {})})
         print(summary_line(SUMMARY), flush=True)
     finally:
         lock.unlink()
@@ -3184,7 +3265,7 @@ def keep_first(run_folder):
         return "not kept: %s" % error
 
 
-def run_stalls(run_folder):
+def run_stalls(run_folder, stood=()):
     """The pauses of a run as the lines they are written as ("stall 30 s at frame 412"): each gap of more than STALL_SECONDS
     between two of the game's step lines in run.log. A pause is no failure; the run's summary counts them."""
     log = pathlib.Path(run_folder) / "run.log"
@@ -3192,7 +3273,7 @@ def run_stalls(run_folder):
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
-    return [stall_line(seconds, frame) for seconds, frame in stalls_in(lines)]
+    return [stall_line(seconds, frame) for seconds, frame in stalls_in(lines, stood=stood)]
 
 
 # What this run has reported so far, for the line it ends with: a count of results by kind, and "stalls" (report adds to it).
@@ -3328,6 +3409,9 @@ def main():
                      help="with a suite.json: only this test of it (repeat for several; they run in the suite's order)")
     run.add_argument("--lock", default=os.environ.get("LUMA_TEST_LOCK"),
                      help="the run lock file (or LUMA_TEST_LOCK); the runner refuses to start while it exists")
+    run.add_argument("--yield-lock", default="",
+                     help="Windows: while this lock folder is held (the measurement lock), no game is started and a running one is "
+                          "suspended until it is free; the time is not the run's (tools/gate/yielding.py)")
     run.add_argument("--limit-scale", type=float, default=float(os.environ.get("LUMA_TEST_LIMIT_SCALE") or 1),
                      help="every test's limit_seconds times this (or LUMA_TEST_LIMIT_SCALE), at least 1: a renderer "
                           "slower than the hardware the limits were set for; result.json says the limit used")

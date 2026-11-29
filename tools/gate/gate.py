@@ -1557,16 +1557,29 @@ def judged_only(source, work, renderer):
 ENV_EXIT = 3  # luma_test.py ENV_EXIT: the runner could not start because the machine was not fit
 
 
+def measure_lock(args):
+    """The speed measure's lock, beside the gate lock (D:/NebulaWork/plan/measure.lock)."""
+    return pathlib.Path(args.gate_lock).parent / "measure.lock"
+
+
+def measure_busy(args):
+    """"" when no speed measure holds the measurement lock, else one plain line (long_parts.measure_held)."""
+    return long_parts.measure_held(measure_lock(args).parent, process_alive, lambda lock: lock_holder(lock)[1])
+
+
 def start_soak(g, minutes=None):
     """The soak (tools/gate/soak.py, file 00 section 4.2): two hours of random input on each renderer (`minutes`: another length),
-    in processes of its own, started so it runs beside the Android part. Returns the process and its log (soak-run.log: the
-    check's own log is soak.log, N-1065)."""
+    in processes of its own, started so it runs beside the Android part. Its games stand still while a speed measure holds
+    measure.lock (--yield-lock, tools/gate/yielding.py), so a landing's measure beside it plays on a quiet machine. Returns the
+    process and its log (soak-run.log: the check's own log is soak.log, N-1065)."""
     log = g.work / "soak-run.log"
     out = log.open("wb")
     process = subprocess.Popen([sys.executable, "-X", "utf8", "-I", str(HERE / "soak.py"), "run", "--bin", str(g.bin),
                                 "--pak", getattr(g, "pak", "") or g.args.pak, "--work", str(g.work / "soak"), "--minutes",
                                 str(g.args.soak_minutes if minutes is None else minutes),
-                                "--who", "gate"], stdout=out, stderr=subprocess.STDOUT, cwd=g.args.build_root)
+                                "--who", "gate"] +
+                               (["--yield-lock", str(measure_lock(g.args))] if getattr(g.args, "gate_lock", "") else []),
+                               stdout=out, stderr=subprocess.STDOUT, cwd=g.args.build_root)
     out.close()
     return process, log
 
@@ -3225,6 +3238,72 @@ def long_command(sha, args, tree=LONG_TREE):
 
 
 LONG_BY_HAND_GAP_MINUTES = 10.0
+LONG_HELD = "long-held.tsv"   # in the gate's work folder: one line for each automatic start a hold stopped
+
+
+def start_long_held(args, sha, now=None):
+    """The hold on the automatic long start (gate.py long-hold): "" when there is none, else what stops this start, after the
+    start is written to <work>/long-held.tsv (time, commit, since when the hold stands), so that no held start is lost."""
+    import long_results
+    held = long_results.long_hold(args.long_lock)
+    if held is None:
+        return ""
+    since, who, why = held
+    record = pathlib.Path(args.work) / LONG_HELD
+    record.parent.mkdir(parents=True, exist_ok=True)
+    with open(record, "a", encoding="utf-8", newline="\n") as f:
+        f.write("%s\t%s\t%s\n" % ((now or datetime.datetime.now()).isoformat(timespec="seconds"), sha, since))
+    return ("the automatic long start is held since %s by %s (%s); this start of main %s is written in %s and the run stays due "
+            "(gate.py long-release)" % (since, who, why, sha[:9], LONG_HELD))
+
+
+def long_hold_parser(release=False):
+    """The options of `gate.py long-hold` and `gate.py long-release`: a run's options and the hold's reason."""
+    p = parser()
+    p.prog = "gate.py long-release" if release else "gate.py long-hold"
+    p.add_argument("--why", default="", help="why the automatic long start is held")
+    return p
+
+
+def long_hold_main(argv, release=False, now=None):
+    """gate.py long-hold --why TEXT [--who NAME]: no move starts the long run until gate.py long-release [--who NAME]. The hold is
+    long-hold.txt beside the long lock; the board and the status page show it. A start by hand (long-start) is not held. Exit 0
+    done, 2 not (no reason given, held already, or nothing to release)."""
+    import long_results
+    args = long_hold_parser(release).parse_args(["--main"] + list(argv))
+    now = now or datetime.datetime.now()
+    path = long_results.hold_file(args.long_lock)
+    held = long_results.long_hold(args.long_lock)
+
+    def say(text):
+        print("gate.py " + text, flush=True)
+        board_line(args.board, "%s NOTICE: %s" % (args.who, text))
+    if not release:
+        why = " ".join(args.why.split())
+        if not why:
+            print("gate.py long-hold: --why TEXT is needed", file=sys.stderr)
+            return 2
+        if held is not None:
+            print("gate.py long-hold: held already since %s by %s (%s)" % held, file=sys.stderr)
+            return 2
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("%s\t%s\t%s\n" % (now.isoformat(timespec="seconds"), " ".join(str(args.who).split()), why),
+                        encoding="utf-8")
+        say("long-hold: the automatic long start is held since %s: %s." % (now.isoformat(timespec="seconds"), why))
+        return 0
+    if held is None:
+        print("gate.py long-release: the automatic long start is not held", file=sys.stderr)
+        return 2
+    starts = long_results.held_starts(args.work, held[0])
+    path.unlink()
+    said = "long-release: the automatic long start is free again (held since %s)." % held[0]
+    if starts:
+        said += (" %d start%s held, the newest of main %s: the run is still due; the next move starts it, or now: gate.py long-start "
+                 "--why TEXT." % (len(starts), " was" if len(starts) == 1 else "s were", starts[-1][1][:9]))
+    else:
+        said += " No start was held."
+    say(said)
+    return 0
 
 
 def long_start_busy(args):
@@ -3254,6 +3333,9 @@ def start_long(sha, args, tree=LONG_TREE, source=TREE, popen=subprocess.Popen, n
                 return None, "a long run was started less than %d minutes ago (long-started.txt)" % LONG_BY_HAND_GAP_MINUTES
     elif not long_due(args.work, now=now):
         return None, "no long run is due: the last one started less than %d hours ago" % LONG_EVERY_HOURS
+    held = "" if why else start_long_held(args, sha, now)
+    if held:
+        return None, held
     if not long_lock_free(args.long_lock):
         return None, "the long lock is held (%s)" % lock_holder(args.long_lock)[0]
     busy = long_start_busy(args)
@@ -4221,6 +4303,8 @@ def locked_part(g, name, fn):
     """Runs one part of the long run under the gate lock, taken through the queue and freed at the part's end, so a
     waiting gate runs between two parts (Planner 11-18 03:44, condition 4). Other levels hold the lock for the whole
     run (main()), so the part just runs. A part whose lock is not had within --wait is a failed check, part/<name>.
+    The long run's part waits for a speed measure too (measure.lock), as every build and test run does, and gives the gate lock
+    back when a measure took its lock between the look and the gate lock.
     Returns what fn returns, None when it did not run."""
     if g.dry or g.args.mode != "long":
         return fn()
@@ -4232,7 +4316,7 @@ def locked_part(g, name, fn):
         # Landings first (B15 point 10): the part does not take the lock while a branch waits or runs in the landing queue. A branch
         # that arrives between the look and the lock is let go first too: the lock is given back and the look made again.
         why = long_parts.wait_clear(watch, max(0.0, (deadline - PART_CLOCK()) / 60.0), say=print, sleep=PART_SLEEP, clock=PART_CLOCK,
-                                    poll=PART_POLL[0])
+                                    poll=PART_POLL[0], extra=lambda: measure_busy(g.args))
         if why:
             g.record("part/" + name, "env", 0.0, "not run: " + why)
             return None
@@ -4241,9 +4325,11 @@ def locked_part(g, name, fn):
         if held is not None:
             g.record("part/" + name, "env", 0.0, "not run: " + held)
             return None
-        if not watch.busy():
+        landed, measured = watch.busy(), measure_busy(g.args)
+        if not landed and not measured:
             break
-        free_gate_lock(g.args.gate_lock, holder, g.args.board, g.args.who, "part %s: a landing came first" % name)
+        free_gate_lock(g.args.gate_lock, holder, g.args.board, g.args.who,
+                       "part %s: %s came first" % (name, "a landing" if landed else "a speed measure"))
     taken = PART_CLOCK()
     try:
         return fn()
@@ -4278,7 +4364,7 @@ def beside_part(g, name, fn):
     def measuring():
         if long_parts.TABLET_BESIDE_MEASURE:
             return ""
-        return long_parts.measure_held(pathlib.Path(g.args.gate_lock).parent, process_alive, lambda lock: lock_holder(lock)[1])
+        return measure_busy(g.args)
 
     started = PART_CLOCK()
     while True:
@@ -5065,6 +5151,10 @@ def run_main(argv, left):
         return speedbase.main(argv[1:])
     if argv and argv[0] == "long-start":
         return long_start_main(argv[1:])
+    if argv and argv[0] == "long-hold":
+        return long_hold_main(argv[1:])
+    if argv and argv[0] == "long-release":
+        return long_hold_main(argv[1:], release=True)
     if argv and argv[0] == "long-results":
         import long_results
         return long_results.run_cli(sys.modules[__name__], argv[1:])

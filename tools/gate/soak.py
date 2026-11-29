@@ -21,6 +21,9 @@ A renderer passes when
     python -X utf8 -I tools/gate/soak.py write OUT [--minutes ...]     the suite only
     python -X utf8 -I tools/gate/soak.py judge RUN_FOLDER              a run's memory, judged again
 
+With --yield-lock (the gate gives the measurement lock) the games stand still while a speed measure runs and go on after it
+(tools/gate/yielding.py): the laps and their memory are counted in the test's own frames, which stand still with them.
+
 `run` starts every renderer at once (each its own process, work folder and harness lock), prints one line per
 renderer and exits 0 only when every one passed.
 """
@@ -273,7 +276,8 @@ def run_all(a):
         with (work / "harness.out").open("wb") as log:
             code = subprocess.run([sys.executable, "-X", "utf8", "-I", str(TREE / "tools/lumacore/luma_test.py"), "run",
                                    str(suite), "--bin", a.bin, "--pak", a.pak, "--work", str(work), "--renderer", renderer,
-                                   "--who", a.who, "--lock", str(work / "harness.lock")],
+                                   "--who", a.who, "--lock", str(work / "harness.lock")]
+                                  + (["--yield-lock", a.yield_lock] if a.yield_lock else []),
                                   stdout=log, stderr=subprocess.STDOUT).returncode
         # The run's copies of the programs are not evidence: removed so the drive does not fill.
         for d in work.rglob("bin"):
@@ -306,6 +310,7 @@ def main(argv=None):
             s.add_argument("--work", required=True)
             s.add_argument("--renderers", default="d3d12,vulkan,d3d11")
             s.add_argument("--who", default="soak")
+            s.add_argument("--yield-lock", default="", help="the measurement lock: the soak's games stand still while it is held")
         s.add_argument("--minutes", type=int, default=120)
         s.add_argument("--lap", type=int, default=12, help="stages a lap")
         s.add_argument("--stage-seconds", type=int, default=60)

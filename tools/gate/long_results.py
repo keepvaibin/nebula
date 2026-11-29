@@ -530,11 +530,39 @@ def write_report(run, out, ctx):
 
 # ---- the newest long run, for plan.py status and the owner's page ---------------------------------------------------
 
+def hold_file(lock):
+    """The hold on the automatic long start (gate.py long-hold): long-hold.txt beside the long lock."""
+    return pathlib.Path(lock).parent / "long-hold.txt"
+
+
+def long_hold(lock):
+    """(since, who, why) of the hold, None when the automatic long start is not held. A file that cannot be read as three cells
+    holds too."""
+    path = hold_file(lock)
+    if not path.exists():
+        return None
+    cells = path.read_text(encoding="utf-8", errors="replace").strip().split("\t", 2)
+    return tuple(cells + ["?"] * (3 - len(cells)))
+
+
+def held_starts(work, since):
+    """[(time, commit)] of the automatic starts the hold that stands since `since` stopped (<work>/long-held.tsv)."""
+    try:
+        lines = (pathlib.Path(work) / "long-held.tsv").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [(c[0], c[1]) for c in (line.split("\t") for line in lines) if len(c) >= 3 and c[2] == since]
+
+
 def newest_long(work, now=None, alive=None, lock="D:/NebulaWork/plan/long.lock"):
     """One line about the newest whole long run: when, commit, verdict, the repairs it opened; `running since HH:MM` while one runs."""
     import lockholder
     alive = alive or (lambda pid: False)
     parts = []
+    hold = long_hold(lock)
+    if hold is not None:
+        parts.append("automatic start HELD since %s by %s (%s), %d held" % (hold[0].replace("T", " "), hold[1], hold[2],
+                                                                            len(held_starts(work, hold[0]))))
     holder = pathlib.Path(lock) / "holder.txt"
     if holder.exists():
         text = holder.read_text(encoding="utf-8", errors="replace").strip()
