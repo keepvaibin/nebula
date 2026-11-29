@@ -117,6 +117,8 @@ def shown_cases():
     check(kinds == ["seam"] + ["on time"] * 5 and ft.shown_events(steady, P)["events"] == 0,
           "a steady offset: 6 late labels (the first has no pair before it), 5 on time, no event: %s" % kinds)
     # The bound of a row from the baseline's runs: the median plus the range (G10.4m: 60 Hz clean runs 4.1, 3.9, 3.4, 4.5, 4.1 a minute).
+    check(abs(ft.bound_of([3.52, 3.48, 3.57], "refreshes_mean") - (3.57 + 0.09)) < 1e-9,
+          "the mean refreshes' bound: the clean runs' largest plus their range (G10.5m)")
     check(abs(ft.bound_of([4.1, 3.9, 3.4, 4.5, 4.1]) - (4.1 + 1.1)) < 1e-9 and ft.bound_of([5.0, 5.0]) == 5.0,
           "the bound of a row: the median 4.1 plus the range 1.1")
     base = {"method": "latency", "start": "step", "rates": {"60": {"bounds": {"events_per_minute": 5.2, "jumps_per_minute": 0.0,

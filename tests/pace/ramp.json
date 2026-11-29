@@ -1,0 +1,7 @@
+{
+  "harness": 1,
+  "tests": [
+    "ramp-60",
+    "ramp-120"
+  ]
+}
