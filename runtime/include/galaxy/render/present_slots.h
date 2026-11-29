@@ -125,8 +125,12 @@ public:
     [[nodiscard]] std::int64_t take_deep_ns() noexcept { return take(deep_ns_); }
     // The most a late present missed its slot by since the last call.
     [[nodiscard]] std::int64_t take_late_max() noexcept { return take(late_max_); }
+    // The scene's GPU time a picture (the renderer's running average; 0 not known), given with each read of past
+    // presents: the tight figure's part (G10.14).
+    void gpu(std::int64_t ns) noexcept { gpu_ns_ = ns; }
     // The ready-time figure the arbiter reads (G10.6, frame_schedule.h FrameSchedule::judge_window): the share of the last
-    // whole window's presents whose need was past kTightShare of the depth in effect (0 before a window ended). Above
+    // whole window's presents whose GPU time was past kTightShare of the room the depth in effect left it (G10.14; the
+    // need against the whole depth where no GPU time is told or with --diagnostics tight-whole; 0 before a window ended). Above
     // FrameSchedule::kTightPictures the window's ninetieth percentile of the ready times used more than three quarters of the room.
     static constexpr double kTightShare = 0.75;
     [[nodiscard]] double ready_tight() const noexcept { return tight_share_; }
@@ -158,6 +162,7 @@ private:
     std::int64_t need_second_ = 0;
     unsigned window_counted_ = 0;  // the window's needs read against a depth, and those past kTightShare of it
     unsigned window_tight_ = 0;
+    std::int64_t gpu_ns_ = 0;
     double tight_share_ = 0.0;
     std::array<std::int64_t, kRecentWindows> recent_{};  // the last figures of windows not a load's (0: none)
     std::size_t recent_next_ = 0;
@@ -233,8 +238,9 @@ public:
     [[nodiscard]] std::int64_t take_play_figure_max() noexcept { return depth_.take_play_figure_max(); }
     [[nodiscard]] unsigned take_late() noexcept { return depth_.take_late(); }
     [[nodiscard]] std::int64_t target() const noexcept { return depth_.target(); }
-    // The ready-time figure (PresentDepth::ready_tight).
+    // The ready-time figure (PresentDepth::ready_tight), and the scene's GPU time it takes (PresentDepth::gpu).
     [[nodiscard]] double ready_tight() const noexcept { return depth_.ready_tight(); }
+    void gpu(std::int64_t ns) noexcept { depth_.gpu(ns); }
 
     // The queue the display holds (G10.7's variant queue-two, a diagnostics value): the presents made whose asked slot is
     // at the next refresh or later are still waiting for the display. A present waits while kQueueBound of them are, so
