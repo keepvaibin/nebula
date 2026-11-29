@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-28 18:12. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-28 18:18. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 48 of 159 (30%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -286,7 +286,7 @@ No tool was mended.
 - 2026-11-25 G6.7: The two-channel bit-for-bit hashes of test 10(c) are recorded and checked on MSVC x64; on other compilers the test checks the stage's left and right equal the mixer's bit for bit (because Float rounding of the same code differs by compiler and processor; the recorded numbers come from the mixer before this step built with the project's MSVC flags)
 - 2026-11-25 G6.7: The reset help text 'Every volume and the sound output back to their defaults' is kept (because It still says what the reset does in all 14 languages; renaming it would change 14 translated cells the card does not name)
 
-## Checks changed during the run (115)
+## Checks changed during the run (116)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -403,6 +403,7 @@ No tool was mended.
 - 2026-11-28 R3.1 runtime/src/render/core/model_sections_tests.cpp: the test model has the sections CBLK and CROW (table entries 25 and 26); the examples of an unknown required section and a null section name LGHT where they named CBLK; four new faults: CBLK or CROW of a count other than FROW's (BAD_RANGE), CBLK of a stride other than 16 (BAD_SECTION), and CROW of a longer stride read (FINE) (allowed by the R3.1 card (CBLK and CROW), docs/engine/FRAME-MODEL.md section 2.11)
 - 2026-11-28 G10.9s drop tools/gate/tests/plan_test.py: the real plan is read as 159 steps in orders 1 to 159 and 159 card headings, not 160 (the test names, the counts, the docstring) (allowed by the planner approved dropping the step G10.9s on 11-28 (Swappy was not taken), docs/plan/native/05-NATIVE-LANE-G.md and 02-NATIVE-OVERVIEW.md)
 - 2026-11-28 G10.9s drop tools/gate/tests/plan_cards_test.py: the real cards read are those of places 12 to 159, not 12 to 160 (LAST_STEP, the function cards_12_to_159, the count test now 148 cards) (allowed by the planner approved dropping the step G10.9s on 11-28 (Swappy was not taken), docs/plan/native/05-NATIVE-LANE-G.md and 02-NATIVE-OVERVIEW.md)
+- 2026-11-28 G10.9s drop docs/plan/native/step-checks.tsv: the line "G10.9s pace/tablet" is removed with its step (allowed by the planner approved dropping the step G10.9s on 11-28 (Swappy was not taken), docs/plan/native/05-NATIVE-LANE-G.md and 02-NATIVE-OVERVIEW.md)
 
 ## Tool faults
 
