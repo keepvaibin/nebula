@@ -539,6 +539,27 @@ int main() {
         ok &= expect(close_to(s.refresh_ms, 1000.0 / 120, 0.001), "a report shorter than the gaps is kept");
     }
 
+    // The planted fault (--diagnostics pace-fault, render/pace_fault.h): armed at the first call, one firing every 2 s,
+    // four refreshes long at the rate the display then runs at, counted.
+    {
+        galaxy::PaceFaultPlant plant;
+        ok &= expect(plant.take(kHz, kHz, 60.0).number == 0 && plant.take(3 * kHz - 1, kHz, 60.0).number == 0,
+                     "pace-fault: the first call arms, nothing fires within 2 s");
+        const galaxy::PaceFaultFiring first = plant.take(3 * kHz, kHz, 60.0);
+        ok &= expect(first.number == 1 && first.sleep_ns == 66'666'667 && first.refresh_hz == 60.0,
+                     "pace-fault: at 60 Hz four refreshes are 66.7 ms");
+        ok &= expect(plant.take(3 * kHz + 1, kHz, 120.0).number == 0, "pace-fault: once in 2 s");
+        const galaxy::PaceFaultFiring second = plant.take(5 * kHz + 7, kHz, 120.0);
+        ok &= expect(second.number == 2 && second.sleep_ns == 33'333'333, "pace-fault: at 120 Hz four refreshes are 33.3 ms");
+        const galaxy::PaceFaultFiring third = plant.take(60 * kHz, kHz, 0.0);
+        ok &= expect(third.number == 3 && third.sleep_ns == 66'666'667 && plant.take(60 * kHz, kHz, 0.0).number == 0,
+                     "pace-fault: an unknown rate is 60 Hz, and a late look fires once");
+        ok &= expect(plant.fired() == 3, "pace-fault: every firing counted");
+        galaxy::PaceFaultPlant run;
+        for (std::int64_t ms = 0; ms <= 80'000; ++ms) run.take(kHz + ms * (kHz / 1000), kHz, 120.0);
+        ok &= expect(run.fired() == 40, "pace-fault: 40 firings in 80 s");
+    }
+
     std::printf("%s\n", ok ? "pacing: every case holds" : "pacing: FAILED");
     return ok ? 0 : 1;
 }

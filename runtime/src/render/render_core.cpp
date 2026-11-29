@@ -45,6 +45,7 @@
 #include "galaxy/windows_power.h"
 #include "galaxy/frame_timeline.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/pace_fault.h"
 
 #include <algorithm>
 #include <array>
@@ -920,19 +921,21 @@ std::int64_t content_moment_qpc(std::int64_t step_qpc, double t, std::int64_t as
     return step_qpc != 0 ? step_qpc + static_cast<std::int64_t>(std::llround(t * period)) : asked_qpc;
 }
 
-// The planted pacing fault (--diagnostics pace-fault, for the pace checks' own proof, tools/gate/pace.py): the render thread
-// sleeps 20 ms once every 2 s, from 2 s after its first loop. Render thread only.
-std::int64_t g_pace_fault_due_qpc = 0;
+// The planted pacing fault (--diagnostics pace-fault, render/pace_fault.h): the render thread sleeps four refreshes of
+// the display once every 2 s, from 2 s after its first loop, and logs each firing with its count. Render thread only.
+galaxy::PaceFaultPlant g_pace_fault;
 
-void plant_pace_fault() {
-    const std::int64_t now = galaxy::qpc_now();
-    if (g_pace_fault_due_qpc != 0 && now < g_pace_fault_due_qpc) {
+void plant_pace_fault(double refresh_hz) {
+    const std::int64_t frequency = galaxy::qpc_frequency();
+    const std::int64_t from = galaxy::qpc_now();
+    const galaxy::PaceFaultFiring firing = g_pace_fault.take(from, frequency, refresh_hz);
+    if (firing.number == 0) {
         return;
     }
-    if (g_pace_fault_due_qpc != 0) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    g_pace_fault_due_qpc = galaxy::qpc_now() + 2 * galaxy::qpc_frequency();
+    std::this_thread::sleep_for(std::chrono::nanoseconds(firing.sleep_ns));
+    std::fprintf(stderr, "[pace-fault] firing %u: asked %.1f ms (%d refreshes at %.2f Hz), slept %.1f ms\n", firing.number,
+                 static_cast<double>(firing.sleep_ns) / 1e6, galaxy::kPaceFaultRefreshes, firing.refresh_hz,
+                 1e3 * static_cast<double>(galaxy::qpc_now() - from) / static_cast<double>(frequency));
 }
 
 // The planted GPU ramp (--diagnostics gpu-ramp, G10.6's proofs): each picture costs the render thread more, from nothing
@@ -1528,7 +1531,7 @@ void RenderCore::render_loop() {
             finish_pictures_here();
         }
         if (::galaxy::diagnosing(::galaxy::kDiagnosePaceFault)) {
-            plant_pace_fault();
+            plant_pace_fault(renderer_.display_refresh_hz());
         }
         if (!even_rate_done_) [[unlikely]] {
             choose_even_first_rate();
