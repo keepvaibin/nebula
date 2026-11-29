@@ -47,8 +47,9 @@ enum Diagnostic : std::uint64_t {
     kDiagnoseOldGovernors = 1u << 22u,  // old-governors: the GPU governor picks the in-between pictures and dynamic
                                         // resolution budgets the present rate, as before the picture arbiter (the old
                                         // path beside FRAME-MODEL 2.16 landing 5, for its before measure)
-    kDiagnosePaceFault = 1u << 23u,  // pace-fault: the render thread sleeps 20 ms once every 2 s (a planted stutter: the
-                                     // pace checks' own proof that they refuse it, tools/gate/pace.py; not a setting)
+    kDiagnosePaceFault = 1u << 23u,  // pace-fault: the render thread sleeps four refreshes once every 2 s (a planted
+                                     // stutter, render/pace_fault.h: the pace checks' own proof that they refuse it,
+                                     // tools/gate/pace.py; not a setting)
     kDiagnosePaceDepth = 1u << 24u,  // pace-depth: every picture asks to be shown one refresh later than the depth gives (a
                                      // planted deeper queue: the frame timeline's refreshes row must show it,
                                      // tools/gate/frametimeline.py; not a setting)
