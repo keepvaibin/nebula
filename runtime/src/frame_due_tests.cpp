@@ -68,6 +68,22 @@ int main() {
                    edge.next() == 2 * kPeriod,
                "exactly the bound behind still runs its steps");
     }
+    // G10.13: while the screen is covered the bound is one step: a 100 ms stall drops its steps and starts again one period
+    // from now; a wake 3 ms late keeps its moment.
+    {
+        galaxy::FrameDue clock;
+        const std::int64_t start = 5'000'000'000;
+        const std::int64_t covered = galaxy::FrameDue::catch_up_limit(true, kPeriod);
+        (void)clock.due(start, kPeriod);
+        std::int64_t now = start + kPeriod + 3'000'000;
+        expect(clock.waited(now, kPeriod, covered) == 0 && clock.next() == start + 2 * kPeriod,
+               "covered, a wake 3 ms late keeps its due moment");
+        now = start + 2 * kPeriod + 100'000'000;
+        const std::int64_t dropped = clock.waited(now, kPeriod, covered);
+        expect(dropped == 100'000'000 - kPeriod && clock.next() == now + kPeriod,
+               "covered, a 100 ms stall drops its steps and starts one period from now");
+        expect(clock.due(now, kPeriod).ns > now, "covered, no step runs back to back after the stall");
+    }
     // The beta's fault: the moment kept was a steady_clock reading, hours ahead of the runtime's clock on a Mac that had slept.
     // A moment so far ahead is cut to one period, said by `cut` and `ahead_ns`; the wait is then one period, not 5 hours.
     {

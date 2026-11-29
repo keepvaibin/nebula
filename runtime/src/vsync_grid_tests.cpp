@@ -180,6 +180,28 @@ void test_slots() {
                   slot - later < stalled.interval_ns && dropped > galaxy::FrameDue::kCatchUpNs,
               "after a 300 ms stall the next slot is the first vsync from now, the time dropped said");
     }
+    // G10.13: with the screen covered (FrameDue::catch_up_limit) a 90 ms stall is dropped, not run back to back: the next
+    // slot is the first vsync from now; a stall within a step is kept.
+    {
+        galaxy::VsyncGrid stalled = grid;
+        const std::int64_t later = last + 90000000;
+        while (stalled.vsync_ns + kHz120 <= later) {
+            stalled.note(stalled.vsync_ns + kHz120, 0);
+        }
+        std::int64_t dropped = 0;
+        check(stalled.next_slot(kGamePeriod, last, later, false, false, slot, frame_period, &dropped,
+                                galaxy::FrameDue::catch_up_limit(true, kGamePeriod)) &&
+                  slot >= later && slot - later < stalled.interval_ns && dropped > kGamePeriod,
+              "covered, a 90 ms stall starts from the first vsync from now, the time dropped said");
+        dropped = 0;
+        const std::int64_t near = last + kGamePeriod + 5000000;  // the slot after the last, 5 ms late
+        check(stalled.next_slot(kGamePeriod, last, near, false, false, slot, frame_period, &dropped,
+                                galaxy::FrameDue::catch_up_limit(true, kGamePeriod)) &&
+                  slot == last + 2 * kHz120 && dropped == 0,
+              "covered, a slot 5 ms past is kept");
+        check(galaxy::FrameDue::catch_up_limit(false, kGamePeriod) == galaxy::FrameDue::kCatchUpNs,
+              "in play the bound is the quarter second");
+    }
     // The first slot, with no last: the first vsync from now.
     check(grid.next_slot(kGamePeriod, 0, grid.vsync_ns + 5000000, false, false, slot, frame_period) && slot == grid.vsync_ns + kHz120,
           "the first slot is the next vsync");
