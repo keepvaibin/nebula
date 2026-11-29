@@ -7,9 +7,9 @@ The queue is a file, D:/NebulaWork/plan/landing-queue.tsv: time, branch, agent, 
 changed only under a lock folder beside it. `also` is what the caller asked for with `gate.py land --also NAMES`: checks, by
 the names the gate gives them, that run in this landing besides what the changed files need (a repair's check); a batch runs
 the union of the `also` of its branches. A file of seven columns (before `also`) is read as it is. A state is `waiting`, `running`, `landed`, `failed`, `conflict` or
-`superseded` (a waiting row of a step that a batch landed afterwards: before every claim of rows, so also right after a batch
-lands, the runner closes each row `native/<ID>` that waits and was added before the row `batch/<ID>` which is `landed`, with
-a note naming that branch and its commit; such a row is never run and holds no long run, mend M-028). A caller
+`superseded` (a waiting row of a step that a batch landed afterwards: after each run, and before `land --queue` takes rows,
+the runner closes each row `native/<ID>` that waits and was added before the row `batch/<ID>` which is `landed`, with a note
+naming that branch and its commit; `land --queue` never runs such a row, mend M-028). A caller
 puts its branches in the queue and, when no queue runner is alive (the runner lock folder), becomes the runner; otherwise it
 waits until its branches reach an end state. The runner:
 
@@ -661,6 +661,7 @@ class Landing:
         self.ran = []
         try:
             self.queue.recover()
+            self.close_superseded()
             self.run_queue(retry=True)
         finally:
             self.runner.free()
@@ -742,8 +743,6 @@ class Landing:
     def run_queue(self, retry=False):
         skip = set()
         while True:
-            for branch, note in self.queue.close_superseded():
-                self.say("gate.py: %s: %s" % (branch, note))
             rows = self.queue.claim(skip, retry)
             if not rows:
                 return
@@ -760,8 +759,13 @@ class Landing:
             except Exception as error:  # noqa: BLE001 - a runner that breaks has judged nothing: the branches wait again
                 self.queue.requeue(set(names), "the runner broke: %s: %s" % (type(error).__name__, error))
                 stop = True
+            self.close_superseded()      # a batch that landed leaves no earlier row of its steps waiting
             if stop:
                 skip.update(names)
+
+    def close_superseded(self):
+        for branch, note in self.queue.close_superseded():
+            self.say("gate.py: %s: %s" % (branch, note))
 
     def attempt(self, names):
         """One run on a temporary branch of `names`: conflicts and branches already on main are finished here. An Outcome:
