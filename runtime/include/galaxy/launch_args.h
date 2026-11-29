@@ -88,18 +88,18 @@ enum Diagnostic : std::uint64_t {
     // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
-    // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings):
-    kDiagnoseWindowAbove = std::uint64_t{1} << 38u,  // sf-window-above: the old two layers, SDL's SurfaceView under the
+    // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings; 38-41 are G10.14's):
+    kDiagnoseWindowAbove = std::uint64_t{1} << 42u,  // sf-window-above: the old two layers, SDL's SurfaceView under the
                                                      // activity's window and the touch controls drawn by the window (the
                                                      // A/B's before; the game draws into the window's own surface otherwise)
-    kDiagnosePresentPlain = std::uint64_t{1} << 39u,  // present-plain: each present asks no time (desiredPresentTime 0), plain
+    kDiagnosePresentPlain = std::uint64_t{1} << 43u,  // present-plain: each present asks no time (desiredPresentTime 0), plain
                                                       // FIFO: the display shows it at the first refresh after it is ready
-    kDiagnoseVoteFixed = std::uint64_t{1} << 40u,    // vote-fixed: an interpolated rate's vote is FIXED_SOURCE (with the
+    kDiagnoseVoteFixed = std::uint64_t{1} << 44u,    // vote-fixed: an interpolated rate's vote is FIXED_SOURCE (with the
                                                      // activity's preferredDisplayModeId), not DEFAULT
     // overlay-probe: the touch controls' test (G10.12, Android test builds: the test driver's OverlayProbe): the present
     // pass shows one flat colour where the picture goes, so a screen capture shows the controls over the same pixels in
     // either design, while the probe sizes the window and touches every control
-    kDiagnoseOverlayProbe = std::uint64_t{1} << 41u,
+    kDiagnoseOverlayProbe = std::uint64_t{1} << 45u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
