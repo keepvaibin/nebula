@@ -4,7 +4,7 @@
 
   also_names_agree      every check name docs/plan/native/step-checks.tsv asks for is in the gate's ALSO_PARTS and in the step tool's
                         ALSO_CHECKS (and the two have the same names); a name one of them lacks is named
-  long_proofs           G3.7 and G5.5 ask for soak/long in place of soak, G3.7 keeps its other names
+  long_proofs           G3.7 and G5.5 ask for soak/long in place of soak, G3.7 keeps its other names, G10.13 asks for stress
   the_last_step_..      speed/anchor is asked by the last step (by order) of every package in steps.tsv and by no other
   also_names_catch      the same reading on planted tables: a name the gate lacks, one the step tool lacks and one the table has
                         and neither has are each reported
@@ -64,7 +64,8 @@ class AlsoNames(unittest.TestCase):
             names = [r[1] for r in rows if r[0] == step]
             self.assertIn("soak/long", names, step)
             self.assertNotIn("soak", names, step)
-        self.assertEqual([r[1] for r in rows if r[0] == "G3.7"], ["stress", "sanitizer/tour", "soak/long", "speed/anchor"], "G3.7 keeps its other names")
+        self.assertEqual([r[1] for r in rows if r[0] == "G3.7"], ["sanitizer/tour", "soak/long", "speed/anchor"], "G3.7 keeps its other names")
+        self.assertIn("stress", [r[1] for r in rows if r[0] == "G10.13"], "G10.13 asks for the stress check that moved with the load")
 
     def test_the_last_step_of_every_package_asks_for_the_anchor(self):
         steps = [l.split("	") for l in (plan.native(TREE) / "steps.tsv").read_text(encoding="utf-8").splitlines()[1:] if l.strip()]
