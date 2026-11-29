@@ -309,6 +309,10 @@ def main():
         flagged = {
             "up0": [zero, plain, "[display-lead] 1->2 refreshes at qpc 1 covered=0", missed2, plain],
             "down0": [zero, plain, "[display-lead] 2->1 refreshes at qpc 2 covered=0", missed2, plain],
+            "updown0": [zero, plain, "[display-lead] 1->2 refreshes at qpc 1 covered=0", missed2, plain,
+                        "[display-lead] 2->1 refreshes at qpc 9 covered=0", plain],
+            "downup0": [zero, plain, "[display-lead] 2->1 refreshes at qpc 1 covered=0", plain,
+                        "[display-lead] 1->2 refreshes at qpc 9 covered=0", missed2, plain],
             "realdown1": [zero, plain, "[display-lead] 2->1 refreshes at qpc 11247074565219 covered=1", smeared, plain],
             "up1": [zero, plain, "[display-lead] 2->3 refreshes at qpc 4 covered=1", smeared, plain],
             "flag-in-load": [zero, plain, wipe, destroyed, "[display-lead] 2->1 refreshes at qpc 5 covered=0", ready, plain, plain],
@@ -325,6 +329,8 @@ def main():
               "covered row: steps down and a second step fail")
         check(v["load"].get(covered) == "pass" and v["boot"].get(covered) == "pass", "covered row: lines without the flag in a load or the boot")
         check(v["up0"].get(covered) == "lead moved" and v["down0"].get(covered) == "FAIL", "covered=0: play's, judged")
+        check(v["updown0"].get(covered) == "lead moved" and v["downup0"].get(covered) == "FAIL",
+              "covered row: the clean spell's step down after a step up is reported (G10.5m), a step down before it fails")
         check(v["realdown1"].get(covered) == "pass" and v["up1"].get(covered) == "pass",
               "covered=1: a load's, outside the load lines too (the real Vulkan 2->1 line with the flag)")
         check(v["flag-in-load"].get(covered) == "FAIL" and v["flag-in-load"].get(lead) == "pass",
