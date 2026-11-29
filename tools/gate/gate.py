@@ -69,7 +69,7 @@ data list | adopt | path DISC | make DISC | clean: the game data by key (tools/g
 
 The machine (tools/gate/machine.py, docs/plan/04-GATE-AND-MAIN.md section 15): the gate is in one Windows job object that ends everything
 it started when it ends. A run that starts the game first checks the machine (machine_ready): leftover game processes ended, drive D:
-has the room the level needs (old run folders thinned first), an answering tablet holds this tree's test data (a tablet away is owed, not a stop), the graphics card and
+has the room the level needs (old run folders thinned first), an answering tablet holds this tree's test data (looked at under the tablet's lock; a tablet away is owed, not a stop), the graphics card and
 the PC have room for at least one game copy. What cannot be met is env (a row machine/<point>); the run plays as many game copies at
 once as fit (70% of the card's free memory and of the PC's, at most what the lanes ask for) and says "card shared" when other programs
 hold more than half the card.
@@ -3310,12 +3310,12 @@ def android_module():
     return module
 
 
-def take_device_lock_wait(path, who, wait_minutes, sleep=time.sleep):
+def take_device_lock_wait(path, who, wait_minutes, sleep=time.sleep, clock=time.time):
     """The device's lock, waited for up to wait_minutes (a main gate and the long run share the tablet through it)."""
-    deadline = time.time() + 60.0 * wait_minutes
+    deadline = clock() + 60.0 * wait_minutes
     while True:
         held = take_device_lock(path, who)
-        if held is None or time.time() >= deadline:
+        if held is None or clock() >= deadline:
             return held
         sleep(30.0)
 
@@ -3534,11 +3534,11 @@ class RealTablet:
         return android_module().kept_report(self.device)
 
     def push(self, pak):
-        """The test data pushed again (luma_test_android.py push-data): (ok, what it said)."""
+        """The test data pushed again (luma_test_android.py push-data): (ok, what it said). Called while this run holds the tablet's
+        lock (machine_ready), so the push asks for none."""
         log = self.g.work / "machine-push-data.log"
         code = run([sys.executable, "-X", "utf8", "-I", TREE / "tools" / "lumacore" / "luma_test_android.py", "push-data",
-                    "--device", self.serial, "--pak", pak, "--who", "gate", "--device-lock", self.g.args.tablet_lock], log,
-                   timeout=3600)
+                    "--device", self.serial, "--pak", pak, "--who", "gate"], log, timeout=3600)
         return code == 0, last_line(pathlib.Path(log).read_text(encoding="utf-8", errors="replace"))
 
 
@@ -3572,11 +3572,52 @@ class GateProbes(machine.Probes):
             return None, "the game data could not be looked up: %s" % error
 
 
+def tablet_owed_note(g, state):
+    """The machine note of a tablet that does not answer or is not authorised (adb's `state`): no stop, its part is owed."""
+    return "the tablet %s %s: its part is owed and the rest of the run is judged" % (
+        g.args.tablet, "is not authorised for this computer (unlock it and accept the USB debugging question)"
+        if state == "unauthorized" else "does not answer adb (%s)" % (
+            "not listed: not plugged in, or its USB is off" if state == "absent" else state))
+
+
+def tablet_data(g, probes, device):
+    """Point 3 of machine_ready, called while this run holds the tablet's lock: the test data on the tablet is this tree's (another
+    store version is pushed again), and what is kept there is said in the machine notes. None, or why the run cannot go on."""
+    notes = g.machine_notes
+    state = device.state()          # asked again: the tablet may have left while its lock was waited for
+    if state != "device":
+        notes.append(tablet_owed_note(g, state))
+        return None
+    want = probes.tree_store_version()
+    installed, have = device.data()
+    if installed and have != want:
+        pak, problem = probes.data_pak(g, want)
+        if problem:
+            return problem
+        on_it = "none it can read" if have is None else "store version %d" % have
+        if pak is None:
+            notes.append("the test data on the tablet is %s, this tree's is %d; the data is not made yet, the run pushes it" % (
+                on_it, want))
+        else:
+            ok, said = device.push(pak)
+            if not ok:
+                return ("the test data on the tablet is %s, this tree's is store version %d, and pushing it again failed: %s" % (
+                    on_it, want, said))
+            notes.append("the test data on the tablet was %s, this tree's is %d: pushed again" % (on_it, want))
+    elif not installed:
+        notes.append("the test app is not on the tablet: the run installs it and fills its data from the copy kept there")
+    if hasattr(device, "kept"):
+        kept = device.kept()
+        notes.append("game data kept on the tablet: %s, %s" % (kept[0], "%.1f GB" % (kept[1] / 1e9)) if kept else
+                     "no game data is kept on the tablet: the run pushes it once and keeps it")
+    return None
+
+
 def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
     """Before a run that starts the game: can this machine carry it? In this order, each a row of kind env with one plain line when
     it cannot be met (the run then ends not judged; nothing else runs): leftover game processes ended; drive D: has the room the
-    level needs, old run folders thinned first; the tablet, when it answers, holds this tree's test data (pushed again when it does
-    not; a tablet that does not answer is not a stop, its part is owed); the graphics card and the PC's memory have room for at least one copy of the game (waited for up to four
+    level needs, old run folders thinned first; the tablet, when it answers, holds this tree's test data (read and pushed again under
+    its lock, waited for up to --tablet-wait minutes; a tablet that does not answer is not a stop, its part is owed); the graphics card and the PC's memory have room for at least one copy of the game (waited for up to four
     hours). Sets how many copies run at once (g.slots: what fits, at most `asked`, a place kept for the soak), and starts the
     thread that reads the game processes' use of the card. What it did is in g.machine_notes, for the run's summary. True when the
     run goes on. A tablet that does not answer or is not authorised is no point of these: its part is owed (tablet_part)."""
@@ -3622,43 +3663,31 @@ def machine_ready(g, asked, tablet, soak=0, probes=None, learned=None):
             return fail("machine/disk", "drive D: has %s free, a %s run needs %d GB, and thinning the old run folders did not free "
                         "enough (%d thinned, %s freed)" % (machine.gb(free), g.level, need // machine.GB, runs, machine.gb(freed)))
 
-    # 3. The tablet.
+    # 3. The tablet. Its data is read, and pushed, under its lock alone (mend M-022): another run's test app, of any store version,
+    # may be on it while that run holds the lock. A lock not had within --tablet-wait is env; the long run goes on, because each of
+    # its tablet pieces takes the lock itself and its prepare fills the data.
     if tablet:
         probes.adb_server(g)
         device = probes.tablet(g)
         state = device.state()
+        held = None
+        if state == "device":
+            held = take_device_lock_wait(g.args.tablet_lock, "gate %s" % g.name, g.args.tablet_wait, sleep=probes.sleep,
+                                         clock=probes.clock)
         if state != "device":
-            # Not an env stop: the tablet may be away for a day and the run is judged without it. Its part is owed by the existing
-            # mechanism (tablet_part: the tablet does not answer adb).
-            notes.append("the tablet %s %s: its part is owed and the rest of the run is judged" % (
-                g.args.tablet, "is not authorised for this computer (unlock it and accept the USB debugging question)"
-                if state == "unauthorized" else "does not answer adb (%s)" % (
-                    "not listed: not plugged in, or its USB is off" if state == "absent" else state)))
-            device = None
-        installed, have, want = False, None, None
-        if device is not None:
-            want = probes.tree_store_version()
-            installed, have = device.data()
-        if installed and have != want:
-            pak, problem = probes.data_pak(g, want)
+            notes.append(tablet_owed_note(g, state))
+        elif held is None:
+            try:
+                problem = tablet_data(g, probes, device)
+            finally:
+                shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
             if problem:
                 return fail("machine/tablet", problem)
-            on_it = "none it can read" if have is None else "store version %d" % have
-            if pak is None:
-                notes.append("the test data on the tablet is %s, this tree's is %d; the data is not made yet, the run pushes it" % (
-                    on_it, want))
-            else:
-                ok, said = device.push(pak)
-                if not ok:
-                    return fail("machine/tablet", "the test data on the tablet is %s, this tree's is store version %d, and pushing "
-                                "it again failed: %s" % (on_it, want, said))
-                notes.append("the test data on the tablet was %s, this tree's is %d: pushed again" % (on_it, want))
-        elif device is not None and not installed:
-            notes.append("the test app is not on the tablet: the run installs it and fills its data from the copy kept there")
-        if device is not None and hasattr(device, "kept"):
-            kept = device.kept()
-            notes.append("game data kept on the tablet: %s, %s" % (kept[0], "%.1f GB" % (kept[1] / 1e9)) if kept else
-                         "no game data is kept on the tablet: the run pushes it once and keeps it")
+        else:
+            why = "the tablet's lock stayed held %g minutes: %s" % (g.args.tablet_wait, held)
+            if g.level != "long":
+                return fail("machine/tablet", why)
+            notes.append(why + "; its test data is not looked at here: the long run's tablet pieces take the lock themselves")
 
     # 4. The graphics card and the PC's memory.
     learned = learned or machine.Learned(MACHINE_JSON)
@@ -4927,8 +4956,8 @@ def parser(land=False):
     p.add_argument("--tablet", default=os.environ.get("NEBULA_GATE_TABLET", ""),
                    help="the main, long and final levels: the tablet's serial (its part is owed when it does not answer)")
     p.add_argument("--tablet-lock", default=os.environ.get("NEBULA_GATE_TABLET_LOCK", "D:/NebulaWork/plan/tablet.lock"))
-    p.add_argument("--tablet-wait", type=float, default=20.0, help="minutes to wait for a held tablet lock before the "
-                                                                   "tablet's part is owed")
+    p.add_argument("--tablet-wait", type=float, default=20.0, help="minutes to wait for a held tablet lock: after them the "
+                                                                   "machine check is env, a tablet part is owed")
     p.add_argument("--android-deps", default=os.environ.get("NEBULA_GATE_ANDROID_DEPS", "D:/NebulaWork/deps"),
                    help="build_apk.ps1 -Deps: SDL, Vulkan-Headers, volk, VMA and glslang's sources")
     p.add_argument("--gate-lock", default=os.environ.get("NEBULA_GATE_LOCK", "D:/NebulaWork/plan/gate.lock"),

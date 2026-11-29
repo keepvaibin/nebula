@@ -32,6 +32,13 @@ what a test made.
                                         check or not
   slots_limit_the_copies                no more game copies run at once than the places
   real_tablet_reading                   the tablet's state and test data read as adb gives them (a stand-in for adb)
+  tablet_check_waits_for_the_lock       another run holds the tablet's lock with its own test app (another store version) on it: the
+                                        tablet is not read or pushed to until the lock is had, then judged and the lock given back
+  tablet_lock_never_freed_is_not_judged a lock held for the whole of --tablet-wait is env (whatever is installed), nothing on the
+                                        tablet touched, the lock left as it was; in the long run it is a note (its pieces take the lock)
+  tablet_lock_given_back_and_not_asked  the lock is given back after a failed push; a tablet that does not answer is not waited for,
+                                        and one that leaves during the wait has its part owed
+  the_push_runs_under_the_gates_lock    the push the machine check starts does not ask for the lock the gate holds
 Exit 0 when every case holds.
 """
 import contextlib
@@ -190,6 +197,7 @@ class Base(unittest.TestCase):
         args = gate.parser().parse_args([flag, "--work", str(self.t / "runs"), "--gate-lock", str(self.t / "plan" / "gate.lock"),
                                          "--long-lock", str(self.t / "plan" / "long.lock"), "--board", "", "--status", "",
                                          "--build-root", str(self.t / "build")] + (["--tablet", tablet] if tablet else []) + list(extra))
+        args.tablet_lock = str(self.t / "plan" / "tablet.lock")      # never the live lock
         if level == "land":
             args.mode = gate.LAND_LEVEL
         g = gate.Gate(args, dry=True)
@@ -460,6 +468,128 @@ class Tablet(Base):
         self.assertEqual(real.data(), (True, None))
         device.installed = lambda: False
         self.assertEqual(real.data(), (False, None))
+
+    def test_the_push_runs_under_the_gates_lock(self):
+        g = self.make_gate("main", "R52")
+        real = gate.RealTablet(g, types.SimpleNamespace(adb_path="adb-stand-in", env={}))
+        ran = []
+
+        def fake_run(command, log, **kw):
+            ran.append([str(c) for c in command])
+            pathlib.Path(log).write_text("pak: ok\n", encoding="utf-8")
+            return 0
+        g.work.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(gate, "run", fake_run):
+            self.assertEqual(real.push("D:/pak/game.pak"), (True, "pak: ok"))
+        self.assertIn("push-data", ran[0])
+        self.assertNotIn("--device-lock", ran[0], "the gate holds the lock: a child that asked for it would find it held")
+
+
+OTHERS = "fixer's measure, by hand"      # a line with no pid: a lock taken by hand, never taken over
+
+
+class LockedTablet(FakeTablet):
+    """A FakeTablet that notes, at every use of the tablet, who holds the lock at that moment (None: nobody)."""
+
+    def __init__(self, lock, **kw):
+        super().__init__(**kw)
+        self.lock_folder, self.uses = pathlib.Path(lock), []
+
+    def used(self, what):
+        holder = self.lock_folder / "holder.txt"
+        self.uses.append((what, holder.read_text(encoding="utf-8").split()[0] if holder.exists() else None))
+
+    def data(self):
+        self.used("data")
+        return super().data()
+
+    def push(self, pak):
+        self.used("push")
+        return super().push(pak)
+
+    def kept(self):
+        self.used("kept")
+        return super().kept()
+
+
+class TabletLock(Base):
+    def held(self):
+        self.lock("tablet.lock", OTHERS)
+        return self.t / "plan" / "tablet.lock"
+
+    def test_tablet_check_waits_for_the_lock(self):
+        lock = self.held()
+        # The other run's test app, of its own store version, is on the tablet; it removes it and frees the lock after two minutes.
+        tablet = LockedTablet(lock, version=43, push_ok=False)
+
+        class Frees(FakeProbes):
+            def sleep(probes, seconds):
+                super().sleep(seconds)
+                if probes.now - NOW >= 120 and lock.exists() and (lock / "holder.txt").read_text(encoding="utf-8").startswith("fixer"):
+                    tablet.installed, tablet.version = False, None
+                    shutil.rmtree(lock)
+        g = self.make_gate("main", "T", "--tablet-wait", "30")
+        probes = Frees(tablet=tablet, store=45)
+        self.assertTrue(self.ready(g, probes, tablet=True), g.results)
+        self.assertEqual(g.results, [])
+        self.assertEqual(tablet.uses, [("data", "gate"), ("kept", "gate")], "read only under the gate's own lock, nothing pushed")
+        self.assertEqual(sum(probes.slept), 120)
+        self.assertFalse(lock.exists(), "the lock is given back before the run goes on")
+        # Another version left on it by a run that ended: pushed under the lock.
+        tablet = LockedTablet(lock, version=43)
+        self.assertTrue(self.ready(self.make_gate("main"), FakeProbes(tablet=tablet, store=45), tablet=True))
+        self.assertEqual(tablet.uses, [("data", "gate"), ("push", "gate"), ("kept", "gate")])
+        self.assertFalse(lock.exists())
+
+    def test_tablet_lock_never_freed_is_not_judged(self):
+        lock = self.held()
+        for level in ("land", "main", "final"):
+            for version in (43, 45):
+                tablet = LockedTablet(lock, version=version)
+                g = self.make_gate(level, "T", "--tablet-wait", "5")
+                probes = FakeProbes(tablet=tablet, store=45)
+                self.assertFalse(self.ready(g, probes, tablet=True), "%s %s" % (level, version))
+                self.assertEqual([(r["check"], r["state"]) for r in g.results], [("machine/tablet", "env")])
+                self.assertIn("the tablet's lock stayed held 5 minutes: " + OTHERS, g.results[0]["detail"])
+                self.assertEqual(tablet.uses, [], "a tablet another run holds is not touched")
+                self.assertEqual(sum(probes.slept), 300, "the whole of --tablet-wait was waited")
+                self.assertEqual((lock / "holder.txt").read_text(encoding="utf-8").strip(), OTHERS, "the lock is left as it was")
+        tablet = LockedTablet(lock, version=43)
+        g = self.make_gate("long", "T", "--tablet-wait", "5")
+        self.assertTrue(self.ready(g, FakeProbes(tablet=tablet, store=45), tablet=True))
+        self.assertEqual((g.results, tablet.uses), ([], []))
+        self.assertTrue(any("the tablet's lock stayed held 5 minutes" in n for n in g.machine_notes), g.machine_notes)
+        self.assertTrue(lock.exists())
+
+    def test_tablet_lock_given_back_and_not_asked(self):
+        lock = self.t / "plan" / "tablet.lock"
+        tablet = LockedTablet(lock, version=43, push_ok=False)
+        g = self.make_gate("main")
+        self.assertFalse(self.ready(g, FakeProbes(tablet=tablet, store=45), tablet=True))
+        self.assertEqual((g.results[0]["check"], g.results[0]["state"]), ("machine/tablet", "env"))
+        self.assertEqual(tablet.uses, [("data", "gate"), ("push", "gate")])
+        self.assertFalse(lock.exists(), "a failed push gives the lock back")
+        # A tablet that does not answer: no wait for the lock of a tablet that is away; its part is owed as before.
+        lock = self.held()
+        tablet = LockedTablet(lock, state="absent")
+        g = self.make_gate("main")
+        probes = FakeProbes(tablet=tablet)
+        self.assertTrue(self.ready(g, probes, tablet=True))
+        self.assertEqual((probes.slept, tablet.uses, g.results), ([], [], []))
+        self.assertTrue(any("its part is owed" in n for n in g.machine_notes))
+        # One that leaves while the lock is waited for.
+        tablet = LockedTablet(lock, version=43)
+
+        class Leaves(FakeProbes):
+            def sleep(probes, seconds):
+                super().sleep(seconds)
+                tablet.the_state = "absent"
+                shutil.rmtree(lock, ignore_errors=True)
+        g = self.make_gate("main")
+        self.assertTrue(self.ready(g, Leaves(tablet=tablet, store=45), tablet=True))
+        self.assertEqual((tablet.uses, g.results), ([], []))
+        self.assertTrue(any("its part is owed" in n for n in g.machine_notes), g.machine_notes)
+        self.assertFalse(lock.exists())
 
 
 class Card(Base):

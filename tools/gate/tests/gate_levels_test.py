@@ -26,6 +26,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -139,6 +140,11 @@ def main():
         check(order == [1, 2], "--serial runs the lanes in turn")
 
         # 3. The levels.
+        # The dry runs read declared pictures from this test's own place, not the tree's: the tree a landing tests may hold a
+        # PICTURES-CHANGE.txt, whose stops the other discs then play on two more renderers (mend M-022).
+        declared = t / "PICTURES-CHANGE.txt"
+        own_changes = mock.patch.object(gate.picture_tool, "CHANGES_NAME", str(declared))
+        own_changes.start()
         names = {}
         for level in gate.LEVELS:
             dry = gate.run_checks(args_for("--" + level, "--tablet", "T", "--work", str(work)), known, planned, dry=True)
@@ -185,6 +191,13 @@ def main():
         pace = {"pace/pc"}
         check(pace <= m and not pace & (q | lg | f), "the pace check is the main level's alone: %s" % sorted(pace & (q | lg | f)))
         check((m | lg) - step - pace <= f | {"pictures/tablet"} and "measure/full" in f, "final has main's and long's: %s" % sorted((m | lg) - f))
+        # A declaration of this test's own that names a stop: the main level's other discs play it on Direct3D 11 and Vulkan too.
+        declared.write_text("tour/018-CosmosGardenGalaxy-4 arrive pc * RMGJ01 :: a declared picture\n", encoding="utf-8")
+        named = set(gate.run_checks(args_for("--main", "--tablet", "T", "--work", str(work)), known, planned, dry=True).needs)
+        more = {"tour-%s/%s" % (disc, r) for disc in ("RMGP01", "RMGJ01") for r in ("d3d11", "vulkan")}
+        check(more <= named and not more & m and m <= named, "a declared stop adds the other discs' renderers: %s" % sorted(named - m))
+        declared.unlink()
+        own_changes.stop()
         chosen = gate.select(main_needs, ["replays/vulkan"])
         check(chosen == {"replays/vulkan", "tour/vulkan", "tour/d3d12", "build/windows", "data/RMGE01"}, "--only and its needs: %s" % sorted(chosen))
         chosen = gate.select(main_needs, ["replays/tablet"])
