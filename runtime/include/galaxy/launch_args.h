@@ -89,9 +89,9 @@ enum Diagnostic : std::uint64_t {
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
     // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings):
-    kDiagnoseOneLayer = std::uint64_t{1} << 38u,     // sf-one-layer: the game draws into the activity window's own surface
-                                                     // (Window.takeSurface), no SurfaceView and no window drawn above it:
-                                                     // one layer of ours for SurfaceFlinger (GameActivity.java)
+    kDiagnoseWindowAbove = std::uint64_t{1} << 38u,  // sf-window-above: the old two layers, SDL's SurfaceView under the
+                                                     // activity's window and the touch controls drawn by the window (the
+                                                     // A/B's before; the game draws into the window's own surface otherwise)
     kDiagnosePresentPlain = std::uint64_t{1} << 39u,  // present-plain: each present asks no time (desiredPresentTime 0), plain
                                                       // FIFO: the display shows it at the first refresh after it is ready
     kDiagnoseVoteFixed = std::uint64_t{1} << 40u,    // vote-fixed: an interpolated rate's vote is FIXED_SOURCE (with the
@@ -99,7 +99,7 @@ enum Diagnostic : std::uint64_t {
     // overlay-probe: the touch controls' test (G10.12, Android test builds: the test driver's OverlayProbe): the present
     // pass shows one flat colour where the picture goes, so a screen capture shows the controls over the same pixels in
     // either design, while the probe sizes the window and touches every control
-    kDiagnoseOverlayProbe = std::uint64_t{1} << 40u,
+    kDiagnoseOverlayProbe = std::uint64_t{1} << 41u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -152,7 +152,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"present-records", kDiagnosePresentRecords},
     {"timing-every", kDiagnoseTimingEvery},
     {"scene-pixels-off", kDiagnoseScenePixelsOff},
-    {"sf-one-layer", kDiagnoseOneLayer},
+    {"sf-window-above", kDiagnoseWindowAbove},
     {"present-plain", kDiagnosePresentPlain},
     {"vote-fixed", kDiagnoseVoteFixed},
     {"overlay-probe", kDiagnoseOverlayProbe},
