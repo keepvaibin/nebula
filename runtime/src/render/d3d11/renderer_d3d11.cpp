@@ -1078,6 +1078,66 @@ void RendererD3D11::flush_draws() {
             std::cout << "[tint] draw " << ordinal << " (" << count << " indices/vertices) shows as " << kColours[mask] << '\n';
         }
     };
+    // Diagnostic (NEBULA_D3D11_DRAW_TIMES=1): the GPU time of each draw of the first 40 flushes that hold 6 draws or more, from
+    // timestamp queries around every draw; printed after the flush (which waits for the GPU), with the draw's state.
+    static const bool time_draws = d3d11::env_flag("NEBULA_D3D11_DRAW_TIMES");
+    static int timed_flushes = 0;
+    struct DrawTiming {
+        d3d11::ComPtr<ID3D11Query> before, after;
+        std::string what;
+    };
+    std::vector<DrawTiming> timings;
+    d3d11::ComPtr<ID3D11Query> timing_disjoint;
+    bool timing_on = false;
+    if (time_draws && timed_flushes < 40) {
+        std::size_t draw_total = 0u;
+        for (const gpu::DrawOp& scan : pass_ops_) {
+            draw_total += scan.kind == gpu::DrawOp::Kind::DrawIndexed || scan.kind == gpu::DrawOp::Kind::Draw ? 1u : 0u;
+        }
+        if (draw_total >= 6u) {
+            D3D11_QUERY_DESC disjoint_desc{D3D11_QUERY_TIMESTAMP_DISJOINT, 0u};
+            if (SUCCEEDED(device.device()->CreateQuery(&disjoint_desc, &timing_disjoint))) {
+                ctx->Begin(timing_disjoint.Get());
+                timing_on = true;
+                ++timed_flushes;
+                timings.reserve(draw_total);
+            }
+        }
+    }
+    const auto timing_begin = [&](const char* kind, UINT count, UINT instances) {
+        if (!timing_on) {
+            return;
+        }
+        DrawTiming timing;
+        D3D11_QUERY_DESC stamp{D3D11_QUERY_TIMESTAMP, 0u};
+        if (FAILED(device.device()->CreateQuery(&stamp, &timing.before)) || FAILED(device.device()->CreateQuery(&stamp, &timing.after))) {
+            return;
+        }
+        std::string what = std::string(kind) + " " + std::to_string(count) + " x" + std::to_string(instances) + " viewport " +
+                           std::to_string(static_cast<int>(traced_viewport.width)) + "x" + std::to_string(static_cast<int>(traced_viewport.height));
+        if (traced_pipeline != nullptr) {
+            D3D11_BLEND_DESC blend{};
+            D3D11_DEPTH_STENCIL_DESC depth{};
+            if (traced_pipeline->blend != nullptr) {
+                traced_pipeline->blend->GetDesc(&blend);
+            }
+            if (traced_pipeline->depth_stencil != nullptr) {
+                traced_pipeline->depth_stencil->GetDesc(&depth);
+            }
+            what += " blend " + std::to_string(blend.RenderTarget[0].BlendEnable) + " src " + std::to_string(static_cast<int>(blend.RenderTarget[0].SrcBlend)) +
+                    " dst " + std::to_string(static_cast<int>(blend.RenderTarget[0].DestBlend)) + " depth " + std::to_string(depth.DepthEnable) +
+                    " ps " + std::to_string(traced_pipeline->pixel != nullptr ? 1 : 0);
+        }
+        what += " textures " + std::to_string(traced_real) + " real";
+        timing.what = std::move(what);
+        ctx->End(timing.before.Get());
+        timings.push_back(std::move(timing));
+    };
+    const auto timing_end = [&]() {
+        if (timing_on && !timings.empty() && timings.back().after != nullptr && timings.back().before != nullptr) {
+            ctx->End(timings.back().after.Get());
+        }
+    };
     for (std::size_t index = 0; index < pass_ops_.size(); ++index) {
         const gpu::DrawOp& op = pass_ops_[index];
         switch (op.kind) {
@@ -1190,7 +1250,9 @@ void RendererD3D11::flush_draws() {
             if (skipped(op.w[0])) {
                 break;
             }
+            timing_begin("indexed", op.w[0], op.w[1]);
             ctx->DrawIndexedInstanced(op.w[0], op.w[1], op.w[2], static_cast<INT>(op.w[3]), 0u);
+            timing_end();
             break;
         case gpu::DrawOp::Kind::Draw:
             ++drawn;
@@ -1199,7 +1261,9 @@ void RendererD3D11::flush_draws() {
             if (skipped(op.w[0])) {
                 break;
             }
+            timing_begin("arrays", op.w[0], op.w[1]);
             ctx->DrawInstanced(op.w[0], op.w[1], op.w[2], 0u);
+            timing_end();
             break;
         case gpu::DrawOp::Kind::Arrays:
             break;  // never recorded: no arrays on Direct3D 11
@@ -1209,6 +1273,28 @@ void RendererD3D11::flush_draws() {
         // The first flushes, then every 300th: draws issued, and the constant bindings that fell back to an empty slot.
         if (flush_marks) {
             stamp_pass(current_pass_);
+        }
+        if (timing_on) {
+            ctx->End(timing_disjoint.Get());
+            ctx->Flush();
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
+            while (ctx->GetData(timing_disjoint.Get(), &disjoint, sizeof(disjoint), 0u) != S_OK) {
+                SwitchToThread();
+            }
+            double total_ms = 0.0;
+            for (std::size_t i = 0; i < timings.size(); ++i) {
+                UINT64 began = 0u, ended = 0u;
+                while (ctx->GetData(timings[i].before.Get(), &began, sizeof(began), 0u) != S_OK) {
+                    SwitchToThread();
+                }
+                while (ctx->GetData(timings[i].after.Get(), &ended, sizeof(ended), 0u) != S_OK) {
+                    SwitchToThread();
+                }
+                const double ms = disjoint.Disjoint ? -1.0 : static_cast<double>(ended - began) * 1000.0 / static_cast<double>(disjoint.Frequency);
+                total_ms += ms > 0.0 ? ms : 0.0;
+                std::cout << "[draw-time] flush " << timed_flushes << " draw " << i << ": " << ms << " ms | " << timings[i].what << '\n';
+            }
+            std::cout << "[draw-time] flush " << timed_flushes << " total " << total_ms << " ms over " << timings.size() << " draws\n";
         }
         static std::uint64_t flushes = 0u, total = 0u, big = 0u;
         total += drawn;
