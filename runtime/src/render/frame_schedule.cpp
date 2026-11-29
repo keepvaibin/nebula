@@ -265,6 +265,11 @@ void FrameSchedule::start(std::int64_t now, std::int64_t arrived, std::int64_t s
         } else {
             display_delay_qpc_ = std::max(display_lead_, display_delay_qpc_ - period / 100);
         }
+        // Never more than a quarter step above the lead: a reference further past the slots than the next list's arrival
+        // waits (next: t at or below 0) until that list replaces it, unseen, and so every list after it, no picture shown
+        // while the game goes on (G10.5m item 3, suspected from the code for the 16 s freezes under gpu-ramp, where the
+        // lead fell while the delay came down 1 % a frame; the [schedule] line shows the reference against the slot).
+        display_delay_qpc_ = std::min(display_delay_qpc_, display_lead_ + period / 4);
     }
     waiting_ = ScheduleSequence{};
     waiting_.active = true;
