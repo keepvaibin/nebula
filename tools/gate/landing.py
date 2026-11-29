@@ -6,7 +6,10 @@
 The queue is a file, D:/NebulaWork/plan/landing-queue.tsv: time, branch, agent, state, commit, run folder, note, also; it is
 changed only under a lock folder beside it. `also` is what the caller asked for with `gate.py land --also NAMES`: checks, by
 the names the gate gives them, that run in this landing besides what the changed files need (a repair's check); a batch runs
-the union of the `also` of its branches. A file of seven columns (before `also`) is read as it is. A state is `waiting`, `running`, `landed`, `failed` or `conflict`. A caller
+the union of the `also` of its branches. A file of seven columns (before `also`) is read as it is. A state is `waiting`, `running`, `landed`, `failed`, `conflict` or
+`superseded` (a waiting row of a step that a batch landed afterwards: before every claim of rows, so also right after a batch
+lands, the runner closes each row `native/<ID>` that waits and was added before the row `batch/<ID>` which is `landed`, with
+a note naming that branch and its commit; such a row is never run and holds no long run, mend M-028). A caller
 puts its branches in the queue and, when no queue runner is alive (the runner lock folder), becomes the runner; otherwise it
 waits until its branches reach an end state. The runner:
 
@@ -78,8 +81,9 @@ GIT = next((p for p in ("C:/Program Files/Git/cmd/git.exe",) if os.path.exists(p
 
 COLUMNS = ("time", "branch", "agent", "state", "commit", "run folder", "note", "also")
 WAITING, RUNNING, LANDED, FAILED, CONFLICT = "waiting", "running", "landed", "failed", "conflict"
-STATES = (WAITING, RUNNING, LANDED, FAILED, CONFLICT)
-ENDED = (LANDED, FAILED, CONFLICT)
+SUPERSEDED = "superseded"    # a waiting row of a step that a batch landed afterwards (Queue.close_superseded)
+STATES = (WAITING, RUNNING, LANDED, FAILED, CONFLICT, SUPERSEDED)
+ENDED = (LANDED, FAILED, CONFLICT, SUPERSEDED)
 NOT_JUDGED = "not judged"
 EXIT_LANDED, EXIT_FAIL, EXIT_NOT_JUDGED, EXIT_SAME_THREE = 0, 1, 2, 3
 
@@ -394,6 +398,22 @@ class Queue:
             return rows
         self.change(fn)
 
+    def close_superseded(self):
+        """A batch that landed closes every earlier open row of its step (mend M-028): a row `native/<ID>` that waits and was
+        added before the row `batch/<ID>` which is `landed` becomes `superseded`. Returns [(branch, note)] of the rows closed."""
+        def fn(rows):
+            landed = {store_key(r["branch"]): r for r in rows if r["state"] == LANDED and r["branch"].startswith(BATCH_PREFIX)}
+            closed = []
+            for r in rows:
+                batch = landed.get(r["branch"])
+                if batch is None or r["state"] != WAITING or r["time"] >= batch["time"]:
+                    continue
+                note = "superseded by %s, landed %s" % (batch["branch"], batch["commit"][:9])
+                r["state"], r["note"] = SUPERSEDED, note + (" (was waiting: %s)" % r["note"] if r["note"] else "")
+                closed.append((r["branch"], r["note"]))
+            return rows, closed
+        return self.change(fn)
+
     def recover(self):
         """A `running` row with no runner alive (the runner was stopped) waits again."""
         def fn(rows):
@@ -685,7 +705,7 @@ class Landing:
                 status.append("LAND %s unknown (it is not in the queue)" % b)
                 continue
             detail = {LANDED: "main now has it as %s" % ((r["commit"] or "?")[:9]),
-                      FAILED: r["note"], CONFLICT: r["note"],
+                      FAILED: r["note"], CONFLICT: r["note"], SUPERSEDED: r["note"],
                       WAITING: r["note"] or "still waiting", RUNNING: "still running"}[r["state"]]
             status.append("LAND %s %s %s" % (b, r["state"], detail))
             for line in self.run_lines(r):
@@ -722,6 +742,8 @@ class Landing:
     def run_queue(self, retry=False):
         skip = set()
         while True:
+            for branch, note in self.queue.close_superseded():
+                self.say("gate.py: %s: %s" % (branch, note))
             rows = self.queue.claim(skip, retry)
             if not rows:
                 return

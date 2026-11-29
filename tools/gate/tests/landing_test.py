@@ -26,6 +26,9 @@ machine fault) and on a pass moves origin's main to the tip, as the gate's move 
   documents_only_run                a branch of documents only runs the group `repo` and prints its lines (the case prints them)
   groups_of_the_union               the groups a batch runs are those of the union of its changed files
   queue_file                        rows, states, the lock folder, a branch in the queue twice, a stale runner lock
+  a_landed_batch_closes / land_queue_closes / only_an_open_earlier_row
+                                    a landed batch/<ID> closes the earlier waiting row native/<ID> (`superseded`), before the
+                                    runner could run it, and no other row (mend M-028)
   github_red_fails_the_batch / main_moved_is_not_judged   what a pass that did not move main means
   run_output_is_read                gate.py's lines (KIND, MOVED, NOT-MOVED, result:, VERDICT) become a Result
 Exit 0 when every case holds.
@@ -49,6 +52,7 @@ import failures  # noqa: E402
 import gate  # noqa: E402
 import kinds  # noqa: E402
 import landing  # noqa: E402
+import long_parts  # noqa: E402
 import scope  # noqa: E402
 
 GIT = gate.GIT
@@ -436,6 +440,79 @@ class Cases(unittest.TestCase):
         code = L.land(["feat/a"])
         self.assertEqual(code, 0, L.out)
         self.assertEqual(w.rows()["feat/a"]["state"], "landed")
+
+    # --- rows a landed batch closes (mend M-028) -------------------------------------------------------------------
+
+    def waiting_row(self, branch, when, note="not judged: not run: PC restart", commit="c0ffee"):
+        """Plants a row of `branch`, added at `when` (seconds), left waiting after a run that judged nothing."""
+        q = landing.Queue(self.w.plan / "landing-queue.tsv", clock=lambda: when)
+        q.add([branch], "2", lambda b: commit)
+        q.claim(retry=True, skip=[r["branch"] for r in q.read() if r["branch"] != branch])
+        q.requeue({branch}, note[len("not judged: "):])
+        return q
+
+    def test_a_landed_batch_closes_every_earlier_row_of_its_step(self):
+        w = self.w
+        w.branch("batch/A.1", {"docs/a1.md": "a1"})
+        w.branch("batch/A.2", {"docs/a2.md": "a2"})
+        early, late = 1.0e9, 4.0e9
+        q = self.waiting_row("native/A.1", early)
+        self.waiting_row("native/A.2", early)
+        watch = long_parts.LandingWatch(q.path, w.plan / "landing-runner.lock", lambda p: False, lambda lock: None)
+        self.assertIn("native/A.1", watch.busy())
+        code, out, _ = land(w, ["batch/A.1", "batch/A.2"])
+        self.assertEqual(code, 0, out)
+        rows = w.rows()
+        main = rows["batch/A.1"]["commit"][:9]
+        self.assertEqual(rows["native/A.1"]["state"], "superseded")
+        self.assertEqual(rows["native/A.1"]["note"], "superseded by batch/A.1, landed %s (was waiting: not judged: not run: PC restart)" % main)
+        self.assertEqual(rows["native/A.2"]["state"], "superseded", "each step of the batch")
+        self.assertIn("gate.py: native/A.1: superseded by batch/A.1, landed %s (was waiting: not judged: not run: PC restart)" % main, out)
+        self.assertEqual([c["names"] for c in w.checker.calls], [["batch/A.1", "batch/A.2"]], "a closed row is never run")
+        self.assertEqual(watch.busy(), "", "a long run is no longer held")
+        self.assertTrue(landing.ended(rows["native/A.1"]))
+        # a row of the step added after the batch's is a new request: it stays
+        self.waiting_row("native/A.1", late)
+        self.assertEqual(landing.Queue(q.path).close_superseded(), [])
+        self.assertEqual(w.rows()["native/A.1"]["state"], "waiting")
+
+    def test_land_queue_closes_a_row_an_earlier_landed_batch_left_and_does_not_run_it(self):
+        w = self.w
+        w.branch("native/G.2", {"docs/old.md": "old"})
+        q = self.waiting_row("native/G.2", 1.0e9)
+        landed = landing.Queue(q.path, clock=lambda: 1.1e9)
+        landed.add(["batch/G.2"], "2", lambda b: "")
+        landed.finish("batch/G.2", "landed", "4c008084f" + "0" * 31, "D:/runs/1", "main moved to 60f489118")
+        before = w.main_sha()
+        L = w.landing()
+        self.assertEqual(L.run_only_queue(), 0, L.out)
+        self.assertEqual(w.checker.calls, [])
+        self.assertEqual(w.main_sha(), before)
+        self.assertEqual(w.rows()["native/G.2"]["state"], "superseded")
+        self.assertIn("superseded by batch/G.2, landed 4c008084f", w.rows()["native/G.2"]["note"])
+        self.assertTrue(any("nothing waits" in l for l in L.out), L.out)
+
+    def test_only_an_open_earlier_row_of_a_landed_batchs_step_is_closed(self):
+        w = self.w
+        q = landing.Queue(w.plan / "landing-queue.tsv", clock=lambda: 1.0e9)
+        names = ["native/A.1", "native/A.1b", "native/B.1", "native/C.1", "native/D.1", "native/E.1", "mend/A.1", "plan/A.1",
+                 "native/F.1"]
+        q.add(names, "1", lambda b: "abc")
+        q.finish("native/C.1", "failed", note="x: y")
+        q.finish("native/D.1", "conflict", note="does not apply")
+        q.finish("native/E.1", "landed", "e" * 40, note="main moved to eeee")
+        q.finish("native/F.1", "running")
+        later = landing.Queue(q.path, clock=lambda: 1.1e9)
+        later.add(["batch/A.1", "batch/B.1", "batch/C.1", "batch/D.1", "batch/E.1", "batch/F.1"], "1", lambda b: "abc")
+        for step in "ACDEF":
+            later.finish("batch/%s.1" % step, "landed", "a" * 40)
+        later.finish("batch/B.1", "failed", note="the checks failed")
+        before = {r["branch"]: (r["state"], r["note"]) for r in q.read()}
+        self.assertEqual([b for b, _ in q.close_superseded()], ["native/A.1"])
+        after = {r["branch"]: (r["state"], r["note"]) for r in q.read()}
+        self.assertEqual(after.pop("native/A.1")[0], "superseded")
+        before.pop("native/A.1")
+        self.assertEqual(after, before, "a near name, a failed batch, a mend or plan branch, an ended and a running row stay")
 
     def test_land_queue_runs_what_waits(self):
         w = self.w
