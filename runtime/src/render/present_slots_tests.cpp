@@ -298,10 +298,11 @@ void check_windows_by_time() {
     }
 }
 
-// The depth's moments (brief AD): in play it holds, whatever the needs, but for one step up after a window of late
-// presents, once a stretch of play; where it may move (a closed wipe, a scene loading) it goes to what the needs ask, down
-// as well as up; a load's worst is kept for the next four loads; a stall's need sizes nothing; a game that does not tell
-// moves at every window. Depths in refreshes of 240 Hz.
+// The depth's moments (brief AD, G10.5m): in play it holds but for a lasting spell, one step a spell: up after three late
+// windows of four, down after eight clean windows whose needs ask less; where it may move (a closed wipe, a scene loading)
+// it goes to what the needs ask, down as well as up; a load's worst is kept for the next four loads while they load, and a
+// load's end takes play's needs again; a stall's need sizes nothing; a game that does not tell moves at every window.
+// Depths in refreshes of 240 Hz.
 void check_moments() {
     const std::int64_t vsync = 4'166'667;
     const auto refreshes = [vsync](std::int64_t ns) { return static_cast<long long>((ns + vsync / 2) / vsync); };
@@ -320,13 +321,15 @@ void check_moments() {
     };
     PresentDepth depth;
     depth.allow(false, false);  // play
-    if (const auto d = run(depth, 9'000'000'000, vsync, 0); refreshes(d) != 3) fail("calm play does not lower it", d, 3);
+    if (const auto d = run(depth, 9'000'000'000, vsync, 0); refreshes(d) != 2) fail("a clean spell in play lowers it a step", d, 2);
+    if (const unsigned steps = depth.take_steps_in_play(); steps != 1u) fail("the step down is one event", steps * vsync, 1);
     depth.allow(true, true);  // a closed wipe
     // 4.17 ms and the 1 ms guard: two refreshes.
     if (const auto d = run(depth, 1'500'000'000, vsync, 0); refreshes(d) != 2) fail("a wipe takes it to the needs", d, 2);
     depth.allow(false, false);
-    // In play late by two refreshes (needing 3.5): one step up, and no more in the same stretch.
-    if (const auto d = run(depth, 3'000'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 3) fail("one step up in play", d, 3);
+    // In play late by two refreshes (needing 3.5): two late windows are no lasting spell; the third is, one step up.
+    if (const auto d = run(depth, 2'500'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 2) fail("two late windows hold it", d, 2);
+    if (const auto d = run(depth, 1'000'000'000, 7 * vsync / 2, 2 * vsync); refreshes(d) != 3) fail("one step up in play", d, 3);
     if (const unsigned steps = depth.take_steps_in_play(); steps != 1u) fail("one step up is one event", steps * vsync, 1);
     depth.allow(true, true);
     // The next wipe: the play's needs within the last 8 s (3.5 refreshes and the guard: 4).
@@ -480,10 +483,11 @@ void check_ready_time_proofs() {
         std::printf("FAIL: G10.5 proof 1: %s: %lld, %lld wanted\n", what, got, wanted);
         ++failures;
     };
-    // (a) A ready time of 12 ms at 60 Hz: two refreshes (12 + 18.67 + the 1 ms guard). A burst of 30 ms in play steps it
-    // up once to three; play holds three; the next moment it may move, 10 s after the burst ended, takes it back to two.
-    // The margin rule before G10.5 held three for good here: Android's margin is under a refresh (its loader takes whole
-    // refreshes off it), never the refresh and 2 ms the rule stepped down at.
+    // (a) A ready time of 12 ms at 60 Hz: two refreshes (12 + 18.67 + the 1 ms guard). A burst of 30 ms in play, a lasting
+    // late spell, steps it up once to three; the clean spell after it, eight windows past the burst, takes it back to two in
+    // play (one step down, the second event); the wipe after holds two. The margin rule before G10.5 held three for good
+    // here: Android's margin is under a refresh (its loader takes whole refreshes off it), never the refresh and 2 ms the
+    // rule stepped down at.
     {
         Stage st(60.0);
         st.play(3 * s, 12'000'000, 1);  // the boot's load
@@ -491,13 +495,13 @@ void check_ready_time_proofs() {
         st.play(5 * s, 12'000'000, 0);
         st.play(5 * s, 30'000'000, 0);
         if (st.refreshes() != 3 || st.steps != 1u) fail("(a) the burst in play: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
-        st.play(8 * s + s / 2, 12'000'000, 0);
-        if (st.refreshes() != 3) fail("(a) play after the burst holds, refreshes", st.refreshes(), 3);
+        st.play(10 * s, 12'000'000, 0);
+        if (st.refreshes() != 2 || st.steps != 2u) fail("(a) 10 s of play after the burst: refreshes (one step down)", st.refreshes() * 10 + st.steps, 22);
         st.play(s + s / 2, 12'000'000, 1);  // a scene change under a closed wipe
-        if (st.refreshes() != 2) fail("(a) the wipe 10 s after the burst: refreshes", st.refreshes(), 2);
+        if (st.refreshes() != 2) fail("(a) the wipe after the burst: refreshes", st.refreshes(), 2);
         const unsigned late = st.late;
         st.play(5 * s, 12'000'000, 0);
-        if (st.late != late || st.steps != 1u) fail("(a) play after: late pictures", st.late - late, 0);
+        if (st.late != late || st.steps != 2u) fail("(a) play after: late pictures", st.late - late, 0);
         // A game that does not tell: the depth follows the needs and is back within 10 s too.
         Stage untold(60.0);
         untold.play(3 * s, 12'000'000, -1);
@@ -507,14 +511,19 @@ void check_ready_time_proofs() {
         if (untold.refreshes() != 2) fail("(a) not told, 10 s after the burst: refreshes", untold.refreshes(), 2);
     }
     // (b) A ready time of 20 ms at 60 Hz: three refreshes (20 + 18.67 + 1 = 39.67 ms), above two game steps: the fault
-    // state, held, every second of it counted (the [present-timing] line names it), no picture late.
+    // state. The boot's load ends at play's depth before any (two): its late windows in play, a lasting spell, step it up
+    // once to three, held then with no picture late, every second of it counted (the [present-timing] line names it).
     {
         Stage st(60.0);
         st.play(3 * s, 20'000'000, 1);
+        if (st.refreshes() != 2) fail("(b) the boot load's end: play's depth before any need, refreshes", st.refreshes(), 2);
+        st.play(4 * s, 20'000'000, 0);
+        if (st.refreshes() != 3 || st.steps != 1u) fail("(b) the late spell: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
         const unsigned late = st.late;
+        const std::int64_t deep = st.deep_ns;
         st.play(10 * s, 20'000'000, 0);
-        if (st.refreshes() != 3) fail("(b) refreshes", st.refreshes(), 3);
-        if (st.deep_ns < 11 * s) fail("(b) seconds counted above two steps", st.deep_ns / s, 12);
+        if (st.refreshes() != 3 || st.steps != 1u) fail("(b) refreshes held", st.refreshes(), 3);
+        if (st.deep_ns - deep < 9 * s) fail("(b) seconds counted above two steps", (st.deep_ns - deep) / s, 10);
         if (st.late != late) fail("(b) late pictures at three refreshes", st.late - late, 0);
     }
     // (c) A mode change and a stage load do not deepen: late pictures in the 2 s after either neither step it up nor size
@@ -537,24 +546,24 @@ void check_ready_time_proofs() {
         st.play(s + s / 2, 12'000'000, 1);
         if (st.refreshes() != 2) fail("(c) the wipe after: refreshes", st.refreshes(), 2);
         st.play(3 * s, 12'000'000, 0);
-        st.play(3 * s, 30'000'000, 0);
+        st.play(4 * s, 30'000'000, 0);
         if (st.refreshes() != 3 || st.steps != 1u) fail("(c) a burst past the 2 s: refreshes (one step up)", st.refreshes() * 10 + st.steps, 31);
     }
     // (d) The depth is at most what the swap chain's images hold (PresentClock::images): 120 Hz, 5 images, a picture each
-    // refresh, ready 9 ms after its moment (three refreshes with the latch and the guard). A load's hitches of 45 ms (its
-    // worst kept for the next four loads) ask seven refreshes. Not told the images (the depth before), a picture at seven
-    // waits three refreshes for an image, slots pass with no picture drawn, and the wait in its need asks six or more again:
-    // G10.5's tablet run at 120 Hz, six refreshes for its last minute and a fifth of the pictures never shown. Told them,
-    // four refreshes at the most, and in play no picture waits or is late.
+    // refresh, ready 9 ms after its moment (three refreshes with the latch and the guard), a game that does not tell (the
+    // depth moves at every window). Hitches of 45 ms ask seven refreshes. Not told the images (the depth before), a picture
+    // at seven waits three refreshes for an image, slots pass with no picture drawn, and the wait in its need asks six or
+    // more again: G10.5's tablet run at 120 Hz, six refreshes for its last minute and a fifth of the pictures never shown.
+    // Told them, four refreshes at the most, and after the hitches no picture waits or is late.
     for (const bool told_images : {false, true}) {
         Stage st(120.0);
         st.images = 5u;
         st.told_images = told_images;
-        st.play(3 * s, 9'000'000, 1);
-        st.play(2 * s, 45'000'000, 1);
-        st.play(2 * s, 9'000'000, 1);
+        st.play(3 * s, 9'000'000, -1);
+        st.play(2 * s, 45'000'000, -1);
+        st.play(2 * s, 9'000'000, -1);
         const unsigned late = st.late, lost = st.lost;
-        st.play(10 * s, 9'000'000, 0);
+        st.play(10 * s, 9'000'000, -1);
         const long long refreshes = st.refreshes();
         const unsigned lost_in_play = st.lost - lost, late_in_play = st.late - late;
         if (!told_images && (refreshes < 6 || lost_in_play == 0u)) {
