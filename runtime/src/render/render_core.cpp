@@ -1057,8 +1057,7 @@ void RenderCore::note_schedule_stall(std::int64_t now) {
     const ScheduleSequence& sequence = schedule_.sequence();
     const auto ms = [frequency](std::int64_t ticks) { return static_cast<double>(ticks) * 1000.0 / static_cast<double>(frequency); };
     std::fprintf(stderr, "[schedule] no picture for %.0f ms: slot due in %.1f ms (shown at +%.1f), lead %.1f ms, slot %.2f ms, "
-                 "playing %d (generated %u, shown %u, reference %+.1f ms, t %.3f), waiting %d, k cap %u
-",
+                 "playing %d (generated %u, shown %u, reference %+.1f ms, t %.3f), waiting %d, k cap %u\n",
                  ms(now - interp_picture_qpc_), ms(schedule_.slot_due() - now), ms(schedule_.slot_shown() - now),
                  ms(schedule_.display_lead()), ms(schedule_.slot_period()), sequence.active ? 1 : 0, sequence.generated,
                  sequence.next, ms(sequence.frame_qpc - now), schedule_.slot_t(), schedule_.waiting() ? 1 : 0,
