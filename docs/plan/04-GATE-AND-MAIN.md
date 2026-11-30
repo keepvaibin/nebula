@@ -289,6 +289,29 @@ a fault that keeps coming back is found, not hidden. The same fault twice stays 
 started, a `continue_from` that did not pass, a disc not given, a full drive and a device that left are the same on every play
 and are played once. Before this, one such fault on the tablet left a landing not judged and the whole landing was played again.
 
+**The PC's pacing check: the median of three plays, with an early stop (mend M-050, the owner's yes of 11-30).** `pace/pc` runs
+`pace.py run --again`. A renderer whose first play has no FAIL row is done with that one play. A renderer whose first play has one
+is played twice more, and each row is judged on the median of the three: a row fails when it failed in two plays, or when it failed
+in one and fewer than two plays judged it and did not fail it (a play that could not measure a row does not outvote a failure of
+it). A row that failed in one play of three passes, so three different rows that each failed once pass. The row's value names what
+each play said (`median of 3 plays: FAIL, pass, pass`); the figures kept for `pace-history.tsv` are each the middle of the three; a
+quarantined row's pass is the median's too, and a quarantined row's failure starts no further play. A play the busy machine kept
+away, or one that wrote no run, leaves the renderer without a run (`env` or `tool`, never a pass), unless two plays already fail one
+row. The three plays stay in the run folder (`pace-pc/first`, `second`, `third`). `pace/pc` plays alone on the PC: after every
+lane that builds or starts the game on the PC has ended and the Android build is over, and before `measure/step/pc`; the tablet's
+lane, which the PC drives over adb, may still play its part on the tablet. Before this a failed first play was played once more and
+the second play alone decided. Self-test: `tools/gate/tests/pace_test.py`; the planted faults: recipes 10 and
+10c of `docs/plan/native/TOOL-MEND-PLANTS.md`.
+
+**Only what the check attributes to the game refuses (the same mend, the owner's yes of 11-30).** A missed refresh whose present
+call had returned in time is the system's (the game's own count, `missed_system`): it was reported and refused nothing before too.
+The game attributes nothing else, so what such a miss moves is attributed by its window (`pace.system_share`, the PC alone): in a
+ten-second window whose missed refreshes are all the system's, up to two jumps (into the late picture and back) and one doubled
+picture for each of them are the system's. The rows `even pictures`, `jumps` and the two loads rows count without them and say them
+(`4 (4 the system's)`). A window with a miss of the game's, or with no miss, gives the system nothing, and a count above the share
+stays the game's; so a late frame of the game's own is refused, also beside the system's. `pace/tablet`'s rows are as before, and so
+are the PC's other rows. Self-test: `tools/gate/tests/pace_test.py` (`system_cases`).
+
 **Check against main.** A test that is still `fail` after its second run is run alone on main's build, but only when its
 own definition (its test folder, or for a generated tour the files that write it) is the same on `origin/main` and in the tree
 under test; otherwise the check is skipped, with a line saying so, and the test stays `fail`. Main's build is kept by the
@@ -984,8 +1007,9 @@ M-011, M-012, M-013). The rule is in `tools/gate/quarantine.py` and is the same 
   counters file that cannot be written is one line in `tool-faults.tsv` and changes nothing about the landing.
   A run that judges reads the counters as it starts; a dry run (the gate's own list of a run's checks and their needs) opens no
   counters file, so a tool's self-test that makes one does not reach the record in the gate's work folder.
-- **No second run.** A quarantined row's FAIL is no FAIL row, so `pace.py --again` plays nothing again for it, and a quarantined
-  check that failed is not run again.
+- **No second run.** A quarantined row's FAIL is no FAIL row, so `pace.py --again` starts no further play for it, and a
+  quarantined check that failed is not run again. In a renderer played three times for a live row, a quarantined row is judged on
+  the median like every row (section 9).
 - **A plant run.** `gate.py --live-row NAME` (repeated for each name; `pace.py run` and `digest` take the same option, and the gate
   hands its own on) makes the named row or check live in that run, whatever its count: a planted fault in a new row is then
   refused on the plant branch, and the counters are not touched because nothing moved. The plant of the step or mend that adds a row

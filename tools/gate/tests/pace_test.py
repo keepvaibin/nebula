@@ -1,7 +1,8 @@
 """pace_test.py: tools/gate/pace.py on run logs whose verdicts are known: the windows it uses, how it combines them,
 each 4.3 verdict and each bar of brief AD (the game's misses, the jumps, the loads against main's readings), pass and FAIL;
 the [platform] lines of what the platform offers (G10.3: the header, and a device run's row when one is missing);
-the history it keeps; the gate's suite tests/pace/gate.json (G10.1); run's harness locks and quiet wait (a fake harness); and the
+the history it keeps; the gate's suite tests/pace/gate.json (G10.1); run's harness locks and quiet wait (a fake harness); a
+renderer whose first play failed judged on three plays, each row on the median (the owner's yes of 11-30); and the
 measurement lock (mend M-045): its holder named by process, a killed run's lock taken over, a living or a hand holder kept."""
 import contextlib
 import io
@@ -100,6 +101,191 @@ def lock_cases(check):
             if text is not None:
                 holder.write_text(text + "\n", encoding="utf-8")
             check(taken("pace.py other")[0] == pace.LOCK_HELD and lock.is_dir(), "a lock that names no process holds: %r" % text)
+
+
+ZERO = "extension: harness: frame 0 is game frame 900"
+CLEAN = (line(), ZERO, line(), line(), line())
+STUTTER = (line(), ZERO, line(), line(missed=4, jumps=16, jump_max=12510.0), line())
+
+
+def played(check, root, name, plays, quiet_answers=()):
+    """pace.run with --again on gate.json with a fake harness. `plays`: {renderer: [what each of its plays writes]}, each the run's
+    log lines, or None for a play that writes no run (the harness's exit 1); the last entry is every later play's, and a renderer
+    not named plays clean. Returns (exit, the renderers played in order, {renderer: {row: verdict}}, WORK)."""
+    work = root / name
+    commands = []
+
+    def harness(command, env=None, check=False):
+        folder = pathlib.Path(command[command.index("--work") + 1])
+        renderer = folder.name
+        n = commands.count(renderer)
+        commands.append(renderer)
+        script = plays.get(renderer) or [CLEAN]
+        lines = script[min(n, len(script) - 1)]
+        if lines is None:
+            return types.SimpleNamespace(returncode=1)
+        run_folder = folder / "runs" / "match-30" / "pace-match-30" / renderer
+        run_folder.mkdir(parents=True)
+        (run_folder / "run.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (run_folder / "test.json").write_text(json.dumps({"settings": ["GALAXY_MAX_FPS=0", "GALAXY_VSYNC_INTERVAL=1"]}),
+                                              encoding="utf-8")
+        return types.SimpleNamespace(returncode=0)
+
+    saved = (pace.subprocess, pace.machine_quiet)
+    answers = iter(quiet_answers)
+    try:
+        pace.subprocess = types.SimpleNamespace(run=harness)
+        pace.machine_quiet = lambda minutes: next(answers, (True, ""))
+        suite = pathlib.Path(__file__).resolve().parents[3] / "tests" / "pace" / "gate.json"
+        args = types.SimpleNamespace(bin="B", work=str(work), suite=str(suite), renderers="d3d12,vulkan", device="", apk="",
+                                     diagnostics="", paks="", lock=str(root / "measure.lock"), lock_wait=0.0, quiet_minutes=30.0,
+                                     history="", again=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = pace.run(args)
+    finally:
+        pace.subprocess, pace.machine_quiet = saved
+    runs = json.loads((work / "pace.json").read_text(encoding="utf-8"))
+    rows = {r["renderer"]: {m: (r.get("quarantine") or {}).get(m, {}).get("verdict", v) for m, _, _, v in r["rows"]} for r in runs}
+    check(len(runs) == len(rows), "%s: one run for each renderer in pace.json" % name)
+    return code, commands, rows, work
+
+
+def median_cases(check):
+    """The owner's yes of 11-30 to the planner's rule: pace/pc is judged on the middle of three plays, with an early stop. A first
+    play that passes is the only one; a renderer whose first play fails is played twice more and each row takes the median of the
+    three. The planted faults: a stutter in every play is refused; a stutter in one play of three passes."""
+    def json_of(work, name):
+        return json.loads((work / name).read_text(encoding="utf-8"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        code, commands, rows, work = played(check, root, "clean", {})
+        check(code == 0 and commands == ["d3d12", "vulkan"], "a passing first play adds no play: exit %d, %s" % (code, commands))
+        check(not any((work / f).exists() for f in ("first", "second", "third")), "and keeps no play folder")
+        code, commands, rows, _ = played(check, root, "every", {"d3d12": [STUTTER]})
+        check(code == 1 and commands == ["d3d12"] * 3 + ["vulkan"] and rows.get("d3d12", {}).get("jumps") == "FAIL"
+              and rows.get("d3d12", {}).get("even pictures") == "FAIL" and rows["vulkan"]["jumps"] == "pass",
+              "a stutter in every play is refused after three plays: exit %d, %s, %s" % (code, commands, rows))
+        code, commands, rows, work = played(check, root, "one", {"d3d12": [STUTTER, CLEAN, CLEAN]})
+        check(code == 0 and commands == ["d3d12"] * 3 + ["vulkan"] and rows.get("d3d12", {}).get("jumps") == "pass"
+              and rows.get("d3d12", {}).get("even pictures") == "pass", "a stutter in one play of three passes: exit %d, %s, %s" % (
+                  code, commands, rows.get("d3d12")))
+        value = [v for r in json_of(work, "pace.json") if r["renderer"] == "d3d12" for m, v, _, _ in r["rows"] if m == "jumps"]
+        check(value and "median of 3 plays: FAIL, pass, pass" in value[0], "the row says what each play said: %s" % value)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            digested = pace.digest(work)
+        check(digested == 0 and "play 1 of 3" in said.getvalue() and "jumps 16" in said.getvalue(),
+              "digest of the saved folder judges the same and names the play that failed: %d %r" % (digested, said.getvalue()[-400:]))
+        for at in ((0, 1), (0, 2)):
+            script = [STUTTER if n in at else CLEAN for n in range(3)]
+            code, commands, rows, _ = played(check, root, "two-%d%d" % at, {"vulkan": script})
+            check(code == 1 and commands == ["d3d12"] + ["vulkan"] * 3 and rows.get("vulkan", {}).get("jumps") == "FAIL",
+                  "a stutter in plays %s of three is refused: exit %d, %s" % (at, code, rows.get("vulkan")))
+        # Each row takes its own median: three different rows, each failing in one play, pass.
+        code, _, rows, _ = played(check, root, "each-once", {"d3d12": [
+            (line(), ZERO, line(), line(jumps=3, jump_max=4000.0), line()),
+            (line(), ZERO, line(), line(missed=1), line()),
+            (line(), ZERO, line(), line(longest=25000.0), line())]})
+        check(code == 0 and [rows.get("d3d12", {}).get(m) for m in ("jumps", "even pictures", "long step")] == ["pass"] * 3,
+              "three rows that each fail once pass: exit %d, %s" % (code, rows.get("d3d12")))
+        # A play that could not judge a row does not outvote a failure: the row needs two plays that judged it and did not fail it.
+        unmeasured = (line(), ZERO, old_line(), old_line(), old_line())
+        code, _, rows, _ = played(check, root, "unmeasured", {"d3d12": [STUTTER, unmeasured, CLEAN]})
+        check(code == 1 and rows.get("d3d12", {}).get("jumps") == "FAIL",
+              "a failed row, one play that could not judge it and one pass: refused: exit %d, %s" % (code, rows.get("d3d12")))
+        # A first play with no measured window, then two good ones: the median passes. Two with none: refused.
+        code, _, rows, _ = played(check, root, "no-window", {"d3d12": [(ZERO,), CLEAN, CLEAN]})
+        check(code == 0 and rows.get("d3d12", {}).get("jumps") == "pass" and rows.get("d3d12", {}).get("all") == "pass",
+              "one play of three with no window passes: exit %d, %s" % (code, rows.get("d3d12")))
+        code, _, rows, _ = played(check, root, "no-windows", {"d3d12": [(ZERO,), CLEAN, (ZERO,)]})
+        check(code == 1 and rows.get("d3d12", {}).get("all") == "FAIL",
+              "two plays of three with no window are refused: exit %d, %s" % (code, rows.get("d3d12")))
+        # A play the busy machine kept away, or one that wrote no run: three are needed, unless two already fail one row.
+        busy = (False, "still busy after 30 minutes: Nebula.exe (pid 9)")
+        code, _, rows, work = played(check, root, "busy-third", {"d3d12": [STUTTER, CLEAN]}, [(True, ""), (True, ""), busy])
+        said = json_of(work, "pace-run.json")
+        check(code == pace.NOT_QUIET and "d3d12" not in rows and "d3d12" in said["not_quiet"],
+              "a third play the busy machine kept away: not judged: exit %d, %s, %s" % (code, list(rows), said))
+        code, _, rows, _ = played(check, root, "busy-decided", {"d3d12": [STUTTER, STUTTER]}, [(True, ""), (True, ""), busy])
+        check(code == 1 and rows.get("d3d12", {}).get("jumps") == "FAIL",
+              "two plays that fail a row decide it though the third was not played: exit %d, %s" % (code, rows.get("d3d12")))
+        for name, script in (("no-second", [STUTTER, None, CLEAN]), ("no-third", [STUTTER, CLEAN, None])):
+            code, commands, rows, work = played(check, root, name, {"d3d12": script})
+            said = json_of(work, "pace-run.json")
+            check(code == 1 and "d3d12" not in rows and said["harness_exit"]["d3d12"] == 1 and commands.count("d3d12") == 3,
+                  "%s: a play with no run is no pass: exit %d, %s, %s, %s" % (name, code, list(rows), said, commands))
+        # The history keeps the middle load figures of the three plays: one play's outlier does not widen the loads row's bound.
+        loads = lambda n: (line(missed=n), ZERO, line(), line(), line())
+        stuttering = (line(missed=90), ZERO, line(), line(jumps=3, jump_max=4000.0), line())
+        code, _, _, work = played(check, root, "history", {"d3d12": [stuttering, loads(5), loads(7)]})
+        history = root / "history.tsv"
+        with contextlib.redirect_stdout(io.StringIO()):
+            pace.keep(work, str(history), "abcdef0123456")
+        kept = {k: [r["load_missed"] for r in v] for k, v in pace.read_history(str(history)).items()}
+        check(code == 0 and kept.get("pace-match-30/d3d12") == [7.0], "the median play's loads are kept: exit %d, %s" % (code, kept))
+        # A quarantined row passes or fails on the median too (its pass is what quarantine.keep counts).
+        said = {r["renderer"]: r["quarantine"].get(pace.HELD_LOADS_ROW, {}).get("verdict") for r in json_of(work, "pace.json")}
+        check(said == {"d3d12": "FAIL", "vulkan": "pass"}, "the quarantined loads row, failed in three plays, stays failed: %s" % said)
+        # A work folder used again holds no play of the run before.
+        played(check, root, "used-again", {"d3d12": [STUTTER]})
+        for renderer in ("d3d12", "vulkan"):
+            shutil.rmtree(root / "used-again" / renderer, ignore_errors=True)
+        code, _, rows, work = played(check, root, "used-again", {})
+        check(code == 0 and rows.get("d3d12", {}).get("jumps") == "pass" and not (work / "third" / "d3d12").exists(),
+              "the plays of an earlier run in the folder are removed: exit %d, %s" % (code, rows.get("d3d12")))
+
+
+def system_cases(check):
+    """The owner's yes of 11-30: pace/pc refuses only what the check attributes to the game. In a window whose missed refreshes are
+    all the system's, up to two jumps and one doubled picture for each are the system's too: reported, never refusing. The planted
+    fault: a late frame of the game's own (its present called late) is refused, alone and beside the system's."""
+    def window(system=0, ours=0, jumps=0, doubled=0):
+        said = line(missed=system + ours, system=system, jumps=jumps, jump_max=12502.6 if jumps else 120.0)
+        return said.replace(" doubled=0 ", " doubled=%d " % doubled)
+
+    settings = ["GALAXY_MAX_FPS=0", "GALAXY_VSYNC_INTERVAL=1"]
+    cases = {
+        "system": [window(system=4, jumps=4, doubled=1), window()],     # the window of G7.5b's refused play of 11-30
+        "system-most": [window(system=4, jumps=8, doubled=4)],
+        "ours": [window(ours=1, jumps=2)],                              # the planted late frame
+        "ours-quiet": [window(ours=1)],
+        "ours-beside": [window(system=4, ours=1, jumps=6)],             # in one window with the system's
+        "ours-after": [window(system=4, jumps=6), window(ours=1, jumps=2)],
+        "over-jumps": [window(system=1, jumps=3)],
+        "over-doubled": [window(system=1, jumps=2, doubled=2)],
+        "no-miss": [window(jumps=1)],
+        "no-miss-doubled": [window(doubled=1)],
+        "elsewhere": [window(system=4), window(jumps=2)],               # the system's miss in another window excuses nothing
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp)
+        for name, windows in cases.items():
+            write_run(work, name, [line(), ZERO, line()] + windows, settings)
+        with contextlib.redirect_stdout(io.StringIO()):
+            pace.digest(work)
+        v = verdicts(work)
+        got = {name: (v[name]["even pictures"], v[name]["jumps"]) for name in cases}
+        want = {"system": ("pass", "pass"), "system-most": ("pass", "pass"), "ours": ("FAIL", "FAIL"),
+                "ours-quiet": ("FAIL", "pass"), "ours-beside": ("FAIL", "FAIL"), "ours-after": ("FAIL", "FAIL"),
+                "over-jumps": ("pass", "FAIL"), "over-doubled": ("FAIL", "pass"), "no-miss": ("pass", "FAIL"),
+                "no-miss-doubled": ("FAIL", "pass"), "elsewhere": ("pass", "FAIL")}
+        for name in cases:
+            check(got[name] == want[name], "%s (even pictures, jumps): %s, wanted %s" % (name, got[name], want[name]))
+        said = {r["run"].split("\\")[0].split("/")[0]: {m: value for m, value, _, _ in r["rows"]}
+                for r in json.loads((work / "pace.json").read_text(encoding="utf-8"))}
+        check("4 missed (4 the system's), 1 doubled (1 the system's)" in said["system"]["even pictures"]
+              and said["system"]["jumps"].startswith("4 (4 the system's), largest change 12.50 ms"),
+              "the system's are reported: %s | %s" % (said["system"]["even pictures"], said["system"]["jumps"]))
+        check(said["ours-after"]["jumps"].startswith("8 (6 the system's)"), "and counted apart: %s" % said["ours-after"]["jumps"])
+        # The load windows' jumps the same way: the system's are not counted against main's readings, and are said.
+        loads = pace.load_value(pace.windows_of(window(system=4, jumps=6) + "\n" + ZERO + "\n" + line() + "\n", from_start=True)[:1])
+        check(loads[:2] == (0, 0) and "6 more jumps the system's" in loads[2], "the loads' system jumps: %s" % (loads,))
+        loads = pace.load_value(pace.windows_of(window(ours=1, jumps=2) + "\n" + ZERO + "\n" + line() + "\n", from_start=True)[:1])
+        check(loads[:2] == (1, 2), "a late frame of the game's in a load window counts: %s" % (loads,))
+        # A device run keeps every jump: pace/tablet's rows are not changed.
+        device = pace.windows_of(window(system=4, jumps=6) + "\n", from_start=True)
+        check(pace.load_figures(device, True) == (0, 6), "a device's load jumps: %s" % (pace.load_figures(device, True),))
 
 
 def main():
@@ -505,8 +691,10 @@ def main():
             pace.subprocess = fake_harness(commands, failing=("vulkan",))
             code = pace.run(run_args(work, again=True))
             locks = [c[c.index("--lock") + 1] if "--lock" in c else None for c in commands]
-            check(code == 0 and len(commands) == 3, "d3d12 once, vulkan twice (a FAIL, played again): exit %d, %d runs" % (code, len(commands)))
-            check(locks == [str(work / "harness-d3d12.lock"), str(work / "harness-vulkan.lock"), str(work / "harness-vulkan-again.lock")],
+            check(code == 0 and len(commands) == 4, "d3d12 once, vulkan three times (a FAIL, played twice more): exit %d, %d runs" % (
+                code, len(commands)))
+            check(locks == [str(work / "harness-d3d12.lock"), str(work / "harness-vulkan.lock"), str(work / "harness-vulkan-again.lock"),
+                            str(work / "harness-vulkan-again2.lock")],
                   "each run has its own harness lock in WORK: %s" % locks)
             check(not pathlib.Path(tmp, "measure.lock").exists(), "the measurement lock is given back")
 
@@ -621,6 +809,8 @@ def main():
           "no present times: not measured")
 
     lock_cases(check)
+    median_cases(check)
+    system_cases(check)
 
     if failures:
         print("pace_test.py: FAILED:\n  " + "\n  ".join(failures))
