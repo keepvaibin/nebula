@@ -1,18 +1,23 @@
 """pace_test.py: tools/gate/pace.py on run logs whose verdicts are known: the windows it uses, how it combines them,
 each 4.3 verdict and each bar of brief AD (the game's misses, the jumps, the loads against main's readings), pass and FAIL;
 the [platform] lines of what the platform offers (G10.3: the header, and a device run's row when one is missing);
-the history it keeps; the gate's suite tests/pace/gate.json (G10.1); and run's harness locks and quiet wait (a fake harness)."""
+the history it keeps; the gate's suite tests/pace/gate.json (G10.1); run's harness locks and quiet wait (a fake harness); and the
+measurement lock (mend M-045): its holder named by process, a killed run's lock taken over, a living or a hand holder kept."""
 import contextlib
 import io
 import json
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import pace  # noqa: E402
+import lockholder  # noqa: E402
 
 LINE = ("[pace] seconds=9.983333 steps=600 steps_per_second=60.0000 pictures={pictures} displayed={displayed} "
         "generated={generated} refresh_ms={refresh} on_time={on_time} missed={missed} doubled=0 "
@@ -49,6 +54,52 @@ def judged(work):
     """verdicts, with a quarantined row's own verdict (what it would have said live) in place of its report-only verdict."""
     return {r["run"].split("\\")[0].split("/")[0]: {m: (r.get("quarantine") or {}).get(m, {}).get("verdict", v) for m, _, _, v in r["rows"]}
             for r in json.loads((work / "pace.json").read_text(encoding="utf-8"))}
+
+
+def lock_cases(check):
+    """measure.lock (mend M-045): pace.py's holder line names its process, a lock whose holder ended is taken over, and one held by
+    a living process or by hand is not. The planted fault: a pace.py that was killed while it held the lock."""
+    gate_dir = pathlib.Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        lock = pathlib.Path(tmp) / "measure.lock"
+        holder = lock / "holder.txt"
+
+        def taken(who):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+                    pace.take_lock(lock, who)
+            except SystemExit as stop:
+                return stop.code, ""
+            return 0, said.getvalue()
+        code, _ = taken("pace.py here")
+        pid, since = lockholder.parse(holder.read_text(encoding="utf-8"))
+        check(code == 0 and pid == os.getpid() and holder.read_text(encoding="utf-8").startswith("pace.py here "),
+              "the holder line names this process: %r" % holder.read_text(encoding="utf-8"))
+        check(os.name != "nt" or since == lockholder.process_started(os.getpid()), "and when it started: %s" % since)
+        check(taken("pace.py second")[0] == pace.LOCK_HELD, "a lock a living process holds is not taken")
+        shutil.rmtree(lock)
+        # The planted fault: a pace.py killed while it holds the lock.
+        program = ("import sys, time; sys.path.insert(0, %r); import pace; pace.take_lock(%r, 'pace.py killed'); "
+                   "print('held', flush=True); time.sleep(120)" % (str(gate_dir), str(lock)))
+        child = subprocess.Popen([sys.executable, "-X", "utf8", "-I", "-c", program], stdout=subprocess.PIPE, text=True)
+        try:
+            check(child.stdout.readline().strip() == "held" and taken("pace.py beside")[0] == pace.LOCK_HELD,
+                  "the other process holds it while it runs")
+        finally:
+            child.kill()
+            child.wait()
+        left = holder.read_text(encoding="utf-8") if holder.exists() else ""
+        code, said = taken("pace.py after")     # `child` still holds the ended process's handle: its number is not given away
+        check(code == 0 and "pace.py after" in holder.read_text(encoding="utf-8") and "taken over" in said and str(child.pid) in left,
+              "a killed run's lock is taken over (left %r, exit %s, said %r)" % (left, code, said))
+        child.stdout.close()
+        # A line with no pid is a lock taken by hand; a folder with no holder line yet is another's that is being taken.
+        for text in ("pace.py D:/work/plant 2026-11-30 04:08:33", None):
+            shutil.rmtree(lock, ignore_errors=True)
+            lock.mkdir()
+            if text is not None:
+                holder.write_text(text + "\n", encoding="utf-8")
+            check(taken("pace.py other")[0] == pace.LOCK_HELD and lock.is_dir(), "a lock that names no process holds: %r" % text)
 
 
 def main():
@@ -568,6 +619,8 @@ def main():
           "a picture held 1.2 s, in the boot's window too, refuses")
     check(pace.interval_max_of("[present-timing] 1 frames: 0 late") is None and pace.stall_row(None)[3].startswith("not measured"),
           "no present times: not measured")
+
+    lock_cases(check)
 
     if failures:
         print("pace_test.py: FAILED:\n  " + "\n  ".join(failures))
