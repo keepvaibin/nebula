@@ -86,6 +86,16 @@ class Beside(unittest.TestCase):
         self.assertFalse(self.run_part(lambda ready: (True, "bins"), data=False))
         self.assertFalse(self.g.early_android.thread.is_alive())
 
+    def test_a_self_test_never_starts_the_real_builder(self):
+        # A self-test that plays the run's checks as fakes once built a real Android app beside them (seen on Icarus, 11-29).
+        with mock.patch.dict(gate.os.environ, {"NEBULA_SELF_TEST": "1"}):
+            self.assertFalse(gate.early_android_wanted(self.g))
+            with mock.patch.object(gate, "build_android", self.android):
+                self.assertTrue(gate.early_android_wanted(self.g))
+        with mock.patch.dict(gate.os.environ, {}, clear=False):
+            gate.os.environ.pop("NEBULA_SELF_TEST", None)
+            self.assertTrue(gate.early_android_wanted(self.g), "a real run starts it")
+
     def test_the_script_writes_the_mark(self):
         text = (HERE.parent / "build_windows.ps1").read_text(encoding="utf-8")
         for part in ("$HostToolsReady", "--target galaxy_native_spirv galaxy_utility_spirv"):
