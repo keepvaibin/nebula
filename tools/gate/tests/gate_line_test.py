@@ -54,6 +54,7 @@ Exit 0 when every case holds.
 """
 import contextlib
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -62,6 +63,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -785,26 +787,34 @@ class Screen(unittest.TestCase):
             g = self.gate_of(w)
             g.args.serial = False
             seen = []
+            order = itertools.count()          # the order things happened in, not the clock: a busy machine runs a thread late
+            tail_began, released = threading.Event(), {}
 
-            def lane(name, seconds, copies=1, tablet=False, part=""):
+            def lane(name, seconds, copies=1, tablet=False, part="", until_tail=False):
                 def run():
-                    seen.append(("start", name, time.time()))
+                    seen.append(("start", name, next(order)))
                     if name == "tablet":
                         time.sleep(0.1)
                         g.android_over.set()      # its build is over
-                    time.sleep(seconds)
+                    if until_tail:                # this lane ends only after the tail began; a tail that waited for it never does
+                        released[name] = tail_began.wait(60)
+                    else:
+                        time.sleep(seconds)
                     g.rows().append({"check": name, "state": "pass", "passed": True})
-                    seen.append(("end", name, time.time()))
+                    seen.append(("end", name, next(order)))
                 run.__name__, run.copies, run.part = name, copies, part
                 return run
-            tablet = lane("tablet", 1.2)
+            tablet = lane("tablet", 1.2, until_tail=True)
             tablet.part = "tablet"
 
             def tail():
-                seen.append(("start", "tail", time.time()))
+                seen.append(("start", "tail", next(order)))
+                tail_began.set()
                 g.rows().append({"check": "tail", "state": "pass", "passed": True})
-                seen.append(("end", "tail", time.time()))
-            g.lanes_with_tail([lane("a", 0.3), lane("b", 0.6), lane("self", 1.0, copies=0, part="self")], [tablet], tail, wait_for_cpu_lane=False)
+                seen.append(("end", "tail", next(order)))
+            g.lanes_with_tail([lane("a", 0.3), lane("b", 0.6), lane("self", 1.0, copies=0, part="self", until_tail=True)], [tablet], tail,
+                              wait_for_cpu_lane=False)
+            self.assertEqual(released, {"self": True, "tablet": True}, "the tail began while these two lanes ran")
             at = {(k, n): t for k, n, t in seen}
             self.assertGreaterEqual(at[("start", "tail")], at[("end", "b")], "after the PC's lanes")
             self.assertLess(at[("start", "tail")], at[("end", "self")], "not waiting for the lane that starts no game")
