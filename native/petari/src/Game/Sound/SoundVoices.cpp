@@ -25,7 +25,7 @@ namespace {
     const f32 cNoteGain = 0.18310547f;
     // Envelope and LFO steps of one tick.
     const f32 cLfoStep = 1.000890625f;
-    const f32 cEnvelopeStep = 1.5f;
+    const f32 cEnvelopeStep = Oscillator::cEnvelopeStep;
 
     void effectOsc(const Oscillator& rOsc, OscEffect* pEffect) {
         f32 value = rOsc.getValue();

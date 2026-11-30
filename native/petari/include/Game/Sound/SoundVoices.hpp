@@ -31,6 +31,20 @@ struct Oscillator {
     enum Target : u32 { TARGET_VOLUME, TARGET_PITCH, TARGET_PAN, TARGET_FXMIX, TARGET_DOLBY, TARGET_VIBRATO, TARGET_TREMOLO };
     enum State : s32 { STOP, RUN, HOLD, RELEASE, DIRECT_RELEASE };
 
+    // The envelope's time each audio tick (Voices::update).
+    static constexpr f32 cEnvelopeStep = 1.5f;
+
+    // The ticks a direct release of `directRelease` takes on an envelope of `rate` before the note stops: incCounter's sum, as
+    // it adds it.
+    static u32 directReleaseTicks(u16 directRelease, f32 rate) {
+        const f32 length = static_cast< f32 >(directRelease & 0x3FFF);
+        u32 ticks = 0;
+        for (f32 time = 0.0f; time < length; time += cEnvelopeStep * rate) {
+            ticks++;
+        }
+        return ticks;
+    }
+
     void initStart(const OscData* pData);
     void incCounter(f32 step);
     f32 getValue() const {

@@ -22,7 +22,7 @@ StreamSound::StreamSound(StreamManager* streamMgr_) {
     mMessageRoom = StreamPlayer::cInlineMessages;
     mPosted = 0;
     mLoaded = false;
-    mFinishBase = 0;
+    mHeader = {};
     mCanceled = false;
     mInitSerial = 0;
 }
@@ -110,6 +110,7 @@ bool StreamSound::prepareStream() {
     if (const char* pWhy = SoundDataCheck::stream(data, file.mLength)) {
         NEBULA_PANIC("%s (%u bytes)", pWhy, file.mLength);
     }
+    std::memcpy(&mHeader, data, sizeof(mHeader));
     SoundCommand& rCommand = next(SOUND_STREAM_PREPARE);
     rCommand.payload< const u8* >() = data;
     rCommand.mValue = (u32)getID();
@@ -119,7 +120,12 @@ bool StreamSound::prepareStream() {
 }
 
 bool StreamSound::finished() const {
-    return mCanceled || static_cast< u32 >(mStream->mFinishes) != mFinishBase;
+    return mCanceled || mClock.ended();
+}
+
+u32 StreamSound::stopSteps() {
+    return StreamClock::stepsOfTicks(Oscillator::directReleaseTicks(StreamPlayer::cStopRelease, StreamPlayer::envelopeRate()),
+                                     SoundEngine::cTicksPerSecond);
 }
 
 bool StreamSound::isPaused() const {
@@ -200,7 +206,7 @@ void StreamSound::prepare_() {
 void StreamSound::prepare_startStream_() {
     nextMessage(SOUND_STREAM_START);
     send();
-    mFinishBase = mStream->mFinishes;
+    mClock.start(mHeader.rate, mHeader.loop != 0, mHeader.loop_end);
     mCanceled = false;
     mIsPaused = false;
     mPrepareState = 4;
@@ -234,6 +240,8 @@ void StreamSound::managerMixOut_(const SoundParams& inParams, SoundActivity acti
         sendChannel(static_cast< u32 >(i), channel, mixParams->mPitch);
     }
 
+    // A stream started before this step plays it on the step clock (the step it starts on is its place 0).
+    const bool started = mPrepareState == 4;
     prepare_();
 
     if (mPrepareState == 4) {
@@ -243,6 +251,9 @@ void StreamSound::managerMixOut_(const SoundParams& inParams, SoundActivity acti
             rCommand.mArg = isPaused ? 1 : 0;
             send();
             mIsPaused = isPaused;
+        }
+        if (started && !mIsPaused) {
+            mClock.step(mixParams->mPitch);
         }
     }
 }
@@ -279,10 +290,18 @@ bool StreamSound::tryDie_() {
     case 4: {
         mPrepareState = 6;
         SoundCommand& rCommand = nextMessage(SOUND_STREAM_STOP);
-        rCommand.mArg = 10;
+        rCommand.mArg = StreamPlayer::cStopRelease;
         send();
+        mClock.stop(stopSteps());
         break;
     }
+    case 6:
+        mClock.stopStep();
+        if (finished()) {
+            dieStream_();
+            return true;
+        }
+        break;
     }
 
     return false;
