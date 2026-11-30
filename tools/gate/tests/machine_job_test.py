@@ -366,9 +366,10 @@ class JobTests(unittest.TestCase):
         gone = "C:/Temp/self-removed-with-its-test"
         # The planted case: a self-test's environment, the real program, no server answering.
         env = {"NEBULA_SELF_TEST": "1", "TEMP": gone, "TMP": gone}
-        self.assertTrue(machine.ensure_sccache_server(machine.SCCACHE_PROGRAM, lambda s: None, exists=lambda p: True,
-                                                      up=lambda: False, popen=popen, wait=lambda s: None, env=env))
+        said = machine.ensure_sccache_server(machine.SCCACHE_PROGRAM, lambda s: None, exists=lambda p: True,
+                                             up=lambda: False, popen=popen, wait=lambda s: None, env=env)
         self.assertEqual(started, [], "a self-test started the shared server")
+        self.assertTrue(said)
         self.assertFalse(machine._SCCACHE_READY[0], "no server is taken for ready")
         # A start by the gate: the server's temporary folder is the lasting one, not the caller's.
         state = {"up": False}
