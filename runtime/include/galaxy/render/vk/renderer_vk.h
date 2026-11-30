@@ -21,6 +21,7 @@
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/frame_schedule.h"
+#include "galaxy/render/present_reports.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/scene_view.h"
@@ -777,6 +778,10 @@ private:
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     Swapchain swapchain_;
     bool swapchain_dirty_ = false;
+    // Present timing's reports judged (G10.14c, present_reports.h): once refused, no swap chain of the run is made with it.
+    PresentReportsCheck present_check_;
+    bool present_timing_refused_ = false;
+    void refuse_present_timing();
     // The window's size as its last resize message said (follow_window_and_resize; 0 before any): a surface that reports no
     // size (Wayland) is made at it (swapchain_extent.h). Render thread only.
     std::uint32_t window_width_ = 0u;

@@ -173,6 +173,8 @@ galaxy_test(galaxy_discord_presence_tests SOURCES ${rt}/discord_presence_tests.c
 galaxy_test(galaxy_frame_interpolation_tests SOURCES ${render_src}/frame_interpolation_tests.cpp
     ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
 galaxy_test(galaxy_present_slots_tests SOURCES ${render_src}/present_slots_tests.cpp ${render_src}/present_slots.cpp)
+# Which display reports pace a swap chain, present timing's judged (G10.14c, galaxy/render/present_reports.h, header only).
+galaxy_test(galaxy_present_reports_tests SOURCES ${render_src}/present_reports_tests.cpp)
 # The platform overlay over the picture (G10.12, galaxy/render/touch_overlay.h, header only).
 galaxy_test(galaxy_touch_overlay_tests SOURCES ${render_src}/touch_overlay_tests.cpp)
 # When each picture between two game frames is shown, on simulated displays (I-016).
