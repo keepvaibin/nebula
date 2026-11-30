@@ -83,7 +83,7 @@ The earlier order put four things in places that would have forced work to be do
    G6.8 at 140). It does not go into a second beta: the owner (11-22): "just beta 1 so far", no second beta is
    planned.
 6. **Android pacing perfected (G10) stands directly after the surround steps, before G1.** The owner (11-25: "I will not accept 3 instead of two and just 99.8%") wants
-   the tablet's pacing perfected now, on weak devices too, ahead of other writing. G10 (eighteen steps, places 37 to 54) needs only G2.5, which has landed: it is its own
+   the tablet's pacing perfected now, on weak devices too, ahead of other writing. G10 (twenty-one steps, places 37 to 53 and, since 11-30, the board's end group at 162 to 165) needs only G2.5, which has landed: it is its own
    package because G2's file order would make it wait for G2.6 to G2.9, and G2.8 needs 55 renderer steps. Its first step puts the pacing measures into the gate and its
    second makes the platform's own account of every late picture the measure, so each later step is judged by named causes, not by the game's own figure.
 
@@ -238,12 +238,12 @@ N-1084, P-034, P-042, P-078, P-163, P-274, P-311 to P-318, P-019, P-281, P-363, 
 - For a player: even frame pacing at every refresh rate, less delay between a step and its picture, one governor
   that lowers resolution before it drops pictures, a pointer that moves at the display's rate.
 - Design: FRAME-MODEL 2.16, nine landings. Landings 1 to 5 (the tablet's pacing, orders 23 to 34; landing 3 is eight steps since 11-24) stand directly
-  after R1 and R2, before G1 and the surround steps; landings 6 and 7 stand at 56 and 57, after G1 (G10, places 37 to 54, is the Android pacing package that stands between G6.7 and G1). Landing 8 comes
+  after R1 and R2, before G1 and the surround steps; landings 6 and 7 stand at 56 and 57, after G1 (G10, places 37 to 53 and 162 to 165, is the Android pacing package that stands between G6.7 and G1, with its last four steps at the board's end). Landing 8 comes
   with R5 and R7 landing 2. Landing 9 (the default stays 60, the owner 11-22; the settings show only where they act)
   is the last, after the measures hold.
 
 **G10 Android pacing perfected.** Rows: P-334, P-335 (the tablet's timeline events and its refresh reading; both closed at G10.2).
-- Eighteen steps at places 37 to 54, after G6.7 and before G1: the pacing measures in the gate (G10.1), FrameTimeline and SurfaceFlinger
+- Twenty-one steps at places 37 to 53, after G6.7 and before G1, and since 11-30 at 162 to 165 before Z.1 (G10.15, G10.16, G10.10, G10.14b): the pacing measures in the gate (G10.1), FrameTimeline and SurfaceFlinger
   attribution with a baseline report (G10.2), the first trace, row 1's method and the stored baseline, measured on the tablet (G10.2m), what the platform offers, logged (G10.3), the performance hint's target by A/B (G10.4), G10.3's tablet proofs, the classification of the late share, the baseline rows and the A/B itself, measured on the tablet (G10.4m),
   the depth rule from ready time (G10.5), an arbiter that acts before a miss (G10.6), image count and queue bound where buffer stuffing
   shows (G10.7), the frame-rate vote at 60 Hz (G10.8), Game Mode and sustained performance (G10.9), the one tablet session for G10.5 to G10.9 that traces the display stall to a named cause (G10.5m), the GPU's cost on the tablet cut, the scene's depth stored only where read (G10.11), the game and the touch controls in one layer on Android, with fewer jumps at 120 Hz (G10.12, narrowed on 11-29), the first start's settings from a measured probe with dynamic resolution on and two refreshes at 60 Hz after a stage load (G10.14, added 11-29; the after-load bar moved to it from G10.11), the stage load off the frame step with its files read ahead (G10.13, split out of G3.7 on 11-29), the frame's two full-screen copies cut and no jumps at 120 Hz with the first miss of each stuffing chain given a cause (G10.16, added 11-29; the 120 Hz bar moved to it from G10.12), the acceptance matrix (G10.10) and, at the end of the board since 11-29, Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops (G10.15, split out of G10.11 on 11-29).
