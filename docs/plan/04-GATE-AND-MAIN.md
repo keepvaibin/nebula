@@ -524,7 +524,8 @@ switch, the writers that read it, the list's header, the walk, the render thread
 and `tools/gate/both_paths.py`), or that names the group `paths`, also plays the 12 quick stops on the three renderers with the
 plan line `paths both` (`paths/d3d12`, `paths/vulkan`, `paths/d3d11`; the tour `tour-paths` in the run's folder). At each picture the
 game writes two lists only for pictures before the frame's own, from the same state: every group on the old path, and every group
-on the new path; the render thread walks each into its picture (`<picture>.old.png`, `<picture>.new.png`) and lets it go, and the
+on the new path (`--paths-groups`, comma-separated: a group landing names its own group, so a difference names it); the render
+thread walks each into its picture (`<picture>.old.png`, `<picture>.new.png`) and lets it go, and the
 frame's own list is kept as before. The check (`both_paths.py`) fails a test whose two pictures differ by more than 1 in a channel
 of any pixel, as `tools/verify/compare_snapshots.py` compares two renderers, naming the stop, the picture, the renderer and the groups,
 with the difference (times 16) kept as `<picture>.paths-difference.png`; a picture without its pair fails too. The step hashes are held
