@@ -1057,8 +1057,9 @@ bool RendererVk::create_swapchain() {
     // absolute time, each picture asks the refresh it was drawn for (G2.3.2).
     VkPresentStageFlagsEXT timing_stage = 0;
     bool at_time = false;
-    // Not after this run refused its reports (G10.14c, present_reports.h): display timing or none takes over.
-    if (!fsr && context.present_timing() && !present_timing_refused_) {
+    // Made so also after this run refused its reports (G10.14c, present_reports.h): its present ids and present wait 2
+    // still hold each frame to the last one shown (a device with no present wait of its own), only its times go.
+    if (!fsr && context.present_timing()) {
         VkPhysicalDeviceSurfaceInfo2KHR surface_info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
         surface_info.surface = surface_;
         VkPresentTimingSurfaceCapabilitiesEXT timing_caps{VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
@@ -1138,6 +1139,7 @@ bool RendererVk::create_swapchain() {
     swapchain_.timing_properties_counter = ~std::uint64_t{0};
     swapchain_.timing_outstanding = 0u;
     present_check_.reset();
+    untimed_presents_ = 0u;
     if (swapchain_.ids2) {
         // The results' queue, and the time domain that is the runtime's own clock.
         (void)vkSetSwapchainPresentTimingQueueSizeEXT(device, handle, 32u);
@@ -1180,6 +1182,9 @@ bool RendererVk::create_swapchain() {
             }
         }
     }
+    if (present_timing_refused_) {
+        swapchain_.timed = false;  // its times refused for the run (G10.14c)
+    }
     swapchain_.ask_time = swapchain_.timed && at_time;
     display_model_.reset();  // a new swap chain's hold is learnt again
     swapchain_.hdr_asked = hdr_asked;
@@ -1200,6 +1205,7 @@ bool RendererVk::create_swapchain() {
                             : (swapchain_.local_clock ? "present timing, first pixel out, its clock calibrated"
                                                       : "present timing, first pixel out"))
                  : context.display_timing() ? "display timing"
+                 : present_timing_refused_  ? "none (present timing refused; its present ids kept for present wait)"
                  : swapchain_.ids2          ? ("none (present timing's clocks " + time_domains + " not usable)").c_str()
                                             : "none");
     // The loader's own counts for the surface beside what was asked and made (G10.3): its minimum is the floor of the queue a
@@ -2542,6 +2548,18 @@ void RendererVk::present_swapchain_image() {
         info.pNext = &present_times;
     } else {
         present_timing_.slots.reset();
+        // Why display timing times no present (G10.14c), once a swap chain after two seconds of them (the host's grids can
+        // come late at a start).
+        if (timed && ++untimed_presents_ == 120u) {
+            std::int64_t grid_at = 0, grid_period = 0, slot = 0, frame_period = 0, frame_vsync = 0, frame_now = 0;
+            const bool vblanks = vblank_grid(grid_at, grid_period);
+            const bool frames = host_window::present_grid(slot, frame_period, frame_vsync, frame_now);
+            std::fprintf(stderr,
+                         "[vulkan] display timing times no present: picture moment %s, vblank grid %s (%.2f ms), frame grid %s "
+                         "(%.2f ms); present step %.2f ms\n",
+                         moment != 0 ? "given" : "none", vblanks ? "known" : "none", static_cast<double>(galaxy::qpc_to_ns(grid_period)) / 1e6,
+                         frames ? "known" : "none", static_cast<double>(frame_vsync) / 1e6, static_cast<double>(step) / 1e6);
+        }
     }
     // The last moment before the present (P-281): a surface the platform let go while this frame held it is never
     // presented into; the frame's image stays unpresented, as the device it belongs to is made again.
@@ -2895,9 +2913,15 @@ void RendererVk::refuse_present_timing() {
         return;
     }
     present_timing_refused_ = true;
-    swapchain_dirty_ = true;
+    // The swap chain stays: its present ids keep present wait 2 holding each frame to the last one shown. Its times are
+    // no longer asked or read, and no picture asks its time by them.
+    swapchain_.timed = false;
+    swapchain_.ask_time = false;
+    display_model_.reset();
     const DisplayReports next = choose_display_reports(false, vk::Context::get().display_timing(), true);
-    std::fprintf(stderr, "[vulkan] present timing refused after %u reports: %s; display reports from the next swap chain: %s\n",
+    std::fprintf(stderr,
+                 "[vulkan] present timing refused after %u reports: %s; the swap chain keeps its present ids for present "
+                 "wait; display reports: %s\n",
                  present_check_.reports(), present_check_.why(), display_reports_name(next));
 }
 
