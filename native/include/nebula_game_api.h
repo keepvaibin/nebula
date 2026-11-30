@@ -24,7 +24,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 165u
+#define NEBULA_GAME_API_VERSION 166u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1101,7 +1101,21 @@ typedef struct NebulaHostServices {
     void (*save_wait)(void* user, const int32_t* status);
     /* The calling thread's load costs so far (NebulaLoadCost). Any thread. */
     void (*load_cost)(void* user, NebulaLoadCost* cost);
+    /* Reads `size` bytes at `offset` of a file into dst without waiting: returns at once, from any thread, with no lock.
+       The host's own reader thread reads it and then stores *status with release ordering: the bytes read, or
+       NEBULA_READ_FAILED (no such file, past its end, the drive failed). Until then *status is NEBULA_READ_PENDING and dst
+       is the reader's. Reads finish in the order they were made. Load *status with acquire ordering. Returns (and stores)
+       NEBULA_READ_PENDING when the read is queued, NEBULA_READ_BUSY when too many reads wait (nothing is read: ask again
+       later). */
+    int32_t (*asset_read_async)(void* user, int32_t file, uint64_t offset, uint32_t size, void* dst, int32_t* status);
 } NebulaHostServices;
+
+/* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */
+enum {
+    NEBULA_READ_PENDING = -1,
+    NEBULA_READ_FAILED = -2,
+    NEBULA_READ_BUSY = -3,
+};
 
 
 enum {

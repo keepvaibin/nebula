@@ -1,0 +1,45 @@
+{
+  "harness": 1,
+  "name": "stream-cold-store",
+  "about": "The stage's music plays from a store no part of the game has mapped, on a drive that takes 1 ms each read (GALAXY_TEST_DISC_DELAY_US; the steps run unpaced, several times real time, and a block of 2048 samples a channel takes a read a channel, so a slower drive is slower than the play itself and its blocks are rightly late), with every sound but music at gain 0: its stream file is read only ahead, by the host's reader (asset_read_async, the [read] ahead lines of --diagnostics file-reads), never mapped and never read on a step but for its header, so the mix reads only the stream's ring (StreamRing; a read outside a voice's wave fails the run as a loss); no block plays as silence (the game logs each rise of its count), and the music is heard. G6.5's proof of P-225.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "settings": [
+    "GALAXY_TEST_DISC_DELAY_US=1000",
+    "GALAXY_AUDIO_SFX_GAIN=0",
+    "GALAXY_AUDIO_VOICE_GAIN=0",
+    "GALAXY_AUDIO_AMBIENCE_GAIN=0",
+    "GALAXY_AUDIO_CUTSCENE_GAIN=0"
+  ],
+  "diagnostics": [
+    "file-reads"
+  ],
+  "steps": [
+    {
+      "at": 900,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[read\\] ahead entry [0-9]+ at [0-9]+ size [0-9]+ .*\\.ast"
+    },
+    {
+      "no_log": "\\[read\\] frame [0-9]+ entry [0-9]+ mapped .*\\.ast"
+    },
+    {
+      "no_log": "\\[read\\] frame [0-9]+ entry [0-9]+ at (?!0 size 32 )[0-9]+ size [0-9]+ .*\\.ast"
+    },
+    {
+      "no_log": "stream blocks played as silence"
+    },
+    {
+      "sound": [300, 900],
+      "rms": [-40, 0]
+    }
+  ]
+}

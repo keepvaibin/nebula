@@ -32,6 +32,7 @@
 #include "galaxy/platform_paths.h"
 #include "galaxy/game_step.h"
 #include "galaxy/asset_store.h"
+#include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
@@ -3286,6 +3287,10 @@ const void* svc_asset_map(void*, int32_t file) {
     if (!entry) {
         return nullptr;
     }
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseFileReads)) {
+        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s shared\n", static_cast<unsigned long long>(gDeterministicFrames.load()),
+                     file, static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
+    }
     return gPak.store.map(entry->position, static_cast<std::size_t>(entry->length));
 }
 
@@ -3316,18 +3321,18 @@ void svc_asset_unmap(void*, void* data, uint64_t size) {
     gPak.store.unmap_private(data, static_cast<std::size_t>(size));
 }
 
-int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst) {
-    test_drive_delay();
-    gFileReads.fetch_add(1, std::memory_order_relaxed);
-#if defined(NEBULA_HOST_RENDERER)
-    galaxy::bench::note_read(size);  // a benchmark's read count (benchmark.h); only the renderer hosts run one
-#endif
-    // --diagnostics file-reads: each read with the frame it came on: two runs of deterministic mode compare by it.
+// A read of the game's file, on whichever thread asks (asset_read's, or the reader thread of asset_read_async: `ahead`).
+int32_t read_asset(int32_t file, uint64_t file_offset, uint32_t size, void* dst, bool ahead) {
+    // --diagnostics file-reads: each read with the frame it came on: two runs of deterministic mode compare by it. A read
+    // ahead (a stream's blocks) is done when the reader gets to it, so its line names no frame.
     const bool trace_reads = ::galaxy::diagnosing(::galaxy::kDiagnoseFileReads);
     const bool provided = galaxy::luma_assets::is_provided(file);
     const std::optional<galaxy::assets::Entry> entry =
         provided ? galaxy::luma_assets::provided_entry(file) : asset_table().entry(file);
-    if (trace_reads) {
+    if (trace_reads && ahead) {
+        std::fprintf(stderr, "[read] ahead entry %d at %llu size %u %s\n", file, static_cast<unsigned long long>(file_offset), size,
+                     entry && entry->name != nullptr ? entry->name : "?");
+    } else if (trace_reads) {
         std::fprintf(stderr, "[read] frame %llu entry %d at %llu size %u %s\n", static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)),
                      file, static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?");
     }
@@ -3339,6 +3344,29 @@ int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size,
         return -1;
     }
     return static_cast<int32_t>(size);
+}
+
+int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst) {
+    test_drive_delay();
+    gFileReads.fetch_add(1, std::memory_order_relaxed);
+#if defined(NEBULA_HOST_RENDERER)
+    galaxy::bench::note_read(size);  // a benchmark's read count (benchmark.h); only the renderer hosts run one
+#endif
+    return read_asset(file, file_offset, size, dst, false);
+}
+
+// The reads that do not wait (asset_read_async): one reader thread of the host's, made at the first, for the process's life.
+// The drive delay of the tests (disc_read_delay_us) is on that thread, where it belongs; a step never waits for it.
+galaxy::assets::AsyncReader& async_reader() {
+    static galaxy::assets::AsyncReader reader([](int32_t file, uint64_t offset, uint32_t size, void* dst) {
+        test_drive_delay();
+        return read_asset(file, offset, size, dst, true);
+    });
+    return reader;
+}
+
+int32_t svc_asset_read_async(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst, int32_t* status) {
+    return async_reader().submit(file, file_offset, size, dst, status);
 }
 
 const char* svc_game_id(void*) {
@@ -6641,6 +6669,7 @@ int main(int argc, char** argv) {
     services.asset_child = svc_asset_child;
     services.asset_added_child = svc_asset_added_child;
     services.asset_read = svc_asset_read;
+    services.asset_read_async = svc_asset_read_async;
     services.memory_reserve = svc_memory_reserve;
     services.memory_commit = svc_memory_commit;
     services.memory_decommit = svc_memory_decommit;

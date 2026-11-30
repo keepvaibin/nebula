@@ -10,6 +10,7 @@
 #include <nebula_geometry.hpp>
 
 class StreamPlayer;
+struct StreamRing;
 class SoundEngine;
 
 // One sound's sequence on the audio thread: its root track and the memory its tracks come from. The game thread makes it in memory
@@ -98,7 +99,7 @@ enum SoundCommandKind : u16 {
     SOUND_STREAM_STOP,      // stream, mArg direct release
     SOUND_STREAM_PAUSE,     // stream, mArg
     SOUND_STREAM_MIX,       // stream, StreamMixCommand
-    SOUND_STREAM_PREPARE,   // stream
+    SOUND_STREAM_PREPARE,   // stream, StreamRing* (its samples read ahead), mValue its sound
     SOUND_STREAM_CANCEL,    // stream
     SOUND_STREAM_RELEASE,   // stream
     SOUND_STREAM_ROOM,      // stream, StreamPlayer::MessageRoom*
@@ -234,6 +235,13 @@ public:
     bool resetDone() const {
         return mResetDone;
     }
+    // A stream's blocks played as silence since the start (read by the game thread): read too late, or failed (P-225).
+    u32 streamLateBlocks() const {
+        return mStreamLate;
+    }
+    u32 streamFailedBlocks() const {
+        return mStreamFailed;
+    }
 
     // The host's clock thread (nebula_game_sound_frame).
     void frame();
@@ -258,6 +266,9 @@ public:
     void releaseHolder(NoteHolder* pHolder);
     void addJob(SoundJob* pJob);
     void removeJob(SoundJob* pJob);
+    // A stream's ring its player has let go: drained after the jobs each tick (StreamPlayer::drain).
+    void letGoStream(StreamRing* pRing);
+    void countStreamSilence(u32 late, u32 failed);
     void reportTrackBound();
     void reportBadTarget(u32 target);
 
@@ -308,6 +319,9 @@ private:
     SoundPlayer* mLastRoot = nullptr;
     SoundJob mTracksJob;
     SoundJob* mFirstJob = nullptr;
+    StreamRing* mLetGo = nullptr;
+    NebulaAtomic< u32 > mStreamLate = 0;
+    NebulaAtomic< u32 > mStreamFailed = 0;
 
     // The reset's fade: ticks left, the level it started from.
     bool mResetting = false;

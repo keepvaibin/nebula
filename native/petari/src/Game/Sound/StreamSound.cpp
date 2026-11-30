@@ -23,6 +23,7 @@ StreamSound::StreamSound(StreamManager* streamMgr_) {
     mPosted = 0;
     mLoaded = false;
     mHeader = {};
+    mRing = nullptr;
     mCanceled = false;
     mInitSerial = 0;
 }
@@ -32,6 +33,9 @@ StreamSound::~StreamSound() {
     send();
     if (mRoom != nullptr) {
         SoundMemory::retire(mRoom, mRoom->mReleased);
+    }
+    if (mRing != nullptr) {
+        SoundMemory::retire(mRing, mRing->mReleased);
     }
     SoundMemory::retire(mStream, mStream->mReleased);
 }
@@ -97,22 +101,30 @@ void StreamSound::initStream() {
     }
 }
 
-// The file is mapped: it is there now or never, and loaded as it is prepared.
+// The header is read and checked here; the samples are read ahead on the audio side into a ring of the stream's own
+// (StreamRing), never mapped. The ring of the stream before goes back once the audio thread has let it go.
 bool StreamSound::prepareStream() {
     GameAssets::File file;
     if (!GameAssets::open(mStreamFileEntry, &file)) {
         return false;
     }
-    const u8* const data = static_cast< const u8* >(GameAssets::map(mStreamFileEntry));
-    if (data == nullptr) {
-        NEBULA_PANIC("a stream of %u bytes cannot be mapped", file.mLength);
+    StreamFile header = {};
+    if (file.mLength >= sizeof(header)) {
+        GameAssets::read(&file, &header, static_cast< s32 >(sizeof(header)), 0);
     }
-    if (const char* pWhy = SoundDataCheck::stream(data, file.mLength)) {
+    if (const char* pWhy = SoundDataCheck::stream(&header, file.mLength)) {
         NEBULA_PANIC("%s (%u bytes)", pWhy, file.mLength);
     }
-    std::memcpy(&mHeader, data, sizeof(mHeader));
+    mHeader = header;
+    const u32 blocks = StreamRing::blocksFor(header.rate);
+    StreamRing* ring = new (SoundMemory::alloc(StreamRing::bytes(header.channels, blocks))) StreamRing();
+    ring->setup(header, file.mEntry, blocks, (u32)getID());
+    if (mRing != nullptr) {
+        SoundMemory::retire(mRing, mRing->mReleased);
+    }
+    mRing = ring;
     SoundCommand& rCommand = next(SOUND_STREAM_PREPARE);
-    rCommand.payload< const u8* >() = data;
+    rCommand.payload< StreamRing* >() = ring;
     rCommand.mValue = (u32)getID();
     send();
     mLoaded = true;
@@ -206,7 +218,7 @@ void StreamSound::prepare_() {
 void StreamSound::prepare_startStream_() {
     nextMessage(SOUND_STREAM_START);
     send();
-    mClock.start(mHeader.rate, mHeader.loop != 0, mHeader.loop_end);
+    mClock.start(mHeader.rate, StreamRing::loops(mHeader), mHeader.loop_end);
     mCanceled = false;
     mIsPaused = false;
     mPrepareState = 4;
