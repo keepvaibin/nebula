@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 11:34. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 11:40. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 64 of 170 (38%).
 
@@ -190,8 +190,9 @@ Nothing is blocked.
 | M-046 | closed | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 64 | 562cd89b8 |
 | M-047 | closed | - | plan.py start moves nothing when the branch holds main and not the entry's commit | 0 | 14 | 23461fedb |
 | M-048 | closed | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 18 | 9227bb11a |
+| M-049 | open | - | mend land writes back the mend state it read at its start, so a mend closed meanwhile reads open again | 0 | 0 | - |
 
-## Decisions (277)
+## Decisions (273)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -466,12 +467,8 @@ Nothing is blocked.
 - 2026-11-30 G6.5: Blocks of 2048 samples a channel, ceil(rate / 2048) + 1 of them (4 to 32: about a second ahead); a play ring of 16384 samples the voices loop over; a block still read when the play is within 4096 samples of the samples copied is late; when every block waits for a late read, the places after play silence too, each block's worth counted late (because a second ahead at every rate; the guard is far more than a tick's play at any pitch or tape rate, and a play that could pass the ring would play old samples)
 - 2026-11-30 G6.5: A block whose read failed plays as silence and is counted apart from late ones; the game thread logs each rise of either count (audio: stream blocks played as silence) (because never a crash (the planner); a run shows the counts, and the tour and the cold-store test read the line)
 - 2026-11-30 G6.5: The host's reader is ended without reading what still waits; --diagnostics file-reads names a read ahead without a frame (it is done when the reader gets to it) and traces the shared map too (because at the process's end the game's memory may be gone; the frame lines stay comparable between runs; the cold-store test needs every map of a stream seen)
-- 2026-11-30 R3.2a: the plant (NEBULA_TEST_PATHS_PLANT, a test build only) moves plain unlit's first pixel row by 8/255 on the new path, not 1/255 (because 1/255 is within the compare's tolerance of 1 (compare_snapshots.py, both_paths.py) and could pass unseen; 8/255 is past it in every renderer's 8-bit picture, so a check that lets it through is broken)
-- 2026-11-30 R3.2a: a form's group is the first rule it meets, in this order: the player's opacity pass, flexible coordinates, the reflection's alpha (its pass or replace mode 5), the player's light (its pass or replace modes 1 to 4), a billboard material, an indirect stage, translucent, an alpha test, a lit channel (a light mask or FORM's LIT), else plain unlit (because FM 2.7.3 lists the groups and not how a form that is two of them is placed; a replacing pass draws by its own rows whatever else the form is, and a billboard or an indirect stage changes how the whole draw is made, so the more particular group comes first; R3.2b's kind (FM 2.9) is read by this choice)
-- 2026-11-30 R3.2a: paths/<renderer> plays the 12 quick stops (QUICK_STOPS) with `paths both` on the three renderers, only when a changed file is switched code (scope.SWITCHED_CODE) or the group paths is named; a full run without such a change has none (because the planner's condition 2 of 11-30: paths both doubles walks, so it runs only for landings whose changed paths touch the switched code (as M-032 picks suites by path); the minutes it adds are recorded at its first landing run)
-- 2026-11-30 R3.2a: the card's check paths/both is three checks, paths/d3d12, paths/vulkan and paths/d3d11, and the groups on the new path are gate.py --paths-groups (none: every group) (because one lane a renderer, as validate/* has, so the three play side by side and a fail names its renderer in the check's name too; the gate does not know a landing's step, so the group a landing moves is given by name (R3.2c names plain-unlit))
 
-## Checks changed during the run (217)
+## Checks changed during the run (216)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -689,7 +686,6 @@ Nothing is blocked.
 - 2026-11-30 M-048 tools/measure/measure.py: the single run takes --floor-ms: a step's or picture's time is worse only past its band AND more than that over the median (after two measures: the median of the two rises), so a rise under 0.1 ms now holds and joins the baseline; memory and late pictures keep the band alone; without the option nothing changed (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, section 10)
 - 2026-11-30 M-048 tools/gate/gate.py: measure/step/pc asks the pair for `median-times` with --floor-ms 0.1 and measure/step/tablet asks the measure for --floor-ms 0.1: a rise of a step's or picture's time under 0.1 ms now passes both, whatever its share of the band (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, sections 10 and 10.1)
 - 2026-11-30 M-048 tools/gate/tests/gate_line_test.py: the landing's own pair was expected with no --verdict and no --floor-ms; it is now expected with `median-times` and 0.1; a new test for the tablet's --floor-ms (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
-- 2026-11-30 R3.2a tools/lumacore/tests/harness_wait_test.py: the host half's test build also reads native/petari/include (the game's switch, Game/Render/RenderPath.hpp) (allowed by docs/engine/FRAME-MODEL.md 2.7.3 and 2.7.4; docs/plan/native/04-NATIVE-LANE-R.md, R3.2a)
 
 ## Tool faults
 
