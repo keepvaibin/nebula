@@ -649,8 +649,9 @@ class Pair(unittest.TestCase):
         mine = calls["speed/anchor"]
         self.assertEqual(mine[mine.index("--verdict") + 1], "median", "the planner's order of 11-30")
         self.assertEqual(mine[mine.index("--floor-ms") + 1], "0.1")
-        self.assertNotIn("--floor-ms", calls[PC])
-        self.assertNotIn("--verdict", calls[PC], "the landing's own pair keeps its verdict")
+        pair = calls[PC]
+        self.assertEqual(pair[pair.index("--verdict") + 1], "median-times", "the planner's order of 11-30: its times by the median")
+        self.assertEqual(pair[pair.index("--floor-ms") + 1], "0.1")
 
     def test_a_worse_anchor_fails_with_kind_worse(self):
         with Gates(self) as w:
@@ -1057,6 +1058,11 @@ class Where(unittest.TestCase):
         self.assertNotIn("--quiet-minutes", tablet)
         self.assertEqual(gate.MEASURE_PC_RUN, "d3d12")
         self.assertEqual(gate.MEASURE_TABLET_RUN, "tablet")
+
+    def test_the_tablets_measure_is_given_the_floor(self):
+        g, w, _ = self.run_plan(NATIVE)
+        tablet = [c for c in w.runs() if c["run"] == "tablet"][0]["args"]
+        self.assertEqual(tablet[tablet.index("--floor-ms") + 1], "0.1", "the planner's order of 11-30")
 
 
 class Keep(unittest.TestCase):

@@ -661,6 +661,88 @@ check(abs(f.get("step_ms", 0) - 2.0) < 1e-9 and abs(f.get("step_p99_ms", 0) - 10
 check(not (abs(f.get("step_ms", 0) - 2.4) < 1e-9 or abs(f.get("step_p99_ms", 0) - 32.0) < 1e-9),
       "the step figures are not the ones taken from the windows' averages: %s" % f)
 
+# ================= 9. measure/step/tablet: a time fails past its band AND by more than 0.1 ms on the median (the planner, 11-30) ====
+def tablet_go(history, plan, commit, floor=0.1):
+    """measure_runs of the tablet alone; `plan[n]` gives write_run's keywords for the n-th measure."""
+    count = []
+
+    def harness(command, env=None, check=False):
+        if "prepare" in command or "remove" in command:
+            return type("D", (), {"returncode": 0})()
+        count.append(1)
+        write_run(pathlib.Path(command[command.index("--work") + 1]) / "runs" / "measure-route" / "vulkan", steps=None,
+                  **plan[min(len(count), len(plan)) - 1])
+        return type("D", (), {"returncode": 0})()
+    given = dict(vars(targs), history=str(history), commit=commit,
+                 device_lock=str(pathlib.Path(tempfile.mkdtemp()) / "tablet.lock"))
+    if floor is not None:
+        given["floor_ms"] = floor
+    work = pathlib.Path(tempfile.mkdtemp())
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        code_, _ = m.measure_runs(argparse.Namespace(**given), work, harness, FakeTabletDevice(), FakeGate(), NoPcMachine())
+    return code_, len(count), json.loads((work / "result.json").read_text(encoding="utf-8"))["runs"]["tablet"], o.getvalue()
+
+
+def at(rise=0.0, **more):
+    """A run whose cost of a step reads `rise` ms over the 1 ms of the history (its band: 5 %, 0.05 ms)."""
+    return dict(pace_extra=" cpu_work_us_per_step=%.1f" % (1000.0 + rise * 1000.0), **more)
+
+
+def tablet_history(run):
+    history_ = pathlib.Path(tempfile.mkdtemp()) / "tablet.tsv"
+    for n in range(6):
+        tablet_go(history_, [run], "%09d" % (n + 1))
+    return history_
+
+
+for rises, want, measures in (((0.08,), "ok", 1), ((0.099,), "ok", 1), ((0.101, 0.101), "worse", 2), ((0.3, 0.3), "worse", 2),
+                              ((0.3, 0.08), "worse", 2), ((0.11, 0.06), "ok", 2), ((0.3, 0.0), "ok", 2), ((0.15, 0.04), "ok", 2)):
+    code, made, run_, out = tablet_go(tablet_history(at()), [at(r) for r in rises], "000000007")
+    figure_ = run_["figures"]["cpu_work_ms"]
+    check(made == measures and run_["state"] == want and (code == 1) == (want == "worse") and
+          (figure_["verdict"] == "worse") == (want == "worse"),
+          "tablet %s ms over, band 0.05: %s after %d measure(s): %s %s %s" % (rises, want, measures, code, made, figure_))
+history = tablet_history(at())
+code, made, run_, out = tablet_go(history, [at(0.08)], "000000007")
+check(band.parse_marks(band.read_history(history)[-1]["marks"])["cpu_work_ms"] == "trusted" and
+      "+0.080 ms where more than 0.100 ms is needed" in out, "a rise under the floor passes, is kept and is said: %s" % out)
+# Without the option (every other measure) the band alone judges.
+code, made, run_, out = tablet_go(tablet_history(at()), [at(0.08)], "000000007", floor=None)
+check(code == 1 and made == 2, "no --floor-ms: 0.08 ms past the band is worse, as before: %s %s" % (code, run_["state"]))
+# A second measure that another figure asked for: the time's median over both measures decides.
+for rises, want in (((0.08, 0.3), "worse"), ((0.08, 0.08), "ok")):
+    code, made, run_, out = tablet_go(tablet_history(at()), [at(rises[0], mem_mb=340), at(rises[1])], "000000007")
+    check(made == 2 and run_["state"] == want and (code == 1) == (want == "worse"),
+          "tablet, memory asks for the second measure, the time reads %s ms over: %s: %s %s" % (rises, want, code, run_["state"]))
+# Memory and late pictures have no floor.
+for planted, name in ((dict(mem_mb=340), "memory_mb"), (dict(missed=3), "late_per_min")):
+    code, made, run_, out = tablet_go(tablet_history(at()), [at(**planted)], "000000007")
+    check(code == 1 and made == 2 and run_["figures"][name]["verdict"] == "worse", "tablet: %s keeps its band alone: %s %s" % (
+        name, code, run_["figures"][name]))
+
+
+# The render thread's time per picture (judged after five runs that have it) is a time of a picture too.
+def picture(rise):
+    return dict(pace_extra=" pictures=1200 cpu_work_us_per_step=1000.0 cpu_render_us_per_step=%.1f" % (2000.0 + rise * 2000.0))
+
+
+for rise, want in ((0.08, "ok"), (0.3, "worse")):
+    code, made, run_, out = tablet_go(tablet_history(picture(0.0)), [picture(rise)], "000000007")
+    figure_ = run_["figures"]["cpu_render_picture_ms"]
+    check(figure_["judged"] and run_["state"] == want and (code == 1) == (want == "worse"),
+          "tablet per picture %+.2f ms: %s: %s %s" % (rise, want, code, figure_))
+seen_args = []
+real_run = m.run
+try:
+    m.run = lambda a: seen_args.append(a) or 0
+    m.main(["run", "--bin", "B", "--work", "W", "--commit", "C", "--floor-ms", "0.1"])
+    m.main(["run", "--bin", "B", "--work", "W", "--commit", "C"])
+except SystemExit:
+    pass  # refused by the command line: the check below says so
+finally:
+    m.run = real_run
+check([a.floor_ms for a in seen_args] == [0.1, 0.0], "--floor-ms on the command line of run: %s" % [a.floor_ms for a in seen_args])
+
 if failures:
     print("second_part_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)

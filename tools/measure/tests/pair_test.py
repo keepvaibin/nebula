@@ -317,6 +317,79 @@ check(code == 1 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"]
 code, said, fake, result, out, folder = go(game_by_round(1.0, 8.0, 8.0), bands={"d3d12": ANCHOR_BANDS}, verdict="median", floor_ms=0.2)
 check(code == 0, "and the same under a floor above it passes")
 
+# ================= measure/step/pc: the same bar for a step's or a picture's time (the planner's order of 11-30) =================
+PC_BANDS = dict(ANCHOR_BANDS, cpu_game_ms=0.03)
+
+
+def game_ms_by_round(*rises):
+    """A candidate whose game thread's work reads `rises[n]` ms more than the base's in round n + 1."""
+    return lambda side, r, n, a: {"game_us": 2100.0 + rises[n - 1] * 1000.0} if side == "cand" else {}
+
+
+def pc(script, bands=PC_BANDS):
+    return go(script, bands={"d3d12": bands}, verdict="median-times", floor_ms=0.1)
+
+
+for rise, want in ((0.08, "ok"), (0.099, "ok"), (0.101, "worse"), (0.3, "worse")):
+    code, said, fake, result, out, folder = pc(game_ms_by_round(rise, rise, rise))
+    figure_ = result["runs"]["d3d12"]["figures"]["cpu_game_ms"]
+    check(figure_["verdict"] == want and (code == 1) == (want == "worse") and result["runs"]["d3d12"]["rounds"] == 3,
+          "the landing's pair: %+.3f ms past a band of 3 %% is %s: %s %s" % (rise, want, code, figure_))
+for rises, want in (((0.3, 0.0, 0.3), "worse"), ((0.3, 0.3, 0.0), "worse"), ((0.3, 0.0, 0.0), "ok"), ((0.3, 0.08, 0.08), "ok"),
+                    ((0.08, 0.3, 0.3), "worse")):
+    code, said, fake, result, out, folder = pc(game_ms_by_round(*rises))
+    figure_ = result["runs"]["d3d12"]["figures"]["cpu_game_ms"]
+    check(figure_["verdict"] == want and (code == 1) == (want == "worse") and result["runs"]["d3d12"]["rounds"] == 3,
+          "the landing's pair, rounds %s: the median decides, %s: %s %s" % (rises, want, code, figure_))
+code, said, fake, result, out, folder = pc(lambda side, r, n, a: {})
+check(code == 0 and result["runs"]["d3d12"]["rounds"] == 1 and len(fake.starts) == 2,
+      "the landing's pair with nothing past its band is one round, as before: %s" % fake.starts)
+line = next(r for r in band.read_cells(folder / "pending.tsv", m.PENDING_COLUMNS) if r["figure"] == "cpu_game_ms")
+check("median" not in line["line"], "one round's line names no median: %s" % line["line"])
+# Memory is no time of a step: it keeps "worse in all three rounds" and has no floor.
+for rounds_of, want in (((True, False, True), "ok"), ((True, True, False), "ok"), ((True, True, True), "worse")):
+    code, said, fake, result, out, folder = pc(lambda side, r, n, a: {"mem_mb": 340} if side == "cand" and rounds_of[n - 1] else {}, BANDS)
+    check(result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == want and (code == 1) == (want == "worse"),
+          "the landing's pair: memory keeps its rule %s: %s %s" % (rounds_of, code, result["runs"]["d3d12"]["figures"]["memory_mb"]))
+
+
+# So do the late pictures (a count): worse only in all three rounds.
+def late(rounds_of):
+    fake_ = Fake(lambda side, r, n, a: {})
+
+    def starter_(command, env, log_path):
+        started = fake_(command, env, log_path)
+        run_folder = pathlib.Path(command[command.index("--work") + 1])
+        number = int(re.search(r"r(\d+)-a", str(run_folder)).group(1))
+        if command[command.index("--bin") + 1] == "CAND" and rounds_of[number - 1]:
+            log = next(run_folder.rglob("run.log"))
+            log.write_text(log.read_text(encoding="utf-8").replace("missed=0", "missed=3"), encoding="utf-8")
+        return started
+    folder_ = pathlib.Path(tempfile.mkdtemp())
+    calibrate(folder_ / "gate-runs" / "pair-bands.tsv", **BANDS)
+    args_ = args_for(folder_ / "work", folder_ / "gate-runs" / "pair-bands.tsv", verdict="median-times", floor_ms=0.1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        code_, _ = m.pair_body(args_, starter_, TABLES, lambda: datetime.datetime(2026, 11, 30, 12, 0))
+    return code_, json.loads((folder_ / "work" / "result.json").read_text(encoding="utf-8"))["runs"]["d3d12"]["figures"]["late_per_min"]
+
+
+for rounds_of, want in (((True, True, False), "ok"), ((True, True, True), "worse")):
+    code, figure_ = late(rounds_of)
+    check(figure_["verdict"] == want and (code == 1) == (want == "worse"),
+          "the landing's pair: late pictures keep their rule %s: %s %s" % (rounds_of, code, figure_))
+with contextlib.redirect_stdout(io.StringIO()):
+    seen_pair = []
+    real_pair = m.pair_locked
+    try:
+        m.pair_locked = lambda a, label, body: seen_pair.append(a) or 0
+        m.main(["pair", "--base", "B", "--cand", "C", "--runs", "d3d12", "--work", "W", "--pending", "P", "--verdict", "median-times",
+                "--floor-ms", "0.1"])
+    except SystemExit:
+        pass  # refused by the command line: the check below says so
+    finally:
+        m.pair_locked = real_pair
+check([(a.verdict, a.floor_ms) for a in seen_pair] == [("median-times", 0.1)], "the command line takes median-times: %s" % seen_pair)
+
 # ================= No calibration line: no-baseline, it passes =================
 code, said, fake, result, out, folder = go(slow_always)
 check(code == 0 and result["runs"]["d3d12"]["state"] == "no-baseline" and result["runs"]["d3d12"]["rounds"] == 1,
