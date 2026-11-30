@@ -10,6 +10,7 @@
 #include <nebula_types.h>
 
 class GameTexture;
+struct TextRuns;
 
 namespace luma {
     namespace draw {
@@ -31,7 +32,7 @@ namespace luma {
         bool count(const LumaMod* pMod, const char* pWhere, u32 count);
         // A movie's subtitle (luma::movie::drawSubtitles, GameScene::draw2D over the movie): `pText` (UTF-16) centred
         // low on the screen in the game's cinema font, white over a dark shadow, wrapped inside the 4:3 frame.
-        void subtitle(const char16_t* pText);
+        void subtitle(const TextRuns& rText);
         // draw.view (layer 7): `pTexture` (GameTexture::createPixelTarget, w x h) becomes a texture of the mod's,
         // owned by its slot from now on (counted as w x h x 4 bytes; texture_free refuses it). LUMA_OK and *pOut, or
         // LUMA_E_LIMIT, reported, and pTexture deleted.

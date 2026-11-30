@@ -2,6 +2,7 @@
 
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 
 class GalaxyNamePlate;
 
@@ -21,12 +22,12 @@ public:
 
     void show(const char*, const char*);
     void adjustTransInScreen();
-    void show(const char16_t*, const char*);
+    void show(const TextRuns&, const char*);
 
 private:
     const LayoutActor* mHost;
     const char* mPaneName;
     GalaxyNamePlate* mNamePlate;
-    MR::Text16 mGalaxyName;
+    TextRunBuffer mGalaxyName;
     bool mIsShow;
 };

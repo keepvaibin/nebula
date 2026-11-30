@@ -3,6 +3,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/System/NerveExecutor.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 
 namespace FileSelectInfoSub {
     class SlideState;
@@ -23,7 +24,7 @@ public:
     void disappear();
     void slide();
     void slideBack();
-    void setInfo(u16*, s32, s32, s32, bool, bool, bool, const char16_t*, const char16_t*, s32);
+    void setInfo(u16*, s32, s32, s32, bool, bool, bool, const TextRuns& rDate, const TextRuns& rTime, s32);
     void change();
     void forceChange();
     void exeAppear();
@@ -37,8 +38,8 @@ private:
     s32 mStarPieceNum;
     s32 mNameBufferSize;
     char16_t* mName;
-    MR::Text16 mDateMessage;
-    MR::Text16 mTimeMessage;
+    TextRunBuffer mDateMessage;
+    TextRunBuffer mTimeMessage;
     s32 mMissNum;
     bool mIsSelectedMarioPrev;
     bool mIsSelectedMario;

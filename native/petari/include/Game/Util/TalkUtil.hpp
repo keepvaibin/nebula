@@ -69,7 +69,7 @@ namespace MR {
     void registerAnimeFunc(TalkMessageCtrl*, const TalkMessageFuncBase&);
     void registerKillFunc(TalkMessageCtrl*, const TalkMessageFuncBase&);
     void setMessageArg(TalkMessageCtrl*, int);
-    void setMessageArg(TalkMessageCtrl*, const char16_t*);
+    void setMessageArg(TalkMessageCtrl* pCtrl, const TextRuns& rText);
     TalkMessageCtrl* createTalkCtrl(LiveActor*, const TableIter&, const char*, const Vec3f&, LUMA_KEPT LUMA_NULLABLE MtxPtr);
     TalkMessageCtrl* createTalkCtrlDirect(LiveActor*, const TableIter&, const char*, const Vec3f&, LUMA_KEPT LUMA_NULLABLE MtxPtr);
     TalkMessageCtrl* createTalkCtrlDirectOnRootNodeAutomatic(LiveActor*, const TableIter&, const char*, const Vec3f&, LUMA_KEPT LUMA_NULLABLE MtxPtr);

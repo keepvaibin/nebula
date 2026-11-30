@@ -521,16 +521,15 @@ namespace luma {
             // The words as the game finds a message: a mod's text row first (in the played language), Nebula's, the
             // game's own (with any mod's cooked message rows).
             TalkMessageInfo info = TalkMessageInfo();
-            const char16_t* const pWords =
-                pKey != nullptr && pKey[0] != '\0' && MessageSystem::getLayoutMessageDirect(&info, pKey) ? info.mMessage : nullptr;
-            if (pWords == nullptr) {
+            const bool found = pKey != nullptr && pKey[0] != '\0' && MessageSystem::getLayoutMessageDirect(&info, pKey);
+            if (!found || info.mText.isNone()) {
                 if (sSubsMissing != row) {
                     sSubsMissing = row;
                     nebula_log("movie: %s's subtitle %s is no message; it is not shown\n", sSubsMovie, pKey != nullptr ? pKey : "");
                 }
                 return;
             }
-            luma::draw::subtitle(pWords);
+            luma::draw::subtitle(info.mText);
         }
 
         bool hasSubtitles(const char* pMovieName) {

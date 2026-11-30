@@ -20,7 +20,6 @@
 #include "Game/Util/Array.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
-#include "Game/Util/TextString.hpp"
 #include <cstdio>
 #include "Game/System/LumaCore.hpp"
 
@@ -54,14 +53,6 @@ namespace {
         {8500, 14, 3, 2},  {8900, 14, 3, 3},  {9400, 15, 3, 0},  {10200, 15, 3, 1}, {10300, 16, 2, 0}, {11100, 16, 2, 1}, {11200, 17, 1, 0},
         {12000, 17, 1, 1}, {12090, 18, 0, 0}, {12890, 18, 0, 1}, {12990, 19, 3, 0}, {13390, 19, 3, 1},
     };
-    // Line `line` of `pMessage` whole, in `rText`: measured, then copied into that room.
-    const char16_t* getLine(MR::Text16& rText, const char16_t* pMessage, u32 line) {
-        const u32 units = MR::getMessageLineLength(pMessage, line) + 1;
-        char16_t* const pDst = rText.room(units);
-        MR::getMessageLine(pDst, units, pMessage, line);
-        return pDst;
-    }
-
     const char* cStaffRollDemoName = "StaffRoll";
     const char* cSaveAfterStaffRollDemoName = "SaveAfterStaffRoll";
     const char* cReplaceTextureArcName = "StaffRollTexture";
@@ -325,9 +316,11 @@ bool StaffRoll::isNextLineEmpty() const {
         return false;
     }
 
-    MR::Text16 message;
+    TextRunPos begin;
+    TextRunPos end;
 
-    return ::getLine(message, mMsg, mMsgLine)[0] == '\0';
+    // A line the page lacks is empty.
+    return !MR::findMessageLine(mMsg, mMsgLine, &begin, &end) || begin == end;
 }
 
 void StaffRoll::exePrepareDemo() {
@@ -627,10 +620,13 @@ bool StaffRoll::tryGenerateLine() {
 
 void StaffRoll::makeLine() {
     StaffRollLine* pLine;
-    MR::Text16 message;
-    // The line read into runs once; its columns are its parts between '|' characters, a tag's record whole in its column.
+    // The line's runs; its columns are its parts between '|' characters, a tag's record whole in its column.
     TextRunBuffer line;
-    line.addInText(::getLine(message, mMsg, mMsgLine), 0xFFFFFFFFu);
+    TextRunPos lineBegin;
+    TextRunPos lineEnd;
+    if (MR::findMessageLine(mMsg, mMsgLine, &lineBegin, &lineEnd)) {
+        line.addRuns(mMsg, lineBegin, lineEnd);
+    }
     const TextRuns text = line.view();
     MR::InlineVector< TextRunPos, 3 > begins;
     MR::InlineVector< TextRunPos, 3 > ends;
@@ -661,7 +657,7 @@ void StaffRoll::makeLine() {
         pLine->setPositionX(positionX);
         TextRunBuffer column;
         column.addRuns(text, begins[i], ends[i]);
-        MR::setTextBoxRunsRecursive(pLine, ::cPaneNameText, column.view());
+        MR::setTextBoxMessageRecursive(pLine, ::cPaneNameText, column.view());
         pLine->appear();
     }
 }

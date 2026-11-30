@@ -7,6 +7,7 @@
 #include "Game/System/Language.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include <Game/Ui/TextBox.hpp>
 #include "Game/System/NebulaHost.hpp"
 
@@ -117,17 +118,25 @@ namespace MR {
     }
 };  // namespace MR
 
-TalkTextFormer::TalkTextFormer(LayoutActor* pActor, const char* pPaneName) : mHostActor(pActor), mMsg(), mFormMode(), mPaneName(pPaneName) {
+TalkTextFormer::TalkTextFormer(LayoutActor* pActor, const char* pPaneName)
+    : mHostActor(pActor), mText(TextRuns::none()), mPage(TextRunReader::begin()), mFormMode(), mPaneName(pPaneName) {
 }
 
-void TalkTextFormer::formMessage(const char16_t* pMessage, s32 mode) {
-    mMsg = pMessage;
+void TalkTextFormer::formMessage(const TextRuns& rText, s32 mode) {
+    mText = rText;
+    mPage = TextRunReader::begin();
     mFormMode = mode;
-    if (NebulaText::isTalk(pMessage)) {
-        NebulaText::fitTalk(pMessage, ::findTextBox(mHostActor, mPaneName));
+    if (NebulaText::isTalk(mText)) {
+        NebulaText::fitTalk(&mText, ::findTextBox(mHostActor, mPaneName));
     }
+    formPage();
+}
 
-    MR::setTextBoxMessageRecursive(mHostActor, mPaneName, mMsg);
+// The page from mPage to its end, set as the game sets a message.
+void TalkTextFormer::formPage() {
+    TextRunBuffer page;
+    page.addRuns(mText, mPage, MR::findRunsPageEnd(mText, mPage));
+    MR::setTextBoxMessageRecursive(mHostActor, mPaneName, page.view());
     MR::initTagProcessorRecursive(mHostActor, mPaneName, mFormMode);
 }
 
@@ -135,29 +144,25 @@ void TalkTextFormer::setArg(const CustomTagArg& rTag, s32 argIndex) {
     if (rTag.mArgType == CustomTagArg::Type_Int) {
         MR::setTextBoxArgNumberRecursive(mHostActor, mPaneName, rTag.mIntArg, argIndex);
     } else if (rTag.mArgType == CustomTagArg::Type_Char) {
-        MR::setTextBoxArgStringRecursive(mHostActor, mPaneName, rTag.mCharArg, argIndex);
+        MR::setTextBoxArgStringRecursive(mHostActor, mPaneName, rTag.mText, argIndex);
     }
 
     MR::initTagProcessorRecursive(mHostActor, mPaneName, mFormMode);
 }
 
 bool TalkTextFormer::nextPage() {
-    const char16_t* pMessage = MR::getNextMessagePage(mMsg);
-    if (pMessage != nullptr) {
-        mMsg = pMessage;
-        formMessage(pMessage, mFormMode);
-        return true;
+    TextRunPos next;
+    if (mText.isNone() || !MR::findRunsNextPage(mText, mPage, &next)) {
+        return false;
     }
-
-    return false;
+    mPage = next;
+    formPage();
+    return true;
 }
 
 bool TalkTextFormer::hasNextPage() const {
-    if (mMsg != nullptr) {
-        return MR::getNextMessagePage(mMsg) != nullptr;
-    }
-
-    return false;
+    TextRunPos next;
+    return !mText.isNone() && MR::findRunsNextPage(mText, mPage, &next);
 }
 
 void TalkTextFormer::updateTalking() {

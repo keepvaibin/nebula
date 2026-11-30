@@ -20,6 +20,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -381,9 +382,9 @@ void ScenarioSelectLayout::fadeInText() {
     MR::startPaneAnim(this, "BestTime", "SelectIn", 0);
 
     if (::isCurrentStageRaceComplete(mSelectedScenarioNo)) {
-        MR::Text16 bestTime;
-        MR::setTextBoxMessageRecursive(this, "ShaTime",
-                                       MR::makeRaceBestTimeString(bestTime, RaceManagerFunction::getRaceId(stageName, mSelectedScenarioNo)));
+        TextRunBuffer bestTime;
+        MR::makeRaceBestTimeString(&bestTime, RaceManagerFunction::getRaceId(stageName, mSelectedScenarioNo));
+        MR::setTextBoxMessageRecursive(this, "ShaTime", bestTime.view());
     } else {
         MR::setPaneAnimFrameAndStop(this, "BestTime", 0.0f, 0);
         MR::clearTextBoxMessageRecursive(this, "ShaTime");
@@ -570,20 +571,11 @@ void ScenarioSelectLayout::appearPage(s32 page) {
         appearStar(i, mListScenario[page * 6 + i], mListState[page * 6 + i]);
     }
 
-    // The page, after the galaxy's name.
-    const char16_t* pName = MR::getGalaxyNameOnCurrentLanguage(MR::getCurrentStageName());
-    s32 nameLength = 0;
-    while (pName != nullptr && pName[nameLength] != 0) {
-        nameLength++;
-    }
-    // The name, then " < " and up to two digits, "/", up to two digits, " >" and the terminator.
-    MR::Text16 textBuffer;
-    char16_t* const text = textBuffer.room(static_cast< u32 >(nameLength) + 16);
+    // The page, after the galaxy's name: "  < ", up to two digits, "/", up to two digits, " >" and the terminator.
+    TextRunBuffer galaxy;
+    galaxy.addRuns(MR::getGalaxyNameOnCurrentLanguage(MR::getCurrentStageName()));
+    char16_t text[16];
     s32 at = 0;
-    while (at < nameLength) {
-        text[at] = pName[at];
-        at++;
-    }
     const s32 pages = (mListNum + 5) / 6;
     const s32 number = page + 1;
     text[at++] = u' ';
@@ -602,7 +594,8 @@ void ScenarioSelectLayout::appearPage(s32 page) {
     text[at++] = u' ';
     text[at++] = u'>';
     text[at] = 0;
-    MR::setTextBoxMessageRecursive(this, "Galaxy", text);
+    galaxy.addUnits(text);
+    MR::setTextBoxMessageRecursive(this, "Galaxy", galaxy.view());
 }
 
 void ScenarioSelectLayout::tryChangePage() {

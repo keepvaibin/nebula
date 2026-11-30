@@ -31,7 +31,7 @@ public:
     // A copy of the named pane under a new name (at most 16 characters); null when neither copy has such a pane.
     Ui::Pane* make(const char* pName, const char* pNewName) const;
     Ui::Window* makeWindow(const char* pName, const char* pNewName) const;
-    // A text box copy ready for the game's text: a buffer of `length` characters and the game's tag processor.
+    // A text box copy ready for the game's text: room for `length` units and the game's tag processor.
     Ui::TextBox* makeText(const char* pName, const char* pNewName, u32 length) const;
 
 private:

@@ -2,6 +2,7 @@
 
 #include <NebulaGpu.h>
 #include <nebula_math.h>
+#include "Game/Util/TextRuns.hpp"
 
 class TalkMessageInfo {
 public:
@@ -44,7 +45,7 @@ public:
         CameraType_None,
     };
 
-    const char16_t* mMessage;
+    TextRuns mText;  // none: no message
     u16 mCameraSetID;
     s8 mSoundId;
     u8 mCameraType;  // CameraType

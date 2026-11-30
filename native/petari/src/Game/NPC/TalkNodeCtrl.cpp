@@ -2,7 +2,7 @@
 #include "Game/LiveActor/ActorCameraInfo.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/NPC/TalkMessageInfo.hpp"
-#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/System/MessageHolder.hpp"
 #include "Game/Util/ActorCameraUtil.hpp"
 #include "Game/Util/ActorSwitchUtil.hpp"
@@ -219,7 +219,7 @@ void TalkNodeCtrl::updateMessage() {
 
     if (cur != nullptr) {
         if (cur->mNodeType != TalkNodeType_Message) {
-            mMessageInfo.mMessage = nullptr;
+            mMessageInfo.mText = TextRuns::none();
         } else {
             MessageSystem::getSceneMessageData()->getMessage(&mMessageInfo, cur->mIndex);
             mCurrentNodeIdx = cur->mIndex;
@@ -263,26 +263,26 @@ void TalkNodeCtrl::readMessage() {
     }
 }
 
-const char16_t* TalkNodeCtrl::getSubMessage() const {
-    const char16_t* pMessage = mMessageInfo.mMessage;
+TextRuns TalkNodeCtrl::getSubMessage() const {
+    const TextRuns& rText = mMessageInfo.mText;
 
-    if (*pMessage != cMessageTagEscape) {
-        return nullptr;
+    if (rText.mRunNum == 0 || rText.mRuns[0].mKind != MessageRunKind_Tag) {
+        return TextRuns::none();
     }
 
-    const MessageEditorMessageTag messageTag(pMessage + 1);
+    const MessageTagView tag(rText.getTag(rText.mRuns[0]), rText);
 
-    if (!messageTag.isGroupTagId(MessageTagGroup_SubMessage, 0)) {
-        return nullptr;
+    if (tag.getGroup() != MessageTagGroup_SubMessage || tag.getTag() != 0) {
+        return TextRuns::none();
     }
 
     TalkMessageInfo subInfo;
 
-    if (MessageSystem::getSceneMessageData()->getMessage(&subInfo, messageTag.getParam32(0))) {
-        return subInfo.mMessage;
+    if (MessageSystem::getSceneMessageData()->getMessage(&subInfo, tag.getParam32(0))) {
+        return subInfo.mText;
     }
 
-    return nullptr;
+    return TextRuns::none();
 }
 
 void TalkNodeCtrl::forwardCurrentBranchNode(bool storeCurrent) {

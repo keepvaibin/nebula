@@ -8,7 +8,7 @@ namespace MR {
 // An achievement's icon: a picture-font glyph, or a texture from the game's files (a layout archive's TPL in
 // LayoutData, or an object archive's BTI in ObjectData), the part [u0, u1] x [v0, v1] of it.
 struct NebulaAchievementIcon {
-    s32 mGlyph;             // the picture font's code (MR::addPictureFontTag); 0: the texture
+    s32 mGlyph;             // the picture font's code (its picture font tag's number is the code less '0'); 0: the texture
     const char* mArchive;   // "MapDomeIcon"
     bool mLayoutArchive;    // LayoutData (else ObjectData)
     const char* mTexture;   // "mymapdome1.tpl", "PictureBookCoverFront.bti"

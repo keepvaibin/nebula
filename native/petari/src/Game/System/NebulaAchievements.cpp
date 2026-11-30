@@ -17,7 +17,7 @@
 #include <cstring>
 
 namespace {
-    // Glyphs of the picture font (MR::addPictureFontTag's codes).
+    // Glyphs of the picture font, by their codes (a picture font tag's number is the code less '0').
     const NebulaAchievementIcon cIconPowerStar = {'7', nullptr, false, nullptr, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     const NebulaAchievementIcon cIconStarBit = {';', nullptr, false, nullptr, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     const NebulaAchievementIcon cIconSilverStar = {'J', nullptr, false, nullptr, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};

@@ -10,15 +10,6 @@
 
 namespace {
     const f32 sDisappearAnimRate = 0.25f;
-
-    // A text's code units with its terminator.
-    u32 unitsWithEnd(const char16_t* pText) {
-        u32 units = 1;
-        while (pText[units - 1] != 0) {
-            units++;
-        }
-        return units;
-    }
 };  // namespace
 
 namespace {
@@ -101,7 +92,7 @@ void FileSelectInfo::slideBack() {
 }
 
 void FileSelectInfo::setInfo(u16* pName, s32 number, s32 starNum, s32 starPieceNum, bool isSelectedMario, bool isViewNormalEnding,
-                             bool isViewCompleteEnding, const char16_t* pDateMessage, const char16_t* pTimeMessage, s32 missNum) {
+                             bool isViewCompleteEnding, const TextRuns& rDate, const TextRuns& rTime, s32 missNum) {
     mNumber = number;
     mStarNum = starNum;
     mStarPieceNum = starPieceNum;
@@ -112,10 +103,10 @@ void FileSelectInfo::setInfo(u16* pName, s32 number, s32 starNum, s32 starPieceN
     mIsViewNormalEnding = isViewNormalEnding;
     mIsViewCompleteEnding = isViewCompleteEnding;
 
-    const u32 dateUnits = unitsWithEnd(pDateMessage);
-    MR::copyString(mDateMessage.room(dateUnits), pDateMessage, dateUnits);
-    const u32 timeUnits = unitsWithEnd(pTimeMessage);
-    MR::copyString(mTimeMessage.room(timeUnits), pTimeMessage, timeUnits);
+    mDateMessage.clear();
+    mDateMessage.addRuns(rDate);
+    mTimeMessage.clear();
+    mTimeMessage.addRuns(rTime);
 
     mMissNum = missNum;
 }
@@ -187,8 +178,8 @@ void FileSelectInfo::reflectInfo() {
     MR::setTextBoxMessageRecursive(this, "FileName", mName);
     MR::setTextBoxNumberRecursive(this, "Star", mStarNum);
     MR::setTextBoxNumberRecursive(this, "StarPiece", mStarPieceNum);
-    MR::setTextBoxMessageRecursive(this, "TxtDay", mDateMessage.c_str());
-    MR::setTextBoxMessageRecursive(this, "TxtTime", mTimeMessage.c_str());
+    MR::setTextBoxMessageRecursive(this, "TxtDay", mDateMessage.view());
+    MR::setTextBoxMessageRecursive(this, "TxtTime", mTimeMessage.view());
 
     if (mMissNum >= 0) {
         MR::setTextBoxNumberRecursive(this, "MissCounter", mMissNum);

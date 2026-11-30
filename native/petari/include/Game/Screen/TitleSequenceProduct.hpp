@@ -6,6 +6,7 @@
 class NebulaPaneKit;
 class TextRunBuffer;
 class TriggerChecker;
+struct TextRuns;
 namespace Ui {
     class Pane;
     class TextBox;
@@ -13,9 +14,9 @@ namespace Ui {
 
 namespace TitleSequenceProductSub {
     class LogoLayout;
-    // The touch screen's prompt in runs: pText with its first square (U+25A0) the game's tag for A, the picture group's
-    // tag 0 (on Android, the title's "Press A or tap the screen").
-    void makeTapPrompt(TextRunBuffer& rPrompt, const char16_t* pText);
+    // The touch screen's prompt into *pPrompt (cleared first): rText with its first square (U+25A0) the game's tag for
+    // A, the picture group's tag 0 (on Android, the title's "Press A or tap the screen").
+    void makeTapPrompt(TextRunBuffer* pPrompt, const TextRuns& rText);
 };  // namespace TitleSequenceProductSub
 
 class TitleSequenceProduct : public NerveExecutor {
