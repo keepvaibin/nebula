@@ -27,6 +27,10 @@ void render_frame(bool present_swap_chain, bool black, bool list_shows) {
     backend().render_frame(present_swap_chain, black, list_shows);
 }
 
+void render_picture_list(std::uint32_t kind) {
+    backend().render_picture_list(kind);
+}
+
 void set_step_moment(std::int64_t qpc) noexcept {
     backend().set_step_moment(qpc);
 }

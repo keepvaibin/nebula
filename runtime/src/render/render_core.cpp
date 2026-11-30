@@ -141,8 +141,8 @@ std::string present_snapshot_path(std::uint32_t kind) {
         return {};
     }
     // Its time, for latency measurements against the input's.
-    static constexpr const char* kKinds[] = {"game", "repeat", "generated"};
-    std::cerr << "[snapshot] " << path << " qpc=" << galaxy::qpc_now() << " kind=" << kKinds[kind % 3u] << '\n';
+    static constexpr const char* kKinds[] = {"game", "repeat", "generated", "old", "new"};
+    std::cerr << "[snapshot] " << path << " qpc=" << galaxy::qpc_now() << " kind=" << (kind < 5u ? kKinds[kind] : "?") << '\n';
     return path;
 }
 
@@ -571,8 +571,11 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
     FrameChunk chunk;
     chunk.pointer_response=producer_pointer_response_;
     chunk.list = std::exchange(producer_list_, nullptr);
+    chunk.picture = std::exchange(producer_picture_, 0u);
     if (chunk.list != nullptr) {
-        galaxy::bench::note_frame_list(chunk.list->item_count);
+        if (chunk.picture == 0u) {
+            galaxy::bench::note_frame_list(chunk.list->item_count);
+        }
         const auto hold = device_gate_.hold();
         chunk.device_epoch = device_gate_.epoch();
         // Registries first: a table taken here names textures whose work is taken too.
@@ -635,6 +638,14 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
     }
     queue_cv_.notify_one();
     galaxy::timeline::record(galaxy::timeline::Event::SubmitEnd, 0u, 0u);
+}
+
+void RenderCore::render_picture_list(std::uint32_t kind) {
+    if (producer_list_ == nullptr || (kind != NEBULA_EXT_PICTURE_OLD && kind != NEBULA_EXT_PICTURE_NEW)) {
+        throw std::logic_error("a picture list with no list attached, or of no picture kind");
+    }
+    producer_picture_ = kind;
+    render_frame(false, false, false);
 }
 
 void RenderCore::render_work_begins() noexcept {
@@ -1851,6 +1862,11 @@ void RenderCore::present_cached_display_on_thread(
 
 RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     in_hand_list_ = nullptr;
+    lists_.push_back(entry_for(chunk));
+    return *lists_.back();
+}
+
+std::unique_ptr<RenderCore::ListEntry> RenderCore::entry_for(FrameChunk& chunk) {
     std::unique_ptr<ListEntry> entry;
     if (!free_lists_.empty()) {
         entry = std::move(free_lists_.back());
@@ -1894,8 +1910,37 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     entry->registry_ops = std::move(chunk.registry_ops);
     entry->texture_ops = std::move(chunk.texture_ops);
     entry->ops_waiting = true;
-    lists_.push_back(std::move(entry));
-    return *lists_.back();
+    return entry;
+}
+
+// A list only for a picture (render_picture_list, FRAME-MODEL 2.7.4): the services' work it carries applied in turn, then
+// walked as the frame's own list after it will be (from the same list before, the newest walked, at the same t) into a
+// picture written to the extensions' file, and let go at once. It is never a list another follows, an in-between
+// sequence's, a stillness run's, a shown picture or a pacing record's; the newest list drawn stays the one before it.
+void RenderCore::render_picture_on_thread(FrameChunk& chunk) {
+    std::unique_ptr<ListEntry> entry = entry_for(chunk);
+    const std::uint32_t drawn = g_drawn_game_frame;
+    render_pointer_response_ = entry->pointer_response;
+    render_movie_content_ = entry->prerecorded_movie;
+    render_movie_frame_ = entry->movie_frame;
+    render_still_run_ = 0u;
+    begin_walk_frame(*entry);  // its frame is the newest drawn while its picture is named
+    walk_list(entry->data, entry->before != nullptr ? &entry->before->data : nullptr, core::WalkTime{});
+    const DisplayTexture* const selected = display_pictures_.latest();
+    const std::string snapshot_path = selected != nullptr ? present_snapshot_path(chunk.picture) : std::string{};
+    if (!snapshot_path.empty()) {
+        renderer_.set_debug_capture_paths(snapshot_path);
+        renderer_.present(selected, true);
+        renderer_.set_debug_capture_paths({});
+    }
+    (void)renderer_.end_frame(!snapshot_path.empty(), nullptr, nullptr);
+    renderer_.debug_log_backbuffer_readback();
+    ++frame_index_;
+    g_drawn_game_frame = drawn;
+    // Let go at once: no list is walked from it (release_lists_before's order of the reads and the release).
+    std::atomic_thread_fence(std::memory_order_release);
+    nebula_frame_list_release(entry->data.list);
+    free_lists_.push_back(std::move(entry));
 }
 
 // A list is read while it is the newest walked or the one before the newest walked.
@@ -2339,6 +2384,10 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         asked_loss_frame_ = frame_index_;
         std::cerr << "[gpu] device lost (asked) at frame " << frame_index_ << '\n';
         renderer_.lose_device();
+    }
+    if (chunk.picture != 0u) [[unlikely]] {
+        render_picture_on_thread(chunk);
+        return;
     }
     {
         // Interpolated frames: a present rate above 60. Decided per list.
