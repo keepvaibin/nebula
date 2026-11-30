@@ -6,6 +6,7 @@
 #include "Game/Util/Color.hpp"
 #include "Game/Util/DirectDraw.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/RingWindow.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/ObjUtil.hpp"
@@ -43,6 +44,9 @@ void FootPrint::initMember(s32 amount, s32 drawType) {
 
     mLastPrintPos.zero();
 
+    if (amount < 1) {
+        NEBULA_PANIC("FootPrint %s: a ring of %d prints (one or more)", getName(), static_cast< int >(amount));
+    }
     mPrints = new FootPrintInfo[amount];
     mPrintMaxNum = amount;
 
@@ -78,11 +82,10 @@ void FootPrint::movement() {
         return;
     }
 
-    for (s32 i = mRotatingPrintIndex; i < mRotatingPrintIndex + ::sFadeBufferCount; i++) {
-        s32 rotatedIndex = i;
-        if (i >= mPrintMaxNum) {
-            rotatedIndex -= mPrintMaxNum;
-        }
+    // The prints fading next: the window from the oldest, each slot once on a ring shorter than the window.
+    const RingWindow window(mRotatingPrintIndex, ::sFadeBufferCount, mPrintMaxNum);
+    for (s32 i = 0; i < window.num(); i++) {
+        const s32 rotatedIndex = window.slot(i);
 
         if (!mPrints[rotatedIndex].mIsValid) {
             continue;

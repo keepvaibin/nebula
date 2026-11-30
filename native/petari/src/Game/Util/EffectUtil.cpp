@@ -65,11 +65,15 @@ namespace MR {
         return pEmitter;
     }
 
+    // Null for an actor with no effect keeper; a name the keeper lacks gives its empty emitter (getEmitterOrNone), which
+    // creates nothing and has no particle emitter.
     MultiEmitter* emitEffectWithEmitterCallBack(LiveActor* pActor, const char* pEffectName, MultiEmitterCallBackBase* pCallBack) {
-        MultiEmitter* pEmitter;
+        if (!isExistEffectKeeper(pActor)) {
+            return nullptr;
+        }
 
         NebulaMods::fire(NEBULA_MOD_EVENT_EFFECT_START, 0, pActor, pEffectName);
-        pEmitter = getEffect(pActor, pEffectName);
+        MultiEmitter* pEmitter = getEffect(pActor, pEffectName);
         pEmitter->createEmitterWithCallBack(pCallBack);
 
         return pEmitter;

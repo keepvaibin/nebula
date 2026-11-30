@@ -121,7 +121,7 @@ EmitterCore* MarioEffect::addRequest(const char* pEffectName, MtxPtr pMtx) {
     MovingFollowMtx* target = &mFollows[requestIndex];
 
     MultiEmitter* emitter = MR::emitEffectWithEmitterCallBack(mActor, pEffectName, this);
-    if (emitter->getParticleEmitter(0) == nullptr) {
+    if (emitter == nullptr || emitter->getParticleEmitter(0) == nullptr) {
         return nullptr;
     }
 

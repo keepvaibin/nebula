@@ -27,6 +27,7 @@
 #include "Game/Util/ScenePointRay.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SingletonHolder.hpp"
+#include "Game/Util/StarPointerTouchIds.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/System/NebulaInput.hpp"
@@ -69,10 +70,22 @@ namespace {
         return true;
     }
 
-    void onReaction(u64 touchID, s32 channel, bool enableTouch, bool disableShoot, bool singleTouch) {
+    StarPointerTouchIds sTouchIds;
+
+    // The pointer touches the target (pA, pB): an actor and none, a layout and its pane's name, a position and none.
+    void onReaction(const void* pA, const void* pB, s32 channel, bool enableTouch, bool disableShoot, bool singleTouch) {
         StarPointerLayout* layout = StarPointerFunction::getStarPointerDirector()->getStarPointerLayout(channel);
         if (layout != nullptr) {
-            layout->mNewTouchedID = touchID;
+            // The ids every layout holds keep their targets.
+            const s32 pointerNum = StarPointerFunction::getNumStarPointer();
+            u64 held[StarPointerTouchIds::cKeyNum / 2];
+            s32 heldNum = 0;
+            for (s32 i = 0; i < pointerNum && heldNum + 2 <= static_cast< s32 >(ARRAY_SIZE(held)); i++) {
+                const StarPointerLayout* pHolder = getStarPointerDirector()->getStarPointerLayout(i);
+                held[heldNum++] = pHolder->mTouchedID;
+                held[heldNum++] = pHolder->mNewTouchedID;
+            }
+            layout->mNewTouchedID = sTouchIds.idOf(pA, pB, held, heldNum);
             layout->mStartTouch = enableTouch;
             layout->mStartDisableShoot = disableShoot;
             layout->mStartSingleTouch = singleTouch;
@@ -128,7 +141,7 @@ namespace {
             return false;
         }
 
-        onReaction(reinterpret_cast< u64 >(pActor), channel, enableTouch, disableShoot, singleTouch);
+        onReaction(pActor, nullptr, channel, enableTouch, disableShoot, singleTouch);
 
         if (!checkUpdateChannelFunc(channel)) {
             return false;
@@ -255,7 +268,7 @@ bool isPointingPaneOf(const LayoutActor* pActor, const Ui::Pane* pPane, const ch
         pPane = pManager->findPaneByName(pLayoutName);
     }
     if (pPane != nullptr && pManager->isPointing(pPane, pos)) {
-        ::onReaction(reinterpret_cast< u64 >(pActor) + reinterpret_cast< u64 >(pLayoutName), channel, enableTouch, false, false);
+        ::onReaction(pActor, pLayoutName, channel, enableTouch, false, false);
 
         if (pStrength != nullptr) {
             if (::getStarPointerLayout(channel)->isChanceToRumble()) {
@@ -295,7 +308,7 @@ namespace MR {
         StarPointerLayoutTarget* target = pActor->mPointingTarget->getTarget(pLayoutName);
         Vec2f pos = getStarPointerScreenPositionOrEdge(channel);
         if (target->isPointing(pos)) {
-            ::onReaction(reinterpret_cast< u64 >(pActor) + reinterpret_cast< u64 >(pLayoutName), channel, enableTouch, false, false);
+            ::onReaction(pActor, pLayoutName, channel, enableTouch, false, false);
 
             if (pStrength != nullptr) {
                 if (::getStarPointerLayout(channel)->isChanceToRumble()) {
@@ -503,7 +516,7 @@ namespace MR {
         }
 
         if (target.isPointing(controller->mPastInfo.mPos, controller->getViewDistZ(), layout->getRadius())) {
-            ::onReaction(reinterpret_cast< u64 >(&rPos), channel, enableTouch, false, false);
+            ::onReaction(&rPos, nullptr, channel, enableTouch, false, false);
             return true;
         }
 
