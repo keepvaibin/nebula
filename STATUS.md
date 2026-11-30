@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 11:51. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 11:52. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 64 of 170 (38%).
 
@@ -42,12 +42,11 @@ None yet.
 
 ## Repairs
 
-1 open of kind fail, 2 in all.
+1 open of kind fail, 1 in all.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-002 | open | worse | speed/tablet-anchor | - | not traced | 1 |
-| R-001 | open | fail | soak | - | not traced | 1 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
