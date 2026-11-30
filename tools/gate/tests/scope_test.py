@@ -281,8 +281,26 @@ class Groups(unittest.TestCase):
         known, planned, _ = gate.read_lists()
         args = gate.parser().parse_args(["--main", "--tablet", "T"])
         args.mode = "main"      # the main level registers every name a landing's level does, and the other discs' tours
+        args.paths_both = True  # and a change of switched code its paths/* (R3.2a)
         self.dry = gate.run_checks(args, known, planned, dry=True)
         self.needs = self.dry.needs
+
+    def test_paths_only_for_switched_code(self):
+        """R3.2a: paths/<renderer> (the 12 stops with `paths both`) is in a run only when a changed file is switched code."""
+        chosen = scope.select(self.needs, ["paths"])
+        self.assertEqual(chosen, {"paths/d3d12", "paths/vulkan", "paths/d3d11", "build/windows", "data/RMGE01"})
+        known, planned, _ = gate.read_lists()
+        args = gate.parser().parse_args(["--main", "--tablet", "T"])
+        args.mode = "main"
+        plain = gate.run_checks(args, known, planned, dry=True).needs
+        self.assertFalse(any(n.startswith("paths/") for n in plain), "no paths/* without switched code")
+        for path in ("native/petari/src/Game/Render/Material.cpp", "native/petari/include/Game/Render/RenderPath.hpp",
+                     "runtime/src/render/core/draw_walker.cpp", "tools/test_driver/extension/harness.cpp"):
+            self.assertTrue(scope.touches([path], scope.SWITCHED_CODE), path)
+            self.assertTrue(scope.touches(["docs/a.md", path.replace("/", "\\")], scope.SWITCHED_CODE), path)
+        for path in ("native/petari/src/Game/Foo.cpp", "runtime/src/render/renderer_d3d12.cpp", "docs/engine/FRAME-MODEL.md"):
+            self.assertFalse(scope.touches([path], scope.SWITCHED_CODE), path)
+        self.assertFalse(scope.touches([], scope.SWITCHED_CODE), "no file known: nothing added")
 
     def test_groups_name_real_checks(self):
         import fnmatch

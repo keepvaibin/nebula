@@ -55,6 +55,10 @@ GROUPS = {
     "regions": ("the other discs' tours on Direct3D 12, with their pictures, in a step's landing too: the landing is of the main "
                 "level, so it plays every stop of every tour that level has",
                 ["tour-RMGP01/*", "tour-RMGJ01/*", "pictures/tour-RMGP01/*", "pictures/tour-RMGJ01/*"]),
+    # Not a row of the table: gate.py adds it when a changed file is switched code (SWITCHED_CODE), or --scope names it.
+    "paths": ("both paths of the switched steps (FRAME-MODEL 2.7.4): the 12-stop tour on the three renderers with `paths both`, "
+              "each picture by the old path and by the new path equal, and the replays identical",
+              ["paths/*"]),
     "validate": ("the 12-stop tour on the three renderers with the graphics API's debug layer on (a layer that is not "
                  "installed on this PC is left out with one line)",
                  ["validate/*"]),
@@ -118,6 +122,16 @@ GAME_CODE = ("native/**", "runtime/**", "platform/sdl/**", "platform/apple/**", 
 PACING_CODE = ("platform/**", "runtime/**", "native/host/**", "third_party/**", "CMakeLists.txt", "cmake/**", "tests/android/**",
                "tests/pace/**", "tools/gate/pace.py", "tools/gate/frametimeline.py")
 PACED_CHECK = "pace/tablet"
+# R3.2a (FRAME-MODEL 2.7.3, 2.7.4): the switched code, the steps' old and new paths side by side behind one switch, and the
+# tools that draw and compare both. A landing that changes one of these plays the 12 stops on the three renderers with
+# `paths both` (the group `paths`); no other does (it would double the walks for nothing). R4, R5 and R6 add their writers.
+SWITCHED_CODE = ("native/petari/include/Game/Render/RenderPath.hpp", "native/petari/src/Game/Render/Material.cpp",
+                 "native/petari/include/Game/Render/Material.hpp", "native/petari/src/Game/Render/FrameList.cpp",
+                 "native/petari/include/Game/Render/FrameList.hpp", "native/petari/src/Game/System/GameSystem.cpp",
+                 "native/include/nebula_frame_list.h", "runtime/include/galaxy/render/list_still.h",
+                 "runtime/src/render/core/draw_walker.cpp", "runtime/src/render/render_core.cpp",
+                 "tools/test_driver/extension/harness.cpp", "tools/lumacore/luma_test.py", "tools/gate/both_paths.py",
+                 "tools/gate/gate_tour.py")
 # The owner's order of 11-29 (mend M-033). The tablet's tour plays 4 stops unless Vulkan drawing changed (VULKAN_DRAWING, less
 # the files only Direct3D or Metal compile), and the other discs' tours are played only for text, region or data code (REGION_CODE).
 VULKAN_DRAWING = ("runtime/**render**", "platform/sdl/**", "platform/android/**", "native/**shader**", "native/**Shader**",
@@ -320,6 +334,11 @@ def holds(plan, patterns):
     if plan.full or not plan.why:
         return True
     return any(path_matches(path, pattern) for path in plan.why for pattern in patterns)
+
+
+def touches(paths, patterns):
+    """Whether a changed file (the list known) matches `patterns`: what `patterns` guard is then added."""
+    return any(path_matches(p.replace("\\", "/"), pattern) for p in paths if p and p.strip() for pattern in patterns)
 
 
 def untouched(paths, table, patterns, but=()):
