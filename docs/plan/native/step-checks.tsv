@@ -70,6 +70,7 @@ G10.13	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of
 G10.12	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.14	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.14b	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
+G10.14c	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.15	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.16	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1)
 G10.10	pace/tablet	the tablet's pacing at 60 and 120 Hz, judged at every step of the package (G10.1); proof 8: a build worse than the final figures is refused

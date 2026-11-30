@@ -1,6 +1,6 @@
 """plan_test.py: tools/plan/plan.py, the step tool of the native plan (package T13).
 
-Two kinds of test. The plan's own files (docs/plan/native: 166 steps, their cards) are read as they are: every step has
+Two kinds of test. The plan's own files (docs/plan/native: 167 steps, their cards) are read as they are: every step has
 its card, every need names something, and ten and more real cards give the rows they must give. The commands run in a
 temporary git tree made here (a bare origin, a plan tree, work folders, a small ledger with CRLF line ends) with the
 landing step replaced by a fake: no game, no build, no network, not the real ledger, no gate run.
@@ -69,8 +69,8 @@ class RealPlanTest(unittest.TestCase):
         cls.steps = open_steps(TREE)
 
     def test_the_plan_is_165_steps_in_one_order_with_every_step_open_at_the_start(self):
-        self.assertEqual(len(self.steps), 166)  # 165 until 11-29 (G10.14b added), 164 until 11-29 (G10.16 added), 163 until 11-29 (G10.14 added), 162 until 11-29 (G10.15 split out of G10.11), 161 until 11-29 (G10.13 split out of G3.7), 159 until the night of 11-28 (G10.11 and G10.12 added), 160 until 11-28 (G10.9s dropped); before: 138 until 11-24 (G2.3 became eight steps), 145 until 11-25 (package G10, ten steps), 155 until 11-26 (G10.2m), 156 until 11-27 (G10.4m), 157 until 11-27 (G10.5m), 158 until 11-28 (G10.9s), 159 until 11-28 (G7.2b)
-        self.assertEqual([int(s["order"]) for s in self.steps], list(range(1, 167)))
+        self.assertEqual(len(self.steps), 167)  # 166 until 11-29 (G10.14c added), 165 until 11-29 (G10.14b added), 164 until 11-29 (G10.16 added), 163 until 11-29 (G10.14 added), 162 until 11-29 (G10.15 split out of G10.11), 161 until 11-29 (G10.13 split out of G3.7), 159 until the night of 11-28 (G10.11 and G10.12 added), 160 until 11-28 (G10.9s dropped); before: 138 until 11-24 (G2.3 became eight steps), 145 until 11-25 (package G10, ten steps), 155 until 11-26 (G10.2m), 156 until 11-27 (G10.4m), 157 until 11-27 (G10.5m), 158 until 11-28 (G10.9s), 159 until 11-28 (G7.2b)
+        self.assertEqual([int(s["order"]) for s in self.steps], list(range(1, 168)))
         self.assertEqual(self.steps[0]["step"], "S0.1.1")
         self.assertEqual({s["state"] for s in self.steps}, {"open"})
         self.assertEqual({s["commit"] for s in self.steps}, {""})
@@ -87,7 +87,7 @@ class RealPlanTest(unittest.TestCase):
             for line in (plan.native(TREE) / name).read_text(encoding="utf-8").splitlines():
                 if line.startswith("### ") and not line.startswith("### Rows of this package"):
                     headings += 1
-        self.assertEqual(headings, 166, "a card with no step, or a step with no card")
+        self.assertEqual(headings, 167, "a card with no step, or a step with no card")
 
     def test_every_need_names_steps_and_a_step_never_needs_a_later_one_of_a_different_package_unless_the_plan_says(self):
         ids = {s["step"] for s in self.steps}
@@ -1349,7 +1349,7 @@ class StatusTest(unittest.TestCase):
     def test_status_of_the_real_plan_says_165(self):
         with at_the_start()[0], at_the_start()[1]:
             text = plan.status_text(TREE)
-        self.assertIn("Steps landed: 0 of 166.", text)
+        self.assertIn("Steps landed: 0 of 167.", text)
         self.assertIn("- S0.1.1 Land `rows/p022c` and `rows/p022d` as one batch", text)
 
 
