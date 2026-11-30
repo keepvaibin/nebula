@@ -2,6 +2,7 @@
 #include "Game/Sound/ChordInfo.hpp"
 #include "Game/Sound/RhythmSystem.hpp"
 #include "Game/Sound/SoundEngine.hpp"
+#include <cstring>
 #include <new>
 
 namespace {
@@ -626,13 +627,16 @@ void MeTrack::autoWait() {
 }
 
 u32 MeTrack::read16() {
-    const u32 value = static_cast< u32 >(mData[mCursor]) << 8 | mData[mCursor + 1];
+    u16 value;
+    memcpy(&value, mData + mCursor, sizeof(value));
     mCursor += 2;
     return value;
 }
 
 u32 MeTrack::read24() {
-    const u32 value = static_cast< u32 >(mData[mCursor]) << 16 | static_cast< u32 >(mData[mCursor + 1]) << 8 | mData[mCursor + 2];
+    // The low 24 bits of a little-endian value.
+    u32 value = 0;
+    memcpy(&value, mData + mCursor, 3);
     mCursor += 3;
     return value;
 }
