@@ -520,18 +520,19 @@ step tool (mend M-033): the next step's landing is the full check (`plan.py` `se
 
 **Both paths of the switched steps (R3.2a, FRAME-MODEL 2.7.3 and 2.7.4).** While a step of R3 to R6 keeps its old and new path side
 by side behind the switch (`native/petari/include/Game/Render/RenderPath.hpp`), a landing whose changed files are switched code (`scope.SWITCHED_CODE`: the
-switch, the writers that read it, the list's header, the walk, the render thread's picture lists, the harness, the runner, the tour
-and `tools/gate/both_paths.py`), or that names the group `paths`, also plays the 12 quick stops on the three renderers with the
-plan line `paths both` (`paths/d3d12`, `paths/vulkan`, `paths/d3d11`; the tour `tour-paths` in the run's folder). At each picture the
-game writes two lists only for pictures before the frame's own, from the same state: every group on the old path, and every group
-on the new path (`--paths-groups`, comma-separated: a group landing names its own group, so a difference names it); the render
-thread walks each into its picture (`<picture>.old.png`, `<picture>.new.png`) and lets it go, and the
-frame's own list is kept as before. The check (`both_paths.py`) fails a test whose two pictures differ by more than 1 in a channel
-of any pixel, as `tools/verify/compare_snapshots.py` compares two renderers, naming the stop, the picture, the renderer and the groups,
-with the difference (times 16) kept as `<picture>.paths-difference.png`; a picture without its pair fails too. The step hashes are held
-to the recordings (`judged.hash_results`): the picture lists change no game state. No other run has these checks: a full run of other
-files has none, since they double the walks for nothing. The plant is a test build (`-DNEBULA_TEST_PATHS_PLANT=ON`, never shipped):
-plain unlit's new path moved by 8/255, which the check must refuse. The three checks refuse from their first landing (lines of
+switch, the writers that read it, the list's header, the walk, the harness, the runner, the tour and `tools/gate/both_paths.py`), or that
+names the group `paths`, plays the 12 quick stops a second time on the three renderers with the same build, the plan the same but the
+line `paths new [groups]` (`paths/d3d12`, `paths/vulkan`, `paths/d3d11`; the tour `tour-paths` in the run's folder): the named groups
+(`--paths-groups`, comma-separated: a group landing names its own group, so a difference names it; none: every group) on the new path
+for the whole run. Each check holds its run to the normal tour of its renderer in the same gate run (`tour/<renderer>`, which the
+group `paths` brings), never to a reference: the check (`both_paths.py`) fails a stop whose picture differs from the normal run's by
+more than 1 in a channel of any pixel, as `tools/verify/compare_snapshots.py` compares two renderers, naming the stop, the picture, the
+renderer and the groups, with the difference (times 16) kept as `<picture>.paths-difference.png`; a picture in one run only, a normal
+run that did not pass, or step hashes that differ from the normal run's at any step fail too. The step hashes are also held to the
+recordings (`judged.hash_results`). The judge waits for its renderer's tour (`Gate.tour_over`), and a stop run again alone in settle is
+judged against the normal run as it then stands (its second run, when that passed). No other run has these checks: a full run of other
+files has none, since they add a tour for nothing. The plant is a test build (`-DNEBULA_TEST_PATHS_PLANT=ON`, never shipped): plain
+unlit's new path moved by 8/255, which the check must refuse. The three checks refuse from their first landing (lines of
 `tools/gate/quarantine-live.tsv`, not the 5 passes of a new check): a difference or a run that hangs fails the landing that brings
 it. Self-tests: `tools/gate/tests/both_paths_test.py`, `tools/gate/tests/scope_test.py` (`test_paths_only_for_switched_code`),
 `tools/test_driver/tests/harness_paths_test.py`, `tools/gate/tests/quarantine_test.py`
