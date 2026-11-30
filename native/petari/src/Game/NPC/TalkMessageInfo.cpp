@@ -2,7 +2,7 @@
 #include "Game/LiveActor/Nerve.hpp"
 
 TalkMessageInfo::TalkMessageInfo()
-    : mMessage(nullptr), mCameraSetID(0), mSoundId(0), mCameraType(CameraType_None), mTalkType(TalkType_Normal), mBalloonType(0), mAreaId(-1),
+    : mText(TextRuns::none()), mCameraSetID(0), mSoundId(0), mCameraType(CameraType_None), mTalkType(TalkType_Normal), mBalloonType(0), mAreaId(-1),
       mAlreadyReadId(-1) {
 }
 

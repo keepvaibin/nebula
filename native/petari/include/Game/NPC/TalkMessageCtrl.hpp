@@ -2,6 +2,7 @@
 
 #include "Game/NameObj/NameObj.hpp"
 #include <nebula_geometry.hpp>
+#include "Game/Util/TextRuns.hpp"
 
 class ActorCameraInfo;
 class LiveActor;
@@ -22,21 +23,14 @@ class CustomTagArg {
 public:
     enum TagType { Type_Int = 0, Type_Char = 1, Type_Uninitialized = 2 };
 
-    inline CustomTagArg(int intArg, TagType type) : mIntArg(intArg), mArgType(type) {
+    inline CustomTagArg(int intArg, TagType type) : mIntArg(intArg), mText(TextRuns::none()), mArgType(type) {
     }
-    inline CustomTagArg(const char16_t* pCharArg, TagType type) : mCharArg(pCharArg), mArgType(type) {
-    }
-
-    inline void operator=(const CustomTagArg& rhs) {
-        mCharArg = rhs.mCharArg;
-        mArgType = rhs.mArgType;
+    // A string argument: a text in runs that lives as long as the talk (a message of the game's).
+    inline CustomTagArg(const TextRuns& rText, TagType type) : mIntArg(0), mText(rText), mArgType(type) {
     }
 
-    union {
-        int mIntArg;
-        const char16_t* mCharArg;
-    };
-
+    int mIntArg;
+    TextRuns mText;
     TagType mArgType;
 };
 
@@ -124,8 +118,8 @@ public:
     static void registerTalkSystem(TalkMessageCtrl*);
 
     static TalkMessageInfo* getMessageInfo(const TalkMessageCtrl*);
-    static const char16_t* getSubMessage(const TalkMessageCtrl*);
-    static const char16_t* getMessage(const TalkMessageCtrl*);
+    static TextRuns getSubMessage(const TalkMessageCtrl*);
+    static TextRuns getMessage(const TalkMessageCtrl*);
     // The id of the line it shows (as luma.json "text" names it), or null.
     static const char* getMessageName(const TalkMessageCtrl*);
     static void onTalkStateEntry(TalkMessageCtrl*);

@@ -104,6 +104,6 @@ Ui::TextBox* NebulaPaneKit::makeText(const char* pName, const char* pNewName, u3
         return nullptr;
     }
     LayoutCoreUtil::initTextBoxPane(pText, nullptr, length);
-    LayoutCoreUtil::setTextBoxMessage(pText, u"");
+    pText->SetString(u"");
     return pText;
 }

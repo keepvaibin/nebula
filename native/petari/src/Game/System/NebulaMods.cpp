@@ -139,7 +139,7 @@ namespace {
     List< StageTrack > sStageTracks;
     struct ModText {
         const char* mId;
-        const char16_t* mWords;
+        const TextRunBuffer* mWords;
         // A game message whose talk (camera, sound, talk and balloon type) a new line takes; nullptr: its own, or none.
         const char* mLike;
     };
@@ -345,17 +345,13 @@ namespace {
         }
     };
 
-    // UTF-8 with the game's message tags written in brackets (nebula_text_tags.h) built in runs, kept as copyText keeps
-    // text in the form of version 1 the message API serves (MessageHolder), written from the runs (until G7.5).
-    const char16_t* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::root()) {
-        TextRunBuffer runs;
-        TextRunSink sink = {&runs};
+    // UTF-8 with the game's message tags written in brackets (nebula_text_tags.h) built in runs, kept for the run (the
+    // message API serves them, MessageHolder).
+    const TextRunBuffer* wordsOf(const char* pUtf8, NebulaArena* pArena = NebulaArena::root()) {
+        TextRunBuffer* const pRuns = new (pArena, 0) TextRunBuffer();
+        TextRunSink sink = {pRuns};
         nebula_text::parse(pUtf8, sink);
-        const TextRuns text = runs.view();
-        const u32 units = MR::writeInText(text, nullptr, 0);
-        char16_t* pWords = new (pArena, 0) char16_t[units + 1];
-        MR::writeInText(text, pWords, units + 1);
-        return pWords;
+        return pRuns;
     }
 
     int32_t apiAddText(const char* pId, const char* pUtf8) {
@@ -700,16 +696,16 @@ namespace NebulaMods {
         }
     }
 
-    const char16_t* text(const char* pId, const char** ppLike) {
+    TextRuns text(const char* pId, const char** ppLike) {
         for (int i = sTexts.mCount - 1; i >= 0; i--) {
             if (MR::isEqualString(sTexts.mItems[i].mId, pId)) {
                 if (ppLike != nullptr) {
                     *ppLike = sTexts.mItems[i].mLike;
                 }
-                return sTexts.mItems[i].mWords;
+                return sTexts.mItems[i].mWords->view();
             }
         }
-        return nullptr;
+        return TextRuns::none();
     }
 
     u32 trackId(const char* pName) {

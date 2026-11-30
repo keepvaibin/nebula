@@ -4,6 +4,7 @@
 #include "Game/Util/StringUtil.hpp"
 
 class ButtonPaneController;
+class TextRunBuffer;
 class GalaxyStatusAccessor;
 class SysInfoWindow;
 
@@ -31,13 +32,13 @@ public:
     void resetButtonAll();
     void updateButtonAppearance();
     void updateList(s32, bool);
-    // The names and times add a line to the text; they return its length.
-    u32 makeGalaxyNameText(MR::Text16&, const GalaxyStatusAccessor*, bool) const;
-    char16_t* makeStarNumText(char16_t*, const GalaxyStatusAccessor*, bool) const;
-    char16_t* makeCoinText(char16_t*, const GalaxyStatusAccessor*, bool) const;
-    char16_t* makeCrownText(char16_t*, const GalaxyStatusAccessor*, bool) const;
-    u32 makeRaceNameText(MR::Text16&, int, bool) const;
-    u32 makeRaceTimeText(MR::Text16&, int, bool) const;
+    // Each adds a line to its column's text.
+    void makeGalaxyNameText(TextRunBuffer&, const GalaxyStatusAccessor*, bool) const;
+    void makeStarNumText(TextRunBuffer&, const GalaxyStatusAccessor*, bool) const;
+    void makeCoinText(TextRunBuffer&, const GalaxyStatusAccessor*, bool) const;
+    void makeCrownText(TextRunBuffer&, const GalaxyStatusAccessor*, bool) const;
+    void makeRaceNameText(TextRunBuffer&, int, bool) const;
+    void makeRaceTimeText(TextRunBuffer&, int, bool) const;
     void startScrollAnimNext(bool);
     void startScrollAnimPrev();
     bool tryShowSeparator(s32, f32);

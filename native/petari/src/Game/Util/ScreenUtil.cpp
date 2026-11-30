@@ -476,18 +476,18 @@ namespace MR {
         ::appearInformationMessage(hasButtonLayout, true);
     }
 
-    void appearInformationMessage(const char16_t* pMessage, bool hasButtonLayout) {
-        getGameSceneLayoutHolder()->mInformationMessage->setMessage(pMessage);
+    void appearInformationMessage(const TextRuns& rMessage, bool hasButtonLayout) {
+        getGameSceneLayoutHolder()->mInformationMessage->setMessage(rMessage);
         ::appearInformationMessage(hasButtonLayout, false);
     }
 
-    void appearInformationMessageCenter(const char16_t* pMessage, bool hasButtonLayout) {
-        getGameSceneLayoutHolder()->mInformationMessage->setMessage(pMessage);
+    void appearInformationMessageCenter(const TextRuns& rMessage, bool hasButtonLayout) {
+        getGameSceneLayoutHolder()->mInformationMessage->setMessage(rMessage);
         ::appearInformationMessage(hasButtonLayout, true);
     }
 
-    void setInformationMessageReplaceString(const char16_t* pMessage, s32 argIndex) {
-        getGameSceneLayoutHolder()->mInformationMessage->setReplaceString(pMessage, argIndex);
+    void setInformationMessageReplaceString(const TextRuns& rMessage, s32 argIndex) {
+        getGameSceneLayoutHolder()->mInformationMessage->setReplaceString(rMessage, argIndex);
     }
 
     void disappearInformationMessage() {

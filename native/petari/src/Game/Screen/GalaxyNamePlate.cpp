@@ -56,8 +56,8 @@ void GalaxyNamePlate::showOpen(bool a1) {
     show(MR::getGalaxyNameShortOnCurrentLanguage(mGalaxyName), 2, true, a1);
 }
 
-void GalaxyNamePlate::show(const char16_t* pName, bool a2) {
-    show(pName, 2, a2, true);
+void GalaxyNamePlate::show(const TextRuns& rName, bool a2) {
+    show(rName, 2, a2, true);
 }
 
 void GalaxyNamePlate::setPos3D(const Vec3f& a1) {
@@ -75,7 +75,7 @@ void GalaxyNamePlate::control() {
     mIsShownThisFrame = false;
 }
 
-void GalaxyNamePlate::show(const char16_t* pName, s32 a2, bool a3, bool a4) {
+void GalaxyNamePlate::show(const TextRuns& rName, s32 a2, bool a3, bool a4) {
     if (MR::isDead(this)) {
         appear();
         if (a4) {
@@ -110,7 +110,7 @@ void GalaxyNamePlate::show(const char16_t* pName, s32 a2, bool a3, bool a4) {
     }
 
     galaxyName = (a3) ? "GalaxyName" : "GalaxyNameU";
-    MR::setTextBoxMessageRecursive(this, galaxyName, pName);
+    MR::setTextBoxMessageRecursive(this, galaxyName, rName);
 
     txtGaxyName = (a3) ? "TxtGalaxyName" : "TxtGalaxyNameU";
     MR::setAnimFrameAndStopAdjustTextWidth(this, txtGaxyName, 2);

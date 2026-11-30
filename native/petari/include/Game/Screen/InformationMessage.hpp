@@ -3,6 +3,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 
 class IconAButton;
+struct TextRuns;
 
 class InformationMessage : public LayoutActor {
 public:
@@ -14,8 +15,8 @@ public:
     void appearWithButtonLayout();
     void disappear();
     void setMessage(const char* pMessageId);
-    void setMessage(const char16_t* pMessage);
-    void setReplaceString(const char16_t* pString, s32 param2);
+    void setMessage(const TextRuns& rMessage);
+    void setReplaceString(const TextRuns& rString, s32 argIndex);
     void exeAppear();
     void exeWait();
     void exeDisappear();

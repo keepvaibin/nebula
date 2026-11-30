@@ -3,6 +3,7 @@
 #include <nebula_utf8.h>
 
 #include "Game/Screen/LayoutCoreUtil.hpp"
+#include "Game/Screen/ReplaceTagProcessor.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/Language.hpp"
@@ -38,14 +39,18 @@ namespace {
     bool sLoaded = false;
 
     // The talk getTalk builds, sized the first time it is asked for (the played language's texts do not change while
-    // the game runs): the talk with room for a break after every unit, measureLine's copy of a line, and fitTalk's
-    // breaks, one per unit at most. One allocation.
-    char16_t* sTalk = nullptr;
-    s32 sTalkRoom = 0;
-    char16_t* sTalkLine = nullptr;
+    // the game runs): its pages' texts, each with room for a break after every unit, and fitTalk's breaks, one per unit
+    // of the longer page at most, in one allocation; the talk in runs, and the line measureLine sets.
+    const char* const cTalkPages[2] = {"LumaGreeting", "LumaBoard"};
+    char16_t* sTalkPages[2] = {nullptr, nullptr};
+    s32 sTalkLengths[2] = {0, 0};
+    s32 sTalkRooms[2] = {0, 0};
     s32* sTalkBreaks = nullptr;
     s32* sTalkChosen = nullptr;
     s32* sTalkTrial = nullptr;
+    s32 sTalkBreakRoom = 0;
+    TextRunBuffer* sTalkRuns = nullptr;
+    TextRunBuffer* sTalkLine = nullptr;
     bool sTalkFitted = false;
 
     s32 lengthOf(const char* pText) {
@@ -321,17 +326,13 @@ namespace {
         static const char16_t cMessage[] = u"{message:";
         static const char16_t cPlayer[] = u"{player}";
         while (*pText != 0) {
-            // {player}: the game's own tag for the player's name (Mario or Luigi, as the file is played).
+            // {player}: the player's name as the game writes it (its form 0, Mario or Luigi as the file is played), its
+            // characters.
             if (startsWith(pText, cPlayer)) {
-                // The localize group's tag 0 with the name's form 0, by the one writer of a tag (TextRunBuffer.hpp); whole
-                // or not at all.
-                const u16 form = 0;
-                char16_t playerTag[4];
-                const s32 units = static_cast< s32 >(MR::writeInTextTag(playerTag, MessageTagGroup_Localize, 0, &form, 1));
-                if (pSink->fits(units)) {
-                    for (s32 i = 0; i < units; i++) {
-                        pSink->put(playerTag[i]);
-                    }
+                MR::Text16 name;
+                MR::getPlainText(name, ReplaceTagProcessor::findPlayerName(0));
+                for (const char16_t* p = name.c_str(); *p != 0 && pSink->fits(1); p++) {
+                    pSink->put(*p);
                 }
                 pText += sizeof(cPlayer) / sizeof(cPlayer[0]) - 1;
                 continue;
@@ -365,11 +366,11 @@ namespace {
             }
             sTokenId[n] = 0;
             const bool galaxy = startsWith(pText, cGalaxy);
-            const char16_t* pName = galaxy ? MR::getGalaxyNameOnCurrentLanguage(sTokenId) : MR::getGameMessageDirect(sTokenId);
-            if (pName != nullptr) {
-                // The game's text without its tags: read into runs, its characters.
+            const TextRuns name = galaxy ? MR::getGalaxyNameOnCurrentLanguage(sTokenId) : MR::getGameMessageDirect(sTokenId);
+            if (!name.isNone()) {
+                // The game's text without its tags: its characters.
                 MR::Text16 plain;
-                MR::getPlainText(plain, pName);
+                MR::getPlainText(plain, name);
                 for (const char16_t* p = plain.c_str(); *p != 0 && pSink->fits(1); p++) {
                     pSink->put(*p);
                 }
@@ -453,13 +454,12 @@ namespace NebulaText {
         return true;
     }
 
-    // The width of pText[0, count) as pBox draws it: its font, size and spacing, and its tags, set as the game sets a
-    // message (LayoutCoreUtil::setTextBoxMessage: the player's name written out, the length counted tag by tag).
+    // The width of pText[0, count) as pBox draws it: its font, size and spacing, set as the game sets a message
+    // (LayoutCoreUtil::setTextBoxMessage).
     f32 measureLine(Ui::TextBox* pBox, const char16_t* pText, s32 count) {
-        const s32 length = count < sTalkRoom - 1 ? count : sTalkRoom - 1;
-        memcpy(sTalkLine, pText, length * sizeof(char16_t));
-        sTalkLine[length] = 0;
-        LayoutCoreUtil::setTextBoxMessage(pBox, sTalkLine);
+        sTalkLine->clear();
+        sTalkLine->addUnits(pText, static_cast< u32 >(count));
+        LayoutCoreUtil::setTextBoxMessage(pBox, sTalkLine->view());
         const Ui::Size size = pBox->mSize;
         pBox->mSize.width = 4000.0f;
         const Ui::Rect rect = pBox->GetTextDrawRect();
@@ -467,44 +467,49 @@ namespace NebulaText {
         return rect.right - rect.left;
     }
 
+    // The talk in runs from its pages: the greeting, the next page (the game's <1:1> tag), the board.
+    void buildTalk() {
+        sTalkRuns->clear();
+        sTalkRuns->addUnits(sTalkPages[0], static_cast< u32 >(sTalkLengths[0]));
+        sTalkRuns->addTag(MessageTagGroup_Display, cMessageTagNextPage, nullptr, 0);
+        sTalkRuns->addUnits(sTalkPages[1], static_cast< u32 >(sTalkLengths[1]));
+    }
+
     // The talk's lines are fitted to the balloon the first time it shows (fitTalk).
-    const char16_t* getTalk(const char* pId) {
+    TextRuns getTalk(const char* pId) {
         if (!same(pId, lengthOf(pId), "AchievementLuma", 15)) {
-            return nullptr;
+            return TextRuns::none();
         }
-        if (sTalk == nullptr) {
-            // Both pages, the page tag between them and the terminator; then a break after every unit.
-            sTalkRoom = (measure("LumaGreeting") + 3 + measure("LumaBoard") + 1) * 2;
-            const u32 bytes = sTalkRoom * (3 * sizeof(s32) + 2 * sizeof(char16_t));
+        if (sTalkRuns == nullptr) {
+            // Each page with its terminator; then a break after every unit.
+            for (s32 page = 0; page < 2; page++) {
+                sTalkRooms[page] = (measure(cTalkPages[page]) + 1) * 2;
+            }
+            sTalkBreakRoom = sTalkRooms[0] > sTalkRooms[1] ? sTalkRooms[0] : sTalkRooms[1];
+            const u32 bytes = 3 * sTalkBreakRoom * sizeof(s32) + (sTalkRooms[0] + sTalkRooms[1]) * sizeof(char16_t);
             u8* pBlock = static_cast< u8* >(NebulaArena::alloc(bytes, 4, NebulaArena::root()));
             sTalkBreaks = reinterpret_cast< s32* >(pBlock);
-            sTalkChosen = sTalkBreaks + sTalkRoom;
-            sTalkTrial = sTalkChosen + sTalkRoom;
-            sTalk = reinterpret_cast< char16_t* >(sTalkTrial + sTalkRoom);
-            sTalkLine = sTalk + sTalkRoom;
+            sTalkChosen = sTalkBreaks + sTalkBreakRoom;
+            sTalkTrial = sTalkChosen + sTalkBreakRoom;
+            sTalkPages[0] = reinterpret_cast< char16_t* >(sTalkTrial + sTalkBreakRoom);
+            sTalkPages[1] = sTalkPages[0] + sTalkRooms[0];
+            sTalkRuns = new (NebulaArena::root(), 0) TextRunBuffer();
+            sTalkLine = new (NebulaArena::root(), 0) TextRunBuffer();
         }
-        s32 length = get(sTalk, sTalkRoom, "LumaGreeting");
-        // The next page (the game's <1:1> tag), by the one writer of a tag.
-        length += static_cast< s32 >(MR::writeInTextTag(sTalk + length, MessageTagGroup_Display, cMessageTagNextPage, nullptr, 0));
-        get(sTalk + length, sTalkRoom - length, "LumaBoard");
+        for (s32 page = 0; page < 2; page++) {
+            sTalkLengths[page] = get(sTalkPages[page], sTalkRooms[page], cTalkPages[page]);
+        }
         sTalkFitted = false;
-        return sTalk;
+        buildTalk();
+        return sTalkRuns->view();
     }
 
     // Where a paragraph may break: at a space (not one French keeps with its punctuation: before ! ? : ; », after «),
     // or before a Japanese or Chinese character. Offsets from the paragraph's start; at most `max`.
     s32 findBreaks(const char16_t* pText, s32 length, s32* pBreaks, s32 max) {
         s32 count = 0;
-        for (s32 i = 0; i < length && count < max; i++) {
+        for (s32 i = 1; i < length && count < max; i++) {
             const char16_t c = pText[i];
-            if (c == cMessageTagEscape) {
-                // A tag, skipped whole as the one reader reads it, never past the paragraph: its parameters are not text.
-                i += static_cast< s32 >(MR::readInTextTag(pText + i, pText + length).mUnits) - 1;
-                continue;
-            }
-            if (i == 0) {
-                continue;
-            }
             if (c == u' ') {
                 const char16_t next = i + 1 < length ? pText[i + 1] : 0;
                 const bool keptBefore = next == u'!' || next == u'?' || next == u':' || next == u';' || next == 0xBB;
@@ -537,45 +542,24 @@ namespace NebulaText {
         return chosen;
     }
 
-    bool isTalk(const char16_t* pMessage) {
-        return sTalk != nullptr && pMessage >= sTalk && pMessage < sTalk + sTalkRoom;
-    }
-
-    void fitTalk(const char16_t* pMessage, Ui::TextBox* pBox) {
-        if (pBox == nullptr || sTalkFitted || !isTalk(pMessage)) {
-            return;
-        }
-        sTalkFitted = true;
-        const f32 limit = pBox->mSize.width;
-        // Its length: to its first 0 outside a tag (the player's name is a tag whose parameter is zero).
-        s32 length = static_cast< s32 >(MR::inTextLength(sTalk, static_cast< u32 >(sTalkRoom)));
-        // Paragraph by paragraph (a line break or a page ends one): as few lines as the box allows, and those as even
-        // as they can be (the narrowest width that still needs no more lines), as the game's writers break them. A tag
-        // is read whole by the one reader (TextRunBuffer.hpp), never past the text's end.
+    // A page, paragraph by paragraph (a line break ends one): as few lines as the box allows, and those as even as they
+    // can be (the narrowest width that still needs no more lines), as the game's writers break them.
+    void fitPage(Ui::TextBox* pBox, s32 page, f32 limit) {
+        char16_t* const pPage = sTalkPages[page];
+        s32 length = sTalkLengths[page];
         s32 paragraph = 0;
         while (paragraph <= length) {
             s32 paragraphEnd = paragraph;
-            while (paragraphEnd < length && sTalk[paragraphEnd] != u'\n') {
-                if (sTalk[paragraphEnd] != cMessageTagEscape) {
-                    paragraphEnd++;
-                    continue;
-                }
-                const InTextTag tag = MR::readInTextTag(sTalk + paragraphEnd, sTalk + length);
-                if (tag.mGroup == MessageTagGroup_Display && tag.mTag == cMessageTagNextPage) {
-                    break;
-                }
-                paragraphEnd += static_cast< s32 >(tag.mUnits);
+            while (paragraphEnd < length && pPage[paragraphEnd] != u'\n') {
+                paragraphEnd++;
             }
-            if (paragraphEnd > length) {
-                paragraphEnd = length;
-            }
-            char16_t* pText = sTalk + paragraph;
+            char16_t* pText = pPage + paragraph;
             const s32 textLength = paragraphEnd - paragraph;
-            // As many as the text has places: one per unit at most.
+            // As many as the page has places: one per unit at most.
             s32* breaks = sTalkBreaks;
             s32* chosen = sTalkChosen;
             s32* trial = sTalkTrial;
-            const s32 breakNum = findBreaks(pText, textLength, breaks, sTalkRoom);
+            const s32 breakNum = findBreaks(pText, textLength, breaks, sTalkBreakRoom);
             s32 chosenNum = setGreedy(pBox, pText, textLength, breaks, breakNum, limit, chosen);
             if (chosenNum > 0) {
                 f32 low = 0.0f;
@@ -591,14 +575,14 @@ namespace NebulaText {
                 chosenNum = setGreedy(pBox, pText, textLength, breaks, breakNum, high, chosen);
             }
             // From the last break back, so the earlier offsets hold: a space becomes the break; before a Japanese or
-            // Chinese character one is put in.
+            // Chinese character one is put in (the terminator moved with the rest).
             s32 added = 0;
             for (s32 i = chosenNum - 1; i >= 0; i--) {
                 char16_t* pBreak = pText + chosen[i];
                 if (*pBreak == u' ') {
                     *pBreak = u'\n';
-                } else if (length + 1 < sTalkRoom) {
-                    memmove(pBreak + 1, pBreak, (length + 1 - (pBreak - sTalk)) * sizeof(char16_t));
+                } else if (length + 1 < sTalkRooms[page]) {
+                    memmove(pBreak + 1, pBreak, (length + 1 - (pBreak - pPage)) * sizeof(char16_t));
                     *pBreak = u'\n';
                     length++;
                     added++;
@@ -608,11 +592,25 @@ namespace NebulaText {
             if (paragraphEnd >= length) {
                 break;
             }
-            if (sTalk[paragraphEnd] == u'\n') {
-                paragraph = paragraphEnd + 1;
-            } else {
-                paragraph = paragraphEnd + static_cast< s32 >(MR::readInTextTag(sTalk + paragraphEnd, sTalk + length).mUnits);
-            }
+            paragraph = paragraphEnd + 1;
         }
+        sTalkLengths[page] = length;
+    }
+
+    bool isTalk(const TextRuns& rText) {
+        return sTalkRuns != nullptr && rText.mRuns == sTalkRuns->view().mRuns;
+    }
+
+    void fitTalk(TextRuns* pText, Ui::TextBox* pBox) {
+        if (pBox == nullptr || sTalkFitted || !isTalk(*pText)) {
+            return;
+        }
+        sTalkFitted = true;
+        const f32 limit = pBox->mSize.width;
+        for (s32 page = 0; page < 2; page++) {
+            fitPage(pBox, page, limit);
+        }
+        buildTalk();
+        *pText = sTalkRuns->view();
     }
 };  // namespace NebulaText

@@ -13,12 +13,14 @@
 #include "Game/System/NebulaText.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Util/TextString.hpp"
 #include <cstdio>
 #include <cstring>
@@ -123,13 +125,18 @@ namespace {
     const s32 cSwitchFrames = 12;
 
 
-    // The picture font's buttons (MR::addPictureFontTag).
+    // The picture font's buttons, by their codes (a picture font tag's number is the code less '0').
     const s32 cGlyphB = '1';
     const s32 cGlyphPlus = 'H';
     const s32 cGlyphMinus = 'G';
     const s32 cGlyphPad = 'C';
     const s32 cGlyphCrown = 'P';
 
+
+    // The picture font's tag for `code` after rText's last item.
+    void addPictureTag(TextRunBuffer& rText, s32 code) {
+        rText.addTag(MessageTagGroup_Picture, static_cast< u16 >(code - '0'), nullptr, 0);
+    }
 
     // A whole number, at least `digits` long (the game's wide characters are 16-bit everywhere: no swprintf).
     void formatInt(MR::Text16& rDst, s32 value, s32 digits) {
@@ -1392,15 +1399,14 @@ void NebulaAchievementBoard::init(const TableIter& /*rIter*/) {
             p->mBoard = nullptr;
             return;
         }
-        char16_t glyphs[16] = {0};  // two picture font tags (3 units each) and the terminator
-        char16_t* q = glyphs;
+        TextRunBuffer glyphs;
         if (i == HintTabs) {
-            q = MR::addPictureFontTag(q, cGlyphMinus);
-            q = MR::addPictureFontTag(q, cGlyphPlus);
+            addPictureTag(glyphs, cGlyphMinus);
+            addPictureTag(glyphs, cGlyphPlus);
         } else {
-            MR::addPictureFontTag(q, cGlyphPad);
+            addPictureTag(glyphs, cGlyphPad);
         }
-        setText(p->mHintGlyphs[i], glyphs);
+        setText(p->mHintGlyphs[i], glyphs.view());
         p->mHintGlyphs[i]->SetFontSize(glyphFontSize(p->mHintGlyphs[i], cFooterGlyph));
         p->mHintGlyphs[i]->mCharSpace = 3.0f;
         setAnchor(p->mHintGlyphs[i], 4);

@@ -243,15 +243,15 @@ namespace {
     void reportPresence() {
         const char* pStage = MR::getCurrentStageName();
         const s32 scenario = MR::getCurrentScenarioNo();
-        const char16_t* pGalaxy = MR::getGalaxyNameOnCurrentLanguage(pStage);
-        const char16_t* pStar = scenario > 0 ? MR::getScenarioNameOnCurrentLanguage(pStage, scenario) : nullptr;
-        // The names' characters, their tags left out (read into runs), as the host takes them (P-275).
+        const TextRuns galaxyName = MR::getGalaxyNameOnCurrentLanguage(pStage);
+        const TextRuns starName = scenario > 0 ? MR::getScenarioNameOnCurrentLanguage(pStage, scenario) : TextRuns::none();
+        // The names' characters, their tags left out, as the host takes them (P-275).
         MR::Text16 galaxy;
         MR::Text16 star;
-        MR::getPlainText(galaxy, pGalaxy);
-        MR::getPlainText(star, pStar);
-        NebulaHost::presence(pGalaxy != nullptr ? reinterpret_cast< const u16* >(galaxy.c_str()) : nullptr,
-                             pStar != nullptr ? reinterpret_cast< const u16* >(star.c_str()) : nullptr, MR::getPowerStarNum());
+        MR::getPlainText(galaxy, galaxyName);
+        MR::getPlainText(star, starName);
+        NebulaHost::presence(!galaxyName.isNone() ? reinterpret_cast< const u16* >(galaxy.c_str()) : nullptr,
+                             !starName.isNone() ? reinterpret_cast< const u16* >(star.c_str()) : nullptr, MR::getPowerStarNum());
     }
 };  // namespace
 
@@ -278,7 +278,7 @@ void GameScene::answerGalaxySelectNames() {
     }
     MR::FormattedName id;
     u32 stars = 0;
-    // Each name's characters, its tags left out (read into runs), as the host takes them (P-275).
+    // Each name's characters, its tags left out, as the host takes them (P-275).
     MR::Text16 name;
     for (u32 i = 0; ::getGalaxySelectStage(i, &id, &stars) != 0; ++i) {
         MR::getPlainText(name, MR::getGalaxyNameOnCurrentLanguage(id.c_str()));

@@ -182,12 +182,7 @@ void TalkBalloonShort::open(TalkMessageCtrl* pCtrl) {
     LayoutActor::appear();
     TalkTextFormer* tempFormer = mTextFormer;
 
-    const char16_t* message;
-    if (TalkFunction::isComposeTalk(pCtrl)) {
-        message = TalkFunction::getSubMessage(pCtrl);
-    } else {
-        message = TalkFunction::getMessage(pCtrl);
-    }
+    const TextRuns message = TalkFunction::isComposeTalk(pCtrl) ? TalkFunction::getSubMessage(pCtrl) : TalkFunction::getMessage(pCtrl);
 
     tempFormer->formMessage(message, TalkTextForm_Talk);
     tempFormer->setArg(pCtrl->mTagArg, 0);
@@ -369,7 +364,7 @@ void TalkBalloonEvent::open(TalkMessageCtrl* pCtrl) {
     mMessageCtrl = pCtrl;
     LayoutActor::appear();
     TalkMessageInfo* info = TalkFunction::getMessageInfo(pCtrl);
-    mTextFormer->formMessage(info->mMessage, mFormMode);
+    mTextFormer->formMessage(info->mText, mFormMode);
     mTextFormer->setArg(pCtrl->mTagArg, 0);
     mAButton->kill();
     mAButton->setFollowActorPane(this, "AButtonPosition");
@@ -497,7 +492,7 @@ TalkBalloonInfo::TalkBalloonInfo(const char* pName) : TalkBalloon(pName) {
 
 void TalkBalloonInfo::open(TalkMessageCtrl* pCtrl) {
     TalkMessageInfo* info = TalkFunction::getMessageInfo(pCtrl);
-    MR::appearInformationMessage(info->mMessage, true);
+    MR::appearInformationMessage(info->mText, true);
 }
 
 void TalkBalloonInfo::close() {
@@ -518,7 +513,7 @@ void TalkBalloonIcon::open(TalkMessageCtrl* pCtrl) {
     MR::showScreen(this);
     LayoutActor::appear();
 
-    const char16_t* message = TalkFunction::getMessage(pCtrl);
+    const TextRuns message = TalkFunction::getMessage(pCtrl);
     TalkTextFormer* former = mTextFormer;
 
     former->formMessage(message, TalkTextForm_Whole);

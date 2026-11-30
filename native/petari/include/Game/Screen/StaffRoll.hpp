@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Screen/LayoutActor.hpp"
+#include "Game/Util/TextRuns.hpp"
 
 namespace Ui {
     class TexMap;
@@ -93,7 +94,7 @@ private:
     InformationMessage* mInfo;
     StaffRollLine** mLine;
     StaffRollPicture* mPicture;
-    const char16_t* mMsg;
+    TextRuns mMsg;
     u32 mMsgLineNum;
     u32 mMsgLine;
     Vec2f mTitleLogoPos;

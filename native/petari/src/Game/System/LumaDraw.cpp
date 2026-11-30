@@ -14,8 +14,8 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
-#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRuns.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemSceneController.hpp"
@@ -166,8 +166,9 @@ namespace luma {
             const f32 cSubtitleWidth = 0.86f;
             u32 sSubtitleSlot = 0;
 
-            // A text call's UTF-16 (the writer's form); static: 8 KiB is past the module's stack (no __chkstk).
-            char16_t sText[LUMA_DRAW_TEXT_BYTES_MOST + 1];
+            // A text call's code points (a text run the writer prints through a PlainRuns view); static: 16 KiB is past
+            // the module's stack (no __chkstk).
+            char32_t sText[LUMA_DRAW_TEXT_BYTES_MOST + 1];
 
             // ---- Reports ----
 
@@ -442,7 +443,7 @@ namespace luma {
                 memset(&rTexture, 0, sizeof(rTexture));
             }
 
-            // ---- UTF-8 to the writer's UTF-16 ----
+            // ---- UTF-8 to the writer's code points ----
 
             // sText from pText: false when not UTF-8. *pCut: longer than LUMA_DRAW_TEXT_BYTES_MOST (cut there, at a
             // character's start). A character past U+FFFF (the fonts' codes are 16 bits) becomes U+FFFD.
@@ -481,7 +482,7 @@ namespace luma {
                         (point >= 0xD800u && point <= 0xDFFFu)) {
                         return false;
                     }
-                    sText[at++] = static_cast< char16_t >(point > 0xFFFFu ? 0xFFFDu : point);
+                    sText[at++] = static_cast< char32_t >(point > 0xFFFFu ? 0xFFFDu : point);
                     p += 1 + extra;
                     bytes += 1 + extra;
                 }
@@ -890,11 +891,13 @@ namespace luma {
                 const f32 mtx[3][4] = {{m[0], m[1], 0.0f, m[2]}, {m[3], m[4], 0.0f, m[5]}, {0.0f, 0.0f, 1.0f, 0.0f}};
                 Ui::detail::SetDrawMtx(mtx);
                 writer.SetCursor(x, y);
+                PlainRuns plain;
+                const TextRuns text = plain.view(sText, length);
                 if (clipOpen()) {
-                    (void)writer.Print(sText, static_cast< int >(length));
+                    (void)writer.PrintRuns(text, TextRunReader::begin(), TextRunReader::end(text));
                 } else {
                     Ui::Rect rect;
-                    writer.CalcStringRect(&rect, sText, static_cast< int >(length));
+                    writer.CalcRunsRect(&rect, text, TextRunReader::begin(), TextRunReader::end(text));
                     writer.SetCursorX(x + rect.GetWidth());
                 }
                 if (pAdvance != nullptr) {
@@ -924,8 +927,10 @@ namespace luma {
                 }
                 Ui::WideTextWriter writer;
                 setupWriter(writer, fontNow(*pEntry), size, LUMA_DRAW_LEFT, wrap);
+                PlainRuns plain;
+                const TextRuns text = plain.view(sText, length);
                 Ui::Rect rect;
-                writer.CalcStringRect(&rect, sText, static_cast< int >(length));
+                writer.CalcRunsRect(&rect, text, TextRunReader::begin(), TextRunReader::end(text));
                 pOut->x = rect.GetWidth();
                 pOut->y = rect.GetHeight();
                 return LUMA_OK;
@@ -1724,19 +1729,16 @@ namespace luma {
             };
         }  // namespace
 
-        void subtitle(const char16_t* pText) {
-            if (pText == nullptr || pText[0] == 0) {
+        void subtitle(const TextRuns& rText) {
+            // The message's first page, as the game shows a message.
+            const TextRunPos begin = TextRunReader::normal(rText, TextRunReader::begin());
+            const TextRunPos end = MR::findRunsPageEnd(rText, begin);
+            if (end == begin) {
                 return;
             }
             Ui::Font* const pFont = MR::getCinemaFont();
             if (pFont == nullptr) {
                 return;
-            }
-            // The length as the game measures a message: a tag's data may hold a zero unit, so the words end where the
-            // tags say, not at the first zero.
-            u32 length = static_cast< u32 >(MR::getStringLengthWithMessageTag(pText));
-            if (length > LUMA_DRAW_TEXT_BYTES_MOST) {
-                length = LUMA_DRAW_TEXT_BYTES_MOST;
             }
             LumaDrawScreen screen;
             screenNow(screen, LUMA_DRAW_HUD_AFTER);
@@ -1747,11 +1749,10 @@ namespace luma {
             Frame::setObject(sSubtitleSlot, 0);
             Ui::WideTextWriter writer;
             setupWriter(writer, pFont, cSubtitleSize, LUMA_DRAW_CENTRE, screen.safe_w * cSubtitleWidth);
-            // The game's message tags (a colour, a wait, a sound) in the words take no room and draw nothing.
-            MessageTagSkipTagProcessor tags;
-            writer.SetTagProcessor(&tags);
+            // The game's message tags (a colour, a wait, a sound) in the words take no room and draw nothing: the
+            // writer's own processor meets a tag so.
             Ui::Rect rect;
-            writer.CalcStringRect(&rect, pText, static_cast< int >(length));
+            writer.CalcRunsRect(&rect, rText, begin, end);
             const f32 x = screen.w * 0.5f;
             const f32 y = screen.h - cSubtitleBottom - rect.GetHeight();
             const f32 mtx[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
@@ -1768,7 +1769,7 @@ namespace luma {
                 writer.SetTextColor(tint);
                 writer.Setup();
                 writer.SetCursor(x + offset, y + offset);
-                (void)writer.Print(pText, static_cast< int >(length));
+                (void)writer.PrintRuns(rText, begin, end);
             }
         }
 

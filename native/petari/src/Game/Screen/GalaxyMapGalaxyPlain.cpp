@@ -4,9 +4,11 @@
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/System/Arenas.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaCore.hpp"
 
@@ -24,24 +26,24 @@ void GalaxyMapGalaxyPlain::show(const char* pGalaxyName, const char* pPaneName) 
     appear();
 
     mPaneName = pPaneName;
+    mGalaxyName.clear();
     if (!MR::isOnGameEventFlagGalaxyOpen(pGalaxyName)) {
-        char16_t* pDstGalaxyName = mGalaxyName.room(2);
-        MR::formatText(pDstGalaxyName, 2, u"?");
+        mGalaxyName.addCode(u'?');
     } else {
-        const char16_t* pShortGalaxyName = MR::getGalaxyNameShortOnCurrentLanguage(pGalaxyName);
-        // The name whole, a space, two picture font tags (3 units each), a number font tag (its header and an s32's
-        // digits: 15 units at most) and the terminator.
-        char16_t* pDstGalaxyName = mGalaxyName.room(static_cast< u32 >(MR::textLength(pShortGalaxyName)) + 1 + 6 + 15 + 1);
-        char16_t* pFontTagIter = pDstGalaxyName + MR::formatText(pDstGalaxyName, mGalaxyName.capacity(), u"%ls ", pShortGalaxyName);
+        // The name and a space, then the complete picture, or two pictures and the stars got in the number font.
+        mGalaxyName.addRuns(MR::getGalaxyNameShortOnCurrentLanguage(pGalaxyName));
+        mGalaxyName.addCode(u' ');
 
         if (MR::isStarComplete(pGalaxyName)) {
-            MR::addPictureFontTag(pFontTagIter, 80);
+            mGalaxyName.addTag(MessageTagGroup_Picture, static_cast< u16 >(u'P' - u'0'), nullptr, 0);
         } else {
-            pFontTagIter = MR::addPictureFontTag(pFontTagIter, 55);
-            pFontTagIter = MR::addPictureFontTag(pFontTagIter, 64);
+            mGalaxyName.addTag(MessageTagGroup_Picture, static_cast< u16 >(u'7' - u'0'), nullptr, 0);
+            mGalaxyName.addTag(MessageTagGroup_Picture, static_cast< u16 >(u'@' - u'0'), nullptr, 0);
 
-            MR::addNumberFontTag(pFontTagIter, mGalaxyName.capacity() - static_cast< u32 >(pFontTagIter - pDstGalaxyName),
-                                 MR::getPowerStarNumSucceed(pGalaxyName));
+            // An s32's sign and digits, and the terminator.
+            char16_t figures[12];
+            const int figureNum = MR::formatText(figures, ARRAY_SIZE(figures), u"%d", MR::getPowerStarNumSucceed(pGalaxyName));
+            mGalaxyName.addTag(MessageTagGroup_Font, 0, reinterpret_cast< const u16* >(figures), static_cast< u32 >(figureNum));
         }
     }
 
@@ -104,13 +106,13 @@ void GalaxyMapGalaxyPlain::draw() const {
     }
 }
 
-void GalaxyMapGalaxyPlain::show(const char16_t* pGalaxyName, const char* pPaneName) {
+void GalaxyMapGalaxyPlain::show(const TextRuns& rGalaxyName, const char* pPaneName) {
     appear();
 
     mPaneName = pPaneName;
 
-    const u32 units = static_cast< u32 >(MR::textLength(pGalaxyName)) + 1;
-    MR::copyString(mGalaxyName.room(units), pGalaxyName, units);
+    mGalaxyName.clear();
+    mGalaxyName.addRuns(rGalaxyName);
 
     mIsShow = true;
 }
@@ -121,7 +123,7 @@ void GalaxyMapGalaxyPlain::control() {
     }
 
     if (mIsShow) {
-        mNamePlate->show(mGalaxyName.c_str(), true);
+        mNamePlate->show(mGalaxyName.view(), true);
     }
 
     mIsShow = false;

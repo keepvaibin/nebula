@@ -81,23 +81,8 @@ namespace Ui {
             mTagProcessor = tagProcessor;
         }
 
-        f32 CalcStringWidth(StreamType str, int length) const;
-        void CalcStringRect(Rect* pRect, const CharT* pStr, int len) const;
-        f32 Print(StreamType str, int length);
-        f32 PrintImpl(StreamType, int);
-        f32 CalcLineWidth(StreamType, int);
-        bool CalcLineRectImpl(Rect*, StreamType*, int);
-        // The width of the word the reader is at (up to a space, a tag or the end), each letter with its char space.
-        f32 CalcWordWidth(CharStrmReader reader, StreamType end) const;
-        // A line breaks at a space whose next word would pass the width limit, so a sentence with no line breaks of
-        // its own (a mod's message or dialogue) wraps between words; a word longer than a line still breaks inside.
-        bool IsWordBreak(const CharStrmReader& reader, StreamType end, f32 lineWidth, bool bCharSpace) const;
-        void CalcStringRectImpl(Rect*, StreamType, int);
-        f32 AdjustCursor(f32*, f32*, StreamType, int);
-
-        // The same over a text in runs, from rBegin to rEnd: each the twin of the function above it of the text of
-        // version 1 (whose tags are read in the text; G7.5 deletes those), line for line, the processor meeting each tag as
-        // its record (TagProcessorBase::ProcessRunTag).
+        // A text in runs printed and measured from rBegin to rEnd, the processor meeting each tag as its record
+        // (TagProcessorBase::ProcessRunTag) and each code under ' ' as itself (TagProcessorBase::Process).
         f32 PrintRuns(const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd);
         f32 PrintRunsImpl(const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd);
         f32 CalcRunsWidth(const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd) const;
@@ -105,7 +90,10 @@ namespace Ui {
         void CalcRunsRectImpl(Rect* pRect, const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd);
         f32 CalcRunsLineWidth(const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd);
         bool CalcRunsLineRectImpl(Rect* pRect, const TextRuns& rText, TextRunPos* pPos, const TextRunPos& rEnd);
+        // The width of the word the reader is at (up to a space, a tag or the end), each letter with its char space.
         f32 CalcRunsWordWidth(TextRunReader reader) const;
+        // A line breaks at a space whose next word would pass the width limit, so a sentence with no line breaks of
+        // its own (a mod's message or dialogue) wraps between words; a word longer than a line still breaks inside.
         bool IsRunsWordBreak(const TextRunReader& rReader, f32 lineWidth, bool bCharSpace) const;
         f32 AdjustCursorRuns(f32* xOrigin, f32* yOrigin, const TextRuns& rText, const TextRunPos& rBegin, const TextRunPos& rEnd);
 

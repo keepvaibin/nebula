@@ -17,6 +17,7 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/Render/Clip.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include <Game/Ui/Layout.hpp>
@@ -93,7 +94,7 @@ namespace {
         const Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(pPane);
 
         if (pTextBox != nullptr) {
-            u32 count = MR::countMessageLine(pTextBox->mTextBuf);
+            u32 count = MR::countMessageLine(pTextBox->GetTextRuns());
 
             if (count > max) {
                 max = count;
@@ -191,12 +192,14 @@ void MR::setTextBoxSystemMessageRecursive(LayoutActor* pActor, const char* pPane
     setTextBoxMessageRecursive(pActor, pPaneName, getSystemMessageDirect(pMessageId));
 }
 
-void MR::setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pMessage) {
-    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetMessage(pMessage));
+void MR::setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText) {
+    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetMessage(rText));
 }
 
-void MR::setTextBoxRunsRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText) {
-    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetRuns(rText));
+void MR::setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pText) {
+    TextRunBuffer text;
+    text.addUnits(pText);
+    setTextBoxMessageRecursive(pActor, pPaneName, text.view());
 }
 
 void MR::setTextBoxFormatRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pFormat, ...) {
@@ -214,8 +217,8 @@ void MR::setTextBoxArgNumberRecursive(LayoutActor* pActor, const char* pPaneName
     executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetArgNumber(number, argIndex));
 }
 
-void MR::setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pMessage, s32 argIndex) {
-    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetArgString(pMessage, argIndex));
+void MR::setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText, s32 argIndex) {
+    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetArgString(rText, argIndex));
 }
 
 void MR::setTextBoxArgGameMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char* pMessageId, s32 argIndex) {
@@ -251,13 +254,15 @@ void MR::setTextBoxHorizontalPositionCenterRecursive(LayoutActor* pActor, const 
 }
 
 void MR::updateClearTimeTextBox(LayoutActor* pActor, const char* pPaneName, u32 step) {
-    Text16 text;
-    setTextBoxMessageRecursive(pActor, pPaneName, makeClearTimeString(text, step));
+    TextRunBuffer text;
+    makeClearTimeString(&text, step);
+    setTextBoxMessageRecursive(pActor, pPaneName, text.view());
 }
 
 void MR::updateMinuteAndSecondTextBox(LayoutActor* pActor, const char* pPaneName, u32 step) {
-    Text16 text;
-    setTextBoxMessageRecursive(pActor, pPaneName, makeMinuteAndSecondString(text, step));
+    TextRunBuffer text;
+    makeMinuteAndSecondString(&text, step);
+    setTextBoxMessageRecursive(pActor, pPaneName, text.view());
 }
 
 void MR::setTextBoxFontRecursive(LayoutActor* pActor, const char* pPaneName, Ui::Font* pFont) {

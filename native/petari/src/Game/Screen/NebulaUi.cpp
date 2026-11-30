@@ -6,6 +6,7 @@
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
@@ -70,13 +71,15 @@ namespace NebulaUi {
 
     void setText(TextBox* pText, const char16_t* pString) {
         if (pText != nullptr) {
-            LayoutCoreUtil::setTextBoxMessage(pText, pString);
+            TextRunBuffer text;
+            text.addUnits(pString);
+            LayoutCoreUtil::setTextBoxMessage(pText, text.view());
         }
     }
 
     void setText(TextBox* pText, const TextRuns& rText) {
         if (pText != nullptr) {
-            LayoutCoreUtil::setTextBoxRuns(pText, rText);
+            LayoutCoreUtil::setTextBoxMessage(pText, rText);
         }
     }
 
@@ -190,7 +193,7 @@ namespace NebulaUi {
 
     void wrapWords(TextBox* pText, const char16_t* pSource, f32 limit, f32* pWidth, f32* pHeight) {
         TextRunBuffer source;
-        source.addInText(pSource, 0xFFFFFFFFu);
+        source.addUnits(pSource);
         TextRunBuffer out;
         wrapWordRuns(&out, source.view(), limit, boxLineWidth, pText);
         setText(pText, out.view());
@@ -210,9 +213,9 @@ namespace NebulaUi {
         if (pText == nullptr) {
             return;
         }
-        char16_t glyph[8] = {0};  // one picture font tag (3 units) and the terminator
-        MR::addPictureFontTag(glyph, code);
-        setText(pText, glyph);
+        TextRunBuffer glyph;
+        glyph.addTag(MessageTagGroup_Picture, static_cast< u16 >(code - '0'), nullptr, 0);
+        setText(pText, glyph.view());
         pText->SetFontSize(glyphFontSize(pText, size));
         pText->mCharSpace = 0.0f;
         setAnchor(pText, 4);
@@ -325,10 +328,15 @@ namespace NebulaUi {
 
     bool inkOffset(const TextBox* pText, f32* pX, f32* pY, f32* pWidth, f32* pHeight) {
         const Ui::Font* pFont = pText->mpFont;
-        const char16_t* pString = pText->mTextBuf;
-        if (pFont == nullptr || pString == nullptr || pString[0] == 0 || pFont->GetWidth() <= 0 || pFont->GetHeight() <= 0) {
+        if (pFont == nullptr || pFont->GetWidth() <= 0 || pFont->GetHeight() <= 0) {
             return false;
         }
+        // The box's characters, its tags left out.
+        MR::Text16 plain;
+        if (MR::getPlainText(plain, pText->GetTextRuns()) == 0) {
+            return false;
+        }
+        const char16_t* const pString = plain.c_str();
         // The text's glyphs side by side as the writer sets them (its space between them), their ink boxes joined.
         const f32 scaleX = pText->mFontSize.width / pFont->GetWidth();
         const f32 scaleY = pText->mFontSize.height / pFont->GetHeight();
