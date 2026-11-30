@@ -37,6 +37,7 @@ bool g_motor = false;              // an extension takes the motor (NEBULA_EXT_C
 std::uint8_t g_motor_given = 0u;   // the strength it was last given
 std::uint32_t g_vram_budget_mb = 0u;
 std::uint32_t g_disc_read_delay_us = 0u;
+std::uint32_t g_read_ahead_delay_steps = 0u;
 std::uint32_t g_save_write_delay_us = 0u;
 std::uint32_t g_device_rebuild_delay_ms = 0u;
 
@@ -123,6 +124,7 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
             g_vram_budget_mb = kept.vram_budget_mb;
         }
         g_disc_read_delay_us = std::max(g_disc_read_delay_us, kept.disc_read_delay_us);
+        g_read_ahead_delay_steps = std::max(g_read_ahead_delay_steps, kept.read_ahead_delay_steps);
         g_save_write_delay_us = std::max(g_save_write_delay_us, kept.save_write_delay_us);
         g_device_rebuild_delay_ms = std::max(g_device_rebuild_delay_ms, kept.device_rebuild_delay_ms);
     }
@@ -143,6 +145,10 @@ std::uint64_t vram_budget_bytes() noexcept {
 
 std::uint32_t disc_read_delay_us() noexcept {
     return g_disc_read_delay_us;
+}
+
+std::uint32_t read_ahead_delay_steps() noexcept {
+    return g_read_ahead_delay_steps;
 }
 
 std::uint32_t save_write_delay_us() noexcept {

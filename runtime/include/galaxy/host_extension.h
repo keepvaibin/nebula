@@ -47,6 +47,8 @@ void ending(bool again) noexcept;
 // file write, in microseconds.
 [[nodiscard]] std::uint64_t vram_budget_bytes() noexcept;
 [[nodiscard]] std::uint32_t disc_read_delay_us() noexcept;
+// The extensions' latency of a read ahead (asset_read_async), in game steps (0: none).
+[[nodiscard]] std::uint32_t read_ahead_delay_steps() noexcept;
 [[nodiscard]] std::uint32_t save_write_delay_us() noexcept;
 // The extensions' added time to make a new graphics device after a loss, in milliseconds.
 [[nodiscard]] std::uint32_t device_rebuild_delay_ms() noexcept;

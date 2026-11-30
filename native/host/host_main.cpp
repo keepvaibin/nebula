@@ -3356,17 +3356,23 @@ int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size,
 }
 
 // The reads that do not wait (asset_read_async): one reader thread of the host's, made at the first, for the process's life.
-// The drive delay of the tests (disc_read_delay_us) is on that thread, where it belongs; a step never waits for it.
+// The tests' drive delays are on that thread, where they belong; a step never waits for them: disc_read_delay_us, and
+// read_ahead_delay_steps, a read done that many game steps after the step it was asked on (the same latency on a fast
+// machine as on a slow one: the play's clock is the steps).
 galaxy::assets::AsyncReader& async_reader() {
-    static galaxy::assets::AsyncReader reader([](int32_t file, uint64_t offset, uint32_t size, void* dst) {
+    static galaxy::assets::AsyncReader reader([](int32_t file, uint64_t offset, uint32_t size, void* dst, uint64_t asked) {
         test_drive_delay();
+        const uint32_t steps = galaxy::extensions::read_ahead_delay_steps();
+        while (steps != 0u && gDeterministicFrames.load(std::memory_order_acquire) < asked + steps) {
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
         return read_asset(file, offset, size, dst, true);
     });
     return reader;
 }
 
 int32_t svc_asset_read_async(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst, int32_t* status) {
-    return async_reader().submit(file, file_offset, size, dst, status);
+    return async_reader().submit(file, file_offset, size, dst, status, gDeterministicFrames.load(std::memory_order_acquire));
 }
 
 const char* svc_game_id(void*) {

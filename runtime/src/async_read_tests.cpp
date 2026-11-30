@@ -52,7 +52,7 @@ std::uint8_t byte_at(std::int32_t file, std::uint64_t at) {
 }
 
 // The stand-in store: files 1 to 8 of 1 MiB; any other file is missing.
-std::int32_t read_store(std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst) {
+std::int32_t read_store(std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst, std::uint64_t) {
     constexpr std::uint64_t kLength = 1u << 20;
     if (file < 1 || file > 8 || offset > kLength || kLength - offset < size) {
         return -1;
@@ -124,18 +124,20 @@ void many_in_flight() {
 void in_order_on_one_file() {
     std::mutex lock;
     std::vector<std::uint64_t> order;
-    galaxy::assets::AsyncReader reader([&](std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst) {
+    std::vector<std::uint64_t> asks;
+    galaxy::assets::AsyncReader reader([&](std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst, std::uint64_t asked) {
         {
             const std::lock_guard<std::mutex> guard(lock);
             order.push_back(offset);
+            asks.push_back(asked);
         }
-        return read_store(file, offset, size, dst);
+        return read_store(file, offset, size, dst, asked);
     });
     constexpr int kReads = 300;
     std::vector<std::int32_t> statuses(kReads, 0);
     std::vector<std::uint8_t> sink(kReads * 64u);
     for (int i = 0; i < kReads; ++i) {
-        expect(reader.submit(3, static_cast<std::uint64_t>(i) * 64u, 64u, &sink[i * 64u], &statuses[i]) == NEBULA_READ_PENDING,
+        expect(reader.submit(3, static_cast<std::uint64_t>(i) * 64u, 64u, &sink[i * 64u], &statuses[i], 5000u + i) == NEBULA_READ_PENDING,
                "300 reads fit the queue");
     }
     for (int i = kReads - 1; i >= 0; --i) {
@@ -147,6 +149,12 @@ void in_order_on_one_file() {
         ordered = order[i] == static_cast<std::uint64_t>(i) * 64u;
     }
     expect(ordered, "reads on one file finish in the order they were made");
+    // Each read is given what it was submitted with (the host's step it was asked on, for a drive's latency in steps).
+    bool given = asks.size() == static_cast<std::size_t>(kReads);
+    for (int i = 0; given && i < kReads; ++i) {
+        given = asks[i] == 5000u + static_cast<std::uint64_t>(i);
+    }
+    expect(given, "each read is given the step it was asked on");
 }
 
 void missing_and_past_the_end() {
@@ -167,12 +175,12 @@ void full_queue_refuses() {
     // A reader held in its first read: the queue fills behind it, and the next request is refused at once.
     std::atomic<bool> hold{true};
     std::atomic<bool> holding{false};
-    galaxy::assets::AsyncReader reader([&](std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst) {
+    galaxy::assets::AsyncReader reader([&](std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst, std::uint64_t) {
         holding.store(true);
         while (hold.load()) {
             std::this_thread::yield();
         }
-        return read_store(file, offset, size, dst);
+        return read_store(file, offset, size, dst, 0);
     });
     std::vector<std::int32_t> statuses(galaxy::assets::AsyncReader::kCapacity + 2u, 0);
     std::uint8_t buffer[4] = {};

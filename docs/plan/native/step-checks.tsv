@@ -47,6 +47,7 @@ R7.8	speed/anchor	no figure of the package is worse than at the start of the nat
 R8.6	speed/anchor	no figure of the package is worse than at the start of the native work
 R9.2	speed/anchor	no figure of the package is worse than at the start of the native work
 R10.4	speed/anchor	no figure of the package is worse than at the start of the native work
+G6.5	sanitizer/tour	proof 1 (a): the read status's release and acquire clean under the thread sanitizer
 G6.8	speed/anchor	no figure of the package is worse than at the start of the native work
 G7.5b	speed/anchor	no figure of the package is worse than at the start of the native work
 G8.4	speed/anchor	no figure of the package is worse than at the start of the native work
