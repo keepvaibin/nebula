@@ -141,7 +141,7 @@ order	step	package	title	package_needs	card_file	state	commit
 140	R10.3	R10	P-199, P-200, P-210: the dummy image by name, language marks sized to the pane, the A button's pictures by name	S0.1	04-NATIVE-LANE-R.md	open	
 141	R10.4	R10	P-197: square layout units; the 0.75 code and Nebula's own undoing of it go	S0.1	04-NATIVE-LANE-R.md	open	
 142	G6.1	G6	Sound sequences in host order (P-186)	S0.1	05-NATIVE-LANE-G.md	landed	58be50011
-143	G6.3	G6	Sound lookups by map (P-223)	S0.1	05-NATIVE-LANE-G.md	open	
+143	G6.3	G6	Sound lookups by map (P-223)	S0.1	05-NATIVE-LANE-G.md	landed	2b387a2eb
 144	G6.4	G6	Checked sound data and handles (P-224, P-227, P-228)	S0.1	05-NATIVE-LANE-G.md	open	
 145	G6.5	G6	Streams read ahead; a stream's end by the step clock (P-225, P-226)	S0.1	05-NATIVE-LANE-G.md	open	
 146	G6.6	G6	Movie sound rate and volume (P-271, P-219's movie half)	S0.1	05-NATIVE-LANE-G.md	open	
