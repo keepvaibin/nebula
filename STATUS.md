@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 11:14. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 11:15. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 64 of 170 (38%).
 
@@ -185,10 +185,10 @@ Nothing waits for the owner.
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
 | M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
 | M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
-| M-046 | open | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 46 | 562cd89b8 |
+| M-046 | closed | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 64 | 562cd89b8 |
 | M-047 | closed | - | plan.py start moves nothing when the branch holds main and not the entry's commit | 0 | 14 | 23461fedb |
 
-## Decisions (282)
+## Decisions (273)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -463,17 +463,8 @@ Nothing waits for the owner.
 - 2026-11-30 G6.5: Blocks of 2048 samples a channel, ceil(rate / 2048) + 1 of them (4 to 32: about a second ahead); a play ring of 16384 samples the voices loop over; a block still read when the play is within 4096 samples of the samples copied is late; when every block waits for a late read, the places after play silence too, each block's worth counted late (because a second ahead at every rate; the guard is far more than a tick's play at any pitch or tape rate, and a play that could pass the ring would play old samples)
 - 2026-11-30 G6.5: A block whose read failed plays as silence and is counted apart from late ones; the game thread logs each rise of either count (audio: stream blocks played as silence) (because never a crash (the planner); a run shows the counts, and the tour and the cold-store test read the line)
 - 2026-11-30 G6.5: The host's reader is ended without reading what still waits; --diagnostics file-reads names a read ahead without a frame (it is done when the reader gets to it) and traces the shared map too (because at the process's end the game's memory may be gone; the frame lines stay comparable between runs; the cold-store test needs every map of a stream seen)
-- 2026-11-30 G7.5b: NMSG version 3 holds runs only: a 64-byte header, 24-byte message records naming their runs and plain text, no text array; the store version goes to 51 (because the card deletes version 1 whole; a record that names its runs needs no second index, and attach checks every array once)
-- 2026-11-30 G7.5b: The cook keeps the disc's text in memory (Nmsg::text, the mod merge's shape) and from_nmsg writes it again from a file's runs; runs_agree goes, the proof tools' reads_agree compares the runs written in the disc's form with the disc and each tag's string with its parameters (because the card keeps message_merge.rs's shape (mods are out, P-320) and names reads_agree as the check)
-- 2026-11-30 G7.5b: A text box holds runs only: a room (GetTextRoom, GrowTextRoom; 0 takes no text) replaces mTextBuf, a layout's own text is plain and the layout cook refuses a 0x1A in it (because every reader of the buffer moved to the runs; a layout's text is set once as characters, and the refusal turns a disc that broke that into a cook error, not a silent change)
-- 2026-11-30 G7.5b: A string argument is a tag whose record names the argument's runs (MessageTagString_Runs, TextRuns::mArgRuns), copied by TextRunBuffer::setArgument and drawn nested (because the 4-byte token of version 1 goes; an argument is a text with its own tags, so it stays runs)
-- 2026-11-30 G7.5b: Nebula's talk is built as runs (its pages and a page tag) and fitted page by page; {player} writes the player's name as characters; a mod's words are kept as runs (NebulaMods) (because no text of version 1 is left to carry them; the name as characters reads as the game's own name tag did on the first page)
-- 2026-11-30 G7.5b: The writer prints and measures runs only; a plain string goes through a one-run view (PlainRuns, PlainText); the mod draw text keeps code points (LumaDraw sText is char32_t) (because one walk of text in the writer; a view allocates nothing)
-- 2026-11-30 G7.5b: The number font tag's 255-byte cut goes with addNumberFontTag: a number font tag holds its whole text (formatted_name_tests checks 200 figures) (because the cut was the in-text length byte's; a record has no such limit (P-237's bound now holds by construction))
-- 2026-11-30 G7.5b: The text-layout and screen tests compare each file's digest with the one recorded from the old path at 0859005ee (reference bins of that commit), and log each file's counts (because the card: record the old path's glyph sequence as the reference before it goes)
-- 2026-11-30 R-009 follow-up (P-375): A spare target slot (kSpareTargetSlot) is kept for the next scene's hand-back and goes once kIdleSteps (600 game steps) of play go by with no key taking it, in play too, released after its frame's fence; keyed slots still go only at a load's wipe (TargetSweep::goes(key, used, swept), all four renderers) (because R-009's sweep kept a spare to the second wipe after it: the title's 24 sets (54 MB) through the whole first stage; a spare's key never comes back, and the next scene takes spares at its hand-back (about 1.8 s), so R-009's gain stays (same 26 sets made on the route, loads 316 ms, no frame over the slot at the release))
 
-## Checks changed during the run (206)
+## Checks changed during the run (212)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -681,6 +672,12 @@ Nothing waits for the owner.
 - 2026-11-30 M-045 tools/gate/tests/pace_test.py: new cases for the lock, a killed run planted; no expected value changed (allowed by the coordinator's order of 11-30 (write the pid like the other locks, take over a dead holder's lock, plant it))
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_test.py: the plan is read as 170 steps, no longer 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 170 are read (159 cards), no longer 12 to 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
+- 2026-11-30 M-046 tools/gate/gate.py: the long run plays speed/anchor, first, one piece for each renderer at normal priority; the final check plays it after its other checks (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/gate/tests/gate_levels_test.py: the long level had no speed/ check; it must now have speed/anchor and no other; two messages and a comment no longer say the long run has no speed part (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/measure/measure.py: a new verdict, `median`: three rounds always, a figure judged by the median of its ratios against the band; the old verdict is unchanged and stays the default (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/gate/gate.py: speed/anchor asks the pair for the median verdict, in a landing, the long run and the final check (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/measure/measure.py: speed/anchor's pair: a step's or picture's time is worse only past its band on the median AND more than 0.1 ms over (--floor-ms); a rise under 0.1 ms now passes, whatever its share; memory and late pictures keep the band alone (allowed by the owner, 11-30, relayed by the coordinator: "approve it and pass it"; docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/gate/gate.py: speed/anchor asks for the 0.1 ms floor; the long run's speed/anchor is also worse where such a time is more than 0.3 ms over the anchor, inside its band or not (allowed by the owner, 11-30, relayed by the coordinator: "approve it and pass it"; docs/plan/04-GATE-AND-MAIN.md, section 10.1)
 
 ## Tool faults
 
