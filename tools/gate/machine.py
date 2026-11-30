@@ -224,6 +224,9 @@ def ensure_adb_server(adb_path, say=print, up=adb_server_up, popen=subprocess.Po
 SCCACHE_PROGRAM = "D:/NebulaWork/tools/sccache/sccache.exe"
 SCCACHE_PORT = 4227
 SCCACHE_ENV = {"SCCACHE_DIR": "D:/NebulaWork/sccache", "SCCACHE_CACHE_SIZE": "60G", "SCCACHE_SERVER_PORT": str(SCCACHE_PORT)}
+# The temporary folder of a server the gate starts (TEMP, TMP, TMPDIR): the server outlives its starter and writes every compile's
+# files there, so a caller's folder that is removed later fails every build of the PC (mend M-044).
+SCCACHE_TEMP = "D:/NebulaWork/sccache-temp"
 _SCCACHE_READY = [False]
 
 
@@ -232,17 +235,22 @@ def ensure_sccache_server(program=SCCACHE_PROGRAM, say=print, exists=os.path.exi
     """Before the gate's Windows build: when the compiler cache is in use (its program is there) and no server answers on the
     build's port, the gate starts the server itself with the leave-the-job flag, so it is never inside a run's job: a build of
     another folder using it is not cut off when this run ends. Once a process. Returns True when a server answers (or the cache is
-    not in use)."""
+    not in use). A self-test never starts the shared server (the real program): True, nothing started."""
     if _SCCACHE_READY[0] or not exists(program):
+        return True
+    environment = dict(os.environ if env is None else env)
+    if program == SCCACHE_PROGRAM and environment.get("NEBULA_SELF_TEST") == "1":
         return True
     up = up or (lambda: adb_server_up(SCCACHE_PORT))
     if up():
         _SCCACHE_READY[0] = True
         return True
-    environment = dict(os.environ if env is None else env)
     environment.update(SCCACHE_ENV)
+    environment.update({name: SCCACHE_TEMP for name in ("TEMP", "TMP", "TMPDIR")})
     environment.pop("SCCACHE_BASEDIRS", None)
     try:
+        if program == SCCACHE_PROGRAM:
+            os.makedirs(SCCACHE_TEMP, exist_ok=True)
         process = start_outliving(popen, [program, "--start-server"], say, env=environment, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000 if NT else 0)
         try:

@@ -64,6 +64,9 @@ $ninja = (Get-Command ninja).Source.Replace("\", "/")
 # The compiler cache: its server starts with the first build and reads these then (it stops after 10 idle minutes).
 $launch = ""
 $cacheBefore = $null
+# A self-test never uses the shared cache unless it names one: a server its build started would keep the test's temporary folder, which
+# is removed with the test, and every compile of the PC would fail (mend M-044).
+if ($env:NEBULA_SELF_TEST -eq "1" -and -not $PSBoundParameters.ContainsKey("Sccache")) { $Sccache = "" }
 if ($Sccache -and (Test-Path $Sccache)) {
     $Sccache = (Resolve-Path $Sccache).Path.Replace("\", "/")
     $env:SCCACHE_DIR = $SccacheDir

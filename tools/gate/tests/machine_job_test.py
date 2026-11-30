@@ -17,6 +17,10 @@
   sccache_server_started_by_the_gate   the compiler cache's server is started by the gate with the flag and the build's settings
                                   (a stand-in for sccache), only when the cache is in use and no server answers; the settings equal
                                   build_windows.ps1's; the gate's Windows build asks for it first
+  sccache_server_never_a_self_tests   in a self-test the shared server (the real program) is never started, by the gate or by
+                                  build_windows.ps1's own cache calls; a server the gate starts gets a temporary folder that lasts,
+                                  whatever the caller's is (mend M-044: a server started with a self-test's folder, removed
+                                  after the test, failed every compile of the PC for 30 minutes)
 Exit 0 when every case holds.
 """
 import os
@@ -345,6 +349,40 @@ class JobTests(unittest.TestCase):
         finally:
             machine.ensure_sccache_server, gate.run = saved
         self.assertEqual(order, ["server", "build"])
+
+    def test_sccache_server_never_a_self_tests(self):
+        started = []
+
+        class Process:
+            def wait(self, timeout=None):
+                return 0
+
+        def popen(command, **kw):
+            started.append((command, kw))
+            return Process()
+        saved = machine._SCCACHE_READY[0]
+        self.addCleanup(lambda: machine._SCCACHE_READY.__setitem__(0, saved))
+        machine._SCCACHE_READY[0] = False
+        gone = "C:/Temp/self-removed-with-its-test"
+        # The planted case: a self-test's environment, the real program, no server answering.
+        env = {"NEBULA_SELF_TEST": "1", "TEMP": gone, "TMP": gone}
+        self.assertTrue(machine.ensure_sccache_server(machine.SCCACHE_PROGRAM, lambda s: None, exists=lambda p: True,
+                                                      up=lambda: False, popen=popen, wait=lambda s: None, env=env))
+        self.assertEqual(started, [], "a self-test started the shared server")
+        self.assertFalse(machine._SCCACHE_READY[0], "no server is taken for ready")
+        # A start by the gate: the server's temporary folder is the lasting one, not the caller's.
+        state = {"up": False}
+        env = {"TEMP": gone, "TMP": gone, "TMPDIR": gone}
+        self.assertTrue(machine.ensure_sccache_server("sccache-here", lambda s: None, exists=lambda p: True,
+                                                      up=lambda: bool(started), popen=popen, wait=lambda s: None, env=env))
+        got = started[0][1]["env"]
+        self.assertEqual([got[n] for n in ("TEMP", "TMP", "TMPDIR")], [machine.SCCACHE_TEMP] * 3)
+        self.assertNotIn("self-", machine.SCCACHE_TEMP)
+        # The build script's own calls: in a self-test that names no cache, none is used.
+        text = (GATE_DIR / "build_windows.ps1").read_text(encoding="utf-8")
+        line = 'if ($env:NEBULA_SELF_TEST -eq "1" -and -not $PSBoundParameters.ContainsKey("Sccache")) { $Sccache = "" }'
+        self.assertIn(line, text)
+        self.assertLess(text.index(line), text.index("if ($Sccache -and (Test-Path $Sccache))"))
 
 
 def main():
