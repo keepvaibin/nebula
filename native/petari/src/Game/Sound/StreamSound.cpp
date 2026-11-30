@@ -1,6 +1,7 @@
 #include "Game/Sound/StreamSound.hpp"
 #include "Game/Sound/SoundAudience.hpp"
 #include "Game/Sound/SoundChild.hpp"
+#include "Game/Sound/SoundDataCheck.hpp"
 #include "Game/Sound/SoundMemory.hpp"
 #include "Game/Sound/StreamManager.hpp"
 #include "Game/System/GameAssets.hpp"
@@ -106,10 +107,8 @@ bool StreamSound::prepareStream() {
     if (data == nullptr) {
         NEBULA_PANIC("a stream of %u bytes cannot be mapped", file.mLength);
     }
-    u32 tag;
-    std::memcpy(&tag, data, sizeof(tag));
-    if (tag != StreamPlayer::cTag) {
-        NEBULA_PANIC("a stream not cooked by this version of the importer");
+    if (const char* pWhy = SoundDataCheck::stream(data, file.mLength)) {
+        NEBULA_PANIC("%s (%u bytes)", pWhy, file.mLength);
     }
     SoundCommand& rCommand = next(SOUND_STREAM_PREPARE);
     rCommand.payload< const u8* >() = data;

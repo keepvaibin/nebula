@@ -349,3 +349,19 @@ struct SoundPart {
     u32 mFile;          // byte offset, 0 none
     u32 mBytes;
 };
+
+// A cooked stream (crates/nebula-import/src/cook/audio_data.rs ast): this, then each channel's PCM16 samples in turn.
+struct StreamFile {
+    static const u32 cTag = 0x4e535452;  // the character constant 'NSTR' (audio_data.rs ast: u32::from_be_bytes(*b"NSTR"))
+    static const u32 cChannels = 6;      // the most the importer writes (StreamSound's children name them)
+
+    u32 tag;
+    u32 channels;
+    u32 rate;
+    u32 samples;
+    u32 loop;
+    u32 loop_start;
+    u32 loop_end;
+    u32 volume;
+};
+static_assert(sizeof(StreamFile) == 32, "NSTR header");

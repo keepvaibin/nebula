@@ -149,7 +149,8 @@ void EffectSound::releaseChild(int) {
 }
 
 bool EffectSound::prepare_getSeqData_() {
-    if (!mManager->getSeqDataMgr()->getSeqData(getID(), &mSeqData)) {
+    SeqSource* const pSource = mManager->getSeqDataMgr();
+    if (pSource == nullptr || !pSource->getSeqData(getID(), &mSeqData)) {
         mStatus.stop();
         return false;
     }

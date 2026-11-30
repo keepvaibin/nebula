@@ -116,8 +116,14 @@ class AudMeMgr : public SoundGlobal< AudMeMgr > {
 public:
     AudMeMgr(NebulaArena* pArena);
 
-    void setMeSeq(const void*);
-    void setMeTable(void*);
+    // The Me program and parameter table, refused unless whole (SoundDataCheck).
+    void setMeSeq(const void* pData, u32 bytes);
+    void setMeTable(void* pData, u32 bytes);
+    bool isKnownMe(u32 meId) const;
+    // A phrase the program's entries and the parameter table both hold.
+    static bool knows(const MeProgramFile* pSeq, u32 tableEntries, u32 meId) {
+        return pSeq != nullptr && meId < pSeq->mEntryCount && meId < tableEntries;
+    }
     bool startMe(u32, AudMeHandle*, const Vec3f*);
     void freeDeadMe();
     void updateEachMe();

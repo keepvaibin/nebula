@@ -18,4 +18,5 @@ public:
     const WaveData* getWaveData(s32) const;
 
     void* mResource;  // the speaker archive's wave file
+    u32 mCount = 0;   // its waves
 };

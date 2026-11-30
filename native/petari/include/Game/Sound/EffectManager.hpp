@@ -91,6 +91,10 @@ public:
     bool startSound(SoundID id, SoundHandle* handle, const Vec3f* posPtr);
     int getNumActiveSe() const;
 
+    // A sound's group names one of the categories that exist.
+    static bool hasCategory(int category) {
+        return category >= 0 && category < cEffectCategoryNum;
+    }
     EffectCategory* getCategory(int categoryIndex) {
         return &mCategoryMgrs[categoryIndex];
     }

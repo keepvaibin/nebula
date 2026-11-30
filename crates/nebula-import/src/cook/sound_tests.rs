@@ -453,6 +453,26 @@ fn a_programs_tables_are_cooked_in_host_order() {
 }
 
 #[test]
+fn a_port_past_a_tracks_is_refused() {
+    // Read port 15, write port 15 from register 0, check import 15, parent write and read: the last port a track has.
+    assert!(sequence(&[0xD0, 0x0F, 0x00, 0xD1, 0x0F, 0x00, 0xD2, 0x0F, 0xD4, 0x0F, 0x00, 0xD6, 0x0F, 0x00, 0xFF]).is_ok());
+    for op in [
+        &[0xD0, 0x10, 0x00][..],
+        &[0xD1, 0x10, 0x00],
+        &[0xD2, 0x10],
+        &[0xD3, 0xFF],
+        &[0xD4, 0x10, 0x00],
+        &[0xD6, 0x10, 0x00],
+    ] {
+        assert!(sequence(&[op, &[0xFF][..]].concat()).is_err(), "{op:02x?}");
+    }
+    // A port read from a register (0x90 prefix, the first operand marked).
+    assert!(sequence(&[0x91, 0x80, 0xD1, 0x02, 0x00, 0xFF]).is_err());
+    // The child forms carry child << 4 | port.
+    assert!(sequence(&[0xD5, 0xFF, 0x00, 0xD7, 0xFF, 0x00, 0xFF]).is_ok());
+}
+
+#[test]
 fn an_interrupt_turned_on_is_refused() {
     assert!(sequence(&[0xF4, 0x00, 0x01, 0xFF]).is_err());
     assert!(sequence(&[0xF8, 0x00, 0x00, 0x10, 0xFF]).is_err());

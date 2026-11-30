@@ -18,13 +18,15 @@ void AudTrackController::stop() {
 }
 
 namespace {
-    void muteTrack(SoundHandle* pHandle, s32 trackNo, bool isMute) {
-        if (pHandle == nullptr) {
-            return;
-        }
+    // The handle's sound when the track number is one of its children.
+    Sound* soundOfTrack(SoundHandle* pHandle, s32 trackNo) {
+        Sound* sound = pHandle != nullptr ? pHandle->getSound() : nullptr;
+        return sound != nullptr && AudTrackController::isChild(trackNo, sound->getNumChild()) ? sound : nullptr;
+    }
 
-        Sound* sound = pHandle->getSound();
-        if (sound == nullptr || trackNo < 0) {
+    void muteTrack(SoundHandle* pHandle, s32 trackNo, bool isMute) {
+        Sound* sound = soundOfTrack(pHandle, trackNo);
+        if (sound == nullptr) {
             return;
         }
 
@@ -75,7 +77,9 @@ void AudTrackController::update() {
         mFader.update();
 
         f32 volume = mVolume * mFader.getVolume();
-        SoundMove* params = mHandle->getSound()->getChild(mTrackNo)->getMoveParams();
+        Sound* sound = soundOfTrack(mHandle, mTrackNo);
+        SoundChild* child = sound != nullptr ? sound->getChild(mTrackNo) : nullptr;
+        SoundMove* params = child != nullptr ? child->getMoveParams() : nullptr;
         if (params == nullptr) {
             return;
         }
@@ -94,11 +98,7 @@ void AudTrackController::muteIfVolumeZero() {
         return;
     }
 
-    if (mHandle == nullptr) {
-        return;
-    }
-
-    Sound* sound = mHandle->getSound();
+    Sound* sound = soundOfTrack(mHandle, mTrackNo);
     if (sound == nullptr) {
         return;
     }

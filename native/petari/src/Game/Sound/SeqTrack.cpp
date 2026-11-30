@@ -1416,7 +1416,11 @@ s32 SeqTrack::step() {
         u32 value = a[2];
         u32 index = a[3];
         switch (a[0]) {
-        case 0xc:
+        case 0xc:  // a byte table; the index is the register's
+            if (u64(value) + index >= mFile->mDataBytes) {
+                mEngine->reportBadTarget(index);
+                return -1;
+            }
             value = mData[value + index];
             break;
         case 0x10:  // by a byte offset
