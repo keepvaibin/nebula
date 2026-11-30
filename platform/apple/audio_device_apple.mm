@@ -23,7 +23,7 @@ namespace galaxy::host {
 namespace {
 
 #if TARGET_OS_OSX
-// A property of one value of the default output device, or 0.
+// A Core Audio object's property of one value, or 0.
 template <class T>
 [[nodiscard]] T device_value(AudioObjectID object, AudioObjectPropertySelector selector, AudioObjectPropertyScope scope) {
     const AudioObjectPropertyAddress address{selector, scope, kAudioObjectPropertyElementMain};
