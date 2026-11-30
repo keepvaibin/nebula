@@ -58,16 +58,16 @@ int main() {
     expect(old.of(Group_PlainUnlit) == Path_Old, "an empty set is every group old");
 
     // The group of a form: the first rule it meets.
-    const uint32_t noGx = 0u;
+    const uint32_t noGx = 0u;  // no warp matrix: no indirect stage
     expect(materialGroup(matl(0, 0), noGx, form(0, 0, 0)) == Group_PlainUnlit, "nothing set: plain unlit");
     expect(materialGroup(matl(0, 1), noGx, form(0, 0, 0)) == Group_PlainLit, "a light mask: plain lit");
     expect(materialGroup(matl(0, 0), noGx, form(0, NEBULA_FORM_LIT, 0)) == Group_PlainLit, "lit at the pixel: plain lit");
     expect(materialGroup(matl(0, 1), noGx, form(0, NEBULA_FORM_ALPHA_TEST, 0)) == Group_AlphaTested, "an alpha test before light");
     expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), noGx, form(0, NEBULA_FORM_ALPHA_TEST, 0)) == Group_Blended,
            "translucent before the alpha test");
-    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), NEBULA_MATERIAL_HAS_INDIRECT, form(0, 0, 0)) == Group_WaterIndirect,
+    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), 1u, form(0, 0, 0)) == Group_WaterIndirect,
            "an indirect stage before translucent");
-    expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), NEBULA_MATERIAL_HAS_INDIRECT, form(0, 0, 0)) == Group_Billboard,
+    expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), 1u, form(0, 0, 0)) == Group_Billboard,
            "a billboard before an indirect stage");
     expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), noGx, form(1, 0, 0)) == Group_PlayerLight, "a replace mode: player light");
     expect(materialGroup(matl(0, 0), noGx, form(4, 0, 0)) == Group_PlayerLight, "the search light's modes: player light");

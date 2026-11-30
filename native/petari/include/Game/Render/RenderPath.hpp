@@ -110,10 +110,12 @@ namespace RenderPath {
 
     // The step-3 group of a material's form, from what the model file says of the form and its material. Its first
     // match, in this order: a replacing pass (the form's pass bits, then its replace mode: 5 the reflection's alpha,
-    // 1 to 4 the player's and the search light's own values), a material on a billboard, an indirect stage, a
-    // translucent material, an alpha test, a lit channel (a light mask) or lighting at the pixel, else plain unlit.
-    // R3.2b adds FORM's kind to what it reads (alpha-tested, blended, water).
-    inline Group materialGroup(const NebulaModelMatl& rMatl, uint32_t gxFlags, const NebulaModelFormEntry& rForm) {
+    // 1 to 4 the player's and the search light's own values), a material on a billboard, an indirect stage (a warp
+    // matrix: the cook keeps them only for a material whose indirect stages are on, NebulaModelGx.warp_count; the flag
+    // NEBULA_MATERIAL_HAS_INDIRECT is set on every material, as the game's loader asks every material for its indirect
+    // block), a translucent material, an alpha test, a lit channel (a light mask) or lighting at the pixel, else plain
+    // unlit. R3.2b adds FORM's kind to what it reads (alpha-tested, blended, water).
+    inline Group materialGroup(const NebulaModelMatl& rMatl, uint32_t warpCount, const NebulaModelFormEntry& rForm) {
         if ((rForm.pass & NEBULA_FORM_PASS_PLAYER_OPACITY) != 0) {
             return Group_PlayerOpacity;
         }
@@ -129,7 +131,7 @@ namespace RenderPath {
         if ((rMatl.flags & NEBULA_MATL_ON_BILLBOARD) != 0) {
             return Group_Billboard;
         }
-        if ((gxFlags & NEBULA_MATERIAL_HAS_INDIRECT) != 0) {
+        if (warpCount != 0) {
             return Group_WaterIndirect;
         }
         if ((rMatl.flags & NEBULA_MATL_TRANSLUCENT) != 0) {
