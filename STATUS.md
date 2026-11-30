@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 00:05. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 00:45. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 59 of 167 (35%).
 
@@ -177,7 +177,7 @@ Nothing is blocked.
 | M-029 | closed | - | a landed batch closes earlier waiting queue rows of its steps; stale native/G7.2 row superseded (sheet M-028) | 0 | 0 | 0a794bc37 |
 | M-032 | closed | - | the long run waits for measure.lock, can be held, and its soak stands aside for a landing's pace/pc (sheet M-030) | 0 | 0 | e2154fcf0 |
 | M-033 | closed | - | fewer tests per landing: suites by changed paths, long run at night only, A/B 3 a side, Icarus beside the gate (sheet M-032) | 0 | 0 | 48ca62b043914bd2d1b4d110f195cae8d3d14513 |
-| M-037 | open | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 0 | - |
+| M-037 | open | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 40 | - |
 
 ## Decisions (251)
 
@@ -433,7 +433,7 @@ Nothing is blocked.
 - 2026-11-29 G7.4: The text formatter's %c writes its argument as a code point: a pair past U+FFFF, U+FFFD past U+10FFFF; CharStrmReader's UTF-8 gives U+FFFD for a lead byte without its continuation bytes (because the card gives no form beyond code points as 32-bit values; a value past Unicode or a cut sequence has no character, and U+FFFD is the standard stand-in)
 - 2026-11-29 G7.4: The store version is raised to 48 (because 47 is taken by native/G6.3 (on native/G6.1, which takes 46 with native/G10.11-with-curve-cut and native/G10.15-hand); main is at 45 after the rebase of 11-29 20:30, so 48 is the next number no unlanded branch holds)
 
-## Checks changed during the run (176)
+## Checks changed during the run (179)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -611,6 +611,9 @@ Nothing is blocked.
 - 2026-11-29 M-033 tools/gate/tests/gate_line_test.py: the pair no longer asks harness/self to go on beside it: description/self does, and harness/self starts after every other check of the run (allowed by the owner's order of 11-29, about 20:15, mend sheet M-033, item 5)
 - 2026-11-29 M-036 tools/gate/icarus.py: the lane asks a writer's build for icarus.lock and waits up to 5 minutes for it, ends a writer's task that still runs on Icarus before its own, and frees its lock until it is gone; what it judges, its steps and its proofs are unchanged (allowed by the sheet of mend M-036)
 - 2026-11-29 M-036 tools/gate/icarus_writer.py: new tool: a writer's build on Icarus; it files no proof and no check of a landing reads its result (allowed by the sheet of mend M-036)
+- 2026-11-30 M-037 tools/gate/icarus_linux.sh: the three Linux unit runs leave galaxy_work_cpu_tests out (`apart`), and `timing SET...` runs it from each set's build, which the new step linux/timing does after the Windows and Linux work with nothing beside it; the test, its limit and what refuses it are unchanged (--no-tests=error) (allowed by the coordinator's order of 11-29 22:56 (run it apart, limit unchanged), mend sheet M-037)
+- 2026-11-30 M-037 tools/gate/icarus.py: a new step linux/timing in the lane's steps: a proof and a landing need it passed (allowed by the same)
+- 2026-11-30 M-037 tools/gate/icarus_remote.py: runs linux/timing alone after the Windows and Linux steps; a set that did not pass is not timed (not-run, never a pass) (allowed by the same)
 
 ## Tool faults
 
