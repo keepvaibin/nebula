@@ -405,11 +405,11 @@ TalkMessageInfo* TalkFunction::getMessageInfo(const TalkMessageCtrl* pCtrl) {
     return &pCtrl->mNodeCtrl->mMessageInfo;
 }
 
-const char16_t* TalkFunction::getMessage(const TalkMessageCtrl* pCtrl) {
-    return pCtrl->mNodeCtrl->mMessageInfo.mMessage;
+TextRuns TalkFunction::getMessage(const TalkMessageCtrl* pCtrl) {
+    return pCtrl->mNodeCtrl->mMessageInfo.mText;
 }
 
-const char16_t* TalkFunction::getSubMessage(const TalkMessageCtrl* pCtrl) {
+TextRuns TalkFunction::getSubMessage(const TalkMessageCtrl* pCtrl) {
     return pCtrl->mNodeCtrl->getSubMessage();
 }
 

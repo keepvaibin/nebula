@@ -5,6 +5,7 @@
 #include "Game/Util/SystemUtil.hpp"
 
 struct ResTIMG;
+struct TextRuns;
 
 namespace MR {
     s32 getScreenWidth();
@@ -96,9 +97,9 @@ namespace MR {
     bool isStopCinemaFrame();
     void appearInformationMessage(const char*, bool);
     void appearInformationMessageCenter(const char*, bool);
-    void appearInformationMessage(const char16_t*, bool);
-    void appearInformationMessageCenter(const char16_t*, bool);
-    void setInformationMessageReplaceString(const char16_t*, s32);
+    void appearInformationMessage(const TextRuns& rMessage, bool hasButtonLayout);
+    void appearInformationMessageCenter(const TextRuns& rMessage, bool hasButtonLayout);
+    void setInformationMessageReplaceString(const TextRuns& rMessage, s32 argIndex);
     void disappearInformationMessage();
     bool isDeadInformationMessage();
     void appearYesNoSelector(const char*, const char*, const char*);

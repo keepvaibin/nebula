@@ -1,35 +1,23 @@
 #pragma once
 
+#include "Game/Util/TextRuns.hpp"
 
 class Table;
 class TalkMessageInfo;
 class TalkNode;
 
-// A message file as the importer cooks it (crates/nebula-import cook/message.rs, NMSG): counts and offsets from the
-// file's start. See MessageEditorMessageTag for the tags in the text (version 1), MessageRunFile for the runs (version 2).
+// A message file as the importer cooks it (crates/nebula-import cook/message.rs, NMSG version 3): each message parsed
+// once into runs, text runs of code points and typed tag records (TextRuns.hpp). Counts and offsets from the file's
+// start, every array 4-aligned except the parameter units (2).
 struct MessageFileHeader {
     char mMagic[4];  // "NMSG"
+    u32 mVersion;    // cMessageFileVersion
     u32 mMessageNum;
     u32 mMessageOffset;
-    u32 mTextNum;  // UTF-16 units
-    u32 mTextOffset;
     u32 mNodeNum;
     u32 mNodeOffset;
     u32 mBranchNum;
     u32 mBranchOffset;
-    u32 mVersion;  // cMessageFileVersion
-    u32 mRunsOffset;
-    u32 mReserved;
-};
-
-// The file's version: 2, the runs beside the text of version 1.
-static const u32 cMessageFileVersion = 2;
-
-// Version 2: each message parsed once by the cook into runs, text runs of code points and typed tag records, with its
-// plain text (its text runs one after another) apart. Counts and offsets from the file's start.
-struct MessageRunsHeader {
-    u32 mListNum;  // one a message
-    u32 mListOffset;
     u32 mRunNum;
     u32 mRunOffset;
     u32 mTagNum;
@@ -40,100 +28,82 @@ struct MessageRunsHeader {
     u32 mParamOffset;
 };
 
-// A message's runs and its plain text.
-struct MessageRunList {
+static const u32 cMessageFileVersion = 3;
+
+// A message: its runs, its plain text (its text runs' code points one after another, a 0 after the last), and how it
+// is talked.
+struct MessageRecord {
     u32 mFirstRun;
     u32 mRunNum;
-    u32 mPlainText;  // the first code point; a 0 follows the last
+    u32 mPlainText;
     u32 mPlainNum;
+    u16 mCameraSetID;
+    s8 mSoundId;
+    u8 mCameraType;
+    u8 mTalkType;
+    u8 mBalloonType;
+    s8 mAreaId;
+    s8 mAlreadyReadId;
 };
 
-enum MessageRunKind {
-    MessageRunKind_Text = 0,  // mFirst: the first code point, mCount of them
-    MessageRunKind_Tag = 1,   // mFirst: the tag record, mCount 1
-};
+static_assert(sizeof(MessageFileHeader) == 64 && sizeof(MessageRecord) == 24, "NMSG layout");
 
-struct MessageRun {
-    u32 mKind;
-    u32 mFirst;
-    u32 mCount;
-};
-
-// A tag: its group and tag, its parameter units (as the game reads them) and the string it names (a sound's name, the
-// number font's text, a ruby's reading), empty for the others.
-struct MessageTagRecord {
-    u8 mGroup;
-    u8 mReserved;
-    u16 mTag;
-    u32 mParam;
-    u32 mParamNum;
-    u32 mString;  // the first code point; a 0 follows the last
-    u32 mStringNum;
-};
-
-static_assert(sizeof(MessageFileHeader) == 48 && sizeof(MessageRunsHeader) == 40 && sizeof(MessageRunList) == 16 &&
-                  sizeof(MessageRun) == 12 && sizeof(MessageTagRecord) == 20,
-              "NMSG layout");
-
-// One message's runs, as MessageRunFile hands them.
-struct MessageRuns {
-    const MessageRun* mRuns;
-    u32 mRunNum;
-    const char32_t* mPlainText;  // ends in a 0
-    u32 mPlainNum;
-};
-
-// The runs of a message file (version 2), read in place. attach checks every count, offset and index once against
-// the file's size and the arrays; the getters then need no check.
-class MessageRunFile {
+// A message file read in place. attach checks every count, offset and index once against the file's size and the
+// arrays; the getters then need no check.
+class MessageFile {
 public:
-    MessageRunFile() : mHeader(nullptr), mLists(nullptr), mRuns(nullptr), mTags(nullptr), mCodes(nullptr), mParams(nullptr) {
+    MessageFile()
+        : mHeader(nullptr), mMessages(nullptr), mNodes(nullptr), mBranches(nullptr), mRuns(nullptr), mTags(nullptr), mCodes(nullptr),
+          mParams(nullptr) {
     }
 
-    // False for a file that is not version 2 or whose runs are not whole and inside it (nothing is attached then).
-    bool attach(const u8* pFile, u32 size);
+    // False for a file that is not NMSG version 3 or whose arrays are not whole and inside it (nothing is attached then).
+    bool attach(u8* pFile, u32 size);
 
     u32 getMessageNum() const {
-        return mHeader != nullptr ? mHeader->mListNum : 0;
+        return mHeader != nullptr ? mHeader->mMessageNum : 0;
     }
-    // False for an index past the messages.
-    bool getRuns(u32 index, MessageRuns* pRuns) const;
-    // A text run's code points (rRun.mCount of them).
-    const char32_t* getText(const MessageRun& rRun) const {
-        return mCodes + rRun.mFirst;
+    u32 getNodeNum() const {
+        return mHeader != nullptr ? mHeader->mNodeNum : 0;
     }
-    const MessageTagRecord& getTag(const MessageRun& rRun) const {
-        return mTags[rRun.mFirst];
+    u32 getBranchNum() const {
+        return mHeader != nullptr ? mHeader->mBranchNum : 0;
     }
-    const u16* getParams(const MessageTagRecord& rTag) const {
-        return mParams + rTag.mParam;
+    // index < getMessageNum().
+    const MessageRecord& getRecord(u32 index) const {
+        return mMessages[index];
     }
-    // The tag's string, rTag.mStringNum code points and a 0.
-    const char32_t* getString(const MessageTagRecord& rTag) const {
-        return mCodes + rTag.mString;
+    // The text in runs of message index (< getMessageNum()).
+    TextRuns getText(u32 index) const {
+        const MessageRecord& rRecord = mMessages[index];
+        return TextRuns{mRuns + rRecord.mFirstRun, rRecord.mRunNum, mCodes, mTags, mParams, nullptr};
     }
-    // The arrays the runs index (TextRuns.hpp makes a message's text in runs of them).
-    const char32_t* getCodes() const {
-        return mCodes;
+    // Its plain text: rRecord.mPlainNum code points and a 0.
+    const char32_t* getPlainText(const MessageRecord& rRecord) const {
+        return mCodes + rRecord.mPlainText;
     }
-    const MessageTagRecord* getTags() const {
-        return mTags;
+    TalkNode* getNodes() const {
+        return mNodes;
     }
-    const u16* getParamUnits() const {
-        return mParams;
+    const u32* getBranches() const {
+        return mBranches;
     }
 
 private:
-    const MessageRunsHeader* mHeader;
-    const MessageRunList* mLists;
+    const MessageFileHeader* mHeader;
+    const MessageRecord* mMessages;
+    TalkNode* mNodes;
+    const u32* mBranches;
     const MessageRun* mRuns;
     const MessageTagRecord* mTags;
     const char32_t* mCodes;
     const u16* mParams;
 };
 
-inline bool MessageRunFile::attach(const u8* pFile, u32 size) {
-    *this = MessageRunFile();
+inline bool MessageFile::attach(u8* pFile, u32 size) {
+    *this = MessageFile();
+    // A flow node's bytes (TalkNode, TalkNodeCtrl.hpp, asserts it).
+    const u64 cNodeBytes = 16;
     // An array of num items of that size and alignment at offset, inside the file.
     const auto inside = [size](u32 offset, u32 num, u64 itemSize, u32 align) {
         return offset % align == 0 && static_cast< u64 >(offset) + static_cast< u64 >(num) * itemSize <= size;
@@ -141,19 +111,17 @@ inline bool MessageRunFile::attach(const u8* pFile, u32 size) {
     if (pFile == nullptr || size < sizeof(MessageFileHeader)) {
         return false;
     }
-    const MessageFileHeader* pFileHeader = reinterpret_cast< const MessageFileHeader* >(pFile);
-    if (pFileHeader->mVersion != cMessageFileVersion || !inside(pFileHeader->mRunsOffset, 1, sizeof(MessageRunsHeader), 4)) {
-        return false;
-    }
-    const MessageRunsHeader* pHeader = reinterpret_cast< const MessageRunsHeader* >(pFile + pFileHeader->mRunsOffset);
-    if (pHeader->mListNum != pFileHeader->mMessageNum || !inside(pHeader->mListOffset, pHeader->mListNum, sizeof(MessageRunList), 4) ||
+    const MessageFileHeader* pHeader = reinterpret_cast< const MessageFileHeader* >(pFile);
+    if (pHeader->mMagic[0] != 'N' || pHeader->mMagic[1] != 'M' || pHeader->mMagic[2] != 'S' || pHeader->mMagic[3] != 'G' ||
+        pHeader->mVersion != cMessageFileVersion || !inside(pHeader->mMessageOffset, pHeader->mMessageNum, sizeof(MessageRecord), 4) ||
+        !inside(pHeader->mNodeOffset, pHeader->mNodeNum, cNodeBytes, 4) || !inside(pHeader->mBranchOffset, pHeader->mBranchNum, sizeof(u32), 4) ||
         !inside(pHeader->mRunOffset, pHeader->mRunNum, sizeof(MessageRun), 4) ||
         !inside(pHeader->mTagOffset, pHeader->mTagNum, sizeof(MessageTagRecord), 4) ||
         !inside(pHeader->mCodeOffset, pHeader->mCodeNum, sizeof(char32_t), 4) ||
         !inside(pHeader->mParamOffset, pHeader->mParamNum, sizeof(u16), 2)) {
         return false;
     }
-    const MessageRunList* pLists = reinterpret_cast< const MessageRunList* >(pFile + pHeader->mListOffset);
+    const MessageRecord* pMessages = reinterpret_cast< const MessageRecord* >(pFile + pHeader->mMessageOffset);
     const MessageRun* pRuns = reinterpret_cast< const MessageRun* >(pFile + pHeader->mRunOffset);
     const MessageTagRecord* pTags = reinterpret_cast< const MessageTagRecord* >(pFile + pHeader->mTagOffset);
     const char32_t* pCodes = reinterpret_cast< const char32_t* >(pFile + pHeader->mCodeOffset);
@@ -162,8 +130,8 @@ inline bool MessageRunFile::attach(const u8* pFile, u32 size) {
     const auto ended = [&](u32 first, u32 num) {
         return span(first, num, pHeader->mCodeNum) && first + num < pHeader->mCodeNum && pCodes[first + num] == 0;
     };
-    for (u32 i = 0; i < pHeader->mListNum; i++) {
-        if (!span(pLists[i].mFirstRun, pLists[i].mRunNum, pHeader->mRunNum) || !ended(pLists[i].mPlainText, pLists[i].mPlainNum)) {
+    for (u32 i = 0; i < pHeader->mMessageNum; i++) {
+        if (!span(pMessages[i].mFirstRun, pMessages[i].mRunNum, pHeader->mRunNum) || !ended(pMessages[i].mPlainText, pMessages[i].mPlainNum)) {
             return false;
         }
     }
@@ -175,42 +143,23 @@ inline bool MessageRunFile::attach(const u8* pFile, u32 size) {
             return false;
         }
     }
+    // A file's tag strings are code points (an argument's runs are a game text's own, TextRunBuffer::setArgument).
     for (u32 i = 0; i < pHeader->mTagNum; i++) {
-        if (!span(pTags[i].mParam, pTags[i].mParamNum, pHeader->mParamNum) || !ended(pTags[i].mString, pTags[i].mStringNum)) {
+        if (pTags[i].mStringForm != MessageTagString_Codes || !span(pTags[i].mParam, pTags[i].mParamNum, pHeader->mParamNum) ||
+            !ended(pTags[i].mString, pTags[i].mStringNum)) {
             return false;
         }
     }
     mHeader = pHeader;
-    mLists = pLists;
+    mMessages = pMessages;
+    mNodes = reinterpret_cast< TalkNode* >(pFile + pHeader->mNodeOffset);
+    mBranches = reinterpret_cast< const u32* >(pFile + pHeader->mBranchOffset);
     mRuns = pRuns;
     mTags = pTags;
     mCodes = pCodes;
     mParams = reinterpret_cast< const u16* >(pFile + pHeader->mParamOffset);
     return true;
 }
-
-inline bool MessageRunFile::getRuns(u32 index, MessageRuns* pRuns) const {
-    if (index >= getMessageNum()) {
-        return false;
-    }
-    const MessageRunList& rList = mLists[index];
-    pRuns->mRuns = mRuns + rList.mFirstRun;
-    pRuns->mRunNum = rList.mRunNum;
-    pRuns->mPlainText = mCodes + rList.mPlainText;
-    pRuns->mPlainNum = rList.mPlainNum;
-    return true;
-}
-
-struct MessageRecord {
-    u32 mText;  // the first unit
-    u16 mCameraSetID;
-    s8 mSoundId;
-    u8 mCameraType;
-    u8 mTalkType;
-    u8 mBalloonType;
-    s8 mAreaId;
-    s8 mAlreadyReadId;
-};
 
 class MessageData {
 public:
@@ -229,25 +178,16 @@ public:
     s32 findMessageIndex(const char*) const;
     // The id of the message of that number, or null: a walk of the id table, for a rare lookup.
     const char* findMessageName(u32) const;
-    // The runs of the message of that number (version 2); false for an index past the messages.
-    bool getMessageRuns(u32 index, MessageRuns* pRuns) const {
-        return mRunFile.getRuns(index, pRuns);
-    }
-    const MessageRunFile& getRunFile() const {
-        return mRunFile;
-    }
 
     u32 getMessageNum() const {
-        return mFile->mMessageNum;
+        return mFile.getMessageNum();
+    }
+    const MessageFile& getFile() const {
+        return mFile;
     }
 
     Table* mIDTable;
-    const MessageFileHeader* mFile;
-    const MessageRecord* mMessages;
-    const char16_t* mText;
-    TalkNode* mNodes;
-    const u32* mBranches;
-    MessageRunFile mRunFile;
+    MessageFile mFile;
 };
 
 class MessageHolder {

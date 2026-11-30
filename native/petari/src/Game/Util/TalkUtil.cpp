@@ -51,11 +51,11 @@ namespace MR {
         pCtrl->setMessageArg(arg);
     }
 
-    void setMessageArg(TalkMessageCtrl* pCtrl, const char16_t* pArg) {
+    void setMessageArg(TalkMessageCtrl* pCtrl, const TextRuns& rText) {
         if (pCtrl == nullptr) {
             return;
         }
-        CustomTagArg arg(pArg, CustomTagArg::Type_Char);
+        CustomTagArg arg(rText, CustomTagArg::Type_Char);
         pCtrl->setMessageArg(arg);
     }
 

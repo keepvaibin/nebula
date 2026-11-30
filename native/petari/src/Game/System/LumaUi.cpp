@@ -355,16 +355,21 @@ namespace luma {
                 const u32 boxCount = textBoxes(rPane.pane, nullptr, 0, kMostBoxes);
                 textBoxes(rPane.pane, &pFirst, 0, 1);
                 if (const Ui::TextBox* const pText = pFirst; pText != nullptr) {
-                    // The text as the pane holds it, back to UTF-8 (the harness compares it with what the mod gave).
+                    // The characters the pane holds (its tags left out), back to UTF-8 (the harness compares it with what
+                    // the mod gave).
                     char utf8[1024];
                     u32 at = 0;
-                    const char16_t* const pString = pText->mTextBuf;
-                    const u32 length = pString != nullptr ? pText->mTextLen : 0u;
-                    for (u32 i = 0; i < length && pString[i] != 0 && at + 5 < sizeof(utf8); i++) {
-                        u32 point = pString[i];
-                        if (point >= 0xD800 && point <= 0xDBFF && i + 1 < length && pString[i + 1] >= 0xDC00 && pString[i + 1] <= 0xDFFF) {
-                            point = 0x10000u + ((point - 0xD800u) << 10u) + (pString[i + 1] - 0xDC00u);
-                            i++;
+                    const TextRuns& rRuns = pText->GetTextRuns();
+                    TextRunReader reader(rRuns, TextRunReader::end(rRuns));
+                    u32 point = 0;
+                    const MessageTagRecord* pTag = nullptr;
+                    while (at + 5 < sizeof(utf8)) {
+                        const TextRunReader::Item item = reader.Next(&point, &pTag);
+                        if (item == TextRunReader::Item_Tag) {
+                            continue;
+                        }
+                        if (item == TextRunReader::Item_End || point == 0) {
+                            break;
                         }
                         if (point < 0x80u) {
                             utf8[at++] = static_cast< char >(point);
@@ -781,15 +786,15 @@ namespace luma {
                     report(pMod, pWhere, 101u, "text", nullptr);
                     return LUMA_E_ARGUMENT;
                 }
-                // 1.0 promises LUMA_UI_TEXT_MOST units. Every box gets the same text, so the smallest buffer cuts it
-                // (GetStringBufferLength: the units a box holds, its 0 aside). A mod's own layout keeps its `length` as
-                // the cut; a game layout's box that has a buffer grows to the text, as the game's own setting does
-                // (MR::setTextBoxMessageRecursive's AllocStringBuffer), so its cut is LUMA_UI_TEXT_MOST.
+                // 1.0 promises LUMA_UI_TEXT_MOST units. Every box gets the same text, so the smallest room cuts it
+                // (GetTextRoom: the units a box holds). A mod's own layout keeps its `length` as the cut; a game
+                // layout's box that has room grows to the text, as the game's own setting does
+                // (MR::setTextBoxMessageRecursive's GrowTextRoom), so its cut is LUMA_UI_TEXT_MOST.
                 const Screen* const pScreen = screenOf(pMod, pPane->screen);
                 const bool grows = pScreen != nullptr && pScreen->made != nullptr && !pScreen->made->own;
                 u32 most = LUMA_UI_TEXT_MOST;
                 for (u32 i = 0; i < boxCount; i++) {
-                    const u32 holds = boxes[i]->GetStringBufferLength();
+                    const u32 holds = boxes[i]->GetTextRoom();
                     if (holds < most && !(grows && holds != 0)) {
                         most = holds;
                     }
@@ -812,13 +817,13 @@ namespace luma {
                         length++;
                     }
                     for (u32 i = 0; i < boxCount; i++) {
-                        if (const u32 holds = boxes[i]->GetStringBufferLength(); holds != 0 && length > holds) {
-                            boxes[i]->AllocStringBuffer(length);
+                        if (const u32 holds = boxes[i]->GetTextRoom(); holds != 0 && length > holds) {
+                            boxes[i]->GrowTextRoom(length);
                         }
                     }
                 }
                 for (u32 i = 0; i < boxCount; i++) {
-                    boxes[i]->SetString(text, 0);
+                    boxes[i]->SetString(text);
                 }
                 // A character a box's font has no glyph for draws as the font's stand-in, often nothing (NumberFont has
                 // no letters): the first such one is said for each font the boxes use.

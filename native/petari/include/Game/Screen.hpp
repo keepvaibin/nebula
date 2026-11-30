@@ -62,7 +62,6 @@
 #include "Game/Screen/Manual2P.hpp"
 #include "Game/Screen/MarioMeter.hpp"
 #include "Game/Screen/MarioSubMeter.hpp"
-#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
 #include "Game/Screen/MeterLayout.hpp"
 #include "Game/Screen/MiiConfirmIcon.hpp"
 #include "Game/Screen/MiiSelect.hpp"

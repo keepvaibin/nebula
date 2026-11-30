@@ -33,7 +33,7 @@ namespace NrvStarPointerGuidance {
 
 StarPointerGuidance::StarPointerGuidance(const char* pName)
     : LayoutActor(pName, true), mSpineFrame1P(nullptr), mSpineGuidance(nullptr), mSpineFrame2P(nullptr), mOutScreenTime(0), mRequestTime1P(0),
-      mRequestTime2P(0), mGuidanceMessage(nullptr), mPrevGuidanceMessage(nullptr), mIsActiveRequest1P(false), mIsActiveRequest2P(false),
+      mRequestTime2P(0), mGuidanceMessage(TextRuns::none()), mPrevGuidanceMessage(TextRuns::none()), mIsActiveRequest1P(false), mIsActiveRequest2P(false),
       mIsActive(true), mIsGuidanceDisabled(false), mTextLineNumGuidance(1), mTextLineNum1P(1), mTextLineNum2P(1) {
     lumacore::setClass(this, lumacore::kClassId< StarPointerGuidance >);
 }
@@ -124,7 +124,7 @@ void StarPointerGuidance::checkRequest1P() {
         }
 
         mPrevGuidanceMessage = mGuidanceMessage;
-        mGuidanceMessage = nullptr;
+        mGuidanceMessage = TextRuns::none();
         if (mRequestTime1P > -::hNotRequestEndTime) {
             return;
         }
@@ -168,8 +168,8 @@ void StarPointerGuidance::checkRequest1P() {
         }
 
     } else {
-        if (mGuidanceMessage != nullptr) {
-            if (mGuidanceMessage != mPrevGuidanceMessage) {
+        if (!mGuidanceMessage.isNone()) {
+            if (mGuidanceMessage.mRuns != mPrevGuidanceMessage.mRuns) {
                 mRequestTime1P = 0;
             }
 
@@ -312,7 +312,7 @@ bool StarPointerGuidance::request1PGuidance(const char* pMessageId, bool enableT
         return false;
     }
 
-    mGuidanceMessage = pMessageId != nullptr ? MR::getLayoutMessageDirect(pMessageId) : nullptr;
+    mGuidanceMessage = pMessageId != nullptr ? MR::getLayoutMessageDirect(pMessageId) : TextRuns::none();
     mIsActiveRequest1P = true;
     mIsTimeOutEnabled = enableTimeOut;
 
@@ -361,8 +361,8 @@ void StarPointerGuidance::deactive() {
     mSpineGuidance->setNerve(GET_NERVE(StarPointerGuidance, HostTypeNrvEndWait));
     mSpineFrame2P->setNerve(GET_NERVE(StarPointerGuidance, HostTypeNrvEndWait));
 
-    mPrevGuidanceMessage = nullptr;
-    mGuidanceMessage = nullptr;
+    mPrevGuidanceMessage = TextRuns::none();
+    mGuidanceMessage = TextRuns::none();
     mIsActiveRequest1P = false;
     mIsActiveRequest2P = false;
 }

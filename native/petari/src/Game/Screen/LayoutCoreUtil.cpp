@@ -20,39 +20,29 @@ namespace LayoutCoreUtil {
         return pUserData;
     }
 
-    u32 setTextBoxMessage(Ui::TextBox* pTextBox, const char16_t* pMsg) {
-        char16_t stack[512];  // the common case on the stack; past it the text is made in a Text16, whole
-        MR::Text16 heap;
-        const u32 room = ReplaceTagProcessor::getReplaceRoom(pMsg, ReplaceTagProcessor::makeRaceTimeText);
-        char16_t* const buffer = room <= 512 ? stack : heap.room(room);
-        ReplaceTagProcessor::Replace(buffer, pMsg, ReplaceTagProcessor::makeRaceTimeText);
-        const u32 length = static_cast< u32 >(MR::getStringLengthWithMessageTag(buffer));
-        // A box that has a string buffer holds whatever is set; its buffer grows to the text.
-        if (pTextBox->GetStringBufferLength() != 0 && length > pTextBox->GetStringBufferLength()) {
-            pTextBox->AllocStringBuffer(length);
+    namespace {
+        // The UTF-16 units of a text's characters (a code point past U+FFFF two), its tags left out.
+        u32 countUnits(const TextRuns& rText) {
+            u32 units = 0;
+            for (u32 r = 0; r < rText.mRunNum; r++) {
+                const MessageRun& rRun = rText.mRuns[r];
+                for (u32 c = 0; rRun.mKind == MessageRunKind_Text && c < rRun.mCount; c++) {
+                    units += rText.getText(rRun)[c] > 0xFFFF ? 2 : 1;
+                }
+            }
+            return units;
         }
+    }  // namespace
 
-        // The box draws the runs Replace composes; its buffer keeps the text of version 1 beside them (until G7.5).
-        TextRunBuffer runs;
-        ReplaceTagProcessor::ReplaceRuns(&runs, pMsg, ReplaceTagProcessor::makeRaceTimeText);
-        return pTextBox->SetMessage(buffer, length, runs);
-    }
-
-    u32 setTextBoxRuns(Ui::TextBox* pTextBox, const TextRuns& rText) {
+    void setTextBoxMessage(Ui::TextBox* pTextBox, const TextRuns& rText) {
+        // A box with no room takes no text (TextBox::SetText).
+        if (pTextBox->GetTextRoom() == 0) {
+            return;
+        }
         TextRunBuffer runs;
         ReplaceTagProcessor::ReplaceRuns(&runs, rText, ReplaceTagProcessor::makeRaceTimeText);
-        // The box's buffer keeps the text of version 1 beside the runs, written from them (until G7.5).
-        const TextRuns replaced = runs.view();
-        const u32 length = MR::writeInText(replaced, nullptr, 0);
-        char16_t stack[512];
-        MR::Text16 heap;
-        char16_t* const buffer = length + 1 <= 512 ? stack : heap.room(length + 1);
-        MR::writeInText(replaced, buffer, length + 1);
-        if (pTextBox->GetStringBufferLength() != 0 && length > pTextBox->GetStringBufferLength()) {
-            pTextBox->AllocStringBuffer(length);
-        }
-
-        return pTextBox->SetMessage(buffer, length, runs);
+        pTextBox->GrowTextRoom(countUnits(runs.view()));
+        pTextBox->SetText(runs);
     }
 
     void initTextBoxPane(Ui::TextBox* pTextBox, const char* pMessageId, u32 allocSize, bool keepLayoutText) {
@@ -78,35 +68,22 @@ namespace LayoutCoreUtil {
 
         pTextBox->mpTagProcessor = processor;
 
-        const char16_t* message = nullptr;
-        if (pMessageId != nullptr) {
-            message = MR::getLayoutMessageDirect(pMessageId);
-        }
+        const TextRuns message = pMessageId != nullptr ? MR::getLayoutMessageDirect(pMessageId) : TextRuns::none();
 
-        if (message != nullptr) {
-            reallocateTextBoxMessage(pTextBox, MR::getStringLengthWithMessageTag(message));
+        if (!message.isNone()) {
+            reallocateTextBoxMessage(pTextBox, countUnits(message));
             setTextBoxMessage(pTextBox, message);
-        } else if (keepLayoutText) {
-            // A mod's own layout: the box as its layout made it (docs/modding/how-tos/adding-screens-and-fonts.md): its buffer, the
-            // pane's `length`, where ui.set_text cuts, and its words, set as the game sets text (copied first: setting
-            // writes the buffer it reads).
-            const u32 length = pTextBox->mTextLen;
-            if (pTextBox->mTextBuf != nullptr && length != 0) {
-                MR::Text16 layoutText;
-                char16_t* const copy = layoutText.room(length + 1);
-                memcpy(copy, pTextBox->mTextBuf, length * sizeof(char16_t));
-                copy[length] = u'\0';
-                setTextBoxMessage(pTextBox, copy);
-            }
-        } else {
+        } else if (!keepLayoutText) {
+            // A mod's own layout (keepLayoutText) keeps the box as its layout made it
+            // (docs/modding/how-tos/adding-screens-and-fonts.md): its room, the pane's `length`, where ui.set_text cuts,
+            // and its words (TextBox's constructor).
             reallocateTextBoxMessage(pTextBox, allocSize - 1);
-            const char16_t* message = ::sDefaultMsg;
-            setTextBoxMessage(pTextBox, message);
+            pTextBox->SetString(::sDefaultMsg);
         }
     }
 
     void reallocateTextBoxMessage(Ui::TextBox* pTextBox, u32 allocSize) {
-        pTextBox->AllocStringBuffer(allocSize + 1);
+        pTextBox->GrowTextRoom(allocSize + 1);
     }
 };  // namespace LayoutCoreUtil
 

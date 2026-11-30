@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Util/TextRuns.hpp"
+
 
 class CustomTagArg;
 class LayoutActor;
@@ -15,16 +17,19 @@ class TalkTextFormer {
 public:
     TalkTextFormer(LayoutActor*, const char*);
 
-    void formMessage(const char16_t*, s32);
+    // A message's first page in the boxes, its letters coming in as `mode` (TalkTextForm) says.
+    void formMessage(const TextRuns& rText, s32 mode);
     void setArg(const CustomTagArg&, s32);
     bool nextPage();
     bool hasNextPage() const;
     void updateTalking();
     void updateTalkingAtTextSpeed();
     bool isTextAppearedAll() const;
+    void formPage();
 
     LayoutActor* mHostActor;
-    const char16_t* mMsg;
+    TextRuns mText;    // the message (none before the first)
+    TextRunPos mPage;  // where the page shown begins
     s32 mFormMode;
     const char* mPaneName;
 };

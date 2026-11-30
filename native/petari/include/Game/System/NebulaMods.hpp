@@ -2,6 +2,7 @@
 
 #include <nebula_mod_api.h>
 #include <nebula_game_api.h>
+#include "Game/Util/TextRuns.hpp"
 
 class LiveActor;
 
@@ -43,9 +44,9 @@ namespace NebulaMods {
     u16 powerUpActsLike(u16 mode);
     // The frame of Mario.arc's ColorChange the player wears in mode (a game's or a mod's power-up).
     u32 powerUpColorFrame(u16 mode);
-    // A mod's words for a message: nullptr if none has any. ppLike, if given: the game message whose talk a new line takes
-    // (nullptr: none named).
-    const char16_t* text(const char* pId, const char** ppLike = nullptr);
+    // A mod's words for a message, a text in runs: none (TextRuns::isNone) if no mod has any. ppLike, if given: the game
+    // message whose talk a new line takes (nullptr: none named).
+    TextRuns text(const char* pId, const char** ppLike = nullptr);
     // What a hungry Luma of this slot costs, if a mod says: -1 otherwise.
     s32 hungryLumaPrice(s32 slot);
     s32 hungryLumaSlots();

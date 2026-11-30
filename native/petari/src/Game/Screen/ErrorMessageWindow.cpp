@@ -5,6 +5,7 @@
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/System/LumaCore.hpp"
 
 namespace {
@@ -62,19 +63,21 @@ void ErrorMessageWindow::exeHide() {
 
 void ErrorMessageWindow::exeAppear() {
     if (MR::isFirstStep(this)) {
-        const char16_t* pMessage = nullptr;
+        TextRuns message = TextRuns::none();
+        TextRunBuffer nebulaText;
 
         switch (mMessageType) {
         case MessageType_System:
-            pMessage = MR::getSystemMessageDirect(mMessageId);
+            message = MR::getSystemMessageDirect(mMessageId);
             break;
         case MessageType_Game:
-            pMessage = MR::getGameMessageDirect(mMessageId);
+            message = MR::getGameMessageDirect(mMessageId);
             break;
         case MessageType_Nebula: {
             static MR::GrowBuffer< char16_t > sText;
             NebulaUi::getText(sText, mMessageId);
-            pMessage = sText.mItems;
+            nebulaText.addUnits(sText.mItems);
+            message = nebulaText.view();
             break;
         }
         }
@@ -84,14 +87,14 @@ void ErrorMessageWindow::exeAppear() {
             MR::showPane(this, "ErrorTextHalf");
             MR::hidePane(this, "ErrorMessage");
             MR::replacePaneTexture(this, "PicDummy", mTexture, 0);
-            MR::setTextBoxMessageRecursive(this, "ErrorTextHalf", pMessage);
+            MR::setTextBoxMessageRecursive(this, "ErrorTextHalf", message);
         } else {
             MR::hidePane(this, "PicDummy");
             MR::hidePane(this, "ErrorTextHalf");
             MR::showPane(this, "ErrorMessage");
             MR::setTextBoxHorizontalPositionCenterRecursive(this, "ErrorMessage");
             MR::setTextBoxVerticalPositionCenterRecursive(this, "ErrorMessage");
-            MR::setTextBoxMessageRecursive(this, "ErrorMessage", pMessage);
+            MR::setTextBoxMessageRecursive(this, "ErrorMessage", message);
         }
 
         MR::showLayout(this);

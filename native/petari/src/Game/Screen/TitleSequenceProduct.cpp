@@ -35,36 +35,33 @@ namespace {
     const f32 cVersionFollow = 0.15f;
     const u32 cVersionRoom = 24;  // units its text box holds
 
-    // A prompt box the layout lacks (a mod's layout, or one that is not a text box) takes no buffer.
-    void allocPromptBuffer(LayoutActor* pLayout, const char* pPaneName, u32 length) {
+    // A prompt box the layout lacks (a mod's layout, or one that is not a text box) takes no room.
+    void growPromptRoom(LayoutActor* pLayout, const char* pPaneName, u32 length) {
         Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(MR::getPane(pLayout, pPaneName));
 
         if (pTextBox != nullptr) {
-            pTextBox->AllocStringBuffer(length);
+            pTextBox->GrowTextRoom(length);
         }
     }
 };  // namespace
 
 namespace TitleSequenceProductSub {
-    void makeTapPrompt(TextRunBuffer& rPrompt, const char16_t* pText) {
-        TextRunBuffer source;
-        source.addInText(pText, 0xFFFFFFFFu);
-        const TextRuns text = source.view();
-        rPrompt.clear();
+    void makeTapPrompt(TextRunBuffer* pPrompt, const TextRuns& rText) {
+        pPrompt->clear();
         bool placed = false;
-        for (u32 r = 0; r < text.mRunNum; r++) {
-            const MessageRun& rRun = text.mRuns[r];
+        for (u32 r = 0; r < rText.mRunNum; r++) {
+            const MessageRun& rRun = rText.mRuns[r];
             if (rRun.mKind != MessageRunKind_Text) {
-                rPrompt.addRecord(text, text.getTag(rRun));
+                pPrompt->addRecord(rText, rText.getTag(rRun));
                 continue;
             }
             for (u32 i = 0; i < rRun.mCount; i++) {
-                const char32_t code = text.getText(rRun)[i];
+                const char32_t code = rText.getText(rRun)[i];
                 if (!placed && code == U'■') {
-                    rPrompt.addTag(MessageTagGroup_Picture, 0, nullptr, 0);
+                    pPrompt->addTag(MessageTagGroup_Picture, 0, nullptr, 0);
                     placed = true;
                 } else {
-                    rPrompt.addCode(code);
+                    pPrompt->addCode(code);
                 }
             }
         }
@@ -99,19 +96,22 @@ TitleSequenceProduct::TitleSequenceProduct()
     // "Press A or tap the screen": one thumb starts the game. The game's own tag for A, whichever device shows it.
     MR::Text16 promptText;
     NebulaUi::getText(promptText, "PressATap");
+    TextRunBuffer source;
+    source.addUnits(promptText.c_str());
     TextRunBuffer prompt;
-    TitleSequenceProductSub::makeTapPrompt(prompt, promptText.c_str());
+    TitleSequenceProductSub::makeTapPrompt(&prompt, source.view());
     // The layout's boxes hold the prompt they ship with, or the room it needs.
-    const u32 promptLength = MR::writeInText(prompt.view(), nullptr, 0);
-    allocPromptBuffer(mPressStartLayout, "TxtStart", promptLength);
-    allocPromptBuffer(mPressStartLayout, "ShaStart", promptLength);
-    MR::setTextBoxRunsRecursive(mPressStartLayout, "PressAB", prompt.view());
+    MR::Text16 promptCharacters;
+    const u32 promptLength = MR::getPlainText(promptCharacters, prompt.view());
+    growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
+    growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
+    MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.view());
 #else
     MR::Text16 prompt;
     NebulaUi::getText(prompt, "PressAnyStart");
     const u32 promptLength = static_cast< u32 >(MR::textLength(prompt.c_str()));
-    allocPromptBuffer(mPressStartLayout, "TxtStart", promptLength);
-    allocPromptBuffer(mPressStartLayout, "ShaStart", promptLength);
+    growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
+    growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
     MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.c_str());
 #endif
     mAButtonChecker = new TriggerChecker();

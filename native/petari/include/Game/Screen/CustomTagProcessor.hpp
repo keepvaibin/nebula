@@ -1,7 +1,8 @@
 #pragma once
 
-#include "Game/Screen/MessageTagSkipTagProcessor.hpp"
+#include "Game/Ui/TagProcessorBase.hpp"
 #include "Game/Util/Array.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include <NebulaGpuTypes.h>
 
 namespace Ui {
@@ -28,33 +29,29 @@ public:
     f32 mFadeSpeed;
 };
 
-class CustomTagProcessor : public MessageTagSkipTagProcessor {
+// A message box's processor: each tag of its text in runs met as its record, by the group functions; a code under ' '
+// as the base processor meets it (a line feed, a tab).
+class CustomTagProcessor : public Ui::TagProcessorBase< char16_t > {
 public:
     CustomTagProcessor(Ui::TextBox*);
 
     virtual ~CustomTagProcessor();
-    virtual Operation Process(Ui::CharCode, ContextType*) override;
-    virtual Operation CalcRect(Ui::Rect*, Ui::CharCode, ContextType*) override;
-    virtual void BeginPrint(const char16_t* pStr) override;
-    // The box's own text in runs begins: as BeginPrint for its text of version 1 (reset).
+    // The box's own text begins: the walk starts again (a text a tag writes in is printed by the same processor).
     virtual void BeginPrintRuns(const TextRuns* pText) override;
     virtual bool NextCharAlpha(u8* pAlpha) override;
-    // A tag of a text in runs: the group functions as for a tag of version 1, on its record.
     virtual Operation ProcessRunTag(const MessageTagRecord& rTag, ContextType* pContext) override;
     virtual Operation CalcRectRunTag(Ui::Rect* pRect, const MessageTagRecord& rTag, ContextType* pContext) override;
     Operation runTag(Ui::Rect* pRect, const MessageTagRecord& rTag, ContextType* pContext);
     // The rectangle of the page's text after the tag (the display group's offset and centre measure it).
-    void calcRestRect(const Ui::TextWriterBase< char16_t >& rWriter, Ui::Rect* pRect, const MessageTagView& rTag, ContextType* pContext) const;
+    void calcRestRect(const Ui::TextWriterBase< char16_t >& rWriter, Ui::Rect* pRect, ContextType* pContext) const;
 
-    // The box's number or string argument `index` (its tags of group 6 or 7 that name it, up to four), in its runs (a
-    // number tag's value, a string tag's own string) and in its text of version 1.
+    // The box's number or string argument `index` (its tags of group 6 or 7 that name it, up to four): a number tag's
+    // value, a string tag's argument (a copy of rString, a text in runs).
     void setArgNumber(s32, s32);
-    void setArgString(const char16_t*, s32);
+    void setArgString(const TextRuns& rString, s32 index);
     void initAlpha(f32, f32, s32, s32);
-    void reset(const char16_t*);
-    MessageEditorMessageTag getReplaceTag(const char16_t*, s32, s32, s32) const;
-    bool isIgnoreTag(Ui::CharCode, ContextType*) const;
-    bool writeString(Ui::Rect*, const char16_t*, ContextType*);
+    // A text a tag writes in (its first page) at the cursor, or measured into pRect.
+    void writeText(Ui::Rect* pRect, const TextRuns& rText, ContextType* pContext);
     Operation exeDisplayGroup(Ui::Rect*, const MessageTagView&, ContextType*);
     Operation exeSoundGroup(Ui::Rect*, const MessageTagView&, ContextType*);
     Operation exePictureGroup(Ui::Rect*, const MessageTagView&, ContextType*);
@@ -69,7 +66,6 @@ public:
     Operation exeDisplayGroupOffset(Ui::Rect*, const MessageTagView&, ContextType*);
     Operation exeDisplayGroupCenter(Ui::Rect*, const MessageTagView&, ContextType*);
     Operation exeFontGroup(Ui::Rect*, const MessageTagView&, ContextType*);
-    Operation exePatchimuGroup(Ui::Rect*, const MessageTagView&, ContextType*);
 
     struct Impl {
         struct GroupFunctionInfo {

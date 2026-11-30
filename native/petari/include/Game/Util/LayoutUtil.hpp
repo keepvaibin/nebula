@@ -36,24 +36,11 @@ public:
 class TextBoxRecursiveSetMessage : public TextBoxRecursiveOperation {
 public:
     /// @brief Creates a new `TextBoxRecursiveSetMessage`.
-    TextBoxRecursiveSetMessage(const char16_t* pMessage) : mMessage(pMessage) {
+    TextBoxRecursiveSetMessage(const TextRuns& rText) : mText(rText) {
     }
 
     virtual void execute(Ui::TextBox* pTextBox) const override {
-        LayoutCoreUtil::setTextBoxMessage(pTextBox, mMessage);
-    }
-
-private:
-    const char16_t* mMessage;
-};
-
-class TextBoxRecursiveSetRuns : public TextBoxRecursiveOperation {
-public:
-    TextBoxRecursiveSetRuns(const TextRuns& rText) : mText(rText) {
-    }
-
-    virtual void execute(Ui::TextBox* pTextBox) const override {
-        LayoutCoreUtil::setTextBoxRuns(pTextBox, mText);
+        LayoutCoreUtil::setTextBoxMessage(pTextBox, mText);
     }
 
 private:
@@ -78,7 +65,7 @@ private:
 class TextBoxRecursiveSetArgString : public TextBoxRecursiveOperation {
 public:
     /// @brief Creates a new `TextBoxRecursiveSetArgString`.
-    TextBoxRecursiveSetArgString(const char16_t* pArg, s32 argIndex) : mArg(pArg), mArgIndex(argIndex) {
+    TextBoxRecursiveSetArgString(const TextRuns& rArg, s32 argIndex) : mArg(rArg), mArgIndex(argIndex) {
     }
 
     virtual void execute(Ui::TextBox* pTextBox) const override {
@@ -86,7 +73,7 @@ public:
     }
 
 private:
-    const char16_t* mArg;
+    const TextRuns& mArg;
     s32 mArgIndex;
 };
 
@@ -153,12 +140,14 @@ namespace MR {
     void setTextBoxGameMessageRecursive(LayoutActor*, const char*, const char*);
     void setTextBoxLayoutMessageRecursive(LayoutActor*, const char*, const char*);
     void setTextBoxSystemMessageRecursive(LayoutActor*, const char*, const char*);
-    void setTextBoxMessageRecursive(LayoutActor*, const char*, const char16_t*);
-    // A text in runs (LayoutCoreUtil::setTextBoxRuns) in each text box of that name.
-    void setTextBoxRunsRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText);
+    // A message (LayoutCoreUtil::setTextBoxMessage) in each text box of that name.
+    void setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText);
+    // A plain text (its units, no tags) set so.
+    void setTextBoxMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char16_t* pText);
+    // A plain text made by a format.
     void setTextBoxFormatRecursive(LayoutActor*, const char*, const char16_t*, ...);
     void setTextBoxArgNumberRecursive(LayoutActor*, const char*, s32, s32);
-    void setTextBoxArgStringRecursive(LayoutActor*, const char*, const char16_t*, s32);
+    void setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText, s32 argIndex);
     void setTextBoxArgGameMessageRecursive(LayoutActor*, const char*, const char*, s32);
     void setTextBoxVerticalPositionTopRecursive(LayoutActor*, const char*);
     void setTextBoxVerticalPositionCenterRecursive(LayoutActor*, const char*);

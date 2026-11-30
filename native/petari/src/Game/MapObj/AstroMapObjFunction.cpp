@@ -253,7 +253,7 @@ bool AstroMapObjFunction::trySetAndShowNamePlate(GalaxyNamePlate* pNamePlate, co
 
     pNamePlate->setPos3D(pos);
 
-    const char16_t* msg;
+    TextRuns msg;
 
     if (MR::isEqualString(pObjName, "AstroDomeEntrance")) {
         msg = MR::getScenarioNameOnCurrentLanguage("AstroDome", domeId);
@@ -266,7 +266,7 @@ bool AstroMapObjFunction::trySetAndShowNamePlate(GalaxyNamePlate* pNamePlate, co
     } else if (MR::isEqualString(pObjName, "TridentPlanet")) {
         msg = MR::getGameMessageDirect("AstroName_Trident");
     } else {
-        msg = nullptr;
+        msg = TextRuns::none();
     }
 
     pNamePlate->show(msg, upperFlag);

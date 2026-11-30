@@ -39,6 +39,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 #include "Game/System/AssetFolder.hpp"
 #include <Game/Ui/ResFont.hpp>
 #include "Game/AudioLib/AudSystem.hpp"
@@ -751,8 +752,8 @@ namespace {
 void FileSelector::setFileInfo(s32 id) {
     NebulaCalendar::Date date;
     u16 nameBuffer[Mii::NameLength + 1];
-    MR::Text16 dateText;
-    MR::Text16 timeText;
+    TextRunBuffer dateText;
+    TextRunBuffer timeText;
 
     if (static_cast< FileSelectItem* >(mItems->getActor(::getItemArrayIndex(id)))->mIsMiiBroken) {
         FileSelectFunc::copyMiiName(nameBuffer, FileSelectIconID());
@@ -762,8 +763,8 @@ void FileSelector::setFileInfo(s32 id) {
 
     date = NebulaCalendar::toDate(::getUserFileLastModified(this, id));
 
-    MR::makeDateString(dateText, date.mYear, date.mMonth, date.mDay);
-    MR::makeTimeString(timeText, date.mHour, date.mMinute);
+    MR::makeDateString(&dateText, date.mYear, date.mMonth, date.mDay);
+    MR::makeTimeString(&timeText, date.mHour, date.mMinute);
 
     bool isViewCompleteEnding = ::isUserFileViewCompleteEnding(this, id);
     bool isViewNormalEnding = ::isUserFileViewNormalEnding(this, id);
@@ -772,7 +773,7 @@ void FileSelector::setFileInfo(s32 id) {
     s32 missCount = getMissCount(id);
     bool isUserFileMario = !isUserFileLuigi(id);
 
-    mFileInfo->setInfo(nameBuffer, id, powerStarNum, starPieceNum, isUserFileMario, isViewNormalEnding, isViewCompleteEnding, dateText.c_str(), timeText.c_str(),
+    mFileInfo->setInfo(nameBuffer, id, powerStarNum, starPieceNum, isUserFileMario, isViewNormalEnding, isViewCompleteEnding, dateText.view(), timeText.view(),
                        missCount);
 }
 
@@ -1325,13 +1326,15 @@ void FileSelector::exeDemo() {
     if (iconId.isMii()) {
         FileSelectFunc::copyMiiName(reinterpret_cast< u16* >(name), iconId);
     } else if (isUserFileLuigi(mSelectedItem->mFileNo)) {
-        const char16_t* pMessage = MR::getGameMessageDirect(::cLuigiNameMessageID);
+        MR::Text16 message;
+        MR::getPlainText(message, MR::getGameMessageDirect(::cLuigiNameMessageID));
 
-        MR::copyString(name, pMessage, ARRAY_SIZE(name));
+        MR::copyString(name, message.c_str(), ARRAY_SIZE(name));
     } else {
-        const char16_t* pMessage = MR::getGameMessageDirect(::cMarioNameMessageID);
+        MR::Text16 message;
+        MR::getPlainText(message, MR::getGameMessageDirect(::cMarioNameMessageID));
 
-        MR::copyString(name, pMessage, ARRAY_SIZE(name));
+        MR::copyString(name, message.c_str(), ARRAY_SIZE(name));
     }
 
     // A player name message past the buffer is cut and ended there.

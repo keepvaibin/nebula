@@ -310,10 +310,11 @@ void NebulaAchievementToast::setIcon(const NebulaAchievementIcon* pIcon, f32* pW
         return;
     }
 
-    // A glyph (or a texture that is missing: the Power Star).
-    char16_t picture[8];  // one picture font tag (3 units) and the terminator
-    MR::addPictureFontTag(picture, pIcon != nullptr && pIcon->mGlyph != 0 ? pIcon->mGlyph : '7');
-    MR::setTextBoxMessageRecursive(this, "ConfirmU", picture);
+    // A glyph (or a texture that is missing: the Power Star): the picture font's tag, its number the code less '0'.
+    const s32 code = pIcon != nullptr && pIcon->mGlyph != 0 ? pIcon->mGlyph : '7';
+    TextRunBuffer picture;
+    picture.addTag(MessageTagGroup_Picture, static_cast< u16 >(code - '0'), nullptr, 0);
+    MR::setTextBoxMessageRecursive(this, "ConfirmU", picture.view());
     fitText(mGlyph, cIconSize, 0.0f, pWidth, pHeight);
     mGlyph->mTranslate = Vec3f(-*pWidth * 0.5f, *pHeight * 0.5f, 0.0f);
     mGlyph->SetVisible(true);
@@ -322,21 +323,25 @@ void NebulaAchievementToast::setIcon(const NebulaAchievementIcon* pIcon, f32* pW
     }
 }
 
-void NebulaAchievementToast::makeText(TextRunBuffer& rText, const char16_t* pHeading, const char16_t* pName) {
-    rText.clear();
-    addSizeAndColor(rText, 0, 4);
-    rText.addInText(pHeading, 0xFFFFFFFFu);
-    rText.addCode(u'\n');
-    addSizeAndColor(rText, 1, 0);
-    rText.addInText(pName, 0xFFFFFFFFu);
+void NebulaAchievementToast::makeText(TextRunBuffer* pText, const TextRuns& rHeading, const TextRuns& rName) {
+    pText->clear();
+    addSizeAndColor(*pText, 0, 4);
+    pText->addRuns(rHeading);
+    pText->addCode(u'\n');
+    addSizeAndColor(*pText, 1, 0);
+    pText->addRuns(rName);
 }
 
 void NebulaAchievementToast::start(const char16_t* pName, const NebulaAchievementIcon* pIcon) {
-    MR::Text16 heading;
-    NebulaUi::getText(heading, "AchievementGet");
+    MR::Text16 headingText;
+    NebulaUi::getText(headingText, "AchievementGet");
+    TextRunBuffer heading;
+    heading.addUnits(headingText.c_str());
+    TextRunBuffer name;
+    name.addUnits(pName);
     TextRunBuffer text;
-    makeText(text, heading.c_str(), pName);
-    MR::setTextBoxRunsRecursive(this, "ConfirmC", text.view());
+    makeText(&text, heading.view(), name.view());
+    MR::setTextBoxMessageRecursive(this, "ConfirmC", text.view());
 
     f32 textWidth, textHeight, iconWidth, iconHeight;
     setIcon(pIcon, &iconWidth, &iconHeight);

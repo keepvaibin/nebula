@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Screen/LayoutActor.hpp"
+#include "Game/Util/TextRuns.hpp"
 
 namespace Ui {
     class Pane;
@@ -48,8 +49,8 @@ public:
     s32 mOutScreenTime;
     s32 mRequestTime1P;
     s32 mRequestTime2P;
-    const char16_t* mGuidanceMessage;
-    const char16_t* mPrevGuidanceMessage;
+    TextRuns mGuidanceMessage;      // none: no guidance
+    TextRuns mPrevGuidanceMessage;
     bool mIsActiveRequest1P;
     bool mIsActiveRequest2P;
     bool mIsActive;

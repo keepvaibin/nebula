@@ -97,7 +97,8 @@ public:
     TalkNode* getNextNodeEvent() const;
     void updateMessage();
     void readMessage();
-    const char16_t* getSubMessage() const;
+    // A compose talk's message (its first tag, the sub message group's, names it); none without one.
+    TextRuns getSubMessage() const;
     void forwardCurrentBranchNode(bool);
     void createFlowNode(TalkMessageCtrl*, const TableIter&, const char*, ActorCameraInfo**);
     void initNodeRecursive(TalkMessageCtrl*, const TableIter&, ActorCameraInfo*, RecursiveHelper*);

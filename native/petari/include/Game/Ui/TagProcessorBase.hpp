@@ -10,12 +10,10 @@ namespace Ui {
     template < typename CharType >
     class TextWriterBase;
 
-    // `str`: the text of version 1 at the code or tag met. For a text in runs (the writer's *Runs functions) `str` is
-    // null and `runs` the text, `runPos` the place after the item met and `runEnd` the end of the print.
+    // The text printed (`runs`), the place after the item met (`runPos`) and the end of the print (`runEnd`).
     template < typename CharType >
     struct PrintContext {
         TextWriterBase< CharType >* writer;
-        const CharType* str;
         f32 xOrigin;
         f32 yOrigin;
         u32 flags;
@@ -41,10 +39,9 @@ namespace Ui {
         TagProcessorBase();
 
         virtual ~TagProcessorBase();
+        // A code under ' ' met in a text run: a line feed or a tab; any other does nothing.
         virtual Operation Process(CharCode, ContextType*);
         virtual Operation CalcRect(Rect*, CharCode, ContextType*);
-        // A print starts over `str` (TextWriterBase::PrintImpl): a processor that fades characters in starts its count.
-        virtual void BeginPrint(const CharType*) {}
         // The alpha of the next character printed, when this processor sets one (and counts the character); false: the
         // writer's own alpha.
         virtual bool NextCharAlpha(u8*) { return false; }
@@ -52,7 +49,8 @@ namespace Ui {
         // place after it). A processor that knows no tags skips it.
         virtual Operation ProcessRunTag(const MessageTagRecord&, ContextType*) { return OPERATION_DEFAULT; }
         virtual Operation CalcRectRunTag(Rect*, const MessageTagRecord&, ContextType*) { return OPERATION_DEFAULT; }
-        // A print starts over a text in runs (TextWriterBase::PrintRunsImpl).
+        // A print starts over a text in runs (TextWriterBase::PrintRunsImpl): a processor that fades characters in starts
+        // its count.
         virtual void BeginPrintRuns(const TextRuns*) {}
 
         void ProcessLinefeed(ContextType*);

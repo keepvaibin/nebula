@@ -25,6 +25,7 @@
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
+#include "Game/Util/MessageTag.hpp"
 #include "Game/Util/MessageUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
@@ -814,7 +815,7 @@ namespace {
         // Each break between unspaced characters adds a unit: at most one a character.
         char16_t* const pLines = linesText.room(length * 2 + 1);
         memcpy(pLines, pSource, (length + 1) * sizeof(char16_t));
-        setText(pBox, pLines);  // the box's buffer grows to the whole text
+        setText(pBox, pLines);  // the box's room grows to the whole text
         u32 lineStart = 0;
         u32 lastBreak = 0;          // where the line can end: a space, or the first character of the next line
         bool lastBreakSpace = false;
@@ -828,7 +829,7 @@ namespace {
             if (!end && c != u' ' && c != u'\n' && !between) {
                 continue;
             }
-            pBox->SetString(pLines + lineStart, 0, static_cast< u16 >(i - lineStart));
+            pBox->SetString(pLines + lineStart, i - lineStart);
             measure(pBox, 4000.0f, &width, &height);
             if (width > limit && lastBreak > lineStart) {
                 if (lastBreakSpace) {
@@ -864,14 +865,14 @@ namespace {
         const bool messages = pHolder != nullptr && pHolder->mMessageHolder != nullptr &&
                               pHolder->mMessageHolder->mGameMessageData != nullptr;
         const MR::FormattedName messageId("GalaxyName_%s", pId);
-        const char16_t* const pName =
-            messages && MR::isExistGameMessage(messageId.c_str()) ? MR::getGalaxyNameOnCurrentLanguage(pId) : nullptr;
-        if (pName == nullptr) {
+        const TextRuns name = messages && MR::isExistGameMessage(messageId.c_str()) ? MR::getGalaxyNameOnCurrentLanguage(pId)
+                                                                                    : TextRuns::none();
+        if (name.isNone()) {
             fromUtf8(rDst, 0, pId);
             return;
         }
-        // Read into runs: its characters, its tags' records left out.
-        MR::getPlainText(rDst, pName);
+        // Its characters, its tags' records left out.
+        MR::getPlainText(rDst, name);
     }
 
     // The keyboard's key for `key`, in the played language; `controls`: the bindings page's own (Space applies).
@@ -957,9 +958,10 @@ namespace {
             s32 glyphs = 1;
             if (key == KeyChange) {
                 // Left and right, side by side.
-                char16_t text[16] = {0};
-                MR::addPictureFontTag(MR::addPictureFontTag(text, keyIcon), NebulaIcons::keyCode(NEBULA_KEY_RIGHT));
-                setText(rCap.mWord, text);
+                TextRunBuffer text;
+                text.addTag(MessageTagGroup_Picture, static_cast< u16 >(keyIcon - '0'), nullptr, 0);
+                text.addTag(MessageTagGroup_Picture, static_cast< u16 >(NebulaIcons::keyCode(NEBULA_KEY_RIGHT) - '0'), nullptr, 0);
+                setText(rCap.mWord, text.view());
                 glyphs = 2;
             }
             setTextColor(rCap.mWord, 0xFFFFFFFF, 0xFFFFFFFF);
@@ -2485,9 +2487,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         while (page[pageLength] != 0) {
             pageLength++;
         }
-        if (pageLength > mQuestionText->GetStringBufferLength()) {
-            mQuestionText->AllocStringBuffer(pageLength);
-        }
+        mQuestionText->GrowTextRoom(pageLength);
         const f32 pageRoom = mPanelWidth - cLicenseInset * 2.0f - cQuestionMargin * 2.0f;
         // Lines broken at the last space that fits, measured once for a page: the box alone would break inside a word.
         static u32 shownLength = 0;
@@ -2506,7 +2506,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 if (i != pageLength && pShown[i] != u' ' && pShown[i] != u'\n') {
                     continue;
                 }
-                mQuestionText->SetString(pShown + lineStart, 0, i - lineStart);
+                mQuestionText->SetString(pShown + lineStart, i - lineStart);
                 measure(mQuestionText, 4000.0f, &width, &height);
                 if (width > pageRoom && lastSpace > lineStart) {
                     pShown[lastSpace] = u'\n';
@@ -2521,7 +2521,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 }
             }
         }
-        mQuestionText->SetString(pShown, 0, shownLength);
+        mQuestionText->SetString(pShown, shownLength);
         measure(mQuestionText, pageRoom, &width, &height);
         mQuestionInk = height;
         for (s32 i = 0; i < mChoiceCount; i++) {
