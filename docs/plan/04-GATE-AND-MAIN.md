@@ -518,6 +518,21 @@ checks (with the strictness check) and, for a tool, the self-tests, also as a se
 quick stops as before. The runner says each thing it leaves out. A section's check left out this way is not counted as done by the
 step tool (mend M-033): the next step's landing is the full check (`plan.py` `section_after_pass`). Self-test: `tools/gate/tests/landing_suites_test.py`.
 
+**Both paths of the switched steps (R3.2a, FRAME-MODEL 2.7.3 and 2.7.4).** While a step of R3 to R6 keeps its old and new path side
+by side behind the switch (`Game/Render/RenderPath.hpp`), a landing whose changed files are switched code (`scope.SWITCHED_CODE`: the
+switch, the writers that read it, the list's header, the walk, the render thread's picture lists, the harness, the runner, the tour
+and `tools/gate/both_paths.py`), or that names the group `paths`, also plays the 12 quick stops on the three renderers with the
+plan line `paths both` (`paths/d3d12`, `paths/vulkan`, `paths/d3d11`; the tour `tour-paths` in the run's folder). At each picture the
+game writes two lists only for pictures before the frame's own, from the same state: every group on the old path, and every group
+on the new path; the render thread walks each into its picture (`<picture>.old.png`, `<picture>.new.png`) and lets it go, and the
+frame's own list is kept as before. The check (`both_paths.py`) fails a test whose two pictures differ by more than 1 in a channel
+of any pixel, as `tools/verify/compare_snapshots.py` compares two renderers, naming the stop, the picture, the renderer and the groups,
+with the difference (times 16) kept as `<picture>.paths-difference.png`; a picture without its pair fails too. The step hashes are held
+to the recordings (`judged.hash_results`): the picture lists change no game state. No other run has these checks: a full run of other
+files has none, since they double the walks for nothing. The plant is a test build (`-DNEBULA_TEST_PATHS_PLANT=ON`, never shipped):
+plain unlit's new path moved by 8/255, which the check must refuse. Self-tests: `tools/gate/tests/both_paths_test.py`,
+`tools/gate/tests/scope_test.py` (`test_paths_only_for_switched_code`), `tools/test_driver/tests/harness_paths_test.py`.
+
 **The tablet's tour and the other discs' tours by the changed files (mend M-033, the owner's order of 11-29).** Wherever this
 manual says the tablet's 12 stops of a landing: the tablet (and `tour/tablet-pc`, `replays/tablet`, `pictures/tablet`) plays 4 of
 them (`gate.py` `TABLET_SHORT_STOPS`: a hub, water, lava, the heaviest stop) unless a changed file is Vulkan drawing
