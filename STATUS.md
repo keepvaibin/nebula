@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-30 10:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 10:57. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 63 of 170 (37%).
+Steps landed: 64 of 170 (38%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
@@ -18,7 +18,7 @@ In work now: Nothing started.
 | R1 | 4 | 4 |
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
-| G6 | 5 | 8 |
+| G6 | 6 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 15 |
@@ -185,7 +185,7 @@ Nothing waits for the owner.
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
 | M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
 | M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
-| M-046 | open | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 32 | - |
+| M-046 | closed | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 46 | 562cd89b8 |
 
 ## Decisions (266)
 
