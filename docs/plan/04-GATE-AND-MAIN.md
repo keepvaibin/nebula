@@ -531,8 +531,11 @@ of any pixel, as `tools/verify/compare_snapshots.py` compares two renderers, nam
 with the difference (times 16) kept as `<picture>.paths-difference.png`; a picture without its pair fails too. The step hashes are held
 to the recordings (`judged.hash_results`): the picture lists change no game state. No other run has these checks: a full run of other
 files has none, since they double the walks for nothing. The plant is a test build (`-DNEBULA_TEST_PATHS_PLANT=ON`, never shipped):
-plain unlit's new path moved by 8/255, which the check must refuse. Self-tests: `tools/gate/tests/both_paths_test.py`,
-`tools/gate/tests/scope_test.py` (`test_paths_only_for_switched_code`), `tools/test_driver/tests/harness_paths_test.py`.
+plain unlit's new path moved by 8/255, which the check must refuse. The three checks refuse from their first landing (lines of
+`tools/gate/quarantine-live.tsv`, not the 5 passes of a new check): a difference or a run that hangs fails the landing that brings
+it. Self-tests: `tools/gate/tests/both_paths_test.py`, `tools/gate/tests/scope_test.py` (`test_paths_only_for_switched_code`),
+`tools/test_driver/tests/harness_paths_test.py`, `tools/gate/tests/quarantine_test.py`
+(`test_the_paths_checks_refuse_from_their_first_landing`).
 
 **The tablet's tour and the other discs' tours by the changed files (mend M-033, the owner's order of 11-29).** Wherever this
 manual says the tablet's 12 stops of a landing: the tablet (and `tour/tablet-pc`, `replays/tablet`, `pictures/tablet`) plays 4 of

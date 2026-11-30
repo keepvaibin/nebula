@@ -33,6 +33,9 @@ check	mods/d3d12
 check	mods/vulkan
 check	pace/pc
 check	pace/tablet
+check	paths/d3d11
+check	paths/d3d12
+check	paths/vulkan
 check	pictures/declared
 check	pictures/engine/d3d11
 check	pictures/engine/d3d12

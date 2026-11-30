@@ -13,7 +13,8 @@
   a_new_check_in_the_gate     a new check that fails passes with the text in front; its failure is a fail again with --live-row; an existing
                               check, a planned check that runs, a fault of the tool and a check owed are judged as before; the pass
                               of a quarantined check is kept after a move (keep_quarantine), once for a main commit, a failure never
-  the_commands                gate.py hands the counters file and the live rows to pace.py's run and keep
+  paths_checks_live           paths/d3d12, paths/vulkan, paths/d3d11 refuse from their first landing: a difference and a hung run fail (R3.2a)
+  the_commands               gate.py hands the counters file and the live rows to pace.py's run and keep
   dry_runs                    a dry run opens no counters file, shown under the live-state guard with a planted record, which stays refused
                               to an open of it; a real run reads the counters as it starts (M-020)
 """
@@ -273,6 +274,20 @@ class GateChecks(unittest.TestCase):
         with quiet():
             g.check("pace/new-check", lambda log: (False, "3 of 9 pass"))
         self.assertEqual(self.states(g), {"pace/new-check": "fail"})
+
+    def test_the_paths_checks_refuse_from_their_first_landing(self):
+        # R3.2a: a planted difference must fail the landing (the planner's condition 1 of 11-30), so paths/* are live from
+        # the start, with no --live-row and no pass counted: a difference and a run that hung each refuse.
+        q = quarantine.Quarantine(self.t / "runs" / gate.QUARANTINE_FILE)
+        for renderer in ("d3d12", "vulkan", "d3d11"):
+            self.assertIsNone(q.passes("check", "paths/" + renderer), "paths/%s is live" % renderer)
+        g = new_gate(gate_args(self.t / "runs"))
+        with quiet():
+            g.check("paths/d3d12", lambda log: (False, "010-CannonFleetGalaxy-1 arrive: the new path's picture differs (plain-unlit)"))
+            g.check("paths/vulkan", lambda log: (False, "010-CannonFleetGalaxy-1: hung"))
+            g.check("paths/d3d11", lambda log: (True, "12 stops, every pair equal"))
+        self.assertEqual(self.states(g), {"paths/d3d12": "fail", "paths/vulkan": "fail", "paths/d3d11": "pass"})
+        self.assertTrue(all(r.get("quarantine") is None for r in g.results), "no paths check is held back")
 
     def test_five_passes_make_it_refuse(self):
         counters = self.t / "runs" / gate.QUARANTINE_FILE
