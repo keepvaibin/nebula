@@ -74,7 +74,6 @@ public:
     bool initialize(int width, int height);
     [[nodiscard]] std::string startup_failure() const { return renderer_.startup_failure(); }
     void render_frame(bool present_swap_chain = true, bool black = false, bool list_shows = false);
-    void render_picture_list(std::uint32_t kind);
     void present_cached_display(
         bool black,
         bool present_swap_chain = true);
@@ -175,8 +174,6 @@ private:
         std::int64_t list_step_qpc = 0;
         // The game shows the list's picture (render_frame `list_shows`): its sequence starts as it arrives.
         bool shows = false;
-        // A list only for a picture (render_picture_list): its NEBULA_EXT_PICTURE_OLD or _NEW; 0 the game's own list.
-        std::uint32_t picture = 0u;
     };
 
     void reset_session_state();
@@ -189,7 +186,6 @@ private:
     [[nodiscard]] bool restart_renderer(const FrameMap& frame, bool same_card);
     void drop_device_state();
     void render_frame_on_thread(FrameChunk& chunk);
-    void render_picture_on_thread(FrameChunk& chunk);
     // Presents black, a named picture (`slot`) or the newest.
     void present_cached_display_on_thread(
         bool black,
@@ -248,8 +244,6 @@ private:
     // A generated frame's target has a copy of its own, named by this bit.
     static constexpr std::uint64_t kGeneratedPicture = 1ull << 40u;
 
-    // An entry for the chunk's list, after the newest list (its `before`), its memory reused from a list let go.
-    std::unique_ptr<ListEntry> entry_for(FrameChunk& chunk);
     ListEntry& list_arrived(FrameChunk& chunk);
     void release_lists_before(const ListEntry& entry) noexcept;
     void begin_walk_frame(ListEntry& entry);
@@ -360,7 +354,6 @@ private:
     void count_coverage(const core::ListData& now, const core::ListData& before) noexcept;
     core::Pipelines pipelines_;
     NebulaFrameList* producer_list_ = nullptr;
-    std::uint32_t producer_picture_ = 0u;  // render_picture_list's kind for the chunk render_frame makes
     std::deque<std::unique_ptr<ListEntry>> lists_;
     std::vector<std::unique_ptr<ListEntry>> free_lists_;
     std::uint32_t list_serial_ = 0u;

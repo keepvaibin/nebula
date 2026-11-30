@@ -2941,20 +2941,6 @@ void svc_texture_hd(void*, uint32_t texture, const void* hd) {
     galaxy::render::textures().set_built_in(texture, hd);
 }
 void svc_submit_frame(void*, NebulaFrameList* list) {
-    if ((list->flags & (NEBULA_FRAME_PICTURE_OLD | NEBULA_FRAME_PICTURE_NEW)) != 0u) {
-        // A list only for a picture (a test's `paths both`, FRAME-MODEL 2.7.4): its frame's, walked for that picture
-        // alone, before the frame's own list.
-        list->game_frame = gGameFrames.load(std::memory_order_relaxed);
-        galaxy::render::attach_frame_list(list);
-        try {
-            galaxy::render::render_picture_list((list->flags & NEBULA_FRAME_PICTURE_OLD) != 0u ? NEBULA_EXT_PICTURE_OLD
-                                                                                                : NEBULA_EXT_PICTURE_NEW);
-        } catch (const std::exception& error) {
-            const std::string text = std::string("the renderer stopped: ") + error.what();
-            svc_fatal(nullptr, text.c_str());
-        }
-        return;
-    }
     if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         // The first 3D scene (the title's, or a test's galaxy) is where the game first shows a menu: one the boot's
         // close hid with a question standing opens again (svc_settings_input). An extension preparing the game unseen
@@ -3013,7 +2999,7 @@ uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc*, const NebulaLay
 }
 void svc_texture_hd(void*, uint32_t, const void*) {}
 void svc_submit_frame(void*, NebulaFrameList* list) {
-    if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u && (list->flags & (NEBULA_FRAME_PICTURE_OLD | NEBULA_FRAME_PICTURE_NEW)) == 0u) {
+    if ((list->flags & NEBULA_FRAME_HAS_SCENE) != 0u) {
         gSceneBegins.fetch_add(1, std::memory_order_relaxed);
         end_boot_fast("first 3D scene");
         if (!gStartDone) note_start_done();

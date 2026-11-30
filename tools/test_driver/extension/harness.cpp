@@ -420,8 +420,6 @@ struct Input {
 struct Picture {
     std::uint64_t game_frame;
     std::string name;
-    // `paths both`: the game frame whose picture lists (old, new) were written for it.
-    std::optional<std::uint64_t> compared_at;
 };
 
 struct State {
@@ -436,9 +434,8 @@ struct State {
     double memory_every = 0.0;    // `memory <seconds>`; 0: no process.memory facts
     std::optional<std::chrono::steady_clock::time_point> memory_start;  // frame 0's wall time
     double memory_next = 0.0;     // the seconds after frame 0 of the next process.memory fact
-    std::uint32_t paths = NEBULA_EXT_PATHS_DEFAULT;  // `paths old|new|both [group ...]` (FRAME-MODEL 2.7.3, 2.7.4)
+    std::uint32_t paths = NEBULA_EXT_PATHS_DEFAULT;  // `paths old|new [group ...]` (FRAME-MODEL 2.7.3, 2.7.4)
     std::uint32_t paths_new = 0u;                     // the groups it puts on the new path (RenderPath::Group bits)
-    std::string compared_file;                        // the text picture_path returned for a picture list
     bool title_seen = false;
     bool setup_finished = false;  // "setup done" answered
     std::string out;
@@ -641,13 +638,13 @@ bool read_line(const std::string& line, std::string& why) {
         return true;
     }
     if (w[0] == "paths") {
-        // Which path the switched steps' groups draw by: `old`, `new` or `both` (each picture also as <name>.old.ppm and
-        // <name>.new.ppm of the same game frame), then the groups on the new path; none named: every group.
-        if (w.size() < 2u || (w[1] != "old" && w[1] != "new" && w[1] != "both") || (w[1] == "old" && w.size() > 2u)) {
-            why = "a paths line is `paths old`, or `paths new|both [group ...]`";
+        // Which path the switched steps' groups draw by: `old`, or `new` then the groups on the new path; none named:
+        // every group. A comparison (FRAME-MODEL 2.7.4) is a second run of the same plan with this line.
+        if (w.size() < 2u || (w[1] != "old" && w[1] != "new") || (w[1] == "old" && w.size() > 2u)) {
+            why = "a paths line is `paths old`, or `paths new [group ...]`";
             return false;
         }
-        g.paths = w[1] == "old" ? NEBULA_EXT_PATHS_OLD : w[1] == "new" ? NEBULA_EXT_PATHS_NEW : NEBULA_EXT_PATHS_BOTH;
+        g.paths = w[1] == "old" ? NEBULA_EXT_PATHS_OLD : NEBULA_EXT_PATHS_NEW;
         g.paths_new = 0u;
         for (std::size_t i = 2; i < w.size(); ++i) {
             const RenderPath::Group group = RenderPath::groupNamed(w[i].c_str());
@@ -1364,38 +1361,14 @@ void controls(std::uint64_t game_frames, NebulaExtensionControls* out) {
     }
 }
 
-std::uint32_t render_paths(std::uint64_t game_frame, std::uint32_t* new_groups) {
+std::uint32_t render_paths(std::uint64_t, std::uint32_t* new_groups) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
-    *new_groups = g.paths_new;
-    if (!g.on || g.paths != NEBULA_EXT_PATHS_BOTH) {
-        return g.on ? g.paths : NEBULA_EXT_PATHS_DEFAULT;
-    }
-    // A picture frame: the first picture asked by now whose lists are not yet written. One a frame: a second asked at
-    // the same frame is the next frame's.
-    for (Picture& p : g.pictures) {
-        if (p.compared_at && *p.compared_at == game_frame) {
-            return NEBULA_EXT_PATHS_DEFAULT;
-        }
-        if (!p.compared_at && p.game_frame <= game_frame) {
-            p.compared_at = game_frame;
-            return NEBULA_EXT_PATHS_BOTH;
-        }
-    }
-    return NEBULA_EXT_PATHS_DEFAULT;
+    *new_groups = g.on ? g.paths_new : 0u;
+    return g.on ? g.paths : NEBULA_EXT_PATHS_DEFAULT;
 }
 
 const char* picture_path(std::uint64_t game_frame, std::uint32_t kind) {
     std::lock_guard<std::recursive_mutex> hold(g_lock);
-    if (kind == NEBULA_EXT_PICTURE_OLD || kind == NEBULA_EXT_PICTURE_NEW) {
-        // A picture list's (`paths both`): beside the picture compared at its frame, which stays to be kept.
-        for (const Picture& p : g.pictures) {
-            if (g.on && p.compared_at && *p.compared_at == game_frame) {
-                g.compared_file = g.out + "/pictures/" + p.name + (kind == NEBULA_EXT_PICTURE_OLD ? ".old.ppm" : ".new.ppm");
-                return g.compared_file.c_str();
-            }
-        }
-        return nullptr;
-    }
     if (g.end_after_present) {
         // The render thread presents in order: the last picture's present has ended.
         g.end_after_present = false;

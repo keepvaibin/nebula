@@ -724,7 +724,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 pathFlags = Frame::paths().of(group) == RenderPath::Path_New ? static_cast< u32 >(NEBULA_CONSTANTS_PATH_MATERIAL) : 0u;
 #if defined(NEBULA_TEST_PATHS_PLANT)
     // The plant of R3.2a's test tool (a test build only, never shipped): plain unlit's new path writes one row moved,
-    // a difference the gate's paths/both check must refuse.
+    // a difference the gate's paths/<renderer> checks must refuse.
     const bool planted = pathFlags != 0 && group == RenderPath::Group_PlainUnlit;
 #else
     const bool planted = false;
