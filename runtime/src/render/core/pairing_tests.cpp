@@ -3,6 +3,11 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
 using namespace galaxy::render;
 using namespace galaxy::render::core;
 Affine34 view(float yaw) { float c=std::cos(yaw),s=std::sin(yaw); return {c,0,s,0,0,1,0,0,-s,0,c,0}; }
@@ -102,6 +107,34 @@ int main() {
   ListData same_cameras{};same_cameras.list=&lb;Pairing same_pair;same_pair.pair(same_cameras,&da);
   if (same_cameras.camera_before[1] != 1u || same_cameras.camera_before[2] != 2u) return 20;
  }
+ // Two lists paired with the same list before by one Pairing (`paths both`: a picture list, then the frame's own list):
+ // the second pairs as the first did, and ends. Two old blocks share a slot and neither matches: with the slot table
+ // stamped by the list before, the second pairing closed the slot's chain into a ring and never returned.
+ {
+  NebulaFrameCamera scene=ca;la.cameras=&scene;lb.cameras=&scene;la.camera_count=lb.camera_count=1;
+  NebulaFrameBlock old_blocks[2]={ba,ba};old_blocks[0].camera=old_blocks[1].camera=NEBULA_NONE32;
+  old_blocks[0].generation=1;old_blocks[1].generation=2;
+  NebulaFrameBlock new_block=ba;new_block.camera=NEBULA_NONE32;new_block.generation=3;
+  la.blocks=old_blocks;la.block_count=2;lb.blocks=&new_block;lb.block_count=1;la.item_count=lb.item_count=0;
+  Pairing twice;ListData first{},second{};first.list=&lb;second.list=&lb;
+  std::mutex mutex;std::condition_variable done_cv;bool done=false;
+  std::thread worker([&]{twice.pair(first,&da);twice.pair(second,&da);std::lock_guard<std::mutex> hold(mutex);done=true;done_cv.notify_one();});
+  {
+   std::unique_lock<std::mutex> lock(mutex);
+   if (!done_cv.wait_for(lock,std::chrono::seconds(10),[&]{return done;})) {
+    std::puts("FAIL: a second pairing with the same list before did not end in 10 s");
+    std::fflush(stdout);
+    std::_Exit(22);
+   }
+  }
+  worker.join();
+  if (first.block_before[0] != NEBULA_NONE32 || second.block_before[0] != NEBULA_NONE32) return 23;
+  // The same with a block that matches the second old one: both pairings find it.
+  new_block.generation=2;
+  ListData third{},fourth{};third.list=&lb;fourth.list=&lb;twice.pair(third,&da);twice.pair(fourth,&da);
+  if (third.block_before[0] != 1u || fourth.block_before[0] != 1u) return 24;
+ }
+ std::puts("PASS: lists paired with the same list before pair alike and end.");
  std::puts("PASS: other-role cameras pair by the nearest view matrix, the game camera by its role.");
  std::puts("PASS: ring items pair by part number and blend vertices only at an unchanged shape.");
  std::puts("PASS: explicit light camera survives camera reorder and rejects the wrong camera.");
