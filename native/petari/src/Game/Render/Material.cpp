@@ -712,13 +712,24 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     Material* pMaterial = getMaterial();
     Material::FormState* pState = pMaterial->formState(formIndex);
     const u32 rowCount = rForm.vertex_row_count + rForm.pixel_row_count;
-    const bool plain = mEdits == 0 && !mHasOverride && !mZeroAlphaRef;
-
     if (!pState->mAnalysed) {
         pState->mAnalysed = true;
         pState->mReadsAmbient = readsAmbient(rForm, pMaterial->mData);
         pState->mCoordRows = coordRowsOf(pMaterial->mData->getFormRows(rForm.first_vertex_row), rForm.vertex_row_count, &pState->mCoordRowCount);
+        pState->mGroup = RenderPath::materialGroup(*pMaterial->mFile, pMaterial->mGx->flags, rForm);
     }
+    // The switch (FRAME-MODEL 2.7.3): the path the form's group is drawn by in this list, marked on what it writes.
+    // Until R3.2c gives step 3's new path its code, the new path writes what the old one writes, with its bit.
+    const RenderPath::Group group = static_cast< RenderPath::Group >(pState->mGroup);
+    const u32 pathFlags = Frame::paths().of(group) == RenderPath::Path_New ? static_cast< u32 >(NEBULA_CONSTANTS_PATH_MATERIAL) : 0u;
+#if defined(NEBULA_TEST_PATHS_PLANT)
+    // The plant of R3.2a's test tool (a test build only, never shipped): plain unlit's new path writes one row moved,
+    // a difference the gate's paths/both check must refuse.
+    const bool planted = pathFlags != 0 && group == RenderPath::Group_PlainUnlit;
+#else
+    const bool planted = false;
+#endif
+    const bool plain = mEdits == 0 && !mHasOverride && !mZeroAlphaRef && !planted;
 
     if (pMaterial->mFollowsView) {
         // The effect matrices these maps hold are the game's to change at any time.
@@ -735,7 +746,8 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
             pState->mSlot = pHost->material_register(pHost->user, pRows, rForm.vertex_row_count, rForm.pixel_row_count);
             pState->mSlotStamp = pMaterial->mStamp;
         }
-        return Frame::addConstants(pState->mSlot, rForm.vertex_row_count, rForm.pixel_row_count, nullptr, pState->mCoordRows, pState->mCoordRowCount);
+        return Frame::addConstants(pState->mSlot, rForm.vertex_row_count, rForm.pixel_row_count, nullptr, pState->mCoordRows, pState->mCoordRowCount,
+                                   pathFlags);
     }
 
     // Moved, edited or lit by the ambient colours: rows in the frame, once a frame while they stay the same (for a form
@@ -746,7 +758,8 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
 #else
     const bool ambientKept = !pState->mReadsAmbient;
 #endif
-    if (plain && pState->mConstantsFrame == Frame::number() && pState->mConstantsStamp == pMaterial->mStamp && ambientKept) {
+    if (plain && pState->mConstantsFrame == Frame::number() && pState->mConstantsStamp == pMaterial->mStamp && ambientKept &&
+        pState->mConstantsFlags == pathFlags) {
         return pState->mConstantsIndex;
     }
     f32 (*pRows)[4] = static_cast< f32 (*)[4] >(Frame::arena(rowCount * 16, 16));
@@ -755,12 +768,19 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
         applyEdits(pMaterial->mData->getFormRows(rForm.first_vertex_row), rForm.vertex_row_count, pRows);
         applyEdits(pMaterial->mData->getFormRows(rForm.first_pixel_row), rForm.pixel_row_count, pRows + rForm.vertex_row_count);
     }
-    const u32 index = Frame::addConstants(NEBULA_NONE32, rForm.vertex_row_count, rForm.pixel_row_count, pRows, pState->mCoordRows, pState->mCoordRowCount);
+    if (planted && rowCount != 0) {
+        // Past the compare's tolerance of 1 in a channel (8 steps of 1/255), on the first pixel row, else the first row.
+        f32* pRow = pRows[rForm.pixel_row_count != 0 ? rForm.vertex_row_count : 0];
+        pRow[0] = pRow[0] > 0.5f ? pRow[0] - 8.0f / 255.0f : pRow[0] + 8.0f / 255.0f;
+    }
+    const u32 index = Frame::addConstants(NEBULA_NONE32, rForm.vertex_row_count, rForm.pixel_row_count, pRows, pState->mCoordRows, pState->mCoordRowCount,
+                                          pathFlags);
     if (plain) {
         pState->mConstantsFrame = Frame::number();
         pState->mConstantsStamp = pMaterial->mStamp;
         pState->mConstantsIndex = index;
         pState->mConstantsAmbient = MaterialAmbient::generation();
+        pState->mConstantsFlags = pathFlags;
     }
     return index;
 }

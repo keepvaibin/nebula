@@ -81,6 +81,7 @@ private:
             h.add(c.rows, sizeof(float[4]) * (std::size_t{c.vertex_rows} + c.pixel_rows));
         }
         h.add(c.coord_rows, sizeof(std::uint32_t) * c.coord_row_count);
+        h.value(c.flags);
     }
     h.value(l.constants_count);
     h.add(l.ring_vertices, static_cast<std::size_t>(l.ring_vertex_bytes));
