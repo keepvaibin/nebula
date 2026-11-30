@@ -7,6 +7,7 @@ apart by the tolerance of 1; the plant of R3.2a (one pixel 8/255 apart, NEBULA_T
 the stop, the picture, the renderer and the groups, with the difference picture kept; a picture without its pair, half a
 pair, a pair without its picture, pictures of two sizes and a run that kept none fail too; a test that did not pass is
 left as it was.
+The internal display copies a run leaves beside each picture and side (*.display.png) are not judged.
 """
 import pathlib
 import sys
@@ -90,6 +91,17 @@ class Judge(unittest.TestCase):
         self.assertIn("sizes differ", why)
 
     def test_no_picture_kept_fails(self):
+        self.assertEqual(self.judge()[0], "fail")
+
+    def test_the_display_copies_are_not_judged(self):
+        # As a run leaves them: each picture and each side with its internal display copy (<name>.ppm.display.png), which
+        # tools/gate/pictures.py does not judge either; a difference in one is no fault, a difference in the picture is.
+        self.pair("arrive")
+        for name in ("arrive.ppm.display", "arrive.old.ppm.display"):
+            png(self.folder / (name + ".png"))
+        png(self.folder / "arrive.new.ppm.display.png", moved=8)
+        self.assertEqual(self.judge(), ("pass", ""))
+        self.pair("after", moved=8)
         self.assertEqual(self.judge()[0], "fail")
 
     def test_a_test_that_did_not_pass_is_left(self):
