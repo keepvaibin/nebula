@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 04:12. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 04:52. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 61 of 168 (36%).
 
@@ -185,6 +185,7 @@ Nothing is blocked.
 | M-041 | closed | - | two self-tests judge without the clock (landed with M-039) | 0 | 0 | dd929be63 |
 | M-042 | closed | - | the second processor-time test runs apart on Icarus too | 0 | 19 | 59456cb7a |
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
+| M-044 | open | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 0 | - |
 
 ## Decisions (257)
 
@@ -446,7 +447,7 @@ Nothing is blocked.
 - 2026-11-29 G6.3: NWBK 3: each wave names its group (store version 50); the bank links each id's waves once at its setup and walks only those when a group goes; the statics are an open-addressed table made at load (because G6.3 is moved onto G6.1, which takes store version 49 on G7.4's 48; the card's maps; the answer is the one the searches gave, an id in the highest live group, that group's first wave of it)
 - 2026-11-30 G7.5b: G7.5 is split in two: G7.5 keeps its id and is retitled (landing 5a: P-237's last parts, the shared helpers bounded and checked, adding no adapter or second path) and closes P-237 whole; the new step G7.5b at place 154, directly after it (needs G7.5), moves the message API onto runs and deletes NMSG version 1 and the in-text format in one rewrite of about 80 files, and closes P-202, P-215 and P-275; its proof's search counts 11 other hits, not 9; speed/anchor moves to G7.5b, the package's last step (because the writer of G7.5 found that version 1 is still the game's message API (TalkMessageInfo::mMessage points into version 1's text; about 80 files read or write it, a day's rewrite) and that the search for 0x1A gives 11 other hits at fd3609b82 (IIRCutoff.cpp's tables now on six lines); the planner approved the split on 11-30 (about 02:37) through the coordinator: G7.5 batches with G6.4, G7.5b takes the next place)
 
-## Checks changed during the run (196)
+## Checks changed during the run (199)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -644,6 +645,9 @@ Nothing is blocked.
 - 2026-11-30 M-041 tools/lumacore/tests/harness_clock_test.py: the real stand-in game writes frames that are its time stamp times its speed (half or full) where it wrote a fixed count each 0.1 s of sleep; the expected verdicts and the speed window are unchanged (allowed by the owner's order of 11-30 (rely less on sensitive tests: judge it without a clock), mend sheet M-041)
 - 2026-11-30 M-042 tools/gate/icarus_linux.sh: galaxy_perf_hint_tests joins the tests run alone in linux/timing; it is left out of the three sets' unit runs and run from each set's build (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
 - 2026-11-30 M-042 tools/gate/tests/icarus_test.py: the script's case names the pattern of both tests and checks it names those two and no other (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
+- 2026-11-30 M-044 tools/gate/machine.py: a self-test never starts the shared compiler cache server; a server the gate starts gets the lasting temporary folder D:/NebulaWork/sccache-temp (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/build_windows.ps1: in a self-test that names no cache the build uses none; every other build is unchanged (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/tests/machine_job_test.py: a new case for both; no expected value changed (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
 
 ## Tool faults
 
