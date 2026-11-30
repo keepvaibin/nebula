@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-30 02:55. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 03:04. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 61 of 168 (36%).
+Steps landed: 61 of 167 (37%).
 
 In work now: Nothing started.
 
@@ -31,7 +31,7 @@ In work now: Nothing started.
 | R8 | 0 | 6 |
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
-| G7 | 5 | 7 |
+| G7 | 5 | 6 |
 | G8 | 0 | 4 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (257)
+## Decisions (256)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -322,9 +322,8 @@ No tool was mended.
 - 2026-11-29 G6.1: The rhythm look ahead ends (the track stays) at a finish or a branch table, where the byte reader read on into the bytes after them; a note gate is passed over whole (because the next operation by byte order is not the program's next there; from all 124306 notes of the US disc's programs the decision is the same as the byte reader's)
 - 2026-11-29 G6.1: NSEQ 4 and NMES 3, store version 49; the cooked program keeps its authored bytes after the operations, read by the byte tables only (because G6.1 lands in one batch on top of G7.4, which raises the store version to 48 (47 is held by native/G6.3); the offsets list had no reader left and byte tables need no byte order)
 - 2026-11-29 G6.3: NWBK 3: each wave names its group (store version 50); the bank links each id's waves once at its setup and walks only those when a group goes; the statics are an open-addressed table made at load (because G6.3 is moved onto G6.1, which takes store version 49 on G7.4's 48; the card's maps; the answer is the one the searches gave, an id in the highest live group, that group's first wave of it)
-- 2026-11-30 G7.5b: G7.5 is split in two: G7.5 keeps its id and is retitled (landing 5a: P-237's last parts, the shared helpers bounded and checked, adding no adapter or second path) and closes P-237 whole; the new step G7.5b at place 154, directly after it (needs G7.5), moves the message API onto runs and deletes NMSG version 1 and the in-text format in one rewrite of about 80 files, and closes P-202, P-215 and P-275; its proof's search counts 11 other hits, not 9; speed/anchor moves to G7.5b, the package's last step (because the writer of G7.5 found that version 1 is still the game's message API (TalkMessageInfo::mMessage points into version 1's text; about 80 files read or write it, a day's rewrite) and that the search for 0x1A gives 11 other hits at fd3609b82 (IIRCutoff.cpp's tables now on six lines); the planner approved the split on 11-30 (about 02:37) through the coordinator: G7.5 batches with G6.4, G7.5b takes the next place)
 
-## Checks changed during the run (186)
+## Checks changed during the run (183)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -509,9 +508,6 @@ No tool was mended.
 - 2026-11-30 - tools/gate/tests/quarantine_test.py: the test no longer asserts that the check pace/pc is live, for the one landing of the batch G6.1 G6.3; the assertion is put back by the landing after it (allowed by the owner's word, 2026-11-30 about 01:28: "just land it i approve of the last test failing. i can't stop using it and i believe that its okay to push it if it oculd just be me using it")
 - 2026-11-30 - tools/gate/quarantine-live.tsv: the line check pace/pc is back: the check refuses again (allowed by the waiver's own end: the owner's word covered that one landing)
 - 2026-11-30 - tools/gate/tests/quarantine_test.py: the test asserts again that the check pace/pc is live (allowed by the waiver's own end: the owner's word covered that one landing)
-- 2026-11-30 G7.5b plan tools/gate/tests/plan_test.py: the plan is read as 168 steps, no longer 167 (allowed by the planner's approval of 11-30, about 02:37 (G7.5 split: G7.5 keeps P-237's last parts, G7.5b the message API on runs with version 1 deleted); docs/plan/native/05-NATIVE-LANE-G.md, G7.5 and G7.5b)
-- 2026-11-30 G7.5b plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 168 are read (157 cards), no longer 12 to 167 (allowed by the planner's approval of 11-30, about 02:37 (G7.5 split: G7.5 keeps P-237's last parts, G7.5b the message API on runs with version 1 deleted); docs/plan/native/05-NATIVE-LANE-G.md, G7.5 and G7.5b)
-- 2026-11-30 G7.5b plan docs/plan/native/step-checks.tsv: speed/anchor moves from G7.5 to G7.5b (allowed by the planner's approval of 11-30, about 02:37 (G7.5 split: G7.5 keeps P-237's last parts, G7.5b the message API on runs with version 1 deleted); docs/plan/native/05-NATIVE-LANE-G.md, G7.5 and G7.5b)
 
 ## Tool faults
 
