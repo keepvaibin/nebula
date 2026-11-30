@@ -78,6 +78,9 @@ native_test(native_sound_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sou
 # A stream's end by the step clock (P-226): the step a stream that does not loop ends on follows from its rate, pitch and
 # pauses only; a stop ends after its release's steps.
 native_test(native_stream_clock_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_clock_tests.cpp")
+# A stream's samples read ahead (P-225): a file nothing mapped, read by a slow reader thread, plays every sample right from
+# the ring with none late; a stopped drive's blocks play as silence, counted; refused and failed reads.
+native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_ring_tests.cpp" "${game_src}/Sound/StreamRing.cpp")
 # A message file's runs (NMSG version 2, MessageHolder.hpp MessageRunFile) on the file the cook writes (P-202), and both
 # text readers on them: the runs' (TextRuns.hpp) and version 1's (CharStrmReader, P-187).
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp" "${game_src}/Ui/CharStrmReader.cpp")

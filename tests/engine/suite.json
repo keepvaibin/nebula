@@ -32,6 +32,7 @@
     "message-sound-tags",
     "screen-texts",
     "screen-texts-pal",
-    "screen-texts-jp"
+    "screen-texts-jp",
+    "stream-cold-store"
   ]
 }

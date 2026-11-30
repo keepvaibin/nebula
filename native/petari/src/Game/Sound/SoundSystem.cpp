@@ -1,10 +1,14 @@
 #include "Game/Sound/SoundSystem.hpp"
 #include "Game/Sound/SoundEngine.hpp"
 #include "Game/Sound/SoundMemory.hpp"
+#include <nebula_module.h>
 
 namespace {
     // The mode last sent (none yet: the engine's own).
     u32 sOutputMode = ~0u;
+    // The streams' blocks played as silence as last logged.
+    u32 sLateLogged = 0;
+    u32 sFailedLogged = 0;
 
     SoundCommand& next(u16 kind) {
         return SoundEngine::get()->ring().next(kind, nullptr);
@@ -28,6 +32,15 @@ void SoundSystem::start() {
 
 void SoundSystem::frame() {
     SoundMemory::collect();
+    // A stream's block read too late, or not read, plays as silence (P-225): each rise goes to the log, so a run shows none.
+    const SoundEngine* engine = SoundEngine::get();
+    const u32 late = engine->streamLateBlocks();
+    const u32 failed = engine->streamFailedBlocks();
+    if (late != sLateLogged || failed != sFailedLogged) {
+        nebula_log("audio: stream blocks played as silence: %u read too late, %u not read (since the start)\n", late, failed);
+        sLateLogged = late;
+        sFailedLogged = failed;
+    }
 }
 
 void SoundSystem::setOutputMode(u32 mode) {

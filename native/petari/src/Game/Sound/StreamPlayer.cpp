@@ -1,5 +1,5 @@
 #include "Game/Sound/StreamPlayer.hpp"
-#include <cstring>
+#include <nebula_module.h>
 
 namespace {
     const SeqPoint cReleaseTable[2] = {
@@ -7,14 +7,16 @@ namespace {
         {0x000F, 0x0000, 0x0000},
     };
     const OscData cStreamEnv = {Oscillator::TARGET_VOLUME, 1.0f, nullptr, cReleaseTable, 1.0f, 0.0f};
-    // A stream's samples stay mapped while it plays.
+    // The play ring stays while a voice plays it (a ring is given back only once its voices have ended).
     const u32 cAlwaysLive = 1;
 }  // namespace
 
-void StreamPlayer::init() {
+void StreamPlayer::init(SoundEngine* pEngine) {
+    mEngine = pEngine;
+    letGo();
     mPaused = false;
     mShownPaused = false;
-    mLoaded = false;
+    mStartWaiting = false;
     mVolume = 1.0f;
     mPitch = 1.0f;
     for (u32 i = 0; i < cChannels; i++) {
@@ -28,17 +30,23 @@ void StreamPlayer::init() {
     mMessageCount = 0;
 }
 
-void StreamPlayer::prepare(SoundEngine* pEngine, const u8* pData, u32 ownerSound) {
+void StreamPlayer::prepare(SoundEngine* pEngine, StreamRing* pRing, u32 ownerSound) {
     mEngine = pEngine;
-    mOwnerSound = ownerSound;
-    std::memcpy(&mHeader, pData, sizeof(mHeader));
-    mData = pData;
-    mVolume = mHeader.volume / 127.0f;
-    mLoaded = true;
+    letGo();
+    mRing = pRing;
+    pRing->mPlayer = this;
+    pRing->mOwnerSound = ownerSound;
+    pRing->mPaused = mPaused;
+    mRate = pRing->header().rate;
+    mVolume = pRing->header().volume / 127.0f;
+    mPosition = 0;
+    mLoopCount = 0;
     mJob.mKind = SoundJob::JOB_STREAM;
     mJob.mData = this;
     mJob.mCall = runJob;
     mEngine->addJob(&mJob);
+    // The first reads go out now: the start is read while the game sends its start.
+    service(mEngine, pRing, true);
 }
 
 // StreamSound::nextMessage sends a room first whenever its sent count could reach this one.
@@ -69,24 +77,35 @@ f32 StreamPlayer::envelopeRate() {
 }
 
 void StreamPlayer::cancel() {
-    if (mJob.mListed) {
-        mEngine->removeJob(&mJob);
-    }
+    letGo();
 }
 
 void StreamPlayer::release(SoundEngine* pEngine) {
-    cancel();
-    pEngine->voices().forgetOwners(this, this + 1);
+    mEngine = pEngine;
+    letGo();
     if (mRoom != nullptr) {
         mRoom->mReleased = true;
     }
     mReleased = true;
 }
 
-void StreamPlayer::finish() {
+void StreamPlayer::letGo() {
     if (mJob.mListed) {
         mEngine->removeJob(&mJob);
     }
+    StreamRing* const ring = mRing;
+    if (ring == nullptr) {
+        return;
+    }
+    mRing = nullptr;
+    mStartWaiting = false;
+    ring->mPlayer = nullptr;
+    for (u32 i = 0; i < ring->channels(); i++) {
+        if (ring->mChannels[i] != nullptr) {
+            mEngine->voices().releaseNote(ring->mChannels[i], cStopRelease);
+        }
+    }
+    mEngine->letGoStream(ring);
 }
 
 void StreamPlayer::mix(const StreamMixCommand& rMix) {
@@ -105,48 +124,82 @@ void StreamPlayer::runJob(void* pSelf) {
     static_cast< StreamPlayer* >(pSelf)->process();
 }
 
-void StreamPlayer::noteEvent(u32 event, SoundNote* pNote, NebulaVoice* pVoice, StreamPlayer* pStream) {
-    pStream->updateChannel(event, pNote, pVoice);
+void StreamPlayer::service(SoundEngine* pEngine, StreamRing* pRing, bool feed) {
+    const NebulaHostServices* const host = nebula_host();
+    const u32 late = pRing->lateBlocks();
+    const u32 failed = pRing->failedBlocks();
+    pRing->service(host->asset_read_async, host->user, pRing->mStarted, feed);
+    pEngine->countStreamSilence(pRing->lateBlocks() - late, pRing->failedBlocks() - failed);
 }
 
-void StreamPlayer::updateChannel(u32 event, SoundNote* pNote, NebulaVoice* pVoice) {
+bool StreamPlayer::drain(SoundEngine* pEngine, StreamRing* pRing) {
+    service(pEngine, pRing, false);
+    for (u32 i = 0; i < pRing->channels(); i++) {
+        if (pRing->mChannels[i] != nullptr) {
+            return false;
+        }
+    }
+    return !pRing->pending();
+}
+
+// The voices' events reach the ring they play (their owner), whether a player still has it or it was let go.
+void StreamPlayer::noteEvent(u32 event, SoundNote* pNote, NebulaVoice* pVoice, StreamRing* pRing) {
     switch (event) {
     case NOTE_START:
-        if (mUpdateChannel == nullptr) {
-            mUpdateChannel = pNote;
-            mPosition = 0;
-            mLoopCount = 0;
+        if (pRing->mUpdateChannel == nullptr) {
+            pRing->mUpdateChannel = pNote;
+            pRing->mUpdateIndex = 0;
         }
         break;
-    case NOTE_PLAY:
-        if (pVoice->starting == 0 && pNote == mUpdateChannel) {
-            const u32 position = pVoice->address / sizeof(s16);
-            if (position < mPosition && mHeader.loop != 0) {
-                mLoopCount = mLoopCount + 1;
+    case NOTE_PLAY: {
+        if (pVoice->starting != 0) {
+            break;
+        }
+        // Every channel's voice plays the same sample of the ring (they start on one tick at one rate): the update
+        // channel's moves the play place; another takes its part, from the same place, once it is gone.
+        const u32 index = (pVoice->address / sizeof(s16)) % StreamRing::cPlay;
+        if (pRing->mUpdateChannel == nullptr) {
+            pRing->mUpdateChannel = pNote;
+        }
+        const u32 moved = (index - pRing->mUpdateIndex) & (StreamRing::cPlay - 1);
+        const u64 played = pRing->played() + moved;
+        if (pNote == pRing->mUpdateChannel) {
+            pRing->advance(moved);
+            pRing->mUpdateIndex = index;
+            StreamPlayer* const player = pRing->mPlayer;
+            if (player != nullptr) {
+                u32 loops = 0;
+                player->mPosition = pRing->position(played, &loops);
+                player->mLoopCount = loops;
             }
-            mPosition = position;
+        }
+        // A stream that does not loop: once its last sample is in the ring, the voice stops there instead of going round.
+        if (pRing->fed() && pVoice->loop != 0) {
+            const u64 remaining = pRing->end() > played ? pRing->end() - played : 0;
+            if (remaining <= pVoice->left) {
+                pVoice->left = static_cast< u32 >(remaining);
+                pVoice->loop = 0;
+            }
         }
         break;
-    case NOTE_STOP: {
-        bool open = false;
+    }
+    case NOTE_STOP:
         for (u32 i = 0; i < cChannels; i++) {
-            if (pNote == mChannels[i]) {
-                mChannels[i] = nullptr;
-            } else if (mChannels[i] != nullptr) {
-                open = true;
+            if (pNote == pRing->mChannels[i]) {
+                pRing->mChannels[i] = nullptr;
             }
         }
-        if (!open) {
-            finish();
+        if (pNote == pRing->mUpdateChannel) {
+            pRing->mUpdateChannel = nullptr;
         }
         break;
     }
-    }
-    pNote->mPause = mPaused;
+    pNote->mPause = pRing->mPaused;
 }
 
 void StreamPlayer::process() {
-    if (!mLoaded) {
+    StreamRing* const ring = mRing;
+    if (ring == nullptr) {
         return;
     }
     mConsumed = static_cast< u32 >(mConsumed) + mMessageCount;
@@ -156,9 +209,11 @@ void StreamPlayer::process() {
         mMessageCount--;
         switch (message & 0xff) {
         case MESSAGE_START:
-            channelStart();
+            mStartWaiting = !ring->mStarted;
             break;
         case MESSAGE_STOP:
+            // A stop before the start was read in: nothing plays.
+            mStartWaiting = false;
             channelStop(static_cast< u16 >(message >> 16));
             break;
         case MESSAGE_PAUSE:
@@ -170,8 +225,14 @@ void StreamPlayer::process() {
         }
         mShownPaused = mPaused;
     }
-    for (u32 i = 0; i < mHeader.channels; i++) {
-        SoundNote* note = mChannels[i];
+    ring->mPaused = mPaused;
+    service(mEngine, ring, true);
+    if (mStartWaiting && ring->primed()) {
+        mStartWaiting = false;
+        channelStart();
+    }
+    for (u32 i = 0; i < ring->channels(); i++) {
+        SoundNote* note = ring->mChannels[i];
         if (note != nullptr) {
             NoteParams params;
             params.mVolume = mVolume * mChannelVolume[i];
@@ -184,34 +245,40 @@ void StreamPlayer::process() {
     }
 }
 
+// Each channel a note over its part of the play ring: round and round while the stream goes on, or to the stream's end when
+// the whole of it is already in the ring.
 void StreamPlayer::channelStart() {
-    for (u32 i = 0; i < mHeader.channels; i++) {
+    StreamRing* const ring = mRing;
+    const bool whole = ring->fed() && ring->end() <= StreamRing::cPlay;
+    ring->mUpdateChannel = nullptr;
+    ring->mStarted = true;
+    for (u32 i = 0; i < ring->channels(); i++) {
         SoundNote prepared;
         prepared.mOwner = OWNER_STREAM;
-        prepared.mOwnerData = this;
+        prepared.mOwnerData = ring;
         prepared.mPriority = 0x7f7f;
         for (u32 j = 0; j < 6; j++) {
             prepared.mSends[j] = SoundSends::cPanner[j];
         }
-        prepared.mSourceRate = static_cast< f32 >(mHeader.rate);
+        prepared.mSourceRate = static_cast< f32 >(mRate);
         prepared.mOsc[0].initStart(&cStreamEnv);
         prepared.mCategory = NEBULA_SOUND_MUSIC;
-        prepared.mLoop = mHeader.loop != 0 ? 0xffffffffu : 0u;
-        prepared.mLoopStart = mHeader.loop_start;
-        prepared.mLoopEnd = mHeader.loop_end;
-        prepared.mSampleCount = mHeader.loop_end;
+        prepared.mLoop = whole ? 0u : 0xffffffffu;
+        prepared.mLoopStart = 0;
+        prepared.mLoopEnd = StreamRing::cPlay;
+        prepared.mSampleCount = whole ? static_cast< u32 >(ring->end()) : StreamRing::cPlay;
         prepared.mWaveLive = &cAlwaysLive;
-        prepared.mWave = mData + sizeof(Header) + i * static_cast< size_t >(mHeader.samples) * sizeof(s16);
-        prepared.mWaveEnd = prepared.mWave + static_cast< size_t >(mHeader.samples) * sizeof(s16);
+        prepared.mWave = ring->play(i);
+        prepared.mWaveEnd = prepared.mWave + StreamRing::cPlay * sizeof(s16);
         prepared.mKind = SoundNote::KIND_WAVE;
-        mChannels[i] = mEngine->voices().play(prepared, true);
+        prepared.mPause = mPaused;
+        ring->mChannels[i] = mEngine->voices().play(prepared, true);
     }
-    mUpdateChannel = nullptr;
 }
 
 void StreamPlayer::channelStop(u16 directRelease) {
-    for (u32 i = 0; i < mHeader.channels; i++) {
-        SoundNote* note = mChannels[i];
+    for (u32 i = 0; i < mRing->channels(); i++) {
+        SoundNote* note = mRing->mChannels[i];
         if (note != nullptr) {
             mEngine->voices().releaseNote(note, directRelease);
         }
