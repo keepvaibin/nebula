@@ -279,47 +279,38 @@ namespace AudBgmSetting {
         {BGM_ASTRO_DOME_LOFT, STM_ASTRO_DOME_LOFT, 1.0f, 24, 102, 411536, 2160356},
     };
 
+    template < typename T, u32 N >
+    constexpr u32 countOf(const T (&)[N]) {
+        return N;
+    }
+
+    // The settings of the music's wave number, null past the table.
+    const BgmSettingInfo* settingOf(SoundID soundID) {
+        const u32 wave = soundID.getWaveID();
+        return wave < countOf(cBgmSettingInfo) ? &cBgmSettingInfo[wave] : nullptr;
+    }
+
     const MuteState* getMuteState(SoundID soundID, s32 track) {
-        if (cBgmSettingInfo[soundID.getWaveID()].mMuteStateIndex < 0) {
+        const BgmSettingInfo* pInfo = settingOf(soundID);
+        if (pInfo == nullptr || pInfo->mMuteStateIndex < 0 || static_cast< u32 >(pInfo->mMuteStateIndex) >= countOf(cMuteState) || track < 0 ||
+            static_cast< u32 >(track) >= countOf(cMuteState[0])) {
             return nullptr;
         }
 
-        return &cMuteState[cBgmSettingInfo[soundID.getWaveID()].mMuteStateIndex][track];
+        return &cMuteState[pInfo->mMuteStateIndex][track];
     }
 
     u16 getExtraChordNum(SoundID soundID, s32 track) {
-        if (cBgmSettingInfo[soundID.getWaveID()].mExtraChordIndex < 0) {
+        const BgmSettingInfo* pInfo = settingOf(soundID);
+        if (pInfo == nullptr || pInfo->mExtraChordIndex < 0 || static_cast< u32 >(pInfo->mExtraChordIndex) >= countOf(cExtraChordNum) ||
+            track < 0 || static_cast< u32 >(track) >= countOf(cExtraChordNum[0])) {
             return -1;
         }
 
-        return cExtraChordNum[cBgmSettingInfo[soundID.getWaveID()].mExtraChordIndex][track];
+        return cExtraChordNum[pInfo->mExtraChordIndex][track];
     }
 
-    u32 getSeqIdForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mSeqId;
-    }
-
-    u32 getStreamIdForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mStreamId;
-    }
-
-    f32 getBeatMulForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mBeatMul;
-    }
-
-    u32 getIntroBeatsForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mIntroBeats;
-    }
-
-    u32 getLoopBeatsForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mLoopBeats;
-    }
-
-    u32 getLoopStartSamplesForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mLoopStartSamples;
-    }
-
-    u32 getLoopEndSamplesForMultiBgm(u32 bgmId) {
-        return cMultiBgmSet[bgmId].mLoopEndSamples;
+    const MultiBgmSet* getMultiBgm(u32 bgmId) {
+        return bgmId < countOf(cMultiBgmSet) ? &cMultiBgmSet[bgmId] : nullptr;
     }
 };  // namespace AudBgmSetting

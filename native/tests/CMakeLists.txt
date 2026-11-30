@@ -71,6 +71,10 @@ native_test(native_sound_send_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_sen
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # The sound lookups by map (P-223): a wave bank's ids as its groups come and go, and the static sequences' map.
 native_test(native_sound_lookup_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_lookup_tests.cpp" "${game_src}/Sound/WaveBank.cpp")
+# Checked sound data and handles (P-224, P-227, P-228): the load checks of every cooked sound part with faults planted in each,
+# a handle's takeover, and ids, groups, scenarios, music settings and track numbers against their tables.
+native_test(native_sound_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_data_check_tests.cpp" "${game_src}/Sound/SoundDataCheck.cpp"
+    "${game_src}/Speaker/SpkTable.cpp" "${game_src}/Speaker/SpkWave.cpp" "${game_src}/AudioLib/AudBgmSetting.cpp")
 # A message file's runs (NMSG version 2, MessageHolder.hpp MessageRunFile) on the file the cook writes (P-202), and both
 # text readers on them: the runs' (TextRuns.hpp) and version 1's (CharStrmReader, P-187).
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp" "${game_src}/Ui/CharStrmReader.cpp")

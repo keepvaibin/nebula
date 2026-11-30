@@ -1,4 +1,5 @@
 #include "Game/Sound/SoundArchive.hpp"
+#include "Game/Sound/SoundDataCheck.hpp"
 #include "Game/Sound/SoundEngine.hpp"
 #include "Game/Sound/SoundTable.hpp"
 #include "Game/Sound/StdSoundInfo.hpp"
@@ -11,16 +12,11 @@ namespace {
         return reinterpret_cast< const u8* >(pFile) + offset;
     }
 
-    // A program as this version cooks it, whole within its bytes.
+    // A program as this version cooks it, whole within its bytes (SoundDataCheck::program).
     const SeqFile* checkedProgram(const void* pData, u32 bytes) {
         const SeqFile* pFile = static_cast< const SeqFile* >(pData);
-        if (bytes < sizeof(SeqFile) || pFile->mMagic != SeqFile::cMagic || pFile->mVersion != SeqFile::cVersion) {
-            NEBULA_PANIC("a sequence not cooked by this version of the importer");
-        }
-        const u64 need = sizeof(SeqFile) + (u64(pFile->mGroupCount) + 1 + pFile->mEntryCount) * sizeof(u32) +
-                         u64(pFile->mOpCount) * sizeof(SeqOp) + pFile->mDataBytes;
-        if (need > bytes) {
-            NEBULA_PANIC("a sequence of %u bytes that needs %u", bytes, static_cast< u32 >(need));
+        if (const char* pWhy = SoundDataCheck::program(pFile, bytes)) {
+            NEBULA_PANIC("%s (%u bytes)", pWhy, bytes);
         }
         return pFile;
     }
@@ -35,16 +31,11 @@ void SoundArchive::load(const char* pPath) {
         return;
     }
     const SoundArchiveFile* pFile = static_cast< const SoundArchiveFile* >(GameAssets::map(file.mEntry));
-    if (pFile == nullptr || file.mLength < sizeof(SoundArchiveFile) || pFile->mMagic != SoundArchiveFile::cMagic ||
-        pFile->mVersion != SoundArchiveFile::cVersion) {
-        NEBULA_PANIC("a sound archive not cooked by this version of the importer");
+    if (pFile == nullptr) {
+        NEBULA_PANIC("a sound archive of %u bytes cannot be mapped", file.mLength);
     }
-    const u64 tables = sizeof(SoundArchiveFile) + u64(pFile->mSectionCount) * sizeof(SoundSection) +
-                       u64(pFile->mGroupCount) * sizeof(SoundGroup) + u64(pFile->mItemCount) * sizeof(SoundItem) +
-                       u64(pFile->mStaticCount) * sizeof(SoundStatic) + (u64(pFile->mBankCount) + pFile->mWaveBankCount) * sizeof(SoundPart) +
-                       pFile->mNameBytes;
-    if (tables > file.mLength) {
-        NEBULA_PANIC("a sound archive of %u bytes whose tables need %u", file.mLength, static_cast< u32 >(tables));
+    if (const char* pWhy = SoundDataCheck::archive(pFile, file.mLength)) {
+        NEBULA_PANIC("%s (%u bytes)", pWhy, file.mLength);
     }
     mFile = pFile;
 

@@ -8,6 +8,11 @@ class AudTrackController {
 public:
     AudTrackController();
 
+    // A track number that names one of a sound's `children`.
+    static bool isChild(s32 trackNo, s32 children) {
+        return trackNo >= 0 && trackNo < children;
+    }
+
     void start(SoundHandle*);
     void stop();
     void mute();

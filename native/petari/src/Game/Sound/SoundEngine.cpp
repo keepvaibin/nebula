@@ -1,5 +1,6 @@
 #include "Game/Sound/SoundEngine.hpp"
 #include "Game/Sound/MeTrack.hpp"
+#include "Game/Sound/SoundDataCheck.hpp"
 #include "Game/Sound/SoundMemory.hpp"
 #include "Game/Sound/StreamPlayer.hpp"
 #include "Game/System/LumaTime.hpp"
@@ -102,6 +103,9 @@ SoundEngine* SoundEngine::create(NebulaArena* pArena) {
 }
 
 void SoundEngine::setupBank(const BankFile* pFile, u32 size, NebulaArena* pArena) {
+    if (const char* pWhy = SoundDataCheck::bank(pFile, size)) {
+        NEBULA_PANIC("%s (%u bytes)", pWhy, size);
+    }
     OscData* oscs = static_cast< OscData* >(zeroed(pArena, sizeof(OscData) * (pFile->mOscCount + 1), 16));
     SoundBank bank;
     if (!bank.setup(pFile, size, oscs)) {
@@ -124,6 +128,9 @@ void SoundEngine::setupWaveBanks(u32 count, NebulaArena* pArena) {
 }
 
 void SoundEngine::setupWaveBank(u32 index, const WaveBankFile* pFile, u32 size, NebulaArena* pArena) {
+    if (const char* pWhy = SoundDataCheck::waveBank(pFile, size)) {
+        NEBULA_PANIC("%s (%u bytes)", pWhy, size);
+    }
     const u32 ids = pFile->mIdCount;
     const u32 groups = pFile->mGroupCount;
     WaveBank::Memory memory;
@@ -134,7 +141,7 @@ void SoundEngine::setupWaveBank(u32 index, const WaveBankFile* pFile, u32 size, 
     memory.mData = static_cast< const u8** >(zeroed(pArena, sizeof(u8*) * (groups + 1), 16));
     memory.mDataBytes = static_cast< u32* >(zeroed(pArena, sizeof(u32) * (groups + 1), 16));
     if (index >= mWaveBankCount || !mWaveBanks[index].setup(pFile, size, memory)) {
-        NEBULA_PANIC("a wave bank not cooked by this version of the importer");
+        NEBULA_PANIC("a wave bank whose groups do not hold its waves in order");
     }
 }
 

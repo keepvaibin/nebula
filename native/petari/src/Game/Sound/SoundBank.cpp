@@ -19,9 +19,9 @@ bool SoundBank::setup(const BankFile* pFile, u32 size, OscData* pOscs) {
     if (size < sizeof(BankFile) || pFile->mMagic != BankFile::cMagic || pFile->mVersion != BankFile::cVersion) {
         return false;
     }
-    const u32 bytes = sizeof(BankFile) + pFile->mProgramCount * sizeof(BankProgram) + pFile->mKeyCount * sizeof(BankKey) +
-                      pFile->mVeloCount * sizeof(BankVelo) + pFile->mPercCount * sizeof(BankPerc) + pFile->mEffectCount * sizeof(BankEffect) +
-                      pFile->mOscCount * sizeof(BankOsc) + pFile->mPointBytes;
+    const u64 bytes = sizeof(BankFile) + u64(pFile->mProgramCount) * sizeof(BankProgram) + u64(pFile->mKeyCount) * sizeof(BankKey) +
+                      u64(pFile->mVeloCount) * sizeof(BankVelo) + u64(pFile->mPercCount) * sizeof(BankPerc) +
+                      u64(pFile->mEffectCount) * sizeof(BankEffect) + u64(pFile->mOscCount) * sizeof(BankOsc) + pFile->mPointBytes;
     if (bytes > size) {
         return false;
     }

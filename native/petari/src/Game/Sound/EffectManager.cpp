@@ -1,4 +1,5 @@
 #include "Game/Sound/EffectManager.hpp"
+#include <nebula_module.h>
 #include "Game/Sound/SoundHandles.hpp"
 #include "Game/Sound/SoundMemory.hpp"
 #include "Game/Sound/StdSoundInfo.hpp"
@@ -163,6 +164,10 @@ void EffectManager::setSeqDataMgr(SeqSource* seqDataMgr) {
 EffectSound* EffectManager::newSe_(int category, u32 priority) {
     if (category < 0) {
         category = 0;
+    }
+    if (!hasCategory(category)) {
+        nebula_log("audio: an effect of group %d refused (the effects have %d categories)\n", category, cEffectCategoryNum);
+        return nullptr;
     }
 
     EffectCategory* categoryMgr = &mCategoryMgrs[category];

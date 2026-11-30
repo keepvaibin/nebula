@@ -1,4 +1,5 @@
 #include "Game/AudioLib/AudBgm.hpp"
+#include <nebula_module.h>
 #include "Game/AudioLib/AudBgmMgr.hpp"
 #include "Game/AudioLib/AudBgmSetting.hpp"
 #include "Game/AudioLib/AudBgmVolumeController.hpp"
@@ -252,16 +253,12 @@ void AudMultiBgm::sendToSyncStream() {
 
     AudRhythmMeSystem* meSystem = AudRhythmMeSystem::getInstance();
     s32 idx = mRhythmStrategy.mBgmIdx;
-    if (idx >= 0) {
-        f32 beatMul = AudBgmSetting::getBeatMulForMultiBgm(mBgmId);
-        u32 introBeats = AudBgmSetting::getIntroBeatsForMultiBgm(mBgmId);
-        u32 loopBeats = AudBgmSetting::getLoopBeatsForMultiBgm(mBgmId);
-        u32 loopStartSamples = AudBgmSetting::getLoopStartSamplesForMultiBgm(mBgmId);
-        u32 loopEndSamples = AudBgmSetting::getLoopEndSamplesForMultiBgm(mBgmId);
+    const AudBgmSetting::MultiBgmSet* pSet = AudBgmSetting::getMultiBgm(mBgmId);
+    if (idx >= 0 && pSet != nullptr) {
         StreamSound* stream = mHandle->asStream();
 
-        meSystem->setTempoStream(idx, stream != nullptr ? stream->player() : nullptr, beatMul, introBeats, loopBeats, loopStartSamples,
-                                 loopEndSamples);
+        meSystem->setTempoStream(idx, stream != nullptr ? stream->player() : nullptr, pSet->mBeatMul, pSet->mIntroBeats, pSet->mLoopBeats,
+                                 pSet->mLoopStartSamples, pSet->mLoopEndSamples);
     }
 }
 
@@ -438,8 +435,13 @@ void AudMultiBgm::updateTrackControl() {
 SoundHandle* AudMultiBgm::prepare(u32 id) {
     u32 bgmId = id & ~(0x01010000);
 
-    u32 seqID = AudBgmSetting::getSeqIdForMultiBgm(bgmId);
-    u32 streamID = AudBgmSetting::getStreamIdForMultiBgm(bgmId);
+    const AudBgmSetting::MultiBgmSet* pSet = AudBgmSetting::getMultiBgm(bgmId);
+    if (pSet == nullptr) {
+        nebula_log("audio: multi BGM %u refused (the table has none)\n", bgmId);
+        return nullptr;
+    }
+    u32 seqID = pSet->mSeqId;
+    u32 streamID = pSet->mStreamId;
 
     AudWrap::getSystem()->getSeqMgr().startSound(seqID, &mRhythmHandle, nullptr);
     if (mRhythmHandle.isSoundAttached()) {

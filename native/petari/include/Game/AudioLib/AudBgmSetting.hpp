@@ -26,12 +26,7 @@ namespace AudBgmSetting {
 
     const MuteState* getMuteState(SoundID, s32);
     u16 getExtraChordNum(SoundID, s32);
-    u32 getSeqIdForMultiBgm(u32);
-    u32 getStreamIdForMultiBgm(u32);
-    f32 getBeatMulForMultiBgm(u32);
-    u32 getIntroBeatsForMultiBgm(u32);
-    u32 getLoopBeatsForMultiBgm(u32);
-    u32 getLoopStartSamplesForMultiBgm(u32);
-    u32 getLoopEndSamplesForMultiBgm(u32);
+    // A multi BGM's sequence, stream and beat, null past the table.
+    const MultiBgmSet* getMultiBgm(u32 bgmId);
 
 };  // namespace AudBgmSetting
