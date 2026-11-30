@@ -274,35 +274,19 @@ int main() {
            "nothing of its last frame left");
     expect(pAgain != nullptr, "frame memory again");
 
-    // A list only for a picture (FRAME-MODEL 2.7.4), written after a cut and before the frame's own: it is marked and
-    // has the cut, with its own setting of the switch; the writer's state it changed is put back, so the frame's own
-    // list has the cut too and main's defaults; each list has its number.
-    Frame::cameraCut(9);
-    const u32 beforePicture = Frame::number();
-    Frame::keepWriter();
+    // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
+    // defaults again.
     Frame::begin();
     Frame::setPaths(RenderPath::groupBit(RenderPath::Group_Blended));
-    Frame::markList(NEBULA_FRAME_PICTURE_NEW);
     expect(Frame::paths().of(RenderPath::Group_Blended) == RenderPath::Path_New &&
                Frame::paths().of(RenderPath::Group_PlainUnlit) == RenderPath::Path_Old,
-           "the picture list's setting");
+           "the list's setting");
     Frame::addItem().mesh = 41;
     Frame::end();
-    Frame::restoreWriter();
-    NebulaFrameList* const pPicture = lastList();
-    expect((pPicture->flags & NEBULA_FRAME_PICTURE_NEW) != 0 && (pPicture->flags & NEBULA_FRAME_CAMERA_CUT) != 0 &&
-               pPicture->camera_epoch == 9,
-           "the picture list marked, with the cut");
     Frame::begin();
-    expect(Frame::paths().mNew == RenderPath::defaultNew(), "the frame's own list by main's defaults");
+    expect(Frame::paths().mNew == RenderPath::defaultNew(), "the next list by main's defaults");
     Frame::addItem().mesh = 42;
     Frame::end();
-    NebulaFrameList* const pOwn = lastList();
-    expect(pOwn != pPicture && (pOwn->flags & (NEBULA_FRAME_PICTURE_OLD | NEBULA_FRAME_PICTURE_NEW)) == 0,
-           "the frame's own list is not a picture list");
-    expect((pOwn->flags & NEBULA_FRAME_CAMERA_CUT) != 0 && pOwn->camera_epoch == 9, "the cut on the frame's own list too");
-    expect(pOwn->item_count == 1 && pOwn->items[0].mesh == 42, "the frame's own items");
-    expect(Frame::number() == beforePicture + 2, "each list has its number");
 
     // Pipelines.bin: whole; then claiming more records than it holds, cut inside a record and inside an input, and
     // claiming more inputs than are left. Each registers the whole records only and reads nothing past the end.

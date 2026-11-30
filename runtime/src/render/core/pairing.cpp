@@ -122,14 +122,8 @@ void Pairing::pair(ListData& now, const ListData* before) {
         }
     }
 
-    // Blocks by slot: a direct table, stamped by pairing. A stamp of its own each time, never the list before's: two lists
-    // paired with the same list before (a picture list of `paths both` and the frame's own list, FRAME-MODEL 2.7.4) would
-    // otherwise find the first pairing's chains still stamped and close them into a ring the walk below never leaves.
-    if (++slot_stamp_ == 0u) {
-        for (SlotEntry& entry : slots_) entry.list = 0u;
-        slot_stamp_ = 1u;
-    }
-    const std::uint32_t stamp = slot_stamp_;
+    // Blocks by slot: a direct table, stamped by list.
+    const std::uint32_t stamp = before->serial + 1u;
     next_in_slot_.resize(last.block_count);
     used_.assign(last.block_count, 0u);
     for (std::uint32_t i = last.block_count; i != 0u; --i) {

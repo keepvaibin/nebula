@@ -98,9 +98,8 @@ namespace RenderPath {
         return out;
     }
 
-    // What a list is written with: the groups on the new path. A run's normal list is main's defaults (or what its plan
-    // line sets for the whole run); a `paths both` picture frame writes one list more with every group old and one with
-    // the named groups new (FRAME-MODEL 2.7.4).
+    // What a list is written with: the groups on the new path. A run's list is main's defaults, or what its plan line
+    // sets for the whole run (`paths old`, `paths new [groups]`: the gate's second run of the stops, FRAME-MODEL 2.7.4).
     struct Setting {
         Groups mNew;
 
