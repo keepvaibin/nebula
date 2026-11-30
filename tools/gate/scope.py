@@ -52,6 +52,9 @@ GROUPS = {
                  "PICTURES-CHANGE.txt names is also played on the other discs' Direct3D 11 and Vulkan, which the long run compares",
                  ["pictures/*", "engine/*", "tour/*", "replays/d3d12", "replays/vulkan", "replays/d3d11",
                   "pictures/declared"]),
+    "regions": ("the other discs' tours on Direct3D 12, with their pictures, in a step's landing too: the landing is of the main "
+                "level, so it plays every stop of every tour that level has",
+                ["tour-RMGP01/*", "tour-RMGJ01/*", "pictures/tour-RMGP01/*", "pictures/tour-RMGJ01/*"]),
     "validate": ("the 12-stop tour on the three renderers with the graphics API's debug layer on (a layer that is not "
                  "installed on this PC is left out with one line)",
                  ["validate/*"]),
@@ -99,6 +102,8 @@ SECTION = "section"
 STEP_LEAVES = ("validate", "measure_pc", "measure_tablet")
 # The group of a change that can move a picture of the game: the landing takes every picture the main level compares.
 PICTURES = "pictures"
+# The group of a change of the text table (mend M-038): the other discs show other words, so their tours are played in every tier.
+REGIONS = "regions"
 # A pseudo-group a row may name: it makes the run full, as a file no row names does.
 FULL = "full"
 # A row may also name `-full`: for the files that row matches, a `full` that another row brought is taken away (a narrow row for
@@ -109,7 +114,7 @@ GITHUB, GITHUB_FIRST = "github", "github-first"
 # The owner's order of 11-29 (mend M-032): a section's full picture tour only for render or game code, and the tablet's pacing check
 # (PACED_CHECK, asked for by name) only for Android, render or pacing code. A change of documents, tools or plan files holds neither.
 GAME_CODE = ("native/**", "runtime/**", "platform/sdl/**", "platform/apple/**", "platform/linux/**", "crates/**", "third_party/**",
-             "CMakeLists.txt", "cmake/**", "PICTURES-CHANGE.txt", "tests/replays/**", "tests/engine/**")
+             "CMakeLists.txt", "cmake/**", "PICTURES-CHANGE.txt", "tests/replays/**", "tests/engine/**", "localization/**")
 PACING_CODE = ("platform/**", "runtime/**", "native/host/**", "third_party/**", "CMakeLists.txt", "cmake/**", "tests/android/**",
                "tests/pace/**", "tools/gate/pace.py", "tools/gate/frametimeline.py")
 PACED_CHECK = "pace/tablet"
@@ -120,7 +125,8 @@ VULKAN_DRAWING = ("runtime/**render**", "platform/sdl/**", "platform/android/**"
                   "tools/verify/tours/**")
 NOT_VULKAN_DRAWING = ("runtime/**d3d11**", "runtime/**d3d12**", "runtime/**dxgi**", "runtime/**/mtl/**")
 REGION_CODE = ("crates/**", "tests/engine/**", "tools/verify/tours/**", "tools/gate/gate_tour.py", "tools/gate/gamedata.py",
-               "third_party/**", "CMakeLists.txt", "cmake/**", "runtime/src/ui/**", "runtime/include/galaxy/ui/**") + tuple(
+               "third_party/**", "CMakeLists.txt", "cmake/**", "runtime/src/ui/**", "runtime/include/galaxy/ui/**",
+               "localization/**") + tuple(
     "%s/**%s**" % (root, word) for root in ("native", "runtime")
     for name in ("message", "text", "font", "layout", "region", "lang", "locale", "string", "resource", "archive", "data", "file",
                  "asset", "disc", "pak")
