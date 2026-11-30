@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 03:40. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 03:52. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 61 of 168 (36%).
 
@@ -181,7 +181,7 @@ Nothing is blocked.
 | M-033 | closed | - | fewer tests per landing: suites by changed paths, long run at night only, A/B 3 a side, Icarus beside the gate (sheet M-032) | 0 | 0 | 48ca62b043914bd2d1b4d110f195cae8d3d14513 |
 | M-037 | closed | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 40 | fcd0f19ff |
 | M-038 | closed | - | a change of the text table picks its checks, with the Icarus self-test rule M-043 | 0 | 11 | 9a3249be3 |
-| M-039 | open | - | a retry keeps passes only on an identical tree and identical conditions; two self-tests without the clock (M-041) | 0 | 0 | - |
+| M-039 | open | - | a retry keeps passes only on an identical tree and identical conditions; two self-tests without the clock (M-041) | 0 | 11 | - |
 
 ## Decisions (257)
 
