@@ -1,13 +1,15 @@
 # Nebula native plan: status
 
-Written 2026-11-30 04:55. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 05:05. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 63 of 168 (38%).
+Steps landed: 61 of 168 (36%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- G6.4 Checked sound data and handles (P-224, P-227, P-228) (agent 1)
 - G6.5 Streams read ahead; a stream's end by the step clock (P-225, P-226) (agent 1)
+- G7.5 Landing 5a: P-237's last parts, the shared helpers bounded and checked (agent 2)
 
 ## Packages
 
@@ -19,7 +21,7 @@ In work now:
 | R1 | 4 | 4 |
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
-| G6 | 5 | 8 |
+| G6 | 4 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
@@ -34,7 +36,7 @@ In work now:
 | R8 | 0 | 6 |
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
-| G7 | 6 | 7 |
+| G7 | 5 | 7 |
 | G8 | 0 | 4 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
@@ -184,9 +186,9 @@ Nothing is blocked.
 | M-041 | closed | - | two self-tests judge without the clock (landed with M-039) | 0 | 0 | dd929be63 |
 | M-042 | closed | - | the second processor-time test runs apart on Icarus too | 0 | 19 | 59456cb7a |
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
-| M-044 | open | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 2 | - |
+| M-044 | open | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 12 | - |
 
-## Decisions (264)
+## Decisions (257)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -445,15 +447,8 @@ Nothing is blocked.
 - 2026-11-29 G6.1: NSEQ 4 and NMES 3, store version 49; the cooked program keeps its authored bytes after the operations, read by the byte tables only (because G6.1 lands in one batch on top of G7.4, which raises the store version to 48 (47 is held by native/G6.3); the offsets list had no reader left and byte tables need no byte order)
 - 2026-11-29 G6.3: NWBK 3: each wave names its group (store version 50); the bank links each id's waves once at its setup and walks only those when a group goes; the statics are an open-addressed table made at load (because G6.3 is moved onto G6.1, which takes store version 49 on G7.4's 48; the card's maps; the answer is the one the searches gave, an id in the highest live group, that group's first wave of it)
 - 2026-11-30 G7.5b: G7.5 is split in two: G7.5 keeps its id and is retitled (landing 5a: P-237's last parts, the shared helpers bounded and checked, adding no adapter or second path) and closes P-237 whole; the new step G7.5b at place 154, directly after it (needs G7.5), moves the message API onto runs and deletes NMSG version 1 and the in-text format in one rewrite of about 80 files, and closes P-202, P-215 and P-275; its proof's search counts 11 other hits, not 9; speed/anchor moves to G7.5b, the package's last step (because the writer of G7.5 found that version 1 is still the game's message API (TalkMessageInfo::mMessage points into version 1's text; about 80 files read or write it, a day's rewrite) and that the search for 0x1A gives 11 other hits at fd3609b82 (IIRCutoff.cpp's tables now on six lines); the planner approved the split on 11-30 (about 02:37) through the coordinator: G7.5 batches with G6.4, G7.5b takes the next place)
-- 2026-11-30 G6.4: a cooked sound part that fails its load check (SoundDataCheck) stops the game with the check's message, as the loaders' existing refusals do; a sound started with an id, group or number past its table is not started and the refusal is logged (because a part not whole cannot be played without reading past it, and the loaders already refuse a part of another importer this way; a start refused at run time leaves the game playing)
-- 2026-11-30 G6.4: PlayerLink::setMgrCount keeps a count past the room made at create to that room and logs it (because the count is the program's (an audible's channel count), not the data's: the groups past the room have no memory, and stopping the game for a program value no player content can reach would be worse than playing the groups that exist)
-- 2026-11-30 G6.4: a scenario outside its group's row of six (or a group past the rows) plays the stage's own music from its table entry (-1: none) (because the card: each number checked against its row, no music or the stage's own outside; a stage with a scenario group also names its own music)
-- 2026-11-30 G6.4: an envelope (a sequence's or a bank's) is refused at load when a point's mode is neither a curve (0 to 3) nor an end (0xD to 0xF), its first point ends it, or a loop (0xD) goes to no point before it (because the oscillator indexes its four curves by the mode and reads the point after any point it moves to (Oscillator::update), so each of these reads past the envelope or the curves)
-- 2026-11-30 G6.4: no store version raise: the cook writes the same files and only refuses a port past 15 or named by a register (because the cooked forms are unchanged; the game data's key still changes with the importer's tree hash)
-- 2026-11-30 G7.5: Touch ids: a target is the key of its two pointers (an actor; a layout and a pane's name; a position) and its id a u64 from a counter, kept in a table of 32 keys (StarPointerTouchIds) where the ids the layouts hold (each one's touched and new id) are never given up (because the layout only compares the id it touches now with the one it holds, so a key given up while not held needs only a new id that nothing holds; a u64 counter never repeats; a fixed table of 32 needs no allocation, and a static of all zero needs no constructor in the game module)
-- 2026-11-30 G7.5: A divide level outside BezierSurface's table, a footprint ring of no prints and an effect-name cache the heap cannot grow panic with what they name; BezierSurface's cache is made for the table's largest level; emitEffectWithEmitterCallBack returns null for an actor with no effect keeper and MultiEmitter::getParticleEmitter null past its emitters (because each is a caller's fault that no data can cause (levels and rings are constants of the code, BigBubble's levels 0 to 6) and the game panics the same way for a table the heap cannot hold (RenderTexture, P-255); a cache for the largest level never needs a resize at run time; the effect case has a caller that already handles no emitter)
 
-## Checks changed during the run (196)
+## Checks changed during the run (199)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -651,6 +646,9 @@ Nothing is blocked.
 - 2026-11-30 M-041 tools/lumacore/tests/harness_clock_test.py: the real stand-in game writes frames that are its time stamp times its speed (half or full) where it wrote a fixed count each 0.1 s of sleep; the expected verdicts and the speed window are unchanged (allowed by the owner's order of 11-30 (rely less on sensitive tests: judge it without a clock), mend sheet M-041)
 - 2026-11-30 M-042 tools/gate/icarus_linux.sh: galaxy_perf_hint_tests joins the tests run alone in linux/timing; it is left out of the three sets' unit runs and run from each set's build (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
 - 2026-11-30 M-042 tools/gate/tests/icarus_test.py: the script's case names the pattern of both tests and checks it names those two and no other (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
+- 2026-11-30 M-044 tools/gate/machine.py: a self-test never starts the shared compiler cache server; a server the gate starts gets the lasting temporary folder D:/NebulaWork/sccache-temp (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/build_windows.ps1: in a self-test that names no cache the build uses none; every other build is unchanged (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/tests/machine_job_test.py: a new case for both; no expected value changed (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
 
 ## Tool faults
 
