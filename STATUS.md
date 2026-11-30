@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 09:52. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 09:53. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 63 of 170 (37%).
 
@@ -149,7 +149,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-Nothing is blocked.
+- G7.5b Landing 5b: the message API on runs; version 1 and the in-text format deleted: hard: speed/anchor: d3d11 cpu_game_ms worse, +9.3/+4.4/+6.8% (band 3.0%) against c89e4e551; 49 of 50 pass, memory ok, measure/step/pc not played; run 20261130-091250-7f4a45b21-main (report: D:/NebulaWork/plan/native/hard/G7.5b.md)
 
 ## Tool mends
 
