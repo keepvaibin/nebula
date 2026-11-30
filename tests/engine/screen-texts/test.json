@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "screen-texts",
-  "about": "Every message of every language of the US disc, through each screen's path on runs (G7.3) against the same path before G7.3 on the text of version 1, read into runs as a text box reads it: the game's writer of version 1 gives the disc's text unit for unit; the text without its tags (the settings menu's stage name, NebulaText's {message:}, the host's names); the staff roll's columns; and, on the messages whose tags hold no 0, the achievement toast, the tap prompt and NebulaUi's word wrap; with NebulaText's two tags and the mod surface's texts (MR::checkScreenTexts, Game/Screen/TextLayoutCheck.cpp; G7.3's proofs 1 and 2).",
+  "about": "Every message of every language of the US disc through each screen's path on runs (MR::checkScreenTexts, Game/Screen/TextLayoutCheck.cpp): the text without its tags (the settings menu, NebulaText, the host's names), the staff roll's columns, the achievement toast, the tap prompt and NebulaUi's word wrap. Each file's digest of what they made is the one recorded from the paths on the text of version 1 (0859005ee) before G7.5b deleted it.",
   "stage": {
     "name": "EggStarGalaxy",
     "scenario": 1
@@ -14,7 +14,7 @@
       "call": "MR::checkScreenTexts",
       "signature": "u32()",
       "args": [],
-      "fact": "screen.differ"
+      "fact": "screen.files"
     },
     {
       "at": 90,
@@ -23,15 +23,64 @@
   ],
   "expect": [
     {
-      "fact": "screen.differ",
-      "is": 0
+      "fact": "screen.files",
+      "is": 13
     },
     {
-      "log": "screen texts: 13 files, 7462 messages, 0 differ",
+      "log": "screen texts: 13 files, 7462 messages",
       "times": 1
     },
     {
-      "no_log": "screen texts: differs"
+      "log": "screen texts: /JpJapanese/MessageData/System: 7 messages, digest ad49efc9606ab451",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsEnglish/MessageData/Message: 2464 messages, digest 0541bf1ed17e78c0",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsEnglish/MessageData/System: 7 messages, digest 45d8a480c905ed88",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsSpanish/MessageData/Message: 2464 messages, digest d212e8d9aa265057",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsSpanish/MessageData/System: 7 messages, digest 8ab44e9365829d47",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsFrench/MessageData/Message: 2464 messages, digest 080b846ac1db87f2",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /UsFrench/MessageData/System: 7 messages, digest d8bb87937702cf5b",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuEnglish/MessageData/System: 7 messages, digest 45d8a480c905ed88",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuSpanish/MessageData/System: 7 messages, digest 5037d6d9ce23e226",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuFrench/MessageData/System: 7 messages, digest 6e2a05ea884274c3",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuGerman/MessageData/System: 7 messages, digest d2b3001545cc93ce",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuItalian/MessageData/System: 7 messages, digest ae5e7ddb4f98783a",
+      "times": 1
+    },
+    {
+      "log": "screen texts: /EuDutch/MessageData/System: 7 messages, digest 1377837939a43dc6",
+      "times": 1
     }
   ]
 }
