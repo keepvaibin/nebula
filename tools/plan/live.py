@@ -643,6 +643,22 @@ def set_mend(live, mend_id, state, commit=None, note=None, now=None, attempts=No
     return None
 
 
+def note_landed(live, mend_id, note):
+    """The note of a mend whose landing has ended, written to the row as it stands now (read again under the lock): the state, the times,
+    the commit and the attempts are not touched, so a mend closed, failed or dropped while it landed stays so. A failed or a dropped
+    mend keeps its note too, which says why it ended. Returns the row or None."""
+    path = pathlib.Path(live) / "mends.tsv"
+    with locked(live):
+        rows = read_mends(live)
+        for r in rows:
+            if r["id"] == mend_id:
+                if r["state"] in ("open", "closed"):
+                    r["note"] = note
+                    write_rows(path, MEND_COLUMNS, rows)
+                return {k: clean(v) for k, v in r.items()}
+    return None
+
+
 # ---- the heartbeat -----------------------------------------------------------------------------------------------------------
 
 HEARTBEAT_HOURS = 3.0

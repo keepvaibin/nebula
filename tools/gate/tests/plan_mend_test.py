@@ -24,6 +24,8 @@ it guards broken (named in a phrase after the test).
     a_flake_repair_ended_by_its_mend_ends_the_set_aside        the test stayed set aside after the end
   mend land
     mend_land_refuses_game_source_and_lands_a_tool_change   a mend branch that changed runtime/ was handed to the gate; the gate got no --who
+    a_mend_closed_while_it_lands_stays_closed / _failed_or_dropped_while_it_lands_keeps_its_state_and_its_reason /
+    _still_open_when_it_has_landed_stays_open_with_the_note   the landing's end wrote back the state read at its start (M-046: open again)
   decide, alive, check, the heartbeat
     decide_writes_its_row                      no row, an unknown step taken
     alive_says_the_three_words                 each word: a fresh heartbeat, an old one, a note that begins Done:
@@ -325,6 +327,41 @@ class MendLandTest(unittest.TestCase):
         code, text = t.run(["mend", "land", "M-001"])
         self.assertEqual(code, 1)
         self.assertIn("mend/M-001", text, "the folder is on main, not on the mend's branch")
+
+    def land_while(self, during):
+        """`mend land M-001` whose gate runs `during` (what another command writes to mends.tsv meanwhile): (the row after, the text)."""
+        t = self.t
+        self.on_branch({"tools/verify/doc_refs_allow.txt": "# narrower\n",
+                        "docs/plan/strictness-log.tsv": "\t".join(plan.strictness.LOG_COLUMNS) + "\n" + "\t".join(
+                            ["2026-11-30", "tools/verify/doc_refs_allow.txt", "a comment", "a test", "TOOL-MEND.md 6", "M-001", "-"]) + "\n"})
+
+        def fake(*a, **k):
+            during()
+            return self.fake_land(*a, **k)
+        with mock.patch.object(plan, "LAND", fake):
+            code, text = t.run(["mend", "land", "M-001"], expect=0)
+        return lv.read_mends(t.live)[0], text
+
+    def test_a_mend_closed_while_it_lands_stays_closed(self):
+        closed_at = datetime.datetime(2026, 11, 30, 10, 57)
+        row, text = self.land_while(lambda: lv.set_mend(self.t.live, "M-001", "closed", "abc1234", now=closed_at))
+        self.assertEqual((row["state"], row["commit"], row["closed"]), ("closed", "abc1234", lv.stamp(closed_at)), row)
+        self.assertEqual(row["note"], "landed as feedbeef0")
+        self.assertIn("MENDED M-001 feedbeef0", text)
+
+    def test_a_mend_failed_or_dropped_while_it_lands_keeps_its_state_and_its_reason(self):
+        for state, reason in (("failed", "attempt 3 failed: why"), ("dropped", "needs game code: a.cpp")):
+            with self.subTest(state=state):
+                lv.set_mend(self.t.live, "M-001", state, note=reason)
+                lv.set_mend(self.t.live, "M-001", "open", note="-")
+                row, _ = self.land_while(lambda: lv.set_mend(self.t.live, "M-001", state, note=reason))
+                self.assertEqual((row["state"], row["note"]), (state, reason), row)
+                self.t.git("checkout", "-q", "main")
+                self.t.git("branch", "-q", "-D", "mend/M-001")
+
+    def test_a_mend_still_open_when_it_has_landed_stays_open_with_the_note(self):
+        row, _ = self.land_while(lambda: None)
+        self.assertEqual((row["state"], row["note"], row["closed"]), ("open", "landed as feedbeef0", "-"), row)
 
 
 class RepairMendTest(unittest.TestCase):
