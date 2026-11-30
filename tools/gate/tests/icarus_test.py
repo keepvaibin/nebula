@@ -769,9 +769,10 @@ class TheTimingTest(unittest.TestCase):
         return r.returncode, r.stdout + r.stderr, said
 
     def test_the_script(self):
-        name = "galaxy_work_cpu_tests"
-        self.assertIn("galaxy_test(%s " % name, (HERE.parents[2] / "cmake" / "unit_tests.cmake").read_text(encoding="utf-8"))
-        only = "^%s$" % name
+        # The two tests that judge a thread's processor time; the pattern names them and no other test.
+        only = "^galaxy_(perf_hint|work_cpu)_tests$"
+        registered = re.findall(r"galaxy_test\((\S+) ", (HERE.parents[2] / "cmake" / "unit_tests.cmake").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(n for n in registered if re.search(only, n)), ["galaxy_perf_hint_tests", "galaxy_work_cpu_tests"])
         code, out, calls = self.script("plain")
         self.assertEqual((code, [c for c in calls if only in c]), (0, []), out)
         for set_name in ("plain", "asan", "thread"):
