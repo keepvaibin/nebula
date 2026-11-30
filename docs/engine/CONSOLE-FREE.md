@@ -592,6 +592,26 @@ What P-202 and P-187 start from (read at 697535a86, 11-19; the form written befo
   (a pair past U+FFFF), and the update notice reaches the game a code point a call (`notice_code_points`). The picture
   font's extra codes are ranges joined with the font's own (`ResFontBase::WidenCodes`). Proof:
   `native/tests/font_code_points_tests.cpp` reads U+1F600 from the font the cook writes, with its own glyph and widths.
+- Landing 5b as made (G7.5b): `NMSG` version 3 holds runs only (the layout in `message.rs`'s head): a message record
+  names its runs and its plain text, and no text array is left; `MessageFile::attach` checks every count, offset and
+  index once. The cook reads the disc's text with `parse_runs` only; `Nmsg` keeps that text in memory for the mod
+  merge (`from_nmsg` writes it again from the runs), and `runs_agree` is gone: the proof tools' `reads_agree` compares
+  each message's runs, written in the disc's form, with the disc's units and each tag's string with its parameters. The
+  message API gives `TextRuns` (none for an id the file lacks): `TalkMessageInfo::mText`, the getters, the box setters
+  (`setTextBoxMessage` and `setTextBoxMessageRecursive` take runs; a plain overload takes units), `TalkTextFormer`'s
+  pages (`findRunsPageEnd`, `findRunsNextPage`), `countMessageLine`, `countMessageChar`, `findMessageLine`. A text box
+  holds runs only: its room (`GetTextRoom`, `GrowTextRoom`) replaces the buffer, its number check reads the runs
+  (`MR::isRunsNumber`), and a layout's own text is plain (the cook refuses a tag there). The time and date strings,
+  `ReplaceNumbers`, the race time (`RaceTimeText`) and a string argument (a tag whose record names the argument's runs,
+  `TextRunBuffer::setArgument`) are runs; the writer prints and measures runs only, a plain string through a one-run
+  view (`PlainRuns`, `PlainText`). Gone: `MessageEditorMessageTag`, `cMessageTagEscape`, `MessageTagSkipTagProcessor`,
+  `readInTextTag`, `MR::writeInText` and `writeInTextTag`, `addNumberFontTag` (and its 255-byte cut), the writer's
+  `Print`, `CalcStringWidth` and `CalcStringRect`, `ReplaceTagFunction`. Nebula's talk is built as runs (its pages and
+  a page tag) and fitted page by page; `{player}` writes the player's name as characters; a mod's words are runs
+  (`NebulaMods`). The host's `message_utf8` reads plain text (a control unit is a space). The mod surface keeps its
+  shape with its place marked (`nebula_text_tags.h`'s `encode`, `luma_text_tags.h`, `message_merge.rs`; P-320). The
+  text-layout and screen tests compare each file's digest with the one recorded from the old path before it went
+  (commit 0859005ee).
 - Proof: the text-layout test (every message's glyph sequence and pen positions, old path against new, every
   language and region) identical through landings 1 to 4; the gate's pictures; a fuzz test of malformed tags against
   the cook's parser; the search's count after landing 5.

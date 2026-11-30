@@ -37,7 +37,8 @@ native_test(native_uninstall_choice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/uni
 # Windows Setup's update channels (installer/native/release_channel.h, header only): run on every platform.
 native_test(native_release_channel_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/release_channel_tests.cpp")
 native_test(native_formatted_name_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/formatted_name_tests.cpp"
-    "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp" "${game_src}/System/NebulaFormat.c")
+    "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp" "${game_src}/Util/TextRunBuffer.cpp"
+    "${game_src}/System/NebulaFormat.c")
 native_test(native_name_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_index_tests.cpp" "${game_src}/Util/HashUtil.cpp")
 # The game's arenas, on the host's address services as the host gives them.
 native_test(native_arena_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/arena_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
@@ -81,9 +82,9 @@ native_test(native_stream_clock_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_
 # A stream's samples read ahead (P-225): a file nothing mapped, read by a slow reader thread, plays every sample right from
 # the ring with none late; a stopped drive's blocks play as silence, counted; refused and failed reads.
 native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_ring_tests.cpp" "${game_src}/Sound/StreamRing.cpp")
-# A message file's runs (NMSG version 2, MessageHolder.hpp MessageRunFile) on the file the cook writes (P-202), and both
-# text readers on them: the runs' (TextRuns.hpp) and version 1's (CharStrmReader, P-187).
-native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp" "${game_src}/Ui/CharStrmReader.cpp")
+# A message file (NMSG version 3, MessageHolder.hpp MessageFile) on the file the cook writes (P-202): its runs, and the
+# files attach refuses.
+native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp")
 # A character past U+FFFF from the font the cook writes (NFNT version 2, P-187): the font's lookup, its reader and the
 # picture font's widening.
 native_test(native_font_code_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/font_code_points_tests.cpp" "${game_src}/Ui/ResFont.cpp"
