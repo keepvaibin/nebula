@@ -51,7 +51,7 @@ order	step	package	title	package_needs	card_file	state	commit
 50	G10.12	G10	120 Hz on Android: the game and the touch controls in one layer, fewer jumps	S0.2	05-NATIVE-LANE-G.md	landed	ea01c0331
 51	G10.14	G10	The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load	S0.2	05-NATIVE-LANE-G.md	landed	43e33ed6d
 52	G10.13	G10	A load's end: the step clock held until the scene's pictures show, a still picture's misses counted apart	S0.2	05-NATIVE-LANE-G.md	landed	f4aa48f95
-53	G10.14c	G10	The display reports on every device: present timing judged, display timing or none where it fails	S0.2	05-NATIVE-LANE-G.md	open	
+53	G10.14c	G10	The display reports on every device: present timing judged, display timing or none where it fails	S0.2	05-NATIVE-LANE-G.md	landed	2d168dcbb
 54	G10.14b	G10	Two refreshes at 60 Hz after a stage load: the depth's way back down predicted, its overheads read at every depth	S0.2	05-NATIVE-LANE-G.md	open	
 55	G10.16	G10	The frame's two full-screen copies cut: the draw-back gone, the last passes drawn into the swap chain image	S0.2	05-NATIVE-LANE-G.md	open	
 56	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
