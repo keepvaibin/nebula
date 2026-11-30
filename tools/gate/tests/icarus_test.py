@@ -38,15 +38,27 @@ The lane before the main gate (icarus.Lane.precheck, landing.Landing):
   a_planted_branch_never_pushed       the lane pushes only to its own ref of the mirror
   the_default_is_off_in_a_self_test   no lane for a queue of its own or under NEBULA_SELF_TEST
   the_first_error_line                a sanitizer's report before ctest's line; no test number, seconds, process number or address
+The processor-time test on Icarus (icarus_remote.py, icarus_linux.sh; mend M-037):
+  the_timing_test_runs_alone          no run that holds it goes on beside another run there: the three Linux sets leave it out, and it
+                                      runs from each set's build after the Windows and Linux work, before harness/self
+  a_failing_timing_test_refuses       linux/timing fails with the test's line, the lane refuses it, and a branch that has the old
+                                      failure twice counts the new one once
+  a_set_that_did_not_pass             its build is not timed (it may be an earlier commit's): not-run, or the fail of a timed set; a
+                                      machine fault of the timing run is env
+  the_script                          icarus_linux.sh run with stand-in tools: `apart` leaves the test out, `timing` runs it alone from
+                                      each build with that set's options, and a failure refuses
 Exit 0 when every case holds.
 """
 import argparse
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 
@@ -57,6 +69,8 @@ import icarus  # noqa: E402
 import icarus_remote  # noqa: E402
 import landing  # noqa: E402
 import scope  # noqa: E402
+sys.path.insert(0, str(HERE.parent.parent / "plan"))
+import failures  # noqa: E402
 
 GIT = gate.GIT
 WORK = None
@@ -530,6 +544,150 @@ class TheLandingAsks(unittest.TestCase):
             self.assertEqual(runner.land(["work"], "1"), landing.EXIT_LANDED, w.said)
             self.assertEqual(len(calls), 1)
             self.assertEqual(remote.asked[0][1], git(w.t / "landing", "rev-parse", "%s^{tree}" % calls[0]))
+
+
+class TheTimingTest(unittest.TestCase):
+    """The processor-time test (galaxy_work_cpu_tests, mend M-037): the remote run of icarus_remote.py with stand-in programs."""
+
+    def remote(self, answers=None):
+        """icarus_remote.main on a repository of its own, every step asked; each program is a stand-in that notes which ran beside
+        it. `answers(what)` gives (exit code, log text) for one run, None for a pass. Returns (result, runs)."""
+        w = World()
+        runs, active, lock = [], [], threading.Lock()
+
+        def run(command, log, timeout=None, **kwargs):
+            said = [str(c) for c in command]
+            if said[0] == "wsl.exe":
+                what = said[-1].split("tools/gate/icarus_linux.sh ")[1]
+            else:
+                what = "windows " + pathlib.Path(said[said.index("-File") + 1]).stem
+            with lock:
+                row = {"what": what, "beside": set(active)}
+                for other in runs:
+                    if other["what"] in active:
+                        other["beside"].add(what)
+                active.append(what)
+                runs.append(row)
+            time.sleep(0.15)
+            code, text = (answers(what) if answers else None) or (0, "100% tests passed, 0 tests failed out of 1\n")
+            pathlib.Path(log).write_text(text, encoding="utf-8")
+            with lock:
+                active.remove(what)
+            return code
+
+        def self_tests(this, log):
+            runs.append({"what": "self", "beside": set(active)})
+            return "pass", "1 of 1 pass"
+        real, real_self, env = gate.run, icarus_remote.Run.self_tests, dict(os.environ)
+        gate.run, icarus_remote.Run.self_tests = run, self_tests
+        out = w.t / "out"
+        try:
+            icarus_remote.main(["--tree", str(w.tree), "--commit", w.tip, "--steps", ",".join(icarus.ALL_STEPS), "--out", str(out)])
+        finally:
+            gate.run, icarus_remote.Run.self_tests = real, real_self
+            os.environ.clear()
+            os.environ.update(env)
+        return json.loads((out / "result.json").read_text(encoding="utf-8")), runs
+
+    def test_the_timing_test_runs_alone(self):
+        result, runs = self.remote()
+        # The script's runs that play the processor-time test: a whole set, or the timing run.
+        with_it = [r for r in runs if r["what"].startswith("timing ") or r["what"] in ("plain", "asan", "thread")]
+        self.assertTrue(with_it, runs)
+        for r in with_it:
+            self.assertEqual(r["beside"], set(), runs)
+        order = [r["what"] for r in runs]
+        self.assertEqual(sorted(x for x in order if x.endswith(" apart")), ["asan apart", "plain apart", "thread apart"], order)
+        self.assertEqual(order[-2:], ["timing plain asan thread", "self"], order)
+        self.assertEqual((result["complete"], result["checks"]["linux/timing"]["state"]), (True, "pass"), result)
+
+    def test_a_failing_timing_test_refuses(self):
+        log = ("STEP timing-ctest\n1/1 Test #10: galaxy_work_cpu_tests ..................***Failed    0.50 sec\n"
+               "FAILED plain-timing-ctest\n")
+        result, _ = self.remote(lambda what: (1, log) if what.startswith("timing ") else None)
+        row = result["checks"]["linux/timing"]
+        self.assertEqual((row["state"], row["detail"]),
+                         ("fail", "plain-timing-ctest: galaxy_work_cpu_tests ..................***Failed"))
+        self.assertEqual(result["checks"]["linux/plain"]["state"], "pass")
+        w = World()
+        planted = dict(checks(), **{"linux/timing": row})
+        said = w.lane(FakeRemote(planted)).precheck(w.tree, w.tip, w.plan("build"), ["b"])
+        self.assertEqual((said.verdict, said.lines), ("fail", ["KIND fail icarus/linux/timing - :: " + row["detail"]]))
+        store = failures.Store(w.t / "failures.tsv")
+        old = ("icarus/linux/plain", "FAIL", "plain-unit-ctest: galaxy_work_cpu_tests ..................***Failed")
+        for _ in range(2):
+            store.record("native/X", [old])
+        outcome = store.record("native/X", [("icarus/linux/timing", "FAIL", row["detail"])])
+        self.assertEqual((outcome.count, outcome.stop), (1, False))
+
+    def test_a_set_that_did_not_pass(self):
+        broken = (1, "/root/a.cpp:3:2: error: planted\nFAILED asan-unit-build\n")
+        result, runs = self.remote(lambda what: broken if what.startswith("asan") else None)
+        self.assertIn("timing plain thread", [r["what"] for r in runs])
+        self.assertEqual(result["checks"]["linux/timing"]["state"], "not-run", result)
+        failed = (1, "x ***Failed\nFAILED thread-timing-ctest\n")
+        result, _ = self.remote(lambda what: broken if what.startswith("asan") else failed if what.startswith("timing ") else None)
+        self.assertEqual(result["checks"]["linux/timing"]["state"], "fail", result)
+        result, runs = self.remote(lambda what: broken if what.endswith(" apart") else None)
+        self.assertEqual([r["what"] for r in runs if r["what"].startswith("timing ")], [])
+        self.assertEqual(result["checks"]["linux/timing"]["state"], "not-run", result)
+        result, _ = self.remote(lambda what: (2, "the toolchain is not there\n") if what.startswith("timing ") else None)
+        self.assertEqual(result["checks"]["linux/timing"]["state"], "env", result)
+
+    def script(self, *args, fail=""):
+        """tools/gate/icarus_linux.sh with its fixed folders replaced by temporary ones and stand-ins for cmake and ctest.
+        `fail`: ctest exits 8 where its arguments hold this. Returns (exit code, output, the programs' calls)."""
+        t = folder()
+        tools = t / "tools"
+        (tools / "llvm" / "bin").mkdir(parents=True)
+        calls = t / "calls.txt"
+        stand_ins = {"cmake": "", "ninja": "", "llvm/bin/clang": "",
+                     "ctest": 'case " $* " in *"$FAIL_ON"*) exit 8 ;; esac\n'}
+        for name, body in stand_ins.items():
+            text = '#!/bin/sh\necho "%s asan=${ASAN_OPTIONS:+set} $*" >> "%s"\n%s' % (name, calls.as_posix(), body)
+            (tools / name).write_text(text, encoding="utf-8", newline="\n")
+            (tools / name).chmod(0o755)
+        (t / "clone" / "tools" / "gate").mkdir(parents=True)
+        text = (HERE.parent / "icarus_linux.sh").read_text(encoding="utf-8")
+        here = "\"$(cd '%s' && pwd)\"" % tools.as_posix()
+        for start, line in (("export NEBULA_LLVM=", "export NEBULA_LLVM=%s/llvm" % here),
+                            ("export PATH=", "export PATH=%s:/usr/bin:/bin" % here),
+                            ("work=/root/build", "work='%s'" % (t / "build").as_posix())):
+            text, n = re.subn("(?m)^%s.*$" % re.escape(start), lambda m: line, text)
+            self.assertEqual(n, 1, start)
+        copy = t / "clone" / "tools" / "gate" / "icarus_linux.sh"
+        copy.write_text(text, encoding="utf-8", newline="\n")
+        bash = str(pathlib.Path(GIT).parent.parent / "bin" / "bash.exe") if os.name == "nt" else "bash"
+        env = {k: v for k, v in os.environ.items() if k not in ("ASAN_OPTIONS", "BASH_ENV")}
+        r = subprocess.run([bash, copy.as_posix(), *args], capture_output=True, text=True,
+                           env=dict(env, FAIL_ON=fail or "no such text"))
+        said = calls.read_text(encoding="utf-8").splitlines() if calls.is_file() else []
+        return r.returncode, r.stdout + r.stderr, said
+
+    def test_the_script(self):
+        name = "galaxy_work_cpu_tests"
+        self.assertIn("galaxy_test(%s " % name, (HERE.parents[2] / "cmake" / "unit_tests.cmake").read_text(encoding="utf-8"))
+        only = "^%s$" % name
+        code, out, calls = self.script("plain")
+        self.assertEqual((code, [c for c in calls if only in c]), (0, []), out)
+        for set_name in ("plain", "asan", "thread"):
+            code, out, calls = self.script(set_name, "apart")
+            ctests = [c for c in calls if c.startswith("ctest ")]
+            self.assertEqual((code, len(ctests)), (0, 2), out)
+            self.assertIn("%s-unit" % set_name, ctests[0])
+            self.assertIn("-E %s" % only, ctests[0])
+            self.assertNotIn(only, ctests[1])
+        code, out, calls = self.script("timing", "plain", "asan", "thread")
+        self.assertEqual((code, [c.split()[0] for c in calls]), (0, ["ctest"] * 3), out)
+        for call, set_name, sanitized in zip(calls, ("plain", "asan", "thread"), ("", "set", "set")):
+            self.assertIn("%s-unit" % set_name, call)
+            for part in ("-R %s " % only, "--no-tests=error ", "asan=%s " % sanitized):
+                self.assertIn(part, call + " ")
+        code, out, calls = self.script("timing", "plain", "asan", "thread", fail="asan-unit")
+        self.assertEqual((code, len(calls)), (1, 2), out)
+        self.assertIn("FAILED asan-timing-ctest", out)
+        for wrong in (("timing",), ("timing", "plain", "other"), ("plain", "other"), ("other",)):
+            self.assertEqual(self.script(*wrong)[0], 2, wrong)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@
 The main gate of a landing (gate.py --main --move --icarus HOST, as `gate.py land`'s runner starts it) calls Lane.precheck on its
 commit in a thread beside its own checks (gate.IcarusBeside); main moves only when both have passed. On
 Icarus, for that exact commit: the Windows build, the Windows unit tests (the engine's and the game's), harness/self, and in WSL
-the Linux build and unit tests plain, under address,undefined and under thread (tools/gate/icarus_remote.py, icarus_linux.sh). A
+the Linux build and unit tests plain, under address,undefined and under thread, and then, with nothing beside it, those three sets'
+processor-time test (linux/timing, mend M-037) (tools/gate/icarus_remote.py, icarus_linux.sh). A
 plan with no build but with the tools' self-tests runs harness/self alone; a plan with neither runs nothing there.
 
 What a run there says:
@@ -49,8 +50,9 @@ LOCK = landing.PLAN_DIR / "icarus.lock"
 
 WINDOWS_STEPS = ("build/windows", "unit/windows", "unit/game")
 LINUX_STEPS = ("linux/plain", "linux/asan", "linux/thread")
+TIMING_STEP = "linux/timing"                    # the Linux sets' processor-time test, run there with nothing beside it (mend M-037)
 SELF_STEP = "harness/self"
-ALL_STEPS = WINDOWS_STEPS + LINUX_STEPS + (SELF_STEP,)
+ALL_STEPS = WINDOWS_STEPS + LINUX_STEPS + (TIMING_STEP, SELF_STEP)
 LEAVES_OUT = (SELF_STEP,)       # the checks of the main gate a proof of the identical tree stands for. Nothing else.
 PASS, FAIL = "pass", "fail"
 

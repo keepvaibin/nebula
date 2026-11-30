@@ -975,7 +975,10 @@ in a thread beside its own checks (`gate.IcarusBeside`); only `harness/self` wai
 checks the run frees `gate.lock`, waits for the lane's end, and a refusal there is a failed check `icarus/<step>` of the run. A run
 that did not pass stops the lane's task on Icarus. A plan with the group `build`, or a full plan: the Windows build, the Windows unit tests
 (`unit/windows`, `unit/game`, by `ctest.ps1`), in WSL the Linux build and unit tests plain, under address,undefined and under thread
-(`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs), then harness/self alone (the gate's own list and
+(`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs); after both, with nothing else running there,
+`linux/timing` (mend M-037): `galaxy_work_cpu_tests`, which judges a thread's processor time against the clock, from each of the
+three sets' builds (the sets' own unit runs leave it out; beside the Windows build WSL read 38.69 ms for 30 ms of work). A set
+that did not pass is not timed (`not-run`). Then harness/self alone (the gate's own list and
 function). A plan with the tools' self-tests and no build: harness/self alone. A plan of documents: nothing. The commit reaches Icarus
 by `git push` to the bare mirror there, to the lane's own ref `from-pc/icarus` (no branch of GitHub's is touched).
 

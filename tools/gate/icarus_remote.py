@@ -3,8 +3,9 @@
     python -X utf8 -I tools/gate/icarus_remote.py --tree TREE --commit SHA --steps a,b,... --out FOLDER
 
 The tree is Icarus's own work folder at the commit, clean. The Windows build and the unit tests (the gate's own scripts, with
-Icarus's paths) run beside the Linux steps (WSL, tools/gate/icarus_linux.sh in the Linux clone at the same commit); harness/self,
-whose tests are sensitive to load, runs after them, alone, as the gate's own function runs it. FOLDER/result.json is written after
+Icarus's paths) run beside the Linux steps (WSL, tools/gate/icarus_linux.sh in the Linux clone at the same commit). After both,
+alone: linux/timing, the processor-time test the three Linux unit runs leave out, from each set's build (mend M-037); then
+harness/self, whose tests are sensitive to load too, as the gate's own function runs it. FOLDER/result.json is written after
 every step ({"commit", "tree", "complete", "checks"}), each step's log beside it. A step's state: pass; fail (the change's: a
 compiler or test message, or a self-test that failed twice); flake (a self-test that failed once and passed alone: no proof, no
 refusal); env (the machine could not run it); not-run (a step before it failed). Exit 0 when the run reached its end, 2 when not.
@@ -33,7 +34,8 @@ BUILD_OPTIONS = ("-Dxc", "C:/NebulaWork/build/luma-bins/lh7/dxc", "-Ffx", "C:/Ne
 GIT_SH = "C:/Program Files/Git/bin"             # sh.exe, which a self-test starts; at the end of PATH, for this run alone
 DISTRIBUTION = "Ubuntu-24.04"
 LINUX_TREE = "/root/nebula"
-LIMITS = {"build/windows": 2400, "unit/windows": 900, "unit/game": 600, "linux/plain": 1500, "linux/asan": 1800, "linux/thread": 1800}
+LIMITS = {"build/windows": 2400, "unit/windows": 900, "unit/game": 600, "linux/plain": 1500, "linux/asan": 1800, "linux/thread": 1800,
+          "linux/timing": 600}
 POWERSHELL = ("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File")
 SANITIZER_REPORT = re.compile(r"ERROR: \w+Sanitizer|WARNING: ThreadSanitizer|runtime error:")
 FIRST_ERROR = re.compile(r"error C\d|error LNK|: error:|: fatal error|\berror: |\*\*\*Failed|\*\*\*Exception|\*\*\*Timeout|CMake Error")
@@ -129,21 +131,39 @@ class Run:
 
     # Linux -----------------------------------------------------------------------------------------------------------
 
+    def wsl(self, before, arguments, name, log):
+        """(state, detail) of tools/gate/icarus_linux.sh with `arguments` in the Linux clone, after `before` there."""
+        command = "cd %s && %s || exit 2; exec bash tools/gate/icarus_linux.sh %s" % (LINUX_TREE, before, arguments)
+        code = gate.run(["wsl.exe", "-d", DISTRIBUTION, "-u", "root", "-e", "bash", "-c", command], log, timeout=LIMITS[name])
+        text = read(log)
+        if code == 0:
+            passed = [l.strip() for l in text.splitlines() if "tests passed" in l]
+            return "pass", "; ".join(passed) or "passed"
+        failed = next((l[len("FAILED "):].strip() for l in text.splitlines() if l.startswith("FAILED ")), "")
+        if code == 1 and failed:
+            return "fail", "%s: %s" % (failed, first_error(text) or "see the log")
+        return "env", "exit %d: %s" % (code, gate.last_line(text)[:200])
+
     def linux(self):
+        apart = " apart" if icarus.TIMING_STEP in self.steps else ""
+        checkout = "git fetch -q origin %s && git checkout -q -f --detach %s" % (
+            icarus.MIRROR_REF.replace("refs/heads/", ""), self.commit)
         for name in icarus.LINUX_STEPS:
-            def fn(log, name=name):
-                command = ("cd %s && git fetch -q origin %s && git checkout -q -f --detach %s || exit 2; exec bash tools/gate/icarus_linux.sh %s"
-                           % (LINUX_TREE, icarus.MIRROR_REF.replace("refs/heads/", ""), self.commit, name.split("/")[1]))
-                code = gate.run(["wsl.exe", "-d", DISTRIBUTION, "-u", "root", "-e", "bash", "-c", command], log, timeout=LIMITS[name])
-                text = read(log)
-                if code == 0:
-                    passed = [l.strip() for l in text.splitlines() if "tests passed" in l]
-                    return "pass", "; ".join(passed) or "passed"
-                failed = next((l[len("FAILED "):].strip() for l in text.splitlines() if l.startswith("FAILED ")), "")
-                if code == 1 and failed:
-                    return "fail", "%s: %s" % (failed, first_error(text) or "see the log")
-                return "env", "exit %d: %s" % (code, gate.last_line(text)[:200])
-            self.step(name, fn)
+            self.step(name, lambda log, name=name: self.wsl(checkout, name.split("/")[1] + apart, name, log))
+
+    def timing(self, log):
+        """The processor-time test of every Linux set asked, from the set's build; the caller has nothing else running. A set that
+        did not pass is not timed: its build folder may hold an earlier commit's program."""
+        asked = [n for n in icarus.LINUX_STEPS if n in self.steps]
+        built = [n for n in asked if self.result["checks"].get(n, {}).get("state") == "pass"]
+        if built:
+            state, detail = self.wsl('test "$(git rev-parse HEAD)" = %s' % self.commit,
+                                     "timing %s" % " ".join(n.split("/")[1] for n in built), icarus.TIMING_STEP, log)
+            if state != "pass":
+                return state, detail
+        if not built or built != asked:
+            return "not-run", "did not pass, so not timed: %s" % (", ".join(n for n in asked if n not in built) or "no Linux set asked")
+        return "pass", detail
 
     # harness/self ----------------------------------------------------------------------------------------------------
 
@@ -196,6 +216,7 @@ def main(argv=None):
         thread.start()
     for thread in beside:
         thread.join()
+    run.step(icarus.TIMING_STEP, run.timing)       # after both: nothing else of this run goes on beside it
     run.step(icarus.SELF_STEP, run.self_tests)
     run.result["complete"] = git("status", "--porcelain")[1] == "" and git("rev-parse", "HEAD")[1] == a.commit
     run.save()
