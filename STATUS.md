@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 13:38. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 13:45. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 65 of 170 (38%).
 
@@ -191,6 +191,7 @@ Nothing is blocked.
 | M-047 | closed | - | plan.py start moves nothing when the branch holds main and not the entry's commit | 0 | 14 | 23461fedb |
 | M-048 | closed | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 18 | 9227bb11a |
 | M-049 | closed | - | mend land writes back the mend state it read at its start, so a mend closed meanwhile reads open again | 0 | 31 | 9269a397f |
+| M-050 | open | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 0 | - |
 
 ## Decisions (282)
 
@@ -477,7 +478,7 @@ Nothing is blocked.
 - 2026-11-30 G7.5b: The text-layout and screen tests compare each file's digest with the one recorded from the old path at 0859005ee (reference bins of that commit), and log each file's counts (because the card: record the old path's glyph sequence as the reference before it goes)
 - 2026-11-30 R-009 follow-up (P-375): A spare target slot (kSpareTargetSlot) is kept for the next scene's hand-back and goes once kIdleSteps (600 game steps) of play go by with no key taking it, in play too, released after its frame's fence; keyed slots still go only at a load's wipe (TargetSweep::goes(key, used, swept), all four renderers) (because R-009's sweep kept a spare to the second wipe after it: the title's 24 sets (54 MB) through the whole first stage; a spare's key never comes back, and the next scene takes spares at its hand-back (about 1.8 s), so R-009's gain stays (same 26 sets made on the route, loads 316 ms, no frame over the slot at the release))
 
-## Checks changed during the run (216)
+## Checks changed during the run (219)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -695,6 +696,9 @@ Nothing is blocked.
 - 2026-11-30 M-048 tools/measure/measure.py: the single run takes --floor-ms: a step's or picture's time is worse only past its band AND more than that over the median (after two measures: the median of the two rises), so a rise under 0.1 ms now holds and joins the baseline; memory and late pictures keep the band alone; without the option nothing changed (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, section 10)
 - 2026-11-30 M-048 tools/gate/gate.py: measure/step/pc asks the pair for `median-times` with --floor-ms 0.1 and measure/step/tablet asks the measure for --floor-ms 0.1: a rise of a step's or picture's time under 0.1 ms now passes both, whatever its share of the band (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, sections 10 and 10.1)
 - 2026-11-30 M-048 tools/gate/tests/gate_line_test.py: the landing's own pair was expected with no --verdict and no --floor-ms; it is now expected with `median-times` and 0.1; a new test for the tablet's --floor-ms (allowed by the planner's order of 11-30 (the owner's speed bar for every time of a step or a picture in measure/step/pc and measure/step/tablet); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-050 tools/gate/pace.py: --again: a renderer whose first play has a FAIL row is played twice more (was once) and each row is judged on the median of the three (was the second play alone): a row that failed in one play of three passes where two others judged it and did not fail it, so fail then pass then pass, and fail on two different rows in two plays, now pass; fail, pass, fail now fails; a first play that passes is the only one, as before; row names, bars and quarantine unchanged (allowed by the owner's word of 11-30 and the planner's rule of 11-30 (pace/pc on the median of 3 with an early stop); docs/plan/04-GATE-AND-MAIN.md, section 9)
+- 2026-11-30 M-050 tools/gate/tests/pace_test.py: the run case expected a failing Vulkan played twice (three runs, three harness locks); it expects three plays (four runs, a fourth lock harness-vulkan-again2.lock); new cases for the median, a stutter in every play refused and in one play passed (allowed by the owner's word of 11-30 and the planner's rule of 11-30 (pace/pc on the median of 3 with an early stop); docs/plan/04-GATE-AND-MAIN.md, section 9)
+- 2026-11-30 M-050 tools/gate/pace.py: pace/pc counts as the system's, and refuses nothing for, up to two jumps and one doubled picture for each missed refresh of the system's in a window whose missed refreshes are all the system's (the PC's rows even pictures, jumps, loads and loads, no miss or jump); before, only the missed refreshes themselves were the system's; a window with a miss of the game's or with no miss is judged as before, and pace/tablet is as before (allowed by the owner's word in chat of 11-30, "Yes, add it", relayed by the coordinator, to: pace/pc refuses only on misses the check attributes to the game (a late submit or present), system-attributed misses reported, never refusing, a planted late frame of the game's still refused; docs/plan/04-GATE-AND-MAIN.md, section 9)
 
 ## Tool faults
 
