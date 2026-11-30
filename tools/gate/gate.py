@@ -4410,11 +4410,19 @@ def validate_lane(g, r, tour):
     return lane
 
 
+def paths_groups(args):
+    """--paths-groups as the plan line names them ("plain-unlit blended"), or "" for every group."""
+    return " ".join(n.strip() for n in (getattr(args, "paths_groups", "") or "").split(",") if n.strip())
+
+
 def paths_check(g, renderer, tour):
-    """paths/<renderer> (FRAME-MODEL 2.7.4, R3.2a): the 12 stops with `paths both`: every picture's two of the same game frame,
-    by the old path and by the new path of every switched group, equal (tools/gate/both_paths.py); the step hashes as recorded."""
+    """paths/<renderer> (FRAME-MODEL 2.7.4, R3.2a; the card's paths/both, a check for each renderer so the three play side by
+    side): the 12 stops with `paths both`: every picture's two of the same game frame, by the old path and by the new path of
+    the groups (--paths-groups, else every switched group), equal (tools/gate/both_paths.py); the step hashes as recorded."""
+    groups = paths_groups(g.args) or "every switched group"
+
     def judge(source, work, results):
-        return judged.hash_results(work, both_paths.pair_results(work, source.suite_dir, renderer, results, "every switched group"))
+        return judged.hash_results(work, both_paths.pair_results(work, source.suite_dir, renderer, results, groups))
     return harness(g, tour, renderer, "paths", judge=judge)
 
 
@@ -5314,7 +5322,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             lanes += [validate_lane(g, r, vtour) for r in RENDERERS]
         if level != "quick" and getattr(args, "paths_both", False):
             # Both paths of the switched steps (R3.2a): only for a change of switched code (scope.SWITCHED_CODE).
-            ptour = gate_tour.write(g.work / "tour-paths", QUICK_STOPS, paths="both")
+            ptour = gate_tour.write(g.work / "tour-paths", QUICK_STOPS, paths=("both " + paths_groups(args)).strip())
             step_hash.with_hash(ptour.parent)
             lanes += [paths_lane(g, r, ptour) for r in RENDERERS]
         if level in MEASURE_LEVELS and any(getattr(l, "part", "") == "tablet" for l in lanes):
@@ -5515,6 +5523,9 @@ def parser(land=False):
     p.add_argument("--paks", default=os.environ.get("NEBULA_GATE_PAKS", ""),
                    help="the other discs' game.paks, DISC=path joined by the path separator: the tests with a \"disc\"; "
                         "by default found by key like the US data")
+    p.add_argument("--paths-groups", default="",
+                   help="paths/*: the switched groups on the new path, comma-separated (Game/Render/RenderPath.hpp's names: "
+                        "a group landing's own group, so a difference names it); by default every group")
     p.add_argument("--work", default=os.environ.get("NEBULA_GATE_WORK", "D:/NebulaWork/build/gate-runs"))
     p.add_argument("--discs", default=os.environ.get("NEBULA_GATE_DISCS", "D:/NebulaWork/discs"),
                    help="a folder of disc images named by disc (RMGE01.wbfs, RMGP01.rvz, RMGJ01.rvz): the collision proof")
