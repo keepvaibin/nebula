@@ -43,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 05:07 | G7.5 | Landing 5a: P-237's last parts, the shared helpers bounded and checked | 1d5e43ba4 | 922fa425f |
 | 2026-11-30 05:07 | G6.4 | Checked sound data and handles (P-224, P-227, P-228) | 2757921f8 | be8987071 |
 | 2026-11-30 02:33 | G6.3 | Sound lookups by map (P-223) | 2b387a2eb | fd3609b82 |
 | 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
@@ -52,7 +53,6 @@ In work now:
 | 2026-11-29 20:17 | G10.14 | The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load | 43e33ed6d | 34e29eb8a |
 | 2026-11-29 17:39 | G10.12 | 120 Hz on Android: the game and the touch controls in one layer, fewer jumps | ea01c0331 | da9f85af3 |
 | 2026-11-29 10:32 | G10.11 | The GPU's cost on the tablet cut: the scene's depth stored only where a later pass reads it | 61d7e2f02 | 3f9816134 |
-| 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
 
 ## Repairs
 
