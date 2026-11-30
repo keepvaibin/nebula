@@ -2,6 +2,7 @@
 
 
 #include "Game/System/GameAssets.hpp"
+#include <cstddef>
 
 // A movie file as the importer cooks it (crates/nebula-import/src/cook/thp.rs), host order.
 struct MovieFileHeader {
@@ -15,8 +16,15 @@ struct MovieFileHeader {
     u32 mAudioTracks;
     // The picture's shape as shown, width / height (its pixels need not be square).
     f32 mDisplayAspect;
-    u8 mReserved[0x1C];
+    u32 mCodec;   // 0 JPEG, 1 AV1 (the host's decoder, render/movie_playback.h)
+    u32 mColour;  // the AV1 picture's range (movie_cook.rs)
+    u32 mFlags;   // a mod's movie (LumaMovie.cpp): 1 loops, 2 may be skipped
+    // The sound's rate in Hz (thp.rs AUDIO_RATE_AT); 0 with no sound.
+    u32 mAudioRate;
+    u8 mReserved[0x0C];
 };
+
+static_assert(sizeof(MovieFileHeader) == 0x40 && offsetof(MovieFileHeader, mAudioRate) == 0x30, "NMOV's header (thp.rs)");
 
 struct MovieFrameHeader {
     u32 mNextFrameSize;
@@ -62,7 +70,8 @@ public:
         return mHeader.mDisplayAspect;
     }
     s32 getTotalFrame() const;
-    void setVolume(s32, s32);
+    // The sound's gain (linear, 0 to 1), reached over `milliseconds`.
+    void setGain(f32 gain, s32 milliseconds);
     void setUnpauseFrameFlag();
 
 private:

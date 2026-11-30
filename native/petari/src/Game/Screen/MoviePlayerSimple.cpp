@@ -134,8 +134,10 @@ s32 MoviePlayerSimple::getTotalFrame() const {
     return mStream->getTotalFrame();
 }
 
-void MoviePlayerSimple::setVolume(f32 volume, s32 time) {
-    mStream->setVolume(volume * 127.0f, time);
+// The game's movie volume (0 to 1, MoviePlayingInfo::mVolume) was made for the console player's law, a gain of its
+// square; the sound's gain goes to the mixer as that, unstepped, reached over `milliseconds`.
+void MoviePlayerSimple::setVolume(f32 volume, s32 milliseconds) {
+    mStream->setGain(volume * volume, milliseconds);
 }
 
 // Before the nerve feeds this frame's sound: the host fades the sound back in after the hold.

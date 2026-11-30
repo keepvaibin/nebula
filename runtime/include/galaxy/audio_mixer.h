@@ -11,7 +11,7 @@
 // and the inverted right join at the output, as made; on speakers of their own (set_layout, speaker_law.h) every note
 // with a rear amount is placed by the panner's law, the surround buses are the rear with no delay, and the panner's rear
 // effect sends feed two rear echo lines unmatrixed. Volume categories (music, voices, effects, ambience, cutscenes) scale each voice. The
-// movie player's sound (movie_audio.h) joins each frame at 32 kHz through a 128-tap windowed sinc.
+// movie player's sound (movie_audio.h) joins each frame from its own rate through a 128-tap windowed sinc.
 #pragma once
 
 #include <array>
@@ -74,7 +74,7 @@ private:
 class AudioMixer {
 public:
     static constexpr std::uint32_t kSubframesPerSecond = 400u;
-    // The rate the sound data's filters, effect delays and movie streams were made at.
+    // The rate the sound data's waves, filters and effect delays were made at.
     static constexpr std::uint32_t kAuthoredRate = 32000u;
     static constexpr std::uint32_t kAuthoredTickSamples = kAuthoredRate / kSubframesPerSecond;
 
@@ -110,6 +110,10 @@ public:
 private:
     static constexpr std::size_t kMaxSubframe = 512u;  // output samples of one subframe at 192 kHz, rounded up
     static constexpr std::uint32_t kVoiceTaps = 16u;
+    // The movie's interpolation (stream_kernel_).
+    static constexpr std::uint32_t kStreamTaps = 128u;
+    static constexpr double kStreamBeta = 7.0;
+    static constexpr std::uint32_t kStreamPhases = 512u;
     // At most 16 source samples per 32 kHz sample, the history before them and the last taps' reach.
     static constexpr std::uint32_t kMaxSourceSpan = 1280u;
     static constexpr std::uint32_t kMaxSourceSamples = kVoiceTaps + kMaxSourceSpan + kVoiceTaps;
@@ -201,7 +205,9 @@ private:
     std::uint32_t rate_;
     double authored_ratio_;  // output samples per 32 kHz sample
     std::array<InterpolationKernel, 4> voice_kernels_;
+    // The movie's: cut off at the lower of its Nyquist and the output's (stream_cutoff_ of the input's).
     InterpolationKernel stream_kernel_;
+    double stream_cutoff_ = 1.0;
 
     NebulaVoice* voices_{};
     std::uint32_t voice_count_{};
@@ -226,8 +232,11 @@ private:
     bool placed_ = false;
     bool rear_ = false;
 
-    // The movie player's sound and its last 32 kHz samples, interleaved (left, right).
+    // The movie player's sound, the rate it plays at, and its last samples, interleaved (left, right).
     MovieAudio movie_;
+    std::uint32_t stream_rate_{};
+    // The part of a movie sample a frame's subframes made beyond its whole ones, in 1/kSubframesPerSecond of a sample.
+    std::uint64_t stream_carry_{};
     std::vector<float> stream_history_;
     std::vector<float> stream_input_;  // a frame's history then its new samples; kept for its capacity
     bool stream_running_{};

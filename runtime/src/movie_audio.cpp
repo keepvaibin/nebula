@@ -1,31 +1,22 @@
 #include "galaxy/movie_audio.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 
 namespace galaxy::audio {
-namespace {
 
-// The player's volume curve: the square of volume / 127, as a 15-bit fraction.
-[[nodiscard]] float volume_gain(float volume) noexcept {
-    const int step = std::clamp(static_cast<int>(volume), 0, 127);
-    return std::round(32768.0f * static_cast<float>(step * step) / (127.0f * 127.0f)) / 32768.0f;
-}
-
-}  // namespace
-
-void MovieAudio::open(bool mono) {
+void MovieAudio::open(bool mono, std::uint32_t rate) {
     std::lock_guard<std::mutex> lock(mutex_);
     open_ = true;
     mono_ = mono;
+    rate_ = std::clamp(rate, kLowestRate, kHighestRate);
     queue_.clear();
     started_ = false;
     ends_.clear();
     made_ = 0;
     unplayed_ = 0u;
     heard_ = 0;
-    volume_ = target_ = 127.0f;
+    gain_ = target_ = 1.0f;
     ramp_ = 0;
     resuming_ = false;
     fade_ = 1.0f;
@@ -35,6 +26,7 @@ void MovieAudio::open(bool mono) {
 void MovieAudio::close() {
     std::lock_guard<std::mutex> lock(mutex_);
     open_ = false;
+    rate_ = 0u;
     queue_.clear();
     started_ = false;
     ends_.clear();
@@ -51,21 +43,27 @@ void MovieAudio::reset() {
     made_ = 0;
     unplayed_ = 0u;
     heard_ = 0;
-    volume_ = target_;
+    gain_ = target_;
     ramp_ = 0;
 }
 
-void MovieAudio::set_volume(std::int32_t volume, std::int32_t milliseconds) {
+void MovieAudio::set_gain(float gain, std::int32_t milliseconds) {
     std::lock_guard<std::mutex> lock(mutex_);
-    target_ = static_cast<float>(std::clamp(volume, 0, 127));
+    target_ = gain > 0.0f ? std::min(gain, 1.0f) : 0.0f;  // NaN is silence
     milliseconds = std::clamp(milliseconds, 0, 60000);
-    if (milliseconds > 0) {
-        ramp_ = 32 * milliseconds;
-        step_ = (target_ - volume_) / static_cast<float>(ramp_);
+    // The ramp's samples at the movie's rate; with none open the gain is set at once (an open sets it to 1 anyway).
+    ramp_ = static_cast<std::int32_t>(static_cast<std::int64_t>(rate_) * milliseconds / 1000);
+    if (ramp_ > 0) {
+        step_ = (target_ - gain_) / static_cast<float>(ramp_);
     } else {
         ramp_ = 0;
-        volume_ = target_;
+        gain_ = target_;
     }
+}
+
+std::uint32_t MovieAudio::rate() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return rate_;
 }
 
 void MovieAudio::resume() {
@@ -96,9 +94,9 @@ bool MovieAudio::push(const std::uint8_t* record, std::size_t size) {
     return true;
 }
 
-void MovieAudio::set_unplayed(std::size_t samples) {
+void MovieAudio::set_unplayed(std::uint64_t frames, std::uint32_t output_rate) {
     std::lock_guard<std::mutex> lock(mutex_);
-    unplayed_ = samples;
+    unplayed_ = output_rate != 0u ? static_cast<std::size_t>(frames * rate_ / output_rate) : 0u;
 }
 
 double MovieAudio::position() {
@@ -127,14 +125,9 @@ std::size_t MovieAudio::room() const {
     return queue_.size() < kQueueFrames ? kQueueFrames - queue_.size() : 0u;
 }
 
-bool MovieAudio::active() const {
+void MovieAudio::pull(float* out, std::size_t count, std::uint32_t rate) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return open_;
-}
-
-void MovieAudio::pull(float* out, std::size_t count) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!open_) {
+    if (!open_ || rate != rate_) {
         return;
     }
     const std::int64_t base = made_;
@@ -142,7 +135,7 @@ void MovieAudio::pull(float* out, std::size_t count) {
     if (resuming_) {
         resuming_ = false;
         fade_ = 0.0f;
-        fade_step_ = 1.0f / 160.0f;
+        fade_step_ = 200.0f / static_cast<float>(rate_);  // 5 ms
         if (queue_.size() < 3u) {
             return;
         }
@@ -161,20 +154,20 @@ void MovieAudio::pull(float* out, std::size_t count) {
         for (std::size_t i = 0; i < n; ++i) {
             if (ramp_ != 0) {
                 --ramp_;
-                volume_ += step_;
+                gain_ += step_;
             } else {
-                volume_ = target_;
+                gain_ = target_;
             }
-            float volume = volume_;
+            float level = gain_;
             if (fade_ < 1.0f) {
-                volume = volume_ * fade_;
+                level = gain_ * fade_ * fade_;
                 fade_ += fade_step_;
                 if (fade_ >= 1.0f) {
                     fade_ = 1.0f;
                     fade_step_ = 0.0f;
                 }
             }
-            const float gain = volume_gain(volume) / 32768.0f;
+            const float gain = level / 32768.0f;
             float left = frame.samples[frame.read] * gain;
             float right = frame.samples[frame.read + 1u] * gain;
             if (mono_) {
