@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 13:27. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 13:38. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 65 of 170 (38%).
 
@@ -8,6 +8,7 @@ Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy 
 
 In work now:
 - R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
+- G6.6 Movie sound rate and volume (P-271, P-219's movie half) (agent 2)
 
 ## Packages
 
@@ -191,7 +192,7 @@ Nothing is blocked.
 | M-048 | closed | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 18 | 9227bb11a |
 | M-049 | closed | - | mend land writes back the mend state it read at its start, so a mend closed meanwhile reads open again | 0 | 31 | 9269a397f |
 
-## Decisions (273)
+## Decisions (282)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -466,6 +467,15 @@ Nothing is blocked.
 - 2026-11-30 G6.5: Blocks of 2048 samples a channel, ceil(rate / 2048) + 1 of them (4 to 32: about a second ahead); a play ring of 16384 samples the voices loop over; a block still read when the play is within 4096 samples of the samples copied is late; when every block waits for a late read, the places after play silence too, each block's worth counted late (because a second ahead at every rate; the guard is far more than a tick's play at any pitch or tape rate, and a play that could pass the ring would play old samples)
 - 2026-11-30 G6.5: A block whose read failed plays as silence and is counted apart from late ones; the game thread logs each rise of either count (audio: stream blocks played as silence) (because never a crash (the planner); a run shows the counts, and the tour and the cold-store test read the line)
 - 2026-11-30 G6.5: The host's reader is ended without reading what still waits; --diagnostics file-reads names a read ahead without a frame (it is done when the reader gets to it) and traces the shared map too (because at the process's end the game's memory may be gone; the frame lines stay comparable between runs; the cold-store test needs every map of a stream seen)
+- 2026-11-30 G7.5b: NMSG version 3 holds runs only: a 64-byte header, 24-byte message records naming their runs and plain text, no text array; the store version goes to 51 (because the card deletes version 1 whole; a record that names its runs needs no second index, and attach checks every array once)
+- 2026-11-30 G7.5b: The cook keeps the disc's text in memory (Nmsg::text, the mod merge's shape) and from_nmsg writes it again from a file's runs; runs_agree goes, the proof tools' reads_agree compares the runs written in the disc's form with the disc and each tag's string with its parameters (because the card keeps message_merge.rs's shape (mods are out, P-320) and names reads_agree as the check)
+- 2026-11-30 G7.5b: A text box holds runs only: a room (GetTextRoom, GrowTextRoom; 0 takes no text) replaces mTextBuf, a layout's own text is plain and the layout cook refuses a 0x1A in it (because every reader of the buffer moved to the runs; a layout's text is set once as characters, and the refusal turns a disc that broke that into a cook error, not a silent change)
+- 2026-11-30 G7.5b: A string argument is a tag whose record names the argument's runs (MessageTagString_Runs, TextRuns::mArgRuns), copied by TextRunBuffer::setArgument and drawn nested (because the 4-byte token of version 1 goes; an argument is a text with its own tags, so it stays runs)
+- 2026-11-30 G7.5b: Nebula's talk is built as runs (its pages and a page tag) and fitted page by page; {player} writes the player's name as characters; a mod's words are kept as runs (NebulaMods) (because no text of version 1 is left to carry them; the name as characters reads as the game's own name tag did on the first page)
+- 2026-11-30 G7.5b: The writer prints and measures runs only; a plain string goes through a one-run view (PlainRuns, PlainText); the mod draw text keeps code points (LumaDraw sText is char32_t) (because one walk of text in the writer; a view allocates nothing)
+- 2026-11-30 G7.5b: The number font tag's 255-byte cut goes with addNumberFontTag: a number font tag holds its whole text (formatted_name_tests checks 200 figures) (because the cut was the in-text length byte's; a record has no such limit (P-237's bound now holds by construction))
+- 2026-11-30 G7.5b: The text-layout and screen tests compare each file's digest with the one recorded from the old path at 0859005ee (reference bins of that commit), and log each file's counts (because the card: record the old path's glyph sequence as the reference before it goes)
+- 2026-11-30 R-009 follow-up (P-375): A spare target slot (kSpareTargetSlot) is kept for the next scene's hand-back and goes once kIdleSteps (600 game steps) of play go by with no key taking it, in play too, released after its frame's fence; keyed slots still go only at a load's wipe (TargetSweep::goes(key, used, swept), all four renderers) (because R-009's sweep kept a spare to the second wipe after it: the title's 24 sets (54 MB) through the whole first stage; a spare's key never comes back, and the next scene takes spares at its hand-back (about 1.8 s), so R-009's gain stays (same 26 sets made on the route, loads 316 ms, no frame over the slot at the release))
 
 ## Checks changed during the run (216)
 
