@@ -7,6 +7,7 @@ Steps landed: 61 of 167 (37%).
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- G6.4 Checked sound data and handles (P-224, P-227, P-228) (agent 1)
 - G7.5 Landing 5: version 1 and the in-text format deleted (agent 2)
 
 ## Packages
