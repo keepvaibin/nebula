@@ -469,6 +469,11 @@ bool RendererD3D11::begin_target_pass(std::uint64_t key, std::uint32_t width, st
         slot.map = map;
         slot.width = width;
         slot.height = height;
+        if (::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {  // where target sets are made: under a load's wipe or in play
+            std::fprintf(stderr, "[target-slots] set made %ux%u %s, %llu game steps after the wipe, %zu slots\n", width, height,
+                         target_sweep_.covered() ? "under the wipe" : "uncovered",
+                         static_cast<unsigned long long>(target_sweep_.steps_since_wipe()), target_slots_.size());
+        }
     }
     slot.used = idle_clock();
     target_key_ = key;
@@ -501,17 +506,23 @@ void RendererD3D11::retire_target_slot(TargetSlot& slot) {
 }
 
 // The keys target_sweep_ lets go give back their targets (their pictures stay).
-void RendererD3D11::sweep_target_slots() {
+void RendererD3D11::sweep_target_slots(bool swept) {
     if (target_slots_.empty()) {
         return;
     }
+    unsigned released = 0u;
     for (auto it = target_slots_.begin(); it != target_slots_.end();) {
-        if (target_sweep_.goes(it->second.used) && !(target_pass_active_ && it->first == target_key_)) {
+        if (target_sweep_.goes(it->first, it->second.used, swept) && !(target_pass_active_ && it->first == target_key_)) {
             retire_target_slot(it->second);
             it = target_slots_.erase(it);
+            ++released;
         } else {
             ++it;
         }
+    }
+    if (released != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {
+        std::fprintf(stderr, "[target-slots] %u sets released %s, %zu left\n", released, swept ? "at the wipe" : "in play",
+                     target_slots_.size());
     }
 }
 
