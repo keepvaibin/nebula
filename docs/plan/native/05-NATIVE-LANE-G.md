@@ -1596,7 +1596,7 @@ Common to the package (the owner, file 08 5.H.5): sound as made; no step is clai
   - P-286, no device: with no endpoint the game's sound is ticked by 10 ms waits, not a clock (`:346-356`); it is paced by the host's clock.
   - P-286, scratch: `run_fir` copies reach plus count samples into a fixed 1024-float array with no check (`audio_mixer.cpp:75-93`); the scratch is sized from the largest kernel at `set_rate` (the comment's 31 taps enforced).
   - P-286, loops: a voice whose loop wraps eight times in one read is silenced and ended with no note (`:479-486`); a short loop is rendered whole, or its end noted in the loss report.
-- **Where.** `platform/sdl/audio_device_sdl.cpp:54-62`; `runtime/src/audio_device_wasapi.cpp`; `runtime/src/audio_mixer.cpp:75-93`, `:479-486`.
+- **Where.** `platform/sdl/audio_device_sdl.cpp:54-62`; `runtime/src/audio_device_wasapi.cpp`; `runtime/src/audio_mixer.cpp:75-93`, `:479-486`; done there and in `runtime/include/galaxy/audio_pacing.h` (the clock, the fill and the pieces, tested on their own), `runtime/src/native_audio.cpp` (the no-device clock, the output's note), `platform/apple/audio_device_apple.mm` and `native/host/host_main.cpp` (the note said by the host's report).
 - **Rows.** P-037, P-071, P-072, P-286: each whole.
 - **Needs first.** Nothing in the skeleton. It follows G6.7, and both change the device files; G6.7 now stands at order 36 and this step at order 141, so the device files are read as G6.7 leaves them (its device layer reports the speakers the device has and takes the layout asked for; the lines cited below are as cited at 241395b49).
 - **Old path.** None named.
