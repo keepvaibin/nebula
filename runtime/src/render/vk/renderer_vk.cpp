@@ -1057,7 +1057,8 @@ bool RendererVk::create_swapchain() {
     // absolute time, each picture asks the refresh it was drawn for (G2.3.2).
     VkPresentStageFlagsEXT timing_stage = 0;
     bool at_time = false;
-    if (!fsr && context.present_timing()) {
+    // Not after this run refused its reports (G10.14c, present_reports.h): display timing or none takes over.
+    if (!fsr && context.present_timing() && !present_timing_refused_) {
         VkPhysicalDeviceSurfaceInfo2KHR surface_info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
         surface_info.surface = surface_;
         VkPresentTimingSurfaceCapabilitiesEXT timing_caps{VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
@@ -1136,6 +1137,7 @@ bool RendererVk::create_swapchain() {
     swapchain_.shortest_s = 0.0;
     swapchain_.timing_properties_counter = ~std::uint64_t{0};
     swapchain_.timing_outstanding = 0u;
+    present_check_.reset();
     if (swapchain_.ids2) {
         // The results' queue, and the time domain that is the runtime's own clock.
         (void)vkSetSwapchainPresentTimingQueueSizeEXT(device, handle, 32u);
@@ -2691,6 +2693,7 @@ void RendererVk::present_swapchain_image() {
     if (timed_present) {
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
             ++swapchain_.timing_outstanding;
+            present_check_.presented(this_present_id, galaxy::qpc_to_ns(present_call));
         }
     }
     if (swapchain_.timed && swapchain_.timing_outstanding != 0u) {
@@ -2738,6 +2741,7 @@ bool RendererVk::calibrate_present_clock() {
     }
     swapchain_.calibration_local = times[0];
     swapchain_.calibration_qpc = static_cast<std::int64_t>(times[1]);
+    present_check_.calibrated(static_cast<std::int64_t>(times[0]), galaxy::qpc_to_ns(swapchain_.calibration_qpc));
     return true;
 #endif
 }
@@ -2834,6 +2838,7 @@ void RendererVk::report_present_times() {
     if (vkGetPastPresentationTimingEXT(device, &info, &properties) < VK_SUCCESS) {
         return;
     }
+    const std::int64_t read_ns = galaxy::qpc_to_ns(galaxy::qpc_now());
     if (properties.timingPropertiesCounter != swapchain_.timing_properties_counter) {
         VkSwapchainTimingPropertiesEXT timing{VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
         std::uint64_t counter = 0;
@@ -2870,12 +2875,30 @@ void RendererVk::report_present_times() {
                 shown = swapchain_.calibration_qpc +
                         std::llround(since_ns * static_cast<double>(galaxy::qpc_frequency()) / 1e9);
             }
+            present_check_.reported(r.presentId, galaxy::qpc_to_ns(shown), read_ns);
             galaxy::pacing::displayed(r.presentId, shown, swapchain_.refresh_qpc);
             host_window::note_present_shown(shown, true);  // Linux's display clock (I-005)
             refresh_answer_.shown(r.presentId, shown);     // the presents' proof (G2.3.5 point 7)
             display_model_.displayed(r.presentId, shown, swapchain_.refresh_qpc);  // 0 under a variable refresh
         }
     }
+    present_check_.tick(read_ns);
+    if (present_check_.refused()) {
+        refuse_present_timing();
+    }
+}
+
+// Present timing's reports refused (G10.14c): the swap chain is made again without it, paced by display timing where
+// the device has it, else by present wait or the frame fences; once a run.
+void RendererVk::refuse_present_timing() {
+    if (present_timing_refused_) {
+        return;
+    }
+    present_timing_refused_ = true;
+    swapchain_dirty_ = true;
+    const DisplayReports next = choose_display_reports(false, vk::Context::get().display_timing(), true);
+    std::fprintf(stderr, "[vulkan] present timing refused after %u reports: %s; display reports from the next swap chain: %s\n",
+                 present_check_.reports(), present_check_.why(), display_reports_name(next));
 }
 
 // The past presentation times (VK_GOOGLE_display_timing): whether each frame was shown by the slot it asked for, and
