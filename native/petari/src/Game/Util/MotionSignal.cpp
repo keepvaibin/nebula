@@ -45,6 +45,9 @@ namespace {
             const u32 room = index + 1 > sEffectRoom * 2 ? index + 1 : sEffectRoom * 2;
             const NebulaHostServices* pHost = nebula_host();
             auto* pNames = static_cast< u32* >(pHost->heap_realloc(pHost->user, sEffectNames, room * sizeof(u32)));
+            if (pNames == nullptr) {
+                NEBULA_PANIC("MotionSignal: no memory for the names of %u effects", static_cast< unsigned >(room));
+            }
             memset(pNames + sEffectRoom, 0, (room - sEffectRoom) * sizeof(u32));
             sEffectNames = pNames; sEffectRoom = room;
         }
