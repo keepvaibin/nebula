@@ -199,6 +199,7 @@ fn an_ivf_movie_round_trips_to_nmov() {
     assert_eq!(&b[..4], b"NMOV");
     assert_eq!((word(b, 4), f32::from_bits(word(b, 8)), word(b, 20), word(b, 24), word(b, 28)), (3, 30.0, 64, 48, 0));
     assert_eq!((word(b, 0x24), word(b, 0x28), word(b, 0x2C)), (1, 1, 2), "AV1, BT.709 limited, may be skipped");
+    assert_eq!(word(b, crate::cook::thp::AUDIO_RATE_AT), 0, "no sound, no rate");
     assert_eq!(f32::from_bits(word(b, 32)), 64.0 / 48.0);
     let frames = frames_of(b);
     let delimiter = obu(2, &[]);
@@ -229,6 +230,7 @@ fn a_webm_movie_round_trips_with_its_sound_and_subtitles() {
     assert_eq!(places, [&Made::Own(".nmov"), &Made::Own(".subs"), &Made::Game("MovieData/PrologueA.thp".into()), &Made::Game("MovieData/PrologueA.subs".into())]);
     let b = &made[0].1;
     assert_eq!((word(b, 4), f32::from_bits(word(b, 8)), word(b, 28), word(b, 0x2C)), (4, 25.0, 1, 1));
+    assert_eq!(word(b, crate::cook::thp::AUDIO_RATE_AT), 32_000, "the sound's rate");
     let frames = frames_of(b);
     assert_eq!(frames[0].0, [s.clone(), blocks[0].clone()].concat(), "the sequence header first in frame 0");
     for i in 1..4 {
