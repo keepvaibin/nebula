@@ -192,7 +192,7 @@ Nothing is blocked.
 | M-048 | closed | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 18 | 9227bb11a |
 | M-049 | closed | - | mend land writes back the mend state it read at its start, so a mend closed meanwhile reads open again | 0 | 31 | 9269a397f |
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
-| M-051 | open | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | - |
+| M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 
 ## Decisions (282)
 
