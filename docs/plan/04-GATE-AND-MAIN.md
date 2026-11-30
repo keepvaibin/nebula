@@ -978,9 +978,20 @@ that did not pass stops the lane's task on Icarus. A plan with the group `build`
 (`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs); after both, with nothing else running there,
 `linux/timing` (mend M-037): `galaxy_work_cpu_tests`, which judges a thread's processor time against the clock, from each of the
 three sets' builds (the sets' own unit runs leave it out; beside the Windows build WSL read 38.69 ms for 30 ms of work). A set
-that did not pass is not timed (`not-run`). Then harness/self alone (the gate's own list and
-function). A plan with the tools' self-tests and no build: harness/self alone. A plan of documents: nothing. The commit reaches Icarus
+that did not pass is not timed (`not-run`). Then, where the landing takes the check (a full plan, or the group `tools`) or the
+changed files are not known, harness/self alone (the gate's own list and function). A plan with the tools' self-tests and no build:
+harness/self alone. A plan of documents: nothing. The commit reaches Icarus
 by `git push` to the bare mirror there, to the lane's own ref `from-pc/icarus` (no branch of GitHub's is touched).
+
+**A landing that does not take harness/self does not wait for it (mend M-043, 11-30; about 7 minutes a step's landing).** In its
+place run only the self-tests that read a changed file outside `tools/` (`SELF_SEES` in `tools/gate/icarus.py`: the game's and the
+runtime's sources, the store's version, installers, workflows, the test lists, the manual and the cards; `plan_refs_test.py` looks
+for every file and line the cards name), each as a step `seen/<script>` judged as harness/self is (failed twice, the second time
+alone: the batch fails with `KIND fail icarus/seen/<script>`). Such a run is no proof of harness/self: a landing or a repair that
+asks for the check gets it run whole. A new self-test that reads a file outside `tools/` adds its row. The table leaves out, on
+purpose, the plan's tables a step's landing writes (`ledger.tsv`, `steps.tsv`, `decisions.tsv`, the strictness log; the step tool
+and the gate read them at every landing), the files the code checks read (`repo/code`) and a file a test only copies: a fault there
+that only a self-test sees shows at the next landing that takes the check.
 
 **What follows.**
 
