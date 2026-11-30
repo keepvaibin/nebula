@@ -180,7 +180,7 @@ Nothing is blocked.
 | M-032 | closed | - | the long run waits for measure.lock, can be held, and its soak stands aside for a landing's pace/pc (sheet M-030) | 0 | 0 | e2154fcf0 |
 | M-033 | closed | - | fewer tests per landing: suites by changed paths, long run at night only, A/B 3 a side, Icarus beside the gate (sheet M-032) | 0 | 0 | 48ca62b043914bd2d1b4d110f195cae8d3d14513 |
 | M-037 | closed | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 40 | fcd0f19ff |
-| M-038 | open | - | a change of the text table picks its checks, with the Icarus self-test rule M-043 | 0 | 11 | - |
+| M-038 | closed | - | a change of the text table picks its checks, with the Icarus self-test rule M-043 | 0 | 11 | 9a3249be3 |
 
 ## Decisions (257)
 
