@@ -8,10 +8,12 @@
 #include "galaxy/render/pace_fault.h"
 #include "galaxy/render/present_clock.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -178,15 +180,24 @@ bool still_cases() {
         lines.clear();
         galaxy::pacing::reset_for_test([](const std::string& text) { lines.push_back(text); });
         const std::int64_t f = galaxy::qpc_frequency();
-        const std::int64_t base = galaxy::qpc_now() - 20 * f;
-        const auto moment = [&](int i) { return base + static_cast<std::int64_t>(std::llround(i * static_cast<double>(f) / 60.0)); };
+        // A picture's call is stamped by the real clock as it is presented, so its shown time must lie in the past for the
+        // call to come after its refresh was due (the game's miss), and above 0: a negative shown time is a picture that
+        // never reached the display. A fresh WSL machine's clock starts at 0 (Icarus: 10 s when the tests began), so only
+        // the two seconds around the late picture are drawn, shown 5 to 3 s ago; the steps run on from now.
+        while (galaxy::qpc_now() < 6 * f) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        const std::int64_t now = galaxy::qpc_now();
+        const auto moment = [&](int i) { return now + static_cast<std::int64_t>(std::llround(i * static_cast<double>(f) / 60.0)); };
+        const auto shown = [&](int i) { return now - 3 * f + static_cast<std::int64_t>(std::llround((i - 360) * static_cast<double>(f) / 60.0)); };
         for (int i = 0; i <= 601; ++i) {
             galaxy::pacing::step(moment(i));
+            if (i < 240 || i > 360) continue;
             // Picture 300 on, shown a refresh later than asked; its call after its refresh was due (the game's miss).
             galaxy::pacing::describe(moment(i + 1000), moment(i), moment(i), false);
             if (told) galaxy::pacing::shows_still_run(5);
             galaxy::pacing::presented(static_cast<std::uint64_t>(i + 1));
-            galaxy::pacing::displayed(static_cast<std::uint64_t>(i + 1), moment(i + (i >= 300 ? 1 : 0)) - 30 * f, f / 60);
+            galaxy::pacing::displayed(static_cast<std::uint64_t>(i + 1), shown(i + (i >= 300 ? 1 : 0)), f / 60);
         }
         const std::string l = lines.empty() ? std::string{} : lines.front();
         const auto value = [&l](const char* key) {
