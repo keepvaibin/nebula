@@ -13,12 +13,17 @@
       on each renderer, or on an Android device,
       then digests the runs. With --apk and --pak the device's run installs the test app with the pak inside the device's
       lock and removes it after, as measure.py's tablet run does. --diagnostics: the game's --diagnostics for every run
-      (`pace-fault`: the render thread sleeps four refreshes once every 2 s, the planted stutter the checks must refuse). --again: a
-      renderer whose run has a FAIL row is played once more and the second run decides (the first stays in WORK/first).
+      (`pace-fault`: the render thread sleeps four refreshes once every 2 s, the planted stutter the checks must refuse). --again:
+      the median of three plays, with an early stop (the owner's yes of 11-30 to the planner's rule): a renderer whose first run
+      has no FAIL row is done; one with a FAIL row is played twice more and each row takes the median of the three (median_run:
+      a row fails that failed in two plays, or that failed in one with fewer than two plays that judged it and did not fail it).
+      A play that was not played or wrote no run leaves the renderer without a run (not judged), unless two plays fail one row.
+      The three plays stay in WORK/first, WORK/second and WORK/third.
       A device run also writes the game's timeline (--diagnostics timeline: its step moments) and takes the platform's records
       of the frames (tools/gate/frametimeline.py: Perfetto's FrameTimeline trace, SurfaceFlinger's --latency history).
   pace.py digest WORK [--history FILE] [--method ...] [--start ...] [--trace-processor PATH] [--baseline FILE]
-      Reads every run under WORK (not WORK/first), writes WORK/pace.json and prints the table. A device run's capture is read
+      Reads every run under WORK (a renderer's three plays as one run, the median of each row), writes WORK/pace.json and prints
+      the table. A device run's capture is read
       to its frametimeline.json (--method, --start: frametimeline.py; the trace by --trace-processor or NEBULA_TRACE_PROCESSOR)
       and gives its rows: refreshes from a frame's start to its scan-out, the misses by cause (a miss of no named cause, Unknown,
       fails above 0.05% of the frames), the game's own split of its late presents beside them, the GPU's composition; with
@@ -42,6 +47,10 @@ value, its target and pass, FAIL, recorded, or not measured (and why). The bars 
     system's (pacing.h Summary::missed_system): reported beside, not refused.
   - bar 2, "jumps": no two pictures shown one after the other whose (display moment - content moment) differ by more than
     1 ms, except across a seam (a closed wipe, a new swap chain, another refresh period: pacing.h Picture::seam).
+  - the system's share (the PC; the owner's yes of 11-30: only what the check attributes to the game refuses): the game
+    attributes missed refreshes alone, so in a window whose missed refreshes are all the system's, up to two jumps and one
+    doubled picture for each of them are the system's too (system_share): bars 1 and 2 and the loads' jumps count without
+    them and say them. A window with a miss of the game's, or with no miss, gives the system nothing.
   - the display lead in play (brief AD: a lead change in play is itself a jump; read from the game's `[display-lead] a->b refreshes`
     lines after frame 0, those between the wipe closing and the scene ready being a load's): one lead change in a run, up or
     down, is filed "lead moved" and refuses nothing (M-012: a line without a covered flag cannot tell a step down under a closed
@@ -68,7 +77,8 @@ when a renderer was not played because the machine stayed busy and no run that w
 
 The gate's two checks (tools/gate/gate.py):
   pace/pc      every landing that builds the game: tests/pace/gate.json (the test match cut to about 30 s of play) on
-               Direct3D 12 and Vulkan, --again, the loads a report that refuses a gross break against the gate's pace-history.tsv; a FAIL row refuses.
+               Direct3D 12 and Vulkan, --again (the median of three plays where the first fails), the loads a report that refuses
+               a gross break against the gate's pace-history.tsv; a FAIL row refuses.
   pace/tablet  an extra check by name (docs/plan/native/step-checks.tsv): tests/pace/tablet.json (rate-60, rate-120) on the
                tablet, under the tablet's lock and the measurement lock. Until tests/pace/tablet-base.json is stored (G10.2m,
                from frametimeline.py baseline), it records its rows and refuses nothing. With it stored, each row of the frame
@@ -151,9 +161,18 @@ LOAD_ROW = "loads"
 HELD_LOADS_ROW = "loads, no miss or jump"
 LOAD_GROSS = 2
 LOAD_SEEN = {"vulkan": (27, 46), "d3d12": (47, 172)}
+# The system's share (system_share) in a PC window whose every missed refresh is the system's: for each such refresh the jump into
+# the late picture and the jump back, and one picture the screen then never showed. Such windows read before 11-30 had at most 1.5
+# jumps and 0.25 doubled pictures a missed refresh.
+SYSTEM_JUMPS, SYSTEM_DOUBLED = 2, 1
 HISTORY_COLUMNS = ("time", "commit", "run", "load_missed", "load_jumps", "load_windows", "missed", "missed_system", "jumps")
-# A first run kept beside the one that decides (--again): WORK/first/<renderer>; digest leaves it out.
-FIRST = "first"
+# The three plays of a renderer whose first run had a FAIL row (--again): WORK/<folder>/<renderer>, in the order played; WORK/<renderer>
+# then holds no run, and the plays are read as one run, the median of each row (median_run). The first play's folder is FIRST.
+PLAY_FOLDERS = ("first", "second", "third")
+FIRST = PLAY_FOLDERS[0]
+# The order of a row's verdicts for the median: a failing one is above every other, a filed one (the lead moved, a report) above a pass.
+VERDICT_RANK = {"pass": 0, "lead moved": 1, "recorded": 1, "FAIL": 2}
+NOT_MEASURED = "not measured"
 # The exit status when the measurement lock stayed held (the machine's, not the change's: the gate's kind env).
 LOCK_HELD = 3
 # The exit status when a renderer was not played because the machine stayed busy (the machine's too).
@@ -306,6 +325,20 @@ def shown_from_start(windows, test):
         "every window %d%% of its rate" % (100 * SHOWN), "pass" if shares[worst] >= SHOWN else "FAIL")
 
 
+def system_share(windows):
+    """(jumps, doubled pictures) of PC windows that are the system's (the owner's yes of 11-30: pace/pc refuses only what the check
+    attributes to the game). The game attributes missed refreshes alone (pacing.h Summary::missed_system), so only a window whose
+    missed refreshes are all the system's gives the system a share: up to SYSTEM_JUMPS jumps and SYSTEM_DOUBLED doubled pictures
+    for each of them. A window with a miss of the game's, or with no miss, gives none; a count above the share stays the game's."""
+    jumps = doubled = 0.0
+    for w in windows:
+        system = w.get("missed_system", 0.0)
+        if system > 0 and w.get("missed", 0.0) == system:
+            jumps += min(w.get("jumps", 0.0), SYSTEM_JUMPS * system)
+            doubled += min(w.get("doubled", 0.0), SYSTEM_DOUBLED * system)
+    return jumps, doubled
+
+
 def combine(windows):
     """One run's windows as one: counts summed, shares and averages weighted, percentiles and longest the largest."""
     if not windows:
@@ -323,6 +356,7 @@ def combine(windows):
         "pictures": s("pictures"), "displayed": s("displayed"), "generated": s("generated"),
         "refresh_ms": windows[-1].get("refresh_ms", 0.0), "on_time": s("on_time"), "missed": s("missed"),
         "doubled": s("doubled"), "missed_system": s("missed_system"),
+        "system_jumps": system_share(windows)[0], "system_doubled": system_share(windows)[1],
         # Lines of a build before the jump count (G10.1) carry no jumps: None, not 0.
         "jumps": s("jumps") if all("jumps" in w for w in windows) else None, "jump_max_us": top("jump_max_us"),
         "animation_within_1ms": weighted("animation_within_1ms", lambda w: w.get("displayed", 0.0)),
@@ -346,16 +380,23 @@ def setting(test, key, default=""):
     return default
 
 
-def load_figures(windows):
-    """The load windows' (game's missed refreshes, jumps); jumps None where the lines carry none."""
+def load_figures(windows, device=False):
+    """The load windows' (game's missed refreshes, game's jumps); jumps None where the lines carry none. On the PC the jumps that
+    are the system's (system_share) are not counted."""
     missed = sum(w.get("missed", 0.0) - w.get("missed_system", 0.0) for w in windows)
-    jumps = sum(w.get("jumps", 0.0) for w in windows) if all("jumps" in w for w in windows) else None
+    jumps = None
+    if all("jumps" in w for w in windows):
+        jumps = sum(w["jumps"] for w in windows) - (0.0 if device else system_share(windows)[0])
     return missed, jumps
 
 
-def load_value(loads):
-    missed, jumps = load_figures(loads)
-    return missed, jumps, "%d missed, %s jumps in %d windows" % (missed, "?" if jumps is None else "%d" % jumps, len(loads))
+def load_value(loads, device=False):
+    missed, jumps = load_figures(loads, device)
+    value = "%d missed, %s jumps in %d windows" % (missed, "?" if jumps is None else "%d" % jumps, len(loads))
+    system = 0.0 if device else system_share(loads)[0]
+    if system:
+        value += " (%d more jumps the system's)" % system
+    return missed, jumps, value
 
 
 def load_row(run, history):
@@ -363,7 +404,7 @@ def load_row(run, history):
     loads = run.get("load_windows", [])
     if not loads:
         return None
-    missed, jumps, value = load_value(loads)
+    missed, jumps, value = load_value(loads, run.get("device", False))
     most_missed, most_jumps = load_most(history, run["renderer"])
     if most_missed is None:
         return (LOAD_ROW, value, "no readings of main yet: recorded", "recorded")
@@ -384,7 +425,7 @@ def held_loads_row(run):
     loads = run.get("load_windows", [])
     if not loads:
         return None
-    missed, jumps, value = load_value(loads)
+    missed, jumps, value = load_value(loads, run.get("device", False))
     return (HELD_LOADS_ROW, value, "no missed refresh, no jump", "pass" if missed == 0 and jumps == 0 else "FAIL")
 
 
@@ -607,19 +648,22 @@ def judge(run, history=None, base=None, base_name=""):
     rate = c["steps_per_second"]
     rows.append(("game speed", "%.4f steps a second" % rate, "60.000 within 0.01%",
                  "pass" if abs(rate - 60.0) <= 0.006 else "FAIL"))
+    # The system's share of the doubled pictures and the jumps (system_share): the PC's rows alone refuse without it.
+    system_jumps, system_doubled = (0.0, 0.0) if on_device else (c["system_jumps"], c["system_doubled"])
     if vsync and not on_device:
         game = c["missed"] - c["missed_system"]
-        rows.append(("even pictures", "%d missed (%d the system's), %d doubled, %d of %d on time" % (
-            c["missed"], c["missed_system"], c["doubled"], c["on_time"], c["displayed"]),
-                     "no missed refresh of the game's, none doubled", ("pass" if game == 0 and c["doubled"] == 0 else "FAIL")
-                     if covered else uncovered))
+        rows.append(("even pictures", "%d missed (%d the system's), %d doubled%s, %d of %d on time" % (
+            c["missed"], c["missed_system"], c["doubled"], " (%d the system's)" % system_doubled if system_doubled else "",
+            c["on_time"], c["displayed"]), "no missed refresh of the game's, none doubled",
+            ("pass" if game == 0 and c["doubled"] - system_doubled == 0 else "FAIL") if covered else uncovered))
     if c["jumps"] is None:
         rows.append(("jumps", "-", "no change over 1 ms between two pictures shown",
                      "not measured: the [pace] lines carry no jumps"))
     else:
-        rows.append(("jumps", "%d, largest change %.2f ms" % (c["jumps"], c["jump_max_us"] / 1000.0),
-                     "no change over 1 ms between two pictures shown", ("pass" if c["jumps"] == 0 else "FAIL") if covered
-                     else uncovered))
+        rows.append(("jumps", "%d%s, largest change %.2f ms" % (
+            c["jumps"], " (%d the system's)" % system_jumps if system_jumps else "", c["jump_max_us"] / 1000.0),
+            "no change over 1 ms between two pictures shown", ("pass" if c["jumps"] - system_jumps == 0 else "FAIL") if covered
+            else uncovered))
     leads = run.get("leads", [])
     rows.append(lead_row(leads))
     rows.append(lead_row(run.get("covered_leads", leads), covered=True))
@@ -712,14 +756,14 @@ def reading_of(method="auto", start="step", processor="", baseline="", counters=
 
 
 def read_runs(work, history=None, reading=None):
-    """Every run under WORK (not WORK/first), each with its figures and rows; a device run's capture is read to its
-    frametimeline.json (`reading`, reading_of's)."""
+    """Every run under WORK (not the play folders, PLAY_FOLDERS), each with its figures and rows; a device run's capture is read to
+    its frametimeline.json (`reading`, reading_of's)."""
     reading = reading or reading_of()
     work = pathlib.Path(work)
     runs = []
     for log in sorted(work.rglob("run.log")):
         folder = log.parent
-        if folder.relative_to(work).parts[0] == FIRST:
+        if folder.relative_to(work).parts[0] in PLAY_FOLDERS:
             continue
         test_file = folder / "test.json"
         test = json.loads(test_file.read_text(encoding="utf-8")) if test_file.is_file() else {}
@@ -730,7 +774,7 @@ def read_runs(work, history=None, reading=None):
                "renderer": folder.name, "device": device, "figures": combine(measured), "all_windows": every,
                "leads": leads_of(text), "covered_leads": leads_of(text, flag=True), "platform": platform_lines_of(text),
                "load_windows": every[:len(every) - len(measured)]}
-        missed, jumps = load_figures(run["load_windows"])
+        missed, jumps = load_figures(run["load_windows"], device)
         run["loads"] = {"windows": len(run["load_windows"]), "missed": missed, "jumps": jumps}
         if device:
             figures = run["figures"] or {}
@@ -749,9 +793,81 @@ def failed_rows(run):
     return [r for r in run["rows"] if r[3] == "FAIL"]
 
 
+def median_verdict(verdicts):
+    """One row's verdict over the plays (None: a play without the row, or not played): its median. A row that failed in a play stays
+    FAIL unless two plays judged it and did not fail it (a play that could not measure it does not outvote a failure); then the
+    higher of those (VERDICT_RANK). A row no play failed takes the verdict most plays gave."""
+    clean = [v for v in verdicts if v is not None and v != "FAIL" and not v.startswith(NOT_MEASURED)]
+    if "FAIL" in verdicts:
+        return "FAIL" if len(clean) < 2 else max(clean, key=lambda v: VERDICT_RANK.get(v, 0))
+    said = [v for v in verdicts if v is not None]
+    return max(said, key=said.count)
+
+
+def own_rows(run):
+    """{row: (value, target, verdict)} of a run, a quarantined row with the verdict it would have given live. A run with measured
+    windows passes the row "all", which only a run without them writes."""
+    out = {} if run["figures"] is None else {"all": ("measured windows", "", "pass")}
+    for measure, value, target, verdict in run["rows"]:
+        said = run["quarantine"].get(measure)
+        out[measure] = (value, target, said["verdict"] if said else verdict)
+    return out
+
+
+def middle(dicts):
+    """Each key's median over the dicts that have a number for it (None where none has): the figures of the middle play."""
+    out = {}
+    for key in dicts[0] if dicts else ():
+        values = sorted(d[key] for d in dicts if d.get(key) is not None)
+        out[key] = values[(len(values) - 1) // 2] if values else None
+    return out
+
+
+def median_run(plays, reading):
+    """One run judged on a renderer's plays (PLAY_FOLDERS' order, None where a play wrote no run), each row on its median; the
+    figures and loads, which the history keeps (keep), are each the middle one. None, the plays decide nothing: a play is missing
+    and no row failed in two."""
+    present = [p for p in plays if p is not None]
+    tables = [own_rows(p) if p is not None else {} for p in plays] + [{}] * (len(PLAY_FOLDERS) - len(plays))
+    rows, refused_twice = [], False
+    for name in dict.fromkeys(name for p in present for name, *_ in p["rows"]):
+        verdicts = [t[name][2] if name in t else None for t in tables]
+        refused_twice |= verdicts.count("FAIL") >= 2
+        verdict = median_verdict(verdicts)
+        value, target = next((t[name][0], t[name][1]) for t in tables if name in t and t[name][2] == verdict)
+        if "FAIL" in verdicts:
+            value += " [median of 3 plays: %s]" % ", ".join(v or "-" for v in verdicts)
+        rows.append((name, value, target, verdict))
+    if len(present) < len(PLAY_FOLDERS) and not refused_twice:
+        return None
+    measured = [p["figures"] for p in present if p["figures"] is not None]
+    run = dict(next((p for p in present if p["figures"] is not None), present[0]))
+    run["figures"] = middle(measured) if measured else None
+    run["loads"] = middle([p["loads"] for p in present if p["figures"] is not None] or [present[0]["loads"]])
+    run["rows"], run["quarantine"] = quarantine.apply_rows(rows, reading["quarantine"])
+    run["plays"] = [{"play": n + 1, "rows": p["rows"]} for n, p in enumerate(plays) if p is not None]
+    return run
+
+
+def read_decided(work, history=None, reading=None):
+    """The runs of WORK that decide: every run outside the play folders, and for each run played three times with none outside them
+    one run judged on its plays (median_run; none where they decide nothing)."""
+    reading = reading or reading_of()
+    work = pathlib.Path(work)
+    runs = read_runs(work, history, reading)
+    here = {r["renderer"] for r in runs}
+    plays = [{r["run"]: r for r in read_runs(work / folder, history, reading) if r["renderer"] not in here}
+             for folder in PLAY_FOLDERS]
+    for key in sorted(set().union(*plays)):
+        decided = median_run([p.get(key) for p in plays], reading)
+        if decided is not None:
+            runs.append(decided)
+    return runs
+
+
 def digest(work, history_path=None, reading=None):
     work = pathlib.Path(work)
-    runs = read_runs(work, read_history(history_path), reading)
+    runs = read_decided(work, read_history(history_path), reading)
     failed = not runs
     for run in runs:
         settings = run["test"].get("settings", run["test"].get("test", {}).get("settings", []))
@@ -764,12 +880,11 @@ def digest(work, history_path=None, reading=None):
             said = run["quarantine"].get(measure)
             if said and said["verdict"] == "FAIL":
                 print("    quarantined row %s would have failed and refuses nothing" % measure)
-    first = work / FIRST
-    if first.is_dir():
-        for run in read_runs(first, read_history(history_path), reading):
+    for n, folder in enumerate(PLAY_FOLDERS):
+        for run in read_runs(work / folder, read_history(history_path), reading):
             bad = failed_rows(run)
             if bad:
-                print("played again: the first run %s failed: %s" % (run["run"], "; ".join("%s %s" % (r[0], r[1]) for r in bad)))
+                print("played again: play %d of 3, %s, failed: %s" % (n + 1, run["run"], "; ".join("%s %s" % (r[0], r[1]) for r in bad)))
     (work / "pace.json").write_text(json.dumps([{k: v for k, v in r.items() if k not in ("test", "all_windows", "load_windows")}
                                                 for r in runs], indent=1), encoding="utf-8")
     return 1 if failed else 0
@@ -864,14 +979,15 @@ def harness_calls(suite):
     return calls + [[str(path.parent / t)] for t in tests if t not in listed_there]
 
 
-def harness_lock(work, renderer, again=False, call=0):
+def harness_lock(work, renderer, again=0, call=0):
     """The run lock the harness is given for a run (luma_test.py refuses a run without one): beside the renderer's folder, which
-    --again moves to WORK/first, one of its own for each harness run of the suite (call) and for the run played again
-    (measure.py's harness-<run>[-again].lock)."""
-    return pathlib.Path(work) / ("harness-%s%s%s.lock" % (renderer, "-%d" % (call + 1) if call else "", "-again" if again else ""))
+    --again moves to a play folder, one of its own for each harness run of the suite (call) and for each play after the first
+    (`again`: 1 the second, as measure.py's harness-<run>-again.lock; 2 the third)."""
+    play = "" if not again else "-again%s" % (int(again) if int(again) > 1 else "")
+    return pathlib.Path(work) / ("harness-%s%s%s.lock" % (renderer, "-%d" % (call + 1) if call else "", play))
 
 
-def harness_command(args, renderer, work, call, index=0, again=False):
+def harness_command(args, renderer, work, call, index=0, again=0):
     """The command of one harness run (harness_calls' `call`) on a renderer, into work/<renderer>."""
     diagnostics = [d for d in (args.diagnostics or "").split(",") if d]
     if args.device and "timeline" not in diagnostics:
@@ -882,7 +998,7 @@ def harness_command(args, renderer, work, call, index=0, again=False):
             (["--diagnostics", ",".join(diagnostics)] if diagnostics else []))
 
 
-def play(args, renderer, work, again=False):
+def play(args, renderer, work, again=0):
     """The harness runs of the suite on a renderer (or the device), into work/<renderer>: 0, or the first harness exit that
     was not 0."""
     code = 0
@@ -921,10 +1037,10 @@ def run(args):
     reading = reading_of(getattr(args, "method", "auto"), getattr(args, "start", "step"), getattr(args, "trace_processor", ""),
                          getattr(args, "baseline", ""), getattr(args, "quarantine", ""), getattr(args, "live_row", ()))  # a baseline that cannot be read stops pace.py before the lock
     take_lock(args.lock, "pace.py %s" % work, args.lock_wait)
-    codes, busy = {}, {}
+    codes, busy, played_again = {}, {}, []
     history = read_history(args.history)
 
-    def play_quiet(renderer, again=False):
+    def play_quiet(renderer, again=0):
         # With --quiet-minutes a PC run first waits for a quiet machine (tools/measure/quiet.py: no compiler, build tool or other copy
         # of the game). A machine still busy after the wait plays nothing more (pacing beside another game is not the change's: a
         # run measure.py finds not quiet is not measured either); the run's code is None and pace-run.json names what kept it busy. Once
@@ -939,22 +1055,42 @@ def run(args):
     try:
         renderers = ["vulkan"] if args.device else args.renderers.split(",")
         for renderer in renderers:
+            for folder in PLAY_FOLDERS:     # an earlier run's plays in this work folder are not this run's
+                shutil.rmtree(work / folder / renderer, ignore_errors=True)
             codes[renderer] = play_quiet(renderer)
             if args.again and codes[renderer] is not None and any(failed_rows(r) for r in read_runs(work / renderer, history, reading)):
-                (work / FIRST).mkdir(exist_ok=True)
-                shutil.rmtree(work / FIRST / renderer, ignore_errors=True)
-                shutil.move(str(work / renderer), str(work / FIRST / renderer))
-                print("pace.py: %s had a FAIL row: played once more" % renderer, flush=True)
-                codes[renderer] = play_quiet(renderer, again=True)
+                print("pace.py: %s had a FAIL row: played twice more, each row judged on the median of the three plays" % renderer,
+                      flush=True)
+                keep_play(work, renderer, 0)
+                played_again.append(renderer)
+                for n in (1, 2):
+                    code = play_quiet(renderer, again=n)
+                    if code is None:
+                        codes[renderer] = None
+                        break
+                    codes[renderer] = codes[renderer] or code
+                    keep_play(work, renderer, n)
     finally:
         shutil.rmtree(args.lock, ignore_errors=True)
         (work / "pace-run.json").write_text(json.dumps({"harness_exit": codes, "not_quiet": busy}, indent=1), encoding="utf-8")
     code = digest(work, args.history, reading)
+    decided = read_decided(work, history, reading)
     for renderer, why in busy.items():
         print("%s: not played, the machine was not quiet: %s" % (renderer, why))
-    if busy and not any(failed_rows(r) for r in read_runs(work, history, reading)):
+    for renderer in played_again:
+        if not any(r["renderer"] == renderer for r in decided):
+            print("%s: not judged, fewer than three plays gave a run and no row failed in two" % renderer)
+            code = 1
+    if busy and not any(failed_rows(r) for r in decided):
         return NOT_QUIET
     return code
+
+
+def keep_play(work, renderer, n):
+    """Moves what the n-th play (from 0) of a renderer wrote to its play folder; nothing where it wrote no folder."""
+    if (work / renderer).is_dir():
+        (work / PLAY_FOLDERS[n]).mkdir(exist_ok=True)
+        shutil.move(str(work / renderer), str(work / PLAY_FOLDERS[n] / renderer))
 
 
 def machine_quiet(minutes):
@@ -988,7 +1124,8 @@ def parser():
     r.add_argument("--history", default="", help="main's readings the load row is judged against (pace.py keep writes them)")
     r.add_argument("--quarantine", default="", help="the counters file of the new rows (quarantine.py)")
     r.add_argument("--live-row", action="append", default=[], help="a row that is live in this run whatever its count (a plant run's)")
-    r.add_argument("--again", action="store_true", help="a renderer with a FAIL row is played once more; the second decides")
+    r.add_argument("--again", action="store_true",
+                   help="a renderer whose first run has a FAIL row is played twice more; each row is judged on the median of the three")
     d = sub.add_parser("digest")
     d.add_argument("work")
     d.add_argument("--history", default="")

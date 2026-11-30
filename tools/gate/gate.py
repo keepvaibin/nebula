@@ -2050,8 +2050,9 @@ def measure_pc(g):
 # shown (the pace tests say "visible"), under the measurement lock, after the PC's lanes and before measure/step/pc; each run waits for a
 # quiet machine (no other game copy, as a long run's soak beside the landing) as long as the speed measure waits for one; a machine still
 # busy then plays nothing more, and the check ends env (not judged: the landing runs again on a fit machine, one ENV line in
-# tool-faults.tsv, as a measure that was not trusted), never a pacing finding. A renderer with a FAIL row is played once more and the
-# second run decides. pace/tablet: an extra check by name (docs/plan/native/step-checks.tsv), the tablet's
+# tool-faults.tsv, as a measure that was not trusted), never a pacing finding. A renderer whose first run has a FAIL row is played
+# twice more and each row is judged on the median of the three (pace.py --again). pace/tablet: an extra check by name
+# (docs/plan/native/step-checks.tsv), the tablet's
 # suite at 60 and 120 Hz under the tablet's lock and the measurement lock, with the platform's records of the frames
 # (tools/gate/frametimeline.py, read by the trace processor the coordinator placed, PACE_TRACE_PROCESSOR); recorded until G10.2m
 # stores tests/pace/tablet-base.json, then refused only by the row against it (pace.BASELINE_ROW) and by the row of what the
@@ -2081,7 +2082,7 @@ PACE_HISTORY = "pace-history.tsv"    # in the gate's work folder: main's reading
 PACE_LOCK_WAIT = 20.0                # minutes to wait for the measurement lock
 PACE_QUIET_MINUTES = 30.0            # minutes a PC run waits for a quiet machine: the speed measure's wait (tools/measure/quiet.py WAIT_MINUTES)
 # Time limits, in minutes: a run of the PC's suite is about a minute (the boot, 30 s of play, its start and end), and each renderer may
-# be played twice; the tablet's two tests of 80 s of play with the boot, the install and the removal. The waits for the locks come on top.
+# be played three times; the tablet's two tests of 80 s of play with the boot, the install and the removal. The waits come on top.
 PACE_PC_MINUTES = 12
 PACE_TABLET_MINUTES = 15
 
@@ -2238,7 +2239,7 @@ def pace_step(g):
     def fn(log):
         work = g.work / "pace-pc"
         cmd = pace_pc_command(g, work)
-        code = run(cmd, log, timeout=int(60 * (PACE_PC_MINUTES + PACE_LOCK_WAIT + 4 * PACE_QUIET_MINUTES)))
+        code = run(cmd, log, timeout=int(60 * (PACE_PC_MINUTES + PACE_LOCK_WAIT + 6 * PACE_QUIET_MINUTES)))
         g.pace_work.append((PACE_PC_CHECK, work))
         reading = pace_reading(work, code, PACE_RENDERERS)
         if reading[3] == "env":
