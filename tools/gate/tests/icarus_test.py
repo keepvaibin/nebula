@@ -47,6 +47,15 @@ The processor-time test on Icarus (icarus_remote.py, icarus_linux.sh; mend M-037
                                       machine fault of the timing run is env
   the_script                          icarus_linux.sh run with stand-in tools: `apart` leaves the test out, `timing` runs it alone from
                                       each build with that set's options, and a failure refuses
+What a landing that does not take harness/self still asks (mend M-043):
+  a_step_landing_does_not_wait        a step's changed files give no harness/self step there, by the real scope table; a file the
+                                      self-tests read gives the scripts that read it, each a step `seen/<script>`, and no other
+  planted_tool_change_takes_it        the same files with any tool file, or a file no row names, or no list of files: harness/self goes
+                                      with the build, and its failure there refuses the landing
+  planted_seen_script_refuses         a `seen/` script that fails there fails the batch with its KIND line
+  a_part_is_no_proof                  a tree proved without harness/self leaves the check unproved: it is asked for, not taken
+  every_row_names_what_is_there       each script of SELF_SEES is one of the self-tests and each pattern matches a tracked file
+  the_remote_runs_the_named_script    icarus_remote.py runs just that script; one that fails twice is fail, an unknown name is env
 Exit 0 when every case holds.
 """
 import argparse
@@ -544,6 +553,101 @@ class TheLandingAsks(unittest.TestCase):
             self.assertEqual(runner.land(["work"], "1"), landing.EXIT_LANDED, w.said)
             self.assertEqual(len(calls), 1)
             self.assertEqual(remote.asked[0][1], git(w.t / "landing", "rev-parse", "%s^{tree}" % calls[0]))
+
+
+# A step's landing as the last ones were (G6.3, G7.4): the importer, the game, the store's version and the plan's tables.
+A_STEP = ("crates/nebula-import/src/cook/sound.rs", "docs/engine/CONSOLE-FREE.md", "docs/plan/ledger.tsv",
+          "docs/plan/native/decisions.tsv", "native/tests/CMakeLists.txt", "native/tests/sound_lookup_tests.cpp",
+          "runtime/include/galaxy/store_programs.txt", "runtime/include/galaxy/store_version.inc")
+NO_SELF = tuple(s for s in icarus.ALL_STEPS if s != icarus.SELF_STEP)
+
+
+def real_plan(*paths):
+    return scope.plan_for(list(paths), scope.read_table())
+
+
+class WhatTheSelfTestsSee(unittest.TestCase):
+    def test_a_step_landing_does_not_wait(self):
+        plan = real_plan(*A_STEP)
+        self.assertIn("build", plan.groups)
+        self.assertNotIn("tools", plan.groups)
+        steps = icarus.steps_for(plan)
+        self.assertNotIn(icarus.SELF_STEP, steps)
+        self.assertEqual(steps, NO_SELF + tuple("seen/" + n for n in (
+            "clock_domains_test", "gate_data_test", "harness_kind_test", "harness_store_test", "harness_wait_test", "plan_refs_test")))
+        # A game source file: the events page's self-test reads the game's sources, so it runs, and nothing else of the set.
+        steps = icarus.steps_for(real_plan(*A_STEP, "native/petari/src/Game/Sound/SoundBank.cpp"))
+        self.assertIn("seen/events_page_test", steps)
+        self.assertNotIn(icarus.SELF_STEP, steps)
+        self.assertLessEqual(set(steps) - set(NO_SELF), {"seen/%s" % p.stem for p in gate.HARNESS_SELF})
+        for path, script in (("native/CMakeLists.txt", "pgo_test"), ("native/include/nebula_mod_api.h", "events_page_test"),
+                             ("platform/android/app/src/main/AndroidManifest.xml", "mod_support_package_test"),
+                             ("native/host/host_main.cpp", "replays_software_test"), ("runtime/src/ui/launcher.cpp", "rules_doc_test"),
+                             ("tests/pace/gate.json", "pace_test")):
+            self.assertIn("seen/" + script, icarus.steps_for(real_plan(*A_STEP, path)), path)
+        # Documents alone stay without a run there.
+        self.assertEqual(icarus.steps_for(real_plan("docs/plan/ledger.tsv")), ())
+
+    def test_planted_tool_change_takes_it(self):
+        for extra in ("tools/gate/gate.py", "tools/plan/plan.py", "tools/gate/strictness.tsv", "tools/lumacore/luma_test.py",
+                      "tools/gate/tests/icarus_test.py", "a-file-no-row-names.bin"):
+            plan = real_plan(*A_STEP, extra)
+            self.assertEqual(icarus.steps_for(plan), icarus.ALL_STEPS, extra)
+            w = World()
+            result = w.lane(FakeRemote(checks(harness_self="fail"))).precheck(w.tree, w.tip, plan, ["b"])
+            self.assertEqual((result.verdict, result.lines), ("fail", ["KIND fail icarus/harness/self - :: planted fail"]), extra)
+        self.assertEqual(icarus.steps_for(real_plan("tools/gate/gate.py")), (icarus.SELF_STEP,))
+        self.assertEqual(icarus.steps_for(scope.Plan(["repo", "build"], False, [], {})), icarus.ALL_STEPS)
+
+    def test_planted_seen_script_refuses(self):
+        w = World()
+        plan = real_plan("native/petari/src/Game/Sound/SoundBank.cpp")
+        name = "seen/events_page_test"
+        planted = checks()
+        planted.update({s: {"state": "pass", "detail": "ok", "seconds": 1.0} for s in icarus.steps_for(plan) if s.startswith("seen/")})
+        planted[name] = {"state": "fail", "detail": "the page is not the tool's output", "seconds": 1.0}
+        remote = FakeRemote(planted)
+        result = w.lane(remote).precheck(w.tree, w.tip, plan, ["b"])
+        self.assertIn(name, remote.asked[0][2])
+        self.assertEqual(result.failures, [("icarus/" + name, "fail", "the page is not the tool's output")])
+        self.assertEqual(result.lines, ["KIND fail icarus/%s - :: the page is not the tool's output" % name])
+
+    def test_a_part_is_no_proof(self):
+        w = World()
+        remote = FakeRemote()
+        lane = w.lane(remote)
+        self.assertIsNone(lane.precheck(w.tree, w.tip, real_plan(*A_STEP), ["b"]))
+        proof = icarus.load_proof(w.root / "proofs", w.hash)
+        self.assertNotIn(icarus.SELF_STEP, proof["checks"])
+        self.assertIsNone(lane.verdict_of(w.hash))
+        args = argparse.Namespace(move=True, icarus_proofs=str(w.root / "proofs"))
+        self.assertIsNone(icarus.proved(args, False, w.hash, "harness/self"))
+        # A repair that asks for the check by name gets it run there by itself.
+        self.assertEqual(lane.self_verdict(w.tree, w.tip, w.hash, ["b"], sleep=lambda s: None)[0], icarus.PASS)
+        self.assertEqual(remote.asked[-1][2], (icarus.SELF_STEP,))
+
+    def test_every_row_names_what_is_there(self):
+        scripts = {p.stem for p in gate.HARNESS_SELF}
+        tracked = git(gate.TREE, "ls-files").splitlines()
+        self.assertTrue(icarus.SELF_SEES)
+        for pattern, names in icarus.SELF_SEES:
+            self.assertTrue(any(scope.path_matches(path, pattern) for path in tracked), "%s matches no file" % pattern)
+            self.assertTrue(names, pattern)
+            self.assertEqual([n for n in names if n not in scripts], [], pattern)
+
+    def test_the_remote_runs_the_named_script(self):
+        w = World()
+        run = icarus_remote.Run(argparse.Namespace(tree=str(w.tree), commit=w.tip, out=str(w.t / "out"), steps="seen/events_page_test"), w.hash)
+        asked = []
+
+        def scripts(log, paths, work, workers):
+            asked.append([p.stem for p in paths])
+            return False, "0 of 1 pass; not: events_page_test", False
+        run.scripts = scripts
+        state, detail = run.seen("seen/events_page_test", w.t / "out" / "log")
+        self.assertEqual((state, asked), ("fail", [["events_page_test"], ["events_page_test"]]), detail)
+        self.assertEqual(run.seen("seen/no_such_test", w.t / "out" / "log")[0], "env")
+        self.assertEqual(len(asked), 2)
 
 
 class TheTimingTest(unittest.TestCase):

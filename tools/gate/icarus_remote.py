@@ -174,9 +174,18 @@ class Run:
         out = fn(log)
         return out[0], out[1], len(out) > 3 and out[3] == "tool"
 
-    def self_tests(self, log):
+    def seen(self, name, log):
+        """One self-test by itself (a step `seen/<script>`, mend M-043)."""
+        stem = name[len(icarus.SEEN_STEP):]
+        paths = [p for p in gate.HARNESS_SELF if p.stem == stem]
+        if not paths:
+            return "env", "no self-test is named %s" % stem
+        return self.self_tests(log, paths, "seen-" + stem)
+
+    def self_tests(self, log, paths=None, name="harness-self"):
+        paths = gate.HARNESS_SELF if paths is None else paths
         work = pathlib.Path(str(self.out) + "-work")
-        passed, detail, none = self.scripts(log, gate.HARNESS_SELF, work / "self", gate.self_workers())
+        passed, detail, none = self.scripts(log, paths, work / "self", gate.self_workers())
         if passed:
             shutil.rmtree(work, ignore_errors=True)
             return "pass", detail
@@ -184,10 +193,10 @@ class Run:
             return "env", detail
         named = re.search(r"; not: ([^;]+)", detail)
         names = set(n.strip() for n in named.group(1).split(",")) if named else set()
-        again = [p for p in gate.HARNESS_SELF if p.stem in names]
+        again = [p for p in paths if p.stem in names]
         if not again:
             return "fail", detail
-        passed, second, _ = self.scripts(self.out / "harness-self-again.log", again, work / "again", 1)
+        passed, second, _ = self.scripts(self.out / (name + "-again.log"), again, work / "again", 1)
         shutil.rmtree(work, ignore_errors=True)
         if passed:
             return "flake", "%s; each passed when run again alone" % detail
@@ -217,6 +226,9 @@ def main(argv=None):
     for thread in beside:
         thread.join()
     run.step(icarus.TIMING_STEP, run.timing)       # after both: nothing else of this run goes on beside it
+    for name in run.steps:
+        if name.startswith(icarus.SEEN_STEP):
+            run.step(name, lambda log, name=name: run.seen(name, log))
     run.step(icarus.SELF_STEP, run.self_tests)
     run.result["complete"] = git("status", "--porcelain")[1] == "" and git("rev-parse", "HEAD")[1] == a.commit
     run.save()

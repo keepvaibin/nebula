@@ -15,6 +15,11 @@ What a run there says:
   anything else        (Icarus away, busy, the lock held, a step the machine could not run, no end within the limit, a fault of this
                        lane) one line says it and the landing is judged by the main gate alone. The lane never blocks it.
 
+harness/self goes with a build only where the landing takes it (a full plan, or the group `tools`) or the files changed are not known
+(mend M-043, the owner's order of 11-29 and 11-30: maximum landing speed without losing accuracy). Any other landing with a build does not
+wait for the whole set: of its self-tests, those that read a changed file outside tools/ (SELF_SEES) run there, each as a step
+`seen/<script>`; no file of the table changed: none. Such a step is never a proof of harness/self.
+
 A main gate that did not pass stops the run there. harness/self is the one check a main gate takes from Icarus (mend M-033, the
 owner's order of 11-29): where a verdict of the identical tree (git's tree hash, clean) is filed, a pass there is the check's pass
 (its row reads `proved on Icarus: ...`) and a fail there is the check's fail. When none is ready, the gate waits for the lane beside
@@ -42,6 +47,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import landing  # noqa: E402
 import lockholder  # noqa: E402
+import scope  # noqa: E402
 
 HOST = "icarus"
 ROOT = pathlib.Path("D:/NebulaWork/build/icarus")       # runs/<time>-<commit>: the logs; proofs/<tree>.json
@@ -55,6 +61,62 @@ SELF_STEP = "harness/self"
 ALL_STEPS = WINDOWS_STEPS + LINUX_STEPS + (TIMING_STEP, SELF_STEP)
 LEAVES_OUT = (SELF_STEP,)       # the checks of the main gate a proof of the identical tree stands for. Nothing else.
 PASS, FAIL = "pass", "fail"
+
+# What harness/self's self-tests read outside tools/, found by tracing the whole set's file reads and by reading the tests (mend M-043):
+# (a path pattern as scope.tsv has them, the scripts that judge such a file). A new self-test that reads a file outside tools/ adds its
+# line here. Not listed, on purpose: the plan's tables a step's landing writes (ledger.tsv, steps.tsv, decisions.tsv and the strictness
+# log, which the step tool and the gate read at every landing), the files the code checks read (the gate's repo/code reads them in
+# every landing) and a file a test only copies.
+SEEN_STEP = "seen/"
+SELF_SEES = (
+    ("native/**", ("clock_domains_test", "plan_refs_test")),
+    ("runtime/**", ("clock_domains_test", "plan_refs_test")),
+    ("platform/**", ("clock_domains_test", "plan_refs_test")),
+    ("crates/**", ("plan_refs_test",)),
+    ("tests/**", ("plan_refs_test",)),
+    ("native/CMakeLists.txt", ("cmake_copy_guard_test", "pgo_test")),
+    ("native/include/**", ("events_page_test", "harness_sdk_macros_test", "harness_wait_test")),
+    ("native/petari/include/Game/**", ("events_page_test",)),
+    ("native/petari/src/**", ("events_page_test",)),
+    ("native/host/host_main.cpp", ("plan_cards_test", "replays_software_test")),
+    ("docs/modding/reference/events.md", ("events_page_test",)),
+    ("docs/using-nebula/command-line-arguments.md", ("replays_software_test",)),
+    ("runtime/include/**", ("harness_wait_test",)),
+    ("runtime/include/galaxy/launch_args.h", ("plan_cards_test", "replays_software_test")),
+    ("runtime/include/galaxy/store_version.inc", ("gate_data_test", "harness_kind_test", "harness_store_test")),
+    ("runtime/src/**", ("rules_doc_test",)),
+    ("runtime/src/render/**", ("replays_software_test",)),
+    ("runtime/src/render/temporal_upscaler.cpp", ("fsr3_build_test",)),
+    ("runtime/src/render/vk/temporal_upscaler_vk.cpp", ("fsr3_build_test",)),
+    ("platform/linux/**", ("fsr3_build_test", "mod_support_package_test")),
+    ("platform/apple/**", ("mod_support_package_test",)),
+    ("platform/android/app/src/main/AndroidManifest.xml", ("mod_support_package_test",)),
+    ("platform/android/build_apk.ps1", ("rules_doc_test", "scope_test")),
+    ("platform/sdl/CMakeLists.txt", ("scope_test",)),
+    ("installer/**", ("linux_install_test", "linux_launch_test", "mod_support_package_test")),
+    (".github/**", ("fsr3_build_test", "gate_candidate_test", "gate_github_test", "github_after_test", "github_first_test",
+                    "github_rule_test", "release_guard_test", "release_workflow_test", "strictness_test")),
+    ("cmake/unit_tests.cmake", ("icarus_test",)),
+    ("tests/android/suite.json", ("long_pieces_test",)),
+    ("tests/engine/suite.json", ("plan_commands_test", "strictness_test")),
+    ("tests/measure/**", ("measure_test", "pair_test")),
+    ("tests/mods/**", ("harness_mod_tests_parallel_test",)),
+    ("tests/pace/**", ("frametimeline_test", "gate_line_test", "pace_test")),
+    ("tests/replays/rate-stops.txt", ("replays_rates_test",)),
+    ("docs/plan/.gitattributes", ("plan_batch_test",)),
+    ("docs/plan/04-GATE-AND-MAIN.md", ("rules_doc_test", "small_faults_test")),
+    ("docs/plan/native/step-checks.tsv", ("plan_cards_test", "plan_names_test", "plan_rerun_test", "plan_test", "replays_rates_test")),
+    ("docs/plan/native/**.md", ("plan_cards_test", "plan_refs_test", "plan_rerun_test", "plan_test")),
+)
+
+
+def seen_steps(paths):
+    """The steps `seen/<script>` for the changed files: every script of a row of SELF_SEES one of them matches."""
+    found = set()
+    for pattern, scripts in SELF_SEES:
+        if any(scope.path_matches(path, pattern) for path in paths):
+            found.update(scripts)
+    return tuple(SEEN_STEP + name for name in sorted(found))
 
 SSH = "C:/Windows/System32/OpenSSH/ssh.exe"
 SCP = "C:/Windows/System32/OpenSSH/scp.exe"
@@ -199,7 +261,9 @@ def failed(args, dirty, tree, check):
 def steps_for(plan):
     """What runs on Icarus before a main gate of this plan."""
     if plan.full or "build" in plan.groups:
-        return ALL_STEPS
+        if plan.full or "tools" in plan.groups or not plan.why:      # no list of changed files: they may be anything
+            return ALL_STEPS
+        return tuple(s for s in ALL_STEPS if s != SELF_STEP) + seen_steps(plan.why)
     return (SELF_STEP,) if "tools" in plan.groups else ()
 
 
