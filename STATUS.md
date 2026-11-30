@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 03:24. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 03:40. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 61 of 168 (36%).
 
@@ -181,6 +181,7 @@ Nothing is blocked.
 | M-033 | closed | - | fewer tests per landing: suites by changed paths, long run at night only, A/B 3 a side, Icarus beside the gate (sheet M-032) | 0 | 0 | 48ca62b043914bd2d1b4d110f195cae8d3d14513 |
 | M-037 | closed | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 40 | fcd0f19ff |
 | M-038 | closed | - | a change of the text table picks its checks, with the Icarus self-test rule M-043 | 0 | 11 | 9a3249be3 |
+| M-039 | open | - | a retry keeps passes only on an identical tree and identical conditions; two self-tests without the clock (M-041) | 0 | 0 | - |
 
 ## Decisions (257)
 
@@ -442,7 +443,7 @@ Nothing is blocked.
 - 2026-11-29 G6.3: NWBK 3: each wave names its group (store version 50); the bank links each id's waves once at its setup and walks only those when a group goes; the statics are an open-addressed table made at load (because G6.3 is moved onto G6.1, which takes store version 49 on G7.4's 48; the card's maps; the answer is the one the searches gave, an id in the highest live group, that group's first wave of it)
 - 2026-11-30 G7.5b: G7.5 is split in two: G7.5 keeps its id and is retitled (landing 5a: P-237's last parts, the shared helpers bounded and checked, adding no adapter or second path) and closes P-237 whole; the new step G7.5b at place 154, directly after it (needs G7.5), moves the message API onto runs and deletes NMSG version 1 and the in-text format in one rewrite of about 80 files, and closes P-202, P-215 and P-275; its proof's search counts 11 other hits, not 9; speed/anchor moves to G7.5b, the package's last step (because the writer of G7.5 found that version 1 is still the game's message API (TalkMessageInfo::mMessage points into version 1's text; about 80 files read or write it, a day's rewrite) and that the search for 0x1A gives 11 other hits at fd3609b82 (IIRCutoff.cpp's tables now on six lines); the planner approved the split on 11-30 (about 02:37) through the coordinator: G7.5 batches with G6.4, G7.5b takes the next place)
 
-## Checks changed during the run (191)
+## Checks changed during the run (194)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -635,15 +636,27 @@ Nothing is blocked.
 - 2026-11-30 M-043 tools/gate/tests/icarus_test.py: new cases for the steps seen/<script> (a tool change still takes harness/self, planted); no expected value changed (allowed by the owner's order of 11-29/30: maximum landing speed without losing accuracy; the coordinator's order of 11-30 02:44)
 - 2026-11-30 M-043 tools/gate/tests/plan_refs_test.py: new self-test: the cards' file and line names alone, in seconds, for the step seen/plan_refs_test; plan_test keeps its own case (allowed by the owner's order of 11-29/30: maximum landing speed without losing accuracy; the coordinator's order of 11-30 02:44)
 - 2026-11-30 M-038 tools/gate/scope.tsv: localization/NebulaText.tsv has a row (build, unit, start, import, pictures, regions, android, github-first) where it made a full run: a step's landing of it no longer takes the debug layers and the speed measures, nor the tools' self-tests, nor pace/tablet, and the tablet plays 4 stops unless Vulkan drawing changed; every picture check of the main level, the other discs' tours, the Android build, the Rust and unit tests and the wait for GitHub stay (allowed by the owner's order of 11-29 (tests picked by changed paths), mend sheet M-038)
+- 2026-11-30 M-039 tools/gate/gate.py: a landing's run keeps the plain passes of an earlier landing run of the identical clean tree, level, options, computer, tools, tablet build, discs and live lists, and does not play those checks (tools/gate/reuse.py); a changed tree keeps nothing; the repository checks, the build, the data, harness/self and the speed measures always play (allowed by the owner's order of 11-30 (a retry plays only the failed checks and what changed; identical tree and conditions only), mend sheet M-039)
+- 2026-11-30 M-041 tools/gate/tests/gate_line_test.py: the lanes-with-a-tail case counts the order of events where it read the clock, and the two lanes the tail must not wait for end only after it began (a tail that waits for one is refused after 60 s); every assertion stays (allowed by the owner's order of 11-30 (rely less on sensitive tests: judge it without a clock), mend sheet M-041)
+- 2026-11-30 M-041 tools/lumacore/tests/harness_clock_test.py: the real stand-in game writes frames that are its time stamp times its speed (half or full) where it wrote a fixed count each 0.1 s of sleep; the expected verdicts and the speed window are unchanged (allowed by the owner's order of 11-30 (rely less on sensitive tests: judge it without a clock), mend sheet M-041)
 
 ## Tool faults
 
-44 tool faults recorded.
+53 tool faults recorded.
 
 The last 20:
 
 | When | Step | Test | What happened | What the agent could not do |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 03:34 | - | build/windows | msvc: 68 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:34 | - | build/windows | game: 3228 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:33 | - | build/windows | msvc: 67 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:33 | - | build/windows | game: 3228 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:31 | - | build/windows | msvc: 67 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:31 | - | build/windows | game: 3228 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:27 | nightly | build/windows | build not judged: the compiler cache failed twice in the same way, not the compiler; game: 3228 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | - |
+| 2026-11-30 03:27 | - | build/windows | msvc: 68 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
+| 2026-11-30 03:27 | - | build/windows | game: 3228 job(s) failed in the compiler cache, not in the compiler; built again (sccache: error: failed to execute compile) | nothing: the build was run again by itself |
 | 2026-11-29 11:40 | - | pace/pc | the pace check was not judged: d3d12: not played, the machine was not quiet: still busy after 3 minutes: Nebula.exe (pid 48800), Nebula.exe (pid 171428); vulkan: not played, the machine was not quiet: still busy after 3 minutes: Nebula.exe (pid 48800), Nebula.exe (pid 171428) | - |
 | 2026-11-29 09:47 | G10.11 | pace/pc | d3d12: not played, the machine was not quiet: still busy after 30 minutes: NebulaD11.exe (pid 48784), NebulaD11.exe (pid 160184), Nebula.exe (pid 9332), Nebula.exe (pid 24568), NebulaVk.exe (pid 105276), NebulaVk.exe (pid 95688); vulkan: no | land G10.11: pace/pc waited its 30 minutes beside the long run's soak and was not played, so the batch was not judged (52 min lost) |
 | 2026-11-29 09:47 | - | pace/pc | the pace check was not judged: d3d12: not played, the machine was not quiet: still busy after 30 minutes: NebulaD11.exe (pid 48784), NebulaD11.exe (pid 160184), Nebula.exe (pid 9332), Nebula.exe (pid 24568), NebulaVk.exe (pid 105276), NebulaVk.exe (pid 95688); vulkan: not played, the machine was not quiet: still busy after 30 minutes: NebulaD11.exe (pid 48784), NebulaD11.exe (pid 160184), Nebula.exe (pid 9332), Nebula.exe (pid 24568), NebulaVk.exe (pid 105276), NebulaVk.exe (pid 95688) | - |
@@ -655,12 +668,3 @@ The last 20:
 | 2026-11-28 12:47 | mend/M-016 | gate.py | run 1 on mend/M-016: repo,tools (830c532d1) | - |
 | 2026-11-28 10:22 | G7.2 | vulkan | approved on NVIDIA GeForce RTX 5090 driver 610.88.0; these runs: NVIDIA GeForce RTX 5090 driver 610.88.0, unknown driver | - |
 | 2026-11-28 10:22 | G7.2 | d3d12 | approved on NVIDIA GeForce RTX 5090 driver 32.0.16.1088; these runs: NVIDIA GeForce RTX 5090 driver 32.0.16.1088, unknown driver | - |
-| 2026-11-28 10:22 | G7.2 | d3d11 | approved on NVIDIA GeForce RTX 5090 driver 32.0.16.1088; these runs: NVIDIA GeForce RTX 5090 driver 32.0.16.1088, unknown driver | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-jp | not-run: needs disc RMGJ01: this run's game is RMGE01; give --pak-for RMGJ01=<its game.pak> | - |
-| 2026-11-28 10:22 | G7.2 | text-layout-pal | not-run: needs disc RMGP01: this run's game is RMGE01; give --pak-for RMGP01=<its game.pak> | - |
-| 2026-11-28 08:00 | G7.2 | vulkan | approved on NVIDIA GeForce RTX 5090 driver 610.88.0; these runs: NVIDIA GeForce RTX 5090 driver 610.88.0, unknown driver | - |
-| 2026-11-28 08:00 | G7.2 | d3d12 | approved on NVIDIA GeForce RTX 5090 driver 32.0.16.1088; these runs: NVIDIA GeForce RTX 5090 driver 32.0.16.1088, unknown driver | - |
