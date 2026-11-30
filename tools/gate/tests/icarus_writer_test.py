@@ -30,11 +30,14 @@ import json
 import os
 import pathlib
 import subprocess
+import shutil
+import tarfile
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -482,6 +485,47 @@ class TheStepsThere(unittest.TestCase):
         result, commands, _ = remote_run(good, stop=stop)
         self.assertEqual(commands, [])
         self.assertFalse(result["complete"])
+
+
+class TheResultComesBack(unittest.TestCase):
+    def test_one_archive_unpacked_into_the_folder(self):
+        t = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        there, out, scratch = t / "there", t / "out", t / "scratch"
+        for d in (there / "bins" / "D3D12", out, scratch):
+            d.mkdir(parents=True)
+        (there / "result.json").write_text("{}", encoding="utf-8")
+        (there / "bins" / "D3D12" / "a.bin").write_bytes(b"a")
+        (there / "session.log").write_text("log", encoding="utf-8")
+        calls = []
+
+        class Ssh:
+            host = "icarus"
+
+            def powershell(self, script, timeout=60):
+                calls.append(script)
+                return 0, ""
+
+            def call(self, command, timeout, env=None, cwd=None):
+                calls.append(command[-2])
+                if command[-2].endswith("out.tar"):
+                    with tarfile.open(command[-1], "w") as packed:
+                        packed.add(there / "result.json", "./result.json")
+                        packed.add(there / "bins", "./bins")
+                else:
+                    shutil.copy(there / "session.log", command[-1])
+                return 0, ""
+        remote = icarus_writer.Remote(scratch)
+        remote.ssh = Ssh()
+        with mock.patch.object(icarus_writer.subprocess, "run"):
+            remote.fetch("run-1", out)
+        self.assertEqual((out / "bins" / "D3D12" / "a.bin").read_bytes(), b"a")
+        self.assertEqual((out / "result.json").read_text(encoding="utf-8"), "{}")
+        self.assertEqual((out / "session.log").read_text(encoding="utf-8"), "log")
+        self.assertFalse((scratch / "out.tar").exists())
+        self.assertIn("tar.exe -cf", calls[0])
+        self.assertIn("out.tar", calls[-1], "the archive there is removed with the programs")
+        self.assertEqual(len([c for c in calls if c.startswith("icarus:")]), 2, "two files cross the network: %s" % calls)
 
 
 class TheApk(unittest.TestCase):
