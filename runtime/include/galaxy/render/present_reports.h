@@ -10,9 +10,11 @@
 // Present timing's reports are trusted only while they come and agree with the runtime's clock. A swap chain whose
 // first timed present has no complete report within a second, whose stage times fall outside their presents' own
 // moments (before the present was queued, or after the report was read), or whose clock's calibration does not move
-// with the runtime's clock is refused for the rest of the run, and the next swap chain is made without it. Measured on
-// a phone (A-013, 11-29): its reports came, but every one in a second mapped to about the same moment and the next
-// second's a second later, a jump of 1.02 s at each calibration.
+// with the runtime's clock is refused for the rest of the run: its times are no longer asked or read, while its present
+// ids still let present wait 2 hold each frame to the last one shown (a device with no present wait of its own lost
+// 3.5 steps a second when the swap chain was made without them: A-014). Measured on a phone (A-013, 11-29): its reports
+// came, but every one in a second mapped to about the same moment and the next second's a second later, a jump of
+// 1.02 s at each calibration.
 namespace galaxy::render {
 
 enum class DisplayReports : std::uint8_t { kPresentTiming, kDisplayTiming, kNone };

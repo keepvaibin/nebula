@@ -778,10 +778,12 @@ private:
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     Swapchain swapchain_;
     bool swapchain_dirty_ = false;
-    // Present timing's reports judged (G10.14c, present_reports.h): once refused, no swap chain of the run is made with it.
+    // Present timing's reports judged (G10.14c, present_reports.h): once refused, no swap chain of the run uses its times
+    // (its present ids stay, for present wait 2).
     PresentReportsCheck present_check_;
     bool present_timing_refused_ = false;
     void refuse_present_timing();
+    unsigned untimed_presents_ = 0u;  // presents display timing left untimed on this swap chain (its log line at 120)
     // The window's size as its last resize message said (follow_window_and_resize; 0 before any): a surface that reports no
     // size (Wayland) is made at it (swapchain_extent.h). Render thread only.
     std::uint32_t window_width_ = 0u;
