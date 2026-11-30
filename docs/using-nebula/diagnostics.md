@@ -113,6 +113,7 @@ A test's `settings` names the game's settings the way `tools/verify/settings_arg
 |---|---|
 | `GALAXY_TEST_VRAM_BUDGET_MB` | The graphics memory the renderer takes as its budget, in MB, whatever the card reports. |
 | `GALAXY_TEST_DISC_DELAY_US` | Each read of the game's files waits this long first, in microseconds: a slow drive. |
+| `GALAXY_TEST_READ_DELAY_STEPS` | Each read ahead (a stream's blocks) is done this many game steps after it was asked: a drive's latency on the game's clock, the same on any machine. |
 | `GALAXY_TEST_MODS_SCREEN` | A hidden start still shows the mods' preparing screen, and starts again after it, as a player's start does. |
 | `GALAXY_TEST_MODS_CHANGED` | The game takes its mods as changed and prepares them again, as the Mods page makes it. |
 

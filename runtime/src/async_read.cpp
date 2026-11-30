@@ -67,9 +67,10 @@ bool AsyncReader::pop(Request& request) {
     return true;
 }
 
-std::int32_t AsyncReader::submit(std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst, std::int32_t* status) {
+std::int32_t AsyncReader::submit(std::int32_t file, std::uint64_t offset, std::uint32_t size, void* dst, std::int32_t* status,
+                                 std::uint64_t asked) {
     store_status(status, NEBULA_READ_PENDING, std::memory_order_relaxed);
-    if (!push(Request{file, offset, size, dst, status})) {
+    if (!push(Request{file, offset, size, dst, status, asked})) {
         store_status(status, NEBULA_READ_BUSY, std::memory_order_release);
         return NEBULA_READ_BUSY;
     }
@@ -85,7 +86,7 @@ void AsyncReader::run() {
         bool any = false;
         while (!stopping_.load(std::memory_order_acquire) && pop(request)) {
             any = true;
-            std::int32_t result = read_(request.file, request.offset, request.size, request.dst);
+            std::int32_t result = read_(request.file, request.offset, request.size, request.dst, request.asked);
             if (result < 0) {
                 result = NEBULA_READ_FAILED;
             }
