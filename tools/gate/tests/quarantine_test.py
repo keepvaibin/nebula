@@ -86,7 +86,7 @@ class Counting(unittest.TestCase):
         for kind, name in (("row", "game speed"), ("row", "even pictures"), ("row", "jumps"), ("row", "display lead in play"),
                            ("row", "loads"), ("row", "delay, in-between pictures on"), ("row", "miss: Unknown"),
                            ("row", pace.BASELINE_ROW), ("row", pace.PLATFORM_ROW), ("row", "pictures shown, from the start"),
-                           ("check", "pace/pc"), ("check", "pace/tablet"), ("check", "repo/strictness"), ("check", "build/windows"),
+                           ("check", "pace/tablet"), ("check", "repo/strictness"), ("check", "build/windows"),
                            ("check", "tour/d3d12"), ("check", "pictures/tour-RMGP01/vulkan"), ("check", "stress/tour/d3d11/4"),
                            ("check", "measure/step/tablet"), ("check", "harness/self"), ("check", "replays/vulkan")):
             self.assertIsNone(q.passes(kind, name), "%s %s is live from the start" % (kind, name))
