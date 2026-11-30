@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 00:01. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 00:05. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 59 of 167 (35%).
 
@@ -177,8 +177,9 @@ Nothing is blocked.
 | M-029 | closed | - | a landed batch closes earlier waiting queue rows of its steps; stale native/G7.2 row superseded (sheet M-028) | 0 | 0 | 0a794bc37 |
 | M-032 | closed | - | the long run waits for measure.lock, can be held, and its soak stands aside for a landing's pace/pc (sheet M-030) | 0 | 0 | e2154fcf0 |
 | M-033 | closed | - | fewer tests per landing: suites by changed paths, long run at night only, A/B 3 a side, Icarus beside the gate (sheet M-032) | 0 | 0 | 48ca62b043914bd2d1b4d110f195cae8d3d14513 |
+| M-037 | open | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 0 | - |
 
-## Decisions (246)
+## Decisions (251)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -426,6 +427,11 @@ Nothing is blocked.
 - 2026-11-29 G10.14: Dynamic resolution's tight figure is the GPU's time against the room the depth leaves it, not the ready time against the whole depth (--diagnostics tight-whole keeps the old figure for the A/B) (because the ready time includes the platform's lead (about 15 ms, its frame-timeline figure 16.6 ms) and the CPU's 5 ms, which no resolution changes, so the old figure held dynamic resolution at its floor while the GPU had room (a8 records, py/parts.py); it changes nothing with dynamic resolution off, the default)
 - 2026-11-29 G10.14: pace.py's new row 'no picture held over a second' reads the game's own present times ([present-timing] interval-max), report-only under quarantine until it passes on main 5 times (because T-001's stalls over 1 s were SurfaceFlinger --latency read gaps (128 rows, 1.07 s at 120 Hz; no adb request from the busy PC for 7.6 s and 5.3 s), not frozen pictures: the game's interval-max stayed at or under 117 ms. In A-009 the longest interval-max was 150 ms)
 - 2026-11-29 G10.14: G10.14's diagnostic switches take bits 38 to 40 (first-start, tight-whole, frame-pass-split); 41 stays free (because G10.12 (native/G10.12-hand 8a9f05764) took 42 to 45, reading G10.14's first four (38 to 41) before depth-held was dropped, and both land in one batch. launch_args_tests' every-bit check passes on G10.14 alone (37 then 38 to 40); after the batch G10.12's form, with bits 38 to 41 masked, passes)
+- 2026-11-29 G7.4: NFNT version 2 finds a code's glyph by ranges of codes (by code, apart, found by a binary search) each with its run of 32-bit glyph entries, and holds the metrics and a glyph's widths in 16 bits; version 1 is not kept beside it (because the card's Read first: every font is the store's own cook and the store version is raised, so no store holds version 1 fonts once cooked again; a range table holds any code point where the two 256-entry pages held 16 bits)
+- 2026-11-29 G7.4: A mod's font is cooked straight to NFNT version 2 (font_cook builds the font model, the store's formats::font_sheets makes its distance sheets), with any code point and 16-bit metrics; the refusal Cook.Font.Beyond is gone and Cook.Font.TooLarge is bounded by a sheet's 1024 pixels (because the BRFNT the cook wrote for the store held only 16-bit codes and byte metrics (P-187's fourth item); the card leaves the metrics' width to the cook's font code: 16 bits hold every size up to 96 pixels an em)
+- 2026-11-29 G7.4: The update notice is handed to the game a code point a call (launcher_text by index of code points, the decoder notice_code_points in launcher_model.h) and the game writes each as UTF-16, a pair whole or not at all (because the card gives no form beyond code points as 32-bit values; the game's notice text is UTF-16 until G7.5, and a pair never split keeps its room's count)
+- 2026-11-29 G7.4: The text formatter's %c writes its argument as a code point: a pair past U+FFFF, U+FFFD past U+10FFFF; CharStrmReader's UTF-8 gives U+FFFD for a lead byte without its continuation bytes (because the card gives no form beyond code points as 32-bit values; a value past Unicode or a cut sequence has no character, and U+FFFD is the standard stand-in)
+- 2026-11-29 G7.4: The store version is raised to 48 (because 47 is taken by native/G6.3 (on native/G6.1, which takes 46 with native/G10.11-with-curve-cut and native/G10.15-hand); main is at 45 after the rebase of 11-29 20:30, so 48 is the next number no unlanded branch holds)
 
 ## Checks changed during the run (176)
 
