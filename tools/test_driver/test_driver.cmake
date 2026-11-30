@@ -7,6 +7,8 @@ add_library(nebula_test_extension MODULE ${test_extension}/test_extension.cpp ${
     ${test_extension}/test_services.cpp ${test_extension}/data_guard.cpp ${test_extension}/process_memory.cpp
     ${rt}/hidden_start.cpp)
 target_link_libraries(nebula_test_extension PRIVATE galaxy_runtime_abi)
+# The game's switch (Game/Render/RenderPath.hpp, header only): the groups a plan's `paths` line names.
+target_include_directories(nebula_test_extension PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../native/petari/include)
 if(WIN32)
     target_link_libraries(nebula_test_extension PRIVATE shell32)
 else()

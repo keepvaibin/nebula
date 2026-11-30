@@ -101,6 +101,19 @@ int main(int argc, char** argv) {
     for (long f = 1; f <= frames && !g_quit; ++f) {
         give(f);
         harness::frame(static_cast<std::uint64_t>(f));
+        // The game writing the frame's lists: a `paths` line's answer, and at a picture frame of `paths both` the two
+        // picture lists' presents, as the render thread makes them before the frame's own.
+        std::uint32_t groups = 0u;
+        if (const std::uint32_t mode = harness::render_paths(static_cast<std::uint64_t>(f), &groups); mode != NEBULA_EXT_PATHS_DEFAULT) {
+            std::printf("paths %u %u\n", mode, groups);
+            if (mode == NEBULA_EXT_PATHS_BOTH && g_presents) {
+                for (const std::uint32_t kind : {std::uint32_t{NEBULA_EXT_PICTURE_OLD}, std::uint32_t{NEBULA_EXT_PICTURE_NEW}}) {
+                    const char* file = harness::picture_path(static_cast<std::uint64_t>(f), kind);
+                    std::printf("compared %s\n", file != nullptr ? file : "(none)");
+                }
+            }
+            std::fflush(stdout);
+        }
         if (g_presents && !g_quit) {
             const char* file = harness::picture_path(static_cast<std::uint64_t>(f), NEBULA_EXT_PICTURE_GAME);
             if (file != nullptr) {

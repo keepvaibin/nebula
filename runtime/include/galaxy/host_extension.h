@@ -30,6 +30,9 @@ void motor(std::uint8_t strength) noexcept;
 // Render thread: whether any extension keeps pictures, and the file the first one names for this present (null: none).
 [[nodiscard]] bool keeps_pictures() noexcept;
 [[nodiscard]] const char* picture_path(std::uint64_t game_frame, std::uint32_t kind) noexcept;
+// Game thread: the switch's setting for the lists of `game_frame` (NEBULA_EXT_PATHS_*, the first extension that gives one
+// other than the default), the groups on the new path in `new_groups`.
+[[nodiscard]] std::uint32_t render_paths(std::uint64_t game_frame, std::uint32_t& new_groups) noexcept;
 
 // Sound thread: whether any extension takes the mix, and the mix.
 [[nodiscard]] bool hears_sound() noexcept;

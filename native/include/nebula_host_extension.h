@@ -58,6 +58,19 @@ enum {
     NEBULA_EXT_PICTURE_GAME = 0,      /* a picture the game made, shown for the first time */
     NEBULA_EXT_PICTURE_REPEAT = 1,    /* a picture shown again */
     NEBULA_EXT_PICTURE_GENERATED = 2, /* a frame interpolated between two of the game's */
+    NEBULA_EXT_PICTURE_OLD = 3,       /* a picture list's (render_paths' NEBULA_EXT_PATHS_BOTH): every group on the old path */
+    NEBULA_EXT_PICTURE_NEW = 4,       /* a picture list's: the groups render_paths named on the new path */
+};
+
+/* NebulaHostExtension.render_paths' answer: which path the groups of a switched step draw by (FRAME-MODEL 2.7.3). */
+enum {
+    NEBULA_EXT_PATHS_DEFAULT = 0, /* every group as main's default has it */
+    NEBULA_EXT_PATHS_OLD = 1,     /* every group on the old path */
+    NEBULA_EXT_PATHS_NEW = 2,     /* the groups `new_groups` names on the new path too */
+    /* A picture frame of a comparison (2.7.4): two lists only for pictures go first, one with every group on the old path
+       and one with `new_groups` on the new path too, each presented once to picture_path with NEBULA_EXT_PICTURE_OLD or
+       _NEW, then the frame's list as by main's defaults. */
+    NEBULA_EXT_PATHS_BOTH = 3,
 };
 
 /* NebulaHostForExtension.menu_key: keys to the host's menus (Nebula Settings, the HOME menu), as a player presses them. */
@@ -185,6 +198,10 @@ typedef struct NebulaHostExtension {
     /* Nonzero: each read ahead (asset_read_async) is done this many game steps after it was asked, not before: a drive's
        latency on the game's own clock, the same however fast the machine runs the steps (the longest of the extensions'). */
     uint32_t read_ahead_delay_steps;
+    /* Game thread, as the game writes the lists of game frame `game_frame` (NebulaExtensionFrame.game_frames then):
+       NEBULA_EXT_PATHS_*, and in `new_groups` the groups put on the new path, as bits of their numbers in the game's
+       switch (Game/Render/RenderPath.hpp's Group). A test run's plan line `paths`. Null: main's defaults. */
+    uint32_t (*render_paths)(void* user, uint64_t game_frame, uint32_t* new_groups);
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

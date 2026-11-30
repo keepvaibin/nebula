@@ -259,6 +259,22 @@ const char* picture_path(std::uint64_t game_frame, std::uint32_t kind) noexcept 
     return path;
 }
 
+std::uint32_t render_paths(std::uint64_t game_frame, std::uint32_t& new_groups) noexcept {
+    new_groups = 0u;
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].render_paths == nullptr) {
+            continue;
+        }
+        std::uint32_t groups = 0u;
+        const std::uint32_t mode = g_extensions[i].render_paths(g_extensions[i].user, game_frame, &groups);
+        if (mode != NEBULA_EXT_PATHS_DEFAULT && mode <= NEBULA_EXT_PATHS_BOTH) {
+            new_groups = mode == NEBULA_EXT_PATHS_OLD ? 0u : groups;
+            return mode;
+        }
+    }
+    return NEBULA_EXT_PATHS_DEFAULT;
+}
+
 bool hears_sound() noexcept {
     return g_sound;
 }

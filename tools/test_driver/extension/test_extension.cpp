@@ -441,6 +441,7 @@ NEBULA_EXTENSION_EXPORT const NebulaHostExtension* nebula_extension_attach(const
     e.luma_providers = test_services::providers(&e.luma_provider_count);
     e.motor = [](void*, std::uint8_t strength) { harness::motor(strength); };
     e.holds_menus = [](void*) -> std::uint32_t { return harness::holds_menus() ? 1u : 0u; };
+    e.render_paths = [](void*, std::uint64_t game_frame, std::uint32_t* new_groups) { return harness::render_paths(game_frame, new_groups); };
     log("test extension attached");
     return &e;
 }
