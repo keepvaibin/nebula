@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "text-layout",
-  "about": "Every message of every language of the US disc, page by page, lays out in the talk balloon's text box glyph for glyph the same from its runs (NMSG version 2) as from the text of version 1: each glyph's character, font, place, scale and colours, each page's rectangle and width; and each message read into runs by the game (TextRunBuffer) gives the cook's runs, and its first page replaced as a text box takes it (ReplaceRuns) lays out as Replace's text does (MR::checkTextLayout, Game/Screen/TextLayoutCheck.cpp; G7.2's proof 1, G7.2b's).",
+  "about": "Every message of every language of the US disc laid out in the talk balloon's text box with nothing drawn (MR::checkTextLayout, Game/Screen/TextLayoutCheck.cpp): its first page replaced as a text box takes it (ReplaceRuns), then each of its pages from its runs (NMSG version 3). Each file's digest of every glyph's character, font, place, scale and colours and each layout's rectangle and width is the one recorded from the old path (the text of version 1, 0859005ee) before G7.5b deleted it, and so are its counts.",
   "stage": {
     "name": "EggStarGalaxy",
     "scenario": 1
@@ -14,7 +14,7 @@
       "call": "MR::checkTextLayout",
       "signature": "u32()",
       "args": [],
-      "fact": "text.differ"
+      "fact": "text.files"
     },
     {
       "at": 90,
@@ -23,15 +23,64 @@
   ],
   "expect": [
     {
-      "fact": "text.differ",
-      "is": 0
+      "fact": "text.files",
+      "is": 13
     },
     {
-      "log": "text layout: 13 files, 7462 messages, [1-9][0-9]{3,} pages, [1-9][0-9]{5,} glyphs, 0 differ",
+      "log": "text layout: 13 files, 7462 messages, 8232 pages, 286653 glyphs",
       "times": 1
     },
     {
-      "no_log": "text layout: differs"
+      "log": "text layout: /JpJapanese/MessageData/System: 7 messages, 7 pages, 116 glyphs, digest 6467666e778c5215",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsEnglish/MessageData/Message: 2464 messages, 2683 pages, 89775 glyphs, digest e0ee7a1f8b327904",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsEnglish/MessageData/System: 7 messages, 7 pages, 231 glyphs, digest da465771ac8e1079",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsSpanish/MessageData/Message: 2464 messages, 2720 pages, 92919 glyphs, digest 053d32de5c2f923d",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsSpanish/MessageData/System: 7 messages, 7 pages, 222 glyphs, digest 3b6f44cd35130ead",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsFrench/MessageData/Message: 2464 messages, 2759 pages, 101774 glyphs, digest 0abc54fede4aed79",
+      "times": 1
+    },
+    {
+      "log": "text layout: /UsFrench/MessageData/System: 7 messages, 7 pages, 235 glyphs, digest ef45f6de902fb2f5",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuEnglish/MessageData/System: 7 messages, 7 pages, 231 glyphs, digest da465771ac8e1079",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuSpanish/MessageData/System: 7 messages, 7 pages, 227 glyphs, digest 15f41fc32315c585",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuFrench/MessageData/System: 7 messages, 7 pages, 234 glyphs, digest 931bf470509f094d",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuGerman/MessageData/System: 7 messages, 7 pages, 253 glyphs, digest ea18792e77f99cd5",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuItalian/MessageData/System: 7 messages, 7 pages, 235 glyphs, digest b9801c0ecea471ed",
+      "times": 1
+    },
+    {
+      "log": "text layout: /EuDutch/MessageData/System: 7 messages, 7 pages, 201 glyphs, digest 9fe1eae00a73f5fd",
+      "times": 1
     }
   ]
 }

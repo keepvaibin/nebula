@@ -314,7 +314,7 @@ fn read_picture(b: &[u8], at: usize) -> Result<(UiPicture, usize)> {
     Ok((UiPicture { vertex_colors, material, coords }, o))
 }
 
-/// UTF-16 text as the gam/// A text box's UTF-16 text, each unit in host order. A layout's text is plain: a 0x1A unit (a message tag in a
+/// A text box's UTF-16 text, each unit in host order. A layout's text is plain: a 0x1A unit (a message tag in a
 /// message's text) is refused.
 fn read_text(b: &[u8], at: usize, end: usize) -> Result<Vec<u16>> {
     let bytes = b.get(at..end).context("text past its block")?;
@@ -329,7 +329,7 @@ fn read_text(b: &[u8], at: usize, end: usize) -> Result<Vec<u16>> {
     Ok(out)
 }
 
- kind: &[u8; 4], parent: Option<usize>) -> Result<UiPane> {
+fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPane> {
     let flag = *block.get(8).context("a short pane")?;
     let mut pane = UiPane {
         parent,

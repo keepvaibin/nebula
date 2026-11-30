@@ -63,7 +63,7 @@ TalkMessageCtrl::TalkMessageCtrl(LiveActor* pHost, const Vec3f& rBalloonOffset, 
     : NameObj("会話制御"), mHostActor(pHost), mNodeCtrl(), mZoneID(-1), mTalkStateKind(TalkState_None), mBalloonPos(0.0f, 0.0f, 0.0f), mMtx(pBalloonMtx),
       mMsgBalloonFollowOffs(rBalloonOffset), mTalkDistance(::sDefaultTalkDistance), mAlreadyDoneFlag(), mAlreadyDoneFlags(), mIsOnRootNodeAuto(),
       mIsOnReadNodeAuto(true), mIsStartOnlyFront(), mCameraInfo(), mBranchFunc(), mEventFunc(), mAnimeFunc(), mKillFunc(),
-      mTagArg(nullptr, CustomTagArg::Type_Uninitialized) {
+      mTagArg(TextRuns::none(), CustomTagArg::Type_Uninitialized) {
     lumacore::setClass(this, lumacore::kClassId< TalkMessageCtrl >);
     MR::createSceneObj(SceneObj_TalkDirector);
     TalkFunction::registerTalkSystem(this);
