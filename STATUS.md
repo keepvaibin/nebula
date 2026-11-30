@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-29 19:35. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 20:17. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 55 of 167 (33%).
+Steps landed: 58 of 167 (35%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
@@ -20,7 +20,7 @@ In work now:
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
 | G6 | 2 | 8 |
-| G10 | 14 | 21 |
+| G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
 | R4 | 0 | 10 |
@@ -43,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-29 20:17 | G10.14 | The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load | 43e33ed6d | 34e29eb8a |
 | 2026-11-29 17:39 | G10.12 | 120 Hz on Android: the game and the touch controls in one layer, fewer jumps | ea01c0331 | da9f85af3 |
 | 2026-11-29 10:32 | G10.11 | The GPU's cost on the tablet cut: the scene's depth stored only where a later pass reads it | 61d7e2f02 | 3f9816134 |
 | 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
@@ -52,7 +53,6 @@ In work now:
 | 2026-11-29 01:49 | G10.6 | The arbiter acts before a miss: ready-time percentile and thermal forecast | 13d449671 | 071d01047 |
 | 2026-11-28 18:06 | G6.7 | The surround law (P-193) | b07bdbde8 | b9f71a652 |
 | 2026-11-28 17:13 | G7.3 | Landing 3: the screens, the host and the mod surface on runs | 7c0df1de2 | 80aa6078c |
-| 2026-11-28 17:13 | G7.2b | Landing 2b: text boxes hold runs (with P-201) | 8853ff9bf | 0d34ef209 |
 
 ## Repairs
 
