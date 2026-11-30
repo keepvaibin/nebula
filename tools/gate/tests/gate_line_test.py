@@ -136,6 +136,8 @@ if args[0] in ("pair", "pair-probe"):
                 rows.append([r, fig, state, "measure/step/pc %s %s %s: base 1.000, candidate 1.100 (+10.0%%)" % (r, fig, state)])
                 figures[r][fig] = {"value": 1.1, "median": 1.0, "band": 0.05, "judged": True, "verdict": state, "anchor": None,
                                    "ratios": [1.1, 1.09, 1.11] if state == "worse" else [1.01]}
+                if "%s.%s" % (r, fig) in p.get("rise_ms", {}):
+                    figures[r][fig]["rise_ms"] = p["rise_ms"]["%s.%s" % (r, fig)]
         code = 2 if "tool" in states.values() else 1 if "worse" in states.values() else 0
         code = p.get("exit", code)
         if opts.get("--pending"):
@@ -640,6 +642,15 @@ class Pair(unittest.TestCase):
         order = [r["check"] for r in g.results]
         self.assertLess(order.index("speed/anchor"), order.index(PC), "before the landing's own pair")
         self.assertEqual(g.speed, {"speed/anchor": "judged", PC: "judged"})
+
+    def test_the_anchor_alone_is_judged_by_the_median(self):
+        g, w = self.go(also=["speed/anchor"])
+        calls = {a[a.index("--name") + 1]: a for a in (c["args"] for c in w.runs() if c["run"] == "pair")}
+        mine = calls["speed/anchor"]
+        self.assertEqual(mine[mine.index("--verdict") + 1], "median", "the planner's order of 11-30")
+        self.assertEqual(mine[mine.index("--floor-ms") + 1], "0.1")
+        self.assertNotIn("--floor-ms", calls[PC])
+        self.assertNotIn("--verdict", calls[PC], "the landing's own pair keeps its verdict")
 
     def test_a_worse_anchor_fails_with_kind_worse(self):
         with Gates(self) as w:

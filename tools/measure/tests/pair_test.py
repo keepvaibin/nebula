@@ -244,6 +244,79 @@ code, said, fake, result, out, folder = go(lambda side, r, n, a: {"cpu_us": 2000
 check(code == 0 and result["runs"]["d3d12"]["state"] == "better" and result["runs"]["d3d12"]["rounds"] == 1 and len(fake.starts) == 2,
       "better from round 1 alone: %s %s" % (result["runs"]["d3d12"]["state"], fake.starts))
 
+# ================= speed/anchor: the median of three rounds against the band (the planner's order of 11-30) =================
+ANCHOR_BANDS = dict(BANDS, cpu_work_ms=0.5, cpu_game_ms=0.055)
+
+
+def game_by_round(*percents):
+    """A candidate whose game thread's work reads `percents[n]` more than the base's in round n + 1, as the pair's ratio sees it."""
+    return lambda side, r, n, a: {"game_us": ((2.1 + 0.02) * (1 + percents[n - 1] / 100.0) - 0.02) * 1000.0} if side == "cand" else {}
+
+
+# A planted rise of 8 % with one noisy round inside the band is refused, wherever the noisy round falls; the verdict of a landing's
+# pair (every round) lets each of the three through.
+for rounds_read, made_by_every in (((1.0, 8.0, 8.0), 1), ((8.0, 1.0, 8.0), 2), ((8.0, 8.0, 1.0), 3)):
+    code, said, fake, result, out, folder = go(game_by_round(*rounds_read), bands={"d3d12": ANCHOR_BANDS}, verdict="median")
+    run_ = result["runs"]["d3d12"]
+    check(code == 1 and result["verdict"] == "WORSE" and run_["state"] == "worse" and run_["rounds"] == 3 and
+          run_["figures"]["cpu_game_ms"]["verdict"] == "worse",
+          "median: 8 %% with a round inside the band is worse %s: %s %s" % (rounds_read, code, run_["figures"]["cpu_game_ms"]))
+    line = next(r for r in band.read_cells(folder / "pending.tsv", m.PENDING_COLUMNS) if r["figure"] == "cpu_game_ms")
+    check(line["state"] == "worse" and "in three rounds, median +8.0%; the band is 5.5%)" in line["line"], "and the line says the median: %s" % line)
+    code, said, fake, result, out, folder = go(game_by_round(*rounds_read), bands={"d3d12": ANCHOR_BANDS})
+    run_ = result["runs"]["d3d12"]
+    check(code == 0 and run_["figures"]["cpu_game_ms"]["verdict"] == "ok" and run_["rounds"] == made_by_every,
+          "every round (a landing's pair): the same plant passes, as before %s: %s %s" % (rounds_read, code, run_["rounds"]))
+# One noisy round outside the band does not make the check worse, and equal builds still get three rounds.
+code, said, fake, result, out, folder = go(game_by_round(8.0, 1.0, 1.0), bands={"d3d12": ANCHOR_BANDS}, verdict="median")
+check(code == 0 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"] == "ok" and result["runs"]["d3d12"]["rounds"] == 3,
+      "median: one round of three outside the band is ok: %s" % result["runs"]["d3d12"]["figures"]["cpu_game_ms"])
+code, said, fake, result, out, folder = go(lambda side, r, n, a: {}, bands={"d3d12": BANDS}, verdict="median")
+check(code == 0 and result["runs"]["d3d12"]["state"] == "ok" and result["runs"]["d3d12"]["rounds"] == 3 and
+      [s[0] for s in fake.starts] == ["base", "cand", "cand", "base", "base", "cand"],
+      "median: three rounds always, the second with the order swapped: %s %s" % (result["runs"]["d3d12"]["rounds"], fake.starts))
+# The three rounds main read against the anchor on 11-30 (93a43de34, Direct3D 12 and 11), which passed then.
+for rounds_read, limit in (((7.4, 11.7, 3.7), 0.055), ((8.2, 15.3, 1.2), 0.03)):
+    code, said, fake, result, out, folder = go(game_by_round(*rounds_read), bands={"d3d12": dict(ANCHOR_BANDS, cpu_game_ms=limit)},
+                                               verdict="median")
+    check(code == 1 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"] == "worse",
+          "median: the rounds of 11-30 %s against a band of %s are worse" % (rounds_read, limit))
+# An accepted line still accepts a worse median (no floor given here).
+code, said, fake, result, out, folder = go(game_by_round(8.0, 1.0, 8.0), bands={"d3d12": ANCHOR_BANDS}, verdict="median", accepted={
+    "commit": "bbbbbbbbb", "renderer": "d3d12", "figure": "cpu_game_ms", "reason": "the owner accepted it", "date": "2026-11-30"})
+check(code == 0 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"] == "accepted", "median: the owner's accepted line")
+
+# ================= speed/anchor's floor: past the band AND over 0.1 ms =================
+def game_by_ms(rise):
+    return lambda side, r, n, a: {"game_us": 2100.0 + rise * 1000.0} if side == "cand" else {}
+
+
+for rise, want in ((0.08, "ok"), (0.099, "ok"), (0.101, "worse"), (0.3, "worse")):
+    code, said, fake, result, out, folder = go(game_by_ms(rise), bands={"d3d12": dict(ANCHOR_BANDS, cpu_game_ms=0.03)},
+                                               verdict="median", floor_ms=0.1)
+    figure_ = result["runs"]["d3d12"]["figures"]["cpu_game_ms"]
+    check(figure_["verdict"] == want and (code == 1) == (want == "worse") and abs(figure_["rise_ms"] - rise) < 1e-9,
+          "floor 0.1 ms: %+.3f ms, %.0f %% over a band of 3 %%, is %s: %s %s" % (rise, rise / 2.12 * 100, want, code, figure_))
+line = next(r["line"] for r in band.read_cells(folder / "pending.tsv", m.PENDING_COLUMNS) if r["figure"] == "cpu_game_ms")
+check("+0.300 ms where more than 0.100 ms is needed; the band is 3.0%)" in line, "the line says the rise and the floor: %s" % line)
+# Over the floor and inside the band: not worse (both are needed).
+code, said, fake, result, out, folder = go(game_by_ms(0.3), bands={"d3d12": dict(ANCHOR_BANDS, cpu_game_ms=0.5)}, verdict="median",
+                                           floor_ms=0.1)
+check(code == 0 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"] == "ok", "over the floor, inside the band: ok")
+# The floor is for the times of a step or a picture: memory is judged by its band alone.
+code, said, fake, result, out, folder = go(lambda side, r, n, a: {"mem_mb": 340} if side == "cand" else {},
+                                           bands={"d3d12": ANCHOR_BANDS}, verdict="median", floor_ms=0.1)
+check(code == 1 and result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == "worse" and
+      result["runs"]["d3d12"]["figures"]["memory_mb"]["rise_ms"] is None, "memory has no floor in ms: worse past its band")
+check(set(m.PER_FRAME) == {f for f in band.JUDGED if f.endswith("_ms")}, "the floored figures are the judged times: %s" % (m.PER_FRAME,))
+# The owner's bar lets the planted 8 % (0.17 ms here, about 0.03 ms in the game) through when it is under 0.1 ms, and refuses it
+# over: 8 % of a step's time of 2.1 ms is 0.17 ms.
+code, said, fake, result, out, folder = go(game_by_round(1.0, 8.0, 8.0), bands={"d3d12": ANCHOR_BANDS}, verdict="median", floor_ms=0.1)
+check(code == 1 and result["runs"]["d3d12"]["figures"]["cpu_game_ms"]["verdict"] == "worse",
+      "floor 0.1 ms: 8 % that is 0.17 ms, with one noisy round inside the band, is refused")
+code, said, fake, result, out, folder = go(game_by_round(1.0, 8.0, 8.0), bands={"d3d12": ANCHOR_BANDS}, verdict="median", floor_ms=0.2)
+check(code == 0, "and the same under a floor above it passes")
+
 # ================= No calibration line: no-baseline, it passes =================
 code, said, fake, result, out, folder = go(slow_always)
 check(code == 0 and result["runs"]["d3d12"]["state"] == "no-baseline" and result["runs"]["d3d12"]["rounds"] == 1,
@@ -561,6 +634,15 @@ try:
 finally:
     m.pair_body = real
 check(code == 0 and seen == [True] and not free.exists(), "the lock is held while the pair runs and freed after: %s %s" % (seen, free.exists()))
+given = []
+try:
+    m.pair_body = lambda a, *rest: (given.append(a.verdict) or (0, "ran"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        for more in ([], ["--verdict", "median"]):
+            m.main(["pair", "--base", "B", "--cand", "C", "--work", str(pathlib.Path(tempfile.mkdtemp()) / "w"), "--lock", str(free)] + more)
+finally:
+    m.pair_body = real
+check(given == ["every", "median"], "--verdict: every unless it is given as median: %s" % given)
 
 if failures:
     print("pair_test.py: FAILED:\n  " + "\n  ".join(failures))

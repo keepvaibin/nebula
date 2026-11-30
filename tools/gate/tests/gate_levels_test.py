@@ -162,7 +162,10 @@ def main():
                "tour-RMGP01/d3d12", "pictures/tablet"} <= m and "soak" not in m and "tour-RMGP01/vulkan" not in m,
               "main: %s" % sorted(m))
         check({"soak", "tour-asan/d3d12", "tour-RMGJ01/vulkan", "tour-RMGP01/d3d11", "tour/tablet", "coverage"} <= lg
-              and not any(n.startswith(("measure/", "speed/")) for n in lg) and "github" not in lg and "unit/windows" not in lg and "pictures/tablet" not in lg, "long: %s" % sorted(lg))
+              and not any(n.startswith("measure/") for n in lg) and "github" not in lg and "unit/windows" not in lg and "pictures/tablet" not in lg, "long: %s" % sorted(lg))
+        # The long run plays speed/anchor every time (the planner's order of 11-30), after its build and the game's data; no other speed check.
+        check({n for n in lg if n.startswith("speed/")} == {"speed/anchor"} and set(long_needs.get("speed/anchor", ())) == set(gate.DATA),
+              "long: speed/anchor and no other speed check: %s %s" % (sorted(n for n in lg if n.startswith("speed/")), long_needs.get("speed/anchor")))
         # The mod suites and LumaLink's own check run in no level while the table says mods = off (package T4).
         check(not any(n.startswith("mods") or n == "lumalink" for n in q | m | lg | f if n not in planned),
               "mods = off: no mod check at any level: %s" % sorted(n for n in q | m | lg | f if n.startswith("mods") or n == "lumalink"))
@@ -182,8 +185,8 @@ def main():
         check(set(long_needs.get("coverage", ())) == {"build/windows-coverage", "data/RMGE01"} and "build/windows-coverage" in lg,
               "long: the coverage build's report runs: %s" % (long_needs.get("coverage"),))
         check("measure/route" not in long_needs and "measure/route" not in f,
-              "long and final: the long run has no speed part any more (B15 point 7): %s" % sorted(n for n in lg if n.startswith("measure")))
-        # The landing's speed measure (package B8) is a check of the main level alone: the long run has no speed part.
+              "long and final: the long run has no single speed measure any more (B15 point 7): %s" % sorted(n for n in lg if n.startswith("measure")))
+        # The landing's speed measure (package B8) is a check of the main level alone.
         step = {"measure/step/pc", "measure/step/tablet"}
         check(step <= m and not step & (q | lg | f), "the speed measure's two checks are the main level's alone: %s" % sorted(step & (q | lg | f)))
         # The landing's pace check (G10.1) is the main level's alone too: it is judged against main's readings kept after a move, and the
