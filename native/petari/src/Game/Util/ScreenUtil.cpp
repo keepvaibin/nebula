@@ -562,8 +562,8 @@ namespace MR {
         return ::getMoviePlayer()->getTotalFrame();
     }
 
-    void setMovieVolume(f32 volume, s32 step) {
-        ::getMoviePlayer()->setVolume(volume, step);
+    void setMovieVolume(f32 volume, s32 milliseconds) {
+        ::getMoviePlayer()->setVolume(volume, milliseconds);
     }
 
     void appearStarCounter() {

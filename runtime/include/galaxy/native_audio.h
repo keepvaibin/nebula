@@ -28,9 +28,11 @@ public:
     void mix(float gain, std::uint32_t used);
     void frame();
     // The movie player's sound (nebula_game_api.h movie_audio*).
+    void movie_audio_open(std::uint32_t rate, bool mono);
     int movie_audio(const void* record, std::uint32_t size);
+    void movie_audio_gain(float gain, std::uint32_t milliseconds);
+    void movie_audio_control(std::uint32_t what);
     double movie_audio_position();
-    void movie_audio_control(std::uint32_t what, std::int32_t value, std::int32_t milliseconds);
     // The device stopped while the app is out of sight.
     void set_paused(bool paused);
     // The mixer's counters for the log.
