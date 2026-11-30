@@ -1,15 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 05:05. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 05:06. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 61 of 168 (36%).
+Steps landed: 63 of 168 (38%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
-- G6.4 Checked sound data and handles (P-224, P-227, P-228) (agent 1)
 - G6.5 Streams read ahead; a stream's end by the step clock (P-225, P-226) (agent 1)
-- G7.5 Landing 5a: P-237's last parts, the shared helpers bounded and checked (agent 2)
 
 ## Packages
 
@@ -21,7 +19,7 @@ In work now:
 | R1 | 4 | 4 |
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
-| G6 | 4 | 8 |
+| G6 | 5 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
@@ -36,7 +34,7 @@ In work now:
 | R8 | 0 | 6 |
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
-| G7 | 5 | 7 |
+| G7 | 6 | 7 |
 | G8 | 0 | 4 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
@@ -186,7 +184,7 @@ Nothing is blocked.
 | M-041 | closed | - | two self-tests judge without the clock (landed with M-039) | 0 | 0 | dd929be63 |
 | M-042 | closed | - | the second processor-time test runs apart on Icarus too | 0 | 19 | 59456cb7a |
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
-| M-044 | open | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 12 | - |
+| M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
 
 ## Decisions (257)
 
