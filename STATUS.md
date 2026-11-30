@@ -42,6 +42,7 @@ In work now: Nothing started.
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 02:33 | G6.3 | Sound lookups by map (P-223) | 2b387a2eb | fd3609b82 |
 | 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
 | 2026-11-29 23:44 | G7.4 | Landing 4: code points through the font (P-187) | 71ed2fd37 | 3c780a807 |
 | 2026-11-29 20:17 | G10.14c | The display reports on every device: present timing judged, display timing or none where it fails | 2d168dcbb | cb9f71cd2 |
@@ -51,7 +52,6 @@ In work now: Nothing started.
 | 2026-11-29 10:32 | G10.11 | The GPU's cost on the tablet cut: the scene's depth stored only where a later pass reads it | 61d7e2f02 | 3f9816134 |
 | 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
 | 2026-11-29 01:49 | G10.9 | Game Mode, sustained performance, and the weak-device heat tests | 49ff73818 | 242acbb6e |
-| 2026-11-29 01:49 | G10.8 | The frame-rate vote at 60 Hz | d4b84e276 | 07711d95e |
 
 ## Repairs
 
