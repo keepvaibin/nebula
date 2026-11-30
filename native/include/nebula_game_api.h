@@ -425,6 +425,12 @@ enum {
                                           meanwhile): the scene starts once this is 0 */
     NEBULA_OPTION_CHECK_MATERIAL_ROWS, /* --diagnostics material-rows: 1 checks each model's CBLK against the game's own fill
                                           at load (ModelData.cpp) */
+    /* Once as the game writes a frame's lists: which path the groups of a switched step draw by (FRAME-MODEL 2.7.3; a
+       test run's plan line, else 0). 0 main's defaults; 1 every group old; 2 the groups of NEBULA_OPTION_RENDER_PATHS_NEW
+       new too; 3 a picture frame (2.7.4): a list with every group old (NEBULA_FRAME_PICTURE_OLD) and one with those
+       groups new too (NEBULA_FRAME_PICTURE_NEW) first, each only for its picture, then the frame's list by the defaults. */
+    NEBULA_OPTION_RENDER_PATHS,
+    NEBULA_OPTION_RENDER_PATHS_NEW,   /* after NEBULA_OPTION_RENDER_PATHS: its groups, bits of RenderPath.hpp's Group */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

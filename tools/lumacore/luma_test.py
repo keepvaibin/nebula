@@ -331,7 +331,7 @@ def read_test(folder, types=None):
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
-                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate"})
+                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate", "paths"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -376,6 +376,23 @@ def read_test(folder, types=None):
     # "rate": the world clock's rate from the run's first step, in thousandths of real time, a whole number of steps a frame
     # (1000, 2000 ... 16000); the plan then counts world steps (read_rate, read_steps).
     rate = read_rate(t, bare)
+    # "paths": which path of a switched step draws (FRAME-MODEL 2.7.3, Game/Render/RenderPath.hpp): "old" or "new" for the
+    # whole run, or "both": each picture also as <name>.old.png and <name>.new.png of the same game frame (2.7.4). The
+    # groups on the new path may follow ("both plain-unlit"; none named: every group of the step); the host half refuses
+    # a name it does not know.
+    paths = None
+    if "paths" in t:
+        words = text(t, "paths", "").split()
+        if not words or words[0] not in ("old", "new", "both") or not all(re.fullmatch(r"[a-z][a-z-]*", w) for w in words[1:]):
+            raise HarnessError("paths is old, new or both, then group names (plain-unlit ...)")
+        if words[0] == "old" and len(words) > 1:
+            raise HarnessError("paths old names no group")
+        if bare:
+            raise HarnessError("a bare test draws no pictures: it has no paths")
+        if words[0] == "both" and clock == "real":
+            # Its picture lists are walked and presented beside the frame's own: never a pacing measure.
+            raise HarnessError("paths both runs in fixed steps, not time real")
+        paths = " ".join(words)
     # A visible window (pacing measurements only; every other run is hidden).
     visible = boolean(t, "visible", "") if "visible" in t else False
     # Settings for the run, as tools/verify/settings_args.py takes them (GALAXY_VSYNC_INTERVAL=1), and the test
@@ -548,7 +565,8 @@ def read_test(folder, types=None):
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate}
+            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate,
+            "paths": paths}
 
 
 def read_setup(t, bare, seed, language, classes):
@@ -1513,6 +1531,8 @@ def plan_text(test, out):
         lines.append("time real")
     if test.get("memory"):
         lines.append("memory %d" % test["memory"])
+    if test.get("paths"):
+        lines.append("paths %s" % test["paths"])
     lines += test["setup"]
     for s in test["steps"]:
         if s["at"] is not None:
@@ -3035,6 +3055,9 @@ def settle_outputs(test, run_folder, ran, limit=OUTPUT_SECONDS, clock=time.monot
         return []
     log = run_folder / "run.log"
     pictures = [s["picture"] for s in test["steps"] if "picture" in s]
+    if (test.get("paths") or "").split(" ")[0] == "both":
+        # Each picture's two of the same game frame too, by every group old and by the groups named new (2.7.4).
+        pictures += [name + side for name in list(pictures) for side in (".old", ".new")]
     deadline = clock() + limit
     while True:
         missing = []

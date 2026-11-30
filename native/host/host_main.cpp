@@ -3556,6 +3556,9 @@ bool scene_pipelines_wait() {
 }
 #endif
 
+// The groups of the last NEBULA_OPTION_RENDER_PATHS (game thread).
+uint32_t gRenderPathsNew = 0u;
+
 uint32_t svc_option(void*, uint32_t what) {
     switch (what) {
     case NEBULA_OPTION_TEXT_SPEED:
@@ -3654,6 +3657,11 @@ uint32_t svc_option(void*, uint32_t what) {
         return ::galaxy::diagnosing(::galaxy::kDiagnoseSceneLoads) ? 1u : 0u;
     case NEBULA_OPTION_CHECK_MATERIAL_ROWS:
         return ::galaxy::diagnosing(::galaxy::kDiagnoseMaterialRows) ? 1u : 0u;
+    case NEBULA_OPTION_RENDER_PATHS:
+        // Game thread only: the groups stay for the NEBULA_OPTION_RENDER_PATHS_NEW that follows.
+        return galaxy::extensions::render_paths(gGameFrames.load(std::memory_order_relaxed), gRenderPathsNew);
+    case NEBULA_OPTION_RENDER_PATHS_NEW:
+        return gRenderPathsNew;
     case NEBULA_OPTION_TOUCH_POINTER:
 #if defined(NEBULA_HOST_RENDERER)
         return galaxy::host::touch_pointer_state();
