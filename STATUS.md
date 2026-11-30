@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-29 15:47. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-29 16:26. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 54 of 165 (33%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (242)
+## Decisions (236)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -302,12 +302,6 @@ No tool was mended.
 - 2026-11-29 G10.11: G10.11 lands as the GPU cost cut it proves; the after-load bar (two refreshes at 60 Hz after a stage load) moves to G10.14, whose quarantined row owns it (because after the cuts the tablet still shows three refreshes for 35-39 % of frames in every 80 s run: the pictures are late only in the window after the stage load (GPU 12-14 ms at 220-240 MHz), then the depth holds at three while the play needs it reads stay above two refreshes (39-47 ms), falling to 29-31 ms once it steps down (t60_cut, t60_flat, t60_d11b); the planner's order of 11-29 about 06:00)
 - 2026-11-29 G10.16: The step G10.16 is added at place 54: the draw-back and the present's full-screen copy cut on all four renderers (because on the tablet the two copies are about a third of the frame in the spell after a stage load (G10.14's split, run a8_split); the owner's plan change of 11-29: the first free writer takes it)
 - 2026-11-29 G10.12: G10.12 lands as one layer on Android; the bar of no jumps at 120 Hz moves to G10.16, whose quarantined row owns it; G10.12, G10.14 and G10.15 stand before G10.13 (because one layer cut 120 Hz jumps from 81.5 to 49.9 a minute (3 runs an arm) and the touch controls' probe passed 468 of 468; the bar of 0 is not met; each Android step lands when it is ready (the planner's order of 11-29, about 13:00: G10.12 lands alone, narrowed to what it proves; its unmet 120 Hz bar moves to G10.16))
-- 2026-11-29 G10.14: The present depth's way back down stays G10.11's; the rebuild that predicted the depth from the GPU time and an overhead ring (1d774d034, 23f356c40) is taken out (because A-009 at 60 Hz, mean refreshes a picture: the predicted depth 3.19, 3.21, 3.73 against G10.11's rule 2.36, 2.36 (a9_held3 unusable: its latency reads stopped after 4 s). The ring was read only at play's least depth, the title's, where a boot hitch read about 28 ms, and that stale figure held every prediction high (a9_nd1: about 45 ms of depth through all of play). The owner's rule of 11-29 12:35: only the levers that win go in)
-- 2026-11-29 G10.14: Dynamic resolution stays off by default and the first start stays main's (the memory-type table's height, the probe with kFitHeavyStage); only --diagnostics first-start, which makes a test's run take the first start, stays (because A-009: the first start with dynamic resolution on from the first picture read 3.70, 1.99, 3.67 against 2.36, 2.36. The probe without the heavy factor would keep the display's lines on the tablet (its title fit 10.7 ms flat under the 13.33 ms budget), heavier than main's 480 lines with no A/B behind it; never worse than main)
-- 2026-11-29 G10.14: Lever c (the performance hint's target from the real CPU room, GPU durations sent) is not written (because it was never measured: the owner's cut of 11-29 12:49 ends A-009 at round 3, and a lever that has not won does not go in)
-- 2026-11-29 G10.14: Dynamic resolution's tight figure is the GPU's time against the room the depth leaves it, not the ready time against the whole depth (--diagnostics tight-whole keeps the old figure for the A/B) (because the ready time includes the platform's lead (about 15 ms, its frame-timeline figure 16.6 ms) and the CPU's 5 ms, which no resolution changes, so the old figure held dynamic resolution at its floor while the GPU had room (a8 records, py/parts.py); it changes nothing with dynamic resolution off, the default)
-- 2026-11-29 G10.14: pace.py's new row 'no picture held over a second' reads the game's own present times ([present-timing] interval-max), report-only under quarantine until it passes on main 5 times (because T-001's stalls over 1 s were SurfaceFlinger --latency read gaps (128 rows, 1.07 s at 120 Hz; no adb request from the busy PC for 7.6 s and 5.3 s), not frozen pictures: the game's interval-max stayed at or under 117 ms. In A-009 the longest interval-max was 150 ms)
-- 2026-11-29 G10.14: G10.14's diagnostic switches take bits 38 to 40 (first-start, tight-whole, frame-pass-split); 41 stays free (because G10.12 (native/G10.12-hand 8a9f05764) took 42 to 45, reading G10.14's first four (38 to 41) before depth-held was dropped, and both land in one batch. launch_args_tests' every-bit check passes on G10.14 alone (37 then 38 to 40); after the batch G10.12's form, with bits 38 to 41 masked, passes)
 
 ## Checks changed during the run (158)
 
