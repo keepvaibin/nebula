@@ -56,8 +56,8 @@ GROUPS = {
                 "level, so it plays every stop of every tour that level has",
                 ["tour-RMGP01/*", "tour-RMGJ01/*", "pictures/tour-RMGP01/*", "pictures/tour-RMGJ01/*"]),
     # Not a row of the table: gate.py adds it when a changed file is switched code (SWITCHED_CODE), or --scope names it.
-    "paths": ("both paths of the switched steps (FRAME-MODEL 2.7.4): the 12-stop tour on the three renderers with `paths both`, "
-              "each picture by the old path and by the new path equal, and the replays identical",
+    "paths": ("the switched steps' new path (FRAME-MODEL 2.7.4): the 12-stop tour played again on the three renderers with "
+              "`paths new`, each picture equal to the same run's normal tour, and the step hashes equal",
               ["paths/*"]),
     "validate": ("the 12-stop tour on the three renderers with the graphics API's debug layer on (a layer that is not "
                  "installed on this PC is left out with one line)",
@@ -123,8 +123,8 @@ PACING_CODE = ("platform/**", "runtime/**", "native/host/**", "third_party/**", 
                "tests/pace/**", "tools/gate/pace.py", "tools/gate/frametimeline.py")
 PACED_CHECK = "pace/tablet"
 # R3.2a (FRAME-MODEL 2.7.3, 2.7.4): the switched code, the steps' old and new paths side by side behind one switch, and the
-# tools that draw and compare both. A landing that changes one of these plays the 12 stops on the three renderers with
-# `paths both` (the group `paths`); no other does (it would double the walks for nothing). R4, R5 and R6 add their writers.
+# tools that play and compare them. A landing that changes one of these plays the 12 stops again on the three renderers with
+# `paths new` (the group `paths`); no other does (it would add a second tour for nothing). R4, R5 and R6 add their writers.
 SWITCHED_CODE = ("native/petari/include/Game/Render/RenderPath.hpp", "native/petari/src/Game/Render/Material.cpp",
                  "native/petari/include/Game/Render/Material.hpp", "native/petari/src/Game/Render/FrameList.cpp",
                  "native/petari/include/Game/Render/FrameList.hpp", "native/petari/src/Game/System/GameSystem.cpp",

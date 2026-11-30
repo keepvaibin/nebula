@@ -3,17 +3,17 @@ without the game.
 
 python -X utf8 -I tools/test_driver/tests/harness_paths_test.py [--work <folder>]
 
-1. The runner (tools/lumacore/luma_test.py): a test without "paths" writes no paths line; "old", "new", "both" and
-   "both plain-unlit blended" write `paths <the same>`; "", "sideways", "old plain-unlit", "both Plain" and a number
-   are harness errors that name the key; a bare test and `paths both` with "time": "real" are refused.
+1. The runner (tools/lumacore/luma_test.py): a test without "paths" writes no paths line; "old", "new", "new plain-unlit
+   blended" write `paths <the same>`; "", "sideways", "old plain-unlit", "both", "new Plain" and a number are harness errors
+   that name the key; a bare test with paths is refused.
 2. The host half (tools/test_driver/extension/harness.cpp, built as harness_wait_test.py builds it):
    - no paths line: the game is never told a path; `paths old` is mode 1 with no group at every frame; `paths new`
      is mode 2 with every group of the switch; `paths new blended` mode 2 with the blended group's bit alone;
-   - `paths both plain-unlit`: mode 3 once, at the frame a picture is asked, with plain unlit's bit; the picture lists'
-     presents get <name>.old.ppm and <name>.new.ppm and the frame's own present the picture itself; two pictures asked
-     at one frame are compared at that frame and the next; no other frame is a picture frame;
-   - a group the switch does not have (`paths both shiny`), `paths old plain-unlit` and `paths sideways` are refused
-     (the run does not start).
+   - with pictures asked, `paths new plain-unlit` is the same at every frame, picture frames too, and each picture is
+     kept once under its own name: the gate's comparison (FRAME-MODEL 2.7.4) is a second run of the plan, never a second
+     picture of one frame;
+   - a group the switch does not have (`paths new shiny`), `paths old plain-unlit`, `paths both` and `paths sideways` are
+     refused (the run does not start).
 Exit 0 only when every check holds.
 """
 import json
@@ -72,12 +72,12 @@ def main():
     check(plain.get("paths", "absent") is None, "a test without the key has no paths: %r" % plain.get("paths", "absent"))
     check(not any(l.startswith("paths") for l in luma_test.plan_text(plain, work / "out").splitlines()),
           "a plan without the key has no paths line")
-    for n, value in enumerate(("old", "new", "both", "both plain-unlit blended", "new  water-indirect")):
+    for n, value in enumerate(("old", "new", "new plain-unlit blended", "new  water-indirect")):
         t = read(work, "good%d" % n, {"paths": value})
         line = "paths " + " ".join(value.split())
         check(line in luma_test.plan_text(t, work / "out").splitlines(), "\"paths\": %r writes `%s`" % (value, line))
-    for n, (bad, extra) in enumerate((("", {}), ("sideways", {}), ("old plain-unlit", {}), ("both Plain", {}), (5, {}),
-                                      ("both", {"bare": True}), ("both", {"time": "real"}))):
+    for n, (bad, extra) in enumerate((("", {}), ("sideways", {}), ("old plain-unlit", {}), ("both", {}), ("both plain-unlit", {}),
+                                      ("new Plain", {}), (5, {}), ("new", {"bare": True}))):
         try:
             read(work, "bad%d" % n, dict({"paths": bad}, **extra))
             failed.append("no harness error for paths %r %r" % (bad, extra))
@@ -99,21 +99,19 @@ def main():
     code, lines, _ = run(exe, work, "new-one", ["paths new blended", "step 4 end"])
     check(code == 0 and modes(lines) and all(m == (2, bit("blended")) for m in modes(lines)), "paths new blended: %s" % lines)
 
-    code, lines, out = run(exe, work, "both", ["paths both plain-unlit", "step 3 picture a", "step 3 picture b",
-                                                 "step 6 picture c", "step 8 end"])
-    both = [l for l in lines if l.startswith("paths ") or l.startswith("compared ") or l.startswith("picture ")]
+    code, lines, out = run(exe, work, "pictures", ["paths new plain-unlit", "step 3 picture a", "step 3 picture b",
+                                                     "step 6 picture c", "step 8 end"])
+    told = [l for l in lines if l.startswith("paths ")]
+    kept = [l for l in lines if l.startswith("picture ")]
     pictures = out.as_posix() + "/pictures/"
-    want = ["paths 3 %d" % bit("plain-unlit"), "compared %sa.old.ppm" % pictures, "compared %sa.new.ppm" % pictures,
-            "picture %sa.ppm" % pictures,
-            "paths 3 %d" % bit("plain-unlit"), "compared %sb.old.ppm" % pictures, "compared %sb.new.ppm" % pictures,
-            "picture %sb.ppm" % pictures,
-            "paths 3 %d" % bit("plain-unlit"), "compared %sc.old.ppm" % pictures, "compared %sc.new.ppm" % pictures,
-            "picture %sc.ppm" % pictures]
-    check(code == 0 and both == want, "paths both: each picture compared at its frame, then kept:\n  %s\nwanted\n  %s"
-          % ("\n  ".join(both), "\n  ".join(want)))
+    check(code == 0 and told and all(l == "paths 2 %d" % bit("plain-unlit") for l in told),
+          "paths new plain-unlit: mode 2 with its bit at every frame, picture frames too: %s" % lines)
+    check(kept == ["picture %s%s.ppm" % (pictures, n) for n in ("a", "b", "c")],
+          "each picture kept once under its own name, no second picture of a frame: %s" % kept)
+    check(not any(".old" in l or ".new" in l or l.startswith("compared ") for l in lines), "no picture list's file: %s" % lines)
 
-    for name, line in (("shiny", "paths both shiny"), ("old-group", "paths old plain-unlit"), ("sideways", "paths sideways"),
-                       ("empty", "paths")):
+    for name, line in (("shiny", "paths new shiny"), ("old-group", "paths old plain-unlit"), ("both", "paths both"),
+                       ("sideways", "paths sideways"), ("empty", "paths")):
         code, lines, _ = run(exe, work, name, [line, "step 4 end"])
         check(code != 0 and not modes(lines), "`%s` is refused: exit %d, %s" % (line, code, lines))
 
