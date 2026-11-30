@@ -146,6 +146,7 @@ import quarantine  # noqa: E402
 import pictures as picture_tool  # noqa: E402
 import replays_rates  # noqa: E402
 import replays_software  # noqa: E402
+import reuse  # noqa: E402
 import scope  # noqa: E402
 import speedbase  # noqa: E402
 import strictness  # noqa: E402
@@ -388,6 +389,7 @@ class Gate:
         self.started = time.time()
         self.commit = git("rev-parse", "--short", "HEAD")
         self.dirty = git("status", "--porcelain") != ""
+        self.tree_hash = git("rev-parse", "HEAD^{tree}")
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.name = "%s-%s-%s" % (stamp, self.commit, args.mode)
         self.work = pathlib.Path(tempfile.mkdtemp()) if dry else pathlib.Path(args.work) / self.name
@@ -421,6 +423,11 @@ class Gate:
         self.carried = {}             # a check whose tests ran in pieces: the seconds the pieces took, added to its row
         self.pieces = {}              # the long run: {(label, renderer): PiecedRun} of the checks whose tests run in pieces
         self.android_built = False
+        # The passes of an earlier run of the identical tree that this run does not play (reuse.py): rows of this run from its start.
+        self.reused = [] if dry else [dict(row) for row in getattr(args, "reused_rows", None) or ()]
+        for row in self.reused:
+            self.results.append(row)
+            print("%-34s %-7s %7.1f s  %s" % (row["check"], "reused", 0.0, row["detail"]), flush=True)
 
     def game_slot(self, weight=1):
         """A game copy's place among the copies that may run at once (machine_ready): `with g.game_slot(): ...` around a program
@@ -686,7 +693,7 @@ class Gate:
             shutil.copyfile(path, keep.with_suffix(".json"))
             shutil.copyfile(path.with_suffix(".txt"), keep.with_suffix(".txt"))
             print("recorded:", keep.with_suffix(".txt"))
-        for line in aside_line + new_line:
+        for line in aside_line + new_line + reuse.note(self.reused):
             print("gate.py: " + line)
         for text in self.open_rows:
             print("gate.py: ledger row to open: " + text)
@@ -717,6 +724,11 @@ class Gate:
             out["machine"] = list(self.machine_notes)
         if self.github:
             out["github"] = self.github
+        facts = getattr(self.args, "reuse_facts", None)
+        if facts:
+            out["tree"], out["reuse_facts"] = self.tree_hash, facts     # what a later run of this tree must match to keep a pass
+        if self.reused:
+            out["reused"] = {r["check"]: r["reused"] for r in self.reused}
         path = pathlib.Path(self.args.out) if self.args.out else self.work / "result.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
@@ -727,7 +739,8 @@ class Gate:
             ", ".join("%d %s" % (n, s if s != "fail" else "failed") for s, n in counts.items() if n), seconds)
         aside_line = ["set aside (still run, do not count): " + ", ".join(aside)] if aside else []
         new_line = [self.new_pictures_line()] if self.new_pictures else []
-        lines = aside_line + new_line + [head] + ["  machine: " + n for n in self.machine_notes] + [
+        lines = aside_line + new_line + [head] + ["  " + n for n in reuse.note(self.reused)] + [
+            "  machine: " + n for n in self.machine_notes] + [
             "  %-34s %-7s %s" % (r["check"], r["state"], r["detail"]) for r in self.results]
         path.with_suffix(".txt").write_text("\n".join(lines + self.lines) + "\n", encoding="utf-8")
         return out, path, head, aside_line, new_line
@@ -2008,6 +2021,58 @@ def pace_fault_args(g):
 
 
 QUARANTINE_FILE = "quarantine.tsv"   # in the gate's work folder: the passes of the new rows and checks (quarantine.py), kept after a move
+
+
+# The options of a run that decide what a check of it plays or how it is judged: a pass is kept only between runs that agree on them.
+REUSE_OPTIONS = ("mode", "also", "mods", "tablet", "serial", "tablet_short", "leave_regions", "pak", "paks", "build_root", "pace_fault",
+                 "live_row")
+
+
+def reuse_wanted(args):
+    """--reuse on or off; by default on for a landing's run (--move), never inside a self-test."""
+    given = getattr(args, "reuse", None)
+    if given is not None:
+        return given == "on"
+    return bool(getattr(args, "move", False)) and os.environ.get("NEBULA_SELF_TEST") != "1"
+
+
+def tablet_build(serial):
+    """The tablet's system build, for reuse.facts: raises when the tablet does not say it."""
+    machine.ensure_adb_server(android_module().Device("").adb_path)
+    code, said = android_module().Device(serial).shell("getprop ro.build.fingerprint", timeout=30)
+    if code != 0 or not said.strip():
+        raise OSError("the tablet %s gave no build fingerprint" % serial)
+    return said.strip()
+
+
+def take_earlier_passes(args, known, planned, selected, machine_facts=reuse.facts):
+    """The checks this run plays, after the passes it keeps from earlier runs of the identical tree are taken out (reuse.py):
+    `selected` as given when nothing is kept. Sets args.reuse_facts (filed with the run's result) and args.reused_rows."""
+    args.reuse_facts, args.reused_rows = None, []
+    if not reuse_wanted(args) or args.mode not in reuse.LEVELS or git("status", "--porcelain") != "":
+        return selected
+    try:
+        dry = run_checks(args, known, planned, dry=True)
+        shutil.rmtree(dry.work, ignore_errors=True)
+        every = set(selected) if selected is not None else set(dry.needs)
+        tablet = None
+        if args.tablet and run_has_tablet_part(args, args.mode, every):
+            tablet = lambda: tablet_build(args.tablet)
+        args.reuse_facts = machine_facts({name: getattr(args, name, None) for name in REUSE_OPTIONS}, args.discs,
+                                         [quarantine_file(args), SET_ASIDE, pathlib.Path(args.work) / PACE_HISTORY], tablet)
+        tree = git("rev-parse", "HEAD^{tree}")
+        passes = reuse.earlier_passes(args.work, tree, args.reuse_facts)
+        play, kept = reuse.split(every, dry.needs, passes)
+        if not kept:
+            return selected
+        args.reused_rows = reuse.taken_rows(kept, passes, tree)
+    except Exception as error:  # noqa: BLE001 - what cannot be decided plays everything
+        print("gate.py: reuse: every check is played (%s: %s)" % (type(error).__name__, error), flush=True)
+        args.reused_rows = []
+        return selected
+    print("gate.py: reuse: %d checks passed on the identical tree before and are not played again; played: %s" % (
+        len(kept), ", ".join(sorted(play))), flush=True)
+    return play | set(planned)      # a planned check keeps its row
 
 
 def quarantine_file(args):
@@ -5362,6 +5427,9 @@ def parser(land=False):
                    help="pace/pc and pace/tablet play with the planted stutter (--diagnostics pace-fault): they must fail (their proof)")
     p.add_argument("--serial", action="store_true",
                    help="run the parts one after another, not side by side (the proof of section 7)")
+    p.add_argument("--reuse", choices=("on", "off"), default=None,
+                   help="keep the passes of an earlier run of the identical tree, level, options, tools and tablet (tools/gate/"
+                        "reuse.py); on by default for a landing's run, off for every other")
     p.add_argument("--without-quick", action="store_true",
                    help="--main without --move: run without a passed quick gate of the same commit")
     return p
@@ -5606,6 +5674,8 @@ def run_main(argv, left):
         print(kinds.verdict_line("fail"), flush=True)
         return 1
     code, summary, g, moved_line = 2, "it ended before writing a result", None, None
+    if not patterns:
+        selected = take_earlier_passes(args, known, planned, selected)
     watch = GithubWatch(rule, candidate).start() if rule is not None else None
     host, beside = getattr(args, "icarus", ""), None
     if plan is not None and host not in ("", "off", None):

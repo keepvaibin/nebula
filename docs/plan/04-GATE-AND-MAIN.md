@@ -620,6 +620,22 @@ of a pacing package (G10) go only in a batch of their own package, at most 6 (G1
   begins `BATCH RUNNING`, and `land`, `start`, `blocked` and `hard` of its steps are refused. The writers go on with other steps.
 - Exit codes: 0 all landed, 1 a step failed (others may have landed), 3 the same failure three times, 4 not judged.
 
+**A retry plays only what it must (mend M-039, the owner's order of 11-30; `tools/gate/reuse.py`).** A landing's run files
+git's tree hash and the facts it was made with beside its rows (`tree`, `reuse_facts` in `result.json`). A later landing keeps a
+pass, and does not play the check, only from a run of the same tree (clean), started less than 24 hours before, with equal facts:
+the run's level and options that decide what a check plays (`gate.py` `REUSE_OPTIONS`), the computer, its Windows and graphics
+driver, the build tools, the tablet's system build where the run has a tablet part, the disc images, and the live lists that
+decide what a row refuses (`quarantine.tsv`, `set-aside.tsv`, `pace-history.tsv`). A fact that cannot be read: nothing is kept.
+**A changed tree keeps nothing**, also when only documents or tools moved: nothing records what a build or a game run reads. Kept
+is only a plain pass: never a row of a quarantined check, a flake, a known failure, an owed or a new one, or a row that was
+itself kept. Always played: the repository checks, the Windows build, the game data, `harness/self` (its own proof, above) and the
+speed measures; the tablet is prepared only for a check of its part that plays. A check that plays takes with it what it reads
+(the gate's needs, as `--only`) and what reads it; `pictures/declared` stays where nothing was declared. A timing check keeps its
+earlier pass like any other. The row says `reused from run <name> (identical tree <hash>)`, the verdict's lines name each run and
+its checks (`reused` in `result.json`). On for a landing's run, off elsewhere; `--reuse on|off`. Icarus keeps its own proof: a
+tree whose every step passed there is not run again, a tree with a failed step runs every step. Self-test:
+`tools/gate/tests/reuse_test.py`.
+
 **Append-only tables merge by union (mend M-018).** `docs/plan/.gitattributes` marks `docs/plan/native/decisions.tsv` and
 `docs/plan/strictness-log.tsv` `merge=union` (git's built-in driver): two branches that each added lines at the end apply onto each
 other with both lines kept, in a rebase and in the runner's replay on its temporary branch (G10.5 was refused twice on 11-28 as
