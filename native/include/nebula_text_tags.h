@@ -95,8 +95,9 @@ struct Writer {
 
 }  // namespace detail
 
-/* pUtf8 as the game's text of version 1 into pOut (room units with the 0; cut to fit, a character or tag whole),
-   returning the units the whole text needs without its 0. pOut null measures. */
+/* pUtf8 in the disc's text form (0x1A tags, luma_text_tags.h) into pOut (room units with the 0; cut to fit, a
+   character or tag whole), returning the units the whole text needs without its 0. pOut null measures. Mod surface,
+   out of the native work (P-320): the game builds runs with parse, never this form. */
 inline uint32_t encode(const char* pUtf8, char16_t* pOut, uint32_t room) {
     detail::Writer writer = {pOut, room, 0, 0};
     parse(pUtf8, writer);

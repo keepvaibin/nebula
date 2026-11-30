@@ -1,44 +1,42 @@
-//! Message files (NMSG): a disc's BMG as the plain arrays MessageData reads.
+//! Message files (NMSG): a disc's BMG with each message parsed once into runs, as MessageData reads it
+//! (MessageHolder.hpp MessageFile).
 //!
-//! Layout, little-endian:
-//! - header (48 bytes): "NMSG", then the counts and offsets of the messages, the text (16-bit units), the flow nodes
-//!   and the branches, the version ([`VERSION`]), the offset of the runs, and a reserved word;
-//! - messages (12 bytes): the text's first unit, the camera set (u16), then bytes: _6, camera type, talk type, balloon
-//!   type, _A, _B;
-//! - text (version 1, beside the runs until G7.5): UTF-16 units, each message ending in a 0. A 0x1A unit starts a tag:
-//!   the next unit holds the tag's length in bytes (from the 0x1A) and its group as two bytes, then the tag's id and
-//!   parameters in units;
+//! Layout, little-endian, every array 4-aligned but the parameter units (2):
+//! - header (64 bytes): "NMSG", the version ([`VERSION`]), then the count and offset (from the file's start) of the
+//!   messages, the flow nodes, the branches, the runs, the tag records, the code points and the parameter units;
+//! - messages (24 bytes): its first run and its runs, its plain text's first code point and their count, the camera set
+//!   (u16), then bytes: _6, camera type, talk type, balloon type, _A, _B;
 //! - nodes (16 bytes): type (1 message, 2 branch, 3 event), group (an event's kind), reserved (u16, 0), index (a message's
 //!   number, a branch's condition, an event's first branch), next (a message's next node, NONE at the end; a branch's
 //!   parameter; an event's value), next group (a message's group; a branch's first branch);
 //! - branches: node numbers, NONE for none;
-//! - runs (version 2, 4-aligned, at the header's offset): each message parsed once ([`parse_runs`]). A header of 10
-//!   words, the counts and offsets (from the file's start) of the lists, the runs, the tag records, the code points and
-//!   the parameter units; then
-//!   - lists (16 bytes, one a message): its first run, its runs, its plain text's first code point and their count;
-//!   - runs (12 bytes): kind ([`RUN_TEXT`], [`RUN_TAG`]), first (a text run's first code point, a tag run's record),
-//!     count (a text run's code points; 1 for a tag);
-//!   - tag records (20 bytes): group (u8), 0 (u8), tag (u16), the first parameter unit and their count, the string's
-//!     first code point and their count;
-//!   - code points (u32): a message's plain text (its text runs one after another) and a 0, then each of its tags'
-//!     strings, each with a 0;
-//!   - parameter units (u16), as the game reads a tag's parameters.
+//! - runs (12 bytes): kind ([`RUN_TEXT`], [`RUN_TAG`]), first (a text run's first code point, a tag run's record), count
+//!   (a text run's code points; 1 for a tag);
+//! - tag records (20 bytes): group (u8), 0 (u8: its string is code points), tag (u16), the first parameter unit and
+//!   their count, the string's first code point and their count;
+//! - code points (u32): a message's plain text (its text runs one after another) and a 0, then each of its tags'
+//!   strings, each with a 0;
+//! - parameter units (u16), as the game reads a tag's parameters.
+//!
+//! The disc's text (DAT1: UTF-16, a 0x1A unit starting a tag, the next holding the tag's length in bytes and its group)
+//! is read by [`parse_runs`] only; [`Nmsg`] keeps it in memory, the shape the mod merge (message_merge.rs) edits, and
+//! [`Nmsg::from_nmsg`] writes it again from a file's runs.
 
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
 pub const MAGIC: &[u8; 4] = b"NMSG";
-/// The file's version: 2, the runs beside the in-text form of version 1.
-pub const VERSION: u32 = 2;
+/// The file's version: 3, runs only (MessageHolder.hpp cMessageFileVersion).
+pub const VERSION: u32 = 3;
 /// A node's reserved u16 (TalkNode::mReserved).
 const NODE_RESERVED: [u8; 2] = [0, 0];
 pub const NONE: u32 = u32::MAX;
-const HEADER: usize = 48;
-const RUNS_HEADER: usize = 40;
+const HEADER: usize = 64;
+const MESSAGE: usize = 24;
 /// A run's kind: code points of the text, or a tag record.
 pub const RUN_TEXT: u32 = 0;
 pub const RUN_TAG: u32 = 1;
-/// The unit that starts a tag in the version-1 text.
+/// The unit that starts a tag in the disc's text.
 const TAG: u16 = 0x1A;
 /// The groups (and the tag) whose tags name a string (CustomTagProcessor: exeSoundGroup, exeFontGroup,
 /// exeSystemGroupRuby).
@@ -171,7 +169,7 @@ pub fn parse_runs(text: &[u16], start: usize) -> Result<Vec<Run>> {
     Ok(runs)
 }
 
-/// Runs written back in the version-1 form, without the message's 0: the inverse of [`parse_runs`].
+/// Runs written back in the disc's form, without the message's 0: the inverse of [`parse_runs`].
 pub fn runs_to_units(runs: &[Run]) -> Vec<u16> {
     let mut out = Vec::new();
     for run in runs {
@@ -371,45 +369,44 @@ impl Nmsg {
         Ok(out)
     }
 
-    /// The cooked file, version 1's arrays and the runs; the runs read back and agree with the text ([`runs_agree`]).
+    /// The cooked file: each message's runs, the nodes and the branches.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let runs = self.run_arrays()?;
         let messages_at = HEADER;
-        let text_at = messages_at + 12 * self.messages.len();
-        let nodes_at = (text_at + 2 * self.text.len() + 3) & !3;
+        let nodes_at = messages_at + MESSAGE * self.messages.len();
         let branches_at = nodes_at + 16 * self.nodes.len();
-        let runs_at = branches_at + 4 * self.branches.len();
-        let lists_at = runs_at + RUNS_HEADER;
-        let run_at = lists_at + 16 * runs.lists.len();
+        let run_at = branches_at + 4 * self.branches.len();
         let tags_at = run_at + 12 * runs.runs.len();
         let codes_at = tags_at + 20 * runs.tags.len();
         let params_at = codes_at + 4 * runs.codes.len();
         let mut out = Vec::with_capacity(params_at + 2 * runs.params.len());
         out.extend_from_slice(MAGIC);
         for word in [
+            VERSION as usize,
             self.messages.len(),
             messages_at,
-            self.text.len(),
-            text_at,
             self.nodes.len(),
             nodes_at,
             self.branches.len(),
             branches_at,
-            VERSION as usize,
-            runs_at,
+            runs.runs.len(),
+            run_at,
+            runs.tags.len(),
+            tags_at,
+            runs.codes.len(),
+            codes_at,
+            runs.params.len(),
+            params_at,
         ] {
-            out.extend_from_slice(&(word as u32).to_le_bytes());
+            out.extend_from_slice(&u32::try_from(word).context("a message file past 4 GiB")?.to_le_bytes());
         }
-        out.extend_from_slice(&[0; 4]);
-        for m in &self.messages {
-            out.extend_from_slice(&m.text.to_le_bytes());
+        for (m, list) in self.messages.iter().zip(&runs.lists) {
+            for word in list {
+                out.extend_from_slice(&word.to_le_bytes());
+            }
             out.extend_from_slice(&m.camera_set.to_le_bytes());
             out.extend_from_slice(&m.bytes);
         }
-        for unit in &self.text {
-            out.extend_from_slice(&unit.to_le_bytes());
-        }
-        out.resize(nodes_at, 0);
         for n in &self.nodes {
             out.extend_from_slice(&[n.kind, n.group]);
             out.extend_from_slice(&NODE_RESERVED);
@@ -420,21 +417,7 @@ impl Nmsg {
         for b in &self.branches {
             out.extend_from_slice(&b.to_le_bytes());
         }
-        for word in [
-            runs.lists.len(),
-            lists_at,
-            runs.runs.len(),
-            run_at,
-            runs.tags.len(),
-            tags_at,
-            runs.codes.len(),
-            codes_at,
-            runs.params.len(),
-            params_at,
-        ] {
-            out.extend_from_slice(&(word as u32).to_le_bytes());
-        }
-        for word in runs.lists.iter().flatten().chain(runs.runs.iter().flatten()) {
+        for word in runs.runs.iter().flatten() {
             out.extend_from_slice(&word.to_le_bytes());
         }
         for (group, tag, record) in &runs.tags {
@@ -450,57 +433,87 @@ impl Nmsg {
         for unit in &runs.params {
             out.extend_from_slice(&unit.to_le_bytes());
         }
-        runs_agree(self, &out)?;
         Ok(out)
     }
 
+    /// A cooked file read back: its messages' attributes, nodes and branches, and its text written again from the runs
+    /// (each message's units and a 0, a text that messages share written once).
     pub fn from_nmsg(bytes: &[u8]) -> Result<Nmsg> {
-        if !bytes.starts_with(MAGIC) {
-            bail!("not a cooked message file");
-        }
-        let w = |i: usize| -> Result<usize> { Ok(le32(bytes, 4 * i)? as usize) };
-        if w(9)? != VERSION as usize {
-            bail!("a message file of version {} (this importer writes {VERSION})", w(9)?);
-        }
+        let header = header(bytes)?;
+        let runs = read_runs(bytes)?;
         let mut nmsg = Nmsg::default();
-        for i in 0..w(1)? {
-            let at = w(2)? + 12 * i;
-            let mut m = Message { text: le32(bytes, at)?, camera_set: le16(bytes, at + 4)?, bytes: [0; 6] };
-            m.bytes.copy_from_slice(bytes.get(at + 6..at + 12).context("past the end")?);
+        let mut written: HashMap<[u32; 4], u32> = HashMap::new();
+        for (i, message_runs) in runs.iter().enumerate() {
+            let at = header.messages.1 + MESSAGE * i;
+            let list = [le32(bytes, at)?, le32(bytes, at + 4)?, le32(bytes, at + 8)?, le32(bytes, at + 12)?];
+            let text = match written.get(&list) {
+                Some(&text) => text,
+                None => {
+                    let text = u32::try_from(nmsg.text.len()).context("a text past 4 GiB")?;
+                    nmsg.text.extend(runs_to_units(message_runs));
+                    nmsg.text.push(0);
+                    written.insert(list, text);
+                    text
+                }
+            };
+            let mut m = Message { text, camera_set: le16(bytes, at + 16)?, bytes: [0; 6] };
+            m.bytes.copy_from_slice(bytes.get(at + 18..at + 24).context("past the end")?);
             nmsg.messages.push(m);
         }
-        for i in 0..w(3)? {
-            nmsg.text.push(le16(bytes, w(4)? + 2 * i)?);
-        }
-        for i in 0..w(5)? {
-            let at = w(6)? + 16 * i;
+        for i in 0..header.nodes.0 {
+            let at = header.nodes.1 + 16 * i;
+            let node = bytes.get(at..at + 16).context("a node past the end")?;
             nmsg.nodes.push(Node {
-                kind: bytes[at],
-                group: bytes[at + 1],
-                index: le32(bytes, at + 4)?,
-                next: le32(bytes, at + 8)?,
-                next_group: le32(bytes, at + 12)?,
+                kind: node[0],
+                group: node[1],
+                index: le32(node, 4)?,
+                next: le32(node, 8)?,
+                next_group: le32(node, 12)?,
             });
         }
-        for i in 0..w(7)? {
-            nmsg.branches.push(le32(bytes, w(8)? + 4 * i)?);
+        for i in 0..header.branches.0 {
+            nmsg.branches.push(le32(bytes, header.branches.1 + 4 * i)?);
         }
         Ok(nmsg)
     }
+}
+
+/// A cooked file's header: each array's count and offset.
+struct Header {
+    messages: (usize, usize),
+    nodes: (usize, usize),
+    branches: (usize, usize),
+    runs: (usize, usize),
+    tags: (usize, usize),
+    codes: (usize, usize),
+    params: (usize, usize),
+}
+
+fn header(bytes: &[u8]) -> Result<Header> {
+    let w = |i: usize| -> Result<usize> { Ok(le32(bytes, 4 * i)? as usize) };
+    if !bytes.starts_with(MAGIC) {
+        bail!("not a cooked message file");
+    }
+    if w(1)? != VERSION as usize {
+        bail!("a message file of version {} (this importer writes {VERSION})", w(1)?);
+    }
+    let pair = |i: usize| -> Result<(usize, usize)> { Ok((w(i)?, w(i + 1)?)) };
+    Ok(Header {
+        messages: pair(2)?,
+        nodes: pair(4)?,
+        branches: pair(6)?,
+        runs: pair(8)?,
+        tags: pair(10)?,
+        codes: pair(12)?,
+        params: pair(14)?,
+    })
 }
 
 /// A cooked file's runs, each message's read from the bytes as the game reads them: every index checked against its
 /// array, every text run inside its message's plain text, the plain text and each string followed by a 0.
 pub fn read_runs(bytes: &[u8]) -> Result<Vec<Vec<Run>>> {
     let w = |at: usize, i: usize| -> Result<usize> { Ok(le32(bytes, at + 4 * i)? as usize) };
-    if !bytes.starts_with(MAGIC) || w(0, 9)? != VERSION as usize {
-        bail!("not a cooked message file of version {VERSION}");
-    }
-    let at = w(0, 10)?;
-    let (lists, runs, tags, codes, params) = ((w(at, 0)?, w(at, 1)?), (w(at, 2)?, w(at, 3)?), (w(at, 4)?, w(at, 5)?), (w(at, 6)?, w(at, 7)?), (w(at, 8)?, w(at, 9)?));
-    if lists.0 != w(0, 1)? {
-        bail!("{} run lists for {} messages", lists.0, w(0, 1)?);
-    }
+    let Header { messages: lists, runs, tags, codes, params, .. } = header(bytes)?;
     let code = |i: usize| -> Result<u32> {
         if i >= codes.0 {
             bail!("code point {i} past the {}", codes.0);
@@ -515,7 +528,7 @@ pub fn read_runs(bytes: &[u8]) -> Result<Vec<Vec<Run>>> {
     };
     let mut out = Vec::with_capacity(lists.0);
     for m in 0..lists.0 {
-        let list = lists.1 + 16 * m;
+        let list = lists.1 + MESSAGE * m;
         let (first_run, run_num, plain, plain_num) = (w(list, 0)?, w(list, 1)?, w(list, 2)?, w(list, 3)?);
         if first_run + run_num > runs.0 {
             bail!("message {m}: runs {first_run} to {} past the {}", first_run + run_num, runs.0);
@@ -561,28 +574,6 @@ pub fn read_runs(bytes: &[u8]) -> Result<Vec<Vec<Run>>> {
     Ok(out)
 }
 
-/// The runs of `cooked` against `nmsg`'s text: each message's runs, written back in the version-1 form, are its units
-/// to its 0, and each tag's string is the one the game reads from its parameters. Every cook proves it (the cook stops
-/// on a difference).
-pub fn runs_agree(nmsg: &Nmsg, cooked: &[u8]) -> Result<()> {
-    for (i, (message, runs)) in nmsg.messages.iter().zip(read_runs(cooked)?).enumerate() {
-        let mut units = runs_to_units(&runs);
-        units.push(0);
-        let start = message.text as usize;
-        if nmsg.text.get(start..start + units.len()) != Some(&units[..]) {
-            bail!("message {i}: its runs read other than its text");
-        }
-        for run in &runs {
-            if let Run::Tag(t) = run {
-                if t.string != tag_string(t.group, t.tag, &t.params) {
-                    bail!("message {i}: a tag of group {} holds another string than its parameters name", t.group);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// A message file cooked: a disc's BMG to NMSG.
 pub fn cook(bytes: &[u8]) -> Result<Vec<u8>> {
     let out = Nmsg::from_disc(bytes)?.to_bytes()?;
@@ -592,8 +583,9 @@ pub fn cook(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// What the game read from the disc file (MessageData and TalkNode on the BMG blocks) against NMSG: every message's
-/// attributes and text to its 0, every node's fields as each node type reads them, every branch (proof-tools: the cook
-/// stops on a difference).
+/// attributes, its text to its 0 against its runs written in the disc's form, each tag's string against the one its
+/// parameters name, every node's fields as each node type reads them, every branch (proof-tools: the cook stops on a
+/// difference).
 #[cfg(feature = "proof-tools")]
 pub mod proof {
     use super::*;
@@ -603,9 +595,19 @@ pub mod proof {
     pub static READS: AtomicU64 = AtomicU64::new(0);
 
     pub fn reads_agree(bytes: &[u8], cooked: &[u8]) -> Result<()> {
+        // The text read back is each message's runs written in the disc's form (from_nmsg).
         let nmsg = Nmsg::from_nmsg(cooked)?;
         if nmsg.to_bytes()? != cooked {
             bail!("NMSG reads back other than it was written");
+        }
+        for (i, runs) in read_runs(cooked)?.iter().enumerate() {
+            for run in runs {
+                if let Run::Tag(t) = run {
+                    if t.string != tag_string(t.group, t.tag, &t.params) {
+                        bail!("message {i}: a tag of group {} holds another string than its parameters name", t.group);
+                    }
+                }
+            }
         }
         let blocks = blocks(bytes)?;
         let block = |magic: &[u8; 4]| blocks.iter().find(|b| &b.0 == magic).map(|b| b.1);
@@ -727,7 +729,11 @@ mod tests {
         assert_eq!(nmsg.nodes[1], Node { kind: 3, group: 5, index: 1, next: 0x1234_5678, next_group: 0 });
         assert_eq!(nmsg.branches, [0, NONE]);
         let cooked = cook(&disc()).unwrap();
-        assert_eq!(Nmsg::from_nmsg(&cooked).unwrap(), nmsg);
+        // Read back, the text is the messages' runs written again: the disc's units to each 0, without the block's pad.
+        let back = Nmsg::from_nmsg(&cooked).unwrap();
+        assert_eq!((&back.messages, &back.nodes, &back.branches), (&nmsg.messages, &nmsg.nodes, &nmsg.branches));
+        assert_eq!(back.text, nmsg.text[..6]);
+        assert_eq!(back.to_bytes().unwrap(), cooked);
         let tag = TagRecord { group: 1, tag: 0x0203, params: vec![], string: vec![] };
         assert_eq!(read_runs(&cooked).unwrap(), [vec![Run::Text(vec![0x41])], vec![Run::Tag(tag)]]);
     }
@@ -786,14 +792,16 @@ mod tests {
         assert_eq!(runs, [first.clone(), first, vec![], vec![tag(GROUP_FONT, 0, utf16("12"), codes("12"))]]);
         // The shared text is written once.
         let bytes = nmsg.to_bytes().unwrap();
-        let runs_at = le32(&bytes, 40).unwrap() as usize;
-        assert_eq!(le32(&bytes, runs_at + 8).unwrap(), 7 + 1);
-        assert_eq!(le32(&bytes, runs_at + 16).unwrap(), 4);
-        let lists_at = le32(&bytes, runs_at + 4).unwrap() as usize;
-        assert_eq!(bytes[lists_at..lists_at + 16], bytes[lists_at + 16..lists_at + 32]);
+        assert_eq!(le32(&bytes, 32).unwrap(), 7 + 1);
+        assert_eq!(le32(&bytes, 40).unwrap(), 4);
+        let messages_at = le32(&bytes, 12).unwrap() as usize;
+        assert_eq!(bytes[messages_at..messages_at + 16], bytes[messages_at + MESSAGE..messages_at + MESSAGE + 16]);
+        // Read back, the messages that shared a text share it again.
+        let back = Nmsg::from_nmsg(&bytes).unwrap();
+        assert_eq!(back, nmsg);
     }
 
-    /// The game's run reader (MessageHolder.hpp MessageRunFile) reads this file in native/tests/message_runs_tests.cpp:
+    /// The game's message reader (MessageHolder.hpp MessageFile) reads this file in native/tests/message_runs_tests.cpp:
     /// the fixture's cooked bytes, as that test includes them. When they differ, the test prints the file as it must be.
     #[test]
     fn the_game_reads_the_runs_the_cook_writes() {
@@ -897,24 +905,32 @@ mod tests {
     #[test]
     fn a_file_of_another_version_is_refused() {
         let mut bytes = fixture().to_bytes().unwrap();
-        bytes[36] = 1;
-        assert!(Nmsg::from_nmsg(&bytes).is_err());
-        assert!(read_runs(&bytes).is_err());
+        for version in [1, 2] {
+            bytes[4] = version;
+            assert!(Nmsg::from_nmsg(&bytes).is_err());
+            assert!(read_runs(&bytes).is_err());
+        }
     }
 
     #[test]
-    fn runs_that_disagree_with_the_text_are_found() {
-        let nmsg = fixture();
-        let bytes = nmsg.to_bytes().unwrap();
-        let codes_at = le32(&bytes, le32(&bytes, 40).unwrap() as usize + 28).unwrap() as usize;
-        // The first code point, 'H', made 'J'.
-        let mut wrong = bytes.clone();
-        wrong[codes_at] = b'J';
-        assert!(runs_agree(&nmsg, &wrong).is_err());
+    fn a_damaged_file_is_refused() {
+        let bytes = fixture().to_bytes().unwrap();
+        assert!(read_runs(&bytes).is_ok());
         // A run's code points past the array.
-        let mut past = bytes;
-        let run_at = le32(&past, le32(&past, 40).unwrap() as usize + 12).unwrap() as usize;
+        let mut past = bytes.clone();
+        let run_at = le32(&past, 36).unwrap() as usize;
         past[run_at + 8..run_at + 12].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(read_runs(&past).is_err());
+        // The first message's plain text ("Hi", "語", the pair's code point, the lone surrogate, "!") left without its 0.
+        let mut unended = bytes.clone();
+        let codes_at = le32(&unended, 52).unwrap() as usize;
+        assert_eq!(le32(&unended, codes_at + 4 * 6).unwrap(), 0);
+        unended[codes_at + 4 * 6] = b'X';
+        assert!(read_runs(&unended).is_err());
+        // A message's runs past the runs.
+        let mut runs = bytes;
+        let messages_at = le32(&runs, 12).unwrap() as usize;
+        runs[messages_at + 4..messages_at + 8].copy_from_slice(&100u32.to_le_bytes());
+        assert!(read_runs(&runs).is_err());
     }
 }
