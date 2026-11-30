@@ -534,7 +534,10 @@ What P-202 and P-187 start from (read at 697535a86, 11-19; the form written befo
   the three discs (RMGE01, RMGP01, RMGJ01) in every language gives the same characters and tags from both versions; (2) the
   tag processors on runs; (3) `NebulaUi`, `NebulaSettingsMenu`, `NebulaAchievementToast`, `StaffRoll`,
   `TitleSequenceProduct` and the mod surface on runs; (4) code points through the font (P-187); (5) version 1 and the
-  in-text format deleted, the search above then giving only the 9 other hits.
+  in-text format deleted, the search above then giving only the 9 other hits (11 at fd3609b82: `IIRCutoff.cpp`'s
+  filter tables now take six lines). Landing 5 is two steps since 11-30: G7.5 closes P-237's parts that are not text,
+  and G7.5b moves the message API (`TalkMessageInfo`, the message getters, the box setters, about 80 files) onto runs
+  and deletes version 1 in one rewrite, with no reader of version 1 left behind a switch.
 - Landing 1 as made (G7.1): version 2 is a runs part of the same file (the header's version and its offset; the layout
   in `message.rs`'s head). A tag shorter than 6 bytes, odd or past the text, and a message with no 0, are refused by
   the cook; a lone surrogate keeps its value; the strings cooked are a sound's name, the number font's text and a

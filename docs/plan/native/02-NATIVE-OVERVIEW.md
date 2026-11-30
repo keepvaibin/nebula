@@ -280,7 +280,7 @@ P-071, P-072, P-286.
   on surround devices, chosen in the options (3.1, 5.1, 7.1) or automatic. Two-channel sound stays as made.
 
 **G7 Text.** Rows: P-202, P-215, P-237, P-275, P-187, P-201.
-- Design: the inventory's five landings (messages parsed once into runs and tag records, then 32-bit characters); landing 2 is two steps since 11-28 (G7.2, the writer and the tag processors on runs with the text-layout test; G7.2b, text boxes hold runs, with P-201), so G7 has six steps. P-373 (a Japanese ruby's reading from the wrong bytes) is found and fixed in G7.2.
+- Design: the inventory's five landings (messages parsed once into runs and tag records, then 32-bit characters); landing 2 is two steps since 11-28 (G7.2, the writer and the tag processors on runs with the text-layout test; G7.2b, text boxes hold runs, with P-201), and landing 5 is two steps since 11-30 (G7.5, P-237's last parts; G7.5b, the message API on runs with version 1 deleted), so G7 has seven steps. P-373 (a Japanese ruby's reading from the wrong bytes) is found and fixed in G7.2.
 
 **G8 Save, tables, limits and waits.** Rows: P-205, P-232, P-272, P-189, P-233, P-192, P-148, P-204, P-235.
 - The save as named, sized records with a version (an old file is read once and converted). Table columns resolved

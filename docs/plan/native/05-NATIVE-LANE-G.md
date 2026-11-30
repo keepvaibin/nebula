@@ -84,7 +84,8 @@ Step by step. The order and the reasons are in `docs/plan/native/02-NATIVE-OVERV
   - G7.2b Landing 2b: text boxes hold runs (with P-201)
   - G7.3 Landing 3: the screens, the host and the mod surface on runs
   - G7.4 Landing 4: code points through the font (P-187)
-  - G7.5 Landing 5: version 1 and the in-text format deleted
+  - G7.5 Landing 5a: P-237's last parts, the shared helpers bounded and checked
+  - G7.5b Landing 5b: the message API on runs; version 1 and the in-text format deleted
 - **G8 Save, tables, limits and waits**
   - G8.1 The save as named, sized records with a version (P-205, P-232)
   - G8.2 Bounded waits on the game thread (P-272, P-235)
@@ -1636,7 +1637,7 @@ This package changes how the game holds text. Today a message is a run of 16-bit
 - **Needs first:** nothing in the skeleton. The one UTF-8 decoder (`MR::utf8ToText16`, P-209, with P-320's two other decoders moved onto it) is on main at 790626cb5.
 - **Rows:** 6 (P-202, P-215, P-237, P-275, P-187, P-201)
 
-The six steps are INV section 4's five landings, with landing 2 in two parts since 11-28 (G7.2 and G7.2b: its writer found that the card did not fit one step, decisions G7.2#1 to #8). P-201 goes with landing 2, as the skeleton says, and closes in its second part, G7.2b. The mod surface's tag writer moves to the same builder in landing 3, because the old format cannot be deleted while it writes it. Line numbers are as cited at 241395b49 and (INV section 4's search) 697535a86.
+The seven steps are INV section 4's five landings, with landing 2 in two parts since 11-28 (G7.2 and G7.2b: its writer found that the card did not fit one step, decisions G7.2#1 to #8) and landing 5 in two parts since 11-30 (G7.5, P-237's last parts, and G7.5b, the message API on runs with version 1 deleted: its writer found that version 1 is still the message API of about 80 files, a day's rewrite, and that the search gives 11 other hits, not 9). P-201 goes with landing 2, as the skeleton says, and closes in its second part, G7.2b. The mod surface's tag writer moves to the same builder in landing 3, because the old format cannot be deleted while it writes it. Line numbers are as cited at 241395b49 and (INV section 4's search) 697535a86.
 
 ### G7.1 Landing 1: `NMSG` version 2 beside version 1
 
@@ -1721,27 +1722,46 @@ The six steps are INV section 4's five landings, with landing 2 in two parts sin
 - **For a player.** Nothing visible with today's languages; a character past U+FFFF can now be shown.
 - **Read first.** The sources give no form for the update notice's and `%c`'s change beyond "code points as 32-bit values"; read the row and the code.
 
-### G7.5 Landing 5: version 1 and the in-text format deleted
+### G7.5 Landing 5a: P-237's last parts, the shared helpers bounded and checked
 
-- **What changes.** `NMSG` version 1 and the in-text format are deleted from the cook and the reader. The search for 0x1A then gives only the 9 other hits, which are other things (a sound id, effect floors, a timer, a colour, filter tables).
-- **Parts closed here** (plan decision: parts of P-237 that the row names and no earlier step places; each is bounded by its room and checked at its input, as the row says):
-  - [ ] `emitEffectWithEmitterCallBack` uses the emitter unchecked, and a name the keeper lacks gives a null (`EffectUtil.cpp:72-73`);
+- **What changes.** Landing 5 is two steps since 11-30 (the planner's approval of the split): its writer found that `NMSG` version 1 is still the game's message API (`TalkMessageInfo::mMessage` points into version 1's text; about 80 files read or write it, a day's rewrite, G7.5b) and that the search for 0x1A gives 11 other hits, not 9. This step closes the parts of P-237 that have nothing to do with text; it only bounds and checks, and adds no adapter, switch or second path that G7.5b would remove. Each part is bounded by its room and checked at its input, as the row says (plan decision: parts of P-237 that the row names and no earlier step places):
+  - [ ] `emitEffectWithEmitterCallBack` uses the emitter unchecked, and a name the keeper lacks gives a null (`EffectUtil.cpp:72-73`; since the mods work a name the keeper lacks gives the keeper's empty emitter, `EffectKeeper::getEmitterOrNone`, whose first particle emitter its one caller, `MarioEffect.cpp`, then reads past an empty array, `MultiEmitter::getParticleEmitter`);
   - [ ] `tryCreateCollisionMoveLimit` writes the parts before its null check (`LiveActorUtil.cpp:2219-2222`);
   - [ ] the effect-name cache's `heap_realloc` is unchecked (`MotionSignal.cpp:44-49`);
   - [ ] pointer touch ids are addresses and sums of two addresses, which can be equal (`StarPointerUtil.cpp:127`, `:254`, `:294`, `:502`): ids come from a counter;
   - [ ] `BezierSurface::setDivideLevel` neither checks the level against the table of 7 nor resizes the cache made for the first (`BezierSurface.cpp:594-604`, `:634-636`; latent: the only run-time level change, `BigBubble.cpp:207`, uses a surface with no cache and levels up to 4);
   - [ ] the footprint ring's fade window reads past a ring of 8 or fewer (`FootPrint.cpp:81-96`, window of 10 at `:17`; every ring the game makes is 32 or more).
-- **Where.** `crates/nebula-import/src/cook/message.rs`; `native/petari/include/Game/System/MessageHolder.hpp`; the files above under `native/petari/src/Game/Util/` and `native/petari/src/Game/Ride/BigBubble.cpp`.
-- **Rows.** P-202, P-215, P-275: whole. P-237: whole (the message parts at G7.2, the rest here).
+- **Where.** The files above under `native/petari/src/Game/Util/` (with their headers), `native/petari/src/Game/Effect/MultiEmitter.cpp`, `native/petari/src/Game/Player/MarioEffect.cpp` and `native/petari/src/Game/Ride/BigBubble.cpp`; unit tests in `native/tests/`.
+- **Rows.** P-237: whole (the message parts at G7.2, the rest here).
 - **Needs first.** G7.4.
+- **Old path.** None: each part is checked in place.
+- **Proof.**
+  1. Unit tests where the part can run alone (the touch ids: two targets whose addresses sum to the same value get two ids, one target keeps its id; the footprint ring's window on rings of 1 to 40), each refusing its fault planted back.
+  2. Every box above ticked, each read at its input (the row names no test for the others).
+  3. The gate's pictures and replays unchanged (every ring is 32 or more, every level the game sets is in the table).
+- **For a player.** Nothing visible.
+- **Read first.** The row for P-237 gives no test for its non-text parts.
+
+### G7.5b Landing 5b: the message API on runs; version 1 and the in-text format deleted
+
+- **What changes.** The second part of landing 5 (split on 11-30, see G7.5): `NMSG` version 1 and the in-text format are deleted from the cook and the reader, and every reader of a message takes its runs. This is one rewrite of the message API, about 80 files; no reader of version 1 stays behind a switch, and nothing writes the in-text form for a reader that is left. The parts:
+  - the message API: `MessageData` and `MessageHolder` hand a message's runs (`MessageRuns`), `TalkMessageInfo` holds them in place of `mMessage`, and `MessageSystem`'s getters and `MR::getGameMessageDirect`, `getSystemMessageDirect` and `getLayoutMessageDirect` give runs (their callers: `MessageUtil.cpp`, `StringUtil.cpp`, `LayoutUtil.cpp`, `LayoutCoreUtil.cpp`, `TalkNodeCtrl.cpp`, `TalkMessageCtrl.cpp`, `RosettaDemoAstroDome.cpp`, `TicoFat.cpp`, `TicoGalaxy.cpp`, `AstroMapObjFunction.cpp`, `FileSelector.cpp`, `FileSelectFunc.cpp`, `FileSelectButton.cpp`, `ErrorMessageWindow.cpp`, `GalaxyNamePlate.cpp`, `InformationObserver.cpp`, `MovieSubtitles.cpp`, `StaffRoll.cpp`, `StarPointerGuidance.cpp`, `LumaMovie.cpp`, `NebulaText.cpp`);
+  - the boxes: `setTextBoxMessage` and `setTextBox{Game,System,Layout}Message` take runs (about 35 files of screens under `Game/Screen/` and `Game/System/`), `TalkTextFormer` and `TalkBalloon` form pages from runs, and `TextBox`'s `mTextBuf` and its readers (a box's number check, `ReplaceArgs`' callers, `countMessageLine`) go;
+  - the in-text halves: `MessageEditorMessageTag`, `MessageTag.hpp`'s `cMessageTagEscape`, the in-text `ReplaceTagProcessor` and `CustomTagProcessor` paths, `TextRunBuffer`'s `readInTextTag` and `MR::writeInText`/`writeInTextTag`, the writer's in-text twins, and `NebulaText`'s tags of version 1;
+  - the host: `message_utf8` (`native/host/message_text.h`) reads the plain text of runs;
+  - the cook: version 1's text array and `runs_agree` go from `message.rs` (the runs are checked against the disc's BMG text by the cook's own parse and the proof tools' `reads_agree`), and the store version is raised;
+  - the text-layout test (`MR::checkTextLayout`, `tests/engine/text-layout`, `-pal`, `-jp`) compares old against new today: before the old path goes, each disc's and language's glyph sequence is recorded from it as the test's reference;
+  - the mod surface (`nebula_text_tags.h`, `luma_text_tags.h`, `message_merge.rs`) keeps its shape with its place marked (mods are out of the native work, P-320).
+- **Where.** `crates/nebula-import/src/cook/message.rs`; `native/petari/include/Game/System/MessageHolder.hpp`, `native/petari/include/Game/NPC/TalkMessageInfo.hpp`; the files above under `native/petari/src/Game/` and `native/petari/include/Game/`; `native/host/message_text.h`.
+- **Rows.** P-202, P-215, P-275: whole.
+- **Needs first.** G7.5.
 - **Old path.** This is the step that deletes it.
 - **Proof.**
-  1. `git grep -n -E "0x1A|0x001A" <commit> -- native/petari/src` gives only the 9 other hits (it gave 26, 17 of them message tags, at 697535a86).
-  2. The text-layout test and the gate's pictures still identical.
+  1. `git grep -n -E "0x1A|0x001A" <commit> -- native/petari/src` gives only the 11 other hits (it gave 26, 17 of them message tags, at 697535a86; 11 at fd3609b82, `IIRCutoff.cpp`'s tables now on six lines): `SoundEmitter.cpp:102` (a sound id), `MarioEffect.cpp:248` and `:269` (effect floors), `MarioMagic.cpp:58` (a timer), `NebulaAchievementBoard.cpp:102` (a colour), `IIRCutoff.cpp:26` to `:30` and `:56` (filter tables).
+  2. The text-layout test against its recorded reference and the gate's pictures still identical; the landing's checks by the changed paths (the message and region tours).
   3. The fuzz test of malformed tags against the cook's parser passes.
-  4. Every box of "Parts closed here" ticked, each read at its input (the row names no test for them).
 - **For a player.** Nothing visible: it is how the code is built.
-- **Read first.** The placement notes say P-215, P-237 and P-275 close with P-202, so their last parts are in this step. The row for P-237 gives no test for its non-text parts.
+- **Read first.** The placement notes say P-215 and P-275 close with P-202, so their last parts are in this step.
 
 ### Rows of this package
 
@@ -1749,10 +1769,10 @@ The six steps are INV section 4's five landings, with landing 2 in two parts sin
 | --- | --- | --- | --- |
 | P-187 | Characters are 16-bit codes (the console font's range): the reader, the tag processors and the font's two 256-entry pages; a character past U+FFFF cannot be drawn; `%c`, the launcher text and font metrics are narrow too. | 32-bit code points through readers and tag processors; `NFNT` version 2 with a code table by range; a test draws a character past U+FFFF. | G7.4 |
 | P-201 | A message's sound tags are tracked in a u8 mask, so the ninth and later sound tags play nothing. | A mask or list sized to the message's tags, a field of the parsed message. | G7.2b |
-| P-202 | Message tags are the console's binary records inside the character stream, a 4-byte token for each string, rewritten in place byte by byte. | A message parsed once into text runs and typed tag records, each with its own string; no token table, no byte arithmetic; version 1 deleted. | G7.5 |
-| P-215 | A tag's claimed length is trusted: the ruby copy and `NebulaUi`'s `wrapWords` read past the text. | Both bounded by the text's length; the typed records remove the cause. | G7.5 |
+| P-202 | Message tags are the console's binary records inside the character stream, a 4-byte token for each string, rewritten in place byte by byte. | A message parsed once into text runs and typed tag records, each with its own string; no token table, no byte arithmetic; version 1 deleted. | G7.5b |
+| P-215 | A tag's claimed length is trusted: the ruby copy and `NebulaUi`'s `wrapWords` read past the text. | Both bounded by the text's length; the typed records remove the cause. | G7.5b |
 | P-237 | Shared helpers copy tags past their room, assume 256 units, write without end at 0, use an emitter unchecked, and more (touch ids as addresses, an unchecked divide level, an unchecked realloc). | Each bounded by its room and checked at its input; touch ids from a counter. | G7.5 |
-| P-275 | The host's `message_utf8` skips a tag by its claimed size with no check against the string's end. | The skip checked against the units that remain; tags read from the typed records. | G7.5 |
+| P-275 | The host's `message_utf8` skips a tag by its claimed size with no check against the string's end. | The skip checked against the units that remain; tags read from the typed records. | G7.5b |
 
 
 ---
