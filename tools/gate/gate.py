@@ -156,6 +156,7 @@ import judged  # noqa: E402
 import sanitizer  # noqa: E402
 import stress  # noqa: E402
 import validate  # noqa: E402
+import both_paths  # noqa: E402
 
 LEVELS = ("quick", "main", "long", "final")
 # A landing's own level (tools/gate/scope.py, gate.py land): the checks of the groups a change needs, the 12 quick stops of
@@ -4409,6 +4410,20 @@ def validate_lane(g, r, tour):
     return lane
 
 
+def paths_check(g, renderer, tour):
+    """paths/<renderer> (FRAME-MODEL 2.7.4, R3.2a): the 12 stops with `paths both`: every picture's two of the same game frame,
+    by the old path and by the new path of every switched group, equal (tools/gate/both_paths.py); the step hashes as recorded."""
+    def judge(source, work, results):
+        return judged.hash_results(work, both_paths.pair_results(work, source.suite_dir, renderer, results, "every switched group"))
+    return harness(g, tour, renderer, "paths", judge=judge)
+
+
+def paths_lane(g, r, tour):
+    def lane():
+        g.check("paths/%s" % r, paths_check(g, r, tour), DATA)
+    return lane
+
+
 def validate_tour(g, tours):
     """The tour the validate lane plays: the 12 stops (a landing's tour, or one written beside it at the main level); the long run's
     whole tour."""
@@ -5297,6 +5312,11 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             # The debug layers' messages (T12): one lane for each renderer, beside the others in a landing, a part of its own in the long run.
             vtour = validate_tour(g, tours)
             lanes += [validate_lane(g, r, vtour) for r in RENDERERS]
+        if level != "quick" and getattr(args, "paths_both", False):
+            # Both paths of the switched steps (R3.2a): only for a change of switched code (scope.SWITCHED_CODE).
+            ptour = gate_tour.write(g.work / "tour-paths", QUICK_STOPS, paths="both")
+            step_hash.with_hash(ptour.parent)
+            lanes += [paths_lane(g, r, ptour) for r in RENDERERS]
         if level in MEASURE_LEVELS and any(getattr(l, "part", "") == "tablet" for l in lanes):
             tablet_lanes = [l for l in lanes if getattr(l, "part", "") == "tablet"]
             g.lanes_with_tail(lanes_without(lanes, tablet_lanes), tablet_lanes, pc_tail(g, tablet_stops), wait_for_cpu_lane=PAIR_WAITS_FOR_SELF)
@@ -5413,6 +5433,8 @@ def landing_selection(args, plan, also, known, planned):
     dry = run_checks(args, known, planned, dry=True)
     shutil.rmtree(dry.work, ignore_errors=True)
     selected = scope.select(dry.needs, plan.groups)
+    if getattr(args, "paths_both", False):
+        selected |= select(dry.needs, ["paths/*"])
     if getattr(args, "leave_regions", False):
         theirs = [p % d for d in REGION_DISCS for p in ("tour-%s/*", "pictures/tour-%s/*")]
         selected = {n for n in selected if not any(fnmatch.fnmatchcase(n, p) for p in theirs)}
@@ -5636,6 +5658,11 @@ def run_main(argv, left):
             else:
                 groups, full = scope.groups_from_text(args.scope)
                 plan = scope.Plan(groups, full, [], {})
+            # Both paths of the switched steps (R3.2a): a change of switched code, or the group asked for by name.
+            args.paths_both = ("paths" in plan.groups) if args.scope != "auto" else scope.touches(paths, scope.SWITCHED_CODE)
+            if args.paths_both:
+                print("gate.py: switched code changed: the 12 stops on the three renderers are also played with `paths both` "
+                      "(paths/*: each picture by the old and by the new path equal, the replays identical)", flush=True)
         except scope.ScopeError as error:
             return refuse("tools/gate/scope.tsv or --scope is wrong:\n  " + "\n  ".join(error.problems))
         print("gate.py: scope: " + "; ".join(scope.describe(plan)), flush=True)
