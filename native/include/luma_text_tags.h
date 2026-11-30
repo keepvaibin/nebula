@@ -2,9 +2,11 @@
    module's mod API (nebula_text_tags.h), the LumaScript runtime (lumart) and the docs read this table; LumaLink's
    cook (nebula-import cook/message_merge.rs) is tested against it, word by word.
 
-   A tag in the game's text: 0x1A, a unit holding its length in bytes (from the 0x1A) in the low byte and its group in
-   the high byte, its tag number, then its parameter units (MessageEditorMessageTag). The groups are the ones the game's
-   text drawing knows (CustomTagProcessor, ReplaceTagProcessor); a tag of a group no processor knows is skipped.
+   A tag in the disc's message text: 0x1A, a unit holding its length in bytes (from the 0x1A) in the low byte and its
+   group in the high byte, its tag number, then its parameter units. Mod surface, out of the native work (P-320): the
+   form LumaScript's runtime and the cook's merge write; the cook parses it into runs (cook/message.rs parse_runs) and the
+   game reads only runs, its tags as typed records. The groups are the ones the game's text drawing knows
+   (CustomTagProcessor, ReplaceTagProcessor); a tag of a group no processor knows is skipped.
 
    "[[" is one "[". `[tag G T u...]` writes any tag: group, tag number and its parameter units, each decimal or 0x hex.
    Brackets that name no tag stay as written. Header-only C, no library calls. */

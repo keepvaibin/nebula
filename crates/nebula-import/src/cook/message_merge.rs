@@ -2,6 +2,10 @@
 //! `<Language>/MessageData/Message.arc`), which the game then reads as its own: MessageData finds a new line by its id,
 //! TalkNodeCtrl walks a new flow, nothing is looked up from mods while playing.
 //!
+//! Mod surface, out of the native work (P-320): the merge edits a message file read back into the disc's text form
+//! ([`Nmsg::from_nmsg`], a tag as its 0x1A units) and writes it again, each message parsed into runs then
+//! ([`Nmsg::to_bytes`]); the game reads runs only.
+//!
 //! The words are the game's text with its message tags in brackets, as Nebula reads them everywhere: the words of
 //! [`TAG_WORDS`], the SDK's table (native/include/luma_text_tags.h), and `[tag G T u...]` for any other tag; `[[` is one
 //! `[`. [`decode_text`] writes a
