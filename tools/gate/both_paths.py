@@ -22,6 +22,7 @@ import pictures as picture_tool  # noqa: E402
 TOLERANCE = 1
 SIDES = (".old", ".new")
 DIFFERENCE = ".paths-difference"
+DISPLAY_COPY = ".display.png"
 
 
 def compare(old, new, difference=None):
@@ -44,9 +45,12 @@ def compare(old, new, difference=None):
 
 
 def kept_names(folder):
-    """The pictures a run folder keeps (not a side of a pair or a difference picture), and the sides it has."""
+    """The pictures a run folder keeps (not a side of a pair or a difference picture), and the sides it has. The internal
+    display copies (*.display.png) are not judged, as tools/gate/pictures.py does not judge them."""
     kept, sides = [], set()
     for png in sorted(pathlib.Path(folder).glob("*.png")):
+        if png.name.endswith(DISPLAY_COPY):
+            continue
         stem = png.name[:-len(".png")]
         side = next((s for s in SIDES if stem.endswith(s)), None)
         if side is not None:
