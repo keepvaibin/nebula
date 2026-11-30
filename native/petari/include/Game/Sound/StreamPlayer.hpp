@@ -13,11 +13,10 @@ public:
     using Header = StreamFile;
     static const u32 cTag = StreamFile::cTag;
 
-    // Read by the game thread: the sample playing and the loops played (what the music's beat follows), and how many times
-    // its last channel has stopped (StreamSound's "started" callback).
+    // The sample playing and the loops played (what the music's beat follows, TempoAdjuster on the audio thread). No step
+    // reads when the stream ends here: StreamSound counts that on the step clock (StreamClock).
     NebulaAtomic< u32 > mPosition = 0;
     NebulaAtomic< u32 > mLoopCount = 0;
-    NebulaAtomic< u32 > mFinishes = 0;
     // The pause its messages have set so far, and that the memory is free.
     NebulaAtomic< bool > mShownPaused = false;
     NebulaAtomic< bool > mReleased = false;
@@ -50,6 +49,9 @@ public:
     void release(SoundEngine* pEngine);
     void mix(const StreamMixCommand& rMix);
     enum Message : u32 { MESSAGE_START, MESSAGE_STOP, MESSAGE_PAUSE, MESSAGE_RESUME };
+    // The release a stop gives its channels (directRelease, Oscillator), and its envelope's rate.
+    static const u16 cStopRelease = 10;
+    static f32 envelopeRate();
     static void runJob(void* pSelf);
     static void noteEvent(u32 event, SoundNote* pNote, NebulaVoice* pVoice, StreamPlayer* pStream);
     u32 ownerSound() const {
@@ -74,7 +76,6 @@ private:
     SoundNote* mUpdateChannel = nullptr;
     bool mPaused = false;
     bool mLoaded = false;
-    bool mArmed = false;
     // Posted on the audio thread and read by the next job run: inline, then the last room the game sent.
     u32 mInline[cInlineMessages] = {};
     u32* mMessages = mInline;

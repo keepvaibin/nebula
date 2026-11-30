@@ -15,7 +15,6 @@ void StreamPlayer::init() {
     mPaused = false;
     mShownPaused = false;
     mLoaded = false;
-    mArmed = false;
     mVolume = 1.0f;
     mPitch = 1.0f;
     for (u32 i = 0; i < cChannels; i++) {
@@ -36,7 +35,6 @@ void StreamPlayer::prepare(SoundEngine* pEngine, const u8* pData, u32 ownerSound
     mData = pData;
     mVolume = mHeader.volume / 127.0f;
     mLoaded = true;
-    mArmed = true;
     mJob.mKind = SoundJob::JOB_STREAM;
     mJob.mData = this;
     mJob.mCall = runJob;
@@ -66,8 +64,11 @@ void StreamPlayer::grow(MessageRoom* pRoom) {
     mMessageHead = 0;
 }
 
+f32 StreamPlayer::envelopeRate() {
+    return cStreamEnv.mRate;
+}
+
 void StreamPlayer::cancel() {
-    mArmed = false;
     if (mJob.mListed) {
         mEngine->removeJob(&mJob);
     }
@@ -85,10 +86,6 @@ void StreamPlayer::release(SoundEngine* pEngine) {
 void StreamPlayer::finish() {
     if (mJob.mListed) {
         mEngine->removeJob(&mJob);
-    }
-    if (mArmed) {
-        mArmed = false;
-        mFinishes = mFinishes + 1;
     }
 }
 
