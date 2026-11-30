@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import xml.etree.ElementTree
@@ -408,17 +409,23 @@ class Remote:
         a speed measure runs here (measure_wait.py: it takes no lock)."""
         subprocess.run([sys.executable, "-X", "utf8", "-I", str(HERE / "measure_wait.py"), "--minutes", "20"])
         run = self.folder(run_name)
-        for source in ("out/.", "session.log"):
-            self.must(self.ssh.call([self.icarus.SCP, "-q", "-r", *self.icarus.SSH_OPTIONS, "%s:%s/%s" % (self.ssh.host, run, source),
-                                     str(out) if source == "out/." else str(pathlib.Path(out) / "session.log")], 900),
-                      "the result could not be brought back")
+        # One archive crosses the network: file by file, a run's 16,000 files took over three minutes.
+        self.must(self.ssh.powershell("& tar.exe -cf '%s/out.tar' -C '%s/out' .\nexit $LASTEXITCODE" % (run, run), 600),
+                  "the result could not be packed there")
+        archive = self.scratch / "out.tar"
+        for source, to in (("out.tar", archive), ("session.log", pathlib.Path(out) / "session.log")):
+            self.must(self.ssh.call([self.icarus.SCP, "-q", *self.icarus.SSH_OPTIONS, "%s:%s/%s" % (self.ssh.host, run, source),
+                                     str(to)], 900), "the result could not be brought back")
+        with tarfile.open(archive) as packed:
+            packed.extractall(out, filter="data")      # nothing outside `out`, no link that leads out of it
+        archive.unlink()
         self.drop(run_name)
 
     def drop(self, run_name):
         """The run's programs and test app are removed there; its logs stay."""
         run = self.folder(run_name)
-        self.ssh.powershell("Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '%s/out/bins','%s/out/android'\nexit 0"
-                            % (run, run), 120)
+        self.ssh.powershell("Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '%s/out/bins','%s/out/android','%s/out.tar'"
+                            "\nexit 0" % (run, run, run), 120)
 
 
 def sign_command(java, jar, keystore, apk):
