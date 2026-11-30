@@ -75,6 +75,9 @@ native_test(native_sound_lookup_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_l
 # a handle's takeover, and ids, groups, scenarios, music settings and track numbers against their tables.
 native_test(native_sound_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound_data_check_tests.cpp" "${game_src}/Sound/SoundDataCheck.cpp"
     "${game_src}/Speaker/SpkTable.cpp" "${game_src}/Speaker/SpkWave.cpp" "${game_src}/AudioLib/AudBgmSetting.cpp")
+# A stream's end by the step clock (P-226): the step a stream that does not loop ends on follows from its rate, pitch and
+# pauses only; a stop ends after its release's steps.
+native_test(native_stream_clock_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_clock_tests.cpp")
 # A message file's runs (NMSG version 2, MessageHolder.hpp MessageRunFile) on the file the cook writes (P-202), and both
 # text readers on them: the runs' (TextRuns.hpp) and version 1's (CharStrmReader, P-187).
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp" "${game_src}/Ui/CharStrmReader.cpp")
