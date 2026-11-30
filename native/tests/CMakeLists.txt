@@ -80,3 +80,7 @@ native_test(native_font_code_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/fon
     "${game_src}/Ui/ResFontBase.cpp" "${game_src}/Ui/Font.cpp" "${game_src}/Ui/CharStrmReader.cpp")
 # The benchmark run screen's part names (header only).
 native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_tests.cpp")
+# The pointer's touch ids from a counter, one a target (P-237, header only).
+native_test(native_star_pointer_touch_ids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/star_pointer_touch_ids_tests.cpp")
+# A window over a ring, each slot once on a ring shorter than the window (P-237: FootPrint's fade, header only).
+native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_window_tests.cpp")

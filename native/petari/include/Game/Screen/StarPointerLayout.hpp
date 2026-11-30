@@ -133,10 +133,9 @@ public:
     StarPointerCommandStream* mCommandStream;
     StarPointerNumber* mNumber;
     const LiveActor* mActor;
-    u64
-        mNewTouchedID;  // NOTE: The use of this variable is a bit strange. It holds a unique identifier to check if the last touched object has
-                        // changed (usually via pointer), but this identifier can be pretty much anything: actor pointer, layout pointer + pane string
-                        // pointer, pointer to raw position data, etc. Basically: a pointer comparison with extra steps.
+    // The id of what the pointer touches now and of what it touched last (StarPointerTouchIds: one id a target, from a
+    // counter, 0 for none); updateTouch compares them to tell a new touch from the same one.
+    u64 mNewTouchedID;
     u64 mTouchedID;
     bool mIsNewTouch;
     bool mStartTouch;

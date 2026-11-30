@@ -248,7 +248,12 @@ bool MultiEmitter::isEqualName(const char* pName, u32 hash) const {
     return mName != nullptr && mHash == hash && MR::isEqualString(mName, pName);
 }
 
+// Null past the emitters (a keeper's empty emitter has none).
 ParticleEmitter* MultiEmitter::getParticleEmitter(int idx) const {
+    if (idx < 0 || idx >= mEmitters.size()) {
+        return nullptr;
+    }
+
     const SingleEmitter* pEmitter = &mEmitters[idx];
     if (pEmitter->isValid()) {
         return pEmitter->mEmitter;

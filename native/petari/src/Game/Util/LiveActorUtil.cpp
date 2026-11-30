@@ -2217,9 +2217,8 @@ namespace MR {
         const char* pCollisionName = "MoveLimit";
         mtx.set(pMtx);
         CollisionParts* pParts = ::createCollisionParts(getResourceHolder(pActor), pCollisionName, pSensor, mtx, CollisionScaleType_Default, CollisionCategory_MoveLimit);
-        pParts->mFollowMtx = pMtx;
-
         if (pParts != nullptr) {
+            pParts->mFollowMtx = pMtx;
             validateCollisionParts(pParts);
         }
 
