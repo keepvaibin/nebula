@@ -11,10 +11,6 @@ namespace {
     const OscData cPitchEnvOsc = {Oscillator::TARGET_PITCH, 1.0f, nullptr, nullptr, 1.0f, 0.0f};
 
     enum Condition : u32 { COND_ALWAYS, COND_NULL, COND_NONNULL, COND_EQUAL_ONE, COND_NEGATIVE, COND_POSITIVE };
-    // Interrupt kinds: 0 unpause, 1 pause, 2 and 3 a write to port 0 or 1, 5 the interrupt timer, 6 every tick.
-    const u32 cIntrTimer = 5;
-    const u32 cIntrTick = 6;
-
     u8 hiByte(u32 v) {
         return static_cast< u8 >(v >> 8);
     }
@@ -26,15 +22,6 @@ namespace {
     }
     u16 loHalf(u32 v) {
         return static_cast< u16 >(v);
-    }
-    u32 be16(const u8* p) {
-        return static_cast< u16 >((p[0] << 8) | p[1]);
-    }
-    u32 be24(const u8* p) {
-        return (p[0] << 16) | (p[1] << 8) | p[2];
-    }
-    u32 be32(const u8* p) {
-        return (static_cast< u32 >(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
     }
 }  // namespace
 
@@ -153,7 +140,6 @@ void SeqTrack::init() {
     mData = nullptr;
     mFile = nullptr;
     mOps = nullptr;
-    mOffsets = nullptr;
     mPc = -1;
     mStackDepth = 0;
     for (u32 i = 0; i < mStackRoom; i++) {
@@ -162,13 +148,6 @@ void SeqTrack::init() {
     }
     mRhythm = nullptr;
     mTimer = 0;
-    mSwap = -1;
-    mIntrTable = 0;
-    mIntrPending = 0;
-    mIntrMask = 0;
-    mIntTimer = 0;
-    mIntrCount = 0;
-    mIntrPeriod = 0;
     mWaitNote = false;
     for (u32 i = 0; i < 16; i++) {
         mPorts[i] = 0;
@@ -281,8 +260,7 @@ void SeqTrack::setSeqData(const SeqFile* pFile, u32 entryOp) {
     mFile = pFile;
     const u32* groupFirst = reinterpret_cast< const u32* >(pFile + 1);
     const u32* entries = groupFirst + pFile->mGroupCount + 1;
-    mOffsets = entries + pFile->mEntryCount;
-    mOps = reinterpret_cast< const SeqOp* >(mOffsets + pFile->mOpCount);
+    mOps = reinterpret_cast< const SeqOp* >(entries + pFile->mEntryCount);
     mData = reinterpret_cast< const u8* >(mOps + pFile->mOpCount);
     mStackDepth = 0;
     for (u32 i = 0; i < mStackRoom; i++) {
@@ -579,7 +557,6 @@ void SeqTrack::pause(bool pause) {
     if (mPauseFlag != pause) {
         mPauseFlag = pause;
         setChannelPauseFlag(pause);
-        interrupt(!pause);
     }
 }
 
@@ -707,17 +684,14 @@ void SeqTrack::setSecondsClock(SecondsClock clock, void* pData) {
     mPlaytime = 0.0f;
 }
 
-void SeqTrack::setOscTable(u32 osc, const u8* pBigEndian) {
+void SeqTrack::setOscTable(u32 osc, const u8* pPoints) {
     SeqPoint* const table = mOscTable[osc];
     for (u32 i = 0;; i++) {
         // The cook's mEnvelopePoints covers every envelope operation.
         if (i == mEnvelopeRoom) {
             NEBULA_PANIC("an envelope past the file's %u points (not cooked from its program)", mEnvelopeRoom);
         }
-        table[i].mMode = static_cast< s16 >(be16(pBigEndian));
-        table[i].mTime = static_cast< s16 >(be16(pBigEndian + 2));
-        table[i].mValue = static_cast< s16 >(be16(pBigEndian + 4));
-        pBigEndian += 6;
+        memcpy(&table[i], pPoints + i * sizeof(SeqPoint), sizeof(SeqPoint));
         // Its modes 0xD, 0xE and 0xF end it (Oscillator::update).
         if (table[i].mMode >= 0xd) {
             break;
@@ -757,9 +731,6 @@ void SeqTrack::setIIR(const f32* pCoefficients) {
 void SeqTrack::writePort(u32 port, u16 value) {
     mImport |= 1 << port;
     mPorts[port] = value;
-    if (port <= 1) {
-        interrupt(port == 0 ? 2 : 3);
-    }
 }
 
 u16 SeqTrack::readPort(u32 port) {
@@ -799,56 +770,10 @@ void SeqTrack::noteEvent(u32 event, SoundNote* pNote, NebulaVoice* pVoice, Chann
     }
 }
 
-void SeqTrack::interrupt(u32 type) {
-    const u32 mask = 1 << type;
-    if (!(mIntrMask & mask)) {
-        return;
-    }
-    mIntrPending |= mask;
-}
-
-s32 SeqTrack::findInterrupt() {
-    u32 intr = mIntrMask & mIntrPending;
-    for (u32 i = 0; intr != 0; i++) {
-        if (intr & 1) {
-            mIntrPending &= ~(1 << i);
-            return static_cast< s32 >(i);
-        }
-        intr >>= 1;
-    }
-    return -1;
-}
-
-void SeqTrack::checkInterrupt() {
-    s32 intr;
-    if (mSwap < 0 && (intr = findInterrupt()) >= 0) {
-        const u32 offset = be24(mData + mIntrTable + intr * 3);
-        mSwap = mPc;
-        mPc = opAt(offset);
-    }
-}
-
-void SeqTrack::timerProcess() {
-    if (mIntrCount != 0) {
-        if (--mIntrCount == 0) {
-            interrupt(cIntrTimer);
-            if (mIntTimer != 0) {
-                if (--mIntTimer != 0) {
-                    mIntrCount = mIntrPeriod;
-                }
-            } else {
-                mIntrCount = mIntrPeriod;
-            }
-        }
-    }
-}
-
 s32 SeqTrack::seqTick() {
     if (mData == nullptr) {
         return 0;
     }
-    interrupt(cIntrTick);
-    timerProcess();
     if (mWaitNote) {
         if (!checkNoteStop(0)) {
             return 0;
@@ -858,8 +783,7 @@ s32 SeqTrack::seqTick() {
     if (mTimer > 0) {
         mTimer--;
     }
-    checkInterrupt();
-    while ((mTimer == 0 || mSwap >= 0) && !mWaitNote) {
+    while (mTimer == 0 && !mWaitNote) {
         if (step() < 0) {
             return -1;
         }
@@ -941,40 +865,37 @@ u32 SeqTrack::runningChildren() const {
     return bits;
 }
 
-u32 SeqTrack::nextOffset() const {
-    if (mPc < 0) {
-        return 0;
-    }
-    return static_cast< u32 >(mPc) < mFile->mOpCount ? mOffsets[mPc] : mFile->mDataBytes;
+u32 SeqTrack::opCount() const {
+    return mFile != nullptr ? mFile->mOpCount : 0;
 }
 
-s32 SeqTrack::stackTopOffset() const {
+s32 SeqTrack::stackTopOp() const {
     if (mStackDepth == 0) {
         return -1;
     }
-    return static_cast< s32 >(mOffsets[mStack[mStackDepth - 1]]);
+    return mStack[mStackDepth - 1];
 }
 
-s32 SeqTrack::opAt(u32 offset) const {
-    u32 low = 0;
-    u32 high = mFile->mOpCount;
-    while (low < high) {
-        const u32 mid = (low + high) / 2;
-        if (mOffsets[mid] < offset) {
-            low = mid + 1;
-        } else {
-            high = mid;
-        }
+s32 SeqTrack::checkedOp(u32 op) const {
+    if (op < opCount()) {
+        return static_cast< s32 >(op);
     }
-    if (low < mFile->mOpCount && mOffsets[low] == offset) {
-        return static_cast< s32 >(low);
-    }
-    mEngine->reportBadTarget(offset);
+    mEngine->reportBadTarget(op);
     return -1;
 }
 
-void SeqTrack::jumpToOffset(u32 offset) {
-    mPc = opAt(offset);
+s32 SeqTrack::tableTarget(const SeqOp& rOp, u32 index) const {
+    if (index >= rOp.mArgs[2]) {
+        mEngine->reportBadTarget(index);
+        return -1;
+    }
+    u32 op;
+    memcpy(&op, mData + rOp.mArgs[1] + index * sizeof(u32), sizeof(op));
+    return checkedOp(op);
+}
+
+void SeqTrack::jumpToOp(u32 op) {
+    mPc = checkedOp(op);
 }
 
 // The registers as the programs address them: 0 to 2 bytes, 3 to 13 halves, 32 to 41 pairs of them.
@@ -1273,14 +1194,6 @@ u32 SeqTrack::arg(const SeqOp& rOp, u32 i) const {
     return (rOp.mRegisters >> i) & 1 ? readReg(rOp.mArgs[i]) : rOp.mArgs[i];
 }
 
-// A branch target: an operation index as cooked, or a byte offset read from a register.
-u32 SeqTrack::target(const SeqOp& rOp, u32 i, u32 value) const {
-    if ((rOp.mRegisters >> i) & 1) {
-        return static_cast< u32 >(opAt(value));
-    }
-    return value;
-}
-
 void SeqTrack::execNoteOnGate(u32 key, u32 velocity, u32 time, u32 flags) {
     u32 gate = 0;
     if (flags >> 6 & 1) {
@@ -1302,7 +1215,7 @@ void SeqTrack::execNoteOnGate(u32 key, u32 velocity, u32 time, u32 flags) {
 
 bool SeqTrack::execNoteOnMidi(u32 slot, u32 key, u32 velocity) {
     if (mRhythm != nullptr) {
-        return mRhythm->noteOn(this, slot, key, velocity, nextOffset());
+        return mRhythm->noteOn(this, slot, key, velocity, static_cast< u32 >(mPc));
     }
     return noteOn(slot, key, velocity);
 }
@@ -1356,10 +1269,9 @@ s32 SeqTrack::step() {
         break;
     }
     case SEQ_OPEN_TRACK: {
-        const u32 entry = target(rOp, 1, a[1]);
         SeqTrack* child = openChild(a[0]);
         if (child != nullptr) {
-            child->setSeqData(mFile, entry);
+            child->setSeqData(mFile, a[1]);
             child->start();
         }
         break;
@@ -1368,17 +1280,18 @@ s32 SeqTrack::step() {
         closeChild(a[0]);
         break;
     case SEQ_CALL:
-        call(target(rOp, 0, a[0]));
+        call(a[0]);
         break;
     case SEQ_CALL_IF:
         if (conditionCheck(a[0])) {
-            call(target(rOp, 1, a[1]));
+            call(a[1]);
         }
         break;
     case SEQ_RETURN:
-        // With no call to return to, the program goes on with its next bytes (a[0]); the cook does not follow a return.
+        // With no call to return to, the program goes on with the operation at its next byte (a[0]); the cook does not follow a
+        // return.
         if (!ret()) {
-            mPc = opAt(a[0]);
+            mPc = checkedOp(a[0]);
         }
         break;
     case SEQ_RETURN_IF:
@@ -1387,18 +1300,18 @@ s32 SeqTrack::step() {
         }
         break;
     case SEQ_JUMP:
-        mPc = static_cast< s32 >(target(rOp, 0, a[0]));
+        mPc = static_cast< s32 >(a[0]);
         break;
     case SEQ_JUMP_IF:
         if (conditionCheck(a[0])) {
-            mPc = static_cast< s32 >(target(rOp, 1, a[1]));
+            mPc = static_cast< s32 >(a[1]);
         }
         break;
     case SEQ_JUMP_TABLE:
-        mPc = opAt(be24(mData + a[1] + a[0] * 3));
+        mPc = tableTarget(rOp, a[0]);
         break;
     case SEQ_CALL_TABLE:
-        call(static_cast< u32 >(opAt(be24(mData + a[1] + a[0] * 3))));
+        call(static_cast< u32 >(tableTarget(rOp, a[0])));
         break;
     case SEQ_LOOP_START:
         loopStart(a[0]);
@@ -1506,19 +1419,23 @@ s32 SeqTrack::step() {
         case 0xc:
             value = mData[value + index];
             break;
+        case 0x10:  // by a byte offset
+            if (index % 4 != 0) {
+                mEngine->reportBadTarget(index);
+                return -1;
+            }
+            index /= 4;
+            [[fallthrough]];
         case 0xd:
-            value = be16(mData + value + index * 2);
-            break;
         case 0xe:
-            index += index * 2;
-            value = be24(mData + value + index);
+        case 0xf: {  // the cook's table of 32-bit values, a[4] entries
+            if (index >= a[4]) {
+                mEngine->reportBadTarget(index);
+                return -1;
+            }
+            memcpy(&value, mData + value + index * sizeof(u32), sizeof(value));
             break;
-        case 0xf:
-            value = be32(mData + value + index * 4);
-            break;
-        case 0x10:
-            value = be32(mData + value + index);
-            break;
+        }
         default:
             return 0;
         }
@@ -1573,31 +1490,6 @@ s32 SeqTrack::step() {
     }
     case SEQ_WAIT:
         mTimer = static_cast< s32 >(a[0]);
-        break;
-    case SEQ_INTERRUPT_TABLE:
-        mIntrTable = a[0];
-        break;
-    case SEQ_INTERRUPT_ON:
-        mIntrMask |= a[0];
-        break;
-    case SEQ_INTERRUPT_OFF:
-        mIntrMask &= ~a[0];
-        break;
-    case SEQ_INTERRUPT_RETURN:
-        if (mSwap >= 0) {
-            mPc = mSwap;
-            mSwap = -1;
-        }
-        checkInterrupt();
-        break;
-    case SEQ_INTERRUPT_CLEAR:
-        mSwap = -1;
-        checkInterrupt();
-        break;
-    case SEQ_INTERRUPT_TIMER:
-        mIntTimer = static_cast< u8 >(a[0]);
-        mIntrCount = a[1];
-        mIntrPeriod = a[1];
         break;
     case SEQ_SYNC:
         writeRegister(SEQ_REG_FLAG, 0xffff);

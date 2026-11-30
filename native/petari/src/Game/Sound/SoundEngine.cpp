@@ -679,8 +679,8 @@ void SoundEngine::reportTrackBound() {
     NEBULA_PANIC("a sequence opened more tracks than its cooked bound");
 }
 
-void SoundEngine::reportBadTarget(u32 offset) {
-    NEBULA_PANIC("a sequence branched to byte %u, not an operation's start", offset);
+void SoundEngine::reportBadTarget(u32 target) {
+    NEBULA_PANIC("a sequence branched or read past its program or table (%u)", target);
 }
 
 // On the host's audio clock thread.

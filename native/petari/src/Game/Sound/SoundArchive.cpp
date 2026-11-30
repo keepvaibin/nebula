@@ -17,7 +17,7 @@ namespace {
         if (bytes < sizeof(SeqFile) || pFile->mMagic != SeqFile::cMagic || pFile->mVersion != SeqFile::cVersion) {
             NEBULA_PANIC("a sequence not cooked by this version of the importer");
         }
-        const u64 need = sizeof(SeqFile) + (u64(pFile->mGroupCount) + 1 + pFile->mEntryCount + pFile->mOpCount) * sizeof(u32) +
+        const u64 need = sizeof(SeqFile) + (u64(pFile->mGroupCount) + 1 + pFile->mEntryCount) * sizeof(u32) +
                          u64(pFile->mOpCount) * sizeof(SeqOp) + pFile->mDataBytes;
         if (need > bytes) {
             NEBULA_PANIC("a sequence of %u bytes that needs %u", bytes, static_cast< u32 >(need));
