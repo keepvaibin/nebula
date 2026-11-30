@@ -232,6 +232,31 @@ void SoundEngine::runJobs(bool speaker) {
             break;
         }
     }
+    // The streams' rings let go: each given back once its voices have ended and its reads are done (mReleased, the audio
+    // thread's last write to it).
+    for (StreamRing** link = &mLetGo; *link != nullptr;) {
+        StreamRing* ring = *link;
+        if (StreamPlayer::drain(this, ring)) {
+            *link = ring->mNextLetGo;
+            ring->mReleased = true;
+        } else {
+            link = &ring->mNextLetGo;
+        }
+    }
+}
+
+void SoundEngine::letGoStream(StreamRing* pRing) {
+    pRing->mNextLetGo = mLetGo;
+    mLetGo = pRing;
+}
+
+void SoundEngine::countStreamSilence(u32 late, u32 failed) {
+    if (late != 0) {
+        mStreamLate += late;
+    }
+    if (failed != 0) {
+        mStreamFailed += failed;
+    }
 }
 
 // The first free place.
@@ -404,10 +429,10 @@ void SoundEngine::apply(const SoundCommand& rCommand) {
         break;
     }
     case SOUND_STREAM_INIT:
-        static_cast< StreamPlayer* >(rCommand.mTarget)->init();
+        static_cast< StreamPlayer* >(rCommand.mTarget)->init(this);
         break;
     case SOUND_STREAM_PREPARE:
-        static_cast< StreamPlayer* >(rCommand.mTarget)->prepare(this, rCommand.payload< const u8* >(), rCommand.mValue);
+        static_cast< StreamPlayer* >(rCommand.mTarget)->prepare(this, rCommand.payload< StreamRing* >(), rCommand.mValue);
         break;
     case SOUND_STREAM_START:
         static_cast< StreamPlayer* >(rCommand.mTarget)->post(StreamPlayer::MESSAGE_START);
@@ -653,7 +678,7 @@ void SoundEngine::noteEvent(SoundNote* pNote, u32 event, NebulaVoice* pVoice) {
         MeTrack::noteEvent(event, pNote, pVoice, static_cast< MeChannelMgr* >(pNote->mOwnerData));
         break;
     case OWNER_STREAM:
-        StreamPlayer::noteEvent(event, pNote, pVoice, static_cast< StreamPlayer* >(pNote->mOwnerData));
+        StreamPlayer::noteEvent(event, pNote, pVoice, static_cast< StreamRing* >(pNote->mOwnerData));
         break;
     default:
         break;
@@ -676,8 +701,8 @@ u8 SoundEngine::noteSound(const SoundNote& rNote, u32* pId) const {
         return 0;
     }
     case OWNER_STREAM: {
-        const StreamPlayer* stream = static_cast< const StreamPlayer* >(rNote.mOwnerData);
-        *pId = stream->ownerSound();
+        const StreamRing* stream = static_cast< const StreamRing* >(rNote.mOwnerData);
+        *pId = stream->mOwnerSound;
         return 3;
     }
     default:

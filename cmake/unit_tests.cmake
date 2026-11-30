@@ -76,6 +76,9 @@ target_include_directories(galaxy_luma_guard_walk_tests PRIVATE "${galaxy_root}/
 galaxy_test(galaxy_save_transfer_tests SOURCES ${rt}/save_transfer_tests.cpp LIBS galaxy_save_transfer galaxy_mii_formats)
 galaxy_test(galaxy_asset_store_tests SOURCES ${rt}/asset_store_tests.cpp ${rt}/luma_game_store.cpp LIBS galaxy_asset_store)
 target_include_directories(galaxy_asset_store_tests PRIVATE "${galaxy_root}/crates/nebula-import/include")
+# The host's reads that do not wait (asset_read_async, G6.5): many in flight, in order on one file, a missing file, a full
+# queue refused; the status's release and acquire under the thread sanitizer where the Linux set runs it.
+galaxy_test(galaxy_async_read_tests SOURCES ${rt}/async_read_tests.cpp LIBS galaxy_asset_store)
 # D-07: an older install's store and saves under the current layout.
 galaxy_test(galaxy_install_migration_tests SOURCES ${rt}/install_migration_tests.cpp LIBS galaxy_save_files galaxy_asset_store)
 # The game's calendar (native/petari), compiled against a host the test provides.
