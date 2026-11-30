@@ -291,6 +291,11 @@ enum {
     NEBULA_FRAME_CAMERA_CUT = 1u << 0, /* the view jumped since the last list: nothing blends across it */
     NEBULA_FRAME_HAS_SCENE = 1u << 1,  /* draws a 3D scene */
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
+    /* A list only for a picture (FRAME-MODEL 2.7.4, a test's `paths both`), written before the frame's own from the same
+       state: walked into a picture kept as <name>.old (every group on the old path) or <name>.new (the groups named on
+       the new path), never shown, never a list another list follows. */
+    NEBULA_FRAME_PICTURE_OLD = 1u << 3,
+    NEBULA_FRAME_PICTURE_NEW = 1u << 4,
 };
 
 /* The list. */

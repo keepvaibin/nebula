@@ -28,6 +28,7 @@ public:
     bool isPreparedReset() const;
     void frameLoop();
     void drawFrame();
+    void drawPictureList(u32 listFlag, u32 newGroups);
     void draw();
     void update();
     void updateSceneController();

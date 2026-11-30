@@ -310,6 +310,56 @@ namespace {
     u32 sSceneCamera = NEBULA_NONE32;
     u32 sSceneView = NEBULA_NONE32;
 
+    // The writer's state that carries from list to list, kept aside while a picture list is written (Frame::keepWriter).
+    // Not the list's number, the next slot or the pipeline table: they only count up.
+    struct Carried {
+        bool mPerspective;
+        f32 mTerms[6];
+        bool mViewportSet;
+        f32 mViewport[6];
+        f32 mDepthScale;
+        f32 mDepthOffset;
+        bool mScissorSet;
+        f32 mScissor[4];
+        bool mViewDirty;
+        u32 mViewIndex;
+        Grown< NebulaFrameLight > mLights;
+        Grown< u32 > mLightFollow;
+        u32 mLightsCamera;
+        bool mLightsDirty;
+        bool mLightsSet;
+        u32 mLightSet;
+        bool mPassAlpha;
+        u8 mPassStencilTest;
+        u8 mPassStencilOp;
+        u32 mTarget;
+        u8 mLayer;
+        u8 mMainLayer;
+        u8 mPhase;
+        u32 mSlot;
+        u32 mGeneration;
+        u32 mPart;
+        u32 mCuts;
+        bool mCutPending;
+        u32 mSceneCamera;
+        u32 mSceneView;
+        s32 mOpenDraw;
+        bool mPixelLit;
+        bool mKept;
+    };
+    Carried sCarried;
+
+    template < class T >
+    void copyGrown(Grown< T >& rTo, const Grown< T >& rFrom) {
+        if (rFrom.mCount > rTo.mRoom) {
+            rTo.reserve(rFrom.mCount);
+        }
+        if (rFrom.mCount != 0) {
+            memcpy(rTo.mData, rFrom.mData, static_cast< size_t >(rFrom.mCount) * sizeof(T));
+        }
+        rTo.mCount = rFrom.mCount;
+    }
+
     void resetStore(Store* pStore) {
         pStore->mPasses.mCount = 0;
         pStore->mItems.mCount = 0;
@@ -447,6 +497,94 @@ namespace Frame {
 
     const RenderPath::Setting& paths() {
         return sPaths;
+    }
+
+    void setPaths(RenderPath::Groups newGroups) {
+        sPaths.mNew = newGroups;
+    }
+
+    void keepWriter() {
+        if (sCarried.mKept || sCurrent != nullptr) {
+            NEBULA_PANIC("a picture list begun inside a list");
+        }
+        Carried& c = sCarried;
+        c.mPerspective = sPerspective;
+        memcpy(c.mTerms, sTerms, sizeof(sTerms));
+        c.mViewportSet = sViewportSet;
+        memcpy(c.mViewport, sViewport, sizeof(sViewport));
+        c.mDepthScale = sDepthScale;
+        c.mDepthOffset = sDepthOffset;
+        c.mScissorSet = sScissorSet;
+        memcpy(c.mScissor, sScissor, sizeof(sScissor));
+        c.mViewDirty = sViewDirty;
+        c.mViewIndex = sViewIndex;
+        copyGrown(c.mLights, sLights);
+        copyGrown(c.mLightFollow, sLightFollow);
+        c.mLightsCamera = sLightsCamera;
+        c.mLightsDirty = sLightsDirty;
+        c.mLightsSet = sLightsSet;
+        c.mLightSet = sLightSet;
+        c.mPassAlpha = sPassAlpha;
+        c.mPassStencilTest = sPassStencilTest;
+        c.mPassStencilOp = sPassStencilOp;
+        c.mTarget = sTarget;
+        c.mLayer = sLayer;
+        c.mMainLayer = sMainLayer;
+        c.mPhase = sPhase;
+        c.mSlot = sSlot;
+        c.mGeneration = sGeneration;
+        c.mPart = sPart;
+        c.mCuts = sCuts;
+        c.mCutPending = sCutPending;
+        c.mSceneCamera = sSceneCamera;
+        c.mSceneView = sSceneView;
+        c.mOpenDraw = sOpenDraw;
+        c.mPixelLit = sPixelLit;
+        c.mKept = true;
+    }
+
+    void markList(u32 flag) {
+        store()->mList.flags |= flag;
+    }
+
+    void restoreWriter() {
+        if (!sCarried.mKept || sCurrent != nullptr) {
+            NEBULA_PANIC("a picture list ended without its writer kept, or inside a list");
+        }
+        const Carried& c = sCarried;
+        sPerspective = c.mPerspective;
+        memcpy(sTerms, c.mTerms, sizeof(sTerms));
+        sViewportSet = c.mViewportSet;
+        memcpy(sViewport, c.mViewport, sizeof(sViewport));
+        sDepthScale = c.mDepthScale;
+        sDepthOffset = c.mDepthOffset;
+        sScissorSet = c.mScissorSet;
+        memcpy(sScissor, c.mScissor, sizeof(sScissor));
+        sViewDirty = c.mViewDirty;
+        sViewIndex = c.mViewIndex;
+        copyGrown(sLights, c.mLights);
+        copyGrown(sLightFollow, c.mLightFollow);
+        sLightsCamera = c.mLightsCamera;
+        sLightsDirty = c.mLightsDirty;
+        sLightsSet = c.mLightsSet;
+        sLightSet = c.mLightSet;
+        sPassAlpha = c.mPassAlpha;
+        sPassStencilTest = c.mPassStencilTest;
+        sPassStencilOp = c.mPassStencilOp;
+        sTarget = c.mTarget;
+        sLayer = c.mLayer;
+        sMainLayer = c.mMainLayer;
+        sPhase = c.mPhase;
+        sSlot = c.mSlot;
+        sGeneration = c.mGeneration;
+        sPart = c.mPart;
+        sCuts = c.mCuts;
+        sCutPending = c.mCutPending;
+        sSceneCamera = c.mSceneCamera;
+        sSceneView = c.mSceneView;
+        sOpenDraw = c.mOpenDraw;
+        sPixelLit = c.mPixelLit;
+        sCarried.mKept = false;
     }
 
     void begin() {

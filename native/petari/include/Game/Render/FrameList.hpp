@@ -60,10 +60,19 @@ namespace Frame {
     // What the first frame starts from.
     void initDefaults();
     u32 number();
-    // The switch's setting the list being written is written with (RenderPath.hpp): main's defaults, set at begin().
+    // The switch's setting the list being written is written with (RenderPath.hpp): main's defaults, set at begin(), or
+    // a test's (setPaths, after begin).
     const RenderPath::Setting& paths();
+    void setPaths(RenderPath::Groups newGroups);
     void begin();
     void end();
+    // A list only for a picture (NEBULA_FRAME_PICTURE_OLD or _NEW, FRAME-MODEL 2.7.4), written before the frame's own:
+    // keepWriter, before its begin(), keeps aside the writer's state that carries from list to list; markList(flag)
+    // after begin() marks it; restoreWriter, after its end(), puts that state back, so the frame's own list is written
+    // as without it. The lists' numbers and the slots handed out (newSlot) stay counted: none is ever given twice.
+    void keepWriter();
+    void markList(u32 flag);
+    void restoreWriter();
 
     // Memory for this frame's list, kept until the renderer lets the list go.
     void* arena(u32 bytes, u32 align);
