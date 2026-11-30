@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-11-30 01:20. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 02:33. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 59 of 167 (35%).
+Steps landed: 61 of 167 (37%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
@@ -18,7 +18,7 @@ In work now: Nothing started.
 | R1 | 4 | 4 |
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
-| G6 | 2 | 8 |
+| G6 | 4 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 13 |
@@ -42,6 +42,7 @@ In work now: Nothing started.
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
 | 2026-11-29 23:44 | G7.4 | Landing 4: code points through the font (P-187) | 71ed2fd37 | 3c780a807 |
 | 2026-11-29 20:17 | G10.14c | The display reports on every device: present timing judged, display timing or none where it fails | 2d168dcbb | cb9f71cd2 |
 | 2026-11-29 20:17 | G10.13 | A load's end: the step clock held until the scene's pictures show, a still picture's misses counted apart | f4aa48f95 | 47649157a |
@@ -51,7 +52,6 @@ In work now: Nothing started.
 | 2026-11-29 01:49 | G10.5m | The tablet session for G10.5 to G10.9: the display stall traced to a named cause, and the Swappy A/B | e1cbb2080 | 4bcb43fe5 |
 | 2026-11-29 01:49 | G10.9 | Game Mode, sustained performance, and the weak-device heat tests | 49ff73818 | 242acbb6e |
 | 2026-11-29 01:49 | G10.8 | The frame-rate vote at 60 Hz | d4b84e276 | 07711d95e |
-| 2026-11-29 01:49 | G10.7 | Image count and queue bound, where G10.2 shows buffer stuffing | bacf96561 | e558bf960 |
 
 ## Repairs
 
@@ -433,7 +433,7 @@ Nothing is blocked.
 - 2026-11-29 G7.4: The text formatter's %c writes its argument as a code point: a pair past U+FFFF, U+FFFD past U+10FFFF; CharStrmReader's UTF-8 gives U+FFFD for a lead byte without its continuation bytes (because the card gives no form beyond code points as 32-bit values; a value past Unicode or a cut sequence has no character, and U+FFFD is the standard stand-in)
 - 2026-11-29 G7.4: The store version is raised to 48 (because 47 is taken by native/G6.3 (on native/G6.1, which takes 46 with native/G10.11-with-curve-cut and native/G10.15-hand); main is at 45 after the rebase of 11-29 20:30, so 48 is the next number no unlanded branch holds)
 
-## Checks changed during the run (179)
+## Checks changed during the run (181)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -614,6 +614,8 @@ Nothing is blocked.
 - 2026-11-30 M-037 tools/gate/icarus_linux.sh: the three Linux unit runs leave galaxy_work_cpu_tests out (`apart`), and `timing SET...` runs it from each set's build, which the new step linux/timing does after the Windows and Linux work with nothing beside it; the test, its limit and what refuses it are unchanged (--no-tests=error) (allowed by the coordinator's order of 11-29 22:56 (run it apart, limit unchanged), mend sheet M-037)
 - 2026-11-30 M-037 tools/gate/icarus.py: a new step linux/timing in the lane's steps: a proof and a landing need it passed (allowed by the same)
 - 2026-11-30 M-037 tools/gate/icarus_remote.py: runs linux/timing alone after the Windows and Linux steps; a set that did not pass is not timed (not-run, never a pass) (allowed by the same)
+- 2026-11-30 - tools/gate/quarantine-live.tsv: the line check pace/pc removed for the one landing of the batch G6.1 G6.3: the check runs and reports but refuses nothing; the line is put back by the landing after it (allowed by the owner's word, 2026-11-30 about 01:28: "just land it i approve of the last test failing. i can't stop using it and i believe that its okay to push it if it oculd just be me using it")
+- 2026-11-30 - tools/gate/tests/quarantine_test.py: the test no longer asserts that the check pace/pc is live, for the one landing of the batch G6.1 G6.3; the assertion is put back by the landing after it (allowed by the owner's word, 2026-11-30 about 01:28: "just land it i approve of the last test failing. i can't stop using it and i believe that its okay to push it if it oculd just be me using it")
 
 ## Tool faults
 
