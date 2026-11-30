@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 05:07. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 05:33. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 63 of 168 (38%).
 
@@ -185,8 +185,9 @@ Nothing is blocked.
 | M-042 | closed | - | the second processor-time test runs apart on Icarus too | 0 | 19 | 59456cb7a |
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
 | M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
+| M-045 | open | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 0 | - |
 
-## Decisions (264)
+## Decisions (265)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -452,8 +453,9 @@ Nothing is blocked.
 - 2026-11-30 G6.4: no store version raise: the cook writes the same files and only refuses a port past 15 or named by a register (because the cooked forms are unchanged; the game data's key still changes with the importer's tree hash)
 - 2026-11-30 G7.5: Touch ids: a target is the key of its two pointers (an actor; a layout and a pane's name; a position) and its id a u64 from a counter, kept in a table of 32 keys (StarPointerTouchIds) where the ids the layouts hold (each one's touched and new id) are never given up (because the layout only compares the id it touches now with the one it holds, so a key given up while not held needs only a new id that nothing holds; a u64 counter never repeats; a fixed table of 32 needs no allocation, and a static of all zero needs no constructor in the game module)
 - 2026-11-30 G7.5: A divide level outside BezierSurface's table, a footprint ring of no prints and an effect-name cache the heap cannot grow panic with what they name; BezierSurface's cache is made for the table's largest level; emitEffectWithEmitterCallBack returns null for an actor with no effect keeper and MultiEmitter::getParticleEmitter null past its emitters (because each is a caller's fault that no data can cause (levels and rings are constants of the code, BigBubble's levels 0 to 6) and the game panics the same way for a table the heap cannot hold (RenderTexture, P-255); a cache for the largest level never needs a resize at run time; the effect case has a caller that already handles no emitter)
+- 2026-11-30 G10.14b: G10.16, G10.10 and G10.14b move to the board's end group after G10.15, in that order (places 162 to 165, before Z.1; every place from 57 to 165 moves down by 3); speed/anchor moves from G10.15 to G10.14b, the package's last step by order (because G10.14b's code lost A-013 (refreshes mean 2.36 to 2.11, bar 1 2.5 to 5.9 a minute, jumps 0 to 2.2 a minute) and was dropped, so the package's order held every later step; the owner's order of 11-29 put these steps at the board's end; the planner's decision B of 11-30. The cards keep their notes; the bars they serve (two refreshes at 60 Hz after a stage load, no jumps at 120 Hz) stay recorded as open, and only the owner may drop one)
 
-## Checks changed during the run (196)
+## Checks changed during the run (204)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -651,6 +653,14 @@ Nothing is blocked.
 - 2026-11-30 M-041 tools/lumacore/tests/harness_clock_test.py: the real stand-in game writes frames that are its time stamp times its speed (half or full) where it wrote a fixed count each 0.1 s of sleep; the expected verdicts and the speed window are unchanged (allowed by the owner's order of 11-30 (rely less on sensitive tests: judge it without a clock), mend sheet M-041)
 - 2026-11-30 M-042 tools/gate/icarus_linux.sh: galaxy_perf_hint_tests joins the tests run alone in linux/timing; it is left out of the three sets' unit runs and run from each set's build (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
 - 2026-11-30 M-042 tools/gate/tests/icarus_test.py: the script's case names the pattern of both tests and checks it names those two and no other (allowed by the owner's order of 11-30 (rely less on sensitive tests: run it with nothing beside it), mend sheet M-042)
+- 2026-11-30 M-044 tools/gate/machine.py: a self-test never starts the shared compiler cache server; a server the gate starts gets the lasting temporary folder D:/NebulaWork/sccache-temp (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/build_windows.ps1: in a self-test that names no cache the build uses none; every other build is unchanged (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 M-044 tools/gate/tests/machine_job_test.py: a new case for both; no expected value changed (allowed by the coordinator's order of 11-30 (mend the compiler cache fault, plant it))
+- 2026-11-30 G10.14b docs/plan/native/step-checks.tsv: the speed/anchor line of G10.15 moves to G10.14b (the line is the same but for its step) (allowed by the planner's decision of 11-30 (option B: end group G10.15, G10.16, G10.10, G10.14b), the owner's order of 11-29 (those Android steps at the board's end), decisions.tsv 2026-11-30 G10.14b)
+- 2026-11-29 M-031 tools/gate/tests/frametimeline_test.py: the capture test's expected calls: the PC makes no --latency read of its own (before: three reads, 1 s apart, through tick()); the tablet's loop is started once, stopped and its file pulled, latency_reads is the pulled file's count, latency_loop is whole; the layer's quoting is checked in the loop's script (allowed by sheet M-031, 'What it must do'; docs/plan/04-GATE-AND-MAIN.md section 10)
+- 2026-11-30 M-031 tests/pace/tablet-base.json: reader correction: remade from 3 clean runs a rate of tests/pace/tablet.json on main's game with the tablet-side reader (5 runs of lossy reads before). 120 Hz jumps a minute 123.08 to 56.61, late share 0.408 to 0.102, unnamed 0.407 to 0.102; 60 Hz mean refreshes 2.383 to 2.363, three-refresh share 0.402 to 0.382, events a minute 3.72 to 3.07. Held at the older figure where the new runs give a looser bound (120 Hz mean refreshes 3.844 not 4.090, three-refresh 1.032 not 1.099, events 353.6 not 368.2; 60 Hz late and unnamed 0 not 0.0047, jumps 0 not 0.76). The owner's bars are unchanged (allowed by the sheet of mend M-031 and the planner's line of 11-29 14:58 (remake the baseline after the reader, owner bars unchanged))
+- 2026-11-30 M-045 tools/gate/pace.py: the holder line of measure.lock names its process (since T pid N), and a lock whose holder's process has ended is taken over; a living or a hand holder is waited for as before (allowed by the coordinator's order of 11-30 (write the pid like the other locks, take over a dead holder's lock, plant it))
+- 2026-11-30 M-045 tools/gate/tests/pace_test.py: new cases for the lock, a killed run planted; no expected value changed (allowed by the coordinator's order of 11-30 (write the pid like the other locks, take over a dead holder's lock, plant it))
 
 ## Tool faults
 
