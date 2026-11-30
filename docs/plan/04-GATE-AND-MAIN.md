@@ -1003,11 +1003,11 @@ checks the run frees `gate.lock`, waits for the lane's end, and a refusal there 
 that did not pass stops the lane's task on Icarus. A plan with the group `build`, or a full plan: the Windows build, the Windows unit tests
 (`unit/windows`, `unit/game`, by `ctest.ps1`), in WSL the Linux build and unit tests plain, under address,undefined and under thread
 (`linux/plain`, `linux/asan`, `linux/thread`, as check.yml's two Linux jobs); after both, with nothing else running there,
-`linux/timing` (mend M-037): `galaxy_work_cpu_tests`, which judges a thread's processor time against the clock, from each of the
-three sets' builds (the sets' own unit runs leave it out; beside the Windows build WSL read 38.69 ms for 30 ms of work). A set
-that did not pass is not timed (`not-run`). Then, where the landing takes the check (a full plan, or the group `tools`) or the
-changed files are not known, harness/self alone (the gate's own list and function). A plan with the tools' self-tests and no build:
-harness/self alone. A plan of documents: nothing. The commit reaches Icarus
+`linux/timing` (mend M-037, M-042): `galaxy_work_cpu_tests` and `galaxy_perf_hint_tests`, which judge a thread's processor time,
+from each of the three sets' builds (the sets' own unit runs leave them out; beside the Windows build WSL read 38.69 ms for 30
+ms of work). A set that did not pass is not timed (`not-run`). Then, where the landing takes the check (a full plan, or the group
+`tools`) or the changed files are not known, harness/self alone (the gate's own list and function). A plan with the tools'
+self-tests and no build: harness/self alone. A plan of documents: nothing. The commit reaches Icarus
 by `git push` to the bare mirror there, to the lane's own ref `from-pc/icarus` (no branch of GitHub's is touched).
 
 **A landing that does not take harness/self does not wait for it (mend M-043, 11-30; about 7 minutes a step's landing).** In its

@@ -11,7 +11,7 @@ export PATH=/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/
 tree=$(cd "$(dirname "$0")/../.." && pwd)
 work=/root/build
 # The tests that judge a thread's processor time against the clock: other work on the machine moves their figures.
-timing_tests='^galaxy_work_cpu_tests$'
+timing_tests='^galaxy_(perf_hint|work_cpu)_tests$'
 usage() { echo "icarus_linux.sh plain|asan|thread [apart] | timing SET..."; exit 2; }
 mode=${1:-}
 apart=
