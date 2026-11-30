@@ -570,7 +570,7 @@ moves one group.
 | 5 | a kind of block | one joint; many rigid joints; weighted (skinned); billboard and calc mode 1; calc mode 2; eye-space blocks |
 | 6 | a kind of light | the actor's lights (`loadActorLightInfo`); point lights; the player's light; the map's lights |
 
-- The switch is one table in the game module, a default per step and group (Game/Render/RenderPath.hpp, a file R3.2 makes). A landing
+- The switch is one table in the game module, a default per step and group (Game/Render/RenderPath.hpp, a file R3.2a makes). A landing
   changes one group's default. The writer reads it where it writes a record into the list (`Material::constantsOf`,
   `TypedDraw`, `LightFunction`, the block writer); the item or block it writes carries which path made it (a flag
   bit per step), so the walk serves both without a table of its own and two groups in one list draw side by side.
@@ -755,6 +755,8 @@ material's state (`model_write.rs:748-756`), so it is in `MATL`, not `FORM`. The
 alpha cutoff, the glow row, the base map, the baked light, the coordinate sources, the copy of the screen, two-sided)
 are not written in step 1: nothing on main reads them, and a field written with no reader cannot be proved. Each is
 added at `FORM`'s end by the landing that brings its first reader; `stride` makes that an added field, not a format.
+The kind's first reader is the switch's group choice (2.7.3), which every group landing of step 3 reads: it is added
+by R3.2b, after the switch (R3.2a) and before the engine's first group (R3.2c) (the planner's decision of 11-30).
 2.4's row 1 lists them as step 1's: they are not. The pipelines a model needs are already written at the cook
 (NebulaData/Pipelines.bin, `pipeline_list.rs:1-5`, `:102-114`) and registered at boot; what was left of P-010 was that a
 draw whose pipeline is not made yet built it on the render thread, which is E5's code and needed nothing more from the
@@ -954,7 +956,7 @@ writes.
   its identity rows). The `PLAYER_OPACITY` form's alpha reference is written 0, the pass's edit (`Material.cpp:551-553`).
   Three kinds of row are only named, with zeros in `CBLK` and no `AT_LOAD` mark in `CROW`: the ambient pair (global,
   set at run time); a coordinate's three matrix rows where it has a matrix (they come from `CoordMatrix::calc`, whose
-  sine and cosine are the game's own and which clips rewrite every step; R3.2 builds them from the source); and a scale
+  sine and cosine are the game's own and which clips rewrite every step; R3.2c builds them from the source); and a scale
   row whose texture is not the model's (a material table's, known when the table is joined). `--diagnostics
   material-rows` checks every row marked `AT_LOAD` against `fillRow` as each model loads (corrected at R3.1).
 - `CROW`: per form, per row, its source and how it is written: a coordinate matrix n (three rows, or two for a warp),

@@ -309,7 +309,7 @@ onto the result. (not used: one agent does every step)
 | The four renderers' frame and present code | R1, R2.1, R2.2, R7 | G2 landings 1 to 5 | R1 and R2 (orders 14 to 22), then G2 landings 1 to 5 (23 to 34), then R7 |
 | `render_core.cpp` | R1.2, R3, R7 | S0.2, G2, G10 | S0.2, then R1.2 (15), then G2 (23 to 34), G10 (37 to 54: the fault switch in G10.1, the arbiter in G10.6, the first start's probe in G10.14 and the detail levels in G10.15), G2.6 and G2.7 (56, 57), then R3, R7 |
 | `Model.cpp` | R1, R5 | G3 landing 4 | R5 |
-| `FrameList.cpp`, `nebula_frame_list.h` | R3.2, R4, R4v.1, R5.1, R6.1, R7.1 | G2 landings 6 and 7, G3 landing 6 | G2.6 and G2.7 (56, 57) first; different parts; whoever lands second moves |
+| `FrameList.cpp`, `nebula_frame_list.h` | R3.2a, R3.2c, R4, R4v.1, R5.1, R6.1, R7.1 | G2 landings 6 and 7, G3 landing 6 | G2.6 and G2.7 (56, 57) first; different parts; whoever lands second moves |
 | `host_main.cpp` | R7 landing 7 | G2 landings 1 and 3, G6.7, G10.2 (the step loop's timeline events), G10.4 (the hint's calls) and G10.13 (the load-end hold), G1.1 and G1.4, G3 landing 7 (the read-ahead) | G, in the order of `steps.tsv` (23, 25 to 32, 36, 38, 41, 50, 53, 56, 106), then R7.7 (123) |
 | `host_window_sdl.cpp`, `GameActivity.java` | none | G2.3.6 (event pump, surface hand-over), G2.3.7 (the vote and the fall-back that read the step rate: moved from G2.9 on 11-23), G10.3, G10.8 and G10.9 (what the activity reports, the frame-rate vote, Game Mode), G1.1 and G1.4 | G2.3.6 and G2.3.7 (30, 31), then G10.3, G10.8 and G10.9 (40, 46, 47), then G1 (51, 54) |
 | The clipping files (`ClippingJudge`, `ClippingActorHolder`) | none | G3 landing 2, G5 | G3 |
