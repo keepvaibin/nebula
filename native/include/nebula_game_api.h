@@ -24,7 +24,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 166u
+#define NEBULA_GAME_API_VERSION 167u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -436,12 +436,14 @@ enum {
 
 /* The movie player's sound (movie_audio_control). */
 enum {
-    NEBULA_MOVIE_AUDIO_OPEN = 1, /* value 1: mono output (both sides their mean at -3 dB) */
-    NEBULA_MOVIE_AUDIO_CLOSE,
-    NEBULA_MOVIE_AUDIO_RESET,    /* the waiting frames dropped, the volume at its target */
-    NEBULA_MOVIE_AUDIO_VOLUME,   /* value 0-127 (the gain is its square), reached over `milliseconds` */
-    NEBULA_MOVIE_AUDIO_RESUME,   /* after a pause: once two frames wait, a 5 ms fade in */
+    NEBULA_MOVIE_AUDIO_CLOSE = 1,
+    NEBULA_MOVIE_AUDIO_RESET,  /* the waiting frames dropped, the gain at its target */
+    NEBULA_MOVIE_AUDIO_RESUME, /* after a pause: a 5 ms fade in; the mixer's next frame is silent unless three wait */
 };
+
+/* The rates a movie's sound may have (movie_audio_open), in Hz. */
+#define NEBULA_MOVIE_AUDIO_LOWEST_RATE 8000u
+#define NEBULA_MOVIE_AUDIO_HIGHEST_RATE 192000u
 
 /* The sound clock (sound_clock). */
 enum {
@@ -946,13 +948,18 @@ typedef struct NebulaHostServices {
     void (*voices_setup)(void* user, NebulaVoice* voices, uint32_t count, const NebulaEffectLine* effects);
     void (*voices_mix)(void* user, float gain, uint32_t used); /* `used`: voices past this have never played */
     void (*voices_frame)(void* user);
-    /* The movie player's sound, on the game thread: movie_audio queues one frame's audio record (its stereo sample count,
-       u32, then the samples, PCM16, left and right in turn, of the track played) for the mixer; 0 when the queue is full (null asks only that).
-       sound at 32 kHz; 0 when NEBULA_MOVIE_AUDIO_QUEUE_FRAMES already wait (nothing taken). A null record asks for the frames there is room for.
-       movie_audio_control: NEBULA_MOVIE_AUDIO_*. movie_audio_position: where the output has reached in the sound since the movie opened or was
-       reset, in frames and the fraction of the one being heard. */
+    /* The movie player's sound, on the game thread. movie_audio_open: a movie with sound opens, its samples at `rate` Hz
+       (NEBULA_MOVIE_AUDIO_LOWEST_RATE to NEBULA_MOVIE_AUDIO_HIGHEST_RATE; the mixer resamples them to the output's), `mono` 1
+       for mono output (both sides their mean at -3 dB); the gain is 1. movie_audio queues one frame's audio record (its stereo
+       sample count, u32, then the samples, PCM16, left and right in turn, of the track played) for the mixer: 1, or 0 when
+       NEBULA_MOVIE_AUDIO_QUEUE_FRAMES already wait or the record is malformed (nothing taken); a null record returns the
+       frames there is room for. movie_audio_gain: the sound's gain (linear, 0 to 1), reached in a straight line over
+       `milliseconds` (at most 60000). movie_audio_control: NEBULA_MOVIE_AUDIO_*. movie_audio_position: where the output has
+       reached in the sound since the movie opened or was reset, in frames and the fraction of the one being heard. */
+    void (*movie_audio_open)(void* user, uint32_t rate, uint32_t mono);
     int (*movie_audio)(void* user, const void* record, uint32_t size);
-    void (*movie_audio_control)(void* user, uint32_t what, int32_t value, int32_t milliseconds);
+    void (*movie_audio_gain)(void* user, float gain, uint32_t milliseconds);
+    void (*movie_audio_control)(void* user, uint32_t what);
     double (*movie_audio_position)(void* user);
     void (*sound_clock)(void* user, uint32_t what, uint32_t value);
 

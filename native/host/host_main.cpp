@@ -4318,6 +4318,14 @@ void svc_audio_frame(void*) {
 #endif
 }
 
+void svc_movie_audio_open(void*, uint32_t rate, uint32_t mono) {
+#if defined(NEBULA_HOST_RENDERER)
+    gAudio->movie_audio_open(rate, mono != 0u);
+#else
+    (void)rate, (void)mono;
+#endif
+}
+
 // The movie's sound: headless, every frame is taken and dropped.
 int svc_movie_audio(void*, const void* record, uint32_t size) {
 #if defined(NEBULA_HOST_RENDERER)
@@ -4337,11 +4345,19 @@ double svc_movie_audio_position(void*) {
 #endif
 }
 
-void svc_movie_audio_control(void*, uint32_t what, int32_t value, int32_t milliseconds) {
+void svc_movie_audio_gain(void*, float gain, uint32_t milliseconds) {
 #if defined(NEBULA_HOST_RENDERER)
-    gAudio->movie_audio_control(what, value, milliseconds);
+    gAudio->movie_audio_gain(gain, milliseconds);
 #else
-    (void)what, (void)value, (void)milliseconds;
+    (void)gain, (void)milliseconds;
+#endif
+}
+
+void svc_movie_audio_control(void*, uint32_t what) {
+#if defined(NEBULA_HOST_RENDERER)
+    gAudio->movie_audio_control(what);
+#else
+    (void)what;
 #endif
 }
 
@@ -6697,9 +6713,11 @@ int main(int argc, char** argv) {
     services.voices_setup = svc_audio_setup;
     services.voices_mix = svc_audio_mix;
     services.voices_frame = svc_audio_frame;
+    services.movie_audio_open = svc_movie_audio_open;
     services.movie_audio = svc_movie_audio;
-    services.movie_audio_position = svc_movie_audio_position;
+    services.movie_audio_gain = svc_movie_audio_gain;
     services.movie_audio_control = svc_movie_audio_control;
+    services.movie_audio_position = svc_movie_audio_position;
     services.sound_clock = svc_audio_control;
     services.home_menu = svc_home_menu;
     services.game_context = svc_game_context;

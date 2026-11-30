@@ -1,8 +1,11 @@
 #include "galaxy/audio_mixer.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -374,7 +377,7 @@ std::vector<std::uint8_t> thp_record(std::uint32_t samples, std::int16_t left, s
 // A movie record: its stereo sample count, then the samples.
 void test_movie_record() {
     galaxy::audio::MovieAudio movie;
-    movie.open(false);
+    movie.open(false, 32000u);
     const std::uint32_t samples = 2u;
     std::array<std::uint8_t, 4u + 8u> record{};
     std::memcpy(record.data(), &samples, sizeof(samples));
@@ -384,7 +387,7 @@ void test_movie_record() {
     expect(movie.push(record.data(), record.size()), "the next queues");
     expect(!movie.push(record.data(), 8u), "a short record is refused");
     std::array<float, 4> out{};
-    movie.pull(out.data(), 2u);
+    movie.pull(out.data(), 2u, 32000u);
     expect(near(out[0], 0.5, 1e-4), "left", out[0]);
     expect(near(out[1], -0.5, 1e-4), "right", out[1]);
     expect(near(out[2], 0.25, 1e-4), "left, next", out[2]);
@@ -393,32 +396,32 @@ void test_movie_record() {
 // The room the player reads its sound ahead by; two frames start it; after that any frame plays, so the last plays out.
 void test_movie_room() {
     galaxy::audio::MovieAudio movie;
-    movie.open(false);
+    movie.open(false, 32000u);
     const std::vector<std::uint8_t> record = thp_record(100u, 2048, -2048);
     expect(movie.room() == galaxy::audio::MovieAudio::kQueueFrames, "an empty queue has all its room");
     expect(movie.push(record.data(), record.size()), "the first frame queues");
     expect(movie.room() == galaxy::audio::MovieAudio::kQueueFrames - 1u, "one frame less room");
     std::vector<float> out(2u * 150u, 0.0f);
-    movie.pull(out.data(), 150u);
+    movie.pull(out.data(), 150u, 32000u);
     expect(out[0] == 0.0f, "one frame waiting: silent", out[0]);
     expect(movie.push(record.data(), record.size()), "the second frame queues");
-    movie.pull(out.data(), 150u);
+    movie.pull(out.data(), 150u, 32000u);
     expect(out[0] != 0.0f, "two frames waiting: it starts", out[0]);
     std::fill(out.begin(), out.end(), 0.0f);
-    movie.pull(out.data(), 50u);
+    movie.pull(out.data(), 50u, 32000u);
     expect(out[0] != 0.0f, "the last frame plays out", out[0]);
     expect(movie.room() == galaxy::audio::MovieAudio::kQueueFrames, "the queue is dry");
-    movie.set_unplayed(150u);
+    movie.set_unplayed(150u, 32000u);
     expect(near(movie.position(), 0.5, 1e-9), "half of the first frame played", movie.position());
-    movie.set_unplayed(100u);
+    movie.set_unplayed(100u, 32000u);
     expect(near(movie.position(), 1.0, 1e-9), "the first frame played", movie.position());
-    movie.set_unplayed(25u);
+    movie.set_unplayed(25u, 32000u);
     expect(near(movie.position(), 1.75, 1e-9), "three quarters of the second", movie.position());
-    movie.set_unplayed(0u);
+    movie.set_unplayed(0u, 32000u);
     expect(near(movie.position(), 2.0, 1e-9), "both played", movie.position());
     expect(movie.push(record.data(), record.size()), "another frame queues");
     std::fill(out.begin(), out.end(), 0.0f);
-    movie.pull(out.data(), 40u);
+    movie.pull(out.data(), 40u, 32000u);
     expect(out[0] != 0.0f, "a frame after a dry moment plays at once", out[0]);
     for (std::size_t i = movie.room(); i != 0u; --i) {
         expect(movie.push(record.data(), record.size()), "room for a frame");
@@ -430,31 +433,31 @@ void test_movie_room() {
 // it (the output's latency stays in unplayed for good): position reaches the frame count.
 void test_movie_end_heard() {
     galaxy::audio::MovieAudio movie;
-    movie.open(false);
+    movie.open(false, 32000u);
     const std::vector<std::uint8_t> record = thp_record(100u, 2048, -2048);
     expect(movie.push(record.data(), record.size()), "the first frame queues");
     expect(movie.push(record.data(), record.size()), "the second frame queues");
     std::vector<float> out(2u * 300u, 0.0f);
-    movie.pull(out.data(), 300u);  // both frames, then 100 samples of the mixer's other sound
-    movie.set_unplayed(300u);
+    movie.pull(out.data(), 300u, 32000u);  // both frames, then 100 samples of the mixer's other sound
+    movie.set_unplayed(300u, 32000u);
     expect(near(movie.position(), 0.0, 1e-9), "nothing played yet", movie.position());
-    movie.set_unplayed(150u);
+    movie.set_unplayed(150u, 32000u);
     expect(near(movie.position(), 1.5, 1e-9), "half of the second frame played", movie.position());
     for (int i = 0; i < 4; ++i) {
-        movie.pull(out.data(), 300u);  // the mixer goes on; the output keeps its latency
-        movie.set_unplayed(300u);
+        movie.pull(out.data(), 300u, 32000u);  // the mixer goes on; the output keeps its latency
+        movie.set_unplayed(300u, 32000u);
     }
     expect(near(movie.position(), 2.0, 1e-9), "the last frame is heard with the latency still queued", movie.position());
 }
 
-// The movie's sound at 48 kHz: its level through the player's volume (a square law), and silent until the frame
-// after the current one is decoded too.
+// The movie's 32 kHz sound at 48 kHz: its level through the player's gain, and silent until the frame after the current
+// one is decoded too.
 void test_stream() {
     Game game;
     AudioMixer mixer(48000u);
     game.attach(mixer);
     galaxy::audio::MovieAudio& movie = mixer.movie();
-    movie.open(false);
+    movie.open(false, 32000u);
     const std::vector<std::uint8_t> record = thp_record(560u, 2048, -2048);
     std::vector<float> out;
     expect(movie.push(record.data(), record.size()), "room for a frame");
@@ -470,18 +473,231 @@ void test_stream() {
     expect(out.size() == 840u * 2u, "stream frame length", static_cast<double>(out.size()));
     expect(near(out[2u * 400u], 0.0625, 1e-3), "stream left", out[2u * 400u]);
     expect(near(out[2u * 400u + 1u], -0.0625, 1e-3), "stream right", out[2u * 400u + 1u]);
-    movie.set_volume(64, 0);
+    movie.set_gain(0.25f, 0);
     for (int f = 0; f < 2; ++f) {
         movie.push(record.data(), record.size());
         for (int s = 0; s < 7; ++s) mixer.mix(1.0f);
         const std::span<const float> frame = mixer.end_frame();
         out.assign(frame.begin(), frame.end());
     }
-    expect(near(out[2u * 400u], 0.0625 * 8321.0 / 32768.0, 1e-3), "volume 64", out[2u * 400u]);
+    expect(near(out[2u * 400u], 0.0625 * 0.25, 1e-4), "gain 0.25", out[2u * 400u]);
     for (int f = 0; f < 30; ++f) {
         if (!movie.push(record.data(), record.size())) break;
     }
     expect(!movie.push(nullptr, 0u), "20 frames waiting: no room");
+}
+
+// A movie's sound as the cook writes it: `value(i)` on both sides from sample 0 on, in records of a 30th of a second.
+struct MovieSignal {
+    std::uint32_t rate;
+    std::function<std::int16_t(std::uint64_t)> value;
+    std::uint64_t next = 0u;
+
+    // Fills the player's queue: every frame it has room for.
+    void feed(galaxy::audio::MovieAudio& movie) {
+        while (movie.room() != 0u) {
+            const std::uint32_t samples = rate / 30u;
+            std::vector<std::uint8_t> record(4u + samples * 4u);
+            std::memcpy(record.data(), &samples, sizeof(samples));
+            for (std::uint32_t i = 0; i < samples; ++i) {
+                const std::int16_t v = value(next++);
+                std::memcpy(record.data() + 4u + i * 4u, &v, sizeof(v));
+                std::memcpy(record.data() + 6u + i * 4u, &v, sizeof(v));
+            }
+            expect(movie.push(record.data(), record.size()), "a record queues");
+        }
+    }
+};
+
+// The subframes of the test's frames in turn: 6, 7, 8 (a frame is 15 to 20 ms).
+std::uint32_t frame_subframes(std::size_t frame) {
+    return 6u + static_cast<std::uint32_t>(frame % 3u);
+}
+
+// Plays `frames` frames of `signal` through a mixer at `output` Hz; the output's left side (and each frame's length).
+std::vector<float> play_movie(std::uint32_t output, MovieSignal& signal, std::size_t frames,
+                              std::vector<std::size_t>* lengths = nullptr) {
+    Game game;
+    AudioMixer mixer(output);
+    game.attach(mixer);
+    galaxy::audio::MovieAudio& movie = mixer.movie();
+    movie.open(false, signal.rate);
+    std::vector<float> left;
+    for (std::size_t f = 0; f < frames; ++f) {
+        signal.feed(movie);
+        for (std::uint32_t s = 0; s < frame_subframes(f); ++s) {
+            mixer.mix(1.0f);
+        }
+        const std::span<const float> out = mixer.end_frame();
+        for (std::size_t i = 0; i < out.size(); i += 2u) {
+            left.push_back(out[i]);
+        }
+        if (lengths != nullptr) {
+            lengths->push_back(out.size() / 2u);
+        }
+    }
+    return left;
+}
+
+// A tone's frequency in Hz from its rising zero crossings (each placed between its two samples) over `samples` at `rate`.
+double tone_frequency(const std::vector<float>& samples, std::size_t from, std::uint32_t rate) {
+    double first = -1.0;
+    double last = -1.0;
+    std::size_t crossings = 0u;
+    for (std::size_t i = from + 1u; i < samples.size(); ++i) {
+        if (samples[i - 1u] < 0.0f && samples[i] >= 0.0f) {
+            const double at = static_cast<double>(i - 1u) + samples[i - 1u] / (samples[i - 1u] - samples[i]);
+            if (crossings == 0u) {
+                first = at;
+            }
+            last = at;
+            ++crossings;
+        }
+    }
+    return crossings < 2u ? 0.0 : static_cast<double>(crossings - 1u) * rate / (last - first);
+}
+
+// A movie at 44.1 or 48 kHz plays at its own speed at either output rate: a 1 kHz tone stays 1 kHz, and the movie's
+// clock (position) has taken exactly the samples its rate gives the subframes run.
+void test_stream_rates() {
+    for (const std::uint32_t movie_rate : {44100u, 48000u, 32000u}) {
+        for (const std::uint32_t output : {48000u, 44100u}) {
+            MovieSignal signal{movie_rate, [movie_rate](std::uint64_t i) {
+                                   return static_cast<std::int16_t>(std::lround(8192.0 * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / movie_rate)));
+                               }};
+            Game game;
+            AudioMixer mixer(output);
+            game.attach(mixer);
+            galaxy::audio::MovieAudio& movie = mixer.movie();
+            movie.open(false, movie_rate);
+            std::vector<float> left;
+            std::uint64_t subframes = 0u;
+            for (std::size_t f = 0; f < 120u; ++f) {
+                signal.feed(movie);
+                for (std::uint32_t s = 0; s < frame_subframes(f); ++s) {
+                    mixer.mix(1.0f);
+                }
+                subframes += frame_subframes(f);
+                const std::span<const float> out = mixer.end_frame();
+                for (std::size_t i = 0; i < out.size(); i += 2u) {
+                    left.push_back(out[i]);
+                }
+            }
+            const double hertz = tone_frequency(left, output / 10u, output);
+            expect(near(hertz, 1000.0, 0.5), "a 1 kHz tone plays at 1 kHz", hertz);
+            // The movie's clock (its samples, a record a 30th of a second): half a second of output unplayed is half a
+            // second of the movie; all played, it has taken exactly its rate's share of the subframes run.
+            const double record = static_cast<double>(movie_rate / 30u);
+            movie.set_unplayed(output / 2u, output);
+            const double half = movie.position() * record;
+            movie.set_unplayed(0u, output);
+            const double taken = movie.position() * record;
+            expect(near(taken, static_cast<double>(subframes * movie_rate / 400u), 1.0), "the movie's samples taken", taken);
+            expect(near(taken - half, movie_rate / 2.0, 1.0), "half a second unplayed is half a second of the movie",
+                   taken - half);
+        }
+    }
+}
+
+// A movie above the output's rate is cut at the output's Nyquist: a 20 kHz tone of a 48 kHz movie does not fold into a
+// 32 kHz output (it would sound at 12 kHz).
+void test_stream_above_output() {
+    MovieSignal signal{48000u, [](std::uint64_t i) {
+                           return static_cast<std::int16_t>(std::lround(8192.0 * std::sin(2.0 * kPi * 20000.0 * static_cast<double>(i) / 48000.0)));
+                       }};
+    const std::vector<float> left = play_movie(32000u, signal, 60u);
+    double energy = 0.0;
+    for (std::size_t i = 3200u; i < left.size(); ++i) {
+        energy += static_cast<double>(left[i]) * left[i];
+    }
+    const double rms = std::sqrt(energy / static_cast<double>(left.size() - 3200u));
+    expect(rms < 0.25 * 0.01, "a tone above the output's Nyquist is held under 1% (-40 dB)", rms);
+}
+
+// The disc's movies (32 kHz) give the samples they gave before the movie's rate was read (the 32 kHz path of 11-29, kept
+// here as written there): at every output rate, below the movie's too, at full gain.
+void test_stream_32k_as_before() {
+    const auto value = [](std::uint64_t i) {
+        const double t = static_cast<double>(i) / 32000.0;
+        const std::uint32_t noise = static_cast<std::uint32_t>(i * 2654435761u) >> 20;  // 0..4095
+        return static_cast<std::int16_t>(std::lround(9000.0 * std::sin(2.0 * kPi * 997.0 * t) + 6000.0 * std::sin(2.0 * kPi * 7919.0 * t)) +
+                                         static_cast<std::int32_t>(noise) - 2048);
+    };
+    for (const std::uint32_t output : {22050u, 32000u, 44100u, 48000u, 96000u}) {
+        MovieSignal signal{32000u, value};
+        std::vector<std::size_t> lengths;
+        const std::vector<float> left = play_movie(output, signal, 90u, &lengths);
+        // As it was: the kernel cut at min(1, output / 32 kHz), 80 samples a subframe, outputs a step of 32 kHz / output
+        // apart with the place carried from frame to frame.
+        const double ratio = static_cast<double>(output) / 32000u;
+        const galaxy::audio::InterpolationKernel kernel(128u, std::min(1.0, ratio), 7.0, 512u);
+        const std::size_t taps = kernel.taps();
+        const std::size_t keep = taps + 1u;
+        std::vector<float> history(keep * 2u, 0.0f);
+        std::vector<float> x;
+        double place = 0.0;
+        std::uint64_t next = 0u;
+        std::size_t at_out = 0u;
+        std::size_t differ = 0u;
+        for (std::size_t f = 0; f < lengths.size(); ++f) {
+            const std::size_t outputs = lengths[f];
+            const std::uint32_t frames = frame_subframes(f) * 80u;
+            x.assign(history.begin(), history.end());
+            for (std::uint32_t i = 0; i < frames; ++i) {
+                const float v = value(next++) * (1.0f / 32768.0f);
+                x.push_back(v);
+                x.push_back(v);
+            }
+            const double step = 1.0 / ratio;
+            const double origin = static_cast<double>(taps / 2u) + place;
+            for (std::size_t j = 0; j < outputs; ++j) {
+                const double at = origin + static_cast<double>(j) * step;
+                const auto whole = static_cast<std::size_t>(at);
+                const float* w = kernel.weights(at - static_cast<double>(whole));
+                const std::size_t lead = taps / 2u - 1u;
+                const std::size_t first = whole >= lead ? whole - lead : 0u;
+                float l = 0.0f;
+                for (std::size_t k = 0; k < taps; ++k) {
+                    l += w[k] * x[(first + k) * 2u];
+                }
+                if (left[at_out++] != 0.0f + l) {
+                    ++differ;
+                }
+            }
+            place += static_cast<double>(outputs) * step - static_cast<double>(frames);
+            std::copy(x.end() - static_cast<std::ptrdiff_t>(keep * 2u), x.end(), history.begin());
+        }
+        expect(at_out == left.size() && !left.empty(), "every output compared", static_cast<double>(at_out));
+        expect(differ == 0u, "a 32 kHz movie's samples as before", static_cast<double>(differ));
+    }
+}
+
+// A fade of the movie's gain moves every sample, not in 128 steps: 0 to 1 over 100 ms is a straight line of 3200 steps
+// at 32 kHz and 4800 at 48 kHz (the ramp is the movie's milliseconds).
+void test_movie_fade_steps() {
+    for (const std::uint32_t rate : {32000u, 48000u}) {
+        galaxy::audio::MovieAudio movie;
+        movie.open(false, rate);
+        movie.set_gain(0.0f, 0);
+        const std::uint32_t samples = rate / 10u;
+        const std::vector<std::uint8_t> record = thp_record(samples, 16384, 16384);
+        expect(movie.push(record.data(), record.size()) && movie.push(record.data(), record.size()), "two frames queue");
+        movie.set_gain(1.0f, 100);
+        std::vector<float> out(2u * samples, 0.0f);
+        movie.pull(out.data(), samples, rate);
+        std::size_t levels = 1u;
+        bool rising = true;
+        for (std::size_t i = 1; i < samples; ++i) {
+            levels += out[i * 2u] != out[(i - 1u) * 2u] ? 1u : 0u;
+            rising = rising && out[i * 2u] > out[(i - 1u) * 2u];
+        }
+        expect(levels == samples && rising, "every sample of the fade a level of its own", static_cast<double>(levels));
+        expect(near(out[(samples / 2u) * 2u], 0.25, 1e-3), "half way: half the gain (a straight line)", out[(samples / 2u) * 2u]);
+        expect(near(out[(samples - 1u) * 2u], 0.5, 1e-3), "the fade's end: full", out[(samples - 1u) * 2u]);
+        std::fill(out.begin(), out.end(), 0.0f);
+        movie.pull(out.data(), 1u, rate);
+        expect(out[0] == 0.5f, "after the fade: the target", out[0]);
+    }
 }
 
 // A forced stop halves the volume each subframe and finishes the voice.
@@ -519,6 +735,10 @@ int main() {
     test_movie_room();
     test_movie_end_heard();
     test_stream();
+    test_stream_rates();
+    test_stream_above_output();
+    test_stream_32k_as_before();
+    test_movie_fade_steps();
     test_forced_stop();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -115,7 +115,7 @@ struct NativeGameAudio::State {
         // What the mixer made and has not been played: what waits here, what just went out and what the device holds. A
         // movie's picture follows this.
         const std::uint64_t unplayed = stage.waiting() + frames + device->queued_frames();
-        mixer->movie().set_unplayed(static_cast<std::size_t>(unplayed * galaxy::audio::MovieAudio::kRate / rate));
+        mixer->movie().set_unplayed(unplayed, rate);
     }
 };
 
@@ -268,23 +268,29 @@ double NativeGameAudio::movie_audio_position() {
     return state_->mixer != nullptr ? state_->mixer->movie().position() : 0.0;
 }
 
-void NativeGameAudio::movie_audio_control(std::uint32_t what, std::int32_t value, std::int32_t milliseconds) {
+void NativeGameAudio::movie_audio_open(std::uint32_t rate, bool mono) {
+    if (state_->mixer != nullptr) {
+        state_->mixer->movie().open(mono, rate);
+    }
+}
+
+void NativeGameAudio::movie_audio_gain(float gain, std::uint32_t milliseconds) {
+    if (state_->mixer != nullptr) {
+        state_->mixer->movie().set_gain(gain, static_cast<std::int32_t>(std::min<std::uint32_t>(milliseconds, 60000u)));
+    }
+}
+
+void NativeGameAudio::movie_audio_control(std::uint32_t what) {
     if (state_->mixer == nullptr) {
         return;
     }
     galaxy::audio::MovieAudio& movie = state_->mixer->movie();
     switch (what) {
-    case NEBULA_MOVIE_AUDIO_OPEN:
-        movie.open(value != 0);
-        break;
     case NEBULA_MOVIE_AUDIO_CLOSE:
         movie.close();
         break;
     case NEBULA_MOVIE_AUDIO_RESET:
         movie.reset();
-        break;
-    case NEBULA_MOVIE_AUDIO_VOLUME:
-        movie.set_volume(value, milliseconds);
         break;
     case NEBULA_MOVIE_AUDIO_RESUME:
         movie.resume();

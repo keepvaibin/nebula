@@ -149,8 +149,9 @@ AudioMixer::AudioMixer(std::uint32_t rate)
       authored_ratio_(static_cast<double>(rate_) / kAuthoredRate),
       voice_kernels_{InterpolationKernel(kVoiceTaps, 0.96, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.72, 8.0, 1024u),
                      InterpolationKernel(kVoiceTaps, 0.48, 8.0, 1024u), InterpolationKernel(kVoiceTaps, 0.24, 8.0, 1024u)},
-      // The movie's 32 kHz sound: 128 taps, cut off at 16 kHz (its third-octave band within 0.3 dB of a brick wall).
-      stream_kernel_(128u, std::min(1.0, authored_ratio_), 7.0, 512u),
+      // The movie's sound: 128 taps, at a cutoff of 1 its top third-octave band within 0.3 dB of a brick wall. Made
+      // again for a movie above the output's rate (end_frame).
+      stream_kernel_(kStreamTaps, 1.0, kStreamBeta, kStreamPhases),
       source_(kMaxSourceSamples, 0.0f) {
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
@@ -163,7 +164,6 @@ AudioMixer::AudioMixer(std::uint32_t rate)
 void AudioMixer::set_rate(std::uint32_t rate) {
     rate_ = std::clamp<std::uint32_t>(rate, 8000u, 192000u);
     authored_ratio_ = static_cast<double>(rate_) / kAuthoredRate;
-    stream_kernel_ = InterpolationKernel(128u, std::min(1.0, authored_ratio_), 7.0, 512u);
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
     fold_right_.reset(subframe);
@@ -307,9 +307,10 @@ std::span<const float> AudioMixer::end_frame() {
     surround_out_.swap(frame_surround_);
     frame_surround_.clear();
     const std::size_t outputs = out.size() / 2u;
-    const std::uint32_t stream_frames = frame_subframes_ * kAuthoredTickSamples;
+    const std::uint32_t subframes = frame_subframes_;
     frame_subframes_ = 0u;
-    if (!movie_.active() || stream_frames == 0u || outputs == 0u) {
+    const std::uint32_t movie_rate = movie_.rate();
+    if (movie_rate == 0u || subframes == 0u || outputs == 0u) {
         stream_running_ = false;
         return out;
     }
@@ -317,25 +318,39 @@ std::span<const float> AudioMixer::end_frame() {
     // History: taps - 1 earlier samples' room, then the new ones; outputs from position taps/2 - 1.
     const std::size_t taps = stream_kernel_.taps();
     const std::size_t keep = taps + 1u;
-    if (!stream_running_ || stream_history_.size() != keep * 2u) {
+    // A movie's start, or a movie at another rate: the history and the place start over. Above the output's rate the
+    // kernel is cut at the output's Nyquist; it is made again only when that changes (a movie above the output's rate).
+    if (!stream_running_ || movie_rate != stream_rate_ || stream_history_.size() != keep * 2u) {
         stream_history_.assign(keep * 2u, 0.0f);
         stream_running_ = true;
         stream_place_ = 0.0;
+        stream_carry_ = 0u;
+        stream_rate_ = movie_rate;
+        const double cutoff = std::min(1.0, static_cast<double>(rate_) / movie_rate);
+        if (cutoff != stream_cutoff_) {
+            stream_kernel_ = InterpolationKernel(kStreamTaps, cutoff, kStreamBeta, kStreamPhases);
+            stream_cutoff_ = cutoff;
+        }
     }
+    // The movie's samples for these subframes at its rate; where a subframe is no whole number of them, the part over
+    // carries to the next frame.
+    const std::uint64_t made = static_cast<std::uint64_t>(subframes) * movie_rate + stream_carry_;
+    const auto stream_frames = static_cast<std::size_t>(made / kSubframesPerSecond);
+    stream_carry_ = made % kSubframesPerSecond;
     // The history, then this frame's samples (zero where the movie gives none), in one buffer kept from frame to frame.
     std::vector<float>& x = stream_input_;
     x.assign(stream_history_.begin(), stream_history_.end());
-    x.resize(stream_history_.size() + static_cast<std::size_t>(stream_frames) * 2u, 0.0f);
-    movie_.pull(x.data() + stream_history_.size(), stream_frames);
-    // The output's rate exactly: a block's whole outputs do not fall on whole 32 kHz samples, the remainder carries over.
-    const double step = 1.0 / authored_ratio_;
+    x.resize(stream_history_.size() + stream_frames * 2u, 0.0f);
+    movie_.pull(x.data() + stream_history_.size(), stream_frames, movie_rate);
+    // The output's rate exactly: a block's whole outputs do not fall on whole movie samples, the remainder carries over.
+    const double step = 1.0 / (static_cast<double>(rate_) / movie_rate);
     const double origin = static_cast<double>(taps / 2u) + stream_place_;
     for (std::size_t j = 0; j < outputs; ++j) {
         const double at = origin + static_cast<double>(j) * step;
         const auto whole = static_cast<std::size_t>(at);
         const float* w = stream_kernel_.weights(at - static_cast<double>(whole));
-        // Under 32 kHz the carried remainder can be below -1 (a step over one sample), putting the first tap before the
-        // history: the taps then start at its first sample.
+        // Under the movie's rate the carried remainder can be below -1 (a step over one sample), putting the first tap
+        // before the history: the taps then start at its first sample.
         const std::size_t lead = taps / 2u - 1u;
         const std::size_t first = whole >= lead ? whole - lead : 0u;
         float l = 0.0f;
