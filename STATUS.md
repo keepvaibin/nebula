@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 09:53. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 10:11. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 63 of 170 (37%).
 
@@ -186,6 +186,7 @@ Nothing waits for the owner.
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
 | M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
 | M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
+| M-046 | open | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 0 | - |
 
 ## Decisions (266)
 
@@ -456,7 +457,7 @@ Nothing waits for the owner.
 - 2026-11-30 G10.14b: G10.16, G10.10 and G10.14b move to the board's end group after G10.15, in that order (places 162 to 165, before Z.1; every place from 57 to 165 moves down by 3); speed/anchor moves from G10.15 to G10.14b, the package's last step by order (because G10.14b's code lost A-013 (refreshes mean 2.36 to 2.11, bar 1 2.5 to 5.9 a minute, jumps 0 to 2.2 a minute) and was dropped, so the package's order held every later step; the owner's order of 11-29 put these steps at the board's end; the planner's decision B of 11-30. The cards keep their notes; the bars they serve (two refreshes at 60 Hz after a stage load, no jumps at 120 Hz) stay recorded as open, and only the owner may drop one)
 - 2026-11-30 R3.2a: R3.2 is split in three, in this order: R3.2a, the switch of FM 2.7.3 and the gate's paths both of FM 2.7.4 (a test tool: right pass and a planted difference in one group's new path refused, naming stop, picture, renderer and group; the plant a test-build switch never shipped; the check paths/both picked by changed paths of the switched code of R3 to R6, its gate minutes recorded); R3.2b, FORM's kind at the cook (store +1, a Rust test of every form's kind on the three discs against the pass and blend rule, pictures unchanged; recorded in FM 2.9); R3.2c, the engine and group plain unlit with the card's whole proof (items 1 to 4, never slower), plain unlit switched only when it holds; P-173 whole and P-151 advanced at R3.2c only; R3.2a and R3.2b may batch; places 62 to 64, every later place up by two (170 steps) (because the writer found R3.2 far over one step: paths both exists nowhere at b117c2f09 (no plan line, second list, .old.png or gate compare) and spans game, render thread, test runner and gate; the kind is a cook change with a store version; the planner approved the split on 11-30 (about 07:20))
 
-## Checks changed during the run (206)
+## Checks changed during the run (210)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -664,6 +665,10 @@ Nothing waits for the owner.
 - 2026-11-30 M-045 tools/gate/tests/pace_test.py: new cases for the lock, a killed run planted; no expected value changed (allowed by the coordinator's order of 11-30 (write the pid like the other locks, take over a dead holder's lock, plant it))
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_test.py: the plan is read as 170 steps, no longer 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 170 are read (159 cards), no longer 12 to 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
+- 2026-11-30 M-046 tools/gate/gate.py: the long run plays speed/anchor, first, one piece for each renderer at normal priority; the final check plays it after its other checks (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/gate/tests/gate_levels_test.py: the long level had no speed/ check; it must now have speed/anchor and no other; two messages and a comment no longer say the long run has no speed part (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/measure/measure.py: a new verdict, `median`: three rounds always, a figure judged by the median of its ratios against the band; the old verdict is unchanged and stays the default (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/gate/gate.py: speed/anchor asks the pair for the median verdict, in a landing, the long run and the final check (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
 
 ## Tool faults
 
