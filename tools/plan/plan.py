@@ -96,7 +96,8 @@ ahead    While the landing of the item N in work (a step or a repair) is in the 
          new tip (`git rebase --onto`; a conflict is aborted, the branch is as it was and the command to do by hand is printed). One step
          ahead at a time. While M is written ahead, `land N` joins or hands over from M's branch (its own commits stay, the working tree
          is not written to when the landing ends), `next` and `status` name M, and `start M` puts M's branch on top of main: nothing
-         moves when origin/main is in it, else M's own commits are moved onto origin/main. Nothing ever deletes a branch.
+         moves when origin/main is in it and the commit M was written on is on main or no longer in M's branch (rebased by hand),
+         else M's own commits are moved onto origin/main. Nothing ever deletes a branch.
 claim    Claims a package for the agent; a stale claim of the other agent is taken over with --take-stale (its branch is
          left as it is).
 tool     Writes a tool fault into BLOCKED.md under "tools" and into tool-faults.tsv. The step is not blocked.
@@ -2872,8 +2873,9 @@ def take_up_prepared(a, entry):
     """What `start` does for a step written ahead (its branch native/<id> stands on the tip of the item that was being landed):
     the folder goes onto the branch; when origin/main is not in it yet the step's own commits (the ones after the entry's base) are
     moved onto origin/main (`git rebase --onto origin/main <base> native/<id>`, a clean folder; a conflict is aborted and the
-    branch is as it was). When origin/main is in the branch nothing moves and uncommitted changes stay. Returns the refusal text, or
-    None when the folder is on the branch, on top of main."""
+    branch is as it was). Nothing moves, and uncommitted changes stay, when origin/main is in the branch and either that commit is
+    on main or the branch does not hold it (the branch was put on main by hand). Returns the refusal text, or None when the folder is
+    on the branch, on top of main."""
     agent = agent_of(a)
     folder = work_folder(a.work_root, agent)
     branch = "native/" + entry["step"]
@@ -2893,9 +2895,12 @@ def take_up_prepared(a, entry):
             return "git checkout failed: %s" % (made.stderr or made.stdout).strip()
     base = entry["base"]
     have = commit_of(folder, base)
-    # Nothing moves when main is in the branch and the commit the step stands on is in main (N is on main as it was written). When N
-    # is not on main (given up), or main has it under other ids, or main has gone further, the step's own commits are moved.
-    if have and is_ancestor(folder, "origin/main", "refs/heads/" + branch) and is_ancestor(folder, base, "origin/main"):
+    # Nothing moves when main is in the branch and the commit the step stands on is in main (N is on main as it was written), or
+    # is not in the branch: the branch was rebased onto main without this tool, the entry's commit marks nothing in it, and a
+    # replay from it would take main's own commits again. When the branch still holds a commit of N that main does not have (N
+    # given up, or main has it under other ids), or main has gone further, the step's own commits are moved.
+    if is_ancestor(folder, "origin/main", "refs/heads/" + branch) and (
+            not (have and is_ancestor(folder, base, "refs/heads/" + branch)) or is_ancestor(folder, base, "origin/main")):
         return None
     if not have:
         return ("the commit %s that %s was written on is no longer in this repository, so its commits cannot be moved onto main. %s "

@@ -658,6 +658,25 @@ class GivenUpTest(AheadBase):
         self.assertEqual(self.t.git("show", "native/C.1:runtime/src/render/a.cpp", cwd=self.folder).replace("\r", ""), "a\nb\nc")
         self.assertIn("prepared ahead: 1 commits of C.1 are on top of main", text.splitlines())
 
+    def test_start_M_still_moves_when_main_is_in_the_branch_and_so_is_the_commit_of_a_given_up_N(self):
+        """M-047, the case that must still move: M holds main and the commit it was written on, which main does not have."""
+        tip = self.failed_landing()
+        self.plant(tip)
+        self.t.run(["ahead"], expect=0)
+        self.m_commit()
+        self.unplant()
+        self.t.run(["blocked", "A.1", "the replay differs"], expect=0)
+        base = self.entry()["base"]
+        self.t.git("fetch", "-q", "origin", cwd=self.folder)
+        self.assertTrue(self.is_ancestor("origin/main", "refs/heads/native/C.1"))
+        self.assertTrue(self.is_ancestor(base, "refs/heads/native/C.1"))
+        self.assertFalse(self.is_ancestor(base, "origin/main"))
+        before = self.rev("refs/heads/native/C.1")
+        self.t.run(["start", "C.1"], expect=0)
+        self.assertNotEqual(self.rev("refs/heads/native/C.1"), before, "M's commits were moved")
+        self.assertFalse(self.is_ancestor(base, "refs/heads/native/C.1"), "none of N is in M")
+        self.assertEqual(self.subjects("origin/main..native/C.1"), ["A.2: its work"])
+
     def test_a_blocked_N_is_taken_up_again_once_main_holds_the_mend_and_M_follows_it(self):
         """T11-B (step S0.1.3): the commands of AGENT.md section 13, last part: start N, git rebase origin/main, land N, ahead."""
         tip = self.failed_landing()

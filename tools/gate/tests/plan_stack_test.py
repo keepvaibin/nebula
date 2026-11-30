@@ -11,6 +11,8 @@ does: no game, no build, no network, nothing of D:/NebulaWork/plan.
 Each test was seen to fail with the thing it guards broken (tools/plan/plan.py, planted for real and put back byte for byte):
   test_the_section_is_written_in_order          the barrier gone (native/B.1 made); a step made on main, not on the one before
   test_start_moves_each_stacked_step_onto_main  start checks a stacked branch out as it is (not on main)
+  test_start_moves_nothing_when_the_branch_holds_main_and_not_the_rows_commit
+                                                main's own commits replayed from the row's old commit (the fault of M-047)
   test_hard_blocks_and_holds_the_steps_after    hard does not block; a hard step taken up again off main's tip
   test_land_needs_a_complete_hand_off_sheet     land without the sheet; a heading with nothing under it taken as filled
   test_wait_gives_one_line_when_a_landing_ends  a landing in the gate's hands not seen; a landed step not said LANDED
@@ -135,6 +137,31 @@ class TakeUpTest(StackBase):
         self.assertIn("from the stack: 1 commits of A.3", self.t.run(["start", "A.3"], expect=0)[1])
         self.assertEqual(self.subjects("origin/main..native/A.3"), ["A.3: the code"])
         self.assertEqual(lv.read_stack(self.t.live, 1), [])
+
+    def test_start_moves_nothing_when_the_branch_holds_main_and_not_the_rows_commit(self):
+        """M-047: A.1 was written again before it landed and A.2 was put on main by hand, so the commit A.2's row names is in neither."""
+        self.written()
+        self.checkout("native/A.1")
+        old_a1 = self.rev("native/A.1")
+        self.t.git("commit", "-q", "--amend", "-m", "A.1: the code, written again", cwd=self.folder)
+        self.t.run(["land", "A.1"], expect=0)
+        self.t.git("fetch", "-q", "origin", cwd=self.folder)
+        self.t.git("checkout", "-q", "--detach", "origin/main", cwd=self.folder)
+        for text in ("one", "two"):       # two later landings change one file: the first does not apply on main's tip a second time
+            (self.folder / "later.txt").write_text(text + "\n", encoding="utf-8")
+            self.t.git("add", "later.txt", cwd=self.folder)
+            self.t.git("commit", "-q", "-m", "another landing: " + text, cwd=self.folder)
+        self.t.git("push", "-q", "origin", "HEAD:main", cwd=self.folder)
+        self.t.git("rebase", "-q", "--onto", "origin/main", old_a1, "native/A.2", cwd=self.folder)
+        by_hand = self.rev("native/A.2")
+        self.assertEqual([r["base"] for r in lv.read_stack(self.t.live, 1) if r["step"] == "A.2"], [old_a1])
+        self.assertFalse(self.is_ancestor(old_a1, "origin/main"))
+        self.assertFalse(self.is_ancestor(old_a1, "refs/heads/native/A.2"))
+        text = self.t.run(["start", "A.2"], expect=0)[1]
+        self.assertIn("from the stack: 1 commits of A.2 are on top of main", text)
+        self.assertEqual(self.rev("native/A.2"), by_hand, "nothing is moved")
+        self.assertEqual(self.on(), "native/A.2")
+        self.assertEqual([r["step"] for r in lv.read_stack(self.t.live, 1)], ["A.3"], "A.2's row is taken up")
 
     def test_hard_blocks_and_holds_the_steps_after(self):
         self.written()
