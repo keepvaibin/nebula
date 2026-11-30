@@ -24,6 +24,9 @@ void frame(std::uint64_t game_frames);
 void controls(std::uint64_t game_frames, NebulaExtensionControls* out);
 // Render thread: the file for a picture the plan asks for at this present, or null.
 const char* picture_path(std::uint64_t game_frame, std::uint32_t kind);
+// Game thread, as the game writes game frame `game_frame`'s lists: the plan's `paths` (NEBULA_EXT_PATHS_*, the groups
+// on the new path in `new_groups`). With `paths both`, the frame of the first picture asked that is not yet compared.
+std::uint32_t render_paths(std::uint64_t game_frame, std::uint32_t* new_groups);
 // Any thread: a line of the host's log ("<tag> <text>").
 void log_line(const char* tag, const char* text);
 // Game thread: the harness's service for mods, or null.

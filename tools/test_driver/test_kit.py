@@ -68,7 +68,8 @@ def build_extension(cxx, target, out):
     # The build machine's folders stay out of the library (assert and panic texts name sources by their place).
     common = ["-std=c++20", "-O2", "-DNDEBUG", "-shared", "-ffile-prefix-map=%s=nebula" % ROOT,
               "-ffile-prefix-map=%s=nebula" % ROOT.as_posix(), "-I", str(ROOT / "native" / "include"),
-              "-I", str(ROOT / "runtime" / "include"), "-I", str(EXTENSION), "-Wall", "-Wextra", "-Wno-missing-field-initializers"]
+              "-I", str(ROOT / "runtime" / "include"), "-I", str(EXTENSION), "-I", str(ROOT / "native" / "petari" / "include"),
+              "-Wall", "-Wextra", "-Wno-missing-field-initializers"]
     if target == "windows-x64":
         name = "nebula_test_extension.dll"
         # The C++ runtime linked in: the extension loads into any installed game, with or without the Visual C++
