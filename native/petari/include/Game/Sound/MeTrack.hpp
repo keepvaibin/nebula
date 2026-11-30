@@ -9,11 +9,12 @@ class RhythmSystem;
 class MeTrack;
 class MePlayer;
 
-// A cooked Me program file (crates/nebula-import/src/cook/sound.rs me_program): the phrases' authored bytecode, read in
-// place, and per entry its start, the tracks it can have alive at once and the call and loop entries a track holds at once.
+// A cooked Me program file (crates/nebula-import/src/cook/sound.rs me_program): the phrases' authored bytecode with every
+// operand wider than a byte in host order, read in place, and per entry its start, the tracks it can have alive at once and the
+// call and loop entries a track holds at once.
 struct MeProgramFile {
     static const u32 cMagic = 0x53454d4e;  // "NMES"
-    static const u32 cVersion = 2;
+    static const u32 cVersion = 3;
 
     u32 mMagic;
     u32 mVersion;

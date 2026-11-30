@@ -17,7 +17,7 @@ use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const SEQ_MAGIC: &[u8; 4] = b"NSEQ";
-const SEQ_VERSION: u32 = 3;
+const SEQ_VERSION: u32 = 4;
 const BANK_MAGIC: &[u8; 4] = b"NBNK";
 const BANK_VERSION: u32 = 1;
 const WAVE_BANK_MAGIC: &[u8; 4] = b"NWBK";
@@ -25,7 +25,7 @@ const WAVE_BANK_VERSION: u32 = 2;
 const ARCHIVE_MAGIC: &[u8; 4] = b"NSND";
 const ARCHIVE_VERSION: u32 = 2;
 const ME_MAGIC: &[u8; 4] = b"NMES";
-const ME_VERSION: u32 = 2;
+const ME_VERSION: u32 = 3;
 
 /// Where the game finds a wave system's AW files.
 const WAVE_FOLDER: &str = "/AudioRes/Waves/";
@@ -172,6 +172,8 @@ enum Code {
 
 /// SeqOp::cRegisterForm: written with the register prefix.
 const REGISTER_FORM: u16 = 0x8000;
+/// A return's fall-back where no operation is at its next byte.
+const NO_OPERATION: u32 = u32::MAX;
 /// The console's track had 16 children and a channel 8 note slots.
 const CHILDREN: u32 = 16;
 const NOTE_SLOTS: u32 = 8;
@@ -449,6 +451,7 @@ fn decode_program(b: &[u8], roots: &[usize]) -> Result<Program> {
                 bail!("note slot {} at {at:#x} (the console had {NOTE_SLOTS})", op.args[0])
             }
             Code::InterruptTable => bail!("an interrupt table at {at:#x}"),
+            Code::InterruptOn | Code::InterruptTimer => bail!("an interrupt turned on at {at:#x} (a program has no interrupt table)"),
             Code::JumpTable | Code::CallTable => {
                 if op.registers & 2 != 0 {
                     bail!("a branch table at an address in a register at {at:#x}");
@@ -495,6 +498,11 @@ fn decode_program(b: &[u8], roots: &[usize]) -> Result<Program> {
     for i in 0..program.ops.len() {
         if falls(program.ops[i].code) && program.ops.get(i + 1).map(|n| n.at) != Some(program.ops[i].end) {
             bail!("the operation at {:#x} runs into the program's end", program.ops[i].at);
+        }
+        // Where a return with no call goes on: the operation at its next byte, or none.
+        if program.ops[i].code == Code::Return {
+            let next = program.ops[i].args[0] as usize;
+            program.ops[i].args[0] = program.index.get(&next).copied().unwrap_or(NO_OPERATION);
         }
         for &a in branch_args(program.ops[i].code) {
             let target = program.ops[i].args[a] as usize;
@@ -643,15 +651,100 @@ fn coefficient(value: u32) -> f32 {
     f32::from(value as u16 as i16) / 32768.0
 }
 
-/// The sends and filter coefficients of `program` in the forms the game reads: each send as send_record, an IIR set's
-/// four coefficients as float bits, each FIR set's eight as floats appended to `data` (at a 4-byte boundary, once per
-/// set), its operation naming their byte offset. One read from a register is refused (none of the game's programs has
-/// one).
+/// The table of 16-bit or wider values a register-table operation at `i` reads, as host-order 32-bit values appended to
+/// `data`: its entries from its address to the next operation's start (or the program's end), `width` bytes each as
+/// authored. Its offset and its count.
+fn type_table(program: &Program, data: &mut Vec<u8>, authored: usize, i: usize, width: usize) -> Result<(u32, u32)> {
+    let op = &program.ops[i];
+    if op.registers & 4 != 0 {
+        bail!("a table at an address in a register at {:#x}", op.at);
+    }
+    let base = op.args[2] as usize;
+    let next = program.ops.iter().map(|o| o.at).find(|at| *at >= base).unwrap_or(authored);
+    let count = next.min(authored).saturating_sub(base) / width;
+    if count == 0 {
+        bail!("a table at {base:#x} with no entry (the operation at {:#x})", op.at);
+    }
+    let values = (0..count).map(|e| be(&data[..authored], base + width * e, width)).collect::<Result<Vec<_>>>()?;
+    align(data, 4);
+    let at = size32(data.len(), "a program")?;
+    for v in values {
+        put32(data, v);
+    }
+    Ok((at, size32(count, "a table")?))
+}
+
+/// Every table and setting of `program` in the forms the game reads, host order: each send as send_record, an IIR set's
+/// four coefficients as float bits; appended to `data` (the authored bytes stay for the byte tables), once per source:
+/// each FIR set as eight floats (4-byte boundary), each envelope as its points' 16-bit values (2-byte boundary), each
+/// branch table as its operation indices and each register table of values wider than a byte as 32-bit values (4-byte
+/// boundary), its operation naming the byte offset (and a table's operation its count: JumpTable and CallTable in
+/// argument 2, RegTable in argument 4). A value read from a register where the cook must know it is refused (none of the
+/// game's programs has one).
 fn type_settings(program: &mut Program, data: &mut Vec<u8>) -> Result<()> {
     let authored = data.len();
     let mut fir_sets: HashMap<u32, u32> = HashMap::new();
-    for op in &mut program.ops {
+    let mut envelopes: HashMap<u32, u32> = HashMap::new();
+    for i in 0..program.ops.len() {
+        match program.ops[i].code {
+            Code::JumpTable | Code::CallTable => {
+                align(data, 4);
+                let at = size32(data.len(), "a program")?;
+                let entries = &program.tables[&i];
+                for t in entries {
+                    put32(data, *t);
+                }
+                let count = size32(entries.len(), "a branch table")?;
+                program.ops[i].args[1] = at;
+                program.ops[i].args[2] = count;
+                continue;
+            }
+            Code::RegTable => {
+                if program.ops[i].registers & 1 != 0 {
+                    bail!("a table read whose kind is in a register at {:#x}", program.ops[i].at);
+                }
+                // Kinds 0xd to 0x10 read 16, 24 and 32-bit values; 0xc reads bytes, which stay as authored.
+                let width = match program.ops[i].args[0] {
+                    0xd => 2,
+                    0xe => 3,
+                    0xf | 0x10 => 4,
+                    _ => continue,
+                };
+                let (at, count) = type_table(program, data, authored, i, width)?;
+                program.ops[i].args[2] = at;
+                program.ops[i].args[4] = count;
+                continue;
+            }
+            _ => {}
+        }
+        let op = &mut program.ops[i];
         match op.code {
+            Code::EnvSet => {
+                let from = op.args[1];
+                if let Some(at) = envelopes.get(&from) {
+                    op.args[1] = *at;
+                    continue;
+                }
+                align(data, 2);
+                let at = size32(data.len(), "a program")?;
+                let mut point = from as usize;
+                loop {
+                    let mut values = [0u32; 3];
+                    for (k, v) in values.iter_mut().enumerate() {
+                        *v = be16(&data[..authored], point + 2 * k).with_context(|| format!("the envelope of {:#x}", op.at))?;
+                    }
+                    for v in values {
+                        put16(data, v as u16);
+                    }
+                    point += 6;
+                    // Modes 0xD, 0xE and 0xF end it.
+                    if values[0] as u16 as i16 >= 0xd {
+                        break;
+                    }
+                }
+                envelopes.insert(from, at);
+                op.args[1] = at;
+            }
             Code::BusConnect => {
                 if op.registers & 2 != 0 {
                     bail!("a send's mix word read from a register at {:#x}", op.at);
@@ -698,6 +791,12 @@ fn type_settings(program: &mut Program, data: &mut Vec<u8>) -> Result<()> {
 fn program_file(authored: &[u8], groups: &[Vec<usize>]) -> Result<Vec<u8>> {
     let roots: Vec<usize> = groups.iter().flatten().copied().collect();
     let mut program = decode_program(authored, &roots)?;
+    let mut envelope = 0;
+    for op in &program.ops {
+        if op.code == Code::EnvSet {
+            envelope = envelope.max(envelope_points(authored, op)?);
+        }
+    }
     let mut data = authored.to_vec();
     type_settings(&mut program, &mut data)?;
     let data = data.as_slice();
@@ -710,7 +809,6 @@ fn program_file(authored: &[u8], groups: &[Vec<usize>]) -> Result<Vec<u8>> {
     }
     let mut slots = 1;
     let mut stack = 0;
-    let mut envelope = 0;
     for e in &entries {
         stack = stack.max(stack_bound(&program, *e)?);
     }
@@ -720,9 +818,6 @@ fn program_file(authored: &[u8], groups: &[Vec<usize>]) -> Result<Vec<u8>> {
         }
         if op.code == Code::OpenTrack {
             stack = stack.max(stack_bound(&program, op.args[1])?);
-        }
-        if op.code == Code::EnvSet {
-            envelope = envelope.max(envelope_points(data, op)?);
         }
     }
     let mut out = Vec::new();
@@ -745,9 +840,6 @@ fn program_file(authored: &[u8], groups: &[Vec<usize>]) -> Result<Vec<u8>> {
     }
     for e in &entries {
         put32(&mut out, *e);
-    }
-    for op in &program.ops {
-        put32(&mut out, size32(op.at, "a program")?);
     }
     for op in &program.ops {
         put16(&mut out, op.code as u16);
@@ -939,7 +1031,61 @@ fn me_stack_bound(b: &[u8], start: usize, memo: &mut HashMap<usize, u32>) -> Res
     Ok(most)
 }
 
-/// A BME (count, start offsets, the program; its addresses from the file's start) as NMES.
+/// The operands wider than a byte of Me operation `code`: each one's offset from the operation's start and its width.
+fn me_wide(code: u32) -> &'static [(usize, usize)] {
+    match code {
+        0x02 | 0x03 | 0x33 | 0x5A | 0x5B | 0x5D => &[(1, 2)],
+        0x04 => &[(1, 2), (3, 2), (5, 2), (7, 2), (9, 2)],
+        0x10 => &[(2, 3)],
+        0x28 => &[(2, 2)],
+        0x30 | 0x31 | 0x35 | 0x36 | 0x3A | 0x3B | 0x40 | 0x81..=0x83 => &[(1, 3)],
+        _ => &[],
+    }
+}
+
+/// The Me program with every operand wider than a byte of each operation reachable from `starts` in host (little-endian)
+/// order. Operations that overlap, and a note list over an operation's bytes, are refused (the game's program has neither).
+fn me_host_order(bytes: &[u8], starts: &[usize]) -> Result<Vec<u8>> {
+    let mut found: BTreeMap<usize, MeOp> = BTreeMap::new();
+    let mut work = starts.to_vec();
+    while let Some(at) = work.pop() {
+        if found.contains_key(&at) {
+            continue;
+        }
+        let op = me_op(bytes, at).with_context(|| format!("the Me operation at {at:#x}"))?;
+        if op.goes_on {
+            work.push(op.end);
+        }
+        work.extend(&op.targets);
+        if let Some((_, target)) = op.open {
+            work.push(target);
+        }
+        found.insert(at, op);
+    }
+    let mut end = 0;
+    for (at, op) in &found {
+        if *at < end {
+            bail!("Me operations that overlap at {at:#x}");
+        }
+        end = op.end;
+    }
+    let mut out = bytes.to_vec();
+    for (&at, op) in &found {
+        if matches!(op.code, 0x81..=0x83) {
+            let list = be(bytes, at + 1, 3)? as usize;
+            let to = list + 2 + be8(bytes, list)? as usize;
+            if found.range(..to).next_back().is_some_and(|(_, o)| o.end > list) {
+                bail!("the Me note list of {at:#x} at {list:#x} overlaps an operation");
+            }
+        }
+        for &(offset, width) in me_wide(op.code) {
+            out[at + offset..at + offset + width].reverse();
+        }
+    }
+    Ok(out)
+}
+
+/// A BME (count, start offsets, the program; its addresses from the file's start) as NMES, its operands in host order.
 pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
     if cooked(bytes, ME_MAGIC, ME_VERSION)? {
         return Ok(bytes.to_vec());
@@ -955,6 +1101,8 @@ pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
         let stack = me_stack_bound(bytes, start, &mut stacks).with_context(|| format!("Me entry {i}"))?;
         entries.push((size32(start, "a Me program")?, bound, stack));
     }
+    let starts: Vec<usize> = entries.iter().map(|e| e.0 as usize).collect();
+    let host = me_host_order(bytes, &starts)?;
     let mut out = Vec::new();
     out.extend_from_slice(ME_MAGIC);
     put32(&mut out, ME_VERSION);
@@ -965,7 +1113,7 @@ pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
         put32(&mut out, bound);
         put32(&mut out, stack);
     }
-    out.extend_from_slice(bytes);
+    out.extend_from_slice(&host);
     Ok(out)
 }
 

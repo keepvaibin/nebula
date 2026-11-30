@@ -4,13 +4,14 @@
 
 // The store's cooked sound data (crates/nebula-import/src/cook/sound.rs writes it): host order, fixed records, read in place.
 
-// A sequence program: the authored program's bytes (its tables and envelopes are read from them as authored, big-endian),
-// then each FIR set the program names as eight floats, and its operations decoded, in byte order, branch targets as
-// operation indices, a send as its SoundSend's fields, filter coefficients as floats. A file holds one program with one or
-// more entry points (a sound effect collection: groups of entries).
+// A sequence program: its operations decoded, in the authored byte order of the program, branch targets as operation
+// indices, a send as its SoundSend's fields, filter coefficients as floats; then the authored program's bytes (read only by
+// the byte tables) and what the operations read besides, in host order: FIR sets as eight floats, envelope points, branch
+// tables of operation indices and register tables of 32-bit values. A file holds one program with one or more entry points
+// (a sound effect collection: groups of entries).
 struct SeqFile {
     static const u32 cMagic = 0x5145534e;  // "NSEQ"
-    static const u32 cVersion = 3;
+    static const u32 cVersion = 4;
 
     u32 mMagic;
     u32 mVersion;
@@ -25,9 +26,9 @@ struct SeqFile {
     u32 mStackBound;
     u32 mEnvelopePoints;
     u32 mReserved[2];
-    // Then: u32 groupFirst[mGroupCount + 1] (into the entries), u32 entries[mEntryCount] (operation indices), u32 offsets[mOpCount]
-    // (each operation's byte offset, ascending), SeqOp ops[mOpCount], u8 data[mDataBytes] (the authored bytes, then the FIR sets
-    // at 4-byte boundaries).
+    // Then: u32 groupFirst[mGroupCount + 1] (into the entries), u32 entries[mEntryCount] (operation indices), SeqOp
+    // ops[mOpCount], u8 data[mDataBytes] (the authored bytes, then the FIR sets and tables at 4-byte boundaries and the
+    // envelope points at 2-byte boundaries).
 };
 static_assert(sizeof(SeqFile) == 48, "NSEQ header");
 
@@ -38,8 +39,8 @@ struct SeqPoint {
 };
 static_assert(sizeof(SeqPoint) == 6, "NSEQ point");
 
-// Bit i of mRegisters: argument i names a register to read when the operation runs. A branch target read from a register is a
-// byte offset; an immediate one an operation index.
+// Bit i of mRegisters: argument i names a register to read when the operation runs. A branch target is an operation index (the
+// cook refuses one read from a register).
 struct SeqOp {
     static const u16 cRegisterForm = 0x8000;  // written with the register prefix
 
@@ -60,12 +61,12 @@ enum SeqCode : u16 {
     SEQ_CLOSE_TRACK,    // child
     SEQ_CALL,           // target
     SEQ_CALL_IF,        // condition, target
-    SEQ_RETURN,
+    SEQ_RETURN,         // where a return with no call goes on: an operation index (0xffffffff: none)
     SEQ_RETURN_IF,      // condition
     SEQ_JUMP,           // target
     SEQ_JUMP_IF,        // condition, target
-    SEQ_JUMP_TABLE,     // index, table (byte offset of 24-bit byte offsets)
-    SEQ_CALL_TABLE,     // index, table
+    SEQ_JUMP_TABLE,     // index, table (byte offset of u32 operation indices), entries
+    SEQ_CALL_TABLE,     // index, table, entries
     SEQ_LOOP_START,     // count
     SEQ_LOOP_END,
     SEQ_READ_PORT,      // port, register
@@ -79,25 +80,26 @@ enum SeqCode : u16 {
     SEQ_REG_LOAD,       // register, value
     SEQ_REG,            // operation, register, value
     SEQ_REG_UNARY,      // operation, register
-    SEQ_REG_TABLE,      // mode, register, table, index
+    SEQ_REG_TABLE,      // mode, register, table (byte offset; modes above 0xc: u32 values), index, entries (those modes)
     SEQ_TEMPO,          // tempo
     SEQ_BANK_PROGRAM,   // bank << 8 | program
     SEQ_BANK,           // bank
     SEQ_PROGRAM,        // program
     SEQ_ENV_SCALE,      // oscillator, scale (over 16383)
-    SEQ_ENV_SET,        // oscillator, points (byte offset)
+    SEQ_ENV_SET,        // oscillator, points (byte offset of SeqPoint records)
     SEQ_SIMPLE_ADSR,    // attack, decay, sustain, release time, direct release
     SEQ_BUS_CONNECT,    // send, bus, first curve, second curve, panner (SoundSend)
     SEQ_IIR_CUTOFF,     // cutoff
     SEQ_IIR_SET,        // four coefficients (each a float's bits)
     SEQ_FIR_SET,        // coefficients (byte offset of eight floats)
     SEQ_WAIT,           // ticks
-    SEQ_INTERRUPT_TABLE,    // table (byte offset)
-    SEQ_INTERRUPT_ON,   // mask
-    SEQ_INTERRUPT_OFF,  // mask
+    // The interrupt operations: the cook refuses a table and an interrupt turned on, so the others do nothing.
+    SEQ_INTERRUPT_TABLE,
+    SEQ_INTERRUPT_ON,
+    SEQ_INTERRUPT_OFF,
     SEQ_INTERRUPT_RETURN,
     SEQ_INTERRUPT_CLEAR,
-    SEQ_INTERRUPT_TIMER,    // count, period
+    SEQ_INTERRUPT_TIMER,
     SEQ_SYNC,           // value
     SEQ_NOP,
     SEQ_FINISH,

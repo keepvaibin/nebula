@@ -259,7 +259,7 @@ public:
     void addJob(SoundJob* pJob);
     void removeJob(SoundJob* pJob);
     void reportTrackBound();
-    void reportBadTarget(u32 offset);
+    void reportBadTarget(u32 target);
 
 private:
     SoundEngine() = default;
