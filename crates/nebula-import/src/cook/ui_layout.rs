@@ -124,8 +124,8 @@ pub struct UiTextBox {
     pub font: u16,
     pub position: u8,
     pub alignment: u8,
-    /// The text's UTF-16 units up to `text_bytes`, in host order; a message tag's (0x1A) length and group stay two
-    /// bytes in file order (the tag reader reads them as bytes).
+    /// The text's UTF-16 units up to `text_bytes`, in host order: plain text (TextBox's constructor sets it as
+    /// characters), a message tag refused.
     pub text: Vec<u16>,
     pub colors: [[u8; 4]; 2],
     pub font_size: [f32; 2],
@@ -314,37 +314,22 @@ fn read_picture(b: &[u8], at: usize) -> Result<(UiPicture, usize)> {
     Ok((UiPicture { vertex_colors, material, coords }, o))
 }
 
-/// UTF-16 text as the game's tag reader reads it: each unit in host order but a message tag's (0x1A) length and group
-/// bytes, which stay bytes in file order.
+/// UTF-16 text as the gam/// A text box's UTF-16 text, each unit in host order. A layout's text is plain: a 0x1A unit (a message tag in a
+/// message's text) is refused.
 fn read_text(b: &[u8], at: usize, end: usize) -> Result<Vec<u16>> {
-    let mut out = b.get(at..end).context("text past its block")?.to_vec();
-    let mut host16 = |p: usize| -> Result<u16> {
-        let v = be16(b, p)?;
-        out[p - at..p - at + 2].copy_from_slice(&v.to_le_bytes());
-        Ok(v)
-    };
-    let mut p = at;
-    while p + 2 <= end {
-        let unit = host16(p)?;
-        p += 2;
-        if unit != 0x1A || p + 2 > end {
-            continue;
+    let bytes = b.get(at..end).context("text past its block")?;
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for (i, pair) in bytes.chunks_exact(2).enumerate() {
+        let unit = u16::from_be_bytes([pair[0], pair[1]]);
+        if unit == 0x1A {
+            bail!("text: a message tag at {:#x} (a layout's text is plain)", at + 2 * i);
         }
-        let tag_end = (p - 2 + *b.get(p).context("a text tag past its block")? as usize).min(end);
-        let mut q = p + 2;
-        while q + 2 <= tag_end {
-            host16(q)?;
-            q += 2;
-        }
-        if tag_end < p {
-            bail!("text: a tag at {:#x} shorter than its own header", p - 2);
-        }
-        p = tag_end;
+        out.push(unit);
     }
-    Ok(out.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+    Ok(out)
 }
 
-fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPane> {
+ kind: &[u8; 4], parent: Option<usize>) -> Result<UiPane> {
     let flag = *block.get(8).context("a short pane")?;
     let mut pane = UiPane {
         parent,
