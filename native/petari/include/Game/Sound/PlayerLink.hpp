@@ -58,6 +58,7 @@ private:
     SoundPlayer* mPlayer = nullptr;
     void* mMemory = nullptr;
     u32 mMgrCount = 0;
+    u32 mMgrRoom = 0;  // the channel groups made at create: setMgrCount keeps the count within it
     s32 mStatus = SeqTrack::STATUS_FREE;
     u64 mStatusSerial = 0;
     // The tracks its own commands make present until the audio thread has run them (SoundPlayer::mPresent's layout).

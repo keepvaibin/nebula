@@ -1,4 +1,5 @@
 #include "Game/Sound/PlayerLink.hpp"
+#include <nebula_module.h>
 #include "Game/Sound/SoundMemory.hpp"
 #include <cstring>
 #include <new>
@@ -27,6 +28,7 @@ void PlayerLink::create(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 na
     mRootWords = SoundPlayer::rootWords(named);
     mNamed = named;
     mPlayer = SoundPlayer::create(memory + head, tracks, mgrCount, rRoom, named, ownerSound, ownerRoute);
+    mMgrRoom = mgrCount;
     mMgrCount = 1;
     mStatus = SeqTrack::STATUS_FREE;
     mStatusSerial = 0;
@@ -126,6 +128,10 @@ void PlayerLink::setSeq(const SeqFile* pFile, u32 entryOp) {
 }
 
 void PlayerLink::setMgrCount(u32 count) {
+    if (count > mMgrRoom) {
+        nebula_log("audio: %u channel groups refused past the %u a player was made with\n", count, mMgrRoom);
+        count = mMgrRoom;
+    }
     SoundCommand& rCommand = next(SOUND_PLAYER_MGRS);
     rCommand.mValue = count;
     send();

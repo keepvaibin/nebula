@@ -790,8 +790,8 @@ void AudSystem::setMeResource(AssetFolder* pArchive, u16 tableIndex, u16 seqInde
 
     void* meTable = pArchive->getResource(tableIndex);
     const void* meSeq = pArchive->getResource(seqIndex);
-    mRhythmMeSystem->mMeMgr->setMeTable(meTable);
-    mRhythmMeSystem->mMeMgr->setMeSeq(meSeq);
+    mRhythmMeSystem->mMeMgr->setMeTable(meTable, pArchive->getResSize(meTable));
+    mRhythmMeSystem->mMeMgr->setMeSeq(meSeq, pArchive->getResSize(meSeq));
 }
 
 void AudSystem::seFanfareProcess() {

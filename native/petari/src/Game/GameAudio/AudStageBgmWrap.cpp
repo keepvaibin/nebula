@@ -63,7 +63,7 @@ const StageBgmData sMAStageBgmData[] = {
     {nullptr, nullptr, -1, -1},
 };
 
-const u32 sMASenarioBgmData[][6] = {
+const u32 sMASenarioBgmData[][AudStageBgmWrap::cScenarioRow] = {
     {
         MBGM_GALAXY_10,
         MBGM_GALAXY_10,
@@ -107,10 +107,6 @@ const u32 sMASenarioBgmData[][6] = {
     },
 };
 
-inline SoundID getScenarioBgmData(int index, int scenarioNo) {
-    return sMASenarioBgmData[index][scenarioNo];
-}
-
 SoundID AudStageBgmWrap::changeStageNameToSoundID(const char* pSceneName, const char* pStageName, s32 scenarioNo) {
     const u32 modTrack = NebulaMods::stageTrack(pStageName, scenarioNo);
     if (modTrack != static_cast< u32 >(-1)) {
@@ -135,8 +131,10 @@ SoundID AudStageBgmWrap::changeStageNameToSoundID(const char* pSceneName, const 
     u32 idx = 0;
     while (sMAStageBgmData[idx].mStageName != nullptr) {
         if (MR::isEqualStringCase(sMAStageBgmData[idx].mSceneName, pSceneName) && MR::isEqualStringCase(sMAStageBgmData[idx].mStageName, pStageName)) {
-            if (sMAStageBgmData[idx].mScenarioGroup >= 0) {
-                soundID = getScenarioBgmData(sMAStageBgmData[idx].mScenarioGroup, scenarioNo - 1);
+            const s32 group = sMAStageBgmData[idx].mScenarioGroup;
+            const s32 groups = static_cast< s32 >(sizeof(sMASenarioBgmData) / sizeof(sMASenarioBgmData[0]));
+            if (inScenarioRow(group, groups, scenarioNo)) {
+                soundID = sMASenarioBgmData[group][scenarioNo - 1];
             } else {
                 soundID = sMAStageBgmData[idx].mSoundID;
             }

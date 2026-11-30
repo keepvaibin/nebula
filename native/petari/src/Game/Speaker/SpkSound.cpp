@@ -1,4 +1,6 @@
 #include "Game/Speaker/SpkSound.hpp"
+#include <nebula_module.h>
+#include "Game/Sound/HandlePair.hpp"
 #include "Game/Sound/SoundEngine.hpp"
 #include "Game/Sound/SoundMemory.hpp"
 #include "Game/Speaker/SpkSpeakerCtrl.hpp"
@@ -71,22 +73,13 @@ void SpkSound::stop(s32 stopTime) {
     mStateSerial = send();
 }
 
+// A sound taking a handle over releases the handle's old sound: that one's end no longer clears the handle.
 void SpkSound::attachHandle(SpkSoundHandle* pHandle) {
-    if (mSoundHandle) {
-        releaseHandle();
-    }
-
-    mSoundHandle = pHandle;
-    pHandle->mSound = this;
+    HandlePair::attach(this, pHandle, &SpkSound::mSoundHandle, &SpkSoundHandle::mSound);
 }
 
 void SpkSound::releaseHandle() {
-    if (!mSoundHandle) {
-        return;
-    }
-
-    mSoundHandle->mSound = nullptr;
-    mSoundHandle = nullptr;
+    HandlePair::release(this, &SpkSound::mSoundHandle, &SpkSoundHandle::mSound);
 }
 
 // The wave in the speaker archive, read in place, and its table values.
@@ -94,7 +87,7 @@ bool SpkSound::start(s32 padChannel, s32 waveID) {
     mPadChannel = padChannel;
 
     SpkData* data = SoundGlobal< SpkSystem >::getInstance()->mData;
-    if (!data->isValid()) {
+    if (!data->knows(waveID)) {
         return false;
     }
 
@@ -144,7 +137,11 @@ bool SpkSoundHolder::startSound(s32 padChannel, s32 waveID, SpkSoundHandle* pHan
         return false;
     }
 
-    if (waveID < 0) {
+    // An unknown sound is refused before it takes the handle's sound away.
+    if (!SoundGlobal< SpkSystem >::getInstance()->mData->knows(waveID)) {
+        if (waveID >= 0) {
+            nebula_log("audio: speaker sound %d refused (not in the speaker's table or waves)\n", waveID);
+        }
         return false;
     }
 

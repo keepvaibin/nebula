@@ -1,26 +1,17 @@
 #pragma once
 
+#include "Game/Sound/SoundData.hpp"
 #include "Game/Sound/SoundEngine.hpp"
 
 // A streamed piece of music or sound on the audio thread: each channel of the mapped NSTR file is a note looping over its samples
 // The game thread owns the record and talks to it only by command; it reads the atomics.
 class StreamPlayer {
 public:
-    // The NSTR format's channels (the importer refuses more; StreamSound's children name them).
-    static const u32 cChannels = 6;
-
-    // A cooked stream (crates/nebula-import/src/cook/audio_data.rs): this, then each channel's PCM16 samples in turn.
-    struct Header {
-        u32 tag;
-        u32 channels;
-        u32 rate;
-        u32 samples;
-        u32 loop;
-        u32 loop_start;
-        u32 loop_end;
-        u32 volume;
-    };
-    static const u32 cTag = 0x4e535452;  // the character constant 'NSTR' (audio_data.rs ast: u32::from_be_bytes(*b"NSTR"))
+    // The NSTR format's channels and header (SoundData.hpp StreamFile); StreamSound refuses a file whose header is not whole
+    // (SoundDataCheck::stream) before it reaches a player.
+    static const u32 cChannels = StreamFile::cChannels;
+    using Header = StreamFile;
+    static const u32 cTag = StreamFile::cTag;
 
     // Read by the game thread: the sample playing and the loops played (what the music's beat follows), and how many times
     // its last channel has stopped (StreamSound's "started" callback).

@@ -1,8 +1,11 @@
 #include "Game/RhythmLib/AudMePlayer.hpp"
+#include <nebula_module.h>
 #include "Game/AudioLib/AudSystem.hpp"
 #include "Game/AudioLib/AudWrap.hpp"
 #include "Game/RhythmLib/AudChordInfo.hpp"
 #include "Game/RhythmLib/AudMeHandles.hpp"
+#include "Game/Sound/HandlePair.hpp"
+#include "Game/Sound/SoundDataCheck.hpp"
 #include "Game/Sound/MeTrack.hpp"
 #include "Game/System/NebulaArena.hpp"
 
@@ -72,22 +75,13 @@ void AudMe::release() {
     releaseHandle();
 }
 
+// A phrase taking a handle over releases the handle's old phrase: that one's end no longer clears the handle.
 void AudMe::attachHandle(AudMeHandle* pHandle) {
-    if (mHandle != nullptr) {
-        releaseHandle();
-    }
-
-    mHandle = pHandle;
-    mHandle->mMe = this;
+    HandlePair::attach(this, pHandle, &AudMe::mHandle, &AudMeHandle::mMe);
 }
 
 void AudMe::releaseHandle() {
-    if (mHandle == nullptr) {
-        return;
-    }
-
-    mHandle->mMe = nullptr;
-    mHandle = nullptr;
+    HandlePair::release(this, &AudMe::mHandle, &AudMeHandle::mMe);
 }
 
 void AudMe::update() {
@@ -210,21 +204,30 @@ bool AudMe::isRequested(u32 place) const {
 AudMeMgr::AudMeMgr(NebulaArena* pArena) : SoundGlobal< AudMeMgr >(true), mArena(pArena), mMeSeq(), mMeVolume(1.0f) {
 }
 
-void AudMeMgr::setMeSeq(const void* pData) {
+void AudMeMgr::setMeSeq(const void* pData, u32 bytes) {
     const MeProgramFile* pFile = static_cast< const MeProgramFile* >(pData);
-    mMeSeq = pFile != nullptr && pFile->mMagic == MeProgramFile::cMagic && pFile->mVersion == MeProgramFile::cVersion ? pFile : nullptr;
+    if (const char* pWhy = SoundDataCheck::meProgram(pFile, bytes)) {
+        NEBULA_PANIC("%s (%u bytes)", pWhy, bytes);
+    }
+    mMeSeq = pFile;
 }
 
-void AudMeMgr::setMeTable(void* pData) {
+void AudMeMgr::setMeTable(void* pData, u32 bytes) {
+    if (const char* pWhy = SoundDataCheck::namedRecords(pData, bytes, sizeof(AudMePlayingParams))) {
+        NEBULA_PANIC("the Me table: %s (%u bytes)", pWhy, bytes);
+    }
     mParams.setResource(pData);
 }
 
-bool AudMeMgr::startMe(u32 meId, AudMeHandle* pHandle, const Vec3f* pPos) {
-    if (meId == -1) {
-        return false;
-    }
+bool AudMeMgr::isKnownMe(u32 meId) const {
+    return knows(mMeSeq, mParams.mNumEntries, meId);
+}
 
-    if (mMeSeq == nullptr) {
+bool AudMeMgr::startMe(u32 meId, AudMeHandle* pHandle, const Vec3f* pPos) {
+    if (!isKnownMe(meId)) {
+        if (meId != static_cast< u32 >(-1) && mMeSeq != nullptr) {
+            nebula_log("audio: Me phrase %u refused (the program has %u, the table %u)\n", meId, mMeSeq->mEntryCount, mParams.mNumEntries);
+        }
         return false;
     }
 

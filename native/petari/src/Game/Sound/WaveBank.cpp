@@ -11,7 +11,8 @@ bool WaveBank::setup(const WaveBankFile* pFile, u32 size, const Memory& rMemory)
     if (size < sizeof(WaveBankFile) || pFile->mMagic != WaveBankFile::cMagic || pFile->mVersion != WaveBankFile::cVersion) {
         return false;
     }
-    const u32 bytes = sizeof(WaveBankFile) + pFile->mGroupCount * sizeof(WaveGroup) + pFile->mWaveCount * sizeof(WaveEntry) + pFile->mNameBytes;
+    const u64 bytes = sizeof(WaveBankFile) + u64(pFile->mGroupCount) * sizeof(WaveGroup) + u64(pFile->mWaveCount) * sizeof(WaveEntry) +
+                      pFile->mNameBytes;
     if (bytes > size) {
         return false;
     }

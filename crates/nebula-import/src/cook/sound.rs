@@ -174,8 +174,9 @@ enum Code {
 const REGISTER_FORM: u16 = 0x8000;
 /// A return's fall-back where no operation is at its next byte.
 const NO_OPERATION: u32 = u32::MAX;
-/// The console's track had 16 children and a channel 8 note slots.
+/// The console's track had 16 children, 16 ports and a channel 8 note slots.
 const CHILDREN: u32 = 16;
+const PORTS: u32 = 16;
 const NOTE_SLOTS: u32 = 8;
 
 /// An operation from 0xA0 up as the console's parser reads it: its code, operand count and operand widths, two bits an
@@ -449,6 +450,17 @@ fn decode_program(b: &[u8], roots: &[usize]) -> Result<Program> {
             Code::OpenTrack if op.args[0] >= CHILDREN => bail!("track {} opened at {at:#x} (the console had {CHILDREN})", op.args[0]),
             Code::NoteOn if op.registers & 1 == 0 && op.args[0] >= NOTE_SLOTS => {
                 bail!("note slot {} at {at:#x} (the console had {NOTE_SLOTS})", op.args[0])
+            }
+            // A port the track's own (the child forms hold the child and the port in four bits each).
+            Code::ReadPort | Code::WritePort | Code::CheckImport | Code::CheckExport | Code::ParentWritePort | Code::ParentReadPort
+                if op.registers & 1 != 0 =>
+            {
+                bail!("a port named by a register at {at:#x}")
+            }
+            Code::ReadPort | Code::WritePort | Code::CheckImport | Code::CheckExport | Code::ParentWritePort | Code::ParentReadPort
+                if op.args[0] >= PORTS =>
+            {
+                bail!("port {} at {at:#x} (a track has {PORTS})", op.args[0])
             }
             Code::InterruptTable => bail!("an interrupt table at {at:#x}"),
             Code::InterruptOn | Code::InterruptTimer => bail!("an interrupt turned on at {at:#x} (a program has no interrupt table)"),

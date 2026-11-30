@@ -6,6 +6,7 @@ SpkWave::SpkWave() : mResource(nullptr) {
 
 void SpkWave::setResource(void* pResource) {
     mResource = pResource;
+    mCount = readBytes< u32 >(static_cast< const u8* >(pResource) + 4);
 }
 
 const WaveData* SpkWave::getWaveData(s32 wave) const {

@@ -22,7 +22,7 @@ AudMeHandle* AudMeObject::startMe(u32 id) {
     if (!mIsAllocated) {
         return nullptr;
     }
-    if (id == -1) {
+    if (!AudMeMgr::getInstance()->isKnownMe(id)) {
         return nullptr;
     }
 
