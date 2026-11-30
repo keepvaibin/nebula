@@ -104,6 +104,8 @@ import time
 TREE = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import frametimeline  # noqa: E402
+import lockholder  # noqa: E402
+import measure_wait  # noqa: E402
 import quarantine  # noqa: E402
 
 STEP_MS = 1000.0 / 60.0
@@ -800,6 +802,9 @@ def keep(work, history_path, commit, counters=""):
 
 
 def take_lock(path, who, wait_minutes=0.0):
+    """The measurement lock, as measure.py takes it: a folder made at once or not at all, its holder.txt naming this process
+    (`since T pid N`, tools/gate/lockholder.py), so that a killed run's lock is taken over. A lock whose holder's process has ended
+    is taken over; one a living process holds, or one that names none (taken by hand), is waited for."""
     lock = pathlib.Path(path)
     until = time.time() + 60.0 * wait_minutes
     while True:
@@ -807,6 +812,16 @@ def take_lock(path, who, wait_minutes=0.0):
             lock.mkdir()
             break
         except FileExistsError:
+            if lock.is_dir() and measure_wait.holder_of(lock) is None:
+                try:
+                    old = (lock / "holder.txt").read_text(encoding="utf-8", errors="replace").strip()
+                except OSError:
+                    old = ""
+                shutil.rmtree(lock, ignore_errors=True)
+                if not lock.exists():
+                    print("pace.py: the measurement lock %s was held by pid %s, which has ended: taken over (%s)" % (
+                        lock, lockholder.parse(old)[0], old), flush=True)
+                    continue
             if time.time() < until:
                 time.sleep(10)
                 continue
@@ -814,8 +829,8 @@ def take_lock(path, who, wait_minutes=0.0):
             print("pace.py: the measurement lock %s is held: %s" % (
                 lock, holder.read_text(encoding="utf-8", errors="replace").strip() if holder.exists() else "unknown"), file=sys.stderr)
             sys.exit(LOCK_HELD)
-    (lock / "holder.txt").write_text("%s %s\n" % (who, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
-                                     encoding="utf-8")
+    (lock / "holder.txt").write_text("%s %s %s\n" % (who, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                                     lockholder.named()), encoding="utf-8")
 
 
 def harness_calls(suite):
