@@ -11,7 +11,8 @@
 //!
 //! NMOV's header as the game reads it (little-endian): 0 `NMOV`, 4 frames, 8 frame rate (f32), 12 largest frame,
 //! 16 first frame's size, 20 width, 24 height, 28 audio tracks, 32 shape (f32, width / height), 0x24 codec (1 AV1),
-//! 0x28 colour (0 BT.601 full range, 1 BT.709 limited), 0x2C flags (1 loops, 2 may be skipped), zeros to 0x40.
+//! 0x28 colour (0 BT.601 full range, 1 BT.709 limited), 0x2C flags (1 loops, 2 may be skipped), 0x30 the sound's rate
+//! (Hz, 0 with no sound), zeros to 0x40.
 
 use super::particle_json::{as_f32, at_key, missing, object, only, text};
 use super::refuse::refuse;
@@ -551,7 +552,7 @@ fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32
         out[start..start + 4].copy_from_slice(&(next as u32).to_le_bytes());
         start += sizes[i];
     }
-    let words: [u32; 12] = [
+    let words: [u32; 13] = [
         u32::from_le_bytes(*super::thp::MAGIC),
         frames.len() as u32,
         (rate as f32).to_bits(),
@@ -564,6 +565,7 @@ fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32
         1,
         colour,
         flags,
+        if audio.is_some() { AUDIO_RATE } else { 0 },
     ];
     for (i, w) in words.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());

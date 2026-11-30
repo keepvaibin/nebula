@@ -2,7 +2,8 @@
 //! the sound becomes PCM16; the frame sizes and the file header become plain numbers.
 //!
 //! The file: `NMOV`, the frame count, frame rate, largest frame, first frame's size, width, height, audio tracks, the
-//! picture's shape (f32, width / height as shown), then zeros to `HEADER` bytes; then the frames, each `next frame's size, video size, one track's audio size, 0`, the
+//! picture's shape (f32, width / height as shown), codec 0 (JPEG) at 0x24, colour 0 at 0x28, flags 0 at 0x2C, the sound's
+//! rate in Hz at `AUDIO_RATE_AT` (0 with no sound), then zeros to `HEADER` bytes; then the frames, each `next frame's size, video size, one track's audio size, 0`, the
 //! video, each track's audio record, padded to 32 bytes. An audio record: its stereo sample count (u32), then the samples,
 //! left and right in turn, PCM16 (movie_audio.h).
 
@@ -10,6 +11,11 @@ use anyhow::{bail, Context, Result};
 
 pub const MAGIC: &[u8; 4] = b"NMOV";
 const HEADER: usize = 0x40;
+/// Where the header names the sound's rate (MovieStream.hpp MovieFileHeader::mAudioRate).
+pub const AUDIO_RATE_AT: usize = 0x30;
+/// The rates a movie's sound may have: the mixer's (audio_mixer.h AudioMixer).
+pub const LOWEST_AUDIO_RATE: u32 = 8_000;
+pub const HIGHEST_AUDIO_RATE: u32 = 192_000;
 const FRAME_HEADER: usize = 0x10;
 /// A disc audio record's header: the second channel's offset, the samples, each channel's eight predictor pairs and its two
 /// history samples.
@@ -118,12 +124,17 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
     if width == 0 || height == 0 || width > 0x4000 || height > 0x4000 {
         bail!("a {width} x {height} picture");
     }
+    // The audio component's info: channels, rate, samples, tracks.
     let tracks = if components > 1 { be32(bytes, info + 32 + 12)? as usize } else { 0 };
     if components > 2 {
         bail!("{} audio components in a frame", components - 1);
     }
     if tracks == 0 && components > 1 {
         bail!("an audio component with no tracks");
+    }
+    let audio_rate = if components > 1 { be32(bytes, info + 32 + 4)? } else { 0 };
+    if components > 1 && !(LOWEST_AUDIO_RATE..=HIGHEST_AUDIO_RATE).contains(&audio_rate) {
+        bail!("sound at {audio_rate} Hz (a movie's sound is {LOWEST_AUDIO_RATE} to {HIGHEST_AUDIO_RATE} Hz)");
     }
     // Each is at least a frame's header in the file; a file's tracks are few.
     if tracks > 16 || frames > bytes.len() / (8 + components * 4) {
@@ -182,6 +193,7 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
     out[24..28].copy_from_slice(&height.to_le_bytes());
     out[28..32].copy_from_slice(&(tracks as u32).to_le_bytes());
     out[32..36].copy_from_slice(&display_aspect(height).to_le_bytes());
+    out[AUDIO_RATE_AT..AUDIO_RATE_AT + 4].copy_from_slice(&audio_rate.to_le_bytes());
     Ok(out)
 }
 
@@ -208,6 +220,7 @@ mod tests {
         thp[0x35] = 1;
         put(&mut thp, 0x44, 640);
         put(&mut thp, 0x48, 368);
+        put(&mut thp, 0x50 + 4, 44_100);
         put(&mut thp, 0x50 + 12, 1);
         for frame in 0..2 {
             let at = 0x60 + frame * frame_size;
@@ -227,6 +240,7 @@ mod tests {
         assert_eq!(u32::from_le_bytes(cooked[20..24].try_into().unwrap()), 640);
         let aspect = f32::from_le_bytes(cooked[32..36].try_into().unwrap());
         assert!((aspect - 16.0 / 9.0 * 456.0 / 368.0).abs() < 1e-5);
+        assert_eq!(u32::from_le_bytes(cooked[AUDIO_RATE_AT..AUDIO_RATE_AT + 4].try_into().unwrap()), 44_100, "the sound's rate");
         let frame = &cooked[HEADER..];
         assert_eq!(u32::from_le_bytes(frame[4..8].try_into().unwrap()), 8);
         assert_eq!(frame[FRAME_HEADER], 0xFF);
@@ -247,6 +261,7 @@ mod tests {
         thp[0x35] = 1;
         put(&mut thp, 0x44, 640);
         put(&mut thp, 0x48, 368);
+        put(&mut thp, 0x50 + 4, 32_000);
         put(&mut thp, 0x50 + 12, tracks);
         thp
     }
@@ -255,6 +270,15 @@ mod tests {
     fn header_counts_are_refused_before_their_allocations() {
         assert!(movie(&header_only(u32::MAX, 1)).unwrap_err().to_string().contains("frames of"));
         assert!(movie(&header_only(1, u32::MAX)).unwrap_err().to_string().contains("frames of"));
+    }
+
+    #[test]
+    fn sound_of_no_rate_is_refused() {
+        let mut thp = header_only(1, 1);
+        put(&mut thp, 0x50 + 4, 0);
+        assert!(movie(&thp).unwrap_err().to_string().contains("sound at 0 Hz"));
+        put(&mut thp, 0x50 + 4, HIGHEST_AUDIO_RATE + 1);
+        assert!(movie(&thp).unwrap_err().to_string().contains("Hz"));
     }
 
     #[test]
