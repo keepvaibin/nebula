@@ -211,9 +211,37 @@ void GameSystem::frameLoop() {
 }
 
 void GameSystem::drawFrame() {
+    // A test's `paths` line (FRAME-MODEL 2.7.3): the groups of the switched steps by the old path, by the new, or at a
+    // picture frame of a comparison (2.7.4) two lists only for pictures first, from the same state: every group old,
+    // then the named groups new too. Writing a list reads the step's state and writes only lists and render caches (the
+    // gate's step hash holds it). A player's run asks once and writes one list.
+    const NebulaHostServices* const pHost = nebula_host();
+    const u32 paths = pHost->option(pHost->user, NEBULA_OPTION_RENDER_PATHS);
+    const u32 newGroups = paths != 0 ? pHost->option(pHost->user, NEBULA_OPTION_RENDER_PATHS_NEW) : 0u;
+    if (paths == 3) {
+        drawPictureList(NEBULA_FRAME_PICTURE_OLD, 0u);
+        drawPictureList(NEBULA_FRAME_PICTURE_NEW, RenderPath::defaultNew() | newGroups);
+    }
     GameFrame::begin();
+    if (paths == 1) {
+        Frame::setPaths(0u);
+    } else if (paths == 2) {
+        Frame::setPaths(RenderPath::defaultNew() | newGroups);
+    }
     draw();
     GameFrame::end();
+}
+
+// One list only for a picture (NEBULA_FRAME_PICTURE_*), the frame's draw with that setting; the writer's carried state
+// is put back after it, so the frame's own list is written as without it.
+void GameSystem::drawPictureList(u32 listFlag, u32 newGroups) {
+    Frame::keepWriter();
+    GameFrame::begin();
+    Frame::setPaths(newGroups);
+    Frame::markList(listFlag);
+    draw();
+    GameFrame::end();
+    Frame::restoreWriter();
 }
 
 void GameSystem::draw() {
