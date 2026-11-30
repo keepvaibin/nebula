@@ -6759,7 +6759,9 @@ int main(int argc, char** argv) {
     boot_mark("renderer started");
     // While the start runs ahead, the frames' presents alone reach the screen (svc_frame_started).
     galaxy::render::set_frame_end_presents(!gBootFast.load(std::memory_order_relaxed));
-    gAudio = new galaxy::host::NativeGameAudio();  // lives as long as the process (the audio clock is detached)
+    // Lives as long as the process: the game's sound services reach it until the end (its device's thread is joined
+    // only by its destructor).
+    gAudio = new galaxy::host::NativeGameAudio();
     // The live controls' links to the window: the mouse as the pointer, keyboard capture and controller navigation
     // while the settings overlay or the HOME Menu is open.
     galaxy::host::install_host_pointer_provider([]() noexcept {
@@ -7037,6 +7039,12 @@ int main(int argc, char** argv) {
                           written == galaxy::crash_watch::Result::kWritten ? "every thread's stack in" : "no stall dump",
                           fs::path(hang).filename().c_str(), hang_error, hang_snapshot);
             log_line("host:", text);
+        }
+#endif
+#if defined(NEBULA_HOST_RENDERER)
+        // The sound output's opening, fill and under-runs, said here rather than on its thread.
+        if (const std::string note = gAudio->take_output_note(); !note.empty()) {
+            log_line("host:", ("audio " + note).c_str());
         }
 #endif
         if (frames != reported) {

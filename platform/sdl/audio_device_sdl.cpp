@@ -1,8 +1,10 @@
 // SDL's sound output (audio_device.h): a stream with a pull callback; SDL follows the default device and converts to it.
 // The stream takes the device's channel count, in SDL's order for that count (SDL_audio.h), so a device with more than
 // two speakers gets each of them; when the default device changes, SDL gives the stream the new device's format (its
-// device end, SDL_audio.c UpdateAudioStreamFormatsPhysical), which the callback reads and follows.
+// device end, SDL_audio.c UpdateAudioStreamFormatsPhysical), which the callback reads and follows. The callback
+// allocates nothing: it makes what SDL asks for in pieces no larger than the buffer made at start.
 #include "galaxy/audio_device.h"
+#include "galaxy/audio_pacing.h"
 
 #include <SDL3/SDL.h>
 
@@ -45,6 +47,10 @@ constexpr std::array<std::array<Speaker, 8>, 9> kOrder{{
     return std::span<const Speaker>(kOrder[static_cast<std::size_t>(count)].data(), static_cast<std::size_t>(count));
 }
 
+constexpr std::uint32_t kMostChannels = 8u;
+// The pieces the callback makes: four of the device's buffers, at least 10 ms (a device that names no buffer).
+constexpr std::uint32_t kBuffersAPiece = 4u;
+
 class SdlAudioDevice final : public AudioDevice {
 public:
     SdlAudioDevice() {
@@ -55,12 +61,6 @@ public:
                 rate_ = static_cast<std::uint32_t>(device.freq);
             }
             set_device_channels(device.channels);
-        }
-    }
-
-    ~SdlAudioDevice() override {
-        if (stream_ != nullptr) {
-            SDL_DestroyAudioStream(stream_);
         }
     }
 
@@ -76,17 +76,36 @@ public:
         render_ = std::move(render);
         channels_ = playable_channels(device_channels_.load(std::memory_order_relaxed));
         const SDL_AudioSpec spec{SDL_AUDIO_F32, channels_, static_cast<int>(rate_)};
-        out_.reserve(static_cast<std::size_t>(rate_ / 10u) * static_cast<std::size_t>(channels_));
         stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SdlAudioDevice::pull, this);
         if (stream_ == nullptr) {
             std::fprintf(stderr, "[audio] no output: %s\n", SDL_GetError());
             channels_ = 2;
             fallback_ = open_null_audio_device(rate_);
             fallback_->start(render_);
-        } else {
-            SDL_ResumeAudioStreamDevice(stream_);
+            return;
         }
+        // The piece's buffer, made here for every channel count a device may take: nothing grows on SDL's thread.
+        SDL_AudioSpec device{};
+        int device_frames = 0;
+        if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &device_frames)) {
+            device_frames = 0;
+        }
+        piece_frames_ = std::max(static_cast<std::uint32_t>(std::max(device_frames, 0)) * kBuffersAPiece, rate_ / 100u);
+        out_.assign(static_cast<std::size_t>(piece_frames_) * kMostChannels, 0.0f);
+        SDL_ResumeAudioStreamDevice(stream_);
     }
+
+    ~SdlAudioDevice() override {
+        // Ends the callbacks before the buffer they write goes (SDL_DestroyAudioStream unbinds the stream under its
+        // device's lock); the fallback joins its own thread.
+        if (stream_ != nullptr) {
+            SDL_DestroyAudioStream(stream_);
+            stream_ = nullptr;
+        }
+        fallback_.reset();
+    }
+
+    [[nodiscard]] std::uint32_t queued_frames() const override { return queued_.load(std::memory_order_relaxed); }
 
     void set_paused(bool paused) override {
         if (stream_ != nullptr) {
@@ -102,7 +121,9 @@ private:
         device_channels_.store(playable_channels(channels), std::memory_order_relaxed);
     }
 
-    static void SDLCALL pull(void* self, SDL_AudioStream* stream, int additional, int) {
+    // `additional` bytes of the stream's input are wanted of the `total` the device takes this time (SDL_AudioStreamCallback,
+    // both in the stream's input format): `total` is the device's buffer as the stream sees it.
+    static void SDLCALL pull(void* self, SDL_AudioStream* stream, int additional, int total) {
         auto* device = static_cast<SdlAudioDevice*>(self);
         // The device's end of the stream is the device's format; another device behind the default (a headset plugged in)
         // changes it, and the stream's input takes its channel count (the stream's lock is held here and is recursive).
@@ -115,14 +136,22 @@ private:
                 device->channels_ = input.channels;
             }
         }
-        const auto bytes_per_frame = static_cast<std::uint32_t>(device->channels_) * 4u;
-        const auto frames = static_cast<std::uint32_t>(additional) / bytes_per_frame;
-        if (frames == 0u) {
-            return;
-        }
-        device->out_.resize(static_cast<std::size_t>(frames) * static_cast<std::size_t>(device->channels_));
-        device->render_(device->out_.data(), frames, device->rate_);
-        (void)SDL_PutAudioStreamData(stream, device->out_.data(), static_cast<int>(frames * bytes_per_frame));
+        const auto channels = static_cast<std::uint32_t>(device->channels_);
+        const std::uint32_t bytes_per_frame = channels * 4u;
+        const auto frames = static_cast<std::uint32_t>(std::max(additional, 0)) / bytes_per_frame;
+        const auto device_buffer = static_cast<std::uint32_t>(std::max(total, 0)) / bytes_per_frame;
+        // What a piece's frames wait behind before they are heard (P-071): what the stream still queues (its input, put
+        // before them) and the device's buffer, playing while this one fills.
+        const auto before = [&] {
+            const int queued = SDL_GetAudioStreamQueued(stream);
+            const std::uint32_t waiting = queued > 0 ? static_cast<std::uint32_t>(queued) / bytes_per_frame : 0u;
+            device->queued_.store(waiting + device_buffer, std::memory_order_relaxed);
+        };
+        const auto render = [&](float* out, std::uint32_t piece) { device->render_(out, piece, device->rate_); };
+        const auto put = [&](const float* out, std::size_t samples) {
+            (void)SDL_PutAudioStreamData(stream, out, static_cast<int>(samples * sizeof(float)));
+        };
+        pull_in_pieces(frames, channels, device->out_.data(), device->piece_frames_, before, render, put);
     }
 
     std::uint32_t rate_ = 48000u;
@@ -131,7 +160,9 @@ private:
     SDL_AudioStream* stream_ = nullptr;
     std::unique_ptr<AudioDevice> fallback_;
     Render render_;
-    std::vector<float> out_;
+    std::vector<float> out_;               // piece_frames_ x 8 channels, made at start
+    std::uint32_t piece_frames_ = 0u;
+    std::atomic<std::uint32_t> queued_{0u};
 };
 
 }  // namespace
