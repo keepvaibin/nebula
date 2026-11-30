@@ -2359,6 +2359,17 @@ def build_android(g):
     return fn
 
 
+REAL_BUILD_ANDROID = build_android
+
+
+def early_android_wanted(g):
+    """Whether this run starts build/android beside build/windows. The early build does not go through the run's checks, so a
+    self-test, which plays those as fakes, starts it only with a builder of its own: never the real one."""
+    if os.environ.get("NEBULA_SELF_TEST") == "1" and build_android is REAL_BUILD_ANDROID:
+        return False
+    return not (g.args.no_build or g.dry) and g.args.mode not in ("quick", "long") and g.wanted("build/android")
+
+
 class EarlyAndroid:
     """build/android beside build/windows (mend M-033, the owner's order of 11-29). The Android build runs the shader tools of this
     run's Windows build: it starts when that build has written `mark` (they are built), or when it has ended and passed. A
@@ -3920,7 +3931,7 @@ def build_part(g):
     g.check("repo/code", repo_code(g))
     g.check("repo/strictness", repo_strictness(g))
     early = None
-    if not (g.args.no_build or g.dry) and g.args.mode not in ("quick", "long") and g.wanted("build/android"):
+    if early_android_wanted(g):
         early = g.early_android = EarlyAndroid(g)
     if not g.args.no_build:
         built = False
