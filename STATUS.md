@@ -2,7 +2,7 @@
 
 Written 2026-11-30 10:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 64 of 170 (38%).
+Steps landed: 63 of 170 (37%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
@@ -18,7 +18,7 @@ In work now: Nothing started.
 | R1 | 4 | 4 |
 | R2 | 5 | 5 |
 | G2 | 12 | 16 |
-| G6 | 6 | 8 |
+| G6 | 5 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
 | R3 | 1 | 15 |
@@ -187,7 +187,7 @@ Nothing waits for the owner.
 | M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
 | M-046 | open | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 32 | - |
 
-## Decisions (273)
+## Decisions (266)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -455,15 +455,8 @@ Nothing waits for the owner.
 - 2026-11-30 G7.5: A divide level outside BezierSurface's table, a footprint ring of no prints and an effect-name cache the heap cannot grow panic with what they name; BezierSurface's cache is made for the table's largest level; emitEffectWithEmitterCallBack returns null for an actor with no effect keeper and MultiEmitter::getParticleEmitter null past its emitters (because each is a caller's fault that no data can cause (levels and rings are constants of the code, BigBubble's levels 0 to 6) and the game panics the same way for a table the heap cannot hold (RenderTexture, P-255); a cache for the largest level never needs a resize at run time; the effect case has a caller that already handles no emitter)
 - 2026-11-30 G10.14b: G10.16, G10.10 and G10.14b move to the board's end group after G10.15, in that order (places 162 to 165, before Z.1; every place from 57 to 165 moves down by 3); speed/anchor moves from G10.15 to G10.14b, the package's last step by order (because G10.14b's code lost A-013 (refreshes mean 2.36 to 2.11, bar 1 2.5 to 5.9 a minute, jumps 0 to 2.2 a minute) and was dropped, so the package's order held every later step; the owner's order of 11-29 put these steps at the board's end; the planner's decision B of 11-30. The cards keep their notes; the bars they serve (two refreshes at 60 Hz after a stage load, no jumps at 120 Hz) stay recorded as open, and only the owner may drop one)
 - 2026-11-30 R3.2a: R3.2 is split in three, in this order: R3.2a, the switch of FM 2.7.3 and the gate's paths both of FM 2.7.4 (a test tool: right pass and a planted difference in one group's new path refused, naming stop, picture, renderer and group; the plant a test-build switch never shipped; the check paths/both picked by changed paths of the switched code of R3 to R6, its gate minutes recorded); R3.2b, FORM's kind at the cook (store +1, a Rust test of every form's kind on the three discs against the pass and blend rule, pictures unchanged; recorded in FM 2.9); R3.2c, the engine and group plain unlit with the card's whole proof (items 1 to 4, never slower), plain unlit switched only when it holds; P-173 whole and P-151 advanced at R3.2c only; R3.2a and R3.2b may batch; places 62 to 64, every later place up by two (170 steps) (because the writer found R3.2 far over one step: paths both exists nowhere at b117c2f09 (no plan line, second list, .old.png or gate compare) and spans game, render thread, test runner and gate; the kind is a cook change with a store version; the planner approved the split on 11-30 (about 07:20))
-- 2026-11-30 G6.5: A stream's place on the step clock (StreamClock) moves each step it plays and is not paused by its rate times the pitch sent to its channels, in whole numbers (samples x 60 x 2^16), from the step its start is sent; a stop ends after its release's steps (directRelease 10 on the stream's envelope: 7 ticks of 400 a second, 2 steps); a loop of no sample is no loop (StreamRing::loops) for the clock and the ring alike (because the step a stream ends on then follows from its data, pitch and pauses only, the same on every device; whole numbers sum the same everywhere; the release the audio thread gives the channels is the one counted)
-- 2026-11-30 G6.5: A stream's header (32 bytes) is read on the game thread at prepare (GameAssets::read) and checked there; only its samples are read ahead, into the stream's ring (because the ring's size follows from the header, and a prepare that waited for a read ahead would put the step a stream starts on the drive's speed (P-226); the mix never reads the header)
-- 2026-11-30 G6.5: The step clock starts on the step the start is sent; the audio side starts the channels once the ring holds the stream's start (8192 samples, or the whole of a shorter stream); a stop before that plays nothing (because the planner's 'the start is read in before play'; waiting on the game side would make the step depend on the drive)
-- 2026-11-30 G6.5: A ring's voices name the ring as their owner; a ring let go (init, a new prepare, a cancel, the release) gives its playing channels the stop's release and goes to the engine, which gives it back (mReleased) once its voices have ended and no read into it is pending (because a tail still sounding fades as a stop does instead of being cut, and the memory outlives both the voices and the reads (the planner: a stopping stream waits out its pending blocks))
-- 2026-11-30 G6.5: Blocks of 2048 samples a channel, ceil(rate / 2048) + 1 of them (4 to 32: about a second ahead); a play ring of 16384 samples the voices loop over; a block still read when the play is within 4096 samples of the samples copied is late; when every block waits for a late read, the places after play silence too, each block's worth counted late (because a second ahead at every rate; the guard is far more than a tick's play at any pitch or tape rate, and a play that could pass the ring would play old samples)
-- 2026-11-30 G6.5: A block whose read failed plays as silence and is counted apart from late ones; the game thread logs each rise of either count (audio: stream blocks played as silence) (because never a crash (the planner); a run shows the counts, and the tour and the cold-store test read the line)
-- 2026-11-30 G6.5: The host's reader is ended without reading what still waits; --diagnostics file-reads names a read ahead without a frame (it is done when the reader gets to it) and traces the shared map too (because at the process's end the game's memory may be gone; the frame lines stay comparable between runs; the cold-store test needs every map of a stream seen)
 
-## Checks changed during the run (206)
+## Checks changed during the run (212)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -671,6 +664,12 @@ Nothing waits for the owner.
 - 2026-11-30 M-045 tools/gate/tests/pace_test.py: new cases for the lock, a killed run planted; no expected value changed (allowed by the coordinator's order of 11-30 (write the pid like the other locks, take over a dead holder's lock, plant it))
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_test.py: the plan is read as 170 steps, no longer 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
 - 2026-11-30 R3.2 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 170 are read (159 cards), no longer 12 to 168 (allowed by the planner's approval of 11-30, about 07:20 (R3.2 split in three: R3.2a the switch and paths both, R3.2b FORM's kind, R3.2c the engine and group plain unlit); docs/plan/native/04-NATIVE-LANE-R.md, R3.2a to R3.2c)
+- 2026-11-30 M-046 tools/gate/gate.py: the long run plays speed/anchor, first, one piece for each renderer at normal priority; the final check plays it after its other checks (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/gate/tests/gate_levels_test.py: the long level had no speed/ check; it must now have speed/anchor and no other; two messages and a comment no longer say the long run has no speed part (allowed by the planner's order of 11-30 (speed/anchor runs in the nightly long run every night); docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 M-046 tools/measure/measure.py: a new verdict, `median`: three rounds always, a figure judged by the median of its ratios against the band; the old verdict is unchanged and stays the default (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/gate/gate.py: speed/anchor asks the pair for the median verdict, in a landing, the long run and the final check (allowed by the planner's order of 11-30 (speed/anchor's verdict takes the median of the rounds against the band); docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/measure/measure.py: speed/anchor's pair: a step's or picture's time is worse only past its band on the median AND more than 0.1 ms over (--floor-ms); a rise under 0.1 ms now passes, whatever its share; memory and late pictures keep the band alone (allowed by the owner, 11-30, relayed by the coordinator: "approve it and pass it"; docs/plan/04-GATE-AND-MAIN.md, section 10.1)
+- 2026-11-30 M-046 tools/gate/gate.py: speed/anchor asks for the 0.1 ms floor; the long run's speed/anchor is also worse where such a time is more than 0.3 ms over the anchor, inside its band or not (allowed by the owner, 11-30, relayed by the coordinator: "approve it and pass it"; docs/plan/04-GATE-AND-MAIN.md, section 10.1)
 
 ## Tool faults
 
