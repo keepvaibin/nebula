@@ -267,7 +267,7 @@ std::uint32_t render_paths(std::uint64_t game_frame, std::uint32_t& new_groups) 
         }
         std::uint32_t groups = 0u;
         const std::uint32_t mode = g_extensions[i].render_paths(g_extensions[i].user, game_frame, &groups);
-        if (mode != NEBULA_EXT_PATHS_DEFAULT && mode <= NEBULA_EXT_PATHS_BOTH) {
+        if (mode != NEBULA_EXT_PATHS_DEFAULT && mode <= NEBULA_EXT_PATHS_NEW) {
             new_groups = mode == NEBULA_EXT_PATHS_OLD ? 0u : groups;
             return mode;
         }

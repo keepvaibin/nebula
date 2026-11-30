@@ -72,10 +72,6 @@ void set_frame_end_presents(bool enabled) noexcept;
 // clock shows a picture and the start does not skip frames), so with in-between pictures its sequence starts as it
 // arrives (I-004); otherwise it is shown by the present the next step asks for.
 void render_frame(bool present_swap_chain = true, bool black = false, bool list_shows = false);
-// A list only for a picture (NEBULA_FRAME_PICTURE_OLD or _NEW, FRAME-MODEL 2.7.4), attached as for render_frame:
-// walked as the frame's own list after it will be, into a picture given once to the extensions' picture_path as `kind`
-// (NEBULA_EXT_PICTURE_OLD or _NEW). It is not the game's picture, not shown as one, and no list follows it.
-void render_picture_list(std::uint32_t kind);
 // Simulation thread, as each step starts: the moment its step clock set for it (qpc_now() ticks). The frame the next
 // render_frame hands over arrives at that moment for the interpolation's clock, not when the thread got to run: a late
 // wake would otherwise move the frame's place in time. Used once; 0 or none: render_frame's own time.
