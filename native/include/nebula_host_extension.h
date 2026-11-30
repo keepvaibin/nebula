@@ -182,6 +182,9 @@ typedef struct NebulaHostExtension {
     /* Nonzero: each new graphics device after a loss takes this much longer to make, in milliseconds, a slow driver
        (the longest of the extensions'). */
     uint32_t device_rebuild_delay_ms;
+    /* Nonzero: each read ahead (asset_read_async) is done this many game steps after it was asked, not before: a drive's
+       latency on the game's own clock, the same however fast the machine runs the steps (the longest of the extensions'). */
+    uint32_t read_ahead_delay_steps;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);
