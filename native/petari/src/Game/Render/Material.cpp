@@ -716,7 +716,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
         pState->mAnalysed = true;
         pState->mReadsAmbient = readsAmbient(rForm, pMaterial->mData);
         pState->mCoordRows = coordRowsOf(pMaterial->mData->getFormRows(rForm.first_vertex_row), rForm.vertex_row_count, &pState->mCoordRowCount);
-        pState->mGroup = RenderPath::materialGroup(*pMaterial->mFile, pMaterial->mGx->flags, rForm);
+        pState->mGroup = RenderPath::materialGroup(*pMaterial->mFile, pMaterial->mGx->warp_count, rForm);
     }
     // The switch (FRAME-MODEL 2.7.3): the path the form's group is drawn by in this list, marked on what it writes.
     // Until R3.2c gives step 3's new path its code, the new path writes what the old one writes, with its bit.
