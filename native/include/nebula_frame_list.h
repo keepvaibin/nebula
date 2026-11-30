@@ -100,7 +100,14 @@ typedef struct NebulaFrameConstants {
     const float (*rows)[4];
     const uint32_t* coord_rows;  /* each names the first of three rows moving as a coordinate matrix */
     uint32_t coord_row_count;
+    uint32_t flags;              /* NEBULA_CONSTANTS_*: which path of a switched step wrote them (FRAME-MODEL 2.7.3) */
 } NebulaFrameConstants;
+
+/* NebulaFrameConstants.flags: one bit per step of E3 while its two paths live side by side (Game/Render/RenderPath.hpp);
+   set when the step's new path wrote the record. Two records of different paths never mix between two steps. */
+enum {
+    NEBULA_CONSTANTS_PATH_MATERIAL = 1u << 0, /* step 3: a material form's rows */
+};
 
 /* A texture of a table: a registered texture and how it is sampled. */
 typedef struct NebulaFrameTexture {

@@ -664,7 +664,9 @@ void RenderCore::walk_material_settle(std::uint32_t index) {
         const NebulaFrameConstants* other = nullptr;
         if (walk_.between && !walk_.now->constants_before.empty() && walk_.now->constants_before[index] != NEBULA_NONE32) {
             const NebulaFrameConstants& candidate = walk_.before->list->constants[walk_.now->constants_before[index]];
-            if (candidate.slot == NEBULA_NONE32 && candidate.vertex_rows == constants.vertex_rows &&
+            // Rows of the step before mix in only when the same path wrote them (FRAME-MODEL 2.7.3: a group moved between
+            // two steps is drawn as listed, never mixed across the paths).
+            if (candidate.slot == NEBULA_NONE32 && candidate.flags == constants.flags && candidate.vertex_rows == constants.vertex_rows &&
                 candidate.pixel_rows == constants.pixel_rows && candidate.coord_row_count == constants.coord_row_count &&
                 (constants.coord_row_count == 0u || std::memcmp(candidate.coord_rows, constants.coord_rows,
                     constants.coord_row_count * sizeof(constants.coord_rows[0])) == 0) && !walk_.now->cut) {
