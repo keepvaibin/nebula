@@ -670,10 +670,9 @@ void RendererMtl::begin_frame() {
     frame.retired_objects.clear();
     frame.tables_used = 0u;
     trim_idle_effect_targets();
-    // As a load's wipe covers the screen, never in play (TargetSweep).
-    if (target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed))) {
-        sweep_target_slots();
-    }
+    // Keyed slots as a load's wipe covers the screen, never in play; a spare no key took in kIdleSteps of play, in play too
+    // (TargetSweep).
+    sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
     // What this slot gave up goes first: its fence has passed, and the reset may retire the sampler array to it.
     retire_ring_.release(frame_slot_);
     reset_sampler_frame();

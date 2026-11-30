@@ -1011,12 +1011,12 @@ private:
                          std::uint8_t channels, TextureStore& textures);
     bool publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures);
     std::unordered_map<std::uint64_t, TargetSlot> target_slots_;
-    TargetSweep target_sweep_;  // begin_frame's sweep: at a load's wipe, never in play (idle_clock.h)
+    TargetSweep target_sweep_;  // begin_frame's sweep: keyed slots at a load's wipe, spares after kIdleSteps (idle_clock.h)
     std::uint64_t spare_target_serial_ = 0u;  // spare slots' keys (kSpareTargetSlot, idle_clock.h)
     // A slot's targets go to the open frame's retired list (the frames in flight may still draw into or read them).
     void retire_target_slot(TargetSlot& slot);
-    // From begin_frame when target_sweep_ is due: the slots it lets go give their targets back.
-    void sweep_target_slots();
+    // From begin_frame, once a frame: the slots target_sweep_ lets go give their targets back (`swept`: its due() said so).
+    void sweep_target_slots(bool swept);
     std::uint64_t target_key_ = 0;
     SceneTargetSet target_scene_;
     bool target_pass_active_ = false;
