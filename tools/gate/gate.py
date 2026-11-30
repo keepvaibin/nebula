@@ -5208,8 +5208,9 @@ def also_problem(args, also, known, planned):
 def landing_level(plan, also):
     """The level a landing of a plan that is not full has: its own (LAND_LEVEL: the 12 quick stops, on the three renderers and the tablet
     when the plan can move a picture) unless it is a section's full check that can move a picture (the groups `section` and `pictures`:
-    every picture the main level compares) or asks for checks by name (the nightly's depth), which are of the main level."""
-    return "main" if also or (plan.takes_pictures and plan.is_section) else LAND_LEVEL
+    every picture the main level compares), plays the other discs' tours (the group `regions`, which only that level has) or asks
+    for checks by name (the nightly's depth), which are of the main level."""
+    return "main" if also or (plan.takes_pictures and (plan.is_section or scope.REGIONS in plan.groups)) else LAND_LEVEL
 
 
 def narrow_tours(args, paths, table, tree):
@@ -5463,7 +5464,11 @@ def run_main(argv, left):
                 args.also = ",".join(also)
                 print("gate.py: %s left out: no changed file is Android, render or pacing code (the owner's order of 11-29)" %
                       ", ".join(left_out), flush=True)
-        if not plan.full and plan.takes_pictures and not plan.is_section:
+        if not plan.full and scope.REGIONS in plan.groups and not plan.is_section:
+            print("gate.py: the text table changed: the landing is of the main level and takes every picture that level compares "
+                  "(the engine tests and every stop of the tour on the three renderers, the two other discs on Direct3D 12, the "
+                  "tablet), without the debug layers and the speed measures", flush=True)
+        elif not plan.full and plan.takes_pictures and not plan.is_section:
             print("gate.py: the change can move a picture: a step's landing plays the 12 quick stops on the three renderers and the "
                   "tablet's 12 stops, with their pictures and replays; the rest of the main level's pictures, the debug layers and the "
                   "speed measures are the section's full check (gate.py land --section)", flush=True)

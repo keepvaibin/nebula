@@ -469,7 +469,7 @@ one folder changes nothing the second time.
 This section is what the tools do now. Where it differs from an older section above, this section is right.
 
 **Checks by what changed.** `tools/gate/scope.tsv` maps path patterns to groups of checks (`tools/gate/scope.py` names the
-groups once: `repo`, `tools`, `build`, `unit`, `start`, `engine1`, `engine3`, `tour1`, `tour3`, `pictures`, `validate`, `import`, `android`, `tablet12`).
+groups once: `repo`, `tools`, `build`, `unit`, `start`, `engine1`, `engine3`, `tour1`, `tour3`, `pictures`, `regions`, `validate`, `import`, `android`, `tablet12`).
 The group `repo` (the cheap repository checks) is in every run, whatever the rows say. Every row a changed file matches adds its groups; a landing runs the union over all changed files (`git diff --name-only` from the
 merge base with `origin/main`). A change of documents only runs `repo`, with no build, so it lands in minutes. A change to the
 game, the engine, the SDL host, the importer, the test driver or the recordings (anything that can move a picture, the group `pictures`) runs the build,
@@ -505,6 +505,15 @@ the engine tests that name those discs are as before. Nothing is left out while 
 changed file is named by no row of `tools/gate/scope.tsv`, when the changed files are not known, or in a full run; the long run
 plays every stop. The gate reads the changed files itself (from the merge base with `origin/main`) and says what it leaves out.
 Self-test: `tools/gate/tests/landing_tours_test.py`.
+
+**The text table (mend M-038, the owner's order of 11-29: tests picked by changed paths).** `localization/NebulaText.tsv` had no
+row, so one changed word made a full run. Its row now names `build`, `unit`, `start`, `import` (the validator's messages are
+compiled from the table), `pictures`, `regions`, `android` and `github-first`: the landing waits for GitHub as before. The group
+`regions` keeps the landing at the main level in a step's landing too: every stop of the tour on the three renderers, the other
+discs' tours on Direct3D 12, the engine tests, the tablet (4 stops unless Vulkan drawing changed) and their pictures and replays.
+A step's landing leaves out the debug layers and the speed measures, a section's check keeps them (`localization/` is game code
+and text code: `scope.GAME_CODE`, `scope.REGION_CODE`). The tools' self-tests and the tablet's pacing check come only with a file
+that asks for them. Another file of `localization/` has no row.
 
 **The Android build beside the Windows build (mend M-033, the same order).** In a run with an Android part, `build/windows`
 first builds the two shader tools the Android build runs on this machine (`galaxy_native_spirv`, `galaxy_utility_spirv`;

@@ -8,6 +8,9 @@ python -X utf8 -I tools/gate/tests/landing_tours_test.py
 2. A section's landing plays the RMGP01 and RMGJ01 tours only for text, region or data code (or a declared picture change, an
    unknown file, a check asked for by name).
 3. With 4 stops on the tablet at the main level, the tablet's pictures are not asked to be complete.
+4. A change of the text table (localization/NebulaText.tsv, mend M-038) is no full run: it plays every picture of the main level
+   and the other discs' tours, in a step's landing too, builds Windows and Android, runs the unit and Rust tests and waits for
+   GitHub; a step without it is as before.
 """
 import pathlib
 import sys
@@ -108,6 +111,56 @@ class Gate(unittest.TestCase):
         args, _ = self.narrowed(["runtime/src/render/vk/renderer_vk.cpp"])
         g = gate.run_checks(args, self.known, self.planned, dry=True)
         self.assertNotIn(("tour-tablet", "vulkan"), g.partial)
+
+
+TEXT = "localization/NebulaText.tsv"
+TEXT_SEES = {"build/windows", "build/android", "unit/windows", "unit/game", "rust", "pace/pc", "start/d3d12", "start/vulkan",
+             "start/d3d11", "data/RMGE01", "data/RMGP01", "data/RMGJ01", "pictures/tablet", "tour/tablet", "pictures/declared"} | {
+    p % r for r in ("d3d12", "vulkan", "d3d11") for p in ("engine/%s", "pictures/engine/%s", "tour/%s", "pictures/tour/%s")}
+
+
+class Text(unittest.TestCase):
+    setUp = Gate.setUp
+
+    def chosen(self, paths, section=False):
+        """What the runner and the gate do for these paths: the runner's plan, passed on as groups, and the gate's choice."""
+        plan = scope.plan_for(list(paths), TABLE)
+        plan = scope.section_plan(plan) if section else scope.step_plan(plan)
+        groups, full = scope.groups_from_text(plan.text())
+        self.assertFalse(full, plan.text())
+        given = scope.Plan(groups, full, [], {})
+        args = gate.parser().parse_args(["--main", "--tablet", "T", "--scope", plan.text()])
+        gate.narrow_tours(args, list(paths), TABLE, self.tree)
+        args.mode, args.also = gate.landing_level(given, []), ""
+        return args, given, gate.landing_selection(args, given, [], self.known, self.planned)
+
+    def test_the_text_table_is_no_full_run(self):
+        plan = scope.plan_for([TEXT], TABLE)
+        self.assertEqual((plan.full, plan.unmatched), (False, []))
+        self.assertEqual(scope.github_form(plan), "first", "it waits for GitHub, as before")
+        self.assertEqual(scope.github_form(scope.step_plan(plan)), "first")
+
+    def test_a_text_change_plays_the_picture_and_region_tours(self):
+        for paths in ([TEXT], [TEXT, "native/petari/src/Game/Player/MarioWalk.cpp"], [TEXT, "docs/a.md"]):
+            args, _, got = self.chosen(paths)
+            self.assertEqual((args.mode, args.leave_regions), ("main", False), paths)
+            must = TEXT_SEES | REGION_CHECKS
+            self.assertTrue(must <= got, (paths, sorted(must - got)))
+            self.assertFalse(any(n.startswith(("validate/", "measure/")) for n in got), sorted(got))
+
+    def test_a_sections_text_change_keeps_the_whole_check(self):
+        args, given, got = self.chosen([TEXT], section=True)
+        self.assertTrue(given.is_section)
+        must = TEXT_SEES | REGION_CHECKS | {"validate/d3d12", "measure/step/pc"}
+        self.assertTrue(must <= got, sorted(must - got))
+
+    def test_a_step_without_the_table_is_as_before(self):
+        args, _, got = self.chosen(["native/petari/src/Game/Player/MarioWalk.cpp"])
+        self.assertEqual(args.mode, gate.LAND_LEVEL)
+        self.assertFalse(REGION_CHECKS & got, sorted(got))
+
+    def test_another_table_of_the_folder_is_still_full(self):
+        self.assertTrue(scope.plan_for(["localization/PackageText.tsv"], TABLE).full)
 
 
 if __name__ == "__main__":
