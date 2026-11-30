@@ -111,7 +111,8 @@ mend     A tool at fault is mended by one helper while the agent waits (docs/pla
          sheet or its branch mend/M-00N names a file that step's card names, or when the mend waits for no step). The helper's prompt is
          four lines: the last asks for one report, at its end. `mend land M-00N` is the helper's: from its own folder on the branch mend/M-00N, the
          references check, the code checks and the strictness check, then the gate with `--who "mend M-00N"` (its landing record is
-         landing-mend.tsv). `mend close M-00N COMMIT`: the commit is on origin/main and touches tools/, docs/ or .github/; the step goes on,
+         landing-mend.tsv). When it has landed it writes the note `landed as COMMIT` and never the state: a mend closed meanwhile stays
+         closed. `mend close M-00N COMMIT`: the commit is on origin/main and touches tools/, docs/ or .github/; the step goes on,
          the steps blocked `tool: M-00N` are open again. `mend failed M-00N "WHY"` counts the attempts on the sheet (the helper, a second
          helper, the agent itself) and prints what comes next; the third blocks the step `tool: M-00N`. `mend drop M-00N "FILES"`: the
          fault needs game code, no tool fault, the step is the agent's again. `mend open ... --landed COMMIT` records a mend landed by
@@ -4928,7 +4929,7 @@ def mend_land(a):
             return 1
 
     def passed(verdict, seconds, summary):
-        lv.set_mend(live, a.id, m["state"], note="landed as %s" % (verdict.commit or "?"))
+        lv.note_landed(live, a.id, "landed as %s" % (verdict.commit or "?"))      # the row as it is now, never as it was at the start
         refresh_page(a)
         say("LANDED %s as %s in %d s. Verdict by kind: %s." % (branch, verdict.commit or "(commit not read)", seconds, summary or "no check rows read"))
         say("Report `MENDED %s %s`." % (a.id, verdict.commit or "<main's commit>"))

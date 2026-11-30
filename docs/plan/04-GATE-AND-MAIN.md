@@ -878,7 +878,7 @@ that is a file of the mend: the sheet's `The files I believe are at fault` and t
 file name, the files of one `tools/<folder>/` and the self-test of a tool file; `mend_clash` in `plan.py`); every other step goes on and
 lands behind the mend. A sheet with no file, and a repair, hold every step (fail-closed). `mend land M-00N` (the helper's, from its own folder on the branch `mend/M-00N`) runs the
 references check, the code checks and the strictness check, then hands the branch to the gate with `--who "mend M-00N"`; its
-landing record is `landing-mend.tsv`, so it never meets the agent's own. `mend close M-00N <commit>` needs a commit on `origin/main`
+landing record is `landing-mend.tsv`, so it never meets the agent's own. When it has landed it writes the note `landed as <commit>` into the row as it is then, never the state: a mend closed, failed or dropped meanwhile stays so (a failed or a dropped one keeps its note too). `mend close M-00N <commit>` needs a commit on `origin/main`
 that touches `tools/`, `docs/` or `.github/`; the waiting step is in work again and every step blocked `tool: M-00N` is open
 again. `mend failed M-00N "<why>"` counts the attempts on the sheet (the helper, a second helper, the agent itself): only the third
 failure blocks the step. `mend drop` ends a mend whose fault needs game code (not a tool fault). A mend opened for a repair (`mend open R-00N ...`) ends that repair
