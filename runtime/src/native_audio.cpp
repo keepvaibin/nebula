@@ -6,6 +6,7 @@
 
 #include "galaxy/audio_device.h"
 #include "galaxy/audio_mixer.h"
+#include "galaxy/audio_pacing.h"
 #include "galaxy/benchmark_cover.h"
 #include "galaxy/luma_audio_service.h"
 #include "galaxy/runtime_settings.h"
@@ -15,8 +16,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <sstream>
 #include <string>
@@ -26,36 +29,61 @@
 namespace galaxy::host {
 namespace {
 
-// No output: pulled by the clock, as a device would.
+[[nodiscard]] std::int64_t steady_ns(std::chrono::steady_clock::time_point at) noexcept {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(at.time_since_epoch()).count();
+}
+
+// No output: pulled by the host's clock, as a device would (PullClock: the rate's frames each second, none lost to the
+// steps' rounding). Its thread is joined by the destructor.
 class NullAudioDevice final : public AudioDevice {
 public:
     explicit NullAudioDevice(std::uint32_t rate) : rate_(rate) {}
 
+    ~NullAudioDevice() override {
+        {
+            std::lock_guard<std::mutex> lock(lock_);
+            stopping_ = true;
+        }
+        wake_.notify_one();
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
     [[nodiscard]] std::uint32_t rate() const override { return rate_; }
 
     void start(Render render) override {
-        std::thread([this, render = std::move(render)] {
+        if (thread_.joinable()) {
+            return;
+        }
+        thread_ = std::thread([this, render = std::move(render)] {
             set_audio_thread_name();
-            constexpr std::uint32_t kStepsPerSecond = 200u;
-            std::vector<float> out;
+            constexpr std::int64_t kStepsPerSecond = 200;
+            const std::chrono::nanoseconds step(PullClock::kSecondNs / kStepsPerSecond);
+            std::vector<float> out(static_cast<std::size_t>(PullClock::most_frames(rate_)) * speakers().size());
+            PullClock clock;
             auto next = std::chrono::steady_clock::now();
+            clock.start(steady_ns(next), rate_);
+            std::unique_lock<std::mutex> lock(lock_);
             for (;;) {
-                const std::uint32_t rate_now = rate();
-                const std::uint32_t frames = rate_now / kStepsPerSecond;
-                const std::size_t channels = speakers().size();
-                out.resize(frames * channels);
-                next += std::chrono::nanoseconds(1000000000ll / kStepsPerSecond);
-                std::this_thread::sleep_until(next);
-                // A stall past 100 ms (a debugger, a hitch) starts the schedule again rather than catching up in a burst.
+                next += step;
+                // Behind by more than PullClock's limit (a debugger, a hitch): the schedule starts again from now, as
+                // the clock does.
                 const auto now = std::chrono::steady_clock::now();
-                if (next + std::chrono::milliseconds(100) < now) {
-                    next = now;
+                if (next + std::chrono::nanoseconds(PullClock::kMostBehindNs) < now) {
+                    next = now + step;
                 }
-                if (!paused_.load(std::memory_order_relaxed)) {
-                    render(out.data(), frames, rate_now);
+                if (wake_.wait_until(lock, next, [this] { return stopping_; })) {
+                    return;
                 }
+                lock.unlock();
+                const std::uint32_t frames = clock.take(steady_ns(std::chrono::steady_clock::now()));
+                if (frames != 0u && !paused_.load(std::memory_order_relaxed)) {
+                    render(out.data(), frames, rate_);
+                }
+                lock.lock();
             }
-        }).detach();
+        });
     }
 
     void set_paused(bool paused) override { paused_.store(paused, std::memory_order_relaxed); }
@@ -63,6 +91,10 @@ public:
 private:
     const std::uint32_t rate_;
     std::atomic<bool> paused_{false};
+    std::mutex lock_;
+    std::condition_variable wake_;
+    bool stopping_ = false;  // under lock_
+    std::thread thread_;
 };
 
 }  // namespace
@@ -88,6 +120,10 @@ struct NativeGameAudio::State {
     std::function<void()> tick;
     std::atomic<bool> running{false};
     bool started{};
+    std::uint64_t output_changes_told{};  // the output's report last said (take_output_note)
+
+    // The device first: its render calls read everything here, and its destructor returns only when none runs.
+    ~State() { device.reset(); }
 
     void render(float* out, std::uint32_t frames, std::uint32_t rate) {
         const std::span<const Speaker> speakers = device->speakers();
@@ -320,6 +356,27 @@ std::string NativeGameAudio::stats_line() const {
          << " iir=" << s.iir_renders << " panner=" << s.panner_renders << " effect-subframes=" << s.effect_subframes
          << " stream-frames=" << s.stream_frames << " unresolved=" << s.unresolved_reads
          << " mix-ms=" << s.mix_ns / 1000000u;
+    if (state_->device != nullptr) {
+        const OutputReport output = state_->device->report();
+        line << " fill=" << output.fill_frames << " underruns=" << output.underruns;
+    }
+    return line.str();
+}
+
+std::string NativeGameAudio::take_output_note() {
+    State& s = *state_;
+    if (s.device == nullptr) {
+        return {};
+    }
+    const OutputReport output = s.device->report();
+    if (output.changes == s.output_changes_told) {
+        return {};
+    }
+    s.output_changes_told = output.changes;
+    std::ostringstream line;
+    line << "output " << output.rate << " Hz, " << output.channels << " channels, buffer " << output.buffer_frames
+         << ", period " << output.period_frames << ", fill " << output.fill_frames << " frames, under-runs "
+         << output.underruns;
     return line.str();
 }
 

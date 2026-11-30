@@ -13,6 +13,20 @@ namespace galaxy::host {
 // What each of a device's channels is (speaker_law.h), named from its bit or the platform's order, never by position.
 using galaxy::audio::Speaker;
 
+// The output as opened, for the sound's stats line and the log (read on any thread; 0 where a device has no such
+// number). `changes` moves at each open and each change of the fill or the under-runs.
+struct OutputReport {
+    std::uint32_t rate = 0u;
+    std::uint32_t channels = 0u;
+    std::uint32_t buffer_frames = 0u;
+    std::uint32_t period_frames = 0u;
+    std::uint32_t fill_frames = 0u;
+    std::uint64_t underruns = 0u;  // wakes that found the device holding nothing
+    std::uint64_t changes = 0u;
+};
+
+// Destroying a device stops it: no render call runs or starts after its destructor returns, and every thread it made
+// is joined.
 class AudioDevice {
 public:
     // `frames` frames of speakers() channels into `out` at `rate` Hz; both change when the device does. On the device's
@@ -32,8 +46,11 @@ public:
     [[nodiscard]] virtual std::uint8_t reported() const noexcept { return galaxy::audio::kSpeakersFront; }
     // Every speaker the device has is wanted (a placed layout), else the front pair (a two-channel form).
     virtual void set_all_speakers(bool) {}
-    // The frames given to the device that it has not played yet, as of the last call of the render function.
+    // The frames at rate() given to the device ahead of the ones being made, not yet heard: what the platform's queue
+    // and the device's buffer still hold (and, where the system says it, the output's own latency). Read by the render
+    // function, for the frames it makes.
     [[nodiscard]] virtual std::uint32_t queued_frames() const { return 0u; }
+    [[nodiscard]] virtual OutputReport report() const { return {}; }
 };
 
 // The system's default output, followed when it changes; with none, the clock pulls until one appears.

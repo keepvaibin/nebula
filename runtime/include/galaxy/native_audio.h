@@ -35,8 +35,11 @@ public:
     double movie_audio_position();
     // The device stopped while the app is out of sight.
     void set_paused(bool paused);
-    // The mixer's counters for the log.
+    // The mixer's counters, and the output's fill and under-runs, for the log.
     [[nodiscard]] std::string stats_line() const;
+    // The output as opened, once after each open or change of its fill or under-runs (else empty): said by the host's
+    // report, never on the device's thread. One caller.
+    [[nodiscard]] std::string take_output_note();
 
 private:
     struct State;
