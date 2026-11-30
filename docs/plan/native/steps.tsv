@@ -151,7 +151,7 @@ order	step	package	title	package_needs	card_file	state	commit
 150	G7.3	G7	Landing 3: the screens, the host and the mod surface on runs	S0.1	05-NATIVE-LANE-G.md	landed	7c0df1de2
 151	G7.4	G7	Landing 4: code points through the font (P-187)	S0.1	05-NATIVE-LANE-G.md	landed	71ed2fd37
 152	G7.5	G7	Landing 5a: P-237's last parts, the shared helpers bounded and checked	S0.1	05-NATIVE-LANE-G.md	landed	1d5e43ba4
-153	G7.5b	G7	Landing 5b: the message API on runs; version 1 and the in-text format deleted	S0.1	05-NATIVE-LANE-G.md	open	
+153	G7.5b	G7	Landing 5b: the message API on runs; version 1 and the in-text format deleted	S0.1	05-NATIVE-LANE-G.md	landed	8a4cedcdb
 154	G8.1	G8	The save as named, sized records with a version (P-205, P-232)	S0.1	05-NATIVE-LANE-G.md	open	
 155	G8.2	G8	Bounded waits on the game thread (P-272, P-235)	S0.1,G2a	05-NATIVE-LANE-G.md	open	
 156	G8.3	G8	Table fields by index, a resource's size by its handle (P-189, P-233)	S0.1	05-NATIVE-LANE-G.md	open	
