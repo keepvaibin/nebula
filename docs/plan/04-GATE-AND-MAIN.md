@@ -776,7 +776,13 @@ The gate puts itself in one Windows job object that ends everything in it when t
 starts, and theirs, goes with it. A program that must outlive the run (the long run a move starts, the
 tablet's adb server) is started with the leave-the-job flag (`machine.start_outliving`). So are the servers that other builds
 share: the gate starts the adb server before its first adb call and the compiler cache's server (sccache, port 4227, the build
-script's settings) before its Windows build, when none runs, so neither is ever inside a run's job. The Android build calls Gradle
+script's settings) before its Windows build, when none runs, so neither is ever inside a run's job. **The shared cache server never
+lives on a folder that goes away (mend M-044):** the server the gate starts gets the temporary folder
+`D:/NebulaWork/sccache-temp`, and a self-test never starts it, by the gate (`machine.ensure_sccache_server`) or by
+`build_windows.ps1`, which uses no cache in a self-test that names none (on 11-30 a self-test's server kept the test's removed
+folder and every compile of the PC failed for 30 minutes: `sccache: error: failed to execute compile`, `failed to write
+temporary file`; the cure then is `sccache --stop-server` with `SCCACHE_SERVER_PORT=4227`). Self-test:
+`tools/gate/tests/machine_job_test.py`. The Android build calls Gradle
 with `--no-daemon` (`platform/android/build_apk.ps1`), so no Gradle daemon is left to be cut off. Not on Windows nothing of this is
 done.
 
