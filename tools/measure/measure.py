@@ -83,6 +83,11 @@ The Android game writes the game-frame and step-wait events as the Windows game 
 figures are the timeline's too. A timeline of an older Android build has none: there the stage's first frame is found by the
 render thread's content-time events, and the step figures are the [pace] lines' (step_ms the median of the windows' average step
 work, step_p99_ms the median of their 99th percentile).
+  load_work_ms, load_ms
+                  the run's loads, each from the game's line `[initialize Scene: X]` to its next `[scene ready]`, added over the
+                  whole run: load_work_ms is the time the game thread's steps lie inside them (the loads' own work), load_ms their
+                  length with the steps waited. Not judged by the single measure or by the pair: result.json of a pair holds them
+                  beside the figures (loads), and the gate's long run judges the work against the anchor (load_ms is shown)
   pictures_per_step, cpu_render_picture_ms
                   the tablet: pictures drawn per game step (shown) and the render thread's processor time per picture (the median
                   over the windows of cpu_render_us_per_step x steps / pictures). With five trusted runs of the key that have it,
@@ -94,7 +99,8 @@ floor (band.py FLOORS). A history line written before cpu_ms existed has that ce
 THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the processors and the graphics card)
   measure.py pair --base BIN --cand BIN --runs d3d12[,d3d11,vulkan] --work WORK --pending FILE [--calibration FILE]
                   [--base-pak PAK --cand-pak PAK --base-commit SHA --cand-commit SHA --form hidden|visible]
-                  [--name measure/step/pc] [--verdict every|median|median-times] [--floor-ms F] [--gate-lock ... --board FILE --who NAME]
+                  [--name measure/step/pc] [--verdict every|median|median-times] [--floor-ms F] [--memory-rise-mb M]
+                  [--gate-lock ... --board FILE --who NAME]
                   [--lock measure.lock]
   measure.py pair-calibrate --bin BIN --runs d3d12[,d3d11,vulkan] --pairs 5 --work WORK [--calibration FILE]
   measure.py pair-accept --commit SHA --renderer R --figure F --reason TEXT [--calibration FILE]
@@ -126,8 +132,12 @@ THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the p
       median ratio is past the band AND the median over the rounds of candidate - base is over F milliseconds; result.json
       gives that median for every such figure (rise_ms). Every other figure (memory, late pictures) is judged by its band alone.
       With --verdict median-times (the gate gives it for measure/step/pc) a time of a step or a picture is judged as with
-      median and the floor, and every other figure as without --verdict; a renderer with no figure worse in round 1 stays at
+      median and the floor, the memory (memory_mb: the most private bytes the process held over the span) by the band's word for
+      the median of its ratios, and every other figure as without --verdict; a renderer with no figure worse in round 1 stays at
       one round, one with a figure worse gets all three.
+      With --memory-rise-mb M (the gate gives it for measure/step/pc) the memory is worse too when the median over the rounds of
+      candidate - base is over M MB, whatever its band (some renderers' bands are wider than a rise that has to be refused), and a
+      round 1 rise over M / 2 gets all three rounds; result.json gives that median (rise_mb).
       Writes the --pending file (one row for each renderer and figure: check, renderer, figure, state, the line in words;
       the states are ok, better, no-baseline, worse, accepted and tool), WORK/result.json (the shape of the single measure's:
       for each renderer its state, reason and figures, a figure's value the candidate's and its median the base's) and,
@@ -171,6 +181,10 @@ RUNS ={"d3d12": ("d3d12", 0), "vulkan": ("vulkan", 0), "d3d11": ("d3d11", 0), "d
 TAB = "\t"
 FRAME_ZERO = re.compile(r"harness: frame 0 is game frame (\d+)")
 PACE = re.compile(r"\[pace\] (.*)$")
+# The game's own lines of a scene's load, with their time in seconds: its start and the line that says the scene is ready.
+SCENE_LINE = re.compile(r"^\[ *([0-9.]+)\] game: scene: \[(initialize Scene: [^\]]*|scene ready)\]", re.M)
+# The harness's frame 0 line with its time: the one place the log's seconds and a game frame of the timeline are known together.
+FRAME_ZERO_TIME = re.compile(r"^\[ *([0-9.]+)\][^\n]*harness: frame 0 is game frame (\d+)", re.M)
 # frame_timeline.h's events.
 GPU_BEGIN, GPU_END, PRESENT_END, GAME_FRAME, WALK_BEGIN, WALK_END, WAIT_BEGIN, WAIT_END = 7, 8, 15, 26, 29, 30, 31, 32
 CONTENT_TIME = 33  # render: a picture of an interpolation sequence; a = its list's game frame (every platform)
@@ -274,6 +288,50 @@ def timeline_figures(path, first_frame, span_steps=None):
     return f
 
 
+def load_spans(log_text):
+    """[(start, end)] of each scene load of the run, in the log's seconds: from `[initialize Scene: X]` to the next `[scene ready]`;
+    a load that did not end is left out."""
+    spans, began = [], None
+    for m in SCENE_LINE.finditer(log_text):
+        if m.group(2) != "scene ready":
+            began = float(m.group(1))
+        elif began is not None:
+            spans.append((began, float(m.group(1))))
+            began = None
+    return spans
+
+
+def load_ms(log_text):
+    """The run's total load time (ms), the steps waited with it: the lengths of load_spans added; None where there is none."""
+    spans = load_spans(log_text)
+    return round(1000.0 * sum(end - start for start, end in spans), 3) if spans else None
+
+
+def load_work_ms(path, log_text):
+    """The loads' own work (ms): the time the game thread's steps (from a step wait's end to the next one's start) lie inside the
+    run's loads, added over the whole run, so the waits between steps are not in it. The log's seconds are laid on the timeline's
+    ticks by the harness's frame 0 line and that game frame's marker. None where the log has no load, no such line with its time,
+    or the timeline has no such marker or no step."""
+    spans, zero = load_spans(log_text), FRAME_ZERO_TIME.search(log_text)
+    if not spans or not zero:
+        return None
+    freq, records = load_timeline(path)
+    mark = next((q for q, e, a, _b in records if e == GAME_FRAME and a >= int(zero.group(2))), None)
+    if mark is None:
+        return None
+    shift = float(zero.group(1)) - mark / freq
+    steps, began = [], None
+    for q, e, _a, _b in records:
+        if e == WAIT_END:
+            began = q
+        elif e == WAIT_BEGIN and began is not None:
+            steps.append((began / freq + shift, q / freq + shift))
+            began = None
+    if not steps:
+        return None
+    return round(1000.0 * sum(max(0.0, min(b, end) - max(a, start)) for start, end in spans for a, b in steps), 3)
+
+
 def figures(run_folder, span_steps=None):
     """One run's figures: the timeline's, the [pace] lines' and the memory facts'. Missing ones are left out. With span_steps
     (the pair), the first that many game steps after frame 0: the timeline up to that frame, the [pace] windows that hold that
@@ -282,6 +340,9 @@ def figures(run_folder, span_steps=None):
     log = (run_folder / "run.log").read_text(encoding="utf-8", errors="replace")
     zero = FRAME_ZERO.search(log)
     f = {}
+    loaded = load_ms(log)
+    if loaded is not None:
+        f["load_ms"] = loaded
     windows = pace_windows(log, span_steps)
     if windows:
         seconds = sum(w.get("seconds", 0.0) for w in windows)
@@ -321,6 +382,9 @@ def figures(run_folder, span_steps=None):
     timeline = run_folder / "timeline.bin"
     if zero and timeline.is_file():
         f.update(timeline_figures(timeline, int(zero.group(1)), span_steps))
+        worked = load_work_ms(timeline, log)
+        if worked is not None:
+            f["load_work_ms"] = worked
     memory = []
     facts = run_folder / "facts.jsonl"
     if facts.is_file():
@@ -1336,6 +1400,9 @@ def number_word(n):
 # The judged figures that are the time of one step or one picture: the ones --floor-ms holds for. A time of another kind (a load)
 # and a figure that is no time keep their band alone.
 PER_FRAME = ("cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "render_ms", "gpu_ms", "gap_p99_ms")
+# The most memory a side held (its process's private bytes, sampled over the span). With --memory-rise-mb (the gate gives it for
+# measure/step/pc) it is also worse when the median over the rounds of candidate - base is over that many MB, whatever its band.
+MEMORY_FIGURE = "memory_mb"
 
 
 def figure_line(check, renderer, figure, entry):
@@ -1349,6 +1416,8 @@ def figure_line(check, renderer, figure, entry):
         shown += ", median %s" % percent(entry["median"])
     if entry.get("floor") and entry.get("rise") is not None:
         shown += ", %+.3f ms where more than %.3f ms is needed" % (entry["rise"], entry["floor"])
+    if entry.get("ceiling_mb"):
+        shown += ", %+.1f MB where more than %g MB is refused whatever the band" % (entry["rise_mb"], entry["ceiling_mb"])
     if entry["band"] is None:
         tail = "not calibrated on this PC"
     else:
@@ -1359,11 +1428,12 @@ def figure_line(check, renderer, figure, entry):
                                                               entry["cand"], shown, tail)
 
 
-def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by="every", floor_ms=0.0):
+def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by="every", floor_ms=0.0, memory_rise_mb=0.0):
     """{figure: entry} from a renderer's rounds (each a round's result). `by` "every": the words of round 1 stand, except that a
     figure that was worse in round 1 is `worse` only when it was worse in every round that was made (three), else ok. `by`
     "median": a figure's word is the band's word for the median of its rounds' ratios. `by` "median-times": a figure of
-    PER_FRAME as for "median", every other figure as for "every". entry: verdict, base, cand (the medians
+    PER_FRAME and the memory as for "median", every other figure as for "every". With `memory_rise_mb`, the memory is `worse` too
+    when the median over the rounds of candidate - base is over it (entry rise_mb and ceiling_mb). entry: verdict, base, cand (the medians
     over the rounds), ratios (each round's), median (of the ratios, for a figure judged by it; else None), rise (for a figure of PER_FRAME,
     the median over the rounds of candidate - base; else None), floor (`floor_ms` where it holds for this figure: a "worse" by
     the median needs a rise over it; else 0), band (round 1's key's), reason."""
@@ -1377,7 +1447,7 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
         words = [w[figure] for _r, w, _b in per_round if figure in w]
         ratios = [r[figure] for r, _w, _b in per_round if figure in r]
         first = words[0]
-        by_median = by == "median" or (by == "median-times" and figure in PER_FRAME)
+        by_median = by == "median" or (by == "median-times" and (figure in PER_FRAME or figure == MEMORY_FIGURE))
         middle = statistics.median(ratios) if by_median else None
         if by_median:
             verdict = band.pair_word(middle, per_round[0][2].get(figure))
@@ -1391,7 +1461,12 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
         floor = floor_ms if by_median and rise is not None else 0.0
         if floor and verdict == "worse" and not rise > floor:
             verdict = "ok"
-        entry = {"verdict": verdict, "ratios": ratios, "median": middle, "rise": rise, "floor": floor,
+        ceiling = memory_rise_mb if figure == MEMORY_FIGURE else 0.0
+        rise_mb = memory_rise(rounds) if figure == MEMORY_FIGURE else None
+        if ceiling and rise_mb is not None and rise_mb > ceiling:
+            verdict = "worse"
+        entry = {"verdict": verdict, "ratios": ratios, "median": middle, "rise": rise, "floor": floor, "rise_mb": rise_mb,
+                 "ceiling_mb": ceiling,
                  "band": per_round[0][2].get(figure), "reason": "",
                  "base": statistics.median(r["figures"]["base"][figure] for r in rounds if figure in r["figures"]["base"]),
                  "cand": statistics.median(r["figures"]["cand"][figure] for r in rounds if figure in r["figures"]["cand"])}
@@ -1401,6 +1476,26 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
                 entry["verdict"], entry["reason"] = "accepted", reason
         out[figure] = entry
     return out
+
+
+def memory_rise(rounds):
+    """The median over the rounds of candidate - base of the memory (MB), or None where no round has it on both sides."""
+    rises = [r["figures"]["cand"][MEMORY_FIGURE] - r["figures"]["base"][MEMORY_FIGURE] for r in rounds
+             if MEMORY_FIGURE in r["figures"]["base"] and MEMORY_FIGURE in r["figures"]["cand"]]
+    return statistics.median(rises) if rises else None
+
+
+def pair_loads(rounds):
+    """The loads of the two sides over the rounds, by their own work (load_work_ms): {value (the candidate's median), median (the
+    base's), rise_ms (the difference of the two medians), rounds [[base, candidate]], wall: [base, candidate] (the medians of the
+    loads' length with the steps waited: shown only)}, or None where a side of a round gave no work. Not judged by the pair (no
+    band): the gate's long run judges the work against the anchor."""
+    found = [[r["figures"][side].get("load_work_ms") for side in ("base", "cand")] for r in rounds]
+    if not found or any(v is None for pair in found for v in pair):
+        return None
+    base, cand = (statistics.median(pair[i] for pair in found) for i in (0, 1))
+    wall = [statistics.median(r["figures"][side]["load_ms"] for r in rounds) for side in ("base", "cand")]
+    return {"value": cand, "median": base, "rise_ms": cand - base, "rounds": found, "wall": wall}
 
 
 def renderer_state(figures_settled):
@@ -1416,8 +1511,9 @@ def pair_renderer(pair, renderer, check):
     """One renderer's pair: round 1 (the base starts first), round 2 with the order swapped for figures worse in round 1,
     round 3 (the order of round 1) for figures worse in both. With `--verdict median` all three rounds are made whatever the
     earlier ones said, the second with the order swapped; with `median-times` all three are made once round 1 found any figure
-    worse. {state, reason, figures, lines, rounds}."""
+    worse, or (with --memory-rise-mb) a memory rise over half of it. {state, reason, figures, lines, rounds}."""
     by = getattr(pair.args, "verdict", "every")
+    ceiling = getattr(pair.args, "memory_rise_mb", 0.0)
     rounds, still, first = [], None, "base"
     accepted = pair.calibration.parent / ACCEPTED_FILE
     for number in range(1, band.PAIR_ROUNDS + 1):
@@ -1438,16 +1534,20 @@ def pair_renderer(pair, renderer, check):
         still = worse if still is None else still & worse
         if by == "every" and not still:
             break
-        if by == "median-times" and number == 1 and not worse:
+        if by == "median-times" and number == 1 and not worse and not (ceiling and (memory_rise(rounds) or 0.0) > ceiling / 2):
             break
         first = "cand" if first == "base" else "base"
     settled = settle_figures(rounds, pair.calibration, accepted, pair.commits["cand"], renderer, by,
-                             getattr(pair.args, "floor_ms", 0.0))
+                             getattr(pair.args, "floor_ms", 0.0), ceiling)
     state = renderer_state(settled)
     lines = {f: figure_line(check, renderer, f, settled[f]) for f in band.JUDGED if f in settled}
     reason = "; ".join(lines[f] for f in lines if settled[f]["verdict"] in ("worse", "accepted"))
     per_step = [r["figures"]["base"]["pictures_per_step"] for r in rounds if "pictures_per_step" in r["figures"]["base"]]
-    return {"state": state, "reason": reason, "figures": settled, "rounds": len(rounds), "lines": lines,
+    loads = pair_loads(rounds)
+    print("measure.py pair: %s loads (not judged here): %s" % (renderer, "not read" if loads is None else
+          "the game thread's work in them base %.0f ms, candidate %.0f ms (%+.0f ms); their length with the steps waited base %.0f ms, "
+          "candidate %.0f ms" % (loads["median"], loads["value"], loads["rise_ms"], loads["wall"][0], loads["wall"][1])), flush=True)
+    return {"state": state, "reason": reason, "figures": settled, "rounds": len(rounds), "lines": lines, "loads": loads,
             "pictures_per_step": statistics.median(per_step) if per_step else None}
 
 
@@ -1457,9 +1557,10 @@ def pair_result(args, code, outcomes, processors, form, commits):
     runs = {}
     for renderer, o in outcomes.items():
         runs[renderer] = {"state": o["state"], "reason": o["reason"], "device": "pc", "renderer": renderer, "anchor": None,
-                          "rounds": o["rounds"], "pictures_per_step": o.get("pictures_per_step"),
+                          "rounds": o["rounds"], "pictures_per_step": o.get("pictures_per_step"), "loads": o.get("loads"),
                           "figures": {f: {"value": e["cand"], "median": e["base"], "band": e["band"], "judged": True,
-                                          "verdict": e["verdict"], "anchor": None, "ratios": e["ratios"], "rise_ms": e.get("rise")}
+                                          "verdict": e["verdict"], "anchor": None, "ratios": e["ratios"], "rise_ms": e.get("rise"),
+                                          "rise_mb": e.get("rise_mb")}
                                       for f, e in o["figures"].items()}}
     names = {EXIT_RAN: "ok", EXIT_WORSE: "WORSE", EXIT_TOOL: "tool fault"}
     return {"commit": commits["cand"][:9], "base": commits["base"][:9], "pending": args.pending or None, "exit": code,
@@ -1698,6 +1799,9 @@ def main(argv=None):
     pr.add_argument("--floor-ms", type=float, default=0.0,
                     help="with --verdict median or median-times: a time of a step or a picture is worse only when its median rise is over "
                          "this too (0: none)")
+    pr.add_argument("--memory-rise-mb", type=float, default=0.0,
+                    help="the memory is worse too when the median over the rounds of candidate - base is over this many MB, whatever "
+                         "its band; with --verdict median-times a round 1 rise over half of it makes all three rounds (0: none)")
     locks(pr)
     pc = sub.add_parser("pair-calibrate", help="rounds of one build against itself: the band of each figure")
     pc.add_argument("--bin", required=True)

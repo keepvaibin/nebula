@@ -22,8 +22,10 @@ from unittest import mock
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "plan"))
 import gate  # noqa: E402
 import gate_line_test as line  # noqa: E402
+import live as lv  # noqa: E402
 import long_results  # noqa: E402
 
 QUEUE_HEAD = "time\tbranch\tagent\tstate\tcommit\trun folder\tnote\talso\n"
@@ -116,6 +118,38 @@ class Nightly(unittest.TestCase):
     def test_a_drift_under_a_third_of_a_millisecond_opens_nothing(self):
         g, w, calls, _ = self.play({"pair": {"rise_ms": {"d3d11.cpu_work_ms": 0.29}}})
         self.assertEqual(self.row(g)["state"], "pass", self.row(g)["detail"])
+
+    def test_its_repair_is_given_before_every_step_and_every_other_repair(self):
+        rows = [{"id": "R-001", "state": "open", "kind": "fail", "check": "soak"},
+                {"id": "R-002", "state": "open", "kind": "worse", "check": "speed/anchor"}]
+        self.assertEqual(lv.repair_given_first(rows)["id"], "R-002")
+        self.assertEqual([r["id"] for r in lv.repair_order(rows)], ["R-002", "R-001"])
+        rows[1]["state"] = "started"
+        self.assertEqual(lv.repair_given_first(rows)["id"], "R-001")
+        rows = [{"id": "R-003", "state": "open", "kind": "worse", "check": "measure/step/tablet"}]
+        self.assertIsNone(lv.repair_given_first(rows), "another worse repair never comes first")
+
+    def test_its_repair_names_the_days_landings_to_bisect(self):
+        moves = [{"time": "2026-11-30T%02d:00:00" % h, "commit": c * 40, "branches": ["native/G%d.1" % h]}
+                 for h, c in ((3, "a"), (9, "b"), (11, "c"))]
+        rows = [{"started": "2026-11-30T01:00:00", "level": "long", "only": "-", "commit": "a" * 40,
+                 "checks": "speed/anchor=pass/900"}]
+        found = long_results.candidates("c" * 40, "2026-11-30T12:00:00", "speed/anchor", rows, moves)
+        text = long_results.bisect_text(found, lambda m: long_results.work_of(m["branches"], lambda b: ("step", b[7:])))
+        self.assertEqual(text, "Bisect these landings since the last long run that passed it, oldest first: bbbbbbbbb (step G9.1); "
+                               "ccccccccc (step G11.1).")
+        self.assertIn("the record names none", long_results.bisect_text(([], "no earlier long run"), None))
+
+    def test_a_load_far_over_the_anchor_is_worse_and_a_load_not_read_is_owed(self):
+        g, w, calls, _ = self.play({"pair": {"loads": {"vulkan": {"value": 716, "median": 316, "rise_ms": 400}}}})
+        row = self.row(g)
+        self.assertEqual(row["state"], "worse", row["detail"])
+        self.assertIn("vulkan.loads drifted +400 ms over the anchor", row["detail"])
+        self.assertEqual(long_results.classify(row), "worse")
+        g, w, calls, _ = self.play({"pair": {"loads": {"vulkan": {"value": 366, "median": 316, "rise_ms": 50}}}})
+        self.assertEqual(self.row(g)["state"], "pass", self.row(g)["detail"])
+        g, w, calls, _ = self.play({"pair": {"loads": {"d3d11": None}}})
+        self.assertEqual(self.row(g)["state"], "owed", self.row(g)["detail"])
 
     def test_no_anchor_is_owed(self):
         g, w, calls, _ = self.play(setup=lambda w, q: (w.speed / "anchor.txt").unlink())

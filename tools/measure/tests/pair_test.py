@@ -58,7 +58,7 @@ PACE = "[pace] seconds=10 steps=600 pictures=1200 refresh_ms=8.333 missed=0 step
 
 
 def plant(folder, cpu_us=3000.0, render_ms=2.0, gpu_ms=1.0, gap_ms=10.0, mem_mb=300, windows=11, short=False, no_presents=False,
-          game_us=None, render_us=None, whole_us=None, work=True):
+          game_us=None, render_us=None, whole_us=None, work=True, loads=()):
     """One side's run folder under `folder` (runs/measure-pair/<renderer>/ is added by the caller's path). cpu_us is the frame
     threads' work per step, split 70 / 30 between the game and the render thread unless game_us and render_us say; whole_us is the
     whole process's figure (the work and the waiting: cpu_us + 500 unless given); work=False: a game that writes no work fields."""
@@ -70,8 +70,13 @@ def plant(folder, cpu_us=3000.0, render_ms=2.0, gpu_ms=1.0, gap_ms=10.0, mem_mb=
     if work and cpu_us is not None:
         extra += " cpu_work_us_per_step=%.1f cpu_game_us_per_step=%.1f cpu_render_us_per_step=%.1f" % (
             game_us + render_us, game_us, render_us)
+    # `loads`: (length ms, work ms) of each scene load, laid after the pair's span, one step of that work inside it. The log's
+    # seconds are the timeline's: the harness's line stands at 0.100 s, frame 10's marker at 100 ms.
+    scenes = "".join("[%9.3f] game: scene: [initialize Scene: Game]\n[%9.3f] game: scene: [scene ready]\n" % (
+        101.0 + 10.0 * i, 101.0 + 10.0 * i + length / 1000.0) for i, (length, _worked) in enumerate(loads))
     (folder / "run.log").write_text('[gpu] adapter="Card A" vram-mb=1\n[Renderer] internal resolution 1280x720 -> 3840x2160\n'
-                                    "harness: frame 0 is game frame 10\n" + (PACE % extra) * windows, encoding="utf-8")
+                                    + scenes + "[    0.100] extension: harness: frame 0 is game frame 10\n"
+                                    + (PACE % extra) * windows, encoding="utf-8")
     (folder / "test.json").write_text(json.dumps({"name": "measure-pair", "stage": {"name": "HoneyBeeKingdomGalaxy", "scenario": 1}}),
                                       encoding="utf-8")
     (folder / "facts.jsonl").write_text("".join(json.dumps({"key": "process.memory", "value": {"seconds": s, "bytes": mem_mb << 20}}) + "\n"
@@ -79,6 +84,9 @@ def plant(folder, cpu_us=3000.0, render_ms=2.0, gpu_ms=1.0, gap_ms=10.0, mem_mb=
     records = stage_timeline(render_ms, gpu_ms, gap_ms, frames=3000 if short else 5700)
     if no_presents:
         records = [r for r in records if r[1] not in (m.PRESENT_END, m.GPU_BEGIN, m.GPU_END)]
+    for i, (_length, worked) in enumerate(loads):
+        began = 101000 + 10000 * i + 1
+        records += [(began, m.WAIT_END, 0, 0), (began + worked, m.WAIT_BEGIN, 0, 0)]
     timeline(folder / "timeline.bin", records)
 
 
@@ -346,11 +354,113 @@ check(code == 0 and result["runs"]["d3d12"]["rounds"] == 1 and len(fake.starts) 
       "the landing's pair with nothing past its band is one round, as before: %s" % fake.starts)
 line = next(r for r in band.read_cells(folder / "pending.tsv", m.PENDING_COLUMNS) if r["figure"] == "cpu_game_ms")
 check("median" not in line["line"], "one round's line names no median: %s" % line["line"])
-# Memory is no time of a step: it keeps "worse in all three rounds" and has no floor.
-for rounds_of, want in (((True, False, True), "ok"), ((True, True, False), "ok"), ((True, True, True), "worse")):
+# The memory is judged by the median of the rounds (the planner's order of 11-30) and has no floor.
+for rounds_of, want in (((True, False, True), "worse"), ((True, True, False), "worse"), ((True, False, False), "ok"),
+                        ((True, True, True), "worse")):
     code, said, fake, result, out, folder = pc(lambda side, r, n, a: {"mem_mb": 340} if side == "cand" and rounds_of[n - 1] else {}, BANDS)
     check(result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == want and (code == 1) == (want == "worse"),
-          "the landing's pair: memory keeps its rule %s: %s %s" % (rounds_of, code, result["runs"]["d3d12"]["figures"]["memory_mb"]))
+          "the landing's pair: memory by the median %s: %s %s" % (rounds_of, code, result["runs"]["d3d12"]["figures"]["memory_mb"]))
+
+# ---- The ceiling of the memory's rise (the planner's order of 11-30: a planted +60 MB is refused by the step pair) ----------
+# This PC's Direct3D 12 band, 6.28 %, at a base of 960 MB: +60 MB is inside it.
+MEMORY_BANDS = dict(PC_BANDS, memory_mb=0.0628)
+
+
+def memory_by_round(*rises, base=960):
+    return lambda side, r, n, a: {"mem_mb": base + (rises[n - 1] if side == "cand" else 0)}
+
+
+def step_pair(script, bands=MEMORY_BANDS, **more):
+    return go(script, bands={"d3d12": bands}, verdict="median-times", floor_ms=0.1, **more)
+
+
+code, said, fake, result, out, folder = step_pair(memory_by_round(60, 60, 60))
+check(code == 0, "without the ceiling the band lets a planted +60 MB through: %s" % result["runs"]["d3d12"]["figures"]["memory_mb"])
+code, said, fake, result, out, folder = step_pair(memory_by_round(60, 60, 60), memory_rise_mb=48)
+figure_ = result["runs"]["d3d12"]["figures"]["memory_mb"]
+check(code == 1 and figure_["verdict"] == "worse" and result["runs"]["d3d12"]["rounds"] == 3 and abs(figure_["rise_mb"] - 60) < 1e-9,
+      "a planted +60 MB is refused by the step pair: %s %s" % (code, figure_))
+line = next(r["line"] for r in band.read_cells(folder / "pending.tsv", m.PENDING_COLUMNS) if r["figure"] == "memory_mb")
+check("memory_mb worse: base 960.000, candidate 1020.000" in line and
+      "+60.0 MB where more than 48 MB is refused whatever the band; the band is 6.3%)" in line, "the line says the rise and the ceiling: %s" % line)
+for rises, want, made in (((40, 40, 40), "ok", 3), ((48, 48, 48), "ok", 3), ((49, 49, 49), "worse", 3), ((30, 70, 70), "worse", 3),
+                          ((60, 10, 10), "ok", 3), ((60, 10, 55), "worse", 3), ((24, 90, 90), "ok", 1), ((0, 90, 90), "ok", 1)):
+    code, said, fake, result, out, folder = step_pair(memory_by_round(*rises), memory_rise_mb=48)
+    figure_ = result["runs"]["d3d12"]["figures"]["memory_mb"]
+    check((figure_["verdict"], result["runs"]["d3d12"]["rounds"], code) == (want, made, 1 if want == "worse" else 0),
+          "the ceiling, rounds %s: %s after %d: %s %s %s" % (rises, want, made, code, result["runs"]["d3d12"]["rounds"], figure_))
+code, said, fake, result, out, folder = step_pair(memory_by_round(60, 60, 60), bands={"cpu_game_ms": 0.03}, memory_rise_mb=48)
+check(code == 1 and result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == "worse",
+      "the ceiling holds where the memory has no band: %s" % result["runs"]["d3d12"]["figures"]["memory_mb"])
+# ---- The loads' own work over the route (the planner's orders of 11-30), judged by the long run against the anchor ----------
+sys.path.insert(0, str(HERE.parent / "gate"))
+import gate  # noqa: E402
+import long_results  # noqa: E402
+
+
+def loads_pair(base_loads, cand_loads, renderer="d3d12"):
+    """`base_loads`, `cand_loads`: for each round that side's loads, (length ms, work ms) each."""
+    code_, said_, fake_, result_, out_, folder_ = go(
+        lambda side, r, n, a: {"loads": base_loads[n - 1] if side == "base" else cand_loads[n - 1]},
+        bands={"d3d12": ANCHOR_BANDS}, verdict="median", floor_ms=0.1)
+    return code_, result_["runs"]["d3d12"], gate.anchor_loads(folder_ / "work", "d3d12")
+
+
+def whole(ms):
+    """A side's loads for three rounds: one load that is work all but its first millisecond."""
+    return [((ms + 1, ms),)] * 3
+
+
+two = ("[    1.000] game: scene: [initialize Scene: Boot]\n[    1.100] game: scene: [scene ready]\n"
+       "[    2.000] game: scene: [destroy Scene: Game]\n[    2.000] game: scene: [initialize Scene: Game]\n"
+       "[    2.300] game: scene: [scene ready]\n[    9.000] game: scene: [initialize Scene: Game]\n")
+check(m.load_ms("[    1.126] game: scene: [initialize Scene: Game]\n[    1.442] game: scene: [scene ready]\n") == 316.0,
+      "one load of 316 ms, as the game's lines say it")
+check(m.load_ms(two) == 400.0, "loads are added; one that did not end is not counted")
+check(m.load_ms("boot: first game frame at 262 ms\n") is None, "no scene line: no load time, never 0")
+# The work: only the parts of the steps that lie inside a load, the log's seconds laid on the timeline by the harness's line.
+work_file = pathlib.Path(tempfile.mkdtemp()) / "timeline.bin"
+timeline(work_file, [(500, m.GAME_FRAME, 7, 0),                              # the harness's line: 1.000 s
+                     (590, m.WAIT_END, 0, 0), (610, m.WAIT_BEGIN, 0, 0),     # 1.090 to 1.110 s: 10 ms inside the first load
+                     (1600, m.WAIT_END, 0, 0), (1604, m.WAIT_BEGIN, 0, 0),   # 2.100 s: 4 ms inside the second
+                     (1616, m.WAIT_END, 0, 0), (1619, m.WAIT_BEGIN, 0, 0),   # 2.116 s: 3 ms inside it
+                     (1900, m.WAIT_END, 0, 0), (1950, m.WAIT_BEGIN, 0, 0)])  # 2.400 s: after it
+lined = "[    1.000] extension: harness: frame 0 is game frame 7\n" + two
+check(m.load_work_ms(work_file, lined) == 17.0, "17 ms of work in 400 ms of loads: %s" % m.load_work_ms(work_file, lined))
+check(m.load_work_ms(work_file, two) is None, "no harness line: the work cannot be placed, never 0")
+check(m.load_work_ms(work_file, lined.replace("game frame 7", "game frame 9")) is None, "no marker of that frame: never 0")
+code_, run_, rows_ = loads_pair(whole(15), whole(415))
+check(code_ == 0 and run_["loads"]["median"] == 15 and run_["loads"]["value"] == 415 and abs(run_["loads"]["rise_ms"] - 400) < 1e-6
+      and run_["loads"]["wall"] == [16, 416], "the pair holds the loads' work and judges none of it: %s %s" % (code_, run_.get("loads")))
+check(rows_ == [("worse", "d3d12.loads drifted +400 ms over the anchor (15 to 415 ms of the game thread's work in the loads over the "
+                 "route), more than 250 ms and 25 %; with the steps waited they took 16 to 416 ms, shown only")],
+      "a planted +400 ms of work opens the row: %s" % rows_)
+check(long_results.classify({"state": "worse", "check": "speed/anchor", "detail": rows_[0][1] if rows_ else ""}) == "worse",
+      "which the long run's results open a repair for")
+# The steps waited are shown and judge nothing: S0.2.1's load takes 316 ms where 49 ms stood, with the same 15 ms of work.
+check(loads_pair([((49, 15),)] * 3, [((2316, 15),)] * 3)[2] == [], "a longer load of the same work: nothing")
+check(loads_pair(whole(316), whole(366))[2] == [], "+50 ms does not")
+check(loads_pair(whole(316), whole(560))[2] == [], "+244 ms, 77 %: under 250 ms, nothing")
+check(loads_pair(whole(2000), whole(2400))[2] == [], "+400 ms on 2000 ms, 20 %: under 25 %, nothing")
+check(loads_pair([((1001, 1000), (1001, 1000))] * 3, [((1301, 1300), (1301, 1300))] * 3)[2] != [],
+      "two loads a run are added: +600 ms of 2000, 30 %")
+check(loads_pair(whole(15), [((716, 715),), ((16, 15),), ((16, 15),)])[2] == [], "one slow round of three does not: the median")
+check(loads_pair(whole(15), [((716, 715),), ((716, 715),), ((16, 15),)])[2] != [], "two of three do")
+code_, run_, rows_ = loads_pair([()] * 3, whole(715))
+check(run_["loads"] is None and rows_ and rows_[0][0] == "owed" and "not judged" in rows_[0][1],
+      "no load on a side is said, never a pass: %s" % rows_)
+
+seen_memory = []
+with contextlib.redirect_stdout(io.StringIO()):
+    real_locked = m.pair_locked
+    try:
+        m.pair_locked = lambda a, label, body: seen_memory.append(a.memory_rise_mb) or 0
+        m.main(["pair", "--base", "B", "--cand", "C", "--work", "W", "--memory-rise-mb", "48"])
+    except SystemExit:
+        pass  # refused by the command line: the check below says so
+    finally:
+        m.pair_locked = real_locked
+check(seen_memory == [48.0], "the command line takes the ceiling: %s" % seen_memory)
 
 
 # So do the late pictures (a count): worse only in all three rounds.

@@ -78,7 +78,7 @@ class Suites(unittest.TestCase):
                 "pictures/tablet", "pictures/declared"}
         self.assertTrue(must <= got, sorted(must - got))
 
-    def landed(self, paths):
+    def landed(self, paths, asked="pace/tablet,@section"):
         said, calls = [], []
         runner = landing.Landing.__new__(landing.Landing)
         t = pathlib.Path(tempfile.mkdtemp())
@@ -88,7 +88,7 @@ class Suites(unittest.TestCase):
                 calls.append((groups_text, also))
                 return landing.Result("not-judged", [], [], t, why="a stand-in")
         runner.__dict__.update(tree=t, source=None, main_ref="origin/main", say=said.append, checker=Checker(), table=TABLE,
-                               precheck=None, runs=0, last={}, alsos={"b": "pace/tablet,@section"},
+                               precheck=None, runs=0, last={}, alsos={"b": asked},
                                repo=types.SimpleNamespace(git="git"), faults=None,
                                queue=types.SimpleNamespace(row=lambda b: None, requeue=lambda *a: None, finish=lambda *a, **k: None))
         prep = landing.Prepared()
@@ -107,6 +107,21 @@ class Suites(unittest.TestCase):
         self.assertEqual(also, TABLET)
         self.assertIn("section", groups)
         self.assertFalse(any("left out" in l or "no full picture tour" in l for l in said), said)
+
+
+    def test_no_landing_plays_the_speed_anchor_and_it_says_so(self):
+        # The planner's order of 11-30: speed/anchor is the long run's, every night; a step's extra check that names it is left out.
+        for asked, kept in (("speed/anchor,@section", ""), ("speed/anchor", ""), ("speed/anchor,soak,@section", "soak"),
+                            ("speed/anchor,pace/tablet", TABLET)):
+            groups, also, said = self.landed(RENDER, asked)
+            self.assertEqual(also, kept, asked)
+            self.assertTrue(any(l.startswith("gate.py: speed/anchor left out: no landing plays it") for l in said), said)
+        self.assertFalse(any("speed/anchor" in l for l in self.landed(RENDER)[2]), "nothing is said where it was not asked")
+        args = gate.parser().parse_args(["--main", "--tablet", "T"])
+        self.assertEqual(gate.landing_level(scope.step_plan(plan(DOCS)), []), gate.LAND_LEVEL,
+                         "without it a landing asked for nothing else keeps its own level")
+        self.assertEqual(gate.also_problem(args, ["speed/anchor"], *gate.read_lists()[:2]), "",
+                         "the name stays known: a step's extra check and a plant run may give it")
 
 
 class Night(unittest.TestCase):
