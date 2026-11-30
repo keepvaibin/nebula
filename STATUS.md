@@ -188,7 +188,7 @@ Nothing is blocked.
 | M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
 | M-046 | closed | - | speed/anchor: median of three rounds with a 0.1 ms floor, played by the long run, 0.3 ms drift opens a fix row (after M-033) | 0 | 64 | 562cd89b8 |
 | M-047 | closed | - | plan.py start moves nothing when the branch holds main and not the entry's commit | 0 | 14 | 23461fedb |
-| M-048 | open | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 17 | - |
+| M-048 | closed | - | measure/step/pc and measure/step/tablet: a time of a step or a picture fails only on the median of the rounds and by more than 0.1 ms | 0 | 18 | 9227bb11a |
 
 ## Decisions (273)
 
