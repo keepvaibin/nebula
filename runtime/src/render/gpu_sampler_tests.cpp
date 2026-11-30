@@ -494,6 +494,44 @@ int main() {
                              !untold.goes(idle_clock() - 10u),
                          "not told: a sweep a second of the game, any slot unused for kIdleSteps");
     }
+    {
+        // A spare (kSpareTargetSlot: a slot whose texture the game freed at a scene's end) is kept for the scene after, whose
+        // passes take it at their hand-back, and goes once kIdleSteps game steps of play go by with no key taking it, in play
+        // too; a keyed slot still goes only at a wipe (TargetSweep::goes(key, used, swept), P-375).
+        std::uint64_t step = 50000u;
+        std::unordered_map<std::uint64_t, std::uint64_t> slots;  // key -> idle_clock() when its pass last ran (a spare: made)
+        TargetSweep sweep;
+        const auto frames = [&](int covered, unsigned count, std::initializer_list<std::uint64_t> used) {
+            for (unsigned i = 0u; i < count; ++i) {
+                advance_idle_clock(++step);
+                for (const std::uint64_t key : used) {
+                    slots[key] = idle_clock();
+                }
+                const bool swept = sweep.due(covered);
+                for (auto it = slots.begin(); it != slots.end();) {
+                    it = sweep.goes(it->first, it->second, swept) ? slots.erase(it) : std::next(it);
+                }
+            }
+        };
+        const auto spare = [&](std::uint64_t key, std::uint64_t serial) {  // free_target at the scene's end
+            slots.erase(key);
+            slots[kSpareTargetSlot | serial] = idle_clock();
+        };
+        frames(0, 700u, {1u, 2u, 3u});
+        frames(1, 20u, {});  // the load's wipe covers the screen; the scene ends under it
+        spare(1u, 1u);
+        spare(2u, 2u);
+        frames(0, 110u, {3u});  // the next scene's hand-back, about 1.8 s in: its pass of key 5 takes spare 1
+        const bool kept_for_the_hand_back = slots.count(kSpareTargetSlot | 1u) == 1u && slots.count(kSpareTargetSlot | 2u) == 1u;
+        slots.erase(kSpareTargetSlot | 1u);
+        slots[5u] = idle_clock();
+        frames(0, static_cast<unsigned>(kIdleSteps) - 120u, {3u});
+        passed &= expect(kept_for_the_hand_back && slots.count(kSpareTargetSlot | 2u) == 1u && slots.count(5u) == 1u,
+                         "spares wait for the next scene's hand-back and kIdleSteps of its play");
+        frames(0, 20u, {3u});  // kIdleSteps of play since spare 2 was made and no key took it; key 5 unused since its pass
+        passed &= expect(slots.count(kSpareTargetSlot | 2u) == 0u && slots.count(5u) == 1u && slots.count(3u) == 1u,
+                         "a spare no key took goes in play after kIdleSteps; keyed slots stay until a wipe");
+    }
     if (passed) { std::cout << "Sampler tests passed\n"; }
     return passed ? 0 : 1;
 }

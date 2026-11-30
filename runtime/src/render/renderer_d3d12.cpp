@@ -2986,8 +2986,8 @@ void RendererD3D12::free_target(std::uint32_t id, TextureStore& textures) {
         }
     }
     // A target pass's set for this texture: ids are not used again, so no pass draws into it under this key after this. It
-    // waits as a spare for the next scene's target of its size (kSpareTargetSlot, idle_clock.h); the sweep frees it after
-    // a scene without one.
+    // waits as a spare for the next scene's target of its size (kSpareTargetSlot, idle_clock.h); the sweep frees it once
+    // kIdleSteps of play go by with no key taking it.
     spare_target_slots(target_slots_, [&](std::uint64_t key) {
         return static_cast<std::uint32_t>(key) == id && !(target_pass_active_ && key == target_key_);
     }, spare_target_serial_);
@@ -3964,10 +3964,9 @@ void RendererD3D12::begin_frame() {
     game_bloom_.trim_idle(frame_index_, kFramesInFlight);
     ambient_occlusion_.trim_idle(frame_index_, kFramesInFlight);
     trim_idle_effect_targets();
-    // As a load's wipe covers the screen, never in play (TargetSweep).
-    if (target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed))) {
-        sweep_target_slots();
-    }
+    // Keyed slots as a load's wipe covers the screen, never in play; a spare no key took in kIdleSteps of play, in play too
+    // (TargetSweep).
+    sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
 
     // draw.post: a program reading motion registers only while a temporal upscaler makes it.
     set_mod_post_motion(temporal_ != nullptr && temporal_mode());
@@ -5504,6 +5503,11 @@ bool RendererD3D12::begin_target_pass(std::uint64_t key, std::uint32_t width, st
         }
         slot.width = width;
         slot.height = height;
+        if (::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {  // where target sets are made: under a load's wipe or in play
+            std::fprintf(stderr, "[target-slots] set made %ux%u %s, %llu game steps after the wipe, %zu slots\n", width, height,
+                         target_sweep_.covered() ? "under the wipe" : "uncovered",
+                         static_cast<unsigned long long>(target_sweep_.steps_since_wipe()), target_slots_.size());
+        }
     } else {
         // Sampled since its last pass: drawn into again.
         BarriersD3D12 uses{command_list_.Get()};
@@ -5550,17 +5554,23 @@ void RendererD3D12::retire_target_slot(TargetSlot& slot) {
 }
 
 // The keys target_sweep_ lets go give back their render resources (their pictures stay).
-void RendererD3D12::sweep_target_slots() {
+void RendererD3D12::sweep_target_slots(bool swept) {
     if (target_slots_.empty()) {
         return;
     }
+    unsigned released = 0u;
     for (auto it = target_slots_.begin(); it != target_slots_.end();) {
-        if (target_sweep_.goes(it->second.used) && !(target_pass_active_ && it->first == target_key_)) {
+        if (target_sweep_.goes(it->first, it->second.used, swept) && !(target_pass_active_ && it->first == target_key_)) {
             retire_target_slot(it->second);
             it = target_slots_.erase(it);
+            ++released;
         } else {
             ++it;
         }
+    }
+    if (released != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {
+        std::fprintf(stderr, "[target-slots] %u sets released %s, %zu left\n", released, swept ? "at the wipe" : "in play",
+                     target_slots_.size());
     }
 }
 

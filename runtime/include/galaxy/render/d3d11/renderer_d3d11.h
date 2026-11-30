@@ -563,10 +563,10 @@ private:
     FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with frame_extent_
     std::unordered_map<std::uint64_t, Picture> pictures_;
     std::unordered_map<std::uint64_t, TargetSlot> target_slots_;
-    TargetSweep target_sweep_;  // begin_frame's sweep: at a load's wipe, never in play (idle_clock.h)
+    TargetSweep target_sweep_;  // begin_frame's sweep: keyed slots at a load's wipe, spares after kIdleSteps (idle_clock.h)
     std::uint64_t spare_target_serial_ = 0u;  // spare slots' keys (kSpareTargetSlot, idle_clock.h)
     void retire_target_slot(TargetSlot& slot);
-    void sweep_target_slots();
+    void sweep_target_slots(bool swept);  // once a frame: the slots target_sweep_ lets go (`swept`: its due() said so)
     std::uint64_t target_key_ = 0;
     SceneSet target_scene_;
     FrameMap target_scene_map_{};
