@@ -1,14 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 12:39. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 13:27. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 64 of 170 (38%).
+Steps landed: 65 of 170 (38%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
 - R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
-- G7.5b Landing 5b: the message API on runs; version 1 and the in-text format deleted (agent 2)
 
 ## Packages
 
@@ -35,7 +34,7 @@ In work now:
 | R8 | 0 | 6 |
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
-| G7 | 6 | 7 |
+| G7 | 7 | 7 |
 | G8 | 0 | 4 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
@@ -44,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 13:27 | G7.5b | Landing 5b: the message API on runs; version 1 and the in-text format deleted | 8a4cedcdb | 97fdf7e0b |
 | 2026-11-30 10:44 | G6.5 | Streams read ahead; a stream's end by the step clock (P-225, P-226) | a91887afe | f20cdceca |
 | 2026-11-30 05:07 | G7.5 | Landing 5a: P-237's last parts, the shared helpers bounded and checked | 1d5e43ba4 | 922fa425f |
 | 2026-11-30 05:07 | G6.4 | Checked sound data and handles (P-224, P-227, P-228) | 2757921f8 | be8987071 |
@@ -53,7 +53,6 @@ In work now:
 | 2026-11-29 20:17 | G10.14c | The display reports on every device: present timing judged, display timing or none where it fails | 2d168dcbb | cb9f71cd2 |
 | 2026-11-29 20:17 | G10.13 | A load's end: the step clock held until the scene's pictures show, a still picture's misses counted apart | f4aa48f95 | 47649157a |
 | 2026-11-29 20:17 | G10.14 | The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load | 43e33ed6d | 34e29eb8a |
-| 2026-11-29 17:39 | G10.12 | 120 Hz on Android: the game and the touch controls in one layer, fewer jumps | ea01c0331 | da9f85af3 |
 
 ## Repairs
 
