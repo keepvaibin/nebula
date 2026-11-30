@@ -15,8 +15,8 @@ tour runs on that disc's game.pak, whose data (text, layouts, fonts) is its own.
 With a window size, every stop plays in a window of that size: the game runs the actors the picture shows (its
 clipping follows the picture's shape), so the PC's steps can match a device's only at the device's screen size.
 
-With paths (the harness's "paths", FRAME-MODEL 2.7.4), every stop carries it: "both" keeps each picture also as drawn by
-the old and by the new path of the switched steps (the gate's paths/<renderer>, tools/gate/both_paths.py).
+With paths (the harness's "paths", FRAME-MODEL 2.7.4), every stop carries it, the plan otherwise the same: "new <groups>"
+is the gate's second run of the stops, whose pictures paths/<renderer> holds to the normal run's (tools/gate/both_paths.py).
 
     python -X utf8 -I tools/gate/gate_tour.py OUT [--disc DISC] [STAGE SCENARIO ...]
 """

@@ -281,14 +281,16 @@ class Groups(unittest.TestCase):
         known, planned, _ = gate.read_lists()
         args = gate.parser().parse_args(["--main", "--tablet", "T"])
         args.mode = "main"      # the main level registers every name a landing's level does, and the other discs' tours
-        args.paths_both = True  # and a change of switched code its paths/* (R3.2a)
+        args.paths_new = True   # and a change of switched code its paths/* (R3.2a)
         self.dry = gate.run_checks(args, known, planned, dry=True)
         self.needs = self.dry.needs
 
     def test_paths_only_for_switched_code(self):
-        """R3.2a: paths/<renderer> (the 12 stops with `paths both`) is in a run only when a changed file is switched code."""
+        """R3.2a: paths/<renderer> (the 12 stops again with `paths new`) is in a run only when a changed file is switched code;
+        it brings the normal tour of its renderer, whose pictures it is held to."""
         chosen = scope.select(self.needs, ["paths"])
-        self.assertEqual(chosen, {"paths/d3d12", "paths/vulkan", "paths/d3d11", "build/windows", "data/RMGE01"})
+        self.assertEqual(chosen, {"paths/d3d12", "paths/vulkan", "paths/d3d11", "tour/d3d12", "tour/vulkan", "tour/d3d11",
+                                  "build/windows", "data/RMGE01"})
         known, planned, _ = gate.read_lists()
         args = gate.parser().parse_args(["--main", "--tablet", "T"])
         args.mode = "main"

@@ -372,6 +372,9 @@ class Gate:
         self.selected = selected
         self.cases = {}
         self.picture_jobs = []
+        # Set when a renderer's lane has ended its tour (paths_check waits for it): {renderer: threading.Event}.
+        self.tour_over = {r: threading.Event() for r in RENDERERS}
+        self.tours = {}
         self.picture_calls = []
         self.partial = set()          # (label, renderer) of the tours that play only the stops a declaration names: no picture of theirs is missing
         self.new_pictures = []
@@ -4416,19 +4419,23 @@ def paths_groups(args):
 
 
 def paths_check(g, renderer, tour):
-    """paths/<renderer> (FRAME-MODEL 2.7.4, R3.2a; the card's paths/both, a check for each renderer so the three play side by
-    side): the 12 stops with `paths both`: every picture's two of the same game frame, by the old path and by the new path of
-    the groups (--paths-groups, else every switched group), equal (tools/gate/both_paths.py); the step hashes as recorded."""
+    """paths/<renderer> (FRAME-MODEL 2.7.4, R3.2a; a check for each renderer so the three play side by side): the 12 stops played
+    again with `paths new [groups]` (--paths-groups, else every switched group), each picture held stop by stop to the same gate
+    run's normal tour (tour/<renderer>, never a reference): equal within 1, the step hashes equal (tools/gate/both_paths.py); the
+    step hashes also as recorded. The judge waits for tour/<renderer> to end (its first run, or its second run alone in settle)."""
     groups = paths_groups(g.args) or "every switched group"
+    normal = HarnessSource(g, g.tours["tour"], renderer, "tour")
 
     def judge(source, work, results):
-        return judged.hash_results(work, both_paths.pair_results(work, source.suite_dir, renderer, results, groups))
+        g.tour_over[renderer].wait()
+        held = both_paths.held_results(work, source.suite_dir, normal.first_work(), normal.suite_dir, renderer, results, groups)
+        return judged.hash_results(work, held)
     return harness(g, tour, renderer, "paths", judge=judge)
 
 
 def paths_lane(g, r, tour):
     def lane():
-        g.check("paths/%s" % r, paths_check(g, r, tour), DATA)
+        g.check("paths/%s" % r, paths_check(g, r, tour), DATA + ("tour/%s" % r,))
     return lane
 
 
@@ -5293,8 +5300,11 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             [self_lane(g, harness)] if split_self else [])
         for r in renderers:
             def renderer_lane(r=r):
-                engine_lane(g, r)()
-                tour_lane(g, tours["tour"], "tour", r)()
+                try:
+                    engine_lane(g, r)()
+                    tour_lane(g, tours["tour"], "tour", r)()
+                finally:
+                    g.tour_over[r].set()     # paths/<r> holds its pictures to this tour's (paths_check)
             lanes.append(renderer_lane)
         for disc in REGION_DISCS if level != LAND_LEVEL else ():
             def region_lane(disc=disc):
@@ -5320,9 +5330,11 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             # The debug layers' messages (T12): one lane for each renderer, beside the others in a landing, a part of its own in the long run.
             vtour = validate_tour(g, tours)
             lanes += [validate_lane(g, r, vtour) for r in RENDERERS]
-        if level != "quick" and getattr(args, "paths_both", False):
-            # Both paths of the switched steps (R3.2a): only for a change of switched code (scope.SWITCHED_CODE).
-            ptour = gate_tour.write(g.work / "tour-paths", QUICK_STOPS, paths=("both " + paths_groups(args)).strip())
+        if level != "quick" and getattr(args, "paths_new", False):
+            # The switched steps' new path (R3.2a): only for a change of switched code (scope.SWITCHED_CODE). The 12 stops again, the plan
+            # the same but the paths line, held to the normal tour's pictures of this run.
+            g.tours = tours
+            ptour = gate_tour.write(g.work / "tour-paths", QUICK_STOPS, paths=("new " + paths_groups(args)).strip())
             step_hash.with_hash(ptour.parent)
             lanes += [paths_lane(g, r, ptour) for r in RENDERERS]
         if level in MEASURE_LEVELS and any(getattr(l, "part", "") == "tablet" for l in lanes):
@@ -5441,7 +5453,7 @@ def landing_selection(args, plan, also, known, planned):
     dry = run_checks(args, known, planned, dry=True)
     shutil.rmtree(dry.work, ignore_errors=True)
     selected = scope.select(dry.needs, plan.groups)
-    if getattr(args, "paths_both", False):
+    if getattr(args, "paths_new", False):
         selected |= select(dry.needs, ["paths/*"])
     if getattr(args, "leave_regions", False):
         theirs = [p % d for d in REGION_DISCS for p in ("tour-%s/*", "pictures/tour-%s/*")]
@@ -5669,11 +5681,11 @@ def run_main(argv, left):
             else:
                 groups, full = scope.groups_from_text(args.scope)
                 plan = scope.Plan(groups, full, [], {})
-            # Both paths of the switched steps (R3.2a): a change of switched code, or the group asked for by name.
-            args.paths_both = ("paths" in plan.groups) if args.scope != "auto" else scope.touches(paths, scope.SWITCHED_CODE)
-            if args.paths_both:
-                print("gate.py: switched code changed: the 12 stops on the three renderers are also played with `paths both` "
-                      "(paths/*: each picture by the old and by the new path equal, the replays identical)", flush=True)
+            # The switched steps' new path (R3.2a): a change of switched code, or the group asked for by name.
+            args.paths_new = ("paths" in plan.groups) if args.scope != "auto" else scope.touches(paths, scope.SWITCHED_CODE)
+            if args.paths_new:
+                print("gate.py: switched code changed: the 12 stops on the three renderers are played again with `paths new` "
+                      "(paths/*: each picture equal to the normal tour's of this run, the step hashes equal)", flush=True)
         except scope.ScopeError as error:
             return refuse("tools/gate/scope.tsv or --scope is wrong:\n  " + "\n  ".join(error.problems))
         print("gate.py: scope: " + "; ".join(scope.describe(plan)), flush=True)
