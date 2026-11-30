@@ -423,6 +423,7 @@ private:
         std::uint32_t first = NEBULA_NONE32;
     };
     std::vector<SlotEntry> slots_;
+    std::uint32_t slot_stamp_ = 0u;  // one for each pairing: a slot whose entry has another is empty
     std::vector<std::uint32_t> next_in_slot_;
     std::vector<std::uint8_t> used_;
     std::vector<std::uint32_t> next_item_;
