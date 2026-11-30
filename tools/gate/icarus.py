@@ -14,9 +14,12 @@ What a run there says:
   anything else        (Icarus away, busy, the lock held, a step the machine could not run, no end within the limit, a fault of this
                        lane) one line says it and the landing is judged by the main gate alone. The lane never blocks it.
 
-A main gate that did not pass stops the run there. A main gate leaves out one check, harness/self, and only where a proof of the
-identical tree (git's tree hash, clean), filed by an earlier run, says it passed there: its row then reads
-`proved on Icarus: ...` (proved()). Every other check runs on this PC.
+A main gate that did not pass stops the run there. harness/self is the one check a main gate takes from Icarus (mend M-033, the
+owner's order of 11-29): where a verdict of the identical tree (git's tree hash, clean) is filed, a pass there is the check's pass
+(its row reads `proved on Icarus: ...`) and a fail there is the check's fail. When none is ready, the gate waits for the lane beside
+it, and asks Icarus for harness/self alone when that gave none (Lane.self_verdict: a busy Icarus is waited for up to BUSY_MINUTES).
+This PC runs the check only when Icarus gives no verdict (away, busy for too long, a machine or flaky result there), and never beside
+a pace measure (gate.harness_self). Every other check runs on this PC.
 
 The lane holds D:/NebulaWork/plan/icarus.lock (a folder with holder.txt), beside the gate's lock. It never takes gate.lock or
 tablet.lock, and plays no picture, tablet or pacing check. NEBULA_ICARUS=off switches it off.
@@ -60,10 +63,16 @@ TASK = "NebulaLane"
 OTHER_TASKS = ("NebulaRun",)                      # a run started there by hand: Icarus is busy
 LIMIT_MINUTES = 45.0                             # a cold build of everything took 30 minutes there (11-29)
 POLL_SECONDS = 60
+BUSY_MINUTES = 30.0                              # how long a main gate that needs harness/self's verdict waits for a busy Icarus
+NONE = "none"                                    # self_verdict: Icarus gave no verdict
 
 
 class NotJudged(Exception):
     """The run there says nothing of the change: Icarus is away or busy, or the machine or this lane failed."""
+
+
+class Busy(NotJudged):
+    """Icarus is there and runs something else (the lock, or a task there): it is free again later."""
 
 
 def host_of(args):
@@ -111,8 +120,32 @@ def proved(args, dirty, tree, check):
     row = proof["checks"].get(check) if proof else None
     if not isinstance(row, dict) or row.get("state") != PASS:
         return None
-    return "proved on Icarus: tree %s, %s in %.0f s there; logs %s" % (tree[:12], row.get("detail", ""), row.get("seconds", 0.0),
-                                                                    proof.get("run", ""))
+    return passed_line(tree, row, proof.get("run", ""))
+
+
+def passed_line(tree, row, run):
+    return "proved on Icarus: tree %s, %s in %.0f s there; logs %s" % (tree[:12], row.get("detail", ""), row.get("seconds", 0.0), run)
+
+
+def failed_line(tree, row, run):
+    return "failed on Icarus: tree %s: %s; logs %s" % (tree[:12], " ".join(str(row.get("detail", "")).split()), run)
+
+
+def failed(args, dirty, tree, check):
+    """What the main gate's row of `check` says when the filed verdict of this very tree is a fail there, else None. Read as proved()
+    reads. For a run that cannot ask Icarus again (no lane beside it): the check does not run here to overrule the fail."""
+    folder = getattr(args, "icarus_proofs", None)
+    if folder is None:
+        if not getattr(args, "move", False) or os.environ.get("NEBULA_SELF_TEST") == "1":
+            return None
+        folder = PROOFS
+    if not folder or dirty or check not in LEAVES_OUT:
+        return None
+    proof = load_proof(folder, tree)
+    row = proof["checks"].get(check) if proof else None
+    if not isinstance(row, dict) or row.get("state") != FAIL:
+        return None
+    return failed_line(tree, row, proof.get("run", ""))
 
 
 def steps_for(plan):
@@ -132,6 +165,9 @@ class Lane:
     def __init__(self, remote, root=ROOT, lock=LOCK, say=print, clock=time.time):
         self.remote, self.say, self.clock = remote, say, clock
         self.root, self.lock = pathlib.Path(root), pathlib.Path(lock)
+        # What the last run said, for self_verdict: the tree it ran, its steps' rows and its logs' folder; else why there is none.
+        self.ran, self.rows, self.folder = "", {}, ""
+        self.why, self.busy = "", False
 
     def precheck(self, repo_tree, tip, plan, names):
         """None: the main gate runs. A landing.Result of verdict fail: a step failed on Icarus."""
@@ -141,13 +177,59 @@ class Lane:
         try:
             outcome = self.prove(repo_tree, tip, steps, names)
         except NotJudged as why:
+            self.why, self.busy = str(why), isinstance(why, Busy)
             self.say("gate.py: Icarus: %s: nothing is proved there, the main gate runs every check" % why)
             return None
         except Exception as error:  # noqa: BLE001 - a fault of this lane never blocks a landing
-            self.say("gate.py: Icarus: the lane broke: %s: %s: nothing is proved there, the main gate runs every check" % (
-                type(error).__name__, error))
+            self.why = "the lane broke: %s: %s" % (type(error).__name__, error)
+            self.say("gate.py: Icarus: %s: nothing is proved there, the main gate runs every check" % self.why)
             return None
         return outcome
+
+    def verdict_of(self, tree):
+        """(PASS or FAIL, its line) for harness/self of `tree`, from this lane's own run of that tree or the proof filed for it, else
+        None. A fail of this lane's run counts at once; a pass only from the proof of a run that ended whole."""
+        row = self.rows.get(SELF_STEP) if self.ran == tree else None
+        if row and row.get("state") == FAIL:
+            return FAIL, failed_line(tree, row, self.folder)
+        proof = load_proof(self.root / "proofs", tree)
+        row = proof["checks"].get(SELF_STEP) if proof else None
+        if isinstance(row, dict) and row.get("state") == PASS:
+            return PASS, passed_line(tree, row, proof.get("run", ""))
+        if isinstance(row, dict) and row.get("state") == FAIL:
+            return FAIL, failed_line(tree, row, proof.get("run", ""))
+        return None
+
+    def self_verdict(self, repo_tree, tip, tree, names, stopped=lambda: False, busy_minutes=BUSY_MINUTES, sleep=time.sleep):
+        """harness/self's verdict on `tree` (the tree of commit `tip`), asked of Icarus when none is ready: (PASS, line), (FAIL, line),
+        or (NONE, why) when Icarus gives none. Called after precheck has ended. A busy Icarus is asked again every minute for
+        `busy_minutes`; one that gave no run before is asked once more; a run that gave harness/self another state (env, a flake,
+        no whole run) is not repeated."""
+        deadline, asked = self.clock() + 60.0 * busy_minutes, False
+        while True:
+            found = self.verdict_of(tree)
+            if found:
+                return found
+            row = self.rows.get(SELF_STEP) if self.ran == tree else None
+            if row:
+                return NONE, "harness/self there: %s, %s" % (row.get("state"), " ".join(str(row.get("detail", "")).split()))
+            if stopped():
+                return NONE, "the run was stopped"
+            if self.busy:
+                if self.clock() >= deadline:
+                    return NONE, "Icarus stayed busy for %g minutes: %s" % (busy_minutes, self.why)
+                sleep(POLL_SECONDS)
+            elif asked:
+                return NONE, self.why or "the run there gave no verdict of this tree"
+            else:
+                asked = True
+            try:
+                self.prove(repo_tree, tip, (SELF_STEP,), names)
+                self.why, self.busy = "", False
+            except NotJudged as why:
+                self.why, self.busy = str(why), isinstance(why, Busy)
+            except Exception as error:  # noqa: BLE001 - a fault of this lane is no verdict
+                self.why, self.busy = "the lane broke: %s: %s" % (type(error).__name__, error), False
 
     def prove(self, repo_tree, tip, steps, names):
         r = subprocess.run([landing.GIT, "-C", str(repo_tree), "rev-parse", "%s^{commit}" % tip, "%s^{tree}" % tip],
@@ -161,7 +243,7 @@ class Lane:
             return None
         lock = landing.FolderLock(self.lock)
         if not lock.try_take("icarus lane: %s %s" % (", ".join(names), commit[:9])):
-            raise NotJudged("busy: the lock %s is held: %s" % (self.lock, lock.holder()[0]))
+            raise Busy("busy: the lock %s is held: %s" % (self.lock, lock.holder()[0]))
         started = self.clock()
         try:
             folder = self.root / "runs" / ("%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"), commit[:9]))
@@ -175,6 +257,7 @@ class Lane:
             raise NotJudged("the result is of another commit or tree (%s, %s)" % (result.get("commit"), result.get("tree")))
         minutes = (self.clock() - started) / 60.0
         checks = result.get("checks", {})
+        self.ran, self.rows, self.folder = tree, checks, str(folder)
         for s in steps:
             row = checks.get(s)
             self.say("gate.py: Icarus: %-14s %-5s %6.0f s  %s" % (s, row["state"], row.get("seconds", 0.0), row.get("detail", ""))
@@ -255,7 +338,7 @@ class Ssh:
         if code != 0:
             raise NotJudged("away: %s" % (text.splitlines() or ["ssh exited %d" % code])[-1])
         if "running " in text:
-            raise NotJudged("busy: %s" % ", ".join(l for l in text.splitlines() if l.startswith("running ")))
+            raise Busy("busy: %s" % ", ".join(l for l in text.splitlines() if l.startswith("running ")))
         env = dict(os.environ, GIT_SSH=SSH, GIT_TERMINAL_PROMPT="0")
         code, text = self.call(push_command(commit, self.host), 900, env=env, cwd=str(repo_tree))
         if code != 0:

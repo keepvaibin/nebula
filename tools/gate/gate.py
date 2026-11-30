@@ -139,6 +139,7 @@ import landing  # noqa: E402
 import lockholder  # noqa: E402
 import long_parts  # noqa: E402
 import machine  # noqa: E402
+import measure_wait  # noqa: E402
 import noprompt  # noqa: E402
 import pace as pace_tool  # noqa: E402
 import quarantine  # noqa: E402
@@ -3952,7 +3953,7 @@ def unit_part(g):
         g.check("start/%s" % r, start_check(g, r), ("build/windows",))
 
 
-def cpu_lane(g, discs_proved, with_self=True):
+def cpu_lane(g, discs_proved, with_self=True, harness=True):
     """The checks that start no game (Rust, LumaLink, the collision proof, the harness's and the descriptions' own
     tests): a lane beside the game lanes at below-normal priority (N-1070). One after another they held the quick gate
     for 500 s before any game ran. `with_self` False: the tools' self-tests are left to self_lane (a landing, B14 part 3: the
@@ -3971,7 +3972,7 @@ def cpu_lane(g, discs_proved, with_self=True):
                 else:
                     g.missing("import/collision/%s" % disc, "no %s image in %s (--discs)" % (disc, g.args.discs))
             if with_self:
-                self_checks(g)
+                self_checks(g, harness)
         finally:
             LANE.below_normal = False
     lane.copies = 0      # it starts no game
@@ -3987,8 +3988,9 @@ class IcarusBeside:
 
     def __init__(self, host, plan, commit, names, make=None):
         self.cancel, self.refused = threading.Event(), []
+        self.commit, self.names = commit, names
         make = make or (lambda host, cancel: icarus.Lane(icarus.Ssh(host, cancel=cancel)))
-        lane = make(host, self.cancel)
+        lane = self.lane = make(host, self.cancel)
 
         def go():
             outcome = lane.precheck(TREE, commit, plan, names)
@@ -4004,6 +4006,29 @@ class IcarusBeside:
         self.thread.join(None if wait else ICARUS_STOP_SECONDS)
         return list(self.refused)
 
+    def wait_for(self, thread):
+        """Waits for a thread of the lane; a run that is stopped (stop_runs) stops the lane's run on Icarus."""
+        while thread.is_alive():
+            if STOPPED.is_set():
+                self.cancel.set()
+            thread.join(1.0)
+
+    def verdict(self, tree):
+        """harness/self for `tree`: (icarus.PASS, line), (icarus.FAIL, line) or (icarus.NONE, why). Waits for the lane beside, then
+        asks Icarus for the check alone when that run gave no verdict (icarus.Lane.self_verdict)."""
+        self.wait_for(self.thread)
+        said = [(icarus.NONE, "the lane broke")]
+
+        def ask():
+            try:
+                said[0] = self.lane.self_verdict(TREE, self.commit, tree, self.names, STOPPED.is_set)
+            except Exception as error:  # noqa: BLE001 - a fault of the lane is no verdict
+                said[0] = (icarus.NONE, "the lane broke: %s: %s" % (type(error).__name__, error))
+        asking = threading.Thread(target=ask, name="icarus-self", daemon=True)
+        asking.start()
+        self.wait_for(asking)
+        return said[0]
+
 
 def icarus_rows(g, refused):
     """Each step Icarus refused as a failed check of the run: the verdict follows, and main does not move."""
@@ -4011,31 +4036,80 @@ def icarus_rows(g, refused):
         g.late(check, "fail", message)
 
 
-def proved_or(g, name, fn):
-    """`fn`, or, in a landing whose tree the Icarus lane proved check `name` on, the pass that says so (icarus.proved, mend M-024)."""
+SELF_MEASURE_WAIT_MINUTES = 60.0       # how long harness/self on this PC waits for a speed or pace measure that runs
+
+
+def measure_still_held(g):
+    """"" when no speed or pace measure holds measure.lock, waited for up to SELF_MEASURE_WAIT_MINUTES; else why."""
+    if not getattr(g.args, "gate_lock", ""):
+        return ""
+    lock = measure_lock(g.args)
+    said = measure_wait.wait(lock=lock, minutes=SELF_MEASURE_WAIT_MINUTES, environ={},
+                             say=lambda text: print("gate.py: harness/self: " + text, flush=True))
+    return "a measure still holds %s after %g minutes" % (lock, SELF_MEASURE_WAIT_MINUTES) if said == "went on" else ""
+
+
+def harness_self(g, here):
+    """harness/self's check (mend M-033, the owner's order of 11-29): the verdict Icarus gave the identical clean tree, a pass or a
+    fail; when none is filed, the one the lane beside this run gets there. `here` (the scripts on this PC) runs only when Icarus
+    gives none, and never beside a speed or pace measure: a run that judges time registers this check after them
+    (harness_waits), and a measure of another process is waited for (one that does not end: env, not judged)."""
     def check(log):
-        said = icarus.proved(g.args, g.dirty, git("rev-parse", "HEAD^{tree}"), name)
-        if said is None:
-            return fn(log)
-        pathlib.Path(log).write_text(said + "\n", encoding="utf-8")
-        return True, said
+        tree = git("rev-parse", "HEAD^{tree}")
+        state, text, why = None, "", ""
+        said = icarus.proved(g.args, g.dirty, tree, "harness/self")
+        beside = getattr(g.args, "icarus_beside", None)
+        if said is not None:
+            state, text = icarus.PASS, said
+        elif beside is not None and not g.dirty:
+            state, text = beside.verdict(tree)
+            if state == icarus.NONE:
+                why = text
+        else:
+            said = icarus.failed(g.args, g.dirty, tree, "harness/self")
+            if said is not None:
+                state, text = icarus.FAIL, said
+        if state in (icarus.PASS, icarus.FAIL):
+            pathlib.Path(log).write_text(text + "\n", encoding="utf-8")
+            return state == icarus.PASS, text
+        held = measure_still_held(g)
+        if held:
+            return False, "not run on this PC: " + held, None, "env"
+        if why:
+            print("gate.py: harness/self runs on this PC, Icarus gave no verdict: %s" % why, flush=True)
+        out = here(log)
+        if why:
+            out = (out[0], "%s; on this PC, no verdict from Icarus: %s" % (out[1], why)) + tuple(out[2:])
+        return out
     return check
 
 
-def self_checks(g):
-    g.check("harness/self", proved_or(g, "harness/self",
-                                      scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE)))
+def harness_waits(g):
+    """Whether harness/self comes after everything of this run that judges time, not in a lane beside it."""
+    return times_something(g)
+
+
+def self_checks(g, harness=True):
+    if harness:
+        g.check("harness/self", harness_self(g, scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(g), alone=HARNESS_ALONE)))
     commands = pathlib.Path(g.args.build_root) / "game" / "compile_commands.json"
     g.check("description/self", scripts(g, DESCRIPTION_SELF, ("--commands", str(commands), "--out", "{out}")),
             ("build/windows",))
 
 
-def self_lane(g):
+def harness_self_last(g):
+    """harness/self of a run that judges time: after its pace and speed checks, with nothing else of the run going on, so as many
+    scripts side by side as in a run that judges none (self_workers)."""
+    if harness_waits(g):
+        g.check("harness/self", harness_self(g, scripts(g, HARNESS_SELF, ("--work", "{out}"), workers=self_workers(), alone=HARNESS_ALONE)))
+
+
+def self_lane(g, harness=True):
     """The tools' and the descriptions' own tests as a lane of their own at below-normal priority (it starts no game; no build runs in it)."""
     def lane():
         LANE.below_normal = True
         try:
-            self_checks(g)
+            self_checks(g, harness)
         finally:
             LANE.below_normal = False
     lane.copies = 0
@@ -5004,7 +5078,9 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         # own: the speed pair does not wait for them (the proof of B14 part 3).
         discs_proved = ("RMGE01",) if short else ("RMGE01",) + REGION_DISCS
         split_self = level in MEASURE_LEVELS and not PAIR_WAITS_FOR_SELF
-        lanes = [cpu_lane(g, discs_proved, with_self=not split_self)] + ([self_lane(g)] if split_self else [])
+        harness = not (level in MEASURE_LEVELS and harness_waits(g))     # else after the checks that judge time (harness_self_last)
+        lanes = [cpu_lane(g, discs_proved, with_self=not split_self, harness=harness)] + (
+            [self_lane(g, harness)] if split_self else [])
         for r in renderers:
             def renderer_lane(r=r):
                 engine_lane(g, r)()
@@ -5067,6 +5143,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         # Last, with the machine alone (the landing holds the gate lock, measure.py takes measure.lock): a landing that has failed
         # already does not measure.
         measure_pc(g)
+        harness_self_last(g)
     if every and not getattr(g.args, "move", False):
         # With --move the gate waits for GitHub after its own checks, outside gate.lock (main()).
         github_part(g)
@@ -5516,7 +5593,7 @@ def run_main(argv, left):
     watch = GithubWatch(rule, candidate).start() if rule is not None else None
     host, beside = getattr(args, "icarus", ""), None
     if plan is not None and host not in ("", "off", None):
-        beside = IcarusBeside(host, plan, commit, [args.covers])
+        beside = args.icarus_beside = IcarusBeside(host, plan, commit, [args.covers])
     try:
         try:
             g = run_checks(args, known, planned, selected)
