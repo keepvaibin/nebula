@@ -1815,6 +1815,14 @@ SPEED_ROOT = speedbase.ROOT
 ANCHOR_CHECK = "speed/anchor"
 SPEED_FLOOR_MS = 0.1          # a speed check's time of a step or a picture is worse only past its band AND by more than this
 ANCHOR_DRIFT_MS = 0.3         # the long run: such a time this far over the anchor is worse, whatever its band
+# The long run: the loads' own work over the route, the game thread's time inside the loads (measure.py load_work_ms; the planner's
+# orders of 11-30: the work is judged, not the steps waited), is worse only when the median of the rounds is over the anchor's by more
+# than both of these.
+LOAD_DRIFT_MS = 250.0
+LOAD_DRIFT_PART = 0.25
+# measure/step/pc: the memory is worse when its median rise over the rounds is over this, whatever its band (the planner's order of
+# 11-30: a rise like R-009's, 54 MB, is refused at landing; the calibrated bands of this PC, 4.7 to 23 %, let 60 MB through).
+PAIR_MEMORY_RISE_MB = 48
 PAIR_ROUNDS = 3
 PAIR_ROUND_SECONDS = 150      # a round took 121 s on this PC (measured 2026-11-21); the limit has room for a slower one
 PAIR_FIXED_SECONDS = 120
@@ -1840,9 +1848,12 @@ def pair_command(g, kept, check, work, pending, renderers):
     """measure.py pair of the candidate's build (this run's bins and game data) against the kept build `kept`. No gate lock option: the
     landing holds it. Both sides keep their own game data. A step's or picture's time is judged by the median of three rounds with the
     floor of SPEED_FLOOR_MS (the planner's orders of 11-30, the owner's word of 11-30): speed/anchor judges every figure by the median,
-    always in three rounds; the landing's own pair makes three rounds once one figure is worse and judges its other figures "worse in
-    all three"."""
+    always in three rounds; the landing's own pair makes three rounds once one figure is worse (or its memory rose over half of
+    PAIR_MEMORY_RISE_MB), judges its memory by the median too, refuses a median memory rise over PAIR_MEMORY_RISE_MB whatever the
+    band, and judges its other figures "worse in all three"."""
     verdict = ["--verdict", "median" if check == ANCHOR_CHECK else "median-times", "--floor-ms", "%g" % SPEED_FLOOR_MS]
+    if check != ANCHOR_CHECK:
+        verdict += ["--memory-rise-mb", "%g" % PAIR_MEMORY_RISE_MB]
     return [sys.executable, "-X", "utf8", "-I", str(MEASURE), "pair", "--base", str(kept.bins), "--cand", str(g.bin),
             "--runs", ",".join(renderers), "--work", str(work), "--pending", str(pending), "--base-pak", str(kept.pak),
             "--cand-pak", str(g.pak), "--base-commit", kept.commit, "--cand-commit", g.commit, "--name", check,
@@ -1912,7 +1923,9 @@ def pair_step(g, check, kind, folder, renderers):
 
 def anchor_part(g):
     """`--also speed/anchor`: the candidate against the anchor on every renderer, judged as the pair of the landing is (worse fails with
-    kind `worse`). Where the anchor cannot run today's route the check is owed and the anchor becomes the candidate after the move."""
+    kind `worse`). Where the anchor cannot run today's route the check is owed and the anchor becomes the candidate after the move.
+    No landing plays it (the planner's order of 11-30: the long run does, every night; tools/gate/landing.py NIGHTLY_ONLY): a plant run
+    asks for it so."""
     if not g.wanted(ANCHOR_CHECK, DATA) or g.dry:
         return
     g.check(ANCHOR_CHECK, pair_step(g, ANCHOR_CHECK, speedbase.ANCHOR, "speed-anchor", list(PAIR_RENDERERS)), DATA)
@@ -1938,13 +1951,37 @@ def anchor_drift(work, renderer):
             for f, rise in sorted(rises.items()) if isinstance(rise, (int, float)) and rise > ANCHOR_DRIFT_MS]
 
 
+def anchor_loads(work, renderer):
+    """(kind, line) rows of the long run's loads against the anchor (result.json's `loads` of the pair in `work`: the game thread's
+    work inside them): `worse` when the candidate's median is over the anchor's by more than LOAD_DRIFT_MS and by more than
+    LOAD_DRIFT_PART of it; `owed` when a pair that ran gives no such figure; none where there is no readable result (the pair's own
+    row says that). The loads' length with the steps waited is said in the line and judges nothing."""
+    try:
+        run_of = json.loads((pathlib.Path(work) / "result.json").read_text(encoding="utf-8"))["runs"][renderer]
+        if run_of.get("state") == "tool":
+            return []
+        loads = run_of.get("loads")
+        if loads is None:
+            return [("owed", "%s: no load's work was read from the pair's runs: the loads are not judged" % renderer)]
+        base, cand = float(loads["median"]), float(loads["value"])
+        wall = loads.get("wall")
+        waited = "" if not wall else "; with the steps waited they took %.0f to %.0f ms, shown only" % (wall[0], wall[1])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return []
+    rise = cand - base
+    if not (rise > LOAD_DRIFT_MS and rise > LOAD_DRIFT_PART * base):
+        return []
+    return [("worse", "%s.loads drifted %+.0f ms over the anchor (%.0f to %.0f ms of the game thread's work in the loads over the "
+             "route), more than %g ms and %.0f %%%s" % (renderer, rise, base, cand, LOAD_DRIFT_MS, LOAD_DRIFT_PART * 100.0, waited))]
+
+
 def nightly_anchor_step(g):
     """The long run's speed/anchor: for each renderer one piece (`speed anchor R`, under the gate lock for itself, a landing first between
     two pieces) that plays and judges it as a landing's pair does (pair_step), at normal priority, as the landing's pair is measured and its
     bands were made (the long run itself is below it). The check is the worst of the three: worse when any renderer is worse, else tool when
     the tool raised in one, else owed when one did not play or could not be judged, else pass. A step's or picture's time more than
-    ANCHOR_DRIFT_MS over the anchor makes it worse too (anchor_drift). A long run moves no main, so it keeps no ratios and moves no
-    anchor."""
+    ANCHOR_DRIFT_MS over the anchor makes it worse too (anchor_drift), and loads whose own work is far over it (anchor_loads). A long
+    run moves no main, so it keeps no ratios and moves no anchor."""
     def fn(log):
         said = {}
         for renderer in PAIR_RENDERERS:
@@ -1966,6 +2003,7 @@ def nightly_anchor_step(g):
             if renderer in said:
                 # The drift row: a figure far over the anchor is worse in the long run, which opens a repair, even inside its band.
                 rows += [("worse", line) for line in anchor_drift(g.work / ("speed-anchor-" + renderer), renderer)]
+                rows += anchor_loads(g.work / ("speed-anchor-" + renderer), renderer)
         pathlib.Path(log).write_text("".join("%s %s\n" % row for row in rows), encoding="utf-8")
         for kind in ("worse", "tool", "owed"):
             found = [text for state, text in rows if state == kind]

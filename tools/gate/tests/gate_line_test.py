@@ -146,9 +146,10 @@ if args[0] in ("pair", "pair-probe"):
         if not p.get("no_result"):
             work = pathlib.Path(opts["--work"])
             work.mkdir(parents=True, exist_ok=True)
+            loads = {r: p.get("loads", {}).get(r, {"value": 320, "median": 316, "rise_ms": 4}) for r in renderers}
             body = {"commit": "fake", "exit": p.get("result_exit", code), "verdict": "x",
-                    "runs": {r: {"state": states[r], "reason": reasons[r] if states[r] == "tool" else "", "figures": figures[r]}
-                             for r in renderers}}
+                    "runs": {r: {"state": states[r], "reason": reasons[r] if states[r] == "tool" else "", "figures": figures[r],
+                                 "loads": loads[r]} for r in renderers}}
             (work / "result.json").write_text(json.dumps(body), encoding="utf-8")
     note({"run": kind, "args": args, "start": start, "end": time.time()})
     sys.exit(code)
@@ -652,6 +653,8 @@ class Pair(unittest.TestCase):
         pair = calls[PC]
         self.assertEqual(pair[pair.index("--verdict") + 1], "median-times", "the planner's order of 11-30: its times by the median")
         self.assertEqual(pair[pair.index("--floor-ms") + 1], "0.1")
+        self.assertEqual(pair[pair.index("--memory-rise-mb") + 1], "48", "the planner's order of 11-30: the step pair refuses the rise")
+        self.assertNotIn("--memory-rise-mb", mine, "against the anchor the memory is judged by its band")
 
     def test_a_worse_anchor_fails_with_kind_worse(self):
         with Gates(self) as w:

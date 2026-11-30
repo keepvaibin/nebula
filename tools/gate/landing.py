@@ -211,6 +211,9 @@ GITHUB_FIRST = "@github-first"
 # `gate.py land --section` travels the same way: the batch it is in is the section's full check (scope.section_plan: the main level's
 # whole set); a batch without it is a step's landing (scope.step_plan). It names no check.
 SECTION_CHECK = "@section"
+# Checks no landing plays though a step asks for them by name (the planner's order of 11-30): speed/anchor is the long run's, every
+# night, and a drift there opens a repair that is placed first. The landing's speed bar is measure/step/pc.
+NIGHTLY_ONLY = ("speed/anchor",)
 # What the runner says of a section's check it left out (no changed file is render or game code): the step tool then does not count
 # that check as done (tools/plan/plan.py section_after_pass).
 SECTION_LEFT_OUT = "the section's full check: no full picture tour"
@@ -803,8 +806,12 @@ class Landing:
         also_all = also_names(*[getattr(self, "alsos", {}).get(b, "") for b in prep.order])
         first = GITHUB_FIRST in also_all
         section = SECTION_CHECK in also_all
-        asked, left = scope.also_for(plan, [n for n in also_all if n not in WORDS])
+        asked, left = scope.also_for(plan, [n for n in also_all if n not in WORDS and n not in NIGHTLY_ONLY])
         also = ",".join(asked)
+        nightly = [n for n in also_all if n in NIGHTLY_ONLY]
+        if nightly:
+            self.say("gate.py: %s left out: no landing plays it; the long run does, every night, and a drift there opens a repair that "
+                     "is placed first (the planner's order of 11-30)" % ", ".join(nightly))
         if left:
             self.say("gate.py: %s left out: no changed file is Android, render or pacing code (the owner's order of 11-29)" % ", ".join(left))
         if section and not scope.holds(plan, scope.GAME_CODE):

@@ -58,6 +58,9 @@ MEND_STATES = ("open", "closed", "failed", "dropped")     # dropped: the fault n
 MEND_ATTEMPTS = 3      # the helper, a second helper, the agent itself; only then the step is blocked
 REPAIR_SOURCES = ("nightly", "stress", "measure", "github", "flake")
 REPAIR_KINDS = ("fail", "stress", "worse")
+# An open repair of one of these checks is given before every step and every other repair, whatever its kind (the planner's order of
+# 11-30: a drift the nightly speed check finds is placed first). It blocks no landing.
+FIRST_CHECKS = ("speed/anchor",)
 REPAIR_STATES = ("open", "started", "landed", "confirmed", "set-aside")   # confirmed: landed, and a later long run passed its check
 STALE_HOURS = 48
 
@@ -548,14 +551,18 @@ def set_repair(live, repair_id, state, closed=None, note=None):
 
 
 def repair_order(rows):
-    """Open repairs of kind `fail` first, then the other open ones, then started, set-aside, landed and confirmed; each group in id order."""
+    """Open repairs of FIRST_CHECKS first, then the open ones of kind `fail`, then the other open ones, then started, set-aside, landed
+    and confirmed; each group in id order."""
     rank = {"open": 0, "started": 1, "set-aside": 2, "landed": 3, "confirmed": 4}
-    return sorted(rows, key=lambda r: (rank.get(r["state"], 9), 0 if r["kind"] == "fail" else 1, r["id"]))
+    return sorted(rows, key=lambda r: (rank.get(r["state"], 9), 0 if r.get("check") in FIRST_CHECKS else 1 if r["kind"] == "fail" else 2,
+                                       r["id"]))
 
 
-def oldest_open_fail(rows):
-    """The repair `next` gives before any step: the oldest `open` one of kind `fail` (None when there is none)."""
-    return next((r for r in rows if r["state"] == "open" and r["kind"] == "fail"), None)
+def repair_given_first(rows):
+    """The repair `next` gives before any step: the oldest `open` one of FIRST_CHECKS, else the oldest `open` one of kind `fail` (None
+    when there is none)."""
+    return next((r for r in rows if r["state"] == "open" and r.get("check") in FIRST_CHECKS), None) or next(
+        (r for r in rows if r["state"] == "open" and r["kind"] == "fail"), None)
 
 
 def repair_what(r):

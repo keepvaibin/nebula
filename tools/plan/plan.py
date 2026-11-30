@@ -155,7 +155,8 @@ repair   `repair add --source nightly|stress|measure|github --kind fail|stress|w
          --commit SHA] --evidence FOLDER [--row ROW] --note "TEXT"` writes a line of repairs.tsv (the live folder) and prints
          its id; the same check and renderer already `open`, `started` or `set-aside` is not written twice: its `seen` count
          goes up and the date is added to its note. `repair list` prints them, open ones first. `next` gives the oldest
-         open repair of kind `fail` before any step (stress and worse repairs never come first and never block);
+         open repair of kind `fail` before any step (stress and worse repairs never come first and never block), and before
+         it an open repair of the nightly speed drift (`speed/anchor`, kind worse; it blocks nothing either);
          `start R-003` makes the branch `native/repair-003` in the agent's folder; `land R-003` hands it to
          `gate.py land --also <its check>` and on a pass sets the repair `landed` with the commit; `blocked R-003 "WHY"`
          sets it `set-aside` and `next` goes on with the steps. Agent 1's work only. A repair whose cause was a test tool is ended by its
@@ -2689,7 +2690,7 @@ def cmd_next(a):
         say_after(a, steps, first if first_kind == "step" else None)
         return 0
     if agent == "1":
-        repair = lv.oldest_open_fail(lv.read_repairs(live_dir(a.live)))
+        repair = lv.repair_given_first(lv.read_repairs(live_dir(a.live)))
         if repair:                                   # a fault found after a landing comes before any step
             if held(repair["id"]):
                 return 0

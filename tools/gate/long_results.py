@@ -52,6 +52,9 @@ NEVER_TRACED = ("build/windows-asan", "unit/game-asan", "tour-asan/*", "mods-asa
 # What a run alone can play: the suites of the game's runner (the engine's tests and the tours of every disc and renderer).
 TRACEABLE = ("engine/*", "tour/d3d12", "tour/vulkan", "tour/d3d11", "tour-RMG*/*")
 RENDERERS = ("d3d12", "vulkan", "d3d11")
+# A repair of these checks is not traced by a played run, but names the landings since the last long run that passed the check: the
+# repair's work bisects them (the planner's order of 11-30; plan.py gives such a repair first, live.FIRST_CHECKS).
+BISECT_CHECKS = ("speed/anchor",)
 # A check the long run no longer has (B15 point 7): its old rows are read and nothing is done.
 GONE = ("measure/route",)
 NEVER_TEXT = "%s is one of the checks never traced to a landing (the sanitizer, coverage, soak, measure, stress, tablet and GitHub checks)"
@@ -362,6 +365,15 @@ def traced_text(t, work_of_move):
     return "Not traced: %s.%s" % (t.why, (" Landings between: %s." % between) if between else "")
 
 
+def bisect_text(found, work_of_move):
+    """The words of a drift's repair about the landings to bisect: `found` is candidates()' (moves, why none can be)."""
+    moves, why = found
+    if not moves:
+        return "Bisect the day's landings: the record names none (%s)." % why
+    return "Bisect these landings since the last long run that passed it, oldest first: %s." % "; ".join(
+        "%s (%s)" % (m["commit"][:9], work_of_move(m)) for m in moves)
+
+
 def results(run, ctx):
     """The step. Returns the report's data: {"opened", "counted", "faults", "confirmed", "pictures", "lines", "traces"}; with ctx.dry it
     changes nothing and `lines` says what it would do."""
@@ -429,6 +441,8 @@ def results(run, ctx):
                 commit = t.landing["commit"]
                 items = [ctx.branch_item(b) for b in t.landing["branches"]]
                 step = next((i[1] for i in items if i and i[0] == "step"), "-")
+        if check in BISECT_CHECKS:
+            traced = bisect_text(candidates(run.commit, run.started, check, rows, moves), move_work)
         note = note_for(run, row, tests, traced, again)
         what = {"fail": "fail", "stress": "stress", "worse": "worse"}[kind]
         say("  %-28s %-7s %s repair of kind %s: %s" % (check, row["state"], "would open a" if ctx.dry else "opens a", what, note[:200]))
