@@ -61,7 +61,7 @@ fn a_program_decodes_with_its_targets_as_operations() {
     assert_eq!(program.ops[2].args[0], 5);
     assert_eq!(program.ops[3].args[0], 128);
     assert_eq!(program.ops[5].args[..3], [3, 60, 100]);
-    assert_eq!(program.ops[6].args[0], 0x14); // where a return with no call goes on
+    assert_eq!(program.ops[6].args[0], 7); // where a return with no call goes on: the operation at 0x14
     assert_eq!(program.ops[7].args[..4], [0, 0x40, 0x50, 0]);
     let file = program_file(&b, &[vec![0]]).unwrap();
     assert_eq!(&file[..4], b"NSEQ");
@@ -314,13 +314,13 @@ fn a_programs_sends_and_filters_are_typed() {
     let file = sequence(&b).unwrap();
     let ops = word(&file, 2) as usize;
     assert_eq!(ops, 6);
-    // The header's 12 words, one group bound pair, one entry, the offsets, then each operation's code word and arguments.
-    let op = |i: usize| -> Vec<u32> { (0..5).map(|a| word(&file, 12 + 2 + 1 + ops + 6 * i + 1 + a)).collect() };
+    // The header's 12 words, one group bound pair, one entry, then each operation's code word and arguments.
+    let op = |i: usize| -> Vec<u32> { (0..5).map(|a| word(&file, 12 + 2 + 1 + 6 * i + 1 + a)).collect() };
     assert_eq!(op(0), [2, 3, 5, 2, 0]);
     assert_eq!(op(1), [0, 0, 0, 0, 1]);
     let iir: Vec<f32> = op(2)[..4].iter().map(|v| f32::from_bits(*v)).collect();
     assert_eq!(iir, [32767.0 / 32768.0, -1.0, 0.5, 1.0 / 32768.0]);
-    let data_at = 4 * (12 + 2 + 1 + ops + 6 * ops);
+    let data_at = 4 * (12 + 2 + 1 + 6 * ops);
     let authored = b.len();
     assert_eq!(word(&file, 3) as usize, authored.div_ceil(4) * 4 + 32);
     assert_eq!(&file[data_at..data_at + authored], &b);
@@ -334,6 +334,444 @@ fn a_programs_sends_and_filters_are_typed() {
     // A send to bus 12, and one with curve 4.
     assert!(sequence(&[0xEA, 0x00, 0x0C, 0x10, 0xFF]).is_err());
     assert!(sequence(&[0xEA, 0x00, 0x01, 0x40, 0xFF]).is_err());
+}
+
+/// A cooked program's operations (their five arguments) and its data.
+fn cooked_ops(file: &[u8]) -> (Vec<[u32; 5]>, &[u8]) {
+    let (ops, groups, entries) = (word(file, 2) as usize, word(file, 4) as usize, word(file, 5) as usize);
+    let first = 12 + groups + 1 + entries;
+    let args = (0..ops).map(|i| std::array::from_fn(|a| word(file, first + 6 * i + 1 + a))).collect();
+    (args, &file[4 * (first + 6 * ops)..])
+}
+
+/// The value of `width` bytes at `at`, little-endian.
+fn host(data: &[u8], at: usize, width: usize) -> u32 {
+    data[at..at + width].iter().rev().fold(0, |v, b| v << 8 | u32::from(*b))
+}
+
+/// Every value a program's table operations read, in the cooked file against the authored bytes as the game read them
+/// before (big-endian): each envelope point, each branch table's targets and each register table's values.
+fn same_table_values(authored: &[u8], groups: &[Vec<usize>]) -> [usize; 3] {
+    let roots: Vec<usize> = groups.iter().flatten().copied().collect();
+    let before = decode_program(authored, &roots).unwrap();
+    let file = program_file(authored, groups).unwrap();
+    let (ops, data) = cooked_ops(&file);
+    assert_eq!(&data[..authored.len()], authored);
+    let mut seen = [0; 3];
+    for (i, op) in before.ops.iter().enumerate() {
+        match op.code {
+            Code::EnvSet => {
+                let (from, to) = (op.args[1] as usize, ops[i][1] as usize);
+                assert_eq!(to % 2, 0);
+                for p in 0..envelope_points(authored, op).unwrap() as usize {
+                    for k in 0..3 {
+                        assert_eq!(host(data, to + 6 * p + 2 * k, 2), be(authored, from + 6 * p + 2 * k, 2).unwrap(), "{:#x}", op.at);
+                    }
+                }
+                seen[0] += 1;
+            }
+            Code::JumpTable | Code::CallTable => {
+                let (from, to, count) = (op.args[1] as usize, ops[i][1] as usize, ops[i][2] as usize);
+                assert_eq!(count, before.tables[&i].len());
+                assert_eq!(to % 4, 0);
+                for k in 0..count {
+                    let target = host(data, to + 4 * k, 4) as usize;
+                    assert_eq!(before.ops[target].at, be(authored, from + 3 * k, 3).unwrap() as usize, "{:#x}", op.at);
+                }
+                seen[1] += 1;
+            }
+            Code::RegTable => {
+                let (kind, from) = (op.args[0], op.args[2] as usize);
+                let width = match kind {
+                    0xd => 2,
+                    0xe => 3,
+                    0xf | 0x10 => 4,
+                    _ => {
+                        assert_eq!(ops[i][2], op.args[2]); // bytes stay where they were authored
+                        seen[2] += 1;
+                        continue;
+                    }
+                };
+                let (to, count) = (ops[i][2] as usize, ops[i][4] as usize);
+                for k in 0..count {
+                    assert_eq!(host(data, to + 4 * k, 4), be(authored, from + width * k, width).unwrap(), "{:#x}", op.at);
+                }
+                seen[2] += 1;
+            }
+            _ => {}
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_programs_tables_are_cooked_in_host_order() {
+    // The call table returns to the finish; its table and the others stand after it.
+    #[rustfmt::skip]
+    let b = [
+        0xE8, 0x00, 0x00, 0x00, 0x24,
+        0xDC, 0x0D, 0x01, 0x00, 0x00, 0x30, 0x00,
+        0xDC, 0x0E, 0x01, 0x00, 0x00, 0x30, 0x00,
+        0xDC, 0x0C, 0x01, 0x00, 0x00, 0x30, 0x00,
+        0xCA, 0x00, 0x00, 0x00, 0x20,                         // 0x1A: call table at 0x20
+        0xFF,                                                 // 0x1F: finish
+        0x00, 0x00, 0x1F, 0xFF,                               // 0x20: one entry (the finish), then a value that is none
+        0x00, 0x00, 0x00, 0x10, 0x7F, 0xFF,                   // 0x24
+        0x00, 0x0F, 0x01, 0x02, 0x03, 0x04,
+        0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC,                   // 0x30
+    ];
+    assert_eq!(same_table_values(&b, &[vec![0]]), [1, 1, 3]);
+    let file = program_file(&b, &[vec![0]]).unwrap();
+    let (ops, data) = cooked_ops(&file);
+    assert_eq!(ops[1][4], 3); // three 16-bit values to the data's end
+    assert_eq!(ops[2][4], 2); // two 24-bit values
+    assert_eq!(host(data, ops[1][2] as usize + 8, 4), 0x9ABC);
+    assert_eq!(host(data, ops[2][2] as usize + 4, 4), 0x789ABC);
+    // A table address or kind read from a register, and a table with no entry, are refused.
+    assert!(program_file(&[0x93, 0x20, 0xDC, 0x0D, 0x01, 0x05, 0x00, 0xFF], &[vec![0]]).is_err());
+    assert!(program_file(&[0xDC, 0x0D, 0x01, 0x00, 0x00, 0x07, 0x00, 0xFF, 0x12], &[vec![0]]).is_err());
+}
+
+#[test]
+fn an_interrupt_turned_on_is_refused() {
+    assert!(sequence(&[0xF4, 0x00, 0x01, 0xFF]).is_err());
+    assert!(sequence(&[0xF8, 0x00, 0x00, 0x10, 0xFF]).is_err());
+    assert!(sequence(&[0xF5, 0x00, 0x01, 0xF6, 0xF7, 0xFF]).is_ok());
+}
+
+/// Every operand wider than a byte of every operation of a Me program reached from its entries, as the game reads it from
+/// the cooked file (little-endian) against the authored bytes as it read them before (big-endian); how many there were.
+fn same_me_values(bytes: &[u8]) -> usize {
+    let file = me_program(bytes).unwrap();
+    let entries = word(&file, 2) as usize;
+    let data = &file[16 + 12 * entries..];
+    assert_eq!(data.len(), bytes.len());
+    let mut work: Vec<usize> = (0..entries).map(|i| word(&file, 4 + 3 * i) as usize).collect();
+    let mut seen = HashSet::new();
+    let mut checked = 0;
+    let mut wide_bytes = HashSet::new();
+    while let Some(at) = work.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let op = me_op(bytes, at).unwrap();
+        assert_eq!(data[at], bytes[at]);
+        for &(offset, width) in me_wide(op.code) {
+            assert_eq!(host(data, at + offset, width), be(bytes, at + offset, width).unwrap(), "{:#x} at {at:#x}", op.code);
+            wide_bytes.extend(at + offset..at + offset + width);
+            checked += 1;
+        }
+        if op.goes_on {
+            work.push(op.end);
+        }
+        work.extend(&op.targets);
+        work.extend(op.open.map(|o| o.1));
+    }
+    // Every other byte is as authored.
+    for i in 0..bytes.len() {
+        if !wide_bytes.contains(&i) {
+            assert_eq!(data[i], bytes[i], "{i:#x}");
+        }
+    }
+    checked
+}
+
+#[test]
+fn a_me_programs_operands_are_in_host_order() {
+    #[rustfmt::skip]
+    let bytes = [
+        0, 0, 0, 1, 0, 0, 0, 8,                                           // one entry, at 8
+        0x02, 0x01, 0x02,                                                 // 0x08: bank and program
+        0x03, 0x11, 0x22,                                                 // 0x0B: release
+        0x04, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, // 0x0E: ADSR
+        0x28, 0x01, 0x01, 0x80,                                           // 0x19: wait
+        0x33, 0x00, 0x02,                                                 // 0x1D: loop
+        0x34,                                                             // 0x20: loop end
+        0x5A, 0x12, 0x34, 0x5B, 0x80, 0x01, 0x5D, 0x00, 0x7F,             // 0x21
+        0x81, 0x00, 0x00, 0x39,                                           // 0x2A: note list at 0x39
+        0x35, 0x00, 0x00, 0x38,                                           // 0x2E: jump if clear to the end
+        0x10, 0x00, 0x00, 0x00, 0x38,                                     // 0x32: open a track at the end
+        0x24, 0x24,                                                       // 0x37, 0x38
+        0x01, 0x00, 0x3C,                                                 // 0x39: one note
+    ];
+    assert_eq!(same_me_values(&bytes), 5 + 3 + 2 + 1 + 1 + 1 + 1 + 1);
+}
+
+/// What the game's look ahead from a note to its note off did: nothing it keeps, or the track moved (to the operation at
+/// a byte offset) after reading its 1000 operations without finding it.
+#[derive(Debug, PartialEq)]
+enum Ahead {
+    Stays,
+    Moves(usize),
+}
+
+/// The console's look ahead over the authored bytes (RhythmSeqParser::nextNoteOff before G6.1), the registers read as 0
+/// and the track's own stack empty.
+fn ahead_over_bytes(b: &[u8], from: usize, slot: u32, room: usize) -> Ahead {
+    let shape = |code: u8| -> (usize, u16) {
+        match code {
+            0xB1 => (3, 0),
+            0xB2 | 0xB4 | 0xC2 | 0xC6 | 0xD2 | 0xD3 | 0xE2 | 0xE3 | 0xEB | 0xF1 => (1, 0),
+            0xB3 => (4, 0x40),
+            0xB8 | 0xD0 | 0xD6 | 0xD7 | 0xDB => (2, 0),
+            0xB9 | 0xD8 | 0xE7 | 0xEA | 0xF8 => (2, 4),
+            0xBA => (3, 0x10),
+            0xBB => (3, 0x14),
+            0xC1 | 0xC4 | 0xC8 | 0xE8 => (2, 8),
+            0xC3 | 0xC7 | 0xED | 0xF3 => (1, 2),
+            0xC9 | 0xCA => (2, 0xb),
+            0xCB | 0xE0 | 0xE1 | 0xF4 | 0xF5 | 0xF9 => (1, 1),
+            0xD1 | 0xD4 | 0xD5 => (2, 0xc),
+            0xD9 => (3, 0x30),
+            0xDA => (3, 0x10),
+            0xDC => (4, 0xe0),
+            0xE9 => (5, 0x155),
+            0xEC => (4, 0x55),
+            _ => (0, 0),
+        }
+    };
+    let mut p = from;
+    let mut calls = Vec::new();
+    let mut failed = false;
+    let read = |p: &mut usize, failed: &mut bool| -> u32 {
+        match b.get(*p) {
+            Some(v) => {
+                *p += 1;
+                u32::from(*v)
+            }
+            None => {
+                *failed = true;
+                0
+            }
+        }
+    };
+    for _ in 0..1000 {
+        let data = read(&mut p, &mut failed);
+        if data & 0x80 == 0 {
+            let flags = read(&mut p, &mut failed);
+            read(&mut p, &mut failed);
+            if failed || flags & 7 == slot {
+                return Ahead::Stays;
+            }
+            continue;
+        }
+        let (mut code, mut widths) = (data as u8, 0u16);
+        match data & 0xf0 {
+            0x80 => {
+                if data & 7 == slot {
+                    return Ahead::Stays;
+                }
+                if failed {
+                    return Ahead::Stays;
+                }
+                continue;
+            }
+            0x90 => {
+                let mut mask = read(&mut p, &mut failed) as u8;
+                let mut bits = 3u16;
+                for _ in 0..(data & 7) + 1 {
+                    if mask & 0x80 != 0 {
+                        widths |= bits;
+                    }
+                    mask <<= 1;
+                    bits = bits.wrapping_shl(2);
+                }
+                code = read(&mut p, &mut failed) as u8;
+            }
+            _ => {}
+        }
+        let (count, own) = if code == 0xB0 {
+            read(&mut p, &mut failed);
+            (0, 0)
+        } else {
+            shape(code)
+        };
+        let mut kinds = own | widths;
+        let mut args = [0u32; 8];
+        for a in args.iter_mut().take(count) {
+            let width = match kinds & 3 {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                _ => {
+                    read(&mut p, &mut failed);
+                    0
+                }
+            };
+            for _ in 0..width {
+                *a = *a << 8 | read(&mut p, &mut failed);
+            }
+            kinds >>= 2;
+        }
+        if !failed && code != 0xB0 {
+            match code {
+                0xC5 => match calls.pop() {
+                    Some(c) => p = c,
+                    None => failed = true,
+                },
+                0xC3 => {
+                    if calls.len() < room {
+                        calls.push(p);
+                        p = args[0] as usize;
+                    }
+                }
+                0xC7 => p = args[0] as usize,
+                0xF0 => {
+                    let mut v = read(&mut p, &mut failed);
+                    let mut i = 0;
+                    while v & 0x80 != 0 && i <= 2 {
+                        v = read(&mut p, &mut failed);
+                        i += 1;
+                    }
+                }
+                0xFD => {
+                    let mut values = 0;
+                    let mut i = 0;
+                    while i < 0x80 {
+                        let c = read(&mut p, &mut failed);
+                        if c == 0 || failed {
+                            break;
+                        }
+                        if c == u32::from(b'\\') {
+                            if read(&mut p, &mut failed) == 0 {
+                                break;
+                            }
+                        } else if c == u32::from(b'%') {
+                            i += 1;
+                            if read(&mut p, &mut failed) == 0 {
+                                break;
+                            }
+                            values += 1;
+                        }
+                        i += 1;
+                    }
+                    for _ in 0..values {
+                        read(&mut p, &mut failed);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if failed {
+            return Ahead::Stays;
+        }
+    }
+    Ahead::Moves(p)
+}
+
+/// The game's look ahead over the cooked operations (RhythmSeqParser::nextNoteOff), the same registers and stack.
+fn ahead_over_ops(program: &Program, from: usize, slot: u32, room: usize) -> Ahead {
+    let mut pc = from;
+    let mut calls = Vec::new();
+    for _ in 0..1000 {
+        let Some(op) = program.ops.get(pc) else { return Ahead::Stays };
+        pc += 1;
+        let register_form = op.registers & REGISTER_FORM != 0;
+        match op.code {
+            Code::NoteOn | Code::NoteOff if !register_form && op.args[0] == slot => return Ahead::Stays,
+            Code::NoteGate if op.args[0] & 7 == slot => return Ahead::Stays,
+            Code::Call => {
+                if calls.len() < room {
+                    calls.push(pc);
+                    pc = op.args[0] as usize;
+                }
+            }
+            Code::Return => match calls.pop() {
+                Some(c) => pc = c,
+                None => return Ahead::Stays,
+            },
+            Code::Jump => pc = op.args[0] as usize,
+            Code::JumpTable | Code::Finish => return Ahead::Stays,
+            _ => {}
+        }
+    }
+    program.ops.get(pc).map_or(Ahead::Stays, |op| Ahead::Moves(op.at))
+}
+
+/// The look ahead from every note of a program, the old way against the new; how many notes, and how many moved a track.
+fn same_look_aheads(authored: &[u8], groups: &[Vec<usize>]) -> (usize, usize) {
+    let roots: Vec<usize> = groups.iter().flatten().copied().collect();
+    let program = decode_program(authored, &roots).unwrap();
+    let room = word(&program_file(authored, groups).unwrap(), 8) as usize;
+    let (mut notes, mut moved) = (0, 0);
+    for (i, op) in program.ops.iter().enumerate() {
+        if op.code != Code::NoteOn || op.registers != 0 {
+            continue;
+        }
+        let old = ahead_over_bytes(authored, op.end, op.args[0], room);
+        let new = ahead_over_ops(&program, i + 1, op.args[0], room);
+        assert_eq!(new, old, "the note at {:#x}", op.at);
+        notes += 1;
+        moved += usize::from(matches!(old, Ahead::Moves(_)));
+    }
+    (notes, moved)
+}
+
+/// A note with no note off in a loop moves the track after 1000 operations, over the bytes and over the operations
+/// alike; one with its note off stays.
+#[test]
+fn the_look_ahead_decides_the_same_over_the_operations() {
+    #[rustfmt::skip]
+    let b = [
+        0x3C, 0x01, 0x64,             // 0x00: note on, slot 1
+        0x3C, 0x02, 0x64,             // 0x03: note on, slot 2, never let go
+        0xC3, 0x00, 0x00, 0x0F,       // 0x06: call 0x0F
+        0x81,                         // 0x0A: note off, slot 1
+        0xC7, 0x00, 0x00, 0x06,       // 0x0B: jump 0x06
+        0xF0, 0x10,                   // 0x0F: wait
+        0xC5,                         // 0x11: return
+    ];
+    assert_eq!(same_look_aheads(&b, &[vec![0]]), (2, 1));
+}
+
+/// Every value the game's own sound programs read, and every rhythm look ahead's decision, the same from the cooked
+/// files as from the authored bytes. NEBULA_DISC_FILES as the_disc_cooks.
+/// cargo test -p nebula-import --lib the_discs_sound_values -- --ignored --nocapture
+#[test]
+#[ignore]
+fn the_discs_sound_values_are_the_authored_ones() {
+    use super::super::archive;
+    let read = |path: &str| {
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        if archive::is_compressed(&bytes) { archive::expand(&bytes).unwrap() } else { bytes }
+    };
+    let files = std::env::var("NEBULA_DISC_FILES").expect("NEBULA_DISC_FILES");
+    let mut tables = [0usize; 3];
+    let (mut notes, mut moved, mut programs) = (0, 0, 0);
+    let mut check = |authored: &[u8], groups: &[Vec<usize>]| {
+        for (t, n) in tables.iter_mut().zip(same_table_values(authored, groups)) {
+            *t += n;
+        }
+        let (n, m) = same_look_aheads(authored, groups);
+        notes += n;
+        moved += m;
+        programs += 1;
+    };
+    for member in archive::members(&read(&format!("{files}/AudioRes/Seqs/JaiSeq.arc"))).unwrap() {
+        check(&member.bytes, &[vec![0]]);
+    }
+    let audio = read(&format!("{files}/AudioRes/SMR.szs"));
+    let command = audio.windows(4).position(|w| w == b"bsc ").expect("no effect collection");
+    let (base, end) = (be32(&audio, command + 4).unwrap() as usize, be32(&audio, command + 8).unwrap() as usize);
+    let collection = &audio[base..end];
+    let groups: Vec<Vec<usize>> = (0..be16(collection, 2).unwrap() as usize)
+        .map(|g| {
+            let table = be32(collection, 8 + 4 * g).unwrap() as usize;
+            (0..be32(collection, table).unwrap() as usize).map(|w| be32(collection, table + 4 + 4 * w).unwrap() as usize).collect()
+        })
+        .collect();
+    check(collection, &groups);
+    let mut me = 0;
+    for member in archive::members(&read(&format!("{files}/AudioRes/Info/JaiMe.arc"))).unwrap() {
+        if member.path.to_ascii_lowercase().ends_with(".bme") {
+            me += same_me_values(&member.bytes);
+        }
+    }
+    println!(
+        "{programs} programs: {} envelope, {} branch table and {} register table operations; {notes} notes looked ahead from, {moved} moving the track; {me} Me operands",
+        tables[0], tables[1], tables[2]
+    );
+    assert!(programs > 100 && notes > 1000 && me > 100);
 }
 
 /// Each disc format code's playable flag and category: the game's old rule (the low three bits; below 4 plays; 3 music).

@@ -69,24 +69,8 @@ private:
     bool registChord();
     bool registScale();
 
-    // The look ahead from a note on to its note off on the program's bytes (getNextNoteOff): the ticks between, or -1.
-    struct Scan {
-        const u8* mData;
-        u32 mBytes;
-        u32 mCursor;
-        bool mFailed;
-        u32 mCallDepth;
-        u32* mCallStack;  // the track's scanStack(), mCallRoom entries
-        u32 mCallRoom;
-        u8 read8();
-        u32 read16();
-        u32 read24();
-        u32 readMidiValue();
-    };
+    // The look ahead from a note on to its note off over the program's operations (getNextNoteOff): the ticks between, or -1.
     s32 nextNoteOff(SeqTrack* pTrack, u32 slot, u32 next);
-    u32 passRegCommand(SeqTrack* pTrack, Scan& rScan, int numArgs);
-    u32 passCommand(SeqTrack* pTrack, Scan& rScan, u8 code, u16 widths);
-    static void passPrintf(SeqTrack* pTrack, Scan& rScan);
 };
 
 // The audio thread's music logic: the beat readers, the Me phrases they drive, and the chord and scale both use. The game talks to
