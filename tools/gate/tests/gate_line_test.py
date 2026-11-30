@@ -883,14 +883,18 @@ class Where(unittest.TestCase):
 
     def test_the_pair_does_not_wait_for_the_self_tests(self):
         # B14 part 3's proof: the pair beside the tools' self-tests stays inside its bands, so it does not wait for them.
-        slow = {"harness/self": 2.5, "description/self": 0.1, "tour/d3d12": 0.2, "tablet/prepare": 3.0}
+        slow = {"harness/self": 0.2, "description/self": 2.5, "tour/d3d12": 0.2, "tablet/prepare": 3.0}
         g, w, _ = self.run_plan(WITH_TABLET + ("tools/gate/x.py",), slow=slow)
         pc = [c for c in w.runs() if c["run"] == "pair"][0]
-        self.assertLess(pc["start"], w.span("harness/self")[1], "the self-tests go on beside the pair")
+        self.assertLess(pc["start"], w.span("description/self")[1], "the descriptions' self-tests go on beside the pair")
         order = [r["check"] for r in g.results]
-        self.assertLess(order.index(PC), order.index("harness/self"), "the self-tests' rows come after the PC's lanes and the tail")
+        self.assertLess(order.index(PC), order.index("description/self"), "their rows come after the PC's lanes and the tail")
         self.assertEqual(w.row(g, "harness/self")["state"], "pass")
         self.assertEqual(w.row(g, "description/self")["state"], "pass")
+        # M-033: harness/self never beside a pace or speed measure: it starts after every other check of the run has ended.
+        own = w.span("harness/self")
+        self.assertGreaterEqual(own[0], max(e for n, b, e in w.times if n != "harness/self"), w.times)
+        self.assertGreaterEqual(own[0], w.span(gate.PACE_PC_CHECK)[1])
 
     def test_the_self_tests_are_a_lane_of_their_own_and_rust_stays_in_the_cpu_lane(self):
         with Gates(self) as w:
