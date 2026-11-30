@@ -185,7 +185,7 @@ Nothing is blocked.
 | M-042 | closed | - | the second processor-time test runs apart on Icarus too | 0 | 19 | 59456cb7a |
 | M-043 | closed | - | a step's landing no longer waits for the tools' self-tests on Icarus (landed with M-038) | 0 | 0 | 9a3249be3 |
 | M-044 | closed | - | a self-test never starts or leaves the shared compiler cache server with its temporary folder | 0 | 13 | 2af00f729 |
-| M-045 | open | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | - |
+| M-045 | closed | - | pace.py names its process in the measurement lock, so a killed run's lock is taken over | 0 | 15 | b117c2f09 |
 
 ## Decisions (265)
 
