@@ -131,6 +131,87 @@ namespace {
         Ui::CharWriter::sGlyphRecorder = nullptr;
     }
 
+    // A digest of what a file's texts laid out or made (FNV-1a, 64 bits, over 32-bit words): the tests' recorded reference.
+    // A font is its number in the order the file's layouts first used it, never its address.
+    struct Digest {
+        u64 mValue;
+        const Ui::Font* mFonts[8];
+        u32 mFontNum;
+
+        void add(u32 word) {
+            for (u32 i = 0; i < 4; i++) {
+                mValue ^= (word >> (8 * i)) & 0xFF;
+                mValue *= 0x100000001B3ull;
+            }
+        }
+        void add(f32 value) {
+            add(__builtin_bit_cast(u32, value));
+        }
+        void addFont(const Ui::Font* pFont) {
+            u32 i = 0;
+            while (i < mFontNum && mFonts[i] != pFont) {
+                i++;
+            }
+            if (i == mFontNum && mFontNum < 8) {
+                mFonts[mFontNum++] = pFont;
+            }
+            add(i);
+        }
+        // A layout: its glyphs (character, font, place, scale, fixed width, colours), its width and rectangle.
+        void addLayout(const LayoutRecorder& rLayout) {
+            add(rLayout.mNum);
+            for (u32 i = 0; i < rLayout.mNum; i++) {
+                const GlyphRecord& rGlyph = rLayout.mGlyphs[i];
+                add(static_cast< u32 >(rGlyph.mCode));
+                addFont(rGlyph.mFont);
+                add(rGlyph.mX);
+                add(rGlyph.mY);
+                add(rGlyph.mZ);
+                add(rGlyph.mScaleX);
+                add(rGlyph.mScaleY);
+                add(rGlyph.mFixedWidth);
+                for (u32 c = 0; c < 4; c++) {
+                    add(rGlyph.mColors[c]);
+                }
+            }
+            add(rLayout.mWidth);
+            add(rLayout.mRect.left);
+            add(rLayout.mRect.top);
+            add(rLayout.mRect.right);
+            add(rLayout.mRect.bottom);
+        }
+        // A text in runs, item by item: a character's code point; a tag's group, tag, parameters and string.
+        void addRuns(const TextRuns& rText) {
+            TextRunReader reader(rText, TextRunReader::end(rText));
+            Ui::CharCode code = 0;
+            const MessageTagRecord* pTag = nullptr;
+            for (TextRunReader::Item item; (item = reader.Next(&code, &pTag)) != TextRunReader::Item_End;) {
+                if (item == TextRunReader::Item_Char) {
+                    add(static_cast< u32 >(code));
+                    continue;
+                }
+                add(0xFFFFFFFFu);
+                add(static_cast< u32 >(pTag->mGroup) << 16 | pTag->mTag);
+                add(pTag->mParamNum);
+                for (u32 i = 0; i < pTag->mParamNum; i++) {
+                    add(static_cast< u32 >(rText.getParams(*pTag)[i]));
+                }
+                add(pTag->mStringNum);
+                for (u32 i = 0; i < pTag->mStringNum; i++) {
+                    add(static_cast< u32 >(rText.getString(*pTag)[i]));
+                }
+            }
+            add(0xFFFFFFFEu);
+        }
+    };
+
+    Digest makeDigest() {
+        Digest digest;
+        digest.mValue = 0xCBF29CE484222325ull;
+        digest.mFontNum = 0;
+        return digest;
+    }
+
     // The first difference of the two layouts, or none.
     bool sameLayouts(u32* pAt) {
         const LayoutRecorder& rOld = *sOld;
@@ -237,6 +318,8 @@ namespace {
     void checkFile(Ui::TextBox* pBox, const char* pArchive, const char* pFile, Count* pAll) {
         const MessageData* const pData = new MessageData(pArchive);
         Count count = {1, 0, 0, 0, 0};
+        // Each message's first page replaced, then each of its pages, as laid out from the runs.
+        Digest digest = makeDigest();
         u32 builtDiffer = 0;
         u32 replacedDiffer = 0;
         for (u32 index = 0; index < pData->getMessageNum(); index++) {
@@ -269,6 +352,7 @@ namespace {
                 replacedDiffer++;
                 count.mDiffer++;
             }
+            digest.addLayout(*sNew);
             TextRunPos pos = TextRunReader::begin();
             for (u32 page = 0;; page++) {
                 const int length = MR::getStringLengthWithMessageTag(pPage);
@@ -280,6 +364,7 @@ namespace {
                 layOut(sNew, pBox, isNumber, nullptr, 0, &runs, pos, MR::findRunsPageEnd(runs, pos));
                 count.mPages++;
                 count.mGlyphs += sOld->mNum;
+                digest.addLayout(*sNew);
                 u32 at = 0;
                 if (!sameLayouts(&at)) {
                     if (pAll->mDiffer + count.mDiffer < cToldDiffers) {
@@ -302,8 +387,9 @@ namespace {
                 pos = next;
             }
         }
-        nebula_log("text layout: %s: %u messages, %u pages, %u glyphs, %u differ (%u read, %u replaced)\n", pFile, count.mMessages,
-                   count.mPages, count.mGlyphs, count.mDiffer, builtDiffer, replacedDiffer);
+        nebula_log("text layout: %s: %u messages, %u pages, %u glyphs, %u differ (%u read, %u replaced), digest %08x%08x\n", pFile,
+                   count.mMessages, count.mPages, count.mGlyphs, count.mDiffer, builtDiffer, replacedDiffer,
+                   static_cast< unsigned >(digest.mValue >> 32), static_cast< unsigned >(digest.mValue));
         pAll->mFiles += count.mFiles;
         pAll->mMessages += count.mMessages;
         pAll->mPages += count.mPages;
@@ -666,6 +752,7 @@ namespace {
     u32 checkScreenFile(const char* pArchive, const char* pFile, u32* pMessages, u32 told) {
         const MessageData* const pData = new MessageData(pArchive);
         ScreenCount count = {0, 0, 0, 0, 0, 0, 0};
+        Digest digest = makeDigest();
         u32 messages = 0;
         u32 differ = 0;
         for (u32 index = 0; index < pData->getMessageNum(); index++) {
@@ -708,6 +795,28 @@ namespace {
                 columns = sameAsOld(oldColumnTexts[i], column.view());
             }
             count.mColumns += columns ? 0 : 1;
+            // The reference: what each path makes of every message from its runs (the plain text, the columns, the
+            // toast, the prompt, the wrap).
+            for (u32 i = 0; i < plainUnits; i++) {
+                digest.add(static_cast< u32 >(newText.c_str()[i]));
+            }
+            digest.add(static_cast< u32 >(ends.size()));
+            for (s32 i = 0; i < ends.size(); i++) {
+                TextRunBuffer column;
+                column.addRuns(lineRuns, begins[i], ends[i]);
+                digest.addRuns(column.view());
+            }
+            {
+                TextRunBuffer toast;
+                NebulaAchievementToast::makeText(toast, cToastHeading, pText);
+                digest.addRuns(toast.view());
+                TextRunBuffer prompt;
+                TitleSequenceProductSub::makeTapPrompt(prompt, pText);
+                digest.addRuns(prompt.view());
+                TextRunBuffer wrapped;
+                NebulaUi::wrapWordRuns(&wrapped, lineRuns, cWrapLimit, itemWidth, nullptr);
+                digest.addRuns(wrapped.view());
+            }
             // The toast, the prompt and the wrap read their text to its first 0 unit, a tag's parameter's too (the wrap
             // then stepped past the text's end, P-215): each is compared on the messages whose tags hold no 0.
             if (MR::textLength(pText) == length) {
@@ -739,9 +848,10 @@ namespace {
                 differ++;
             }
         }
-        nebula_log("screen texts: %s: %u messages, %u differ (%u written, %u plain, %u columns; of %u compared, %u toast, %u prompt, %u wrapped)\n",
+        nebula_log("screen texts: %s: %u messages, %u differ (%u written, %u plain, %u columns; of %u compared, %u toast, %u prompt, %u wrapped), "
+                   "digest %08x%08x\n",
                    pFile, messages, differ, count.mWritten, count.mPlain, count.mColumns, count.mCompared, count.mToast, count.mPrompt,
-                   count.mWrapped);
+                   count.mWrapped, static_cast< unsigned >(digest.mValue >> 32), static_cast< unsigned >(digest.mValue));
         *pMessages += messages;
         return differ;
     }
