@@ -219,8 +219,10 @@ written: `PLAN blocked <ID> "<what is done, what is left, what stands in the way
 A kind you may see in the output:
 
 - `fail`: your change or the game is wrong.
-- `worse`: the speed check found a figure slower than the last judged build's, three rounds in a row. It is
-  treated like `fail`: find what your change costs and remove the cost. A step may not make the game slower.
+- `worse`: the speed check found a figure slower than the last judged build's. A time of a step or a picture
+  counts only past its band AND by more than 0.1 ms, by the median of the rounds (on the PC three, once one
+  figure is past its band; on the tablet the two measures); late pictures and memory count when past their band
+  in every round. It is treated like `fail`: find what your change costs and remove the cost. A step may not make the game slower.
   The line names the renderer and the figure: `cpu_game_ms` is the game thread's work for one step,
   `cpu_render_ms` the render thread's (on the tablet, once five trusted runs have it, `cpu_render_picture_ms` instead: the render thread's work for one picture, so that drawing more pictures a step is not judged as a dearer picture), `cpu_work_ms` both together; `render_ms` and `gpu_ms` are the time to
   draw a picture, on the processor and on the graphics card; `gap_p99_ms` and `late_per_min` say how evenly

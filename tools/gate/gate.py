@@ -1756,6 +1756,7 @@ def measure_step(g):
         apk = test_apk(g.args)
         cmd = measure_command(g.commit, g.bin, g.android_bin, apk if apk.is_file() else None, work, g.args, g.pak,
                               g.paks_text(), runs=run_name, pending=pending, device_wait=g.args.tablet_wait)
+        cmd += ["--floor-ms", "%g" % SPEED_FLOOR_MS]     # a time of a step or a picture: past its band AND by more than this
         limit = measure_limit(g.args.tablet_wait)
         g.measure_pending.append(pending)
         code = run(cmd, log, timeout=limit)
@@ -1812,7 +1813,7 @@ def measure_tablet(g, device=None):
 # build against a kept build (tools/gate/speedbase.py) with `measure.py pair`, the gate reading result.json and the --pending table as data.
 SPEED_ROOT = speedbase.ROOT
 ANCHOR_CHECK = "speed/anchor"
-ANCHOR_FLOOR_MS = 0.1         # speed/anchor: a step's or picture's time is worse only past its band AND by more than this
+SPEED_FLOOR_MS = 0.1          # a speed check's time of a step or a picture is worse only past its band AND by more than this
 ANCHOR_DRIFT_MS = 0.3         # the long run: such a time this far over the anchor is worse, whatever its band
 PAIR_ROUNDS = 3
 PAIR_ROUND_SECONDS = 150      # a round took 121 s on this PC (measured 2026-11-21); the limit has room for a slower one
@@ -1837,9 +1838,11 @@ def pair_limit(renderers):
 
 def pair_command(g, kept, check, work, pending, renderers):
     """measure.py pair of the candidate's build (this run's bins and game data) against the kept build `kept`. No gate lock option: the
-    landing holds it. Both sides keep their own game data. speed/anchor is judged by the median of three rounds (the planner's order of
-    11-30) with the floor of ANCHOR_FLOOR_MS (the owner's approval of 11-30); the landing's own pair keeps "worse in all three"."""
-    verdict = ["--verdict", "median", "--floor-ms", "%g" % ANCHOR_FLOOR_MS] if check == ANCHOR_CHECK else []
+    landing holds it. Both sides keep their own game data. A step's or picture's time is judged by the median of three rounds with the
+    floor of SPEED_FLOOR_MS (the planner's orders of 11-30, the owner's word of 11-30): speed/anchor judges every figure by the median,
+    always in three rounds; the landing's own pair makes three rounds once one figure is worse and judges its other figures "worse in
+    all three"."""
+    verdict = ["--verdict", "median" if check == ANCHOR_CHECK else "median-times", "--floor-ms", "%g" % SPEED_FLOOR_MS]
     return [sys.executable, "-X", "utf8", "-I", str(MEASURE), "pair", "--base", str(kept.bins), "--cand", str(g.bin),
             "--runs", ",".join(renderers), "--work", str(work), "--pending", str(pending), "--base-pak", str(kept.pak),
             "--cand-pak", str(g.pak), "--base-commit", kept.commit, "--cand-commit", g.commit, "--name", check,
@@ -1867,8 +1870,8 @@ def calibrate_hint(g, renderers):
 
 def pair_step(g, check, kind, folder, renderers):
     """A pair check of the landing: the candidate against the kept build `kind` (`base` for measure/step/pc, `anchor` for speed/anchor).
-    The row: pass (every figure ok, better or accepted), `worse` (a figure worse in all three rounds, for speed/anchor a figure whose
-    median over three rounds is worse: the landing fails), or owed -
+    The row: pass (every figure ok, better or accepted), `worse` (a step's or picture's time whose median over three rounds is worse,
+    for speed/anchor any figure's; for the landing's other figures worse in all three rounds: the landing fails), or owed -
     no kept build yet, not calibrated on this PC, the pair could not run (one line in tool-faults.tsv), or the kept build can no longer
     run the route while the candidate's does: the kept build then moves to the candidate after the move, unjudged. g.speed[check] says
     what the move does with it (judged, owed, rebase)."""
