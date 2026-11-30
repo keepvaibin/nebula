@@ -446,23 +446,24 @@ log = open(run / "run.log", "a", buffering=1, encoding="utf-8", newline="\\n")
 began = time.time()
 
 
-def step(n, per):
+def step(frame, stamp):
     log.write("[%9.3f] host: frame %d, file reads 70, save ops 6, sound blocks 1, sound subframes 1, renderer frames %d\\n"
-              % (time.time() - began, n * per, n * per * 2))
+              % (stamp, frame, frame * 2))
     log.flush()
 
 
-# A step every 0.1 s: 3 steps a step line is 30 a second (half of full speed), 6 is 60 (full speed).
+# A step line every 0.1 s whose frame count is its own time stamp times the speed (30 steps a second is half of full speed, 60 is
+# full speed): the speed the runner reads is the stand-in's, however late a busy machine runs it. The stamps start at 10 s, so the
+# runner's floor of one second never counts.
 if mode in ("moving", "fast"):
-    per = 3 if mode == "moving" else 6
-    n = 0
+    speed = 30 if mode == "moving" else 60
     while True:
-        n += 1
-        step(n, per)
+        stamp = 10.0 + time.time() - began
+        step(int(stamp * speed), stamp)
         time.sleep(0.1)
 elif mode == "freezes":
     for n in range(1, 4):
-        step(n, 6)
+        step(n * 6, time.time() - began)
         time.sleep(0.1)
     time.sleep(60)
 '''
