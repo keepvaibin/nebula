@@ -267,6 +267,8 @@ namespace {
     s32 sOpenDraw = -1;
 
     bool sPixelLit;
+    // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
+    RenderPath::Setting sPaths;
 
     // How draws project now.
     bool sPerspective = false;
@@ -443,9 +445,14 @@ namespace Frame {
         return sNumber;
     }
 
+    const RenderPath::Setting& paths() {
+        return sPaths;
+    }
+
     void begin() {
         store();
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;
+        sPaths.mNew = RenderPath::defaultNew();
         // Draws before the first object's take no object's identity (not the last frame's last object, with its count).
         setObject(0, 0);
     }
@@ -560,7 +567,7 @@ namespace Frame {
         return store()->mItems.mCount;
     }
 
-    u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount) {
+    u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount, u32 flags) {
         u32* pKept = coordCount != 0 ? Frame::alloc< u32 >(coordCount) : nullptr;
         if (coordCount != 0) { memcpy(pKept, pCoordRows, coordCount * sizeof(u32)); }
         Store* pStore = store();
@@ -568,6 +575,7 @@ namespace Frame {
         rConstants.slot = slot; rConstants.vertex_rows = vertexRows;
         rConstants.pixel_rows = pixelRows; rConstants.rows = pRows;
         rConstants.coord_rows = pKept; rConstants.coord_row_count = coordCount;
+        rConstants.flags = flags;
         return pStore->mConstants.mCount - 1;
     }
 

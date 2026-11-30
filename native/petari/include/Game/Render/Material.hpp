@@ -295,10 +295,12 @@ public:
         u32 mConstantsStamp;
         u32 mConstantsIndex;
         u32 mConstantsAmbient;  // MaterialAmbient::generation() when the frame's rows were filled
+        u32 mConstantsFlags;    // the NEBULA_CONSTANTS_* path bits the frame's rows were written with
         u32* mCoordRows;
         u32 mCoordRowCount;
         bool mAnalysed;
         bool mReadsAmbient;
+        u8 mGroup;  // RenderPath::Group: its group of the switch (FRAME-MODEL 2.7.3)
     };
     FormState* formState(s32 index);
 

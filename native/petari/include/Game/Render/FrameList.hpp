@@ -5,6 +5,7 @@
 #include <nebula_game_api.h>
 #include <nebula_math.h>
 #include <nebula_model.h>
+#include "Game/Render/RenderPath.hpp"
 
 class ModelData;
 
@@ -59,6 +60,8 @@ namespace Frame {
     // What the first frame starts from.
     void initDefaults();
     u32 number();
+    // The switch's setting the list being written is written with (RenderPath.hpp): main's defaults, set at begin().
+    const RenderPath::Setting& paths();
     void begin();
     void end();
 
@@ -73,7 +76,8 @@ namespace Frame {
     NebulaFrameItem& addItem();
     NebulaFrameItem& itemAt(u32 index);
     u32 itemCount();
-    u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount);
+    // `flags`: NEBULA_CONSTANTS_*, the path of a switched step that wrote them (0 for a record no switch covers).
+    u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount, u32 flags = 0);
     u32 addBlock(const NebulaFrameBlock& rBlock);
     u32 camera(const f32 (*pView)[4], u32 role);
 
