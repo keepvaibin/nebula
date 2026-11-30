@@ -495,7 +495,8 @@ A failed test is run again alone, and on main's build, before the landing judges
 `flake` and `main` come from. You never need to run a test "once more to see".
 
 About once a day the long run plays what a landing does not: every stop of the game on the PC and on the
-tablet, the other discs, the memory-fault build, two hours of endurance. It plays in short pieces between
+tablet, the other discs, the memory-fault build, two hours of endurance; it also plays `speed/anchor`, main's
+build against the build of the plan's start, which a step's landing plays only where its card asks. It plays in short pieces between
 landings. What it finds red comes to you as a REPAIR card that names the landing it was traced to, where
 it could be traced (section 6). It starts only after a landing that leaves the landing queue empty.
 

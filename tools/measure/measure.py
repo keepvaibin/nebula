@@ -91,7 +91,8 @@ floor (band.py FLOORS). A history line written before cpu_ms existed has that ce
 THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the processors and the graphics card)
   measure.py pair --base BIN --cand BIN --runs d3d12[,d3d11,vulkan] --work WORK --pending FILE [--calibration FILE]
                   [--base-pak PAK --cand-pak PAK --base-commit SHA --cand-commit SHA --form hidden|visible]
-                  [--name measure/step/pc] [--gate-lock ... --board FILE --who NAME] [--lock measure.lock]
+                  [--name measure/step/pc] [--verdict every|median] [--floor-ms F] [--gate-lock ... --board FILE --who NAME]
+                  [--lock measure.lock]
   measure.py pair-calibrate --bin BIN --runs d3d12[,d3d11,vulkan] --pairs 5 --work WORK [--calibration FILE]
   measure.py pair-accept --commit SHA --renderer R --figure F --reason TEXT [--calibration FILE]
   measure.py pair-probe --bin BIN --renderer R --work WORK [--form hidden|visible]
@@ -116,6 +117,11 @@ THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the p
       anything else ok. A round that did not run (a side ended early, the stage was not reached, a figure file is missing)
       is made once more; twice is `tool` (exit 2, with the runner's last lines). A figure that is WORSE with a line for the
       candidate's commit in pair-accepted.tsv (pair-accept writes one; the owner's word) is `accepted` and passes.
+      With --verdict median (the gate gives it for speed/anchor) every renderer gets all three rounds, whatever the earlier
+      ones said, and a figure's word is the band's word for the median of its three ratios: one round inside the band no
+      longer settles it as ok. With --floor-ms F as well, a time of a step or a picture (PER_FRAME) is worse only when its
+      median ratio is past the band AND the median over the rounds of candidate - base is over F milliseconds; result.json
+      gives that median for every such figure (rise_ms). Every other figure (memory, late pictures) is judged by its band alone.
       Writes the --pending file (one row for each renderer and figure: check, renderer, figure, state, the line in words;
       the states are ok, better, no-baseline, worse, accepted and tool), WORK/result.json (the shape of the single measure's:
       for each renderer its state, reason and figures, a figure's value the candidate's and its median the base's) and,
@@ -1286,12 +1292,22 @@ def number_word(n):
     return {1: "one", 2: "two", 3: "three"}.get(n, str(n))
 
 
+# The judged figures that are the time of one step or one picture: the ones --floor-ms holds for. A time of another kind (a load)
+# and a figure that is no time keep their band alone.
+PER_FRAME = ("cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "render_ms", "gpu_ms", "gap_p99_ms")
+
+
 def figure_line(check, renderer, figure, entry):
     """The plain line of one figure: for example `measure/step/pc d3d12 cpu_ms worse: base 3.210, candidate 3.540 (+10.3%,
-    +9.8%, +10.9% in three rounds; the band is 4.0%)`."""
+    +9.8%, +10.9% in three rounds; the band is 4.0%)`. A figure judged by its median says it after the rounds: `... in three
+    rounds, median +10.3%; ...`."""
     shown = ", ".join(percent(r) for r in entry["ratios"])
     if len(entry["ratios"]) > 1:
         shown += " in %s rounds" % number_word(len(entry["ratios"]))
+    if entry.get("median") is not None:
+        shown += ", median %s" % percent(entry["median"])
+    if entry.get("floor") and entry.get("rise") is not None:
+        shown += ", %+.3f ms where more than %.3f ms is needed" % (entry["rise"], entry["floor"])
     if entry["band"] is None:
         tail = "not calibrated on this PC"
     else:
@@ -1302,10 +1318,13 @@ def figure_line(check, renderer, figure, entry):
                                                               entry["cand"], shown, tail)
 
 
-def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer):
-    """{figure: entry} from a renderer's rounds (each a round's result): the words of round 1 stand, except that a figure that
-    was worse in round 1 is `worse` only when it was worse in every round that was made (three), else ok. entry: verdict, base,
-    cand (the medians over the rounds), ratios (each round's), band (round 1's key's), reason."""
+def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by="every", floor_ms=0.0):
+    """{figure: entry} from a renderer's rounds (each a round's result). `by` "every": the words of round 1 stand, except that a
+    figure that was worse in round 1 is `worse` only when it was worse in every round that was made (three), else ok. `by`
+    "median": a figure's word is the band's word for the median of its rounds' ratios. entry: verdict, base, cand (the medians
+    over the rounds), ratios (each round's), median (of the ratios, for "median"; else None), rise (for a figure of PER_FRAME,
+    the median over the rounds of candidate - base; else None), floor (`floor_ms` where it holds for this figure: a "worse" by
+    "median" needs a rise over it; else 0), band (round 1's key's), reason."""
     out = {}
     per_round = []
     for result in rounds:
@@ -1316,11 +1335,21 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer):
         words = [w[figure] for _r, w, _b in per_round if figure in w]
         ratios = [r[figure] for r, _w, _b in per_round if figure in r]
         first = words[0]
-        if first == "worse":
+        middle = statistics.median(ratios) if by == "median" else None
+        if by == "median":
+            verdict = band.pair_word(middle, per_round[0][2].get(figure))
+        elif first == "worse":
             verdict = "worse" if len(words) == band.PAIR_ROUNDS and all(w == "worse" for w in words) else "ok"
         else:
             verdict = first
-        entry = {"verdict": verdict, "ratios": ratios, "band": per_round[0][2].get(figure), "reason": "",
+        rises = [r["figures"]["cand"][figure] - r["figures"]["base"][figure] for r in rounds
+                 if figure in r["figures"]["base"] and figure in r["figures"]["cand"]] if figure in PER_FRAME else []
+        rise = statistics.median(rises) if rises else None
+        floor = floor_ms if by == "median" and rise is not None else 0.0
+        if floor and verdict == "worse" and not rise > floor:
+            verdict = "ok"
+        entry = {"verdict": verdict, "ratios": ratios, "median": middle, "rise": rise, "floor": floor,
+                 "band": per_round[0][2].get(figure), "reason": "",
                  "base": statistics.median(r["figures"]["base"][figure] for r in rounds if figure in r["figures"]["base"]),
                  "cand": statistics.median(r["figures"]["cand"][figure] for r in rounds if figure in r["figures"]["cand"])}
         if verdict == "worse":
@@ -1342,7 +1371,9 @@ def renderer_state(figures_settled):
 
 def pair_renderer(pair, renderer, check):
     """One renderer's pair: round 1 (the base starts first), round 2 with the order swapped for figures worse in round 1,
-    round 3 (the order of round 1) for figures worse in both. {state, reason, figures, lines, rounds}."""
+    round 3 (the order of round 1) for figures worse in both. With `--verdict median` all three rounds are made whatever the
+    earlier ones said, the second with the order swapped. {state, reason, figures, lines, rounds}."""
+    by = getattr(pair.args, "verdict", "every")
     rounds, still, first = [], None, "base"
     accepted = pair.calibration.parent / ACCEPTED_FILE
     for number in range(1, band.PAIR_ROUNDS + 1):
@@ -1361,10 +1392,11 @@ def pair_renderer(pair, renderer, check):
                                                                    for f in sorted(ratios))), flush=True)
         worse = {f for f, w in words.items() if w == "worse"}
         still = worse if still is None else still & worse
-        if not still:
+        if not still and by != "median":
             break
         first = "cand" if first == "base" else "base"
-    settled = settle_figures(rounds, pair.calibration, accepted, pair.commits["cand"], renderer)
+    settled = settle_figures(rounds, pair.calibration, accepted, pair.commits["cand"], renderer, by,
+                             getattr(pair.args, "floor_ms", 0.0))
     state = renderer_state(settled)
     lines = {f: figure_line(check, renderer, f, settled[f]) for f in band.JUDGED if f in settled}
     reason = "; ".join(lines[f] for f in lines if settled[f]["verdict"] in ("worse", "accepted"))
@@ -1381,7 +1413,7 @@ def pair_result(args, code, outcomes, processors, form, commits):
         runs[renderer] = {"state": o["state"], "reason": o["reason"], "device": "pc", "renderer": renderer, "anchor": None,
                           "rounds": o["rounds"], "pictures_per_step": o.get("pictures_per_step"),
                           "figures": {f: {"value": e["cand"], "median": e["base"], "band": e["band"], "judged": True,
-                                          "verdict": e["verdict"], "anchor": None, "ratios": e["ratios"]}
+                                          "verdict": e["verdict"], "anchor": None, "ratios": e["ratios"], "rise_ms": e.get("rise")}
                                       for f, e in o["figures"].items()}}
     names = {EXIT_RAN: "ok", EXIT_WORSE: "WORSE", EXIT_TOOL: "tool fault"}
     return {"commit": commits["cand"][:9], "base": commits["base"][:9], "pending": args.pending or None, "exit": code,
@@ -1611,6 +1643,10 @@ def main(argv=None):
     pr.add_argument("--base-commit", default="unknown")
     pr.add_argument("--cand-commit", default="unknown")
     pr.add_argument("--name", default=PAIR_CHECK, help="the check's name in the lines")
+    pr.add_argument("--verdict", choices=("every", "median"), default="every",
+                    help="every: worse only when worse in all three rounds; median: three rounds always, the median ratio against the band")
+    pr.add_argument("--floor-ms", type=float, default=0.0,
+                    help="with --verdict median: a time of a step or a picture is worse only when its median rise is over this too (0: none)")
     locks(pr)
     pc = sub.add_parser("pair-calibrate", help="rounds of one build against itself: the band of each figure")
     pc.add_argument("--bin", required=True)

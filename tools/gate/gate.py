@@ -43,7 +43,8 @@ starts the game for a test goes through here.
          --pace-fault plays it (and pace/tablet) with the planted stutter: it must fail.
 --long   level 3, on main's newest commit, under the long lock, at below-normal priority: the tablet's 102 stops
          against the PC's, a sanitizer build's tour, the soak, every disc on every renderer. Its parts are pieces of at most seven
-         minutes that give way to landings (tools/gate/long_parts.py); no speed part. At its end: tools/gate/long_results.py.
+         minutes that give way to landings (tools/gate/long_parts.py); its speed part is speed/anchor, first, a piece for each renderer.
+         At its end: tools/gate/long_results.py.
 long-start --why TEXT [--sha COMMIT] [options]: the long run of a commit (default origin/main), started by hand the way a move starts it, without
          the 20-hour rule; the reason is written in <work>/long-started.txt. A long lock held by a process that runs, or a start of the last 10 minutes, stops it.
 long-results RUN_FOLDER [--dry]: what follows from a long run's results: repairs, tool-fault lines, the report, new pictures.
@@ -874,7 +875,8 @@ LANE = threading.local()
 
 def run(cmd, log, env=None, cwd=None, timeout=None):
     """Runs cmd with its output in log; returns the exit code (124: timed out; 125: stopped, stop_runs). In a lane that
-    asks it (LANE.below_normal), the program and its children run at below-normal priority."""
+    asks it (LANE.below_normal), the program and its children run at below-normal priority; one that asks LANE.normal_priority
+    starts them at normal priority even where this process is below it (the long run's speed/anchor)."""
     with open(log, "ab") as f:
         f.write(("$ %s\n" % " ".join(str(c) for c in cmd)).encode())
         f.flush()
@@ -884,6 +886,8 @@ def run(cmd, log, env=None, cwd=None, timeout=None):
         e = dict(os.environ)
         e.update(env or {})
         flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if getattr(LANE, "below_normal", False) else 0
+        if getattr(LANE, "normal_priority", False):
+            flags = getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0)
         process = subprocess.Popen([str(c) for c in cmd], stdout=f, stderr=subprocess.STDOUT, env=e, cwd=cwd,
                                    creationflags=flags)
         with CHILDREN_LOCK:
@@ -1808,6 +1812,8 @@ def measure_tablet(g, device=None):
 # build against a kept build (tools/gate/speedbase.py) with `measure.py pair`, the gate reading result.json and the --pending table as data.
 SPEED_ROOT = speedbase.ROOT
 ANCHOR_CHECK = "speed/anchor"
+ANCHOR_FLOOR_MS = 0.1         # speed/anchor: a step's or picture's time is worse only past its band AND by more than this
+ANCHOR_DRIFT_MS = 0.3         # the long run: such a time this far over the anchor is worse, whatever its band
 PAIR_ROUNDS = 3
 PAIR_ROUND_SECONDS = 150      # a round took 121 s on this PC (measured 2026-11-21); the limit has room for a slower one
 PAIR_FIXED_SECONDS = 120
@@ -1831,10 +1837,13 @@ def pair_limit(renderers):
 
 def pair_command(g, kept, check, work, pending, renderers):
     """measure.py pair of the candidate's build (this run's bins and game data) against the kept build `kept`. No gate lock option: the
-    landing holds it. Both sides keep their own game data."""
+    landing holds it. Both sides keep their own game data. speed/anchor is judged by the median of three rounds (the planner's order of
+    11-30) with the floor of ANCHOR_FLOOR_MS (the owner's approval of 11-30); the landing's own pair keeps "worse in all three"."""
+    verdict = ["--verdict", "median", "--floor-ms", "%g" % ANCHOR_FLOOR_MS] if check == ANCHOR_CHECK else []
     return [sys.executable, "-X", "utf8", "-I", str(MEASURE), "pair", "--base", str(kept.bins), "--cand", str(g.bin),
             "--runs", ",".join(renderers), "--work", str(work), "--pending", str(pending), "--base-pak", str(kept.pak),
-            "--cand-pak", str(g.pak), "--base-commit", kept.commit, "--cand-commit", g.commit, "--name", check, "--who", g.args.who]
+            "--cand-pak", str(g.pak), "--base-commit", kept.commit, "--cand-commit", g.commit, "--name", check,
+            "--who", g.args.who] + verdict
 
 
 def candidate_runs(g, renderers, folder):
@@ -1858,7 +1867,8 @@ def calibrate_hint(g, renderers):
 
 def pair_step(g, check, kind, folder, renderers):
     """A pair check of the landing: the candidate against the kept build `kind` (`base` for measure/step/pc, `anchor` for speed/anchor).
-    The row: pass (every figure ok, better or accepted), `worse` (a figure worse in all three rounds: the landing fails), or owed -
+    The row: pass (every figure ok, better or accepted), `worse` (a figure worse in all three rounds, for speed/anchor a figure whose
+    median over three rounds is worse: the landing fails), or owed -
     no kept build yet, not calibrated on this PC, the pair could not run (one line in tool-faults.tsv), or the kept build can no longer
     run the route while the candidate's does: the kept build then moves to the candidate after the move, unjudged. g.speed[check] says
     what the move does with it (judged, owed, rebase)."""
@@ -1903,6 +1913,63 @@ def anchor_part(g):
     if not g.wanted(ANCHOR_CHECK, DATA) or g.dry:
         return
     g.check(ANCHOR_CHECK, pair_step(g, ANCHOR_CHECK, speedbase.ANCHOR, "speed-anchor", list(PAIR_RENDERERS)), DATA)
+
+
+def anchor_nightly(g):
+    """`speed/anchor` in the long run, every time it runs (the planner's order of 11-30; before it a landing alone asked for it, and none
+    did from 11-24 to 11-30): one check, a piece of the long run for each renderer."""
+    if not g.wanted(ANCHOR_CHECK, DATA) or g.dry:
+        return
+    g.check(ANCHOR_CHECK, nightly_anchor_step(g), DATA)
+
+
+def anchor_drift(work, renderer):
+    """The lines of the per-step and per-picture times that the long run's pair in `work` read more than ANCHOR_DRIFT_MS over the anchor (its
+    result.json's rise_ms, the median over the rounds); none where there is no readable result (the pair's own row says that)."""
+    try:
+        figures = json.loads((pathlib.Path(work) / "result.json").read_text(encoding="utf-8"))["runs"][renderer]["figures"]
+        rises = {f: e.get("rise_ms") for f, e in figures.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return ["%s.%s drifted %+.3f ms over the anchor, more than %g ms" % (renderer, f, rise, ANCHOR_DRIFT_MS)
+            for f, rise in sorted(rises.items()) if isinstance(rise, (int, float)) and rise > ANCHOR_DRIFT_MS]
+
+
+def nightly_anchor_step(g):
+    """The long run's speed/anchor: for each renderer one piece (`speed anchor R`, under the gate lock for itself, a landing first between
+    two pieces) that plays and judges it as a landing's pair does (pair_step), at normal priority, as the landing's pair is measured and its
+    bands were made (the long run itself is below it). The check is the worst of the three: worse when any renderer is worse, else tool when
+    the tool raised in one, else owed when one did not play or could not be judged, else pass. A step's or picture's time more than
+    ANCHOR_DRIFT_MS over the anchor makes it worse too (anchor_drift). A long run moves no main, so it keeps no ratios and moves no
+    anchor."""
+    def fn(log):
+        said = {}
+        for renderer in PAIR_RENDERERS:
+            def piece(renderer=renderer):
+                part_log = g.work / ("speed-anchor-%s.log" % renderer)
+                before = getattr(LANE, "normal_priority", False)
+                LANE.normal_priority = True
+                try:
+                    said[renderer] = pair_step(g, ANCHOR_CHECK, speedbase.ANCHOR, "speed-anchor-" + renderer, [renderer])(part_log)
+                except Exception as e:  # noqa: BLE001 - the other renderers are still measured; this one is the tool's
+                    said[renderer] = (False, "%s: %s" % (type(e).__name__, e), None, "tool")
+                finally:
+                    LANE.normal_priority = before
+            locked_part(g, "speed anchor " + renderer, piece)
+        rows = []
+        for renderer in PAIR_RENDERERS:
+            found = said.get(renderer, (False, "its piece did not run", None, "owed"))
+            rows.append(("pass" if found[0] else found[3], "%s: %s" % (renderer, found[1])))
+            if renderer in said:
+                # The drift row: a figure far over the anchor is worse in the long run, which opens a repair, even inside its band.
+                rows += [("worse", line) for line in anchor_drift(g.work / ("speed-anchor-" + renderer), renderer)]
+        pathlib.Path(log).write_text("".join("%s %s\n" % row for row in rows), encoding="utf-8")
+        for kind in ("worse", "tool", "owed"):
+            found = [text for state, text in rows if state == kind]
+            if found:
+                return False, "; ".join(found), None, kind
+        return True, "; ".join(text for _, text in rows)
+    return fn
 
 
 def keep_speed(g, landed, args):
@@ -5001,9 +5068,11 @@ class TabletTrack:
 
 
 def long_run(g, tours):
-    """The long run's checks that play the game, in the order of the parts: the tablet's pieces start beside; the PC's parts follow one
-    after another (the tours of every disc and renderer, the validate lane, the sanitizer build and its tour, the coverage build and its
-    runs, the stress lane), the PC's pieces of the tablet's stops between them as the tablet's pieces are done."""
+    """The long run's checks that play the game, in the order of the parts: speed/anchor first (a piece for each renderer, so that the
+    night that starts a long run measures it); then the tablet's pieces start beside; the PC's parts follow one after another (the tours of
+    every disc and renderer, the validate lane, the sanitizer build and its tour, the coverage build and its runs, the stress lane), the
+    PC's pieces of the tablet's stops between them as the tablet's pieces are done."""
+    anchor_nightly(g)
     track = TabletTrack(g)
     track.start()
     try:
@@ -5213,6 +5282,8 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
         locked_part(g, "again", g.settle)
     picture_part(g)
     replay_part(g, renderers)
+    if level == "final":
+        anchor_nightly(g)    # the long run's speed/anchor, which the final check has too: here once the soak and every lane have ended
     if level in MEASURE_LEVELS:
         pace_pc(g)
         also_parts(g)
