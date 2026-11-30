@@ -182,6 +182,7 @@ Nothing is blocked.
 | M-037 | closed | - | Icarus: the processor-time test runs beside the other Linux and Windows work | 0 | 40 | fcd0f19ff |
 | M-038 | closed | - | a change of the text table picks its checks, with the Icarus self-test rule M-043 | 0 | 11 | 9a3249be3 |
 | M-039 | closed | - | a retry keeps passes only on an identical tree and identical conditions; two self-tests without the clock (M-041) | 0 | 11 | dd929be63 |
+| M-041 | closed | - | two self-tests judge without the clock (landed with M-039) | 0 | 0 | dd929be63 |
 
 ## Decisions (257)
 
