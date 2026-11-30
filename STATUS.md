@@ -43,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-29 20:17 | G10.14c | The display reports on every device: present timing judged, display timing or none where it fails | 2d168dcbb | cb9f71cd2 |
 | 2026-11-29 20:17 | G10.13 | A load's end: the step clock held until the scene's pictures show, a still picture's misses counted apart | f4aa48f95 | 47649157a |
 | 2026-11-29 20:17 | G10.14 | The first start's settings from a measured probe, dynamic resolution on, and two refreshes at 60 Hz after a stage load | 43e33ed6d | 34e29eb8a |
 | 2026-11-29 17:39 | G10.12 | 120 Hz on Android: the game and the touch controls in one layer, fewer jumps | ea01c0331 | da9f85af3 |
@@ -52,7 +53,6 @@ In work now:
 | 2026-11-29 01:49 | G10.8 | The frame-rate vote at 60 Hz | d4b84e276 | 07711d95e |
 | 2026-11-29 01:49 | G10.7 | Image count and queue bound, where G10.2 shows buffer stuffing | bacf96561 | e558bf960 |
 | 2026-11-29 01:49 | G10.6 | The arbiter acts before a miss: ready-time percentile and thermal forecast | 13d449671 | 071d01047 |
-| 2026-11-28 18:06 | G6.7 | The surround law (P-193) | b07bdbde8 | b9f71a652 |
 
 ## Repairs
 
