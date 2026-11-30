@@ -574,7 +574,8 @@ moves one group.
   changes one group's default. The writer reads it where it writes a record into the list (`Material::constantsOf`,
   `TypedDraw`, `LightFunction`, the block writer); the item or block it writes carries which path made it (a flag
   bit per step), so the walk serves both without a table of its own and two groups in one list draw side by side.
-- A test run can set every group (`old`, `new`) or ask for both (2.7.4) by a plan line. The settings screen has no
+- A test run can set the groups (`old`, `new [groups]`) by a plan line; the gate compares a run with `new` to the
+  normal run (2.7.4). The settings screen has no
   such choice, and a release ships each group as main's default has it.
 - The mod draw services (`draw.mesh`, `draw.inst`, `draw.native`, post programs) write their items by the default;
   the mod suites run on every landing.
@@ -587,28 +588,29 @@ No step needs a landing that cannot be split this way: steps 1 to 3 and 6 split 
 family that writes it, step 5 by the block. If a group turns out to need two paths in one draw, the board says so
 before that group's landing.
 
-#### 2.7.4 How the gate compares both paths in one run
+#### 2.7.4 How the gate compares both paths: two runs of one build
 
-- The plan line `paths both` makes each picture frame give two pictures of the same game frame: one with every group
-  on the old path, one with every group of the step on the new path (the others at their default).
-- For steps 1 to 4 and 6 the writer is the game thread: at a picture frame it writes the step's list twice from the
-  same state, once per path, and submits both. Writing a list reads the step's state and writes only the list and the
-  render caches; the step hash (`tools/verify/step_hash.py`) after a picture frame is the same with `paths both` as
-  without, and the gate checks that, so the second list changes no game state.
-- For step 5 the list is the same: the render thread walks it twice, once with the CPU's matrices, once with the GPU
-  pass. Because step 5 is about in-between pictures, its pictures include one at a fixed t between two frames, both
-  walks at that t.
-- The render thread walks the two lists at the same t into two pictures; the harness writes `<name>.old.png` and
-  `<name>.new.png` beside the picture it keeps (the default path's), on every renderer.
-- The gate compares the new picture with the old one, as `tools/verify/compare_snapshots.py` compares two renderers
-  (largest and mean difference of any channel, pixels past the tolerance of 1), and the kept picture with its
-  reference as before. A difference fails the landing, naming the stop, the picture, the renderer and the group, with
-  the difference picture kept in the run. Step 5's GPU sums may differ from the CPU's in the last bit; its tolerance
-  is the one Vulkan is held to against Direct3D 12, not wider.
-- The cost is only at picture frames, in test runs; a player's run writes one list per step.
+- The gate plays the tour's 12 stops twice with the same build on every renderer: the normal tour, and a second run
+  whose plan is the same but for the line `paths new [groups]`, the named groups of the step (none named: every group)
+  on the new path for the whole run, the others at their default. Each run writes one list per step, as a player's does.
+- Writing a list reads the step's state and writes only the list and the render caches, so the two runs play the same
+  game: the step hashes (`tools/verify/step_hash.py`) of the second run equal the normal run's at every step, a picture's
+  frame included, and both equal the recordings.
+- For step 5 the list is the same and the walk differs: the normal run walks with the CPU's matrices, the second with
+  the GPU pass. Because step 5 is about in-between pictures, its pictures include one at a fixed t between two frames,
+  the same t in both runs.
+- The gate's check `paths/<renderer>` holds each picture of the second run to the same stop's picture of the normal run
+  of the same gate run, never to a reference, as `tools/verify/compare_snapshots.py` compares two renderers (pixels past
+  the tolerance of 1; `tools/gate/both_paths.py`); the normal run's pictures are held to their references as before. A
+  difference fails the landing, naming the stop, the picture, the renderer and the group, with the difference picture
+  kept in the run; a picture in one run only fails too. Step 5's GPU sums may differ from the CPU's in the last bit; its
+  tolerance is the one Vulkan is held to against Direct3D 12, not wider.
+- The second run is a test run's only; it is played only for a landing whose changed paths touch the switched code
+  (`tools/gate/scope.py`).
 
-So each landing of E3 is proved on every tour stop and renderer by pictures of both paths from one run, not by two
-runs whose frames could differ.
+Both runs are fixed-step and seeded, so equal step hashes make their frames the same frames; a stop whose frames
+differ between the runs is a fault to fix, never a tolerance. Each picture is the first and only walk of its frame's
+list, as in play.
 
 ### 2.8 Step 1's first landing, to the file
 
@@ -1305,7 +1307,8 @@ eye-space blocks.
 
 **Proof.**
 
-- 2.7.4's step-5 compare: one list walked twice, by the CPU and by the pass, at a step and at a fixed t between two,
+- 2.7.4's step-5 compare: the normal run walking by the CPU and the second run by the pass, at a step and at the
+  same fixed t between two,
   pictures equal within the tolerance Vulkan is held to against Direct3D 12, on every stop and renderer.
 - A test of the pass against `compose_rows` for every block kind of the tours' models (rows equal within the same
   tolerance), and of the cull bound: no item culled by the new test that today's keeps, on the play route's lists.
