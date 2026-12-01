@@ -135,14 +135,9 @@ on stage "EggStarGalaxy" {
 
 `set_param` takes the material's name, the param's name and four numbers. A `float` param reads the first. A material or param the model doesn't have is a line in the mod log: `Content.MissingParam`.
 
-### The range of a value
+### Where a value is kept
 
-A param is stored in one of the material's color registers, so its values have a range:
-
-* The first params, in the order the `.shader.json` file lists them, hold -4 to 4.
-* The later ones hold 0 to 1.
-
-A value outside its range is held to the range. A material has seven places in all, fewer if the material's own colors use some. More params than fit are refused, by name.
+A param is kept in one of the material's seven places, fewer if the material's own colors use some. Its values are kept as given, as floats: any number, not rounded. More params than fit are refused, by name.
 
 ## Troubleshooting
 

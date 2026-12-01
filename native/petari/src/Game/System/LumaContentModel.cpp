@@ -772,14 +772,10 @@ namespace luma {
                         return -1;
                     }
                     Material* const pOwn = pModel->ownMaterial(index);
-                    const auto held = [](f32 value, f32 low, f32 high) {
-                        const f32 steps = std::round(value * 255.0f);
-                        return steps < low ? low : steps > high ? high : steps;
-                    };
-                    // The console's steps of 1/255 and ranges, kept until R3.11 (FRAME-MODEL 2.11, "Clip colours").
+                    // The floats as given (R3.11): not rounded to 255ths, not held to the console's register ranges.
                     f32 color[4];
                     for (u32 c = 0; c < 4; c++) {
-                        color[c] = (place < 3 ? held(pRgba[c], -1024.0f, 1023.0f) : held(pRgba[c], 0.0f, 255.0f)) / 255.0f;
+                        color[c] = pRgba[c];
                     }
                     if (place < 3) {
                         pOwn->mSources.setRegister(static_cast< u32 >(place), color);

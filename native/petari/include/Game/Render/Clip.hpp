@@ -124,7 +124,6 @@ private:
     }
     u32 targetCount() const;
     f32 value(const NebulaClipTrack& rTrack, f32 rest) const;
-    u8 colorByte(const NebulaClipTrack& rTrack) const;
     f32 rotation(const NebulaClipTrack& rTrack) const;
 
     const NebulaClipHeader* mFile;

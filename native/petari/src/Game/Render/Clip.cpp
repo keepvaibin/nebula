@@ -121,17 +121,6 @@ f32 Clip::rotation(const NebulaClipTrack& rTrack) const {
     return value(rTrack, 0.0f);
 }
 
-u8 Clip::colorByte(const NebulaClipTrack& rTrack) const {
-    const f32 color = value(rTrack, 0.0f);
-    if (rTrack.count < 2 || rTrack.stride < NEBULA_TRACK_KEYS) {
-        return static_cast< u8 >(static_cast< int >(color));
-    }
-    if (color < 0.0f) {
-        return 0;
-    }
-    return color > 255.0f ? 255 : nebula_f32_to_u8(color);
-}
-
 bool Clip::getTransform(u32 joint, TransformInfo* pOut) const {
     if (joint >= jointCapacity()) {
         return false;
@@ -158,37 +147,26 @@ void Clip::getTextureTransform(u32 entry, TextureTransform* pOut) const {
     pOut->mTranslationY = value(p[4], 0.0f);
 }
 
-// Colours as a material's sources take them (0-1 floats), rounded to the console's byte and 11-bit forms first
-// (FRAME-MODEL 2.11: kept until R3.11).
+// Colours as a material's sources take them: the clip's values (255ths) as 0-1 floats, as given (R3.11: not rounded
+// to the console's byte and 11-bit register forms, not held to their ranges).
 void Clip::getColor(u32 entry, f32* pOut) const {
     const NebulaClipTrack* p = tracks() + entry * 4u;
     for (u32 c = 0; c < 4; c++) {
-        pOut[c] = colorByte(p[c]) / 255.0f;
+        pOut[c] = value(p[c], 0.0f) / 255.0f;
     }
 }
 
 void Clip::getRegister(u32 entry, f32* pOut) const {
     const NebulaClipTrack* p = tracks() + entry * 4u;
     for (u32 c = 0; c < 4; c++) {
-        const f32 color = value(p[c], 0.0f);
-        s16 step;
-        if (p[c].count < 2) {
-            step = static_cast< s16 >(static_cast< int >(color));
-        } else if (color < -0x400) {
-            step = -0x400;
-        } else if (color > 0x3FF) {
-            step = 0x3FF;
-        } else {
-            step = nebula_f32_to_s16(color);
-        }
-        pOut[c] = step / 255.0f;
+        pOut[c] = value(p[c], 0.0f) / 255.0f;
     }
 }
 
 void Clip::getConstant(u32 entry, f32* pOut) const {
     const NebulaClipTrack* p = tracks() + (mFile->first_count + entry) * 4u;
     for (u32 c = 0; c < 4; c++) {
-        pOut[c] = colorByte(p[c]) / 255.0f;
+        pOut[c] = value(p[c], 0.0f) / 255.0f;
     }
 }
 
