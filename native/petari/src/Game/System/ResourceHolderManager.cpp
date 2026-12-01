@@ -6,6 +6,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
+#include <cstring>
 
 ResourceHolderManager::ResourceHolderManager() {
     mResourceArray.clear();
@@ -83,6 +84,7 @@ void ResourceHolderManager::removeArenaHolders(NebulaArena* pArena) {
 
     for (ResourceHolderManagerName2Resource* pIter = mResourceArray.begin(); pIter != mResourceArray.end();) {
         if (pIter->mArena == nullptr) {
+            delete[] pIter->mName;
             mResourceArray.erase(pIter);
         } else {
             pIter++;
@@ -128,10 +130,14 @@ void ResourceHolderManager::createLayoutHolder(const char* pArcPath, CreateResou
     pArgs->mLayoutHolder = new LayoutHolder(*pArchive);
 }
 
-// Listed under the hash of the path's basename, case-free.
+// Listed under the path's basename, case-free: its hash and the name itself.
 ResourceHolderManagerName2Resource* ResourceHolderManager::add(const char* pPath, const CreateResourceHolderArgs& rArgs) {
     ResourceHolderManagerName2Resource name2Resource = ResourceHolderManagerName2Resource();
-    name2Resource.mHash = MR::getHashCodeLower(MR::getBasename(pPath));
+    const char* const pName = MR::getBasename(pPath);
+    const size_t length = strlen(pName);
+    name2Resource.mName = new (NebulaArena::root(), 0) char[length + 1];
+    memcpy(name2Resource.mName, pName, length + 1);
+    name2Resource.mHash = MR::getHashCodeLower(pName);
     name2Resource.mResourceHolder = rArgs.mResourceHolder;
     name2Resource.mLayoutHolder = rArgs.mLayoutHolder;
     name2Resource.mArena = rArgs.mArena;
@@ -142,24 +148,14 @@ ResourceHolderManagerName2Resource* ResourceHolderManager::add(const char* pPath
 }
 
 ResourceHolderManagerName2Resource* ResourceHolderManager::find(const char* pName) {
-    const u32 hash = MR::getHashCodeLower(pName);
-
-    for (ResourceHolderManagerName2Resource* pIter = mResourceArray.begin(); pIter != mResourceArray.end(); pIter++) {
-        if (pIter->mHash == hash) {
-            return pIter;
-        }
-    }
-
-    return nullptr;
-}
-
-ResourceHolderManagerName2Resource::ResourceHolderManagerName2Resource() : mResourceHolder(), mLayoutHolder(), mArena() {
+    return findIn(mResourceArray.begin(), mResourceArray.end(), pName);
 }
 
 ResourceHolderManagerName2Resource& ResourceHolderManagerName2Resource::operator=(const ResourceHolderManagerName2Resource& rOther) {
     mResourceHolder = rOther.mResourceHolder;
     mLayoutHolder = rOther.mLayoutHolder;
     mHash = rOther.mHash;
+    mName = rOther.mName;
     mArena = rOther.mArena;
 
     return *this;
