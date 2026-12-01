@@ -66,9 +66,9 @@ int main() {
     expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), noGx, form(0, NEBULA_FORM_ALPHA_TEST, 0)) == Group_Blended,
            "translucent before the alpha test");
     expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), 1u, form(0, 0, 0)) == Group_WaterIndirect,
-           "an indirect stage before translucent");
+           "a warp matrix before translucent");
     expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), 1u, form(0, 0, 0)) == Group_Billboard,
-           "a billboard before an indirect stage");
+           "a billboard before a warp matrix");
     expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), noGx, form(1, 0, 0)) == Group_PlayerLight, "a replace mode: player light");
     expect(materialGroup(matl(0, 0), noGx, form(4, 0, 0)) == Group_PlayerLight, "the search light's modes: player light");
     expect(materialGroup(matl(0, 0), noGx, form(5, 0, 0)) == Group_ReflectionAlpha, "replace mode 5: the reflection's alpha");
