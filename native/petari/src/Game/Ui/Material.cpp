@@ -47,20 +47,20 @@ namespace Ui {
 
         void layoutRow(u32 row, const LayoutValues& rValues, f32* pOut) {
             pOut[0] = pOut[1] = pOut[2] = pOut[3] = 0.0f;
-            if (row >= NEBULA_ROW_COORD) {
-                const u32 index = row - NEBULA_ROW_COORD;
+            if (row >= LAYOUT_ROW_COORD) {
+                const u32 index = row - LAYOUT_ROW_COORD;
                 if (index / 3 < rValues.coord_count) {
                     memcpy(pOut, rValues.coord + (index / 3) * 12 + (index % 3) * 4, 4 * sizeof(f32));
                 } else {
                     pOut[index % 3] = 1.0f;  // a coordinate the material does not name: the identity
                 }
-            } else if (row >= NEBULA_ROW_WARP) {
-                const u32 index = row - NEBULA_ROW_WARP;
+            } else if (row >= LAYOUT_ROW_WARP) {
+                const u32 index = row - LAYOUT_ROW_WARP;
                 if (index / 2 < rValues.warp_count) {
                     memcpy(pOut, rValues.warp + (index / 2) * 6 + (index % 2) * 3, 3 * sizeof(f32));
                 }
-            } else if (row >= NEBULA_ROW_SCALE) {
-                const u32 index = row - NEBULA_ROW_SCALE;
+            } else if (row >= LAYOUT_ROW_SCALE) {
+                const u32 index = row - LAYOUT_ROW_SCALE;
                 if (index < rValues.scale_count) {
                     pOut[0] = rValues.coord_size[index * 2];
                     pOut[1] = rValues.coord_size[index * 2 + 1];
@@ -69,14 +69,14 @@ namespace Ui {
                 } else {
                     pOut[0] = pOut[1] = pOut[2] = pOut[3] = 1.0f;
                 }
-            } else if (row == NEBULA_ROW_ALPHA_REF) {
+            } else if (row == LAYOUT_ROW_ALPHA_REF) {
                 pOut[0] = rValues.alpha_ref[0];
                 pOut[1] = rValues.alpha_ref[1];
-            } else if (row == NEBULA_ROW_MATERIAL_COLOR) {
+            } else if (row == LAYOUT_ROW_MATERIAL_COLOR) {
                 memcpy(pOut, rValues.material_color, sizeof(rValues.material_color));
-            } else if (row >= NEBULA_ROW_CONSTANT && row < NEBULA_ROW_MATERIAL_COLOR) {
-                memcpy(pOut, rValues.constants[row - NEBULA_ROW_CONSTANT], 4 * sizeof(f32));
-            } else if (row < NEBULA_ROW_CONSTANT) {
+            } else if (row >= LAYOUT_ROW_CONSTANT && row < LAYOUT_ROW_MATERIAL_COLOR) {
+                memcpy(pOut, rValues.constants[row - LAYOUT_ROW_CONSTANT], 4 * sizeof(f32));
+            } else if (row < LAYOUT_ROW_CONSTANT) {
                 memcpy(pOut, rValues.registers[row], 4 * sizeof(f32));
             }
             // The second material colour, ambient, fog and the replacing forms' values: none in a layout.
@@ -726,8 +726,8 @@ namespace Ui {
         for (u32 i = 0; i < rowCount; i++) {
             const u32 row = pFormRows[i];
             layoutRow(row, values, pRows[i]);
-            if (row >= NEBULA_ROW_COORD && i < vertexRows) {
-                if ((row - NEBULA_ROW_COORD) % 3 == 0) { coordRows.add(i); }
+            if (row >= LAYOUT_ROW_COORD && i < vertexRows) {
+                if ((row - LAYOUT_ROW_COORD) % 3 == 0) { coordRows.add(i); }
             }
         }
         const u32 constants = Frame::addConstants(NEBULA_NONE32, vertexRows, rowCount - vertexRows, pRows, coordRows.data(), coordRows.count());
