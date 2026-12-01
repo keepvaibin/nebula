@@ -8,6 +8,8 @@ after `check` was silent (S0.2.6, galaxy_launch_args_tests), because `check` ran
   ctest over the build's msvc folder (the Windows host's unit tests) and its game folder (the game's own unit tests);
   cargo test of nebula-import and luma-validate, as the gate runs it.
 
+The build and ctest scripts wait by themselves while a speed measure runs; the Rust tests wait here (tools/gate/measure_wait.py).
+
 and names, as not proven here, what GitHub runs and this PC cannot: the unit tests that only the shared list has, and each of GitHub's
 other jobs a landing waits for (Mac, Linux, the Linux unit tests, the sanitizers).
 
@@ -37,6 +39,18 @@ RUST_RESULT = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed")
 GALAXY_TEST = re.compile(r"^\s*galaxy_test\(\s*([A-Za-z0-9_]+)", re.M)
 
 
+def quiet():
+    """False when a speed measure still runs after the agent's minutes; else True, after waiting for one that ran (measure_wait.py)."""
+    gate = str(pathlib.Path(__file__).resolve().parents[1] / "gate")
+    sys.path.insert(0, gate)
+    try:
+        import measure_wait
+    finally:
+        sys.path.remove(gate)
+    minutes = None if os.environ.get("NEBULA_MEASURE_WAIT_MINUTES") else measure_wait.AGENT_MINUTES
+    return measure_wait.wait(minutes=minutes) != "went on"
+
+
 def run(argv, cwd=None, env=None):
     """(exit code, output) of a process; the output is stdout and stderr together."""
     r = subprocess.run(list(argv), capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
@@ -44,6 +58,7 @@ def run(argv, cwd=None, env=None):
 
 
 RUN = run                 # a self-test puts its own in here
+QUIET = quiet             # a self-test puts its own in here
 
 
 class Outcome:
@@ -78,6 +93,8 @@ def ctest(folder, directory, what):
     folder = pathlib.Path(folder).as_posix()
     argv = list(POWERSHELL) + ["%s/%s" % (folder, CTEST_SCRIPT), "-Dir", pathlib.Path(directory).as_posix()]
     code, text = RUN(argv)
+    if code == BUILD_WAITED and "speed measure" in text:
+        return Outcome(False, ["%s did not run: a speed measure still ran after the minutes it waits; give `check` again later" % what], skipped=True)
     ran = {m.group(1) for m in TEST_LINE.finditer(text)}
     m = SUMMARY.search(text)
     if m is None or int(m.group(3)) == 0:
@@ -108,6 +125,8 @@ def rust(folder, root):
     """cargo test of the two Rust packages GitHub's Rust job tests, the way the gate runs it (its own target folder under the build root)."""
     if shutil.which("cargo") is None:
         return Outcome(True, [], skipped=True)
+    if not QUIET():
+        return Outcome(False, ["the Rust tests did not run: a speed measure still ran after the minutes they wait; give `check` again later"])
     env = dict(os.environ, CARGO_TARGET_DIR=pathlib.Path(root, "cargo-test").as_posix())
     code, text = RUN(list(RUST_TESTS), cwd=str(folder), env=env)
     passed = failed = 0

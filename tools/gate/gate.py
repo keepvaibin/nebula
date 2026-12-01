@@ -1593,6 +1593,33 @@ def measure_busy(args):
     return long_parts.measure_held(measure_lock(args).parent, process_alive, lambda lock: lock_holder(lock)[1])
 
 
+@contextlib.contextmanager
+def measure_phase(g):
+    """Holds measure-phase.lock beside the gate lock while a run's measures of this PC run, one after the other, so that no build
+    or test started by hand begins in the pause between two of them (tools/gate/measure_wait.py waits for it as for
+    measure.lock; what the gate itself starts never waits). Taken only when a measure of this PC will run; a lock a living
+    process holds is left alone, and only the lock taken here is freed. A lock that cannot be taken stops nothing."""
+    lock = holder = None
+    if (not g.dry and g.level in MEASURE_LEVELS and getattr(g.args, "gate_lock", "") and not landing_failed(g)
+            and (g.wanted(PACE_PC_CHECK, DATA) or g.wanted(MEASURE_PC_CHECK, DATA))):
+        path = pathlib.Path(g.args.gate_lock).parent / measure_wait.PHASE
+        holder = "gate measure phase %s %s" % (getattr(g, "commit", "?"), lockholder.named())
+        try:
+            if path.is_dir() and measure_wait.holder_of(path) is None:
+                shutil.rmtree(path, ignore_errors=True)      # its holder has ended
+            path.mkdir()
+            (path / "holder.txt").write_text(holder + "\n", encoding="utf-8")
+            lock = path
+        except OSError as error:
+            print("gate.py: the measure phase's lock %s was not taken (%s): a build started by hand waits for each measure only" % (
+                path, error), flush=True)
+    try:
+        yield
+    finally:
+        if lock is not None and lock_holder(lock)[0] == holder:
+            shutil.rmtree(lock, ignore_errors=True)
+
+
 def start_soak(g, minutes=None):
     """The soak (tools/gate/soak.py, file 00 section 4.2): two hours of random input on each renderer (`minutes`: another length),
     in processes of its own, started so it runs beside the Android part. Its games stand still while a speed measure holds
@@ -2071,9 +2098,10 @@ def pc_tail(g, stops):
         if g.tablet_screen is not None and not g.dry:
             tablet_pc_tour(g, stops, g.tablet_screen)
         if getattr(g, "android_built", True) and not any(r.get("pending") for r in g.results):
-            pace_pc(g)
-        if not getattr(g.args, "also", "") and getattr(g, "android_built", True) and not any(r.get("pending") for r in g.results):
-            measure_pc(g)
+            with measure_phase(g):
+                pace_pc(g)
+                if not getattr(g.args, "also", "") and not any(r.get("pending") for r in g.results):
+                    measure_pc(g)
     return tail
 
 
@@ -5393,11 +5421,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     if level == "final":
         anchor_nightly(g)    # the long run's speed/anchor, which the final check has too: here once the soak and every lane have ended
     if level in MEASURE_LEVELS:
-        pace_pc(g)
-        also_parts(g)
-        # Last, with the machine alone (the landing holds the gate lock, measure.py takes measure.lock): a landing that has failed
-        # already does not measure.
-        measure_pc(g)
+        pc_measures(g)
         harness_self_last(g)
     if every and not getattr(g.args, "move", False):
         # With --move the gate waits for GitHub after its own checks, outside gate.lock (main()).
@@ -5406,6 +5430,24 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
     if not dry:
         g.write()
     return g
+
+
+def pc_measures(g):
+    """The end of a measuring run on this PC: pace/pc, the parts asked for by name, measure/step/pc, last, with the machine alone
+    (the landing holds the gate lock, measure.py takes measure.lock; a landing that has failed already does not measure). The
+    measure phase's lock covers both measures and the pause between them; with parts asked for by name between them (a soak,
+    say), it covers each measure alone."""
+    if not getattr(g.args, "also", ""):
+        with measure_phase(g):
+            pace_pc(g)
+            also_parts(g)      # nothing is asked for: no check
+            measure_pc(g)
+        return
+    with measure_phase(g):
+        pace_pc(g)
+    also_parts(g)
+    with measure_phase(g):
+        measure_pc(g)
 
 
 def select(names_needs, patterns):
