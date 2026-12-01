@@ -1,13 +1,12 @@
 # Nebula native plan: status
 
-Written 2026-11-30 17:43. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 17:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 66 of 170 (39%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
-In work now:
-- G6.8 The audio device (P-037, P-071, P-072, P-286) (agent 2)
+In work now: Nothing started.
 
 ## Packages
 
@@ -151,6 +150,7 @@ Nothing waits for the owner.
 ## Blocked
 
 - R3.2a The switch and `paths both`: both paths of a group in one run: hard: pace/pc pace-match-30/vulkan: jumps 1 (4.17 ms) and covered-flag lead 2->1 in play, 2 of 3 plays; 43 of 44 pass, paths/* 12 of 12; same raise 1->2 before frame 0 in the passing 16:33 run (identical game code), there stepped down before frame 0 (report: D:/NebulaWork/plan/native/hard/R3.2a.md)
+- G6.8 The audio device (P-037, P-071, P-072, P-286): hard: github Linux sanitizers (thread) on gate/20261130-174011-35c86db50: galaxy_audio_mixer_tests does not link, runtime/src/audio_mixer_tests.cpp:19,27,31 define operator new/delete, duplicate symbols with libclang_rt.tsan_cxx (report: D:/NebulaWork/plan/native/hard/G6.8.md)
 
 ## Tool mends
 
