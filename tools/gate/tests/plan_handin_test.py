@@ -60,7 +60,6 @@ class HandInTest(HandInBase):
         code, text = self.t.run(["start", "Q.1"])
         self.assertEqual(code, 1, text)
         self.assertIn("you have P.1 in work", text)
-        self.assertIn("plan.py handin P.1", text)
         text = self.t.run(["handin", "P.1"], expect=0)[1]
         self.assertIn("handed in P.1", text)
         self.assertEqual(self.state("P.1")["state"], "started", "not landed: it waits to land")
@@ -95,6 +94,7 @@ class HandInTest(HandInBase):
         self.assertEqual(self.t.run(["start", "Q.1"])[0], 1, "still in the way")
 
     def test_a_step_that_needs_it_waits(self):
+        self.t.landed("P.1", "Q.1", "R.1", "S.1", "T.1")       # the plan's order reaches package A
         folder = self.begun("A.1")
         self.t.run(["handin", "A.1"], expect=0)
         code, text = self.t.run(["start", "A.2"])

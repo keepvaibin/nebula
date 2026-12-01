@@ -1773,9 +1773,8 @@ def in_work_line(a, work):
     kind, first = work[0]
     ident = first["step"] if kind == "step" else first["id"]
     flag = agent_flag(agent_of(a))
-    return "you have %s in work. Land it (plan.py land %s%s) or block it (plan.py blocked %s \"<why>\"%s) first.%s" % (
-        ident, ident, flag, ident, flag,
-        (" Or, when it is written, hand it in (plan.py handin %s%s) and start the next." % (ident, flag)) if kind == "step" else "")
+    return "you have %s in work. Land it (plan.py land %s%s) or block it (plan.py blocked %s \"<why>\"%s) first." % (
+        ident, ident, flag, ident, flag)
 
 
 # ---- a landing in the gate's hands ---------------------------------------------------------------------------------
