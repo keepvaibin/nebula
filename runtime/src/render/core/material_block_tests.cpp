@@ -149,6 +149,7 @@ struct TestList {
         record.flags = NEBULA_CONSTANTS_PATH_MATERIAL;
         record.instance = instance;
         record.ambient = NEBULA_NONE32;
+        record.camera = NEBULA_NONE32;
         list.constants = &record;
         list.constants_count = 1u;
         list.sources = sources.data();
@@ -388,12 +389,65 @@ void versions_and_forgetting() {
     check(instances.at(6u, 5000u) != nullptr, "an instance the lists name is kept");
 }
 
+// R3.7: a billboard's coordinate rows turned by a view as Material::fillRow turns them by the step's view (the same
+// products in the same order: equal to the bit), a position taking the view's translation, a direction not; rows
+// unmarked stay as they are.
+void eye_rows_turn_as_the_game() {
+    const float view[3][4] = {{0.6f, -0.8f, 0.0f, 3.5f}, {0.8f, 0.6f, 0.0f, -2.25f}, {0.0f, 0.0f, 1.0f, 7.0f}};
+    const float matrix[3][4] = {{0.5f, 0.0f, 0.25f, 0.125f}, {0.0f, -0.5f, 0.75f, 0.5f}, {1.0f, 2.0f, 3.0f, 4.0f}};
+    const NebulaModelRowSource sources[4] = {
+        row_source(NEBULA_SOURCE_COORD, 0u, 3u, 0u, NEBULA_SOURCE_EYE_ON_BILLBOARD | NEBULA_SOURCE_EYE_POSITION),
+        row_source(NEBULA_SOURCE_COORD, 0u, 3u, 1u, NEBULA_SOURCE_EYE_ON_BILLBOARD | NEBULA_SOURCE_EYE_POSITION),
+        row_source(NEBULA_SOURCE_COORD, 1u, 3u, 0u, NEBULA_SOURCE_EYE_ON_BILLBOARD),
+        row_source(NEBULA_SOURCE_REGISTER, 0u),
+    };
+    float rows[4][4];
+    std::memcpy(rows[0], matrix[0], sizeof(rows[0]));
+    std::memcpy(rows[1], matrix[1], sizeof(rows[1]));
+    std::memcpy(rows[2], matrix[2], sizeof(rows[2]));
+    const float plain[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+    std::memcpy(rows[3], plain, sizeof(rows[3]));
+    turn_eye_rows(sources, 4u, view, rows);
+    // Material::fillRow's turn (Material.cpp, a billboard's eye rows): pOut a row of the matrix.
+    const auto game = [&](const float* row, bool position, float* out) {
+        std::memcpy(out, row, sizeof(float) * 4u);
+        const float a0 = out[0], a1 = out[1], a2 = out[2];
+        for (unsigned c = 0; c < 3u; ++c) {
+            out[c] = a0 * view[0][c] + a1 * view[1][c] + a2 * view[2][c];
+        }
+        if (position) {
+            out[3] += a0 * view[0][3] + a1 * view[1][3] + a2 * view[2][3];
+        }
+    };
+    float expected[4];
+    game(matrix[0], true, expected);
+    check(std::memcmp(rows[0], expected, sizeof(expected)) == 0, "a position's row turns as the game turns it");
+    game(matrix[1], true, expected);
+    check(std::memcmp(rows[1], expected, sizeof(expected)) == 0, "each row of the matrix turns");
+    game(matrix[2], false, expected);
+    check(std::memcmp(rows[2], expected, sizeof(expected)) == 0 && rows[2][3] == 4.0f, "a direction takes no translation");
+    check(std::memcmp(rows[3], plain, sizeof(plain)) == 0, "a row not marked stays");
+    turn_eye_rows(nullptr, 4u, view, rows);  // a slot registered without CROW: nothing to turn
+    // A coordinate the draw gives its own matrix stays as given (MaterialDraw::setCoordinate replaced the turned row).
+    std::memcpy(rows[0], matrix[0], sizeof(rows[0]));
+    std::memcpy(rows[2], matrix[2], sizeof(rows[2]));
+    NebulaFrameSource given{};
+    given.source = NEBULA_SOURCE_COORD;
+    given.index = 0u;
+    given.rows = 3u;
+    turn_eye_rows(sources, 4u, view, rows, &given, 1u);
+    check(std::memcmp(rows[0], matrix[0], sizeof(rows[0])) == 0, "a coordinate the draw gives is not turned");
+    game(matrix[2], false, expected);
+    check(std::memcmp(rows[2], expected, sizeof(expected)) == 0, "another coordinate still turns");
+}
+
 }  // namespace
 
 int main() {
     block_equals_fill_and_edits();
     mix_equals_todays();
     versions_and_forgetting();
+    eye_rows_turn_as_the_game();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

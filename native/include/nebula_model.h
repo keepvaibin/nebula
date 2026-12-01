@@ -385,6 +385,8 @@ enum {
 enum {
     NEBULA_SOURCE_AT_LOAD = 1u << 0,         /* CBLK holds the row's value at load */
     NEBULA_SOURCE_EYE_ON_BILLBOARD = 1u << 1, /* a coordinate reading the eye under a billboard: the view turns it */
+    NEBULA_SOURCE_EYE_POSITION = 1u << 2,     /* set by the game in the block it registers (material_form_register): the
+                                                 coordinate reads a position, so the view's translation turns it too */
 };
 typedef struct NebulaModelRowSource {
     uint8_t source; /* NEBULA_SOURCE_* */

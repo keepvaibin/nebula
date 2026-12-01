@@ -49,13 +49,13 @@ namespace RenderPath {
         {Step_Material, "plain-unlit", Path_New},
         {Step_Material, "plain-lit", Path_New},
         {Step_Material, "alpha-tested", Path_New},
-        {Step_Material, "blended", Path_Old},
-        {Step_Material, "water-indirect", Path_Old},
-        {Step_Material, "billboard", Path_Old},
-        {Step_Material, "player-light", Path_Old},
-        {Step_Material, "reflection-alpha", Path_Old},
-        {Step_Material, "player-opacity", Path_Old},
-        {Step_Material, "flexible-coordinates", Path_Old},
+        {Step_Material, "blended", Path_New},
+        {Step_Material, "water-indirect", Path_New},
+        {Step_Material, "billboard", Path_New},
+        {Step_Material, "player-light", Path_New},
+        {Step_Material, "reflection-alpha", Path_New},
+        {Step_Material, "player-opacity", Path_New},
+        {Step_Material, "flexible-coordinates", Path_New},
     };
 
     // A group's number by its plan-line name, or Group_Count.

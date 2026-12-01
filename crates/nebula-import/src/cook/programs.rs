@@ -1764,7 +1764,19 @@ pub fn text_hash(text: &str) -> u64 {
     u64::from_le_bytes(d[..8].try_into().unwrap())
 }
 
-/// The game's player models and the replacing passes it can draw over each of their materials.
+/// The replacing passes a model can be drawn under (P-309): each draws the model's materials with values of its own, so a
+/// model has their forms only when something declares it is drawn under them: the game's draw site that draws it
+/// (DRAW_SITES), or the content itself (a glTF's `extras.nebula.passes`, ModelIr::passes).
+/// The player's draw (PlayerModel): its light, the reflection's alpha and its opacity.
+pub const PASSES_PLAYER: u8 = 1 << 0;
+/// The flexible sphere's shape callback (FlexibleSphere): the flexible coordinates.
+pub const PASSES_FLEXIBLE: u8 = 1 << 1;
+/// The search light's cone (MarioSearchLight): its own values in place of material 0's (replace 2 to 4).
+pub const PASSES_SEARCH_LIGHT: u8 = 1 << 2;
+/// The names of the passes as content declares them (`extras.nebula.passes`), with their bits.
+pub const PASS_NAMES: [(&str, u8); 3] = [("player", PASSES_PLAYER), ("flexible", PASSES_FLEXIBLE), ("search_light", PASSES_SEARCH_LIGHT)];
+
+/// The game's player models: PlayerModel draws them under the player's passes.
 const REPLACED_MODELS: [&str; 29] = [
     "Mario", "Luigi", "MarioHandL", "MarioHandR", "MarioFace", "LuigiFace", "MarioShadow", "LuigiShadow", "IceMario", "IceLuigi",
     "IceMarioHandL", "IceMarioHandR", "InvincibleMarioHandL", "InvincibleMarioHandR", "InvincibleMario", "InvincibleLuigi",
@@ -1775,9 +1787,19 @@ const REPLACED_MODELS: [&str; 29] = [
 /// The models the flexible sphere's shape callback draws.
 const FLEXIBLE_MODELS: [&str; 3] = ["FlexibleSphere", "FlexibleSandPlanetParts", "ScaleDownRelayPlanet"];
 
-/// Every form a material of a model cooks: its own, lit if it has lights or reads a normal, and the replacing passes of a
-/// player model. `name` is the model's file name without its extension.
-pub fn forms_of(name: &str, m: &MaterialIr, index: usize) -> Result<Vec<Form>> {
+/// The game's draw sites that draw a disc model under replacing passes, by the model's file name.
+const DRAW_SITES: [(u8, &[&str]); 3] =
+    [(PASSES_PLAYER, &REPLACED_MODELS), (PASSES_FLEXIBLE, &FLEXIBLE_MODELS), (PASSES_SEARCH_LIGHT, &["SearchLightCone"])];
+
+/// The replacing passes a model is drawn under: what its content declares and what the game's draw sites declare for its
+/// name (a mod's model under a disc model's name is drawn by the same site). `stem` is its file name without extension.
+pub fn passes_of(stem: &str, ir: &ModelIr) -> u8 {
+    DRAW_SITES.iter().filter(|(_, names)| names.iter().any(|n| n.eq_ignore_ascii_case(stem))).fold(ir.passes, |p, (bit, _)| p | bit)
+}
+
+/// Every form a material of a model cooks: its own, lit if it has lights or reads a normal, and those of the replacing
+/// passes the model is drawn under (`passes`, passes_of).
+pub fn forms_of(passes: u8, m: &MaterialIr, index: usize) -> Result<Vec<Form>> {
     let lit = has_lit_form(m)?;
     let with_lit = |out: &mut Vec<Form>, f: Form, needs: bool| {
         out.push(f);
@@ -1787,10 +1809,10 @@ pub fn forms_of(name: &str, m: &MaterialIr, index: usize) -> Result<Vec<Form>> {
     };
     let mut out = Vec::new();
     with_lit(&mut out, Form::default(), lit);
-    if FLEXIBLE_MODELS.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+    if passes & PASSES_FLEXIBLE != 0 {
         with_lit(&mut out, Form { pass: PASS_FLEXIBLE_COORDINATES, ..Form::default() }, has_lit_form(&with_pass(m, PASS_FLEXIBLE_COORDINATES))?);
     }
-    if REPLACED_MODELS.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+    if passes & PASSES_PLAYER != 0 {
         // The alpha lists can stand over a replacing pass (PlayerModel flags 2 and 11), the light list over anything drawn plainly.
         for pass in [0, PASS_PLAYER_LIGHT, PASS_REFLECTION_ALPHA, PASS_PLAYER_OPACITY] {
             // Opacity reads texture 0: a material with none (the shadow models) never draws under it.
@@ -1809,10 +1831,10 @@ pub fn forms_of(name: &str, m: &MaterialIr, index: usize) -> Result<Vec<Form>> {
                 with_lit(&mut out, Form { normal_coord: true, pass, fog_linear: true, ..Form::default() }, lit);
             }
         }
-        if name.eq_ignore_ascii_case("SearchLightCone") && index == 0 {
-            for replace in 2..=4 {
-                with_lit(&mut out, Form { replace, ..Form::default() }, light_terms_any(m));
-            }
+    }
+    if passes & PASSES_SEARCH_LIGHT != 0 && index == 0 {
+        for replace in 2..=4 {
+            with_lit(&mut out, Form { replace, ..Form::default() }, light_terms_any(m));
         }
     }
     Ok(out)
@@ -1943,7 +1965,7 @@ fn model_texts(name: &str, stem: &str, ir: &ModelIr, written: &Written) -> Resul
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
         let registers = written.registers(m);
-        for form in forms_of(stem, m, i)? {
+        for form in forms_of(passes_of(stem, ir), m, i)? {
             let t = generate(m, form, mesh_skinned(ir, m), &registers).with_context(|| format!("{name} material {} form {form:?}", m.name))?;
             out.push((i, form, t));
         }

@@ -161,6 +161,20 @@ A part of a model that always turns to face the camera is a billboard. To make a
 
 `"y"` turns it around its vertical axis only. `"xy"` turns it fully to face the camera.
 
+## Special drawing passes
+
+Some of the game's objects draw a model again with values of their own in place of its materials: the player's light, reflection and fading, the flexible sphere's bending, and the search light's cone. A model gets these passes only when its file says it is drawn under them. Name them in the file's top-level custom properties:
+
+```json
+"extras": { "nebula": { "passes": ["player"] } }
+```
+
+* `"player"`: drawn as the player (light, reflection, fading).
+* `"flexible"`: drawn by the flexible sphere.
+* `"search_light"`: drawn as the search light's cone (its first material).
+
+A model that replaces a game model under the same name is drawn under that model's passes without this. A name not in this list is refused.
+
 ## Materials
 
 Each glTF material becomes a material of the game's model:

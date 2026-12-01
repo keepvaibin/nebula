@@ -61,7 +61,7 @@ constexpr bool state_color_write(std::uint32_t s) noexcept { return (s & NEBULA_
 // the ambient pair's or its own.
 inline bool material_moves(const NebulaFrameConstants& c) noexcept {
     return (c.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && c.rows == nullptr &&
-           (c.instance != NEBULA_NONE32 || c.ambient != NEBULA_NONE32 || c.source_count != 0u);
+           (c.instance != NEBULA_NONE32 || c.ambient != NEBULA_NONE32 || c.source_count != 0u || c.camera != NEBULA_NONE32);
 }
 
 // Two constants entries are one material when they are one entry or name one registered slot as it is.
@@ -652,7 +652,8 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
             slot = registries_.slot(constants.slot);
             return slot;
         }
-        const bool held = constants.instance != NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u;
+        const bool held = constants.instance != NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u &&
+                          constants.camera == NEBULA_NONE32;
         const core::InstanceValues* values = held ? material_instances_.at(constants.instance, walk_.now->serial) : nullptr;
         const bool still = held && (before == nullptr ||
                                     (before->instance == constants.instance && before->slot == constants.slot &&
@@ -758,6 +759,12 @@ void RenderCore::walk_material_settle(std::uint32_t index) {
             core::mix_block(before, now, static_cast<std::uint32_t>(count), constants.coord_rows, constants.coord_row_count,
                             walk_.time.t, out);
             walk_lerped_.resize(first + count * 4u);
+        }
+        if (constants.camera != NEBULA_NONE32 && constants.camera < walk_cameras_.size()) {
+            // A billboard's coordinates that read the eye, turned by this picture's view of the camera (R3.7).
+            core::turn_eye_rows(registries_.slot(constants.slot).sources, static_cast<std::uint32_t>(count),
+                                reinterpret_cast<const float (*)[4]>(walk_cameras_[constants.camera].data()), out, constants.sources,
+                                constants.source_count);
         }
         at = static_cast<std::uint32_t>(first);
         return;

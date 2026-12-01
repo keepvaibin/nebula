@@ -315,6 +315,9 @@ pub struct ModelIr {
     /// A glTF model's materials as glTF says them, one per material (material n's at n); none for a game model. The
     /// cook's lit form takes its part of them into each material's `pbr` (PbrShading); the block holds no table of them.
     pub pbr: Vec<PbrMaterial>,
+    /// The replacing passes the content declares its materials are drawn under (programs::PASSES_*: a glTF's
+    /// `extras.nebula.passes`); a disc model's come from the game's draw sites (programs::passes_of).
+    pub passes: u8,
 }
 
 /// A glTF material's alpha modes and flags.

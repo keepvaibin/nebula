@@ -189,7 +189,7 @@ fn twelve_texture_layers_cook_without_losing_slots_or_coordinates() {
     assert_eq!(material.stages.len(), 12);
     assert_eq!(material.coords.len(), 12);
     assert_eq!(material.textures[11], 11);
-    let forms = super::super::programs::forms_of("fixture", material, 0).unwrap();
+    let forms = super::super::programs::forms_of(0, material, 0).unwrap();
     let text = super::super::programs::generate(material, forms[0], false, &super::super::programs::Registers::of(material)).unwrap();
     assert_eq!(text.textures.len(), 12);
     assert!(text.inputs.contains(&super::super::programs::Input::Coord(11)));
@@ -1076,7 +1076,7 @@ fn a_lit_material_is_drawn_by_the_pbr_template() {
     let m = &ir.materials[0];
     assert_eq!(m.pbr, Some(PbrShading { metal: 0.2, roughness: 0.6, metal_rough: Some(3), occlusion: Some((3, 0.7)), glow_last: true }));
     assert_eq!(super::super::model_write::pbr_slots(m), [3]);
-    let forms = forms_of("Shell", m, 0).unwrap();
+    let forms = forms_of(0, m, 0).unwrap();
     assert!(forms.len() >= 2, "{forms:?}");
     for form in &forms {
         let t = generate(m, *form, false, &Registers::of(m)).unwrap();
@@ -1103,7 +1103,7 @@ fn a_lit_material_is_drawn_by_the_pbr_template() {
     let (ir, _, _) = cook(&black, None).unwrap();
     let m = &ir.materials[0];
     assert_eq!(m.pbr.map(|p| p.glow_last), Some(false));
-    let px = generate(m, forms_of("Shell", m, 0).unwrap()[0], false, &Registers::of(m)).unwrap().pixel;
+    let px = generate(m, forms_of(0, m, 0).unwrap()[0], false, &Registers::of(m)).unwrap().pixel;
     assert!(px.find("NATIVE_STAGE(0,").unwrap() < px.find("pbr_finish").unwrap(), "{px}");
     let mut unlit = lit_document();
     unlit["materials"][0]["extensions"]["KHR_materials_unlit"] = serde_json::json!({});
@@ -1145,7 +1145,7 @@ fn dump_the_pbr_template() {
     for (name, source) in sources {
         let (ir, _, _) = to_ir_for(&source, None, None).unwrap();
         let m = &ir.materials[0];
-        for (k, form) in forms_of("Shell", m, 0).unwrap().into_iter().enumerate() {
+        for (k, form) in forms_of(0, m, 0).unwrap().into_iter().enumerate() {
             for skinned in [false, true] {
                 let mut t = generate(m, form, skinned, &Registers::of(m)).unwrap();
                 finish_text(&m.name, form, &mut t);
@@ -1216,7 +1216,7 @@ fn a_normal_map_turns_the_lit_form_s_pixel_normal() {
     // MOD-MATERIALS-FC.md 1: inside generate(), behind the material's normal map; no second generator.
     let (ir, _, _) = cook(&lit_document(), None).unwrap();
     let m = &ir.materials[0];
-    let forms = forms_of("fixture", m, 0).unwrap();
+    let forms = forms_of(0, m, 0).unwrap();
     let lit = forms.iter().find(|f| f.lit && f.replace == 0).copied().expect("a lit form");
     let text = generate(m, lit, false, &Registers::of(m)).unwrap();
     // The vertex turns the tangent and bitangent as the normal; the pixel turns its normal before enh_begin.
@@ -1402,3 +1402,45 @@ fn a_mirroring_node_keeps_its_faces_and_normals_outward() {
     assert_eq!(square_to([0.0, 0.0, 1.0], [0.0, 0.0, 3.0]), [0.0, 1.0, 0.0]);
 }
 
+
+#[test]
+fn a_model_is_drawn_under_the_replacing_passes_its_content_declares() {
+    // P-309 (R3.8): the replacing passes' forms are cooked for a model the content declares drawn under them
+    // (`extras.nebula.passes`), whatever its name; a model nothing declares has its own forms only.
+    let _reading = crate::cook::refuse::reading();
+    use super::super::programs::{forms_of, passes_of, PASSES_FLEXIBLE, PASSES_PLAYER, PASSES_SEARCH_LIGHT};
+    use super::super::programs::{PASS_FLEXIBLE_COORDINATES, PASS_PLAYER_LIGHT, PASS_REFLECTION_ALPHA};
+    let declared = |passes: Value| {
+        let mut doc = document_of(&triangle(1));
+        doc["extras"] = serde_json::json!({ "nebula": { "passes": passes } });
+        doc
+    };
+    let (plain, _, _) = cook(&document_of(&triangle(1)), None).unwrap();
+    assert_eq!(plain.passes, 0);
+    let own = forms_of(passes_of("ModHero", &plain), &plain.materials[0], 0).unwrap();
+    assert!(own.iter().all(|f| f.pass == 0 && f.replace == 0), "{own:?}");
+
+    let (hero, _, _) = cook(&declared(serde_json::json!(["player", "flexible", "search_light"])), None).unwrap();
+    assert_eq!(hero.passes, PASSES_PLAYER | PASSES_FLEXIBLE | PASSES_SEARCH_LIGHT);
+    let forms = forms_of(passes_of("ModHero", &hero), &hero.materials[0], 0).unwrap();
+    for pass in [PASS_PLAYER_LIGHT, PASS_REFLECTION_ALPHA, PASS_FLEXIBLE_COORDINATES] {
+        assert!(forms.iter().any(|f| f.pass == pass), "no form of pass {pass}: {forms:?}");
+    }
+    for replace in [1, 2, 3, 4, 5] {
+        assert!(forms.iter().any(|f| f.replace == replace), "no form replacing by {replace}: {forms:?}");
+    }
+    // The search light replaces material 0's values only.
+    let second = forms_of(passes_of("ModHero", &hero), &hero.materials[0], 1).unwrap();
+    assert!(second.iter().all(|f| !(2..=4).contains(&f.replace)), "{second:?}");
+
+    // A disc model's draw site declares it by its name, as the game draws it; a mod's model under that name the same.
+    assert_eq!(passes_of("Mario", &plain), PASSES_PLAYER);
+    assert_eq!(passes_of("SearchLightCone", &plain), PASSES_PLAYER | PASSES_SEARCH_LIGHT);
+    assert_eq!(passes_of("flexiblesphere", &plain), PASSES_PLAYER | PASSES_FLEXIBLE);
+
+    // A pass the game does not know, or not a list, is refused where it stands.
+    let bad = cook(&declared(serde_json::json!(["player", "shadow"])), None).err().expect("refused");
+    assert_eq!(refused(&bad), ("Cook.Model.Invalid", vec![("where", "/extras/nebula/passes/1".to_string())]));
+    let bad = cook(&declared(serde_json::json!("player")), None).err().expect("refused");
+    assert_eq!(refused(&bad), ("Cook.Model.Invalid", vec![("where", "/extras/nebula/passes".to_string())]));
+}

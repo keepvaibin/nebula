@@ -107,7 +107,9 @@ public:
     // A form's rows as this material fills them: NEBULA_ROW_* in the form's order, vertex rows then pixel rows.
     void fillRows(const NebulaModelFormEntry& rForm, f32 (*pOut)[4]) const;
     // One row by its number.
-    void fillRow(u32 row, f32* pOut) const;
+    // `eyeView` false: a billboard's coordinate that reads the eye as its matrix is, unturned by the step's view (step 3's
+    // new path turns it at each picture, R3.7).
+    void fillRow(u32 row, f32* pOut, bool eyeView = true) const;
     // The value of the source CROW names (NEBULA_SOURCE_*, its index): `*pRows` rows (3 for a coordinate's matrix).
     void fillSource(u32 source, u32 index, f32 (*pOut)[4], u32* pRows) const;
 
@@ -153,10 +155,12 @@ public:
         u32 mNewInstance;
         u32 mNewAmbient;
         u32 mNewFlags;
+        u32 mNewCamera;
         u32* mCoordRows;
         u32 mCoordRowCount;
         bool mAnalysed;
         bool mReadsAmbient;
+        bool mEyeRows;  // its block has rows the picture's view turns (NEBULA_SOURCE_EYE_ON_BILLBOARD)
         u8 mGroup;  // RenderPath::Group: its group of the switch (FRAME-MODEL 2.7.3)
     };
     FormState* formState(s32 index);

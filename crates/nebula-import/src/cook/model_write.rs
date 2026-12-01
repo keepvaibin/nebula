@@ -702,7 +702,7 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         // Its forms: the programs, their rows, map numbers and inputs.
         let skinned = programs::mesh_skinned(ir, m);
         let registers = written.registers(m);
-        let forms = programs::forms_of(stem, m, index)?;
+        let forms = programs::forms_of(programs::passes_of(stem, ir), m, index)?;
         let first_form = count(&form_entries, FORM_BYTES);
         let translucent = m.mode & 3 == 0;
         for form in &forms {

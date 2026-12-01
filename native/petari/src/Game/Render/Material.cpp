@@ -158,7 +158,7 @@ void Material::fillSource(u32 source, u32 index, f32 (*pOut)[4], u32* pRows) con
     case NEBULA_SOURCE_COORD:
         *pRows = 3;
         for (u32 r = 0; r < 3; r++) {
-            fillRow(NEBULA_ROW_COORD + index * 3 + r, pOut[r]);
+            fillRow(NEBULA_ROW_COORD + index * 3 + r, pOut[r], false);
         }
         return;
     default:
@@ -289,7 +289,7 @@ const NebulaModelFormEntry* Material::getForm(s32 index) const {
     return &mData->getForm(mFile->first_form + static_cast< u32 >(index));
 }
 
-void Material::fillRow(u32 row, f32* pOut) const {
+void Material::fillRow(u32 row, f32* pOut, bool eyeView) const {
     const bool stageColors = (mGx->flags & NEBULA_MATERIAL_HAS_STAGE_COLORS) != 0;
     if (row >= NEBULA_ROW_COORD) {
         const u32 at = row - NEBULA_ROW_COORD;
@@ -306,7 +306,7 @@ void Material::fillRow(u32 row, f32* pOut) const {
             const CoordMatrix* pMatrix = getCoordMatrix(number);
             if (pMatrix != nullptr) {
                 memcpy(pOut, pMatrix->getMtx()[r], sizeof(f32) * 4);
-                if ((mFile->flags & NEBULA_MATL_ON_BILLBOARD) != 0 && pMatrix->readsEye()) {
+                if (eyeView && (mFile->flags & NEBULA_MATL_ON_BILLBOARD) != 0 && pMatrix->readsEye()) {
                     // A billboard's eye rows have turned to the eye; the coordinate reads the joint before that: world
                     // input, under this view. A direction takes no translation of it.
                     const f32 (*pView)[4] = ModelSys::mViewMtx;
@@ -782,7 +782,15 @@ u32 MaterialDraw::newConstants(s32 formIndex, const NebulaModelFormEntry& rForm,
             } else if (pSources[k].source == NEBULA_SOURCE_AMBIENT) {
                 pRows[k][0] = pRows[k][1] = pRows[k][2] = pRows[k][3] = 0.0f;
             } else {
-                pMaterial->fillRow(pFileRows[at], pRows[k]);
+                // A billboard's coordinate that reads the eye: its matrix as it is, the picture's view turns it (R3.7).
+                pMaterial->fillRow(pFileRows[at], pRows[k], false);
+            }
+            if ((pSources[k].flags & NEBULA_SOURCE_EYE_ON_BILLBOARD) != 0) {
+                pState->mEyeRows = true;
+                const MaterialCoord* pCoord = pMaterial->mSources.findCoord(pSources[k].index);
+                if (pCoord != nullptr && pCoord->mSource == 0) {
+                    pSources[k].flags |= NEBULA_SOURCE_EYE_POSITION;
+                }
             }
         }
         const NebulaHostServices* pHost = nebula_host();
@@ -791,22 +799,24 @@ u32 MaterialDraw::newConstants(s32 formIndex, const NebulaModelFormEntry& rForm,
     const u32 instance = pMaterial->instanceOf();
     const u32 ambient = pState->mReadsAmbient ? Frame::ambient(MaterialAmbient::generation(), MaterialAmbient::get(0), MaterialAmbient::get(1))
                                               : NEBULA_NONE32;
+    const u32 camera = pState->mEyeRows ? ModelSys::currentCamera() : NEBULA_NONE32;
     const bool own = mEdits != 0 || mHasOverride;
     // Draws of one form in a frame with nothing of their own share one record.
     if (!own && pState->mNewFrame == Frame::number() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
-        pState->mNewFlags == pathFlags) {
+        pState->mNewFlags == pathFlags && pState->mNewCamera == camera) {
         return pState->mNewIndex;
     }
     u32 sourceCount = 0;
     const NebulaFrameSource* pSources = own ? ownSources(&sourceCount) : nullptr;
     const u32 index = Frame::addMaterialConstants(pState->mFormSlot, rForm.vertex_row_count, rForm.pixel_row_count, pState->mCoordRows,
-                                                  pState->mCoordRowCount, pathFlags, instance, ambient, pSources, sourceCount);
+                                                  pState->mCoordRowCount, pathFlags, instance, ambient, pSources, sourceCount, camera);
     if (!own) {
         pState->mNewFrame = Frame::number();
         pState->mNewIndex = index;
         pState->mNewInstance = instance;
         pState->mNewAmbient = ambient;
         pState->mNewFlags = pathFlags;
+        pState->mNewCamera = camera;
     }
     return index;
 }
@@ -837,8 +847,8 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
         // The effect matrices these maps hold are the game's to change at any time.
         pMaterial->calc();
     }
-    // The player opacity pass's alpha reference is its own form's (a group of its own, R3.8): its edit stays the old path's.
-    if (pathFlags != 0 && !planted && !mZeroAlphaRef) {
+    // The player opacity pass's alpha reference is its own form's CBLK row, written 0 at the cook (R3.8): no edit.
+    if (pathFlags != 0 && !planted) {
         return newConstants(formIndex, rForm, pathFlags);
     }
 

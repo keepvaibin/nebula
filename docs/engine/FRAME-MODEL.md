@@ -1020,6 +1020,17 @@ writes.
   the walk, only its differing rows mixed, a coordinate's rows through `tex_matrix_at`. The player opacity pass's
   form stays on the old path until R3.8. `--diagnostics gpu-passes` adds `material-list-bytes` (per list),
   `material-ring-blocks` (per walk), `material-instance-writes` and `material-instances` to `[draw-counts]`.
+- As built (R3.7): a billboard's coordinate that reads the eye is sent as its matrix is (`Material::fillRow` without
+  the step's view); the record names the camera the game drew it under (`NebulaFrameConstants.camera`) and the render
+  thread turns the rows CROW marks `NEBULA_SOURCE_EYE_ON_BILLBOARD` by that camera as the picture has it
+  (`core::turn_eye_rows`), with the translation where the game marked the coordinate a position
+  (`NEBULA_SOURCE_EYE_POSITION`, set in the block it registers). At a step the products are the game's; between steps
+  the picture's eye places it.
+- As built (R3.8): the four replacing passes are on the new path; the player opacity form's alpha reference is its
+  `CBLK` row (0), so no edit is made at draw. A model has the passes' forms when its content declares them
+  (`extras.nebula.passes`: player, flexible, search_light) or a game draw site draws it under them
+  (`programs::passes_of`); a draw under a pass the model has no form for is not drawn and is recorded
+  (`Frame::notDrawn`).
 - Clip colours: the first landing keeps the clips' and the mod call's rounding, so its pictures are unchanged. A
   later landing of the step gives sources the clips' floats and the mod's floats as given, with its pictures looked at
   and approved and the mod call's text updated (LumaCore's `content.model.set_param`).

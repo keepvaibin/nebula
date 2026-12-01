@@ -235,7 +235,7 @@ fn a_material_naming_a_shader_is_lit_through_its_surface() {
     assert_eq!(t.rows.len(), 3);
     // Every form: the plain one calls surface under the shader's own lines; a replacing pass keeps the stages.
     let mut called = 0;
-    for form in forms_of("Cube", m, 0).unwrap() {
+    for form in forms_of(0, m, 0).unwrap() {
         let t = generate(m, form, false, &Registers::of(m)).unwrap();
         if form.replace != 0 {
             assert!(!t.pixel.contains("surface(si, s);"));
@@ -429,7 +429,7 @@ fn a_mod_programs_flags_are_the_tables() {
     let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
     let (ir, _, _) = crate::cook::gltf::to_ir_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), None).unwrap();
     let m = &ir.materials[0];
-    let form = forms_of("Cube", m, 0).unwrap()[0];
+    let form = forms_of(0, m, 0).unwrap()[0];
     let mut t = generate(m, form, false, &Registers::of(m)).unwrap();
     finish_text(&m.name, form, &mut t);
     assert!(t.pixel.contains("pbr_add_light(i.lit_light, 0u"));
@@ -459,7 +459,7 @@ fn dump_the_surface_shader() {
         let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
         let (ir, _, _) = crate::cook::gltf::to_ir_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), None).unwrap();
         let m = &ir.materials[0];
-        for (k, form) in forms_of("Cube", m, 0).unwrap().into_iter().enumerate() {
+        for (k, form) in forms_of(0, m, 0).unwrap().into_iter().enumerate() {
             for skinned in [false, true] {
                 let mut t = generate(m, form, skinned, &Registers::of(m)).unwrap();
                 finish_text(&m.name, form, &mut t);

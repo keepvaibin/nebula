@@ -1255,6 +1255,21 @@ fn scene_tree(root: &Value, scene_number: usize) -> Result<SceneTree> {
 }
 
 /// A glTF document as the model that stands in for `game` (None: a new model), its clips and what was made.
+/// The replacing passes the file declares its model is drawn under (`extras.nebula.passes` at the top of the file: any of
+/// "player", "flexible", "search_light", programs::PASS_NAMES): their forms are cooked for its materials (P-309).
+fn declared_passes(root: &Value) -> Result<u8> {
+    let Some(list) = root["extras"]["nebula"].get("passes") else {
+        return Ok(0);
+    };
+    let list = list.as_array().or_invalid(|| "/extras/nebula/passes".to_string())?;
+    let mut passes = 0u8;
+    for (k, name) in list.iter().enumerate() {
+        let bit = name.as_str().and_then(|n| super::programs::PASS_NAMES.iter().find(|(known, _)| *known == n)).map(|(_, bit)| *bit);
+        passes |= bit.or_invalid(|| format!("/extras/nebula/passes/{k}"))?;
+    }
+    Ok(passes)
+}
+
 pub fn to_ir_for(bytes: &[u8], folder: Option<&Path>, game: Option<&GameModel>) -> Result<(ModelIr, Clips, ModelFacts)> {
     ir_for(bytes, folder, game, false)
 }
@@ -1543,7 +1558,7 @@ fn ir_for(bytes: &[u8], folder: Option<&Path>, game: Option<&GameModel>, hidden:
     let has_materials = root["materials"].as_array().is_some_and(|m| !m.is_empty());
     let mut pbr: Vec<PbrMaterial> = Vec::new();
 
-    let mut ir = ModelIr::default();
+    let mut ir = ModelIr { passes: declared_passes(root)?, ..ModelIr::default() };
     let mut positions = Pool::<3>::new();
     let mut normals = Pool::<3>::new();
     let mut colour_pools: [Pool<1>; 2] = [Pool::new(), Pool::new()];

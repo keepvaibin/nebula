@@ -119,7 +119,9 @@ enum { NEBULA_INSTANCE_RESEND_LISTS = 256u, NEBULA_INSTANCE_FORGET_LISTS = 1024u
    Written by step 3's new path (NEBULA_CONSTANTS_PATH_MATERIAL, FRAME-MODEL 2.11): `slot` is the form's registered block
    (material_form_register: CBLK and CROW), `rows` null; its rows are that block's with the values of `instance` (the
    renderer's record of a material written since its load), the ambient pair `ambient` and the record's own `sources` over
-   them, in that order, each where the form's CROW names it. A record with none of the three is the slot as it is. */
+   them, in that order, each where the form's CROW names it. A record with none of the three is the slot as it is.
+   `camera`: the list's camera whose view turns the rows CROW marks NEBULA_SOURCE_EYE_ON_BILLBOARD (a billboard's
+   coordinate that reads the eye, R3.7), at each picture as that picture has the camera; NEBULA_NONE32 for a form with none. */
 typedef struct NebulaFrameConstants {
     uint32_t slot;               /* material_register's or material_form_register's id, or NEBULA_NONE32 */
     uint32_t vertex_rows, pixel_rows;
@@ -131,6 +133,7 @@ typedef struct NebulaFrameConstants {
     uint32_t ambient;            /* the list's ambient pair in effect at the draw (two rows from 2 * ambient), or NEBULA_NONE32 */
     const NebulaFrameSource* sources;
     uint32_t source_count;
+    uint32_t camera;             /* NEBULA_NONE32: none */
 } NebulaFrameConstants;
 
 /* NebulaFrameConstants.flags: one bit per step of E3 while its two paths live side by side (Game/Render/RenderPath.hpp);

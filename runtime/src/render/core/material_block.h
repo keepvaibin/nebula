@@ -96,6 +96,38 @@ struct BlockValues {
 }
 
 // `count` rows: the registered `base` (vertex rows, then pixel rows) with `v`'s values where `sources` names them.
+// A billboard's rows (R3.7): each row CROW marks NEBULA_SOURCE_EYE_ON_BILLBOARD turned by `view` (eye from world, three
+// rows of four) as Material::fillRow turned it by the step's view: a row of the coordinate's matrix times the view's
+// rotation, and the view's translation too where the game marked the coordinate a position (NEBULA_SOURCE_EYE_POSITION).
+// A coordinate the draw gives its own matrix (`own`, the record's sources) is that matrix as given, never turned, as the
+// game's edit replaced the turned row.
+inline void turn_eye_rows(const NebulaModelRowSource* sources, std::uint32_t count, const float (*view)[4], float (*rows)[4],
+                          const NebulaFrameSource* own = nullptr, std::uint32_t own_count = 0u) noexcept {
+    if (sources == nullptr) {
+        return;
+    }
+    for (std::uint32_t k = 0; k < count; ++k) {
+        if ((sources[k].flags & NEBULA_SOURCE_EYE_ON_BILLBOARD) == 0u) {
+            continue;
+        }
+        bool given = false;
+        for (std::uint32_t i = 0; i < own_count && !given; ++i) {
+            given = own[i].source == NEBULA_SOURCE_COORD && own[i].index == sources[k].index;
+        }
+        if (given) {
+            continue;
+        }
+        float* out = rows[k];
+        const float a0 = out[0], a1 = out[1], a2 = out[2];
+        for (unsigned c = 0; c < 3u; ++c) {
+            out[c] = a0 * view[0][c] + a1 * view[1][c] + a2 * view[2][c];
+        }
+        if ((sources[k].flags & NEBULA_SOURCE_EYE_POSITION) != 0u) {
+            out[3] += a0 * view[0][3] + a1 * view[1][3] + a2 * view[2][3];
+        }
+    }
+}
+
 inline void build_block(const float (*base)[4], const NebulaModelRowSource* sources, std::uint32_t count, const BlockValues& v,
                         float (*out)[4]) noexcept {
     for (std::uint32_t r = 0; r < count; ++r) {

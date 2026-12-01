@@ -84,7 +84,7 @@ namespace Frame {
     // `instance`, the ambient pair `ambient` (Frame::ambient) and the draw's own `pSources` (in the frame's memory, their
     // values in addSourceValues's rows) over it; NEBULA_NONE32 for none.
     u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 flags, u32 instance,
-                             u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount);
+                             u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount, u32 camera);
     // `count` rows of source values in the list; the first's index.
     u32 addSourceValues(const f32 (*pRows)[4], u32 count);
     // A source of `instance` written this step: NEBULA_SOURCE_* `source` and `index`, `rows` rows from `value`.

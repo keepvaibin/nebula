@@ -49,8 +49,7 @@ int main() {
     expect(groupNamed("plain-unlit") == Group_PlainUnlit, "plain-unlit names the first group");
     expect(groupNamed("plain unlit") == Group_Count && groupNamed(nullptr) == Group_Count, "an unknown name is no group");
     expect(groupsOf(Step_Material) == (1u << Group_Count) - 1u, "step 3 holds every group");
-    expect(defaultNew() == (groupBit(Group_PlainUnlit) | groupBit(Group_PlainLit) | groupBit(Group_AlphaTested)),
-           "main's defaults: the landed groups new (R3.2d, R3.3, R3.4), the rest old");
+    expect(defaultNew() == (1u << Group_Count) - 1u, "main's defaults: every group new (R3.2d to R3.8)");
 
     // A setting gives each group its path, the others old.
     Setting setting = {groupBit(Group_PlainUnlit) | groupBit(Group_Blended)};

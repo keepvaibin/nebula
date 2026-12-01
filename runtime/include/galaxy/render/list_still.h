@@ -86,6 +86,7 @@ private:
         h.value(c.ambient);
         h.add(c.sources, sizeof(NebulaFrameSource) * c.source_count);
         h.value(c.source_count);
+        h.value(c.camera);
     }
     h.value(l.constants_count);
     h.add(l.sources, sizeof(NebulaFrameSource) * l.source_count);  // the instances' sources written with this list
