@@ -27,7 +27,6 @@ void check(bool value, const char* message) { if (!value) throw std::runtime_err
 std::atomic<int> looks{0};
 std::atomic<bool> writing{false}, looked_while_writing{false}, looked_on_caller{false};
 std::thread::id caller;
-galaxy::ui::SettingsSaveModel* g_watched = nullptr;
 bool slow_writer() {
     writing = true;
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -100,8 +99,8 @@ int main() {
 
         // The watch looks on the model's thread, again and again, and never while a save is written: the caller (the
         // render thread in the game) only starts it.
-        g_watched = new galaxy::ui::SettingsSaveModel(slow_writer, render_writer, failed);
-        galaxy::ui::SettingsSaveModel& watched = *g_watched;
+        // Stopped and joined at its end, so held in the scope (P-306).
+        galaxy::ui::SettingsSaveModel watched(slow_writer, render_writer, failed);
         caller = std::this_thread::get_id();
         watched.watch(look, std::chrono::milliseconds(5));
         check(wait_for([] { return looks >= 3; }), "the watch looks again and again");
