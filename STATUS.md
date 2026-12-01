@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 16:18. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 16:20. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 66 of 170 (39%).
 
@@ -8,6 +8,7 @@ Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy 
 
 In work now:
 - R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
+- G6.8 The audio device (P-037, P-071, P-072, P-286) (agent 2)
 
 ## Packages
 
@@ -193,7 +194,7 @@ Nothing is blocked.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 
-## Decisions (282)
+## Decisions (287)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -477,6 +478,11 @@ Nothing is blocked.
 - 2026-11-30 G7.5b: The number font tag's 255-byte cut goes with addNumberFontTag: a number font tag holds its whole text (formatted_name_tests checks 200 figures) (because the cut was the in-text length byte's; a record has no such limit (P-237's bound now holds by construction))
 - 2026-11-30 G7.5b: The text-layout and screen tests compare each file's digest with the one recorded from the old path at 0859005ee (reference bins of that commit), and log each file's counts (because the card: record the old path's glyph sequence as the reference before it goes)
 - 2026-11-30 R-009 follow-up (P-375): A spare target slot (kSpareTargetSlot) is kept for the next scene's hand-back and goes once kIdleSteps (600 game steps) of play go by with no key taking it, in play too, released after its frame's fence; keyed slots still go only at a load's wipe (TargetSweep::goes(key, used, swept), all four renderers) (because R-009's sweep kept a spare to the second wipe after it: the title's 24 sets (54 MB) through the whole first stage; a spare's key never comes back, and the next scene takes spares at its hand-back (about 1.8 s), so R-009's gain stays (same 26 sets made on the route, loads 316 ms, no frame over the slot at the release))
+- 2026-11-30 G6.6: NMOV carries the sound's rate at 0x30 (Hz, 0 with no sound); the game hands it to the host with the new service movie_audio_open(rate, mono); a rate outside 8 to 192 kHz is refused by the cook and stops the game (because the record format stays as it is and a mod's movie can carry any rate; the reserved header words were free (R9.2 reads the same word))
+- 2026-11-30 G6.6: The game's movie volume (0 to 1) becomes the gain of the console player's law, its square, unstepped (PrologueB's 0.92 is 0.8464, not the 0-127 step's 0.8343) (because the game's volumes were made for that law; the 128 steps were the console mixer's, not the sound's)
+- 2026-11-30 G6.6: The gain ramps in a straight line per sample over the movie's milliseconds at its rate; the resume fade is gain x fade squared over 5 ms (because a ramp per sample has no steps at any rate; the fade keeps its shape from before)
+- 2026-11-30 G6.6: The 128-tap movie kernel is made once at cutoff 1 and made again on the audio thread only when a movie above the output's rate changes the cutoff; a 32 kHz movie's samples are bit-identical to before (because the common case allocates nothing; test_stream_32k_as_before holds the old path exactly)
+- 2026-11-30 G6.6: The services split into movie_audio_open, movie_audio_gain and movie_audio_control (close, reset, resume); game API 167, store version 52 (after G7.5b's 51); P-219 closed, its pointer half done at S0.2.3/S0.2.4 (because each call carries its own typed arguments; the cooked movies change so the store moves)
 
 ## Checks changed during the run (225)
 
