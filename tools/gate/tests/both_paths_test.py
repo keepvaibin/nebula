@@ -1,6 +1,6 @@
 """both_paths_test.py: the gate's paths/<renderer> judge (tools/gate/both_paths.py, R3.2a), without the game.
 
-    python -X utf8 -I tools/gate/tests/both_paths_test.py
+    python -X utf8 -I tools/gate/tests/both_paths_test.py [--work FOLDER]
 
 Two run folders made by hand, the normal tour's and the second run's with `paths new`: equal pictures and step hashes pass, and
 so do pictures a channel apart by the tolerance of 1; the plant of R3.2a (one pixel 8/255 apart, NEBULA_TEST_PATHS_PLANT) fails
@@ -144,5 +144,11 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.judge("fail"), ("fail", ""))
 
 
+def main():
+    result = unittest.main(argv=[sys.argv[0]], exit=False, verbosity=1).result
+    print("both_paths_test: %s (%d tests)" % ("pass" if result.wasSuccessful() else "FAIL", result.testsRun))
+    return 0 if result.wasSuccessful() else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())
