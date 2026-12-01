@@ -13,9 +13,24 @@
 #include <new>
 #include <vector>
 
+// A sanitizer that tracks memory brings its own operator new and delete: a second definition does not link (TSan's
+// runtime) or takes its place. Under one, allocations are not counted; every other build counts them.
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define NEBULA_SANITIZER_OWNS_NEW 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer) || __has_feature(memory_sanitizer) || \
+    __has_feature(hwaddress_sanitizer)
+#define NEBULA_SANITIZER_OWNS_NEW 1
+#endif
+#endif
+#ifndef NEBULA_SANITIZER_OWNS_NEW
+#define NEBULA_SANITIZER_OWNS_NEW 0
+#endif
+
 // Every allocation this program makes is counted (test_pull_in_pieces: the device's thread makes none).
 std::atomic<std::uint64_t> g_allocations{0u};
 
+#if !NEBULA_SANITIZER_OWNS_NEW
 void* operator new(std::size_t size) {
     g_allocations.fetch_add(1u, std::memory_order_relaxed);
     if (void* const block = std::malloc(size != 0u ? size : 1u)) {
@@ -31,6 +46,7 @@ void operator delete(void* block) noexcept {
 void operator delete(void* block, std::size_t) noexcept {
     std::free(block);
 }
+#endif
 
 namespace {
 
@@ -897,8 +913,13 @@ void test_pull_in_pieces() {
     galaxy::host::pull_in_pieces(
         10000u, 2u, scratch.data(), 256u, [&befores] { ++befores; }, render,
         [&got](const float* out, std::size_t samples) { got.insert(got.end(), out, out + samples); });
+#if NEBULA_SANITIZER_OWNS_NEW
+    (void)allocations;
+    std::printf("pieces: allocations not counted (a sanitizer owns operator new)\n");
+#else
     const std::uint64_t during = g_allocations.load(std::memory_order_relaxed) - allocations;
     expect(during == 0u, "pieces: nothing allocated", static_cast<double>(during));
+#endif
     expect(got == whole, "pieces: the samples of one render", static_cast<double>(got.size()));
     expect(befores == (10000u + 255u) / 256u, "pieces: the queue read before each", befores);
 }
