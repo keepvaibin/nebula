@@ -1,0 +1,23 @@
+tour/010-CannonFleetGalaxy-1 * * * * :: R3.9-R3.11: stages, compares and alpha tests in float, clip colours as given; a step of 255 on the floor
+tour/022-EggStarGalaxy-1 * * * * :: R3.9-R3.11: alpha-tested sprite edges by a pixel, float stages
+tour/027-FactoryGalaxy-1 * * * * :: R3.9-R3.11: alpha-tested sprite edges by a pixel, float stages
+tour/042-HellProminenceGalaxy-1 * * * * :: R3.9-R3.11: the lava's warp offsets in float, float stages
+tour/048-HoneyBeeKingdomGalaxy-1 * * * * :: R3.9-R3.10: the honey's warp offsets in float (its ripples move by a step)
+tour/054-IceVolcanoGalaxy-1 * * * * :: R3.9-R3.11: the ice's warp offsets in float, float stages
+tour/058-KoopaBattleVs1Galaxy-1 * * * * :: R3.9-R3.11: the lava's warp offsets in float
+tour/066-OceanPhantomCaveGalaxy-4 * * * * :: R3.9-R3.10: the water's warp offsets in float
+tour/068-OceanRingGalaxy-1 * * * * :: R3.9-R3.10: the sea's warp offsets in float, the ocean materials in float
+tour/085-SandClockGalaxy-1 * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+tour/095-SurfingLv1Galaxy-1 * * * * :: R3.9-R3.10: the water's warp offsets in float, the water materials in float
+tour/100-TeresaMario2DGalaxy-1 * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/device-lost * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/home-menu * * * * :: R3.9-R3.11: float stages and clip colours behind the menu, a step of 255 at most
+engine/lens-flare-hidden * * * * :: R3.9: alpha-tested edges in float
+engine/luigi-stages * * * * :: R3.9: alpha-tested edges and warps in float
+engine/pictures-in-a-row * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/talk-balloon-edge * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/window-4k * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/window-resize * * * * :: R3.9-R3.11: float stages and clip colours at every size, a step of 255 at most
+engine/window-small * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/window-tall * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
+engine/window-wide * * * * :: R3.9-R3.11: float stages and clip colours, a step of 255 at most
