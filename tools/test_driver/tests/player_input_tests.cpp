@@ -1,5 +1,5 @@
 // Player 1's input as the host gives it to the game (native_game_input) from a harness plan's steps through the test
-// extension (buttons, stick, shake, pointer), and tilt (the Star Ball's upright hold loses the pointer). Hidden window: no live keyboard or
+// extension (buttons, stick, shake, pointer), and tilt (the Star Ball keeps the pointer). Hidden window: no live keyboard or
 // mouse.
 
 #include "galaxy/launch_args.h"
@@ -100,16 +100,16 @@ void planned_input() {
     expect(step_to(320).stick_x == 0.0f, "the stick lets go after its window");
 
     in = step_to(400);
-    expect(in.pointer_on && near(in.pointer_x, -0.26f) && near(in.pointer_y, 0.3f) && in.roll_x == 1.0f,
-           "the scripted pointer, level, from its frame");
-    expect(near(in.distance, galaxy::input::kVirtualPointerDistance), "at the virtual remote's distance");
-    expect(in.gravity == galaxy::input::Gravity{0.0f, 0.0f, 1.0f}, "lying still outside tilt sections");
-    // The Star Ball: the remote held upright, no pointer; the stick leans it.
+    expect(in.pointer_on && near(in.pointer_x, -0.26f) && near(in.pointer_y, 0.3f),
+           "the scripted pointer, from its frame");
+    expect(!in.has_roll && !in.has_distance, "with no remote's roll or distance");
+    expect(in.lean == galaxy::input::Lean{0.0f, 0.0f, 1.0f}, "at the neutral outside tilt sections");
+    // The Star Ball: the stick leans from the neutral, and the pointer stays on.
     in = step_to(505, 1);
-    expect(!in.pointer_on, "the Star Ball's upright hold has no pointer");
-    expect(in.gravity[1] < -0.8f && in.gravity[0] > 0.2f, "upright, leaned right by the stick");
+    expect(in.pointer_on, "the Star Ball keeps the pointer");
+    expect(in.lean[0] > 0.2f && in.lean[2] > 0.8f, "leaned right by the stick");
     in = step_to(600, 0);
-    expect(in.pointer_on && in.gravity == galaxy::input::Gravity{0.0f, 0.0f, 1.0f}, "back flat after the section");
+    expect(in.pointer_on && in.lean == galaxy::input::Lean{0.0f, 0.0f, 1.0f}, "back at the neutral after the section");
 }
 
 }  // namespace

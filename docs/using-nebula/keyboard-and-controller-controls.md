@@ -153,7 +153,7 @@ The game steers the Star Ball and Ray Surfing with the Wii Remote's tilt.
 * Xbox controllers: steer with the left stick.
 * Keyboard: steer with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.
 
-The controller you used last decides. Outside these sections, the remote's tilt stays at rest, and the pointer never rotates with the controller.
+The controller you used last decides. The pointer stays on in these sections. Outside them, the tilt stays at rest, and the pointer never rotates with the controller.
 
 ### Camera on the right stick
 

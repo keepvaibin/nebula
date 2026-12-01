@@ -80,6 +80,13 @@ std::size_t ir_lights_basic(std::span<const std::uint8_t> bytes, std::array<IrLi
     return count;
 }
 
+bool faces_screen(const Gravity& g) noexcept {
+    // The level part of gravity against the whole: above 0.7 (within ~45.6 degrees of level).
+    const float level = g[0] * g[0] + g[2] * g[2];
+    const float whole = level + g[1] * g[1];
+    return whole <= 0.0f || level > 0.49f * whole;
+}
+
 bool sensor_bar_view(std::span<const IrLight> lights, const Gravity& gravity, BarView& out) noexcept {
     // The remote's roll from gravity, as the screen would see a level bar.
     float level_x = 1.0f;
@@ -348,9 +355,11 @@ void Reader::read_nunchuk(const std::uint8_t* e) {
 
 void Reader::point(std::span<const IrLight> lights, PlayerInput& out) {
     BarView view{};
-    if (!sensor_bar_view(lights, gravity_, view) || !remote_faces_screen(gravity_)) {
+    if (!sensor_bar_view(lights, gravity_, view) || !faces_screen(gravity_)) {
         pointing_ = false;
         out.pointer_on = false;
+        out.has_roll = false;
+        out.has_distance = false;
         return;
     }
     if (pointing_) {
@@ -374,6 +383,8 @@ void Reader::point(std::span<const IrLight> lights, PlayerInput& out) {
     out.pointer_on = true;
     out.pointer_x = pointer_x_;
     out.pointer_y = pointer_y_;
+    out.has_roll = true;
+    out.has_distance = true;
     out.roll_x = view.roll_x;
     out.roll_y = view.roll_y;
     out.distance = view.distance;

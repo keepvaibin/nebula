@@ -178,11 +178,13 @@ void test_pointer() {
     in.buttons.two = true;
     pointer.apply(in, turn(0, 0, 0), t += 10'000);
     expect(in.pointer_on && near(in.pointer_x, 0.0f, 1e-4f), "2 brings it back in the middle");
-    // Upright (the Star Ball): no pointer.
+    expect(in.has_roll && near(in.roll_x, 1.0f, 1e-4f) && !in.has_distance,
+           "level, it tells its roll; with no sensor bar, no distance");
+    // Upright (the Star Ball): the pointer stays, with no roll to tell.
     in = galaxy::input::PlayerInput{};
     in.gravity = {0.0f, -1.0f, 0.0f};
     pointer.apply(in, turn(0, 0, 0), t += 10'000);
-    expect(!in.pointer_on, "held upright it has no pointer");
+    expect(in.pointer_on && !in.has_roll && !in.has_distance, "held upright the pointer stays, with no roll");
 }
 
 }  // namespace

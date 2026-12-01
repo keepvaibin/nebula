@@ -272,9 +272,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     sdl::set_menu_context(context == in::PlayContext::Menu && (captured || star_pointer_mode != kStarPointerModeTitle));
     sdl::set_title_screen(star_pointer_mode == kStarPointerModeTitle);
     sdl::set_direct_touch(captured);
-    const in::tilt::Section section = tilt_section == 1u ? in::tilt::Section::StarBall
-        : tilt_section == 2u ? in::tilt::Section::Ray
-        : in::tilt::Section::None;
+    const in::tilt::Section section = in::tilt::section_of(tilt_section);
     sdl::InputState state = sdl::take_input_state();
     {
         std::lock_guard<std::mutex> lock(g_touch_targets_mutex);

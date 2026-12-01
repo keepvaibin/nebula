@@ -69,16 +69,8 @@ void set_pointer(PlayerInput& input, float x, float y, bool active) noexcept {
     }
     input.pointer_x = std::clamp(x, -1.0f, 1.0f);
     input.pointer_y = std::clamp(y, -1.0f, 1.0f);
-    input.roll_x = 1.0f;
-    input.roll_y = 0.0f;
-    input.distance = kVirtualPointerDistance;
-}
-
-bool remote_faces_screen(const Gravity& g) noexcept {
-    // The level part of gravity against the whole: above 0.7 (within ~45.6 degrees of level).
-    const float level = g[0] * g[0] + g[2] * g[2];
-    const float whole = level + g[1] * g[1];
-    return whole <= 0.0f || level > 0.49f * whole;
+    input.has_roll = false;
+    input.has_distance = false;
 }
 
 StickValue nunchuk_stick_counts(float x, float y) noexcept {

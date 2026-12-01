@@ -39,7 +39,9 @@ namespace NrvTamakoroTutorial {
 };  // namespace NrvTamakoroTutorial
 
 namespace {
-    static const Vec3f hRaiseAcc = Vec3f(0.0f, -1.0f, 0.0f);
+    // The raised hold the lesson waits for, as a lean (MR::getMainTilt: right, forward, upright): 10 degrees back from
+    // the neutral (StarBallTilt::cSideRestDegrees).
+    static const Vec3f hRaiseLean = Vec3f(0.0f, -0.17364818f, 0.98480775f);
     const f32 hRaiseCheckDegree = 30.0f;
     const f32 hDistToStartTutorial = 400.0f;
 };  // namespace
@@ -175,7 +177,7 @@ void TamakoroTutorial::exeWaitRaiseTalk() {
     MR::tryTalkForceWithoutDemo(mTalkCtrl);
 
     if (MR::isGreaterStep(this, NebulaFrameClock::stepsOfMilliseconds(1500))) {
-        if (MR::isNearAngleDegree(::hRaiseAcc, mPadAccel, ::hRaiseCheckDegree)) {
+        if (MR::isNearAngleDegree(::hRaiseLean, mPadAccel, ::hRaiseCheckDegree)) {
             MR::startSystemSE("SE_SY_SURF_TUTORIAL_OK");
             setNerve(GET_NERVE(TamakoroTutorial, HostTypeNrvWaitRaiseStable));
         }
@@ -186,7 +188,7 @@ void TamakoroTutorial::exeWaitRaiseStable() {
     MR::getPlayerActionGuidance()->forceTamakoro(1);
     MR::tryTalkForceWithoutDemoAtEnd(mTalkCtrl);
 
-    if (!MR::isNearAngleDegree(::hRaiseAcc, mPadAccel, ::hRaiseCheckDegree)) {
+    if (!MR::isNearAngleDegree(::hRaiseLean, mPadAccel, ::hRaiseCheckDegree)) {
         setNerve(GET_NERVE(TamakoroTutorial, HostTypeNrvWaitRaiseTalk));
         MR::startSystemSE("SE_SY_SURF_TUTORIAL_NG");
     } else {

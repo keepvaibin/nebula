@@ -19,21 +19,33 @@ galaxy::input::PlayerInput at_rest() {
     input.nunchuk_gravity = {0.0f, 0.0f, 1.0f};
     return input;
 }
+
+galaxy::input::PlayerInput lost_report() {
+    auto input = at_rest();
+    input.pointer_on = false;
+    return input;
+}
 }  // namespace
 
 int main() {
     using namespace galaxy::input::wiimote;
+    using galaxy::input::tilt::Section;
     // A remote lying still: no spin, the tilt at rest.
     Motion motion;
     MotionFrame frame;
     int spins = 0;
     for (int i = 0; i < 120; ++i) {
         motion.add(at_rest());
-        (void)motion.read(frame);
+        (void)motion.read(Section::None, frame);
         spins += frame.spin_presses + frame.sub_spin_presses;
     }
     expect(spins == 0, "a still remote does not spin");
-    expect(frame.tilt[2] > 0.99f, "at rest, 1 g on z");
+    expect(frame.lean[2] > 0.99f, "at rest, flat: upright");
+    // The same acceleration read for the Star Ball, whose neutral is the remote upright: flat is a full lean forward.
+    (void)motion.read(Section::StarBall, frame);
+    expect(frame.lean[1] > 0.98f && frame.lean[2] > 0.17f && frame.lean[2] < 0.18f && frame.lean[0] == 0.0f,
+           "flat on the Star Ball: leaned far forward");
+    expect(frame.sub_lean[2] > 0.99f, "the Nunchuk lies flat in either section");
 
     // A flick: one spin on the main hand; the Nunchuk, which did not move, none.
     spins = 0;
@@ -42,7 +54,7 @@ int main() {
         auto input = at_rest();
         input.gravity = {3.0f, 0.0f, 1.0f};
         motion.add(input);
-        (void)motion.read(frame);
+        (void)motion.read(Section::None, frame);
         spins += frame.spin_presses;
         sub_spins += frame.sub_spin_presses;
     }
@@ -56,8 +68,8 @@ int main() {
         input.gravity = {9.0f, 0.0f, 1.0f};
         limits.add(input);
     }
-    (void)limits.read(frame);
-    expect(frame.tilt[0] <= 3.4f, "the tilt stays inside what the sensor can read");
+    (void)limits.read(Section::Ray, frame);
+    expect(frame.lean[0] <= 3.4f, "the lean stays inside what the sensor can read");
 
     // The pointer comes on after five good reports, and rides over a short loss.
     Motion pointer;
@@ -67,8 +79,12 @@ int main() {
         auto input = at_rest();
         input.pointer_on = true;
         input.pointer_x = 0.5f;
+        input.has_roll = input.has_distance = true;
+        input.roll_x = 0.0f;
+        input.roll_y = 1.0f;
+        input.distance = 2.0f;
         pointer.add(input);
-        on = pointer.read(frame).pointer_on;
+        on = pointer.read(Section::None, frame).pointer_on;
     }
     expect(reports == 6, "the pointer comes on after five reports");
     for (int i = 0; i < 3; ++i) {
@@ -80,8 +96,18 @@ int main() {
     back.pointer_on = true;
     back.pointer_x = 0.25f;
     pointer.add(back);
-    const auto kept = pointer.read(frame);
+    const auto kept = pointer.read(Section::None, frame);
     expect(kept.pointer_on && kept.pointer_x == 0.25f, "a short loss keeps the pointer");
+    expect(!kept.has_roll && !kept.has_distance, "the pointer's measures are its newest report's");
+    back.has_roll = back.has_distance = true;
+    back.roll_x = 0.6f;
+    back.roll_y = 0.8f;
+    back.distance = 1.25f;
+    pointer.add(back);
+    pointer.add(lost_report());
+    const auto measured = pointer.read(Section::None, frame);
+    expect(measured.has_roll && measured.has_distance && measured.roll_y == 0.8f && measured.distance == 1.25f,
+           "a lost report keeps the last measures with the pointer");
 
     if (failures != 0) {
         return 1;

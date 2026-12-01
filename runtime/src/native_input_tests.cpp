@@ -1,4 +1,4 @@
-// The player's input (PlayerInput): buttons, the virtual remote's pointer, stick and motion; a real Wii Remote's
+// The player's input (PlayerInput): buttons, the pointer, stick and tilt; a real Wii Remote's
 // reports read into it, its output reports and replies; the settings-overlay pad and the input-script integer fields.
 
 #include "galaxy/input/wiimote_input.h"
@@ -149,28 +149,27 @@ bool player_buttons_are_bits() {
     return ok;
 }
 
-// The virtual remote's pointer: on the picture (clamped), level, at its distance; off without a source; lost when the
-// remote points up or down.
+// A pointer no remote measures: on the picture (clamped), with no roll or distance; off without a source. A real remote
+// tells its roll only while level: lost when it points up or down.
 bool virtual_pointer_and_motion() {
     using namespace galaxy::input;
     bool ok = true;
     PlayerInput input{};
-    ok &= expect(!input.pointer_on && input.gravity == Gravity{0.0f, 0.0f, 1.0f} &&
-                     input.nunchuk_gravity == Gravity{0.0f, 0.0f, 1.0f},
-                 "at rest: no pointer, lying still");
+    ok &= expect(!input.pointer_on && input.lean == Lean{0.0f, 0.0f, 1.0f} && input.sub_lean == Lean{0.0f, 0.0f, 1.0f},
+                 "at rest: no pointer, both hands at the neutral");
+    input.has_roll = input.has_distance = true;
     set_pointer(input, -0.26f, 1.7f, true);
-    ok &= expect(input.pointer_on && input.pointer_x == -0.26f && input.pointer_y == 1.0f && input.roll_x == 1.0f &&
-                     input.roll_y == 0.0f,
-                 "a pointer on the picture, clamped, level");
-    ok &= expect_close(input.distance, 1.667255f, 1e-5f, "the virtual remote's distance");
+    ok &= expect(input.pointer_on && input.pointer_x == -0.26f && input.pointer_y == 1.0f && !input.has_roll &&
+                     !input.has_distance,
+                 "a pointer on the picture, clamped, with no remote's roll or distance");
     set_pointer(input, 0.5f, 0.5f, false);
     ok &= expect(!input.pointer_on, "no source, no pointer");
-    ok &= expect(remote_faces_screen({0.0f, 0.0f, 1.0f}), "lying flat: points at the screen");
-    ok &= expect(!remote_faces_screen({0.0f, -1.0f, 0.0f}), "held upright (Star Ball): no pointer");
-    ok &= expect(!remote_faces_screen({0.0f, 1.0f, 0.0f}), "pointing at the floor: no pointer");
-    ok &= expect(remote_faces_screen({0.0f, -0.70f, 0.714f}) && !remote_faces_screen({0.0f, -0.72f, 0.69f}),
-                 "the edge at ~45 degrees");
-    ok &= expect(remote_faces_screen({0.0f, 0.0f, 0.0f}), "no reading: the pointer stays");
+    using wiimote::faces_screen;
+    ok &= expect(faces_screen({0.0f, 0.0f, 1.0f}), "lying flat: points at the screen");
+    ok &= expect(!faces_screen({0.0f, -1.0f, 0.0f}), "held upright (Star Ball): the bar is not seen");
+    ok &= expect(!faces_screen({0.0f, 1.0f, 0.0f}), "pointing at the floor: the bar is not seen");
+    ok &= expect(faces_screen({0.0f, -0.70f, 0.714f}) && !faces_screen({0.0f, -0.72f, 0.69f}), "the edge at ~45 degrees");
+    ok &= expect(faces_screen({0.0f, 0.0f, 0.0f}), "no reading: the pointer stays");
     return ok;
 }
 
@@ -272,6 +271,7 @@ bool real_remote_reports() {
     ok &= expect(in.pointer_on, "the bar seen: a pointer");
     ok &= expect_close(in.pointer_x, 0.0f, 0.01f, "the bar's centre: the picture's (x)") &&
           expect_close(in.pointer_y, 0.0f, 0.01f, "the bar's centre: the picture's (y)");
+    ok &= expect(in.has_roll && in.has_distance, "a real remote measures its roll and distance");
     ok &= expect_close(in.roll_x, 1.0f, 1e-6f, "level") && expect_close(in.distance, 1.667255f, 1e-4f, "distance 1.67");
     const float first_x = in.pointer_x;
     const std::array<int, 2> left[2] = {{330, 487}, {490, 487}};
@@ -280,7 +280,7 @@ bool real_remote_reports() {
     const float target = first_x + 100.0f * (2.0f / 1024.0f) * (1.25f / 0.55f);
     ok &= expect_close(in.pointer_x, first_x + (target - first_x) * 0.5f, 1e-4f, "half of a large step: pointing right");
     r = report_0x33(0, 0, 512, 412, 512, left);  // y -1 g: held upright
-    ok &= expect(reader.read(r, in) && !in.pointer_on, "held upright: no pointer");
+    ok &= expect(reader.read(r, in) && !in.pointer_on && !in.has_roll && !in.has_distance, "held upright: no pointer");
     ok &= expect_close(in.gravity[1], -1.0f, 1e-6f, "upright: y -1 g");
     const std::array<int, 2> too_close[2] = {{500, 487}, {520, 487}};
     r = report_0x33(0, 0, 512, 512, 612, too_close);

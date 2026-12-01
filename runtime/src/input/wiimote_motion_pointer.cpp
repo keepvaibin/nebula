@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/input/wiimote_motion_pointer.h"
 
-#include "galaxy/display_aspect.h"
-
 #include <algorithm>
 #include <cmath>
 
@@ -36,7 +34,6 @@ void MotionPointer::apply(PlayerInput& input, const MotionRates& rates, std::uin
         switch_hid::MotionSettings settings{};
         settings.shake = false;  // the remote's swings are wiimote::Motion's
         settings.gyro_pointer = true;
-        settings.picture_aspect = static_cast<float>(galaxy::latched_content_aspect());
         const switch_hid::SwitchMotion::Output out = motion_.feed(sample, dt, now_us, settings);
         x_ = std::clamp(x_ + out.pointer_x, -kGyroPointerLimit, kGyroPointerLimit);
         y_ = std::clamp(y_ + out.pointer_y, -kGyroPointerLimit, kGyroPointerLimit);
@@ -52,19 +49,16 @@ void MotionPointer::apply(PlayerInput& input, const MotionRates& rates, std::uin
     const bool hidden = hide_.update(x_, y_, now_us, true, recenter.pressed, true, kDefaultPointerHideSeconds,
                                      kDefaultPointerHideRadius);
     const bool in_picture = std::fabs(x_) <= kPointerVisibleLimit && std::fabs(y_) <= kPointerVisibleLimit;
-    input.pointer_on = started_ && !hidden && in_picture && remote_faces_screen(input.gravity);
+    input.pointer_on = started_ && !hidden && in_picture;
     input.pointer_x = x_;
     input.pointer_y = -y_;
-    // The roll the sensor bar would show, from gravity alone (wiimote_input.cpp sensor_bar_view's level).
+    // The roll from gravity (wiimote_input.cpp sensor_bar_view's level), while the remote is level enough to tell one;
+    // no sensor bar, so no distance.
     const float roll_length = std::sqrt(input.gravity[2] * input.gravity[2] + input.gravity[0] * input.gravity[0]);
-    if (roll_length > 0.0f && roll_length < 2.0f) {
-        input.roll_x = input.gravity[2] / roll_length;
-        input.roll_y = input.gravity[0] / roll_length;
-    } else {
-        input.roll_x = 1.0f;
-        input.roll_y = 0.0f;
-    }
-    input.distance = kVirtualPointerDistance;
+    input.has_roll = faces_screen(input.gravity) && roll_length > 0.0f && roll_length < 2.0f;
+    input.has_distance = false;
+    input.roll_x = input.has_roll ? input.gravity[2] / roll_length : 1.0f;
+    input.roll_y = input.has_roll ? input.gravity[0] / roll_length : 0.0f;
 }
 
 }  // namespace galaxy::input::wiimote

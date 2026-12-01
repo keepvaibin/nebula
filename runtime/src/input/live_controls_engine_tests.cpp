@@ -127,9 +127,20 @@ void motion_context_and_instances() {
     pad.sample.buttons = pad::bit(pad::kRightShoulderBit);
     host.advance(); result = first.sample(frame, host);
     check(result.input.pointer_on && near(result.input.pointer_x, 0), "recenter holds against gyro movement");
-    pad.gravity_valid = true; frame.tilt_section = tilt::Section::StarBall;
-    host.advance(); result = first.sample(frame, host);
-    check(!result.input.pointer_on && result.input.gravity[1] < -0.8f, "native gravity drives upright tilt section");
+    // A tilt section takes the hold as its neutral and then reads the tilt from it; the gyro pointer stays on.
+    pad.gravity_valid = true;
+    for (const auto section : {tilt::Section::StarBall, tilt::Section::Ray}) {
+        frame.tilt_section = section;
+        pad.gravity = {0.0f, 1.0f, 0.0f};
+        host.advance(); result = first.sample(frame, host);
+        check(result.input.pointer_on && result.input.lean == Lean{0.0f, 0.0f, 1.0f},
+              "the hold is the tilt section's neutral and the gyro pointer stays on");
+        pad.gravity = tilt::up_from_angles(15.0f, 0.0f);
+        host.advance(); result = first.sample(frame, host);
+        check(result.input.pointer_on && result.input.lean[0] > 0.25f && result.input.lean[2] > 0.95f &&
+                  !result.input.has_roll && !result.input.has_distance,
+              "native tilt leans right; no controller measures the pointer's roll or distance");
+    }
 
     config.table(scheme)[GameInput::A] = {};
     config.table(scheme)[GameInput::B] = {};
@@ -158,7 +169,31 @@ void host_controls_and_device_motion() {
     const tilt::Vec3 up{0.0f, 1.0f, 0.0f};
     frame.device_up = &up; frame.tilt_section = tilt::Section::StarBall;
     host.advance(); result = engine.sample(frame, host);
-    check(result.input.shake && result.input.gravity[1] < -0.8f, "device sensors shake and steer without a controller");
+    const tilt::Vec3 turned = tilt::up_from_angles(0.0f, 15.0f);
+    frame.device_up = &turned;
+    host.advance(); result = engine.sample(frame, host);
+    check(result.input.shake && result.input.lean[1] > 0.25f, "device sensors shake and steer without a controller");
+
+    // A mouse pointer and a stick's stay on in a tilt section.
+    for (const auto section : {tilt::Section::StarBall, tilt::Section::Ray}) {
+        LiveControlsEngine pointing; Host mouse;
+        LiveControlsFrame at{config}; at.window_focused = true; at.use_keyboard = true; at.allow_absolute_pointer = true;
+        at.tilt_section = section;
+        mouse.state.polled = true; mouse.state.absolute_valid = true; mouse.state.inside_client = true;
+        mouse.state.raw_motion = true; mouse.state.projected = {0.4f, 0.2f, true};
+        result = pointing.sample(at, mouse);
+        check(result.input.pointer_on && result.input.pointer_x == 0.4f, "a mouse pointer stays on in a tilt section");
+
+        LiveControlsEngine aiming; Host clock;
+        LivePad stick; stick.sample.connected = true; stick.sample.scheme = ControlScheme::Xbox; stick.device_slot = 0;
+        stick.sample.axes[2] = 0.8f;
+        LiveControlsFrame held{config}; held.window_focused = true; held.use_pads = true; held.pads = std::span(&stick, 1);
+        held.tilt_section = section;
+        (void)aiming.sample(held, clock);
+        for (int i = 0; i < 5; ++i) { clock.advance(); result = aiming.sample(held, clock); }
+        check(result.pointer_owner == PointerSource::Stick && result.input.pointer_on && result.input.pointer_x > 0.0f,
+              "a stick pointer stays on in a tilt section");
+    }
 
     const auto scheme = ControlScheme::SwitchPro;
     config.tune(scheme).gyro_pointer = true;

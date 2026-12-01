@@ -40,13 +40,20 @@ public:
     s32 mPadChannel;
     PointerInfo mPastInfo;
     PointerInfo mInfo;
-    Vec2f mScreenPos;
+    Vec2f mScreenPos;  // the screen position before this step's
     s32 mOutScreenTime;
     Vec2f* mNextPastPosition;
     s32 mNextPastPointNum;
     f32 mScreenDist;
+    // The pointer's speed and velocity for the game's rules, a step's move in the rules' space (StarPointerSpace.hpp):
+    // the same whatever the screen's shape.
     f32 mScreenSpeed;
     Vec2f mScreenVel;
+    // The same step's move in screen units, for geometry against other screen positions.
+    Vec2f mScreenDelta;
+    // The position now and the one before, in the rules' space.
+    Vec2f mRulePos;
+    Vec2f mPastRulePos;
     Vec3f mWorldVel;
     Vec3f mWorldPos;
 };

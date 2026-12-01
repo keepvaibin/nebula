@@ -232,7 +232,8 @@ bool Butterfly::tryRunAway() {
     MR::calcScreenPosition(&screenPos, mPosition);
     Vec2f pointerScreenPos;
     pointerScreenPos.set(*MR::getStarPointerScreenPosition(port));
-    if (MR::getStarPointerScreenVelocity(port)->dot(screenPos - pointerScreenPos) <= 0.0f) {
+    // Moving toward the butterfly on the screen.
+    if (MR::getStarPointerScreenDelta(port)->dot(screenPos - pointerScreenPos) <= 0.0f) {
         return false;
     }
 

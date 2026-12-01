@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 170u
+#define NEBULA_GAME_API_VERSION 171u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -319,18 +319,25 @@ enum {
     NEBULA_BUTTON_C = 1u << 11, /* the Nunchuk's */
     NEBULA_BUTTON_Z = 1u << 12,
 };
+/* What only a real remote measures of its pointer (NebulaInputSample.pointer_measures): without a bit the game uses
+   its own default for the field. */
+enum {
+    NEBULA_POINTER_ROLL = 1u << 0,
+    NEBULA_POINTER_DISTANCE = 1u << 1,
+};
 typedef struct NebulaInputSample {
     uint32_t buttons;       /* NEBULA_BUTTON_* held */
     float stick[2];         /* the move stick, -1..1: right, up */
     float pointer[2];       /* where the player points, -1..1 across the picture: right, down (pointer_on) */
-    float roll[2];          /* the pointer's roll as the screen sees it, a unit vector: (1, 0) level */
-    float distance;         /* from the screen (pointer_on) */
-    float tilt[3];          /* the main hand's tilt in g (1 at rest): x out of its left side, y toward its far end, z up */
-    float sub_tilt[3];      /* the sub hand's, the same axes */
+    float roll[2];          /* NEBULA_POINTER_ROLL: the pointer's roll as the screen sees it, a unit vector: (1, 0) level */
+    float distance;         /* NEBULA_POINTER_DISTANCE: from the screen, in sensor bar units */
+    float lean[3];          /* the main hand's tilt from the player's neutral, a direction (1 at rest): how far it leans
+                               right, how far forward, and what is left upright; (0, 0, 1) at the neutral */
+    float sub_lean[3];      /* the sub hand's, the same */
     uint8_t pointer_on;     /* 1: the player points at the picture */
     uint8_t spin_presses;   /* spins since the last read: the main hand's, then the sub hand's */
     uint8_t sub_spin_presses;
-    uint8_t reserved;
+    uint8_t pointer_measures; /* NEBULA_POINTER_*: the fields of roll and distance that were measured */
 } NebulaInputSample;
 typedef struct NebulaInputDevice {
     uint8_t connected;

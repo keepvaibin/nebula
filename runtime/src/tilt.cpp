@@ -64,24 +64,10 @@ Vec3 up_from_stick(Section section, float x, float y) noexcept {
     return up_from_angles(x * kStarBallStickDegrees, y * kStarBallStickDegrees);
 }
 
-Vec3 remote_gravity(Section section, const Vec3& relative_in) noexcept {
+Lean lean_from_up(const Vec3& relative_in) noexcept {
     const Vec3 u = normalized(relative_in, {0.0f, 1.0f, 0.0f});
-    switch (section) {
-    case Section::StarBall: {
-        // Flat controller -> upright remote (top up, A face toward the
-        // player), then the 10-degree lean of calcXY's neutral.
-        const Vec3 g{-u[0], -u[1], u[2]};
-        const float c = std::cos(kStarBallLeanDegrees * kDegrees);
-        const float s = std::sin(kStarBallLeanDegrees * kDegrees);
-        return normalized({g[0], g[1] * c + g[2] * s, -g[1] * s + g[2] * c}, {0.0f, -1.0f, 0.0f});
-    }
-    case Section::Ray:
-        // Flat controller -> flat remote pointing at the screen.
-        return normalized({-u[0], u[2], u[1]}, {0.0f, 0.0f, 1.0f});
-    case Section::None:
-        break;
-    }
-    return {0.0f, 0.0f, 1.0f};
+    // The controller's frame (right is -x of its up, forward +z) as the lean's: right, forward, upright.
+    return normalized({-u[0], u[2], u[1]}, {0.0f, 0.0f, 1.0f});
 }
 
 Tilt::Output Tilt::update(Section active, const Vec3* controller_up, float stick_x, float stick_y,
@@ -100,14 +86,14 @@ Tilt::Output Tilt::update(Section active, const Vec3* controller_up, float stick
     if (controller_up == nullptr) {
         const bool stick = std::hypot(stick_x, stick_y) > kStickSteer;
         out.from_stick = true;
-        out.game = remote_gravity(section, up_from_stick(section, stick ? stick_x : 0.0f, stick ? stick_y : 0.0f));
+        out.lean = lean_from_up(up_from_stick(section, stick ? stick_x : 0.0f, stick ? stick_y : 0.0f));
         return out;
     }
     if (!neutral_valid || recenter) {
         neutral = *controller_up;
         neutral_valid = true;
     }
-    out.game = remote_gravity(section, relative_up(*controller_up, neutral));
+    out.lean = lean_from_up(relative_up(*controller_up, neutral));
     return out;
 }
 

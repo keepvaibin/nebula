@@ -5,7 +5,7 @@
 InputTilt::InputTilt(const PlayerInput* pPad, u32 hand) : mPad(pPad), mHand(hand), mTilt(0.0f, 0.0f, 0.0f), mValid(false) {
 }
 
-bool InputTilt::getAcceleration(Vec3f* pOut) const {
+bool InputTilt::getLean(Vec3f* pOut) const {
     if (!mValid) {
         pOut->zero();
         return false;
@@ -21,6 +21,6 @@ void InputTilt::update() {
         return;
     }
 
-    mTilt = mHand == INPUT_HAND_MAIN ? pSample->mAccel : pSample->mSubTilt;
+    mTilt = mHand == INPUT_HAND_MAIN ? pSample->mLean : pSample->mSubLean;
     mValid = true;
 }

@@ -525,7 +525,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     if (tilt_up == nullptr) {
         tilt_up = frame.device_up;
     }
-    apply_tilt_accel(snapshot, s_tilt, tilt_section, tilt_up, stick_x, stick_y, recenter.pressed);
+    apply_tilt(snapshot, s_tilt, tilt_section, tilt_up, stick_x, stick_y, recenter.pressed);
 
     const bool device_shake = !discard_accumulated_motion && frame.device_shake;
     const bool shake_pressed =

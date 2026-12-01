@@ -573,6 +573,10 @@ namespace MR {
         return &::getStarPointerController(channel)->mScreenVel;
     }
 
+    const Vec2f* getStarPointerScreenDelta(s32 channel) {
+        return &::getStarPointerController(channel)->mScreenDelta;
+    }
+
     void getStarPointerWorldVelocityDirection(Vec3f* pVel, s32 channel) {
         pVel->set(::getStarPointerController(channel)->mWorldVel);
     }
@@ -673,7 +677,7 @@ namespace MR {
         StarPointerController* controller = ::getStarPointerController(channel);
         Vec3f camPos = MR::getCamPos();
         const Vec2f& posA = controller->mPastInfo.mPos;
-        const Vec2f& posB = posA.subInline(controller->mScreenVel);
+        const Vec2f& posB = posA.subInline(controller->mScreenDelta);
         Vec3f toPointA, toPointB;
         MR::calcWorldPositionFromScreen(&toPointA, posA, -1.0f);
         MR::calcWorldPositionFromScreen(&toPointB, posB, -1.0f);

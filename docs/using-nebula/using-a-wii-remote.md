@@ -61,7 +61,7 @@ In the **INPUT: WII REMOTE (MOTION)** mode, the pointer works like the gyro poin
 * Press <kbd>2</kbd> to recenter. The pointer moves to the middle of the picture and stays there while you hold <kbd>2</kbd>. When you release it, the pointer follows the remote from where it now points.
 * Hold still to hide it. The pointer hides after 5 seconds within 2.4 degrees of one place, and stays hidden until you press <kbd>2</kbd>.
 * Point past the screen to leave it. The pointer leaves the picture when the remote turns past the screen, and comes back where the remote points when it turns back, up to a picture's width past each edge.
-* Hold the remote upright for the Star Ball. An upright remote has no pointer, as with a sensor bar.
+* Hold the remote upright for the Star Ball. The pointer stays on while the remote is upright.
 
 Turning the remote 40 degrees moves the pointer one picture width. Nebula learns the gyro's drift while the remote rests, and a remote turning slower than 1.5 degrees each second holds still.
 

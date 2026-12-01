@@ -88,6 +88,10 @@ private:
 std::size_t ir_lights_basic(std::span<const std::uint8_t> bytes, std::array<IrLight, 4>& out) noexcept;
 std::size_t ir_lights_extended(std::span<const std::uint8_t> bytes, std::array<IrLight, 4>& out) noexcept;
 
+// A remote sees the screen's sensor bar only while it points within about 45 degrees of level: held upright (the Star
+// Ball) or flat on its back it cannot, and its gravity tells no roll. True when `gravity` allows one.
+[[nodiscard]] bool faces_screen(const Gravity& gravity) noexcept;
+
 // The pointer from the sensor bar's two lights `a` and `b` (camera picture) and the remote's gravity: the picture's
 // position the remote points at (-1..1 across, y down), the remote's roll as the screen sees it, the distance. False
 // when no pair of the lights reads as the bar.

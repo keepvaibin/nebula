@@ -247,14 +247,11 @@ LumaInputGame game_of(const NebulaInputSample& sample, std::uint32_t device, boo
     return game;
 }
 
-// A controller at rest: no button, stick centred, not pointing, held level.
+// A controller at rest: no button, stick centred, not pointing, held at the neutral.
 void rest(NebulaInputSample& sample) {
-    const float distance = sample.distance;
     sample = NebulaInputSample{};
-    sample.roll[0] = 1.0f;
-    sample.tilt[2] = 1.0f;
-    sample.sub_tilt[2] = 1.0f;
-    sample.distance = distance;
+    sample.lean[2] = 1.0f;
+    sample.sub_lean[2] = 1.0f;
 }
 
 // ---- Mods' records ---------------------------------------------------------------------------------------------------

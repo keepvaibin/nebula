@@ -630,7 +630,6 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
     settings.shake_sensitivity = tuning.shake_sensitivity;
     settings.gyro_pointer = tuning.gyro_pointer;
     settings.gyro_sensitivity = tuning.gyro_sensitivity;
-    settings.picture_aspect = static_cast<float>(galaxy::kDesignContentAspect);
     const sw::SwitchMotion::Output out = g_motion[index].feed(imu, dt, now_us, settings);
     PadMotion& motion = g_input.motion[index];
     motion.imu_live = true;

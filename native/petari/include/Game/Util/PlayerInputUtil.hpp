@@ -15,7 +15,8 @@ namespace MR {
 
     f32 getPointerDistance(s32 channel);
 
-    void getMainTilt(Vec3f* pAccel, s32 channel);
+    // The main hand's tilt from the player's neutral: right, forward, upright.
+    void getMainTilt(Vec3f* pLean, s32 channel);
 
     bool isHeldUp(s32 channel);
 

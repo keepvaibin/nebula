@@ -64,8 +64,8 @@ namespace MR {
         return MR::getPlayerInput(channel)->mPointer->mDistDisplay;
     }
 
-    void getMainTilt(Vec3f* pAccel, s32 channel) {
-        MR::getPlayerInput(channel)->mMainTilt->getAcceleration(pAccel);
+    void getMainTilt(Vec3f* pLean, s32 channel) {
+        MR::getPlayerInput(channel)->mMainTilt->getLean(pLean);
     }
 
     bool isHeldUp(s32 channel) {

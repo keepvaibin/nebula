@@ -230,8 +230,10 @@ void apply_gamecube_triggers(std::span<const std::uint8_t> report, std::array<st
 // rotation about the horizontal right axis (pitch) moves it up and down, so the
 // controller points the same way held flat or upright (JoyShockMapper's
 // "world space"). A picture width is 40 degrees of yaw at sensitivity 1;
-// vertical gain keeps equal pixels per degree. Rates under kGyroNoiseGate are
-// scaled down toward zero so resting noise does not drift the pointer.
+// vertical gain keeps equal pixels per degree on the picture's shape as the
+// game draws it (display_aspect.h latched_content_aspect, on every host).
+// Rates under kGyroNoiseGate are scaled down toward zero so resting noise
+// does not drift the pointer.
 //
 // Shake: the linear acceleration |a - gravity| averaged over two samples
 // crossing the sensitivity threshold, or a wrist flick faster than the gyro
@@ -242,7 +244,6 @@ struct MotionSettings {
     std::uint8_t shake_sensitivity = 3;  // 1 (hard) .. 5 (light)
     bool gyro_pointer = true;
     float gyro_sensitivity = 1.0f;       // multiplier on 40 degrees per picture width
-    float picture_aspect = 16.0f / 9.0f;
 };
 
 // Another program holding the same controller can change its report mode or turn its sensors off: Steam does, 1 to 3 s

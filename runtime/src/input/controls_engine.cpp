@@ -5,21 +5,20 @@
 
 namespace galaxy::host::controls {
 
-// In a tilt section (tilt.h) the virtual remote's acceleration is the controller's tilt or the stick's; elsewhere it
-// lies still. Pointed up or down it loses the screen (remote_faces_screen).
-void apply_tilt_accel(galaxy::input::PlayerInput& input,
-                      galaxy::input::tilt::Tilt& state,
-                      galaxy::input::tilt::Section section,
-                      const galaxy::input::tilt::Vec3* controller_up,
-                      float stick_x,
-                      float stick_y,
-                      bool recenter) {
+// In a tilt section (tilt.h) the lean is the controller's tilt or the stick's; elsewhere the player is at the neutral.
+// The pointer is not the section's: it stays as its source left it.
+void apply_tilt(galaxy::input::PlayerInput& input,
+                galaxy::input::tilt::Tilt& state,
+                galaxy::input::tilt::Section section,
+                const galaxy::input::tilt::Vec3* controller_up,
+                float stick_x,
+                float stick_y,
+                bool recenter) {
     const galaxy::input::tilt::Tilt::Output tilt =
         state.update(section, controller_up, stick_x, stick_y, recenter);
     if (tilt.active) {
-        input.gravity = tilt.game;
+        input.lean = tilt.lean;
     }
-    input.pointer_on = input.pointer_on && galaxy::input::remote_faces_screen(input.gravity);
 }
 
 NativeInputScriptOverlay extension_controls(std::uint64_t frame) {

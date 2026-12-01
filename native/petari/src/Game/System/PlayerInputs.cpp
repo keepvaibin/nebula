@@ -51,9 +51,9 @@ void PlayerInputReader::resetState() {
     mState.mIsPointerOn = false;
     mState.mPointerPos.set(0.0f, 0.0f);
     mState.mHorizon.set(1.0f, 0.0f);
-    mState.mDistance = 1.0f;
-    mState.mAccel.set(0.0f, 0.0f, 1.0f);
-    mState.mSubTilt.set(0.0f, 0.0f, 1.0f);
+    mState.mDistance = PlayerInputSample::cDefaultDistance;
+    mState.mLean.set(0.0f, 0.0f, 1.0f);
+    mState.mSubLean.set(0.0f, 0.0f, 1.0f);
     mState.mStick.set(0.0f, 0.0f);
 }
 
@@ -120,15 +120,13 @@ void PlayerInputReader::read(s32 chan) {
     mState.mRelease = change & previous;
     mState.mHasMoveStick = subPad;
     mState.mStick.set(subPad ? sample.stick[0] : 0.0f, subPad ? sample.stick[1] : 0.0f);
-    mState.mAccel.set(sample.tilt[0], sample.tilt[1], sample.tilt[2]);
+    mState.mLean.set(sample.lean[0], sample.lean[1], sample.lean[2]);
     if (subPad) {
-        mState.mSubTilt.set(sample.sub_tilt[0], sample.sub_tilt[1], sample.sub_tilt[2]);
+        mState.mSubLean.set(sample.sub_lean[0], sample.sub_lean[1], sample.sub_lean[2]);
     }
     mState.mIsPointerOn = sample.pointer_on != 0;
     if (mState.mIsPointerOn) {
-        mState.mPointerPos.set(sample.pointer[0], sample.pointer[1]);
-        mState.mHorizon.set(sample.roll[0], sample.roll[1]);
-        mState.mDistance = sample.distance;
+        mState.takePointer(sample);
     }
 }
 

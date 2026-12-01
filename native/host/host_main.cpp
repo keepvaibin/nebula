@@ -3879,13 +3879,11 @@ uint32_t svc_system_setting(void*, uint32_t item) {
 
 // Player 1: Nebula's controls (the bindings, keyboard and mouse, controllers; a real Wii Remote while it is in use, its
 // sensors translated by wiimote::Motion), as a controller with a move stick, connected from the start. The game's read
-// takes the sample. Headless, the controller lies still.
+// takes the sample. Headless, the controller is at rest: not pointing, both hands at the neutral.
 NebulaInputSample rest_input_sample() {
     NebulaInputSample sample{};
-    sample.roll[0] = 1.0f;
-    sample.distance = (0.2f / 0.383864f) / 0.3125f;
-    sample.tilt[2] = 1.0f;
-    sample.sub_tilt[2] = 1.0f;
+    sample.lean[2] = 1.0f;
+    sample.sub_lean[2] = 1.0f;
     return sample;
 }
 
@@ -3907,29 +3905,35 @@ NebulaInputSample input_sample(const galaxy::input::PlayerInput& input) {
     sample.pointer_on = input.pointer_on ? 1u : 0u;
     sample.pointer[0] = input.pointer_x;
     sample.pointer[1] = input.pointer_y;
-    sample.roll[0] = input.roll_x;
-    sample.roll[1] = input.roll_y;
-    sample.distance = input.distance;
+    if (input.has_roll) {
+        sample.pointer_measures |= NEBULA_POINTER_ROLL;
+        sample.roll[0] = input.roll_x;
+        sample.roll[1] = input.roll_y;
+    }
+    if (input.has_distance) {
+        sample.pointer_measures |= NEBULA_POINTER_DISTANCE;
+        sample.distance = input.distance;
+    }
     for (int i = 0; i < 3; ++i) {
-        sample.tilt[i] = input.gravity[i];
-        sample.sub_tilt[i] = input.nunchuk_gravity[i];
+        sample.lean[i] = input.lean[i];
+        sample.sub_lean[i] = input.sub_lean[i];
     }
     return sample;
 }
 
-// A device's tilt eased, and its spin held as presses: what a player does, one frame at a time.
+// A device's lean eased, and its spin held as presses: what a player does, one frame at a time.
 class ControlsMotion {
 public:
     void reset() {
-        tilt_ = sub_tilt_ = {0.0f, 0.0f, 1.0f};
+        lean_ = sub_lean_ = {0.0f, 0.0f, 1.0f};
     }
     void apply(const galaxy::input::PlayerInput& input, NebulaInputSample& sample) {
         constexpr float kFollow = 0.15f;  // of the difference, each frame
         for (int i = 0; i < 3; ++i) {
-            tilt_[i] += kFollow * (input.gravity[i] - tilt_[i]);
-            sub_tilt_[i] += kFollow * (input.nunchuk_gravity[i] - sub_tilt_[i]);
-            sample.tilt[i] = tilt_[i];
-            sample.sub_tilt[i] = sub_tilt_[i];
+            lean_[i] += kFollow * (input.lean[i] - lean_[i]);
+            sub_lean_[i] += kFollow * (input.sub_lean[i] - sub_lean_[i]);
+            sample.lean[i] = lean_[i];
+            sample.sub_lean[i] = sub_lean_[i];
         }
         sample.spin_presses = input.shake && !held_ ? 1u : 0u;
         sample.sub_spin_presses = input.nunchuk_shake && !sub_held_ ? 1u : 0u;
@@ -3938,8 +3942,8 @@ public:
     }
 
 private:
-    std::array<float, 3> tilt_{0.0f, 0.0f, 1.0f};
-    std::array<float, 3> sub_tilt_{0.0f, 0.0f, 1.0f};
+    galaxy::input::Lean lean_{0.0f, 0.0f, 1.0f};
+    galaxy::input::Lean sub_lean_{0.0f, 0.0f, 1.0f};
     bool held_ = false;
     bool sub_held_ = false;
 };
@@ -4126,11 +4130,12 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         galaxy::luma_input::game_read(0u, sample, device, main_motor(device));
     } else {
         galaxy::input::wiimote::MotionFrame frame;
-        const galaxy::input::PlayerInput input = gRemoteMotion.read(frame);
+        const galaxy::input::PlayerInput input =
+            gRemoteMotion.read(galaxy::input::tilt::section_of(gTiltSection.load(std::memory_order_relaxed)), frame);
         *sample = input_sample(input);
         for (int i = 0; i < 3; ++i) {
-            sample->tilt[i] = frame.tilt[i];
-            sample->sub_tilt[i] = frame.sub_tilt[i];
+            sample->lean[i] = frame.lean[i];
+            sample->sub_lean[i] = frame.sub_lean[i];
         }
         sample->spin_presses = frame.spin_presses;
         sample->sub_spin_presses = frame.sub_spin_presses;

@@ -14,12 +14,27 @@ struct PlayerInputSample {
     u32 mRelease;
     bool mHasMoveStick;
     bool mIsPointerOn;
-    Vec3f mAccel;  // the main hand's tilt, in g
-    Vec3f mSubTilt;
+    Vec3f mLean;     // the main hand's tilt from the player's neutral: right, forward, upright
+    Vec3f mSubLean;  // the sub hand's
     Vec2f mStick;
     Vec2f mPointerPos;
     Vec2f mHorizon;
     f32 mDistance;
+
+    // The game's own measures of a pointer no device measures: level, and one distance for every step, so a distance
+    // never changes under a held button (CameraPointer's zoom).
+    static constexpr f32 cDefaultDistance = 1.0f;
+
+    // A pointing read: the position, and the roll and distance where a real remote measured them.
+    void takePointer(const NebulaInputSample& rSample) {
+        mPointerPos.set(rSample.pointer[0], rSample.pointer[1]);
+        if ((rSample.pointer_measures & NEBULA_POINTER_ROLL) != 0) {
+            mHorizon.set(rSample.roll[0], rSample.roll[1]);
+        } else {
+            mHorizon.set(1.0f, 0.0f);
+        }
+        mDistance = (rSample.pointer_measures & NEBULA_POINTER_DISTANCE) != 0 ? rSample.distance : cDefaultDistance;
+    }
 };
 
 class PlayerInputReader {

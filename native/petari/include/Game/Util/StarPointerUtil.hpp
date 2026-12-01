@@ -60,7 +60,10 @@ namespace MR {
     bool isStarPointerInScreen(s32);
     bool isStarPointerInScreenAnyPort(s32*);
     s32* getStarPointerLastPointedPort(const LiveActor*);
+    // A step's move of the pointer in the rules' space (StarPointerSpace.hpp): the same on every screen shape.
     Vec2f* getStarPointerScreenVelocity(s32);
+    // The same move in screen units, for geometry against screen positions.
+    const Vec2f* getStarPointerScreenDelta(s32);
     void getStarPointerWorldVelocityDirection(Vec3f*, s32);
     Vec3f* getStarPointerWorldPosUsingDepth(s32);
     // The scene query (docs/engine/CONSOLE-FREE.md, section 3): the point of the world under a screen point, from the

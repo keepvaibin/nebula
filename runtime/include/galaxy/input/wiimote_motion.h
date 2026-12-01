@@ -2,9 +2,11 @@
 #pragma once
 
 // A real Wii Remote's sensors as what the player did: its reports go in as they arrive, and each game frame takes the
-// tilt, the spins and whether the pointer is usable. Nothing past this reads a sensor.
+// lean (for the tilt section the game names, wiimote_lean.h), the spins and whether the pointer is usable. Nothing past
+// this reads a sensor.
 
 #include "galaxy/native_input.h"
+#include "galaxy/tilt.h"
 
 #include <array>
 #include <cstdint>
@@ -13,8 +15,8 @@
 namespace galaxy::input::wiimote {
 
 struct MotionFrame {
-    std::array<float, 3> tilt{0.0f, 0.0f, 1.0f};
-    std::array<float, 3> sub_tilt{0.0f, 0.0f, 1.0f};
+    Lean lean{0.0f, 0.0f, 1.0f};
+    Lean sub_lean{0.0f, 0.0f, 1.0f};
     std::uint8_t spin_presses = 0;
     std::uint8_t sub_spin_presses = 0;
 };
@@ -26,8 +28,9 @@ public:
     void reset();
     // A report, read (wiimote_input.h Reader).
     void add(const PlayerInput& report);
-    // This frame: the newest report, with the pointer as it should be used, and `frame`.
-    [[nodiscard]] PlayerInput read(MotionFrame& frame);
+    // This frame, in the game's tilt section `section`: the newest report, with the pointer as it should be used, and
+    // `frame`.
+    [[nodiscard]] PlayerInput read(tilt::Section section, MotionFrame& frame);
 
 private:
     struct Hand {
@@ -59,8 +62,11 @@ private:
     int invalid_samples_ = 0;
     float pointer_x_ = 0.0f;
     float pointer_y_ = 0.0f;
+    bool has_roll_ = false;
+    bool has_distance_ = false;
     float roll_x_ = 1.0f;
     float roll_y_ = 0.0f;
+    float distance_ = 0.0f;
 };
 
 }  // namespace galaxy::input::wiimote

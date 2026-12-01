@@ -1207,10 +1207,8 @@ galaxy::input::PlayerInput native_game_input(
         star_pointer_mode >= 0 && static_cast<std::uint32_t>(star_pointer_mode) < galaxy::input::kStarPointerModeCount
         ? galaxy::input::play_context_from_star_pointer_mode(static_cast<std::uint32_t>(star_pointer_mode))
         : galaxy::input::PlayContext::Play;
-    const galaxy::input::tilt::Section section = tilt_section == 1u ? galaxy::input::tilt::Section::StarBall
-        : tilt_section == 2u ? galaxy::input::tilt::Section::Ray
-        : galaxy::input::tilt::Section::None;
-    return build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context, section);
+    return build_live_input(current_frame, galaxy::get_runtime_input_mode_state(), context,
+                            galaxy::input::tilt::section_of(tilt_section));
 }
 
 void native_game_rumble(std::uint8_t strength, std::int32_t star_pointer_mode) noexcept {

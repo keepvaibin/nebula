@@ -1,7 +1,7 @@
 #pragma once
 
-// A player's controller as the game reads it (PlayerInput: nebula_game_api.h's NebulaInputSample), the virtual
-// remote's pointer, stick and motion, and the mouse pointer projection.
+// A player's controller as the game reads it (PlayerInput: nebula_game_api.h's NebulaInputSample), its pointer, stick
+// and tilt, and the mouse pointer projection.
 
 #include "galaxy/content_viewport.h"
 
@@ -47,9 +47,9 @@ enum : std::uint32_t {
 
 using Gravity = std::array<float, 3>;
 
-// The virtual remote's distance from the screen (sensor bar units): what a remote pointing from the usual place reads,
-// 0.2 / 0.383864 (the bar's lights' spacing over the camera's field) over 0.3125 (their spacing in its picture).
-inline constexpr float kVirtualPointerDistance = (0.2f / 0.383864f) / 0.3125f;
+// A tilt from the player's neutral, as a direction: how far it leans right, how far forward, and what is left upright;
+// (0, 0, 1) at the neutral (nebula_game_api.h's NebulaInputSample::lean).
+using Lean = std::array<float, 3>;
 
 // One moment of a player's controller.
 struct PlayerInput {
@@ -57,16 +57,23 @@ struct PlayerInput {
     // The Nunchuk stick after its response (nunchuk_stick), -1..1: right, up.
     float stick_x = 0.0f;
     float stick_y = 0.0f;
-    // Where the remote points, -1..1 across the picture (right, down), while pointer_on.
+    // Where the player points, -1..1 across the picture (right, down), while pointer_on.
     bool pointer_on = false;
     float pointer_x = 0.0f;
     float pointer_y = 0.0f;
-    // Its roll as the screen sees it (a unit vector, (1, 0) level) and its distance.
+    // A real remote's measures of its pointer, only where has_roll and has_distance say so: its roll as the screen sees
+    // it (a unit vector, (1, 0) level) and its distance from the screen (sensor bar units). No other device has them.
+    bool has_roll = false;
+    bool has_distance = false;
     float roll_x = 1.0f;
     float roll_y = 0.0f;
-    float distance = kVirtualPointerDistance;
-    // Acceleration in g, x out of the remote's left side, y toward its expansion port, z out of its A face: (0, 0, 1)
-    // for one lying still face up. The Nunchuk's in the same axes.
+    float distance = 0.0f;
+    // The main hand's tilt, and the sub hand's, in the game's terms (the driver's; a real remote's is made from its
+    // acceleration when the game reads it, input/wiimote_lean.h).
+    Lean lean{0.0f, 0.0f, 1.0f};
+    Lean sub_lean{0.0f, 0.0f, 1.0f};
+    // A real Wii Remote's acceleration in g, x out of its left side, y toward its expansion port, z out of its A face:
+    // (0, 0, 1) for one lying still face up. The Nunchuk's in the same axes. Only the remote's driver reads them.
     Gravity gravity{0.0f, 0.0f, 1.0f};
     Gravity nunchuk_gravity{0.0f, 0.0f, 1.0f};
     // Shaken (a shake binding held, or a controller's motion shake).
@@ -74,12 +81,8 @@ struct PlayerInput {
     bool nunchuk_shake = false;
 };
 
-// The pointer at (x, y) (clamped to the picture) while `active`.
+// The pointer at (x, y) (clamped to the picture) while `active`, with no remote's measures.
 void set_pointer(PlayerInput& input, float x, float y, bool active) noexcept;
-
-// A remote sees the screen's sensor bar only while it points within about 45 degrees of level: held upright (the Star
-// Ball) or flat on its back it has no pointer. True when `gravity` allows one.
-[[nodiscard]] bool remote_faces_screen(const Gravity& gravity) noexcept;
 
 // A stick (-1..1 each, after its own dead zone) as the Nunchuk's: per axis nothing up to 15/101 of the travel, all
 // from 71/101, linear between; then no longer than 1. The game's stick thresholds are tuned to this response.

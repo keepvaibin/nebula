@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/input/wiimote_motion.h"
+#include "galaxy/input/wiimote_lean.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,8 +80,11 @@ void Motion::add(const PlayerInput& report) {
     if ((!in_screen_ && valid_samples_ >= kValidBeforeOn) || (in_screen_ && invalid_samples_ <= kInvalidBeforeOff)) {
         pointer_x_ = report.pointer_x;
         pointer_y_ = report.pointer_y;
+        has_roll_ = report.has_roll;
+        has_distance_ = report.has_distance;
         roll_x_ = report.roll_x;
         roll_y_ = report.roll_y;
+        distance_ = report.distance;
         pointer_passed_ = true;
     }
     invalid_samples_ = 0;
@@ -152,12 +156,13 @@ bool Motion::update(Hand& hand, const std::array<float, 3>& gravity, float limit
            hand.cooldown_frames < kPulseEvery;
 }
 
-PlayerInput Motion::read(MotionFrame& frame) {
+PlayerInput Motion::read(tilt::Section section, MotionFrame& frame) {
     const std::lock_guard<std::mutex> lock(lock_);
     frame.spin_presses = update(main_, newest_.gravity, kMainLimit) ? 1u : 0u;
     frame.sub_spin_presses = update(sub_, newest_.nunchuk_gravity, kSubLimit) ? 1u : 0u;
-    frame.tilt = main_.eased;
-    frame.sub_tilt = sub_.eased;
+    frame.lean = lean_from_remote(section, main_.eased);
+    // The Nunchuk lies flat in its hand.
+    frame.sub_lean = lean_from_remote(tilt::Section::None, sub_.eased);
 
     in_screen_ = pointer_passed_;
     pointer_passed_ = false;
@@ -165,8 +170,11 @@ PlayerInput Motion::read(MotionFrame& frame) {
     out.pointer_on = in_screen_;
     out.pointer_x = pointer_x_;
     out.pointer_y = pointer_y_;
+    out.has_roll = has_roll_;
+    out.has_distance = has_distance_;
     out.roll_x = roll_x_;
     out.roll_y = roll_y_;
+    out.distance = distance_;
     return out;
 }
 

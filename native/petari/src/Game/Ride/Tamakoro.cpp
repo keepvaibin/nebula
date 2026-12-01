@@ -1,4 +1,5 @@
 #include "Game/Ride/Tamakoro.hpp"
+#include "Game/Ride/StarBallTilt.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include <nebula_game_api.h>
 #include "Game/GameAudio/AudTamakoroBgmCtrl.hpp"
@@ -84,60 +85,11 @@ namespace {
     const f32 sTutorialFric = 0.95f;
     const s32 sBgmStateChangeFrames = 30;
 
-    // Tilt steering (player 1's main controller): the rest angle in the YZ plane, a dead zone, and the tilt that
-    // reaches full input.
-    const f32 cTiltBaseDegreeYZ = 10.0f;
-    const f32 cTiltDegreeMargin = 5.0f;
-    const f32 cTiltDegreeRange = 25.0f;
-
-    // Signed angle from rV2 to rV1; both unit length.
-    f32 calcSignedAngle(const Vec2f& rV1, const Vec2f& rV2) {
-        const f32 orientation = rV1.y * rV2.x - rV1.x * rV2.y;
-        f32 angle = MR::acos(rV1.dot(rV2));
-        if (orientation < 0.0f) {
-            angle = -angle;
-        }
-
-        return angle;
-    }
-
-    // Removes the dead zone and scales the rest of the tilt to [-1, 1] over the range.
-    f32 mapTilt(f32 angle, f32 margin, f32 range) {
-        if (MR::abs(angle) < margin) {
-            return 0.0f;
-        }
-
-        if (angle > 0.0f) {
-            return (angle - margin) / (range - margin);
-        }
-
-        return (angle + margin) / (range - margin);
-    }
-
+    // Tilt steering (player 1's main hand): the lean's input (StarBallTilt.hpp).
     void calcTiltXY(f32* pX, f32* pY) {
-        const f32 margin = MR::toRadian(::cTiltDegreeMargin);
-        const f32 range = MR::toRadian(::cTiltDegreeRange);
-        const f32 baseAngleYZ = MR::toRadian(::cTiltBaseDegreeYZ);
-
-        Vec3f tilt;
-        MR::getMainTilt(&tilt, PLAYER_1);
-
-        f32 angleXY = 0.0f;
-        Vec2f tiltXY(tilt.x, MR::abs(tilt.y));
-        if (!tiltXY.isZero()) {
-            MR::normalizeOrZero(&tiltXY);
-            angleXY = MR::asin(tiltXY.x);
-        }
-
-        f32 angleYZ = 0.0f;
-        Vec2f tiltYZ(-tilt.y, tilt.z);
-        if (!tiltYZ.isZero()) {
-            MR::normalizeOrZero(&tiltYZ);
-            angleYZ = ::calcSignedAngle(tiltYZ, Vec2f(MR::cos(baseAngleYZ), MR::sin(baseAngleYZ)));
-        }
-
-        *pX = ::mapTilt(angleXY, margin, range);
-        *pY = ::mapTilt(angleYZ, margin, range);
+        Vec3f lean;
+        MR::getMainTilt(&lean, PLAYER_1);
+        StarBallTilt::calcInput(lean, pX, pY);
     }
 
     // The tilt as a move direction on the plane facing rGravity, by the camera's axes; returns its strength in [0, 1].
