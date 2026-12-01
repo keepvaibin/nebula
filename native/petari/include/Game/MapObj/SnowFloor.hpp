@@ -1,6 +1,6 @@
 #pragma once
 
-class TypedDraw;
+#include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 class GameTexture;
@@ -26,6 +26,8 @@ public:
     void updateCheckList();
     f32 calcCoverSnow(const Vec2f&, f32);
     void drawLayer(TypedDraw&, s32) const;
+    // Layer `layer`'s quads, four corners a strip (sStripCount of them).
+    void layerQuads(VertexPT* pOut, s32 layer) const;
     f32 mHalfLength;
     f32 mHalfAngle;
     f32 mRadius;
@@ -48,4 +50,6 @@ public:
     MR::GrowTable< HitSensor*, 8 > mCheckList;
     GameTexture* mTextures[2];
     u8 mTextureIndex;
+    // Every layer's quads, handed to the renderer when they change (R4.1: kind 3).
+    mutable SiteStateMesh< VertexPT > mLayerMesh;
 };

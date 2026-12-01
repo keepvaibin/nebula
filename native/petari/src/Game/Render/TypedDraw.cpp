@@ -326,7 +326,8 @@ void TypedDraw::drawMesh(Mesh* pMesh) {
     rItem.point_size = 0.0f;
 }
 
-void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags) {
+void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags,
+                             u32 firstIndex) {
     finish();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = mesh;
@@ -341,7 +342,7 @@ void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaL
     rItem.view = Frame::currentView();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.matrix = 0;
-    rItem.first = 0;
+    rItem.first = firstIndex;
     rItem.count = indexCount;
     rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_INDEXED | flags);
     rItem.line_width = 0.0f;
@@ -732,6 +733,113 @@ void SiteMeshData::send() {
     delete[] mIndices;
     mVertices = nullptr;
     mIndices = nullptr;
+}
+
+SiteStateData::SiteStateData()
+    : mId(0), mStride(0), mVertices(nullptr), mVertexCount(0), mVertexRoom(0), mIndices(nullptr), mIndexCount(0), mIndexRoom(0),
+      mSentVertices(nullptr), mSentVertexBytes(0), mSentVertexRoom(0), mSentIndices(nullptr), mSentIndexCount(0), mSentIndexRoom(0) {
+}
+
+SiteStateData::~SiteStateData() {
+    if (mId != 0) {
+        const NebulaHostServices* pHost = nebula_host();
+        pHost->mesh_free(pHost->user, mId);
+    }
+    delete[] mVertices;
+    delete[] mIndices;
+    delete[] mSentVertices;
+    delete[] mSentIndices;
+}
+
+void SiteStateData::beginData(u32 stride) {
+    mStride = stride;
+    mVertexCount = 0;
+    mIndexCount = 0;
+}
+
+void* SiteStateData::runData(IndexPatterns::Kind kind, u32 count) {
+    const u32 indices = IndexPatterns::indexCount(kind, count);
+    if (mVertexCount + count > mVertexRoom) {
+        u32 room = mVertexRoom * 2 > 64 ? mVertexRoom * 2 : 64;
+        while (room < mVertexCount + count) {
+            room *= 2;
+        }
+        u8* pVertices = new u8[static_cast< size_t >(mStride) * room];
+        if (mVertices != nullptr) {
+            memcpy(pVertices, mVertices, static_cast< size_t >(mVertexCount) * mStride);
+        }
+        delete[] mVertices;
+        mVertices = pVertices;
+        mVertexRoom = room;
+    }
+    if (mIndexCount + indices > mIndexRoom) {
+        u32 room = mIndexRoom * 2 > 96 ? mIndexRoom * 2 : 96;
+        while (room < mIndexCount + indices) {
+            room *= 2;
+        }
+        u32* pIndices = new u32[room];
+        if (mIndices != nullptr) {
+            memcpy(pIndices, mIndices, mIndexCount * sizeof(u32));
+        }
+        delete[] mIndices;
+        mIndices = pIndices;
+        mIndexRoom = room;
+    }
+    IndexPatterns::write(kind, count, mIndices + mIndexCount);
+    for (u32 i = 0; i < indices; i++) {
+        mIndices[mIndexCount + i] += mVertexCount;
+    }
+    mIndexCount += indices;
+    void* pOut = mVertices + static_cast< size_t >(mVertexCount) * mStride;
+    mVertexCount += count;
+    return pOut;
+}
+
+void SiteStateData::send() {
+    const u32 bytes = mVertexCount * mStride;
+    if (mId != 0 && bytes == mSentVertexBytes && mIndexCount == mSentIndexCount && memcmp(mVertices, mSentVertices, bytes) == 0 &&
+        memcmp(mIndices, mSentIndices, mIndexCount * sizeof(u32)) == 0) {
+        return;
+    }
+    const NebulaHostServices* pHost = nebula_host();
+    if (mId != 0) {
+        pHost->mesh_free(pHost->user, mId);
+        mId = 0;
+    }
+    if (mIndexCount == 0) {
+        mSentVertexBytes = 0;
+        mSentIndexCount = 0;
+        return;
+    }
+    NebulaFrameMesh mesh;
+    mesh.vertices = mVertices;
+    mesh.vertex_bytes = bytes;
+    mesh.stride = mStride;
+    mesh.indices = mIndices;
+    mesh.index_count = mIndexCount;
+    mId = pHost->mesh_register(pHost->user, &mesh);
+    if (bytes > mSentVertexRoom) {
+        delete[] mSentVertices;
+        mSentVertices = new u8[bytes];
+        mSentVertexRoom = bytes;
+    }
+    if (mIndexCount > mSentIndexRoom) {
+        delete[] mSentIndices;
+        mSentIndices = new u32[mIndexCount];
+        mSentIndexRoom = mIndexCount;
+    }
+    memcpy(mSentVertices, mVertices, bytes);
+    memcpy(mSentIndices, mIndices, mIndexCount * sizeof(u32));
+    mSentVertexBytes = bytes;
+    mSentIndexCount = mIndexCount;
+}
+
+void SiteStateData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount) const {
+    if (mId == 0 || firstIndex >= mSentIndexCount) {
+        return;
+    }
+    const u32 count = indexCount < mSentIndexCount - firstIndex ? indexCount : mSentIndexCount - firstIndex;
+    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX, firstIndex);
 }
 
 void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount) const {

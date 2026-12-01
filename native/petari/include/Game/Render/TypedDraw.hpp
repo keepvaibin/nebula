@@ -4,6 +4,7 @@
 #include "Game/Util/Color.hpp"
 #include <NebulaGpu.h>
 #include "Game/Render/GameTexture.hpp"
+#include "Game/Render/IndexPatterns.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include <cstddef>
 #include <string.h>
@@ -558,8 +559,9 @@ public:
         mBlockKnown = true;
         mEye = false;
     }
-    // A registered site mesh of `indexCount` indices under the site's matrix.
-    void drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags);
+    // A registered site mesh's `indexCount` indices from index `firstIndex`, under the site's matrix.
+    void drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags,
+                      u32 firstIndex = 0);
     // `count` instanced particles from instance row `firstRow`, `vertices` each, through the particle material.
     void drawParticles(u32 firstRow, u32 count, u32 vertices);
     // `count` NebulaGlyphInstance from instance row `firstRow`, through the font material.
@@ -679,6 +681,62 @@ public:
     // The vertices carry their own matrix numbers, read through the site's block.
     void drawJointed(TypedDraw& rDraw) const {
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, 0);
+    }
+};
+
+// A shape from the game's state (FRAME-MODEL 2.12, kind 3): the site writes it whole at each draw into memory this keeps,
+// and `send` hands it to the renderer only when it differs from what was handed last, as a new mesh, the one before
+// freed. The renderer keeps a freed mesh until the last list naming it has walked for good, so every list in flight
+// draws the shape of its own step (a copy per list in flight while the shape changes), and a shape that stays is handed
+// once. The arena holding it destroys it, if its owner has not.
+class SiteStateData : public ArenaOwned {
+public:
+    SiteStateData();
+    ~SiteStateData() override;
+    SiteStateData(const SiteStateData&) = delete;
+    SiteStateData& operator=(const SiteStateData&) = delete;
+    // Hands the shape written since `begin`, when it changed.
+    void send();
+    // The indices written so far: where the next run's begin.
+    u32 indexCount() const {
+        return mIndexCount;
+    }
+
+protected:
+    void beginData(u32 stride);
+    void* runData(IndexPatterns::Kind kind, u32 count);
+    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount) const;
+
+private:
+    u32 mId;
+    u32 mStride;
+    u8* mVertices;
+    u32 mVertexCount, mVertexRoom;
+    u32* mIndices;
+    u32 mIndexCount, mIndexRoom;
+    // What `send` handed last.
+    u8* mSentVertices;
+    u32 mSentVertexBytes, mSentVertexRoom;
+    u32* mSentIndices;
+    u32 mSentIndexCount, mSentIndexRoom;
+};
+
+template < class T >
+class SiteStateMesh : public SiteStateData {
+public:
+    void begin() {
+        beginData(sizeof(T));
+    }
+    // Room for `count` vertices drawn as quads (0 1 2, 0 2 3 per four) or as a strip.
+    T* quads(u32 count) {
+        return static_cast< T* >(runData(IndexPatterns::Kind_Quads, count));
+    }
+    T* strip(u32 count) {
+        return static_cast< T* >(runData(IndexPatterns::Kind_Strip, count));
+    }
+    // `indexCount` indices of what was sent, from `firstIndex`, under the site's matrix.
+    void draw(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, firstIndex, indexCount);
     }
 };
 

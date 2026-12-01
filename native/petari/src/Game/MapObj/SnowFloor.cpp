@@ -619,6 +619,18 @@ void SnowFloor::draw() const {
     material.setDepth(true, NEBULA_COMPARE_LEQUAL, true);
     material.setTexture(0, mTexture);
 
+    // On the quads' new path every layer's quads are one mesh the floor keeps, handed again only when they change; each
+    // layer draws its run of it (R4.1).
+    const bool kept = Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New;
+    const u32 layerIndices = IndexPatterns::indexCount(IndexPatterns::Kind_Quads, ::sStripCount * 4u);
+    if (kept) {
+        mLayerMesh.begin();
+        for (s32 layer = 0; layer < ::sLayerCount; layer++) {
+            layerQuads(mLayerMesh.quads(::sStripCount * 4u), layer);
+        }
+        mLayerMesh.send();
+    }
+
     for (u32 i = 0; i < static_cast< u32 >(::sLayerCount); i++) {
         u8 threshold = i * (240 / ::sLayerCount) + 1;
         material.constants[4] = threshold;
@@ -630,11 +642,24 @@ void SnowFloor::draw() const {
         Color8 color(r, g, b, a);
         material.setColor(0, color.r, color.g, color.b, color.a);
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        drawLayer(site, i);
+        if (kept) {
+            mLayerMesh.draw(site, i * layerIndices, layerIndices);
+        } else {
+            drawLayer(site, i);
+        }
     }
 }
 
 void SnowFloor::drawLayer(TypedDraw& rDraw, s32 layer) const {
+    VertexPT quads[::sStripCount * 4];
+    layerQuads(quads, layer);
+    for (u32 i = 0; i < ::sStripCount; i++) {
+        VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
+        memcpy(vtx, quads + i * 4, 4 * sizeof(VertexPT));
+    }
+}
+
+void SnowFloor::layerQuads(VertexPT* pOut, s32 layer) const {
     Vec3f p3, p2, p1, p0;
     Vec3f axis(mAxis);
     Vec3f tangent, cross;
@@ -660,7 +685,7 @@ void SnowFloor::drawLayer(TypedDraw& rDraw, s32 layer) const {
 
         p1 = center + tangent * halfWidth + cross * halfLength;
         p2 = center + tangent * halfWidth - cross * halfLength;
-        VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
+        VertexPT* vtx = pOut + i * 4;
         *vtx++ = {p0.x, p0.y, p0.z, mTexCoords[i], 0.0f};
         *vtx++ = {p1.x, p1.y, p1.z, mTexCoords[i + 1], 0.0f};
         *vtx++ = {p2.x, p2.y, p2.z, mTexCoords[i + 1], 1.0f};

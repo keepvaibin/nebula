@@ -1263,9 +1263,14 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   view of the picture drawn (`NEBULA_SHAPE_FACING_Y`, `_AXIS`), the turn made in the vertex stage (2.3). WarpPod's tube
   is a mesh made with its path (four corners a point, two quads a segment) drawn by `warp_tube.hlsl`, which moves each
   corner out square to the picture's view as `calcTubeCross` did for the step's camera; a draw names the first
-  segments the opening shows. Mario's wall shade is a fan of the shape program. Left for R4.1's later landing: the
-  snow floor's footprint trail and `MarioFoo`'s trail head (kind 3, a buffer the site keeps: none exists yet) and its
-  beam quads.
+  segments the opening shows (a site mesh's draw takes its item's first index and count). Mario's wall shade is a fan
+  of the shape program, `MarioFoo`'s two beams its quads. Kind 3 is `SiteStateMesh`: the site writes its shape whole at
+  each draw into memory the mesh keeps, and `send` hands it to the renderer only when it differs from what it handed
+  last, as a new mesh with the one before freed; the renderer keeps a freed mesh until the last list naming it has
+  walked for good, so each list in flight draws its own step's shape (the copy per frame in flight), and a shape that
+  stays is handed once. The snow floor's twelve layers are one such mesh (their quads stay while the floor stays: the
+  footprints are in its texture), each layer drawing its run. Left for R4.1's later landing: `MarioFoo`'s trail
+  (sites 54 and 55, band sites: with R4.2's band program).
 
 **Proof.**
 
