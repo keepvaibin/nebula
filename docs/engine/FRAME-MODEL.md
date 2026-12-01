@@ -1048,6 +1048,27 @@ writes.
   (`extras.nebula.passes`: player, flexible, search_light) or a game draw site draws it under them
   (`programs::passes_of`); a draw under a pass the model has no form for is not drawn and is recorded
   (`Frame::notDrawn`).
+- As built (R3.9): the cooked programs (`programs.rs`) fold constant terms and sample a texture once per coordinate.
+  Stage compares are float compares (the 16- and 24-bit ones channel by channel, blue first); the alpha test compares
+  alpha with the two references in float, not rounded to 255 steps. The 8-bit wrap of a stage's result and of a register
+  read as an operand is kept only where the cook cannot show the value stays in 0 to 1. A three-row coordinate is a
+  projection, divided per pixel without a guard (a texture projected from a position, a highlight sprite from a
+  normal); the q = 0 clamp is gone. The warp is read in float: the map's offsets less
+  their bias, through the warp's two matrix rows over the sampled map's size, added once to the coordinate; the console's
+  other warp forms (3- to 5-bit offsets, a wrapped coordinate, a warp added to the previous stage's) are drawn by no
+  material and are refused by name. `FORM` is 80 bytes: the alpha mode and one float cutoff (`NEBULA_FORM_ALPHA_*`; a
+  band, an equality or two references is the program's own test), the base map's slot, the glow row, and each
+  coordinate's source and kind (`NEBULA_FORM_COORD_*`, `NEBULA_FORM_COORD_KIND_*`). Fog is still resolved per draw (R5.6).
+- As built (R3.10): the hand-written material programs compare alpha and read warp offsets in float, level lines in 0
+  to 1 units; `image_effect` takes Rec.709 luminance without the console's offset. `ocean_sphere` keeps its register wrap.
+- As built (R3.11): `Clip::getColor`, `getRegister` and `getConstant` give the clips' values as floats (255ths), not
+  rounded to the console's byte and 11-bit forms nor held to their ranges; `content.model.set_param` keeps the floats it
+  is given.
+- As built (R3.12): Direct3D 11 counts its uploads per walk (`--diagnostics gpu-passes`, `[d3d11-uploads]`): upload
+  calls, write-watch calls, pages written, copies and their bytes, and video-memory buffers made after the upload
+  memory's creation. Measured on the play route (HoneyBee, OceanRing; old and new path): 4.0 to 4.6 upload calls,
+  32 to 41 write-watch calls, 74 to 119 pages and 8 to 13 copies a walk, no buffer made late and no per-draw discard
+  (P-060 closed). The write-watch call per buffer per upload and the copy of a page to each of its uses stay (P-064).
 - As built (R3.13): the old path is deleted. `MaterialDraw::constantsOf` is the new path alone (the form's block
   registered once from `CBLK` and `CROW`, the instance, the ambient pair and the draw's own sources over it);
   `Material::fillRow`, `fillRows`, `MaterialDraw::applyEdits`, the per-frame fill, a form's `mSlot` block and the stamps
