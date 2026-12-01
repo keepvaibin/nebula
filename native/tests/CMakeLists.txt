@@ -101,4 +101,6 @@ native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_win
 # two archive names with one hash, and a galaxy flag whose save hash is taken.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"
     "${game_src}/System/GameEventValueChecker.cpp" "${game_src}/System/BinaryDataChunkHolder.cpp"
-    "${game_src}/System/GameEventFlagTable.cpp" "${game_src}/System/GameEventFlag.cpp" "${game_src}/Util/HashUtil.cpp")
+    "${game_src}/System/GameEventFlagTable.cpp" "${game_src}/System/GameEventFlag.cpp" "${game_src}/Util/HashUtil.cpp"
+    "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"
+    "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
