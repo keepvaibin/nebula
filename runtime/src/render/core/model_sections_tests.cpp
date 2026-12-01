@@ -67,7 +67,7 @@ Block model(std::uint32_t joints, std::uint32_t envelopes, std::uint32_t binds) 
     b.add(name("MESH"), 1u, 100u);
     b.add(name("MATL"), 1u, 64u);
     b.add(name("GXMT"), 1u, 120u);
-    b.add(name("FORM"), 1u, 56u);
+    b.add(name("FORM"), 1u, 64u);
     b.add(name("SLOT"), 2u, 8u);
     b.add(name("GXTG"), 1u, 8u);
     b.add(name("GXTM"), 0u, 104u);
@@ -220,13 +220,22 @@ void test_faults() {
     }
     {
         Block b = model(1u, 0u, 0u);
-        b.table[11].stride = 60u;  // FORM holds u64 hashes: 8-aligned entries
-        b.table[11].size = 60u;
+        b.table[11].stride = 68u;  // FORM holds u64 hashes: 8-aligned entries
+        b.table[11].size = 68u;
         b.bytes.resize(b.bytes.size() + 4u);
         NebulaModelView view{};
         const NebulaModelCheck result = view_of(b.finish(), view);
         nebula_model_section_text(result.what, text);
         check(result.fault == NEBULA_MODEL_BAD_SECTION && std::strcmp(text, "FORM") == 0, "a misaligned stride is refused");
+    }
+    {
+        Block b = model(1u, 0u, 0u);
+        b.table[11].stride = 56u;  // a FORM written before its kind (R3.2b): shorter than this reader's
+        b.table[11].size = 56u;
+        NebulaModelView view{};
+        const NebulaModelCheck result = view_of(b.finish(), view);
+        nebula_model_section_text(result.what, text);
+        check(result.fault == NEBULA_MODEL_BAD_SECTION && std::strcmp(text, "FORM") == 0, "a form without its kind is refused");
     }
     check(range_fault(9u, 36u, 1u, "SLOT") == false, "a material's slots inside SLOT");
     check(range_fault(9u, 36u, 5u, "SLOT"), "a material's slots past SLOT");

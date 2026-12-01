@@ -24,12 +24,13 @@ namespace {
         return out;
     }
 
-    NebulaModelFormEntry form(uint8_t replace, uint8_t flags, uint8_t pass) {
+    NebulaModelFormEntry form(uint8_t replace, uint8_t flags, uint8_t pass, uint8_t kind = NEBULA_FORM_KIND_OPAQUE) {
         NebulaModelFormEntry out;
         memset(&out, 0, sizeof(out));
         out.replace = replace;
         out.flags = flags;
         out.pass = pass;
+        out.kind = kind;
         return out;
     }
 }  // namespace
@@ -62,11 +63,15 @@ int main() {
     expect(materialGroup(matl(0, 0), noGx, form(0, 0, 0)) == Group_PlainUnlit, "nothing set: plain unlit");
     expect(materialGroup(matl(0, 1), noGx, form(0, 0, 0)) == Group_PlainLit, "a light mask: plain lit");
     expect(materialGroup(matl(0, 0), noGx, form(0, NEBULA_FORM_LIT, 0)) == Group_PlainLit, "lit at the pixel: plain lit");
-    expect(materialGroup(matl(0, 1), noGx, form(0, NEBULA_FORM_ALPHA_TEST, 0)) == Group_AlphaTested, "an alpha test before light");
-    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), noGx, form(0, NEBULA_FORM_ALPHA_TEST, 0)) == Group_Blended,
-           "translucent before the alpha test");
-    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), 1u, form(0, 0, 0)) == Group_WaterIndirect,
-           "a warp matrix before translucent");
+    const uint8_t tested = NEBULA_FORM_ALPHA_TEST;
+    expect(materialGroup(matl(0, 1), noGx, form(0, tested, 0, NEBULA_FORM_KIND_ALPHA_TESTED)) == Group_AlphaTested,
+           "the alpha-tested kind before light");
+    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), noGx, form(0, tested, 0, NEBULA_FORM_KIND_BLENDED)) == Group_Blended,
+           "the blended kind");
+    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 1), noGx, form(0, tested, 0, NEBULA_FORM_KIND_OPAQUE)) == Group_PlainLit,
+           "the group reads the form's kind, not the material's flag or the form's test");
+    expect(materialGroup(matl(NEBULA_MATL_TRANSLUCENT, 0), 1u, form(0, 0, 0, NEBULA_FORM_KIND_BLENDED)) == Group_WaterIndirect,
+           "a warp matrix before the blended kind");
     expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), 1u, form(0, 0, 0)) == Group_Billboard,
            "a billboard before a warp matrix");
     expect(materialGroup(matl(NEBULA_MATL_ON_BILLBOARD, 0), noGx, form(1, 0, 0)) == Group_PlayerLight, "a replace mode: player light");
