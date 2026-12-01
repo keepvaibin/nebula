@@ -521,7 +521,8 @@ step tool (mend M-033): the next step's landing is the full check (`plan.py` `se
 **Both paths of the switched steps (R3.2a, FRAME-MODEL 2.7.3 and 2.7.4).** While a step of R3 to R6 keeps its old and new path side
 by side behind the switch (`native/petari/include/Game/Render/RenderPath.hpp`), a landing whose changed files are switched code (`scope.SWITCHED_CODE`: the
 switch, the writers that read it, the list's header, the walk, the harness, the runner, the tour and `tools/gate/both_paths.py`), or that
-names the group `paths`, plays the 12 quick stops a second time on the three renderers with the same build, the plan the same but the
+names the group `paths` (the inner gate of `gate.py land`, given its groups as text, reads the changed files itself:
+`gate.py` `scope_plan`), plays the 12 quick stops a second time on the three renderers with the same build, the plan the same but the
 line `paths new [groups]` (`paths/d3d12`, `paths/vulkan`, `paths/d3d11`; the tour `tour-paths` in the run's folder): the named groups
 (`--paths-groups`, comma-separated: a group landing names its own group, so a difference names it; none: every group) on the new path
 for the whole run. Each check holds its run to the normal tour of its renderer in the same gate run (`tour/<renderer>`, which the
