@@ -68,12 +68,17 @@ void NameObj::movement() {}
 void NameObj::draw() const {}
 void NameObj::calcAnim() {}
 void NameObj::calcViewAndEntry() {}
+SceneObjHolder::SceneObjHolder() : mObj() {}
 NameObj* SceneObjHolder::getObj(int) const {
     return sChecker;
 }
+namespace {
+    // A holder to call getObj on; it gives the test's checker for every id.
+    SceneObjHolder sHolder;
+}  // namespace
 namespace MR {
     SceneObjHolder* getSceneObjHolder() {
-        return nullptr;
+        return &sHolder;
     }
     void connectToScene(NameObj*, int, int, int, int) {}
     bool isClipped(const LiveActor* pActor) {
