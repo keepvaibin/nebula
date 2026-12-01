@@ -455,7 +455,7 @@ Material* Model::ownMaterial(u32 index) {
     Material* pShared = mModelData->getMaterialAt(index);
     if (mMaterials[index] == pShared) {
         Material* pOwn = new Material(*pShared);
-        pOwn->mForms = nullptr;
+        pOwn->startCopy();
         mMaterials[index] = pOwn;
         mMeshEntries[pShared->getMesh()->getIndex()].mMaterial = pOwn;
     }

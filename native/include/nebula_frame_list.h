@@ -92,15 +92,45 @@ typedef struct NebulaFrameMesh {
     uint32_t index_count;
 } NebulaFrameMesh;
 
+/* A source written (FRAME-MODEL 2.11): a value a material's rows are made from, by what NebulaModelRowSource names
+   (`source`, `index`), `rows` rows of four floats from row `value` of the list's source_values (3 for a coordinate's
+   matrix, else 1). In the list's `sources`, a material instance's values written this step; in a constants record's,
+   that draw's own values, over its instance's. */
+typedef struct NebulaFrameSource {
+    uint32_t instance; /* the list's: the instance written; a record's: unused */
+    uint8_t source;    /* NEBULA_SOURCE_* (nebula_model.h) */
+    uint8_t rows;
+    uint8_t flags;     /* NEBULA_FRAME_SOURCE_* */
+    uint8_t reserved;
+    uint32_t index;
+    uint32_t value;
+} NebulaFrameSource;
+
+enum {
+    /* The first of the instance's values in this list starts its record over: every source it holds follows. The game
+       writes it at an instance's first write and again after a long time unnamed (the renderer forgets an instance no
+       list named for NEBULA_INSTANCE_FORGET_LISTS lists; the game writes it whole again after NEBULA_INSTANCE_RESEND_LISTS). */
+    NEBULA_FRAME_SOURCE_FIRST = 1u << 0,
+};
+enum { NEBULA_INSTANCE_RESEND_LISTS = 256u, NEBULA_INSTANCE_FORGET_LISTS = 1024u };
+
 /* A material's constants as an item reads them: a registered slot (static), or rows in this frame's list, `vertex_rows` then
-   `pixel_rows` of four floats. Rows animate between frames by `identity`. */
+   `pixel_rows` of four floats. Rows animate between frames by `identity`.
+   Written by step 3's new path (NEBULA_CONSTANTS_PATH_MATERIAL, FRAME-MODEL 2.11): `slot` is the form's registered block
+   (material_form_register: CBLK and CROW), `rows` null; its rows are that block's with the values of `instance` (the
+   renderer's record of a material written since its load), the ambient pair `ambient` and the record's own `sources` over
+   them, in that order, each where the form's CROW names it. A record with none of the three is the slot as it is. */
 typedef struct NebulaFrameConstants {
-    uint32_t slot;               /* material_register's id, or NEBULA_NONE32 */
+    uint32_t slot;               /* material_register's or material_form_register's id, or NEBULA_NONE32 */
     uint32_t vertex_rows, pixel_rows;
     const float (*rows)[4];
     const uint32_t* coord_rows;  /* each names the first of three rows moving as a coordinate matrix */
     uint32_t coord_row_count;
     uint32_t flags;              /* NEBULA_CONSTANTS_*: which path of a switched step wrote them (FRAME-MODEL 2.7.3) */
+    uint32_t instance;           /* NEBULA_NONE32: none */
+    uint32_t ambient;            /* the list's ambient pair in effect at the draw (two rows from 2 * ambient), or NEBULA_NONE32 */
+    const NebulaFrameSource* sources;
+    uint32_t source_count;
 } NebulaFrameConstants;
 
 /* NebulaFrameConstants.flags: one bit per step of E3 while its two paths live side by side (Game/Render/RenderPath.hpp);
@@ -325,6 +355,13 @@ typedef struct NebulaFrameList {
     const NebulaCall* native_calls; /* NEBULA_PASS_NATIVE's calls */
     uint32_t native_call_count;
     uint32_t reserved_native;
+    /* Step 3's new path (FRAME-MODEL 2.11): the material instances' sources written this step, in the order written; the
+       rows of their values and of the records' own; the ambient pairs in effect at the draws, two rows each. */
+    const NebulaFrameSource* sources;
+    const float (*source_values)[4];
+    const float (*ambients)[4];
+    uint32_t source_count, source_value_count, ambient_count;
+    uint32_t reserved_sources;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

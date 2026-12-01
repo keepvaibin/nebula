@@ -531,7 +531,8 @@ void Registries::mesh_free(std::uint32_t mesh) {
     incoming_.freed_meshes.push_back(mesh);
 }
 
-void Registries::place_slot(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows) {
+void Registries::place_slot(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows,
+                            const NebulaModelRowSource* sources) {
     const auto take = [this](std::size_t bytes) {
         bytes = (std::max<std::size_t>(bytes, 16u) + kSlotAlign - 1u) & ~(kSlotAlign - 1u);
         if (!slot_page_ || slot_page_used_ + bytes > slot_page_capacity_) {
@@ -558,6 +559,7 @@ void Registries::place_slot(const float (*rows)[4], std::uint32_t vertex_rows, s
     slot.vertex_rows = vertex_page.gpu + vertex_at;
     slot.pixel_rows = slot_page_.gpu + pixel_at;
     slot.cpu = &rows[0][0];  // the record's copy (material_register_locked, restart): kept for the registries' life
+    slot.sources = sources;
     incoming_.slots.push_back(slot);
 }
 
@@ -611,7 +613,7 @@ void Registries::restart(gpu::Device* device) {
         }
     }
     for (const SlotRecord* record : records) {
-        place_slot(reinterpret_cast<const float (*)[4]>(record->cpu.get()), record->vertex_rows, record->pixel_rows);
+        place_slot(reinterpret_cast<const float (*)[4]>(record->cpu.get()), record->vertex_rows, record->pixel_rows, record->sources.get());
     }
     for (const PipelineEntry& entry : all_pipelines_) {
         incoming_.pipelines.push_back(entry);
@@ -635,14 +637,24 @@ std::uint32_t Registries::material_register(const float (*rows)[4], std::uint32_
     return gate_->use([&] { return material_register_locked(rows, vertex_rows, pixel_rows); });
 }
 
-std::uint32_t Registries::material_register_locked(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows) {
+std::uint32_t Registries::material_form_register(const float (*rows)[4], const NebulaModelRowSource* sources, std::uint32_t vertex_rows,
+                                                 std::uint32_t pixel_rows) {
+    return gate_->use([&] { return material_register_locked(rows, vertex_rows, pixel_rows, sources); });
+}
+
+std::uint32_t Registries::material_register_locked(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows,
+                                                   const NebulaModelRowSource* sources) {
     const std::size_t count = std::size_t{vertex_rows} + pixel_rows;
-    const std::uint64_t hash = hash_bytes(rows, count * 16u, (std::uint64_t{vertex_rows} << 32u) ^ pixel_rows);
+    std::uint64_t hash = hash_bytes(rows, count * 16u, (std::uint64_t{vertex_rows} << 32u) ^ pixel_rows);
+    if (sources != nullptr) {
+        hash = hash_bytes(sources, count * sizeof(NebulaModelRowSource), hash ^ 0x5CB0A11Du);
+    }
     const std::lock_guard guard(lock_);
     auto& bucket = slot_by_hash_[hash];
     for (const SlotRecord& record : bucket) {
-        if (record.vertex_rows == vertex_rows && record.pixel_rows == pixel_rows &&
-            std::memcmp(record.cpu.get(), rows, count * 16u) == 0) {
+        if (record.vertex_rows == vertex_rows && record.pixel_rows == pixel_rows && (record.sources != nullptr) == (sources != nullptr) &&
+            std::memcmp(record.cpu.get(), rows, count * 16u) == 0 &&
+            (sources == nullptr || std::memcmp(record.sources.get(), sources, count * sizeof(NebulaModelRowSource)) == 0)) {
             return record.id;
         }
     }
@@ -655,7 +667,11 @@ std::uint32_t Registries::material_register_locked(const float (*rows)[4], std::
     record.id = id;
     record.cpu = std::make_unique<float[]>(std::max<std::size_t>(count, 1u) * 4u);
     std::memcpy(record.cpu.get(), rows, count * 16u);
-    place_slot(reinterpret_cast<const float (*)[4]>(record.cpu.get()), vertex_rows, pixel_rows);
+    if (sources != nullptr) {
+        record.sources = std::make_unique<NebulaModelRowSource[]>(std::max<std::size_t>(count, 1u));
+        std::memcpy(record.sources.get(), sources, count * sizeof(NebulaModelRowSource));
+    }
+    place_slot(reinterpret_cast<const float (*)[4]>(record.cpu.get()), vertex_rows, pixel_rows, record.sources.get());
     bucket.push_back(std::move(record));
     return id;
 }

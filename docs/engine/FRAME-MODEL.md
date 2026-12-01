@@ -1005,6 +1005,21 @@ writes.
 - The ambient pair: in this step the ambient in effect is a source of the list, written when the global pair changes,
   and an item names the entry in effect at its draw, as a light set is named; the picture of a draw that reads another
   material's ambient is unchanged. Step 6 moves it into the item's light set and removes `MaterialAmbient`.
+- As built (R3.2d): `material_form_register` takes a form's `CBLK` rows and `CROW` sources (`NebulaModelRowSource`)
+  and returns a content-addressed slot. A record of the new path (`NEBULA_CONSTANTS_PATH_MATERIAL`) names that slot,
+  its `instance` (`NEBULA_NONE32` for a material never written since load), its `ambient` entry (an index into the
+  list's `ambients` pairs, a pair listed only when `MaterialAmbient`'s generation moved) and its own `sources`. The
+  list's `sources` are the instances' values that changed since they were last sent (`fillRow` per `CROW` key,
+  compared with what was sent); `NEBULA_FRAME_SOURCE_FIRST` starts an instance over, sent at its first write and
+  after `NEBULA_INSTANCE_RESEND_LISTS` lists unnamed; the render thread forgets an instance after
+  `NEBULA_INSTANCE_FORGET_LISTS`. The render thread keeps each instance's values by list serial
+  (`core/material_block.h`): a block is the slot's rows with the instance's values, the ambient pair and the record's
+  own sources over them, in that order. A record with nothing paired before and nothing moving draws the slot itself;
+  an instance whose values are the same at both ends of a walk's mix draws a block written once into persistent
+  upload memory (`core/instance_blocks.h`, freed by fence); a block that changes is built and mixed into the ring for
+  the walk, only its differing rows mixed, a coordinate's rows through `tex_matrix_at`. The player opacity pass's
+  form stays on the old path until R3.8. `--diagnostics gpu-passes` adds `material-list-bytes` (per list),
+  `material-ring-blocks` (per walk), `material-instance-writes` and `material-instances` to `[draw-counts]`.
 - Clip colours: the first landing keeps the clips' and the mod call's rounding, so its pictures are unchanged. A
   later landing of the step gives sources the clips' floats and the mod's floats as given, with its pictures looked at
   and approved and the mod call's text updated (LumaCore's `content.model.set_param`).

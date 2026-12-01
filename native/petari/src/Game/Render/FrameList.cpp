@@ -254,6 +254,11 @@ namespace {
         Grown< u32 > mRingIndices;
         Grown< InstanceRow > mInstanceRows;
         Grown< NebulaCall > mNativeCalls;
+        // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
+        Grown< NebulaFrameSource > mSources;
+        Grown< InstanceRow > mSourceValues;
+        Grown< InstanceRow > mAmbients;
+        u32 mAmbientGeneration;  // the pair last listed's, 0 none
         u8* mRingVertices;
         u32 mRingBytes;
         u32 mRingRoom;
@@ -324,6 +329,10 @@ namespace {
         pStore->mRingIndices.mCount = 0;
         pStore->mInstanceRows.mCount = 0;
         pStore->mNativeCalls.mCount = 0;
+        pStore->mSources.mCount = 0;
+        pStore->mSourceValues.mCount = 0;
+        pStore->mAmbients.mCount = 0;
+        pStore->mAmbientGeneration = 0;
         pStore->mRingBytes = 0;
         pStore->mPage = pStore->mFirstPage;
         if (pStore->mPage != nullptr) {
@@ -489,6 +498,12 @@ namespace Frame {
         rList.instance_row_count = pStore->mInstanceRows.mCount;
         rList.native_calls = pStore->mNativeCalls.mData;
         rList.native_call_count = pStore->mNativeCalls.mCount;
+        rList.sources = pStore->mSources.mData;
+        rList.source_count = pStore->mSources.mCount;
+        rList.source_values = pStore->mSourceValues.mData;
+        rList.source_value_count = pStore->mSourceValues.mCount;
+        rList.ambients = pStore->mAmbients.mData;
+        rList.ambient_count = pStore->mAmbients.mCount / 2;
         rList.pass_count = pStore->mPasses.mCount;
         rList.item_count = pStore->mItems.mCount;
         rList.view_count = pStore->mViews.mCount;
@@ -580,7 +595,51 @@ namespace Frame {
         rConstants.pixel_rows = pixelRows; rConstants.rows = pRows;
         rConstants.coord_rows = pKept; rConstants.coord_row_count = coordCount;
         rConstants.flags = flags;
+        rConstants.instance = NEBULA_NONE32;
+        rConstants.ambient = NEBULA_NONE32;
+        rConstants.sources = nullptr;
+        rConstants.source_count = 0;
         return pStore->mConstants.mCount - 1;
+    }
+
+    u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 flags, u32 instance,
+                             u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount) {
+        const u32 index = addConstants(slot, vertexRows, pixelRows, nullptr, pCoordRows, coordCount, flags);
+        NebulaFrameConstants& rConstants = store()->mConstants.mData[index];
+        rConstants.instance = instance;
+        rConstants.ambient = ambient;
+        rConstants.sources = pSources;
+        rConstants.source_count = sourceCount;
+        return index;
+    }
+
+    u32 addSourceValues(const f32 (*pRows)[4], u32 count) {
+        Grown< InstanceRow >& rValues = store()->mSourceValues;
+        const u32 first = rValues.mCount;
+        memcpy(rValues.addRun(count), pRows, count * sizeof(InstanceRow));
+        return first;
+    }
+
+    void addSource(u32 instance, u32 source, u32 index, u32 rows, u32 flags, u32 value) {
+        NebulaFrameSource& rSource = store()->mSources.add();
+        rSource.instance = instance;
+        rSource.source = static_cast< u8 >(source);
+        rSource.rows = static_cast< u8 >(rows);
+        rSource.flags = static_cast< u8 >(flags);
+        rSource.reserved = 0;
+        rSource.index = index;
+        rSource.value = value;
+    }
+
+    u32 ambient(u32 generation, const f32* pColor0, const f32* pColor1) {
+        Store* pStore = store();
+        if (pStore->mAmbientGeneration != generation || pStore->mAmbients.mCount == 0) {
+            InstanceRow* pPair = pStore->mAmbients.addRun(2);
+            memcpy(pPair[0], pColor0, sizeof(InstanceRow));
+            memcpy(pPair[1], pColor1, sizeof(InstanceRow));
+            pStore->mAmbientGeneration = generation;
+        }
+        return pStore->mAmbients.mCount / 2 - 1;
     }
 
 

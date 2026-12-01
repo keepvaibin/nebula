@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include "nebula_frame_list.h"
 
+struct NebulaModelRowSource; /* nebula_model.h */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 167u
+#define NEBULA_GAME_API_VERSION 168u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1083,6 +1085,10 @@ typedef struct NebulaHostServices {
     uint32_t (*texture_table)(void* user, const NebulaFrameTexture* list, uint32_t count);
     /* A material's constants that do not change; the renderer takes a copy. */
     uint32_t (*material_register)(void* user, const float (*rows)[4], uint32_t vertex_rows, uint32_t pixel_rows);
+    /* A material form's block and each row's source (CBLK and CROW, FRAME-MODEL 2.11): the slot step 3's new path names,
+       its rows taking the values the list carries where `sources` names them. The renderer takes copies of both. */
+    uint32_t (*material_form_register)(void* user, const float (*rows)[4], const struct NebulaModelRowSource* sources,
+                                       uint32_t vertex_rows, uint32_t pixel_rows);
     /* `desc->input_count` NebulaLayoutInput at `inputs` (any count); the renderer takes copies of both. */
     uint32_t (*pipeline_register)(void* user, const NebulaPipelineDesc* desc, const NebulaLayoutInput* inputs);
     /* The frame's list. The renderer owns it until it sets `released`; nothing waits. */

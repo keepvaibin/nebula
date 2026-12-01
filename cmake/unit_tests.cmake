@@ -205,6 +205,11 @@ target_include_directories(galaxy_texture_lists_tests PRIVATE "${galaxy_root}/ru
 # What a renderer gives up while frames in flight read it, destroyed after its slot's fence (retire_ring.h, header-only).
 galaxy_test(galaxy_retire_ring_tests SOURCES ${render_src}/core/retire_ring_tests.cpp)
 target_include_directories(galaxy_retire_ring_tests PRIVATE "${galaxy_root}/runtime/src")
+# Step 3's engine on the render thread: a form's block from CBLK and CROW with the instance's, the ambient pair's and the
+# draw's values equals today's fill and edits; between two steps today's mix (material_block.h, FRAME-MODEL 2.11).
+galaxy_test(galaxy_material_block_tests SOURCES ${render_src}/core/material_block_tests.cpp ${render_src}/frame_interpolation.cpp
+    ${render_src}/affine.cpp)
+target_include_directories(galaxy_material_block_tests PRIVATE "${galaxy_root}/runtime/src" "${galaxy_root}/native/include")
 galaxy_test(galaxy_model_sections_tests SOURCES ${render_src}/core/model_sections_tests.cpp)
 target_include_directories(galaxy_model_sections_tests PRIVATE "${galaxy_root}/native/include")
 # A frame list let go of with release and taken back with acquire (nebula_frame_list.h, P-005): two threads, here so

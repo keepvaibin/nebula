@@ -218,6 +218,7 @@ bool RenderCore::initialize(int w, int h) {
     boot_step("frame reads and texture cache");
 
     registries_.initialize(renderer_.device(), device_gate_);
+    instance_blocks_.initialize(renderer_.device());
     pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
     boot_step("pipelines");
     cap_texture_packs();
@@ -1460,6 +1461,7 @@ bool RenderCore::restart_device() {
         texture_store_.shutdown();
         lap(steps.textures);
         registries_.lose_device();
+        instance_blocks_.lose_device();
         texture_lists_.clear();
         target_slots_.clear_places();
         display_pictures_.shutdown();
@@ -1482,6 +1484,7 @@ bool RenderCore::restart_device() {
         device_gate_.set_device(renderer_.device());
         texture_store_.restart(renderer_.device());
         registries_.restart(renderer_.device());
+        instance_blocks_.initialize(renderer_.device());
         pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
         cap_texture_packs();
         lap(steps.starts);
@@ -1895,6 +1898,28 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
     entry->texture_ops = std::move(chunk.texture_ops);
     entry->ops_waiting = true;
     lists_.push_back(std::move(entry));
+    // Step 3's material instances take this list's sources now, whether or not it is walked (FRAME-MODEL 2.11).
+    forgotten_instances_.clear();
+    material_instances_.arrive(*chunk.list, lists_.back()->data.serial, forgotten_instances_);
+    {
+        const NebulaFrameList& l = *chunk.list;
+        std::uint64_t bytes = std::uint64_t{l.constants_count} * sizeof(NebulaFrameConstants) +
+                              std::uint64_t{l.source_count} * sizeof(NebulaFrameSource) + std::uint64_t{l.source_value_count} * 16u +
+                              std::uint64_t{l.ambient_count} * 32u;
+        for (std::uint32_t i = 0u; i < l.constants_count; ++i) {
+            const NebulaFrameConstants& c = l.constants[i];
+            bytes += std::uint64_t{c.coord_row_count} * 4u + std::uint64_t{c.source_count} * sizeof(NebulaFrameSource);
+            if (c.slot == NEBULA_NONE32) {
+                bytes += (std::uint64_t{c.vertex_rows} + c.pixel_rows) * 16u;
+            }
+        }
+        material_list_bytes_ += bytes;
+        ++material_lists_;
+    }
+    for (const std::uint32_t instance : forgotten_instances_) {
+        instance_blocks_.forget(instance);
+    }
+    material_instances_.keep_from(lists_.front()->data.serial);
     return *lists_.back();
 }
 
@@ -2177,6 +2202,8 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         galaxy::timeline::record(galaxy::timeline::Event::ListOpsEnd, entry.data.serial, 0u);
     }
     registries_.reclaim(renderer_.completed_fence_value());
+    instance_blocks_.walk_began(renderer_.submitted_fence_value());
+    instance_blocks_.reclaim(renderer_.completed_fence_value());
     // Finished replacements upload here and take the place of their originals.
     texture_store_.apply_texture_packs();
     // The movie frame this walk draws, as the movie quad's planes.

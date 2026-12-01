@@ -2935,6 +2935,10 @@ uint32_t svc_texture_table(void*, const NebulaFrameTexture* list, uint32_t count
 uint32_t svc_material_register(void*, const float (*rows)[4], uint32_t vertex_rows, uint32_t pixel_rows) {
     return galaxy::render::registries().material_register(rows, vertex_rows, pixel_rows);
 }
+uint32_t svc_material_form_register(void*, const float (*rows)[4], const NebulaModelRowSource* sources, uint32_t vertex_rows,
+                                    uint32_t pixel_rows) {
+    return galaxy::render::registries().material_form_register(rows, sources, vertex_rows, pixel_rows);
+}
 uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc* desc, const NebulaLayoutInput* inputs) {
     return galaxy::render::registries().pipeline_register(*desc, inputs);
 }
@@ -2993,6 +2997,9 @@ uint32_t svc_texture_table(void*, const NebulaFrameTexture*, uint32_t) {
     return 0u;
 }
 uint32_t svc_material_register(void*, const float (*)[4], uint32_t, uint32_t) {
+    return 0u;
+}
+uint32_t svc_material_form_register(void*, const float (*)[4], const NebulaModelRowSource*, uint32_t, uint32_t) {
     return 0u;
 }
 uint32_t svc_pipeline_register(void*, const NebulaPipelineDesc*, const NebulaLayoutInput*) {
@@ -6682,6 +6689,7 @@ int main(int argc, char** argv) {
     services.texture_target = svc_texture_target;
     services.texture_table = svc_texture_table;
     services.material_register = svc_material_register;
+    services.material_form_register = svc_material_form_register;
     services.pipeline_register = svc_pipeline_register;
     services.submit_frame = svc_submit_frame;
     services.mii_count = svc_mii_count;

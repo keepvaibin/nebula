@@ -135,6 +135,8 @@ struct StaticSlot {
     // A registered material's rows as registered (vertex rows, then pixel rows): the registries' copy, kept for their
     // life. Null for a frame's own constants (their rows are the list's).
     const float* cpu = nullptr;
+    // A form registered with its CROW (material_form_register, FRAME-MODEL 2.11): each row's source, as long as `cpu`.
+    const NebulaModelRowSource* sources = nullptr;
 };
 
 struct PipelineEntry {
@@ -229,6 +231,9 @@ public:
     std::uint32_t mesh_register(const NebulaFrameMesh& mesh);
     void mesh_free(std::uint32_t mesh);
     std::uint32_t material_register(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows);
+    // A form's block and each row's source (CBLK and CROW, FRAME-MODEL 2.11): one slot for the same rows and sources.
+    std::uint32_t material_form_register(const float (*rows)[4], const NebulaModelRowSource* sources, std::uint32_t vertex_rows,
+                                         std::uint32_t pixel_rows);
     std::uint32_t pipeline_register(const NebulaPipelineDesc& desc, const NebulaLayoutInput* inputs);
     std::uint32_t texture_table(const NebulaFrameTexture* list, std::uint32_t count);
 
@@ -320,6 +325,7 @@ private:
     struct SlotRecord {
         std::uint32_t vertex_rows = 0u, pixel_rows = 0u, id = 0u;
         std::unique_ptr<float[]> cpu;
+        std::unique_ptr<NebulaModelRowSource[]> sources;  // material_form_register's; null for material_register's
     };
     struct TableKey {
         std::vector<NebulaFrameTexture> list;
@@ -343,8 +349,10 @@ private:
     void give_back(std::uint32_t index, std::size_t offset, std::size_t size);
     void place_model(std::uint32_t id, const LiveModel& live, GpuModel model, std::vector<GpuMesh>& meshes, const Placed& placed);
     void place_mesh(std::uint32_t id, const LiveMesh& live);
-    void place_slot(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows);
-    std::uint32_t material_register_locked(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows);
+    void place_slot(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows,
+                    const NebulaModelRowSource* sources = nullptr);
+    std::uint32_t material_register_locked(const float (*rows)[4], std::uint32_t vertex_rows, std::uint32_t pixel_rows,
+                                           const NebulaModelRowSource* sources = nullptr);
     std::uint32_t take_mesh_ids(std::uint32_t count);
     static std::uint64_t make_serial() noexcept;
 

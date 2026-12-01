@@ -28,6 +28,8 @@
 #include "galaxy/frame_telemetry.h"
 #include "render/core/draw_record.h"
 #include "render/core/frame_core.h"
+#include "render/core/instance_blocks.h"
+#include "render/core/material_block.h"
 #include "render/core/pipelines.h"
 
 #include <array>
@@ -275,6 +277,20 @@ private:
     const core::StaticSlot& walk_material(std::uint32_t index);
     // Makes a frame constants entry's rows as this walk uploads them: the list's own, or at t (kept in walk_lerped_).
     void walk_material_settle(std::uint32_t index);
+    // The record of the list before that the entry moves from at this walk's t, or null.
+    [[nodiscard]] const NebulaFrameConstants* walk_material_before(std::uint32_t index) const;
+    // A step-3 new-path record's rows from `list` (number `serial`): its block with the values over it (FRAME-MODEL 2.11).
+    void walk_material_build(const NebulaFrameList& list, std::uint32_t serial, const NebulaFrameConstants& constants,
+                             float (*out)[4]) const;
+    // Step 3's engine (FRAME-MODEL 2.11): the material instances' values by list, and their blocks written once.
+    core::MaterialInstances material_instances_;
+    core::InstanceBlocks instance_blocks_;
+    std::vector<std::uint32_t> forgotten_instances_;
+    std::uint64_t material_ring_blocks_ = 0u;  // new-path blocks made for a walk (--diagnostics gpu-passes)
+    // --diagnostics gpu-passes: the material bytes the lists carried (constants records, sources, their values, ambient
+    // pairs) and the lists, since the last [draw-counts]; the blocks written as of it.
+    std::uint64_t material_list_bytes_ = 0u, material_lists_ = 0u;
+    std::uint64_t reported_ring_blocks_ = 0u, reported_instance_writes_ = 0u;
     // A settled entry's rows. Reads only: a pointer from it stays valid until the next walk_material_settle.
     [[nodiscard]] const float* walk_material_rows(std::uint32_t index) const;
     // One material at this walk's t: one entry, one registered slot, or rows the same to the byte.

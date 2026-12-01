@@ -82,8 +82,18 @@ private:
         }
         h.add(c.coord_rows, sizeof(std::uint32_t) * c.coord_row_count);
         h.value(c.flags);
+        h.value(c.instance);  // step 3's new path (FRAME-MODEL 2.11): the instance and ambient pair named, the draw's own sources
+        h.value(c.ambient);
+        h.add(c.sources, sizeof(NebulaFrameSource) * c.source_count);
+        h.value(c.source_count);
     }
     h.value(l.constants_count);
+    h.add(l.sources, sizeof(NebulaFrameSource) * l.source_count);  // the instances' sources written with this list
+    h.value(l.source_count);
+    h.add(l.source_values, sizeof(float[4]) * l.source_value_count);
+    h.value(l.source_value_count);
+    h.add(l.ambients, sizeof(float[4]) * 2u * l.ambient_count);
+    h.value(l.ambient_count);
     h.add(l.ring_vertices, static_cast<std::size_t>(l.ring_vertex_bytes));
     h.add(l.ring_indices, sizeof(std::uint32_t) * l.ring_index_count);
     h.add(l.instance_rows, sizeof(float[4]) * l.instance_row_count);

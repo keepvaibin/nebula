@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Step 3's engine on the render thread (material_block.h, FRAME-MODEL 2.11, R3.2d's proof 1): a form's block from its
+// registered rows (CBLK) and CROW with a set of sources equals the rows today's fill and edits give for the same values
+// (Material::fillRow copies each row's source; MaterialDraw::applyEdits puts a draw's own values over them); between two
+// steps the mixed block equals today's mix of the whole block (each component, a coordinate's matrix by tex_matrix_at),
+// a row whose source held its value staying exact. The instances' values are kept by the list that wrote them: a walk
+// between two lists reads each as it stood at each, a first write starts an instance over, and old values and idle
+// instances go.
+
+#include "render/core/material_block.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+using namespace galaxy::render::core;
+
+int failures = 0;
+
+void check(bool condition, const char* what) {
+    if (!condition) {
+        std::printf("FAILED: %s\n", what);
+        ++failures;
+    }
+}
+
+NebulaModelRowSource row_source(std::uint8_t source, std::uint32_t index, std::uint8_t rows = 1u, std::uint8_t part = 0u,
+                                std::uint8_t flags = 0u) {
+    NebulaModelRowSource s{};
+    s.source = source;
+    s.index = index;
+    s.rows = rows;
+    s.part = part;
+    s.flags = flags;
+    return s;
+}
+
+// A form of every kind of row: register 1, constant 2, material colour 0, ambient 1, fog, fog colour, the alpha reference,
+// the replacing pass's values, map 0's size, a warp row, coordinate 0's three rows.
+constexpr std::uint32_t kRows = 13u;
+const NebulaModelRowSource kSources[kRows] = {
+    row_source(NEBULA_SOURCE_REGISTER, 1u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_CONSTANT, 2u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_MATERIAL_COLOR, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_AMBIENT, 1u),
+    row_source(NEBULA_SOURCE_FOG, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_FOG_COLOR, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_NONE, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_PASS, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_MAP_SIZE, 0u, 1u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_WARP, 0u, 2u, 0u, NEBULA_SOURCE_AT_LOAD),
+    row_source(NEBULA_SOURCE_COORD, 0u, 3u, 0u),
+    row_source(NEBULA_SOURCE_COORD, 0u, 3u, 1u),
+    row_source(NEBULA_SOURCE_COORD, 0u, 3u, 2u),
+};
+const std::uint32_t kCoordRows[1] = {10u};
+
+// A material's values, as today's fill reads them.
+struct Values {
+    float reg[3][4], konst[4][4], color[2][4], ambient[2][4], fog[2][4], alpha[4], pass[4], scale[4], warp[4], coord[3][4];
+};
+
+Values values_a() {
+    Values v{};
+    for (unsigned r = 0; r < 3u; ++r) {
+        for (unsigned c = 0; c < 4u; ++c) {
+            v.reg[r][c] = 0.1f * static_cast<float>(r + 1u) + 0.01f * static_cast<float>(c);
+            v.coord[r][c] = r == c ? 1.0f : 0.0f;
+        }
+    }
+    for (unsigned r = 0; r < 4u; ++r) {
+        for (unsigned c = 0; c < 4u; ++c) {
+            v.konst[r][c] = 0.2f + 0.05f * static_cast<float>(r) + 0.003f * static_cast<float>(c);
+        }
+    }
+    const float color[2][4] = {{0.5f, 0.25f, 0.125f, 1.0f}, {0.75f, 0.5f, 0.25f, 0.5f}};
+    const float ambient[2][4] = {{0.2f, 0.2f, 0.3f, 1.0f}, {0.1f, 0.4f, 0.6f, 1.0f}};
+    const float fog[2][4] = {{10.0f, 900.0f, 1.0f, 10000.0f}, {0.6f, 0.7f, 0.8f, 2.0f}};
+    std::memcpy(v.color, color, sizeof(color));
+    std::memcpy(v.ambient, ambient, sizeof(ambient));
+    std::memcpy(v.fog, fog, sizeof(fog));
+    const float alpha[4] = {128.0f / 255.0f, 0.0f, 0.0f, 0.0f};
+    const float scale[4] = {64.0f, 32.0f, 64.0f, 32.0f};
+    const float warp[4] = {0.5f, 0.0f, 0.0f, 0.0f};
+    std::memcpy(v.alpha, alpha, sizeof(alpha));
+    std::memcpy(v.scale, scale, sizeof(scale));
+    std::memcpy(v.warp, warp, sizeof(warp));
+    v.coord[0][3] = 0.25f;  // a scroll
+    return v;
+}
+
+// Today's fill of the form (Material::fillRow: each row its source's value).
+void fill(const Values& v, float (*out)[4]) {
+    std::memcpy(out[0], v.reg[1], 16u);
+    std::memcpy(out[1], v.konst[2], 16u);
+    std::memcpy(out[2], v.color[0], 16u);
+    std::memcpy(out[3], v.ambient[1], 16u);
+    std::memcpy(out[4], v.fog[0], 16u);
+    std::memcpy(out[5], v.fog[1], 16u);
+    std::memcpy(out[6], v.alpha, 16u);
+    std::memset(out[7], 0, 16u);  // the replacing pass's row: zeros until a pass writes it
+    std::memcpy(out[8], v.scale, 16u);
+    std::memcpy(out[9], v.warp, 16u);
+    std::memcpy(out[10], v.coord, 48u);
+}
+
+// What the cook writes: CBLK holds the rows it knows at load, zeros for the ambient pair and a coordinate's matrix.
+void cblk(const Values& loaded, float (*out)[4]) {
+    fill(loaded, out);
+    std::memset(out[3], 0, 16u);
+    std::memset(out[10], 0, 48u);
+}
+
+// An instance's values as the list carries them: every source the form names that a write can change.
+std::vector<NebulaFrameSource> sources_of(const Values& v, std::uint32_t instance, std::vector<float>& rows, bool first) {
+    std::vector<NebulaFrameSource> out;
+    const auto add = [&](std::uint8_t source, std::uint32_t index, std::uint8_t count, const float* value) {
+        NebulaFrameSource s{};
+        s.instance = instance;
+        s.source = source;
+        s.index = index;
+        s.rows = count;
+        s.flags = first && out.empty() ? NEBULA_FRAME_SOURCE_FIRST : 0u;
+        s.value = static_cast<std::uint32_t>(rows.size() / 4u);
+        rows.insert(rows.end(), value, value + count * 4u);
+        out.push_back(s);
+    };
+    add(NEBULA_SOURCE_REGISTER, 1u, 1u, v.reg[1]);
+    add(NEBULA_SOURCE_CONSTANT, 2u, 1u, v.konst[2]);
+    add(NEBULA_SOURCE_MATERIAL_COLOR, 0u, 1u, v.color[0]);
+    add(NEBULA_SOURCE_FOG, 0u, 1u, v.fog[0]);
+    add(NEBULA_SOURCE_FOG_COLOR, 0u, 1u, v.fog[1]);
+    add(NEBULA_SOURCE_MAP_SIZE, 0u, 1u, v.scale);
+    add(NEBULA_SOURCE_COORD, 0u, 3u, v.coord[0]);
+    return out;
+}
+
+// A list carrying `sources` with `rows` as its values, and one record naming `instance`.
+struct TestList {
+    NebulaFrameList list{};
+    NebulaFrameConstants record{};
+    std::vector<NebulaFrameSource> sources;
+    std::vector<float> rows;
+    void make(std::uint32_t instance) {
+        record.flags = NEBULA_CONSTANTS_PATH_MATERIAL;
+        record.instance = instance;
+        record.ambient = NEBULA_NONE32;
+        list.constants = &record;
+        list.constants_count = 1u;
+        list.sources = sources.data();
+        list.source_count = static_cast<std::uint32_t>(sources.size());
+        list.source_values = reinterpret_cast<const float (*)[4]>(rows.data());
+        list.source_value_count = static_cast<std::uint32_t>(rows.size() / 4u);
+    }
+};
+
+bool same_rows(const float (*a)[4], const float (*b)[4], std::uint32_t count) {
+    return std::memcmp(a, b, std::size_t{count} * 16u) == 0;
+}
+
+void block_equals_fill_and_edits() {
+    const Values loaded = values_a();
+    float base[kRows][4];
+    cblk(loaded, base);
+
+    // A material written since its load: other register, colour, fog, size and a scrolled, scaled matrix.
+    Values written = loaded;
+    written.reg[1][0] = 0.9f;
+    written.color[0][2] = 0.0f;
+    written.fog[0][1] = 1200.0f;
+    written.scale[0] = 128.0f;
+    written.coord[0][3] = 0.75f;
+    written.coord[1][1] = 2.0f;
+
+    MaterialInstances instances;
+    std::vector<std::uint32_t> forgotten;
+    TestList list;
+    list.sources = sources_of(written, 7u, list.rows, true);
+    list.make(7u);
+    instances.arrive(list.list, 1u, forgotten);
+    const float ambient[2][4] = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.3f, 0.3f, 0.3f, 1.0f}};
+
+    BlockValues v;
+    v.instance = instances.at(7u, 1u);
+    v.ambient = ambient;
+    v.source_values = list.list.source_values;
+    v.source_value_count = list.list.source_value_count;
+    float block[kRows][4];
+    build_block(base, kSources, kRows, v, block);
+
+    Values expected_values = written;
+    std::memcpy(expected_values.ambient, ambient, sizeof(ambient));
+    float expected[kRows][4];
+    fill(expected_values, expected);
+    check(same_rows(block, expected, kRows), "an instance's block is today's fill of its values");
+
+    // A draw's own values over them (MaterialDraw's edits): a register, the ambient, the pass's values, coordinate 0.
+    std::vector<float> own_rows(list.rows);
+    std::vector<NebulaFrameSource> own;
+    const auto add_own = [&](std::uint8_t source, std::uint32_t index, std::uint8_t count, const float* value) {
+        NebulaFrameSource s{};
+        s.instance = NEBULA_NONE32;
+        s.source = source;
+        s.index = index;
+        s.rows = count;
+        s.value = static_cast<std::uint32_t>(own_rows.size() / 4u);
+        own_rows.insert(own_rows.end(), value, value + count * 4u);
+        own.push_back(s);
+    };
+    const float reg[4] = {1.0f, 0.0f, 0.5f, 1.0f};
+    const float amb[4] = {0.9f, 0.8f, 0.7f, 1.0f};
+    const float pass[4] = {5.0f, 0.5f, 0.25f, -1.0f};
+    const float coord[3][4] = {{0.5f, 0.0f, 0.0f, 0.1f}, {0.0f, 0.5f, 0.0f, 0.2f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    add_own(NEBULA_SOURCE_REGISTER, 1u, 1u, reg);
+    add_own(NEBULA_SOURCE_AMBIENT, 1u, 1u, amb);
+    add_own(NEBULA_SOURCE_PASS, 0u, 1u, pass);
+    add_own(NEBULA_SOURCE_COORD, 0u, 3u, coord[0]);
+    v.sources = own.data();
+    v.source_count = static_cast<std::uint32_t>(own.size());
+    v.source_values = reinterpret_cast<const float (*)[4]>(own_rows.data());
+    v.source_value_count = static_cast<std::uint32_t>(own_rows.size() / 4u);
+    build_block(base, kSources, kRows, v, block);
+    std::memcpy(expected[0], reg, 16u);
+    std::memcpy(expected[3], amb, 16u);
+    std::memcpy(expected[7], pass, 16u);
+    std::memcpy(expected[10], coord, 48u);
+    check(same_rows(block, expected, kRows), "a draw's own values go over the instance's as today's edits do");
+
+    // A material as it was loaded, with no instance: CBLK's rows and the ambient pair; its matrix rows are the game's
+    // at registration (here the identity with its scroll).
+    float registered[kRows][4];
+    cblk(loaded, registered);
+    std::memcpy(registered[10], loaded.coord, 48u);
+    BlockValues plain;
+    plain.ambient = ambient;
+    build_block(registered, kSources, kRows, plain, block);
+    Values loaded_ambient = loaded;
+    std::memcpy(loaded_ambient.ambient, ambient, sizeof(ambient));
+    fill(loaded_ambient, expected);
+    check(same_rows(block, expected, kRows), "a loaded material's block is today's fill");
+}
+
+// Today's mix of a whole block between two steps (the walk before R3.2d).
+void todays_mix(const float (*a)[4], const float (*b)[4], float t, float (*out)[4]) {
+    const float* pa = &a[0][0];
+    const float* pb = &b[0][0];
+    float* po = &out[0][0];
+    for (std::uint32_t i = 0; i < kRows * 4u; ++i) {
+        po[i] = std::isfinite(pa[i]) && std::isfinite(pb[i]) ? pa[i] + (pb[i] - pa[i]) * t : pb[i];
+    }
+    const std::uint32_t row = kCoordRows[0];
+    bool spatial = false;
+    for (unsigned c = 0; c < 12u; ++c) {
+        spatial = spatial || ((c & 3u) != 3u && (&a[row][0])[c] != (&b[row][0])[c]);
+    }
+    galaxy::render::tex_matrix_at(&a[row][0], &b[row][0], spatial, t, &out[row][0]);
+}
+
+void mix_equals_todays() {
+    const Values loaded = values_a();
+    float base[kRows][4];
+    cblk(loaded, base);
+    Values step1 = loaded;
+    Values step2 = loaded;
+    step2.reg[1][0] = 0.3f;    // a colour moves
+    step2.coord[0][3] = 0.5f;  // the scroll moves
+    step2.fog[0][1] = 950.0f;
+
+    MaterialInstances instances;
+    std::vector<std::uint32_t> forgotten;
+    TestList first, second;
+    first.sources = sources_of(step1, 3u, first.rows, true);
+    first.make(3u);
+    second.sources = sources_of(step2, 3u, second.rows, false);
+    // Only what took another value rides in the second list.
+    std::vector<NebulaFrameSource> changed;
+    for (const NebulaFrameSource& s : second.sources) {
+        if (s.source == NEBULA_SOURCE_REGISTER || s.source == NEBULA_SOURCE_COORD || s.source == NEBULA_SOURCE_FOG) {
+            changed.push_back(s);
+        }
+    }
+    second.sources = changed;
+    second.make(3u);
+    instances.arrive(first.list, 10u, forgotten);
+    instances.arrive(second.list, 11u, forgotten);
+    check(instances.at(3u, 10u) != instances.at(3u, 11u), "a list that wrote an instance keeps it apart from the one before");
+    check(instances.at(3u, 9u) == nullptr, "before its first write an instance has no values");
+
+    float a[kRows][4], b[kRows][4], mixed[kRows][4], today[kRows][4];
+    BlockValues va;
+    va.instance = instances.at(3u, 10u);
+    BlockValues vb;
+    vb.instance = instances.at(3u, 11u);
+    build_block(base, kSources, kRows, va, a);
+    build_block(base, kSources, kRows, vb, b);
+    float fa[kRows][4], fb[kRows][4];
+    Values sa = step1, sb = step2;
+    std::memset(sa.ambient, 0, sizeof(sa.ambient));
+    std::memset(sb.ambient, 0, sizeof(sb.ambient));
+    fill(sa, fa);
+    fill(sb, fb);
+    check(same_rows(a, fa, kRows) && same_rows(b, fb, kRows), "each step's block is that step's fill");
+    for (const float t : {0.0f, 0.25f, 0.5f, 0.875f, 1.0f}) {
+        mix_block(a, b, kRows, kCoordRows, 1u, t, mixed);
+        todays_mix(fa, fb, t, today);
+        // The rows that moved mix as today; the rows that held stay exact (today's mix gives them back unchanged too).
+        bool same = true;
+        for (std::uint32_t r = 0; r < kRows; ++r) {
+            same = same && std::memcmp(mixed[r], today[r], 16u) == 0;
+        }
+        check(same, "the mixed block is today's mix of the whole block");
+    }
+
+    // A matrix that held between the steps is the step's own, to the bit (today's mixed it with itself).
+    Values held = step2;
+    held.reg[1][0] = 0.6f;
+    TestList third;
+    third.sources = sources_of(held, 3u, third.rows, false);
+    std::vector<NebulaFrameSource> one;
+    for (const NebulaFrameSource& s : third.sources) {
+        if (s.source == NEBULA_SOURCE_REGISTER) {
+            one.push_back(s);
+        }
+    }
+    third.sources = one;
+    third.make(3u);
+    instances.arrive(third.list, 12u, forgotten);
+    BlockValues vc;
+    vc.instance = instances.at(3u, 12u);
+    float c[kRows][4];
+    build_block(base, kSources, kRows, vc, c);
+    mix_block(b, c, kRows, kCoordRows, 1u, 0.5f, mixed);
+    check(std::memcmp(mixed[10], c[10], 48u) == 0, "a matrix that held is exact");
+    check(mixed[0][0] == 0.3f + (0.6f - 0.3f) * 0.5f, "the register that moved is mixed");
+}
+
+void versions_and_forgetting() {
+    MaterialInstances instances;
+    std::vector<std::uint32_t> forgotten;
+    const Values v = values_a();
+    TestList first;
+    first.sources = sources_of(v, 5u, first.rows, true);
+    first.make(5u);
+    instances.arrive(first.list, 1u, forgotten);
+    Values w = v;
+    w.reg[1][1] = 0.0f;
+    TestList second;
+    second.sources = sources_of(w, 5u, second.rows, false);
+    second.sources.resize(1u);
+    second.make(5u);
+    instances.arrive(second.list, 2u, forgotten);
+    const InstanceValues* at1 = instances.at(5u, 1u);
+    const InstanceValues* at2 = instances.at(5u, 2u);
+    check(at1 != nullptr && at2 != nullptr && at1 != at2, "each list's values are kept apart");
+    check(at2->find(source_key(NEBULA_SOURCE_CONSTANT, 2u)) != nullptr, "a later list keeps what it did not write");
+    instances.keep_from(2u);
+    check(instances.at(5u, 1u) == nullptr && instances.at(5u, 2u) == at2, "values no held list reads go");
+
+    // A first write starts the instance over: what it no longer names is gone.
+    TestList again;
+    again.sources = sources_of(v, 5u, again.rows, true);
+    again.sources.resize(1u);
+    again.make(5u);
+    instances.arrive(again.list, 3u, forgotten);
+    check(instances.at(5u, 3u)->values.size() == 1u, "a first write starts its record over");
+
+    // An instance no list names for NEBULA_INSTANCE_FORGET_LISTS lists is forgotten.
+    TestList empty;
+    empty.make(NEBULA_NONE32);
+    for (std::uint32_t serial = 4u; serial < 4u + NEBULA_INSTANCE_FORGET_LISTS + 70u; ++serial) {
+        instances.arrive(empty.list, serial, forgotten);
+    }
+    check(instances.at(5u, 5000u) == nullptr && forgotten.size() == 1u && forgotten[0] == 5u, "an idle instance is forgotten");
+    // One named all along is kept.
+    TestList named;
+    named.sources = sources_of(v, 6u, named.rows, true);
+    named.make(6u);
+    instances.arrive(named.list, 2000u, forgotten);
+    TestList naming;
+    naming.make(6u);
+    for (std::uint32_t serial = 2001u; serial < 2001u + NEBULA_INSTANCE_FORGET_LISTS + 70u; ++serial) {
+        instances.arrive(naming.list, serial, forgotten);
+    }
+    check(instances.at(6u, 5000u) != nullptr, "an instance the lists name is kept");
+}
+
+}  // namespace
+
+int main() {
+    block_equals_fill_and_edits();
+    mix_equals_todays();
+    versions_and_forgetting();
+    if (failures != 0) {
+        std::printf("%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("material block: all checks passed\n");
+    return 0;
+}

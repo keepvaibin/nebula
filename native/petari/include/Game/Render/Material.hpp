@@ -108,6 +108,16 @@ public:
     void fillRows(const NebulaModelFormEntry& rForm, f32 (*pOut)[4]) const;
     // One row by its number.
     void fillRow(u32 row, f32* pOut) const;
+    // The value of the source CROW names (NEBULA_SOURCE_*, its index): `*pRows` rows (3 for a coordinate's matrix).
+    void fillSource(u32 source, u32 index, f32 (*pOut)[4], u32* pRows) const;
+
+    // A model's own copy (Model::ownMaterial): what it hands the renderer is its own from here.
+    void startCopy();
+    // Step 3's new path (FRAME-MODEL 2.11): a material written since its load has an instance, the render thread's record
+    // of its sources' values, made at its first write. Once a list: the sources that took another value since the last
+    // list it wrote (all of them at its first write, and after a long time unnamed) go into the list. The instance's id, or
+    // NEBULA_NONE32 for a material as it was loaded.
+    u32 instanceOf();
 
     const NebulaModelMatl* mFile;
     const NebulaModelGx* mGx;  // the console's fields, until E3 step 3's last landing
@@ -136,6 +146,13 @@ public:
         u32 mConstantsIndex;
         u32 mConstantsAmbient;  // MaterialAmbient::generation() when the frame's rows were filled
         u32 mConstantsFlags;    // the NEBULA_CONSTANTS_* path bits the frame's rows were written with
+        // Step 3's new path: the form's block (material_form_register) and this frame's record of it.
+        u32 mFormSlot;
+        u32 mNewFrame;
+        u32 mNewIndex;
+        u32 mNewInstance;
+        u32 mNewAmbient;
+        u32 mNewFlags;
         u32* mCoordRows;
         u32 mCoordRowCount;
         bool mAnalysed;
@@ -147,6 +164,25 @@ public:
     FormState* mForms;
     u32 mSourceHash;  // the model's name and its own, from frame to frame
     bool mFollowsView;
+    u32 mLoadStamp;  // mSources' stamp as init left it
+
+    // A source of the instance and the value last written into a list.
+    struct InstanceSource {
+        u8 mSource;  // NEBULA_SOURCE_*
+        u8 mRows;
+        u16 mReserved;
+        u32 mIndex;
+        f32 mSent[3][4];
+    };
+    struct Instance {
+        u32 mId;  // 0: none yet
+        u32 mSentStamp;
+        u32 mFrame;  // the list that last named it
+        bool mFresh;
+        u32 mSourceCount;
+        InstanceSource* mSources;  // every source the material's forms name that a write can change
+    };
+    Instance mInstance;
 };
 
 // The light environment's ambient colours (0-1 floats): a material with its own sets them, an actor's light after that,
@@ -245,6 +281,9 @@ private:
     void clear();
     s32 resolveForm();
     void applyEdits(const u32* pRows, u32 count, f32 (*pOut)[4]) const;
+    // The set-up's edits as the record's own sources (step 3's new path), in the frame's memory.
+    const NebulaFrameSource* ownSources(u32* pCount) const;
+    u32 newConstants(s32 formIndex, const NebulaModelFormEntry& rForm, u32 pathFlags);
     void drawFlat(Model* pModel, Mesh* pMesh);
     u32 constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm);
     u32 tableOf(s32 formIndex, const NebulaModelFormEntry& rForm);

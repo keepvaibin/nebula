@@ -46,9 +46,9 @@ namespace RenderPath {
 
     // Every group of every step, by Group. A landing changes one group's default.
     static const GroupInfo cGroups[Group_Count] = {
-        {Step_Material, "plain-unlit", Path_Old},
-        {Step_Material, "plain-lit", Path_Old},
-        {Step_Material, "alpha-tested", Path_Old},
+        {Step_Material, "plain-unlit", Path_New},
+        {Step_Material, "plain-lit", Path_New},
+        {Step_Material, "alpha-tested", Path_New},
         {Step_Material, "blended", Path_Old},
         {Step_Material, "water-indirect", Path_Old},
         {Step_Material, "billboard", Path_Old},

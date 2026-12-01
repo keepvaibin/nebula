@@ -57,9 +57,18 @@ constexpr bool state_stencil(std::uint32_t s) noexcept { return ((s >> 20u) & 3u
 constexpr bool state_color_write(std::uint32_t s) noexcept { return (s & NEBULA_STATE_COLOR_WRITE) != 0u; }
 
 
-// Two constants entries are one material when they are one entry or name one registered slot.
+// A record step 3's new path wrote whose rows take values over its registered block (FRAME-MODEL 2.11): an instance's,
+// the ambient pair's or its own.
+inline bool material_moves(const NebulaFrameConstants& c) noexcept {
+    return (c.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && c.rows == nullptr &&
+           (c.instance != NEBULA_NONE32 || c.ambient != NEBULA_NONE32 || c.source_count != 0u);
+}
+
+// Two constants entries are one material when they are one entry or name one registered slot as it is.
 inline bool same_material(const NebulaFrameList& list, std::uint32_t a, std::uint32_t b) noexcept {
-    return a == b || (list.constants[a].slot != NEBULA_NONE32 && list.constants[a].slot == list.constants[b].slot);
+    const NebulaFrameConstants& ca = list.constants[a];
+    const NebulaFrameConstants& cb = list.constants[b];
+    return a == b || (ca.slot != NEBULA_NONE32 && ca.slot == cb.slot && !material_moves(ca) && !material_moves(cb));
 }
 
 // What the walk's plans (render/core/walk_plan.h) read of the registries.
@@ -626,7 +635,8 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
 const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
     const NebulaFrameList& list = *walk_.now->list;
     const NebulaFrameConstants& constants = list.constants[index];
-    if (constants.slot != NEBULA_NONE32) {
+    const bool new_path = (constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr;
+    if (constants.slot != NEBULA_NONE32 && !new_path) {
         return registries_.slot(constants.slot);
     }
     core::StaticSlot& slot = walk_constants_[index];
@@ -634,6 +644,33 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
         return slot;
     }
     walk_constants_known_[index] = 1u;
+    if (new_path) {
+        // Step 3's new path (FRAME-MODEL 2.11): the registered block as it is, an instance's block written once while its
+        // values hold, or rows made for this walk.
+        const NebulaFrameConstants* before = walk_material_before(index);
+        if (before == nullptr && !material_moves(constants)) {
+            slot = registries_.slot(constants.slot);
+            return slot;
+        }
+        const bool held = constants.instance != NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u;
+        const core::InstanceValues* values = held ? material_instances_.at(constants.instance, walk_.now->serial) : nullptr;
+        const bool still = held && (before == nullptr ||
+                                    (before->instance == constants.instance && before->slot == constants.slot &&
+                                     before->ambient == NEBULA_NONE32 && before->source_count == 0u &&
+                                     material_instances_.at(before->instance, walk_.before->serial) == values));
+        if (still) {
+            const std::uint32_t version = values != nullptr ? values->serial : 0u;
+            if (const core::StaticSlot* kept = instance_blocks_.find(constants.instance, constants.slot, version)) {
+                slot = *kept;
+                return slot;
+            }
+            walk_material_settle(index);
+            slot = instance_blocks_.write(constants.instance, constants.slot, version, walk_material_rows(index), constants.vertex_rows,
+                                          constants.pixel_rows);
+            return slot;
+        }
+        ++material_ring_blocks_;
+    }
     UploadRing& ring = renderer_.constant_ring();
     const std::size_t vertex_bytes = std::size_t{constants.vertex_rows} * 16u;
     const std::size_t pixel_bytes = std::size_t{constants.pixel_rows} * 16u;
@@ -649,57 +686,108 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
     return slot;
 }
 
+// The record of the list before that entry `index` moves from at this walk's t, or null (none paired, another path or
+// shape, a cut). For step 3's new path, also null when both are their registered blocks as they are.
+const NebulaFrameConstants* RenderCore::walk_material_before(std::uint32_t index) const {
+    const NebulaFrameConstants& constants = walk_.now->list->constants[index];
+    if (!walk_.between || walk_.now->constants_before.empty() || walk_.now->constants_before[index] == NEBULA_NONE32 || walk_.now->cut) {
+        return nullptr;
+    }
+    const NebulaFrameConstants& candidate = walk_.before->list->constants[walk_.now->constants_before[index]];
+    // Rows of the step before mix in only when the same path wrote them (FRAME-MODEL 2.7.3: a group moved between two
+    // steps is drawn as listed, never mixed across the paths).
+    if (candidate.flags != constants.flags || candidate.vertex_rows != constants.vertex_rows || candidate.pixel_rows != constants.pixel_rows ||
+        candidate.coord_row_count != constants.coord_row_count ||
+        (constants.coord_row_count != 0u &&
+         std::memcmp(candidate.coord_rows, constants.coord_rows, constants.coord_row_count * sizeof(constants.coord_rows[0])) != 0)) {
+        return nullptr;
+    }
+    const bool new_path = (constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr;
+    if (!new_path) {
+        return candidate.slot == NEBULA_NONE32 ? &candidate : nullptr;
+    }
+    if (candidate.rows != nullptr || candidate.slot == NEBULA_NONE32 || (!material_moves(candidate) && !material_moves(constants))) {
+        return nullptr;
+    }
+    return &candidate;
+}
+
+// A new-path record's rows (FRAME-MODEL 2.11): its registered block with the values over it from `list`, as list `serial`
+// had them.
+void RenderCore::walk_material_build(const NebulaFrameList& list, std::uint32_t serial, const NebulaFrameConstants& constants,
+                                     float (*out)[4]) const {
+    const core::StaticSlot& base = registries_.slot(constants.slot);
+    core::BlockValues values;
+    values.instance = constants.instance != NEBULA_NONE32 ? material_instances_.at(constants.instance, serial) : nullptr;
+    values.ambient = constants.ambient != NEBULA_NONE32 && constants.ambient < list.ambient_count
+                         ? list.ambients + std::size_t{constants.ambient} * 2u
+                         : nullptr;
+    values.sources = constants.sources;
+    values.source_count = constants.source_count;
+    values.source_values = list.source_values;
+    values.source_value_count = list.source_value_count;
+    core::build_block(reinterpret_cast<const float (*)[4]>(base.cpu), base.sources, constants.vertex_rows + constants.pixel_rows, values, out);
+}
+
 namespace {
 constexpr std::uint32_t kWalkRowsAsListed = NEBULA_NONE32 - 1u;
 }
 
 // The list's own rows, or at t: once a walk, kept in walk_lerped_ for walk_same_material. The only place walk_lerped_
-// grows, so no pointer from walk_material_rows is held across it.
+// grows, so no pointer from walk_material_rows is held across it. Step 3's new path makes its rows here (FRAME-MODEL 2.11).
 void RenderCore::walk_material_settle(std::uint32_t index) {
     constexpr std::uint32_t kAsListed = kWalkRowsAsListed;
     const NebulaFrameConstants& constants = walk_.now->list->constants[index];
     std::uint32_t& at = walk_material_at_[index];
-    if (at == NEBULA_NONE32) {
-        at = kAsListed;
-        const NebulaFrameConstants* other = nullptr;
-        if (walk_.between && !walk_.now->constants_before.empty() && walk_.now->constants_before[index] != NEBULA_NONE32) {
-            const NebulaFrameConstants& candidate = walk_.before->list->constants[walk_.now->constants_before[index]];
-            // Rows of the step before mix in only when the same path wrote them (FRAME-MODEL 2.7.3: a group moved between
-            // two steps is drawn as listed, never mixed across the paths).
-            if (candidate.slot == NEBULA_NONE32 && candidate.flags == constants.flags && candidate.vertex_rows == constants.vertex_rows &&
-                candidate.pixel_rows == constants.pixel_rows && candidate.coord_row_count == constants.coord_row_count &&
-                (constants.coord_row_count == 0u || std::memcmp(candidate.coord_rows, constants.coord_rows,
-                    constants.coord_row_count * sizeof(constants.coord_rows[0])) == 0) && !walk_.now->cut) {
-                other = &candidate;
-            }
-        }
-        const std::size_t count = std::size_t{constants.vertex_rows} + constants.pixel_rows;
-        if (other != nullptr && count != 0u) {
-            const float t = walk_.time.t;
-            const std::size_t first = walk_lerped_.size();
+    if (at != NEBULA_NONE32) {
+        return;
+    }
+    const std::size_t count = std::size_t{constants.vertex_rows} + constants.pixel_rows;
+    const NebulaFrameConstants* other = walk_material_before(index);
+    if ((constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr) {
+        const std::size_t first = walk_lerped_.size();
+        walk_lerped_.resize(first + count * 4u * (other != nullptr ? 3u : 1u));
+        auto* out = reinterpret_cast<float (*)[4]>(walk_lerped_.data() + first);
+        if (other == nullptr) {
+            walk_material_build(*walk_.now->list, walk_.now->serial, constants, out);
+        } else {
+            auto* now = out + count;
+            auto* before = now + count;
+            walk_material_build(*walk_.now->list, walk_.now->serial, constants, now);
+            walk_material_build(*walk_.before->list, walk_.before->serial, *other, before);
+            core::mix_block(before, now, static_cast<std::uint32_t>(count), constants.coord_rows, constants.coord_row_count,
+                            walk_.time.t, out);
             walk_lerped_.resize(first + count * 4u);
-            float* out = walk_lerped_.data() + first;
-            const float* a = &other->rows[0][0];
-            const float* b = &constants.rows[0][0];
-            for (std::size_t i = 0; i < count * 4u; ++i) {
-                out[i] = std::isfinite(a[i]) && std::isfinite(b[i]) ? a[i] + (b[i] - a[i]) * t : b[i];
-            }
-            // Coordinate matrices move as matrices: scrolling unwraps, and a step shows the new cell.
-            for (std::uint32_t i = 0; i < constants.coord_row_count; ++i) {
-                const auto row = constants.coord_rows[i];
-                if (row + 3u > count) {
-                    continue;
-                }
-                const float* ma = &other->rows[row][0];
-                const float* mb = &constants.rows[row][0];
-                bool spatial = false;
-                for (unsigned component = 0; component < 12u; ++component) {
-                    spatial = spatial || ((component & 3u) != 3u && ma[component] != mb[component]);
-                }
-                tex_matrix_at(ma, mb, spatial, t, out + row * 4u);
-            }
-            at = static_cast<std::uint32_t>(first);
         }
+        at = static_cast<std::uint32_t>(first);
+        return;
+    }
+    at = kAsListed;
+    if (other != nullptr && count != 0u) {
+        const float t = walk_.time.t;
+        const std::size_t first = walk_lerped_.size();
+        walk_lerped_.resize(first + count * 4u);
+        float* out = walk_lerped_.data() + first;
+        const float* a = &other->rows[0][0];
+        const float* b = &constants.rows[0][0];
+        for (std::size_t i = 0; i < count * 4u; ++i) {
+            out[i] = std::isfinite(a[i]) && std::isfinite(b[i]) ? a[i] + (b[i] - a[i]) * t : b[i];
+        }
+        // Coordinate matrices move as matrices: scrolling unwraps, and a step shows the new cell.
+        for (std::uint32_t i = 0; i < constants.coord_row_count; ++i) {
+            const auto row = constants.coord_rows[i];
+            if (row + 3u > count) {
+                continue;
+            }
+            const float* ma = &other->rows[row][0];
+            const float* mb = &constants.rows[row][0];
+            bool spatial = false;
+            for (unsigned component = 0; component < 12u; ++component) {
+                spatial = spatial || ((component & 3u) != 3u && ma[component] != mb[component]);
+            }
+            tex_matrix_at(ma, mb, spatial, t, out + row * 4u);
+        }
+        at = static_cast<std::uint32_t>(first);
     }
 }
 
@@ -1624,12 +1712,20 @@ void RenderCore::report_draw_counts() {
     std::fprintf(stderr,
                  "[draw-counts] walks=%llu a walk: draw-passes=%.1f target-passes=%.1f items=%.1f culled=%.1f draws=%.1f "
                  "instances=%.1f tris-asked=%.0f tris-drawn=%.0f (asked/drawn: frame layers %.0f/%.0f, targets %.0f/%.0f) refined-draws=%.1f "
-                 "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f\n",
+                 "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f material-list-bytes=%.0f "
+                 "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu\n",
                  static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
-                 c.material_changes / w, c.texture_changes / w);
+                 c.material_changes / w, c.texture_changes / w,
+                 static_cast<double>(material_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
+                 static_cast<double>(material_ring_blocks_ - reported_ring_blocks_) / w,
+                 static_cast<unsigned long long>(instance_blocks_.writes() - reported_instance_writes_), material_instances_.count());
     draw_counts_ = DrawCounts{};
+    material_list_bytes_ = 0u;
+    material_lists_ = 0u;
+    reported_ring_blocks_ = material_ring_blocks_;
+    reported_instance_writes_ = instance_blocks_.writes();
 }
 
 void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target_channels) {
