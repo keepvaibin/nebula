@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Map/NearestPointBlocks.hpp"
 #include "Game/Map/WaterInfo.hpp"
 #include "Game/Map/WaterPoint.hpp"
 
@@ -59,14 +60,7 @@ public:
     OceanRingPipe* mOceanRingPipe;
     OceanRingBloomDrawer* mBloomDrawer;
 
-    // Center points by blocks of cSegBlock segments, each with a sphere holding them (P-240): null for a short ring.
-    struct SegBlock {
-        Vec3f mCenter;
-        f32 mRadius;
-    };
-    static const s32 cSegBlock = 16;
-    SegBlock* mSegBlocks;
-    s32 mSegBlockNum;
-    void initSegBlocks();
+    // The segments' center points by blocks, for the nearest (P-240): none for a short ring.
+    NearestPointBlocks mSegBlocks;
     s32 findNearestSeg(const Vec3f& rPos) const;
 };

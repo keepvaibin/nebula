@@ -3,7 +3,7 @@
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/System/LumaCore.hpp"
 
-LiveActorGroup::LiveActorGroup(const char* pName, int numMax) : NameObjGroup(pName, numMax), mDeadFrom(0), mDeadCheck(0) {
+LiveActorGroup::LiveActorGroup(const char* pName, int numMax) : NameObjGroup(pName, numMax), mDeadSearch() {
     lumacore::setClass(this, lumacore::kClassId< LiveActorGroup >);
 }
 
@@ -17,17 +17,8 @@ LiveActor* LiveActorGroup::getActor(int index) const {
 
 LiveActor* LiveActorGroup::getDeadActor() const {
 #if defined(NEBULA_PLAIN_MODULE)
-    s32 i = mDeadCheck == LiveActor::sDeathCount ? mDeadFrom : 0;
-    mDeadCheck = LiveActor::sDeathCount;
-    for (; i < getObjNum(); i++) {
-        if (MR::isDead(getActor(i))) {
-            mDeadFrom = i;
-            return getActor(i);
-        }
-    }
-
-    mDeadFrom = getObjNum();
-    return nullptr;
+    const s32 i = mDeadSearch.find(getObjNum(), LiveActor::sDeathCount, [this](s32 index) { return MR::isDead(getActor(index)); });
+    return i >= 0 ? getActor(i) : nullptr;
 #else
     for (s32 i = 0; i < getObjNum(); i++) {
         if (MR::isDead(getActor(i))) {

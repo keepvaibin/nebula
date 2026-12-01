@@ -1,4 +1,5 @@
 #include "Game/Util/JointUtil.hpp"
+#include "Game/Util/JointWalk.hpp"
 #include "Game/Util/ModelUtil.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/Model.hpp"
@@ -92,13 +93,10 @@ namespace MR {
         hideJoint(MR::getModel(pActor), pName);
     }
 
-    // The joint and every joint under it, each once (P-238): its children are mChild and that child's mYounger chain.
+    // The joint and every joint under it, each once (P-238).
     void hideJointAndChildren(Joint* pJoint) {
-        MR::hideJoint(pJoint);
-
-        for (Joint* pChild = pJoint->mChild; pChild != nullptr; pChild = pChild->mYounger) {
-            MR::hideJointAndChildren(pChild);
-        }
+        auto visit = [](Joint* pEach) { MR::hideJoint(pEach); };
+        MR::walkJointTree(pJoint, visit);
     }
 
     void hideJointAndChildren(Model* pModel, const char* pName) {
@@ -123,13 +121,10 @@ namespace MR {
         showJoint(MR::getModel(pActor), pName);
     }
 
-    // The joint and every joint under it, each once (P-238): its children are mChild and that child's mYounger chain.
+    // The joint and every joint under it, each once (P-238).
     void showJointAndChildren(Joint* pJoint) {
-        MR::showJoint(pJoint);
-
-        for (Joint* pChild = pJoint->mChild; pChild != nullptr; pChild = pChild->mYounger) {
-            MR::showJointAndChildren(pChild);
-        }
+        auto visit = [](Joint* pEach) { MR::showJoint(pEach); };
+        MR::walkJointTree(pJoint, visit);
     }
 
     void showJointAndChildren(Model* pModel, const char* pName) {
