@@ -86,7 +86,7 @@ float3 native_fog(float3 c, float4 pos, float4 fog, float4 fog_color) {
     case 7u: f = 1.0 - f; f = exp2(-8.0 * f * f); break;
     default: break;
     }
-    return program_fog_curve(c, fog_color.rgb, f, float4(fog.x, fog.y, ze, float(type)));
+    return program_fog_curve(c, fog_color.rgb, f);
 }
 
 #define NATIVE_LIT_MEMBERS

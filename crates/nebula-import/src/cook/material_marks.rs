@@ -29,11 +29,6 @@ fn swapped(v: [f32; 4], table: &[u8; 4]) -> [f32; 4] {
     [v[table[0] as usize & 3], v[table[1] as usize & 3], v[table[2] as usize & 3], v[table[3] as usize & 3]]
 }
 
-/// A register read as an operand: its low 8 bits (a value an unclamped stage left past 1 or below 0 wraps).
-fn low8(x: f32) -> f32 {
-    x - (x * 255.0 / 256.0).floor() * 256.0 / 255.0
-}
-
 /// The material's stages run once: `map(n)` is map n's sample, `raster(n)` colour channel n as the rasteriser hands it
 /// over. The generated programs' combiner (programs.rs `color_stage`, `alpha_stage`), without warps.
 pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8) -> [f32; 4]) -> [f32; 4] {
@@ -49,12 +44,10 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
         let ras = swapped(raster(s.channel), &m.swaps[s.raster_swap as usize & 3]);
         let k = constant_colour(m, s.color_constant);
         let ka = constant_alpha(m, s.alpha_constant);
-        let colour = |sel: u8, operand: bool| -> [f32; 3] {
-            let of = |r: usize| {
-                let v = [reg[r][0], reg[r][1], reg[r][2]];
-                if operand { v.map(low8) } else { v }
-            };
-            let alpha_of = |r: usize| [if operand { low8(reg[r][3]) } else { reg[r][3] }; 3];
+        // Registers read as they are, in float (programs.rs operand).
+        let colour = |sel: u8| -> [f32; 3] {
+            let of = |r: usize| [reg[r][0], reg[r][1], reg[r][2]];
+            let alpha_of = |r: usize| [reg[r][3]; 3];
             match sel & 15 {
                 0 => of(0),
                 1 => alpha_of(0),
@@ -74,12 +67,9 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
                 _ => [0.0; 3],
             }
         };
-        let alpha = |sel: u8, operand: bool| -> f32 {
+        let alpha = |sel: u8| -> f32 {
             match sel & 7 {
-                r @ 0..=3 => {
-                    let v = reg[r as usize][3];
-                    if operand { low8(v) } else { v }
-                }
+                r @ 0..=3 => reg[r as usize][3],
                 4 => t[3],
                 5 => ras[3],
                 6 => ka,
@@ -100,7 +90,7 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
             };
             if clamp != 0 { v.clamp(0.0, 1.0) } else { v }
         };
-        let (a, b, c, d) = (colour(s.color_in[0], true), colour(s.color_in[1], true), colour(s.color_in[2], true), colour(s.color_in[3], false));
+        let (a, b, c, d) = (colour(s.color_in[0]), colour(s.color_in[1]), colour(s.color_in[2]), colour(s.color_in[3]));
         let mut out = [0.0f32; 4];
         if s.color_op <= 1 {
             for i in 0..3 {
@@ -108,33 +98,33 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
                 out[i] = finish(if s.color_op == 1 { d[i] - mix } else { d[i] + mix }, s.color_bias, s.color_scale, s.color_clamp);
             }
         } else {
-            // Compare ops: on the red channel, on green and red, on all three, or on each channel.
-            let round = |x: f32| (x * 255.0).round();
-            let pack = |x: [f32; 3]| match s.color_op & !1 {
-                8 => round(x[0]),
-                10 => round(x[1]) * 256.0 + round(x[0]),
-                12 => round(x[0]) + round(x[1]) * 256.0 + round(x[2]) * 65536.0,
-                _ => 0.0,
+            // Compare ops in float: on the red channel, on green then red, on blue then green then red (the first the
+            // most significant), or on each channel (programs.rs color_stage).
+            let order: &[usize] = match s.color_op & !1 {
+                8 => &[0],
+                10 => &[1, 0],
+                12 => &[2, 1, 0],
+                _ => &[],
             };
+            let key = |x: [f32; 3]| order.iter().map(|&i| x[i]).collect::<Vec<f32>>();
             for i in 0..3 {
                 let passes = if s.color_op >= 14 {
-                    if s.color_op == 14 { round(a[i]) > round(b[i]) } else { round(a[i]) == round(b[i]) }
+                    if s.color_op == 14 { a[i] > b[i] } else { a[i] == b[i] }
                 } else if s.color_op % 2 == 0 {
-                    pack(a) > pack(b)
+                    key(a) > key(b)
                 } else {
-                    pack(a) == pack(b)
+                    key(a) == key(b)
                 };
                 let v = d[i] + if passes { c[i] } else { 0.0 };
                 out[i] = if s.color_clamp != 0 { v.clamp(0.0, 1.0) } else { v };
             }
         }
-        let (aa, ab, ac, ad) = (alpha(s.alpha_in[0], true), alpha(s.alpha_in[1], true), alpha(s.alpha_in[2], true), alpha(s.alpha_in[3], false));
+        let (aa, ab, ac, ad) = (alpha(s.alpha_in[0]), alpha(s.alpha_in[1]), alpha(s.alpha_in[2]), alpha(s.alpha_in[3]));
         out[3] = if s.alpha_op <= 1 {
             let mix = aa + (ab - aa) * ac;
             finish(if s.alpha_op == 1 { ad - mix } else { ad + mix }, s.alpha_bias, s.alpha_scale, s.alpha_clamp)
         } else {
-            let round = |x: f32| (x * 255.0).round();
-            let passes = if s.alpha_op % 2 == 0 { round(aa) > round(ab) } else { round(aa) == round(ab) };
+            let passes = if s.alpha_op % 2 == 0 { aa > ab } else { aa == ab };
             let v = ad + if passes { ac } else { 0.0 };
             if s.alpha_clamp != 0 { v.clamp(0.0, 1.0) } else { v }
         };

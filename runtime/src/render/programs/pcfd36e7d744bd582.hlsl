@@ -1,0 +1,51 @@
+#include "program.hlsli"
+cbuffer MaterialPixel : register(b2) {
+    float4 m[3];
+};
+#define NEBULA_MOTION_CURRENT_INDEX 2
+#define NEBULA_MOTION_PREVIOUS_INDEX 3
+struct Varyings {
+    float4 pos : SV_Position;
+    PER_SAMPLE float4 color : COLOR0;
+    PER_SAMPLE float3 uv0 : TEXCOORD0;
+    PER_SAMPLE float2 uv1 : TEXCOORD1;
+    VARYINGS_MOTION
+};
+NativeOut program_ps(Varyings i) {
+    const float4 tap0 = TEX(1).Sample(SAMP(1), i.uv1);
+    float4 prev = float4(1.0, 1.0, 1.0, 1.0);
+    float4 r0 = m[0];
+    float4 r1 = m[1];
+    float4 r2 = float4(0.0, 0.0, 0.0, 0.0);
+    {
+        const float4 t = TEX(0).Sample(SAMP(0), (i.uv0.xy / i.uv0.z)).rgba;
+        const float4 ras = i.color.rgba;
+        const float3 rc = saturate((r0.rgb + lerp(r1.rgb, t.rgb, ras.rgb)));
+        const float ra = saturate((ras.a * t.a));
+        prev.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(0, float4(rc, ra))
+    }
+    {
+        const float4 t = tap0.rgba;
+        const float3 rc = saturate((t.aaa * r1.aaa));
+        const float ra = saturate((prev.a));
+        r2.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(1, float4(rc, ra))
+    }
+    {
+        const float4 t = tap0.rgba;
+        const float ka = 1.0;
+        const float3 rc = saturate((r0.rgb + lerp(t.rgb, prev.rgb, r2.rgb)));
+        const float ra = saturate((prev.a));
+        prev.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(2, float4(rc, ra))
+    }
+    prev = float4(prev.rgb, prev.a);
+    if (!((prev.a >= m[2].x) && (prev.a <= m[2].y))) {
+        discard;
+    }
+    PROGRAM_RETURN(saturate(prev));
+}

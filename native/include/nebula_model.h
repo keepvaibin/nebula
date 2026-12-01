@@ -154,7 +154,7 @@ static const NebulaModelSectionUse kNebulaModelSections[] = {
     {NEBULA_MODEL_SECTION('M', 'E', 'S', 'H'), NEBULA_MODEL_VIEW_FIELD(meshes_at), NEBULA_MODEL_VIEW_FIELD(mesh_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(mesh_stride), 100u, 4u, 0u},
     {NEBULA_MODEL_SECTION('M', 'A', 'T', 'L'), NEBULA_MODEL_VIEW_FIELD(materials_at), NEBULA_MODEL_VIEW_FIELD(material_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(material_stride), 64u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'M', 'T'), NEBULA_MODEL_VIEW_FIELD(gx_at), NEBULA_MODEL_VIEW_FIELD(gx_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(gx_stride), 120u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('F', 'O', 'R', 'M'), NEBULA_MODEL_VIEW_FIELD(forms_at), NEBULA_MODEL_VIEW_FIELD(form_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(form_stride), 64u, 8u, 0u},
+    {NEBULA_MODEL_SECTION('F', 'O', 'R', 'M'), NEBULA_MODEL_VIEW_FIELD(forms_at), NEBULA_MODEL_VIEW_FIELD(form_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(form_stride), 80u, 8u, 0u},
     {NEBULA_MODEL_SECTION('S', 'L', 'O', 'T'), NEBULA_MODEL_VIEW_FIELD(slots_at), NEBULA_MODEL_VIEW_FIELD(slot_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(slot_stride), 8u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'T', 'G'), NEBULA_MODEL_VIEW_FIELD(coords_at), NEBULA_MODEL_VIEW_FIELD(coord_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_stride), 8u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'T', 'M'), NEBULA_MODEL_VIEW_FIELD(coord_matrices_at), NEBULA_MODEL_VIEW_FIELD(coord_matrix_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_matrix_stride), 104u, 4u, 0u},
@@ -424,6 +424,42 @@ enum {
     NEBULA_FORM_KIND_BLENDED = 2,      /* its material is translucent (NEBULA_MATL_TRANSLUCENT) */
 };
 
+/* NebulaModelFormEntry.alpha_mode: the form's alpha test (R3.9). One compare of alpha with alpha_cutoff, or the
+   program's own test of the material's two references. */
+enum {
+    NEBULA_FORM_ALPHA_NONE = 0,    /* every pixel is drawn */
+    NEBULA_FORM_ALPHA_GREATER = 1, /* drawn where alpha > alpha_cutoff */
+    NEBULA_FORM_ALPHA_GEQUAL = 2,  /* drawn where alpha >= alpha_cutoff */
+    NEBULA_FORM_ALPHA_LESS = 3,    /* drawn where alpha < alpha_cutoff */
+    NEBULA_FORM_ALPHA_LEQUAL = 4,  /* drawn where alpha <= alpha_cutoff */
+    NEBULA_FORM_ALPHA_PROGRAM = 5, /* a band, an equality or two references: the program tests */
+};
+
+/* NebulaModelFormEntry.coord_from: what a coordinate is made from (R3.9). */
+enum {
+    NEBULA_FORM_COORD_NONE = 0,
+    NEBULA_FORM_COORD_OBJECT_POSITION = 1,
+    NEBULA_FORM_COORD_OBJECT_NORMAL = 2,
+    NEBULA_FORM_COORD_WORLD_POSITION = 3,
+    NEBULA_FORM_COORD_WORLD_NORMAL = 4,
+    NEBULA_FORM_COORD_EYE_POSITION = 5,
+    NEBULA_FORM_COORD_EYE_NORMAL = 6,
+    NEBULA_FORM_COORD_TANGENT = 7,
+    NEBULA_FORM_COORD_BINORMAL = 8,
+    NEBULA_FORM_COORD_COLOR = 9,
+    NEBULA_FORM_COORD_UV0 = 16, /* + the mesh's coordinate set */
+};
+
+/* NebulaModelFormEntry.coord_kind: how a coordinate is made (R3.9). */
+enum {
+    NEBULA_FORM_COORD_KIND_NONE = 0,
+    NEBULA_FORM_COORD_KIND_UV = 1,          /* a mesh coordinate through a transform */
+    NEBULA_FORM_COORD_KIND_ENVIRONMENT = 2, /* from a normal: an environment map */
+    NEBULA_FORM_COORD_KIND_PROJECTION = 3,  /* a position projected (divided per pixel) */
+    NEBULA_FORM_COORD_KIND_PLANAR = 4,      /* a position through two rows, not divided */
+    NEBULA_FORM_COORD_KIND_COLOR = 5,       /* a vertex colour's red and green */
+};
+
 /* NebulaModelFormEntry.pass: an edit of the material the programs were written from. */
 enum {
     NEBULA_FORM_PASS_PLAYER_LIGHT = 1,
@@ -509,7 +545,13 @@ typedef struct NebulaModelFormEntry {
     uint8_t pass, reserved;
     /* Added at FORM's end with their first reader (FRAME-MODEL 2.9): */
     uint8_t kind;           /* NEBULA_FORM_KIND_*, decided at the cook (R3.2b) */
-    uint8_t reserved_end[7]; /* to the 8-byte alignment of the hashes */
+    /* What the form's program does, described (R3.9, P-303 and P-304): */
+    uint8_t alpha_mode;     /* NEBULA_FORM_ALPHA_* */
+    uint8_t base_slot;      /* the slot whose map the first stage reads as its colour; NEBULA_NONE8 none */
+    uint8_t glow_row;       /* the pixel row (of this form's) a stage adds as its colour; NEBULA_NONE8 none */
+    float alpha_cutoff;     /* with NEBULA_FORM_ALPHA_GREATER to _LEQUAL */
+    uint8_t coord_from[8];  /* each coordinate the material has: NEBULA_FORM_COORD_* */
+    uint8_t coord_kind[8];  /* NEBULA_FORM_COORD_KIND_* */
 } NebulaModelFormEntry;
 
 /* GXMT: the console's material fields, apart (flags NEBULA_MATERIAL_HAS_AMBIENT, _HAS_STAGE_COLORS, _HAS_INDIRECT,
@@ -643,7 +685,7 @@ static_assert(sizeof(NebulaModelHeader) == 28 * 4);
 static_assert(sizeof(NebulaModelJoint) == 96);
 static_assert(sizeof(NebulaModelMesh) == 100);
 static_assert(sizeof(NebulaModelMatl) == 64);
-static_assert(sizeof(NebulaModelFormEntry) == 64);
+static_assert(sizeof(NebulaModelFormEntry) == 80);
 static_assert(sizeof(NebulaModelGx) == 120);
 static_assert(sizeof(NebulaModelTexture) == 20);
 static_assert(sizeof(NebulaModelSampler) == 20);

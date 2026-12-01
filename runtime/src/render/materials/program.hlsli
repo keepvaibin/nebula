@@ -268,7 +268,7 @@ NativeOut native_out_of(float4 c) {
 
 // Fog at once (the same math as the fog step had in place).
 float3 program_fog(float3 c, float3 colour, float amount) { return lerp(c, colour, amount); }
-float3 program_fog_curve(float3 c, float3 colour, float amount, float4 curve) { return lerp(c, colour, amount); }
+float3 program_fog_curve(float3 c, float3 colour, float amount) { return lerp(c, colour, amount); }
 #define PROGRAM_LIGHT(c) (c)
 // A sea's colour: its pattern and ring, the scene behind under its tint, and the painted environment.
 float4 sea_colour(float3 pattern, float3 ring, float3 screen, float3 tint, float3 painted, float alpha) {

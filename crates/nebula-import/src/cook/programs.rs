@@ -37,7 +37,8 @@ const FRACTION_VALUE: [f32; 8] = [1.0, 223.0 / 255.0, 191.0 / 255.0, 159.0 / 255
 const BIAS: [&str; 3] = ["", " + 128.0 / 255.0", " - 128.0 / 255.0"];
 const SCALE: [&str; 4] = ["", " * 2.0", " * 4.0", " * 0.5"];
 const DEST: [&str; 4] = ["prev", "r0", "r1", "r2"];
-const COMPARE: [&str; 8] = ["false", "a8 < r8", "a8 == r8", "a8 <= r8", "a8 > r8", "a8 != r8", "a8 >= r8", "true"];
+/// The alpha test's compares of the pixel's alpha (`A`) with a reference (`R`), in float (P-303: no rounding to 255 steps).
+const COMPARE: [&str; 8] = ["false", "A < R", "A == R", "A <= R", "A > R", "A != R", "A >= R", "true"];
 const RGBA: [char; 4] = ['r', 'g', 'b', 'a'];
 
 /// Which program of a material. Everything else about it comes from the material.
@@ -130,10 +131,6 @@ impl Range {
     }
     fn saturate(self) -> Range {
         Range(self.0.clamp(0.0, 1.0), self.1.clamp(0.0, 1.0))
-    }
-    /// Its low 8 bits are itself: floor(x * 255 / 256) is 0 over the whole range.
-    fn stays(self) -> bool {
-        self.0 >= 0.0 && self.1 < 256.0 / 255.0
     }
 }
 
@@ -270,6 +267,96 @@ enum From {
     Color,
 }
 
+/// What a form's program does, for FORM (nebula_model.h NebulaModelFormEntry, R3.9): its alpha test as one compare with
+/// a float cutoff where it is one; the slot of the map the first stage reads as its colour; the constant row a stage adds
+/// as its colour (a glow); each coordinate's source and kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Description {
+    pub alpha_mode: u8,
+    pub alpha_cutoff: f32,
+    pub base_slot: u8,
+    pub glow: Option<u32>,
+    pub coord_from: [u8; 8],
+    pub coord_kind: [u8; 8],
+}
+
+/// NEBULA_FORM_ALPHA_*.
+pub const ALPHA_NONE: u8 = 0;
+pub const ALPHA_GREATER: u8 = 1;
+pub const ALPHA_GEQUAL: u8 = 2;
+pub const ALPHA_LESS: u8 = 3;
+pub const ALPHA_LEQUAL: u8 = 4;
+pub const ALPHA_PROGRAM: u8 = 5;
+/// NEBULA_FORM_COORD_KIND_*.
+pub const COORD_KIND_UV: u8 = 1;
+pub const COORD_KIND_ENVIRONMENT: u8 = 2;
+pub const COORD_KIND_PROJECTION: u8 = 3;
+pub const COORD_KIND_PLANAR: u8 = 4;
+pub const COORD_KIND_COLOR: u8 = 5;
+
+pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
+    let m = &with_pass(source, form.pass);
+    let (comp0, op, comp1) = (m.alpha_comp0, m.alpha_op & 3, m.alpha_comp1);
+    // The references the program reads (constant_rows ROW_ALPHA_REF): 0 under the player's opacity pass.
+    let refs = if form.pass & PASS_PLAYER_OPACITY != 0 { [0.0, 0.0] } else { [f32::from(m.alpha_ref0) / 255.0, f32::from(m.alpha_ref1) / 255.0] };
+    let one = match (op, comp0, comp1) {
+        (0, _, 7) => Some((comp0, refs[0])),
+        (0, 7, _) => Some((comp1, refs[1])),
+        (1, _, 0) => Some((comp0, refs[0])),
+        (1, 0, _) => Some((comp1, refs[1])),
+        _ => None,
+    };
+    let untested = (comp0 == 7 && comp1 == 7) || (op == 1 && (comp0 == 7 || comp1 == 7));
+    let (alpha_mode, alpha_cutoff) = match one {
+        _ if untested => (ALPHA_NONE, 0.0),
+        Some((7, _)) => (ALPHA_NONE, 0.0),
+        Some((4, r)) => (ALPHA_GREATER, r),
+        Some((6, r)) => (ALPHA_GEQUAL, r),
+        Some((1, r)) => (ALPHA_LESS, r),
+        Some((3, r)) => (ALPHA_LEQUAL, r),
+        _ => (ALPHA_PROGRAM, 0.0),
+    };
+    let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
+    let base_slot = if form.replace != 0 {
+        0xFF
+    } else {
+        stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)).map_or(0xFF, |s| s.map)
+    };
+    let glow = if form.replace != 0 {
+        None
+    } else {
+        stages.iter().find(|s| s.color_in[3] == 14 && (0x0C..=0x1F).contains(&s.color_constant)).map(|s| {
+            let n = if s.color_constant < 0x10 { s.color_constant - 0x0C } else { (s.color_constant - 0x10) % 4 };
+            ROW_CONSTANT + u32::from(n)
+        })
+    };
+    let (mut coord_from, mut coord_kind) = ([0u8; 8], [0u8; 8]);
+    for (c, coord) in m.coords.iter().enumerate().take(8) {
+        let (from, kind) = if form.normal_coord && c == 0 {
+            (2, COORD_KIND_ENVIRONMENT)
+        } else {
+            match coord_source(m, coord) {
+                Ok(From::Uv(n)) => (16 + n, COORD_KIND_UV),
+                Ok(From::Color) => (9, COORD_KIND_COLOR),
+                Ok(From::Tangent) => (7, COORD_KIND_PLANAR),
+                Ok(From::Binormal) => (8, COORD_KIND_PLANAR),
+                Ok(normal @ (From::ObjectNormal | From::WorldNormal | From::EyeNormal)) => {
+                    (match normal { From::ObjectNormal => 2, From::WorldNormal => 4, _ => 6 }, COORD_KIND_ENVIRONMENT)
+                }
+                Ok(position) => (
+                    match position { From::ObjectPosition => 1, From::WorldPosition => 3, _ => 5 },
+                    if is_projective(coord) { COORD_KIND_PROJECTION } else { COORD_KIND_PLANAR },
+                ),
+                // A kind no program draws (emboss): named as none, as generate refuses it where a stage reads it.
+                Err(_) => (0, 0),
+            }
+        };
+        coord_from[c] = from;
+        coord_kind[c] = kind;
+    }
+    Ok(Description { alpha_mode, alpha_cutoff, base_slot, glow, coord_from, coord_kind })
+}
+
 /// Modes whose matrix today carries the inverse view read world space instead; the game leaves that factor out.
 pub fn world_mode(mode: u8) -> bool {
     matches!(mode, 2 | 5 | 8 | 10 | 11)
@@ -303,8 +390,10 @@ fn coord_source(m: &MaterialIr, c: &CoordIr) -> Result<From> {
     })
 }
 
+/// A projection: a three-row coordinate of a position (P-304: a texture projected on the scene). A three-row coordinate
+/// of anything else has a third row of 0, 0, 1 and is not divided.
 fn is_projective(c: &CoordIr) -> bool {
-    c.kind == 0
+    c.kind == 0 && c.source == 0
 }
 
 struct Pixel<'a> {
@@ -393,7 +482,7 @@ impl Pixel<'_> {
     fn coord_value(&mut self, c: u8) -> String {
         let n = self.coords.at(c);
         if self.projective(c) {
-            format!("(i.uv{n}.z != 0.0 ? i.uv{n}.xy / i.uv{n}.z : i.uv{n}.xy)")
+            format!("(i.uv{n}.xy / i.uv{n}.z)")
         } else {
             format!("i.uv{n}")
         }
@@ -401,7 +490,8 @@ impl Pixel<'_> {
     /// The coordinate with which a texture is sampled, without a warp.
     fn sample_coord(&mut self, c: u8, map: u8, divide: Option<(u32, u32)>) -> String {
         let value = self.coord_value(c);
-        let part = divide.map_or(String::new(), |(s, t)| format!(" / float2({s}.0, {t}.0)"));
+        // A warp map's scale down; none at 1 by 1 (P-303: no constant left unfolded).
+        let part = divide.filter(|&d| d != (1, 1)).map_or(String::new(), |(s, t)| format!(" / float2({s}.0, {t}.0)"));
         if self.plain_coord(c) {
             return format!("{value}{part}");
         }
@@ -429,16 +519,12 @@ impl Pixel<'_> {
     }
 }
 
-/// A stage's input: a register through its low 8 bits unless its range keeps them; what it can hold after.
+/// A stage's input as it is, in float (P-303: a register is not wrapped to its low 8 bits); what it can hold.
 fn operand(name: &str, state: &[[Range; 2]; 4], k_range: Range) -> (String, Range) {
     let base = name.split('.').next().unwrap_or(name);
     let field = name.split('.').nth(1).unwrap_or("");
     if let Some(reg) = register_of(name) {
-        let range = if field.starts_with('a') { state[reg][1] } else { state[reg][0] };
-        if range.stays() {
-            return (name.to_string(), range);
-        }
-        return (format!("low8({name})"), Range(0.0, 256.0 / 255.0));
+        return (name.to_string(), if field.starts_with('a') { state[reg][1] } else { state[reg][0] });
     }
     let range = match base {
         "t" | "ras" => Range::UNIT,
@@ -525,7 +611,7 @@ fn alpha_stage(s: &StageIr, state: &[[Range; 2]; 4], k_range: Range) -> Result<(
         )
     } else if op == 14 || op == 15 {
         let cmp = if op == 14 { ">" } else { "==" };
-        (format!("{d} + (round({a} * 255.0) {cmp} round({b} * 255.0) ? {c} : 0.0)"), Range::UNKNOWN)
+        (format!("{d} + ({a} {cmp} {b} ? {c} : 0.0)"), Range::UNKNOWN)
     } else {
         bail!("alpha compare op {op} on colour channels");
     };
@@ -547,19 +633,38 @@ fn color_stage(s: &StageIr, state: &[[Range; 2]; 4], k_range: Range) -> Result<(
         )
     } else if op == 14 || op == 15 {
         let cmp = if op == 14 { ">" } else { "==" };
-        (format!("{d} + float3(round({a} * 255.0) {cmp} round({b} * 255.0)) * {c}"), Range::UNKNOWN)
+        (format!("{d} + float3({a} {cmp} {b}) * {c}"), Range::UNKNOWN)
     } else {
-        let pack = match op & !1 {
-            8 => "round(x.r * 255.0)",
-            10 => "round(x.g * 255.0) * 256.0 + round(x.r * 255.0)",
-            12 => "dot(round(x * 255.0), float3(1.0, 256.0, 65536.0))",
+        // One, two or three channels compared as one number, the last channel first (red, green then red, blue then
+        // green then red), in float: not rebuilt from 8-bit steps (P-303).
+        let channels: &[char] = match op & !1 {
+            8 => &['r'],
+            10 => &['g', 'r'],
+            12 => &['b', 'g', 'r'],
             _ => bail!("colour op {op}"),
         };
-        let cmp = if op % 2 == 0 { ">" } else { "==" };
-        let (pa, pb) = (pack.replace('x', &format!("({a})")), pack.replace('x', &format!("({b})")));
-        (format!("{d} + (({pa}) {cmp} ({pb}) ? {c} : float3(0.0, 0.0, 0.0))"), Range::UNKNOWN)
+        let test = if op % 2 == 0 { channel_greater(&format!("({a})"), &format!("({b})"), channels) } else { channel_equal(&format!("({a})"), &format!("({b})"), channels) };
+        (format!("{d} + ({test} ? {c} : float3(0.0, 0.0, 0.0))"), Range::UNKNOWN)
     };
     Ok(if s.color_clamp != 0 { (format!("saturate({expr})"), range.saturate()) } else { (expr, range) })
+}
+
+/// a greater than b, read as one number whose first channel is the most significant.
+fn channel_greater(a: &str, b: &str, channels: &[char]) -> String {
+    let (c, rest) = (channels[0], &channels[1..]);
+    if rest.is_empty() {
+        return format!("{a}.{c} > {b}.{c}");
+    }
+    format!("({a}.{c} > {b}.{c} || ({a}.{c} == {b}.{c} && {}))", channel_greater(a, b, rest))
+}
+
+fn channel_equal(a: &str, b: &str, channels: &[char]) -> String {
+    let fields: String = channels.iter().rev().collect();
+    if channels.len() == 1 {
+        format!("{a}.{fields} == {b}.{fields}")
+    } else {
+        format!("all({a}.{fields} == {b}.{fields})")
+    }
 }
 
 fn constant_range(sel: u8) -> Range {
@@ -585,9 +690,8 @@ fn fog_lines(fog_type: u8, rows: &mut Rows) -> Vec<String> {
         7 => format!("fog_rev_exp2({amount})"),
         _ => amount,
     };
-    // program.hlsli program_fog_curve: the colour fogged by its amount; the curve (start, end, the pixel's depth, the
-    // type) is given and not read.
-    vec![format!("    prev.rgb = program_fog_curve(prev.rgb, {color}.rgb, {curved}, float4({fog}.x, {fog}.y, {ze}, {fog_type}.0));")]
+    // program.hlsli program_fog_curve: the colour fogged by its amount.
+    vec![format!("    prev.rgb = program_fog_curve(prev.rgb, {color}.rgb, {curved});")]
 }
 
 fn replace_lines(p: &mut Pixel, fog_type: u8) -> Result<()> {
@@ -705,7 +809,6 @@ fn stage_lines(p: &mut Pixel, registers: &Registers) -> Result<bool> {
                 warp_stages.insert(s.warp[0]);
             }
         }
-        p.lines.push("    float2 tevcoord = float2(0.0, 0.0);".into());
         for &n in &warp_stages {
             let Some(order) = p.m.warp_orders.get(n as usize).copied() else {
                 bail!("a stage warps from order {n}, past the material's");
@@ -713,7 +816,8 @@ fn stage_lines(p: &mut Pixel, registers: &Registers) -> Result<bool> {
             let (coord, imap, scale_s, scale_t) = (order[0], order[1], order[2], order[3]);
             let c = p.sample_coord(coord, imap, Some((1u32 << scale_s, 1u32 << scale_t)));
             let sampled = p.sample(imap, &c);
-            p.lines.push(format!("    const float3 ind{n} = round({sampled}.abg * 255.0);"));
+            // The warp map's three offsets on the 0-255 scale, in float (P-304: not rounded to 8-bit integers).
+            p.lines.push(format!("    const float3 warp{n} = {sampled}.abg * 255.0;"));
         }
     }
     for (number, s) in stages.iter().enumerate() {
@@ -729,45 +833,42 @@ fn stage_lines(p: &mut Pixel, registers: &Registers) -> Result<bool> {
             let (c, map) = (s.coord, s.map);
             let mut coord = String::new();
             if warp_used && Pixel::uses_warp(s) {
+                // The warp in UV units, in float (P-304): the map's offsets less their bias, through the warp's matrix
+                // rows over the sampled map's size, added once to the coordinate. The console's other forms (offsets
+                // of 3 to 5 bits for bump maps, a wrapped coordinate, a warp added to the previous stage's) are drawn
+                // by no material of the game and are refused by name.
                 let w = &s.warp;
                 let (ind_stage, fmt, bias, matrix, wrap_s, wrap_t, add_prev, ind_alpha) = (w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[8]);
                 if ind_alpha != 0 {
                     bail!("bump alpha");
                 }
-                let value = p.coord_value(c);
-                let scale = p.rows.at(ROW_SCALE + c as u32);
-                p.lines.push(format!("        float2 texel = {value} * {scale}.xy;"));
-                for (axis, wrap) in [("x", wrap_s), ("y", wrap_t)] {
-                    if wrap == 6 {
-                        p.lines.push(format!("        texel.{axis} = 0.0;"));
-                    } else if wrap != 0 {
-                        let size = 256u32 >> (wrap - 1);
-                        p.lines.push(format!("        texel.{axis} = texel.{axis} - {size}.0 * floor(texel.{axis} / {size}.0);"));
-                    }
+                if fmt != 0 {
+                    bail!("a warp of {}-bit offsets (a bump map)", [8, 5, 4, 3][fmt as usize & 3]);
                 }
-                let shift = [0u32, 3, 4, 5][fmt as usize & 3];
-                let add = if fmt == 0 { -128 } else { 1 };
-                p.lines.push(format!("        float3 sv = floor(ind{ind_stage} / {}.0);", 1u32 << shift));
-                for (b, comp) in ["x", "y", "z"].iter().enumerate() {
-                    if bias & (1 << b) != 0 {
-                        p.lines.push(format!("        sv.{comp} += {add}.0;"));
-                    }
+                if wrap_s != 0 || wrap_t != 0 {
+                    bail!("a warp over a wrapped coordinate");
                 }
-                match matrix {
+                if add_prev != 0 {
+                    bail!("a warp added to the previous stage's coordinate");
+                }
+                let base = p.sample_coord(c, map, None);
+                let less = |k: u8| if bias & (1 << k) != 0 { "128.0" } else { "0.0" };
+                p.lines.push(format!("        const float3 sv = warp{ind_stage} - float3({}, {}, {});", less(0), less(1), less(2)));
+                let size = p.rows.at(ROW_SCALE + map as u32);
+                let off = match matrix {
                     1..=3 => {
                         let m = matrix as u32 - 1;
                         let r0 = p.rows.at(ROW_WARP + 2 * m);
                         let r1 = p.rows.at(ROW_WARP + 2 * m + 1);
-                        p.lines.push(format!("        const float2 off = float2(dot({r0}.xyz, sv), dot({r1}.xyz, sv));"));
+                        format!("float2(dot({r0}.xyz, sv), dot({r1}.xyz, sv)) / {size}.zw")
                     }
-                    5..=7 => p.lines.push("        const float2 off = texel * sv.x / 256.0;".into()),
-                    9..=11 => p.lines.push("        const float2 off = texel * sv.y / 256.0;".into()),
-                    _ => p.lines.push("        const float2 off = float2(0.0, 0.0);".into()),
-                }
-                let previous = if add_prev != 0 { "tevcoord + " } else { "" };
-                p.lines.push(format!("        tevcoord = {previous}texel + off;"));
-                let size = p.rows.at(ROW_SCALE + map as u32);
-                coord = format!("tevcoord / {size}.zw");
+                    5..=7 => "base * (sv.x / 256.0)".to_string(),
+                    9..=11 => "base * (sv.y / 256.0)".to_string(),
+                    _ => "float2(0.0, 0.0)".to_string(),
+                };
+                p.lines.push(format!("        const float2 base = {base};"));
+                p.lines.push(format!("        const float2 warped = base + {off};"));
+                coord = "warped".to_string();
             }
             if coord.is_empty() {
                 coord = p.sample_coord(c, map, None);
@@ -811,27 +912,24 @@ fn stage_lines(p: &mut Pixel, registers: &Registers) -> Result<bool> {
         state[s.color_out as usize & 3][0] = color_range;
         state[s.alpha_out as usize & 3][1] = alpha_range;
     }
-    // What round(prev.a * 255) can be: prev.a is the last stage's alpha, through its low 8 bits unless its range keeps them.
-    let mut tested_range = (0u32, 256u32);
+    // What prev.a can be, on the 0-255 scale of the material's references: the last stage's alpha where its range is
+    // known to stay in 0 to 1; else unknown, and no test is left out.
+    let mut tested_range = None;
     match last {
         Some(s) => {
             let (c, a) = (s.color_out as usize & 3, s.alpha_out as usize & 3);
-            let value = format!("float4({}.rgb, {}.a)", DEST[c], DEST[a]);
-            if state[c][0].stays() && state[a][1].stays() {
-                p.lines.push(format!("    prev = {value};"));
-            } else {
-                p.lines.push(format!("    prev = low8({value});"));
-            }
-            if state[a][1].stays() {
-                tested_range = ((state[a][1].0 * 255.0).floor() as u32, (state[a][1].1 * 255.0).ceil() as u32);
+            p.lines.push(format!("    prev = float4({}.rgb, {}.a);", DEST[c], DEST[a]));
+            let range = state[a][1];
+            if range.0 >= 0.0 && range.1 <= 1.0 {
+                tested_range = Some(((range.0 * 255.0).floor() as u32, (range.1 * 255.0).ceil() as u32));
             }
         }
-        None => tested_range = (255, 255),
+        None => tested_range = Some((255, 255)),
     }
     // A glTF material's light after its last stage, when no glow follows it (MaterialIr pbr).
     let lines = std::mem::take(&mut p.pbr_lines);
     p.lines.extend(lines);
-    let always = registers.alpha_refs && alpha_test_passes(p.m, tested_range);
+    let always = registers.alpha_refs && tested_range.is_some_and(|range| alpha_test_passes(p.m, range));
     Ok(alpha_test_lines(p, always))
 }
 
@@ -851,9 +949,8 @@ fn alpha_test_lines(p: &mut Pixel, always: bool) -> bool {
         }
         let logic = ["&&", "||", "!=", "=="][op as usize & 3];
         let refs = p.rows.at(ROW_ALPHA_REF);
-        let c0 = COMPARE[comp0 as usize & 7].replace("r8", &format!("round({refs}.x * 255.0)"));
-        let c1 = COMPARE[comp1 as usize & 7].replace("r8", &format!("round({refs}.y * 255.0)"));
-        p.lines.push("    const float a8 = round(prev.a * 255.0);".into());
+        let c0 = COMPARE[comp0 as usize & 7].replace('A', "prev.a").replace('R', &format!("{refs}.x"));
+        let c1 = COMPARE[comp1 as usize & 7].replace('A', "prev.a").replace('R', &format!("{refs}.y"));
         p.lines.push(format!("    if (!(({c0}) {logic} ({c1}))) {{"));
         p.lines.push("        discard;".into());
         p.lines.push("    }".into());
@@ -1012,7 +1109,7 @@ fn shared_taps(lines: &mut [String]) -> Vec<String> {
 
 /// `TEX(n).Sample(SAMP(n), c)` at the start of `text` with c made of what no stage writes: a varying (`i.uvK`), the
 /// material's rows (`m[K]` and their fields), constants, and arithmetic (P-303: one texture sampled again at the same
-/// coordinate by each stage that reads it). A coordinate that reads what a stage makes (`tevcoord`, a register, a
+/// coordinate by each stage that reads it). A coordinate that reads what a stage makes (`warped`, a register, a
 /// texel) is not one. The whole expression.
 fn plain_sample(text: &str) -> Option<String> {
     let rest = text.strip_prefix("TEX(")?;
@@ -1526,7 +1623,6 @@ pub fn generate(source: &MaterialIr, form: Form, skinned: bool, registers: &Regi
         if projective {
             let (ra, rb, rd) = (v_rows.at(a), v_rows.at(b), v_rows.at(d));
             body.push(format!("        float3 res = float3(dot(c, {ra}), dot(c, {rb}), dot(c, {rd}));"));
-            body.push("        if (res.z == 0.0) res.xy = clamp(res.xy * 0.5, -1.0, 1.0);".into());
             body.push(format!("        o.uv{k} = res;"));
         } else {
             let (ra, rb) = (v_rows.at(a), v_rows.at(b));
@@ -2129,10 +2225,10 @@ mod tests {
         let mut lines: Vec<String> = [
             "    const float4 t = TEX(1).Sample(SAMP(1), i.uv1).rgba;",
             "    const float4 t = TEX(1).Sample(SAMP(1), i.uv1 / float2(2.0, 1.0)).rgba;",
-            "    const float4 t = TEX(2).Sample(SAMP(2), tevcoord / m[2].zw).rgba;",
+            "    const float4 t = TEX(2).Sample(SAMP(2), warped).rgba;",
             "    const float4 t = TEX(1).Sample(SAMP(1), i.uv12).rgba;",
             "    const float4 t = TEX(1).Sample(SAMP(1), i.uv1).rgba;",
-            "    const float4 t = TEX(2).Sample(SAMP(2), tevcoord / m[2].zw).rgba;",
+            "    const float4 t = TEX(2).Sample(SAMP(2), warped).rgba;",
             "    const float4 t = TEX(1).Sample(SAMP(1), (i.uv1 * m[3].xy) / m[4].zw).rgba;",
         ]
         .iter()
@@ -2175,6 +2271,38 @@ mod tests {
                 assert!(set.contains(hash.as_str()), "material {i} form {form:?}: text {hash} is not in the program set");
             }
         }
+    }
+
+    #[test]
+    fn a_form_describes_its_alpha_test_and_its_coordinates() {
+        let mut m = tested(6, 0, 7, 128, 0);
+        m.coords = vec![
+            CoordIr { kind: 1, source: 4, matrix: NONE },
+            CoordIr { kind: 1, source: 1, matrix: NONE },
+            CoordIr { kind: 0, source: 0, matrix: NONE },
+            CoordIr { kind: 1, source: 0, matrix: NONE },
+            CoordIr { kind: 0, source: 5, matrix: NONE },
+        ];
+        let d = describe(&m, Form::default()).unwrap();
+        assert_eq!((d.alpha_mode, d.alpha_cutoff), (ALPHA_GEQUAL, 128.0 / 255.0));
+        // A mesh set through a transform; a normal (an environment); a position divided (a projection) and through
+        // two rows (planar); a three-row coordinate of a mesh set is not a projection.
+        assert_eq!(&d.coord_from[..6], &[16, 2, 1, 1, 17, 0]);
+        assert_eq!(&d.coord_kind[..6], &[COORD_KIND_UV, COORD_KIND_ENVIRONMENT, COORD_KIND_PROJECTION, COORD_KIND_PLANAR, COORD_KIND_UV, 0]);
+        // The normal-coordinate form's coordinate 0 is the normal.
+        let d = describe(&m, Form { normal_coord: true, ..Form::default() }).unwrap();
+        assert_eq!((d.coord_from[0], d.coord_kind[0]), (2, COORD_KIND_ENVIRONMENT));
+        // Each single compare by its name; the other reference left out by "and always" or "or never".
+        assert_eq!(describe(&tested(4, 0, 7, 10, 0), Form::default()).unwrap().alpha_mode, ALPHA_GREATER);
+        assert_eq!(describe(&tested(7, 0, 1, 0, 200), Form::default()).unwrap().alpha_cutoff, 200.0 / 255.0);
+        assert_eq!(describe(&tested(3, 1, 0, 9, 0), Form::default()).unwrap().alpha_mode, ALPHA_LEQUAL);
+        // A band of two references, an equality, a test that never draws: the program tests.
+        assert_eq!(describe(&tested(4, 0, 1, 10, 200), Form::default()).unwrap().alpha_mode, ALPHA_PROGRAM);
+        assert_eq!(describe(&tested(2, 0, 7, 10, 0), Form::default()).unwrap().alpha_mode, ALPHA_PROGRAM);
+        assert_eq!(describe(&tested(0, 0, 7, 0, 0), Form::default()).unwrap().alpha_mode, ALPHA_PROGRAM);
+        // Untested: both always, or "or" with an always.
+        assert_eq!(describe(&tested(7, 0, 7, 0, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
+        assert_eq!(describe(&tested(4, 1, 7, 10, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
     }
 
     #[test]

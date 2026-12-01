@@ -22,7 +22,7 @@ pub const MESH_COORD_BYTES: usize = 4;
 pub const MATL_BYTES: usize = 64;
 pub const GX_BYTES: usize = 120;
 pub const SLOT_BYTES: usize = 8;
-pub const FORM_BYTES: usize = 64;
+pub const FORM_BYTES: usize = 80;
 pub const TEXTURE_BYTES: usize = 20;
 pub const SAMPLER_BYTES: usize = 20;
 pub const COORD_MATRIX_BYTES: usize = 104;
@@ -734,8 +734,13 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             }
             let flags = u8::from(form.normal_coord) | u8::from(form.lit) << 1 | u8::from(t.alpha_test) << 2 | u8::from(form.fog_linear) << 3;
             form_entries.0.extend_from_slice(&[form.replace, flags, form.pass, 0]);
-            // Added at FORM's end (FRAME-MODEL 2.9): the kind, then zeros to the hashes' 8-byte alignment.
-            form_entries.0.extend_from_slice(&[form_kind(translucent, t.alpha_test), 0, 0, 0, 0, 0, 0, 0]);
+            // Added at FORM's end (FRAME-MODEL 2.9): the kind; the program described (R3.9).
+            let d = programs::describe(m, *form)?;
+            let glow = d.glow.and_then(|row| t.pixel_rows.iter().position(|&r| r == row)).map_or(0xFF, |n| n as u8);
+            form_entries.0.extend_from_slice(&[form_kind(translucent, t.alpha_test), d.alpha_mode, d.base_slot, glow]);
+            form_entries.0.extend_from_slice(&d.alpha_cutoff.to_le_bytes());
+            form_entries.0.extend_from_slice(&d.coord_from);
+            form_entries.0.extend_from_slice(&d.coord_kind);
         }
         // MATL.
         matl_names.push((matl.0.len(), m.name.clone()));

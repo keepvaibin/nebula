@@ -120,7 +120,14 @@ fn a_cooked_models_kinds_follow_the_rule_and_a_planted_wrong_kind_is_refused() {
             other => panic!("a material the document does not have: {other}"),
         };
         assert_eq!(kind, wanted, "form {i} of {}", names[material]);
-        assert_eq!(&bytes[at + 1..at + 8], &[0u8; 7]);
+        // R3.9's description after the kind: a masked form's test is "alpha at least its cutoff" (the document's 0.5,
+        // as the material's reference 127), an unmasked form's none. The document's materials have no map and no
+        // coordinate.
+        let (mode, cutoff) = (bytes[at + 1], f32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()));
+        let masked = kind == FORM_KIND_ALPHA_TESTED;
+        assert_eq!((mode, cutoff), if masked { (programs::ALPHA_GEQUAL, 127.0 / 255.0) } else { (programs::ALPHA_NONE, 0.0) });
+        assert_eq!((bytes[at + 2], bytes[at + 3]), (0xFF, 0xFF));
+        assert_eq!(&bytes[at + 8..at + 24], &[0u8; 16]);
         seen[kind as usize] += 1;
     }
     assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
