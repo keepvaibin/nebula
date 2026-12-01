@@ -153,8 +153,8 @@ order	step	package	title	package_needs	card_file	state	commit
 152	G7.5	G7	Landing 5a: P-237's last parts, the shared helpers bounded and checked	S0.1	05-NATIVE-LANE-G.md	landed	1d5e43ba4
 153	G7.5b	G7	Landing 5b: the message API on runs; version 1 and the in-text format deleted	S0.1	05-NATIVE-LANE-G.md	landed	8a4cedcdb
 154	G8.1a	G8	The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items)	S0.1	05-NATIVE-LANE-G.md	landed	7356f8e3f
-155	G8.1b	G8	The save as named, sized records with a version; Nebula.sav version 4 converted once (P-232, P-205's records)	S0.1	05-NATIVE-LANE-G.md	open	
-156	G8.1c	G8	Console saves only through the importer; GameData.bin converted once and kept (P-205)	S0.1	05-NATIVE-LANE-G.md	open	
+155	G8.1b	G8	The save as named, sized records with a version; Nebula.sav version 4 converted once (P-232, P-205's records)	S0.1	05-NATIVE-LANE-G.md	landed	799a765f4
+156	G8.1c	G8	Console saves only through the importer; GameData.bin converted once and kept (P-205)	S0.1	05-NATIVE-LANE-G.md	landed	9d9f775ff
 157	G8.2	G8	Bounded waits on the game thread (P-272, P-235)	S0.1,G2a	05-NATIVE-LANE-G.md	open	
 158	G8.3	G8	Table fields by index, a resource's size by its handle (P-189, P-233)	S0.1	05-NATIVE-LANE-G.md	open	
 159	G8.4	G8	Limits that grow, names without 16-bit hashes (P-192, P-148, P-204)	S0.1	05-NATIVE-LANE-G.md	open	
