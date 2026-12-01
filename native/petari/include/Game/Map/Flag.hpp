@@ -31,7 +31,7 @@ public:
     void updateFlag();
     SiteMaterial loadMaterial() const;
     // Vertex `index`'s colour and texture coordinate (its mColors and mTexST entries) for the draw being sent.
-    VertexPCT vertexOf(const Vec3f& rPos, u8 index) const;
+    VertexPCT vertexOf(const Vec3f& rPos, u32 index) const;
 
     s32 getNumPointsU() const {
         return mNumPointsU;
@@ -80,4 +80,6 @@ public:
     f32 mAlphaDistanceFar;
     s32 mSeStep;
     bool mDisableSound;
+    // The cloth's and the stick's strips (R4.2), handed again only when the flag moves.
+    mutable SiteStateMesh< VertexPCT > mStrips;
 };

@@ -5,6 +5,7 @@
 #include <nebula_geometry.hpp>
 
 class ActorCameraInfo;
+class BandStrips;
 class GameTexture;
 class SledRopePoint;
 class SwingRopePoint;
@@ -50,8 +51,8 @@ public:
     void updateHangLowerPoints();
     void updateHangLowerPointPos(s32);
 
-    void drawStop(TypedDraw& rDraw) const;
-    void drawFree(TypedDraw& rDraw) const;
+    void drawStop(BandStrips& rBands) const;
+    void drawFree(BandStrips& rBands) const;
 
     const Vec3f& getBasePos() const {
         return mBasePos;
@@ -74,6 +75,8 @@ public:
     Vec3f mFootPos;
     Vec3f mShadowDropPos;
     s32 mPrevSoundLvl;
+    // Its strips' band records (R4.2), handed again only when the rope moves.
+    mutable SiteStateMesh< VertexBand > mBand;
 };
 
 class SwingRopeGroup : public NameObj {

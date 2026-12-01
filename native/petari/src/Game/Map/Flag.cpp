@@ -1,6 +1,7 @@
 #include <nebula_game_api.h>
 #include "Game/Map/Flag.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Ride/SwingRopePoint.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -385,13 +386,16 @@ void Flag::draw() const {
     const SiteMaterial material = loadMaterial();
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
-    u8 indexA = 0;
-    u8 indexB = mNumPointsU + 1;
+    KeptStrips< VertexPCT > strips(site, mStrips);
+
+    // Indices into mColors and mTexST: as wide as the cloth's (mNumPointsU + 1) * mNumPointsV entries.
+    u32 indexA = 0;
+    u32 indexB = mNumPointsU + 1;
     for (s32 idxV = 0; idxV < mNumPointsV - 1; idxV++) {
         const Vec3f& posA = mFixPoints[idxV + 0].mPos;
         const Vec3f& posB = mFixPoints[idxV + 1].mPos;
         // Each vertex's colour and texture coordinate are its entries of mColors and mTexST.
-        VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, (mNumPointsU + 1) * 2);
+        VertexPCT* vtx = strips.strip((mNumPointsU + 1) * 2);
         {
             *vtx++ = vertexOf(posB, indexB);
             *vtx++ = vertexOf(posA, indexA);
@@ -414,7 +418,7 @@ void Flag::draw() const {
         const Vec2f stickCoords[] = {{1.0f, 0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f}, {1.0f, 0.0f}};
 
         // The stick's colours are ::sStickColors' entries, its texture coordinate mTexST's first.
-        VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 8);
+        VertexPCT* vtx = strips.strip(8);
 
         f32 length = mStickLength + mPointIntervalV * (mNumPointsV - 1);
         for (s32 idx = 0; idx < 4; idx++) {
@@ -433,9 +437,11 @@ void Flag::draw() const {
             *vtx++ = {posB.x, posB.y, posB.z, Rgba8(::sStickColors[idx].r, ::sStickColors[idx].g, ::sStickColors[idx].b, ::sStickColors[idx].a), mTexST[0], mTexST[1]};
         }
     }
+
+    strips.finish();
 }
 
-VertexPCT Flag::vertexOf(const Vec3f& rPos, u8 index) const {
+VertexPCT Flag::vertexOf(const Vec3f& rPos, u32 index) const {
     return VertexPCT{rPos.x, rPos.y, rPos.z, Rgba8(mColors[index]), mTexST[2 * index], mTexST[2 * index + 1]};
 }
 

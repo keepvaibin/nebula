@@ -1,5 +1,6 @@
 #include "Game/Ride/Trapeze.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
@@ -121,6 +122,7 @@ void Trapeze::draw() const {
     }
 
     TypedDraw site(MR::getSceneObj< TrapezeRopeDrawInit >(SceneObj_TrapezeRopeDrawInit)->mMaterial, nullptr, TypedDraw::cGameCamera);
+    BandStrips bands(site, mBand);
 
     Vec3f left = mSide * -(::sStickLength / 2.0f);
     Vec3f right = mSide * (::sStickLength / 2.0f);
@@ -142,22 +144,23 @@ void Trapeze::draw() const {
     enum { Rope_WholeLeft, Rope_WholeRight, Rope_HeldLeft, Rope_HeldRight, Rope_SwingLeft, Rope_SwingRight, cStripsPerRope = 3 };
     if (mRider != nullptr) {
         site.setPart(Rope_HeldLeft * cStripsPerRope);
-        drawRope(site, left, grabLeft, mHangPoint->mSide, mHangPoint->mFront, 0.0f, mGrabCoord * ::sTexRate);
+        drawRope(bands, left, grabLeft, mHangPoint->mSide, mHangPoint->mFront, 0.0f, mGrabCoord * ::sTexRate);
         site.setPart(Rope_HeldRight * cStripsPerRope);
-        drawRope(site, right, grabRight, mHangPoint->mSide, mHangPoint->mFront, 0.0f, mGrabCoord * ::sTexRate);
+        drawRope(bands, right, grabRight, mHangPoint->mSide, mHangPoint->mFront, 0.0f, mGrabCoord * ::sTexRate);
 
         if (mGrabCoord < mRopeLength) {
             site.setPart(Rope_SwingLeft * cStripsPerRope);
-            drawRope(site, grabLeft, swingLeft, mStickPoint->mSide, mStickPoint->mFront, mGrabCoord * ::sTexRate, mRopeLength * ::sTexRate);
+            drawRope(bands, grabLeft, swingLeft, mStickPoint->mSide, mStickPoint->mFront, mGrabCoord * ::sTexRate, mRopeLength * ::sTexRate);
             site.setPart(Rope_SwingRight * cStripsPerRope);
-            drawRope(site, grabRight, swingRight, mStickPoint->mSide, mStickPoint->mFront, mGrabCoord * ::sTexRate, mRopeLength * ::sTexRate);
+            drawRope(bands, grabRight, swingRight, mStickPoint->mSide, mStickPoint->mFront, mGrabCoord * ::sTexRate, mRopeLength * ::sTexRate);
         }
     } else {
         site.setPart(Rope_WholeLeft * cStripsPerRope);
-        drawRope(site, left, swingLeft, mStickPoint->mSide, mStickPoint->mFront, 0.0f, mRopeLength * ::sTexRate);
+        drawRope(bands, left, swingLeft, mStickPoint->mSide, mStickPoint->mFront, 0.0f, mRopeLength * ::sTexRate);
         site.setPart(Rope_WholeRight * cStripsPerRope);
-        drawRope(site, right, swingRight, mStickPoint->mSide, mStickPoint->mFront, 0.0f, mRopeLength * ::sTexRate);
+        drawRope(bands, right, swingRight, mStickPoint->mSide, mStickPoint->mFront, 0.0f, mRopeLength * ::sTexRate);
     }
+    bands.finish();
 }
 
 void Trapeze::exeStop() {
@@ -674,59 +677,26 @@ bool Trapeze::isStartSwingBack() const {
 }
 
 namespace {
-    void drawPolygon0(TypedDraw& rDraw, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 x1, f32 y1, f32 x2, f32 y2, f32 texA,
-                      f32 texB) {
-        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        {
-            *vtx++ = {rPosA.x - x1 * rSide.x + y1 * rFront.x, rPosA.y - x1 * rSide.y + y1 * rFront.y, rPosA.z - x1 * rSide.z + y1 * rFront.z, Rgba8(::sColorPlusZ), 0.0f, texA};
-
-            *vtx++ = {rPosA.x + x2 * rSide.x - y2 * rFront.x, rPosA.y + x2 * rSide.y - y2 * rFront.y, rPosA.z + x2 * rSide.z - y2 * rFront.z, Rgba8(::sColorPlusX), 1.0f, texA};
-
-            *vtx++ = {rPosB.x - x1 * rSide.x + y1 * rFront.x, rPosB.y - x1 * rSide.y + y1 * rFront.y, rPosB.z - x1 * rSide.z + y1 * rFront.z, Rgba8(::sColorPlusZ), 0.0f, texB};
-
-            *vtx++ = {rPosB.x + x2 * rSide.x - y2 * rFront.x, rPosB.y + x2 * rSide.y - y2 * rFront.y, rPosB.z + x2 * rSide.z - y2 * rFront.z, Rgba8(::sColorPlusX), 1.0f, texB};
-        }
-    }
-
-    void drawPolygon1(TypedDraw& rDraw, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 x1, f32 y1, f32 x2, f32 y2, f32 texA,
-                      f32 texB) {
-        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        {
-            *vtx++ = {rPosA.x - x1 * rSide.x - y1 * rFront.x, rPosA.y - x1 * rSide.y - y1 * rFront.y, rPosA.z - x1 * rSide.z - y1 * rFront.z, Rgba8(::sColorMinusX), 0.0f, texA};
-
-            *vtx++ = {rPosA.x + x2 * rSide.x + y2 * rFront.x, rPosA.y + x2 * rSide.y + y2 * rFront.y, rPosA.z + x2 * rSide.z + y2 * rFront.z, Rgba8(::sColorPlusZ), 1.0f, texA};
-
-            *vtx++ = {rPosB.x - x1 * rSide.x - y1 * rFront.x, rPosB.y - x1 * rSide.y - y1 * rFront.y, rPosB.z - x1 * rSide.z - y1 * rFront.z, Rgba8(::sColorMinusX), 0.0f, texB};
-
-            *vtx++ = {rPosB.x + x2 * rSide.x + y2 * rFront.x, rPosB.y + x2 * rSide.y + y2 * rFront.y, rPosB.z + x2 * rSide.z + y2 * rFront.z, Rgba8(::sColorPlusZ), 1.0f, texB};
-        }
-    }
-
-    void drawPolygon2(TypedDraw& rDraw, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 x1, f32 y1, f32 x2, f32 y2, f32 texA,
-                      f32 texB) {
-        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        {
-            *vtx++ = {rPosA.x + x1 * rSide.x - y1 * rFront.x, rPosA.y + x1 * rSide.y - y1 * rFront.y, rPosA.z + x1 * rSide.z - y1 * rFront.z, Rgba8(::sColorPlusX), 0.0f, texA};
-
-            *vtx++ = {rPosA.x - x2 * rSide.x - y2 * rFront.x, rPosA.y - x2 * rSide.y - y2 * rFront.y, rPosA.z - x2 * rSide.z - y2 * rFront.z, Rgba8(::sColorMinusX), 1.0f, texA};
-
-            *vtx++ = {rPosB.x + x1 * rSide.x - y1 * rFront.x, rPosB.y + x1 * rSide.y - y1 * rFront.y, rPosB.z + x1 * rSide.z - y1 * rFront.z, Rgba8(::sColorPlusX), 0.0f, texB};
-
-            *vtx++ = {rPosB.x - x2 * rSide.x - y2 * rFront.x, rPosB.y - x2 * rSide.y - y2 * rFront.y, rPosB.z - x2 * rSide.z - y2 * rFront.z, Rgba8(::sColorMinusX), 1.0f, texB};
-        }
+    // A quad of a rope: corner a's numbers at s 0, corner b's at s 1, at both ends. The old sums (position - x side + y
+    // front) are the corner's position + side (-x) + front y, bit for bit.
+    void drawPolygon(BandStrips& rBands, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 ax, f32 ay, f32 bx, f32 by,
+                     u32 colorA, u32 colorB, f32 texA, f32 texB) {
+        rBands.strip(4);
+        rBands.corner(rPosA, rSide, rFront, ax, ay, Rgba8(colorA), 0.0f, texA);
+        rBands.corner(rPosA, rSide, rFront, bx, by, Rgba8(colorB), 1.0f, texA);
+        rBands.corner(rPosB, rSide, rFront, ax, ay, Rgba8(colorA), 0.0f, texB);
+        rBands.corner(rPosB, rSide, rFront, bx, by, Rgba8(colorB), 1.0f, texB);
     }
 };  // namespace
 
-void Trapeze::drawRope(TypedDraw& rDraw, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 texA, f32 texB) const {
-    ::drawPolygon0(rDraw, rPosA, rPosB, rSide, rFront, ::sDrawWidthX + ::sDrawWidthShortOffsetX, ::sDrawWidthZ + ::sDrawWidthShortOffsetZ,
-                   ::sDrawWidthX + ::sDrawWidthLongOffsetX, ::sDrawWidthZ + ::sDrawWidthShortOffsetZ, texA + ::sTexRateDiff0, texB + ::sTexRateDiff0);
-
-    ::drawPolygon1(rDraw, rPosA, rPosB, rSide, rFront, ::sDrawWidthX + ::sDrawWidthLongOffsetX, ::sDrawWidthZ + ::sDrawWidthShortOffsetZ,
-                   ::sDrawWidthX + ::sDrawWidthShortOffsetX, ::sDrawWidthZ + ::sDrawWidthShortOffsetZ, texA + ::sTexRateDiff1,
-                   texB + ::sTexRateDiff1);
-
-    ::drawPolygon2(rDraw, rPosA, rPosB, rSide, rFront, ::sDrawWidthX + ::sDrawWidthLongOffsetX, ::sDrawWidthShortOffsetZ,
-                   ::sDrawWidthX + ::sDrawWidthLongOffsetX, ::sDrawWidthShortOffsetZ, texA + ::sTexRateDiff2, texB + ::sTexRateDiff2);
+void Trapeze::drawRope(BandStrips& rBands, const Vec3f& rPosA, const Vec3f& rPosB, const Vec3f& rSide, const Vec3f& rFront, f32 texA, f32 texB) const {
+    const f32 x1 = ::sDrawWidthX + ::sDrawWidthShortOffsetX;
+    const f32 x2 = ::sDrawWidthX + ::sDrawWidthLongOffsetX;
+    const f32 z = ::sDrawWidthZ + ::sDrawWidthShortOffsetZ;
+    ::drawPolygon(rBands, rPosA, rPosB, rSide, rFront, -x1, z, x2, -z, ::sColorPlusZ, ::sColorPlusX, texA + ::sTexRateDiff0, texB + ::sTexRateDiff0);
+    ::drawPolygon(rBands, rPosA, rPosB, rSide, rFront, -x2, -z, x1, z, ::sColorMinusX, ::sColorPlusZ, texA + ::sTexRateDiff1, texB + ::sTexRateDiff1);
+    ::drawPolygon(rBands, rPosA, rPosB, rSide, rFront, x2, -::sDrawWidthShortOffsetZ, -x2, -::sDrawWidthShortOffsetZ, ::sColorPlusX, ::sColorMinusX,
+                  texA + ::sTexRateDiff2, texB + ::sTexRateDiff2);
 }
 
 TrapezeRopeDrawInit::TrapezeRopeDrawInit(const char* pName) : NameObj(pName) {

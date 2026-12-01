@@ -4,6 +4,7 @@
 #include <nebula_geometry.hpp>
 
 
+class BandStrips2;
 class SpiderThreadMainPoint;
 class SpiderThreadPoint;
 
@@ -14,7 +15,7 @@ public:
     void cut(SpiderThreadMainPoint*, SpiderThreadMainPoint*);
     void updatePointerPos();
     void update();
-    void draw(TypedDraw& rDraw) const;
+    void draw(BandStrips2& rBands) const;
     void startHang(s32);
     void updateHang(const Vec3f&, s32);
     void endHang(s32);
@@ -33,8 +34,8 @@ public:
     void updateCutPoints();
     void updateDrawVec();
 
-    void drawLine(TypedDraw& rDraw) const;
-    void drawPoints(TypedDraw& rDraw) const;
+    void drawLine(BandStrips2& rBands) const;
+    void drawPoints(BandStrips2& rBands) const;
 
     inline void padBox(f32 padAmount) {
         Vec3f padding(padAmount);

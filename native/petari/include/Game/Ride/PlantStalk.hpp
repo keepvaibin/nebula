@@ -29,6 +29,8 @@ public:
     f32 mGrowSpeed;
     s32 mGrowAccelTime;
     s32 mGrownPlantPoints;
+    // Its strips' band records (R4.2), handed again only when the stalk grows or moves.
+    mutable SiteStateMesh< VertexBand > mBand;
 };
 
 class PlantStalkDrawInit : public NameObj {

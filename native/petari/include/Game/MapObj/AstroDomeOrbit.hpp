@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 
@@ -22,13 +23,16 @@ public:
     static const s32 cRingPointNum = 65;
 
 private:
-    void drawBand(const Color8& rColor, f32 width, f32 height) const;
-    void drawFlat(TypedDraw&, f32 width, bool isTop, f32 height) const;
-    void drawSide(TypedDraw&, f32 width, bool isOuter, f32 height) const;
+    void drawBand(const Color8& rColor, f32 width, f32 height, SiteStateMesh< VertexP >& rKept) const;
+    void drawFlat(KeptStrips< VertexP >&, f32 width, bool isTop, f32 height) const;
+    void drawSide(KeptStrips< VertexP >&, f32 width, bool isOuter, f32 height) const;
 
 public:
     f32 mOrbitRadius;
     f32 mAngle;
     f32 mRingCos[cRingPointNum];
     f32 mRingSin[cRingPointNum];
+    // The orbit's and its bloom's strips (R4.2), handed again only when the ring moves.
+    mutable SiteStateMesh< VertexP > mBand;
+    mutable SiteStateMesh< VertexP > mBloomBand;
 };

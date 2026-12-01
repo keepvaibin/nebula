@@ -1374,7 +1374,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         }
         root.first_instance = i;
         root.flags = ((item.flags & NEBULA_ITEM_SPREAD_LINES) != 0u ? 1u : 0u) |
-                     ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u);
+                     ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u) |
+                     ((item.flags & NEBULA_ITEM_BAND) != 0u ? 4u : 0u);
         root.half_line = item.line_width * view.frame_height;
         root.half_point = item.point_size * view.frame_height;
         encoder.set_root(root);
@@ -1417,7 +1418,15 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             const std::uint32_t bytes = mesh->vertex_count * mesh->site_stride;
             encoder.set_stream(gpu::kStreamPosition, {mesh->positions, bytes, mesh->site_stride});
             if (motion_form) {
-                encoder.set_stream(gpu::kStreamBefore, {mesh->positions, bytes, mesh->site_stride});
+                // A state mesh's shape a list before, when it has the same vertices (NEBULA_ITEM_BEFORE_MESH).
+                gpu::Address before = mesh->positions;
+                if ((item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u) {
+                    const core::GpuMesh& previous = registries_.mesh(item.ring_count);
+                    if (previous.positions != 0u && previous.site_stride == mesh->site_stride && previous.vertex_count == mesh->vertex_count) {
+                        before = previous.positions;
+                    }
+                }
+                encoder.set_stream(gpu::kStreamBefore, {before, bytes, mesh->site_stride});
             }
             encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
             if (mesh->index_count != 0u) {

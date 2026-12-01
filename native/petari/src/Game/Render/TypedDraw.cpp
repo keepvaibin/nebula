@@ -327,7 +327,7 @@ void TypedDraw::drawMesh(Mesh* pMesh) {
 }
 
 void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags,
-                             u32 firstIndex) {
+                             u32 firstIndex, u32 beforeMesh) {
     finish();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = mesh;
@@ -344,7 +344,8 @@ void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaL
     rItem.matrix = 0;
     rItem.first = firstIndex;
     rItem.count = indexCount;
-    rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_INDEXED | flags);
+    rItem.ring_count = beforeMesh;
+    rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_INDEXED | flags | (beforeMesh != 0 ? NEBULA_ITEM_BEFORE_MESH : 0));
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }
@@ -736,14 +737,17 @@ void SiteMeshData::send() {
 }
 
 SiteStateData::SiteStateData()
-    : mId(0), mStride(0), mVertices(nullptr), mVertexCount(0), mVertexRoom(0), mIndices(nullptr), mIndexCount(0), mIndexRoom(0),
+    : mId(0), mBeforeId(0), mMotionId(0), mStride(0), mVertices(nullptr), mVertexCount(0), mVertexRoom(0), mIndices(nullptr), mIndexCount(0), mIndexRoom(0),
       mSentVertices(nullptr), mSentVertexBytes(0), mSentVertexRoom(0), mSentIndices(nullptr), mSentIndexCount(0), mSentIndexRoom(0) {
 }
 
 SiteStateData::~SiteStateData() {
+    const NebulaHostServices* pHost = nebula_host();
     if (mId != 0) {
-        const NebulaHostServices* pHost = nebula_host();
         pHost->mesh_free(pHost->user, mId);
+    }
+    if (mBeforeId != 0) {
+        pHost->mesh_free(pHost->user, mBeforeId);
     }
     delete[] mVertices;
     delete[] mIndices;
@@ -799,13 +803,17 @@ void SiteStateData::send() {
     const u32 bytes = mVertexCount * mStride;
     if (mId != 0 && bytes == mSentVertexBytes && mIndexCount == mSentIndexCount && memcmp(mVertices, mSentVertices, bytes) == 0 &&
         memcmp(mIndices, mSentIndices, mIndexCount * sizeof(u32)) == 0) {
+        mMotionId = 0;  // the shape stayed: no motion
         return;
     }
+    // The shape before stays one hand-over more: the next lists name it as their motion. The one before it goes.
     const NebulaHostServices* pHost = nebula_host();
-    if (mId != 0) {
-        pHost->mesh_free(pHost->user, mId);
-        mId = 0;
+    if (mBeforeId != 0) {
+        pHost->mesh_free(pHost->user, mBeforeId);
     }
+    mBeforeId = mId;
+    mMotionId = mId;
+    mId = 0;
     if (mIndexCount == 0) {
         mSentVertexBytes = 0;
         mSentIndexCount = 0;
@@ -834,12 +842,13 @@ void SiteStateData::send() {
     mSentIndexCount = mIndexCount;
 }
 
-void SiteStateData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount) const {
+void SiteStateData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount,
+                             u32 flags) const {
     if (mId == 0 || firstIndex >= mSentIndexCount) {
         return;
     }
     const u32 count = indexCount < mSentIndexCount - firstIndex ? indexCount : mSentIndexCount - firstIndex;
-    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX, firstIndex);
+    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX | flags, firstIndex, mMotionId);
 }
 
 void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount) const {

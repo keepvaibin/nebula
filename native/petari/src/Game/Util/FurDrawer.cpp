@@ -82,10 +82,10 @@ void FurDrawer::setupLayerMaterial(s32 layer) const {
     const f32 brightness = mBrightness.calcValue(layer, mNumLayers);
     const f32 alpha = mAlpha.calcValue(mNumLayers - layer - 1, mNumLayers);
     const f32 baseAlpha = mColorBlend.calcValue(mNumLayers - layer - 1, mNumLayers);
-    // The shell's brightness, alpha and base alpha as 8-bit values.
-    sMaterial.constants[16] = static_cast< u8 >(static_cast< s32 >(brightness)) / 255.0f;
-    sMaterial.constants[17] = static_cast< u8 >(static_cast< s32 >(alpha)) / 255.0f;
-    sMaterial.constants[18] = static_cast< u8 >(static_cast< s32 >(baseAlpha)) / 255.0f;
+    // The shell's brightness, alpha and base alpha as the parameters give them (0-255 to 0-1), not cut to bytes.
+    sMaterial.constants[16] = brightness / 255.0f;
+    sMaterial.constants[17] = alpha / 255.0f;
+    sMaterial.constants[18] = baseAlpha / 255.0f;
     sMaterial.constants[19] = 1.0f;
     sMaterial.setColor(20, mColor.r, mColor.g, mColor.b, 255);
     sMaterial.constants[60] = mShells[layer];
@@ -146,16 +146,10 @@ void FurDrawer::createFurMap(const FurParam& rParam) {
                 x = s32(width) - 1;
             }
 
-            const u32 index = x + width * y;
-            const u32 tilesAcross = (width + 3) / 4;
-            const u32 tile = index >> 4;
-            const u32 texelX = (tile % tilesAcross) * 4 + (index & 3);
-            const u32 texelY = (tile / tilesAcross) * 4 + ((index >> 2) & 3);
-            if (texelX < width && texelY < height) {
-                u8* pTexel = pTexels + 2 * (texelX + width * texelY);
-                pTexel[0] = static_cast< u8 >(255 - rParam.mLengthMap[type]);
-                pTexel[1] = static_cast< u8 >(static_cast< s32 >(255.0f * rParam.mThickness[type]));
-            }
+            // The strand at its own texel, (x, y) of the rows.
+            u8* pTexel = pTexels + 2 * (x + width * y);
+            pTexel[0] = static_cast< u8 >(255 - rParam.mLengthMap[type]);
+            pTexel[1] = static_cast< u8 >(static_cast< s32 >(255.0f * rParam.mThickness[type]));
         }
     }
 

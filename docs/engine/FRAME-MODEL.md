@@ -1271,6 +1271,24 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   stays is handed once. The snow floor's twelve layers are one such mesh (their quads stay while the floor stays: the
   footprints are in its texture), each layer drawing its run. Left for R4.1's later landing: `MarioFoo`'s trail
   (sites 54 and 55, band sites: with R4.2's band program).
+- As built (R4.2, its first landing; `site-strips` on the new path by default): the band program. A band site's
+  record is a corner's (`VertexBand`, `VertexBand2` with two coordinate pairs): its point's position, side and front
+  (the normal, tangent and binormal streams) and the corner's two numbers, its colour and coordinates; the draw's band
+  flag (`NEBULA_ITEM_BAND`, draw flag 4) has the vertex stage place the corner as `position + side x + front y`,
+  summed in the order the old draws summed it (`precise`), so the corners are the same bits. A record per corner, not
+  per point with a table of corner constants per band: the sites give each corner its own colour and coordinates, so
+  the table would be per site and the saving a few bytes a corner. The records are a kept mesh (kind 3,
+  `SiteStateMesh`), written whole at each draw through `BandStrips` and handed only when they differ from the last;
+  a shape that changed names the mesh it replaces as its motion (`NEBULA_ITEM_BEFORE_MESH`, the previous positions
+  where the vertex count is the same: the corner's offset from the point a list before), one that stayed has none.
+  The ropes and vines (`Creeper`, `PlantStalk`, `SwingRope`, `Trapeze`, `SpaceCocoon`) and the spider web
+  (`SpiderThread`'s parts, one mesh for the web) are on it; `Creeper` and `SpaceCocoon` make their material once with
+  their texture (P-194). A strip site's own vertices are kept the same way (`KeptStrips`): the flag's cloth and stick
+  (its colour and coordinate index a full word, no longer a byte that wraps past 255 entries), `AstroDomeOrbit`'s two
+  bands, `GCaptureRibbon`'s two quads. The fur's shell values reach the program as floats and its strands sit at their
+  own texels (P-239's fur part: a picture change, the strands' places; the shells' look the same). The water plant
+  (site 23, the view's right axis), the whirl pools (sites 25, 43), the trail (54, 55), the ring beam (1-4) and the 2-D
+  sites (75, 76) follow with their groups' landings.
 
 **Proof.**
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Render/TypedDraw.hpp"
 
 class GameTexture;
 
@@ -22,4 +23,6 @@ public:
     Vec3f mSide;
     Vec3f mUp;
     bool mIsLineSet;
+    // Its two quads (R4.2), handed again only when the line or its width changes.
+    mutable SiteStateMesh< VertexPT > mStrips;
 };

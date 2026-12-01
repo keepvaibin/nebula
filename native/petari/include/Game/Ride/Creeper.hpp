@@ -87,6 +87,10 @@ public:
     ActorCameraInfo* mCameraInfo;
     Vec3f mClippingCenter;
     GameTexture* mTexture;
+    // What it draws with, made once with its texture (P-194).
+    SiteMaterial mMaterial;
+    // Its strips' band records (R4.2), handed again only when the vine moves.
+    mutable SiteStateMesh< VertexBand > mBand;
     PartsModel* mFlowerModel;
     PartsModel* mLeafModel;
     Pos3f mTopMtx;

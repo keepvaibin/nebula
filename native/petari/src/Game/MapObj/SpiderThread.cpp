@@ -1,6 +1,7 @@
 #include <nebula_game_api.h>
 #include "Game/MapObj/SpiderThread.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -136,18 +137,20 @@ void SpiderThread::draw() const {
     if (MR::isValidDraw(this)) {
         const SiteMaterial material = loadMaterial();
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+        BandStrips2 bands(site, mBand);
 
         // A free (cut) part draws nothing; each part owns its three strips' numbers so the parts after it keep theirs and
         // pair with themselves from frame to frame.
         for (s32 idx = 0; idx < mNumRadialParts; idx++) {
             site.setPart(static_cast< u32 >(idx * ::sStripsPerPart));
-            getRadialPart(idx)->draw(site);
+            getRadialPart(idx)->draw(bands);
         }
 
         for (s32 idx = 0; idx < mNumCircleParts; idx++) {
             site.setPart(static_cast< u32 >((mNumRadialParts + idx) * ::sStripsPerPart));
-            getCirclePart(idx)->draw(site);
+            getCirclePart(idx)->draw(bands);
         }
+        bands.finish();
     }
 }
 

@@ -1,5 +1,6 @@
 #include "Game/MapObj/GCaptureRibbon.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/ActorLightCtrl.hpp"
 #include "Game/Util/DirectDraw.hpp"
@@ -13,8 +14,8 @@
 
 namespace {
     // One quad from start to end, `rOffset` to each side; s runs across the ribbon and t along it.
-    void drawStrip(TypedDraw& rSite, const Vec3f& rStart, const Vec3f& rEnd, const Vec3f& rOffset) {
-        VertexPT* vtx = rSite.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
+    void drawStrip(KeptStrips< VertexPT >& rStrips, const Vec3f& rStart, const Vec3f& rEnd, const Vec3f& rOffset) {
+        VertexPT* vtx = rStrips.strip(4);
         *vtx++ = {rOffset.x + rStart.x, rOffset.y + rStart.y, rOffset.z + rStart.z, 0.0f, 0.0f};
         *vtx++ = {rStart.x - rOffset.x, rStart.y - rOffset.y, rStart.z - rOffset.z, 1.0f, 0.0f};
         *vtx++ = {rOffset.x + rEnd.x, rOffset.y + rEnd.y, rOffset.z + rEnd.z, 0.0f, 1.0f};
@@ -40,8 +41,10 @@ void GCaptureRibbon::draw() const {
 
     // Two crossed quads, so the ribbon shows from any side.
     TypedDraw site = TDDraw::site(material, 0);
-    drawStrip(site, mStart, mEnd, mUp * width);
-    drawStrip(site, mStart, mEnd, mSide * width);
+    KeptStrips< VertexPT > strips(site, mStrips);
+    drawStrip(strips, mStart, mEnd, mUp * width);
+    drawStrip(strips, mStart, mEnd, mSide * width);
+    strips.finish();
 }
 
 void GCaptureRibbon::reset() {

@@ -65,11 +65,11 @@ void AstroDomeOrbit::init(const TableIter& /*rIter*/) {
 }
 
 void AstroDomeOrbit::draw() const {
-    drawBand(::cColor, ::cWidth, ::cHeight);
+    drawBand(::cColor, ::cWidth, ::cHeight, mBand);
 }
 
 void AstroDomeOrbit::drawBloom() const {
-    drawBand(::cBloomColor, ::cBloomWidth, ::cBloomHeight);
+    drawBand(::cBloomColor, ::cBloomWidth, ::cBloomHeight, mBloomBand);
 }
 
 void AstroDomeOrbit::setup(s32 galaxyIndex) {
@@ -102,7 +102,7 @@ void AstroDomeOrbit::calcGalaxyPos(Vec3f* pPos) const {
 }
 
 // Top and bottom faces, then the outer and inner walls.
-void AstroDomeOrbit::drawBand(const Color8& rColor, f32 width, f32 height) const {
+void AstroDomeOrbit::drawBand(const Color8& rColor, f32 width, f32 height, SiteStateMesh< VertexP >& rKept) const {
     if (!MR::isValidDraw(this)) {
         return;
     }
@@ -111,16 +111,18 @@ void AstroDomeOrbit::drawBand(const Color8& rColor, f32 width, f32 height) const
     SphereSelectorFunction::calcHandledRotateMtx(mRotation, &rotateMtx);
     const SiteMaterial material = ::loadMaterial(rColor);
     TypedDraw site(material, rotateMtx, TypedDraw::cGameCamera);
+    KeptStrips< VertexP > strips(site, rKept);
 
-    drawFlat(site, width, true, height);
-    drawFlat(site, width, false, height);
+    drawFlat(strips, width, true, height);
+    drawFlat(strips, width, false, height);
 
-    drawSide(site, width, true, height);
-    drawSide(site, width, false, height);
+    drawSide(strips, width, true, height);
+    drawSide(strips, width, false, height);
+    strips.finish();
 }
 
 // The strip's vertex order picks the face culling keeps.
-void AstroDomeOrbit::drawFlat(TypedDraw& rDraw, f32 width, bool isTop, f32 height) const {
+void AstroDomeOrbit::drawFlat(KeptStrips< VertexP >& rStrips, f32 width, bool isTop, f32 height) const {
     Vec3f center;
     center.set(SphereSelectorFunction::getHandleTrans());
 
@@ -130,7 +132,7 @@ void AstroDomeOrbit::drawFlat(TypedDraw& rDraw, f32 width, bool isTop, f32 heigh
         center.y -= (0.5f * height);
     }
 
-    VertexP* pVtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, cRingPointNum * 2);
+    VertexP* pVtx = rStrips.strip(cRingPointNum * 2);
 
     for (s32 i = 0; i < cRingPointNum; i++) {
         Vec3f dir;
@@ -154,14 +156,14 @@ void AstroDomeOrbit::drawFlat(TypedDraw& rDraw, f32 width, bool isTop, f32 heigh
     }
 }
 
-void AstroDomeOrbit::drawSide(TypedDraw& rDraw, f32 width, bool isOuter, f32 height) const {
+void AstroDomeOrbit::drawSide(KeptStrips< VertexP >& rStrips, f32 width, bool isOuter, f32 height) const {
     Vec3f center;
     center.set(SphereSelectorFunction::getHandleTrans());
     center.y += 0.5f * height;
 
     f32 radius = isOuter ? mOrbitRadius + (0.5f * width) : mOrbitRadius - (0.5f * width);
 
-    VertexP* pVtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, cRingPointNum * 2);
+    VertexP* pVtx = rStrips.strip(cRingPointNum * 2);
 
     for (s32 i = 0; i < cRingPointNum; i++) {
         Vec3f dir;

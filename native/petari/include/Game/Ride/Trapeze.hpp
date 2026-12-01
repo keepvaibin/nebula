@@ -6,6 +6,7 @@
 #include <nebula_geometry.hpp>
 
 class ActorCameraInfo;
+class BandStrips;
 class GameTexture;
 class PartsModel;
 class SwingRopePoint;
@@ -43,7 +44,7 @@ public:
     bool isStartSwingFront() const;
     bool isStartSwingBack() const;
 
-    void drawRope(TypedDraw&, const Vec3f&, const Vec3f&, const Vec3f&, const Vec3f&, f32, f32) const;
+    void drawRope(BandStrips&, const Vec3f&, const Vec3f&, const Vec3f&, const Vec3f&, f32, f32) const;
 
     Vec3f mSide;
     Vec3f mUp;
@@ -63,6 +64,8 @@ public:
     bool mWasSwingBack;
     ActorCameraInfo* mCameraInfo;
     s32 mPrevSoundLvl;
+    // Its ropes' band records (R4.2), handed again only when the ropes move.
+    mutable SiteStateMesh< VertexBand > mBand;
 };
 
 class TrapezeRopeDrawInit : public NameObj {

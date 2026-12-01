@@ -1,6 +1,7 @@
 #include "Game/MapObj/SpiderThreadPart.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
 #include "Game/MapObj/SpiderThreadMainPoint.hpp"
@@ -170,17 +171,17 @@ void SpiderThreadPart::update() {
     }
 }
 
-void SpiderThreadPart::draw(TypedDraw& rDraw) const {
+void SpiderThreadPart::draw(BandStrips2& rBands) const {
     if (mIsFree) {
         return;
     }
 
     if (mIsStill) {
-        drawLine(rDraw);
+        drawLine(rBands);
         return;
     }
 
-    drawPoints(rDraw);
+    drawPoints(rBands);
 }
 
 void SpiderThreadPart::startHang(s32 index) {
@@ -481,110 +482,96 @@ void SpiderThreadPart::updateDrawVec() {
 
 namespace {
     // One edge of the thread's cross-section: two corners, each `pos + s * side + f * front`, texture u 0 then 1.
-    void sendEdge(VertexPCT2*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2, f32 side0, f32 front0,
+    void sendEdge(BandStrips2& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2, f32 side0, f32 front0,
                   Rgba8 color0, f32 side1, f32 front1, Rgba8 color1) {
-        const f32 s[2] = {side0, side1};
-        const f32 f[2] = {front0, front1};
-        const Rgba8 color[2] = {color0, color1};
-        for (int i = 0; i < 2; i++) {
-            const f32 u = static_cast< f32 >(i);
-            *rVtx++ = {rPos.x + s[i] * rSide.x + f[i] * rFront.x,
-                       rPos.y + s[i] * rSide.y + f[i] * rFront.y,
-                       rPos.z + s[i] * rSide.z + f[i] * rFront.z,
-                       color[i],
-                       u,
-                       texY1,
-                       u,
-                       texY2};
-        }
+        rBands.corner(rPos, rSide, rFront, side0, front0, color0, 0.0f, texY1, 0.0f, texY2);
+        rBands.corner(rPos, rSide, rFront, side1, front1, color1, 1.0f, texY1, 1.0f, texY2);
     }
 
-    void sendPointsUpper(VertexPCT2*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
-        sendEdge(rVtx, rPos, rSide, rFront, texY1, texY2, -18.0f, 3.0f, sColorMinusX, 18.0f, 3.0f, sColorPlusX);
+    void sendPointsUpper(BandStrips2& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
+        sendEdge(rBands, rPos, rSide, rFront, texY1, texY2, -18.0f, 3.0f, sColorMinusX, 18.0f, 3.0f, sColorPlusX);
     }
 
-    void sendPointsRightLower(VertexPCT2*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
-        sendEdge(rVtx, rPos, rSide, rFront, texY1, texY2, 18.0f, 18.0f, sColorPlusX, -15.0f, -18.0f, sColorMinusY);
+    void sendPointsRightLower(BandStrips2& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
+        sendEdge(rBands, rPos, rSide, rFront, texY1, texY2, 18.0f, 18.0f, sColorPlusX, -15.0f, -18.0f, sColorMinusY);
     }
 
-    void sendPointsLeftLower(VertexPCT2*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
-        sendEdge(rVtx, rPos, rSide, rFront, texY1, texY2, 15.0f, -18.0f, sColorMinusY, -18.0f, 18.0f, sColorMinusX);
+    void sendPointsLeftLower(BandStrips2& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 texY1, f32 texY2) {
+        sendEdge(rBands, rPos, rSide, rFront, texY1, texY2, 15.0f, -18.0f, sColorMinusY, -18.0f, 18.0f, sColorMinusX);
     }
 };  // namespace
 
-void SpiderThreadPart::drawLine(TypedDraw& rDraw) const {
-    VertexPCT2* vtx;
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
+void SpiderThreadPart::drawLine(BandStrips2& rBands) const {
+    rBands.strip(4);
     {
-        ::sendPointsUpper(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
-        ::sendPointsUpper(vtx, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsUpper(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsUpper(rBands, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
                           mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
+    rBands.strip(4);
     {
-        ::sendPointsRightLower(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
-        ::sendPointsRightLower(vtx, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsRightLower(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsRightLower(rBands, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
                                mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
+    rBands.strip(4);
     {
-        ::sendPointsLeftLower(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
-        ::sendPointsLeftLower(vtx, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsLeftLower(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsLeftLower(rBands, mPointB->mPosition, mSide, mUp, mDistBetweenMainPoints * ::sTexRateV,
                               mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 }
 
-void SpiderThreadPart::drawPoints(TypedDraw& rDraw) const {
-    VertexPCT2* vtx;
+void SpiderThreadPart::drawPoints(BandStrips2& rBands) const {
     f32 offset2, offset1;
     f32 delta1 = (mDistBetweenMainPoints * ::sTexRateV) / (mNumPoints + 1);
     f32 delta2 = (mDistBetweenMainPoints * ::sIndirectTexRateV) / (mNumPoints + 1);
 
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, (mNumPoints + 2) * 2);
+    rBands.strip((mNumPoints + 2) * 2);
     {
-        ::sendPointsUpper(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsUpper(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
 
         offset1 = delta1;
         offset2 = delta2 + mTextureOffset;
         for (s32 idx = 0; idx < mNumPoints; idx++) {
-            ::sendPointsUpper(vtx, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
+            ::sendPointsUpper(rBands, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
             offset1 += delta1;
             offset2 += delta2;
         }
 
-        ::sendPointsUpper(vtx, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsUpper(rBands, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
                           mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, (mNumPoints + 2) * 2);
+    rBands.strip((mNumPoints + 2) * 2);
     {
-        ::sendPointsRightLower(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsRightLower(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
         offset1 = delta1;
         offset2 = delta2 + mTextureOffset;
         for (s32 idx = 0; idx < mNumPoints; idx++) {
-            ::sendPointsRightLower(vtx, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
+            ::sendPointsRightLower(rBands, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
             offset1 += delta1;
             offset2 += delta2;
         }
 
-        ::sendPointsRightLower(vtx, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsRightLower(rBands, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
                                mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 
-    vtx = rDraw.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, (mNumPoints + 2) * 2);
+    rBands.strip((mNumPoints + 2) * 2);
     {
-        ::sendPointsLeftLower(vtx, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
+        ::sendPointsLeftLower(rBands, mPointA->mPosition, mSide, mUp, 0.0f, mTextureOffset);
         offset1 = delta1;
         offset2 = delta2 + mTextureOffset;
         for (s32 idx = 0; idx < mNumPoints; idx++) {
-            ::sendPointsLeftLower(vtx, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
+            ::sendPointsLeftLower(rBands, getPoint(idx)->mPosition, mSide, getPoint(idx)->mUp, offset1, offset2);
             offset1 += delta1;
             offset2 += delta2;
         }
 
-        ::sendPointsLeftLower(vtx, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
+        ::sendPointsLeftLower(rBands, mPointB->mPosition, mSide, getPoint(mNumPoints - 1)->mUp, mDistBetweenMainPoints * ::sTexRateV,
                               mTextureOffset + mDistBetweenMainPoints * ::sIndirectTexRateV);
     }
 }

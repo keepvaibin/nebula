@@ -1,6 +1,7 @@
 #include "Game/Ride/Creeper.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
@@ -169,6 +170,7 @@ void Creeper::init(const TableIter& rIter) {
     initSound(4, false);
 
     mTexture = new GameTexture(MR::loadTexFromArc("Creeper", "Stalk.bti"));
+    mMaterial = loadMaterial();
 
     mFlowerModel = MR::createPartsModelNoSilhouettedMapObj(this, "花（つる花）", "CreeperFlower", mTopMtx.toMtxPtr());
     mLeafModel = MR::createPartsModelNoSilhouettedMapObj(this, "葉（つる花）", "CreeperLeaf", nullptr);
@@ -468,14 +470,10 @@ void Creeper::calcAndGetCurrentInfo(Vec3f* pPosition, Vec3f* pUp) const {
 }
 
 namespace {
-    void sendVertex(VertexPCT*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 x, f32 y, u32 color, f32 texX, f32 texY) {
-        *rVtx++ = {rPos.x + rSide.x * x + rFront.x * y, rPos.y + rSide.y * x + rFront.y * y, rPos.z + rSide.z * x + rFront.z * y, Rgba8(color), texX, texY};
-    }
-
-    void drawPolygon(VertexPCT*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 x1, f32 y1, f32 x2, f32 y2, u32 color1, u32 color2,
-                     f32 texY) {
-        ::sendVertex(rVtx, rPos, rSide, rFront, x1, y1, color1, 1.0f, texY);
-        ::sendVertex(rVtx, rPos, rSide, rFront, x2, y2, color2, 0.0f, texY);
+    void drawPolygon(BandStrips& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 x1, f32 y1, f32 x2, f32 y2, u32 color1,
+                     u32 color2, f32 texY) {
+        rBands.corner(rPos, rSide, rFront, x1, y1, Rgba8(color1), 1.0f, texY);
+        rBands.corner(rPos, rSide, rFront, x2, y2, Rgba8(color2), 0.0f, texY);
     }
 };  // namespace
 
@@ -484,28 +482,29 @@ void Creeper::draw() const {
         return;
     }
 
-    const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+    TypedDraw site(mMaterial, nullptr, TypedDraw::cGameCamera);
 
     f32 delta = mNumPoints > 1 ? 1.0f / (mNumPoints - 1) : 0.0f;
 
-    VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mNumPoints * 2);
+    BandStrips bands(site, mBand);
+    bands.strip(mNumPoints * 2);
     for (s32 i = 0; i < mNumPoints; i++) {
-        ::drawPolygon(vtx, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), ::sDrawWidthX, -::sDrawWidthZ, 0.0f, ::sDrawWidthZ,
+        ::drawPolygon(bands, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), ::sDrawWidthX, -::sDrawWidthZ, 0.0f, ::sDrawWidthZ,
                       ::sColorPlusX, ::sColorPlusZ, delta * ((mNumPoints - 1) - i));
     }
 
-    vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mNumPoints * 2);
+    bands.strip(mNumPoints * 2);
     for (s32 i = 0; i < mNumPoints; i++) {
-        ::drawPolygon(vtx, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), 0.0f, ::sDrawWidthZ, -::sDrawWidthX, -::sDrawWidthZ,
+        ::drawPolygon(bands, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), 0.0f, ::sDrawWidthZ, -::sDrawWidthX, -::sDrawWidthZ,
                       ::sColorPlusZ, ::sColorMinusX, delta * ((mNumPoints - 1) - i));
     }
 
-    vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mNumPoints * 2);
+    bands.strip(mNumPoints * 2);
     for (s32 i = 0; i < mNumPoints; i++) {
-        ::drawPolygon(vtx, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), -::sDrawWidthX, -::sDrawWidthZ, ::sDrawWidthX,
+        ::drawPolygon(bands, mPoints[i]->getPosition(), mPoints[i]->getSide(), mPoints[i]->getFront(), -::sDrawWidthX, -::sDrawWidthZ, ::sDrawWidthX,
                       -::sDrawWidthZ, ::sColorMinusX, ::sColorPlusX, delta * ((mNumPoints - 1) - i));
     }
+    bands.finish();
 }
 
 SiteMaterial Creeper::loadMaterial() const {

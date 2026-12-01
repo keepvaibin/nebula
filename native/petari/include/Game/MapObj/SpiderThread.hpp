@@ -77,6 +77,8 @@ public:
     bool mIsBloomOn;
     GameTexture* mThreadTexture;
     GameTexture* mIndirectTexture;
+    // The threads' band records (R4.2), handed again only when the web moves.
+    mutable SiteStateMesh< VertexBand2 > mBand;
 };
 
 namespace MR {

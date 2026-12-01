@@ -1,5 +1,6 @@
 #include "Game/Ride/SwingRope.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -130,11 +131,13 @@ void SwingRope::draw() const {
 
     // A held rope draws through its points like a free one.
     TypedDraw site(MR::getSceneObj< SwingRopeGroup >(SceneObj_SwingRopeGroup)->mMaterial, nullptr, TypedDraw::cGameCamera);
+    BandStrips bands(site, mBand);
     if (isNerve(GET_NERVE(SwingRope, SwingRopeNrvStop))) {
-        drawStop(site);
+        drawStop(bands);
     } else {
-        drawFree(site);
+        drawFree(bands);
     }
+    bands.finish();
 }
 
 void SwingRope::exeStop() {
@@ -669,30 +672,26 @@ void SwingRope::updateHangLowerPointPos(s32 index) {
 }
 
 namespace {
-    void sendPoint(VertexPCT*& rVtx, const Vec3f& pos, const Vec3f& side, const Vec3f& front, f32 x, f32 y, u32 color, f32 texX, f32 texY) {
-        *rVtx++ = {pos.x + side.x * x + front.x * y, pos.y + side.y * x + front.y * y, pos.z + side.z * x + front.z * y, Rgba8(color), texX, texY};
-    }
-
-    void drawPolygon(TypedDraw& rDraw, const Vec3f& posA, const Vec3f& posB, const Vec3f& side, const Vec3f& front, f32 x1, f32 y1, f32 x2, f32 y2, u32 color1,
-                     u32 color2, f32 texY1, f32 texY2) {
-        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
+    void drawPolygon(BandStrips& rBands, const Vec3f& posA, const Vec3f& posB, const Vec3f& side, const Vec3f& front, f32 x1, f32 y1, f32 x2, f32 y2,
+                     u32 color1, u32 color2, f32 texY1, f32 texY2) {
+        rBands.strip(4);
         {
-            sendPoint(vtx, posA, side, front, x1, y1, color1, 0.0f, texY1);
-            sendPoint(vtx, posA, side, front, x2, y2, color2, 1.0f, texY1);
-            sendPoint(vtx, posB, side, front, x1, y1, color1, 0.0f, texY2);
-            sendPoint(vtx, posB, side, front, x2, y2, color2, 1.0f, texY2);
+            rBands.corner(posA, side, front, x1, y1, Rgba8(color1), 0.0f, texY1);
+            rBands.corner(posA, side, front, x2, y2, Rgba8(color2), 1.0f, texY1);
+            rBands.corner(posB, side, front, x1, y1, Rgba8(color1), 0.0f, texY2);
+            rBands.corner(posB, side, front, x2, y2, Rgba8(color2), 1.0f, texY2);
         }
     }
 
-    void drawLine(TypedDraw& rDraw, const SwingRope* pRope, u32 color1, u32 color2, f32 x1, f32 y1, f32 x2, f32 y2) {
-        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, (pRope->mNumPoints + 1) * 2);
+    void drawLine(BandStrips& rBands, const SwingRope* pRope, u32 color1, u32 color2, f32 x1, f32 y1, f32 x2, f32 y2) {
+        rBands.strip((pRope->mNumPoints + 1) * 2);
         {
             const Vec3f& front = pRope->mPoints[0]->getFront();
             const Vec3f& side = pRope->mPoints[0]->getSide();
             const Vec3f& pos = pRope->getBasePos();
 
-            sendPoint(vtx, pos, side, front, x1, y1, color1, 0.0f, 0.0f);
-            sendPoint(vtx, pos, side, front, x2, y2, color2, 1.0f, 0.0f);
+            rBands.corner(pos, side, front, x1, y1, Rgba8(color1), 0.0f, 0.0f);
+            rBands.corner(pos, side, front, x2, y2, Rgba8(color2), 1.0f, 0.0f);
 
             SwingRopePoint* point;
             for (s32 idx = 0; idx < pRope->mNumPoints; idx++) {
@@ -701,37 +700,37 @@ namespace {
                 const Vec3f& side = point->getSide();
                 const Vec3f& pos = point->getPosition();
 
-                sendPoint(vtx, pos, side, front, x1, y1, color1, 0.0f, ::sTexRate * (idx + 1));
-                sendPoint(vtx, pos, side, front, x2, y2, color2, 1.0f, ::sTexRate * (idx + 1));
+                rBands.corner(pos, side, front, x1, y1, Rgba8(color1), 0.0f, ::sTexRate * (idx + 1));
+                rBands.corner(pos, side, front, x2, y2, Rgba8(color2), 1.0f, ::sTexRate * (idx + 1));
             }
         }
     }
 
 };  // namespace
 
-void SwingRope::drawStop(TypedDraw& rDraw) const {
+void SwingRope::drawStop(BandStrips& rBands) const {
     Vec3f bottom(mBasePos.x, mBasePos.y - mRopeLength, mBasePos.z);
     const Vec3f& side = mPoints[0]->getSide();
     const Vec3f& front = mPoints[0]->getFront();
 
     f32 texY = (mRopeLength / ::sPointInterval) * ::sTexRate;
 
-    ::drawPolygon(rDraw, mBasePos, bottom, side, front, -::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ), ::sDrawWidthX + ::sDrawWidthShortOffsetX,
+    ::drawPolygon(rBands, mBasePos, bottom, side, front, -::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ), ::sDrawWidthX + ::sDrawWidthShortOffsetX,
                   -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ), ::sColorPlusZ, ::sColorPlusX, 0.0f, texY);
 
-    ::drawPolygon(rDraw, mBasePos, bottom, side, front, -(::sDrawWidthX + ::sDrawWidthShortOffsetX), -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
+    ::drawPolygon(rBands, mBasePos, bottom, side, front, -(::sDrawWidthX + ::sDrawWidthShortOffsetX), -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
                   ::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ), ::sColorMinusX, ::sColorPlusZ, 0.0f, texY);
 
-    ::drawPolygon(rDraw, mBasePos, bottom, side, front, ::sDrawWidthX + ::sDrawWidthLongOffsetX, -::sDrawWidthShortOffsetZ,
+    ::drawPolygon(rBands, mBasePos, bottom, side, front, ::sDrawWidthX + ::sDrawWidthLongOffsetX, -::sDrawWidthShortOffsetZ,
                   -(::sDrawWidthX + ::sDrawWidthLongOffsetX), -::sDrawWidthShortOffsetZ, ::sColorPlusX, ::sColorMinusX, 0.0f, texY);
 }
 
-void SwingRope::drawFree(TypedDraw& rDraw) const {
-    ::drawLine(rDraw, this, ::sColorPlusZ, ::sColorPlusX, -::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
+void SwingRope::drawFree(BandStrips& rBands) const {
+    ::drawLine(rBands, this, ::sColorPlusZ, ::sColorPlusX, -::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
                ::sDrawWidthX + ::sDrawWidthShortOffsetX, -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ));
-    ::drawLine(rDraw, this, ::sColorMinusX, ::sColorPlusZ, -(::sDrawWidthX + ::sDrawWidthShortOffsetX), -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
+    ::drawLine(rBands, this, ::sColorMinusX, ::sColorPlusZ, -(::sDrawWidthX + ::sDrawWidthShortOffsetX), -(::sDrawWidthZ + ::sDrawWidthShortOffsetZ),
                ::sDrawWidthX, (::sDrawWidthZ + ::sDrawWidthShortOffsetZ));
-    ::drawLine(rDraw, this, ::sColorMinusX, ::sColorPlusZ, ::sDrawWidthX + ::sDrawWidthLongOffsetX, -::sDrawWidthShortOffsetZ,
+    ::drawLine(rBands, this, ::sColorMinusX, ::sColorPlusZ, ::sDrawWidthX + ::sDrawWidthLongOffsetX, -::sDrawWidthShortOffsetZ,
                -(::sDrawWidthX + ::sDrawWidthLongOffsetX), -::sDrawWidthShortOffsetZ);
 }
 

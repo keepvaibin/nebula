@@ -1,5 +1,6 @@
 #include "Game/Ride/SpaceCocoon.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
 #include "Game/Camera/CameraTargetMtx.hpp"
@@ -180,6 +181,7 @@ void SpaceCocoon::init(const TableIter& rIter) {
     MR::initMultiActorCamera(this, rIter, &mCameraInfo, "攻撃中");    // "attack"
 
     mTexture = new GameTexture(MR::loadTexFromArc("SpaceCocoon", "SpaceCocoon.bti"));
+    mMaterial = loadMaterial();
     makeActorAppeared();
 }
 
@@ -774,60 +776,60 @@ void SpaceCocoon::endCommandStream() {
 }
 
 void SpaceCocoon::draw() const {
-    const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+    TypedDraw site(mMaterial, nullptr, TypedDraw::cGameCamera);
+    BandStrips bands(site, mBand);
 
     f32 texU2 = ::sTexStartU;
     f32 texU1 = texU2 + ::sTexDiffU;
 
-    drawPlane(site, ::sDrawScaleX, -::sDrawScaleZ0, 0.0f, -::sDrawScaleZ1, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, ::sDrawScaleX, -::sDrawScaleZ0, 0.0f, -::sDrawScaleZ1, ::sColor, ::sColor, texU1, texU2);
     texU2 = texU1;
     texU1 += ::sTexDiffU;
-    drawPlane(site, ::sDrawScaleX, ::sDrawScaleZ0, ::sDrawScaleX, -::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, ::sDrawScaleX, ::sDrawScaleZ0, ::sDrawScaleX, -::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
     texU2 = texU1;
     texU1 += ::sTexDiffU;
-    drawPlane(site, 0.0f, ::sDrawScaleZ1, ::sDrawScaleX, ::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, 0.0f, ::sDrawScaleZ1, ::sDrawScaleX, ::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
     texU2 = texU1;
     texU1 += ::sTexDiffU;
-    drawPlane(site, -::sDrawScaleX, ::sDrawScaleZ0, 0.0f, ::sDrawScaleZ1, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, -::sDrawScaleX, ::sDrawScaleZ0, 0.0f, ::sDrawScaleZ1, ::sColor, ::sColor, texU1, texU2);
     texU2 = texU1;
     texU1 += ::sTexDiffU;
-    drawPlane(site, -::sDrawScaleX, -::sDrawScaleZ0, -::sDrawScaleX, ::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, -::sDrawScaleX, -::sDrawScaleZ0, -::sDrawScaleX, ::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
     texU2 = texU1;
     texU1 += ::sTexDiffU;
-    drawPlane(site, 0.0f, -::sDrawScaleZ1, -::sDrawScaleX, -::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
+    drawPlane(bands, 0.0f, -::sDrawScaleZ1, -::sDrawScaleX, -::sDrawScaleZ0, ::sColor, ::sColor, texU1, texU2);
+    bands.finish();
 }
 
 namespace {
-    void drawPoints(VertexPCT*& rVtx, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 thickness, f32 x1, f32 y1, f32 x2, f32 y2, Color8 color1,
-                    Color8 color2, f32 texX1, f32 texX2, f32 texY) {
+    void drawPoints(BandStrips& rBands, const Vec3f& rPos, const Vec3f& rSide, const Vec3f& rFront, f32 thickness, f32 x1, f32 y1, f32 x2, f32 y2,
+                    Color8 color1, Color8 color2, f32 texX1, f32 texX2, f32 texY) {
         Vec3f side = rSide;
         Vec3f front = rFront;
         side.scale(thickness);
         front.scale(thickness);
 
-        *rVtx++ = {rPos.x + side.x * x1 + front.x * y1, rPos.y + side.y * x1 + front.y * y1, rPos.z + side.z * x1 + front.z * y1, Rgba8(color1), texX1, texY};
-
-        *rVtx++ = {rPos.x + side.x * x2 + front.x * y2, rPos.y + side.y * x2 + front.y * y2, rPos.z + side.z * x2 + front.z * y2, Rgba8(color2), texX2, texY};
+        rBands.corner(rPos, side, front, x1, y1, color1, texX1, texY);
+        rBands.corner(rPos, side, front, x2, y2, color2, texX2, texY);
     }
 };  // namespace
 
-void SpaceCocoon::drawPlane(TypedDraw& rDraw, f32 x1, f32 y1, f32 x2, f32 y2, Color8 color1, Color8 color2, f32 texX1, f32 texX2) const {
+void SpaceCocoon::drawPlane(BandStrips& rBands, f32 x1, f32 y1, f32 x2, f32 y2, Color8 color1, Color8 color2, f32 texX1, f32 texX2) const {
     s32 numPoints = mNumPoints + 2;
     f32 delta = 1.0f / numPoints;
 
-    VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints * 2);
+    rBands.strip(numPoints * 2);
     {
-        ::drawPoints(vtx, mCocoonPos, mSide, mFront, ::sWidthBottom, x1, y1, x2, y2, color1, color2, texX1, texX2, 0.0f);
+        ::drawPoints(rBands, mCocoonPos, mSide, mFront, ::sWidthBottom, x1, y1, x2, y2, color1, color2, texX1, texX2, 0.0f);
 
         for (s32 idx = 0; idx < mNumPoints; idx++) {
             f32 thickness = mPlantPoints[idx]->mThickness;
 
-            ::drawPoints(vtx, mPlantPoints[idx]->mPosition, mPlantPoints[idx]->mSide, mPlantPoints[idx]->mFront, thickness, x1, y1, x2, y2, color1, color2,
+            ::drawPoints(rBands, mPlantPoints[idx]->mPosition, mPlantPoints[idx]->mSide, mPlantPoints[idx]->mFront, thickness, x1, y1, x2, y2, color1, color2,
                          texX1, texX2, (idx + 1) * delta);
         }
 
-        ::drawPoints(vtx, mBasePos, mSide, mFront, ::sWidthTop, x1, y1, x2, y2, color1, color2, texX1, texX2, 1.0f);
+        ::drawPoints(rBands, mBasePos, mSide, mFront, ::sWidthTop, x1, y1, x2, y2, color1, color2, texX1, texX2, 1.0f);
     }
 }
 

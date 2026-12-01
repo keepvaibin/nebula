@@ -165,6 +165,11 @@ enum {
     NEBULA_ITEM_ONE_MATRIX = 1u << 9,  /* a registered mesh under one matrix, whatever its vertices name */
     NEBULA_ITEM_SPREAD_LINES = 1u << 10,
     NEBULA_ITEM_SPREAD_POINTS = 1u << 11,
+    NEBULA_ITEM_BAND = 1u << 13,       /* a registered mesh of band records (FRAME-MODEL 2.12's band sites): each vertex a
+                                          point's position, side (the normal) and front (the tangent) and its corner's two
+                                          numbers (the binormal's x and y): the corner is position + side x + front y */
+    NEBULA_ITEM_BEFORE_MESH = 1u << 14, /* a registered mesh: `ring_count` names the mesh of its shape a list before (its
+                                          positions are the draw's motion when it has as many vertices) */
     NEBULA_ITEM_PATTERN = 1u << 12,    /* ring vertices drawn by a registered index list of quads, strips or fans
                                           (FRAME-MODEL 2.12): `first` its mesh id, `count` indices from its start, counted
                                           from the item's first vertex; with NEBULA_ITEM_RING, never NEBULA_ITEM_INDEXED */

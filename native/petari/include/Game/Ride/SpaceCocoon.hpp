@@ -6,6 +6,7 @@
 #include <nebula_geometry.hpp>
 
 class ActorCameraInfo;
+class BandStrips;
 class CameraTargetMtx;
 class GameTexture;
 class PartsModel;
@@ -48,7 +49,7 @@ public:
     void endBind(const Vec3f&, bool);
     void endCommandStream();
 
-    void drawPlane(TypedDraw&, f32, f32, f32, f32, Color8, Color8, f32, f32) const;
+    void drawPlane(BandStrips&, f32, f32, f32, f32, Color8, Color8, f32, f32) const;
     SiteMaterial loadMaterial() const;
 
     /// @note if the next use of the SpaceCocoon should signal the associated camera area to stop focusing on this SpaceCocoon (for use when Kinipio
@@ -78,4 +79,8 @@ public:
     PartsModel* mCocoonModel;
     Pos3f mTopMtx;
     GameTexture* mTexture;
+    // What it draws with, made once with its texture (P-194).
+    SiteMaterial mMaterial;
+    // Its planes' band records (R4.2), handed again only when the cocoon moves.
+    mutable SiteStateMesh< VertexBand > mBand;
 };

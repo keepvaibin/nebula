@@ -133,6 +133,27 @@ struct VertexCorner {
     f32 s, t;
 };
 
+// A band site's record for one corner (FRAME-MODEL 2.12's band sites, R4.2; NEBULA_ITEM_BAND): the point's position,
+// side and front, the corner's numbers (corner = position + side x + front y; z is 1), its colour and coordinates.
+struct VertexBand {
+    f32 x, y, z;
+    f32 sx, sy, sz;
+    f32 fx, fy, fz;
+    f32 cx, cy, cz;
+    Rgba8 color;
+    f32 s, t;
+};
+// The same with two coordinate pairs.
+struct VertexBand2 {
+    f32 x, y, z;
+    f32 sx, sy, sz;
+    f32 fx, fy, fz;
+    f32 cx, cy, cz;
+    Rgba8 color;
+    f32 s0, t0;
+    f32 s1, t1;
+};
+
 template < class T >
 struct VertexLayout;
 
@@ -152,6 +173,27 @@ struct VertexLayout< VertexPC > {
     static constexpr u32 count = 1;
     static const NebulaLayoutInput* inputs() {
         static const NebulaLayoutInput list[] = {NEBULA_INPUTC(NEBULA_INPUT_COLOR0, VertexPC, color)};
+        return list;
+    }
+};
+template <>
+struct VertexLayout< VertexBand > {
+    static constexpr u32 count = 5;
+    static const NebulaLayoutInput* inputs() {
+        static const NebulaLayoutInput list[] = {NEBULA_INPUT3(NEBULA_INPUT_NORMAL, VertexBand, sx), NEBULA_INPUT3(NEBULA_INPUT_TANGENT, VertexBand, fx),
+                                                 NEBULA_INPUT3(NEBULA_INPUT_BINORMAL, VertexBand, cx),
+                                                 NEBULA_INPUTC(NEBULA_INPUT_COLOR0, VertexBand, color), NEBULA_INPUT2(NEBULA_INPUT_COORD0, VertexBand, s)};
+        return list;
+    }
+};
+template <>
+struct VertexLayout< VertexBand2 > {
+    static constexpr u32 count = 6;
+    static const NebulaLayoutInput* inputs() {
+        static const NebulaLayoutInput list[] = {NEBULA_INPUT3(NEBULA_INPUT_NORMAL, VertexBand2, sx), NEBULA_INPUT3(NEBULA_INPUT_TANGENT, VertexBand2, fx),
+                                                 NEBULA_INPUT3(NEBULA_INPUT_BINORMAL, VertexBand2, cx),
+                                                 NEBULA_INPUTC(NEBULA_INPUT_COLOR0, VertexBand2, color), NEBULA_INPUT2(NEBULA_INPUT_COORD0, VertexBand2, s0),
+                                                 NEBULA_INPUT2(NEBULA_INPUT_COORD0 + 1, VertexBand2, s1)};
         return list;
     }
 };
@@ -561,7 +603,7 @@ public:
     }
     // A registered site mesh's `indexCount` indices from index `firstIndex`, under the site's matrix.
     void drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags,
-                      u32 firstIndex = 0);
+                      u32 firstIndex = 0, u32 beforeMesh = 0);
     // `count` instanced particles from instance row `firstRow`, `vertices` each, through the particle material.
     void drawParticles(u32 firstRow, u32 count, u32 vertices);
     // `count` NebulaGlyphInstance from instance row `firstRow`, through the font material.
@@ -705,10 +747,14 @@ public:
 protected:
     void beginData(u32 stride);
     void* runData(IndexPatterns::Kind kind, u32 count);
-    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount) const;
+    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount, u32 flags) const;
 
 private:
     u32 mId;
+    // The mesh handed before this one, kept one hand-over more; the draws' motion while this list's send changed the
+    // shape (NEBULA_ITEM_BEFORE_MESH), none when it stayed.
+    u32 mBeforeId;
+    u32 mMotionId;
     u32 mStride;
     u8* mVertices;
     u32 mVertexCount, mVertexRoom;
@@ -736,7 +782,11 @@ public:
     }
     // `indexCount` indices of what was sent, from `firstIndex`, under the site's matrix.
     void draw(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {
-        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, firstIndex, indexCount);
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, firstIndex, indexCount, 0);
+    }
+    // All of it: band records (VertexBand), each vertex a corner the vertex stage places.
+    void drawBand(TypedDraw& rDraw) const {
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, 0, 0xFFFFFFFFu, NEBULA_ITEM_BAND);
     }
 };
 

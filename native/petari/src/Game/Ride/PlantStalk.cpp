@@ -2,6 +2,7 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Ride/PlantStalk.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/MapObj/PlantPoint.hpp"
 #include "Game/MapObj/PlantRailInfo.hpp"
@@ -161,7 +162,8 @@ f32 PlantStalk::calcPlayerCoord() const {
 }
 
 void PlantStalk::drawGrowUp(TypedDraw& rDraw) const {
-    VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mGrownPlantPoints * 2);
+    BandStrips bands(rDraw, mBand);
+    bands.strip(mGrownPlantPoints * 2);
     for (s32 idx = 0; idx < mGrownPlantPoints; idx++) {
         PlantPoint* point = mPlantPoints[idx];
         Vec3f side(mPlantPoints[idx]->mSide);
@@ -169,12 +171,12 @@ void PlantStalk::drawGrowUp(TypedDraw& rDraw) const {
         side.scale(mPlantPoints[idx]->mThickness);
         front.scale(mPlantPoints[idx]->mThickness);
 
-        *vtx++ = {point->mPosition.x + ::sDrawWidthLongOffsetX * front.x, point->mPosition.y + ::sDrawWidthLongOffsetX * front.y, point->mPosition.z + ::sDrawWidthLongOffsetX * front.z, Rgba8(::sColorPlusZ), 0.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, 0.0f, ::sDrawWidthLongOffsetX, ::sColorPlusZ, 0.0f, idx * ::sTexRate);
 
-        *vtx++ = {point->mPosition.x + ::sDrawWidthShortOffsetX * side.x - ::sDrawWidthShortOffsetZ * front.x, point->mPosition.y + ::sDrawWidthShortOffsetX * side.y - ::sDrawWidthShortOffsetZ * front.y, point->mPosition.z + ::sDrawWidthShortOffsetX * side.z - ::sDrawWidthShortOffsetZ * front.z, Rgba8(::sColorPlusX), 1.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, ::sDrawWidthShortOffsetX, -::sDrawWidthShortOffsetZ, ::sColorPlusX, 1.0f, idx * ::sTexRate);
     }
 
-    vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mGrownPlantPoints * 2);
+    bands.strip(mGrownPlantPoints * 2);
     for (s32 idx = 0; idx < mGrownPlantPoints; idx++) {
         PlantPoint* point = mPlantPoints[idx];
         Vec3f side(mPlantPoints[idx]->mSide);
@@ -182,12 +184,12 @@ void PlantStalk::drawGrowUp(TypedDraw& rDraw) const {
         side.scale(mPlantPoints[idx]->mThickness);
         front.scale(mPlantPoints[idx]->mThickness);
 
-        *vtx++ = {point->mPosition.x - ::sDrawWidthShortOffsetX * side.x - ::sDrawWidthShortOffsetZ * front.x, point->mPosition.y - ::sDrawWidthShortOffsetX * side.y - ::sDrawWidthShortOffsetZ * front.y, point->mPosition.z - ::sDrawWidthShortOffsetX * side.z - ::sDrawWidthShortOffsetZ * front.z, Rgba8(::sColorMinusX), 0.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, -::sDrawWidthShortOffsetX, -::sDrawWidthShortOffsetZ, ::sColorMinusX, 0.0f, idx * ::sTexRate);
 
-        *vtx++ = {point->mPosition.x + ::sDrawWidthLongOffsetX * front.x, point->mPosition.y + ::sDrawWidthLongOffsetX * front.y, point->mPosition.z + ::sDrawWidthLongOffsetX * front.z, Rgba8(::sColorPlusZ), 1.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, 0.0f, ::sDrawWidthLongOffsetX, ::sColorPlusZ, 1.0f, idx * ::sTexRate);
     }
 
-    vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, mGrownPlantPoints * 2);
+    bands.strip(mGrownPlantPoints * 2);
     for (s32 idx = 0; idx < mGrownPlantPoints; idx++) {
         PlantPoint* point = mPlantPoints[idx];
         Vec3f side(mPlantPoints[idx]->mSide);
@@ -195,10 +197,11 @@ void PlantStalk::drawGrowUp(TypedDraw& rDraw) const {
         side.scale(mPlantPoints[idx]->mThickness);
         front.scale(mPlantPoints[idx]->mThickness);
 
-        *vtx++ = {point->mPosition.x + ::sDrawWidthShortOffsetX * side.x - ::sDrawWidthShortOffsetZ * front.x, point->mPosition.y + ::sDrawWidthShortOffsetX * side.y - ::sDrawWidthShortOffsetZ * front.y, point->mPosition.z + ::sDrawWidthShortOffsetX * side.z - ::sDrawWidthShortOffsetZ * front.z, Rgba8(::sColorPlusX), 0.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, ::sDrawWidthShortOffsetX, -::sDrawWidthShortOffsetZ, ::sColorPlusX, 0.0f, idx * ::sTexRate);
 
-        *vtx++ = {point->mPosition.x - ::sDrawWidthShortOffsetX * side.x - ::sDrawWidthShortOffsetZ * front.x, point->mPosition.y - ::sDrawWidthShortOffsetX * side.y - ::sDrawWidthShortOffsetZ * front.y, point->mPosition.z - ::sDrawWidthShortOffsetX * side.z - ::sDrawWidthShortOffsetZ * front.z, Rgba8(::sColorMinusX), 1.0f, idx * ::sTexRate};
+        bands.corner(point->mPosition, side, front, -::sDrawWidthShortOffsetX, -::sDrawWidthShortOffsetZ, ::sColorMinusX, 1.0f, idx * ::sTexRate);
     }
+    bands.finish();
 }
 
 PlantStalkDrawInit::PlantStalkDrawInit(const char* pName) : NameObj(pName) {

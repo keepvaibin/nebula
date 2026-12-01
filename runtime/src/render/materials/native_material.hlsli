@@ -200,6 +200,20 @@ NativeVaryings native_vs(NativeVertexIn input) {
     // Fur: a shell's corner along its growth, by its length; a corner with no fur sinks under the skin.
     const float3 here = input.pos + input.binormal * (input.tangent.x == 0.0 ? -1.0 : material.shell.x * input.tangent.x);
     const float3 before = here;
+#elif !NATIVE_WIDE
+    // A band corner (NEBULA_ITEM_BAND, draw flag 4; FRAME-MODEL 2.12's band sites): the point's position, side (the
+    // normal) and front (the tangent) and the corner's numbers (the binormal's x and y), summed in the order the site's
+    // old draw summed them. Its motion: the corner's offset from the point a list before.
+    precise float3 here = input.pos;
+    if ((draw_flags & 4u) != 0u) {
+        here = here + input.nrm * input.binormal.x;
+        here = here + input.tangent * input.binormal.y;
+    }
+#if NATIVE_MOTION
+    const float3 before = input.before + (here - input.pos);
+#else
+    const float3 before = here;
+#endif
 #else
     const float3 here = input.pos;
 #if NATIVE_MOTION
