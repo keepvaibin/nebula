@@ -376,8 +376,122 @@ class CommandsTest(unittest.TestCase):
         parsed = plan.parser().parse_args(["next", "--agent", "2"])
         self.assertEqual(parsed.agent, 2)
         self.assertEqual(plan.parser().parse_args(["land", "A.1"]).agent, 1)
+        self.assertEqual(plan.parser().parse_args(["next", "--agent", "3"]).agent, 3)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            plan.parser().parse_args(["next", "--agent", "3"])
+            plan.parser().parse_args(["next", "--agent", "4"])
+
+
+# ---- a third agent: the second helper, in its own package (the planner's order of 11-30) -------------------------
+
+class ThirdAgentTest(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree().__enter__()
+        self.addCleanup(self.t.__exit__)
+
+    def plan(self, *rows):
+        write_steps(self.t, rows)
+
+    def test_it_is_offered_only_the_package_it_claimed_in_order(self):
+        s = plan_of(step("A.1", "A"), step("M.1", "M"), step("M.2", "M"), step("G6.1", "G6"))
+        self.assertEqual(plan.choose_second(s, [], set()), (None, []), "no package, nothing")
+        claims = [claim("M", 3)]
+        self.assertEqual(plan.choose_second(s, claims, set())[0].step["step"], "M.1")
+        s[1]["state"] = "landed"
+        self.assertEqual(plan.choose_second(s, claims, set())[0].step["step"], "M.2")
+        s[2]["state"], s[2]["reason"] = "blocked", "the card is wrong"
+        self.assertEqual(plan.choose_second(s, claims, set()), (None, [("M", "has step M.2 blocked: the card is wrong")]))
+        s[2]["state"] = "landed"
+        self.assertEqual(plan.choose_second(s, claims, set()), (None, []), "its package is done")
+
+    def test_the_other_agents_pass_over_its_package(self):
+        s = plan_of(step("G6.1", "G6"), step("G7.1", "G7"), step("A.1", "A"))
+        self.assertEqual(master(s, [claim("G6", 3)]), "G7.1")
+        found, report = helper(s, [claim("G6", 3)])
+        self.assertEqual((found, report["G6"]), ("G7.1", "is claimed by agent 3"))
+
+    def test_next_without_a_package_says_to_claim_one(self):
+        self.plan(("A.1", "A", "", "open"))
+        code, text = self.t.run(["next", "--agent", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("Agent 3 holds no package with a step left", text)
+        self.assertIn("claim <PACKAGE> --agent 3", text)
+        self.assertNotIn("NEXT:", text)
+
+    def test_start_is_refused_without_its_claim_and_nothing_is_made(self):
+        self.plan(("M.1", "M", "", "open"))
+        code, text = self.t.run(["start", "M.1", "--agent", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("package M is not claimed by agent 3", text)
+        self.assertFalse(self.t.folder(agent=3).exists())
+        self.assertEqual(lv.read_claims(self.t.live), [])
+
+    def test_it_claims_starts_and_works_in_its_own_folder_beside_the_others(self):
+        self.plan(("A.1", "A", "", "open"), ("G6.1", "G6", "", "open"), ("M.1", "M", "", "open"), ("M.2", "M", "", "open"))
+        self.t.run(["start", "A.1"], expect=0)
+        self.t.run(["start", "G6.1", "--agent", "2"], expect=0)
+        self.t.run(["claim", "M", "--agent", "3"], expect=0)
+        code, text = self.t.run(["next", "--agent", "3"], expect=0)
+        self.assertTrue(text.startswith("NEXT: M.1"), text[:60])
+        self.assertIn("plan.py start M.1 --agent 3", text)
+        self.assertIn("plan.py land M.1 --agent 3", text)
+        code, text = self.t.run(["start", "M.1", "--agent", "3"], expect=0)
+        three = self.t.folder(agent=3)
+        self.assertEqual(three.name, "Nebula-native-3")
+        self.assertEqual(self.t.git("rev-parse", "--abbrev-ref", "HEAD", cwd=three), "native/M.1")
+        self.assertEqual(plan.find(plan.read_steps(self.t.tree), "M.1")["agent"], "3")
+        self.assertEqual(sorted(p.name for p in self.t.work.iterdir()), ["Nebula-native", "Nebula-native-2", "Nebula-native-3"])
+        self.assertIn("package M is held by agent 3", self.t.run(["start", "M.2"])[1] + self.t.run(["claim", "M"])[1])
+        status = self.t.run(["status"], expect=0)[1]
+        self.assertIn("- M.1 Title of M.1: agent 3, branch native/M.1", status)
+        self.assertIn("## Next (agent 3)\n\n- nothing of agent 3's package can start now", status)
+
+    def test_claim_and_start_adopt_a_folder_made_by_hand(self):
+        self.plan(("M.1", "M", "", "open"))
+        three = self.t.folder(agent=3)
+        self.t.git("worktree", "add", "-q", "-b", "native/M.1", str(three), "origin/main")
+        (three / "written.txt").write_text("the writer's work\n", encoding="utf-8")
+        self.t.git("add", "written.txt", cwd=three)
+        self.t.git("commit", "-q", "-m", "M.1: written by hand", cwd=three)
+        (three / "not-yet.txt").write_text("uncommitted\n", encoding="utf-8")
+        before = self.t.git("rev-parse", "HEAD", cwd=three)
+        text = self.t.run(["claim", "M", "--agent", "3"], expect=0)[1]
+        self.assertIn("on native/M.1", text)
+        self.assertEqual(lv.read_claims(self.t.live)[0]["branch"], "native/M.1")
+        self.t.run(["start", "M.1", "--agent", "3"], expect=0)
+        self.assertEqual(self.t.git("rev-parse", "HEAD", cwd=three), before, "no commit moved")
+        self.assertEqual(self.t.git("rev-parse", "--abbrev-ref", "HEAD", cwd=three), "native/M.1")
+        self.assertEqual((three / "not-yet.txt").read_text(encoding="utf-8"), "uncommitted\n")
+        self.assertEqual(plan.find(plan.read_steps(self.t.tree, self.t.live), "M.1")["state"], "started")
+
+    def test_a_dirty_folder_on_another_branch_is_still_refused(self):
+        self.plan(("M.1", "M", "", "open"))
+        three = self.t.folder(agent=3)
+        self.t.git("worktree", "add", "-q", "-b", "other", str(three), "origin/main")
+        (three / "not-yet.txt").write_text("uncommitted\n", encoding="utf-8")
+        self.t.run(["claim", "M", "--agent", "3"], expect=0)
+        code, text = self.t.run(["start", "M.1", "--agent", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("uncommitted changes", text)
+        self.assertEqual(self.t.git("rev-parse", "--abbrev-ref", "HEAD", cwd=three), "other")
+
+    def test_one_package_at_a_time(self):
+        self.plan(("M.1", "M", "", "open"), ("N.1", "N", "", "open"))
+        self.t.run(["claim", "M", "--agent", "3"], expect=0)
+        code, text = self.t.run(["claim", "N", "--agent", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("agent 3 holds package M, which has steps left", text)
+        self.assertEqual([c["package"] for c in lv.read_claims(self.t.live)], ["M"])
+        self.t.landed("M.1")
+        self.t.run(["claim", "N", "--agent", "3"], expect=0)
+
+    def test_its_own_copy_is_the_third_folders(self):
+        self.assertIsNone(plan.own_copy_refusal(3, self.t.work / "Nebula-native-3", self.t.work))
+        said = plan.own_copy_refusal(1, self.t.work / "Nebula-native-3", self.t.work)
+        self.assertIn("this is agent 3's copy", said)
+
+    def test_a_repair_is_not_its_work(self):
+        lv.add_repair(self.t.live, "nightly", "fail", "soak", "-", evidence="D:/x", note="n")
+        self.assertIn("repairs are agent 1's work", self.t.run(["start", "R-001", "--agent", "3"])[1])
 
 
 # ---- the tool-fault record ------------------------------------------------------------------------------------
@@ -525,7 +639,7 @@ class OwnCopyTest(unittest.TestCase):
             code, text = self.t.run(["next", "--agent", agent])
             self.assertNotIn("copy", text)
         self.assertIsNone(plan.own_copy_refusal(2, self.t.tree, self.t.work))
-        self.assertIsNone(plan.own_copy_refusal(1, self.t.work / "Nebula-native-3", self.t.work))
+        self.assertIsNone(plan.own_copy_refusal(1, self.t.work / "Nebula-native-4", self.t.work))
 
     def test_commands_with_no_agent_are_not_asked(self):
         code, text = self.from_folder("Nebula-native-2", ["rows", "A.1"])

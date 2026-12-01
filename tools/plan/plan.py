@@ -8,13 +8,14 @@
                                          | mend open|land|close|failed|drop|list ... | decide ID "WHAT" --because "WHY" [--replaces N] | decide ID --list
                                          | alive | check [--no-units] [--no-build]
                                          | repair add --source S --kind K --check C ... | repair list | repair end R-00N --mend M-00N
-    (next, ahead, start, land, blocked, claim, tool, toolfault, status and commands take --agent 1|2; 1 is the default; ID is a step, or for
+    (next, ahead, start, land, blocked, claim, tool, toolfault, status and commands take --agent 1|2|3; 1 is the default; ID is a step, or for
      start, land and blocked a repair such as R-003)
     (--no-push, before the command, or NEBULA_PLAN_NO_PUSH=1 in the environment: the progress branch is not pushed; --build-root FOLDER, before the
      command: where the build folders are, for the self-tests and the plants)
     Each agent runs the copy in its own work folder: `D:/NebulaWork/MarioGalaxyRecomp/Nebula-native/tools/plan/plan.py` for agent 1,
-    `.../Nebula-native-2/tools/plan/plan.py` for agent 2. A command with an --agent that does not match the folder its file is in
-    (when that folder is one of those two) is refused with one line that names the right file. From any other tree (the tests, a
+    `.../Nebula-native-2/tools/plan/plan.py` for agent 2, `.../Nebula-native-3/tools/plan/plan.py` for agent 3. A command with an
+    --agent that does not match the folder its file is in (when that folder is one of those three) is refused with one line that names
+    the right file. From any other tree (the tests, a
     planner's look) it works as it does without this rule.
 
 The plan is `docs/plan/native/`: `steps.tsv` (order, step, package, title, package_needs, card_file, state, commit),
@@ -36,7 +37,10 @@ next     The first step in file order whose state is `open`, whose needs are lan
          that order, and is never given anything else; a package that is landed or claimed by agent 1 is skipped; when
          the list is done or nothing on it can start, `next --agent 2` says so and the helper stops. Neither agent is
          given a package whose needs are not landed, nor G2.1 to G2.7 while R7 is in work (or R7 while they are):
-         both change the frame and present code. A claim with no commit on its branch for 48 hours is reported as stale.
+         both change the frame and present code. Agent 3, the second helper (the planner's order of 11-30: a writer of mechanical
+         rows), has no list: it works in its own package, the one it claims (`claim PACKAGE --agent 3`, the planner names it), one at a
+         time until every step of it is landed; agents 1 and 2 pass over it. `next --agent 3` gives its first step that can start, or
+         says why none can. A claim with no commit on its branch for 48 hours is reported as stale.
          `next`, `status` and `land` first read GitHub's jobs of the landings that moved main before they ended (live folder,
          github-pending.tsv; one question for each line, no waiting): green is one line, a red job opens a repair (source
          github, check github/<job>) that `next` gives before any step, even when a step is in work: it says the step is kept on
@@ -45,12 +49,14 @@ next     The first step in file order whose state is `open`, whose needs are lan
          `--github first` (main moves only after GitHub's jobs are green); once the repair has landed `next` offers the kept step
          and `start <step>` puts its branch on top of the new main (a rebase; a conflict leaves the branch as it was).
 start    One work folder for each agent, kept: agent 1 works in `D:/NebulaWork/MarioGalaxyRecomp/Nebula-native`, agent 2 in
-         `Nebula-native-2`. `start` makes the folder the first time (git worktree add) and uses it every later time, so the
+         `Nebula-native-2`, agent 3 in `Nebula-native-3`. `start` makes the folder the first time (git worktree add) and uses it every later time, so the
          build beside it is kept and only changed files are compiled again. It refuses, with one line saying what to do,
          when the folder has uncommitted changes or when the agent has something in work (a step or a repair that is
          `started`: one thing at a time); then it fetches, makes the branch `native/<id>` from `origin/main` in that
          folder, sets the step `started` and claims its package for the agent. Also refuses a step whose needs are not
-         landed, a package another agent holds, and for agent 2 a package that is not on its list.
+         landed, a package another agent holds, for agent 2 a package that is not on its list, and for agent 3 a package it has not
+         claimed. Agent 3's folder may have been made by hand: when it is on the branch `native/<id>` already, `start` takes it as it
+         is (nothing is checked out or moved, its commits and its uncommitted work stay), and `claim` records that branch.
 land     Can be run again at any time and never resets the work folder. The tool's own commit (`Plan: step X landed`, only
          steps.tsv) is made for the landing, and taken off the branch again when the landing does not pass (failed, stopped or not
          judged: only a landing not judged while the folder is on a step written ahead keeps it, to be handed over again from there),
@@ -139,7 +145,8 @@ page     Writes the progress files into the live folder (page.py), from steps.ts
          Then, when STATUS.md changed, one commit that holds exactly STATUS.md goes to origin as `progress` (a branch
          with no history in common with main; plumbing commands in the main repository, no work folder touched;
          message `Progress: N of M steps landed`). A failed push is one warning line. Nothing else is ever pushed.
-commands The agent's five commands filled in for its folder (agent 1: Nebula-native, agent 2: Nebula-native-2) and its build folder
+commands The agent's five commands filled in for its folder (agent 1: Nebula-native, agent 2: Nebula-native-2, agent 3:
+         Nebula-native-3) and its build folder
          (D:/NebulaWork/build/<the folder's name>): build the game for Windows, run one unit-test program by name, run one engine
          test by name on Direct3D 12, play the tour's 12 stops (tools/gate/agent_tour.py), record the replay references. Each is the
          form the gate uses, with the game data, the hidden window and the quiet sound carried by the command. `start` prints the same
@@ -211,7 +218,7 @@ FAILURES = "D:/NebulaWork/plan/landing-failures.tsv"
 TABLET = "R52WA0FXE5J"
 TABLET_WAIT = 30
 # One work folder for each agent, kept between steps (made by `start` the first time).
-AGENT_FOLDERS = {"1": "Nebula-native", "2": "Nebula-native-2"}
+AGENT_FOLDERS = {"1": "Nebula-native", "2": "Nebula-native-2", "3": "Nebula-native-3"}
 LIVE = "D:/NebulaWork/plan/native"       # the live state: claims, started and blocked steps, tool faults, the page
 LIVE_REAL = LIVE                          # the live folder as the machine has it (LIVE is replaced by a test: only the real one shows the gate's record)
 GATE_RUNS = "D:/NebulaWork/build/gate-runs"   # the gate's record of its runs (history.tsv): `status` shows the newest long run from it
@@ -531,6 +538,40 @@ def choose_helper(steps, claims=(), stale=frozenset()):
             continue
         return Choice(s, []), report
     return None, report
+
+
+def own_packages(steps, claims, agent):
+    """The packages `agent` holds that still have a step that is not landed, in the claims' order."""
+    return [c["package"] for c in claims if c["agent"] == agent
+            and any(s["package"] == c["package"] and s["state"] != "landed" for s in steps)]
+
+
+def choose_second(steps, claims=(), stale=frozenset()):
+    """What agent 3 (the second helper) is offered: (Choice or None, [(package, why not)]). Only its own package, the one it claimed:
+    the package's first step that is not landed, when it can start. [] and None: it holds no package with a step left."""
+    report = []
+    for pkg in own_packages(steps, claims, "3"):
+        s = next(x for x in steps if x["package"] == pkg and x["state"] != "landed")
+        if s["state"] == "started":
+            report.append((pkg, "has step %s started%s: land it first" % (s["step"], " by agent %s" % s["agent"] if s["agent"] else "")))
+        elif s["state"] == "blocked":
+            report.append((pkg, "has step %s blocked: %s" % (s["step"], s["reason"] or "(no reason written)")))
+        elif unmet(s, steps):
+            report.append((pkg, "waits for %s" % ", ".join(sid for sid, _state in unmet(s, steps)[:4])))
+        elif pair_conflict(s, steps):
+            report.append((pkg, "waits: " + pair_conflict(s, steps)))
+        else:
+            return Choice(s, []), report
+    return None, report
+
+
+def choose_for(agent, steps, claims, stale):
+    """The step `agent` is offered (a Choice or None)."""
+    if agent == "2":
+        return choose_helper(steps, claims, stale)[0]
+    if agent == "3":
+        return choose_second(steps, claims, stale)[0]
+    return choose_next(steps, claims, stale)
 
 
 def branch_time(tree, branch):
@@ -1277,6 +1318,13 @@ def status_text(tree, work_root=WORK_ROOT, at=None, live=None, agent="1", queue_
         helper, report = choose_helper(steps, claims, stale)
         out += ["", "## Next (agent 2)", ""]
         out.append("- %s %s" % (helper.step["step"], helper.step["title"]) if helper else "- nothing on agent 2's list can start now")
+    # The second helper's section the same way: only where there is an agent 3.
+    if (agent == "3" or any(c["agent"] == "3" for c in claims) or any(e["agent"] == "3" for e in state.values())
+            or any(l["agent"] == "3" for l in lv.read_landings(live_dir(live)))):
+        second, report = choose_second(steps, claims, stale)
+        out += ["", "## Next (agent 3)", ""]
+        out.append("- %s %s" % (second.step["step"], second.step["title"]) if second else
+                   "- nothing of agent 3's package can start now")
     return "\n".join(out) + "\n"
 
 
@@ -1677,7 +1725,7 @@ def plan_path(a):
 
 
 def agent_flag(agent):
-    return " --agent 2" if agent == "2" else ""
+    return " --agent %s" % agent if agent != "1" else ""
 
 
 def in_work(a, steps):
@@ -2550,7 +2598,7 @@ def following(a, steps, done):
             x["state"] = "landed"
     claims = lv.read_claims(live_dir(a.live))
     stale = stale_of(a.tree, claims)
-    choice = choose_helper(copy, claims, stale)[0] if agent_of(a) == "2" else choose_next(copy, claims, stale)
+    choice = choose_for(agent_of(a), copy, claims, stale)
     return choice.step if choice else None
 
 
@@ -2717,6 +2765,17 @@ def cmd_next(a):
                 for pkg, why in report:
                     say("  %s %s" % (pkg, why))
             return 1
+    elif agent == "3":
+        choice, report = choose_second(steps, claims, stale)
+        if choice is None:
+            if not report:
+                say("Agent 3 holds no package with a step left. Stop and report to agent 1: the planner names your package, and "
+                    "`plan.py claim <PACKAGE> --agent 3` takes it. Do not take any other work.")
+            else:
+                say("Nothing of agent 3's package can start now. Stop and report to agent 1; do not take any other package.")
+                for pkg, why in report:
+                    say("  %s %s" % (pkg, why))
+            return 1
     else:
         choice = choose_next(steps, claims, stale)
     if choice is None:
@@ -2807,6 +2866,9 @@ def holds_refusal(a, package, claims, stale):
     if c and c["agent"] != agent:
         return "package %s is held by agent %s%s" % (package, c["agent"], (
             " (the claim is stale: plan.py claim %s --take-stale --agent %s)" % (package, agent)) if package in stale else "")
+    if agent == "3" and not c:
+        return ("package %s is not claimed by agent 3, which works in its own package alone (the planner names it: plan.py claim %s "
+                "--agent 3)" % (package, package))
     return ""
 
 
@@ -2835,14 +2897,19 @@ def begin_work(a, branch, on_main=False):
     work = in_work(a, read_steps(a.tree, a.live))
     if work:
         return in_work_line(a, work)
+    adopt = False
     if folder.exists():
         if not (folder / ".git").exists():
             return "%s exists and is not a work folder of this repository. Move it away, then run start again." % folder.as_posix()
-        if folder_changes(folder):
+        # The third writer began by hand (the planner's order of 11-30): its folder, on the step's branch already, is taken as it is.
+        adopt = agent == "3" and not on_main and head_branch(folder) == branch
+        if folder_changes(folder) and not adopt:
             return dirty_line(folder, "start")
     fetched = git(folder if folder.exists() else a.tree, "fetch", "origin")
     if fetched.returncode != 0:
         return "git fetch origin failed: %s" % fetched.stderr.strip()
+    if adopt:
+        return None
     here = folder if folder.exists() else a.tree
     if branch_exists(here, "refs/heads/" + branch):
         local, base = True, ""
@@ -3041,6 +3108,10 @@ def cmd_claim(a):
     d = live_dir(a.live)
     claims = lv.read_claims(d)
     stale = stale_of(a.tree, claims)
+    others = [p for p in own_packages(steps, claims, "3") if p != a.package] if agent == "3" else []
+    if others:
+        say("plan.py: agent 3 holds package %s, which has steps left: it works in one package at a time (land them first)" % others[0])
+        return 1
     c = lv.claim_of(claims, a.package)
     if c and c["agent"] != agent:
         if a.package not in stale:
@@ -3052,9 +3123,16 @@ def cmd_claim(a):
         for s in steps:                      # the stale branch is left as it is; the steps started on it become this agent's
             if s["package"] == a.package and s["state"] == "started":
                 set_state(a.tree, s["step"], "started", agent=agent, live=a.live)
-    lv.put_claim(d, a.package, agent)
+    branch = ""
+    folder = work_folder(a.work_root, agent)
+    if agent == "3" and (folder / ".git").exists():
+        # A folder made by hand, on a step of the package: the claim records its branch (nothing there is touched).
+        on = head_branch(folder)
+        if any(on == "native/" + s["step"] for s in steps if s["package"] == a.package):
+            branch = on
+    lv.put_claim(d, a.package, agent, branch)
     refresh_page(a)
-    say("package %s is claimed by agent %s" % (a.package, agent))
+    say("package %s is claimed by agent %s%s" % (a.package, agent, (" (its folder %s is on %s)" % (folder.as_posix(), branch)) if branch else ""))
     return 0
 
 
@@ -5169,7 +5247,8 @@ def parser():
     p.add_argument("--tablet", default=TABLET)
     p.add_argument("--tablet-wait", type=float, default=TABLET_WAIT)
     who = argparse.ArgumentParser(add_help=False)
-    who.add_argument("--agent", type=int, choices=(1, 2), default=1, help="1 is the master (the default), 2 the helper")
+    who.add_argument("--agent", type=int, choices=(1, 2, 3), default=1,
+                     help="1 is the master (the default), 2 the helper, 3 the second helper (its own claimed package)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("next", parents=[who]).set_defaults(fn=cmd_next)
     sub.add_parser("status", parents=[who]).set_defaults(fn=cmd_status)
