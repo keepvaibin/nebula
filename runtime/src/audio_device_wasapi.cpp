@@ -334,7 +334,7 @@ private:
                 raise_fill();
                 last_trouble = wake;
             } else if (fill_frames_ > period_frames_ && wake.QuadPart - last_trouble.QuadPart > frequency.QuadPart * kQuietSecondsToLower) {
-                fill_frames_ -= period_frames_;
+                fill_frames_ = lowered_fill(fill_frames_, period_frames_);
                 last_trouble = wake;
             }
             last_wake = wake;

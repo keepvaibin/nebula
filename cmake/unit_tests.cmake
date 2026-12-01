@@ -117,6 +117,8 @@ galaxy_test(galaxy_audio_mixer_tests SOURCES ${rt}/audio_mixer_tests.cpp LIBS ga
 galaxy_test(galaxy_speaker_law_tests SOURCES ${rt}/speaker_law_tests.cpp LIBS galaxy_audio_mixer)
 galaxy_test(galaxy_movie_video_tests SOURCES ${rt}/movie_video_tests.cpp ${rt}/movie_video.cpp)
 galaxy_test(galaxy_power_policy_tests SOURCES ${rt}/power_policy_tests.cpp)
+# The WASAPI output's fill (galaxy/audio_device.h lowered_fill): never under one period.
+galaxy_test(galaxy_audio_device_tests SOURCES ${rt}/audio_device_tests.cpp)
 galaxy_test(galaxy_frame_phase_tests SOURCES ${rt}/frame_phase_tests.cpp ${rt}/frame_phase.cpp)
 galaxy_test(galaxy_precise_wait_tests SOURCES ${rt}/precise_wait_tests.cpp)
 

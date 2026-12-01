@@ -36,6 +36,13 @@ public:
     [[nodiscard]] virtual std::uint32_t queued_frames() const { return 0u; }
 };
 
+// The output's fill (the frames kept queued ahead of the device) after a quiet spell: a period less, never under one period.
+// Below it every engine pass runs the queue dry and plays the rest as silence; a fill raised to a buffer that is not a whole
+// number of periods (280 frames at a period of 128) would otherwise step 280, 152, 24.
+[[nodiscard]] constexpr std::uint32_t lowered_fill(std::uint32_t fill, std::uint32_t period) noexcept {
+    return fill >= period * 2u ? fill - period : period;
+}
+
 // The system's default output, followed when it changes; with none, the clock pulls until one appears.
 std::unique_ptr<AudioDevice> open_audio_device();
 // No output: the clock pulls at `rate`.
