@@ -13,6 +13,9 @@ test, the game's and the Rust tests; with --unit only the named unit-test progra
 The last line:  VERDICT pass (exit 0)    VERDICT fail (exit 1: a compiler's or a test's line, named above it)
                 NOT JUDGED: ... build here as before (exit 2: Icarus away or busy, or the machine or this tool failed)
 
+A speed measure on this PC: the part that runs here (the folder's snapshot and push, bringing the result back, signing the app)
+waits while one runs and says so (measure_wait.py); it takes no lock. A measure that outlasts the wait: NOT JUDGED.
+
 Locks: only D:/NebulaWork/plan/icarus.lock, which the gate's Icarus lane (icarus.py) takes too; none of this PC's other locks. The lane
 goes first: when it asks (icarus.wanted_path), the run there is stopped, the lock freed, and the build starts again after the lane,
 going on from what was built. Icarus's work folder and build folders are the lane's, so the first build there is no cold one.
@@ -405,9 +408,7 @@ class Remote:
             raise self.icarus.NotJudged("the run there did not stop")
 
     def fetch(self, run_name, out):
-        """The run's files to `out`; then the programs and the test app are removed there (they are 900 MB a run). Waits first while
-        a speed measure runs here (measure_wait.py: it takes no lock)."""
-        subprocess.run([sys.executable, "-X", "utf8", "-I", str(HERE / "measure_wait.py"), "--minutes", "20"])
+        """The run's files to `out`; then the programs and the test app are removed there (they are 900 MB a run)."""
         run = self.folder(run_name)
         # One archive crosses the network: file by file, a run's 16,000 files took over three minutes.
         self.must(self.ssh.powershell("& tar.exe -cf '%s/out.tar' -C '%s/out' .\nexit $LASTEXITCODE" % (run, run), 600),
@@ -449,9 +450,12 @@ def sign_here(apk):
     return "" if r.returncode == 0 else "apksigner exit %d: %s" % (r.returncode, last_line(r.stderr or r.stdout))
 
 
+MEASURE_MINUTES = 90.0       # the longest the part that runs here waits for a speed measure of this PC
+
+
 class Writer:
     def __init__(self, remote, lock=None, say=print, wait=WAIT_MINUTES, limit=RUN_MINUTES, poll=POLL_SECONDS, sign=sign_here,
-                 clock=time.time, sleep=time.sleep):
+                 clock=time.time, sleep=time.sleep, measure=None):
         import icarus
         import landing
         self.icarus, self.landing = icarus, landing
@@ -459,6 +463,16 @@ class Writer:
         self.lock = landing.FolderLock(lock or icarus.LOCK)
         self.wanted = icarus.wanted_path(self.lock.path)
         self.wait_left, self.limit, self.poll = 60.0 * wait, 60.0 * limit, poll
+        self.measure = measure
+
+    def quiet(self):
+        """Returns when no speed measure runs on this PC, said while it waits (measure_wait.py); NotJudged when one outlasts the
+        minutes."""
+        if self.measure is None:
+            import measure_wait
+            self.measure = lambda: measure_wait.wait(minutes=MEASURE_MINUTES, say=lambda text: self.say("icarus_writer.py: " + text))
+        if self.measure() == "went on":
+            raise self.icarus.NotJudged("a speed measure still runs on this PC after %g minutes" % MEASURE_MINUTES)
 
     def lane_asks(self):
         """The lane's mark, while the process that made it runs; the mark of one that ended is removed."""
@@ -543,6 +557,7 @@ class Writer:
             for part in ("result.json", "session.log"):
                 (out / part).unlink(missing_ok=True)
             out.mkdir(parents=True, exist_ok=True)
+            self.quiet()
             commit = snapshot(tree)
             head = git_out(tree, "rev-parse", "HEAD")
             self.say("icarus_writer.py: %s %s" % (pathlib.Path(tree).name, "at %s" % commit[:9] if commit == head else
@@ -556,6 +571,7 @@ class Writer:
                 run_name = "%s-%s-%d" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"), commit[:9], attempt)
                 if self.one_run(tree, commit, options, run_name):
                     break
+            self.quiet()
             ended = self.clock()
             self.remote.fetch(run_name, out)
             self.say("icarus_writer.py: the result was brought back in %.0f s" % (self.clock() - ended))
@@ -587,6 +603,7 @@ class Writer:
         short = [n for n in asked if steps.get(n, {}).get("state") != PASS]
         apk = out / "android" / "Nebula.apk"
         if android and "build/android" not in short:
+            self.quiet()
             why = self.sign(apk)
             if why:
                 os.replace(apk, apk.with_name("Nebula-not-signed-here.apk"))

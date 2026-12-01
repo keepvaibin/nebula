@@ -363,6 +363,12 @@ def main(argv=None):
     if a.disc not in DISC_IMAGES:
         print("gamedata.py: %s needs a disc: %s" % (a.command, ", ".join(DISC_IMAGES)), file=sys.stderr)
         return 2
+    if a.command == "make":
+        # Cooking a disc loads the machine: started by hand it waits while a speed measure runs (the gate sets NEBULA_NO_MEASURE_WAIT).
+        import measure_wait
+        if measure_wait.wait(minutes=None if os.environ.get("NEBULA_MEASURE_WAIT_MINUTES") else measure_wait.AGENT_MINUTES) == "went on":
+            print("gamedata.py: the speed measure still runs: nothing is made; run the command again when it has ended", file=sys.stderr)
+            return 3
     if a.command == "path":
         tree = pathlib.Path(a.tree)
         pak = data.lookup(key_of(a.disc, tree_store_version(tree), importer_tree_hash(GIT, tree)))
