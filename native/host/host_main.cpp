@@ -31,6 +31,7 @@
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/game_step.h"
+#include "galaxy/worker_pool.h"
 #include "galaxy/asset_store.h"
 #include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
@@ -3855,6 +3856,19 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
 // the screen.
 // The language folder the game plays this session (the setting at the game's first ask, as the data has it); a headless
 // host plays English.
+// The process's worker threads (galaxy/worker_pool.h; the game step's passes, P-040): each named as it starts; the
+// first four sampled under --diagnostics profile.
+void worker_start(unsigned index) {
+    name_thread(L"Nebula Worker");
+    static const char* const profiled[] = {"worker-1", "worker-2", "worker-3", "worker-4"};
+    if (index < std::size(profiled)) galaxy::profiled_threads::add_current(profiled[index]);
+}
+
+// A pass of the game step on the process's worker threads.
+void svc_parallel_for(void*, uint32_t count, uint32_t grain, void (*work)(void*, uint32_t, uint32_t), void* context) {
+    galaxy::process_workers().run(count, grain, work, context);
+}
+
 uint32_t svc_language_folder(void*, char* folder, uint32_t capacity) {
 #if defined(NEBULA_HOST_RENDERER)
     const std::string name = galaxy::game_language_folder(gPak.store.game_id(), galaxy::game_language_for_boot());
@@ -6808,6 +6822,16 @@ int main(int argc, char** argv) {
     services.load_cost = svc_load_cost;
     services.system_setting = svc_system_setting;
     services.language_folder = svc_language_folder;
+    // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.
+    {
+        const std::uint32_t tested = galaxy::extensions::worker_threads();
+        const unsigned workers = tested != 0u ? tested - 1u : galaxy::WorkerPool::threads_for(galaxy::logical_cores());
+        galaxy::configure_process_workers(workers, &worker_start);
+        char text[64];
+        std::snprintf(text, sizeof(text), "%u%s", workers, tested != 0u ? " (a test's)" : "");
+        log_line("workers:", text);
+    }
+    services.parallel_for = svc_parallel_for;
     services.input_read = svc_input_read;
     services.input_control = svc_input_control;
     services.speaker_samples = svc_speaker_samples;

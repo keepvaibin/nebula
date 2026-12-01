@@ -5,6 +5,8 @@
 #include "Game/Util/Array.hpp"
 #include <nebula_geometry.hpp>
 
+class CollisionCategorizedKeeper;
+class HitInfo;
 class CollisionPartsFilterBase;
 class HitSensor;
 class LiveActor;
@@ -38,6 +40,11 @@ public:
 
     MR::Vector< MR::AssignableArray< ShadowController* > > mControllers;
     MR::Vector< MR::AssignableArray< ShadowController* > > mRequested;  // this frame's, each once
+#if defined(NEBULA_PLAIN_MODULE)
+    // The workers' line-query rooms: one per range of the update pass, grown on the game thread before it.
+    HitInfo* mPassHits;
+    s32 mPassHitRanges;
+#endif
 };
 
 // Where an actor's shadow falls: a drop point and direction, and the projection a line along them finds.
@@ -106,6 +113,14 @@ public:
     void invalidate();
 
     void updateProjection();
+#if defined(NEBULA_PLAIN_MODULE)
+    // A step's update in two parts (P-040, G3.3): prepareUpdate for every requested shadow on the worker threads (its
+    // draw test, direction and projection, each into its own fields), then finishUpdate on the game thread in request
+    // order (a projection whose line met more polygons than the worker's room, and the counts).
+    void prepareUpdate(CollisionCategorizedKeeper* pMap, CollisionCategorizedKeeper* pWater, HitInfo* pRoom, s32 room);
+    void finishUpdate();
+    bool projectInRoom(CollisionCategorizedKeeper* pKeeper, HitInfo* pRoom, s32 room);
+#endif
 
     LiveActor* mActor;
     const char* mName;
@@ -135,6 +150,12 @@ public:
     bool mIsRequested;
     bool mIsFollowHostScale;
     bool mIsValid;
+#if defined(NEBULA_PLAIN_MODULE)
+    // What prepareUpdate did: it draws; it projected (the count to take); its line needs the game thread's query.
+    bool mPassDraw;
+    bool mPassProjected;
+    bool mPassLate;
+#endif
 };
 
 namespace MR {

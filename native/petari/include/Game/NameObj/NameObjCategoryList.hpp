@@ -27,12 +27,20 @@ public:
     NameObjCategoryList(u32 categoryNum, NameObjMethod, s32 placeSlot);
     NameObjCategoryList(u32 categoryNum, NameObjMethodConst, s32 placeSlot);
 
+    // Runs a category: each object's method in list order. An add or remove made during the run (MR::connectNow from
+    // a call of it) waits for the run's end and is then made, in the order made: the run sees the list it started with.
     void execute(int);
     void incrementCheck(NameObj*, int);
     // Sizes each category to the objects counted into it.
     void allocateBuffer();
     void add(NameObj*, int);
     void remove(NameObj*, int);
+    // An add or remove waiting for the run of its category to end.
+    struct Change {
+        NameObj* mObj;
+        s32 mCategory;
+        bool mAdd;
+    };
     void registerExecuteBeforeFunction(const MR::FunctorBase&, int);
 
     MR::AssignableArray< NameObjCategoryList::CategoryInfo > mCategoryInfo;
@@ -42,4 +50,10 @@ public:
     NameObjMethod mMethod;
     NameObjMethodConst mMethodConst;
     s32 mPlaceSlot;
+    s32 mRunning;  // the category whose run is on, else -1
+    MR::Vector< MR::AssignableArray< Change > > mChanges;
+
+private:
+    void addNow(NameObj*, int);
+    void removeNow(NameObj*, int);
 };

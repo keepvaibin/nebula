@@ -29,6 +29,13 @@ public:
     s32 collectStrikeBall(const Vec3f&, f32, bool, const CollisionPartsFilterBase*, const TriangleFilterBase*);
     s32 collectStrikeBallWithThickness(const Vec3f&, f32, f32, const CollisionPartsFilterBase*, const TriangleFilterBase*);
     s32 collectStrikeLine(const Vec3f&, const Vec3f&, s32, const CollisionPartsFilterBase*, const TriangleFilterBase*);
+    // A line query into its caller's buffer of `room` hits: reads only the zones and their parts and writes nothing of
+    // the keeper's, so worker threads may run it together while nothing moves or adds a part (P-146, G3.3). Returns the
+    // hits made, in the keeper's query order; `room` of them: the buffer is full and more may have hit.
+    s32 collectStrikeLine(HitInfo* pHits, s32 room, const Vec3f&, const Vec3f&, const CollisionPartsFilterBase*,
+                          const TriangleFilterBase*);
+    // Twice the room. The buffer it replaces is kept until the keeper's next movement: a result an earlier query gave
+    // (getStrikeInfo) stays readable (P-241).
     void growHitInfo();
     u32 createAreaPolygonList(Triangle*, u32, const Vec3f&, const Vec3f&);
     u32 createAreaPolygonListArray(Triangle*, u32, Vec3f*, u32);
@@ -39,6 +46,10 @@ public:
 
     HitInfo* mHitInfoArray;
     s32 mHitInfoRoom;
+    // Buffers growHitInfo replaced since the last movement (each half the next: never near the room's count).
+    static const s32 cRetiredMost = 24;
+    HitInfo* mRetiredHitInfo[cRetiredMost];
+    s32 mRetiredNum;
     s32 mNumHits;
     s32 mPartsCount;
     MR::InlineVector< CollisionZone*, 32 > mZones;

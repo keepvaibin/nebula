@@ -10,8 +10,17 @@
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/Map/CollisionCategorizedKeeper.hpp"
+#include "Game/Map/CollisionDirector.hpp"
 
-ShadowControllerHolder::ShadowControllerHolder() : NameObj("影管理"), mControllers(), mRequested() {
+ShadowControllerHolder::ShadowControllerHolder()
+    : NameObj("影管理"), mControllers(), mRequested()
+#if defined(NEBULA_PLAIN_MODULE)
+      ,
+      mPassHits(nullptr), mPassHitRanges(0)
+#endif
+{
     lumacore::setClass(this, lumacore::kClassId< ShadowControllerHolder >);
     mControllers.init(0x500);
     mRequested.init(0x400);
@@ -23,7 +32,12 @@ ShadowController::ShadowController(LiveActor* pActor, const char* pName)
       mDropOffset(0.0f, 0.0f, 0.0f), mDropDir(), mDropDirection(0.0f, -1.0f, 0.0f), mProjPos(), mProjNorm(), mProjectionPos(0.0f, 0.0f, 0.0f),
       mProjectionNormal(0.0f, 1.0f, 0.0f), mStartOffset(50.0f), mDropLength(), mCollisionCalc(CollisionCalc::On), mCollisionCount(),
       mDropGravity(DropGravity::None), mDropType(DropType::Map), mVisibility(Visibility::SyncHost), mIsProjected(), mIsRequested(),
-      mIsFollowHostScale(), mIsValid(true) {
+      mIsFollowHostScale(), mIsValid(true)
+#if defined(NEBULA_PLAIN_MODULE)
+      ,
+      mPassDraw(false), mPassProjected(false), mPassLate(false)
+#endif
+{
     MR::createSceneObj(SceneObj_ShadowControllerHolder);
     MR::addShadowController(this);
 }
@@ -40,11 +54,58 @@ void ShadowControllerHolder::initAfterPlacement() {
     }
 }
 
+#if defined(NEBULA_PLAIN_MODULE)
+namespace {
+    // The requested shadows' first part on the worker threads: a range of the request list.
+    struct ShadowPass {
+        ShadowController* const* mRequested;
+        CollisionCategorizedKeeper* mMap;
+        CollisionCategorizedKeeper* mWater;
+        HitInfo* mHits;
+    };
+
+    // Shadows a worker takes at a time: a gravity search and a line query each.
+    const u32 sPrepareGrain = 16;
+
+    // The polygons a worker's line query takes; a line that meets more is queried on the game thread.
+    const s32 sShadowRoom = 64;
+
+    // A range starts at a multiple of the grain (nebula_game_api.h parallel_for), so it has a room of its own.
+    void prepareShadows(void* pContext, u32 first, u32 last) {
+        const ShadowPass* const pPass = static_cast< const ShadowPass* >(pContext);
+        HitInfo* const pRoom = pPass->mHits + (first / ::sPrepareGrain) * ::sShadowRoom;
+        for (u32 i = first; i < last; i++) {
+            pPass->mRequested[i]->prepareUpdate(pPass->mMap, pPass->mWater, pRoom, ::sShadowRoom);
+        }
+    }
+}  // namespace
+#endif
+
+// Every actor has moved: the shadows read the collision and gravities as the step left them.
 void ShadowControllerHolder::updateController() {
     const s32 count = mRequested.size();
+#if defined(NEBULA_PLAIN_MODULE)
+    // Each requested shadow's draw test, direction and projection on the worker threads; then the rest in request
+    // order on this one. A shadow's update reads nothing another's changes.
+    if (count > 0) {
+        const s32 ranges = static_cast< s32 >((static_cast< u32 >(count) + ::sPrepareGrain - 1) / ::sPrepareGrain);
+        if (ranges > mPassHitRanges) {
+            delete[] mPassHits;
+            mPassHits = new (NebulaArena::findFromRoot(this), 0) HitInfo[ranges * ::sShadowRoom];
+            mPassHitRanges = ranges;
+        }
+        CollisionDirector* const pDirector = MR::getCollisionDirector();
+        const ::ShadowPass pass = {&mRequested[0], pDirector->getCategoryKeeper(0), pDirector->getCategoryKeeper(2), mPassHits};
+        NebulaHost::parallelFor(static_cast< u32 >(count), ::sPrepareGrain, &::prepareShadows, const_cast< ::ShadowPass* >(&pass));
+    }
+    for (s32 i = 0; i < count; i++) {
+        mRequested[i]->finishUpdate();
+    }
+#else
     for (s32 i = 0; i < count; i++) {
         mRequested[i]->update();
     }
+#endif
 
     mRequested.clear();
 }
@@ -152,6 +213,70 @@ void ShadowController::updateProjection() {
         mCollisionCount++;
     }
 }
+
+#if defined(NEBULA_PLAIN_MODULE)
+// On a worker thread: update's work, into this controller's fields. Reads its actor, the gravities and the collision,
+// which nothing changes while the pass runs.
+void ShadowController::prepareUpdate(CollisionCategorizedKeeper* pMap, CollisionCategorizedKeeper* pWater, HitInfo* pRoom, s32 room) {
+    mPassDraw = isDraw();
+    mPassProjected = false;
+    mPassLate = false;
+    if (!mPassDraw) {
+        return;
+    }
+    updateDirection();
+    if (!isCalcCollision()) {
+        return;
+    }
+    mPassProjected = projectInRoom(mDropType == DropType::Map ? pMap : pWater, pRoom, room);
+    mPassLate = !mPassProjected;
+}
+
+// updateProjection's query and choice (MapUtil's first polygon on a line) into the worker's room: false when the line met
+// at least `room` polygons, nothing written.
+bool ShadowController::projectInRoom(CollisionCategorizedKeeper* pKeeper, HitInfo* pRoom, s32 room) {
+    HitInfo* const hits = pRoom;
+    Vec3f position;
+    getDropPos(&position);
+    Vec3f direction;
+    getDropDir(&direction);
+    position -= direction * mStartOffset;
+    const Vec3f line = direction * (mDropLength + mStartOffset);
+    const s32 count = pKeeper->collectStrikeLine(hits, room, position, line, mCollisionPartsFilter, nullptr);
+    if (count >= room) {
+        return false;
+    }
+
+    f32 minDistance = 1000000.0f;
+    s32 nearest = -1;
+    for (s32 i = 0; i < count; i++) {
+        if (minDistance > hits[i].mDepth) {
+            nearest = i;
+            minDistance = hits[i].mDepth;
+        }
+    }
+
+    mIsProjected = nearest != -1;
+    if (mIsProjected) {
+        mProjectionPos = hits[nearest].mHitPos;
+        mProjectedSensor = hits[nearest].mParentTriangle.getSensor();
+        mProjectionNormal.set(*hits[nearest].mParentTriangle.getNormal(0));
+    } else {
+        mProjectedSensor = nullptr;
+    }
+    return true;
+}
+
+// On the game thread, in request order.
+void ShadowController::finishUpdate() {
+    if (mPassLate) {
+        updateProjection();
+    } else if (mPassProjected && mCollisionCalc == CollisionCalc::Once) {
+        mCollisionCount++;
+    }
+    mIsRequested = false;
+}
+#endif
 
 ShadowDrawer* ShadowController::getShadowDrawer() {
     return mDrawer;
@@ -423,4 +548,7 @@ namespace MR {
 };  // namespace MR
 
 ShadowControllerHolder::~ShadowControllerHolder() {
+#if defined(NEBULA_PLAIN_MODULE)
+    delete[] mPassHits;
+#endif
 }

@@ -7,14 +7,21 @@
 #include "Game/System/LumaCore.hpp"
 
 CollisionCategorizedKeeper::CollisionCategorizedKeeper(s32 category)
-    : NameObj("地形コリジョンカテゴリキーパー"), mHitInfoArray(), mNumHits(), mPartsCount(), mCategory(category), mZonesInitialized(),
-      mUpdateZoneBounds(true) {
+    : NameObj("地形コリジョンカテゴリキーパー"), mHitInfoArray(), mRetiredHitInfo(), mRetiredNum(0), mNumHits(), mPartsCount(),
+      mCategory(category), mZonesInitialized(), mUpdateZoneBounds(true) {
     lumacore::setClass(this, lumacore::kClassId< CollisionCategorizedKeeper >);
     mHitInfoRoom = 32;
     mHitInfoArray = new HitInfo[mHitInfoRoom];
 }
 
 void CollisionCategorizedKeeper::movement() {
+    // No result of a query made before this step's collision update is read past it.
+    for (s32 i = 0; i < mRetiredNum; i++) {
+        delete[] mRetiredHitInfo[i];
+        mRetiredHitInfo[i] = nullptr;
+    }
+    mRetiredNum = 0;
+
     CollisionParts* pParts;
 
     for (CollisionZone** pZone = mZones.begin(); pZone != mZones.end(); pZone++) {
@@ -303,7 +310,12 @@ s32 CollisionCategorizedKeeper::collectStrikeLine(const Vec3f& rStart, const Vec
         maxHits = mHitInfoRoom;
     }
 
-    mNumHits = 0;
+    mNumHits = collectStrikeLine(mHitInfoArray, maxHits, rStart, rDirection, pPartsFilter, pTriangleFilter);
+    return mNumHits;
+}
+
+s32 CollisionCategorizedKeeper::collectStrikeLine(HitInfo* pHits, s32 maxHits, const Vec3f& rStart, const Vec3f& rDirection,
+                                                const CollisionPartsFilterBase* pPartsFilter, const TriangleFilterBase* pTriangleFilter) {
     s32 hitCount = 0;
     Vec3f min(rStart);
     Vec3f max(rStart);
@@ -365,16 +377,14 @@ s32 CollisionCategorizedKeeper::collectStrikeLine(const Vec3f& rStart, const Vec
                 continue;
             }
 
-            hitCount += pParts->checkStrikeLine(&mHitInfoArray[hitCount], maxHits - hitCount, rStart, rDirection, pTriangleFilter);
+            hitCount += pParts->checkStrikeLine(&pHits[hitCount], maxHits - hitCount, rStart, rDirection, pTriangleFilter);
 
             if (maxHits <= hitCount) {
-                mNumHits = hitCount;
                 return hitCount;
             }
         }
     }
 
-    mNumHits = hitCount;
     return hitCount;
 }
 
@@ -513,7 +523,11 @@ bool CollisionCategorizedKeeper::searchSameHostParts(CollisionParts** pResult, C
 }
 
 void CollisionCategorizedKeeper::growHitInfo() {
-    delete[] mHitInfoArray;
+    if (mRetiredNum < cRetiredMost) {
+        mRetiredHitInfo[mRetiredNum++] = mHitInfoArray;
+    } else {
+        delete[] mHitInfoArray;
+    }
     mHitInfoRoom *= 2;
     mHitInfoArray = new (NebulaArena::findFromRoot(this), 0) HitInfo[mHitInfoRoom];
 }

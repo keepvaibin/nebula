@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 171u
+#define NEBULA_GAME_API_VERSION 172u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1146,6 +1146,14 @@ typedef struct NebulaHostServices {
        data holds it (UsEnglish, EuGerman, JpJapanese, a language pack's EuPortuguese). Written into `folder` with its 0;
        returns its length, 0 when it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*language_folder)(void* user, char* folder, uint32_t capacity);
+    /* The game step's worker threads (P-040): work(context, first, last) over items [0, count) in ranges of `grain`
+       items (the last may be shorter; a range may also be several of them, or the whole pass), each starting at a multiple
+       of `grain`, on the host's worker threads and on the calling thread, each item once; returns once every item is
+       done, with their writes visible to the caller. Items must be independent: work writes only its own items'
+       results, never allocates, never calls the host and never runs game code with effects (the game applies the
+       results in its own order after). A host may run it all on the caller. Game thread. */
+    void (*parallel_for)(void* user, uint32_t count, uint32_t grain,
+                         void (*work)(void* context, uint32_t first, uint32_t last), void* context);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

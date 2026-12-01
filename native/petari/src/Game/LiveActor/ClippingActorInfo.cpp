@@ -15,9 +15,32 @@ namespace {
     const f32 sClipLeaveMargin = 150.0f;
 };  // namespace
 
+#if defined(NEBULA_PLAIN_MODULE)
+u32 ClippingActorInfo::sPassStamp = 0;
+
+// Reads only the judge's planes and this actor's sphere, level, view group and flags, which nothing changes while the
+// pass's tests run; writes only this info's results.
+void ClippingActorInfo::testFrustum(const ClippingJudge* pJudge, u32 stamp) {
+    mTestStamp = stamp;
+    mTestClipped = MR::isClipped(mActor);
+    const f32 radius = mTestClipped ? mRadius : mRadius + ::sClipLeaveMargin;
+    mTestClip = pJudge->isJudgedToClipFrustum(*mCenter, radius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
+    mTestedOut = mTestClip;
+    if (mTestClip) {
+        mTestDrawn = mActor->mFlag.mIsDrawnClipped;
+        mTestOut = pJudge->isJudgedToClipFrustum(*mCenter, mTestDrawn ? mRadius + ::sClipLeaveMargin : mRadius, 0);
+    }
+}
+#endif
+
 ClippingActorInfo::ClippingActorInfo(LiveActor* pActor)
     : mActor(pActor), mCenter(), mRadius(0.0f), mInfo(), mFarClipLevel(6), mViewGroupId(-1), mViewGroup(), mGround(), mGroundFound(false), mList(),
-      mIndex(-1) {
+      mIndex(-1)
+#if defined(NEBULA_PLAIN_MODULE)
+      ,
+      mTestStamp(0), mTestClipped(false), mTestClip(false), mTestDrawn(false), mTestedOut(false), mTestOut(false)
+#endif
+{
     setTypeToSphere(300.0f, nullptr);
 }
 
@@ -37,7 +60,13 @@ void ClippingActorInfo::judgeClipping() {
 // With one test for both, a camera or actor moving by less than a unit across the edge started and stopped the actor's
 // effects every step (an emitter stopped and started leaves gaps, one deleted and made again restarts its particles).
 bool ClippingActorInfo::isJudgedToClip() const {
-    const f32 radius = MR::isClipped(mActor) ? mRadius : mRadius + ::sClipLeaveMargin;
+    const bool clipped = MR::isClipped(mActor);
+#if defined(NEBULA_PLAIN_MODULE)
+    if (sPassStamp != 0 && mTestStamp == sPassStamp && clipped == mTestClipped) {
+        return mTestClip;
+    }
+#endif
+    const f32 radius = clipped ? mRadius : mRadius + ::sClipLeaveMargin;
     return MR::getClippingJudge()->isJudgedToClipFrustum(*mCenter, radius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
 }
 
@@ -48,6 +77,12 @@ bool ClippingActorInfo::isJudgedToClip() const {
 // is not there: view cubes and switches hide a planet and leave what stands on it to its distance.
 // A clipped actor already drawn stays so until its sphere is a margin outside the frustum (same reason as isJudgedToClip).
 bool ClippingActorInfo::isDrawnWhileClipped() const {
+#if defined(NEBULA_PLAIN_MODULE)
+    if (sPassStamp != 0 && mTestStamp == sPassStamp && mTestedOut && mActor->mFlag.mIsDrawnClipped == mTestDrawn) {
+        return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
+               !mTestOut && const_cast< ClippingActorInfo* >(this)->isGroundShown();
+    }
+#endif
     const f32 radius = (mActor->mFlag.mIsDrawnClipped ? mRadius + ::sClipLeaveMargin : mRadius);
     return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
            !MR::getClippingJudge()->isJudgedToClipFrustum(*mCenter, radius, 0) && const_cast< ClippingActorInfo* >(this)->isGroundShown();

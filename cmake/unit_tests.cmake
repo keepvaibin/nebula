@@ -41,6 +41,9 @@ galaxy_test(galaxy_whole_lines_tests SOURCES ${rt}/whole_lines_tests.cpp ${rt}/w
 galaxy_test(galaxy_line_writer_tests SOURCES ${rt}/line_writer_tests.cpp)
 # The pacing measures (file 00 4.3) on synthetic runs, and the recorder that feeds them.
 galaxy_test(galaxy_pacing_tests SOURCES ${rt}/pacing_tests.cpp ${rt}/pacing.cpp ${rt}/pacing_recorder.cpp)
+# The process's worker threads (worker_pool.h, P-040): every item of every pass once, none past its count, passes after
+# the threads slept, callers past the slots, the urgent lane on the pool a four-processor hold makes (N-3014).
+galaxy_test(galaxy_worker_pool_tests SOURCES ${rt}/worker_pool_tests.cpp)
 target_include_directories(galaxy_pacing_tests PRIVATE "${galaxy_root}/native/include")  # the frame list (list_still.h)
 # The frame threads' CPU time by thread (the pacing line's old figure; Windows reads no thread's CPU time there), and the
 # hint session over a stand-in for Android's calls (perf_hint.h HintSession), on every platform.

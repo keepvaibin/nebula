@@ -289,7 +289,7 @@ GPU = None
 # test does is a step of its plan. harness_settings_test.py keeps this list equal to the extension's.
 TEST_HOOKS = ("GALAXY_TEST_VRAM_BUDGET_MB", "GALAXY_TEST_DISC_DELAY_US", "GALAXY_TEST_READ_DELAY_STEPS", "GALAXY_TEST_SAVE_DELAY_US",
               "GALAXY_TEST_MODS_SCREEN", "GALAXY_TEST_MODS_CHANGED", "GALAXY_TEST_REMAKE_TARGETS",
-              "GALAXY_TEST_REBUILD_DELAY_MS", "GALAXY_TEST_CPU_LOAD")
+              "GALAXY_TEST_REBUILD_DELAY_MS", "GALAXY_TEST_CPU_LOAD", "GALAXY_TEST_WORKERS")
 
 
 def setting_names():

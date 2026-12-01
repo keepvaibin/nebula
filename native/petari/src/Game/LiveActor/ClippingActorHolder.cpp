@@ -7,10 +7,34 @@
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 
 namespace {
     const s32 sListCapacity = 2560;
     const u32 sTableSize = 8192;
+
+#if defined(NEBULA_PLAIN_MODULE)
+    // The pass's frustum tests on the worker threads: a range of the target list.
+    struct FrustumPass {
+        ClippingActorInfoList* mTargets;
+        const ClippingJudge* mJudge;
+        u32 mStamp;
+    };
+
+    void testFrustums(void* pContext, u32 first, u32 last) {
+        const FrustumPass* const pPass = static_cast< const FrustumPass* >(pContext);
+        for (u32 i = first; i < last; i++) {
+            pPass->mTargets->mClippingActorList[i]->testFrustum(pPass->mJudge, pPass->mStamp);
+        }
+    }
+
+    // The last pass's stamp; never 0.
+    u32 sLastStamp = 0;
+
+    // Targets a worker takes at a time: a few microseconds of tests.
+    const u32 sTestGrain = 128;
+#endif
 
     u32 hashActor(const LiveActor* pActor) {
         return static_cast< u32 >(reinterpret_cast< uintptr_t >(pActor) >> 4) * 0x9E3779B1u;
@@ -36,9 +60,20 @@ ClippingActorHolder::ClippingActorHolder()
 void ClippingActorHolder::movement() {
     mViewGroupCtrl->update();
 
+#if defined(NEBULA_PLAIN_MODULE)
+    // Every target's frustum tests first, on the worker threads; then the judgements in list order on this one, each
+    // taking its test while the state it was made for holds.
+    ::sLastStamp = ::sLastStamp == 0xFFFFFFFFu ? 1 : ::sLastStamp + 1;
+    ::FrustumPass pass = {mTargets, MR::getClippingJudge(), ::sLastStamp};
+    NebulaHost::parallelFor(static_cast< u32 >(mTargets->mCount), ::sTestGrain, &::testFrustums, &pass);
+    ClippingActorInfo::sPassStamp = ::sLastStamp;
+#endif
     for (s32 i = 0; i < mTargets->mCount; i++) {
         mTargets->mClippingActorList[i]->judgeClipping();
     }
+#if defined(NEBULA_PLAIN_MODULE)
+    ClippingActorInfo::sPassStamp = 0;
+#endif
 }
 
 void ClippingActorHolder::moveTo(ClippingActorInfo* pInfo, ClippingActorInfoList* pList) {

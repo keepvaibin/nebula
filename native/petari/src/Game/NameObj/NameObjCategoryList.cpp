@@ -1,11 +1,11 @@
 #include "Game/NameObj/NameObjCategoryList.hpp"
 
 NameObjCategoryList::NameObjCategoryList(u32 categoryNum, NameObjMethod pMethod, s32 placeSlot)
-    : mCategoryInfo(categoryNum), mMethod(pMethod), mMethodConst(nullptr), mPlaceSlot(placeSlot) {
+    : mCategoryInfo(categoryNum), mMethod(pMethod), mMethodConst(nullptr), mPlaceSlot(placeSlot), mRunning(-1), mChanges() {
 }
 
 NameObjCategoryList::NameObjCategoryList(u32 categoryNum, NameObjMethodConst pMethod, s32 placeSlot)
-    : mCategoryInfo(categoryNum), mMethod(nullptr), mMethodConst(pMethod), mPlaceSlot(placeSlot) {
+    : mCategoryInfo(categoryNum), mMethod(nullptr), mMethodConst(pMethod), mPlaceSlot(placeSlot), mRunning(-1), mChanges() {
 }
 
 void NameObjCategoryList::execute(int idx) {
@@ -19,16 +19,34 @@ void NameObjCategoryList::execute(int idx) {
         (*pCategoryInfo->mExecuteBeforeFunction)();
     }
 
-    // end() is read each pass: a call may add to or remove from this category.
+    // By index: the list neither moves nor changes during the run (its adds and removes wait in mChanges).
+    MR::Vector< MR::AssignableArray< NameObj* > >& rArray = pCategoryInfo->mNameObjArr;
+    const s32 outer = mRunning;
+    mRunning = idx;
     if (mMethodConst != nullptr) {
-        for (NameObj** pNameObj = pCategoryInfo->mNameObjArr.begin(); pNameObj != pCategoryInfo->mNameObjArr.end(); pNameObj++) {
-            MotionSignal::drawObject((*pNameObj)->mDrawSlot, (*pNameObj)->mMotionEpoch);
-            ((*pNameObj)->*mMethodConst)();
+        for (s32 i = 0; i < rArray.size(); i++) {
+            NameObj* pObj = rArray[i];
+            MotionSignal::drawObject(pObj->mDrawSlot, pObj->mMotionEpoch);
+            (pObj->*mMethodConst)();
         }
     } else {
-        for (NameObj** pNameObj = pCategoryInfo->mNameObjArr.begin(); pNameObj != pCategoryInfo->mNameObjArr.end(); pNameObj++) {
-            ((*pNameObj)->*mMethod)();
+        for (s32 i = 0; i < rArray.size(); i++) {
+            (rArray[i]->*mMethod)();
         }
+    }
+    mRunning = outer;
+
+    // The run's changes, in the order made (a change one makes waits for the next of them).
+    if (outer < 0) {
+        for (s32 i = 0; i < mChanges.size(); i++) {
+            const Change change = mChanges[i];
+            if (change.mAdd) {
+                addNow(change.mObj, change.mCategory);
+            } else {
+                removeNow(change.mObj, change.mCategory);
+            }
+        }
+        mChanges.clear();
     }
 }
 
@@ -45,13 +63,31 @@ void NameObjCategoryList::allocateBuffer() {
 }
 
 void NameObjCategoryList::add(NameObj* pObj, int idx) {
+    if (mRunning >= 0) {
+        const Change change = {pObj, idx, true};
+        mChanges.push_back(change);
+        return;
+    }
+    addNow(pObj, idx);
+}
+
+void NameObjCategoryList::remove(NameObj* pObj, int idx) {
+    if (mRunning >= 0) {
+        const Change change = {pObj, idx, false};
+        mChanges.push_back(change);
+        return;
+    }
+    removeNow(pObj, idx);
+}
+
+void NameObjCategoryList::addNow(NameObj* pObj, int idx) {
     MR::Vector< MR::AssignableArray< NameObj* > >& rArray = mCategoryInfo[idx].mNameObjArr;
     pObj->mListPlace[mPlaceSlot] = rArray.size();
     rArray.push_back(pObj);
 }
 
 // The last object takes the removed one's place.
-void NameObjCategoryList::remove(NameObj* pObj, int idx) {
+void NameObjCategoryList::removeNow(NameObj* pObj, int idx) {
     MR::Vector< MR::AssignableArray< NameObj* > >& rArray = mCategoryInfo[idx].mNameObjArr;
     const s32 size = rArray.size();
     s32 place = pObj->mListPlace[mPlaceSlot];

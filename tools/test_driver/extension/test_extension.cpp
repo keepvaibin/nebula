@@ -5,7 +5,8 @@
 // goes on without the checks it was started for. A few test hooks stay in the environment because the host reads
 // them when it starts (GALAXY_TEST_VRAM_BUDGET_MB, GALAXY_TEST_DISC_DELAY_US, GALAXY_TEST_READ_DELAY_STEPS,
 // GALAXY_TEST_SAVE_DELAY_US,
-// GALAXY_TEST_MODS_SCREEN, GALAXY_TEST_MODS_CHANGED, GALAXY_TEST_REMAKE_TARGETS, GALAXY_TEST_REBUILD_DELAY_MS), and
+// GALAXY_TEST_MODS_SCREEN, GALAXY_TEST_MODS_CHANGED, GALAXY_TEST_REMAKE_TARGETS, GALAXY_TEST_REBUILD_DELAY_MS,
+// GALAXY_TEST_WORKERS), and
 // GALAXY_TEST_CPU_LOAD is the extension's own; luma_test.py's TEST_HOOKS lists them.
 #include <nebula_host_extension.h>
 
@@ -434,6 +435,10 @@ NEBULA_EXTENSION_EXPORT const NebulaHostExtension* nebula_extension_attach(const
     e.read_ahead_delay_steps = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_READ_DELAY_STEPS", 0u));
     e.save_write_delay_us = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_SAVE_DELAY_US", 0u));
     e.device_rebuild_delay_ms = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_REBUILD_DELAY_MS", 0u));
+    // The worker threads a run plays with (0: every pass on its caller), the field one more.
+    if (env("GALAXY_TEST_WORKERS").has_value()) {
+        e.worker_threads = static_cast<std::uint32_t>(std::min<std::uint64_t>(env_u64("GALAXY_TEST_WORKERS", 0u), 1024u)) + 1u;
+    }
     g_cpu_load.start(env_u64("GALAXY_TEST_CPU_LOAD", 0u));
     e.log_line = [](void*, const char* tag, const char* text) { harness::log_line(tag, text); };
     e.service = [](void*, const char* name, std::uint32_t major, std::uint32_t minor) { return harness::service(name, major, minor); };

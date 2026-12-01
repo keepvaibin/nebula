@@ -196,6 +196,9 @@ typedef struct NebulaHostExtension {
        NEBULA_EXT_PATHS_*, and in `new_groups` the groups put on the new path, as bits of their numbers in the game's
        switch (Game/Render/RenderPath.hpp's Group). A test run's plan line `paths`. Null: main's defaults. */
     uint32_t (*render_paths)(void* user, uint64_t game_frame, uint32_t* new_groups);
+    /* Nonzero: the process's worker threads (the game step's passes) are this count less one, whatever the processor
+       (1: none, every pass on its caller); the fewest of the extensions'. A test run's GALAXY_TEST_WORKERS. */
+    uint32_t worker_threads;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

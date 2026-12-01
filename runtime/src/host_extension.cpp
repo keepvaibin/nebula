@@ -39,6 +39,7 @@ std::uint32_t g_vram_budget_mb = 0u;
 std::uint32_t g_disc_read_delay_us = 0u;
 std::uint32_t g_read_ahead_delay_steps = 0u;
 std::uint32_t g_save_write_delay_us = 0u;
+std::uint32_t g_worker_threads = 0u;
 std::uint32_t g_device_rebuild_delay_ms = 0u;
 
 void* load_library(const std::filesystem::path& file, std::string& error) {
@@ -126,6 +127,9 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
         g_disc_read_delay_us = std::max(g_disc_read_delay_us, kept.disc_read_delay_us);
         g_read_ahead_delay_steps = std::max(g_read_ahead_delay_steps, kept.read_ahead_delay_steps);
         g_save_write_delay_us = std::max(g_save_write_delay_us, kept.save_write_delay_us);
+        if (kept.worker_threads != 0u && (g_worker_threads == 0u || kept.worker_threads < g_worker_threads)) {
+            g_worker_threads = kept.worker_threads;
+        }
         g_device_rebuild_delay_ms = std::max(g_device_rebuild_delay_ms, kept.device_rebuild_delay_ms);
     }
     return true;
@@ -153,6 +157,10 @@ std::uint32_t read_ahead_delay_steps() noexcept {
 
 std::uint32_t save_write_delay_us() noexcept {
     return g_save_write_delay_us;
+}
+
+std::uint32_t worker_threads() noexcept {
+    return g_worker_threads;
 }
 
 std::uint32_t device_rebuild_delay_ms() noexcept {
