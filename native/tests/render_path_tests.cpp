@@ -30,9 +30,9 @@ int main() {
            "step 3's names and no name are no group");
     expect(everyGroup() == 0x7Fu && groupsOf(Step_Sites) == 0x7Fu && groupsOf(Step_Count) == 0u, "every group is step 4's");
 
-    // The defaults the landings have set: the index patterns (quads and fans, strips) on the new path, the other
-    // groups by the old path until their own landing.
-    const Groups landed = groupBit(Group_SiteQuads) | groupBit(Group_SiteStrips);
+    // The defaults the landings have set: the index patterns (quads and fans, strips) and the shadows (R4.3) on the new
+    // path, the other groups by the old path until their own landing.
+    const Groups landed = groupBit(Group_SiteQuads) | groupBit(Group_SiteStrips) | groupBit(Group_SiteShadows);
     expect(defaultNew() == landed, "main's defaults are the landed groups' alone");
 
     Setting setting = {defaultNew() | groupBit(Group_SiteStrips)};

@@ -1,6 +1,7 @@
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/LiveActor/ShadowSurfaceBox.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/FrameList.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/ShadowController.hpp"
 #include "Game/LiveActor/ShadowSurfaceDrawer.hpp"
@@ -67,7 +68,12 @@ void ShadowSurfaceBox::draw() const {
     frontDot = frontDot >= 0.0f ? 1.0f : -1.0f;
     // The faces' corners flip to the far side when the normal crosses an axis: each of the eight arrangements has numbers of
     // its own (three quads), so a flip shows the new faces at once and never blends the old corners into them.
-    rDraw.setPart(((sideDot > 0.0f ? 1u : 0u) | (upDot > 0.0f ? 2u : 0u) | (frontDot > 0.0f ? 4u : 0u)) * 3u);
+    const u32 arrangement = (sideDot > 0.0f ? 1u : 0u) | (upDot > 0.0f ? 2u : 0u) | (frontDot > 0.0f ? 4u : 0u);
+    rDraw.setPart(arrangement * 3u);
+    if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+        ShadowSurfaceDrawInit::box(arrangement).draw(rDraw);  // the arrangement's three faces made once (P-181)
+        return;
+    }
 
     VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
     *vtx++ = {sideDot, -sideDot, -1.0f, Rgba8(0x80)};

@@ -47,7 +47,7 @@ namespace RenderPath {
     static const GroupInfo cGroups[Group_Count + 1] = {
         {Step_Sites, "site-quads", Path_New},   // the index patterns, the snow tile (R4.0, R4.1)
         {Step_Sites, "site-strips", Path_New},  // the index patterns (R4.0, R4.2)
-        {Step_Sites, "site-shadows", Path_Old},
+        {Step_Sites, "site-shadows", Path_New},  // the volume's one draw, the surface meshes (R4.3)
         {Step_Sites, "site-particles", Path_Old},
         {Step_Sites, "site-wide", Path_Old},
         {Step_Sites, "site-chosen", Path_Old},

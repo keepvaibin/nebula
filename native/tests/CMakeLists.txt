@@ -58,6 +58,8 @@ native_test(native_swap_tables_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/swap_tab
 native_test(native_render_path_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_path_tests.cpp")
 # The fixed index patterns of FRAME-MODEL 2.12: each list against the indices written at every draw (R4.0, header only).
 native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_pattern_tests.cpp")
+# The shadow volume's one draw (R4.3, P-143): the wrapping depth-fail count against the two saturating passes.
+native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).
 native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_texture_tests.cpp" "${game_src}/Render/RenderTexture.cpp")
 # Work done once by the first thread that asks (P-183: the creator index), header only.

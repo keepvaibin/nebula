@@ -305,6 +305,11 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         face.StencilPassOp = kStencilOp[(state >> 22u) & 3u];
         face.StencilFunc = kStencilTest[test];
         depth.FrontFace = depth.BackFace = face;
+        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
+            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
+            depth.FrontFace.StencilPassOp = D3D11_STENCIL_OP_DECR;
+            depth.BackFace.StencilPassOp = D3D11_STENCIL_OP_INCR;
+        }
     }
 
     auto pipeline = std::make_unique<gpu::Pipeline>();

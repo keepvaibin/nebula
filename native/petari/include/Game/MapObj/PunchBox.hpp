@@ -23,7 +23,8 @@ public:
 
     s32 mFloorTouchTimer;
     s32 mHitCoolDown;
-    u32 mShadowStep;
+    Vec3f mShadowAt;       // the position and gravity the shadow was last computed at (P-248)
+    Vec3f mShadowGravity;
     u16 mHitPoint;
     bool mIsPlayerNear;
     bool mHasShadow;  // Obj_arg1

@@ -145,7 +145,7 @@ namespace PassStates {
         out.pixel_shading = (state & NEBULA_STATE_PIXEL_SHADING) != 0;
         if ((state & NEBULA_STATE_STENCIL_OWN) != 0) {
             out.stencil_func = static_cast< u8 >(state >> 20 & 3);
-            out.stencil_op = static_cast< u8 >(state >> 22 & 3);
+            out.stencil_op = static_cast< u8 >((state >> 22 & 3) | (state >> 24 & 4));
         }
         return out;
     }
@@ -850,7 +850,7 @@ namespace Frame {
         if ((state & NEBULA_STATE_STENCIL_OWN) != 0) {
             state &= ~NEBULA_STATE_STENCIL_OWN;
         } else {
-            state &= ~NEBULA_STATE_STENCIL(3, 3);
+            state &= ~NEBULA_STATE_STENCIL(3, NEBULA_STENCIL_VOLUME | 3);
             state |= NEBULA_STATE_STENCIL(sPassStencilTest, sPassStencilOp);
         }
         return state;

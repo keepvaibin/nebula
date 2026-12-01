@@ -1237,6 +1237,20 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   (`MR::getScreenTexture`), not through a texture header (`WhirlPool`). `SiteMeshData::stripData` grows its room past
   what `initData` made (P-255's site-mesh part). The effect cook's section table goes with its first reader, R4.4's
   particle material record (as 2.9 adds `FORM`'s fields with their first reader).
+- As built (R4.3, its first landing; `site-shadows` on the new path by default): a shadow volume is one draw with no
+  face culled and the stencil operation `NEBULA_STENCIL_VOLUME` (`nebula_game_api.h`; state bit 26): where the depth
+  test passes, back faces add and front faces take (the faces of the two passes it stands for), both wrapping; the
+  count is the passes' wherever the camera is outside every volume and at most 255 overlap a pixel
+  (`native_stencil_volume_tests`). Counting where the depth test fails (front faces adding, back faces taking) was
+  tried: it differed from the passes at the tour's EggStarGalaxy 1 (18 pixels at a rock's edge newly in shadow), so
+  the card's form stands, with the same limit as the passes: a volume whose near face the near plane cuts counts wrong
+  where the camera is inside it (the passes read 0 there, the wrapping draw 255 on surfaces beyond the volume).
+  The surface shadows' circle and box are unit meshes made once with the scene
+  (`ShadowSurfaceDrawInit::circle`, `box`: the box's eight arrangements, three faces each), drawn under the matrix the
+  site already made. The punch box recomputes its shadow when it moves or its gravity turns. Left for R4.3's later
+  landing: the oval's one draw with its fade in the program (its pictures change), the volume box's and line's shapes
+  as numbers (kind 2), the ring beam's band sites (2.12's band decision), `MarioShadow.cpp:331`'s choice of corners,
+  the stencil's screen quads.
 
 **Proof.**
 

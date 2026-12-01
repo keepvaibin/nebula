@@ -31,9 +31,11 @@ enum {
 #define NEBULA_STATE_COLOR_WRITE (1u << 17)
 #define NEBULA_STATE_ALPHA_WRITE (1u << 18)
 #define NEBULA_STATE_ALPHA_PASS (1u << 19) /* writes alpha where the pass's target keeps it */
-#define NEBULA_STATE_STENCIL(func, op) ((uint32_t)(func) << 20 | (uint32_t)((func) != 0 ? (op) : 0) << 22)
+#define NEBULA_STATE_STENCIL(func, op) \
+    ((uint32_t)(func) << 20 | (uint32_t)((func) != 0 ? (op) & 3u : 0u) << 22 | (uint32_t)((func) != 0 ? (op) >> 2 & 1u : 0u) << 26)
 #define NEBULA_STATE_STENCIL_OWN (1u << 24) /* its stencil, not the pass's; gone from the state a pipeline takes */
 #define NEBULA_STATE_PIXEL_SHADING (1u << 25) /* alpha test cannot reject: shade per pixel, keep MSAA coverage */
+#define NEBULA_STATE_STENCIL_VOLUME (1u << 26) /* the stencil's operation is NEBULA_STENCIL_VOLUME (bits 22-23 zero) */
 
 /* A conservative proof independent of alpha and both reference values. Other compares may vary; NEVER and ALWAYS
    are constant. Used by dynamic materials to avoid sample-frequency shading for a uniformly passing alpha test. */

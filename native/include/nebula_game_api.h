@@ -160,7 +160,10 @@ typedef struct NebulaEffectLine {
 } NebulaEffectLine;
 
 /* The stencil a pass tests and changes: every pixel it reaches (always), only where the value is zero, or only where it is
-   not. The operation runs where the test and the depth test pass; add and take stop at the ends. */
+   not. The operation runs where the test and the depth test pass; add and take stop at the ends. Volume: one draw of a
+   closed shape, no face culled: back faces add and front faces take, both wrapping past the ends (the faces of its two
+   saturating passes: add with front faces culled, take with back faces culled). Where the camera is outside every
+   shape and at most 255 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). */
 enum {
     NEBULA_STENCIL_OFF = 0,
     NEBULA_STENCIL_ALWAYS,
@@ -172,6 +175,7 @@ enum {
     NEBULA_STENCIL_ADD,
     NEBULA_STENCIL_TAKE,
     NEBULA_STENCIL_ZERO,
+    NEBULA_STENCIL_VOLUME,
 };
 /* A light: colour, angle and distance terms, position and direction in view space. */
 typedef struct NebulaLight {

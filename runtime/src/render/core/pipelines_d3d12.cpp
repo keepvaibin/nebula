@@ -419,6 +419,11 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         face.StencilFunc = kStencilTest[test];
         pd.DepthStencilState.FrontFace = face;
         pd.DepthStencilState.BackFace = face;
+        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
+            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
+            pd.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_DECR;
+            pd.DepthStencilState.BackFace.StencilPassOp = D3D12_STENCIL_OP_INCR;
+        }
     }
 
     pd.SampleMask = UINT_MAX;

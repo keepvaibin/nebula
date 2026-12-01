@@ -51,8 +51,11 @@ void PunchBox::init(const TableIter& rIter) {
     mCoinCount = coinCount;
     mHitPoint = 1;
     mHitCoolDown = 0;
-    mShadowStep = MR::getRandom(0, 31);
+    // The draw that spread the shadow's recompute over 128 steps stays: the random sequence the replays follow.
+    MR::getRandom(0, 31);
     mFloorTouchTimer = 0;
+    mShadowAt = mPosition;
+    mShadowGravity = mGravity;
 
     setNerve(GET_NERVE(PunchBox, PunchBoxNrvWait));
 
@@ -89,6 +92,8 @@ void PunchBox::initAfterPlacement() {
         MR::calcGravity(this);
 
         MR::onCalcShadowOneTime(this, nullptr);
+        mShadowAt = mPosition;
+        mShadowGravity = mGravity;
     }
 }
 
@@ -113,18 +118,18 @@ void PunchBox::attackSensor(HitSensor* pSender, HitSensor* pReceiver) {
 }
 
 void PunchBox::control() {
-    if (mHitCoolDown == 0) {
-        mShadowStep++;
-    }
-
     if (mFloorTouchTimer != 0) {
         mFloorTouchTimer--;
     }
 }
 
 void PunchBox::calcAndSetBaseMtx() {
-    if (mHasShadow && (mShadowStep & 0x7F) == 0x7F) {
+    // The shadow's drop is recomputed when the box has moved or its gravity turned, not once every 128 steps (P-248:
+    // work the console spread over its steps).
+    if (mHasShadow && (!MR::isNearZero(mPosition - mShadowAt) || !MR::isNearZero(mGravity - mShadowGravity))) {
         MR::onCalcShadowOneTime(this, nullptr);
+        mShadowAt = mPosition;
+        mShadowGravity = mGravity;
     }
 
     LiveActor::calcAndSetBaseMtx();

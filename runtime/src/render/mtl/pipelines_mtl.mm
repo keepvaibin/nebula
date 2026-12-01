@@ -313,9 +313,9 @@ constexpr MTLCompareFunction kDepth[8] = {
     MTLCompareFunctionLess,  MTLCompareFunctionNotEqual, MTLCompareFunctionLessEqual, MTLCompareFunctionAlways,
 };
 
-// The depth and stencil state of a state word: bits 10 to 14 (test, function, write) and 20 to 23 (stencil).
+// The depth and stencil state of a state word: bits 10 to 14 (test, function, write), 20 to 23 and 26 (stencil).
 mtl::Object depth_state_of(std::uint32_t state) {
-    constexpr std::uint32_t kDepthBits = 0x1Fu << 10u, kStencilBits = 0xFu << 20u;
+    constexpr std::uint32_t kDepthBits = 0x1Fu << 10u, kStencilBits = 0xFu << 20u | NEBULA_STATE_STENCIL_VOLUME;
     const bool test = (state & (1u << 10u)) != 0u;
     // Without the test nothing of the function or the write counts.
     const std::uint32_t key = (test ? state & kDepthBits : 0u) | (state & kStencilBits);
@@ -341,6 +341,14 @@ mtl::Object depth_state_of(std::uint32_t state) {
             face.writeMask = 0xFFu;
             descriptor.frontFaceStencil = face;
             descriptor.backFaceStencil = face;
+            if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
+                MTLStencilDescriptor* const back = [face copy];
+                // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
+                face.depthStencilPassOperation = MTLStencilOperationDecrementWrap;
+                back.depthStencilPassOperation = MTLStencilOperationIncrementWrap;
+                descriptor.frontFaceStencil = face;
+                descriptor.backFaceStencil = back;
+            }
         }
         id<MTLDepthStencilState> const made = [metal_device() newDepthStencilStateWithDescriptor:descriptor];
         const mtl::Object held = made != nil ? (__bridge_retained void*)made : nullptr;

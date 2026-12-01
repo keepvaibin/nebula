@@ -500,6 +500,11 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         face.writeMask = 0xFFu;
         depth.front = face;
         depth.back = face;
+        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
+            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
+            depth.front.passOp = VK_STENCIL_OP_DECREMENT_AND_WRAP;
+            depth.back.passOp = VK_STENCIL_OP_INCREMENT_AND_WRAP;
+        }
     }
 
     const bool target = (variant & kSceneVariantTarget) != 0u;
@@ -623,7 +628,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         fragment_key.handle(layout->layout);
         fragment_key.add(u(depth.depthTestEnable) | u(depth.depthWriteEnable) << 1u | u(depth.depthCompareOp) << 4u |
                          u(depth.stencilTestEnable) << 8u | u(depth.front.compareOp) << 12u | u(depth.front.passOp) << 16u |
-                         u(multisample.rasterizationSamples) << 24u);
+                         u(multisample.rasterizationSamples) << 24u | u(depth.back.passOp) << 32u);
         PartKey output_key;
         output_key.handle(info.renderPass);
         output_key.add(u(blend.attachmentCount) | u(multisample.rasterizationSamples) << 8u);

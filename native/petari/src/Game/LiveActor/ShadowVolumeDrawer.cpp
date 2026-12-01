@@ -96,13 +96,23 @@ void ShadowVolumeDrawer::draw() const {
         NebulaColor8 shapeColor = ::sShapeColor;
         SiteMaterial material;
         MR::initShadowVolumeMaterial(material, shapeColor);
+        const u32 first = shapeVariant() * 2 * ::cPartsPerPass;
+        if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+            // One draw (P-143): back faces add and front faces take, wrapping, no face culled (NEBULA_STENCIL_VOLUME).
+            material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME);
+            material.mState.cull = NEBULA_CULL_NONE;
+            TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+            loadModelDrawMtx(site);
+            site.setPart(first);
+            drawShape(site);
+            return;
+        }
         material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
         material.mState.cull = NEBULA_CULL_FRONT;
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         loadModelDrawMtx(site);
         // The two passes draw one shape: each pass pairs with its own pass of the frame before, whatever the shape wrote
         // (its draw count can change), and both pair or neither does.
-        const u32 first = shapeVariant() * 2 * ::cPartsPerPass;
         site.setPart(first);
         drawShape(site);
         material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_TAKE);
