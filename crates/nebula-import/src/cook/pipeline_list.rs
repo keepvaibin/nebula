@@ -170,7 +170,10 @@ const SITE: u64 = 1 << 63;
 /// The particle shaders' NebulaShaderId values (nebula_game_api.h; tests/shader_ids.rs holds them to it).
 pub const SHADER_PARTICLE: u64 = 30;
 pub const SHADER_PARTICLE_INSTANCES: u64 = 42;
+pub const SHADER_PARTICLE_SHAPES: u64 = 49;
 const PARTICLE_INSTANCE_BYTES: u32 = 160;
+/// NebulaParticleShape (nebula_frame_list.h): five rows of four.
+const PARTICLE_SHAPE_BYTES: u32 = 80;
 const STATE_COLOR_WRITE: u32 = 1 << 17;
 const STATE_PIXEL_SHADING: u32 = 1 << 25;
 const INPUT_NORMAL: u8 = 0;
@@ -242,6 +245,8 @@ fn particle_state(shape: &[u8]) -> u32 {
 /// corners (TypedDraw::widen), stripes as corners (ParticleDraw::flush's VertexCorner, or VertexCornerExtras).
 fn particle_draw(list: &mut BTreeSet<Vec<u8>>, state: u32, shape_type: u8, extras: bool) {
     let pixel = SITE | SHADER_PARTICLE << 1;
+    // R4.4's path: every kind a shape the vertex stage builds; the corners below are RenderPath's old path.
+    list.insert(site_record(SITE | SHADER_PARTICLE_SHAPES << 1, pixel, state, PARTICLE_SHAPE_BYTES, &[]));
     if !matches!(shape_type, 0 | 1 | 5 | 6) {
         list.insert(site_record(SITE | SHADER_PARTICLE_INSTANCES << 1, pixel, state, PARTICLE_INSTANCE_BYTES, &[]));
         return;
@@ -356,6 +361,7 @@ mod tests {
         particle_draw(&mut list, state, 5, true);
         particle_draw(&mut list, state, 0, false);
         let expected: BTreeSet<Vec<u8>> = [
+            "62000000000000803c00000000000080511d02000000000050",
             "54000000000000803c00000000000080511d020000000000a0",
             "3c000000000000803c00000000000080511d02000400000028000000000000000c00000028000000010002001800000028000000020002001c00000028000000100001002000000028",
             "3c000000000000803c00000000000080511d02000600000038000000000000000c00000038000000010002001800000038000000020002001c00000038000000100001002000000038000000110001002800000038000000120001003000000038",
