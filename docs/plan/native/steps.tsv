@@ -152,20 +152,22 @@ order	step	package	title	package_needs	card_file	state	commit
 151	G7.4	G7	Landing 4: code points through the font (P-187)	S0.1	05-NATIVE-LANE-G.md	landed	71ed2fd37
 152	G7.5	G7	Landing 5a: P-237's last parts, the shared helpers bounded and checked	S0.1	05-NATIVE-LANE-G.md	landed	1d5e43ba4
 153	G7.5b	G7	Landing 5b: the message API on runs; version 1 and the in-text format deleted	S0.1	05-NATIVE-LANE-G.md	landed	8a4cedcdb
-154	G8.1	G8	The save as named, sized records with a version (P-205, P-232)	S0.1	05-NATIVE-LANE-G.md	open	
-155	G8.2	G8	Bounded waits on the game thread (P-272, P-235)	S0.1,G2a	05-NATIVE-LANE-G.md	open	
-156	G8.3	G8	Table fields by index, a resource's size by its handle (P-189, P-233)	S0.1	05-NATIVE-LANE-G.md	open	
-157	G8.4	G8	Limits that grow, names without 16-bit hashes (P-192, P-148, P-204)	S0.1	05-NATIVE-LANE-G.md	open	
-158	G9.1	G9	Movie cues fire when the movie's place crosses them (P-203)	G6	05-NATIVE-LANE-G.md	open	
-159	G9.2	G9	The staff roll placed from the music's position (P-206)	G6	05-NATIVE-LANE-G.md	open	
-160	G9.3	G9	The Mii library's own identity (P-268)	G6	05-NATIVE-LANE-G.md	open	
-161	G9.4	G9	Fixed counts in the 2D screens, and a picture size cap (P-208, P-211)	G6	05-NATIVE-LANE-G.md	open	
-162	G9.5	G9	The host's menus: stability (P-306)	G6	05-NATIVE-LANE-G.md	open	
-163	G2.9	G2	Landing 9: the default rate	G2b	05-NATIVE-LANE-G.md	open	
-164	G10.15	G10	Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops	S0.2	05-NATIVE-LANE-G.md	open	
-165	G10.16	G10	The frame's two full-screen copies cut: the draw-back gone, the last passes drawn into the swap chain image	S0.2	05-NATIVE-LANE-G.md	open	
-166	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
-167	G10.14b	G10	Two refreshes at 60 Hz after a stage load: the depth's way back down predicted, its overheads read at every depth	S0.2	05-NATIVE-LANE-G.md	open	
-168	Z.1	Z	Profiles taken again	everything	05-NATIVE-LANE-G.md	open	
-169	Z.2	Z	The end check	everything	05-NATIVE-LANE-G.md	open	
-170	Z.3	Z	The statement and the two builds	everything	05-NATIVE-LANE-G.md	open	
+154	G8.1a	G8	The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items)	S0.1	05-NATIVE-LANE-G.md	open	
+155	G8.1b	G8	The save as named, sized records with a version; Nebula.sav version 4 converted once (P-232, P-205's records)	S0.1	05-NATIVE-LANE-G.md	open	
+156	G8.1c	G8	Console saves only through the importer; GameData.bin converted once and kept (P-205)	S0.1	05-NATIVE-LANE-G.md	open	
+157	G8.2	G8	Bounded waits on the game thread (P-272, P-235)	S0.1,G2a	05-NATIVE-LANE-G.md	open	
+158	G8.3	G8	Table fields by index, a resource's size by its handle (P-189, P-233)	S0.1	05-NATIVE-LANE-G.md	open	
+159	G8.4	G8	Limits that grow, names without 16-bit hashes (P-192, P-148, P-204)	S0.1	05-NATIVE-LANE-G.md	open	
+160	G9.1	G9	Movie cues fire when the movie's place crosses them (P-203)	G6	05-NATIVE-LANE-G.md	open	
+161	G9.2	G9	The staff roll placed from the music's position (P-206)	G6	05-NATIVE-LANE-G.md	open	
+162	G9.3	G9	The Mii library's own identity (P-268)	G6	05-NATIVE-LANE-G.md	open	
+163	G9.4	G9	Fixed counts in the 2D screens, and a picture size cap (P-208, P-211)	G6	05-NATIVE-LANE-G.md	open	
+164	G9.5	G9	The host's menus: stability (P-306)	G6	05-NATIVE-LANE-G.md	open	
+165	G2.9	G2	Landing 9: the default rate	G2b	05-NATIVE-LANE-G.md	open	
+166	G10.15	G10	Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops	S0.2	05-NATIVE-LANE-G.md	open	
+167	G10.16	G10	The frame's two full-screen copies cut: the draw-back gone, the last passes drawn into the swap chain image	S0.2	05-NATIVE-LANE-G.md	open	
+168	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
+169	G10.14b	G10	Two refreshes at 60 Hz after a stage load: the depth's way back down predicted, its overheads read at every depth	S0.2	05-NATIVE-LANE-G.md	open	
+170	Z.1	Z	Profiles taken again	everything	05-NATIVE-LANE-G.md	open	
+171	Z.2	Z	The end check	everything	05-NATIVE-LANE-G.md	open	
+172	Z.3	Z	The statement and the two builds	everything	05-NATIVE-LANE-G.md	open	
