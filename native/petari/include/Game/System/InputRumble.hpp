@@ -25,9 +25,11 @@ public:
 
     virtual ~InputRumble();
 
-    void registInstance();
+    // Makes this the pad's rumble in use (PlayerInput::mRumbleInUse).
+    void use();
     void pause();
     void stop();
+    // Each step, once: the stop timer, else this step's pattern frames while this is the pad's rumble in use.
     void update();
     void updateRumble();
     InputRumble* getRumbleInstance() const;
@@ -41,7 +43,4 @@ public:
     // One per pattern playing at once: a channel whose pattern ended is used again, and more are added past these.
     MR::InlineVector< RumbleChannel, 8 > mChannels;
     s32 mStopTimer;
-
-private:
-    static InputRumble** sInstanceForCallback;
 };

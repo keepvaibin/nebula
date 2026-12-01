@@ -44,6 +44,22 @@ enum : std::uint32_t {
     kButtonZ = 1u << 12,
 };
 [[nodiscard]] std::uint32_t button_bits(const ButtonState& buttons) noexcept;
+// Adds `pressed`'s buttons to `into` as down (a press since the last read, P-075).
+inline void add_presses(ButtonState& into, const ButtonState& pressed) noexcept {
+    into.left |= pressed.left;
+    into.right |= pressed.right;
+    into.down |= pressed.down;
+    into.up |= pressed.up;
+    into.plus |= pressed.plus;
+    into.two |= pressed.two;
+    into.one |= pressed.one;
+    into.b |= pressed.b;
+    into.a |= pressed.a;
+    into.minus |= pressed.minus;
+    into.home |= pressed.home;
+    into.c |= pressed.c;
+    into.z |= pressed.z;
+}
 
 using Gravity = std::array<float, 3>;
 
@@ -84,15 +100,28 @@ struct PlayerInput {
 // The pointer at (x, y) (clamped to the picture) while `active`, with no remote's measures.
 void set_pointer(PlayerInput& input, float x, float y, bool active) noexcept;
 
-// A stick (-1..1 each, after its own dead zone) as the Nunchuk's: per axis nothing up to 15/101 of the travel, all
-// from 71/101, linear between; then no longer than 1. The game's stick thresholds are tuned to this response.
+// A stick as the game takes it: -1..1 each way, a circle whose edge is the Nunchuk's full reach (the owner, 11-19: a
+// modern stick's full circle mapped onto it). A native stick arrives after its own radial dead zone (its scheme's), so
+// this only keeps it inside the circle: one dead zone and one response on every platform (P-084).
 struct StickValue {
     float x = 0.0f;
     float y = 0.0f;
 };
 [[nodiscard]] StickValue nunchuk_stick(float x, float y) noexcept;
-// The same from a Nunchuk's own counts away from its resting place (about 101 to the edge).
-[[nodiscard]] StickValue nunchuk_stick_counts(float x, float y) noexcept;
+
+// A real Nunchuk's stick calibration (its calibration block, bytes 8 to 13: x max, min, centre, then y): the reach each
+// way from the centre. Without a block whose checksums pass, the nominal one.
+struct NunchukStickCalibration {
+    float centre[2] = {128.0f, 128.0f};
+    float low[2] = {32.0f, 32.0f};    // the counts at full reach down and left
+    float high[2] = {224.0f, 224.0f};  // and up and right
+};
+// The calibration a block holds, when its bytes are a stick's (min below centre below max); else none.
+[[nodiscard]] bool nunchuk_stick_calibration(const std::uint8_t* block, NunchukStickCalibration& out) noexcept;
+// A real Nunchuk's counts as the game's stick: away from the centre over the reach each way, one radial dead zone of
+// kNunchukDeadZone of it, no longer than 1.
+inline constexpr float kNunchukDeadZone = 15.0f / 96.0f;
+[[nodiscard]] StickValue nunchuk_stick_counts(float x, float y, const NunchukStickCalibration& calibration) noexcept;
 
 [[nodiscard]] float normalize_xinput_axis(
     std::int16_t raw,

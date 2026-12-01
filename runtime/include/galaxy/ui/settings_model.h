@@ -38,7 +38,7 @@ struct SettingsRow {
 SettingsRow button_row(std::string label, std::vector<std::string> buttons,
                        std::function<void(RenderConfig&, unsigned)> press, std::string help);
 inline constexpr unsigned kNativeSettingsVisibleRows = 9u;
-const char* game_language_name(GameLanguage language);
+std::string game_language_name(std::string_view language);
 unsigned native_settings_first_row(unsigned first, unsigned selected, unsigned count);
 float step_gain(float current, int delta);
 bool display_settings_differ(const RenderConfig& a, const RenderConfig& b);

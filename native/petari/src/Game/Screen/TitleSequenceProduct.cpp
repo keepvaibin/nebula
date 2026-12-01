@@ -20,6 +20,7 @@
 #include <Game/Ui/Layout.hpp>
 #include <cstring>
 #include <nebula_module.h>
+#include "Game/System/NebulaHost.hpp"
 
 namespace {
     const s32 sPressABAppearFrame = 25;
@@ -36,6 +37,12 @@ namespace {
     const u32 cVersionRoom = 24;  // units its text box holds
 
     // A prompt box the layout lacks (a mod's layout, or one that is not a text box) takes no room.
+    // A touch screen on the device (any platform): the title starts on A or B, which a tap gives, and says so; without
+    // one, on any button but HOME.
+    bool hasTouchScreen() {
+        return NebulaHost::option(NEBULA_OPTION_TOUCH_POINTER) != 0;
+    }
+
     void growPromptRoom(LayoutActor* pLayout, const char* pPaneName, u32 length) {
         Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(MR::getPane(pLayout, pPaneName));
 
@@ -92,28 +99,28 @@ TitleSequenceProduct::TitleSequenceProduct()
     mLogoLayout = new TitleSequenceProductSub::LogoLayout();
     mPressStartLayout = new SimpleLayout("Press[A][B]", "PressStart", 1, -1);
     mPressStartLayout->initWithoutIter();
-#if defined(__ANDROID__)
-    // "Press A or tap the screen": one thumb starts the game. The game's own tag for A, whichever device shows it.
-    MR::Text16 promptText;
-    NebulaUi::getText(promptText, "PressATap");
-    TextRunBuffer source;
-    source.addUnits(promptText.c_str());
-    TextRunBuffer prompt;
-    TitleSequenceProductSub::makeTapPrompt(&prompt, source.view());
-    // The layout's boxes hold the prompt they ship with, or the room it needs.
-    MR::Text16 promptCharacters;
-    const u32 promptLength = MR::getPlainText(promptCharacters, prompt.view());
-    growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
-    growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
-    MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.view());
-#else
-    MR::Text16 prompt;
-    NebulaUi::getText(prompt, "PressAnyStart");
-    const u32 promptLength = static_cast< u32 >(MR::textLength(prompt.c_str()));
-    growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
-    growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
-    MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.c_str());
-#endif
+    if (::hasTouchScreen()) {
+        // "Press A or tap the screen": one thumb starts the game. The game's own tag for A, whichever device shows it.
+        MR::Text16 promptText;
+        NebulaUi::getText(promptText, "PressATap");
+        TextRunBuffer source;
+        source.addUnits(promptText.c_str());
+        TextRunBuffer prompt;
+        TitleSequenceProductSub::makeTapPrompt(&prompt, source.view());
+        // The layout's boxes hold the prompt they ship with, or the room it needs.
+        MR::Text16 promptCharacters;
+        const u32 promptLength = MR::getPlainText(promptCharacters, prompt.view());
+        growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
+        growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
+        MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.view());
+    } else {
+        MR::Text16 prompt;
+        NebulaUi::getText(prompt, "PressAnyStart");
+        const u32 promptLength = static_cast< u32 >(MR::textLength(prompt.c_str()));
+        growPromptRoom(mPressStartLayout, "TxtStart", promptLength);
+        growPromptRoom(mPressStartLayout, "ShaStart", promptLength);
+        MR::setTextBoxMessageRecursive(mPressStartLayout, "PressAB", prompt.c_str());
+    }
     mAButtonChecker = new TriggerChecker();
     mBButtonChecker = new TriggerChecker();
     initVersion();
@@ -241,11 +248,8 @@ void TitleSequenceProduct::exeLogoDisplay() {
     mAButtonChecker->update(MR::isHeldJump(PLAYER_1));
     mBButtonChecker->update(MR::isHeldFire(PLAYER_1));
 
-#if defined(__ANDROID__)
-    if (mAButtonChecker->getLevel() || mBButtonChecker->getLevel()) {
-#else
-    if (MR::isHeldAnyWithoutHome(PLAYER_1)) {
-#endif
+    const bool isStart = ::hasTouchScreen() ? mAButtonChecker->getLevel() || mBButtonChecker->getLevel() : MR::isHeldAnyWithoutHome(PLAYER_1);
+    if (isStart) {
         // An update the start's check found (Check for updates at start): its notice first, once a session.
         if (NebulaLauncher::openNotice()) {
             setNerve(GET_NERVE_ANON(TitleSequenceProductUpdateNotice));

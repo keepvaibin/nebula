@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace galaxy {
 
@@ -47,23 +49,14 @@ struct RuntimeAudioSettings {
 // not know), or one style always.
 enum class ButtonIcons : std::uint8_t { Auto, Game, Xbox, Nintendo, PlayStation, Keyboard };
 
-// The game's languages, by the game's language codes; the game's release picks each one's folder (UsEnglish for North
-// America, EuEnglish for Europe, JpJapanese for Japan). Auto: the system's language where the game has it, else
-// English, else the game's first (game_language_resolved).
-enum class GameLanguage : std::uint8_t {
-    Japanese = 0,
-    English = 1,
-    German = 2,
-    French = 3,
-    Spanish = 4,
-    Italian = 5,
-    Dutch = 6,
-    Auto = 0xFF,
-};
-// Every language a release holds, in the order the settings step through them.
-inline constexpr GameLanguage kGameLanguages[] = {GameLanguage::English, GameLanguage::German,  GameLanguage::French,
-                                                  GameLanguage::Spanish, GameLanguage::Italian, GameLanguage::Dutch,
-                                                  GameLanguage::Japanese};
+// A language the game plays, named as its language folders name it past their release's two letters: "English" for
+// UsEnglish and EuEnglish, "Japanese" for JpJapanese, "Portuguese" for a language pack's EuPortuguese. The data's folders
+// make the list (set_game_languages), so a language that content adds is one more name. Empty: Auto, the system's
+// language where the data has it, else English, else the first the data has (game_language_resolved).
+using GameLanguage = std::string;
+// The game's own languages, in the order the settings step through them; a language only content adds follows them, by
+// name.
+inline constexpr std::string_view kGameLanguages[] = {"English", "German", "French", "Spanish", "Italian", "Dutch", "Japanese"};
 
 // What the game does while its window is not in front (another program is; Windows): goes on, pauses through its own pause menu
 // (the pause button's path, so its timers stop), or goes on with its sound silent. A minimised window holds the game in every
@@ -76,8 +69,8 @@ struct RuntimeSettings {
     RuntimeAudioSettings audio{};
     // Steps of dialogue text revealed per frame: 1 the game's pace, 2 or 3; 4 each page at once (instant).
     unsigned text_speed = 1u;
-    // Takes effect at the next start.
-    GameLanguage language = GameLanguage::Auto;
+    // Takes effect at the next start; empty: Auto.
+    GameLanguage language;
     // Discord shows what the player is doing (galaxy, star, Power Stars) while Discord runs.
     bool discord_status = true;
     ButtonIcons button_icons = ButtonIcons::Auto;
@@ -91,21 +84,31 @@ struct RuntimeSettings {
     friend bool operator==(const RuntimeSettings&, const RuntimeSettings&) = default;
 };
 
-// The languages the game's data holds as it is read (its language folders, the mods' among them): the language setting
-// offers only these, and a language whose folder is missing starts as Auto does. Every language until it is set.
-void set_game_languages(std::span<const std::string> folders) noexcept;
-[[nodiscard]] bool game_language_available(GameLanguage language) noexcept;
+// The language folders the game's data holds as it is read (the store's, a language pack's and the mods' among them): the
+// language setting offers their languages, and a language whose folder is missing starts as Auto does. Until it is
+// set, the game's own languages.
+void set_game_languages(std::span<const std::string> folders);
+// The languages of those folders: the game's own first, in kGameLanguages' order, then the others by name.
+[[nodiscard]] std::vector<GameLanguage> game_languages();
+// The language a language folder holds ("UsEnglish": "English"); empty for a name that is no language folder (two
+// letters of a release, then a capital).
+[[nodiscard]] GameLanguage folder_language(std::string_view folder);
+[[nodiscard]] bool game_language_available(std::string_view language);
 // The language `setting` plays in with this data: itself where the data has it; else (and for Auto) the system's
-// language where the data has it, else English, else the first of kGameLanguages the data has.
-[[nodiscard]] GameLanguage game_language_resolved(GameLanguage setting) noexcept;
+// language where the data has it, else English, else the first the data has.
+[[nodiscard]] GameLanguage game_language_resolved(std::string_view setting);
+// The folder the game reads `language` from for the release `game_id` names (its fourth letter): the release's own
+// (UsFrench for RMGE01), else the Americas', Europe's, Japan's or Korea's, else any the data has; with no folder of it
+// known, the release's own name.
+[[nodiscard]] std::string game_language_folder(std::string_view game_id, std::string_view language);
 
 // The language the game runs in this session: the setting when the game first asks (at boot), then
 // fixed, so a change made while playing never mixes two languages.
-[[nodiscard]] GameLanguage game_language_for_boot() noexcept;
+[[nodiscard]] GameLanguage game_language_for_boot();
 // Whether the game has asked yet, and if so, its language.
-[[nodiscard]] bool running_game_language(GameLanguage& language) noexcept;
-// "auto", "japanese", "english", "german", "french", "spanish", "italian" or "dutch" (runtime_settings.ini).
-[[nodiscard]] const char* game_language_key(GameLanguage language) noexcept;
+[[nodiscard]] bool running_game_language(GameLanguage& language);
+// "auto", or the language's name in lower case ("english", "portuguese") (runtime_settings.ini).
+[[nodiscard]] std::string game_language_key(std::string_view language);
 // "auto", "game", "xbox", "nintendo", "playstation" or "keyboard" (runtime_settings.ini; "wii" is read as "game").
 [[nodiscard]] const char* button_icons_key(ButtonIcons icons) noexcept;
 // "auto", "mono", "stereo", "encoded", "3.1", "5.1" or "7.1" (runtime_settings.ini audio_speakers).

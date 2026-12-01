@@ -667,72 +667,95 @@ int main() {
     using galaxy::GameLanguage;
     write_text(settings_path, "language=french\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::French, "French loads");
+    passed &= expect(galaxy::get_runtime_settings().language == "French", "French loads");
     write_text(settings_path, "language=SPANISH\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::Spanish, "a language name in any case loads");
+    passed &= expect(galaxy::get_runtime_settings().language == "Spanish", "a language name in any case loads");
     write_text(settings_path, "language=german\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::German, "German loads");
-    write_text(settings_path, "language=klingon\n");
+    passed &= expect(galaxy::get_runtime_settings().language == "German", "German loads");
+    // P-234: a language is a name, so one only content adds is kept as chosen (it plays as Auto while no folder has it).
+    write_text(settings_path, "language=portuguese\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::Auto, "a language the game has not is Auto");
+    passed &= expect(galaxy::get_runtime_settings().language == "Portuguese", "a language only content adds loads by name");
+    write_text(settings_path, "language=k1ingon\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().language.empty(), "a name no folder could have is Auto");
     write_text(settings_path, "text_speed=2\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::Auto, "no language set is Auto");
+    passed &= expect(galaxy::get_runtime_settings().language.empty(), "no language set is Auto");
     append_text(settings_path, "language=french\n");
     galaxy::load_runtime_settings_from_file();
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::French, "a language after other keys loads");
+    passed &= expect(galaxy::get_runtime_settings().language == "French", "a language after other keys loads");
     passed &= expect(
         galaxy::save_runtime_settings_to_file() &&
             read_text(settings_path).find("language=french") != std::string::npos,
         "language is saved with the other settings");
     galaxy::RuntimeSettings odd = galaxy::get_runtime_settings();
-    odd.language = static_cast<GameLanguage>(9);
+    odd.language = "Fr3nch";
     galaxy::set_runtime_settings(odd);
-    passed &= expect(galaxy::get_runtime_settings().language == GameLanguage::Auto,
-                     "a language code the game has not is replaced by Auto");
+    passed &= expect(galaxy::get_runtime_settings().language.empty(), "a name no folder could have is replaced by Auto");
 
     // The game's first question fixes the language for the session.
     GameLanguage running{};
     passed &= expect(!galaxy::running_game_language(running), "no language is fixed before the game asks");
     galaxy::RuntimeSettings spanish = galaxy::get_runtime_settings();
-    spanish.language = GameLanguage::Spanish;
+    spanish.language = "Spanish";
     galaxy::set_runtime_settings(spanish);
-    passed &= expect(galaxy::game_language_for_boot() == GameLanguage::Spanish, "the game starts in the chosen language");
+    passed &= expect(galaxy::game_language_for_boot() == "Spanish", "the game starts in the chosen language");
     galaxy::RuntimeSettings french = galaxy::get_runtime_settings();
-    french.language = GameLanguage::French;
+    french.language = "French";
     galaxy::set_runtime_settings(french);
-    passed &= expect(galaxy::game_language_for_boot() == GameLanguage::Spanish &&
-                         galaxy::running_game_language(running) && running == GameLanguage::Spanish &&
-                         galaxy::get_runtime_settings().language == GameLanguage::French,
+    passed &= expect(galaxy::game_language_for_boot() == "Spanish" && galaxy::running_game_language(running) &&
+                         running == "Spanish" && galaxy::get_runtime_settings().language == "French",
                      "a change while playing is saved but the session keeps its language");
 
     // Each release offers its own languages; a language it has not plays as Auto does.
     const std::string europe[] = {"EuEnglish", "EuGerman", "EuFrench", "EuSpanish", "EuItalian", "HomeButton2"};
     galaxy::set_game_languages(europe);
-    passed &= expect(galaxy::game_language_available(GameLanguage::German) &&
-                         galaxy::game_language_available(GameLanguage::Italian) &&
-                         !galaxy::game_language_available(GameLanguage::Dutch) &&
-                         !galaxy::game_language_available(GameLanguage::Japanese) &&
-                         !galaxy::game_language_available(GameLanguage::Auto),
+    passed &= expect(galaxy::game_language_available("German") && galaxy::game_language_available("Italian") &&
+                         !galaxy::game_language_available("Dutch") && !galaxy::game_language_available("Japanese") &&
+                         !galaxy::game_language_available("") && !galaxy::game_language_available("Button"),
                      "Europe's release offers its five languages");
-    passed &= expect(galaxy::game_language_resolved(GameLanguage::Italian) == GameLanguage::Italian,
-                     "a language the game has plays as chosen");
-    passed &= expect(galaxy::game_language_available(galaxy::game_language_resolved(GameLanguage::Dutch)) &&
-                         galaxy::game_language_resolved(GameLanguage::Dutch) ==
-                             galaxy::game_language_resolved(GameLanguage::Auto),
+    passed &= expect(galaxy::game_languages() == std::vector<GameLanguage>{"English", "German", "French", "Spanish", "Italian"},
+                     "the settings offer them in the game's order");
+    passed &= expect(galaxy::game_language_resolved("Italian") == "Italian", "a language the game has plays as chosen");
+    passed &= expect(galaxy::game_language_available(galaxy::game_language_resolved("Dutch")) &&
+                         galaxy::game_language_resolved("Dutch") == galaxy::game_language_resolved(""),
                      "a language the game lacks plays as Auto does, in one the game has");
+    passed &= expect(galaxy::game_language_folder("RMGP01", "French") == "EuFrench" &&
+                         galaxy::game_language_folder("RMGP01", "English") == "EuEnglish",
+                     "Europe's release reads its own folders");
     const std::string japan[] = {"JpJapanese"};
     galaxy::set_game_languages(japan);
-    passed &= expect(galaxy::game_language_resolved(GameLanguage::Auto) == GameLanguage::Japanese &&
-                         galaxy::game_language_resolved(GameLanguage::English) == GameLanguage::Japanese,
+    passed &= expect(galaxy::game_language_resolved("") == "Japanese" && galaxy::game_language_resolved("English") == "Japanese",
                      "Japan's release plays in Japanese whatever is chosen");
     const std::string usa[] = {"UsEnglish", "UsFrench", "UsSpanish"};
     galaxy::set_game_languages(usa);
-    passed &= expect(galaxy::game_language_resolved(GameLanguage::French) == GameLanguage::French &&
-                         galaxy::game_language_available(galaxy::game_language_resolved(GameLanguage::German)),
+    passed &= expect(galaxy::game_language_resolved("French") == "French" &&
+                         galaxy::game_language_available(galaxy::game_language_resolved("German")),
                      "North America's release plays its languages, and German as Auto does");
+    passed &= expect(galaxy::game_language_folder("RMGE01", "English") == "UsEnglish" &&
+                         galaxy::game_language_folder("RMGE01", "Spanish") == "UsSpanish",
+                     "North America's release reads its own folders");
+
+    // P-234: a language a pack or mod adds is one more name in the list, read from its own folder; a release's own
+    // folder of a language goes before another release's.
+    const std::string added[] = {"UsEnglish", "UsFrench", "EuPortuguese", "EuEnglish", "KrKorean"};
+    galaxy::set_game_languages(added);
+    passed &= expect(galaxy::game_languages() == std::vector<GameLanguage>{"English", "French", "Korean", "Portuguese"},
+                     "the game's languages, then the added ones by name");
+    passed &= expect(galaxy::game_language_resolved("Portuguese") == "Portuguese" &&
+                         galaxy::game_language_resolved("portuguese") == "Portuguese",
+                     "an added language plays as chosen, spelled as its folder");
+    passed &= expect(galaxy::game_language_folder("RMGE01", "Portuguese") == "EuPortuguese" &&
+                         galaxy::game_language_folder("RMGE01", "English") == "UsEnglish" &&
+                         galaxy::game_language_folder("RMGP01", "English") == "EuEnglish" &&
+                         galaxy::game_language_folder("RMGJ01", "Korean") == "KrKorean",
+                     "each language from its folder, the release's own first");
+    passed &= expect(galaxy::folder_language("EuPortuguese") == "Portuguese" && galaxy::folder_language("HomeButton2").empty() &&
+                         galaxy::folder_language("Us").empty(),
+                     "a language folder names its language; other folders none");
     write_text(settings_path, "language=auto\n");
     galaxy::load_runtime_settings_from_file();
     passed &= expect(galaxy::save_runtime_settings_to_file() &&

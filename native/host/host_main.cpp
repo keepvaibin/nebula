@@ -473,15 +473,15 @@ private:
 // The language folder of the host's own messages outside Windows (the table's column): the player's setting; Auto is
 // English (the host's own messages are English until the system's language is read there, ledger P-106).
 const char* start_message_language() {
-    switch (galaxy::get_runtime_settings().language) {
-    case galaxy::GameLanguage::Japanese: return "JpJapanese";
-    case galaxy::GameLanguage::German: return "EuGerman";
-    case galaxy::GameLanguage::French: return "EuFrench";
-    case galaxy::GameLanguage::Spanish: return "UsSpanish";
-    case galaxy::GameLanguage::Italian: return "EuItalian";
-    case galaxy::GameLanguage::Dutch: return "EuDutch";
-    default: return "UsEnglish";
+    // The table's columns are the game's own languages; any other is English here.
+    static constexpr std::pair<std::string_view, const char*> kColumns[] = {
+        {"Japanese", "JpJapanese"}, {"German", "EuGerman"},   {"French", "EuFrench"}, {"Spanish", "UsSpanish"},
+        {"Italian", "EuItalian"},   {"Dutch", "EuDutch"}};
+    const galaxy::GameLanguage language = galaxy::get_runtime_settings().language;
+    for (const auto& [name, column] : kColumns) {
+        if (language == name) return column;
     }
+    return "UsEnglish";
 }
 #endif
 
@@ -1961,7 +1961,7 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
 // The language folder whose words the crash dialog uses: the player's setting, for Auto (or settings that do not load,
 // the reason for some reports) the system's.
 const char* crash_dialog_language() {
-    galaxy::GameLanguage language = galaxy::GameLanguage::Auto;
+    galaxy::GameLanguage language;
     try {
         galaxy::load_runtime_settings_from_file();
         language = galaxy::get_runtime_settings().language;
@@ -1971,16 +1971,14 @@ const char* crash_dialog_language() {
     const auto region = [system](WORD sublanguage) { return SUBLANGID(system) == sublanguage; };
     const bool spain = PRIMARYLANGID(system) == LANG_SPANISH && region(SUBLANG_SPANISH_MODERN);
     const bool canada = PRIMARYLANGID(system) == LANG_FRENCH && region(SUBLANG_FRENCH_CANADIAN);
-    switch (language) {
-    case galaxy::GameLanguage::Japanese: return "JpJapanese";
-    case galaxy::GameLanguage::English: return "UsEnglish";
-    case galaxy::GameLanguage::German: return "EuGerman";
-    case galaxy::GameLanguage::French: return canada ? "UsFrench" : "EuFrench";
-    case galaxy::GameLanguage::Spanish: return spain ? "EuSpanish" : "UsSpanish";
-    case galaxy::GameLanguage::Italian: return "EuItalian";
-    case galaxy::GameLanguage::Dutch: return "EuDutch";
-    case galaxy::GameLanguage::Auto: break;
-    }
+    // The table's columns are the game's own languages; another (one content adds) or Auto takes the system's.
+    if (language == "Japanese") return "JpJapanese";
+    if (language == "English") return "UsEnglish";
+    if (language == "German") return "EuGerman";
+    if (language == "French") return canada ? "UsFrench" : "EuFrench";
+    if (language == "Spanish") return spain ? "EuSpanish" : "UsSpanish";
+    if (language == "Italian") return "EuItalian";
+    if (language == "Dutch") return "EuDutch";
     switch (PRIMARYLANGID(system)) {
     case LANG_JAPANESE: return "JpJapanese";
     case LANG_GERMAN: return "EuGerman";
@@ -3854,14 +3852,37 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
 
 // The settings the game asks the system for. The pointer mapping (native_input's virtual sensor bar) assumes the bar above
 // the screen.
+// The language folder the game plays this session (the setting at the game's first ask, as the data has it); a headless
+// host plays English.
+uint32_t svc_language_folder(void*, char* folder, uint32_t capacity) {
+#if defined(NEBULA_HOST_RENDERER)
+    const std::string name = galaxy::game_language_folder(gPak.store.game_id(), galaxy::game_language_for_boot());
+#else
+    // The release's own English folder, else any English, else the first the data has.
+    const std::string_view id = gPak.store.game_id();
+    const char release = id.size() >= 4u ? id[3] : 'E';
+    const std::string own = release == 'P'   ? "EuEnglish"
+                            : release == 'J' ? "JpEnglish"
+                            : release == 'K' ? "KrEnglish"
+                                             : "UsEnglish";
+    const std::vector<std::string> folders = gPak.store.language_folders();
+    std::string name = folders.empty() ? own : folders.front();
+    for (const std::string& candidate : folders) {
+        if (candidate == own) {
+            name = candidate;
+            break;
+        }
+        const bool english = candidate.size() > 2u && candidate.compare(2, std::string::npos, "English") == 0;
+        if (english && name.find("English") == std::string::npos) name = candidate;
+    }
+#endif
+    if (folder == nullptr || name.size() >= capacity) return 0;
+    std::memcpy(folder, name.c_str(), name.size() + 1u);
+    return static_cast<uint32_t>(name.size());
+}
+
 uint32_t svc_system_setting(void*, uint32_t item) {
     switch (item) {
-    case NEBULA_SETTING_LANGUAGE:
-#if defined(NEBULA_HOST_RENDERER)
-        return static_cast<uint32_t>(galaxy::game_language_for_boot());  // the language setting
-#else
-        return 1;  // English
-#endif
     case NEBULA_SETTING_SOUND_MODE:
 #if defined(NEBULA_HOST_RENDERER)
         // The Speakers choice against the device's last report (speaker_law.h): 0 mono, 1 stereo, 2 with a rear amount.
@@ -5481,9 +5502,8 @@ void svc_mods_start(void*) {
     galaxy::mods::set_achievement_store(galaxy::achievements::unlock_mod);
 #endif
 #if defined(NEBULA_HOST_RENDERER)
-    galaxy::mods::set_message_language(galaxy::mods::language_folder(
-        std::string(gPak.store.game_id()),
-        static_cast<unsigned>(galaxy::game_language_resolved(galaxy::get_runtime_settings().language))));
+    galaxy::mods::set_message_language(galaxy::game_language_folder(
+        gPak.store.game_id(), galaxy::game_language_resolved(galaxy::get_runtime_settings().language)));
 #endif  // a headless host has no language setting: refusals stay in English, the default
     galaxy::mods::start_plugins(gPlugins, gModRows, game_api(),
                                 [](const char* name) -> void* {
@@ -5574,8 +5594,8 @@ std::vector<std::string> gGameLanguages;
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id);
 // `mods`: the start's scan (scan_mods(game_id) with the played language set).
 void prepare_mod_files(const fs::path& settings_folder, const std::string& game_id, std::vector<galaxy::mods::ModInfo> mods) {
-    const std::string language = galaxy::mods::language_folder(
-        game_id, static_cast<unsigned>(galaxy::game_language_resolved(galaxy::get_runtime_settings().language)));
+    const std::string language =
+        galaxy::game_language_folder(game_id, galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
     // Started again because a mod's code chose other layers: read once and gone, so this start never starts again for
     // them.
     {
@@ -6611,10 +6631,11 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_RENDERER)
             galaxy::set_game_languages(game_languages);
 #endif
-            const auto played = [] {
-                return static_cast<unsigned>(galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
+            const auto played = [&game_id] {
+                return galaxy::game_language_folder(game_id,
+                                                    galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
             };
-            const unsigned scanned_in = played();
+            const std::string scanned_in = played();
             galaxy::mods::set_played_language(scanned_in);
             std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods(game_id);
             // Safe start: every mod off for this start only (the copy planned; mods.ini stays the player's).
@@ -6783,6 +6804,7 @@ int main(int argc, char** argv) {
     services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
     services.system_setting = svc_system_setting;
+    services.language_folder = svc_language_folder;
     services.input_read = svc_input_read;
     services.input_control = svc_input_control;
     services.speaker_samples = svc_speaker_samples;

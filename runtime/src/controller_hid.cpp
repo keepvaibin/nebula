@@ -2112,6 +2112,7 @@ private:
         state.connected = true;
         state.scheme = target->scheme;
         state.decoded = decoded;
+        state.pressed |= decoded.buttons;
         state.left = target->partner != nullptr ? target->partner->left : target->left;
         state.right = target->right;
         if (shake_started) state.shake_until_us = now + sw::SwitchMotion::kShakeHoldUs;
@@ -2521,8 +2522,11 @@ std::size_t read_hid_pads(std::vector<HidPadState>& out, bool consume_gyro) noex
     for (Published& published : h.pads) {
         if (!published.connected) continue;
         out.push_back(published.state);
+        // A press that came and went between two reads is down for this one (P-075).
+        out.back().decoded.buttons |= published.state.pressed;
         ++count;
         if (consume_gyro) {
+            published.state.pressed = 0u;
             published.state.gyro_x = 0.0f;
             published.state.gyro_y = 0.0f;
             published.state.touch_dx = 0.0f;

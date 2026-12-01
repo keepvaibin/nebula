@@ -619,8 +619,12 @@ std::size_t poll_native_xinput_pads(
         controller.buttons = state.Gamepad.wButtons;
         controller.left_trigger = state.Gamepad.bLeftTrigger;
         controller.right_trigger = state.Gamepad.bRightTrigger;
-        controller.left_x = galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLX, left_deadzone);
-        controller.left_y = galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLY, left_deadzone);
+        // One radial dead zone for the stick (P-073): a small push at an angle keeps its angle.
+        const galaxy::input::StickVector left = galaxy::input::apply_radial_deadzone(
+            galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLX, 0),
+            galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbLY, 0), static_cast<float>(left_deadzone) / 32767.0f);
+        controller.left_x = left.x;
+        controller.left_y = left.y;
         controller.right_x = galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbRX, 0);
         controller.right_y = galaxy::input::normalize_xinput_axis(state.Gamepad.sThumbRY, 0);
     }

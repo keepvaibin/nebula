@@ -32,10 +32,10 @@ void save_import_step(SaveImportTargets& targets, unsigned file, int delta);
 
 struct GeneralPageState {
     ButtonIcons auto_icons = ButtonIcons::Game;
-    GameLanguage display_language = GameLanguage::English;
+    GameLanguage display_language = "English";
     std::vector<GameLanguage> languages;
-    GameLanguage saved_language = GameLanguage::Auto;
-    GameLanguage resolved_saved_language = GameLanguage::English;
+    GameLanguage saved_language;  // empty: Auto
+    GameLanguage resolved_saved_language = "English";
     std::string mii_status;
     bool choosing_miis = false;
     int mii_count = 0;

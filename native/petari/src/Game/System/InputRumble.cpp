@@ -7,7 +7,11 @@
 #include "Game/Util/MathUtil.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
 
-InputRumble** InputRumble::sInstanceForCallback;
+namespace {
+    // A pattern's frames played each game step: the game made its patterns at two a step (each pad's two rumbles both
+    // stepped the one in use, as made), so this is the patterns' own rate.
+    const s32 cPatternFramesPerStep = 2;
+}  // namespace
 
 void RumbleChannel::clear() {
     mPattern = nullptr;
@@ -60,31 +64,26 @@ void RumbleChannel::setPattern(const void* pOwner, const RumblePattern& rPattern
 }
 
 InputRumble::InputRumble(PlayerInput* pPad) : mPad(pPad), mStrength(), mSerial(1), mStopTimer() {
-    if (sInstanceForCallback == nullptr) {
-        // Shared by every pad and kept for the process: not in the arena of whatever scene made the first pad.
-        sInstanceForCallback = new (NebulaArena::root(), 0) InputRumble*[MR::getPlayerMaxCount()]();
-    }
 }
 
 InputRumble::~InputRumble() {
-    s32 chan = mPad->mChannel;
-
     if (mStrength != 0) {
         mStrength = 0;
 
-        MR::setInputRumble(chan, 0);
+        MR::setInputRumble(mPad->mChannel, 0);
     }
 
-    sInstanceForCallback[chan] = nullptr;
+    if (mPad->mRumbleInUse == this) {
+        mPad->mRumbleInUse = nullptr;
+    }
 }
 
-void InputRumble::registInstance() {
-    s32 chan = mPad->mChannel;
-
-    sInstanceForCallback[chan] = this;
+// This rumble becomes the pad's (the game's, or the menu's while a menu holds the pad); its strength goes on.
+void InputRumble::use() {
+    mPad->mRumbleInUse = this;
 
     if (mStrength != 0) {
-        MR::setInputRumble(chan, mStrength);
+        MR::setInputRumble(mPad->mChannel, mStrength);
     }
 }
 
@@ -117,12 +116,8 @@ void InputRumble::update() {
         mStopTimer--;
 
         stop();
-    } else {
-        InputRumble* pRumble = getRumbleInstance();
-
-        if (pRumble != nullptr) {
-            pRumble->updateRumble();
-        }
+    } else if (mPad->mRumbleInUse == this) {
+        updateRumble();
     }
 }
 
@@ -130,7 +125,9 @@ void InputRumble::updateRumble() {
     u8 strength = 0;
 
     for (RumbleChannel* pChannel = mChannels.begin(); pChannel != mChannels.end(); pChannel++) {
-        pChannel->update();
+        for (s32 frame = 0; frame < ::cPatternFramesPerStep; frame++) {
+            pChannel->update();
+        }
 
         if (strength < pChannel->mStrength) {
             strength = pChannel->mStrength;
@@ -144,7 +141,7 @@ void InputRumble::updateRumble() {
 }
 
 InputRumble* InputRumble::getRumbleInstance() const {
-    return sInstanceForCallback[mPad->mChannel];
+    return mPad->mRumbleInUse;
 }
 
 bool InputRumble::vibratePatternIfNotExist(const void* pOwner, const char* pPatternName) {

@@ -109,6 +109,20 @@ int main() {
     expect(measured.has_roll && measured.has_distance && measured.roll_y == 0.8f && measured.distance == 1.25f,
            "a lost report keeps the last measures with the pointer");
 
+    // A press between two reads (P-075): A down in one report and up in the next is down for the next read, once.
+    Motion buttons;
+    auto pressed = at_rest();
+    pressed.buttons.a = true;
+    buttons.add(pressed);
+    buttons.add(at_rest());
+    expect(buttons.read(Section::None, frame).buttons.a, "a press that came and went between two reads is read");
+    buttons.add(at_rest());
+    expect(!buttons.read(Section::None, frame).buttons.a, "and only once");
+    buttons.add(pressed);
+    expect(buttons.read(Section::None, frame).buttons.a, "a held button is down");
+    buttons.add(pressed);
+    expect(buttons.read(Section::None, frame).buttons.a, "and stays down while held");
+
     if (failures != 0) {
         return 1;
     }

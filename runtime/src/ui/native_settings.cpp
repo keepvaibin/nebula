@@ -3517,8 +3517,7 @@ std::string language_name(std::string_view folder) {
 std::string next_start_language_folder() {
     std::string game_id = galaxy::mods::mods_game_id();
     if (game_id.empty()) game_id = "RMGE01";
-    return galaxy::mods::language_folder(
-        game_id, static_cast<unsigned>(galaxy::game_language_resolved(get_runtime_settings().language)));
+    return galaxy::game_language_folder(game_id, galaxy::game_language_resolved(get_runtime_settings().language));
 }
 
 // The selection to a row of the MODS page (after a change moved it).
@@ -5093,9 +5092,7 @@ public:
             }
         }
         state.display_language = game_language_resolved(settings.language);
-        for (const GameLanguage language : kGameLanguages) {
-            if (game_language_available(language)) state.languages.push_back(language);
-        }
+        state.languages = game_languages();
         state.saved_language = get_runtime_settings().language;
         state.resolved_saved_language = game_language_resolved(state.saved_language);
         {

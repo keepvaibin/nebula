@@ -18,13 +18,6 @@ namespace NebulaInputPlayers {
 enum {
     INPUT_HAND_MAIN = 0,
     INPUT_HAND_SUB = 1,
-    INPUT_HAND_UNKNOWN = 255,
-};
-
-// A connection change (PlayerInput::connectCallback): connected, or gone.
-enum {
-    INPUT_CONNECTED = 0,
-    INPUT_DISCONNECTED = -1,
 };
 
 // The battery's level (PlayerInput::getBattery): 0 critical to 4 full.

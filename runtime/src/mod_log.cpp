@@ -1026,8 +1026,8 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
         side = CheckGame{std::string(galaxy::luma::plugin_target()), galaxy::mods::mods_game_id(), "UsEnglish",
                          g_check_store.load(std::memory_order_acquire)};
 #if defined(NEBULA_HOST_RENDERER)  // a headless host has no language setting: its words stay in English
-        std::string played = galaxy::mods::language_folder(
-            side.region, static_cast<unsigned>(galaxy::game_language_resolved(galaxy::get_runtime_settings().language)));
+        std::string played = galaxy::game_language_folder(
+            side.region, galaxy::game_language_resolved(galaxy::get_runtime_settings().language));
         if (!played.empty()) side.played = std::move(played);
 #endif
     }

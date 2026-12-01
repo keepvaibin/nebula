@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/ui/settings_model.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -24,18 +25,19 @@ float quality_render_fraction(unsigned quality) {
     return 1.0f / kRatio[std::min(quality, 5u)];
 }
 
-const char* game_language_name(GameLanguage language) {
-    switch (language) {
-    case GameLanguage::Japanese: return "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E";
-    case GameLanguage::German: return "DEUTSCH";
-    case GameLanguage::French: return "FRAN\xC3\x87" "AIS";
-    case GameLanguage::Spanish: return "ESPA\xC3\x91" "OL";
-    case GameLanguage::Italian: return "ITALIANO";
-    case GameLanguage::Dutch: return "NEDERLANDS";
-    case GameLanguage::English:
-    case GameLanguage::Auto: break;
+std::string game_language_name(std::string_view language) {
+    // The game's own languages by their own names; a language content adds by its folders' name.
+    static constexpr std::pair<std::string_view, std::string_view> kNames[] = {
+        {"Japanese", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E"}, {"German", "DEUTSCH"},  {"French", "FRAN\xC3\x87" "AIS"},
+        {"Spanish", "ESPA\xC3\x91" "OL"},                     {"Italian", "ITALIANO"}, {"Dutch", "NEDERLANDS"},
+        {"English", "ENGLISH"}};
+    for (const auto& [name, shown] : kNames) {
+        if (name == language) return std::string(shown);
     }
-    return "ENGLISH";
+    if (language.empty()) return "ENGLISH";
+    std::string shown(language);
+    for (char& c : shown) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return shown;
 }
 
 // Rows the panel shows at once; longer pages scroll.

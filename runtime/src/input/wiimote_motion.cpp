@@ -70,6 +70,7 @@ bool Motion::past(const Hand& hand, int index, std::array<float, 3>& out) const 
 void Motion::add(const PlayerInput& report) {
     const std::lock_guard<std::mutex> lock(lock_);
     newest_ = report;
+    add_presses(pressed_, report.buttons);
     have_report_ = true;
 
     if (!report.pointer_on) {
@@ -167,6 +168,8 @@ PlayerInput Motion::read(tilt::Section section, MotionFrame& frame) {
     in_screen_ = pointer_passed_;
     pointer_passed_ = false;
     PlayerInput out = newest_;
+    add_presses(out.buttons, pressed_);
+    pressed_ = {};
     out.pointer_on = in_screen_;
     out.pointer_x = pointer_x_;
     out.pointer_y = pointer_y_;

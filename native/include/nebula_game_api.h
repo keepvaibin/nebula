@@ -298,8 +298,7 @@ enum {
 
 /* The settings the game reads from the player's system (system_setting). */
 enum {
-    NEBULA_SETTING_LANGUAGE = 1,
-    NEBULA_SETTING_SOUND_MODE,
+    NEBULA_SETTING_SOUND_MODE = 2,
     NEBULA_SETTING_WIDESCREEN,
 };
 
@@ -1141,6 +1140,10 @@ typedef struct NebulaHostServices {
        NEBULA_READ_PENDING when the read is queued, NEBULA_READ_BUSY when too many reads wait (nothing is read: ask again
        later). */
     int32_t (*asset_read_async)(void* user, int32_t file, uint64_t offset, uint32_t size, void* dst, int32_t* status);
+    /* The language folder the game plays this session, fixed at the first call: the player's language setting as the
+       data holds it (UsEnglish, EuGerman, JpJapanese, a language pack's EuPortuguese). Written into `folder` with its 0;
+       returns its length, 0 when it does not fit in `capacity` bytes. Game thread. */
+    uint32_t (*language_folder)(void* user, char* folder, uint32_t capacity);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

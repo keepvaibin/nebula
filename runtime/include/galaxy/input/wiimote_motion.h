@@ -53,6 +53,8 @@ private:
 
     std::mutex lock_;
     PlayerInput newest_{};
+    // Every button down in a report since the last read (P-075): a press between two reads is read once.
+    ButtonState pressed_{};
     Hand main_;
     Hand sub_;
     bool in_screen_ = false;

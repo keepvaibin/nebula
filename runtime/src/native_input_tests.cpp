@@ -173,23 +173,54 @@ bool virtual_pointer_and_motion() {
     return ok;
 }
 
-// A stick read as the Nunchuk's: dead zone, linear, full; never longer than 1.
+// A stick as the game takes it (P-084): the native stick's own value (its scheme's radial dead zone already taken), only
+// kept inside the circle whose edge is the Nunchuk's full reach: no second dead zone, no per-axis clamp.
 bool nunchuk_stick_response() {
     using namespace galaxy::input;
     bool ok = true;
-    ok &= expect(nunchuk_stick(0.10f, -0.14f).x == 0.0f && nunchuk_stick(0.10f, -0.14f).y == 0.0f, "inside the dead zone");
-    ok &= expect_close(nunchuk_stick(0.5f, 0.0f).x, (50.5f - 15.0f) / 56.0f, 1e-5f, "linear between");
-    ok &= expect(nunchuk_stick(-0.71f, 0.0f).x == -1.0f && nunchuk_stick(0.0f, 1.0f).y == 1.0f, "full from 71/101");
+    ok &= expect(nunchuk_stick(0.10f, -0.14f).x == 0.10f && nunchuk_stick(0.10f, -0.14f).y == -0.14f,
+                 "a small push is itself: no second dead zone");
+    ok &= expect(nunchuk_stick(0.3f, 0.0f).x == 0.3f && nunchuk_stick(-0.71f, 0.0f).x == -0.71f, "linear to the edge");
+    ok &= expect(nunchuk_stick(1.0f, 0.0f).x == 1.0f && nunchuk_stick(0.0f, -1.0f).y == -1.0f, "the full stick is the full reach");
     const StickValue diagonal = nunchuk_stick(1.0f, 1.0f);
     ok &= expect_close(diagonal.x, 0.70710678f, 1e-5f, "a full diagonal on the circle") &&
           expect_close(diagonal.y, 0.70710678f, 1e-5f, "a full diagonal on the circle (y)");
-    ok &= expect(nunchuk_stick_counts(15.0f, -15.0f).x == 0.0f && nunchuk_stick_counts(71.0f, 0.0f).x == 1.0f &&
-                     nunchuk_stick_counts(-43.0f, 0.0f).x == -0.5f,
-                 "a Nunchuk's own counts: 15 nothing, 43 half, 71 full");
-    // The same bits on every CPU (N-1064): the length's two squares are rounded apart, never fused into one rounding,
-    // which gives 0x1.53a09cp-1 and -0x1.7f242cp-1 here.
-    const StickValue held = nunchuk_stick(0.64f, -0.75f);
-    ok &= expect(held.x == 0x1.53a09ap-1f && held.y == -0x1.7f242ap-1f, "a stick past the circle: the same bits everywhere");
+    // A stick at 30% and 20 degrees keeps its direction and size (the audit's walk).
+    const float angle = 20.0f * 3.14159265f / 180.0f;
+    const StickValue walk = nunchuk_stick(0.3f * std::cos(angle), 0.3f * std::sin(angle));
+    ok &= expect_close(std::atan2(walk.y, walk.x), angle, 1e-5f, "30% at 20 degrees walks at 20 degrees") &&
+          expect_close(std::sqrt(walk.x * walk.x + walk.y * walk.y), 0.3f, 1e-5f, "and at 30%");
+    // The same bits on every CPU (N-1064): the length's two squares are rounded apart, never fused into one rounding.
+    const StickValue held = nunchuk_stick(0.8f, -0.75f);
+    ok &= expect(held.x == 0x1.7585e6p-1f && held.y == -0x1.5e2d88p-1f, "a stick past the circle: the same bits everywhere");
+    ok &= expect(nunchuk_stick(std::nanf(""), 0.5f).x == 0.0f && nunchuk_stick(std::nanf(""), 0.5f).y == 0.0f, "no number is rest");
+    return ok;
+}
+
+// A real Nunchuk (P-074): the centre and reach from its calibration block, one radial dead zone, the full reach at 1.
+bool nunchuk_stick_calibrated() {
+    using namespace galaxy::input;
+    bool ok = true;
+    std::uint8_t block[16] = {};
+    block[8] = 230;   // x max
+    block[9] = 40;    // x min
+    block[10] = 140;  // x centre: off the middle of the travel
+    block[11] = 220;  // y max
+    block[12] = 20;   // y min
+    block[13] = 120;  // y centre
+    NunchukStickCalibration calibration;
+    ok &= expect(nunchuk_stick_calibration(block, calibration) && calibration.centre[0] == 140.0f && calibration.low[1] == 20.0f,
+                 "the calibration block's max, min and centre each way");
+    const StickValue rest = nunchuk_stick_counts(140.0f, 120.0f, calibration);
+    ok &= expect(rest.x == 0.0f && rest.y == 0.0f, "a stick resting at its calibrated centre, off the middle, is at rest");
+    ok &= expect(nunchuk_stick_counts(140.0f + 13.0f, 120.0f, calibration).x == 0.0f, "inside the radial dead zone");
+    ok &= expect(nunchuk_stick_counts(230.0f, 120.0f, calibration).x == 1.0f &&
+                     nunchuk_stick_counts(140.0f, 20.0f, calibration).y == -1.0f,
+                 "the calibrated reach is the full stick, each way its own");
+    const StickValue half = nunchuk_stick_counts(140.0f + 45.0f, 120.0f, calibration);
+    ok &= expect_close(half.x, (0.5f - kNunchukDeadZone) / (1.0f - kNunchukDeadZone), 1e-5f, "linear past the dead zone");
+    std::uint8_t flat[16] = {};
+    ok &= expect(!nunchuk_stick_calibration(flat, calibration), "a block of no stick is no calibration");
     return ok;
 }
 
@@ -440,6 +471,7 @@ int main(int argc, char** argv) {
     ok &= player_buttons_are_bits();
     ok &= virtual_pointer_and_motion();
     ok &= nunchuk_stick_response();
+    ok &= nunchuk_stick_calibrated();
     ok &= real_remote_reports();
     ok &= real_wiimote_protocol();
     ok &= real_wiimote_handoff();

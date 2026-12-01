@@ -1,5 +1,6 @@
 #include "galaxy/switch_controller.h"
 #include "galaxy/display_aspect.h"
+#include "galaxy/pointer_control.h"
 
 #include <algorithm>
 #include <cmath>
@@ -231,8 +232,10 @@ PadSample pad_sample_from(const DecodedState& state, ControlScheme scheme, const
         sticks[2] = normalize_stick(state.stick_raw[2], right.x);
         sticks[3] = normalize_stick(state.stick_raw[3], right.y);
     }
-    sample.axes[0] = apply_deadzone(sticks[0], stick_deadzone);
-    sample.axes[1] = apply_deadzone(sticks[1], stick_deadzone);
+    // The move stick: one radial dead zone (P-073), as the SDL hosts take it.
+    const StickVector move = apply_radial_deadzone(sticks[0], sticks[1], stick_deadzone);
+    sample.axes[0] = move.x;
+    sample.axes[1] = move.y;
     sample.axes[2] = apply_deadzone(sticks[2], pointer_deadzone);
     sample.axes[3] = apply_deadzone(sticks[3], pointer_deadzone);
     if (!state.normalized) {

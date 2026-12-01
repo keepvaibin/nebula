@@ -12,10 +12,6 @@ namespace {
 }  // namespace
 
 namespace NebulaSystemSettings {
-    u8 language() {
-        return setting(NEBULA_SETTING_LANGUAGE);
-    }
-
     SoundMode soundMode() {
         return static_cast< SoundMode >(setting(NEBULA_SETTING_SOUND_MODE));
     }

@@ -2,72 +2,55 @@
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
 #include "Game/Util/SingletonHolder.hpp"
-#include "Game/System/NebulaRegion.hpp"
-#include "Game/System/NebulaSystemSettings.hpp"
+#include <cstring>
+#include <nebula_game_api.h>
+
+extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
-    // The game data's release row (Japan, the Americas, Europe), as NebulaRegion names it.
-    s32 regionRow() {
-        return NebulaRegion::isJapan() ? 0 : NebulaRegion::isEurope() ? 2 : 1;
-    }
-
-    const s32 cSystemLanguageNum = 10;
-
-    // Each release's game language for the host's language setting (NebulaSystemSettings::language: Japanese,
-    // English, German, French, Spanish, Italian, Dutch, then three that fall back to English).
-    const u8 cLanguageByRegion[][cSystemLanguageNum] = {
-        {
-            LanguageId_JpJapanese,
-            LanguageId_UsEnglish,
-            LanguageId_EuGerman,
-            LanguageId_EuFrench,
-            LanguageId_EuSpanish,
-            LanguageId_EuItalian,
-            LanguageId_EuDutch,
-            LanguageId_EuEnglish,
-            LanguageId_EuEnglish,
-            LanguageId_EuEnglish,
-        },
-        {
-            LanguageId_JpJapanese,
-            LanguageId_UsEnglish,
-            LanguageId_EuGerman,
-            LanguageId_UsFrench,
-            LanguageId_UsSpanish,
-            LanguageId_EuItalian,
-            LanguageId_EuDutch,
-            LanguageId_UsEnglish,
-            LanguageId_UsEnglish,
-            LanguageId_UsEnglish,
-        },
-        {
-            LanguageId_JpJapanese,
-            LanguageId_EuEnglish,
-            LanguageId_EuGerman,
-            LanguageId_EuFrench,
-            LanguageId_EuSpanish,
-            LanguageId_EuItalian,
-            LanguageId_EuDutch,
-            LanguageId_EuEnglish,
-            LanguageId_EuEnglish,
-            LanguageId_EuEnglish,
-        },
-    };
-
+    // The game's own language folders and their ids.
     const Language cLanguages[] = {
         {LanguageId_JpJapanese, "JpJapanese"}, {LanguageId_UsEnglish, "UsEnglish"}, {LanguageId_UsSpanish, "UsSpanish"},
         {LanguageId_UsFrench, "UsFrench"},     {LanguageId_EuEnglish, "EuEnglish"}, {LanguageId_EuSpanish, "EuSpanish"},
         {LanguageId_EuFrench, "EuFrench"},     {LanguageId_EuGerman, "EuGerman"},   {LanguageId_EuItalian, "EuItalian"},
         {LanguageId_EuDutch, "EuDutch"},
     };
+    const u32 cOwnLanguageNum = sizeof(cLanguages) / sizeof(cLanguages[0]);
+
+    // The language folder the host names for this session (language_folder), asked once: one of the game's own, or a
+    // language content adds (a language pack's EuPortuguese), which is one more language.
+    char sFolder[32];
+    u32 sId = LanguageId_UsEnglish;
+    bool sIsOwn = true;
+    bool sAsked = false;
+
+    void ask() {
+        if (sAsked) {
+            return;
+        }
+
+        sAsked = true;
+        const NebulaHostServices* const host = nebula_host();
+        if (host->language_folder(host->user, sFolder, sizeof(sFolder)) == 0) {
+            // A folder that does not fit is no folder: English, as the game's own fallback.
+            std::strcpy(sFolder, "UsEnglish");
+        }
+
+        sIsOwn = false;
+        sId = LanguageId_Added;
+        for (u32 i = 0; i < cOwnLanguageNum; i++) {
+            if (std::strcmp(sFolder, cLanguages[i].mName) == 0) {
+                sId = cLanguages[i].mId;
+                sIsOwn = true;
+            }
+        }
+    }
 }  // namespace
 
 namespace MR {
     u32 decideLanguage() {
-        const s32 language = NebulaSystemSettings::language();
-        const s32 i = language < 0 ? 0 : language < ::cSystemLanguageNum ? language : ::cSystemLanguageNum - 1;
-
-        return ::cLanguageByRegion[::regionRow()][i];
+        ::ask();
+        return ::sId;
     }
 
     // Before the game's objects exist (a mod's start, the boot) the language they will take (GameSystemObjHolder's
@@ -77,37 +60,35 @@ namespace MR {
         return pSystem != nullptr && pSystem->mObjHolder != nullptr ? pSystem->mObjHolder->mLanguage : decideLanguage();
     }
 
+    // The folder the session plays (the language is fixed for it).
     const char* getCurrentLanguagePrefix() {
-        const u32 id = getLanguage();
-
-        for (u32 i = 0; i < getLanguageNum(); i++) {
-            if (id == ::cLanguages[i].mId) {
-                return ::cLanguages[i].mName;
-            }
-        }
-
-        return "English";
+        ::ask();
+        return ::sFolder;
     }
 
-    // Every id the game sets is in cLanguages, so its region is the prefix's first two letters.
+    // A folder's release is its first two letters ("Jp", "Us", "Eu"); another release's (a language pack's "Kr") has
+    // none of the game's.
     const char* getCurrentRegionPrefix() {
-        switch (getLanguage() >> cLanguageRegionShift) {
-        case LanguageRegion_Jp:
+        ::ask();
+        if (std::strncmp(::sFolder, "Jp", 2) == 0) {
             return "Jp";
-        case LanguageRegion_Us:
-            return "Us";
-        case LanguageRegion_Eu:
-            return "Eu";
-        default:
-            return nullptr;
         }
+        if (std::strncmp(::sFolder, "Us", 2) == 0) {
+            return "Us";
+        }
+        if (std::strncmp(::sFolder, "Eu", 2) == 0) {
+            return "Eu";
+        }
+        return nullptr;
     }
 
+    // The game's own languages, and the one played when content adds it.
     u32 getLanguageNum() {
-        return sizeof(::cLanguages) / sizeof(::cLanguages[0]);
+        ::ask();
+        return ::cOwnLanguageNum + (::sIsOwn ? 0 : 1);
     }
 
     const char* getLanguagePrefixByIndex(u32 index) {
-        return ::cLanguages[index].mName;
+        return index < ::cOwnLanguageNum ? ::cLanguages[index].mName : getCurrentLanguagePrefix();
     }
 };  // namespace MR

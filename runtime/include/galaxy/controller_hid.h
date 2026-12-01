@@ -35,6 +35,8 @@ struct HidPadState {
     // normalised.
     input::switch_hid::StickCal left{};
     input::switch_hid::StickCal right{};
+    // Every button down in a report since the last consuming read (P-075); read_hid_pads adds them to decoded.buttons.
+    std::uint32_t pressed = 0;
     // Motion shake held until this steady-clock microsecond (0: none).
     std::uint64_t shake_until_us = 0;
     // Pointer movement from the gyro since the previous consuming read
@@ -62,8 +64,8 @@ struct HidPadState {
     std::uint32_t slot = 0;
 };
 
-// Vibration: the virtual Wii Remote's motor bit (rumble.h) mirrored to the
-// controller in use. The game thread publishes the game's state with every
+// Vibration: the game's rumble strength (rumble.h) at the controller in use.
+// The game thread publishes the game's state with every
 // player's input sample; the controller worker drives the motor (XInput, HID
 // output reports) and turns it off when publications stop for
 // rumble::kStallUs, the window loses focus, a pause or HOME menu opens, the
@@ -77,8 +79,8 @@ struct RumbleTarget {
     friend bool operator==(RumbleTarget, RumbleTarget) = default;
 };
 struct RumbleRequest {
-    bool motor_on = false;   // the game's motor bit
-    std::uint8_t level = 0;  // motor level, 0..rumble::kLevelSteps (rumble::MotorEnvelope)
+    bool motor_on = false;   // the game's strength is above zero
+    std::uint8_t level = 0;  // the game's strength, 0..rumble::kLevelSteps
     std::uint8_t strength = 0;  // percent; 0 = vibration off
     RumbleTarget target{};
     bool focused = false;

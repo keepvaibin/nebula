@@ -261,10 +261,6 @@ void mark_needs(std::vector<ModInfo>& mods);
 // renumbers the order.
 void set_mod_enabled(std::vector<ModInfo>& mods, std::size_t index, bool enabled);
 
-// The game's folder for a language (UsEnglish, EuFrench, JpJapanese, ...), from the region (game_id[3]) and the
-// language (1 English, 2 German, 3 French, 4 Spanish, 5 Italian, 6 Dutch; Japan and Korea have one each). Empty when
-// unknown.
-[[nodiscard]] std::string language_folder(const std::string& game_id, unsigned language);
 // The mods this run started with, as recorded by apply_mods, and what they changed.
 struct SessionMods {
     std::vector<ModInfo> started_with;
@@ -311,10 +307,11 @@ struct ModPlan {
     bool save_clone = true;
     std::filesystem::path save_start;  // files the mod's saves start from
 };
-// The language played, used to pick a .luma's translated text (same numbering as language_folder).
-void set_played_language(unsigned language) noexcept;
-// The language set_played_language gave (1, English, before it); any thread.
-[[nodiscard]] unsigned played_language() noexcept;
+// The language folder played (galaxy::game_language_folder: UsEnglish, EuGerman, a language pack's), used to pick a
+// .luma's translated text.
+void set_played_language(std::string folder);
+// The folder set_played_language gave (UsEnglish before it); any thread.
+[[nodiscard]] std::string played_language();
 // Builds the plan from the list scan_mods(game_id) returned at start, so the start scans only once. Call
 // set_played_language first.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,

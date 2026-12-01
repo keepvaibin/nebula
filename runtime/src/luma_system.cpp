@@ -569,7 +569,7 @@ std::int32_t system_facts(const LumaMod* mod, LumaSystemFacts* out) {
                    : game_id.size() > 3u && game_id[3] == 'J' ? LUMA_SYSTEM_JP
                                                               : LUMA_SYSTEM_US;
     // The language the game plays, as the host set it before the mods loaded (the one their text is read in).
-    copy_text(facts.language, sizeof(facts.language), galaxy::mods::language_folder(game_id, galaxy::mods::played_language()));
+    copy_text(facts.language, sizeof(facts.language), galaxy::mods::played_language());
     copy_text(facts.game_version, sizeof(facts.game_version), NEBULA_VERSION);
     {
         const std::lock_guard<std::mutex> lock(g_renderer_lock);

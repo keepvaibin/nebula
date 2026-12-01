@@ -73,9 +73,14 @@ private:
     std::array<float, 3> nunchuk_zero_{512.0f, 512.0f, 512.0f};
     std::array<float, 3> nunchuk_scale_{1.0f / 204.0f, 1.0f / 204.0f, 1.0f / 204.0f};
     bool nunchuk_ = false;
+    // The stick's centre and reach: the calibration block's when its checksums pass (P-074); else the first report's
+    // place with the nominal reach, moved to where the stick rests once it has rested (stick_rest_).
+    NunchukStickCalibration stick_calibration_{};
+    bool stick_calibrated_ = false;
     bool stick_origin_set_ = false;
-    int stick_origin_x_ = 0;
-    int stick_origin_y_ = 0;
+    int stick_rest_x_ = 0;
+    int stick_rest_y_ = 0;
+    unsigned stick_rest_reports_ = 0;
     // The pointer as last seen (for its smoothing) and whether it was.
     bool pointing_ = false;
     float pointer_x_ = 0.0f;

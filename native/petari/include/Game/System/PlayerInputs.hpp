@@ -50,7 +50,6 @@ public:
 
 private:
     void resetState();
-    void updateConnection(s32 chan, const NebulaInputDevice& rDevice);
 
     PlayerInputSample mState;
     bool mValid;

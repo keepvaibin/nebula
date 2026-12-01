@@ -6,7 +6,6 @@
 class InputTilt;
 class InputButtons;
 class InputSwing;
-class InputInfoChecker;
 class InputPointer;
 class PlayerInputReader;
 class InputRumble;
@@ -19,13 +18,10 @@ public:
     PlayerInput(s32, PlayerInputReader* pReadInfo);
 
     void update();
+    // The rumble in use: the game's, or the menu's while a menu holds the pad (GameSystemFunction).
     InputRumble* getRumbleInstance() const;
     s32 getBattery() const;
     void resetPad();
-    void connected();
-    void disconnected();
-    static void connectCallback(s32, s32);
-    static void extensionCallback(s32, s32);
     // This frame's sample; null while the controller has none.
     PlayerInputSample* getSample() const;
 
@@ -37,12 +33,15 @@ public:
     InputSwing* mMainSwing;
     InputRumble* mRumble;
     InputRumble* mMenuRumble;
+    InputRumble* mRumbleInUse;  // mRumble or mMenuRumble (InputRumble::use)
     InputStick* mStick;
     InputTilt* mSubTilt;
     InputSwing* mSubSwing;
-    InputInfoChecker* mInfoChecker;
     bool mIsConnected;
     bool mHasMoveStick;
+
+private:
+    void updateConnection();
 };
 
 namespace MR {

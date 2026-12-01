@@ -1,9 +1,9 @@
 #pragma once
 
-// Controller vibration that mirrors the virtual Wii Remote's motor. The game
-// drives the motor itself (the rumble pattern it was given); its
-// on/off bit goes through the motor model below to the controller in use,
-// with no patterns of the host's own.
+// Controller vibration: the game plays its rumble patterns itself and hands
+// each player's strength, 0 off to 255 (input_control NEBULA_INPUT_RUMBLE);
+// the motor model below takes it to the controller in use at that device's own
+// resolution, with no patterns of the host's own.
 //
 // Encodings: Switch Pro Controller HD rumble per dekuNukem
 // Nintendo_Switch_Reverse_Engineering (rumble_data_table.md); Pro Controller 2
@@ -34,8 +34,11 @@ inline constexpr std::uint8_t kDefaultStrength = 50;
     return static_cast<std::uint8_t>(kMinStrength + kStrengthStep * whole);
 }
 
-// Published levels are quantized to kLevelSteps.
-inline constexpr std::uint8_t kLevelSteps = 32;
+// Published levels keep the game's 255 steps: every motor driven here has as
+// many or more (XInput 16 bits, the Switch 2's 10-bit amplitude, the Switch HD
+// amplitude's 100 codes, the PlayStation motors' 8 bits); a motor only on or
+// off (the GameCube pad, a real Wii Remote) pulses for the level.
+inline constexpr std::uint8_t kLevelSteps = 255;
 [[nodiscard]] std::uint8_t quantize_level(float level) noexcept;
 
 // Output strength for a quantized level (0..kLevelSteps) at `strength`

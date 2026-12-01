@@ -229,6 +229,9 @@ void Reader::connect(std::span<const std::uint8_t> eeprom, std::span<const std::
     nunchuk_stick_x_ = nunchuk_stick_y_ = 0.0f;
     nunchuk_gravity_ = {0.0f, 0.0f, 1.0f};
     stick_origin_set_ = false;
+    stick_calibrated_ = false;
+    stick_calibration_ = {};
+    stick_rest_reports_ = 0;
     pointing_ = false;
     // The accelerometer's 0 g and 1 g, twice from 0x16 with a checksum each; the first good one.
     std::array<float, 3> zero{530.0f, 530.0f, 530.0f};
@@ -252,6 +255,12 @@ void Reader::connect(std::span<const std::uint8_t> eeprom, std::span<const std::
         if (static_cast<std::uint8_t>(sum + 0x55) != p[14] || static_cast<std::uint8_t>(sum + 0xAA) != p[15]) continue;
         nunchuk_zero = ten_bit(p, p[3]);
         nunchuk_one = ten_bit(p + 4, p[7]);
+        // The stick's max, min and centre each way (WiiBrew, Nunchuk: bytes 8 to 13).
+        NunchukStickCalibration stick;
+        if (nunchuk_stick_calibration(p, stick)) {
+            stick_calibration_ = stick;
+            stick_calibrated_ = true;
+        }
     }
     nunchuk_zero_ = nunchuk_zero;
     set_scale(nunchuk_scale_, nunchuk_zero, nunchuk_one, 1.0f / 200.0f);
@@ -336,15 +345,42 @@ bool Reader::read(std::span<const std::uint8_t> report, PlayerInput& out, Motion
 void Reader::read_nunchuk(const std::uint8_t* e) {
     nunchuk_c_ = (e[5] & 0x02) == 0;
     nunchuk_z_ = (e[5] & 0x01) == 0;
-    // The stick from where it rested at the connection, in counts.
-    if (!stick_origin_set_) {
-        stick_origin_set_ = true;
-        stick_origin_x_ = e[0];
-        stick_origin_y_ = e[1];
+    // Without a calibration: the centre is the first report's place, and where the stick then rests near the middle of
+    // its travel for kStickRestReports reports in a row (a stick held off centre at the connection is put right).
+    constexpr int kStickRestCounts = 2;      // still: no axis moved further between two reports
+    constexpr int kStickMiddleCounts = 32;   // near the middle of the 0..255 travel
+    constexpr unsigned kStickRestReports = 200;  // about two seconds of reports
+    constexpr float kStickReach = 96.0f;     // the nominal reach each way, in counts
+    const int x = e[0];
+    const int y = e[1];
+    const auto centre_at = [this](int cx, int cy) {
+        stick_calibration_.centre[0] = static_cast<float>(cx);
+        stick_calibration_.centre[1] = static_cast<float>(cy);
+        stick_calibration_.low[0] = static_cast<float>(cx) - kStickReach;
+        stick_calibration_.low[1] = static_cast<float>(cy) - kStickReach;
+        stick_calibration_.high[0] = static_cast<float>(cx) + kStickReach;
+        stick_calibration_.high[1] = static_cast<float>(cy) + kStickReach;
+    };
+    if (!stick_calibrated_) {
+        if (!stick_origin_set_) {
+            stick_origin_set_ = true;
+            centre_at(x, y);
+            stick_rest_x_ = x;
+            stick_rest_y_ = y;
+            stick_rest_reports_ = 0;
+        } else if (std::abs(x - stick_rest_x_) <= kStickRestCounts && std::abs(y - stick_rest_y_) <= kStickRestCounts) {
+            if (++stick_rest_reports_ >= kStickRestReports && std::abs(x - 128) <= kStickMiddleCounts &&
+                std::abs(y - 128) <= kStickMiddleCounts) {
+                centre_at(x, y);
+                stick_rest_reports_ = 0;
+            }
+        } else {
+            stick_rest_x_ = x;
+            stick_rest_y_ = y;
+            stick_rest_reports_ = 0;
+        }
     }
-    const int sx = std::clamp(static_cast<int>(e[0]) - stick_origin_x_, -128, 127);
-    const int sy = std::clamp(static_cast<int>(e[1]) - stick_origin_y_, -128, 127);
-    const StickValue stick = nunchuk_stick_counts(static_cast<float>(sx), static_cast<float>(sy));
+    const StickValue stick = nunchuk_stick_counts(static_cast<float>(x), static_cast<float>(y), stick_calibration_);
     nunchuk_stick_x_ = stick.x;
     nunchuk_stick_y_ = stick.y;
     const float raw[3] = {static_cast<float>((e[2] << 2) | ((e[5] >> 2) & 3)),

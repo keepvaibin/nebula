@@ -177,7 +177,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
                         // Back on the language Auto plays in: Auto again, so nothing is left to apply.
                         const GameLanguage saved = live.saved_language;
                         settings.language =
-                            saved == GameLanguage::Auto && chosen == live.resolved_saved_language ? saved
+                            saved.empty() && chosen == live.resolved_saved_language ? saved
                                                                                                          : chosen;
                     },
                     "THE GAME'S TEXT AND MENUS"});

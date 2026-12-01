@@ -7,7 +7,7 @@ enum LanguageRegion {
     LanguageRegion_Us = 2,
 };
 
-// The host's language numbers (NebulaSystemSettings::language).
+// The language numbers of the game's own language ids.
 enum SystemLanguage {
     SystemLanguage_Japanese = 0,
     SystemLanguage_English = 1,
@@ -31,6 +31,8 @@ enum LanguageId {
     LanguageId_EuGerman = (LanguageRegion_Eu << cLanguageRegionShift) | SystemLanguage_German,
     LanguageId_EuItalian = (LanguageRegion_Eu << cLanguageRegionShift) | SystemLanguage_Italian,
     LanguageId_EuDutch = (LanguageRegion_Eu << cLanguageRegionShift) | SystemLanguage_Dutch,
+    // A language content adds (a language pack's folder): no id of the game's own; its folder names it.
+    LanguageId_Added = 0xFF,
 };
 
 // A language id and its prefix (the message and layout folder names).
@@ -40,12 +42,15 @@ struct Language {
 };
 
 namespace MR {
-    // The language id for the host's language setting and the game data's region.
+    // The language id of the folder the host names for the session (language_folder); LanguageId_Added for a language
+    // content adds.
     u32 decideLanguage();
     u32 getLanguage();
+    // The folder the session plays: UsEnglish, EuGerman, a language pack's.
     const char* getCurrentLanguagePrefix();
-    // "Jp", "Us" or "Eu".
+    // "Jp", "Us" or "Eu"; null for a folder of another release.
     const char* getCurrentRegionPrefix();
+    // The game's own languages, and the one played when content adds it (the last).
     u32 getLanguageNum();
     const char* getLanguagePrefixByIndex(u32 index);
 };  // namespace MR

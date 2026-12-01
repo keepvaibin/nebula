@@ -192,6 +192,10 @@ float g_finger_last_y = 0.0f;
 std::uint32_t g_touch_pressed = 0u;
 bool g_back_held = false;  // Android's back gesture held as the HOME button; guarded by g_input_mutex
 std::array<SDL_Gamepad*, kMaxPads> g_gamepads{};
+// Keys, mouse buttons and pads' buttons pressed since the game's last read (P-075): a press that comes and goes between
+// two reads is down for the next one (take_input_state). Guarded by g_input_mutex.
+galaxy::input::KeyboardMouseLevels g_keys_pressed{};
+std::array<std::uint32_t, kMaxPads> g_pad_pressed{};
 
 // A touch that ends within this time, having moved less than this fraction of the window's shorter side, is a tap.
 constexpr std::uint64_t kTapMs = 280;
@@ -531,6 +535,7 @@ void set_key(int vk, bool down) {
     // are where the hand rests, whatever the keyboard prints on them). Without it those keys did nothing on these hosts.
     galaxy::input::apply_physical_key_event(g_input.keys, vk, down);
     if (down) {
+        galaxy::input::apply_physical_key_event(g_keys_pressed, vk, true);
         g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
     }
 }
@@ -943,6 +948,48 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
     }
 }
 
+// The unified layout's bit for an SDL button on a controller of `scheme`; 0 for one it has no place for.
+std::uint32_t pad_bit_of(SDL_GamepadButton button, galaxy::input::ControlScheme scheme) {
+    namespace pad = galaxy::input::pad;
+    // Back buttons: SDL's upper pair is the Edge's paddles (the Steam controllers' L4 R4), its lower pair the Edge's Fn
+    // buttons (L5 R5).
+    const bool backs = scheme == galaxy::input::ControlScheme::PlayStation || scheme == galaxy::input::ControlScheme::Steam;
+    const bool steam = scheme == galaxy::input::ControlScheme::Steam;
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return pad::bit(pad::kDpadUpBit);
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return pad::bit(pad::kDpadDownBit);
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return pad::bit(pad::kDpadLeftBit);
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return pad::bit(pad::kDpadRightBit);
+    case SDL_GAMEPAD_BUTTON_START: return pad::bit(pad::kStartBit);
+    case SDL_GAMEPAD_BUTTON_BACK: return pad::bit(pad::kBackBit);
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return pad::bit(pad::kLeftStickBit);
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return pad::bit(pad::kRightStickBit);
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return pad::bit(pad::kLeftShoulderBit);
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return pad::bit(pad::kRightShoulderBit);
+    case SDL_GAMEPAD_BUTTON_GUIDE: return pad::bit(pad::kHomeBit);
+    case SDL_GAMEPAD_BUTTON_MISC1: return pad::bit(pad::kCaptureBit);
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return backs ? pad::bit(pad::kGripLeftBit) : 0u;
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return backs ? pad::bit(pad::kGripRightBit) : 0u;
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return backs ? pad::bit(steam ? pad::kGripLeft2Bit : pad::kFnLeftBit) : 0u;
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return backs ? pad::bit(steam ? pad::kGripRight2Bit : pad::kFnRightBit) : 0u;
+    case SDL_GAMEPAD_BUTTON_SOUTH: return pad::bit(pad::kSouthBit);
+    case SDL_GAMEPAD_BUTTON_EAST: return pad::bit(pad::kEastBit);
+    case SDL_GAMEPAD_BUTTON_WEST: return pad::bit(pad::kWestBit);
+    case SDL_GAMEPAD_BUTTON_NORTH: return pad::bit(pad::kNorthBit);
+    default: return 0u;
+    }
+}
+
+// A pad's button came down (its event, in order with its release): pressed since the game's last read. Called with
+// g_input_mutex held.
+void pad_button_down(const SDL_GamepadButtonEvent& event) {
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        if (g_gamepads[i] != nullptr && SDL_GetGamepadID(g_gamepads[i]) == event.which) {
+            g_pad_pressed[i] |= pad_bit_of(static_cast<SDL_GamepadButton>(event.button), scheme_of(g_gamepads[i]));
+        }
+    }
+}
+
 void sample_gamepads() {
     namespace pad = galaxy::input::pad;
     for (std::size_t i = 0; i < kMaxPads; ++i) {
@@ -958,33 +1005,12 @@ void sample_gamepads() {
         sample.connected = true;
         sample.scheme = scheme_of(gamepad);
         g_input.pad_icons[i] = icon_model_of(gamepad);
-        const auto button = [gamepad](SDL_GamepadButton b) { return SDL_GetGamepadButton(gamepad, b); };
         std::uint32_t bits = 0;
-        if (button(SDL_GAMEPAD_BUTTON_DPAD_UP)) bits |= pad::bit(pad::kDpadUpBit);
-        if (button(SDL_GAMEPAD_BUTTON_DPAD_DOWN)) bits |= pad::bit(pad::kDpadDownBit);
-        if (button(SDL_GAMEPAD_BUTTON_DPAD_LEFT)) bits |= pad::bit(pad::kDpadLeftBit);
-        if (button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) bits |= pad::bit(pad::kDpadRightBit);
-        if (button(SDL_GAMEPAD_BUTTON_START)) bits |= pad::bit(pad::kStartBit);
-        if (button(SDL_GAMEPAD_BUTTON_BACK)) bits |= pad::bit(pad::kBackBit);
-        if (button(SDL_GAMEPAD_BUTTON_LEFT_STICK)) bits |= pad::bit(pad::kLeftStickBit);
-        if (button(SDL_GAMEPAD_BUTTON_RIGHT_STICK)) bits |= pad::bit(pad::kRightStickBit);
-        if (button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) bits |= pad::bit(pad::kLeftShoulderBit);
-        if (button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) bits |= pad::bit(pad::kRightShoulderBit);
-        if (button(SDL_GAMEPAD_BUTTON_GUIDE)) bits |= pad::bit(pad::kHomeBit);
-        if (button(SDL_GAMEPAD_BUTTON_MISC1)) bits |= pad::bit(pad::kCaptureBit);
-        // Back buttons: SDL's upper pair is the Edge's paddles (the Steam controllers' L4 R4), its lower pair the Edge's
-        // Fn buttons (L5 R5).
-        if (sample.scheme == galaxy::input::ControlScheme::PlayStation || sample.scheme == galaxy::input::ControlScheme::Steam) {
-            const bool steam = sample.scheme == galaxy::input::ControlScheme::Steam;
-            if (button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE1)) bits |= pad::bit(pad::kGripLeftBit);
-            if (button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1)) bits |= pad::bit(pad::kGripRightBit);
-            if (button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE2)) bits |= pad::bit(steam ? pad::kGripLeft2Bit : pad::kFnLeftBit);
-            if (button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2)) bits |= pad::bit(steam ? pad::kGripRight2Bit : pad::kFnRightBit);
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+            if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(b))) {
+                bits |= pad_bit_of(static_cast<SDL_GamepadButton>(b), sample.scheme);
+            }
         }
-        if (button(SDL_GAMEPAD_BUTTON_SOUTH)) bits |= pad::bit(pad::kSouthBit);
-        if (button(SDL_GAMEPAD_BUTTON_EAST)) bits |= pad::bit(pad::kEastBit);
-        if (button(SDL_GAMEPAD_BUTTON_WEST)) bits |= pad::bit(pad::kWestBit);
-        if (button(SDL_GAMEPAD_BUTTON_NORTH)) bits |= pad::bit(pad::kNorthBit);
         sample.buttons = bits;
         // SDL's Y axes grow downward; the unified layout's grow upward.
         sample.axes[0] = axis(gamepad, SDL_GAMEPAD_AXIS_LEFTX);
@@ -1684,6 +1710,7 @@ void pump_events(int timeout_ms) noexcept {
             g_input.keys.mouse = static_cast<std::uint8_t>(
                 down ? (g_input.keys.mouse | (1u << bit)) : (g_input.keys.mouse & ~(1u << bit)));
             if (down) {
+                g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                 g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
             }
             const float density = g_window != nullptr ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
@@ -1744,6 +1771,9 @@ void pump_events(int timeout_ms) noexcept {
             break;
         case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
             pad_sensor_event(event.gsensor);
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            pad_button_down(event.gbutton);
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             close_gamepad(event.gdevice.which);
@@ -1868,6 +1898,10 @@ InputState input_state() noexcept {
     std::lock_guard<std::mutex> lock(g_input_mutex);
     InputState state = g_input;
     state.touch_buttons |= g_touch_pressed | (g_back_held ? kTouchHome : 0u);
+    state.keys.add(g_keys_pressed);
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        if (state.pads[i].connected) state.pads[i].buttons |= g_pad_pressed[i];
+    }
     state.touch_slop_px = g_touch_slop_px.load(std::memory_order_relaxed);
     return state;
 }
@@ -1877,6 +1911,13 @@ InputState take_input_state() noexcept {
     InputState state = g_input;
     state.touch_buttons |= g_touch_pressed | (g_back_held ? kTouchHome : 0u);
     g_touch_pressed = 0u;
+    // A press since the last read is down for this one (P-075), then the next read starts from the levels.
+    state.keys.add(g_keys_pressed);
+    g_keys_pressed = {};
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        if (state.pads[i].connected) state.pads[i].buttons |= g_pad_pressed[i];
+        g_pad_pressed[i] = 0u;
+    }
     for (PadMotion& motion : g_input.motion) {
         motion.gyro_x = motion.gyro_y = 0.0f;
         motion.touch_dx = motion.touch_dy = 0.0f;

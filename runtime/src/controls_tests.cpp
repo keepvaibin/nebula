@@ -358,6 +358,18 @@ void test_switch_pro_decoding() {
            "flat controller reads +1 g up");
     expect(approx(decoded.imu[0].gyro[1], 143.0f / 14.2842f * 3.14159265f / 180.0f, 1e-3f),
            "gyro z becomes yaw");
+    // Presses since the last read beside the levels (P-075): a key, a place and a mouse button pressed and let go.
+    {
+        galaxy::input::KeyboardMouseLevels levels{};
+        levels.set_key(0x41, true);
+        galaxy::input::KeyboardMouseLevels presses{};
+        presses.set_key(0x20, true);
+        presses.set_position('W', true);
+        presses.mouse = 1u;
+        levels.add(presses);
+        expect(levels.key(0x41) && levels.key(0x20) && levels.mouse == 1u && !levels.key(0x42),
+               "the presses since the last read are down with the held keys");
+    }
     const PadSample sample = pad_sample_from(decoded, ControlScheme::SwitchPro, left, right, 0.12f, 0.12f);
     expect(approx(sample.axes[0], 1.0f) && approx(sample.axes[1], 0.0f), "left stick full right");
     expect(sample.axes[3] > 0.5f && approx(sample.axes[5], 1.0f), "right stick up, ZR full");
@@ -1100,15 +1112,21 @@ void test_rumble_encoding() {
     const auto x_min = rb::xinput_motor_speeds(rb::kLevelSteps, rb::kMinStrength);
     expect(x_off.left == 0u && x_off.right == 0u, "xbox off");
     expect(x_full.left == 0u && x_full.right == 65535u, "xbox full: light motor full, heavy motor off");
-    expect(x_half.left == 0u && x_half.right == 32768u, "xbox half level");
+    expect(x_half.left == 0u && x_half.right == static_cast<std::uint16_t>(std::lround(65535.0f * (127.0f / 255.0f))),
+           "xbox half level");
     expect(x_min.right == 9830u, "xbox 10%: light motor at 15%");
     expect(rb::snap_strength(30.0f) == 30u && rb::snap_strength(63.0f) == 60u && rb::snap_strength(65.0f) == 60u &&
                rb::snap_strength(66.0f) == 70u && rb::snap_strength(110.0f) == 100u &&
                rb::snap_strength(-5.0f) == 10u && rb::snap_strength(std::nanf("")) == rb::kDefaultStrength,
            "strength snaps to 10..100 in steps of 10");
     expect(rb::quantize_level(0.0f) == 0u && rb::quantize_level(0.001f) == 1u &&
-               rb::quantize_level(1.0f) == rb::kLevelSteps && rb::quantize_level(0.5f) == rb::kLevelSteps / 2u,
-           "levels quantize to 0..32, any motion to at least 1");
+               rb::quantize_level(1.0f) == rb::kLevelSteps && rb::quantize_level(0.5f) == 128u,
+           "levels quantize to 0..255, any motion to at least 1");
+    bool every_strength = true;
+    for (unsigned strength = 0; strength <= 255u; ++strength) {
+        every_strength = every_strength && rb::quantize_level(static_cast<float>(strength) / 255.0f) == strength;
+    }
+    expect(every_strength, "each of the game's 256 strengths reaches the motor as itself (P-236)");
 }
 
 void test_rumble_gate() {

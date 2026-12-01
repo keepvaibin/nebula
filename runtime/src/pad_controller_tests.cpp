@@ -791,6 +791,19 @@ void test_pad_sample() {
     const Decoded small = decode(ps::Model::DualShock4, ps::Transport::Usb, r);
     expect(switch_hid::pad_sample_from(small.state, ControlScheme::PlayStation, {}, {}, 0.1f, 0.2f).axes[2] == 0.0f,
            "the pointer stick has its own dead zone");
+
+    // The walking stick's dead zone is round (P-073): 40% at 20 degrees past a 0.24 dead zone keeps its direction and is
+    // scaled along it, where a dead zone per axis would zero the smaller axis (0.137 < 0.24) and walk straight.
+    switch_hid::DecodedState walk{};
+    walk.normalized = true;
+    const float angle = 20.0f * 3.14159265f / 180.0f;
+    walk.axes[0] = 0.4f * std::cos(angle);
+    walk.axes[1] = 0.4f * std::sin(angle);
+    const PadSample walked = switch_hid::pad_sample_from(walk, ControlScheme::Generic, {}, {}, 0.24f, 0.24f);
+    expect(close_to(std::atan2(walked.axes[1], walked.axes[0]), angle) &&
+               close_to(std::sqrt(walked.axes[0] * walked.axes[0] + walked.axes[1] * walked.axes[1]),
+                        (0.4f - 0.24f) / (1.0f - 0.24f)),
+           "a slight diagonal walks in its own direction, scaled past the round dead zone");
 }
 
 ControllerInfo controller(ControlScheme scheme, std::uint32_t slot, ControllerLink link, const char* model) {

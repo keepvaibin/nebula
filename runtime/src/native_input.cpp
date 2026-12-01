@@ -1,4 +1,5 @@
 #include "galaxy/native_input.h"
+#include "galaxy/pointer_control.h"
 
 #include <algorithm>
 #include <cmath>
@@ -73,18 +74,10 @@ void set_pointer(PlayerInput& input, float x, float y, bool active) noexcept {
     input.has_distance = false;
 }
 
-StickValue nunchuk_stick_counts(float x, float y) noexcept {
-    constexpr float kDeadZone = 15.0f;
-    constexpr float kFull = 71.0f;
-    const auto axis = [](float counts) noexcept {
-        const float travel = std::fabs(counts);
-        const float magnitude = travel <= kDeadZone ? 0.0f
-            : travel >= kFull                        ? 1.0f
-                                                     : (travel - kDeadZone) / (kFull - kDeadZone);
-        return counts < 0.0f ? -magnitude : magnitude;
-    };
-    StickValue stick{axis(x), axis(y)};
-    const float length = stick.x * stick.x + stick.y * stick.y;
+StickValue nunchuk_stick(float x, float y) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y)) return {};
+    StickValue stick{x, y};
+    const float length = x * x + y * y;
     if (length > 1.0f) {
         const float scale = 1.0f / std::sqrt(length);
         stick.x *= scale;
@@ -93,9 +86,29 @@ StickValue nunchuk_stick_counts(float x, float y) noexcept {
     return stick;
 }
 
-StickValue nunchuk_stick(float x, float y) noexcept {
-    constexpr float kTravel = 101.0f;
-    return nunchuk_stick_counts(std::clamp(x, -1.0f, 1.0f) * kTravel, std::clamp(y, -1.0f, 1.0f) * kTravel);
+bool nunchuk_stick_calibration(const std::uint8_t* block, NunchukStickCalibration& out) noexcept {
+    NunchukStickCalibration read;
+    for (int axis = 0; axis < 2; ++axis) {
+        const float high = block[8 + axis * 3];
+        const float low = block[9 + axis * 3];
+        const float centre = block[10 + axis * 3];
+        if (!(low < centre && centre < high)) return false;
+        read.high[axis] = high;
+        read.low[axis] = low;
+        read.centre[axis] = centre;
+    }
+    out = read;
+    return true;
+}
+
+StickValue nunchuk_stick_counts(float x, float y, const NunchukStickCalibration& calibration) noexcept {
+    const auto axis = [&calibration](float counts, int i) noexcept {
+        const float away = counts - calibration.centre[i];
+        const float reach = away >= 0.0f ? calibration.high[i] - calibration.centre[i] : calibration.centre[i] - calibration.low[i];
+        return reach > 0.0f ? away / reach : 0.0f;
+    };
+    const StickVector stick = apply_radial_deadzone(axis(x, 0), axis(y, 1), kNunchukDeadZone);
+    return nunchuk_stick(stick.x, stick.y);
 }
 
 }  // namespace galaxy::input

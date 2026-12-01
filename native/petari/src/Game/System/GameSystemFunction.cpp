@@ -150,7 +150,7 @@ namespace GameSystemFunction {
 
     void resetAllControllerRumble() {
         for (s32 chan = PLAYER_1; chan < PLAYER_1 + MR::getPlayerMaxCount(); chan++) {
-            MR::getPlayerInput(chan)->mRumble->registInstance();
+            MR::getPlayerInput(chan)->mRumble->use();
             MR::getPlayerInput(chan)->mRumble->stop();
         }
     }
@@ -162,14 +162,14 @@ namespace GameSystemFunction {
     void onPauseBeginAllRumble() {
         for (s32 chan = PLAYER_1; chan < PLAYER_1 + MR::getPlayerMaxCount(); chan++) {
             MR::getPlayerInput(chan)->mRumble->stop();
-            MR::getPlayerInput(chan)->mMenuRumble->registInstance();
+            MR::getPlayerInput(chan)->mMenuRumble->use();
             MR::getPlayerInput(chan)->mMenuRumble->stop();
         }
     }
 
     void onPauseEndAllRumble() {
         for (s32 chan = PLAYER_1; chan < PLAYER_1 + MR::getPlayerMaxCount(); chan++) {
-            MR::getPlayerInput(chan)->mRumble->registInstance();
+            MR::getPlayerInput(chan)->mRumble->use();
             MR::getPlayerInput(chan)->mMenuRumble->stop();
         }
     }
@@ -177,14 +177,14 @@ namespace GameSystemFunction {
     void onHomeButtonMenuBeginAllRumble() {
         for (s32 chan = PLAYER_1; chan < PLAYER_1 + MR::getPlayerMaxCount(); chan++) {
             MR::getPlayerInput(chan)->mRumble->pause();
-            MR::getPlayerInput(chan)->mMenuRumble->registInstance();
+            MR::getPlayerInput(chan)->mMenuRumble->use();
             MR::getPlayerInput(chan)->mMenuRumble->stop();
         }
     }
 
     void onHomeButtonMenuCloseAllRumble() {
         for (s32 chan = PLAYER_1; chan < PLAYER_1 + MR::getPlayerMaxCount(); chan++) {
-            MR::getPlayerInput(chan)->mRumble->registInstance();
+            MR::getPlayerInput(chan)->mRumble->use();
             MR::getPlayerInput(chan)->mMenuRumble->stop();
         }
     }

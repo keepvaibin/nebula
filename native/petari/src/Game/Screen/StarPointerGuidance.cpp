@@ -10,6 +10,7 @@
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
 
 namespace {
     static const s32 hOutScreenTime = NebulaFrameClock::stepsOfSeconds(1);
@@ -58,12 +59,10 @@ void StarPointerGuidance::init(const TableIter& /*rIter*/) {
 
     mTextLineNum1P = MR::getTextLineNumMaxRecursive(this, "PointerFrame1");
     mTextLineNum2P = MR::getTextLineNumMaxRecursive(this, "PointerFrame2");
-#if !defined(__ANDROID__)
     MR::Text16 prompt;
     NebulaUi::getText(prompt, "PointerSelect");
     MR::setTextBoxMessageRecursive(this, "Guide1", prompt.c_str());
     MR::setTextBoxMessageRecursive(this, "Guide2", prompt.c_str());
-#endif
 }
 
 void StarPointerGuidance::control() {
@@ -81,11 +80,6 @@ void StarPointerGuidance::control() {
 }
 
 void StarPointerGuidance::checkRequest2P() {
-#if defined(__ANDROID__)
-    mIsActiveRequest2P = false;
-    mRequestTime2P = 0;
-    return;
-#endif
     if (!mIsActiveRequest2P) {
         if (mSpineFrame2P->getCurrentNerve() == GET_NERVE(StarPointerGuidance, HostTypeNrvWait2P)) {
             mSpineFrame2P->setNerve(GET_NERVE(StarPointerGuidance, HostTypeNrvEnd2P));
@@ -146,12 +140,10 @@ void StarPointerGuidance::checkRequest1P() {
     }
     mRequestTime1P++;
 
-    // A pad that holds the menu (Nebula's menu focus) needs no pointer: the frame asking for it goes.
-#if defined(__ANDROID__)
-    const bool isPointerWanted = false;  // touch selection has no off-screen pointing requirement
-#else
-    const bool isPointerWanted = !MR::isStarPointerInScreen(PLAYER_1) && !NebulaMenuFocus::isActive();
-#endif
+    // A pad that holds the menu (Nebula's menu focus) needs no pointer, nor does a finger that has it (it points where
+    // it touches, never off the screen): the frame asking for it goes.
+    const bool isFingerPointer = NebulaHost::option(NEBULA_OPTION_TOUCH_POINTER) >= 2;
+    const bool isPointerWanted = !MR::isStarPointerInScreen(PLAYER_1) && !NebulaMenuFocus::isActive() && !isFingerPointer;
     if (isPointerWanted) {
         if (mOutScreenTime > ::hOutScreenTime || mRequestTime1P == 1) {
             if (mSpineGuidance->isCurrentNerve(GET_NERVE(StarPointerGuidance, HostTypeNrvWaitBlueStarGuide))) {

@@ -10,8 +10,6 @@ namespace NebulaSystemSettings {
         SoundModeSurround = 2,
     };
 
-    // The host's language: a SystemLanguage (Language.hpp), or a number past them that the game reads as English.
-    u8 language();
     SoundMode soundMode();
     bool isWidescreen();
 }  // namespace NebulaSystemSettings

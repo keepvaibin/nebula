@@ -57,41 +57,13 @@ void PlayerInputReader::resetState() {
     mState.mStick.set(0.0f, 0.0f);
 }
 
-// A connection or a move stick change, told to PlayerInput.
-void PlayerInputReader::updateConnection(s32 chan, const NebulaInputDevice& rDevice) {
-    const bool wasConnected = mDevice.connected != 0;
-    const bool hadSubPad = wasConnected && mDevice.nunchuk != 0;
-    mDevice = rDevice;
-
-    if (rDevice.connected == 0) {
-        if (wasConnected) {
-            PlayerInput::connectCallback(chan, INPUT_DISCONNECTED);
-        }
-
-        return;
-    }
-
-    const bool subPad = rDevice.nunchuk != 0;
-
-    if (!wasConnected) {
-        PlayerInput::connectCallback(chan, INPUT_CONNECTED);
-    } else if (subPad == hadSubPad) {
-        return;
-    }
-
-    if (subPad) {
-        PlayerInput::extensionCallback(chan, INPUT_HAND_UNKNOWN);
-    }
-
-    PlayerInput::extensionCallback(chan, subPad ? INPUT_HAND_SUB : INPUT_HAND_MAIN);
-}
-
 void PlayerInputReader::read(s32 chan) {
     const NebulaHostServices* host = nebula_host();
     NebulaInputDevice device = {};
     NebulaInputSample sample;
     const bool has = host->input_read(host->user, static_cast< u32 >(chan), &device, &sample) != 0;
-    updateConnection(chan, device);
+    // The device as it is now: PlayerInput reads its connection, move stick and battery from it (no callbacks).
+    mDevice = device;
     if (has) {
         mSpinPresses[0] += sample.spin_presses;
         mSpinPresses[1] += sample.sub_spin_presses;

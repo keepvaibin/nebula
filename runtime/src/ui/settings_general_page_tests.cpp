@@ -28,8 +28,8 @@ public:
     galaxy::ui::GeneralPageState query(const galaxy::RuntimeSettings& settings) const override {
         galaxy::ui::GeneralPageState state;
         state.auto_icons = galaxy::ButtonIcons::Keyboard;
-        state.display_language = settings.language == galaxy::GameLanguage::Auto ? galaxy::GameLanguage::English : settings.language;
-        if (!empty_languages) state.languages = {galaxy::GameLanguage::English, galaxy::GameLanguage::French};
+        state.display_language = settings.language.empty() ? galaxy::GameLanguage("English") : settings.language;
+        if (!empty_languages) state.languages = {"English", "French", "Portuguese"};
         state.mii_count = 3;
         state.focus_loss_offered = focus_offered;
         state.discord_offered = discord_offered;
@@ -74,12 +74,17 @@ int main() {
         row(rows, "TEXT SPEED").change(render, 1);
         check(runtime.text_speed == 2, "text speed action");
         row(rows, "LANGUAGE").change(render, 1);
-        check(runtime.language == galaxy::GameLanguage::French, "language advances among offered languages");
+        check(runtime.language == "French", "language advances among offered languages");
+        row(rows, "LANGUAGE").change(render, 1);
+        check(runtime.language == "Portuguese", "a language content adds is offered after the game's (P-234)");
+        check(galaxy::ui::game_language_name("Portuguese") == "PORTUGUESE" && galaxy::ui::game_language_name("German") == "DEUTSCH",
+              "an added language shows its name; the game's own their own names");
         row(rows, "LANGUAGE").change(render, -1);
-        check(runtime.language == galaxy::GameLanguage::Auto, "language restores saved auto");
+        row(rows, "LANGUAGE").change(render, -1);
+        check(runtime.language.empty(), "language restores saved auto");
         host.empty_languages = true;
         row(rows, "LANGUAGE").change(render, 1);
-        check(runtime.language == galaxy::GameLanguage::Auto, "empty language snapshot is ignored");
+        check(runtime.language.empty(), "empty language snapshot is ignored");
         row(rows, "DISCORD STATUS").change(render, 1);
         check(!runtime.discord_status, "status action");
         host.discord_offered = false;

@@ -621,8 +621,9 @@ void read_pack(ModInfo& mod, const fs::path& textures) {
     }
 }
 
-// The language played, as language_folder takes it (the host says; English until it does).
-std::atomic<unsigned> s_played_language{1u};
+// The language folder played (the host says; UsEnglish until it does), under s_played_lock.
+std::mutex s_played_lock;
+std::string s_played_language = "UsEnglish";
 
 // The option a .luma's author may offer: its saves or the player's.
 constexpr const char* kSavesOption = "nebula-saves";
@@ -1246,12 +1247,14 @@ std::filesystem::path mods_settings_file() {
     return s.file;
 }
 
-void set_played_language(unsigned language) noexcept {
-    s_played_language.store(language, std::memory_order_relaxed);
+void set_played_language(std::string folder) {
+    const std::lock_guard lock(s_played_lock);
+    s_played_language = std::move(folder);
 }
 
-unsigned played_language() noexcept {
-    return s_played_language.load(std::memory_order_relaxed);
+std::string played_language() {
+    const std::lock_guard lock(s_played_lock);
+    return s_played_language;
 }
 
 std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
@@ -1394,7 +1397,7 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
             if (!manifest) {
                 mod.problem = "THIS FILE IS DAMAGED";
             } else {
-                const std::string playing = language_folder(region_id, s_played_language.load(std::memory_order_relaxed));
+                const std::string playing = played_language();
                 const std::string words = luma::language_code(playing);
                 mod.pack_title = manifest->name.in(words);
                 mod.pack_description = manifest->description.in(words);
@@ -1945,31 +1948,6 @@ std::vector<std::filesystem::path> movie_folders(std::span<const ModInfo> mods) 
         if (!layout.movies.empty()) out.push_back(layout.movies);
     }
     return out;
-}
-
-std::string language_folder(const std::string& game_id, unsigned language) {
-    if (game_id.size() < 4u) return {};
-    if (game_id[3] == 'K') return "KrKorean";
-    if (game_id[3] != 'E' && game_id[3] != 'P' && game_id[3] != 'J') return {};  // no other release's folders are known
-    // The game's own choice (Language.cpp): a language its release lacks comes from the release that has it, as a
-    // language pack mod supplies it.
-    switch (language) {
-    case 0u: return "JpJapanese";
-    case 2u: return "EuGerman";
-    case 5u: return "EuItalian";
-    case 6u: return "EuDutch";
-    default: break;
-    }
-    switch (game_id[3]) {
-    case 'E':
-        return language == 3u ? "UsFrench" : language == 4u ? "UsSpanish" : "UsEnglish";
-    case 'P':
-        return language == 3u ? "EuFrench" : language == 4u ? "EuSpanish" : "EuEnglish";
-    case 'J':
-        return language == 1u ? "UsEnglish" : language == 3u ? "EuFrench" : language == 4u ? "EuSpanish" : "EuEnglish";
-    case 'K': return "KrKorean";
-    default: return {};  // no other release's folders are known
-    }
 }
 
 namespace {

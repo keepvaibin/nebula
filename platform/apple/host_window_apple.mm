@@ -136,6 +136,10 @@ struct Pad {
     bool rumbling = false;
 };
 std::array<Pad, kMaxPads> g_pads{};
+// Keys, mouse buttons and controllers' buttons pressed since the game's last read (P-075): a press that comes and goes
+// between two reads is down for the next one (take_input_state). Guarded by g_input_mutex.
+galaxy::input::KeyboardMouseLevels g_keys_pressed{};
+std::array<std::uint32_t, kMaxPads> g_pad_pressed{};
 std::uint32_t g_next_pad_id = 1u;
 std::array<galaxy::input::switch_hid::SwitchMotion, kMaxPads> g_motion{};
 std::atomic<std::uint32_t> g_rumble_pad{0};
@@ -181,12 +185,17 @@ int virtual_key(unsigned short code) noexcept {
 void set_key(int vk, int position, bool down) {
     if (position >= 'A' && position <= 'Z') {
         g_input.keys.set_position(static_cast<std::uint8_t>(position), down);
+        if (down) g_keys_pressed.set_position(static_cast<std::uint8_t>(position), true);
     }
     if (vk <= 0 || vk > 0xFF) {
         return;
     }
     g_input.keys.set_key(static_cast<std::uint8_t>(vk), down);
     if (down) {
+        g_keys_pressed.set_key(static_cast<std::uint8_t>(vk), true);
+        if (vk == VK_LSHIFT || vk == VK_RSHIFT) g_keys_pressed.set_key(VK_SHIFT, true);
+        if (vk == VK_LCONTROL || vk == VK_RCONTROL) g_keys_pressed.set_key(VK_CONTROL, true);
+        if (vk == VK_LMENU || vk == VK_RMENU) g_keys_pressed.set_key(VK_MENU, true);
         g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
     }
     // The runtime's bindings name the generic modifier keys too.
@@ -387,6 +396,40 @@ void sample_pad_motion(std::size_t index) {
     }
 }
 
+// The unified layout's bits of a controller's buttons that are down.
+std::uint32_t pad_buttons(const Pad& pad, GCExtendedGamepad* gamepad) {
+    namespace pad_bits = galaxy::input::pad;
+    std::uint32_t bits = 0;
+    const auto set = [&bits](GCControllerButtonInput* button, unsigned bit) {
+        if (button != nil && button.pressed) bits |= pad_bits::bit(bit);
+    };
+    set(gamepad.dpad.up, pad_bits::kDpadUpBit);
+    set(gamepad.dpad.down, pad_bits::kDpadDownBit);
+    set(gamepad.dpad.left, pad_bits::kDpadLeftBit);
+    set(gamepad.dpad.right, pad_bits::kDpadRightBit);
+    set(gamepad.buttonMenu, pad_bits::kStartBit);
+    set(gamepad.buttonOptions, pad_bits::kBackBit);
+    set(gamepad.leftThumbstickButton, pad_bits::kLeftStickBit);
+    set(gamepad.rightThumbstickButton, pad_bits::kRightStickBit);
+    set(gamepad.leftShoulder, pad_bits::kLeftShoulderBit);
+    set(gamepad.rightShoulder, pad_bits::kRightShoulderBit);
+    if (@available(macOS 11.0, *)) {
+        set(gamepad.buttonHome, pad_bits::kHomeBit);
+    }
+    if (@available(macOS 12.0, *)) {
+        if ([gamepad isKindOfClass:GCXboxGamepad.class]) {
+            set(((GCXboxGamepad*)gamepad).buttonShare, pad_bits::kCaptureBit);
+        }
+    }
+    // The unified layout names the face buttons by their places. The system names a Nintendo controller's by
+    // their labels (its A is the right one), every other's by their places (A is the lower one).
+    set(pad.nintendo ? gamepad.buttonB : gamepad.buttonA, pad_bits::kSouthBit);
+    set(pad.nintendo ? gamepad.buttonA : gamepad.buttonB, pad_bits::kEastBit);
+    set(pad.nintendo ? gamepad.buttonY : gamepad.buttonX, pad_bits::kWestBit);
+    set(pad.nintendo ? gamepad.buttonX : gamepad.buttonY, pad_bits::kNorthBit);
+    return bits;
+}
+
 // Called with g_input_mutex held.
 void sample_gamepads() {
     namespace pad_bits = galaxy::input::pad;
@@ -404,34 +447,7 @@ void sample_gamepads() {
         sample.connected = true;
         sample.scheme = pad.scheme;
         g_input.pad_icons[i] = pad.icons;
-        std::uint32_t bits = 0;
-        const auto set = [&bits](GCControllerButtonInput* button, unsigned bit) {
-            if (button != nil && button.pressed) bits |= pad_bits::bit(bit);
-        };
-        set(gamepad.dpad.up, pad_bits::kDpadUpBit);
-        set(gamepad.dpad.down, pad_bits::kDpadDownBit);
-        set(gamepad.dpad.left, pad_bits::kDpadLeftBit);
-        set(gamepad.dpad.right, pad_bits::kDpadRightBit);
-        set(gamepad.buttonMenu, pad_bits::kStartBit);
-        set(gamepad.buttonOptions, pad_bits::kBackBit);
-        set(gamepad.leftThumbstickButton, pad_bits::kLeftStickBit);
-        set(gamepad.rightThumbstickButton, pad_bits::kRightStickBit);
-        set(gamepad.leftShoulder, pad_bits::kLeftShoulderBit);
-        set(gamepad.rightShoulder, pad_bits::kRightShoulderBit);
-        if (@available(macOS 11.0, *)) {
-            set(gamepad.buttonHome, pad_bits::kHomeBit);
-        }
-        if (@available(macOS 12.0, *)) {
-            if ([gamepad isKindOfClass:GCXboxGamepad.class]) {
-                set(((GCXboxGamepad*)gamepad).buttonShare, pad_bits::kCaptureBit);
-            }
-        }
-        // The unified layout names the face buttons by their places. The system names a Nintendo controller's by
-        // their labels (its A is the right one), every other's by their places (A is the lower one).
-        set(pad.nintendo ? gamepad.buttonB : gamepad.buttonA, pad_bits::kSouthBit);
-        set(pad.nintendo ? gamepad.buttonA : gamepad.buttonB, pad_bits::kEastBit);
-        set(pad.nintendo ? gamepad.buttonY : gamepad.buttonX, pad_bits::kWestBit);
-        set(pad.nintendo ? gamepad.buttonX : gamepad.buttonY, pad_bits::kNorthBit);
+        const std::uint32_t bits = pad_buttons(pad, gamepad);
         sample.buttons = bits;
         // The system's sticks grow upward, as the unified layout's.
         sample.axes[0] = std::clamp(gamepad.leftThumbstick.xAxis.value, -1.0f, 1.0f);
@@ -502,6 +518,14 @@ void open_gamepad(GCController* controller) {
         // A new controller's motion starts from rest, never from the last one in this slot.
         g_motion[index] = {};
         g_input.motion[index] = {};
+        g_pad_pressed[index] = 0u;
+        // Every change of its buttons, in order: one pressed and let go between two reads is down for the next.
+        controller.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad* changed, GCControllerElement*) {
+            const std::lock_guard<std::mutex> changed_lock(g_input_mutex);
+            if (g_pads[index].controller == controller) {
+                g_pad_pressed[index] |= pad_buttons(g_pads[index], changed);
+            }
+        };
         if (@available(macOS 11.0, *)) {
             GCMotion* const sensors = controller.motion;
             if (sensors != nil) {
@@ -1100,6 +1124,7 @@ void pump_events(int timeout_ms) noexcept {
                     g_input.keys.mouse = static_cast<std::uint8_t>(down ? (g_input.keys.mouse | (1u << bit))
                                                                         : (g_input.keys.mouse & ~(1u << bit)));
                     if (down) {
+                        g_keys_pressed.mouse = static_cast<std::uint8_t>(g_keys_pressed.mouse | (1u << bit));
                         g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
                     }
                 }
@@ -1232,14 +1257,26 @@ bool take_low_memory() noexcept {
     return g_low_memory.exchange(false, std::memory_order_acq_rel);
 }
 
+// The levels with the presses since the last take (P-075). Called with g_input_mutex held.
+InputState with_presses() {
+    InputState state = g_input;
+    state.keys.add(g_keys_pressed);
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
+        if (state.pads[i].connected) state.pads[i].buttons |= g_pad_pressed[i];
+    }
+    return state;
+}
+
 InputState input_state() noexcept {
     const std::lock_guard<std::mutex> lock(g_input_mutex);
-    return g_input;
+    return with_presses();
 }
 
 InputState take_input_state() noexcept {
     const std::lock_guard<std::mutex> lock(g_input_mutex);
-    const InputState state = g_input;
+    const InputState state = with_presses();
+    g_keys_pressed = {};
+    g_pad_pressed.fill(0u);
     for (PadMotion& motion : g_input.motion) {
         motion.gyro_x = motion.gyro_y = 0.0f;
         motion.touch_dx = motion.touch_dy = 0.0f;
