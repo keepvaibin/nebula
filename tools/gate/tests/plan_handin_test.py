@@ -177,5 +177,11 @@ class RefusedAloneTest(HandInBase):
         self.assertEqual(self.landed(), [])
 
 
+def main():
+    result = unittest.main(argv=[sys.argv[0]], exit=False, verbosity=1).result      # harness/self gives --work: not used
+    print("plan_handin_test: %s (%d tests)" % ("pass" if result.wasSuccessful() else "FAIL", result.testsRun))
+    return 0 if result.wasSuccessful() else 1
+
+
 if __name__ == "__main__":
-    unittest.main()
+    sys.exit(main())
