@@ -132,6 +132,10 @@ impl Range {
     fn saturate(self) -> Range {
         Range(self.0.clamp(0.0, 1.0), self.1.clamp(0.0, 1.0))
     }
+    /// Its low 8 bits are itself: floor(x * 255 / 256) is 0 over the whole range.
+    fn stays(self) -> bool {
+        self.0 >= 0.0 && self.1 < 256.0 / 255.0
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -524,7 +528,11 @@ fn operand(name: &str, state: &[[Range; 2]; 4], k_range: Range) -> (String, Rang
     let base = name.split('.').next().unwrap_or(name);
     let field = name.split('.').nth(1).unwrap_or("");
     if let Some(reg) = register_of(name) {
-        return (name.to_string(), if field.starts_with('a') { state[reg][1] } else { state[reg][0] });
+        let range = if field.starts_with('a') { state[reg][1] } else { state[reg][0] };
+        if range.stays() {
+            return (name.to_string(), range);
+        }
+        return (format!("low8({name})"), Range(0.0, 256.0 / 255.0));
     }
     let range = match base {
         "t" | "ras" => Range::UNIT,
@@ -918,8 +926,13 @@ fn stage_lines(p: &mut Pixel, registers: &Registers) -> Result<bool> {
     match last {
         Some(s) => {
             let (c, a) = (s.color_out as usize & 3, s.alpha_out as usize & 3);
-            p.lines.push(format!("    prev = float4({}.rgb, {}.a);", DEST[c], DEST[a]));
-            let range = state[a][1];
+            let value = format!("float4({}.rgb, {}.a)", DEST[c], DEST[a]);
+            if state[c][0].stays() && state[a][1].stays() {
+                p.lines.push(format!("    prev = {value};"));
+            } else {
+                p.lines.push(format!("    prev = low8({value});"));
+            }
+            let range = if state[a][1].stays() { state[a][1] } else { Range(0.0, 256.0 / 255.0) };
             if range.0 >= 0.0 && range.1 <= 1.0 {
                 tested_range = Some(((range.0 * 255.0).floor() as u32, (range.1 * 255.0).ceil() as u32));
             }
