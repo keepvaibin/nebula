@@ -1,13 +1,12 @@
 # Nebula native plan: status
 
-Written 2026-11-30 16:59. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 17:00. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 66 of 170 (39%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
-- R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
 - G6.8 The audio device (P-037, P-071, P-072, P-286) (agent 2)
 
 ## Packages
@@ -150,7 +149,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-Nothing is blocked.
+- R3.2a The switch and `paths both`: both paths of a group in one run: hard: harness/self (on Icarus): both_paths_test exits 2, its unittest.main() refuses the runner's --work argument; the other 43 checks pass (report: D:/NebulaWork/plan/native/hard/R3.2a.md)
 
 ## Tool mends
 
