@@ -21,7 +21,7 @@ namespace {
 
 ParticleCalcExecutor::ParticleCalcExecutor(const EffectSystem* pEffectSystem, bool createAdaptors)
     : mEffectSystem(pEffectSystem), mNormalAdaptor(), mIgnorePause3DAdaptor(), mIgnorePause2DAdaptor(), mCheckUpdateAdaptor(), mMovementEnabled(true),
-      mUpdateRequested() {
+      mUpdateRequested(), mIgnorePauseWalked(false) {
     if (createAdaptors) {
         initMovementAdaptor();
     }
@@ -41,19 +41,25 @@ void ParticleCalcExecutor::movementNormal() {
 void ParticleCalcExecutor::movementIgnorePause3D() {
     if (mUpdateRequested) {
         mEffectSystem->mEmitterHolder->update(true);
+        mIgnorePauseWalked = true;
         mEffectSystem->mEmitterManager->calc(1);
     }
 }
 
+// update(true) acts on group 1 only, which the 3D pass has walked when it ran since the step's check (P-141).
 void ParticleCalcExecutor::movementIgnorePause2D() {
     if (mUpdateRequested) {
-        mEffectSystem->mEmitterHolder->update(true);
+        if (!mIgnorePauseWalked) {
+            mEffectSystem->mEmitterHolder->update(true);
+            mIgnorePauseWalked = true;
+        }
         mEffectSystem->mEmitterManager->calc(7);
     }
 }
 
 void ParticleCalcExecutor::movementCheckUpdate() {
     mUpdateRequested = true;
+    mIgnorePauseWalked = false;
 }
 
 void ParticleCalcExecutor::requestMovementOnPauseIgnore() {

@@ -20,4 +20,5 @@ public:
     NameObjAdaptor* mCheckUpdateAdaptor;
     bool mMovementEnabled;
     bool mUpdateRequested;
+    bool mIgnorePauseWalked;  // the pause-ignoring emitters walked since the step's check (P-141)
 };
