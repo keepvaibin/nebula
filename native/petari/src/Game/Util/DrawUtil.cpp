@@ -225,9 +225,10 @@ namespace MR {
         const f32 width = MR::getScreenWidth();
         const f32 height = MR::getScreenHeight();
         if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
-            // The screen's quad as the shape program's (R4.3, fixed).
+            // The screen's quad as the shape program's (R4.3, fixed), in the half black: the shape program's colour is
+            // the shape's, not flat_color's constant.
             const Vec3f corners[4] = {Vec3f(0.0f, 0.0f, 0.0f), Vec3f(width, 0.0f, 0.0f), Vec3f(width, height, 0.0f), Vec3f(0.0f, height, 0.0f)};
-            TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFFu);
+            TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, 0x00000080u);
             return;
         }
         VertexP* vtx = site.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
