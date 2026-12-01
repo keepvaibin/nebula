@@ -109,7 +109,7 @@ s32 GameDataSomeGalaxyStorage::getPowerStarNumOwned() const {
     return numOwned;
 }
 
-s32 GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor& rAccessor, const u8* pData) {
+ChunkRead GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor& rAccessor, const u8* pData) {
     u8* powerStarFlags = (u8*)rAccessor.getPointer("mPowerStarFlag", (u8*)pData);
     mPowerStarOwnedFlags[0] = powerStarFlags != nullptr ? *powerStarFlags : 0;
 
@@ -126,7 +126,7 @@ s32 GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor& rAcc
     }
 
     if (powerStarFlags == nullptr || firstPlayFlags == nullptr || maxCoinNums == nullptr) {
-        return 1;
+        return ChunkRead::Damaged;
     }
 
     // Past eight, if the save has them: a count, then that many missions' flags and coins. A save can have fewer or more than this mod now does.
@@ -137,12 +137,12 @@ s32 GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor& rAcc
         const u32 at = static_cast< u32 >(more - pData);
         const u32 available = at <= recordSize ? recordSize - at : 0;
         if (available < 2) {
-            return 1;
+            return ChunkRead::Damaged;
         }
         const s32 extra = MR::loadSaveU16(more);
         const s32 bytes = (extra + 7) / 8;
         if (2u + 2u * static_cast< u32 >(bytes) + 2u * static_cast< u32 >(extra) > available) {
-            return 1;
+            return ChunkRead::Damaged;
         }
         for (s32 idx = 0; idx < extra; idx++) {
             const s32 scenarioNo = idx + 8;
@@ -159,7 +159,7 @@ s32 GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor& rAcc
         }
     }
 
-    return 0;
+    return ChunkRead::Ok;
 }
 
 GameDataAllGalaxyStorage::GameDataAllGalaxyStorage() : mHeaderSerializer(nullptr), mNoGalaxy(new GameDataSomeGalaxyStorage()) {
@@ -234,10 +234,10 @@ u32 GameDataAllGalaxyStorage::getSignature() const {
     return 'GALA';
 }
 
-s32 GameDataAllGalaxyStorage::deserialize(const u8* pData, u32 dataSize) {
+ChunkRead GameDataAllGalaxyStorage::deserialize(const u8* pData, u32 dataSize) {
     // The galaxy count, then the header's two counts.
     if (dataSize < 6) {
-        return -1;
+        return ChunkRead::Damaged;
     }
 
     s32 attributeNum = MR::loadSaveU16(pData + 0);
@@ -247,7 +247,7 @@ s32 GameDataAllGalaxyStorage::deserialize(const u8* pData, u32 dataSize) {
     const u32 recordSize = accessor.getDataSize();
 
     if (readOffset > dataSize) {
-        return -1;
+        return ChunkRead::Damaged;
     }
 
     u8* first = (u8*)(pData + readOffset);
@@ -256,39 +256,28 @@ s32 GameDataAllGalaxyStorage::deserialize(const u8* pData, u32 dataSize) {
         !isAttributeInRecord(accessor, "mPowerStarFlag", sizeof(u8), first, recordSize) ||
         !isAttributeInRecord(accessor, "mFirstPlayFlag", sizeof(u8), first, recordSize) ||
         !isAttributeInRecord(accessor, "mMaxCoinNum", sizeof(u16) * 8, first, recordSize)) {
-        return -1;
+        return ChunkRead::Damaged;
     }
 
-    bool readError = false;
+    // A galaxy this game does not have (a removed mod's) is skipped; a damaged record fails the chunk.
+    bool isUnknown = false;
 
     for (s32 idx = 0; idx < attributeNum; idx++) {
         if (recordSize > dataSize - readOffset) {
-            return -1;
+            return ChunkRead::Damaged;
         }
 
         u8* ptr = (u8*)(pData + readOffset);
         s32 galaxyIndex = findIndex(MR::loadSaveU16(accessor.getPointer(name, ptr)));
-        if (galaxyIndex >= 0) {
-            switch (mSomeGalaxyStorages[galaxyIndex]->deserialize(accessor, ptr)) {
-            case 0:
-                break;
-            case 1:
-                readError = true;
-                break;
-            default:
-                break;
-            }
-        } else {
-            readError = true;
+        if (galaxyIndex < 0) {
+            isUnknown = true;
+        } else if (mSomeGalaxyStorages[galaxyIndex]->deserialize(accessor, ptr) == ChunkRead::Damaged) {
+            return ChunkRead::Damaged;
         }
         readOffset += accessor.getDataSize();
     }
 
-    if (readError) {
-        return 1;
-    }
-
-    return 0;
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 void GameDataAllGalaxyStorage::initializeData() {

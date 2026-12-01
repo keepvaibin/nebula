@@ -143,11 +143,11 @@ s32 LumaSaveChunk::serialize(u8* pData, u32 size) const {
     return static_cast< s32 >(needed);
 }
 
-s32 LumaSaveChunk::deserialize(const u8* pData, u32 size) {
+ChunkRead LumaSaveChunk::deserialize(const u8* pData, u32 size) {
     initializeData();
     // A file saved when the data did not fit (serialize gave 0): no mods' data, nothing broken.
     if (size == 0) {
-        return 0;
+        return ChunkRead::Ok;
     }
     // Broken: said once. No memory for mods' data: the values are not there this time. Either way the file's game
     // data loads.
@@ -156,7 +156,7 @@ s32 LumaSaveChunk::deserialize(const u8* pData, u32 size) {
         fileNumber(file);
         sayFile(cCodeBroken, "Save.ChunkBroken", file);
     }
-    return 0;
+    return ChunkRead::Ok;
 }
 
 LumaSaveChunk::Result LumaSaveChunk::parse(const u8* pData, u32 size) {

@@ -43,7 +43,7 @@ public:
     virtual s32 serialize(u8* pData, u32 size) const;
     // A chunk that does not parse whole is dropped and one Error Save.ChunkBroken said; 0 either way, so the file's
     // game data loads as it is (item 3).
-    virtual s32 deserialize(const u8* pData, u32 size);
+    virtual ChunkRead deserialize(const u8* pData, u32 size);
     virtual void initializeData();
 
     // The data form serialize writes (u16 version, u16 mods, the mods' blocks) read whole, saying nothing:

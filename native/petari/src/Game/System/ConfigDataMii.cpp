@@ -49,7 +49,7 @@ s32 ConfigDataMii::serialize(u8* pBuffer, u32 size) const {
     return writer.getPosition();
 }
 
-s32 ConfigDataMii::deserialize(const u8* pBuffer, u32 size) {
+ChunkRead ConfigDataMii::deserialize(const u8* pBuffer, u32 size) {
     initializeData();
 
     SaveReader reader(pBuffer, size);
@@ -65,7 +65,7 @@ s32 ConfigDataMii::deserialize(const u8* pBuffer, u32 size) {
         reader.read(&mIconId, sizeof(mIconId));
     }
 
-    return 0;
+    return ChunkRead::Ok;
 }
 
 void ConfigDataMii::initializeData() {

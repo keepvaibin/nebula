@@ -26,7 +26,7 @@ s32 ConfigDataCreateChunk::serialize(u8* pBuffer, u32 size) const {
     return stream.getPosition();
 }
 
-s32 ConfigDataCreateChunk::deserialize(const u8* pBuffer, u32 size) {
+ChunkRead ConfigDataCreateChunk::deserialize(const u8* pBuffer, u32 size) {
     initializeData();
 
     SaveReader stream(pBuffer, size);
@@ -36,7 +36,7 @@ s32 ConfigDataCreateChunk::deserialize(const u8* pBuffer, u32 size) {
     stream.read(&isCreated, sizeof(mIsCreated));
     mIsCreated = isCreated != 0;
 
-    return 0;
+    return ChunkRead::Ok;
 }
 
 void ConfigDataCreateChunk::initializeData() {

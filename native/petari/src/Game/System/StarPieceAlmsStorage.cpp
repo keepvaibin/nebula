@@ -59,15 +59,15 @@ s32 StarPieceAlmsStorage::serialize(u8* pData, u32) const {
     return mValueNum * sizeof(u16);
 }
 
-s32 StarPieceAlmsStorage::deserialize(const u8* pData, u32 dataSize) {
+ChunkRead StarPieceAlmsStorage::deserialize(const u8* pData, u32 dataSize) {
     if (dataSize < 16 * sizeof(u16)) {
-        return -1;
+        return ChunkRead::Damaged;
     }
 
     for (s32 idx = 0; idx < mValueNum && (idx + 1) * sizeof(u16) <= dataSize; idx++) {
         mValueArray[idx] = MR::loadSaveU16(pData + idx * sizeof(u16));
     }
-    return 0;
+    return ChunkRead::Ok;
 }
 
 void StarPieceAlmsStorage::initializeData() {

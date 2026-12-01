@@ -1,6 +1,7 @@
 #include "Game/System/BinaryDataChunkHolder.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/MemoryUtil.hpp"
+#include <nebula_module.h>
 
 namespace {
     const s32 cFirstChunkRoom = 8;
@@ -41,7 +42,7 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
 
     offset += 4;
     bool hashError = false;
-    bool deserializeError = 0;
+    bool deserializeError = false;
 
     for (s32 idx = 0; idx < pData[1]; idx++) {
         const u8* chunkData = &pData[offset];
@@ -53,19 +54,22 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
                 hashError = true;
             }
 
-            s32 status = chunk->deserialize(chunkData + BinaryDataChunk::cDataOffset, chunkSize - BinaryDataChunk::cDataOffset);
-            bool deserializeSuccess;
-            switch (status) {
-            case 0:
-            case 1:
-                deserializeSuccess = true;
+            const u32 signature = chunk->getSignature();
+            switch (chunk->deserialize(chunkData + BinaryDataChunk::cDataOffset, chunkSize - BinaryDataChunk::cDataOffset)) {
+            case ChunkRead::Ok:
                 break;
-            default:
-                deserializeSuccess = false;
+            case ChunkRead::Unknown:
+                nebula_log("save: chunk %c%c%c%c holds entries of content this game does not have; they are skipped\n",
+                           static_cast< char >(signature >> 24), static_cast< char >(signature >> 16),
+                           static_cast< char >(signature >> 8), static_cast< char >(signature));
+                break;
+            case ChunkRead::Damaged:
+                nebula_log("save: chunk %c%c%c%c is damaged\n", static_cast< char >(signature >> 24),
+                           static_cast< char >(signature >> 16), static_cast< char >(signature >> 8),
+                           static_cast< char >(signature));
+                deserializeError = true;
                 break;
             }
-
-            deserializeError |= !deserializeSuccess;
         }
         offset += chunkSize;
     }

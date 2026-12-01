@@ -2,12 +2,19 @@
 
 #include "Game/System/SaveBinary.hpp"
 
+// What a chunk's read found.
+enum class ChunkRead {
+    Ok,       // every entry read
+    Unknown,  // read, with entries of content this game does not have (a removed mod's galaxy, say) skipped
+    Damaged,  // the data does not hold together: the file's load fails
+};
+
 class BinaryDataChunkBase {
 public:
     virtual u32 makeHeaderHashCode() const = 0;
     virtual u32 getSignature() const = 0;
     virtual s32 serialize(u8*, u32) const = 0;
-    virtual s32 deserialize(const u8*, u32) = 0;
+    virtual ChunkRead deserialize(const u8*, u32) = 0;
     virtual void initializeData() = 0;
 };
 

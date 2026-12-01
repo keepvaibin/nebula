@@ -71,7 +71,7 @@ s32 ConfigDataMisc::serialize(u8* pBuffer, u32 size) const {
     return stream.getPosition();
 }
 
-s32 ConfigDataMisc::deserialize(const u8* pBuffer, u32 size) {
+ChunkRead ConfigDataMisc::deserialize(const u8* pBuffer, u32 size) {
     initializeData();
 
     SaveReader stream(pBuffer, size);
@@ -90,7 +90,7 @@ s32 ConfigDataMisc::deserialize(const u8* pBuffer, u32 size) {
         mLastModified = NebulaCalendar::fromSaved(lastModified);
     }
 
-    return 0;
+    return ChunkRead::Ok;
 }
 
 void ConfigDataMisc::initializeData() {
