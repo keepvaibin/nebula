@@ -1,11 +1,11 @@
 #pragma once
 
-// Mods' values in a user file's game data (docs/modding/reference/services/save.md): one chunk, signature 'LUMA',
-// registered last in GameDataHolder's chunk holder, so a value is written when the game saves, copied with the file
-// and cleared when the file is erased or started new.
+// Mods' values in a user file's game data (docs/modding/reference/services/save.md): one record, "luma", registered
+// last in GameDataHolder's holder, so a value is written when the game saves, copied with the file and cleared when the
+// file is erased or started new. A version 4 Nebula.sav held the same data as a chunk, signature 'LUMA'.
 //
-// The chunk's data, version 1, big-endian as the file's other chunks: u16 version, u16 mods, then per mod u8 id
-// length, the id, u32 bytes of its entries, then the entries: u8 key length, the key, u32 value length, the value.
+// The record's data, the data form version 1, in the save's order: u16 version, u16 mods, then per mod u8 id length,
+// the id, u32 bytes of its entries, then the entries: u8 key length, the key, u32 value length, the value.
 // Mods in the order their first value was set, keys in the order first set. In memory the chunk keeps exactly the
 // mods' part of that form (from the first mod's id length on), so a save copies it as it is.
 
@@ -15,10 +15,13 @@ class GameDataHolder;
 
 class LumaSaveChunk : public BinaryDataChunkBase {
 public:
-    // Limits (item 4): a value, one mod's entries in one file, the chunk's data (its 12-byte header not counted).
+    // Limits (item 4): a value, one mod's entries in one file, all mods' values in one file (the documented 1 MiB,
+    // cFileMost; the data is cChunkMost, 12 bytes less as when a chunk header was counted in, so a mod meets the limit
+    // where it did).
     static const u32 cValueMost = 65536;
     static const u32 cModMost = 262144;
-    static const u32 cChunkMost = 1048576 - 12;
+    static const u32 cFileMost = 1048576;
+    static const u32 cChunkMost = cFileMost - 12;
     static const u32 cKeyMost = 64;  // a key's name; a key kept for a mod is "<mod id>/<name>", at most 129 bytes
     static const u32 cIdMost = 64;
 
@@ -36,13 +39,18 @@ public:
     explicit LumaSaveChunk(const GameDataHolder* pHolder, u32 modMost = cModMost, u32 chunkMost = cChunkMost);
     virtual ~LumaSaveChunk();
 
+    virtual const char* getRecordName() const;
+    // The data form (serialize); when it does not fit the writer's room, one Error Save.ChunkTooBig and an empty
+    // record (the file saved without mods' data, never corrupted).
+    virtual void writeRecord(SaveWriter& rWriter) const;
+    // As deserialize.
+    virtual ChunkRead readRecord(SaveReader& rReader);
     virtual u32 makeHeaderHashCode() const;
     virtual u32 getSignature() const;
-    // Never past `size`: when the data does not fit, 0 and one Error Save.ChunkTooBig (the file saved without mods'
-    // data, never corrupted).
-    virtual s32 serialize(u8* pData, u32 size) const;
-    // A chunk that does not parse whole is dropped and one Error Save.ChunkBroken said; Ok either way, so the file's
-    // game data loads as it is (item 3).
+    // The data form, never past `size`: when the data does not fit, 0 and one Error Save.ChunkTooBig.
+    s32 serialize(u8* pData, u32 size) const;
+    // Data that does not parse whole is dropped and one Error Save.ChunkBroken said; Ok either way, so the file's game
+    // data loads as it is (item 3).
     virtual ChunkRead deserialize(const u8* pData, u32 size);
     virtual void initializeData();
 
@@ -75,9 +83,9 @@ public:
 
     static bool isValidKey(const char* pKey);
 
-    // The LUMA chunk in a game-data file binary (BinaryDataChunkHolder::makeFileBinary's form): its offset and whole
-    // size, header included. False when the file has none or its chunk list runs past its end.
-    static bool findInFile(const u8* pFile, u32 size, u32* pAt, u32* pChunkSize);
+    // The luma record in a game-data file (BinaryDataChunkHolder::makeFileBinary's form): the offset of its size field
+    // and of its data, and the data's size. False when the file has none or does not hold together.
+    static bool findInFile(const u8* pFile, u32 size, u32* pSizeAt, u32* pDataAt, u32* pDataSize);
     // Each mod's block with entries in order: its id (not terminated) and length, and its entries' bytes (a block of 0
     // bytes, which this game never writes, is passed over).
     void forEachMod(void (*pFn)(void* pUser, const char* pId, u32 idLength, u32 bytes), void* pUser) const;

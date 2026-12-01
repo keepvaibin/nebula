@@ -62,9 +62,12 @@ public:
     bool isPassedStoryEvent(const char*) const;
     void followStoryEventByName(const char*);
     void resetAllData();
+    // The file's records (BinaryDataChunkHolder::makeFileBinary): their size, 0 when they do not fit.
     u32 makeFileBinary(u8*, u32);
     bool loadFromFileBinary(SaveFileId, const u8*, u32);
-    // Mods' values in this file (services/save.md): its chunk, and the bytes it adds to the file, header included.
+    // A game file of the console's chunk layout, read once to convert it.
+    bool loadFromChunkBinary(SaveFileId, const u8*, u32);
+    // Mods' values in this file (services/save.md): its record, and the bytes it adds to the file, head included.
     LumaSaveChunk* getLumaChunk() const { return mLumaChunk; }
     u32 getLumaChunkRoom() const;
     SaveFileId getFileId() const {

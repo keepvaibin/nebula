@@ -79,9 +79,10 @@ std::uint32_t little_u32(const unsigned char* bytes) {
     return std::uint32_t{bytes[0]} | std::uint32_t{bytes[1]} << 8 | std::uint32_t{bytes[2]} << 16 | std::uint32_t{bytes[3]} << 24;
 }
 
-// A file that begins with the same tag as the new contents and a higher format number (the word after the tag) was
-// written by a newer build: copied to <name>.v<format> before the write, once, so the two backups never rotate it out.
-void keep_newer(const std::filesystem::path& path, std::string_view contents) noexcept {
+// A file that begins with the same tag as the new contents and another format number (the word after the tag): a
+// newer build's, or an older format the game has converted (Nebula.sav version 4, SaveDataHandler.cpp). Copied to
+// <name>.v<format> before the write, once, so the two backups never rotate it out.
+void keep_other_format(const std::filesystem::path& path, std::string_view contents) noexcept {
     try {
         if (contents.size() < 8) {
             return;
@@ -93,7 +94,7 @@ void keep_newer(const std::filesystem::path& path, std::string_view contents) no
             return;
         }
         const std::uint32_t had = little_u32(head + 4);
-        if (had <= little_u32(reinterpret_cast<const unsigned char*>(contents.data()) + 4)) {
+        if (had == little_u32(reinterpret_cast<const unsigned char*>(contents.data()) + 4)) {
             return;
         }
         in.close();
@@ -120,7 +121,7 @@ Result write(const std::filesystem::path& folder, std::string_view name, const v
         // The last two saves stay beside it, for a player whose newest file is damaged.
         std::error_code error;
         if (backups == Backups::kKeep && std::filesystem::is_regular_file(path, error)) {
-            keep_newer(path, contents);
+            keep_other_format(path, contents);
             std::filesystem::path first = path;
             first += ".1";
             std::filesystem::path second = path;

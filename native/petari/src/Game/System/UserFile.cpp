@@ -108,6 +108,14 @@ void UserFile::loadFromConfigDataBinary(SaveFileId file, const u8* pBuffer, u32 
     mIsConfigDataCorrupted = !mConfigDataHolder->loadFromFileBinary(file, pBuffer, size);
 }
 
+void UserFile::loadFromChunkGameDataBinary(SaveFileId file, const u8* pBuffer, u32 size) {
+    mIsGameDataCorrupted = !mGameDataHolder->loadFromChunkBinary(file, pBuffer, size);
+}
+
+void UserFile::loadFromChunkConfigDataBinary(SaveFileId file, const u8* pBuffer, u32 size) {
+    mIsConfigDataCorrupted = !mConfigDataHolder->loadFromChunkBinary(file, pBuffer, size);
+}
+
 void UserFile::resetAllData() {
     mGameDataHolder->resetAllData();
     mConfigDataHolder->resetAllData();

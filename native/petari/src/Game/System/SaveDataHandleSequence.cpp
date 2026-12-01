@@ -159,7 +159,8 @@ void SaveDataHandleSequence::exeQuietSave() {
         return;
     }
     if (mSaveDataHandler->getLastResult() != SaveRequest::Result_Done) {
-        nebula_log("save: the quiet save (a mod's values forgotten) was refused (%d); the next save writes them out\n",
+        nebula_log("save: the quiet save (a mod's values forgotten, or an older save converted) was refused (%d); the next "
+                   "save writes the files out\n",
                    static_cast< int >(mSaveDataHandler->getLastResult()));
     }
     setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
@@ -456,6 +457,12 @@ void SaveDataHandleSequence::exePreLoadDone() {
         mSucceeded = true;
         mPreLoadState = 1;
 
+        // An older form's save (a version 4 Nebula.sav, a GameData.bin): its files, converted, written at once as
+        // Nebula.sav, so the next start reads them as they are.
+        if (mSaveDataHandler->wasConverted() && !mIsNoSaveMode && !mIsCorrupted) {
+            setNerve(GET_NERVE_ANON(SaveDataHandleSequenceQuietSave));
+            return;
+        }
         setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
     }
 }

@@ -14,13 +14,15 @@ public:
     GameEventValueChecker(const GameEventValueChecker&) = delete;
     GameEventValueChecker& operator=(const GameEventValueChecker&) = delete;
 
+    virtual const char* getRecordName() const override;
+    virtual void writeRecord(SaveWriter& rWriter) const override;
+    virtual ChunkRead readRecord(SaveReader& rReader) override;
+    virtual void initializeData() override;
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
-    virtual s32 serialize(u8*, u32) const override;
     virtual ChunkRead deserialize(const u8*, u32) override;
-    virtual void initializeData() override;
 
-    // An entry: the name's hash (low 16 bits), then the value, each a u16.
+    // An old chunk's entry: the name's hash (low 16 bits), then the value, each a u16.
     static const u32 cEntrySize = 4;
 
     u32 getValue(const char*) const;

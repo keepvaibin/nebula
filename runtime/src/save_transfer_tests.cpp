@@ -112,7 +112,7 @@ Bytes make_game_data(bool big, std::uint32_t version, std::uint8_t seed = 1) {
 }
 
 // A Nebula.sav: "NBSV", version, the CRC-32 of what follows the header, rows of a 16-byte name and a size, the data.
-Bytes make_native_save(std::uint32_t version = 4, std::uint8_t seed = 7) {
+Bytes make_native_save(std::uint32_t version = 5, std::uint8_t seed = 7) {
     const std::vector<std::pair<std::string, std::size_t>> rows = {{"mario1", 24}, {"config1", 8}};
     Bytes out(16 + rows.size() * 20);
     put_le32(out, 0, 0x5653424Eu);
@@ -446,7 +446,13 @@ void test_single_files() {
     Bytes bad_crc = native;
     bad_crc.back() ^= std::byte{1};
     CHECK(st::plan_import(bad_crc, "RMGE").error == Error::kDamaged);
-    CHECK(st::plan_import(make_native_save(5), "RMGE").error == Error::kNewerVersion);
+    CHECK(st::plan_import(make_native_save(6), "RMGE").error == Error::kNewerVersion);
+    // Version 4 (the files in the console's chunk layout, G8.1b): still read, the game converts it at its load.
+    const Bytes version4 = make_native_save(4, 8);
+    plan = st::plan_import(version4, "RMGE");
+    CHECK(plan.error == Error::kNone && plan.kind == st::Kind::kNebulaSave && plan.files.size() == 1 &&
+          plan.files[0].bytes == version4);
+    CHECK(st::plan_import(make_native_save(3), "RMGE").error == Error::kUnsupported);
     Bytes bad_rows = native;
     put_le32(bad_rows, 16 + 16, 4096);  // a row past the end
     put_le32(bad_rows, 8, crc32_of(bad_rows.data() + 16, bad_rows.size() - 16));
@@ -559,8 +565,8 @@ void test_zip_sources() {
 
 void test_commit(const fs::path& base) {
     const fs::path root = base / "commit" / "saves";
-    const Bytes old_native = make_native_save(4, 1);
-    const Bytes old_copy = make_native_save(4, 2);
+    const Bytes old_native = make_native_save(5, 1);
+    const Bytes old_copy = make_native_save(5, 2);
     const Bytes old_game_data = make_game_data(true, 2, 3);
     const Bytes keep = bytes_of("another release's save");
     write_all(root / "RMGE" / "Nebula.sav", old_native);
@@ -640,7 +646,7 @@ void test_export(const fs::path& base) {
     write_all(root / "RMGE" / "Nebula.sav", damaged);
     CHECK(st::make_export(root, "2.0.0", &zip) == Error::kDamaged);
 
-    const Bytes native = make_native_save(4, 11);
+    const Bytes native = make_native_save(5, 11);
     const Bytes game_data = make_game_data(true, 2, 12);
     const Bytes banner = make_banner(5);
     const Bytes database = make_mii_database();
@@ -790,10 +796,11 @@ void test_folders(const fs::path& base) {
 // ---- the per-file import ----
 
 // A Nebula.sav with these rows, in this order (a row's data: `seed`, its index and its place).
-Bytes make_rows(const std::vector<std::pair<std::string, std::size_t>>& rows, std::uint8_t seed) {
+Bytes make_rows(const std::vector<std::pair<std::string, std::size_t>>& rows, std::uint8_t seed,
+                std::uint32_t version = 5) {
     Bytes out(16 + rows.size() * 20);
     put_le32(out, 0, 0x5653424Eu);
-    put_le32(out, 4, 4);
+    put_le32(out, 4, version);
     put_le32(out, 12, static_cast<std::uint32_t>(rows.size()));
     for (std::size_t i = 0; i < rows.size(); ++i) {
         put_text(out, 16 + i * 20, rows[i].first);
@@ -879,6 +886,11 @@ void test_by_file(const fs::path& base) {
     CHECK(st::merge_saves(damaged, imported, targets, &merged) == Error::kDamaged);
     CHECK(st::merge_saves(current, make_game_data(true, 2), targets, &merged) == Error::kDamaged);
     CHECK(st::merge_saves(current, Bytes{}, targets, &merged) == Error::kDamaged);
+    // Rows of version 4 (the console's chunk layout) are never put beside version 5's: the game gives both saves made
+    // again by it (convertSave, makeSave).
+    const Bytes chunk_rows = make_rows({{"mario1", 24}, {"config1", 8}}, 9, 4);
+    CHECK(st::merge_saves(current, chunk_rows, targets, &merged) == Error::kDamaged);
+    CHECK(st::merge_saves(chunk_rows, imported, targets, &merged) == Error::kDamaged);
 
     // The plan that writes it: the release's save whole, its copies and an old GameData.bin to the backup.
     CHECK(st::plan_native_save(bytes_of("not a save"), "RMGE").error == Error::kDamaged);
@@ -890,7 +902,7 @@ void test_by_file(const fs::path& base) {
     const fs::path root = base / "by-file" / "saves";
     const Bytes keep = bytes_of("another release's save");
     write_all(root / "RMGE" / "Nebula.sav", current);
-    write_all(root / "RMGE" / "Nebula.sav.2", make_native_save(4, 5));
+    write_all(root / "RMGE" / "Nebula.sav.2", make_native_save(5, 5));
     write_all(root / fs::path(kGameDataE), make_game_data(true, 2, 3));
     write_all(root / "RMGP" / "Nebula.sav", keep);
     const auto before = listing(root);

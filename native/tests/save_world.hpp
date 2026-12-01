@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The save tests' world (save_world.cpp): three galaxies of the tests' own in place of the game's tables, the rest of
+// the game and the host stood in for, and one set of save values. The same file built at the base of G8.1b wrote the
+// version 4 Nebula.sav in data/save-v4 (make_save_v4.cpp there); save_records_tests.cpp converts it and checks every
+// value of the set.
+#pragma once
+
+#include <nebula_types.h>
+
+class UserFile;
+
+namespace SaveWorld {
+    // The galaxies: three missions; eleven missions (past the console's eight); one with no star (spin paths only).
+    extern const char cGarden[];
+    extern const char cLong[];
+    extern const char cNoStar[];
+
+    // The users the set fills; the others stay as a blank user file is.
+    const int cFilledUsers = 2;
+
+    // pUserFile as user `user`'s file (1 or 2; user 1 plays Mario, user 2 Luigi): every value of the set.
+    void fill(UserFile* pUserFile, int user);
+    // The failures of user `user`'s values in pUserFile (each printed with pWhere); for a user past cFilledUsers, of a
+    // blank user's. `chunks`: the file was read in the console's chunk layout (to convert it), so its lives are as saved.
+    int check(UserFile* pUserFile, int user, const char* pWhere, bool chunks = false);
+
+    // The module's log since the last call, its lines kept (nebula_log).
+    const char* takeLog();
+}  // namespace SaveWorld

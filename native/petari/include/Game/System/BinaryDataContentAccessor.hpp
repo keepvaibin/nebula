@@ -3,24 +3,8 @@
 #include "Game/Util/MemoryUtil.hpp"
 #include "Game/System/SaveBytes.hpp"
 
-class BinaryDataContentHeaderSerializer {
-public:
-    BinaryDataContentHeaderSerializer(u8*, u32);
-
-    void addAttribute(const char*, u32);
-    void flush();
-    u32 getHeaderSize() const;
-    u32 getDataSize() const;
-
-    void* getBuffer() const {
-        return mStream.getBuffer();
-    }
-
-    SaveWriter mStream;
-    u32 mAttributeNum;
-    u32 mDataSize;
-};
-
+// The console's galaxy chunk's header (u16 attribute count, u16 record size, then each attribute's u16 name hash and
+// u16 offset in the record): read only to convert an old file (GameDataAllGalaxyStorage::deserialize).
 class BinaryDataContentAccessor {
 public:
     BinaryDataContentAccessor(u8* pData);

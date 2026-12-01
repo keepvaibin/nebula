@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "save-newer",
-  "about": "A Nebula.sav a newer Nebula wrote (save format 5) is told apart from a damaged one: the start says so, offers no new file, and the game plays on without writing over it (P-079).",
+  "about": "A Nebula.sav a newer Nebula wrote (save format 6) is told apart from a damaged one: the start says so, offers no new file, and the game plays on without writing over it (P-079).",
   "bare": true,
   "saves": "saves",
   "clock": "start",
@@ -22,7 +22,7 @@
   ],
   "expect": [
     {
-      "log": "save: Nebula\\.sav was written by a newer Nebula \\(save format 5; this one reads 4\\)"
+      "log": "save: Nebula\\.sav was written by a newer Nebula \\(save format 6; this one reads 5\\)"
     },
     {
       "no_log": "save: Nebula\\.sav is damaged"

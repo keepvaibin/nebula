@@ -20,6 +20,11 @@ public:
     u32 getNewerFormat() const {
         return mNewerFormat;
     }
+    // The last read save (acceptLoaded, convertSave) was of an older form, its files converted to Nebula.sav's records:
+    // a version 4 Nebula.sav or a GameData.bin. False for a Nebula.sav of this build's form, read as it is.
+    bool wasConverted() const {
+        return mConverted;
+    }
     void initializeUserFileMemory(int, const UserFile*);
     // Every user file in memory as `pUserFile` (a blank one: as the start holds them before the save is read).
     void initializeAllUserFileMemory(const UserFile* pUserFile);
@@ -57,8 +62,8 @@ public:
     void replaceUserFile(int user, const u8* const ppParts[], const u32 pSizes[]);
 
     // The settings' per-file import (nebula_save_import.h). Each call on the game thread, with no request with the host.
-    // `pBytes` (a Nebula.sav, or a GameData.bin of any version) read as the start reads a save, an old order's files
-    // made again in host order, and written in Nebula.sav's form into *ppSave (new[]; the caller deletes it). False:
+    // `pBytes` (a Nebula.sav, or a GameData.bin of any version) read as the start reads a save, an older form's files
+    // made again as records, and written in Nebula.sav's form into *ppSave (new[]; the caller deletes it). False:
     // neither form, damaged, or no memory.
     bool convertSave(u8* pBytes, u32 length, u8** ppSave, u32* pLength);
     // The save in memory in Nebula.sav's form, as the next save writes it (new[]; the caller deletes it). False: no
@@ -77,9 +82,12 @@ private:
         u32 mRoom;
     };
 
-    // A read file into `pFiles` (cFileNum of them): Nebula.sav's form, or an old save's; `pName` names it in the log.
+    // A read file into `pFiles` (cFileNum of them): a Nebula.sav, or an old save's; `pName` names it in the log.
     bool readNative(const u8* pBytes, u32 length, const char* pName, File* pFiles);
     bool readOld(u8* pBytes, u32 length, const char* pName, File* pFiles);
+    // A file of the console's chunk layout (in the Wii's order when oldOrder) made again as records into pFiles; one
+    // that does not load is put as it is, so its slot reads as damaged. False for that.
+    bool convertChunkFile(SaveFileId file, bool oldOrder, const u8* pData, u32 size, File* pFiles);
     // Null for a user past the last.
     File* findFile(SaveFileId) const;
     void setFile(SaveFileId, const u8*, u32);
@@ -90,6 +98,11 @@ private:
     static void makeSaveInto(const File* pFiles, u8* pOut, u32 total);
     // mMake made big enough for pUserFile's game data: the fixed part's room and its mods' values (services/save.md).
     void fitMake(const UserFile* pUserFile);
+    // mMake made at least `room` bytes.
+    void growMake(u32 room);
+    // pUserFile's game data or config made into mMake, mMake grown until the file fits: its size.
+    u32 makeGameData(const UserFile* pUserFile);
+    u32 makeConfigData(const UserFile* pUserFile);
     // A request still with the host finished first: mBuffer is the host's until then (a sequence that takes over from
     // the quiet save starts its own request at once).
     void waitRequest() const;
@@ -105,4 +118,5 @@ private:
     // The room a file takes without mods' values, and room beside it.
     u32 mBaseRoom;
     u32 mNewerFormat = 0;
+    bool mConverted = false;
 };

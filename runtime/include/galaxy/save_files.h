@@ -46,8 +46,9 @@ struct SaveFolders {
 [[nodiscard]] Result read(const std::filesystem::path& folder, std::string_view name, void* buffer,
                           std::uint32_t capacity, std::uint32_t* length) noexcept;
 // Replaces the whole file: a reader sees the old contents or the new, never a part (galaxy/atomic_file.h). With
-// Backups::kKeep the two files it replaced last stay beside it as <name>.1 and <name>.2, and a file a newer build wrote
-// (the same 4-byte tag, a higher little-endian format word after it) is first kept as <name>.v<format> (keep_newer).
+// Backups::kKeep the two files it replaced last stay beside it as <name>.1 and <name>.2, and a file of another format
+// (the same 4-byte tag, another little-endian format word after it: a newer build's, or an older one the game has
+// converted) is first kept as <name>.v<format>, once (keep_other_format).
 [[nodiscard]] Result write(const std::filesystem::path& folder, std::string_view name, const void* data,
                            std::uint32_t size, Backups backups = Backups::kKeep) noexcept;
 [[nodiscard]] Result remove(const std::filesystem::path& folder, std::string_view name) noexcept;

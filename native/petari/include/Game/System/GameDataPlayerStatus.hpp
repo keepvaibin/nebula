@@ -7,12 +7,14 @@ class GameDataPlayerStatus : public BinaryDataChunkBase {
 public:
     GameDataPlayerStatus();
 
+    virtual const char* getRecordName() const override;
+    virtual void writeRecord(SaveWriter& rWriter) const override;
+    virtual ChunkRead readRecord(SaveReader& rReader) override;
+    virtual void initializeData() override;
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
-    virtual s32 serialize(u8* pBuffer, u32 size) const override;
-    // Ok: the record is read, or the defaults kept.
+    // Ok: the chunk is read, or the defaults kept.
     virtual ChunkRead deserialize(const u8* pBuffer, u32 size) override;
-    virtual void initializeData() override;
 
     s32 getPlayerLeft() const;
     void addPlayerLeft(int num);

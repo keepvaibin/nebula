@@ -85,7 +85,9 @@ constexpr std::size_t kMiiDatabaseSize = 0x1F1E0;
 constexpr std::size_t kMiiHiddenOffset = 0x1D00;
 
 constexpr std::uint32_t kNativeMagic = 0x5653424E;  // "NBSV"
-constexpr std::uint32_t kNativeVersion = 4;
+constexpr std::uint32_t kNativeVersion = 5;
+// The oldest Nebula.sav the game reads: version 4, its files in the console's chunk layout, converted once at its load.
+constexpr std::uint32_t kOldestNativeVersion = 4;
 constexpr std::size_t kNativeHeader = 16;
 constexpr std::size_t kNativeRow = 20;
 
@@ -254,8 +256,8 @@ bool is_native_magic(ByteSpan bytes) noexcept {
     return bytes.size() >= 4 && le32(bytes.data()) == kNativeMagic;
 }
 
-// As SaveDataHandler::readNative reads it: "NBSV", version 4, the CRC-32 of what follows the header, the rows' sizes
-// inside the file.
+// As SaveDataHandler::readNative reads it: "NBSV", version 4 or 5, the CRC-32 of what follows the header, the rows'
+// sizes inside the file. The rows' contents are the game's (a version 4 file's are converted by the game at its load).
 Error check_native_save(ByteSpan bytes) noexcept {
     if (bytes.size() < kNativeHeader || !is_native_magic(bytes)) {
         return Error::kUnsupported;
@@ -264,7 +266,7 @@ Error check_native_save(ByteSpan bytes) noexcept {
     if (version > kNativeVersion) {
         return Error::kNewerVersion;
     }
-    if (version != kNativeVersion) {
+    if (version < kOldestNativeVersion) {
         return Error::kUnsupported;
     }
     const std::size_t count = le32(bytes.data() + 12);
@@ -1987,9 +1989,10 @@ std::atomic<NebulaSaveImportRead> gGameReader{nullptr};
 constexpr std::array<std::string_view, 3> kFileKinds = {"mario", "luigi", "config"};  // SaveDataHandler.cpp cKinds
 
 // A Nebula.sav's rows by name (the 16-byte name without its padding), each its data's span; a later row of a name
-// wins, as the game reads them. False: not a Nebula.sav the game reads.
+// wins, as the game reads them. False: not a Nebula.sav of the form the game writes (version 5: both saves merged are
+// the game's own, read and made again by it).
 bool read_native_rows(ByteSpan save, std::map<std::string, ByteSpan>* rows) {
-    if (check_native_save(save) != Error::kNone) {
+    if (check_native_save(save) != Error::kNone || le32(save.data() + 4) != kNativeVersion) {
         return false;
     }
     const std::size_t count = le32(save.data() + 12);

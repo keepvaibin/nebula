@@ -5,7 +5,6 @@
 #include "Game/Util/NameIndex.hpp"
 
 class BinaryDataContentAccessor;
-class BinaryDataContentHeaderSerializer;
 class GalaxyStatusAccessor;
 
 class GameDataSomeGalaxyStorage {
@@ -16,8 +15,11 @@ public:
 
     void resetAllData();
     s32 getPowerStarNumOwned() const;
+    // The galaxy's part of the record (GameDataAllGalaxyStorage::writeRecord), after its name.
+    void writeRecord(SaveWriter& rWriter) const;
+    ChunkRead readRecord(SaveReader& rReader);
+    // An old chunk's record of the galaxy.
     ChunkRead deserialize(const BinaryDataContentAccessor&, const u8*);
-    void serialize(const BinaryDataContentAccessor&, u8*) const;
 
     // A mission index (scenario number - 1) it has room for; scenario 0 gives -1, which has none.
     bool hasSlot(int scenarioNo) const {
@@ -71,15 +73,16 @@ public:
 
 class GameDataAllGalaxyStorage : public BinaryDataChunkBase {
 public:
-    // Missions past eight in the galaxy with the most.
-    s32 getExtraStars() const;
     GameDataAllGalaxyStorage();
 
+    virtual const char* getRecordName() const override;
+    // Never past the writer's room (P-205: the console's chunk writer took no bound).
+    virtual void writeRecord(SaveWriter& rWriter) const override;
+    virtual ChunkRead readRecord(SaveReader& rReader) override;
+    virtual void initializeData() override;
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
-    virtual s32 serialize(u8*, u32) const override;
     virtual ChunkRead deserialize(const u8*, u32) override;
-    virtual void initializeData() override;
 
     bool isExistAccessor(const char*, int) const;
     GameDataSomeScenarioAccessor makeAccessor(const char*, int) const;
@@ -87,17 +90,12 @@ public:
     s32 getPowerStarNumOwned(const char*) const;
     s32 getGalaxyNum() const;
     GameDataSomeGalaxyStorage* getGalaxyStorage(int);
-    void initHeaderSerializer();
     s32 findIndex(const char*) const;
+    // The first galaxy of an old chunk's 16-bit name hash.
     s32 findIndex(u16) const;
 
-    BinaryDataContentHeaderSerializer* getSerializer() const {
-        return mHeaderSerializer;
-    }
-
     MR::Vector< MR::AssignableArray< GameDataSomeGalaxyStorage* > > mSomeGalaxyStorages;
-    BinaryDataContentHeaderSerializer* mHeaderSerializer;
     MR::NameIndex mNames;       // galaxy name -> index in mSomeGalaxyStorages
-    MR::NameIndex mSaveHashes;  // keyed by the 16-bit name hash a save holds, first galaxy of a hash
+    MR::NameIndex mSaveHashes;  // keyed by the 16-bit name hash an old chunk holds, first galaxy of a hash
     GameDataSomeGalaxyStorage* mNoGalaxy;  // makeAccessor's for a name it holds none for
 };

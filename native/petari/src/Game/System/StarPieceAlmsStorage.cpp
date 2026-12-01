@@ -51,12 +51,34 @@ u32 StarPieceAlmsStorage::getSignature() const {
     return 'PCE1';
 }
 
-s32 StarPieceAlmsStorage::serialize(u8* pData, u32) const {
-    // Sixteen u16 values in the save file, and any more that mods add.
+const char* StarPieceAlmsStorage::getRecordName() const {
+    return "starPieceAlms";
+}
+
+// The record: the slot count, then each slot's star bits given (u32 each): the game's sixteen and the ones mods add.
+void StarPieceAlmsStorage::writeRecord(SaveWriter& rWriter) const {
+    rWriter.writeU32(static_cast< u32 >(mValueNum));
     for (s32 idx = 0; idx < mValueNum; idx++) {
-        MR::storeSaveU16(pData + idx * sizeof(u16), mValueArray[idx]);
+        rWriter.writeU32(mValueArray[idx]);
     }
-    return mValueNum * sizeof(u16);
+}
+
+// A slot past this game's (a removed mod's) is skipped.
+ChunkRead StarPieceAlmsStorage::readRecord(SaveReader& rReader) {
+    const u32 count = rReader.readU32();
+    if (count > static_cast< u32 >(rReader.getAvailable()) / sizeof(u32)) {
+        return ChunkRead::Damaged;
+    }
+    for (u32 idx = 0; idx < count; idx++) {
+        const u32 value = rReader.readU32();
+        if (value > 0xFFFF) {
+            return ChunkRead::Damaged;
+        }
+        if (idx < static_cast< u32 >(mValueNum)) {
+            mValueArray[idx] = static_cast< u16 >(value);
+        }
+    }
+    return count > static_cast< u32 >(mValueNum) ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 ChunkRead StarPieceAlmsStorage::deserialize(const u8* pData, u32 dataSize) {

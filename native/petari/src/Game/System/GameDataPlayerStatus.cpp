@@ -22,13 +22,30 @@ u32 GameDataPlayerStatus::getSignature() const {
     return 'PLAY';
 }
 
-s32 GameDataPlayerStatus::serialize(u8* pBuffer, u32 size) const {
-    SaveWriter stream(pBuffer, size);
-    stream.write(&mStoryProgress, sizeof(mStoryProgress));
-    stream.write(&mStockedStarPiece, sizeof(mStockedStarPiece));
-    // Read back as mPlayerLeftSupply; the lives start again on every load.
-    stream.write(&mPlayerLeft, sizeof(mPlayerLeft));
-    return stream.getPosition();
+const char* GameDataPlayerStatus::getRecordName() const {
+    return "player";
+}
+
+// The record: the story's progress, the stocked star bits and the lives, u32 each. The lives are read back as
+// mPlayerLeftSupply; the lives start again on every load.
+void GameDataPlayerStatus::writeRecord(SaveWriter& rWriter) const {
+    rWriter.writeU32(mStoryProgress);
+    rWriter.writeU32(mStockedStarPiece);
+    rWriter.writeU32(mPlayerLeft);
+}
+
+ChunkRead GameDataPlayerStatus::readRecord(SaveReader& rReader) {
+    const u32 storyProgress = rReader.readU32();
+    mStockedStarPiece = rReader.readU32();
+    const u32 playerLeft = rReader.readU32();
+    // Values the fields hold: this game writes no others.
+    if (storyProgress > 0xFF || playerLeft > 0xFFFF) {
+        return ChunkRead::Damaged;
+    }
+    mStoryProgress = static_cast< u8 >(storyProgress);
+    mPlayerLeftSupply = static_cast< u16 >(playerLeft);
+    mPlayerLeft = ::cStartingPlayerLeft;
+    return ChunkRead::Ok;
 }
 
 ChunkRead GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
@@ -43,7 +60,9 @@ ChunkRead GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
         stream.read(&mPlayerLeftSupply, sizeof(mPlayerLeftSupply));
     }
 
-    mPlayerLeft = ::cStartingPlayerLeft;
+    // Read only to convert the file into records: the lives as saved are its lives too, so the record made from it
+    // holds them (a record's load starts the lives again).
+    mPlayerLeft = mPlayerLeftSupply;
 
     return ChunkRead::Ok;
 }

@@ -28,8 +28,11 @@ public:
     bool getMiiId(void*) const;
     bool getIconId(u32*) const;
     void resetAllData();
-    s32 makeFileBinary(u8*, u32);
+    // The file's records (BinaryDataChunkHolder::makeFileBinary): their size, 0 when they do not fit.
+    u32 makeFileBinary(u8*, u32);
     bool loadFromFileBinary(SaveFileId, const u8*, u32);
+    // A config file of the console's chunk layout, read once to convert it.
+    bool loadFromChunkBinary(SaveFileId, const u8*, u32);
     SaveFileId getFileId() const {
         return {SaveFileId::Kind_Config, mUser};
     }
@@ -49,11 +52,13 @@ class ConfigDataCreateChunk : public BinaryDataChunkBase {
 public:
     ConfigDataCreateChunk();
 
+    virtual const char* getRecordName() const override;
+    virtual void writeRecord(SaveWriter& rWriter) const override;
+    virtual ChunkRead readRecord(SaveReader& rReader) override;
+    virtual void initializeData() override;
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
-    virtual s32 serialize(u8*, u32) const override;
     virtual ChunkRead deserialize(const u8*, u32) override;
-    virtual void initializeData() override;
 
 private:
     bool mIsCreated;

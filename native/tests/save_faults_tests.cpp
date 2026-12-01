@@ -1,7 +1,10 @@
-// P-232's faults in the save as written today (G8.1a): the event value chunk read as size / 4 entries, a damaged chunk
-// failing the file's load while an entry of content this game does not have is not damage, two archive names with one
-// lower-case hash kept apart, and a galaxy flag added at run time refused when its 15-bit save hash is taken.
+// P-232's faults in the save, and the records that replace the console's chunks (G8.1a, G8.1b): the event values read
+// whole, a damaged record or chunk failing the file's load while an entry of content this game does not have is not
+// damage, a file never made past its room, two archive names with one lower-case hash kept apart, and two event flags
+// with one 15-bit save hash saved and loaded each by its name.
 #include "Game/System/BinaryDataChunkHolder.hpp"
+#include "Game/System/GameEventFlag.hpp"
+#include "Game/System/GameEventFlagStorage.hpp"
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/System/GameEventValueChecker.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -10,6 +13,7 @@
 #include "Game/System/NebulaDataTables.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/MessageUtil.hpp"
+#include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/Table.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
 
@@ -19,7 +23,16 @@
 #include <cstring>
 
 // The code under test takes memory from the arenas: the C library's here.
-NebulaArena* NebulaArena::sRoot;
+// The root: a place for the singletons' arena scope (SingletonHolder::init) to name, holding nothing.
+namespace {
+    alignas(16) unsigned char sRootPlace[64];
+}  // namespace
+
+NebulaArena* NebulaArena::sRoot = reinterpret_cast< NebulaArena* >(sRootPlace);
+
+NebulaArena* NebulaArena::makeCurrent() {
+    return this;
+}
 
 NebulaArena* NebulaArena::findFromRoot(void*) {
     return nullptr;
@@ -94,94 +107,131 @@ namespace {
         }
     }
 
-    // A chunk that writes `mSize` bytes under the value chunk's signature and header hash: a value chunk of any size.
-    class SizedValueChunk : public BinaryDataChunkBase {
+    // A record named mName of version mVersion: mWritten bytes written, mReadBytes read back, the read giving mRead.
+    // The same in the console's chunk layout under signature 'TEST'.
+    class TestChunk : public BinaryDataChunkBase {
     public:
-        explicit SizedValueChunk(u32 size) : mSize(size) {
+        TestChunk(const char* pName, u32 version, ChunkRead read, u32 written, u32 readBytes)
+            : mName(pName), mVersion(version), mRead(read), mWritten(written), mReadBytes(readBytes), mValue(0) {
         }
 
-        virtual u32 makeHeaderHashCode() const override {
-            return GameEventValueChecker().makeHeaderHashCode();
+        virtual const char* getRecordName() const override {
+            return mName;
         }
-        virtual u32 getSignature() const override {
-            return GameEventValueChecker().getSignature();
+        virtual u32 getRecordVersion() const override {
+            return mVersion;
         }
-        virtual s32 serialize(u8* pData, u32 size) const override {
-            const u32 written = mSize < size ? mSize : size;
-            memset(pData, 0xA5, written);
-            return static_cast< s32 >(written);
+        virtual void writeRecord(SaveWriter& rWriter) const override {
+            for (u32 i = 0; i < mWritten; i++) {
+                rWriter.writeU8(static_cast< u8 >(mValue + i));
+            }
         }
-        virtual ChunkRead deserialize(const u8*, u32) override {
-            return ChunkRead::Ok;
+        virtual ChunkRead readRecord(SaveReader& rReader) override {
+            mValue = rReader.readU8();
+            for (u32 i = 1; i < mReadBytes; i++) {
+                (void)rReader.readU8();
+            }
+            return mRead;
         }
         virtual void initializeData() override {
+            mValue = 0;
         }
-
-        u32 mSize;
-    };
-
-    // A chunk whose read gives `mRead`.
-    class ReadChunk : public BinaryDataChunkBase {
-    public:
-        explicit ReadChunk(ChunkRead read) : mRead(read) {
-        }
-
         virtual u32 makeHeaderHashCode() const override {
             return 0x54455354;
         }
         virtual u32 getSignature() const override {
             return 0x54455354;
-        }
-        virtual s32 serialize(u8* pData, u32 size) const override {
-            return size >= 4 ? 4 : 0;
         }
         virtual ChunkRead deserialize(const u8*, u32) override {
             return mRead;
         }
-        virtual void initializeData() override {
-        }
 
+        const char* mName;
+        u32 mVersion;
         ChunkRead mRead;
+        u32 mWritten;
+        u32 mReadBytes;
+        u8 mValue;
     };
 
     u8 sFile[4096];
 
-    void testValueChunk() {
+    u16 valueHash(const char* pName) {
+        return static_cast< u16 >(MR::getHashCode(pName));
+    }
+
+    // A record of event values: each name and its value.
+    s32 makeValueRecord(u8* pData, s32 room, const char* const* ppNames, const u32* pValues, u32 count) {
+        SaveWriter writer(pData, room);
+        writer.writeU32(count);
+        for (u32 i = 0; i < count; i++) {
+            writer.writeName(ppNames[i]);
+            writer.writeU32(pValues[i]);
+        }
+        return writer.getPosition();
+    }
+
+    void testValues() {
+        // The record: every value by name, read back as written.
         GameEventValueChecker written;
         for (s32 i = 0; i < written.mNumValues; i++) {
             written.mValues[i] = static_cast< u16 >(0x1000 + 37 * i);
         }
-        u8 data[512];
-        const s32 size = written.serialize(data, sizeof(data));
-        expect(size == written.mNumValues * static_cast< s32 >(GameEventValueChecker::cEntrySize), "value chunk: four bytes an entry");
-
-        // Every entry read once, each value as written, and the chunk is not marked failed.
+        static u8 data[2048];
+        SaveWriter writer(data, sizeof(data));
+        written.writeRecord(writer);
         GameEventValueChecker read;
-        expect(read.deserialize(data, static_cast< u32 >(size)) == ChunkRead::Ok, "value chunk: a good chunk reads Ok");
+        SaveReader reader(data, writer.getPosition());
+        expect(!writer.isOver() && read.readRecord(reader) == ChunkRead::Ok && reader.getAvailable() == 0,
+               "values: the record reads whole and Ok");
         bool same = true;
         for (s32 i = 0; i < read.mNumValues; i++) {
             same = same && read.mValues[i] == written.mValues[i];
         }
-        expect(same, "value chunk: every value as written");
+        expect(same, "values: every value as written");
 
-        // A size that is not whole entries is damage.
-        expect(read.deserialize(data, static_cast< u32 >(size - 2)) == ChunkRead::Damaged, "value chunk: a half entry is damage");
-
-        // An entry of a name this game does not have is skipped and said, not damage; the others are read.
-        u8 more[520];
-        memcpy(more, data, static_cast< size_t >(size));
-        const u16 unknownHash = 0xFFFF;  // no name of the table has it (checked)
-        expect(read.findIndexFromHashCode(unknownHash) < 0, "value chunk: the test's unknown hash is no name's");
-        const u16 unknownValue = 9;
-        memcpy(more + size, &unknownHash, 2);
-        memcpy(more + size + 2, &unknownValue, 2);
+        // A name this game does not have is skipped and said; a value past what the game keeps is damage.
+        const char* const names[] = {"MissNum", "NebulaTestNoSuchValue"};
+        const u32 values[] = {9, 3};
         GameEventValueChecker withUnknown;
-        expect(withUnknown.deserialize(more, static_cast< u32 >(size + 4)) == ChunkRead::Unknown, "value chunk: an unknown name is Unknown");
-        expect(withUnknown.mValues[0] == written.mValues[0], "value chunk: known values read beside an unknown one");
+        SaveReader unknown(data, makeValueRecord(data, sizeof(data), names, values, 2));
+        expect(withUnknown.readRecord(unknown) == ChunkRead::Unknown && withUnknown.getValue("MissNum") == 9,
+               "values: an unknown name is Unknown, the known value read");
+        const u32 tooLarge[] = {0x10000};
+        GameEventValueChecker withLarge;
+        SaveReader large(data, makeValueRecord(data, sizeof(data), names, tooLarge, 1));
+        expect(withLarge.readRecord(large) == ChunkRead::Damaged, "values: a value past 16 bits is damage");
+
+        // The console's chunk, read to convert: entries of four bytes (the name's hash, the value).
+        const u16 chunk[] = {valueHash("MissNum"), 321, valueHash("Comet1Status"), 0x1234};
+        GameEventValueChecker fromChunk;
+        expect(fromChunk.deserialize(reinterpret_cast< const u8* >(chunk), sizeof(chunk)) == ChunkRead::Ok &&
+                   fromChunk.getValue("MissNum") == 321 && fromChunk.getValue("Comet1Status") == 0x1234,
+               "values: the old chunk reads size / 4 entries");
+        expect(fromChunk.deserialize(reinterpret_cast< const u8* >(chunk), sizeof(chunk) - 2) == ChunkRead::Damaged,
+               "values: an old chunk's half entry is damage");
+        expect(fromChunk.findIndexFromHashCode(0xFFFF) < 0, "values: the test's unknown hash is no name's");
+        const u16 withUnknownHash[] = {valueHash("MissNum"), 5, 0xFFFF, 9};
+        expect(fromChunk.deserialize(reinterpret_cast< const u8* >(withUnknownHash), sizeof(withUnknownHash)) == ChunkRead::Unknown &&
+                   fromChunk.getValue("MissNum") == 5,
+               "values: an old chunk's unknown hash is Unknown, the known value read");
+    }
+
+    // A file of the console's chunk layout with one chunk: its header (the count in byte 1), then the chunk's signature,
+    // header hash and size (header included), then its data.
+    u32 makeChunkFile(u8* pFile, u32 signature, u32 hash, const void* pData, u32 size) {
+        const u8 header[4] = {2, 1, 0, 0};
+        memcpy(pFile, header, 4);
+        const u32 chunkSize = BinaryDataChunk::cDataOffset + size;
+        memcpy(pFile + 4 + BinaryDataChunk::cSignature, &signature, 4);
+        memcpy(pFile + 4 + BinaryDataChunk::cHash, &hash, 4);
+        memcpy(pFile + 4 + BinaryDataChunk::cSize, &chunkSize, 4);
+        memcpy(pFile + 4 + BinaryDataChunk::cDataOffset, pData, size);
+        return 4 + chunkSize;
     }
 
     void testHolder() {
-        // A good file: every chunk read, the load succeeds.
+        // A good file: every record read, the load succeeds.
         GameEventValueChecker values;
         values.mValues[0] = 42;
         BinaryDataChunkHolder good;
@@ -190,25 +240,65 @@ namespace {
         GameEventValueChecker loaded;
         BinaryDataChunkHolder loader;
         loader.addChunk(&loaded);
-        expect(loader.loadFromFileBinary(sFile, goodSize), "holder: a good file loads");
-        expect(loaded.mValues[0] == 42, "holder: the value chunk's value");
+        expect(goodSize != 0 && loader.loadFromFileBinary(sFile, goodSize), "holder: a good file loads");
+        expect(loaded.mValues[0] == 42, "holder: the value record's value");
 
-        // A value chunk that is not whole entries (six bytes) fails the load.
-        SizedValueChunk sixBytes(6);
-        BinaryDataChunkHolder bad;
-        bad.addChunk(&sixBytes);
-        const u32 badSize = bad.makeFileBinary(sFile, sizeof(sFile));
-        expect(!loader.loadFromFileBinary(sFile, badSize), "holder: a damaged value chunk fails the load");
+        // Bytes past the records, or a file cut short, fail the load.
+        expect(!loader.loadFromFileBinary(sFile, goodSize - 1), "holder: a file cut short fails the load");
+        sFile[goodSize] = 0;
+        expect(!loader.loadFromFileBinary(sFile, goodSize + 1), "holder: bytes past the records fail the load");
 
-        // Each read result: Ok and Unknown load, Damaged does not.
+        // Never made past its room: 0, and nothing written past the room.
+        static u8 sRoom[4096];
+        memset(sRoom, 0xCD, sizeof(sRoom));
+        bool kept = good.makeFileBinary(sRoom, goodSize - 1) == 0;
+        for (u32 i = goodSize - 1; i < sizeof(sRoom); i++) {
+            kept = kept && sRoom[i] == 0xCD;
+        }
+        expect(kept, "holder: a room too small makes no file and nothing past it");
+
+        // Each read result: Ok and Unknown load, Damaged does not; a record not read whole is damage.
         const ChunkRead results[] = {ChunkRead::Ok, ChunkRead::Unknown, ChunkRead::Damaged};
         for (ChunkRead result : results) {
-            ReadChunk chunk(result);
+            TestChunk chunk("test", 1, result, 4, 4);
             BinaryDataChunkHolder holder;
             holder.addChunk(&chunk);
             const u32 size = holder.makeFileBinary(sFile, sizeof(sFile));
-            expect(holder.loadFromFileBinary(sFile, size) == (result != ChunkRead::Damaged), "holder: a chunk's result decides the load");
+            expect(holder.loadFromFileBinary(sFile, size) == (result != ChunkRead::Damaged), "holder: a record's result decides the load");
         }
+        TestChunk shortRead("test", 1, ChunkRead::Ok, 8, 4);
+        BinaryDataChunkHolder shortHolder;
+        shortHolder.addChunk(&shortRead);
+        const u32 shortSize = shortHolder.makeFileBinary(sFile, sizeof(sFile));
+        expect(!shortHolder.loadFromFileBinary(sFile, shortSize), "holder: a record not read whole is damage");
+
+        // A record this game does not have is skipped; one of another version fails the load.
+        TestChunk alpha("alpha", 1, ChunkRead::Ok, 4, 4);
+        TestChunk beta("beta", 1, ChunkRead::Ok, 4, 4);
+        alpha.mValue = 7;
+        beta.mValue = 9;
+        BinaryDataChunkHolder both;
+        both.addChunk(&alpha);
+        both.addChunk(&beta);
+        const u32 bothSize = both.makeFileBinary(sFile, sizeof(sFile));
+        TestChunk betaOnly("beta", 1, ChunkRead::Ok, 4, 4);
+        BinaryDataChunkHolder betaHolder;
+        betaHolder.addChunk(&betaOnly);
+        expect(betaHolder.loadFromFileBinary(sFile, bothSize) && betaOnly.mValue == 9, "holder: an unknown record is skipped");
+        TestChunk betaTwo("beta", 2, ChunkRead::Ok, 4, 4);
+        BinaryDataChunkHolder twoHolder;
+        twoHolder.addChunk(&betaTwo);
+        expect(!twoHolder.loadFromFileBinary(sFile, bothSize), "holder: a record of another version fails the load");
+
+        // The console's chunk layout, read to convert: a good value chunk loads; one not of whole entries fails.
+        GameEventValueChecker fromChunk;
+        BinaryDataChunkHolder chunkHolder;
+        chunkHolder.addChunk(&fromChunk);
+        const u16 entry[] = {valueHash("MissNum"), 77};
+        u32 size = makeChunkFile(sFile, fromChunk.getSignature(), fromChunk.makeHeaderHashCode(), entry, sizeof(entry));
+        expect(chunkHolder.loadFromChunkBinary(sFile, size) && fromChunk.getValue("MissNum") == 77, "holder: an old chunk file loads");
+        size = makeChunkFile(sFile, fromChunk.getSignature(), fromChunk.makeHeaderHashCode(), entry, 6);
+        expect(!chunkHolder.loadFromChunkBinary(sFile, size), "holder: a damaged old chunk fails the load");
     }
 
     void testArchiveNames() {
@@ -231,24 +321,24 @@ namespace {
         expect(ResourceHolderManager::findIn(entries, entries + 2, "Cz.arc") == nullptr, "archives: an unheld name");
     }
 
-    // A name no game flag has ("NebulaTestGalaxy<n>", each call past the last one's n) whose save hash is `hash`; it stays
-    // as long as the program, as an added flag holds it.
+    // A name no game flag has ("NebulaTestGalaxy<n>") whose save hash is `hash`; it stays as long as the program, as an
+    // added flag holds it.
     const char* nameWithSaveHash(u16 hash) {
-        static char sNames[4][32];
-        static s32 sUsed;
-        static u32 sNext;
-        char* const pName = sNames[sUsed++];
-        for (;; sNext++) {
-            snprintf(pName, sizeof(sNames[0]), "NebulaTestGalaxy%u", sNext);
-            if (GameEventFlagTable::getSaveHash(pName) == hash) {
-                sNext++;
-                return pName;
+        static char sName[32];
+        for (u32 n = 0;; n++) {
+            snprintf(sName, sizeof(sName), "NebulaTestGalaxy%u", n);
+            if (GameEventFlagTable::getSaveHash(sName) == hash) {
+                return sName;
             }
         }
     }
 
-    void testFlagSaveHashes() {
-        // The table's saved flags each have their own save hash.
+    // The flag storages live as long as the program (their bits are never given back).
+    GameEventFlagStorage* sWritten;
+    GameEventFlagStorage* sRead;
+
+    void testFlagsByName() {
+        // The table's saved flags each have their own save hash: an old file's flags convert to the flags they were.
         const s32 size = GameEventFlagTable::getTableSize();
         const GameEventFlag* pSaved = nullptr;
         bool unique = true;
@@ -275,39 +365,53 @@ namespace {
             return;
         }
 
-        // A galaxy whose save hash a saved flag of the table holds is refused, and the log names that flag.
-        const char* const pTaken = nameWithSaveHash(GameEventFlagTable::getSaveHash(pSaved->mName));
-        sLastLog[0] = '\0';
-        expect(!GameEventFlagTable::addGalaxy(pTaken), "flags: a galaxy with a table flag's save hash is refused");
-        expect(strstr(sLastLog, pSaved->mName) != nullptr, "flags: the refusal names the flag holding the hash");
-        expect(GameEventFlagTable::getTableSize() == size, "flags: the refused galaxy is no row");
-
-        // A galaxy with a free save hash is added; another with its save hash is refused.
-        u16 freeHash = 0;
-        for (u32 h = 1; h < 0x8000; h++) {
-            bool taken = false;
-            for (s32 i = 0; i < size && !taken; i++) {
-                const GameEventFlag* pFlag = GameEventFlagTable::getFlag(i);
-                taken = (pFlag->mSaveFlag & 0x1) == 0 && GameEventFlagTable::getSaveHash(pFlag->mName) == h;
-            }
-            if (!taken) {
-                freeHash = static_cast< u16 >(h);
-                break;
-            }
+        // A galaxy whose 15-bit save hash a saved flag of the table holds: added, and saved apart from that flag.
+        const char* const pName = nameWithSaveHash(GameEventFlagTable::getSaveHash(pSaved->mName));
+        expect(GameEventFlagTable::addGalaxy(pName), "flags: a galaxy with a table flag's save hash is added");
+        // As the game: the flags added first, then the table's name index made (GameEventFlagChecker's).
+        SingletonHolder< GameEventFlagTableInstance >::init();
+        // The table moved to its merged rows with the add: the saved flag found again in them, by its name.
+        pSaved = GameEventFlagTable::findFlag(pSaved->mName);
+        const GameEventFlag* const pAdded = GameEventFlagTable::findFlag(pName);
+        expect(pAdded != nullptr && pAdded != pSaved && (pAdded->mSaveFlag & 0x1) == 0, "flags: the galaxy's flag is saved");
+        if (pAdded == nullptr) {
+            return;
         }
-        const char* const pAdded = nameWithSaveHash(freeHash);
-        expect(GameEventFlagTable::addGalaxy(pAdded), "flags: a galaxy with a free save hash is added");
-        const char* const pSecond = nameWithSaveHash(freeHash);
-        expect(!GameEventFlagTable::addGalaxy(pSecond), "flags: a galaxy with an added galaxy's save hash is refused");
-        expect(strstr(sLastLog, pAdded) != nullptr, "flags: the refusal names the added galaxy");
+
+        // Each on alone, saved and loaded: the other stays off (G8.1's proof 3, its flag half).
+        sWritten = new GameEventFlagStorage();
+        sRead = new GameEventFlagStorage();
+        for (int first = 0; first < 2; first++) {
+            sWritten->initializeData();
+            sWritten->set(pSaved, first == 1);
+            sWritten->set(pAdded, first == 0);
+            static u8 data[16384];
+            SaveWriter writer(data, sizeof(data));
+            sWritten->writeRecord(writer);
+            sRead->initializeData();
+            SaveReader reader(data, writer.getPosition());
+            expect(!writer.isOver() && sRead->readRecord(reader) == ChunkRead::Ok && reader.getAvailable() == 0,
+                   "flags: the record reads whole and Ok");
+            expect(sRead->isOn(pSaved) == (first == 1) && sRead->isOn(pAdded) == (first == 0),
+                   "flags: two flags with one save hash are saved and loaded apart");
+        }
+
+        // A name this game has no flag of is skipped and said.
+        u8 unknown[64];
+        SaveWriter writer(unknown, sizeof(unknown));
+        writer.writeU32(1);
+        writer.writeName("NebulaTestNoSuchFlag");
+        writer.writeU8(1);
+        SaveReader reader(unknown, writer.getPosition());
+        expect(sRead->readRecord(reader) == ChunkRead::Unknown, "flags: an unknown name is Unknown");
     }
 }  // namespace
 
 int main() {
-    testValueChunk();
+    testValues();
     testHolder();
     testArchiveNames();
-    testFlagSaveHashes();
+    testFlagsByName();
 
     if (sFailures == 0) {
         printf("save faults: all passed\n");

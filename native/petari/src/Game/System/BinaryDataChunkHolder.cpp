@@ -1,10 +1,20 @@
 #include "Game/System/BinaryDataChunkHolder.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/Util/MemoryUtil.hpp"
+#include "Game/Util/StringUtil.hpp"
 #include <nebula_module.h>
 
 namespace {
     const s32 cFirstChunkRoom = 8;
+
+    // A record's head in a file's reader: its name, version and the size of its data, which lies in what is left.
+    // False: the head or the data do not lie in the file.
+    bool readRecordHead(SaveReader& rReader, const char** ppName, u32* pVersion, u32* pSize) {
+        *ppName = rReader.readName();
+        *pVersion = rReader.readU32();
+        *pSize = rReader.readU32();
+        return !rReader.isOver() && *ppName != nullptr && *pSize <= static_cast< u32 >(rReader.getAvailable());
+    }
 }  // namespace
 
 BinaryDataChunkHolder::BinaryDataChunkHolder()
@@ -24,20 +34,83 @@ void BinaryDataChunkHolder::addChunk(BinaryDataChunkBase* pChunk) {
 }
 
 u32 BinaryDataChunkHolder::makeFileBinary(u8* pData, u32 capacity) {
-    // A byte a chunk passes over reads as zero.
-    MR::zeroMemory(pData, capacity);
-    pData[0] = 1;
-    pData[1] = mNumChunks;
+    SaveWriter writer(pData, static_cast< s32 >(capacity));
+    writer.writeU32(SaveRecordFile::cMagic);
+    writer.writeU32(static_cast< u32 >(mNumChunks));
 
-    u32 offset = 4;
-    for (s32 idx = 0; idx < mNumChunks; idx++) {
-        offset += makeChunkData(pData + offset, capacity - offset, mChunks[idx]);
+    for (s32 idx = 0; idx < mNumChunks && !writer.isOver(); idx++) {
+        const BinaryDataChunkBase* const pChunk = mChunks[idx];
+        writer.writeName(pChunk->getRecordName());
+        writer.writeU32(pChunk->getRecordVersion());
+        u8* const pSize = writer.take(sizeof(u32));
+        const s32 start = writer.getPosition();
+        pChunk->writeRecord(writer);
+        if (pSize != nullptr && !writer.isOver()) {
+            MR::storeSaveU32(pSize, static_cast< u32 >(writer.getPosition() - start));
+        }
     }
 
-    return offset;
+    return writer.isOver() ? 0 : static_cast< u32 >(writer.getPosition());
 }
 
 bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
+    for (s32 idx = 0; idx < mNumChunks; idx++) {
+        mChunks[idx]->initializeData();
+    }
+
+    SaveReader reader(pData, static_cast< s32 >(dataSize));
+    const u32 magic = reader.readU32();
+    const u32 count = reader.readU32();
+    if (reader.isOver() || magic != SaveRecordFile::cMagic) {
+        return false;
+    }
+
+    bool success = true;
+    for (u32 i = 0; i < count; i++) {
+        const char* pName;
+        u32 version;
+        u32 size;
+        if (!readRecordHead(reader, &pName, &version, &size)) {
+            nebula_log("save: a record does not lie in its file\n");
+            return false;
+        }
+
+        BinaryDataChunkBase* const pChunk = findFromRecordName(pName);
+        if (pChunk == nullptr) {
+            nebula_log("save: record %s is not one this game has; it is skipped\n", pName);
+        } else if (version != pChunk->getRecordVersion()) {
+            nebula_log("save: record %s is version %u; this game reads %u\n", pName, version, pChunk->getRecordVersion());
+            success = false;
+        } else {
+            SaveReader record(reader.getCursor(), static_cast< s32 >(size));
+            ChunkRead result = pChunk->readRecord(record);
+            // A record is read whole and no further.
+            if (record.isOver() || record.getAvailable() != 0) {
+                result = ChunkRead::Damaged;
+            }
+            switch (result) {
+            case ChunkRead::Ok:
+                break;
+            case ChunkRead::Unknown:
+                nebula_log("save: record %s holds entries of content this game does not have; they are skipped\n", pName);
+                break;
+            case ChunkRead::Damaged:
+                nebula_log("save: record %s is damaged\n", pName);
+                success = false;
+                break;
+            }
+        }
+        reader.skip(static_cast< s32 >(size));
+    }
+
+    if (reader.getAvailable() != 0) {
+        nebula_log("save: a file has bytes past its records\n");
+        success = false;
+    }
+    return success;
+}
+
+bool BinaryDataChunkHolder::loadFromChunkBinary(const u8* pData, u32 dataSize) {
     s32 offset = 0;
 
     if (dataSize < calcBinarySize(pData, dataSize)) {
@@ -79,7 +152,7 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
     }
 
     bool success = true;
-    // An old save being converted keeps its contents whatever its hashes.
+    // A Wii save being converted keeps its contents whatever its hashes.
     if (hashError && !gOldSaveOrder) {
         success = false;
     }
@@ -95,22 +168,22 @@ bool BinaryDataChunkHolder::loadFromFileBinary(const u8* pData, u32 dataSize) {
     return success;
 }
 
-// The chunk's header and data at pData; returns its size, header included.
-u32 BinaryDataChunkHolder::makeChunkData(u8* pData, u32 bufferSize, const BinaryDataChunkBase* pChunk) {
-    const u32 size = pChunk->serialize(pData + BinaryDataChunk::cDataOffset, bufferSize - BinaryDataChunk::cDataOffset) +
-                     BinaryDataChunk::cDataOffset;
-    MR::storeSaveU32(pData + BinaryDataChunk::cSignature, pChunk->getSignature());
-    MR::storeSaveU32(pData + BinaryDataChunk::cHash, pChunk->makeHeaderHashCode());
-    MR::storeSaveU32(pData + BinaryDataChunk::cSize, size);
-    return size;
-}
-
 BinaryDataChunkBase* BinaryDataChunkHolder::findFromSignature(u32 signature) const {
     for (s32 idx = 0; idx < mNumChunks; idx++) {
         BinaryDataChunkBase* chunk = mChunks[idx];
 
         if (chunk->getSignature() == signature) {
             return chunk;
+        }
+    }
+
+    return nullptr;
+}
+
+BinaryDataChunkBase* BinaryDataChunkHolder::findFromRecordName(const char* pName) const {
+    for (s32 idx = 0; idx < mNumChunks; idx++) {
+        if (MR::isEqualString(mChunks[idx]->getRecordName(), pName)) {
+            return mChunks[idx];
         }
     }
 
@@ -138,4 +211,32 @@ u32 BinaryDataChunkHolder::calcBinarySize(const u8* pData, u32 dataSize) {
         size += chunkSize;
     }
     return size;
+}
+
+bool BinaryDataChunkHolder::findRecord(const u8* pFile, u32 size, const char* pName, u32* pSizeAt, u32* pDataAt, u32* pDataSize) {
+    if (pFile == nullptr) {
+        return false;
+    }
+    SaveReader reader(pFile, static_cast< s32 >(size));
+    const u32 magic = reader.readU32();
+    const u32 count = reader.readU32();
+    if (reader.isOver() || magic != SaveRecordFile::cMagic) {
+        return false;
+    }
+    for (u32 i = 0; i < count; i++) {
+        const char* pRecordName;
+        u32 version;
+        u32 dataSize;
+        if (!readRecordHead(reader, &pRecordName, &version, &dataSize)) {
+            return false;
+        }
+        if (MR::isEqualString(pRecordName, pName)) {
+            *pSizeAt = static_cast< u32 >(reader.getPosition()) - sizeof(u32);
+            *pDataAt = static_cast< u32 >(reader.getPosition());
+            *pDataSize = dataSize;
+            return true;
+        }
+        reader.skip(static_cast< s32 >(dataSize));
+    }
+    return false;
 }

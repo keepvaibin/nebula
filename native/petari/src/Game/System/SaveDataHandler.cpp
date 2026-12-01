@@ -16,13 +16,17 @@
 
 namespace {
     // Nebula.sav: "NBSV", the version, the CRC-32 of everything after the header, the file count; a row per file
-    // (its name, its size); the files, side by side. Little-endian.
+    // (its name, its size); the files, side by side. Little-endian. Version 5: each file named, sized records with a
+    // version (BinaryDataChunkHolder.hpp, SaveRecordFile). Version 4 held each file in the console's chunk layout: it is
+    // read once and its files made again as records; the host keeps the version 4 file as Nebula.sav.v4 when the game
+    // first writes over it (runtime/src/save_files.cpp, keep_other_format).
     const char cSaveFileName[] = "Nebula.sav";
     const char* const cReadNames[] = {
         "Nebula.sav", "Nebula.sav.1", "Nebula.sav.2", "GameData.bin", "GameData.bin.1", "GameData.bin.2",
     };
     const u32 cMagic = 0x5653424E;
-    const u32 cVersion = 4;
+    const u32 cVersion = 5;
+    const u32 cChunkVersion = 4;
     const u32 cHeaderSize = 16;
     const u32 cRowNameSize = 16;
     const u32 cRowSize = cRowNameSize + 4;
@@ -30,6 +34,11 @@ namespace {
     // By SaveFileId::Kind.
     const char* const cKinds[] = {"mario", "luigi", "config"};
     const u32 cKindNum = SaveFileId::Kind_Num;
+    // A user file's room past which the save is not made (no file of this game comes near it).
+    const u32 cMostFileRoom = 64 * 1024 * 1024;
+
+    // The user file an old file's files are read into to be made again as records; made once, on the game thread.
+    UserFile* sConvertScratch = nullptr;
 
     // A file's name in Nebula.sav and the old saves: its kind, then its user ("luigi3").
     void makeFileName(char (&rName)[cRowNameSize], SaveFileId file) {
@@ -91,10 +100,14 @@ SaveDataHandler::SaveDataHandler(const UserFile* pUserFile)
     initCrcTable();
 
     // What a file takes in this game with its mods, and room beside it.
-    const u32 cProbeRoom = 0x100000;
-    u8* pProbe = new u8[cProbeRoom];
-    const u32 needed = pUserFile->makeGameDataBinary(pProbe, cProbeRoom);
-    delete[] pProbe;
+    u32 probeRoom = 0x100000;
+    u32 needed = 0;
+    while (needed == 0 && probeRoom <= cMostFileRoom) {
+        u8* const pProbe = new u8[probeRoom];
+        needed = pUserFile->makeGameDataBinary(pProbe, probeRoom);
+        delete[] pProbe;
+        probeRoom *= 2;
+    }
     mBaseRoom = needed * 2 + 0x1000;
     mMakeRoom = mBaseRoom;
     mMake = new (Arenas::permanent(), 0) u8[mMakeRoom];
@@ -138,6 +151,7 @@ bool SaveDataHandler::requestLoadSaveData(int index) {
 bool SaveDataHandler::acceptLoaded() {
     const char* const pName = cReadNames[mReadIndex];
     mNewerFormat = 0;
+    mConverted = false;
     if (readNative(mBuffer, mReadLength, pName, mFiles)) {
         return true;
     }
@@ -158,7 +172,7 @@ bool SaveDataHandler::readNative(const u8* pBytes, u32 length, const char* pName
         mNewerFormat = version;
         return false;
     }
-    if (version != cVersion || count > (length - cHeaderSize) / cRowSize ||
+    if ((version != cVersion && version != cChunkVersion) || count > (length - cHeaderSize) / cRowSize ||
         readU32(pBytes + 8) != crc32(pBytes + cHeaderSize, length - cHeaderSize)) {
         nebula_log("save: %s is damaged\n", pName);
         return false;
@@ -184,13 +198,53 @@ bool SaveDataHandler::readNative(const u8* pBytes, u32 length, const char* pName
         const u32 size = readU32(pRow + cRowNameSize);
         SaveFileId file;
         if (parseFileName(name, &file)) {
-            putFile(pFiles, file, pBytes + place, size);
+            if (version == cVersion) {
+                putFile(pFiles, file, pBytes + place, size);
+            } else {
+                convertChunkFile(file, false, pBytes + place, size, pFiles);
+            }
         }
         place += size;
     }
 
-    nebula_log("save: read %s\n", pName);
+    mConverted = version != cVersion;
+    if (mConverted) {
+        nebula_log("save: read %s, save format %u: its files converted once to format %u\n", pName, version, cVersion);
+    } else {
+        nebula_log("save: read %s\n", pName);
+    }
     return true;
+}
+
+bool SaveDataHandler::convertChunkFile(SaveFileId file, bool oldOrder, const u8* pData, u32 size, File* pFiles) {
+    if (sConvertScratch == nullptr) {
+        sConvertScratch = new UserFile();
+    }
+    UserFile* const pUserFile = sConvertScratch;
+    pUserFile->resetAllData();
+    gOldSaveOrder = oldOrder;
+    u32 made = 0;
+    if (file.mKind != SaveFileId::Kind_Config) {
+        pUserFile->loadFromChunkGameDataBinary(file, pData, size);
+        gOldSaveOrder = false;
+        if (!pUserFile->mIsGameDataCorrupted) {
+            made = makeGameData(pUserFile);
+        }
+    } else {
+        pUserFile->loadFromChunkConfigDataBinary(file, pData, size);
+        gOldSaveOrder = false;
+        if (!pUserFile->mIsConfigDataCorrupted) {
+            made = makeConfigData(pUserFile);
+        }
+    }
+
+    // A file that does not load stays as it is: its slot reads as damaged.
+    if (made != 0) {
+        putFile(pFiles, file, mMake, made);
+    } else {
+        putFile(pFiles, file, pData, size);
+    }
+    return made != 0;
 }
 
 // A save of the old versions, once: the new file is written from what this keeps, the old file stays as it was.
@@ -202,54 +256,24 @@ bool SaveDataHandler::readOld(u8* pBytes, u32 length, const char* pName, File* p
         return false;
     }
 
+    // Each file read in its order (the Wii's big-endian, else host order) and made again as records.
     const bool oldOrder = header.format == NebulaSaveFormat::Format::Wii2;
-    UserFile* pUserFile = oldOrder ? new UserFile() : nullptr;
-    gOldSaveOrder = oldOrder;
     SaveDataFileAccessor file(pBytes);
     const u32 num = file.getUserFileInfoNum();
     for (u32 i = 0; i < num; i++) {
-        const char* const pName = file.getFileName(i);
+        const char* const pFileName = file.getFileName(i);
         SaveDataUserFileInfo info;
-        file.makeUserFileInfo(&info, pName);
+        file.makeUserFileInfo(&info, pFileName);
         SaveFileId id;
-        if (info.mData == nullptr || info.mKind == SaveDataUserFileKind_SysConf || !parseFileName(pName, &id)) {
+        if (info.mData == nullptr || info.mKind == SaveDataUserFileKind_SysConf || !parseFileName(pFileName, &id)) {
             continue;
         }
-
-        if (!oldOrder) {
-            putFile(pFiles, id, info.mData, info.mDataSize);
-            continue;
-        }
-
-        // In the old order: read, and made again in host order. A damaged file stays as it is, so its slot reads as damaged.
-        pUserFile->resetAllData();
-        u32 size = 0;
-        if (info.mKind == SaveDataUserFileKind_Game) {
-            pUserFile->loadFromGameDataBinary(id, info.mData, info.mDataSize);
-            gOldSaveOrder = false;
-            if (!pUserFile->mIsGameDataCorrupted) {
-                fitMake(pUserFile);
-                size = pUserFile->makeGameDataBinary(mMake, mMakeRoom);
-            }
-        } else {
-            pUserFile->loadFromConfigDataBinary(id, info.mData, info.mDataSize);
-            gOldSaveOrder = false;
-            if (!pUserFile->mIsConfigDataCorrupted) {
-                size = pUserFile->makeConfigDataBinary(mMake, mMakeRoom);
-            }
-        }
-
-        if (size != 0) {
-            putFile(pFiles, id, mMake, size);
-        } else {
-            putFile(pFiles, id, info.mData, info.mDataSize);
-        }
-        gOldSaveOrder = true;
+        convertChunkFile(id, oldOrder, info.mData, info.mDataSize, pFiles);
     }
 
     gOldSaveOrder = false;
-    delete pUserFile;
-    nebula_log("save: read %s, an old save\n", pName);
+    mConverted = true;
+    nebula_log("save: read %s, an old save: its files converted once to format %u\n", pName, cVersion);
     return true;
 }
 
@@ -295,33 +319,32 @@ bool SaveDataHandler::forgetLumaMod(const char* pId) {
         for (u32 kind = 0; kind < SaveFileId::Kind_Config; kind++) {
             const SaveFileId id = {static_cast< SaveFileId::Kind >(kind), static_cast< s32 >(user)};
             const File* const pFile = findFile(id);
-            u32 at = 0;
-            u32 chunkSize = 0;
-            if (pFile == nullptr || !LumaSaveChunk::findInFile(pFile->mData, pFile->mSize, &at, &chunkSize)) {
+            u32 sizeAt = 0;
+            u32 dataAt = 0;
+            u32 oldSize = 0;
+            if (pFile == nullptr || !LumaSaveChunk::findInFile(pFile->mData, pFile->mSize, &sizeAt, &dataAt, &oldSize)) {
                 continue;
             }
             LumaSaveChunk values(nullptr);
-            if (values.parse(pFile->mData + at + BinaryDataChunk::cDataOffset, chunkSize - BinaryDataChunk::cDataOffset) !=
-                    LumaSaveChunk::Result_Ok ||
+            if (values.parse(pFile->mData + dataAt, oldSize) != LumaSaveChunk::Result_Ok ||
                 (values.getModBytes(pId) == 0 && values.getForBytes(pId) == 0)) {
                 continue;
             }
             held = true;
             values.forgetMod(pId);
-            // The file again with the chunk's data shorter: the part before it, its header with the new size, the data,
-            // and the chunks after it as they were.
+            // The file again with the record's data shorter: the part before its data, its size field the new size,
+            // the data, and the records after it as they were.
             const u32 dataSize = values.getDataSize();
-            const u32 newChunk = BinaryDataChunk::cDataOffset + dataSize;
-            const u32 tail = pFile->mSize - at - chunkSize;
-            const u32 newSize = at + newChunk + tail;
+            const u32 tail = pFile->mSize - dataAt - oldSize;
+            const u32 newSize = dataAt + dataSize + tail;
             u8* const pNew = new u8[newSize];
             if (pNew == nullptr) {
                 continue;  // no memory now: the next save tries again (the id stays forgotten)
             }
-            memcpy(pNew, pFile->mData, at + BinaryDataChunk::cDataOffset);
-            MR::storeSaveU32(pNew + at + BinaryDataChunk::cSize, newChunk);
-            (void)values.serialize(pNew + at + BinaryDataChunk::cDataOffset, dataSize);
-            memcpy(pNew + at + newChunk, pFile->mData + at + chunkSize, tail);
+            memcpy(pNew, pFile->mData, dataAt);
+            MR::storeSaveU32(pNew + sizeAt, dataSize);
+            (void)values.serialize(pNew + dataAt, dataSize);
+            memcpy(pNew + dataAt + dataSize, pFile->mData + dataAt + oldSize, tail);
             setFile(id, pNew, newSize);
             delete[] pNew;
         }
@@ -336,10 +359,8 @@ const u8* SaveDataHandler::getFile(SaveFileId file, u32* pSize) const {
 }
 
 void SaveDataHandler::initializeUserFileMemory(int index, const UserFile* pUserFile) {
-    fitMake(pUserFile);
     for (u32 kind = 0; kind < cKindNum; kind++) {
-        const u32 size = kind != SaveFileId::Kind_Config ? pUserFile->makeGameDataBinary(mMake, mMakeRoom)
-                                                         : pUserFile->makeConfigDataBinary(mMake, mMakeRoom);
+        const u32 size = kind != SaveFileId::Kind_Config ? makeGameData(pUserFile) : makeConfigData(pUserFile);
         setFile({static_cast< SaveFileId::Kind >(kind), index}, mMake, size);
     }
 }
@@ -354,10 +375,9 @@ void SaveDataHandler::copyUserFileMemory(int indexDst, int indexSrc) {
 
 void SaveDataHandler::storeUserFile(const UserFile* pUserFile) {
     luma::save::applyForgets(this, pUserFile->mGameDataHolder);
-    fitMake(pUserFile);
-    u32 size = pUserFile->makeGameDataBinary(mMake, mMakeRoom);
+    u32 size = makeGameData(pUserFile);
     setFile(pUserFile->getGameDataFile(), mMake, size);
-    size = pUserFile->makeConfigDataBinary(mMake, mMakeRoom);
+    size = makeConfigData(pUserFile);
     setFile(pUserFile->getConfigDataFile(), mMake, size);
 }
 
@@ -433,8 +453,7 @@ SaveDataHandler::ExportResult SaveDataHandler::makeExport(int user, const UserFi
     u32 made = 0;
     if (pLoaded != nullptr) {
         luma::save::applyForgets(this, pLoaded->mGameDataHolder);
-        fitMake(pLoaded);
-        made = pLoaded->makeGameDataBinary(mMake, mMakeRoom);
+        made = makeGameData(pLoaded);
     }
     // Room: the head, three lengths, the game data parts, and the config: made into the form directly (it is at most
     // the fixed part's room), else as stored.
@@ -483,21 +502,47 @@ SaveDataHandler::ExportResult SaveDataHandler::makeExport(int user, const UserFi
 }
 
 void SaveDataHandler::copyUserFile(UserFile* pDst, const UserFile* pSrc) {
-    fitMake(pSrc);
-    u32 size = pSrc->makeGameDataBinary(mMake, mMakeRoom);
+    u32 size = makeGameData(pSrc);
     pDst->loadFromGameDataBinary(pSrc->getGameDataFile(), mMake, size);
-    size = pSrc->makeConfigDataBinary(mMake, mMakeRoom);
+    size = makeConfigData(pSrc);
     pDst->loadFromConfigDataBinary(pSrc->getConfigDataFile(), mMake, size);
 }
 
 void SaveDataHandler::fitMake(const UserFile* pUserFile) {
-    const u32 room = mBaseRoom + pUserFile->mGameDataHolder->getLumaChunkRoom();
+    growMake(mBaseRoom + pUserFile->mGameDataHolder->getLumaChunkRoom());
+}
+
+void SaveDataHandler::growMake(u32 room) {
     if (room <= mMakeRoom) {
         return;
+    }
+    if (room > cMostFileRoom) {
+        NEBULA_PANIC("save: a user file needs more than %u bytes", cMostFileRoom);
     }
     delete[] mMake;
     mMake = new (Arenas::permanent(), 0) u8[room];
     mMakeRoom = room;
+}
+
+u32 SaveDataHandler::makeGameData(const UserFile* pUserFile) {
+    fitMake(pUserFile);
+    for (;;) {
+        const u32 size = pUserFile->makeGameDataBinary(mMake, mMakeRoom);
+        if (size != 0) {
+            return size;
+        }
+        growMake(mMakeRoom * 2);
+    }
+}
+
+u32 SaveDataHandler::makeConfigData(const UserFile* pUserFile) {
+    for (;;) {
+        const u32 size = pUserFile->makeConfigDataBinary(mMake, mMakeRoom);
+        if (size != 0) {
+            return size;
+        }
+        growMake(mMakeRoom * 2);
+    }
 }
 
 static_assert(SaveDataHandler::cFileNum == cUserFiles * cKindNum, "a Nebula.sav row for each user's each kind");
@@ -549,6 +594,7 @@ void SaveDataHandler::requestSaveSaveData() {
 bool SaveDataHandler::convertSave(u8* pBytes, u32 length, u8** ppSave, u32* pLength) {
     *ppSave = nullptr;
     *pLength = 0;
+    mConverted = false;
     File* const pFiles = new File[cFileNum];
     if (pFiles == nullptr) {
         return false;
@@ -556,7 +602,7 @@ bool SaveDataHandler::convertSave(u8* pBytes, u32 length, u8** ppSave, u32* pLen
     for (u32 i = 0; i < cFileNum; i++) {
         pFiles[i] = {nullptr, 0, 0};
     }
-    // As the start reads it; a GameData.bin of the old order is made again by mMake's room for its files.
+    // As the start reads it; an older form's files are made again as records through mMake.
     const char cName[] = "the imported save";
     bool read = readNative(pBytes, length, cName, pFiles) || readOld(pBytes, length, cName, pFiles);
     if (read) {

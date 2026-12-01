@@ -64,19 +64,40 @@ u32 GameEventValueChecker::getSignature() const {
     return 'VLE1';
 }
 
-s32 GameEventValueChecker::serialize(u8* pData, u32 maxBufferSize) const {
-    SaveWriter stream(pData, maxBufferSize);
-
-    // Each entry (cEntrySize): the name's hash (low 16 bits), then the value.
-    for (s32 idx = 0; idx < mNumValues; idx++) {
-        stream.writeU16(MR::getHashCode(::cGameEventValueTable[idx].mName));
-        stream.writeU16(mValues[idx]);
-    }
-
-    return stream.getPosition();
+const char* GameEventValueChecker::getRecordName() const {
+    return "eventValues";
 }
 
-// Entries of four bytes (serialize): a size that is not whole entries is damage; a name this game does not have is skipped.
+// The record: the count, then each value by name (SaveWriter::writeName) and its value (u32).
+void GameEventValueChecker::writeRecord(SaveWriter& rWriter) const {
+    rWriter.writeU32(static_cast< u32 >(mNumValues));
+    for (s32 idx = 0; idx < mNumValues; idx++) {
+        rWriter.writeName(::cGameEventValueTable[idx].mName);
+        rWriter.writeU32(mValues[idx]);
+    }
+}
+
+// A name this game does not have is skipped.
+ChunkRead GameEventValueChecker::readRecord(SaveReader& rReader) {
+    bool isUnknown = false;
+    const u32 count = rReader.readU32();
+    for (u32 idx = 0; idx < count && !rReader.isOver(); idx++) {
+        const char* const pName = rReader.readName();
+        const u32 value = rReader.readU32();
+        if (pName == nullptr || value > 0xFFFF) {
+            return ChunkRead::Damaged;
+        }
+        const s32 valueIndex = findIndex(pName);
+        if (valueIndex >= 0) {
+            mValues[valueIndex] = static_cast< u16 >(value);
+        } else {
+            isUnknown = true;
+        }
+    }
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
+}
+
+// The old chunk: entries of four bytes (cEntrySize): a size that is not whole entries is damage; a name this game does not have is skipped.
 ChunkRead GameEventValueChecker::deserialize(const u8* pData, u32 maxBufferSize) {
     if (maxBufferSize % cEntrySize != 0) {
         return ChunkRead::Damaged;

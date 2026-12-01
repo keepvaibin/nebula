@@ -7,8 +7,13 @@
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/SaveBytes.hpp"
 
-// Saved layout. A scenario block: u16 size, then per zone a zone byte followed by its entries, then an end byte.
-// An entry: a header byte (id and flags), then one draw range byte when Interrupted is set (0 means whole).
+// The record (Nebula.sav version 5): the count of galaxies with paths kept, then each galaxy's name (SaveWriter::
+// writeName) and its count of scenarios with paths kept; each scenario's number and its count of paths; each path's
+// zone id and spin driver id (s32 each) and how far it is drawn (f32, 0 to 1). A path not drawn at all is not kept.
+//
+// The console's chunk, read only to convert an old file: a scenario block is a u16 size, then per zone a zone byte
+// followed by its entries, then an end byte; an entry a header byte (a 6-bit id and flags), then one draw range byte
+// when Interrupted is set (0 means whole).
 namespace {
     enum EntryFlag {
         EntryFlag_Interrupted = 0x80,
@@ -24,6 +29,11 @@ namespace {
 
     const u32 cScenarioHeaderSize = 2;
     const u32 cGalaxyHeaderSize = 6;
+
+    // A path the record keeps: drawn some way.
+    bool isKept(f32 drawRange) {
+        return drawRange > 0.0f && !MR::isNearZero(drawRange);
+    }
 }  // namespace
 
 SpinDriverPathStorageOne::SpinDriverPathStorageOne() {
@@ -45,22 +55,6 @@ f32 SpinDriverPathStorageOne::registerToUse(int zoneId, int spinDriverId) {
 
 void SpinDriverPathStorageOne::updateValue(f32 drawRange) {
     mDrawRange = drawRange;
-}
-
-s32 SpinDriverPathStorageOne::serialize(u8* pData) const {
-    if (MR::isNearZero(mDrawRange)) {
-        return 0;
-    }
-
-    pData[0] = (mSpinDriverId & EntryFlag_IdMask) | EntryFlag_Interrupted;
-
-    const s32 drawRange = 256.0f * getDrawRange();
-    if (drawRange <= 0) {
-        return 1;
-    }
-
-    pData[1] = drawRange >= 256 ? 0 : static_cast< u8 >(drawRange);
-    return 2;
 }
 
 s32 SpinDriverPathStorageOne::deserialize(const u8* pData, int zoneId) {
@@ -113,29 +107,14 @@ void SpinDriverPathStorageScenario::updateValue(int spinDriverIndex, f32 drawRan
     mOneStorage[spinDriverIndex].updateValue(drawRange);
 }
 
-s32 SpinDriverPathStorageScenario::serialize(u8* pData, u32) const {
-    u8* const pBody = pData + cScenarioHeaderSize;
-    s32 size = 0;
-    const s32 maxZoneId = calcMaxZoneId();
-
-    for (s32 zone = 0; zone <= maxZoneId; zone++) {
-        bool isNewZone = true;
-        for (s32 idx = 0; idx < mOneStorage.size(); idx++) {
-            if (zone == mOneStorage[idx].mZoneId) {
-                if (isNewZone) {
-                    pBody[size++] = (zone & ~ScenarioByte_ZoneStart) | ScenarioByte_ZoneStart;
-                    isNewZone = false;
-                }
-
-                size += mOneStorage[idx].serialize(pBody + size);
-            }
+s32 SpinDriverPathStorageScenario::countSaved() const {
+    s32 count = 0;
+    for (s32 idx = 0; idx < mOneStorage.size(); idx++) {
+        if (isKept(mOneStorage[idx].mDrawRange)) {
+            count++;
         }
     }
-
-    pBody[size] = ScenarioByte_End;
-    const u16 blockSize = size + cScenarioHeaderSize + 1;
-    MR::storeSaveU16(pData, blockSize);
-    return blockSize;
+    return count;
 }
 
 // Each pass reads at least one byte, and every read is checked against the block.
@@ -204,21 +183,17 @@ void SpinDriverPathStorageGalaxy::updateValue(int scenarioNo, int spinDriverInde
     }
 }
 
-// u16 name hash, u16 block size, u8 scenario count, u8 pad, then each scenario's block.
-s32 SpinDriverPathStorageGalaxy::serialize(u8* pData, u32 maxBufferSize) const {
-    s32 size = 0;
+s32 SpinDriverPathStorageGalaxy::countSavedScenarios() const {
+    s32 count = 0;
     for (s32 idx = 0; idx < mNumScenarios; idx++) {
-        size += mScenarioStorage[idx].serialize(pData + size + cGalaxyHeaderSize, maxBufferSize - size - cGalaxyHeaderSize);
+        if (mScenarioStorage[idx].countSaved() != 0) {
+            count++;
+        }
     }
-
-    const u16 blockSize = size + cGalaxyHeaderSize;
-    MR::storeSaveU16(pData + 0, MR::getHashCode(mGalaxyName));
-    MR::storeSaveU16(pData + 2, blockSize);
-    pData[4] = mNumScenarios;
-    pData[5] = 0;
-    return blockSize;
+    return count;
 }
 
+// The old chunk's block: u16 name hash, u16 block size, u8 scenario count, u8 pad, then each scenario's block.
 bool SpinDriverPathStorageGalaxy::deserialize(const u8* pData, u32 maxBufferSize) {
     if (MR::loadSaveU16(pData + 0) != static_cast< u16 >(MR::getHashCode(mGalaxyName))) {
         return true;
@@ -280,14 +255,84 @@ u32 SpinDriverPathStorage::getSignature() const {
     return 'SPN1';
 }
 
-s32 SpinDriverPathStorage::serialize(u8* pData, u32 maxBufferSize) const {
-    SaveWriter stream(pData, maxBufferSize);
-    stream.writeU8(mGalaxyStorage.size());
+const char* SpinDriverPathStorage::getRecordName() const {
+    return "spinDriverPaths";
+}
+
+void SpinDriverPathStorage::writeRecord(SaveWriter& rWriter) const {
+    u32 galaxies = 0;
     for (s32 idx = 0; idx < mGalaxyStorage.size(); idx++) {
-        s32 writeSize = mGalaxyStorage[idx]->serialize(stream.getCursor(), maxBufferSize - stream.getPosition());
-        stream.skip(writeSize);
+        if (mGalaxyStorage[idx]->countSavedScenarios() != 0) {
+            galaxies++;
+        }
     }
-    return stream.getPosition();
+    rWriter.writeU32(galaxies);
+
+    for (s32 idx = 0; idx < mGalaxyStorage.size(); idx++) {
+        const SpinDriverPathStorageGalaxy* const pGalaxy = mGalaxyStorage[idx];
+        const s32 scenarios = pGalaxy->countSavedScenarios();
+        if (scenarios == 0) {
+            continue;
+        }
+        rWriter.writeName(pGalaxy->mGalaxyName);
+        rWriter.writeU32(static_cast< u32 >(scenarios));
+        for (s32 scenario = 0; scenario < pGalaxy->mNumScenarios; scenario++) {
+            const SpinDriverPathStorageScenario& rScenario = pGalaxy->mScenarioStorage[scenario];
+            const s32 paths = rScenario.countSaved();
+            if (paths == 0) {
+                continue;
+            }
+            rWriter.writeU32(static_cast< u32 >(scenario + 1));
+            rWriter.writeU32(static_cast< u32 >(paths));
+            for (s32 one = 0; one < rScenario.mOneStorage.size(); one++) {
+                const SpinDriverPathStorageOne& rOne = rScenario.mOneStorage[one];
+                if (!isKept(rOne.mDrawRange)) {
+                    continue;
+                }
+                rWriter.writeS32(rOne.mZoneId);
+                rWriter.writeS32(rOne.mSpinDriverId);
+                // Drawn past its end is drawn whole.
+                rWriter.writeF32(rOne.mDrawRange < 1.0f ? rOne.mDrawRange : 1.0f);
+            }
+        }
+    }
+}
+
+// A galaxy or a scenario this game does not have (a removed mod's) is skipped.
+ChunkRead SpinDriverPathStorage::readRecord(SaveReader& rReader) {
+    bool isUnknown = false;
+    const u32 galaxies = rReader.readU32();
+    for (u32 galaxy = 0; galaxy < galaxies && !rReader.isOver(); galaxy++) {
+        const char* const pName = rReader.readName();
+        const u32 scenarios = rReader.readU32();
+        if (pName == nullptr) {
+            return ChunkRead::Damaged;
+        }
+        SpinDriverPathStorageGalaxy* const pGalaxy = findFromGalaxy(pName);
+        for (u32 scenario = 0; scenario < scenarios && !rReader.isOver(); scenario++) {
+            const u32 scenarioNo = rReader.readU32();
+            const u32 paths = rReader.readU32();
+            SpinDriverPathStorageScenario* const pScenario =
+                pGalaxy != nullptr && scenarioNo <= 0x7FFFFFFFu ? pGalaxy->getScenarioStorage(static_cast< s32 >(scenarioNo)) : nullptr;
+            if (pScenario == nullptr) {
+                isUnknown = true;
+            }
+            for (u32 path = 0; path < paths && !rReader.isOver(); path++) {
+                SpinDriverPathStorageOne one;
+                one.mZoneId = rReader.readS32();
+                one.mSpinDriverId = rReader.readS32();
+                one.mDrawRange = rReader.readF32();
+                // A range this game writes: drawn some way, at most whole (NaN fails both).
+                if (!(one.mDrawRange > 0.0f && one.mDrawRange <= 1.0f)) {
+                    return ChunkRead::Damaged;
+                }
+                if (pScenario != nullptr) {
+                    pScenario->mOneStorage.push_back(one);
+                }
+            }
+        }
+    }
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 ChunkRead SpinDriverPathStorage::deserialize(const u8* pData, u32 maxBufferSize) {

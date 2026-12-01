@@ -97,10 +97,27 @@ native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_
 native_test(native_star_pointer_touch_ids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/star_pointer_touch_ids_tests.cpp")
 # A window over a ring, each slot once on a ring shorter than the window (P-237: FootPrint's fade, header only).
 native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_window_tests.cpp")
-# P-232's faults in the save as written today (G8.1a): the event value chunk's entries, a chunk's read and the file's load,
-# two archive names with one hash, and a galaxy flag whose save hash is taken.
+# P-232's faults in the save, and its records (G8.1a, G8.1b): the event values, a record's or an old chunk's read and the
+# file's load, a file's room, two archive names with one hash, and two event flags with one save hash.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"
     "${game_src}/System/GameEventValueChecker.cpp" "${game_src}/System/BinaryDataChunkHolder.cpp"
-    "${game_src}/System/GameEventFlagTable.cpp" "${game_src}/System/GameEventFlag.cpp" "${game_src}/Util/HashUtil.cpp"
+    "${game_src}/System/GameEventFlagTable.cpp" "${game_src}/System/GameEventFlag.cpp"
+    "${game_src}/System/GameEventFlagStorage.cpp" "${game_src}/Util/BitArray.cpp" "${game_src}/Util/HashUtil.cpp"
     "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"
     "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
+# The save as records (G8.1b): the galaxy record bounded by its room, and a version 4 Nebula.sav written at the step's
+# base (data/save-v4, made by make_save_v4.cpp there) converted once to version 5 with every value equal.
+native_test(native_save_records_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_records_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/save_world.cpp" "${game_src}/System/SaveDataHandler.cpp" "${game_src}/System/UserFile.cpp"
+    "${game_src}/System/GameDataHolder.cpp" "${game_src}/System/ConfigDataHolder.cpp" "${game_src}/System/ConfigDataMii.cpp"
+    "${game_src}/System/ConfigDataMisc.cpp" "${game_src}/System/GameDataPlayerStatus.cpp"
+    "${game_src}/System/StarPieceAlmsStorage.cpp" "${game_src}/System/GameEventValueChecker.cpp"
+    "${game_src}/System/GameEventFlagStorage.cpp" "${game_src}/System/GameEventFlagTable.cpp"
+    "${game_src}/System/GameEventFlag.cpp" "${game_src}/System/GameDataGalaxyStorage.cpp"
+    "${game_src}/System/SpinDriverPathStorage.cpp" "${game_src}/System/LumaSaveChunk.cpp"
+    "${game_src}/System/BinaryDataChunkHolder.cpp" "${game_src}/System/BinaryDataContentAccessor.cpp"
+    "${game_src}/System/SaveDataFileAccessor.cpp" "${game_src}/Util/BitArray.cpp" "${game_src}/Util/HashUtil.cpp"
+    "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"
+    "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
+target_compile_definitions(native_save_records_tests PRIVATE
+    NEBULA_SAVE_V4_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/save-v4/Nebula.sav")

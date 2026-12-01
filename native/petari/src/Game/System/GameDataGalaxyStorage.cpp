@@ -11,13 +11,16 @@
 #include "Game/Util/MemoryUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 
+// The record (Nebula.sav version 5): the galaxy count, then each galaxy's name (SaveWriter::writeName), its mission
+// count (u32), and each mission's flags (a byte: 1 its star owned, 2 visited) and most coins (u32).
+//
+// The console's chunk, read only to convert an old file: the galaxy count, a header of attributes by 16-bit name hash
+// and u16 offset (BinaryDataContentAccessor), then a record a galaxy keyed by its name's 16-bit hash.
 namespace {
-    inline s32 writeU16(void* pData, u16 value) {
-        MR::storeSaveU16(pData, value);
-        return sizeof(value);
-    }
-
-    s32 sExtraRoom = 0;
+    enum MissionFlag {
+        MissionFlag_PowerStar = 0x1,
+        MissionFlag_Visited = 0x2,
+    };
 
     // An attribute the file's header places inside the record, or one it does not list.
     inline bool isAttributeInRecord(const BinaryDataContentAccessor& rAccessor, const char* pName, u32 size, u8* pRecord, u32 recordSize) {
@@ -162,8 +165,7 @@ ChunkRead GameDataSomeGalaxyStorage::deserialize(const BinaryDataContentAccessor
     return ChunkRead::Ok;
 }
 
-GameDataAllGalaxyStorage::GameDataAllGalaxyStorage() : mHeaderSerializer(nullptr), mNoGalaxy(new GameDataSomeGalaxyStorage()) {
-    mHeaderSerializer = new BinaryDataContentHeaderSerializer(new u8[64], 64);
+GameDataAllGalaxyStorage::GameDataAllGalaxyStorage() : mNoGalaxy(new GameDataSomeGalaxyStorage()) {
     mSomeGalaxyStorages.init(64);
 
     ScenarioDataIter iter = MR::makeBeginScenarioDataIter();
@@ -183,7 +185,6 @@ GameDataAllGalaxyStorage::GameDataAllGalaxyStorage() : mHeaderSerializer(nullptr
         mNames.add(pName, static_cast< u32 >(idx));
         mSaveHashes.add(pName, static_cast< u16 >(MR::getHashCode(pName)), static_cast< u32 >(idx));
     }
-    initHeaderSerializer();
 }
 
 bool GameDataAllGalaxyStorage::isExistAccessor(const char* pGalaxyName, int scenarioNum) const {
@@ -286,28 +287,6 @@ void GameDataAllGalaxyStorage::initializeData() {
     }
 }
 
-void GameDataAllGalaxyStorage::initHeaderSerializer() {
-    mHeaderSerializer->addAttribute("mGalaxyName", sizeof(u16));
-    mHeaderSerializer->addAttribute("mPowerStarFlag", sizeof(u8));
-    mHeaderSerializer->addAttribute("mFirstPlayFlag", sizeof(u8));
-    mHeaderSerializer->addAttribute("mMaxCoinNum", sizeof(u16) * 8);
-    // The game's save, to the byte, unless a galaxy has more than eight.
-    if (getExtraStars() > 0) {
-        mHeaderSerializer->addAttribute("mStarEx", 2 + 2 * ((getExtraStars() + 7) / 8) + getExtraStars() * sizeof(u16));
-    }
-    mHeaderSerializer->flush();
-}
-
-s32 GameDataAllGalaxyStorage::getExtraStars() const {
-    s32 extra = 0;
-    for (s32 idx = 0; idx < getGalaxyNum(); idx++) {
-        if (mSomeGalaxyStorages[idx]->mSlots - 8 > extra) {
-            extra = mSomeGalaxyStorages[idx]->mSlots - 8;
-        }
-    }
-    return extra;
-}
-
 s32 GameDataAllGalaxyStorage::findIndex(const char* pGalaxyName) const {
     const u32 index = mNames.find(pGalaxyName);
     return index == MR::NameIndex::cNoValue ? -1 : static_cast< s32 >(index);
@@ -318,61 +297,72 @@ s32 GameDataAllGalaxyStorage::findIndex(u16 galaxyNameHash) const {
     return index == MR::NameIndex::cNoValue ? -1 : static_cast< s32 >(index);
 }
 
-void GameDataSomeGalaxyStorage::serialize(const BinaryDataContentAccessor& rAccessor, u8* pData) const {
-    u8* powerStarFlags = (u8*)rAccessor.getPointer("mPowerStarFlag", pData);
-    *powerStarFlags = mPowerStarOwnedFlags[0];
-
-    u8* firstPlayFlags = (u8*)rAccessor.getPointer("mFirstPlayFlag", pData);
-    *firstPlayFlags = mAlreadyVisitedFlags[0];
-
-    u8* maxCoinNums = (u8*)rAccessor.getPointer("mMaxCoinNum", pData);
-    for (s32 idx = 0; idx < 8; idx++) {
-        MR::storeSaveU16(maxCoinNums + idx * sizeof(u16), mMaxCoinNum[idx]);
-    }
-
-    u8* more = (u8*)rAccessor.getPointer("mStarEx", pData);
-    if (more != nullptr) {
-        // Every record has the same room: for the galaxy with the most.
-        const s32 room = sExtraRoom;
-        const s32 bytes = (room + 7) / 8;
-        MR::storeSaveU16(more, room);
-        for (s32 idx = 0; idx < 2 * bytes; idx++) {
-            more[2 + idx] = 0;
-        }
-        for (s32 idx = 0; idx < room; idx++) {
-            const s32 scenarioNo = idx + 8;
-            const bool inRoom = scenarioNo < mSlots;
-            if (inRoom && hasPowerStar(scenarioNo)) {
-                more[2 + (idx >> 3)] |= (1 << (idx & 7));
-            }
-            if (inRoom && isAlreadyVisited(scenarioNo)) {
-                more[2 + bytes + (idx >> 3)] |= (1 << (idx & 7));
-            }
-            MR::storeSaveU16(more + 2 + 2 * bytes + idx * sizeof(u16), inRoom ? mMaxCoinNum[scenarioNo] : 0);
-        }
+void GameDataSomeGalaxyStorage::writeRecord(SaveWriter& rWriter) const {
+    rWriter.writeU32(static_cast< u32 >(mSlots));
+    for (s32 scenarioNo = 0; scenarioNo < mSlots; scenarioNo++) {
+        rWriter.writeU8((hasPowerStar(scenarioNo) ? MissionFlag_PowerStar : 0) | (isAlreadyVisited(scenarioNo) ? MissionFlag_Visited : 0));
+        rWriter.writeU32(mMaxCoinNum[scenarioNo]);
     }
 }
 
-s32 GameDataAllGalaxyStorage::serialize(u8* pData, u32 /*dataSize*/) const {
-
-    const char* name;
-    s32 writeOffset = 0;
-    writeOffset += ::writeU16(pData + writeOffset, getGalaxyNum());
-    name = reinterpret_cast< const char* >(getSerializer()->getBuffer());
-    MR::copyMemory(pData + writeOffset, name, getSerializer()->getHeaderSize());
-    writeOffset += getSerializer()->getHeaderSize();
-
-    BinaryDataContentAccessor accessor(static_cast< u8* >(getSerializer()->getBuffer()));
-    sExtraRoom = getExtraStars();
-    for (s32 idx = 0; idx < getGalaxyNum(); idx++) {
-        GameDataSomeGalaxyStorage* storage = mSomeGalaxyStorages[idx];
-        name = "mGalaxyName";
-        u8* record = pData + writeOffset;
-        void* writePtr = accessor.getPointer(name, record);
-        ::writeU16(writePtr, MR::getHashCode(storage->mGalaxyName));
-        storage->serialize(accessor, record);
-        writeOffset += getSerializer()->getDataSize();
+// Missions past this galaxy's room (a mod's that has fewer now) are skipped.
+ChunkRead GameDataSomeGalaxyStorage::readRecord(SaveReader& rReader) {
+    const u32 missions = rReader.readU32();
+    if (missions > static_cast< u32 >(rReader.getAvailable()) / 5) {
+        return ChunkRead::Damaged;
     }
+    for (u32 idx = 0; idx < missions; idx++) {
+        const u8 flags = rReader.readU8();
+        const u32 coins = rReader.readU32();
+        if ((flags & ~(MissionFlag_PowerStar | MissionFlag_Visited)) != 0 || coins > 0xFFFF) {
+            return ChunkRead::Damaged;
+        }
+        const s32 scenarioNo = static_cast< s32 >(idx);
+        if (!hasSlot(scenarioNo)) {
+            continue;
+        }
+        if ((flags & MissionFlag_PowerStar) != 0) {
+            mPowerStarOwnedFlags[scenarioNo >> 3] |= (1 << (scenarioNo & 7));
+        }
+        if ((flags & MissionFlag_Visited) != 0) {
+            mAlreadyVisitedFlags[scenarioNo >> 3] |= (1 << (scenarioNo & 7));
+        }
+        mMaxCoinNum[scenarioNo] = static_cast< u16 >(coins);
+    }
+    return ChunkRead::Ok;
+}
 
-    return writeOffset;
+const char* GameDataAllGalaxyStorage::getRecordName() const {
+    return "galaxies";
+}
+
+void GameDataAllGalaxyStorage::writeRecord(SaveWriter& rWriter) const {
+    rWriter.writeU32(static_cast< u32 >(getGalaxyNum()));
+    for (s32 idx = 0; idx < getGalaxyNum(); idx++) {
+        const GameDataSomeGalaxyStorage* const pStorage = mSomeGalaxyStorages[idx];
+        rWriter.writeName(pStorage->mGalaxyName);
+        pStorage->writeRecord(rWriter);
+    }
+}
+
+// A galaxy this game does not have (a removed mod's) is skipped.
+ChunkRead GameDataAllGalaxyStorage::readRecord(SaveReader& rReader) {
+    bool isUnknown = false;
+    const u32 count = rReader.readU32();
+    for (u32 idx = 0; idx < count && !rReader.isOver(); idx++) {
+        const char* const pName = rReader.readName();
+        if (pName == nullptr) {
+            return ChunkRead::Damaged;
+        }
+        const s32 galaxyIndex = findIndex(pName);
+        if (galaxyIndex < 0) {
+            isUnknown = true;
+        }
+        // An unknown galaxy's missions are read past by the storage that keeps none.
+        GameDataSomeGalaxyStorage* const pStorage = galaxyIndex >= 0 ? mSomeGalaxyStorages[galaxyIndex] : mNoGalaxy;
+        if (pStorage->readRecord(rReader) == ChunkRead::Damaged) {
+            return ChunkRead::Damaged;
+        }
+    }
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
 }

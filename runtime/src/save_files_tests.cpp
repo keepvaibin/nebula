@@ -132,27 +132,44 @@ int main() {
         for (std::size_t i = 8; i < bytes.size(); i++) bytes[i] = fill;
         return bytes;
     };
-    const auto newer = header(5, 0x55);
-    const auto ours = header(4, 0x44);
+    const auto newer = header(6, 0x66);
+    const auto ours = header(5, 0x55);
+    const auto older = header(4, 0x44);
     const fs::path newerFolder = root / "newer";
     passed &= expect(write(newerFolder, "Nebula.sav", newer.data(), 32) == kDone, "a newer build's save is on the drive");
     for (int i = 0; i < 3; i++) {
         passed &= expect(write(newerFolder, "Nebula.sav", ours.data(), 32) == kDone, "this build saves three times");
     }
-    passed &= expect(read(newerFolder, "Nebula.sav.v5", buffer.data(), kBufferSize, &length) == kDone && length == 32 &&
+    passed &= expect(read(newerFolder, "Nebula.sav.v6", buffer.data(), kBufferSize, &length) == kDone && length == 32 &&
                          std::memcmp(buffer.data(), newer.data(), 32) == 0,
-                     "the newer save is kept whole as Nebula.sav.v5");
+                     "the newer save is kept whole as Nebula.sav.v6");
     passed &= expect(read(newerFolder, "Nebula.sav.2", buffer.data(), kBufferSize, &length) == kDone &&
                          std::memcmp(buffer.data(), ours.data(), 32) == 0,
                      "the backups rotate as before");
+
+    // An older format the game converted (G8.1b: Nebula.sav version 4, its files in the console's chunk layout): kept as
+    // Nebula.sav.v4 at the game's first write over it, and kept as it was through every later write.
+    const fs::path olderFolder = root / "older";
+    passed &= expect(write(olderFolder, "Nebula.sav", older.data(), 32) == kDone, "a version 4 save is on the drive");
+    for (int i = 0; i < 3; i++) {
+        passed &= expect(write(olderFolder, "Nebula.sav", ours.data(), 32) == kDone, "the converted save is written three times");
+    }
+    passed &= expect(read(olderFolder, "Nebula.sav.v4", buffer.data(), kBufferSize, &length) == kDone && length == 32 &&
+                         std::memcmp(buffer.data(), older.data(), 32) == 0,
+                     "the version 4 save is kept whole as Nebula.sav.v4");
+    passed &= expect(read(olderFolder, "Nebula.sav", buffer.data(), kBufferSize, &length) == kDone && length == 32 &&
+                         std::memcmp(buffer.data(), ours.data(), 32) == 0,
+                     "Nebula.sav is the converted save");
+
+    // The same format, and another tag, are written over with nothing kept aside.
     const fs::path sameFolder = root / "same";
     passed &= expect(write(sameFolder, "Nebula.sav", ours.data(), 32) == kDone &&
-                         write(sameFolder, "Nebula.sav", newer.data(), 32) == kDone &&
+                         write(sameFolder, "Nebula.sav", ours.data(), 32) == kDone &&
                          write(sameFolder, "GameData.bin", newer.data(), 32) == kDone &&
                          write(sameFolder, "GameData.bin", save.data(), 32) == kDone,
-                     "an older format, and another tag, are written over");
-    passed &= expect(!fs::exists(sameFolder / "Nebula.sav.v4") && !fs::exists(sameFolder / "GameData.bin.v5"),
-                     "only a newer format of the same tag is kept aside");
+                     "the same format, and another tag, are written over");
+    passed &= expect(!fs::exists(sameFolder / "Nebula.sav.v5") && !fs::exists(sameFolder / "GameData.bin.v6"),
+                     "only another format of the same tag is kept aside");
 
     // A save request's wait sleeps (P-080: the game's thread spun a whole core while a slow save was written). The waiter
     // is given the wait to itself for 800 ms of wall time, long enough for a spinning wait to show in its CPU time. The

@@ -38,7 +38,7 @@ GameDataHolder::GameDataHolder(const UserFile* pUserFile)
     mChunkHolder->addChunk(mSpinDriverPathStorage);
     mChunkHolder->addChunk(mEventValueChecker);
     mChunkHolder->addChunk(mAllGalaxyStorage);
-    // Last: a file of a build without it reads as before, and its signature is skipped there.
+    // Last: an old file of a build without it reads as before.
     mLumaChunk = new LumaSaveChunk(this);
     mChunkHolder->addChunk(mLumaChunk);
 
@@ -312,11 +312,19 @@ u32 GameDataHolder::makeFileBinary(u8* pData, u32 capacity) {
 bool GameDataHolder::loadFromFileBinary(SaveFileId file, const u8* pData, u32 dataSize) {
     mIsMario = file.mKind == SaveFileId::Kind_Mario;
     mUser = file.mUser;
-    // A file without the chunk (saved before mods had values) must not keep the last file's.
-    mLumaChunk->initializeData();
     return mChunkHolder->loadFromFileBinary(pData, dataSize);
 }
 
+bool GameDataHolder::loadFromChunkBinary(SaveFileId file, const u8* pData, u32 dataSize) {
+    mIsMario = file.mKind == SaveFileId::Kind_Mario;
+    mUser = file.mUser;
+    // A file without the chunk (saved before mods had values) must not keep the last file's.
+    mLumaChunk->initializeData();
+    return mChunkHolder->loadFromChunkBinary(pData, dataSize);
+}
+
 u32 GameDataHolder::getLumaChunkRoom() const {
-    return BinaryDataChunk::cDataOffset + mLumaChunk->getDataSize();
+    // The record's head: its name's length, the name and its zero, its version and its size.
+    const u32 cHead = 4 + sizeof("luma") + 4 + 4;
+    return cHead + mLumaChunk->getDataSize();
 }

@@ -137,7 +137,7 @@ namespace luma {
                     reportLimit(pMod, pWhere, LumaSaveChunk::cModMost);
                     return LUMA_E_LIMIT;
                 case LumaSaveChunk::Result_ChunkFull:
-                    reportLimit(pMod, pWhere, LumaSaveChunk::cChunkMost + BinaryDataChunk::cDataOffset);
+                    reportLimit(pMod, pWhere, LumaSaveChunk::cFileMost);
                     return LUMA_E_LIMIT;
                 default:
                     return LUMA_E_MEMORY;
@@ -746,12 +746,12 @@ namespace luma {
             }
             KeptRow* pRows = nullptr;
             u32 count = 0;
-            u32 at = 0;
-            u32 chunkSize = 0;
-            if (LumaSaveChunk::findInFile(pFile, size, &at, &chunkSize)) {
+            u32 sizeAt = 0;
+            u32 dataAt = 0;
+            u32 dataSize = 0;
+            if (LumaSaveChunk::findInFile(pFile, size, &sizeAt, &dataAt, &dataSize)) {
                 LumaSaveChunk values(nullptr);
-                if (values.parse(pFile + at + BinaryDataChunk::cDataOffset, chunkSize - BinaryDataChunk::cDataOffset) ==
-                    LumaSaveChunk::Result_Ok) {
+                if (values.parse(pFile + dataAt, dataSize) == LumaSaveChunk::Result_Ok) {
                     // A row per mod with values, and per value another mod keeps for a mod ("<id>/" keys): the
                     // REMOVED MODS line lists a mod whose only data is what a library keeps for it, and luma_save_kept
                     // adds its rows up by id.
