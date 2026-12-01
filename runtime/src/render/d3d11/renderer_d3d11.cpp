@@ -58,8 +58,7 @@ void RendererD3D11::report_upload_counts(std::uint64_t walks) {
     const double w = static_cast<double>(std::max<std::uint64_t>(walks, 1u));
     std::fprintf(stderr,
                  "[d3d11-uploads] a walk: upload-calls=%.1f watch-calls=%.1f pages=%.1f copies=%.1f copy-bytes=%.0f "
-                 "late-buffers=%llu
-",
+                 "late-buffers=%llu\n",
                  static_cast<double>(u.calls) / w, static_cast<double>(u.watch_calls) / w, static_cast<double>(u.pages) / w,
                  static_cast<double>(u.copies) / w, static_cast<double>(u.copy_bytes) / w,
                  static_cast<unsigned long long>(u.late_buffers));
