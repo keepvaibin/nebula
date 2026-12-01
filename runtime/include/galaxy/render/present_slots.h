@@ -150,7 +150,7 @@ private:
     static constexpr unsigned kSpellLate = 3u;
     void to_play_target() noexcept;
     bool depth_set_ = false;       // depth_ns_ holds a depth (`initial` at the first call)
-    std::int64_t initial_ns_ = 0;  // that `initial`: play's depth before play told a need
+    std::int64_t initial_ns_ = 0;  // the latest call's `initial`: play's depth before play told a need
     std::int64_t depth_ns_ = 0;    // the depth wanted, in whole units (vsyncs or present periods)
     std::int64_t unit_ = 0;        // the unit of the latest depth()
     std::int64_t most_ = 0;        // the most of the latest depth() (0: none yet)
