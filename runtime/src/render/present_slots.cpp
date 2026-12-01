@@ -9,22 +9,32 @@
 
 namespace galaxy::render {
 
+namespace {
+
+// A time held in the units of an earlier call, in whole `unit`s of this one. The unit is a refresh period read again at each
+// call, a few ticks apart from one call to the next (Direct3D's compositor gives 41667 and 41668 ticks at 240 Hz; Vulkan's
+// present timing 4166.6 to 4169.0 us): within a 32nd of a unit above a whole number it is that number. Rounded up it rose a
+// unit each time the period read a tick shorter, with no picture late (R-009: the Direct3D lead went up a refresh every few
+// seconds; R-010: Vulkan's lead a refresh up from a load's end).
+std::int64_t whole_units(std::int64_t ns, std::int64_t unit) noexcept {
+    const std::int64_t whole = ns / unit;
+    return (whole + (ns - whole * unit > unit / 32 ? 1 : 0)) * unit;
+}
+
+}  // namespace
+
 std::int64_t PresentDepth::depth(std::int64_t initial, std::int64_t least, std::int64_t most,
                                  std::int64_t unit) noexcept {
     unit = std::max<std::int64_t>(1, unit);
     if (!depth_set_) {
         depth_set_ = true;
         depth_ns_ = initial;
-        initial_ns_ = initial;
     }
+    // Play's depth before any window of play told a need: the latest call's `initial`, in this call's unit (R-010).
+    initial_ns_ = initial;
     least = (least + unit - 1) / unit * unit;
     depth_ns_ = std::clamp(depth_ns_, least, std::max(least, most));
-    // The depth held is a whole number of the units of an earlier call, and the unit is a refresh period read again at
-    // each call, a few ticks apart from one call to the next (Direct3D's compositor gives 41667 and 41668 ticks at 240
-    // Hz): within a 32nd of a unit above a whole number it is that number. Rounded up it rose a unit each time the period
-    // read a tick shorter, with no picture late (R-009: the Direct3D lead went up a refresh every few seconds).
-    const std::int64_t whole = depth_ns_ / unit;
-    const std::int64_t depth = std::max(least, (whole + (depth_ns_ - whole * unit > unit / 32 ? 1 : 0)) * unit);
+    const std::int64_t depth = std::max(least, whole_units(depth_ns_, unit));
     depth_ns_ = depth;
     unit_ = unit;
     most_ = std::max(least, most);
@@ -234,8 +244,11 @@ void PresentDepth::to_play_target() noexcept {
     }
     const std::int64_t wanted = target();
     const std::int64_t unit = unit_ > 0 ? unit_ : step_ns_;
-    // No window of play told a need yet (the boot's load comes first): play's depth before any, the first depth().
-    const std::int64_t to = wanted > 0 ? wanted : unit > 0 ? (initial_ns_ + unit - 1) / unit * unit : initial_ns_;
+    // No window of play told a need yet (the boot's load comes first): play's depth before any, the latest depth()'s
+    // `initial` in whole units. R-010: the first call's, rounded up in a unit read 500 ns shorter at the load's end (4167300
+    // in 4166800 ns), was two refreshes where it was one: Vulkan's lead rose a refresh at the boot load's end and came down
+    // in play about 25 s later, a 4.17 ms jump.
+    const std::int64_t to = wanted > 0 ? wanted : unit > 0 ? whole_units(initial_ns_, unit) : initial_ns_;
     depth_ns_ = most_ > 0 ? std::min(to, most_) : to;
     late_windows_ = 0u;
     play_windows_ = 0u;

@@ -364,6 +364,42 @@ void check_moments() {
     if (const unsigned steps = untold.take_steps_in_play(); steps != 0u) fail("not told: no step in play", steps * vsync, 0);
 }
 
+// R-010: a load's end with no window of play yet is at play's depth before any need, in whole units of the period read then.
+// Main's Vulkan run on the PC (R3.2a's landing, 240 Hz, a queue of one: `initial` the least, one refresh): the first call read
+// the refresh as 4167.3 us, the boot load's end as 4166.8 us; the first call's `initial` rounded up in the shorter unit was two
+// refreshes. The lead rose a refresh at the load's end (covered=0), carried into play, and came down there about 25 s later
+// (the clean windows' step), a 4.17 ms jump. Here: the boot and the title in play (a stage load's quiet: no need counted), the
+// galaxy's load with late windows asking two refreshes (the load's target), the period read 500 ns shorter by then; the load's
+// end is at one refresh, and play's clean windows hold it, no step.
+void check_load_end_play_depth() {
+    const std::int64_t vsync = 4'166'667;
+    const auto refreshes = [vsync](std::int64_t ns) { return static_cast<long long>((ns + vsync / 2) / vsync); };
+    std::int64_t t = 1'000'000'000;
+    PresentDepth depth;
+    // Presents a refresh apart; the depth asked as the display model does with a queue of one: `initial` and the least one
+    // unit (the period read as `unit`), the most two.
+    const auto run = [&](std::int64_t ns, std::int64_t need, std::int64_t late, std::int64_t unit, bool move, bool load) {
+        for (const std::int64_t end = t + ns; t < end; t += vsync) {
+            depth.allow(move, load);
+            depth.observe(t, t + late, t + late, need, vsync, vsync / 2);
+            (void)depth.depth(unit, unit, 2 * unit, unit);
+        }
+        return depth.depth(unit, unit, 2 * unit, unit);
+    };
+    depth.quiet(t);  // a stage load: the boot and the title in play, no need counted
+    run(1'500'000'000, 2'900'000, 0, 4'167'300, false, false);
+    depth.quiet(t);
+    const std::int64_t loaded = run(3'500'000'000, 3 * vsync / 2, vsync, 4'166'800, true, true);  // the load's late windows
+    const std::int64_t ended = run(vsync, 2'900'000, 0, 4'166'800, false, false);
+    const std::int64_t played = run(10'000'000'000, 2'900'000, 0, 4'166'800, false, false);
+    const unsigned steps = depth.take_steps_in_play();
+    if (refreshes(loaded) != 2 || refreshes(ended) != 1 || refreshes(played) != 1 || steps != 0u) {
+        std::printf("FAIL: a load's end takes play's depth: in the load %lld refreshes (2 wanted), at its end %lld (1), after 10 s of "
+                    "play %lld (1), %u steps in play (0)\n", refreshes(loaded), refreshes(ended), refreshes(played), steps);
+        ++failures;
+    }
+}
+
 // G10.14, lever 1: the tight figure is the GPU's time against the room the depth leaves it. At 60 Hz and two refreshes, a
 // need of 30 ms of which 8 ms is the GPU's is not tight (8 of 11.3 ms), though it is 0.9 of the depth (tight against the
 // whole depth, --diagnostics tight-whole); 11 ms of GPU in a need of 33 is (11 of 11.3).
@@ -676,6 +712,7 @@ int main() {
     check_swap_queues();
     check_windows_by_time();
     check_moments();
+    check_load_end_play_depth();
     check_tight_gpu_room();
     check_need_of();
     check_ready_tight();
