@@ -2,6 +2,7 @@
 // text the same on every ask, and the time an ask takes per page (P-088: the view made its page twice and the CONTROLS
 // rows about twice per row). Each page's rows are printed as one hash, so two builds' outputs show whether they made the
 // same rows.
+#include "galaxy/render/renderer_check.h"
 #include "galaxy/render_api.h"
 #include "galaxy/ui/settings_threads.h"
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <thread>
 
 namespace {
 std::uint64_t hash_rows(const galaxy::render::NativeSettingsView& view) {
@@ -35,6 +37,11 @@ int main() {
     if (!first.open || first.pages.empty()) {
         std::fprintf(stderr, "native_settings_view: the menu did not open\n");
         return 1;
+    }
+    // The SYSTEM page shows the renderer check, which runs on a worker from the menu's opening and changes the page's rows
+    // when it ends: its end (or its own limit) waited for, so every ask sees one state.
+    for (int waited = 0; waited < 6000 && !galaxy::render::renderer_check().done; waited++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     bool ok = true;
