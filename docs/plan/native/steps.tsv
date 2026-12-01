@@ -66,10 +66,10 @@ order	step	package	title	package_needs	card_file	state	commit
 65	R3.2d	R3	The engine; group "plain unlit"; P-173	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
 66	R3.3	R3	Group "plain lit"	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
 67	R3.4	R3	Group "alpha-tested"	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
-68	R3.5	R3	Group "blended"	R2,S0.3	04-NATIVE-LANE-R.md	open	
-69	R3.6	R3	Group "water and indirect"	R2,S0.3	04-NATIVE-LANE-R.md	open	
-70	R3.7	R3	Group "billboard materials"	R2,S0.3	04-NATIVE-LANE-R.md	open	
-71	R3.8	R3	The replacing passes (P-309)	R2,S0.3	04-NATIVE-LANE-R.md	open	
+68	R3.5	R3	Group "blended"	R2,S0.3	04-NATIVE-LANE-R.md	landed	09f052b48
+69	R3.6	R3	Group "water and indirect"	R2,S0.3	04-NATIVE-LANE-R.md	landed	09f052b48
+70	R3.7	R3	Group "billboard materials"	R2,S0.3	04-NATIVE-LANE-R.md	landed	09f052b48
+71	R3.8	R3	The replacing passes (P-309)	R2,S0.3	04-NATIVE-LANE-R.md	landed	09f052b48
 72	R3.9	R3	Shader forms: the cooked programs (P-303, P-304)	R2,S0.3	04-NATIVE-LANE-R.md	open	
 73	R3.10	R3	Shader forms: the 19 hand-written programs (P-299)	R2,S0.3	04-NATIVE-LANE-R.md	open	
 74	R3.11	R3	Sources take the clips' floats as given	R2,S0.3	04-NATIVE-LANE-R.md	open	
