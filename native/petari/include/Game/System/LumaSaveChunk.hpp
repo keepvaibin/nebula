@@ -41,7 +41,7 @@ public:
     // Never past `size`: when the data does not fit, 0 and one Error Save.ChunkTooBig (the file saved without mods'
     // data, never corrupted).
     virtual s32 serialize(u8* pData, u32 size) const;
-    // A chunk that does not parse whole is dropped and one Error Save.ChunkBroken said; 0 either way, so the file's
+    // A chunk that does not parse whole is dropped and one Error Save.ChunkBroken said; Ok either way, so the file's
     // game data loads as it is (item 3).
     virtual ChunkRead deserialize(const u8* pData, u32 size);
     virtual void initializeData();
