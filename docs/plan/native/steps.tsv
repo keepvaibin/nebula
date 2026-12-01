@@ -102,9 +102,9 @@ order	step	package	title	package_needs	card_file	state	commit
 101	R6.5	R6	The game half, replay identical: an actor tests its own area first (P-152); a shadow keeps its drop (P-140)	R5	04-NATIVE-LANE-R.md	open	
 102	R6.6	R6	P-190: the normal map final at the cook, found once at load, lit per pixel from the light table	R5	04-NATIVE-LANE-R.md	open	
 103	R6.7	R6	The last landing: the numbered places and `MaterialAmbient` are deleted	R5	04-NATIVE-LANE-R.md	open	
-104	G3.1	G3	The pool and the fork-and-join call; the run lists made safe	S0.2,R6	05-NATIVE-LANE-G.md	open	
-105	G3.2	G3	Visibility's judge	S0.2,R6	05-NATIVE-LANE-G.md	open	
-106	G3.3	G3	Collision queries with caller buffers; shadows on workers	S0.2,R6	05-NATIVE-LANE-G.md	open	
+104	G3.1	G3	The pool and the fork-and-join call; the run lists made safe	S0.2,R6	05-NATIVE-LANE-G.md	landed	24d6384a4
+105	G3.2	G3	Visibility's judge	S0.2,R6	05-NATIVE-LANE-G.md	landed	24d6384a4
+106	G3.3	G3	Collision queries with caller buffers; shadows on workers	S0.2,R6	05-NATIVE-LANE-G.md	landed	24d6384a4
 107	G3.4	G3	Animation without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	open	
 108	G3.5	G3	Particles without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	open	
 109	G3.6	G3	The frame list's recorders	S0.2,R6	05-NATIVE-LANE-G.md	open	
