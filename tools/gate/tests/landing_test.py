@@ -84,6 +84,9 @@ class FakeChecker:
         if planted["faults"]:
             verdict = "fail"
             lines = ["KIND fail tour/d3d12 001-stage-1 :: " + planted["faults"][0].read_text(encoding="utf-8").strip()]
+        elif w.env_once:
+            verdict = "not-judged"
+            lines = ["KIND env pace/pc - :: " + w.env_once.pop(0)]
         elif planted["tool"] or planted["env"]:
             kind = "tool" if planted["tool"] else "env"
             verdict = "not-judged"
@@ -108,6 +111,7 @@ class World:
         self.t = pathlib.Path(tmp)
         self.github_red = False
         self.main_moves = False
+        self.env_once = []        # a line for each run to come that the machine refuses, whatever the tree holds
         self.origin = self.t / "origin.git"
         self.src = self.t / "src"
         self.tree = self.t / "landing"
@@ -324,6 +328,96 @@ class Cases(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertTrue(any("not the change's" in l for l in out), out)
         self.assertEqual(w.faults[0][2], "ENV")
+
+    # --- the one automatic retry of a refusal that is the machine's (mend M-053) -------------------------------------------
+
+    def test_a_machine_refusal_is_played_once_more_on_the_same_tree(self):
+        w = self.w
+        w.env_once = ["the machine was not quiet"]
+        w.branch("feat/a", {"docs/a.md": "a"})
+        code, out, _ = land(w, ["feat/a"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(w.checker.calls), 2, "the run and its one retry")
+        self.assertEqual(w.checker.calls[0]["tip"], w.checker.calls[1]["tip"], "the identical tree")
+        self.assertEqual(w.main_sha(), w.checker.calls[0]["tip"])
+        self.assertTrue(any("the one automatic retry" in l for l in out), out)
+        self.assertEqual([f[2] for f in w.faults], ["ENV"], "the first refusal is on the fault record")
+
+    def test_a_second_machine_refusal_stands(self):
+        w = self.w
+        w.branch("feat/a", {"docs/a.md": "a", "ENV": "the tablet does not answer\n"})
+        before = w.main_sha()
+        code, out, _ = land(w, ["feat/a"])
+        self.assertEqual((code, len(w.checker.calls)), (2, 2), out)
+        self.assertEqual(w.main_sha(), before)
+        row = w.rows()["feat/a"]
+        self.assertEqual(row["state"], "waiting")
+        self.assertTrue(row["note"].startswith("not judged: " + landing.RETRIED_MARK), row["note"])
+        # a runner that takes the row up again as it is (land --queue, another caller's own run) plays it once, with no new retry
+        self.assertEqual(w.landing().run_only_queue(), 2)
+        self.assertEqual(len(w.checker.calls), 3, "no second automatic retry for the marked row")
+
+    def test_a_refusal_of_the_tree_or_of_nobody_is_never_retried(self):
+        w = self.w
+        w.branch("feat/fault", {"docs/f.md": "x", "FAULT": "boom\n"})
+        self.assertEqual(land(w, ["feat/fault"])[0], 1)
+        self.assertEqual(len(w.checker.calls), 1, "the tree's refusal")
+        w.branch("feat/tool", {"docs/t.md": "x", "TOOL": "the runner raised\n"})
+        self.assertEqual(land(w, ["feat/tool"])[0], 2)
+        self.assertEqual(len(w.checker.calls), 2, "a tool fault is not the machine's")
+
+        def result(verdict="not-judged", lines=(), failures_=None, moved=""):
+            return landing.Result(verdict, list(lines), landing.failures_of_lines(lines) if failures_ is None else failures_, "", moved)
+        env, tool = "KIND env pace/pc - :: busy", "KIND tool x - :: raised"
+        self.assertTrue(landing.machine_refusal(result(lines=[env])))
+        for refused in (result(lines=[env, tool]), result(lines=[env, "KIND fail t a :: boom"]), result(lines=[]),
+                        result(lines=["KIND env tablet/prepare - :: away [owed]"]), result("fail", [env]),
+                        result("pass", [env]), result(lines=[env], failures_=[("landing/tree", "tool", "broke")]),
+                        result(lines=[], failures_=[("gate.py", "env", "no line of a run")])):
+            self.assertEqual(landing.machine_refusal(refused), [], (refused.verdict, refused.lines, refused.failures))
+
+    def test_no_retry_when_the_landing_tree_is_not_as_it_was(self):
+        w = self.w
+
+        class Dirtying(FakeChecker):
+            def run(self, tree, tip, names, groups_text, also=""):
+                found = super().run(tree, tip, names, groups_text, also)
+                (pathlib.Path(tree) / "shared.txt").write_text("changed by the run\n", encoding="utf-8")
+                return found
+        checker = Dirtying(w)
+        w.env_once = ["the drive is full"]
+        w.branch("feat/a", {"docs/a.md": "a"})
+        code, out, _ = land(w, ["feat/a"], checker=checker)
+        self.assertEqual((code, len(checker.calls)), (2, 1), out)
+        self.assertTrue(any("no automatic retry" in l for l in out), out)
+
+    # --- a refused branch never shares a run (mend M-053) ------------------------------------------------------------------
+
+    def test_a_refused_branch_runs_alone_after_the_ready_ones(self):
+        w = self.w
+        names = []
+        for n in "abc":
+            files = {"docs/%s.md" % n: n}
+            if n == "a":
+                files["FAULT"] = "boom in a\n"
+            w.branch("feat/" + n, files)
+            names.append("feat/" + n)
+        failures.Store(w.store_path).record("feat/a", [("tour/d3d12", "FAIL", "boom in a")])
+        code, out, _ = land(w, names)
+        self.assertEqual(code, 1, out)
+        self.assertEqual([c["names"] for c in w.checker.calls], [["feat/b", "feat/c"], ["feat/a"]],
+                         "the ready ones in one run first, the refused one alone: no halving, no run that holds it with another")
+        self.assertEqual([w.rows()[n]["state"] for n in names], ["failed", "landed", "landed"])
+
+    def test_two_refused_branches_run_one_at_a_time(self):
+        w = self.w
+        for n in "ab":
+            w.branch("feat/" + n, {"docs/%s.md" % n: n})
+            failures.Store(w.store_path).record("feat/" + n, [("x", "FAIL", "boom")])
+        code, out, _ = land(w, ["feat/a", "feat/b"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual([c["names"] for c in w.checker.calls], [["feat/a"], ["feat/b"]])
+        self.assertEqual(failures.Store(w.store_path).count("feat/a"), 0, "landed: it may share a run again")
 
     def test_advisory_github_line_is_no_failure(self):
         """An advisory GitHub job that ended red twice is told in one line (tools/gate/github_rule.py): it is no failure of the
