@@ -27,6 +27,15 @@ waits until its branches reach an end state. The runner:
      landed. VERDICT not-judged (a tool or the machine, not the change): nothing lands, every branch goes back to `waiting`,
      the run ends and the tool or machine lines are printed.
 
+A refusal the run itself attributes to the machine (mend M-053): the verdict is not-judged, it has KIND lines that count and
+every one of them is of the kind `env`. Such a run is played once more at once, on the identical tree (the landing tree still
+holds the very commit, with no change to a tracked file), where the identical-tree rule keeps what it keeps (reuse.py). Only
+one: a second refusal stands, also for the caller that runs the branches once itself (the queue's note carries the mark).
+Never after a fail or a worse, a tool fault, or a run with no line that attributes it.
+
+A refused branch never shares a run (mend M-053): a branch whose failure is stored (the same failure three times' store,
+cleared when it lands) is taken out of the others' batch and run alone, after them.
+
 A caller whose branches another caller's runner took into its run and left not judged (that run judged nothing, or the runner
 broke) has not had a run of its own: it runs them once itself, as the runner, before it ends (mend M-006). Not judged by its
 own run, it ends not judged, as before.
@@ -556,6 +565,9 @@ class Result:
         self.long_log = long_log      # the log of the long run this move started ('' when none started)
 
 
+RETRIED_MARK = "(after the one automatic retry)"     # in a queue row's note: the machine refused this branch twice running
+
+
 ADVISORY_END = "advisory, blocks nothing"
 
 
@@ -582,6 +594,19 @@ def failures_of_lines(lines):
             continue
         out.append((check, kind, message.partition(" [")[0] if message.endswith("]") else message))
     return out
+
+
+def machine_refusal(result):
+    """[(check, kind, message)] of the lines of a run that the gate attributes to the machine and not to the tree: nothing was
+    judged (not-judged, main not moved), at least one KIND line counts and every one of them is `env`, and so is every failure
+    the result names. [] for every other run: a fail or a worse is the tree's, a tool fault is neither, and a run with no line
+    cannot be attributed."""
+    if result.verdict != "not-judged" or result.moved:
+        return []
+    found = failures_of_lines(result.lines)
+    if not found or any(kind != "env" for _, kind, _ in found) or any(str(kind).lower() != "env" for _, kind, _ in result.failures):
+        return []
+    return found
 
 
 class Outcome:
@@ -611,6 +636,7 @@ class Landing:
         self.main_ref, self.table = main_ref, table
         self.runs = 0
         self.last = {}        # branch -> its Result of this process (the run that decided it)
+        self.had_retry = set()    # branches whose one automatic retry (the machine's refusal) is used
 
     # --- the caller ---------------------------------------------------------------------------------------------------
 
@@ -753,6 +779,7 @@ class Landing:
             if not rows:
                 return
             names = [r["branch"] for r in rows]
+            self.had_retry.update(r["branch"] for r in rows if RETRIED_MARK in r["note"])
             if hasattr(self, "ran"):
                 self.ran += [n for n in names if n not in self.ran]
             agents = {r["branch"]: r["agent"] for r in rows}
@@ -760,14 +787,40 @@ class Landing:
             self.agents.update(agents)
             self.alsos = getattr(self, "alsos", {})
             self.alsos.update({r["branch"]: r.get("also", "") for r in rows})
-            try:
-                stop = self.batch(names)
-            except Exception as error:  # noqa: BLE001 - a runner that breaks has judged nothing: the branches wait again
-                self.queue.requeue(set(names), "the runner broke: %s: %s" % (type(error).__name__, error))
-                stop = True
-            self.close_superseded()      # a batch that landed leaves no earlier row of its steps waiting
-            if stop:
-                skip.update(names)
+            for group in self.groups(names):
+                try:
+                    stop = self.batch(group)
+                except Exception as error:  # noqa: BLE001 - a runner that breaks has judged nothing: the branches wait again
+                    self.queue.requeue(set(group), "the runner broke: %s: %s" % (type(error).__name__, error))
+                    stop = True
+                self.close_superseded()      # a batch that landed leaves no earlier row of its steps waiting
+                if stop:
+                    skip.update(group)
+
+    def groups(self, names):
+        """The branches claimed, as the runs they make: those with no stored failure together, first; then each branch that was
+        refused and has not landed since, alone (it never takes another down with it, and never holds up what is ready). A
+        branch that needs one of the refused ones follows it by itself and is held when that one does not land."""
+        if len(names) < 2:
+            return [names]
+        refused = [n for n in names if self.store.count(store_key(n)) > 0]
+        if not refused:
+            return [names]
+        fresh = [n for n in names if n not in refused]
+        tree = self.tree if (self.tree / ".git").exists() else self.source
+        needs = {}
+        for n in fresh:
+            sha = resolve_branch(self.repo, tree, n) if tree is not None else ""
+            needs[n] = batch_words(self.repo, tree, n, sha)[1] if sha else []
+        held = set(refused)
+        for n in needs_first(fresh, needs):
+            if set(needs[n]) & held:
+                held.add(n)
+        together = [n for n in fresh if n not in held]
+        alone = [[n] for n in names if n in held]
+        self.say("gate.py: %s refused before and not landed since: run alone%s" % (
+            ", ".join(refused), (", after %s" % ", ".join(together)) if together else ""))
+        return ([together] if together else []) + alone
 
     def close_superseded(self):
         for branch, note in self.queue.close_superseded():
@@ -823,13 +876,32 @@ class Landing:
         self.say("gate.py: run %d on %s: %s%s (%s)" % (self.runs, ", ".join(prep.order), plan.text(),
                                                       " and, asked for by name: %s" % also if also else "", prep.tip[:9]) +
                  ("; GitHub first (asked for)" if first else ""))
-        result = self.precheck(tree, prep.tip, plan, list(prep.order)) if self.precheck else None     # the Icarus lane (mend M-024)
-        if result is None:
-            result = self.checker.run(tree, prep.tip, list(prep.order), plan.text(), **({"also": also} if also else {}))
+        def once():
+            found = self.precheck(tree, prep.tip, plan, list(prep.order)) if self.precheck else None     # the Icarus lane (mend M-024)
+            if found is None:
+                found = self.checker.run(tree, prep.tip, list(prep.order), plan.text(), **({"also": also} if also else {}))
+            return found
+
+        result = once()
+        refused_by_machine = machine_refusal(result)
+        if refused_by_machine and not self.had_retry & set(prep.order):
+            if self.identical(tree, prep.tip):
+                self.record_faults(prep.order, result)
+                self.had_retry.update(prep.order)
+                self.runs += 1
+                self.say("gate.py: the machine refused this run, not the tree (%s: %s): run %d is the one automatic retry on the "
+                         "identical tree %s; the passes of that tree are kept as the identical-tree rule allows. A second refusal "
+                         "stands." % (refused_by_machine[0][0], refused_by_machine[0][2], self.runs, prep.tip[:9]))
+                result = once()
+            else:
+                self.say("gate.py: the machine refused this run, and the landing tree no longer holds %s as it was: no automatic "
+                         "retry" % prep.tip[:9])
         for b in prep.order:
             self.last[b] = result
         if result.verdict == "not-judged" or (result.verdict == "pass" and not result.moved and result.why_kind not in ("github", "hook")):
             note = result.why or "; ".join("%s %s: %s" % (k, c, m) for c, k, m in result.failures[:2]) or "a tool or the machine"
+            if self.had_retry & set(prep.order) and machine_refusal(result):
+                note = "%s %s" % (RETRIED_MARK, note)
             self.queue.requeue(set(prep.order), note, result.run_folder)
             self.record_faults(prep.order, result)
             return Outcome("nj", prep.order, result)
@@ -841,6 +913,10 @@ class Landing:
         if result.verdict == "pass":      # a red job of GitHub, or a repository rule at the push: the batch's checks passed, its landing did not
             result.failures = [("pre-push" if result.why_kind == "hook" else "github", "fail", result.why)]
         return Outcome("fail", prep.order, result)
+
+    def identical(self, tree, tip):
+        """Whether the landing tree still holds the commit `tip` as it was: it is its HEAD, and no tracked file differs."""
+        return self.repo.out(tree, "rev-parse", "HEAD") == tip and self.repo.ok(tree, "diff", "--quiet", "HEAD")
 
     def tip_table(self, tree):
         """The scope table of the tree at the tip (a batch that changes the table is run by its own rows), else the tool's."""
