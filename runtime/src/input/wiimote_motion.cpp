@@ -27,6 +27,9 @@ constexpr int kPulseEvery = 15;
 // The camera loses the bar for a moment now and then: reports before the pointer comes on, and after it stays.
 constexpr int kValidBeforeOn = 5;
 constexpr int kInvalidBeforeOff = 10;
+// Frames without any report before the pointer goes off: reports that stopped (flat batteries, out of range) before the
+// link is declared lost. A quarter second at 60 frames a second; Bluetooth's bunched reports leave gaps of 8 at most.
+constexpr int kSilentFramesBeforeOff = 15;
 
 float clamped(float value, float limit) {
     return std::clamp(value, -limit, limit);
@@ -49,6 +52,8 @@ void Motion::reset() {
     in_screen_ = false;
     pointer_passed_ = false;
     have_report_ = false;
+    fresh_reports_ = 0;
+    silent_frames_ = 0;
     valid_samples_ = invalid_samples_ = 0;
 }
 
@@ -70,6 +75,7 @@ void Motion::add(const PlayerInput& report) {
     const std::lock_guard<std::mutex> lock(lock_);
     newest_ = report;
     have_report_ = true;
+    ++fresh_reports_;
 
     if (!report.pointer_on) {
         valid_samples_ = 0;
@@ -159,8 +165,17 @@ PlayerInput Motion::read(MotionFrame& frame) {
     frame.tilt = main_.eased;
     frame.sub_tilt = sub_.eased;
 
-    in_screen_ = pointer_passed_;
-    pointer_passed_ = false;
+    // A frame without a report keeps the pointer as it was, unless reports stopped altogether: then it goes off, and
+    // comes back as after any loss.
+    if (fresh_reports_ > 0) {
+        in_screen_ = pointer_passed_;
+        pointer_passed_ = false;
+        silent_frames_ = 0;
+    } else if (++silent_frames_ > kSilentFramesBeforeOff) {
+        in_screen_ = false;
+        valid_samples_ = 0;
+    }
+    fresh_reports_ = 0;
     PlayerInput out = newest_;
     out.pointer_on = in_screen_;
     out.pointer_x = pointer_x_;
