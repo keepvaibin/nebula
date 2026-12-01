@@ -123,5 +123,5 @@ native_test(native_save_records_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_re
     "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
 target_compile_definitions(native_save_records_tests PRIVATE
     NEBULA_SAVE_V4_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/save-v4/Nebula.sav"
-    NEBULA_CONSOLE_WII_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Wii.GameData.bin"
-    NEBULA_CONSOLE_SWITCH_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Switch.GameData.bin")
+    NEBULA_CONSOLE_WII_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Wii.GameData.sav"
+    NEBULA_CONSOLE_SWITCH_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Switch.GameData.sav")

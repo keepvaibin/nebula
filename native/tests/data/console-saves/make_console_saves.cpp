@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// How Wii.GameData.bin and Switch.GameData.bin beside this file were made: by the game's save code at the base of G8.1b
+// How Wii.GameData.sav and Switch.GameData.sav beside this file were made (each a console's GameData.bin, named so the
+// repository holds no .bin): by the game's save code at the base of G8.1b
 // (5b4b79bec, which still wrote each user file in the console's chunk layout), filled with the save tests' set of values
 // (save_world.cpp) as a console holds them (no mods' values), and put in GameData.bin's container: a header (the
 // checksum of the rest, version 2, the entry count, the size), a 16-byte entry per file (its 12-byte name, its offset),
