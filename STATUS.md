@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 18:59. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 19:29. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 67 of 172 (39%).
 
@@ -43,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 19:29 | R-010 |  | 1be4a486a | 67ca8b0a0 |
 | 2026-11-30 18:35 | G6.8 | The audio device (P-037, P-071, P-072, P-286) | 2479a5c59 | ffe1c5922 |
 | 2026-11-30 16:18 | G6.6 | Movie sound rate and volume (P-271, P-219's movie half) | ee3ae8e4e | cd3aafb8d |
 | 2026-11-30 13:27 | G7.5b | Landing 5b: the message API on runs; version 1 and the in-text format deleted | 8a4cedcdb | 97fdf7e0b |
@@ -52,7 +53,6 @@ In work now:
 | 2026-11-30 02:33 | G6.3 | Sound lookups by map (P-223) | 2b387a2eb | fd3609b82 |
 | 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
 | 2026-11-29 23:44 | G7.4 | Landing 4: code points through the font (P-187) | 71ed2fd37 | 3c780a807 |
-| 2026-11-29 20:17 | G10.14c | The display reports on every device: present timing judged, display timing or none where it fails | 2d168dcbb | cb9f71cd2 |
 
 ## Repairs
 
@@ -61,8 +61,8 @@ In work now:
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
 | R-006 | open | fail | soak | - | not traced | 4 |
-| R-010 | started | fail | pace/pc | vulkan | commit cd3aafb8d | 1 |
 | R-005 | landed | fail | soak | - | not traced | 1 |
+| R-010 | landed | fail | pace/pc | vulkan | commit cd3aafb8d | 1 |
 | R-007 | landed | worse | measure/step/pc | - | step G2.3.1 commit d7682d740 | 1 |
 | R-008 | landed | worse | measure/step/pc | - | commit a360c2e0a | 1 |
 | R-009 | landed | worse | measure/step/pc | - | commit ecd17a731 | 1 |
