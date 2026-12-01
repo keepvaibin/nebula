@@ -257,7 +257,7 @@ namespace MR {
             return -1;
         }
 
-        return getSoundCodeIndex(pBinder->mGroundInfo.mParentTriangle.getAttributes());
+        return getSoundCodeIndex(&pBinder->mGroundInfo.mParentTriangle);
     }
 
     void setMapSondCodeGravity(const LiveActor* pActor, s32 code) {

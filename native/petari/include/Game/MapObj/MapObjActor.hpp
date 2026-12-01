@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/MapObj/StageEffectDataTable.hpp"
 
 class LodCtrl;
 class MapObjActorInitInfo;
@@ -65,10 +66,14 @@ public:
     Nerve* mMoveNrv;
     Nerve* mDoneNrv;
 
+    // mObjectName's stage effects: found when first asked for, and again only when mObjectName changes (P-189).
+    const MR::StageEffectData& stageEffect() const;
+
 private:
-    // The stage-effect moving sound for mStageEffectName; looked up again when mObjectName changes.
-    const char* mStageEffectName;
-    const char* mStageEffectMovingSe;
+    mutable const char* mStageEffectName;
+    mutable MR::StageEffectData mStageEffect;
+    // False for OceanRingRuinsMove, whose moving sound is not played here.
+    mutable bool mStageEffectMovingSeOwn;
 };
 
 class MapObjActorUtil {

@@ -7,10 +7,6 @@
 #include <nebula_geometry.hpp>
 #include <nebula_math.h>
 
-namespace {
-    const char* getRailPointArgName(s32 argNum);
-};  // namespace
-
 namespace MR {
     void moveTransToOtherActorRailPos(LiveActor* pActor, const LiveActor* pOtherActor) {
         pActor->mPosition.set(getRailPos(pOtherActor));
@@ -608,7 +604,7 @@ namespace {
     bool getRailPointArgF32WithInit(const LiveActor* pActor, s32 argNum, s32 index, f32* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = *pArg;
-        bool isFound = railRider->getPointArgS32WithInit(getRailPointArgName(argNum), &arg, index);
+        bool isFound = railRider->getPointArgS32WithInit(argNum, &arg, index);
         *pArg = arg;
         return isFound;
     }
@@ -616,7 +612,7 @@ namespace {
     bool getRailPointArgF32NoInit(const LiveActor* pActor, s32 argNum, s32 index, f32* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = *pArg;
-        bool isFound = railRider->getPointArgS32NoInit(getRailPointArgName(argNum), &arg, index);
+        bool isFound = railRider->getPointArgS32NoInit(argNum, &arg, index);
         *pArg = arg;
         return isFound;
     }
@@ -624,7 +620,7 @@ namespace {
     bool getRailCurrentPointArgF32WithInit(const LiveActor* pActor, s32 argNum, f32* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = *pArg;
-        bool isFound = railRider->getCurrentPointArgS32WithInit(getRailPointArgName(argNum), &arg);
+        bool isFound = railRider->getCurrentPointArgS32WithInit(argNum, &arg);
         *pArg = arg;
         return isFound;
     }
@@ -632,7 +628,7 @@ namespace {
     bool getRailCurrentPointArgF32NoInit(const LiveActor* pActor, s32 argNum, f32* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = *pArg;
-        bool isFound = railRider->getCurrentPointArgS32NoInit(getRailPointArgName(argNum), &arg);
+        bool isFound = railRider->getCurrentPointArgS32NoInit(argNum, &arg);
         *pArg = arg;
         return isFound;
     }
@@ -640,7 +636,7 @@ namespace {
     bool getRailNextPointArgF32NoInit(const LiveActor* pActor, s32 argNum, f32* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = *pArg;
-        bool isFound = railRider->getNextPointArgS32NoInit(getRailPointArgName(argNum), &arg);
+        bool isFound = railRider->getNextPointArgS32NoInit(argNum, &arg);
         *pArg = arg;
         return isFound;
     }
@@ -648,7 +644,7 @@ namespace {
     bool getRailNextPointArgBoolNoInit(const LiveActor* pActor, s32 argNum, bool* pArg) {
         RailRider* railRider = pActor->mRailRider;
         s32 arg = -1;
-        if (!railRider->getNextPointArgS32NoInit(getRailPointArgName(argNum), &arg)) {
+        if (!railRider->getNextPointArgS32NoInit(argNum, &arg)) {
             return false;
         }
 
@@ -665,37 +661,37 @@ namespace {
 namespace MR {
     bool getRailPointArg0WithInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32WithInit(::getRailPointArgName(0), pArg, index);
+        return railRider->getPointArgS32WithInit(0, pArg, index);
     }
 
     bool getRailPointArg2WithInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32WithInit(::getRailPointArgName(2), pArg, index);
+        return railRider->getPointArgS32WithInit(2, pArg, index);
     }
 
     bool getRailPointArg0NoInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32NoInit(::getRailPointArgName(0), pArg, index);
+        return railRider->getPointArgS32NoInit(0, pArg, index);
     }
 
     bool getRailPointArg1NoInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32NoInit(::getRailPointArgName(1), pArg, index);
+        return railRider->getPointArgS32NoInit(1, pArg, index);
     }
 
     bool getRailPointArg4NoInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32NoInit(::getRailPointArgName(4), pArg, index);
+        return railRider->getPointArgS32NoInit(4, pArg, index);
     }
 
     bool getRailPointArg6NoInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32NoInit(::getRailPointArgName(6), pArg, index);
+        return railRider->getPointArgS32NoInit(6, pArg, index);
     }
 
     bool getRailPointArg7NoInit(const LiveActor* pActor, s32 index, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getPointArgS32NoInit(::getRailPointArgName(7), pArg, index);
+        return railRider->getPointArgS32NoInit(7, pArg, index);
     }
 
     bool getRailPointArg2WithInit(const LiveActor* pActor, s32 index, f32* pArg) {
@@ -716,32 +712,32 @@ namespace MR {
 
     bool getCurrentRailPointArg0WithInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32WithInit(::getRailPointArgName(0), pArg);
+        return railRider->getCurrentPointArgS32WithInit(0, pArg);
     }
 
     bool getCurrentRailPointArg1WithInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32WithInit(::getRailPointArgName(1), pArg);
+        return railRider->getCurrentPointArgS32WithInit(1, pArg);
     }
 
     bool getCurrentRailPointArg0NoInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32NoInit(::getRailPointArgName(0), pArg);
+        return railRider->getCurrentPointArgS32NoInit(0, pArg);
     }
 
     bool getCurrentRailPointArg1NoInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32NoInit(::getRailPointArgName(1), pArg);
+        return railRider->getCurrentPointArgS32NoInit(1, pArg);
     }
 
     bool getCurrentRailPointArg5NoInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32NoInit(::getRailPointArgName(5), pArg);
+        return railRider->getCurrentPointArgS32NoInit(5, pArg);
     }
 
     bool getCurrentRailPointArg7NoInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getCurrentPointArgS32NoInit(::getRailPointArgName(7), pArg);
+        return railRider->getCurrentPointArgS32NoInit(7, pArg);
     }
 
     bool getCurrentRailPointArg0WithInit(const LiveActor* pActor, f32* pArg) {
@@ -758,12 +754,12 @@ namespace MR {
 
     bool getNextRailPointArg0WithInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getNextPointArgS32WithInit(::getRailPointArgName(0), pArg);
+        return railRider->getNextPointArgS32WithInit(0, pArg);
     }
 
     bool getNextRailPointArg1NoInit(const LiveActor* pActor, s32* pArg) {
         RailRider* railRider = pActor->mRailRider;
-        return railRider->getNextPointArgS32NoInit(::getRailPointArgName(1), pArg);
+        return railRider->getNextPointArgS32NoInit(1, pArg);
     }
 
     bool getNextRailPointArg0NoInit(const LiveActor* pActor, f32* pArg) {
@@ -784,42 +780,4 @@ namespace MR {
         return railRider->getRailArgWithInit("path_arg0", pArg);
     }
 };  // namespace MR
-
-namespace {
-    const char* getRailPointArgName(s32 argNum) {
-        if (argNum == 0) {
-            return "point_arg0";
-        }
-
-        if (argNum == 1) {
-            return "point_arg1";
-        }
-
-        if (argNum == 2) {
-            return "point_arg2";
-        }
-
-        if (argNum == 3) {
-            return "point_arg3";
-        }
-
-        if (argNum == 4) {
-            return "point_arg4";
-        }
-
-        if (argNum == 5) {
-            return "point_arg5";
-        }
-
-        if (argNum == 6) {
-            return "point_arg6";
-        }
-
-        if (argNum == 7) {
-            return "point_arg7";
-        }
-
-        return nullptr;
-    }
-};  // namespace
 

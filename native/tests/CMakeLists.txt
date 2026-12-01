@@ -101,6 +101,11 @@ native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_
 native_test(native_star_pointer_touch_ids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/star_pointer_touch_ids_tests.cpp")
 # A window over a ring, each slot once on a ring shorter than the window (P-237: FootPrint's fade, header only).
 native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_window_tests.cpp")
+# The story events by id (P-189): read from the story progress table once at load; a table lacking one the code names
+# is refused.
+native_test(native_story_event_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/story_event_tests.cpp"
+    "${game_src}/System/StoryEvent.cpp" "${game_src}/Util/Table.cpp" "${game_src}/Util/HashUtil.cpp"
+    "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
 # P-232's faults in the save, and its records (G8.1a, G8.1b): the event values, a record's or an old chunk's read and the
 # file's load, a file's room, two archive names with one hash, and two event flags with one save hash.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"

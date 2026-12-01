@@ -110,16 +110,16 @@ void QuestionBoxGalleryObj::control() {
     MapObjActor::control();
 
     if (mRotator && MapObjActorUtil::isRotatorMoving(this)) {
-        MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     }
 
     if (mRailMover) {
         if (MapObjActorUtil::isRailMoverWorking(this)) {
-            MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+            MR::StageEffect::tryStageEffectMoving(this, stageEffect());
         }
 
         if (MapObjActorUtil::isRailMoverReachedEnd(this)) {
-            MR::StageEffect::tryStageEffectStop(this, mObjectName);
+            MR::StageEffect::tryStageEffectStop(this, stageEffect());
         }
     }
 }

@@ -49,17 +49,17 @@ void HeavensDoorDemoObj::init(const TableIter& rIter) {
 void HeavensDoorDemoObj::exeAppear() {
     if (MR::isFirstStep(this)) {
         MR::startAllAnim(this, "Appear");
-        MR::StageEffect::tryStageEffectStart(this, mObjectName);
-        MR::StageEffect::shakeCameraMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectStart(this, stageEffect());
+        MR::StageEffect::shakeCameraMoving(this, stageEffect());
         if (MapObjActor::isObjectName("HeavensDoorAppearStepA")) {
             MR::startStageBGM("MBGM_GALAXY_24", false);
             MR::startSubBGM("BGM_APPEAR_HD_TOWER", false);
         }
     }
-    MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+    MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     if (MR::isBtkStopped(this)) {
-        MR::StageEffect::tryStageEffectStop(this, mObjectName);
-        MR::StageEffect::stopShakingCameraMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectStop(this, stageEffect());
+        MR::StageEffect::stopShakingCameraMoving(this, stageEffect());
         setNerve(GET_NERVE(HeavensDoorDemoObj, HeavensDoorDemoObjNrvWait));
     }
 }
@@ -76,18 +76,18 @@ void HeavensDoorDemoObj::exeVanish() {
         if (MapObjActor::isObjectName("HeavensDoorInsideCage")) {
             MR::emitEffect(this, "Break");
         }
-        MR::StageEffect::tryStageEffectStart(this, mObjectName);
+        MR::StageEffect::tryStageEffectStart(this, stageEffect());
         if (MapObjActor::isObjectName("HeavensDoorInsidePlanetPartsA")) {
             MR::stopStageBGM(75);
         }
     }
-    MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+    MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     if (MR::isBtkStopped(this)) {
         if (MapObjActor::isObjectName("HeavensDoorInsidePlanetPartsA")) {
             MR::startStageBGM("STM_STAR_EXIST_2", false);
         }
-        MR::StageEffect::tryStageEffectStop(this, mObjectName);
-        MR::StageEffect::stopShakingCameraMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectStop(this, stageEffect());
+        MR::StageEffect::stopShakingCameraMoving(this, stageEffect());
         kill();
     }
 }
@@ -112,6 +112,6 @@ void HeavensDoorDemoObj::connectToScene(const MapObjActorInitInfo& info) {
 }
 
 void HeavensDoorDemoObj::startInsideCageDemo() {
-    MR::StageEffect::shakeCameraMoving(this, mObjectName);
+    MR::StageEffect::shakeCameraMoving(this, stageEffect());
     mIsInsideCageDemo = true;
 }

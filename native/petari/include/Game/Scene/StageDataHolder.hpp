@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include "Game/System/AssetFolder.hpp"
 #pragma once
 
 #include "Game/NameObj/NameObj.hpp"
@@ -39,7 +40,8 @@ public:
     bool isPlacedZone(int zoneID) const;
     const char* getJapaneseObjectName(const char* pName) const;
     void* getStageArchiveResource(const char* pName);
-    s32 getStageArchiveResourceSize(void* pData);
+    // The stage archive's file pName names, with its size and kind: false, *pOut empty, when it has none.
+    bool findStageArchiveResource(const char* pName, AssetFolder::Resource* pOut);
 
     TableIter makeCurrentMarioTableIter() const;
 

@@ -112,24 +112,29 @@ void* AssetFolder::getResource(u32 index) const {
     return getItem(mEntry, index, &item) && !item.mIsFolder ? item.mData : nullptr;
 }
 
-u32 AssetFolder::findSize(s32 folder, const void* pData) const {
+bool AssetFolder::findResource(const char* pName, Resource* pOut) const {
+    *pOut = Resource();
+    const s32 found = pName[0] == '/' ? findPath(pName) : findName(mEntry, pName);
     NebulaAssetEntry entry;
-    for (u32 i = 0; child(folder, i, &entry); i++) {
-        if (entry.folder != 0) {
-            const u32 size = findSize(entry.index, pData);
-            if (size != 0) {
-                return size;
-            }
-        } else if (dataOf(entry) == pData) {
-            return entry.length;
-        }
+    if (found < 0 || !entryOf(found, &entry) || entry.folder != 0) {
+        return false;
     }
-
-    return 0;
+    pOut->mData = dataOf(entry);
+    pOut->mSize = entry.length;
+    pOut->mKind = entry.kind;
+    return true;
 }
 
-u32 AssetFolder::getResSize(const void* pData) const {
-    return findSize(mEntry, pData);
+bool AssetFolder::findResource(u32 index, Resource* pOut) const {
+    *pOut = Resource();
+    Item item;
+    if (!getItem(mEntry, index, &item) || item.mIsFolder) {
+        return false;
+    }
+    pOut->mData = item.mData;
+    pOut->mSize = item.mSize;
+    pOut->mKind = item.mKind;
+    return true;
 }
 
 s32 AssetFolder::findFolder(const char* pDirectory) const {

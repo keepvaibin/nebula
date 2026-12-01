@@ -342,18 +342,18 @@ namespace MR {
         }
 
         StageDataHolder* pHolder = getStageDataHolder()->getStageDataHolderFromZoneId(zoneId);
-        *ppData = pHolder->getStageArchiveResource("CameraParam.bcam");
-        *pSize = pHolder->getStageArchiveResourceSize(*ppData);
+        AssetFolder::Resource camera;
+        pHolder->findStageArchiveResource("CameraParam.bcam", &camera);
+        *ppData = camera.mData;
+        *pSize = static_cast< s32 >(camera.mSize);
     }
 
     void getCurrentScenarioStartAnimCameraData(void** ppData, s32* pSize) {
         StageDataHolder* pHolder = getStageDataHolder();
-        *ppData = pHolder->getStageArchiveResource(MR::FormattedName("StartScenario%d.canm", getCurrentScenarioNo()).c_str());
-        if (*ppData != nullptr) {
-            *pSize = pHolder->getStageArchiveResourceSize(*ppData);
-        } else {
-            *pSize = 0;
-        }
+        AssetFolder::Resource camera;
+        pHolder->findStageArchiveResource(MR::FormattedName("StartScenario%d.canm", getCurrentScenarioNo()).c_str(), &camera);
+        *ppData = camera.mData;
+        *pSize = static_cast< s32 >(camera.mSize);
     }
 
     void incCoin(int term) {

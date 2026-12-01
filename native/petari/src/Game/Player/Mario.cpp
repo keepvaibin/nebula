@@ -1310,19 +1310,19 @@ void Mario::updateSoundCode() {
     Mario* pPlayer = getPlayer();
     if (pPlayer->mMovementStates.onGround) {
         if (mGroundPolygon->isValid()) {
-            soundCode = MR::getSoundCodeIndex(mGroundPolygon->getAttributes());
+            soundCode = MR::getSoundCodeIndex(mGroundPolygon);
         }
     } else if (mShadowPolygon->isValid()) {
-        soundCode = MR::getSoundCodeIndex(mShadowPolygon->getAttributes());
+        soundCode = MR::getSoundCodeIndex(mShadowPolygon);
     }
 
     if (isStatusActive(MarioStatus_Wall)) {
         if (mMovementStates.frontWall) {
-            soundCode = MR::getSoundCodeIndex(mFrontWallTriangle->getAttributes());
+            soundCode = MR::getSoundCodeIndex(mFrontWallTriangle);
         } else if (mMovementStates.backWall) {
-            soundCode = MR::getSoundCodeIndex(mBackWallTriangle->getAttributes());
+            soundCode = MR::getSoundCodeIndex(mBackWallTriangle);
         } else if (mMovementStates.sideWall) {
-            soundCode = MR::getSoundCodeIndex(mSideWallTriangle->getAttributes());
+            soundCode = MR::getSoundCodeIndex(mSideWallTriangle);
         }
     }
 

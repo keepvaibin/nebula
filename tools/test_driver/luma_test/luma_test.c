@@ -33,7 +33,7 @@ static const LumaFunction* set_mode;        /* void MarioActor::setPlayerMode(u1
 static const LumaFunction* input_disabled;  /* bool MarioModule::isInputDisable() const */
 static const LumaFunction* grant_spin;      /* void MR::onGameEventFlagEnableToSpinAndStarPointer() */
 static const LumaFunction* set_swing;       /* void MR::setPlayerSwingPermission(bool) */
-static const LumaFunction* passed_story;    /* bool GameDataFunction::isPassedStoryEvent(const char *) */
+static const LumaFunction* passed_story;    /* bool GameDataFunction::isPassedStoryEvent(StoryEvent) */
 static const LumaFunction* flag_exists;     /* bool GameEventFlagTable::isExist(const char *) */
 static const LumaFunction* flag_on;         /* void GameDataFunction::onGameEventFlag(const char *) */
 static const LumaFunction* is_flag_on;      /* bool GameDataFunction::isOnGameEventFlag(const char *) */
@@ -889,7 +889,11 @@ static void setup_save(const Words* w) {
             unsigned char on = 1;
             call1(set_swing, &on, 0);
         }
-        const int passed = ask_text(passed_story, "\xe3\x82\xb9\xe3\x83\x94\xe3\x83\xb3\xe6\xa8\xa9\xe5\x88\xa9"); /* スピン権利 */
+        /* StoryEvent_SpinPermission (StoryEvent.hpp, an enum of u16): the table's スピン権利. */
+        unsigned short spin_permission = 3;
+        unsigned char answer = 0;
+        call1(passed_story, &spin_permission, &answer);
+        const int passed = answer != 0;
         fact_bool("setup.save.spin", passed);
         finish(passed == want, "save.spin did not take");
         return;
@@ -1717,7 +1721,7 @@ static const LumaImport imports[] = {
     LUMA_FUNCTION(set_mode, "MarioActor::setPlayerMode", "void(u16, bool)"),
     LUMA_FUNCTION(grant_spin, "MR::onGameEventFlagEnableToSpinAndStarPointer", "void()"),
     LUMA_FUNCTION(set_swing, "MR::setPlayerSwingPermission", "void(bool)"),
-    LUMA_FUNCTION(passed_story, "GameDataFunction::isPassedStoryEvent", "bool(const char *)"),
+    LUMA_FUNCTION(passed_story, "GameDataFunction::isPassedStoryEvent", "bool(StoryEvent)"),
     LUMA_FUNCTION(flag_exists, "GameEventFlagTable::isExist", "bool(const char *)"),
     LUMA_FUNCTION(flag_on, "GameDataFunction::onGameEventFlag", "void(const char *)"),
     LUMA_FUNCTION(is_flag_on, "GameDataFunction::isOnGameEventFlag", "bool(const char *)"),

@@ -259,7 +259,7 @@ namespace GameSequenceFunction {
 
 
     void storeSceneStartGameDataHolder() {
-        if (!GameDataFunction::isPassedStoryEvent("チコガイドデモ終了") || GameDataFunction::hasGrandStar(1)) {
+        if (!GameDataFunction::isPassedStoryEvent(StoryEvent_TicoGuideDemoEnd) || GameDataFunction::hasGrandStar(1)) {
             ::getSaveDataHandleSequence()->backupCurrentUserFile();
         }
     }
@@ -277,7 +277,7 @@ namespace GameSequenceFunction {
         NebulaMods::fire(NEBULA_MOD_EVENT_GAME_SAVE);
         ::getGameSequenceProgress()->getGalaxyCometScheduler()->updateStateToGameData();
 
-        if (GameDataFunction::isPassedStoryEvent("ピーチ城浮上後") && !GameDataFunction::hasGrandStar(1)) {
+        if (GameDataFunction::isPassedStoryEvent(StoryEvent_AfterPeachCastleRise) && !GameDataFunction::hasGrandStar(1)) {
             ::getSaveDataHandleSequence()->startSaveBackup(isConfirmRemind, isSaveAndQuitMsg);
         } else {
             ::getSaveDataHandleSequence()->startSave(isConfirmRemind, isSaveAndQuitMsg);

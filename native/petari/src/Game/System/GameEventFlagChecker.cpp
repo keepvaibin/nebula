@@ -5,10 +5,18 @@
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/Util/SingletonHolder.hpp"
 
-GameEventFlagChecker::GameEventFlagChecker(GameDataHolder* pHolder) : mDataHolder(pHolder), mFlagStorage() {
+GameEventFlagChecker::GameEventFlagChecker(GameDataHolder* pHolder) : mDataHolder(pHolder), mFlagStorage(), mStoryEventProgress() {
     SingletonHolder< GameEventFlagTableInstance >::init();
 
     mFlagStorage = new GameEventFlagStorage();
+
+    const s32 flagNum = GameEventFlagTable::getTableSize();
+    mStoryEventProgress = new u32[flagNum];
+    for (s32 i = 0; i < flagNum; i++) {
+        const GameEventFlag* pFlag = GameEventFlagTable::getFlag(i);
+        mStoryEventProgress[i] =
+            pFlag->mType == GameEventFlag::Type_StoryEvent ? pHolder->getStoryEvents().findProgress(pFlag->mStoryEventName) : 0;
+    }
 }
 
 // A flag the table lacks (a mod's comet or galaxy name) can't be on and is never set.
@@ -40,7 +48,7 @@ bool GameEventFlagChecker::canOn(const char* pFlagName) const {
         return isOnRequirement1 && isOnRequirement2;
     }
     case GameEventFlag::Type_StoryEvent:
-        return mDataHolder->isPassedStoryEvent(pFlag->mStoryEventName);
+        return mDataHolder->isPassedStoryProgress(mStoryEventProgress[GameEventFlagTable::getIndex(pFlag)]);
     case GameEventFlag::Type_Galaxy:
         return isOnGalaxy(pFlagName);
     case GameEventFlag::Type_Comet:

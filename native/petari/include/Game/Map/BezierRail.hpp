@@ -52,6 +52,12 @@ public:
 
     f32 getTotalLength() const;
 
+    // Point `idx`'s argument `arg` (point_arg0 to point_arg7) into *pOut: false, *pOut left, when the table has no such
+    // column (or it is not a whole number) or no such point.
+    bool getPointArg(s32 idx, s32 arg, s32* pOut) const;
+    // Point `idx`'s id into *pOut: false, *pOut left, when the table has none.
+    bool getPointId(s32 idx, s32* pOut) const;
+
     inline RailPart* getRailPart(s32 idx) const {
         return &mRailParts[idx];
     }
@@ -63,4 +69,8 @@ public:
     f32* mPointCoords;     // coordinate at the end of each part
     TableIter* mIter;
     const Table* mInfo;
+    // The point table's columns read as the rail is ridden, found once when it is made (P-189); -1 for none.
+    static const s32 cPointArgNum = 8;
+    s32 mPointArgColumns[cPointArgNum];
+    s32 mPointIdColumn;
 };

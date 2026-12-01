@@ -19,4 +19,6 @@ public:
 
     GameDataHolder* mDataHolder;
     GameEventFlagStorage* mFlagStorage;
+    // Each story-event flag's progress, by its row in the flag table, read when the checker is made (P-189).
+    u32* mStoryEventProgress;
 };

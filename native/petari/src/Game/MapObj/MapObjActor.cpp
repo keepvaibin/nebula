@@ -38,7 +38,7 @@ MapObjActor::MapObjActor(const char* pName)
     : LiveActor(pName), mObjectName(), mPlanetLodCtrl(), mBloomModel(), mModelObj(), mMatrixSetter(), mRailMover(), mRotator(), mRailRotator(),
       mRailPosture(), mRailGuideDrawer(), mIsProjmapEveryFrame(), mIsMirrorFromModel(), mPlayRiddleSE(), mWaitNrv(GET_NERVE(MapObjActor, HostTypeWait)),
       mMoveNrv(GET_NERVE(MapObjActor, HostTypeMove)), mDoneNrv(GET_NERVE(MapObjActor, HostTypeDone)), mStageEffectName(nullptr),
-      mStageEffectMovingSe(nullptr) {
+      mStageEffect(), mStageEffectMovingSeOwn(true) {
     lumacore::setClass(this, lumacore::kClassId< MapObjActor >);
 }
 
@@ -46,7 +46,7 @@ MapObjActor::MapObjActor(const char* pName, const char* pObjName)
     : LiveActor(pName), mObjectName(pObjName), mPlanetLodCtrl(), mBloomModel(), mModelObj(), mMatrixSetter(), mRailMover(), mRotator(),
       mRailRotator(), mRailPosture(), mRailGuideDrawer(), mIsProjmapEveryFrame(), mPlayRiddleSE(), mWaitNrv(GET_NERVE(MapObjActor, HostTypeWait)),
       mMoveNrv(GET_NERVE(MapObjActor, HostTypeMove)), mDoneNrv(GET_NERVE(MapObjActor, HostTypeDone)), mStageEffectName(nullptr),
-      mStageEffectMovingSe(nullptr) {
+      mStageEffect(), mStageEffectMovingSeOwn(true) {
     lumacore::setClass(this, lumacore::kClassId< MapObjActor >);
 }
 
@@ -85,7 +85,7 @@ void MapObjActor::appear() {
     }
 
     if (!MR::isEqualString(mObjectName, "DarkHopperRotateStepA")) {
-        const char* startSound = MR::StageEffect::getStartSe(mObjectName);
+        const char* startSound = MR::StageEffect::getStartSe(stageEffect());
 
         if (startSound != nullptr) {
             MR::startSound(this, startSound);
@@ -450,7 +450,7 @@ void MapObjActor::control() {
         mRotator->movement();
 
         if (mRotator->isOnReverse()) {
-            const char* startSound = MR::StageEffect::getStartSe(mObjectName);
+            const char* startSound = MR::StageEffect::getStartSe(stageEffect());
 
             if (startSound != nullptr) {
                 MR::startSound(this, startSound);
@@ -463,14 +463,9 @@ void MapObjActor::control() {
     }
 
     if (mRailMover == nullptr && mRotator == nullptr && mRailRotator == nullptr) {
-        if (mStageEffectName != mObjectName) {
-            mStageEffectName = mObjectName;
-            mStageEffectMovingSe =
-                MR::isEqualString(mObjectName, "OceanRingRuinsMove") ? nullptr : MR::StageEffect::getMovingSe(mObjectName);
-        }
-
-        if (mStageEffectMovingSe != nullptr) {
-            MR::startLevelSound(this, mStageEffectMovingSe);
+        const char* movingSe = MR::StageEffect::getMovingSe(stageEffect());
+        if (movingSe != nullptr && mStageEffectMovingSeOwn) {
+            MR::startLevelSound(this, movingSe);
         }
     }
 
@@ -795,8 +790,17 @@ namespace {
     const char* const cBckNameBreak = "Break";
 };  // namespace
 
+const MR::StageEffectData& MapObjActor::stageEffect() const {
+    if (mStageEffectName != mObjectName) {
+        mStageEffectName = mObjectName;
+        mStageEffect = MR::StageEffect::find(mObjectName);
+        mStageEffectMovingSeOwn = mObjectName == nullptr || !MR::isEqualString(mObjectName, "OceanRingRuinsMove");
+    }
+    return mStageEffect;
+}
+
 bool MapObjActorUtil::tryStartBreak(MapObjActor* pActor) {
-    const char* stopSe = MR::StageEffect::getStopSe(pActor->mObjectName);
+    const char* stopSe = MR::StageEffect::getStopSe(pActor->stageEffect());
     if (stopSe != nullptr) {
         MR::startSound(pActor, stopSe);
     }

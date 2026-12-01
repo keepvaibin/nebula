@@ -199,16 +199,16 @@ namespace GameDataFunction {
         getCurrentGameDataHolder()->addStarPieceGivingToTicoSeed(index, num);
     }
 
-    bool isPassedStoryEvent(const char* pStoryEventName) {
-        return getCurrentGameDataHolder()->isPassedStoryEvent(pStoryEventName);
+    bool isPassedStoryEvent(StoryEvent event) {
+        return getCurrentGameDataHolder()->isPassedStoryEvent(event);
     }
 
-    void followStoryEventByName(const char* pStoryEventName) {
-        if (getCurrentGameDataHolder()->isPassedStoryEvent(pStoryEventName)) {
+    void followStoryEvent(StoryEvent event) {
+        if (getCurrentGameDataHolder()->isPassedStoryEvent(event)) {
             return;
         }
 
-        getCurrentGameDataHolder()->followStoryEventByName(pStoryEventName);
+        getCurrentGameDataHolder()->followStoryEvent(event);
     }
 
     s32 getPlayerLeft() {

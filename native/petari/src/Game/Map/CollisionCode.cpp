@@ -1,5 +1,36 @@
 #include "Game/Map/CollisionCode.hpp"
 #include "Game/Map/HitInfo.hpp"
+#include "Game/Util/Table.hpp"
+
+const CollisionCodes CollisionCode::cNoCodes = {0, 0, 0, 0, static_cast< u32 >(-1)};
+
+namespace {
+    // A code column of rTable: its index (-1 when the table has none) and whether its cells are names.
+    struct CodeColumn {
+        s32 mIndex;
+        bool mIsName;
+    };
+
+    CodeColumn findCodeColumn(const Table& rTable, const char* pName) {
+        const s32 index = rTable.searchItemInfo(pName);
+        return {index, index >= 0 && rTable.mData->columns()[index].mKind == TableKind_Text};
+    }
+
+    // Row `row`'s code in the column: a name through pCodeTable (0 for a name it does not know), else the number.
+    u32 readCode(const Table& rTable, s32 row, const CodeColumn& rColumn, const CodeTable* pCodeTable) {
+        if (rColumn.mIndex < 0) {
+            return 0;
+        }
+        if (rColumn.mIsName) {
+            const char* pCode = nullptr;
+            rTable.getValueFast(row, rColumn.mIndex, &pCode);
+            const u32 code = pCodeTable->mIndex.find(pCode);
+            return code == MR::NameIndex::cNoValue ? 0 : code;
+        }
+        u32 code = 0;
+        return rTable.getValueFast(row, rColumn.mIndex, &code) ? code : 0;
+    }
+}  // namespace
 
 CollisionCode::CollisionCode() : mFloorTable(), mWallTable(), mSoundTable(), mCameraTable() {
     createFloorTable();
@@ -94,56 +125,41 @@ void CollisionCode::createCameraTable() {
 }
 
 u32 CollisionCode::getCameraID(const Triangle& rTriangle) {
-    return getCameraID(rTriangle.getAttributes());
+    return rTriangle.getCodes().mCameraId;
 }
 
-u32 CollisionCode::getCode(const TableIter& rIter, CodeTable* pCodeTable, const char* pName) {
-    if (!rIter.isValid()) {
-        return 0;
-    }
-
-    if (rIter.mInfo->getColumnKind(pName) != TableKind_Text) {
-        u32 code = 0;
-
-        if (rIter.getValue< u32 >(pName, &code)) {
-            return code;
-        }
-    } else {
-        const char* pCode = nullptr;
-
-        if (rIter.getValue< const char* >(pName, &pCode)) {
-            const u32 code = pCodeTable->mIndex.find(pCode);
-            return code == MR::NameIndex::cNoValue ? 0 : code;
+void CollisionCode::readCodes(const Table& rTable, CollisionCodes* pCodes) const {
+    const CodeColumn floor = findCodeColumn(rTable, "Floor_code");
+    const CodeColumn wall = findCodeColumn(rTable, "Wall_code");
+    const CodeColumn sound = findCodeColumn(rTable, "Sound_code");
+    const CodeColumn camera = findCodeColumn(rTable, "Camera_through");
+    const s32 cameraId = rTable.searchItemInfo("camera_id");
+    for (s32 row = 0; row < rTable.getNumEntries(); row++) {
+        CollisionCodes& rCodes = pCodes[row];
+        rCodes.mFloor = readCode(rTable, row, floor, mFloorTable);
+        rCodes.mWall = readCode(rTable, row, wall, mWallTable);
+        rCodes.mSound = readCode(rTable, row, sound, mSoundTable);
+        rCodes.mCamera = readCode(rTable, row, camera, mCameraTable);
+        rCodes.mCameraId = static_cast< u32 >(-1);
+        if (cameraId >= 0) {
+            rTable.getValueFast(row, cameraId, &rCodes.mCameraId);
         }
     }
-
-    return 0;
 }
 
-u32 CollisionCode::getFloorCode(const TableIter& rIter) {
-    return getCode(rIter, mFloorTable, "Floor_code");
+u32 CollisionCode::getFloorCode(const Triangle& rTriangle) const {
+    return rTriangle.getCodes().mFloor;
 }
 
-u32 CollisionCode::getWallCode(const TableIter& rIter) {
-    return getCode(rIter, mWallTable, "Wall_code");
+u32 CollisionCode::getWallCode(const Triangle& rTriangle) const {
+    return rTriangle.getCodes().mWall;
 }
 
-u32 CollisionCode::getSoundCode(const TableIter& rIter) {
-    return getCode(rIter, mSoundTable, "Sound_code");
+u32 CollisionCode::getSoundCode(const Triangle& rTriangle) const {
+    return rTriangle.getCodes().mSound;
 }
 
-u32 CollisionCode::getCameraCode(const TableIter& rIter) {
-    return getCode(rIter, mCameraTable, "Camera_through");
-}
-
-u32 CollisionCode::getCameraID(const TableIter& rIter) {
-    if (!rIter.isValid()) {
-        return -1;
-    }
-
-    u32 id = -1;
-    rIter.getValue< u32 >("camera_id", &id);
-
-    return id;
+u32 CollisionCode::getCameraCode(const Triangle& rTriangle) const {
+    return rTriangle.getCodes().mCamera;
 }
 

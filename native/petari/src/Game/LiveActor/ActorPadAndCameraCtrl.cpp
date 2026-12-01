@@ -10,6 +10,29 @@
 namespace {
     const char* sFileName = "PadAndCameraCtrl";
     const f32 sDefaultDistanceInvalid = 3000.0f;
+
+    // The table's camera shake names, strongest first, and the shake each one starts.
+    const char* const cCameraShakeNames[] = {"最強", "強", "中強", "中", "中弱", "弱", "最弱"};
+    void (*const cCameraShakes[])() = {MR::shakeCameraVeryStrong, MR::shakeCameraStrong, MR::shakeCameraNormalStrong,
+                                       MR::shakeCameraNormal,     MR::shakeCameraNormalWeak, MR::shakeCameraWeak,
+                                       MR::shakeCameraVeryWeak};
+    static_assert(sizeof(cCameraShakeNames) / sizeof(cCameraShakeNames[0]) ==
+                  sizeof(cCameraShakes) / sizeof(cCameraShakes[0]));
+
+    // The shake row `pColumn` names, -1 for none (an empty cell or a name the game has no shake for).
+    s8 readCameraShake(Table* pParser, const char* pColumn, s32 row) {
+        const char* name = nullptr;
+        MR::getCsvDataStrOrNULL(&name, pParser, pColumn, row);
+        if (name == nullptr) {
+            return -1;
+        }
+        for (s32 i = 0; i < static_cast< s32 >(sizeof(cCameraShakeNames) / sizeof(cCameraShakeNames[0])); i++) {
+            if (MR::isEqualStringCase(name, cCameraShakeNames[i])) {
+                return static_cast< s8 >(i);
+            }
+        }
+        return -1;
+    }
 };  // namespace
 
 ActorPadAndCameraCtrl::ActorPadAndCameraCtrl(const ModelManager* pModelManager, const Vec3f* pPosition)
@@ -33,15 +56,15 @@ ActorPadAndCameraCtrl::ActorPadAndCameraCtrl(const ModelManager* pModelManager, 
         MR::getCsvDataF32(&info->mStartFrame, parser, "StartFrame", i);
         MR::getCsvDataF32(&info->mEndFrame, parser, "EndFrame", i);
         MR::getCsvDataStrOrNULL(&info->mPadRumbleName, parser, "PadRumbleName", i);
-        MR::getCsvDataStrOrNULL(&info->mCameraShakeName, parser, "CameraShakeName", i);
+        info->mCameraShake = ::readCameraShake(parser, "CameraShakeName", i);
         MR::getCsvDataF32(&info->mDistanceNear, parser, "DistanceNear", i);
         MR::getCsvDataF32(&info->mDistanceFar, parser, "DistanceFar", i);
         info->mDistanceInvalid = ::sDefaultDistanceInvalid;
         parser->getValue(i, "DistanceInvalid", &info->mDistanceInvalid);
         MR::getCsvDataStrOrNULL(&info->mPadRumbleNameMiddle, parser, "PadRumbleNameMiddle", i);
         MR::getCsvDataStrOrNULL(&info->mPadRumbleNameFar, parser, "PadRumbleNameFar", i);
-        MR::getCsvDataStrOrNULL(&info->mCameraShakeNameMiddle, parser, "CameraShakeNameMiddle", i);
-        MR::getCsvDataStrOrNULL(&info->mCameraShakeNameFar, parser, "CameraShakeNameFar", i);
+        info->mCameraShakeMiddle = ::readCameraShake(parser, "CameraShakeNameMiddle", i);
+        info->mCameraShakeFar = ::readCameraShake(parser, "CameraShakeNameFar", i);
         info->mIsBckPlaying = false;
         info->mIsActive = false;
     }
@@ -104,25 +127,9 @@ void ActorPadAndCameraCtrl::updateInfoBck() {
 }
 
 namespace {
-    void tryUpdateCameraShake(const char* pName) {
-        if (!pName) {
-            return;
-        }
-
-        if (MR::isEqualStringCase(pName, "最強")) {
-            MR::shakeCameraVeryStrong();
-        } else if (MR::isEqualStringCase(pName, "強")) {
-            MR::shakeCameraStrong();
-        } else if (MR::isEqualStringCase(pName, "中強")) {
-            MR::shakeCameraNormalStrong();
-        } else if (MR::isEqualStringCase(pName, "中")) {
-            MR::shakeCameraNormal();
-        } else if (MR::isEqualStringCase(pName, "中弱")) {
-            MR::shakeCameraNormalWeak();
-        } else if (MR::isEqualStringCase(pName, "弱")) {
-            MR::shakeCameraWeak();
-        } else if (MR::isEqualStringCase(pName, "最弱")) {
-            MR::shakeCameraVeryWeak();
+    void tryUpdateCameraShake(s8 shake) {
+        if (shake >= 0) {
+            cCameraShakes[shake]();
         }
     }
 
@@ -143,18 +150,18 @@ void ActorPadAndCameraCtrl::updatePadAndCamera(const ActorPadAndCameraCtrlInfo* 
             MR::tryRumblePad(this, pInfo->mPadRumbleNameFar, 0);
         }
 
-        ::tryUpdateCameraShake(pInfo->mCameraShakeNameFar);
+        ::tryUpdateCameraShake(pInfo->mCameraShakeFar);
     } else if (::isDistanceExistAndFar(distance, pInfo->mDistanceNear)) {
         if (pInfo->mPadRumbleNameMiddle) {
             MR::tryRumblePad(this, pInfo->mPadRumbleNameMiddle, 0);
         }
 
-        ::tryUpdateCameraShake(pInfo->mCameraShakeNameMiddle);
+        ::tryUpdateCameraShake(pInfo->mCameraShakeMiddle);
     } else {
         if (pInfo->mPadRumbleName) {
             MR::tryRumblePad(this, pInfo->mPadRumbleName, 0);
         }
 
-        ::tryUpdateCameraShake(pInfo->mCameraShakeName);
+        ::tryUpdateCameraShake(pInfo->mCameraShake);
     }
 }

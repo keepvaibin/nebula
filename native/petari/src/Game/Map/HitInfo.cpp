@@ -1,4 +1,5 @@
 #include "Game/Map/HitInfo.hpp"
+#include "Game/Map/CollisionCode.hpp"
 #include "Game/Map/CollisionParts.hpp"
 #include "Game/Map/KCollision.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -128,6 +129,14 @@ TableIter Triangle::getAttributes() const {
     }
 
     return mParts->mServer->getAttributes(mIdx);
+}
+
+const CollisionCodes& Triangle::getCodes() const {
+    if (mIdx == -1) {
+        return CollisionCode::cNoCodes;
+    }
+
+    return mParts->mServer->getCodes(mIdx);
 }
 
 Pos3f* Triangle::getBaseMtx() const {

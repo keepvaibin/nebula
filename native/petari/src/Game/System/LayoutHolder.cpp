@@ -10,34 +10,32 @@ LayoutHolder::LayoutHolder(AssetFolder& rArchive) : Ui::ResourceAccessor(), mArc
     initializeArc();
 }
 
+// By kind (P-233): a layout and a layout animation from their own tables (the files the store's index calls
+// NEBULA_ASSET_KIND_LAYOUT and _LAYOUT_ANIMATION), a font from none (the game's and the mods' are GetFont's), anything
+// else from the rest; the size the store's index gives.
 void* LayoutHolder::GetResource(u32 resourceKind, const char* pName, u32* pResourceInfo) {
-    void* pResource = nullptr;
+    const ResTable* pTable = nullptr;
 
     switch (resourceKind) {
     case 'blyt':
-        pResource = mLayoutRes.getRes(pName);
+        pTable = &mLayoutRes;
         break;
     case 'anim':
-        pResource = mAnimRes.getRes(pName);
+        pTable = &mAnimRes;
+        break;
+    case 'font':
         break;
     default:
-
-        if (!MR::isEqualSubString(pName, ".brfnt")) {
-            pResource = mResOther.getRes(pName);
-        }
-
+        pTable = &mResOther;
         break;
     }
 
+    const ResFileInfo* pInfo = pTable != nullptr ? pTable->findFileInfo(pName) : nullptr;
     if (pResourceInfo != nullptr) {
-        if (pResource != nullptr) {
-            *pResourceInfo = static_cast< u32* >(pResource)[1];
-        } else {
-            *pResourceInfo = 0;
-        }
+        *pResourceInfo = pInfo != nullptr ? pInfo->mSize : 0;
     }
 
-    return pResource;
+    return pInfo != nullptr ? pInfo->mResource : nullptr;
 }
 
 Ui::Font* LayoutHolder::GetFont(const char* pName) {

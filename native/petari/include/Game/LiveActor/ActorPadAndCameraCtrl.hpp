@@ -10,11 +10,12 @@ struct ActorPadAndCameraCtrlInfo {
     f32 mStartFrame;
     f32 mEndFrame;
     const char* mPadRumbleName;
-    const char* mCameraShakeName;
     const char* mPadRumbleNameMiddle;
-    const char* mCameraShakeNameMiddle;
     const char* mPadRumbleNameFar;
-    const char* mCameraShakeNameFar;
+    // The camera shakes, near, middle and far, read from their names when the table is loaded (P-189); -1 for none.
+    s8 mCameraShake;
+    s8 mCameraShakeMiddle;
+    s8 mCameraShakeFar;
     f32 mDistanceNear;
     f32 mDistanceFar;
     f32 mDistanceInvalid;

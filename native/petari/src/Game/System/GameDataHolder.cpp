@@ -20,16 +20,17 @@ namespace {
 
 GameDataHolder::GameDataHolder(const UserFile* pUserFile)
     : mEventFlagChecker(), mEventValueChecker(), mPlayerStatus(), mAllGalaxyStorage(), mSpinDriverPathStorage(), mStarPieceAlmsStorage(),
-      mMapInfo(), mChunkHolder(), mUserFile(pUserFile), mLumaChunk() {
+      mMapInfo(), mStoryEvents(), mChunkHolder(), mUserFile(pUserFile), mLumaChunk() {
+    mMapInfo = new Table();
+    mMapInfo->attach(NebulaDataTables::getStoryProgressTable());
+    mStoryEvents = new StoryEventTable(*mMapInfo);
+
     mAllGalaxyStorage = new GameDataAllGalaxyStorage();
     mEventFlagChecker = new GameEventFlagChecker(this);
     mEventValueChecker = new GameEventValueChecker();
     mPlayerStatus = new GameDataPlayerStatus();
     mSpinDriverPathStorage = new SpinDriverPathStorage();
     mStarPieceAlmsStorage = new StarPieceAlmsStorage();
-
-    mMapInfo = new Table();
-    mMapInfo->attach(NebulaDataTables::getStoryProgressTable());
 
     mChunkHolder = new BinaryDataChunkHolder();
     mChunkHolder->addChunk(mPlayerStatus);
@@ -279,20 +280,16 @@ bool GameDataHolder::isCompleteMarioAndLuigi() const {
     return mUserFile->isOnCompleteEndingMarioAndLuigi();
 }
 
-bool GameDataHolder::isPassedStoryEvent(const char* pEventName) const {
-    TableIter iter = mMapInfo->findElement("name", pEventName, 0);
-
-    u32 progress = 0;
-    iter.getValue("progress", &progress);
-    return progress <= mPlayerStatus->mStoryProgress;
+bool GameDataHolder::isPassedStoryEvent(StoryEvent event) const {
+    return isPassedStoryProgress(mStoryEvents->getProgress(event));
 }
 
-void GameDataHolder::followStoryEventByName(const char* pEventName) {
-    TableIter iter = mMapInfo->findElement("name", pEventName, 0);
+void GameDataHolder::followStoryEvent(StoryEvent event) {
+    mPlayerStatus->mStoryProgress = mStoryEvents->getProgress(event);
+}
 
-    u32 progress = 0;
-    iter.getValue("progress", &progress);
-    mPlayerStatus->mStoryProgress = progress;
+bool GameDataHolder::isPassedStoryProgress(u32 progress) const {
+    return progress <= mPlayerStatus->mStoryProgress;
 }
 
 void GameDataHolder::resetAllData() {

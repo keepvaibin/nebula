@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/SaveFileId.hpp"
+#include "Game/System/StoryEvent.hpp"
 
 class BinaryDataChunkHolder;
 class GameDataAllGalaxyStorage;
@@ -59,8 +60,13 @@ public:
     s32 getStarPieceNumMaxGivingToTicoSeed(int) const;
     void addStarPieceGivingToTicoSeed(int, int);
     bool isCompleteMarioAndLuigi() const;
-    bool isPassedStoryEvent(const char*) const;
-    void followStoryEventByName(const char*);
+    bool isPassedStoryEvent(StoryEvent) const;
+    void followStoryEvent(StoryEvent);
+    // A story progress (StoryEventTable) reached.
+    bool isPassedStoryProgress(u32 progress) const;
+    const StoryEventTable& getStoryEvents() const {
+        return *mStoryEvents;
+    }
     void resetAllData();
     // The file's records (BinaryDataChunkHolder::makeFileBinary): their size, 0 when they do not fit.
     u32 makeFileBinary(u8*, u32);
@@ -81,6 +87,7 @@ public:
     SpinDriverPathStorage* mSpinDriverPathStorage;
     StarPieceAlmsStorage* mStarPieceAlmsStorage;
     Table* mMapInfo;
+    StoryEventTable* mStoryEvents;
     BinaryDataChunkHolder* mChunkHolder;
     // The file this holds: Mario's or Luigi's game, of user mUser.
     bool mIsMario;

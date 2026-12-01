@@ -118,7 +118,7 @@ void GameSequenceProgress::startScene() {
             mOpenWipeDelay = 1;
         }
 
-        if (!GameDataFunction::isPassedStoryEvent("スピン権利")) {
+        if (!GameDataFunction::isPassedStoryEvent(StoryEvent_SpinPermission)) {
             MR::setPlayerSwingPermission(false);
         }
     }

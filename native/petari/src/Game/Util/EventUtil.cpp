@@ -154,23 +154,23 @@ namespace MR {
     }
 
     bool isOnGameEventFlagPlayMoviePrologueA() {
-        return GameDataFunction::isPassedStoryEvent("クッパ襲来後");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_AfterKoopaAttack);
     }
 
     bool isOnGameEventFlagEndTicoGuideDemo() {
-        return GameDataFunction::isPassedStoryEvent("チコガイドデモ終了");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_TicoGuideDemoEnd);
     }
 
     bool isOnGameEventFlagEndButlerDomeLecture() {
-        return GameDataFunction::isPassedStoryEvent("天球儀レクチャー");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_DomeLecture);
     }
 
     bool isOnGameEventFlagEndButlerGalaxyMoveLecture() {
-        return GameDataFunction::isPassedStoryEvent("ギャラクシー移動レクチャー");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_GalaxyMoveLecture);
     }
 
     bool isOnGameEventFlagEndButlerStarPieceLecture() {
-        return GameDataFunction::isPassedStoryEvent("スターピースレクチャー");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_StarPieceLecture);
     }
 
     bool isOnGameEventFlagBeeMarioAtFirst() {
@@ -832,32 +832,32 @@ namespace MR {
     }
 
     void onGameEventFlagPlayMoviePrologueA() {
-        GameDataFunction::followStoryEventByName("クッパ襲来後");
+        GameDataFunction::followStoryEvent(StoryEvent_AfterKoopaAttack);
     }
 
     void onGameEventFlagPlayMoviePrologueB() {
-        GameDataFunction::followStoryEventByName("ピーチ城浮上後");
+        GameDataFunction::followStoryEvent(StoryEvent_AfterPeachCastleRise);
     }
 
     void onGameEventFlagEndTicoGuideDemo() {
-        GameDataFunction::followStoryEventByName("チコガイドデモ終了");
+        GameDataFunction::followStoryEvent(StoryEvent_TicoGuideDemoEnd);
     }
 
     void onGameEventFlagEnableToSpinAndStarPointer() {
-        GameDataFunction::followStoryEventByName("スピン権利");
+        GameDataFunction::followStoryEvent(StoryEvent_SpinPermission);
         MR::setPlayerSwingPermission(true);
     }
 
     void onGameEventFlagEndButlerDomeLecture() {
-        GameDataFunction::followStoryEventByName("天球儀レクチャー");
+        GameDataFunction::followStoryEvent(StoryEvent_DomeLecture);
     }
 
     void onGameEventFlagEndButlerGalaxyMoveLecture() {
-        GameDataFunction::followStoryEventByName("ギャラクシー移動レクチャー");
+        GameDataFunction::followStoryEvent(StoryEvent_GalaxyMoveLecture);
     }
 
     void onGameEventFlagEndButlerStarPieceLecture() {
-        GameDataFunction::followStoryEventByName("スターピースレクチャー");
+        GameDataFunction::followStoryEvent(StoryEvent_StarPieceLecture);
     }
 
     void onGameEventFlagSurfingTutorialAtFirst() {
@@ -884,7 +884,7 @@ namespace MR {
     }
 
     bool isOnGameEventFlagUseAstroDome() {
-        return GameDataFunction::isPassedStoryEvent("バトラー情報Ａ");
+        return GameDataFunction::isPassedStoryEvent(StoryEvent_ButlerInfoA);
     }
 
     bool isOnGameEventFlagGreenDriver() {

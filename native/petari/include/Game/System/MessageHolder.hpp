@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Util/NameIndex.hpp"
 #include "Game/Util/TextRuns.hpp"
 
 class Table;
@@ -175,8 +176,9 @@ public:
     TalkNode* getNode(u32) const;
     TalkNode* getBranchNode(u32) const;
     bool isValidBranchNode(u32) const;
+    // The message an id names, or -1 (no id, or one the file lacks): one probe of the index made at load.
     s32 findMessageIndex(const char*) const;
-    // The id of the message of that number, or null: a walk of the id table, for a rare lookup.
+    // The id of the message of that number, or null: a walk of the index, for a rare lookup.
     const char* findMessageName(u32) const;
 
     u32 getMessageNum() const {
@@ -188,6 +190,11 @@ public:
 
     Table* mIDTable;
     MessageFile mFile;
+    // Each message's id to its number, from the id table when the file is loaded (P-189: a binary search of the table,
+    // finding its columns by name at every probe, ran at each fetch).
+    MR::NameIndex mIndex;
+    // The Observatory Luma's talk that Nebula's own talk takes its settings from, or -1.
+    s32 mNebulaTalkIndex;
 };
 
 class MessageHolder {

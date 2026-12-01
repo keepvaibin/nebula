@@ -76,8 +76,8 @@ void TypicalDoor::exeClose() {
     if (MR::isFirstStep(this)) {
         MR::tryStartAllAnim(this, "Close");
 
-        if (MR::StageEffect::isExistStageEffectSeData(mObjectName)) {
-            const char* stopSe = MR::StageEffect::getStopSe(mObjectName);
+        if (MR::StageEffect::isExistStageEffectSeData(stageEffect())) {
+            const char* stopSe = MR::StageEffect::getStopSe(stageEffect());
 
             if (stopSe != nullptr) {
                 MR::startSound(this, stopSe);
@@ -100,8 +100,8 @@ void TypicalDoor::exeOpen() {
     if (MR::isFirstStep(this)) {
         MR::tryStartAllAnim(this, "Open");
 
-        if (MR::StageEffect::isExistStageEffectSeData(mObjectName)) {
-            const char* startSe = MR::StageEffect::getStartSe(mObjectName);
+        if (MR::StageEffect::isExistStageEffectSeData(stageEffect())) {
+            const char* startSe = MR::StageEffect::getStartSe(stageEffect());
 
             if (startSe != nullptr) {
                 MR::startSound(this, startSe);

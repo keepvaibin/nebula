@@ -25,8 +25,8 @@ MiiFacePartsHolder::~MiiFacePartsHolder() {
 
 void MiiFacePartsHolder::init(const TableIter& /*rIter*/) {
     AssetFolder* pArchive = MR::getArchive("/ObjectData/MiiFaceDatabase");
-    const void* pParts = pArchive != nullptr ? pArchive->getResource("/MiiParts.npt") : nullptr;
-    mReady = pParts != nullptr && Mii::setParts(pParts, pArchive->getResSize(pParts));
+    AssetFolder::Resource parts;
+    mReady = pArchive != nullptr && pArchive->findResource("/MiiParts.npt", &parts) && Mii::setParts(parts.mData, parts.mSize);
 
     MR::connectToScene(this, MR::MovementType_None, MR::CalcAnimType_NPC, MR::DrawBufferType_None, MR::DrawType_MiiFacePartsHolder);
     MR::connectToScene(MR::createDrawAdaptor("Miiモデル再作成", MR::Functor(this, &MiiFacePartsHolder::buildWaitingHeads)), MR::MovementType_None,

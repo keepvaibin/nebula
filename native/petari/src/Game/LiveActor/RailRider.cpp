@@ -170,41 +170,37 @@ void RailRider::initBezierRail(const TableIter& rIter, const Table* pInfo) {
 }
 
 // A point argument of -1, or none, is unset: *pOut is left as it was.
-bool RailRider::getPointArgS32NoInit(const char* pStr, s32* pOut, s32 pointNum) const {
-    TableIter iter;
-    mBezierRail->calcRailCtrlPointIter(&iter, pointNum);
-    s32 arg = -1;
-    iter.getValue< s32 >(pStr, &arg);
+bool RailRider::getPointArgS32NoInit(s32 arg, s32* pOut, s32 pointNum) const {
+    s32 value = -1;
+    mBezierRail->getPointArg(pointNum, arg, &value);
 
-    if (arg != -1) {
-        *pOut = arg;
+    if (value != -1) {
+        *pOut = value;
         return true;
     }
 
     return false;
 }
 
-bool RailRider::getPointArgS32WithInit(const char* pStr, s32* pOut, s32 pointNum) const {
-    TableIter iter;
-    mBezierRail->calcRailCtrlPointIter(&iter, pointNum);
-    iter.getValue< s32 >(pStr, pOut);
+bool RailRider::getPointArgS32WithInit(s32 arg, s32* pOut, s32 pointNum) const {
+    mBezierRail->getPointArg(pointNum, arg, pOut);
     return true;
 }
 
-bool RailRider::getCurrentPointArgS32NoInit(const char* pStr, s32* pOut) const {
-    return getPointArgS32NoInit(pStr, pOut, mCurPoint);
+bool RailRider::getCurrentPointArgS32NoInit(s32 arg, s32* pOut) const {
+    return getPointArgS32NoInit(arg, pOut, mCurPoint);
 }
 
-bool RailRider::getCurrentPointArgS32WithInit(const char* pStr, s32* pOut) const {
-    return getPointArgS32WithInit(pStr, pOut, mCurPoint);
+bool RailRider::getCurrentPointArgS32WithInit(s32 arg, s32* pOut) const {
+    return getPointArgS32WithInit(arg, pOut, mCurPoint);
 }
 
-bool RailRider::getNextPointArgS32NoInit(const char* pStr, s32* pOut) const {
-    return getPointArgS32NoInit(pStr, pOut, getNextPointNo());
+bool RailRider::getNextPointArgS32NoInit(s32 arg, s32* pOut) const {
+    return getPointArgS32NoInit(arg, pOut, getNextPointNo());
 }
 
-bool RailRider::getNextPointArgS32WithInit(const char* pStr, s32* pOut) const {
-    return getPointArgS32WithInit(pStr, pOut, getNextPointNo());
+bool RailRider::getNextPointArgS32WithInit(s32 arg, s32* pOut) const {
+    return getPointArgS32WithInit(arg, pOut, getNextPointNo());
 }
 
 s32 RailRider::getNextPointNo() const {
@@ -246,8 +242,5 @@ void RailRider::syncPosDir() {
         mCurDirection.scale(-1.0f);
     }
 
-    TableIter iter;
-    f32 coord = mCoord;
-    mBezierRail->calcCurrentRailCtrlPointIter(&iter, coord, mIsNotReverse);
-    iter.getValue< s32 >("id", &mCurPoint);
+    mBezierRail->getPointId(mBezierRail->getCurrentCtrlPointIndex(mCoord, mIsNotReverse), &mCurPoint);
 }

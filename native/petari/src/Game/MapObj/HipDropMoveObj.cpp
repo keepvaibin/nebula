@@ -24,6 +24,7 @@ HipDropMoveObj::HipDropMoveObj(const char* pName) : LiveActor(pName), mModelName
 void HipDropMoveObj::init(const TableIter& rIter) {
     MR::initDefaultPos(this, rIter);
     MR::getObjectName(&mModelName, rIter);
+    mStageEffect = MR::StageEffect::find(mModelName);
     initModelManagerWithAnm(mModelName, nullptr, false);
     MR::connectToSceneMapObj(this);
     initEffectKeeper(0, nullptr);
@@ -67,20 +68,20 @@ void HipDropMoveObj::exeWait() {
 void HipDropMoveObj::exeMove() {
     if (MR::isFirstStep(this)) {
         MR::startAllAnim(this, ::cMoveAnimName);
-        const char* startSe = MR::StageEffect::getStartSe(mModelName);
+        const char* startSe = MR::StageEffect::getStartSe(mStageEffect);
 
         if (startSe != nullptr) {
             MR::startSound(this, startSe);
         }
 
-        MR::StageEffect::rumblePadStart(this, mModelName);
-        MR::StageEffect::shakeCameraMoving(this, mModelName);
+        MR::StageEffect::rumblePadStart(this, mStageEffect);
+        MR::StageEffect::shakeCameraMoving(this, mStageEffect);
         MR::tryStartDemoRegistered(this, nullptr);
         moveStart();
     }
 
-    s32 stopSeSteps = MR::StageEffect::getStopSeSteps(mModelName);
-    const char* movingSe = MR::StageEffect::getMovingSe(mModelName);
+    s32 stopSeSteps = MR::StageEffect::getStopSeSteps(mStageEffect);
+    const char* movingSe = MR::StageEffect::getMovingSe(mStageEffect);
 
     if (movingSe) {
         if (stopSeSteps >= 0) {
@@ -94,13 +95,13 @@ void HipDropMoveObj::exeMove() {
 
     if (stopSeSteps >= 0) {
         if (MR::isStep(this, stopSeSteps)) {
-            const char* stopSe = MR::StageEffect::getStopSe(mModelName);
+            const char* stopSe = MR::StageEffect::getStopSe(mStageEffect);
 
             if (stopSe != nullptr) {
                 MR::startSound(this, stopSe);
             }
 
-            if (MR::StageEffect::isRiddleSeTypeStop(mModelName)) {
+            if (MR::StageEffect::isRiddleSeTypeStop(mStageEffect)) {
                 MR::startSystemSE("SE_SY_READ_RIDDLE_S");
             }
         }
@@ -113,11 +114,11 @@ void HipDropMoveObj::exeMove() {
             MR::onSwitchA(this);
         }
 
-        MR::StageEffect::rumblePadStop(this, mModelName);
-        MR::StageEffect::stopShakingCameraMoving(this, mModelName);
+        MR::StageEffect::rumblePadStop(this, mStageEffect);
+        MR::StageEffect::stopShakingCameraMoving(this, mStageEffect);
 
         if (stopSeSteps < 0) {
-            const char* stopSe = MR::StageEffect::getStopSe(mModelName);
+            const char* stopSe = MR::StageEffect::getStopSe(mStageEffect);
 
             if (stopSe != nullptr) {
                 MR::startSound(this, stopSe);

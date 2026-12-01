@@ -78,13 +78,13 @@ void RotateMoveObj::exeWait() {
 
 void RotateMoveObj::exeMove() {
     if (MR::isFirstStep(this)) {
-        MR::StageEffect::tryStageEffectStart(this, mObjectName);
+        MR::StageEffect::tryStageEffectStart(this, stageEffect());
     }
 
     if (!MapObjActorUtil::isRotatorMoving(this)) {
         setNerve(GET_NERVE(RotateMoveObj, HostTypeStop));
     } else if (mRotator->mIsActive && (!mIsGear || mRotator->getRotateSpeed() != 0.0f)) {
-        MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     }
 }
 
@@ -92,6 +92,6 @@ void RotateMoveObj::exeStop() {
     if (MapObjActorUtil::isRotatorMoving(this)) {
         setNerve(GET_NERVE(RotateMoveObj, HostTypeMove));
     } else if (MR::isFirstStep(this)) {
-        MR::StageEffect::tryStageEffectStop(this, mObjectName);
+        MR::StageEffect::tryStageEffectStop(this, stageEffect());
     }
 }

@@ -30,12 +30,13 @@ public:
     void copyPointPos(Vec3f* pOut, s32 pointNum) const;
     f32 getPointCoord(s32 idx) const;
     void initBezierRail(const TableIter& rIter, const Table* pInfo);
-    bool getPointArgS32NoInit(const char* pStr, s32* pOut, s32 pointNum) const;
-    bool getPointArgS32WithInit(const char* pStr, s32* pOut, s32 pointNum) const;
-    bool getCurrentPointArgS32NoInit(const char* pStr, s32* pOut) const;
-    bool getCurrentPointArgS32WithInit(const char* pStr, s32* pOut) const;
-    bool getNextPointArgS32NoInit(const char* pStr, s32* pOut) const;
-    bool getNextPointArgS32WithInit(const char* pStr, s32* pOut) const;
+    // A point's argument `arg` (point_arg0 to point_arg7), by the column the rail found when it was made.
+    bool getPointArgS32NoInit(s32 arg, s32* pOut, s32 pointNum) const;
+    bool getPointArgS32WithInit(s32 arg, s32* pOut, s32 pointNum) const;
+    bool getCurrentPointArgS32NoInit(s32 arg, s32* pOut) const;
+    bool getCurrentPointArgS32WithInit(s32 arg, s32* pOut) const;
+    bool getNextPointArgS32NoInit(s32 arg, s32* pOut) const;
+    bool getNextPointArgS32WithInit(s32 arg, s32* pOut) const;
     s32 getNextPointNo() const;
     void syncPosDir();
 

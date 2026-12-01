@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/MapObj/StageEffectDataTable.hpp"
 #include <nebula_geometry.hpp>
 
 class HipDropMoveObj : public LiveActor {
@@ -19,6 +20,8 @@ public:
     void exeDone();
 
     const char* mModelName;
+    // mModelName's stage effects, found at init (P-189).
+    MR::StageEffectData mStageEffect;
 };
 
 class HipDropDemoMoveObj : public HipDropMoveObj {

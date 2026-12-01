@@ -13,7 +13,7 @@ void IceVolcanoUpDownPlane::move() {
     bool success = tryCalcNearestPosToPlayer(&mNearestPosToPlayer);
 
     if (isMoving() && success) {
-        MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     }
 }
 

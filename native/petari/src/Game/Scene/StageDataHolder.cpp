@@ -405,8 +405,8 @@ void* StageDataHolder::getStageArchiveResource(const char* pName) {
     return mArchive->getResource(pName);
 }
 
-s32 StageDataHolder::getStageArchiveResourceSize(void* pData) {
-    return mArchive->getResSize(pData);
+bool StageDataHolder::findStageArchiveResource(const char* pName, AssetFolder::Resource* pOut) {
+    return mArchive->findResource(pName, pOut);
 }
 
 void StageDataHolder::initPlacementMario() {

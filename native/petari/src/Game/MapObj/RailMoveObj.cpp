@@ -87,8 +87,8 @@ void RailMoveObj::startClipped() {
     MapObjActor::startClipped();
 
     if (mRailMover) {
-        if (MR::StageEffect::isExistStageEffectData(mObjectName)) {
-            MR::StageEffect::stopShakingCameraMoving(this, mObjectName);
+        if (MR::StageEffect::isExistStageEffectData(stageEffect())) {
+            MR::StageEffect::stopShakingCameraMoving(this, stageEffect());
         }
     }
 }
@@ -99,8 +99,8 @@ void RailMoveObj::endClipped() {
     if (mRailMover) {
         if (MapObjActorUtil::isRailMoverWorking(this)) {
             if (!isNerve(GET_NERVE(RailMoveObj, HostTypeDone))) {
-                if (MR::StageEffect::isExistStageEffectData(mObjectName)) {
-                    MR::StageEffect::shakeCameraMoving(this, mObjectName);
+                if (MR::StageEffect::isExistStageEffectData(stageEffect())) {
+                    MR::StageEffect::shakeCameraMoving(this, stageEffect());
                 }
             }
         }
@@ -116,32 +116,32 @@ void RailMoveObj::initCaseNoUseSwitchB(const MapObjActorInitInfo&) {
 }
 
 void RailMoveObj::startMoveInner() {
-    MR::StageEffect::tryStageEffectStart(this, mObjectName);
+    MR::StageEffect::tryStageEffectStart(this, stageEffect());
 
     if (MR::isExistBck(this, ::cMoveBckName)) {
         MR::startBck(this, ::cMoveBckName);
     }
 
-    if (MR::StageEffect::isExistStageEffectData(mObjectName)) {
-        MR::StageEffect::shakeCameraMoving(this, mObjectName);
+    if (MR::StageEffect::isExistStageEffectData(stageEffect())) {
+        MR::StageEffect::shakeCameraMoving(this, stageEffect());
     }
 }
 
 void RailMoveObj::move() {
     if (MapObjActorUtil::isRailMoverWorking(this)) {
-        MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectMoving(this, stageEffect());
     }
 }
 
 void RailMoveObj::doAtEndPoint() {
-    MR::StageEffect::tryStageEffectStop(this, mObjectName);
+    MR::StageEffect::tryStageEffectStop(this, stageEffect());
 
     if (MR::isExistBck(this, ::cMoveBckName) && MR::isBckPlaying(this, ::cMoveBckName)) {
         MR::stopBck(this);
     }
 
-    if (MR::StageEffect::isExistStageEffectData(mObjectName)) {
-        MR::StageEffect::stopShakingCameraMoving(this, mObjectName);
+    if (MR::StageEffect::isExistStageEffectData(stageEffect())) {
+        MR::StageEffect::stopShakingCameraMoving(this, stageEffect());
     }
 }
 
@@ -265,7 +265,7 @@ bool RailDemoMoveObj::tryStartMove() {
 }
 
 void RailDemoMoveObj::startMoveInner() {
-    const char* pStartSe = MR::StageEffect::getStartSe(mObjectName);
+    const char* pStartSe = MR::StageEffect::getStartSe(stageEffect());
 
     if (pStartSe != nullptr) {
         MR::startSound(this, pStartSe);
@@ -276,7 +276,7 @@ void RailDemoMoveObj::move() {
     mDemoControl->update();
 
     if (MapObjActorUtil::isRailMoverWorking(this)) {
-        const char* pMovingSe = MR::StageEffect::getMovingSe(mObjectName);
+        const char* pMovingSe = MR::StageEffect::getMovingSe(stageEffect());
 
         if (pMovingSe != nullptr) {
             MR::startLevelSound(this, pMovingSe);
@@ -291,7 +291,7 @@ bool RailDemoMoveObj::endMove() {
         mDemoControl->end();
     }
 
-    const char* pStopSe = MR::StageEffect::getStopSe(mObjectName);
+    const char* pStopSe = MR::StageEffect::getStopSe(stageEffect());
 
     if (pStopSe != nullptr) {
         MR::startSound(this, pStopSe);

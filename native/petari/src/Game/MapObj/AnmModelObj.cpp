@@ -50,7 +50,7 @@ void AnmModelObj::init(const TableIter& rIter) {
     MR::setClippingTypeSphere(this, boundRadius, &mJointPos);
 
     if (MR::isEqualString(mObjectName, "HeavenlyBeachUnderRock")) {
-        mDoneLevelSe = MR::StageEffect::getMovingSe(mObjectName);
+        mDoneLevelSe = MR::StageEffect::getMovingSe(stageEffect());
     }
 }
 
@@ -67,13 +67,13 @@ void AnmModelObj::exeWait() {
 void AnmModelObj::exeMove() {
     if (MR::isFirstStep(this)) {
         MR::tryStartAllAnim(this, ::cAnimFileName);
-        MR::StageEffect::tryStageEffectStart(this, mObjectName);
-        MR::StageEffect::shakeCameraMoving(this, mObjectName);
+        MR::StageEffect::tryStageEffectStart(this, stageEffect());
+        MR::StageEffect::shakeCameraMoving(this, stageEffect());
         startInner();
     }
 
-    s32 steps = MR::StageEffect::getStopSeSteps(mObjectName);
-    const char* movingSE = MR::StageEffect::getMovingSe(mObjectName);
+    s32 steps = MR::StageEffect::getStopSeSteps(stageEffect());
+    const char* movingSE = MR::StageEffect::getMovingSe(stageEffect());
 
     if (movingSE != nullptr) {
         if (steps > 0) {
@@ -85,21 +85,21 @@ void AnmModelObj::exeMove() {
         }
     }
 
-    const char* stopSE = MR::StageEffect::getStopSe(mObjectName);
+    const char* stopSE = MR::StageEffect::getStopSe(stageEffect());
 
     if (stopSE != nullptr) {
         if (steps >= 0) {
             if (MR::isStep(this, steps)) {
                 MR::startSound(this, stopSE);
 
-                if (MR::StageEffect::isRiddleSeTypeStop(mObjectName)) {
+                if (MR::StageEffect::isRiddleSeTypeStop(stageEffect())) {
                     MR::startSystemSE("SE_SY_READ_RIDDLE_S");
                 }
             }
         }
     }
 
-    MR::StageEffect::rumblePadMoving(this, mObjectName);
+    MR::StageEffect::rumblePadMoving(this, stageEffect());
     moveInner();
 
     if (MR::isExistJoint(this, ::cFollowJointName)) {
@@ -109,9 +109,9 @@ void AnmModelObj::exeMove() {
     }
 
     if (isDone()) {
-        MR::StageEffect::rumblePadStop(this, mObjectName);
-        MR::StageEffect::shakeStopCamera(this, mObjectName);
-        MR::StageEffect::stopShakingCameraMoving(this, mObjectName);
+        MR::StageEffect::rumblePadStop(this, stageEffect());
+        MR::StageEffect::shakeStopCamera(this, stageEffect());
+        MR::StageEffect::stopShakingCameraMoving(this, stageEffect());
         stopInner();
 
         if (isKilledAtMoveDone()) {

@@ -271,6 +271,21 @@ void BezierRail::calcRailCtrlPointIter(TableIter* pIter, int idx) const {
     pIter->mInfo = mInfo;
 }
 
+bool BezierRail::getPointArg(s32 idx, s32 arg, s32* pOut) const {
+    if (static_cast< u32 >(arg) >= static_cast< u32 >(cPointArgNum) || mPointArgColumns[arg] < 0 ||
+        static_cast< u32 >(idx) >= static_cast< u32 >(mInfo->getNumEntries())) {
+        return false;
+    }
+    return mInfo->getValueFast(idx, mPointArgColumns[arg], pOut);
+}
+
+bool BezierRail::getPointId(s32 idx, s32* pOut) const {
+    if (mPointIdColumn < 0 || static_cast< u32 >(idx) >= static_cast< u32 >(mInfo->getNumEntries())) {
+        return false;
+    }
+    return mInfo->getValueFast(idx, mPointIdColumn, pOut);
+}
+
 // Forward, a point coordinate belongs to the part after it; backward, to the part before it.
 void BezierRail::getIncludedSection(const RailPart** pRailPart, f32* pPos, f32 t, int direction) const {
     f32 pos = normalizePos(t, direction);
@@ -330,6 +345,13 @@ int BezierRail::getCurrentCtrlPointIndex(f32 t, bool forward) const {
 BezierRail::BezierRail(const TableIter& rIter, const Table* pInfo) {
     mInfo = pInfo;
     mIter = new TableIter(rIter);
+
+    static const char* const cPointArgNames[cPointArgNum] = {"point_arg0", "point_arg1", "point_arg2", "point_arg3",
+                                                             "point_arg4", "point_arg5", "point_arg6", "point_arg7"};
+    for (s32 i = 0; i < cPointArgNum; i++) {
+        mPointArgColumns[i] = pInfo->searchItemInfo(cPointArgNames[i]);
+    }
+    mPointIdColumn = pInfo->searchItemInfo("id");
 
     const char* closedValue = "";
     rIter.mInfo->getValue(rIter.mIndex, "closed", &closedValue);

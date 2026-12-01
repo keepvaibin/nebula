@@ -12,7 +12,8 @@ namespace {
     const u8 cHitPartByEdges[8] = {1, 2, 3, 5, 4, 7, 6, 1};
 }  // namespace
 
-KCollisionServer::KCollisionServer() : mFile(), mapInfo(new Table()), mMaxVertexDistance(1.0f), mModel() {
+KCollisionServer::KCollisionServer()
+    : mFile(), mapInfo(new Table()), mMaxVertexDistance(1.0f), mModel(), mCodes(nullptr), mCodeNum(0) {
 }
 
 void KCollisionServer::init(void* pData, const void* pMapData) {
@@ -20,7 +21,22 @@ void KCollisionServer::init(void* pData, const void* pMapData) {
 
     if (pMapData != nullptr) {
         mapInfo->attach(pMapData);
+        makeCodes();
     }
+}
+
+void KCollisionServer::makeCodes() {
+    delete[] mCodes;
+    mCodeNum = static_cast< u32 >(mapInfo->getNumEntries());
+    mCodes = mCodeNum != 0 ? new CollisionCodes[mCodeNum] : nullptr;
+    if (mCodes != nullptr) {
+        MR::getCollisionDirector()->mCode->readCodes(*mapInfo, mCodes);
+    }
+}
+
+const CollisionCodes& KCollisionServer::getCodes(u32 index) const {
+    const u32 attribute = mFile->mPrisms[1 + index].mAttribute;
+    return attribute < mCodeNum ? mCodes[attribute] : CollisionCode::cNoCodes;
 }
 
 void KCollisionServer::setData(void* pData) {
@@ -55,6 +71,7 @@ void KCollisionServer::initModel(KCLFile* pModel, const void* pMapData) {
 
     if (pMapData != nullptr) {
         mapInfo->attach(pMapData);
+        makeCodes();
     }
 }
 
@@ -66,12 +83,11 @@ bool KCollisionServer::calcFarthestVertexDistance() {
 
     for (u32 i = 0; i < (u32)triCount; i++) {
         KC_PrismData* prism = &mFile->mPrisms[i + 1];
-        TableIter iter = getAttributes(i);
 
-        if (!iter.isValid()) {
+        if (prism->mAttribute >= mCodeNum) {
             isAllAttributed = false;
         } else {
-            MR::registerCameraCode(MR::getCollisionDirector()->mCode->getCameraID(iter));
+            MR::registerCameraCode(mCodes[prism->mAttribute].mCameraId);
         }
 
         if (isNearParallelNormal(prism)) {

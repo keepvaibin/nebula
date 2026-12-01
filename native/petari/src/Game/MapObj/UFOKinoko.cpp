@@ -55,7 +55,7 @@ void UFOKinoko::init(const TableIter& rIter) {
 
 void UFOKinoko::control() {
     MapObjActor::control();
-    MR::StageEffect::tryStageEffectMoving(this, mObjectName);
+    MR::StageEffect::tryStageEffectMoving(this, stageEffect());
 }
 
 void UFOKinoko::initCaseUseSwitchB(const MapObjActorInitInfo&) {
@@ -78,7 +78,7 @@ void UFOKinoko::exeWait() {
 
 void UFOKinoko::exeMove() {
     if (MR::isFirstStep(this)) {
-        MR::StageEffect::tryStageEffectStart(this, mObjectName);
+        MR::StageEffect::tryStageEffectStart(this, stageEffect());
         MR::startSound(this, "SE_OJ_UFO_KINOKO_MOVE_ST");
     }
 
@@ -92,6 +92,6 @@ void UFOKinoko::exeMove() {
 void UFOKinoko::exeStop() {
     if (MR::isFirstStep(this)) {
         MR::startSound(this, "SE_OJ_UFO_KINOKO_MOVE_ED");
-        MR::StageEffect::tryStageEffectStop(this, mObjectName);
+        MR::StageEffect::tryStageEffectStop(this, stageEffect());
     }
 }

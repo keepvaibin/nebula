@@ -59,16 +59,19 @@ TableIter Table::findElementBinary(const char* key, const char* value) const {
         return end();
     }
 
+    // A table without the key column has no such row.
+    const s32 column = searchItemInfo(key);
+    if (column < 0) {
+        return end();
+    }
+
     int low = 0;
     int high = getNumEntries();
 
     const char* nextVal = nullptr;
     while (low < high) {
         int mid = (low + high) / 2;
-        // A table without the key column has no such row.
-        if (!getValue< const char* >(mid, key, &nextVal)) {
-            return end();
-        }
+        getValueFast(mid, column, &nextVal);
 
         const u8* pA = reinterpret_cast< const u8* >(nextVal);
         const u8* pB = reinterpret_cast< const u8* >(value);

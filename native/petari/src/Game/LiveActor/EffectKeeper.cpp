@@ -86,7 +86,7 @@ namespace {
             return -1;
         }
 
-        return MR::getFloorCodeIndex(triangle.getAttributes());
+        return MR::getFloorCodeIndex(&triangle);
     }
 };  // namespace
 
@@ -423,7 +423,7 @@ void EffectKeeper::updateFloorCode(const Triangle* pTriangle) {
         return;
     }
 
-    mFloorCode = MR::getFloorCodeIndex(pTriangle->getAttributes());
+    mFloorCode = MR::getFloorCodeIndex(pTriangle);
 }
 
 bool EffectKeeper::isTypeAttributeEffect(const char* pEffectName) const {

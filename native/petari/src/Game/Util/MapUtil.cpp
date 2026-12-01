@@ -472,7 +472,9 @@ namespace MR {
             return false;
         }
 
-        return isGroundCodeWaterIter(pActor->mBinder->mGroundInfo.mParentTriangle.getAttributes());
+        const s32 code = getFloorCodeIndex(&pActor->mBinder->mGroundInfo.mParentTriangle);
+        return code == CollisionFloorCode_WaterBottomH || code == CollisionFloorCode_WaterBottomM ||
+               code == CollisionFloorCode_WaterBottomL || code == CollisionFloorCode_Wet;
     }
 
     bool isBindedGroundSinkDeath(const LiveActor* pActor) {
@@ -567,35 +569,20 @@ namespace MR {
         return getCollisionDirector()->mCode->getCameraID(*pTriangle);
     }
 
-    s32 getFloorCodeIndex(const TableIter& rIter) {
-        return getCollisionDirector()->mCode->getFloorCode(rIter);
-    }
-
-    s32 getSoundCodeIndex(const TableIter& rIter) {
-        return getCollisionDirector()->mCode->getSoundCode(rIter);
-    }
-
     s32 getFloorCodeIndex(const Triangle* pTriangle) {
-        return getCollisionDirector()->mCode->getFloorCode(pTriangle->getAttributes());
+        return getCollisionDirector()->mCode->getFloorCode(*pTriangle);
     }
 
     s32 getWallCodeIndex(const Triangle* pTriangle) {
-        return getCollisionDirector()->mCode->getWallCode(pTriangle->getAttributes());
+        return getCollisionDirector()->mCode->getWallCode(*pTriangle);
     }
 
     s32 getSoundCodeIndex(const Triangle* pTriangle) {
-        return getCollisionDirector()->mCode->getSoundCode(pTriangle->getAttributes());
+        return getCollisionDirector()->mCode->getSoundCode(*pTriangle);
     }
 
     s32 getCameraCodeIndex(const Triangle* pTriangle) {
-        return getCollisionDirector()->mCode->getCameraCode(pTriangle->getAttributes());
-    }
-
-    bool isGroundCodeWaterIter(const TableIter& rIter) {
-        s32 code = getFloorCodeIndex(rIter);
-
-        return code == CollisionFloorCode_WaterBottomH || code == CollisionFloorCode_WaterBottomM || code == CollisionFloorCode_WaterBottomL ||
-               code == CollisionFloorCode_Wet;
+        return getCollisionDirector()->mCode->getCameraCode(*pTriangle);
     }
 
     bool isGroundCodeDeath(const Triangle* pTriangle) {

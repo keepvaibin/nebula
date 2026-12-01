@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/NebulaCalendar.hpp"
+#include "Game/System/StoryEvent.hpp"
 
 class GameDataHolder;
 class GameDataSomeScenarioAccessor;
@@ -46,8 +47,8 @@ namespace GameDataFunction {
     u32 getStarPieceNumGivingToTicoSeed(int);
     u32 getStarPieceNumMaxGivingToTicoSeed(int);
     void addStarPieceGivingToTicoSeed(int, int);
-    bool isPassedStoryEvent(const char*);
-    void followStoryEventByName(const char*);
+    bool isPassedStoryEvent(StoryEvent);
+    void followStoryEvent(StoryEvent);
     s32 getPlayerLeft();
     void addPlayerLeft(int);
     bool isPlayerLeftSupply();

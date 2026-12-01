@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/System/NerveExecutor.hpp"
+#include "Game/System/StoryEvent.hpp"
 #include "Game/Util/Array.hpp"
 
 class GalaxyMoveArgument;
@@ -9,7 +10,7 @@ class NameObj;
 class DemoFortressDiscoverCheckList {
 public:
     const char* mStageName;
-    const char* mStoryEventName;
+    StoryEvent mStoryEvent;
     bool mIsKoopaFortress;
 };
 
@@ -23,7 +24,7 @@ public:
         Step_ChangeSceneTitle,
         Step_Save,
         Step_EventFlag,        // game event flag mName goes on
-        Step_StoryEvent,       // story event mName is passed
+        Step_StoryEvent,       // story event mEvent (a StoryEvent) is passed
         Step_Prologue,
         Step_StaffRoll,        // Event_StaffRoll or Event_StaffRollInfo
         Step_PointerMode,      // Event_PointerModeEnding

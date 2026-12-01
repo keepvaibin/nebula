@@ -3,8 +3,19 @@
 #include "Game/Util/NameIndex.hpp"
 
 class CodeTable;
+class Table;
 class TableIter;
 class Triangle;
+
+// One attribute row of a collision's table (its .pa): the codes the game reads of a prism, made at load
+// (CollisionCode::readCodes) and read by the prism's attribute (KCollisionServer::getCodes).
+struct CollisionCodes {
+    u32 mFloor;     // CollisionFloorCode
+    u32 mWall;      // CollisionWallCode
+    u32 mSound;     // CollisionSoundCode
+    u32 mCamera;    // CollisionCameraCode
+    u32 mCameraId;  // the row's camera_id; -1 for none
+};
 
 enum CollisionFloorCode {
     CollisionFloorCode_Normal,
@@ -92,17 +103,21 @@ class CollisionCode {
 public:
     CollisionCode();
 
+    // Every row of `rTable` as its codes into pCodes (the table's rows long), each column found once; a row with no
+    // such column has the code 0 (the camera id -1).
+    void readCodes(const Table& rTable, CollisionCodes* pCodes) const;
+    // The codes of a prism with no attribute row (or none of a triangle with no prism).
+    static const CollisionCodes cNoCodes;
+
     u32 getCameraID(const Triangle& rTriangle);
-    u32 getCode(const TableIter& rIter, CodeTable* pCodeTable, const char* pName);
     void createFloorTable();
     void createWallTable();
     void createSoundTable();
     void createCameraTable();
-    u32 getFloorCode(const TableIter& rIter);
-    u32 getWallCode(const TableIter& rIter);
-    u32 getSoundCode(const TableIter& rIter);
-    u32 getCameraCode(const TableIter& rIter);
-    u32 getCameraID(const TableIter& rIter);
+    u32 getFloorCode(const Triangle& rTriangle) const;
+    u32 getWallCode(const Triangle& rTriangle) const;
+    u32 getSoundCode(const Triangle& rTriangle) const;
+    u32 getCameraCode(const Triangle& rTriangle) const;
 
     CodeTable* mFloorTable;
     CodeTable* mWallTable;

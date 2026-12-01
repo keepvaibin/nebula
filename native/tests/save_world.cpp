@@ -145,6 +145,10 @@ const void* NebulaDataTables::getStoryProgressTable() {
     return nullptr;
 }
 
+// No story table: every event at progress 0.
+StoryEventTable::StoryEventTable(const Table& rTable) : mTable(rTable), mProgress() {
+}
+
 // The galaxies (the scenario tables'): a name, its missions, its highest mission number and its stars.
 namespace {
     struct TestGalaxy {
@@ -325,7 +329,8 @@ const char* SaveRequest::setReadSeq(const char* pName, void*, u32, u32*) {
 }
 
 // The flags as the save keeps them: the conditions of the game's progress are not this world's.
-GameEventFlagChecker::GameEventFlagChecker(GameDataHolder* pHolder) : mDataHolder(pHolder), mFlagStorage(nullptr) {
+GameEventFlagChecker::GameEventFlagChecker(GameDataHolder* pHolder)
+    : mDataHolder(pHolder), mFlagStorage(nullptr), mStoryEventProgress(nullptr) {
     // As the game's: the table's name and save-hash index, which the flags' reads ask.
     SingletonHolder< GameEventFlagTableInstance >::init();
     mFlagStorage = new GameEventFlagStorage();

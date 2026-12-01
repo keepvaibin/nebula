@@ -191,7 +191,7 @@ void SimpleBreakableObj::setStateBreak() {
 }
 
 void SimpleBreakableObj::startBreak() {
-    if (mPlayRiddleSound && MR::StageEffect::isRiddleSeTypeStop(mObjectName)) {
+    if (mPlayRiddleSound && MR::StageEffect::isRiddleSeTypeStop(stageEffect())) {
         MR::startSystemSE("SE_SY_READ_RIDDLE_S");
     }
 
