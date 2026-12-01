@@ -341,7 +341,8 @@ it is 13); no code for them now, and ray tracing stays off main.
 What the removed tracer had to guess or rebuild, each a line here (its commits 7ecc72a4c, ca78c16cd, b6f26c82a; P-172
 is the first case):
 - a material's surface kind: alpha-tested by look rules, water from a hand table (`rt_water.tsv`) and five code-drawn
-  water classes by name: the form names its kind (opaque, alpha-tested, blended glass, water);
+  water classes by name: the form names its kind (opaque, alpha-tested, blended glass; no rule from a material's own
+  data tells water apart, 2.9);
 - which colour of a material carries its unlit look and which material of a model glows (`rt_glow.tsv`, glow_source),
   read from the draw's live row so it follows the animation: the form names its glow row (E3 step 1);
 - a glowing mesh's shape (wider than 6 m in two axes is no point light): emitters are records with their shape;
@@ -543,7 +544,7 @@ this cooker keeps loading. A model of another version stops the load today witho
 | `JNTS`, `STEP`, `JMSH`, `DMTX`, `ENVL`, `MIXS`, `IBND`, `IMPT`, `MESH`, `TEXR`, `GEOM`, `NAME` | 12's arrays as they are, by name instead of by fixed offset | the first landing (step 1's) | kept |
 | `MATL` | per material: name, `same_as`, mesh, joint, state word, its forms' and slots' ranges | step 1 | kept |
 | `GXMT` | the console's material fields, apart: registers, constant and material colours, channels, alpha codes and references, coordinate generators by GX type and source, fog codes | step 1 (moved out of the material) | the last landing of step 3: no reader is left, and the cooker stops writing it |
-| `FORM` | per form: programs and inputs (the state word is the material's, 2.9); added with their first reader (2.9): its kind (opaque, alpha-tested, blended, water), the alpha cutoff as a float and its mode, the glow row and colour, the base map's slot, which texture or vertex colour is baked light, each coordinate's source (one that reads the eye is marked), reads a copy of the screen, two-sided; its ranges in `FTEX`, `CBLK`, `CROW` | step 1 | kept |
+| `FORM` | per form: programs and inputs (the state word is the material's, 2.9); added with their first reader (2.9): its kind (opaque, alpha-tested, blended; R3.2b, no water kind), the alpha cutoff as a float and its mode, the glow row and colour, the base map's slot, which texture or vertex colour is baked light, each coordinate's source (one that reads the eye is marked), reads a copy of the screen, two-sided; its ranges in `FTEX`, `CBLK`, `CROW` | step 1 | kept |
 | `SAMP` | samplers in final form: min, mag and mip filter, wrap, anisotropy, lod range and bias as floats | step 2 | kept |
 | `FTEX` | per form, its texture list: the material's map numbers; a texture names its sampler (`TEXR`, 2.10) | step 1 (2.9) | kept |
 | `CBLK` | per form, its constant rows in final floats (colours divided once, the alpha reference a float, fog per view, not per draw) | step 3 | kept |
@@ -738,7 +739,7 @@ landing.
 | Section | Entry | Stride | Kept |
 | --- | --- | --- | --- |
 | `MATL` | `name_at`, `name_hash`, `same_as`, `mesh`, `joint`; `flags`: translucent (12's `mode & 3` is 0, decided at the cook), normal scale (12's `has_scale`), on a billboard; `state`; `light_masks[4]` (a channel's mask, 0 when 12's `enable` is 0); `gx` (its `GXMT` entry); `first_slot`, `slot_count`; `first_form`, `form_count`; `normal_scale[3]` | 64 | kept |
-| `FORM` | `vertex`, `pixel` (the programs' hashes); `material`; `first_vertex_row`, `vertex_row_count`, `first_pixel_row`, `pixel_row_count` (in `FROW`); `first_texture`, `texture_count` (in `FTEX`); `first_input`, `input_count` (in `FINP`); `replace`, `flags`, `pass` as in 12 | 56 | kept |
+| `FORM` | `vertex`, `pixel` (the programs' hashes); `material`; `first_vertex_row`, `vertex_row_count`, `first_pixel_row`, `pixel_row_count` (in `FROW`); `first_texture`, `texture_count` (in `FTEX`); `first_input`, `input_count` (in `FINP`); `replace`, `flags`, `pass` as in 12; from R3.2b `kind` (`NEBULA_FORM_KIND_*`) and seven zero bytes | 64 (56 before R3.2b) | kept |
 | `FINP` | a form's vertex inputs, `NEBULA_INPUT_*` | 1 | kept |
 | `SLOT` | 12's `NebulaModelSlot` | 8 | kept: map n is what the game's texture animation changes (`Material::setTextureIndex`, from `BtpPlayer.cpp:17`); its texture column stays (2.10) |
 | `FTEX` | a form's material map numbers | 1 | kept (2.10: no `TXLS`) |
@@ -759,6 +760,17 @@ are not written in step 1: nothing on main reads them, and a field written with 
 added at `FORM`'s end by the landing that brings its first reader; `stride` makes that an added field, not a format.
 The kind's first reader is the switch's group choice (2.7.3), which every group landing of step 3 reads: it is added
 by R3.2b, after the switch (R3.2a) and before the engine's first group (R3.2c) (the planner's decision of 11-30).
+R3.2b writes it as one byte at the end of the entry and seven zero bytes, so the stride stays a multiple of the
+hashes' 8 bytes (56 to 64); a reader of 64 refuses a `FORM` of 56 as short entries, and the store version goes up so
+every model is cooked again. The cook's rule (`model_write::form_kind`): blended when the material is translucent
+(`MATL`'s flag, 12's `mode & 3` is 0), alpha-tested when the form's programs test alpha (`NEBULA_FORM_ALPHA_TEST`) and
+it is not blended, else opaque. `RenderPath::materialGroup` reads the kind for the blended and alpha-tested groups.
+No kind is water. The removed tracer's hand table (`rt_water.tsv`, 39 materials of the US disc, read from b6f26c82a's
+parent) was read beside each material's own data in the three discs' stores of store 52: every one is translucent,
+blended by source alpha over one minus source alpha, 38 of 39 without depth writes, and only 15 have a warp matrix;
+124 materials outside the table that have a warp matrix or a water-like name have that same data (waterfalls, glass,
+barriers, wings). No field of a material holds water apart, so the forms keep opaque, alpha-tested or blended, and
+R3.6's group (water and indirect) is chosen by the warp matrix, as R3.2a's group function does.
 2.4's row 1 lists them as step 1's: they are not. The pipelines a model needs are already written at the cook
 (NebulaData/Pipelines.bin, `pipeline_list.rs:1-5`, `:102-114`) and registered at boot; what was left of P-010 was that a
 draw whose pipeline is not made yet built it on the render thread, which is E5's code and needed nothing more from the
