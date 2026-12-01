@@ -194,6 +194,7 @@ Nothing is blocked.
 | M-049 | closed | - | mend land writes back the mend state it read at its start, so a mend closed meanwhile reads open again | 0 | 31 | 9269a397f |
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
+| M-052 | open | - | plan.py knows agent 3, a writer in its own claimed package (third writer) | 0 | 0 | - |
 
 ## Decisions (300)
 
@@ -498,7 +499,7 @@ Nothing is blocked.
 - 2026-11-30 R3.2a: the gate compares both paths by two runs of one build: the 12 stops again with the plan line `paths new [groups]`, each picture held stop by stop to the same gate run's normal tour, the step hashes equal at every step; the double walk of `paths both` (picture lists, their pictures <name>.old.png and <name>.new.png) is deleted, and with it the pairing stamp of the first try (the pairing keeps the stamp before->serial + 1: RenderCore::list_arrived gives each list the list that arrived just before it as its before, so no two lists of a run share one, and Pairing pairs a list once; pairing_tests' chain case) (because the planner's decision of 11-30 about 14:18: a second walk of a frame's list does not draw what its first walk drew (stops 022, 042, 048, 054 on all renderers; ledger P-377), so a double walk cannot be a fair comparison; each picture of two seeded fixed-step runs is a first walk, as in play)
 - 2026-11-30 R3.2a: a form has an indirect stage (group water and indirect) when its material has a warp matrix (NebulaModelGx.warp_count, kept by the cook only for a material whose indirect block is on), not by the flag NEBULA_MATERIAL_HAS_INDIRECT (because the cook sets that flag on every material (the game's loader asks every material for its indirect block, model_ir.rs), so every form but the replacing passes and billboards fell into water and indirect: the plant run of 14:44 (plain unlit planted, 12 stops on three renderers) planted no form and passed; with warp matrices the tours' forms spread over eight groups and the plant fails 11 of 12 stops on every renderer, the second runs alone too (run of 14:57))
 
-## Checks changed during the run (228)
+## Checks changed during the run (229)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -728,6 +729,7 @@ Nothing is blocked.
 - 2026-11-30 G8.1 split plan tools/gate/tests/plan_test.py: the plan is read as 172 steps, no longer 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
 - 2026-11-30 G8.1 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 172 are read (161 cards), no longer 12 to 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
 - 2026-11-30 R3.2a tools/lumacore/tests/harness_wait_test.py: the host half's test build also reads native/petari/include (the game's switch, Game/Render/RenderPath.hpp) (allowed by docs/engine/FRAME-MODEL.md 2.7.3 and 2.7.4; docs/plan/native/04-NATIVE-LANE-R.md, R3.2a)
+- 2026-11-30 M-052 tools/gate/tests/plan_agents_test.py: the parser takes --agent 3 and refuses --agent 4 (before: refused 3); the folder Nebula-native-4 stands for a tree that is no agent's own (before: Nebula-native-3) (allowed by the planner's order of 11-30 about 20:40 (a third writer); docs/plan/04-GATE-AND-MAIN.md, the step tool's paragraph on agents' folders)
 
 ## Tool faults
 
