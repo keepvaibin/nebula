@@ -97,3 +97,8 @@ native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_
 native_test(native_star_pointer_touch_ids_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/star_pointer_touch_ids_tests.cpp")
 # A window over a ring, each slot once on a ring shorter than the window (P-237: FootPrint's fade, header only).
 native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_window_tests.cpp")
+# P-232's faults in the save as written today (G8.1a): the event value chunk's entries, a chunk's read and the file's load,
+# two archive names with one hash, and a galaxy flag whose save hash is taken.
+native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"
+    "${game_src}/System/GameEventValueChecker.cpp" "${game_src}/System/BinaryDataChunkHolder.cpp"
+    "${game_src}/System/GameEventFlagTable.cpp" "${game_src}/System/GameEventFlag.cpp" "${game_src}/Util/HashUtil.cpp")
