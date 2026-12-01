@@ -42,6 +42,8 @@ public:
     f32 mEndCut;
     f32 mFadeScale;
     f32 mMaskLength;
+    // The path's two ribbons (R4.2): made with its points, handed once; the mask and fade are the material's values.
+    mutable SiteStateMesh< VertexPT > mPath;
 };
 
 class SpinDriverPathDrawInit : public NameObj {

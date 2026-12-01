@@ -762,7 +762,7 @@ void SiteStateData::beginData(u32 stride) {
 }
 
 void* SiteStateData::runData(IndexPatterns::Kind kind, u32 count) {
-    const u32 indices = IndexPatterns::indexCount(kind, count);
+    const u32 indices = kind == cList ? count / 3u * 3u : IndexPatterns::indexCount(kind, count);
     if (mVertexCount + count > mVertexRoom) {
         u32 room = mVertexRoom * 2 > 64 ? mVertexRoom * 2 : 64;
         while (room < mVertexCount + count) {
@@ -789,7 +789,13 @@ void* SiteStateData::runData(IndexPatterns::Kind kind, u32 count) {
         mIndices = pIndices;
         mIndexRoom = room;
     }
-    IndexPatterns::write(kind, count, mIndices + mIndexCount);
+    if (kind == cList) {
+        for (u32 i = 0; i < indices; i++) {
+            mIndices[mIndexCount + i] = i;
+        }
+    } else {
+        IndexPatterns::write(kind, count, mIndices + mIndexCount);
+    }
     for (u32 i = 0; i < indices; i++) {
         mIndices[mIndexCount + i] += mVertexCount;
     }

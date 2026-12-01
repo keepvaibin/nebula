@@ -745,6 +745,8 @@ public:
     }
 
 protected:
+    // A run's kind: one of the fixed patterns, or a triangle list (cList: each index its own vertex).
+    static constexpr IndexPatterns::Kind cList = IndexPatterns::Kind_Count;
     void beginData(u32 stride);
     void* runData(IndexPatterns::Kind kind, u32 count);
     void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount, u32 flags) const;
@@ -779,6 +781,10 @@ public:
     }
     T* strip(u32 count) {
         return static_cast< T* >(runData(IndexPatterns::Kind_Strip, count));
+    }
+    // Room for `count` vertices drawn as a triangle list (each three a triangle).
+    T* list(u32 count) {
+        return static_cast< T* >(runData(cList, count));
     }
     // `indexCount` indices of what was sent, from `firstIndex`, under the site's matrix.
     void draw(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {

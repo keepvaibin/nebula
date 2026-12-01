@@ -1285,7 +1285,9 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   (`SpiderThread`'s parts, one mesh for the web) are on it; `Creeper` and `SpaceCocoon` make their material once with
   their texture (P-194). A strip site's own vertices are kept the same way (`KeptStrips`): the flag's cloth and stick
   (its colour and coordinate index a full word, no longer a byte that wraps past 255 entries), `AstroDomeOrbit`'s two
-  bands, `GCaptureRibbon`'s two quads. The fur's shell values reach the program as floats and its strands sit at their
+  bands, `GCaptureRibbon`'s two quads, `SpinDriverPathDrawer`'s path (made with its points and handed once; its mask and
+  fade are its material's values), and `TrampleStar`'s surface as a kept triangle list (`SiteStateMesh::list`, handed
+  when it is trampled or springs back). The fur's shell values reach the program as floats and its strands sit at their
   own texels (P-239's fur part: a picture change, the strands' places; the shells' look the same). The water plant
   (site 23, the view's right axis), the whirl pools (sites 25, 43), the trail (54, 55), the ring beam (1-4) and the 2-D
   sites (75, 76) follow with their groups' landings.

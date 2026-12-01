@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Render/TypedDraw.hpp"
 
 class GameTexture;
 
@@ -67,6 +68,8 @@ public:
     f32 mJumpVel;
     f32 mSpringRate;
     s32 mCaptureFrames;
+    // Its surface's triangles (R4.2), handed again only when it is trampled or springs back.
+    mutable SiteStateMesh< VertexPNT > mDrawMesh;
 };
 
 class TrampleStarShare : public LiveActor {

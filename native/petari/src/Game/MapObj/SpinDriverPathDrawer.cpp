@@ -1,6 +1,7 @@
 #include "Game/MapObj/SpinDriverPathDrawer.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/MapObj/SpinDriverShootPath.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
@@ -299,6 +300,7 @@ void SpinDriverPathDrawer::draw() const {
     sPathMaterial.setMatrix(0, 0, mtx);
 
     TypedDraw site(sPathMaterial, nullptr, TypedDraw::cGameCamera);
+    KeptStrips< VertexPT > strips(site, mPath);
     for (u32 i = 1; i < mPositionCount; i++) {
         Vec3f prevPos(mPositions[i - 1]), currPos(mPositions[i]);
         Vec3f prevSide(mSides[i - 1] * 100.0f), currSide(mSides[i] * 100.0f);
@@ -309,7 +311,7 @@ void SpinDriverPathDrawer::draw() const {
 
         // Two crossed ribbons: one across the up axis, one across the side axis.
         auto sendRibbon = [&](const Vec3f& rPrevHalf, const Vec3f& rCurrHalf) {
-            VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 6);
+            VertexPT* vtx = strips.strip(6);
             sendPoint(vtx, prevPos - rPrevHalf, 0.0f, prevCoord);
             sendPoint(vtx, currPos - rCurrHalf, 0.0f, currCoord);
             sendPoint(vtx, prevPos, 0.5f, prevCoord);
@@ -320,6 +322,7 @@ void SpinDriverPathDrawer::draw() const {
         sendRibbon(prevUp, currUp);
         sendRibbon(prevSide, currSide);
     }
+    strips.finish();
 }
 
 void SpinDriverPathDrawer::sendPoint(VertexPT*& rVtx, const Vec3f& rPos, f32 u, f32 v) const {
