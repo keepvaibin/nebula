@@ -1,12 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 17:44. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 17:45. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 66 of 170 (39%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
-In work now: Nothing started.
+In work now:
+- G6.8 The audio device (P-037, P-071, P-072, P-286) (agent 2)
 
 ## Packages
 
@@ -150,7 +151,6 @@ Nothing waits for the owner.
 ## Blocked
 
 - R3.2a The switch and `paths both`: both paths of a group in one run: hard: pace/pc pace-match-30/vulkan: jumps 1 (4.17 ms) and covered-flag lead 2->1 in play, 2 of 3 plays; 43 of 44 pass, paths/* 12 of 12; same raise 1->2 before frame 0 in the passing 16:33 run (identical game code), there stepped down before frame 0 (report: D:/NebulaWork/plan/native/hard/R3.2a.md)
-- G6.8 The audio device (P-037, P-071, P-072, P-286): hard: github Linux sanitizers (thread) on gate/20261130-174011-35c86db50: galaxy_audio_mixer_tests does not link, runtime/src/audio_mixer_tests.cpp:19,27,31 define operator new/delete, duplicate symbols with libclang_rt.tsan_cxx (report: D:/NebulaWork/plan/native/hard/G6.8.md)
 
 ## Tool mends
 
@@ -194,7 +194,7 @@ Nothing waits for the owner.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 
-## Decisions (287)
+## Decisions (292)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -483,6 +483,11 @@ Nothing waits for the owner.
 - 2026-11-30 G6.6: The gain ramps in a straight line per sample over the movie's milliseconds at its rate; the resume fade is gain x fade squared over 5 ms (because a ramp per sample has no steps at any rate; the fade keeps its shape from before)
 - 2026-11-30 G6.6: The 128-tap movie kernel is made once at cutoff 1 and made again on the audio thread only when a movie above the output's rate changes the cutoff; a 32 kHz movie's samples are bit-identical to before (because the common case allocates nothing; test_stream_32k_as_before holds the old path exactly)
 - 2026-11-30 G6.6: The services split into movie_audio_open, movie_audio_gain and movie_audio_control (close, reset, resume); game API 167, store version 52 (after G7.5b's 51); P-219 closed, its pointer half done at S0.2.3/S0.2.4 (because each call carries its own typed arguments; the cooked movies change so the store moves)
+- 2026-11-30 G6.8: A Windows stream keeps two engine periods written ahead at the start; a late wake (over 1.5 periods) or a slow render (over 0.75 of one) raises it a period, up to four or the buffer; an under-run raises the floor above the level it happened at for the session; a raise above the floor comes down a period after two quiet minutes (because the game's whole sound frame is made in the device's wake, so the fill must cover the slowest frame; a level an under-run once needed is not left again, and a raise from a passing stall does not hold latency up for good)
+- 2026-11-30 G6.8: With no device (no endpoint, or the null device) a clock pulls the game's sound: the rate's whole frames each second with none lost to rounding, and a stall over 100 ms starts it over from that moment with no burst (because the old 10 ms waits drifted (44.1 kHz in 5 ms steps is 220.5 frames) and a stopped process caught up in one burst)
+- 2026-11-30 G6.8: Every device thread joins: the WASAPI thread waits on a stop event in every wait and the destructor joins it, the endpoint watch is unregistered, the null device's thread joined; the device is dropped before the mixer; no console output on the audio thread, the host logs the device's report on each change (because a detached thread outlived the mixer it read at exit (P-037); console output can block the audio thread)
+- 2026-11-30 G6.8: SDL's callback renders in pieces of a buffer made at start (four device buffers, eight channels), allocating nothing; queued_frames is the stream's queue plus the device's buffer; Apple's queued_frames is the output's latency (macOS device latency, safety offset, buffer and stream latency; iOS session output latency and IO buffer), asked again on a route change (because an allocation on the device thread can stall it (P-071), and the movie clock needs the sound still to be heard (P-071))
+- 2026-11-30 G6.8: The FIR's tap count is cut to its five bits' 31 and filtered through a scratch made with the rate (31 taps' reach and a subframe), a longer count in pieces; a loop shorter than a read wraps as often as the read needs; a loop of no samples ends its voice and is the loss sound-loops-empty (because the 1024-float stack array overran at high rates and long taps, and the 8-wrap limit silenced short loops (P-286); an empty loop is a fault in the data, so it is counted, not hidden)
 
 ## Checks changed during the run (225)
 
