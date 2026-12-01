@@ -48,8 +48,8 @@ namespace RenderPath {
         {Step_Sites, "site-quads", Path_New},   // the index patterns, the snow tile (R4.0, R4.1)
         {Step_Sites, "site-strips", Path_New},  // the index patterns (R4.0, R4.2)
         {Step_Sites, "site-shadows", Path_New},  // the volume's one draw, the surface meshes (R4.3)
-        {Step_Sites, "site-particles", Path_Old},
-        {Step_Sites, "site-wide", Path_Old},
+        {Step_Sites, "site-particles", Path_New},  // the shapes built by the vertex stage (R4.4)
+        {Step_Sites, "site-wide", Path_New},       // the lines as shapes, the snow's flakes facing the view (R4.5)
         {Step_Sites, "site-chosen", Path_Old},
         {Step_Sites, "site-2d", Path_Old},
         {Step_Count, "", Path_Old},

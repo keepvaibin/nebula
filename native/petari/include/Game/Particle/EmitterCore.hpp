@@ -11,6 +11,7 @@
 
 class ParticleResources;
 class EmitterCore;
+class SingleEmitter;
 struct ParticleChunk;
 class EmitterManager;
 class ParticleCallBack;
@@ -194,11 +195,12 @@ public:
         clearStatus(EmitterStatus_StopDraw);
     }
 
-    uintptr_t getUserWork() const {
+    // The emitter's owner (EffectSystemUtil's SingleEmitter), held as what it is (P-149).
+    SingleEmitter* getUserWork() const {
         return mpUserWork;
     }
-    void setUserWork(uintptr_t userWork) {
-        mpUserWork = userWork;
+    void setUserWork(SingleEmitter* pUserWork) {
+        mpUserWork = pUserWork;
     }
     u32 getParticleNumber() const {
         return mAlivePtclBase.getNum() + mAlivePtclChld.getNum();
@@ -247,7 +249,13 @@ public:
     Vec2f mGlobalPScl;
     NebulaColor8 mGlobalPrmClr;
     NebulaColor8 mGlobalEnvClr;
-    uintptr_t mpUserWork;  // a pointer natively too (EffectSystemUtil's SingleEmitter)
+    SingleEmitter* mpUserWork;
+    // P-149: the draw's rotation and direction (ParticleResource::calcWorkData_d), made at the first draw of a game
+    // frame and kept for the frame's other draws.
+    Mtx mDrawRot;
+    Vec3f mDrawDir;
+    u32 mDrawWorkFrame;
+    bool mDrawWorkMade;
     ParticleRandom mRndm;
     ParticleList mAlivePtclBase;
     ParticleList mAlivePtclChld;

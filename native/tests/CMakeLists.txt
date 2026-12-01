@@ -53,6 +53,8 @@ native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_
 native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
 # The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
 native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
+# The particle shapes' corners (R4.4) against the old eye-space matrices through the camera's inverse.
+native_test(native_particle_shape_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_shape_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).
 native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_texture_tests.cpp" "${game_src}/Render/RenderTexture.cpp")
 # Work done once by the first thread that asks (P-183: the creator index), header only.

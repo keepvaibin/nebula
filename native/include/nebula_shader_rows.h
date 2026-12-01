@@ -52,4 +52,5 @@ static const unsigned char nebula_shader_rows[] = {
     0, /* SHAPE_INSTANCES */
     3, /* WARP_TUBE */
     2, /* SHADOW_OVAL */
+    0, /* PARTICLE_SHAPES */
 };

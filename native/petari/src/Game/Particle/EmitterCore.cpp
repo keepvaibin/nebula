@@ -102,7 +102,9 @@ void EmitterCore::init(EmitterManager* pManager, ParticleResource* pResource, u3
         255;
     pResource->getBsp()->getPrmClr(&mPrmClr);
     pResource->getBsp()->getEnvClr(&mEnvClr);
-    mpUserWork = 0;
+    mpUserWork = nullptr;
+    mDrawWorkFrame = 0;
+    mDrawWorkMade = false;
     mScaleOut = 1.0f;
     mEmitCount = 0.0f;
     mStatus = 0x30;

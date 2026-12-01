@@ -237,6 +237,46 @@ typedef struct NebulaParticleInstance {
     uint32_t reserved;
 } NebulaParticleInstance;
 
+/* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): five rows of four, in the world.
+   The program builds its shape from the camera of the picture drawn, by kind (`kind`'s low byte):
+   - NEBULA_PARTICLE_WORLD: the material's quad (two, crossed) on the shape's planes, its corner `now + a x + b y + c z`
+     (a, b, c the shape's matrix's columns, scaled).
+   - NEBULA_PARTICLE_BILLBOARD: the quad in the view's plane, a = (size x, size y, sine), b[0] the cosine of its turn.
+   - NEBULA_PARTICLE_Y_BILLBOARD: the same values; the view turned about its x axis only, so its up stays the world's.
+   - NEBULA_PARTICLE_D_BILLBOARD: a = (size x, size y, 0), b the way the particle faces; its x along that way turned
+     square to the view.
+   - NEBULA_PARTICLE_POINT: a point widened by c[0] lines of the 456-line picture (the draw's point scale).
+   - NEBULA_PARTICLE_LINE: from now to a (a game frame ago: before and b), widened by c[0] lines (the line scale).
+   - NEBULA_PARTICLE_STRIPE: a stripe's two corners now and a (before and b), joined to the next instance's as the old
+     strip's two triangles; c[0] their t.
+   Bits 8-9: the coordinates: the corner's own; NEBULA_PARTICLE_COORD_ROWS, the shape's animation at `frame`;
+   NEBULA_PARTICLE_COORD_PROJECTION, the emitter's projection of the corner's place in the view. Colours
+   R << 24 | G << 16 | B << 8 | A. */
+enum NebulaParticleKind {
+    NEBULA_PARTICLE_WORLD = 0,
+    NEBULA_PARTICLE_BILLBOARD = 1,
+    NEBULA_PARTICLE_Y_BILLBOARD = 2,
+    NEBULA_PARTICLE_D_BILLBOARD = 3,
+    NEBULA_PARTICLE_POINT = 4,
+    NEBULA_PARTICLE_LINE = 5,
+    NEBULA_PARTICLE_STRIPE = 6,
+    NEBULA_PARTICLE_COORD_ROWS = 1u << 8,
+    NEBULA_PARTICLE_COORD_PROJECTION = 2u << 8
+};
+
+typedef struct NebulaParticleShape {
+    float now[3];    /* its place this game frame */
+    uint32_t kind;
+    float before[3]; /* and a game frame ago (the same when it did not move on from one) */
+    uint32_t prm;
+    float a[3];
+    uint32_t env;
+    float b[3];
+    float frame;     /* NEBULA_PARTICLE_COORD_ROWS: the animation's frame */
+    float c[3];
+    uint32_t reserved;
+} NebulaParticleShape;
+
 /* A glyph a NEBULA_ITEM_INSTANCES draw places (glyph_instances.hlsl, Ui::CharWriter's runs): three rows of four. Its
    quad in the draw matrix's plane z = 0, corners top left, top right, bottom right, bottom left. */
 typedef struct NebulaGlyphInstance {

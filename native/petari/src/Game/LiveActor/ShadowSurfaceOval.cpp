@@ -6,6 +6,7 @@
 #include "Game/Util/Color.hpp"
 #include "Game/Util/DirectDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
+#include "Game/Util/MathUtil.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/ModelUtil.hpp"

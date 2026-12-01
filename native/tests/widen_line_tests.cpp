@@ -57,18 +57,19 @@ namespace {
         const bool right = q == 1u || q == 2u;
         return widen(q < 2u ? pA : pB, q < 2u ? pB : pA, right, halfLine, width, height);
     }
+    // The generator's state is kilobytes: kept off the stack (the frame limit).
+    std::mt19937 sRandom(20261201u);
 }  // namespace
 
 int main() {
-    std::mt19937 random(20261201u);
     std::uniform_real_distribution< float > place(-5000.0f, 5000.0f);
     std::uniform_real_distribution< float > depth(-20000.0f, -50.0f);
     std::uniform_real_distribution< float > size(0.5f, 8.0f);
     int failures = 0;
     for (int n = 0; n < 100000; n++) {
-        const float a[3] = {place(random), place(random), depth(random)};
-        const float b[3] = {place(random), place(random), depth(random)};
-        const float halfLine = size(random);
+        const float a[3] = {place(sRandom), place(sRandom), depth(sRandom)};
+        const float b[3] = {place(sRandom), place(sRandom), depth(sRandom)};
+        const float halfLine = size(sRandom);
         const float width = n % 2 == 0 ? 1920.0f : 1280.0f;
         const float height = n % 2 == 0 ? 1080.0f : 720.0f;
         // The quad's six vertices from its index list (0 1 2, 0 2 3) against the shape's vertex numbers.

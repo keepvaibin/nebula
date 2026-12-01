@@ -391,6 +391,16 @@ void TypedDraw::drawParticles(u32 firstRow, u32 count, u32 vertices) {
                   sizeof(NebulaParticleInstance) / 16, vertices);
 }
 
+void TypedDraw::drawParticleShapes(u32 firstRow, u32 count, u32 vertices) {
+    drawInstances(Frame::particleShapePipeline(Frame::finishState(mState.word())), firstRow, count, sizeof(NebulaParticleShape) / 16,
+                  vertices);
+    // A line's or point's size is its own (the instance's c[0]): the draw gives a line of the 456-line picture in pixels.
+    NebulaFrameItem& rItem = Frame::itemAt(Frame::itemCount() - 1);
+    rItem.flags |= static_cast< u32 >((mState.spread_lines ? NEBULA_ITEM_SPREAD_LINES : 0) | (mState.spread_points ? NEBULA_ITEM_SPREAD_POINTS : 0));
+    rItem.line_width = 1.0f / NebulaFrameClock::cScreenHeight;
+    rItem.point_size = 1.0f / NebulaFrameClock::cScreenHeight;
+}
+
 void TypedDraw::drawShape(const NebulaShapeInstance& rShape, u32 vertices) {
     u32 first;
     memcpy(FrameRing::instanceRows(sizeof(NebulaShapeInstance) / 16, &first), &rShape, sizeof(NebulaShapeInstance));

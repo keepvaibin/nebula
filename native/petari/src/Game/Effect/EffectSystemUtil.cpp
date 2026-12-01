@@ -242,11 +242,11 @@ namespace MR {
         }
 
         void setLinkSingleEmitter(ParticleEmitter* pEmitter, SingleEmitter* pSingleEmitter) {
-            pEmitter->mEmitter->setUserWork(reinterpret_cast< uintptr_t >(pSingleEmitter));
+            pEmitter->mEmitter->setUserWork(pSingleEmitter);
         }
 
         SingleEmitter* getLinkSingleEmitter(const EmitterCore* pEmitter) {
-            return reinterpret_cast< SingleEmitter* >(pEmitter->getUserWork());
+            return pEmitter->getUserWork();
         }
 
         void forceDeleteAllOneTimeEmitter() {

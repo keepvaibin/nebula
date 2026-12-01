@@ -1324,6 +1324,25 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   flattening collapses taken out, over the sphere's radius, and the layers the old draw stacked (three inside 0.81 of
   the rim, two to 0.9, one to the rim) fall smoothly from three to one, the alpha `1 - (1 - a)^layers`: its pictures
   change, looked at in the landing.
+- As built (R4.4, R4.5): every particle is a shape (`NebulaParticleShape`, five rows: its place in the world now and a
+  game frame ago, its colours, three values its kind reads, the coordinates' frame), half the old instance's bytes; the
+  vertex program `particle_shapes.hlsl` builds it from the camera of the picture drawn. A billboard's corner is its
+  place plus the view's axes times the old eye-space matrix's corner (the view's rotation turned back: the camera's
+  inverse is gone); the Y-billboard's turn about the view's x and the D-billboard's way crossed with the view's z come
+  from the same rows. The world shapes (rotation, direction) hand their matrix's columns, made with no camera. Points and
+  lines (sites 45, 46's corner batches) are shapes widened by their own size in lines of the 456-line picture, as
+  `TypedDraw::widen`'s corners were; a stripe is one shape a particle, joined to the next as the strip's two triangles.
+  The coordinates' animated rows come from the shape's values at the instance's frame and the projection from the
+  emitter's rows applied to the corner's place in the view, both in the material. The particle material is a record made
+  once a resource and shape (P-150: constants 48-93 and the animation), each emitter's draw taking it and its textures;
+  each emitter's colours start from its own (`ParticleRegistPrmEnv`), none carried from the emitter drawn before. The
+  emitter's draw rotation and direction are made at its first draw of a game frame (P-149); its owner is a
+  `SingleEmitter*`. P-262: the base axis is rebuilt once a step by `ParticleRebuildAxes` (the direction shapes and
+  stripes as their draws did), and the draws only read it. Tests: `native_particle_shape_tests` (every corner of the
+  material's quads equal to the old matrices' within the renderers' tolerance for random cameras; a planted unturned
+  view refused; the stripe's triangles the strip's). R4.5: TDDraw's lines and circles are line shapes
+  (`NEBULA_SHAPE_LINE`, `native_widen_line_tests`); the marine snow's flakes are band quads facing the view (binormal
+  z 3: the view's right and up), a kept mesh a stride.
 
 **Proof.**
 

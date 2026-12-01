@@ -918,6 +918,10 @@ namespace Frame {
         return instancePipeline(NEBULA_SHADER_PARTICLE_INSTANCES, NEBULA_SHADER_PARTICLE, sizeof(NebulaParticleInstance), state);
     }
 
+    u32 particleShapePipeline(u32 state) {
+        return instancePipeline(NEBULA_SHADER_PARTICLE_SHAPES, NEBULA_SHADER_PARTICLE, sizeof(NebulaParticleShape), state);
+    }
+
     u32 glyphPipeline(u32 state) {
         return instancePipeline(NEBULA_SHADER_GLYPH_INSTANCES, NEBULA_SHADER_FONT_TEXT, sizeof(NebulaGlyphInstance), state);
     }

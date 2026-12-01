@@ -131,6 +131,8 @@ namespace Frame {
     u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride, bool wide);
     // The particle material over instanced particles (NEBULA_ITEM_INSTANCES).
     u32 particlePipeline(u32 state);
+    // The particles' shapes built by the vertex stage (NebulaParticleShape, R4.4).
+    u32 particleShapePipeline(u32 state);
     // The font material over CharWriter's instanced glyphs.
     u32 glyphPipeline(u32 state);
     // TDDraw's shapes made from their numbers (shape_instances.hlsl), coloured by the written shader `pixelShader`.

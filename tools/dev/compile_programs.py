@@ -26,10 +26,11 @@ tex_modulate water_plant ocean_ring_pipe_inside ocean_sphere ocean_sphere_env oc
 ocean_ring_pipe_outside color_tex_alpha vertex_color dd_texture dd_texture_color tex_vertex_alpha tex_alpha_lerp trample_star
 tex_const_alpha font_text j2d_picture fur particle ocean_bowl_bloom mii_face mii_texture image_effect gaussian_blur dof_final
 normal_map movie water_camera frame_ripple frame_depth particle_instances glyph_instances flare_sight flare_blend
-shape_instances warp_tube shadow_oval""".split()
-# Vertex stages of another's pixel stage, never widened: particle_instances (particle.hlsl's pixel stage), glyph_instances
+shape_instances warp_tube shadow_oval particle_shapes""".split()
+# Vertex stages of another's pixel stage, never widened: particle_instances and particle_shapes (particle.hlsl's pixel
+# stage), glyph_instances
 # (font_text.hlsl's), shape_instances (the TDDraw site's own: vertex_color.hlsl, dd_texture.hlsl and the like).
-VERTEX_ONLY = {"particle_instances", "glyph_instances", "shape_instances"}
+VERTEX_ONLY = {"particle_instances", "glyph_instances", "shape_instances", "particle_shapes"}
 
 VARIANTS = {
     "base": (0, []),

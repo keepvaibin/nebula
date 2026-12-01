@@ -247,6 +247,7 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_SHAPE_INSTANCES = 46, /* TDDraw's shapes made by the vertex stage from their numbers (NebulaShapeInstance) */
     NEBULA_SHADER_WARP_TUBE = 47,  /* WarpPod: its tube, turned to the picture's view in the vertex stage */
     NEBULA_SHADER_SHADOW_OVAL = 48, /* ShadowSurfaceOval: its flattened sphere once, the edge's fade by the place on it */
+    NEBULA_SHADER_PARTICLE_SHAPES = 49, /* the particle material's vertex stage building each shape from the picture's camera */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

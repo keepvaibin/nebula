@@ -606,6 +606,9 @@ public:
                       u32 firstIndex = 0, u32 beforeMesh = 0);
     // `count` instanced particles from instance row `firstRow`, `vertices` each, through the particle material.
     void drawParticles(u32 firstRow, u32 count, u32 vertices);
+    // `count` particle shapes (NebulaParticleShape) from `firstRow`, `vertices` each; points and lines widened by their
+    // own sizes in lines of the 456-line picture, spread by the material's choice (R4.4).
+    void drawParticleShapes(u32 firstRow, u32 count, u32 vertices);
     // `count` NebulaGlyphInstance from instance row `firstRow`, through the font material.
     void drawGlyphs(u32 firstRow, u32 count);
     // A shape made by the vertex stage from its numbers (NebulaShapeInstance, shape_instances.hlsl), `vertices` of them,

@@ -9,22 +9,30 @@
 static const f32 cParticleSizePixels = 25.0f / 6.0f;
 
 void ParticleSetPointSize(EmitterWork* work) {
-    ParticleDraw::flush();
+    if (!ParticleDraw::shapes()) {
+        ParticleDraw::flush();
+    }
     ParticleMaterial::pointSize(cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetLineWidth(EmitterWork* work) {
-    ParticleDraw::flush();
+    if (!ParticleDraw::shapes()) {
+        ParticleDraw::flush();
+    }
     ParticleMaterial::lineWidth(cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetPointSize(EmitterWork* work, ParticleCore* ptcl) {
-    ParticleDraw::flush();
+    if (!ParticleDraw::shapes()) {
+        ParticleDraw::flush();
+    }
     ParticleMaterial::pointSize(ptcl->mParticleScaleX * cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetLineWidth(EmitterWork* work, ParticleCore* ptcl) {
-    ParticleDraw::flush();
+    if (!ParticleDraw::shapes()) {
+        ParticleDraw::flush();
+    }
     ParticleMaterial::lineWidth(ptcl->mParticleScaleX * cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
@@ -257,6 +265,7 @@ namespace {
         mtx[2][1] = 0.0f;
         mtx[2][2] = 1.0f;
         mtx[2][3] = 0.0f;
+        ParticleDraw::setCoordFrame(frame);
         ParticleDraw::setCoordRows(mtx);
     }
 }  // namespace

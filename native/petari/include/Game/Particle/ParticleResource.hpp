@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Render/TypedDraw.hpp"
 
 class NebulaArena;
 struct EmitterWork;
@@ -137,4 +138,9 @@ public:
     u32 mUsrIdx;
     u32 mFieldBlockNum;
     u32 mKeyBlockNum;
+    // P-150: the particle material of the base shape's draws (0) and the children's (1), made once from the resource's
+    // fixed values (its stage modes, alpha test, indirect matrix and coordinate animation), with their flags.
+    SiteMaterial mMaterials[2];
+    u32 mMaterialFlags[2];
+    bool mMaterialMade[2];
 };
