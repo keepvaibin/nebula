@@ -42,7 +42,8 @@ namespace GameEventFlagTable {
     const GameEventFlag* findSpecialPowerStar(const char* pGalaxyName, s32 starId, const char* pNamePart);
     bool isPowerStarType(const char*, s32, const char*);
     s32 calcExclamationGalaxyNum();
-    // Rows a mod adds: only before the table is first read. false: its name can't be told from a row already there.
+    // Rows a mod adds: only before the table is first read. false: its name can't be told from a row already there, or
+    // (addGalaxy, whose row is saved) its save hash is a saved row's.
     bool addGalaxy(const char* pGalaxyName);
     void setFlag(const char*, u8, u16, u16, const char*, const char*);
     bool addHungryLuma(const char* pGalaxyName, s32 slot, s32 starBits);
