@@ -154,7 +154,7 @@ static const NebulaModelSectionUse kNebulaModelSections[] = {
     {NEBULA_MODEL_SECTION('M', 'E', 'S', 'H'), NEBULA_MODEL_VIEW_FIELD(meshes_at), NEBULA_MODEL_VIEW_FIELD(mesh_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(mesh_stride), 100u, 4u, 0u},
     {NEBULA_MODEL_SECTION('M', 'A', 'T', 'L'), NEBULA_MODEL_VIEW_FIELD(materials_at), NEBULA_MODEL_VIEW_FIELD(material_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(material_stride), 64u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'M', 'T'), NEBULA_MODEL_VIEW_FIELD(gx_at), NEBULA_MODEL_VIEW_FIELD(gx_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(gx_stride), 120u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('F', 'O', 'R', 'M'), NEBULA_MODEL_VIEW_FIELD(forms_at), NEBULA_MODEL_VIEW_FIELD(form_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(form_stride), 56u, 8u, 0u},
+    {NEBULA_MODEL_SECTION('F', 'O', 'R', 'M'), NEBULA_MODEL_VIEW_FIELD(forms_at), NEBULA_MODEL_VIEW_FIELD(form_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(form_stride), 64u, 8u, 0u},
     {NEBULA_MODEL_SECTION('S', 'L', 'O', 'T'), NEBULA_MODEL_VIEW_FIELD(slots_at), NEBULA_MODEL_VIEW_FIELD(slot_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(slot_stride), 8u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'T', 'G'), NEBULA_MODEL_VIEW_FIELD(coords_at), NEBULA_MODEL_VIEW_FIELD(coord_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_stride), 8u, 4u, 0u},
     {NEBULA_MODEL_SECTION('G', 'X', 'T', 'M'), NEBULA_MODEL_VIEW_FIELD(coord_matrices_at), NEBULA_MODEL_VIEW_FIELD(coord_matrix_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_matrix_stride), 104u, 4u, 0u},
@@ -415,6 +415,13 @@ enum {
     NEBULA_FORM_FOG_LINEAR = 1u << 3,   /* linear fog over a material cooked without any */
 };
 
+/* NebulaModelFormEntry.kind: what the form is to the passes, decided at the cook (FRAME-MODEL 2.9). */
+enum {
+    NEBULA_FORM_KIND_OPAQUE = 0,
+    NEBULA_FORM_KIND_ALPHA_TESTED = 1, /* tests alpha, not blended */
+    NEBULA_FORM_KIND_BLENDED = 2,      /* its material is translucent (NEBULA_MATL_TRANSLUCENT) */
+};
+
 /* NebulaModelFormEntry.pass: an edit of the material the programs were written from. */
 enum {
     NEBULA_FORM_PASS_PLAYER_LIGHT = 1,
@@ -498,6 +505,9 @@ typedef struct NebulaModelFormEntry {
     uint32_t first_input, input_count;     /* in FINP: NEBULA_INPUT_* */
     uint8_t replace, flags; /* replace: 0 the material's stages, else the replacing pass */
     uint8_t pass, reserved;
+    /* Added at FORM's end with their first reader (FRAME-MODEL 2.9): */
+    uint8_t kind;           /* NEBULA_FORM_KIND_*, decided at the cook (R3.2b) */
+    uint8_t reserved_end[7]; /* to the 8-byte alignment of the hashes */
 } NebulaModelFormEntry;
 
 /* GXMT: the console's material fields, apart (flags NEBULA_MATERIAL_HAS_AMBIENT, _HAS_STAGE_COLORS, _HAS_INDIRECT,
@@ -631,7 +641,7 @@ static_assert(sizeof(NebulaModelHeader) == 28 * 4);
 static_assert(sizeof(NebulaModelJoint) == 96);
 static_assert(sizeof(NebulaModelMesh) == 100);
 static_assert(sizeof(NebulaModelMatl) == 64);
-static_assert(sizeof(NebulaModelFormEntry) == 56);
+static_assert(sizeof(NebulaModelFormEntry) == 64);
 static_assert(sizeof(NebulaModelGx) == 120);
 static_assert(sizeof(NebulaModelTexture) == 20);
 static_assert(sizeof(NebulaModelSampler) == 20);

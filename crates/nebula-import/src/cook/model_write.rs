@@ -22,7 +22,7 @@ pub const MESH_COORD_BYTES: usize = 4;
 pub const MATL_BYTES: usize = 64;
 pub const GX_BYTES: usize = 120;
 pub const SLOT_BYTES: usize = 8;
-pub const FORM_BYTES: usize = 56;
+pub const FORM_BYTES: usize = 64;
 pub const TEXTURE_BYTES: usize = 20;
 pub const SAMPLER_BYTES: usize = 20;
 pub const COORD_MATRIX_BYTES: usize = 104;
@@ -58,6 +58,24 @@ pub fn sampler_bytes(t: &TextureIr) -> [u8; SAMPLER_BYTES] {
     s[12..16].copy_from_slice(&t.max_lod.to_le_bytes());
     s[16..20].copy_from_slice(&t.lod_bias.to_le_bytes());
     s
+}
+
+/// NebulaModelFormEntry.kind (nebula_model.h NEBULA_FORM_KIND_*, FRAME-MODEL 2.9): what a form is to the passes.
+pub const FORM_KIND_OPAQUE: u8 = 0;
+pub const FORM_KIND_ALPHA_TESTED: u8 = 1;
+pub const FORM_KIND_BLENDED: u8 = 2;
+
+/// A form's kind: blended when its material is translucent (MATL's flag, 12's `mode & 3` is 0), alpha-tested when its
+/// programs test alpha and it is not blended, else opaque. No kind is water: no rule from a material's own data tells
+/// water from the other translucent materials (FRAME-MODEL 2.9).
+pub fn form_kind(translucent: bool, alpha_test: bool) -> u8 {
+    if translucent {
+        FORM_KIND_BLENDED
+    } else if alpha_test {
+        FORM_KIND_ALPHA_TESTED
+    } else {
+        FORM_KIND_OPAQUE
+    }
 }
 
 /// A pipeline's fixed state as one word (nebula_model.h NEBULA_STATE_*).
@@ -686,6 +704,7 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         let registers = written.registers(m);
         let forms = programs::forms_of(stem, m, index)?;
         let first_form = count(&form_entries, FORM_BYTES);
+        let translucent = m.mode & 3 == 0;
         for form in &forms {
             let mut t = programs::generate(m, *form, skinned, &registers)?;
             programs::finish_text(&m.name, *form, &mut t);
@@ -715,6 +734,8 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             }
             let flags = u8::from(form.normal_coord) | u8::from(form.lit) << 1 | u8::from(t.alpha_test) << 2 | u8::from(form.fog_linear) << 3;
             form_entries.0.extend_from_slice(&[form.replace, flags, form.pass, 0]);
+            // Added at FORM's end (FRAME-MODEL 2.9): the kind, then zeros to the hashes' 8-byte alignment.
+            form_entries.0.extend_from_slice(&[form_kind(translucent, t.alpha_test), 0, 0, 0, 0, 0, 0, 0]);
         }
         // MATL.
         matl_names.push((matl.0.len(), m.name.clone()));
@@ -723,7 +744,7 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         matl.u32(u32::from(m.same_as));
         matl.u32(m.mesh);
         matl.u32(m.joint);
-        matl.u32(u32::from(m.mode & 3 == 0) | u32::from(m.has_scale != 0) << 1 | u32::from(m.on_billboard) << 2);
+        matl.u32(u32::from(translucent) | u32::from(m.has_scale != 0) << 1 | u32::from(m.on_billboard) << 2);
         matl.u32(pipeline_state(m));
         let mut light_masks = [0u8; 4];
         for (mask, c) in light_masks.iter_mut().zip(&m.channels) {
@@ -1183,3 +1204,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "form_kind_tests.rs"]
+mod form_kind_tests;
