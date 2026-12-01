@@ -1993,7 +1993,7 @@ fn ir_for(bytes: &[u8], folder: Option<&Path>, game: Option<&GameModel>, hidden:
                     let width = if p.four { 4 } else { 1 };
                     for (k, &given) in value.iter().enumerate() {
                         let v = if k < width { given } else { 0.0 };
-                        // Place 0 to 2 is register 1 to 3: registers[0] to [2] (NEBULA_ROW_REGISTER, Material::fillRow).
+                        // Place 0 to 2 is register 1 to 3: registers[0] to [2] (the sources REGISTER 0 to 2, FRAME-MODEL 2.11).
                         if place < 3 {
                             made.registers[usize::from(place)][k] = (v * 255.0).round() as i16;
                         } else {

@@ -655,9 +655,7 @@ bool read_line(const std::string& line, std::string& why) {
             g.paths_new |= RenderPath::groupBit(group);
         }
         if (g.paths != NEBULA_EXT_PATHS_OLD && w.size() == 2u) {
-            for (std::uint32_t s = 0; s < RenderPath::Step_Count; ++s) {
-                g.paths_new |= RenderPath::groupsOf(static_cast<RenderPath::Step>(s));
-            }
+            g.paths_new |= RenderPath::everyGroup();
         }
         return true;
     }

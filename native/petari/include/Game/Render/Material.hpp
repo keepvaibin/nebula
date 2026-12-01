@@ -5,6 +5,7 @@
 #include <nebula_math.h>
 #include <nebula_model.h>
 #include "Game/Render/Clip.hpp"
+#include "Game/Render/LayoutRows.hpp"
 #include "Game/Render/MaterialSources.hpp"
 #include "Game/Render/SwapTables.hpp"
 
@@ -70,7 +71,7 @@ public:
         mSources.setCoordMatrix(index, rMatrix);
     }
     u32 getCoordCount() const {
-        return mGx->coord_count;
+        return mFileSources->coord_count;
     }
     u32 getTextureIndex(u32 map) const {
         return mSources.getTextureIndex(map);
@@ -79,7 +80,7 @@ public:
         mSources.setTextureIndex(map, number);
     }
     bool hasAmbient() const {
-        return (mGx->flags & NEBULA_MATERIAL_HAS_AMBIENT) != 0;
+        return (mFileSources->flags & NEBULA_SOURCES_AMBIENT) != 0;
     }
 
     bool usesMap(u32 map) const {
@@ -104,25 +105,21 @@ public:
     s32 findForm(const FormKey& rKey) const;
     const NebulaModelFormEntry* getForm(s32 index) const;
 
-    // A form's rows as this material fills them: NEBULA_ROW_* in the form's order, vertex rows then pixel rows.
-    void fillRows(const NebulaModelFormEntry& rForm, f32 (*pOut)[4]) const;
-    // One row by its number.
-    // `eyeView` false: a billboard's coordinate that reads the eye as its matrix is, unturned by the step's view (step 3's
-    // new path turns it at each picture, R3.7).
-    void fillRow(u32 row, f32* pOut, bool eyeView = true) const;
-    // The value of the source CROW names (NEBULA_SOURCE_*, its index): `*pRows` rows (3 for a coordinate's matrix).
+    // The value of the source CROW names (NEBULA_SOURCE_*, its index), from the material's sources as they stand: `*pRows`
+    // rows (3 for a coordinate's matrix, 0 for a source the list or the cook gives). A billboard's coordinate that reads
+    // the eye is its matrix as it is: the picture's view turns it (R3.7).
     void fillSource(u32 source, u32 index, f32 (*pOut)[4], u32* pRows) const;
 
     // A model's own copy (Model::ownMaterial): what it hands the renderer is its own from here.
     void startCopy();
-    // Step 3's new path (FRAME-MODEL 2.11): a material written since its load has an instance, the render thread's record
+    // FRAME-MODEL 2.11: a material written since its load has an instance, the render thread's record
     // of its sources' values, made at its first write. Once a list: the sources that took another value since the last
     // list it wrote (all of them at its first write, and after a long time unnamed) go into the list. The instance's id, or
     // NEBULA_NONE32 for a material as it was loaded.
     u32 instanceOf();
 
     const NebulaModelMatl* mFile;
-    const NebulaModelGx* mGx;  // the console's fields, until E3 step 3's last landing
+    const NebulaModelSources* mFileSources;  // what the file starts its sources from
     ModelData* mData;
     Material* mNext;
     Mesh* mMesh;
@@ -134,8 +131,6 @@ public:
 
     // What it has handed the renderer, form by form.
     struct FormState {
-        u32 mSlot;
-        u32 mSlotStamp;
         u32 mTable;
         u32 mTableStamp;
         u32 mTableDataStamp;
@@ -143,25 +138,18 @@ public:
         u32 mPipeline;
         u32 mPipelineState;
         u64 mPipelineLayout;  // meshLayoutKey
-        u32 mConstantsFrame;
-        u32 mConstantsStamp;
-        u32 mConstantsIndex;
-        u32 mConstantsAmbient;  // MaterialAmbient::generation() when the frame's rows were filled
-        u32 mConstantsFlags;    // the NEBULA_CONSTANTS_* path bits the frame's rows were written with
-        // Step 3's new path: the form's block (material_form_register) and this frame's record of it.
+        // The form's block (material_form_register) and this frame's record of it.
         u32 mFormSlot;
         u32 mNewFrame;
         u32 mNewIndex;
         u32 mNewInstance;
         u32 mNewAmbient;
-        u32 mNewFlags;
         u32 mNewCamera;
         u32* mCoordRows;
         u32 mCoordRowCount;
         bool mAnalysed;
         bool mReadsAmbient;
         bool mEyeRows;  // its block has rows the picture's view turns (NEBULA_SOURCE_EYE_ON_BILLBOARD)
-        u8 mGroup;  // RenderPath::Group: its group of the switch (FRAME-MODEL 2.7.3)
     };
     FormState* formState(s32 index);
 
@@ -284,10 +272,8 @@ private:
 
     void clear();
     s32 resolveForm();
-    void applyEdits(const u32* pRows, u32 count, f32 (*pOut)[4]) const;
-    // The set-up's edits as the record's own sources (step 3's new path), in the frame's memory.
+    // The set-up's edits as the record's own sources, in the frame's memory.
     const NebulaFrameSource* ownSources(u32* pCount) const;
-    u32 newConstants(s32 formIndex, const NebulaModelFormEntry& rForm, u32 pathFlags);
     void drawFlat(Model* pModel, Mesh* pMesh);
     u32 constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm);
     u32 tableOf(s32 formIndex, const NebulaModelFormEntry& rForm);
@@ -299,7 +285,6 @@ private:
     u32 mEdits;
     bool mHasOverride;
     bool mHasState;
-    bool mZeroAlphaRef;
     bool mCoordinateTexture;
     u32 mState;
     ImageEdit* mImageEdits;

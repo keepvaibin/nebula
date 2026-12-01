@@ -97,10 +97,9 @@ struct BlockValues {
 
 // `count` rows: the registered `base` (vertex rows, then pixel rows) with `v`'s values where `sources` names them.
 // A billboard's rows (R3.7): each row CROW marks NEBULA_SOURCE_EYE_ON_BILLBOARD turned by `view` (eye from world, three
-// rows of four) as Material::fillRow turned it by the step's view: a row of the coordinate's matrix times the view's
+// rows of four) as the game turned it by the step's view before R3.7: a row of the coordinate's matrix times the view's
 // rotation, and the view's translation too where the game marked the coordinate a position (NEBULA_SOURCE_EYE_POSITION).
-// A coordinate the draw gives its own matrix (`own`, the record's sources) is that matrix as given, never turned, as the
-// game's edit replaced the turned row.
+// A coordinate the draw gives its own matrix (`own`, the record's sources) is that matrix as given, never turned.
 inline void turn_eye_rows(const NebulaModelRowSource* sources, std::uint32_t count, const float (*view)[4], float (*rows)[4],
                           const NebulaFrameSource* own = nullptr, std::uint32_t own_count = 0u) noexcept {
     if (sources == nullptr) {
@@ -175,7 +174,7 @@ public:
     void arrive(const NebulaFrameList& list, std::uint32_t serial, std::vector<std::uint32_t>& forgotten) {
         for (std::uint32_t c = 0; c < list.constants_count; ++c) {
             const std::uint32_t id = list.constants[c].instance;
-            if ((list.constants[c].flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && list.constants[c].rows == nullptr && id != NEBULA_NONE32) {
+            if (list.constants[c].rows == nullptr && list.constants[c].slot != NEBULA_NONE32 && id != NEBULA_NONE32) {
                 instances_[id].named = serial;
             }
         }

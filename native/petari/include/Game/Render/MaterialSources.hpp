@@ -5,13 +5,13 @@
 // the coordinate matrices. A clip, a game call or added content writes a source through a setter, and a setter that
 // gives a source another value marks the change: the material's stamp moves (getStamp). A coordinate matrix is marked by
 // its own setters and made again by its calc, which reports whether it was (calcMatrices marks the material then).
-// Readers read through const getters and mark nothing (P-173). Colours keep the console's rounding in this landing: a
-// clip's or a call's value is rounded to the console's byte or 11-bit form before it is written (FRAME-MODEL 2.11,
-// "Clip colours"). native/tests/material_sources_tests.cpp.
+// Readers read through const getters and mark nothing (P-173). A colour is the floats a setter was given
+// (FRAME-MODEL 2.11, "Clip colours"). native/tests/material_sources_tests.cpp.
 
 #include <NebulaGpu.h>
 #include <nebula_limits.h>
 #include <nebula_math.h>
+#include <nebula_model.h>
 #include "Game/Render/Clip.hpp"
 
 // Values fog is drawn with.
@@ -27,31 +27,27 @@ struct FogInfo {
 // A material's texture matrix: its animated part and how it is made.
 struct CoordMatrixInfo {
     u8 mProjection;
-    u8 mInfo;
+    u8 mMode;   // CoordMatrixMode
+    u8 mOrder;  // NEBULA_COORD_ORDER_*
     Vec mCenter;
     TextureTransform mSRT;
     Mtx44 mEffectMtx;
 };
 
-// The coordinate matrix mode numbers of the cooked material table.
+// The coordinate matrix modes of the model file (NEBULA_COORD_MODE_*), by the game's names.
 enum CoordMatrixMode {
-    CoordMatrixMode_None,
-    CoordMatrixMode_EnvmapBasic,
-    CoordMatrixMode_ProjmapBasic,
-    CoordMatrixMode_ViewProjmapBasic,
-    CoordMatrixMode_ViewProjmapBasic2,  // made as ViewProjmapBasic
-    CoordMatrixMode_ProjmapBasic2,      // made as ProjmapBasic
-    CoordMatrixMode_EnvmapOld,
-    CoordMatrixMode_Envmap,
-    CoordMatrixMode_Projmap,
-    CoordMatrixMode_ViewProjmap,
-    CoordMatrixMode_EnvmapOldEffectMtx,
-    CoordMatrixMode_EnvmapEffectMtx,
-};
-
-// A matrix place in a material's coordinate: the identity, or matrix n at NEBULA_COORD_MATRIX0 + n * 3.
-enum : u32 {
-    NEBULA_COORD_IDENTITY = NEBULA_NONE32,
+    CoordMatrixMode_None = NEBULA_COORD_MODE_NONE,
+    CoordMatrixMode_EnvmapBasic = NEBULA_COORD_MODE_ENVMAP_BASIC,
+    CoordMatrixMode_ProjmapBasic = NEBULA_COORD_MODE_PROJMAP_BASIC,
+    CoordMatrixMode_ViewProjmapBasic = NEBULA_COORD_MODE_VIEW_PROJMAP_BASIC,
+    CoordMatrixMode_ViewProjmapBasic2 = NEBULA_COORD_MODE_VIEW_PROJMAP_BASIC2,  // made as ViewProjmapBasic
+    CoordMatrixMode_ProjmapBasic2 = NEBULA_COORD_MODE_PROJMAP_BASIC2,           // made as ProjmapBasic
+    CoordMatrixMode_EnvmapOld = NEBULA_COORD_MODE_ENVMAP_OLD,
+    CoordMatrixMode_Envmap = NEBULA_COORD_MODE_ENVMAP,
+    CoordMatrixMode_Projmap = NEBULA_COORD_MODE_PROJMAP,
+    CoordMatrixMode_ViewProjmap = NEBULA_COORD_MODE_VIEW_PROJMAP,
+    CoordMatrixMode_EnvmapOldEffectMtx = NEBULA_COORD_MODE_ENVMAP_OLD_EFFECT_MTX,
+    CoordMatrixMode_EnvmapEffectMtx = NEBULA_COORD_MODE_ENVMAP_EFFECT_MTX,
 };
 
 // A texture matrix: what it is made from, set through its setters, and the matrix its calc made from that.
@@ -66,13 +62,12 @@ public:
         return mPending;
     }
 
-    // mInfo.mInfo: the mode in bits 0-5, the Maya SRT order in bit 7.
     u32 getMode() const {
-        return mInfo.mInfo & 0x3F;
+        return mInfo.mMode;
     }
 
     bool isMaya() const {
-        return ((mInfo.mInfo >> 7) & 1) != 0;
+        return mInfo.mOrder == NEBULA_COORD_ORDER_MAYA;
     }
 
     // Every other mode with a matrix has eye space as its input.
@@ -96,7 +91,7 @@ public:
     void setInfo(const CoordMatrixInfo& rInfo);
     void setSRT(const TextureTransform& rSRT);
     void setCenter(const Vec& rCenter);
-    // The SRT order bits of a texture clip (its coordinate mode) over bits 7 and up of mInfo.
+    // The SRT order of a texture clip (its coordinate mode): NEBULA_COORD_ORDER_MAYA when its low bit is set.
     void setOrder(u8 order);
     // A 3x4 effect matrix; the fourth row 0, 0, 0, 1.
     void setEffectMtx(const Mtx mtx);
@@ -113,11 +108,16 @@ private:
     bool mPending;
 };
 
-// A coordinate of a material: what generates it and through which of its matrices.
+// A coordinate of a material: what it is made from (NEBULA_COORD_INPUT_*), its rows (2, or 3 for a projection) and the
+// place of its matrix (a slot, NEBULA_COORD_IDENTITY none).
 struct MaterialCoord {
-    u8 mType;
-    u8 mSource;
+    u8 mInput;
+    u8 mRows;
     u32 mMatrix;
+
+    bool readsPosition() const {
+        return mInput == NEBULA_COORD_INPUT_POSITION;
+    }
 };
 
 // A material's slot n: map n, coordinate n and matrix n.
@@ -154,14 +154,8 @@ private:
     u32 mCount;
 };
 
-// A colour's floats from the console's bytes or 16-bit register, and back (exact for a value written from them).
+// A colour's floats from bytes, and back (exact for a value written from them).
 inline void colorFromBytes(NebulaColor8 color, f32* pOut) {
-    pOut[0] = color.r / 255.0f;
-    pOut[1] = color.g / 255.0f;
-    pOut[2] = color.b / 255.0f;
-    pOut[3] = color.a / 255.0f;
-}
-inline void colorFromRegister(NebulaColor16 color, f32* pOut) {
     pOut[0] = color.r / 255.0f;
     pOut[1] = color.g / 255.0f;
     pOut[2] = color.b / 255.0f;
@@ -180,14 +174,6 @@ inline NebulaColor8 colorBytes(const f32* pColor) {
     out.a = static_cast< u8 >(colorStep(pColor[3], 0, 255));
     return out;
 }
-inline NebulaColor16 colorRegister(const f32* pColor) {
-    NebulaColor16 out;
-    out.r = static_cast< s16 >(colorStep(pColor[0], -32768, 32767));
-    out.g = static_cast< s16 >(colorStep(pColor[1], -32768, 32767));
-    out.b = static_cast< s16 >(colorStep(pColor[2], -32768, 32767));
-    out.a = static_cast< s16 >(colorStep(pColor[3], -32768, 32767));
-    return out;
-}
 
 class MaterialSources {
 public:
@@ -199,7 +185,7 @@ public:
 
     MaterialSources();
 
-    // Colours, rgba as 0-1 floats (a register's from its signed 16 bits, of which the clips write 11: -1024/255 to 1023/255).
+    // Colours, rgba as floats (0 to 1; a register's may lie outside, as a clip or a call writes it).
     const f32* getRegister(u32 n) const {
         return mRegisters[n];
     }

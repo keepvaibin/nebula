@@ -378,19 +378,18 @@ void NormalMapBase::drawMaterialSetting(Material* pMaterial) const {
 
     sNormalMap.setColor(0, material.r, material.g, material.b, material.a);
     sNormalMap.setColor(4, ambient.r, ambient.g, ambient.b, ambient.a);
-    const NebulaColor16 color0 = mUseModelStageColor ? colorRegister(pMaterial->mSources.getRegister(0))
-                                                      : static_cast< const NebulaColor16& >(mStageColor0);
-    const NebulaColor16 color1 = mUseModelStageColor ? colorRegister(pMaterial->mSources.getRegister(1))
-                                                      : static_cast< const NebulaColor16& >(mStageColor1);
-    // The two stage colours as the shader reads them: the low 8 bits of each channel, 0 to 1.
-    sNormalMap.constants[8] = static_cast< u8 >(color0.r) / 255.0f;
-    sNormalMap.constants[9] = static_cast< u8 >(color0.g) / 255.0f;
-    sNormalMap.constants[10] = static_cast< u8 >(color0.b) / 255.0f;
-    sNormalMap.constants[11] = static_cast< u8 >(color0.a) / 255.0f;
-    sNormalMap.constants[12] = static_cast< u8 >(color1.r) / 255.0f;
-    sNormalMap.constants[13] = static_cast< u8 >(color1.g) / 255.0f;
-    sNormalMap.constants[14] = static_cast< u8 >(color1.b) / 255.0f;
-    sNormalMap.constants[15] = static_cast< u8 >(color1.a) / 255.0f;
+    // The two stage colours as the shader reads them: the low 8 bits of each channel's step (a model's register in 255ths
+    // rounded to its step), 0 to 1.
+    const auto setStageColor = [](u32 at, bool fromModel, const f32* pRegister, const Color10& rColor) {
+        const u8 channels[4] = {static_cast< u8 >(rColor.r), static_cast< u8 >(rColor.g), static_cast< u8 >(rColor.b),
+                                static_cast< u8 >(rColor.a)};
+        for (u32 c = 0; c < 4; c++) {
+            const u8 step = fromModel ? static_cast< u8 >(colorStep(pRegister[c], -32768, 32767)) : channels[c];
+            sNormalMap.constants[at + c] = step / 255.0f;
+        }
+    };
+    setStageColor(8, mUseModelStageColor, pMaterial->mSources.getRegister(0), mStageColor0);
+    setStageColor(12, mUseModelStageColor, pMaterial->mSources.getRegister(1), mStageColor1);
 }
 
 void NormalMapBase::drawSetting(MtxPtr pMtx) const {

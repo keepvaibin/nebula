@@ -75,15 +75,14 @@ int main() {
         bytesExact = bytesExact && back.r == c.r && back.g == c.g && back.b == c.b && back.a == c.a && f[0] == v / 255.0f;
     }
     expect(bytesExact, "a byte colour's floats give the same bytes back");
-    bool registersExact = true;
+    // A register in 255ths rounds to its step and back exactly, over the signed 16 bits the clips and calls once rounded to.
+    bool stepsExact = true;
     for (s32 v = -32768; v <= 32767; v++) {
-        const NebulaColor16 c = {static_cast< s16 >(v), static_cast< s16 >(-v - 1), 0, static_cast< s16 >(v)};
-        f32 f[4];
-        colorFromRegister(c, f);
-        const NebulaColor16 back = colorRegister(f);
-        registersExact = registersExact && back.r == c.r && back.g == c.g && back.b == c.b && back.a == c.a;
+        const f32 f[4] = {v / 255.0f, (-v - 1) / 255.0f, 0.0f, v / 255.0f};
+        stepsExact = stepsExact && colorStep(f[0], -32768, 32767) == v && colorStep(f[1], -32768, 32767) == -v - 1 &&
+                     colorStep(f[2], -32768, 32767) == 0 && colorStep(f[3], -32768, 32767) == v;
     }
-    expect(registersExact, "a register's floats give the same 16 bits back");
+    expect(stepsExact, "a register's floats give the same step back");
 
     MaterialSources sources;
     sources.growSlots(3);
@@ -101,7 +100,7 @@ int main() {
                     "ambient colour");
     }
 
-    // The fog: its rows as fillRow reads them, its FogInfo back as it was written (but the alpha, not held).
+    // The fog: its rows as Material::fillSource reads them, its FogInfo back as it was written (but the alpha, not held).
     {
         FogInfo fog;
         fog.mType = 2;
@@ -151,9 +150,11 @@ int main() {
     // A coordinate and its matrix place.
     {
         u32 stamp = sources.getStamp();
-        const MaterialCoord coord = {1, 4, NEBULA_COORD_IDENTITY};
+        const MaterialCoord coord = {NEBULA_COORD_INPUT_UV0 + 1, 2, NEBULA_COORD_IDENTITY};
         sources.setCoord(0, coord);
-        expect(sources.getStamp() != stamp && sources.findCoord(0)->mSource == 4, "coordinate: another value marks the material");
+        expect(sources.getStamp() != stamp && sources.findCoord(0)->mInput == NEBULA_COORD_INPUT_UV0 + 1 &&
+                   !sources.findCoord(0)->readsPosition(),
+               "coordinate: another value marks the material");
         stamp = sources.getStamp();
         sources.setCoord(0, coord);
         expect(sources.getStamp() == stamp, "coordinate: the same value marks nothing");
@@ -218,7 +219,7 @@ int main() {
     }, "matrix effect 4x4");
     checkMatrixSetter(sources, 0, [](CoordMatrix& rMatrix) {
         CoordMatrixInfo info = rMatrix.getInfo();
-        info.mInfo = static_cast< u8 >((info.mInfo & 0x80) | CoordMatrixMode_Projmap);
+        info.mMode = CoordMatrixMode_Projmap;
         info.mProjection = 0;
         rMatrix.setInfo(info);
     }, "matrix info");

@@ -603,9 +603,9 @@ namespace Frame {
         return pStore->mConstants.mCount - 1;
     }
 
-    u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 flags, u32 instance,
+    u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 instance,
                              u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount, u32 camera) {
-        const u32 index = addConstants(slot, vertexRows, pixelRows, nullptr, pCoordRows, coordCount, flags);
+        const u32 index = addConstants(slot, vertexRows, pixelRows, nullptr, pCoordRows, coordCount, 0);
         NebulaFrameConstants& rConstants = store()->mConstants.mData[index];
         rConstants.instance = instance;
         rConstants.ambient = ambient;

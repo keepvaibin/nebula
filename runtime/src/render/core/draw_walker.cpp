@@ -57,10 +57,15 @@ constexpr bool state_stencil(std::uint32_t s) noexcept { return ((s >> 20u) & 3u
 constexpr bool state_color_write(std::uint32_t s) noexcept { return (s & NEBULA_STATE_COLOR_WRITE) != 0u; }
 
 
-// A record step 3's new path wrote whose rows take values over its registered block (FRAME-MODEL 2.11): an instance's,
-// the ambient pair's or its own.
+// A material form's record (FRAME-MODEL 2.11): no rows of its own, the form's registered block by `slot`.
+inline bool material_block(const NebulaFrameConstants& c) noexcept {
+    return c.rows == nullptr && c.slot != NEBULA_NONE32;
+}
+
+// A material form's record whose rows take values over its registered block: an instance's, the ambient pair's, the
+// picture's camera's or its own.
 inline bool material_moves(const NebulaFrameConstants& c) noexcept {
-    return (c.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && c.rows == nullptr &&
+    return material_block(c) &&
            (c.instance != NEBULA_NONE32 || c.ambient != NEBULA_NONE32 || c.source_count != 0u || c.camera != NEBULA_NONE32);
 }
 
@@ -635,18 +640,14 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
 const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
     const NebulaFrameList& list = *walk_.now->list;
     const NebulaFrameConstants& constants = list.constants[index];
-    const bool new_path = (constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr;
-    if (constants.slot != NEBULA_NONE32 && !new_path) {
-        return registries_.slot(constants.slot);
-    }
     core::StaticSlot& slot = walk_constants_[index];
     if (walk_constants_known_[index] != 0u) {
         return slot;
     }
     walk_constants_known_[index] = 1u;
-    if (new_path) {
-        // Step 3's new path (FRAME-MODEL 2.11): the registered block as it is, an instance's block written once while its
-        // values hold, or rows made for this walk.
+    if (material_block(constants)) {
+        // A material form's record (FRAME-MODEL 2.11): the registered block as it is, an instance's block written once while
+        // its values hold, or rows made for this walk.
         const NebulaFrameConstants* before = walk_material_before(index);
         if (before == nullptr && !material_moves(constants)) {
             slot = registries_.slot(constants.slot);
@@ -695,16 +696,14 @@ const NebulaFrameConstants* RenderCore::walk_material_before(std::uint32_t index
         return nullptr;
     }
     const NebulaFrameConstants& candidate = walk_.before->list->constants[walk_.now->constants_before[index]];
-    // Rows of the step before mix in only when the same path wrote them (FRAME-MODEL 2.7.3: a group moved between two
-    // steps is drawn as listed, never mixed across the paths).
+    // Rows of the step before mix in only when the same step's path wrote them (the switch's bits, FRAME-MODEL 2.7.3).
     if (candidate.flags != constants.flags || candidate.vertex_rows != constants.vertex_rows || candidate.pixel_rows != constants.pixel_rows ||
         candidate.coord_row_count != constants.coord_row_count ||
         (constants.coord_row_count != 0u &&
          std::memcmp(candidate.coord_rows, constants.coord_rows, constants.coord_row_count * sizeof(constants.coord_rows[0])) != 0)) {
         return nullptr;
     }
-    const bool new_path = (constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr;
-    if (!new_path) {
+    if (!material_block(constants)) {
         return candidate.slot == NEBULA_NONE32 ? &candidate : nullptr;
     }
     if (candidate.rows != nullptr || candidate.slot == NEBULA_NONE32 || (!material_moves(candidate) && !material_moves(constants))) {
@@ -745,7 +744,7 @@ void RenderCore::walk_material_settle(std::uint32_t index) {
     }
     const std::size_t count = std::size_t{constants.vertex_rows} + constants.pixel_rows;
     const NebulaFrameConstants* other = walk_material_before(index);
-    if ((constants.flags & NEBULA_CONSTANTS_PATH_MATERIAL) != 0u && constants.rows == nullptr) {
+    if (material_block(constants)) {
         const std::size_t first = walk_lerped_.size();
         walk_lerped_.resize(first + count * 4u * (other != nullptr ? 3u : 1u));
         auto* out = reinterpret_cast<float (*)[4]>(walk_lerped_.data() + first);

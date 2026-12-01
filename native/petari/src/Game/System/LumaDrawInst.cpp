@@ -47,12 +47,17 @@ namespace luma {
                 const u32 cMissingCode = 101;   // Service.Argument names what is missing (no rows of its own)
                 const s32 kAllMaterials = -1;
 
+                // A register in 255ths, rounded to its step (each channel -1024 to 1023 for -4 to 4).
+                struct Steps {
+                    s16 r, g, b, a;
+                };
+
                 // What the game wrote last and what this wrote, a material.
                 struct MaterialState {
                     NebulaColor8 game8[kColours8];
                     NebulaColor8 wrote8[kColours8];
-                    NebulaColor16 game16[kColours16];
-                    NebulaColor16 wrote16[kColours16];
+                    Steps game16[kColours16];
+                    Steps wrote16[kColours16];
                     bool seen;
                 };
 
@@ -174,8 +179,13 @@ namespace luma {
                     return rA.r == rB.r && rA.g == rB.g && rA.b == rB.b && rA.a == rB.a;
                 }
 
-                bool same16(const NebulaColor16& rA, const NebulaColor16& rB) {
+                bool same16(const Steps& rA, const Steps& rB) {
                     return rA.r == rB.r && rA.g == rB.g && rA.b == rB.b && rA.a == rB.a;
+                }
+
+                Steps stepsOf(const f32* pColor) {
+                    return {static_cast< s16 >(colorStep(pColor[0], -32768, 32767)), static_cast< s16 >(colorStep(pColor[1], -32768, 32767)),
+                            static_cast< s16 >(colorStep(pColor[2], -32768, 32767)), static_cast< s16 >(colorStep(pColor[3], -32768, 32767))};
                 }
 
                 u8 byte(f32 value) {
@@ -254,11 +264,11 @@ namespace luma {
                             rState.wrote8[k] = value;
                         }
                         for (u32 k = 0; k < kColours16; k++) {
-                            const NebulaColor16 colour = colorRegister(pMaterial->mSources.getRegister(k));
+                            const Steps colour = stepsOf(pMaterial->mSources.getRegister(k));
                             if (!rState.seen || !same16(colour, rState.wrote16[k])) {
                                 rState.game16[k] = colour;
                             }
-                            NebulaColor16 value = rState.game16[k];
+                            Steps value = rState.game16[k];
                             if (!restore) {
                                 f32 c[4] = {static_cast< f32 >(value.r), static_cast< f32 >(value.g), static_cast< f32 >(value.b),
                                             static_cast< f32 >(value.a)};
@@ -270,8 +280,7 @@ namespace luma {
                                 value = {tenBits(c[0] * m[0]), tenBits(c[1] * m[1]), tenBits(c[2] * m[2]), tenBits(c[3] * m[3])};
                             }
                             if (!same16(colour, value)) {
-                                f32 floats[4];
-                                colorFromRegister(value, floats);
+                                const f32 floats[4] = {value.r / 255.0f, value.g / 255.0f, value.b / 255.0f, value.a / 255.0f};
                                 pMaterial->mSources.setRegister(k, floats);
                             }
                             rState.wrote16[k] = value;

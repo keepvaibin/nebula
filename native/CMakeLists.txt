@@ -475,12 +475,6 @@ if(NEBULA_SANITIZE)
         endforeach()
     endif()
 endif()
-# The plant of R3.2a's test tool (FRAME-MODEL 2.7.4, the gate's paths/<renderer>): plain unlit's new path writes one row
-# moved, which the check must refuse naming its stop, picture, renderer and group. A test build only, never a release.
-option(NEBULA_TEST_PATHS_PLANT "Plant a difference in group plain unlit's new path (a test build, never a release)" OFF)
-if(NEBULA_TEST_PATHS_PLANT)
-    target_compile_definitions(smg_game_common INTERFACE NEBULA_TEST_PATHS_PLANT=1)
-endif()
 if(NEBULA_COVERAGE)
     if(NEBULA_PGO OR NEBULA_LTO)
         message(FATAL_ERROR "NEBULA_COVERAGE counts the code as written: build it without NEBULA_PGO and NEBULA_LTO")

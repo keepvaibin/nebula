@@ -80,10 +80,10 @@ namespace Frame {
     u32 itemCount();
     // `flags`: NEBULA_CONSTANTS_*, the path of a switched step that wrote them (0 for a record no switch covers).
     u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount, u32 flags = 0);
-    // Step 3's new path (FRAME-MODEL 2.11): a form's registered block (`slot`, material_form_register) with the values of
-    // `instance`, the ambient pair `ambient` (Frame::ambient) and the draw's own `pSources` (in the frame's memory, their
-    // values in addSourceValues's rows) over it; NEBULA_NONE32 for none.
-    u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 flags, u32 instance,
+    // A material form's record (FRAME-MODEL 2.11): the form's registered block (`slot`, material_form_register) with the
+    // values of `instance`, the ambient pair `ambient` (Frame::ambient) and the draw's own `pSources` (in the frame's
+    // memory, their values in addSourceValues's rows) over it; NEBULA_NONE32 for none.
+    u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 instance,
                              u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount, u32 camera);
     // `count` rows of source values in the list; the first's index.
     u32 addSourceValues(const f32 (*pRows)[4], u32 count);

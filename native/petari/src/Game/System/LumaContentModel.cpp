@@ -723,7 +723,7 @@ namespace luma {
                     (void)luma::modlog::add(entry, "Content.MissingParam");
                 }
 
-                // The place (0 to 6, the material's rows: NEBULA_ROW_REGISTER 0-2, NEBULA_ROW_CONSTANT 3-6) the cook's
+                // The place (0 to 6: the registers 0-2, the constant colours 3-6) the cook's
                 // <model>.params gives the material's parameter; -1: none (no file, not the cook's table, no row).
                 s32 paramPlace(const ResourceHolder* pHolder, const char* pModel, const char* pMaterial, const char* pParam) {
                     char file[300];

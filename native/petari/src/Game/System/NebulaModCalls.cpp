@@ -131,10 +131,16 @@ extern "C" int32_t nebula_mod_list_materials(const char* pModel, NebulaMaterialC
                 const MaterialCoord* pCoord = pMaterial->mSources.findCoord(c);
                 const CoordMatrix* pMtx = pMaterial->getCoordMatrix(c);
                 NebulaMaterialCoord& rOut = sCoords[c];
-                rOut.type = pCoord != nullptr ? pCoord->mType : 0u;
-                rOut.source = pCoord != nullptr ? pCoord->mSource : 0u;
+                // The mod call keeps the game's TexGen numbers: type 0 a projection, 1 two rows, 10 the vertex colour; source 0
+                // to 3 the position, normal, tangent and binormal, 4 + n a mesh coordinate, 32 the colour.
+                const u32 input = pCoord != nullptr ? pCoord->mInput : static_cast< u32 >(NEBULA_COORD_INPUT_POSITION);
+                rOut.type = pCoord != nullptr ? (input == NEBULA_COORD_INPUT_COLOR ? 10u : pCoord->mRows == 3 ? 0u : 1u) : 0u;
+                rOut.source = input == NEBULA_COORD_INPUT_COLOR                     ? 32u
+                              : input >= NEBULA_COORD_INPUT_UV0 && input != NEBULA_COORD_INPUT_NONE ? input - NEBULA_COORD_INPUT_UV0 + 4u
+                                                                                    : input;
                 rOut.matrix = pCoord != nullptr ? pCoord->mMatrix : NEBULA_COORD_IDENTITY;
-                rOut.matrix_kind = pMtx != nullptr ? pMtx->getInfo().mInfo : 255u;
+                // The matrix's kind: its mode, and bit 7 for the Maya order.
+                rOut.matrix_kind = pMtx != nullptr ? pMtx->getMode() | (pMtx->isMaya() ? 0x80u : 0u) : 255u;
                 rOut.projection = pMtx != nullptr ? pMtx->getInfo().mProjection : 255u;
                 rOut.used = pMaterial->usesCoord(c) ? 1u : 0u;
                 info.coord_count = static_cast< int32_t >(c + 1);

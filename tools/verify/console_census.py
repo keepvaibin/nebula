@@ -36,10 +36,9 @@ GROUPS = {
     # GX/GP calls and the command FIFO; not a name that starts with "GPU" (D3D12's GPUUploadHeapSupported) or Vulkan's
     # FIFO present mode.
     "fifo": r"\bGX(?!(?:MT|TG|TM|WP)\b)[A-Z]\w+|\bGP(?!U)[A-Z]\w+|\b(?:GX|gx|cmd|Cmd|command|Command)_?(?:FIFO|[Ff]ifo)\b|\b[Ff]ifo\b|DisplayList",
-    # The four section names of the model file that hold the console's material fields, kept apart until step 3's last landing (FRAME-MODEL 2.9;
-    # card R3.13 in docs/plan/native/04-NATIVE-LANE-R.md deletes them from the file). They are the design's names: they say that the section holds
-    # console-form data, and renaming them would hide it from this census and change the stores. Owner: card R3.13, which moves this group to
-    # CLOSED, where it reads 0. `fifo` above excludes exactly these four whole words and nothing else (GXMTZ, GXBegin and GXZZ are still refused).
+    # The four section names of the model file that held the console's material fields (FRAME-MODEL 2.9). Card R3.13 in
+    # docs/plan/native/04-NATIVE-LANE-R.md deleted them from the file (format 14: MSRC, COOR, CMTX) and moved this group to CLOSED, where it
+    # reads 0. Owner: card R3.13. `fifo` above still excludes exactly these four whole words and nothing else (GXMTZ, GXBegin and GXZZ are refused).
     "gx_sections": r"\bGX(?:MT|TG|TM|WP)\b",
     "sjis": r'"(?:\\[0-7]{3}){2,}',
     "offsets": r"\bfield_0x|\b_[0-9A-Fa-f]{2,3}\b(?!\w)",
@@ -48,9 +47,9 @@ GROUPS = {
     # Batch 7: one game thread, so its locks, thread slots and the host's thread services.
     "threads": r"\bGameMutex|\bMutexHolder|\bGameThreads|\bthread_slots|\bNEBULA_THREAD_SLOTS|\bNebulaHostThread|\bthread_adopt|\bthreads_dump|\bnebula_threads|\bsListMutex|\bsMappedLock|\bnebula_host_lock|\bNEBULA_HOST_LOCK",
 }
-CLOSED = {"math", "j3d", "audio", "audio_sync", "particles", "threads", "loading", "rfl", "fifo"}
-# An open group that may not grow: the count at the tip of S0.1.5 (the uses in nebula_model.h, model_sections_tests.cpp and model_write.rs).
-CEILING = {"gx_sections": 31}
+CLOSED = {"math", "j3d", "audio", "audio_sync", "particles", "threads", "loading", "rfl", "fifo", "gx_sections"}
+# An open group that may not grow: its count at the tip of the step that set it. None is open with a ceiling now (gx_sections held 31 from S0.1.3 to R3.13).
+CEILING = {}
 CASE_FREE = {"j3d", "jsystem", "nw4r"}
 
 compiled = {k: re.compile(v, re.I if k in CASE_FREE else 0) for k, v in GROUPS.items()}

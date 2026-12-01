@@ -256,8 +256,8 @@ public:
     const NebulaModelMatl* getMaterialFile(u32 index) const {
         return &entry< NebulaModelMatl >(mView.materials_at, mView.material_stride, index);
     }
-    const NebulaModelGx* getGx(u32 index) const {
-        return &entry< NebulaModelGx >(mView.gx_at, mView.gx_stride, index);
+    const NebulaModelSources* getSources(u32 index) const {
+        return &entry< NebulaModelSources >(mView.msrc_at, mView.msrc_stride, index);
     }
     const NebulaModelFormEntry& getForm(u32 index) const {
         return entry< NebulaModelFormEntry >(mView.forms_at, mView.form_stride, index);
@@ -265,19 +265,14 @@ public:
     const NebulaModelSlot& getSlot(u32 index) const {
         return entry< NebulaModelSlot >(mView.slots_at, mView.slot_stride, index);
     }
-    const NebulaModelCoord& getCoord(u32 index) const {
-        return entry< NebulaModelCoord >(mView.coords_at, mView.coord_stride, index);
+    const NebulaModelCoordinate& getCoord(u32 index) const {
+        return entry< NebulaModelCoordinate >(mView.coords_at, mView.coord_stride, index);
     }
     const NebulaModelCoordMatrix& getCoordMatrix(u32 index) const {
         return entry< NebulaModelCoordMatrix >(mView.coord_matrices_at, mView.coord_matrix_stride, index);
     }
-    const NebulaModelWarp& getWarp(u32 index) const {
-        return entry< NebulaModelWarp >(mView.warps_at, mView.warp_stride, index);
-    }
-    // A form's rows (FROW, NEBULA_ROW_*), map numbers (FTEX) and inputs (FINP).
-    const u32* getFormRows(u32 first) const {
-        return reinterpret_cast< const u32* >(at(mView.rows_at)) + first;
-    }
+    // A form's map numbers (FTEX) and inputs (FINP); its rows are CBLK's and CROW's, from the form's first_vertex_row and
+    // first_pixel_row.
     const u8* getFormMaps(u32 first) const {
         return at(mView.maps_at) + first;
     }

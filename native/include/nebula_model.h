@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 #define NEBULA_MODEL_MAGIC 0x4C444D4Eu /* "NMDL" */
-#define NEBULA_MODEL_VERSION 13u /* 13: the arrays found by name in a section table (12 had them at fixed header words) */
+#define NEBULA_MODEL_VERSION 14u /* 14: a material holds no console field: MSRC, COOR and CMTX in floats and names. 13: the arrays found by name in a section table */
 #define NEBULA_MODEL_NONE NEBULA_NONE32
 
 enum { NEBULA_SCALE_BASIC = 0, NEBULA_SCALE_SOFTIMAGE = 1, NEBULA_SCALE_MAYA = 2 };
@@ -79,7 +79,7 @@ static inline const NebulaModelSection* nebula_model_section(const NebulaModelHe
     return 0;
 }
 
-/* What a reader of 13 uses, resolved once from the sections at load (nebula_model_view). */
+/* What a reader of 14 uses, resolved once from the sections at load (nebula_model_view). */
 typedef struct NebulaModelView {
     uint32_t joint_count, step_count, joint_mesh_count;
     uint32_t draw_matrix_count, full_weight_count, envelope_count, mix_count;
@@ -93,22 +93,20 @@ typedef struct NebulaModelView {
     uint32_t geometry_at, geometry_size; /* every stream, for one copy to the GPU */
     uint32_t images_at, images_size;     /* the texture images (each texture's record_at lies inside) */
     /* A material's parts (FRAME-MODEL 2.9): materials_at is MATL's place, material_count its count. */
-    uint32_t gx_at, gx_count;                         /* GXMT, NebulaModelGx */
+    uint32_t msrc_at, msrc_count;                     /* MSRC, NebulaModelSources */
     uint32_t forms_at, form_count;                    /* FORM, NebulaModelFormEntry */
     uint32_t slots_at, slot_count;                    /* SLOT, NebulaModelSlot */
-    uint32_t coords_at, coord_count;                  /* GXTG, NebulaModelCoord */
-    uint32_t coord_matrices_at, coord_matrix_count;   /* GXTM, NebulaModelCoordMatrix */
-    uint32_t warps_at, warp_count;                    /* GXWP, NebulaModelWarp */
-    uint32_t rows_at, row_count;                      /* FROW, u32 NEBULA_ROW_* */
+    uint32_t coords_at, coord_count;                  /* COOR, NebulaModelCoordinate */
+    uint32_t coord_matrices_at, coord_matrix_count;   /* CMTX, NebulaModelCoordMatrix */
     uint32_t maps_at, maps_size;                      /* FTEX, u8 material map numbers */
     uint32_t inputs_at, inputs_size;                  /* FINP, u8 NEBULA_INPUT_* */
     uint32_t samplers_at, sampler_count;              /* SAMP, NebulaModelSampler (FRAME-MODEL 2.10) */
-    uint32_t blocks_at, block_count;                  /* CBLK, float[4] a FROW row (FRAME-MODEL 2.11) */
-    uint32_t sources_at, source_count;                /* CROW, NebulaModelRowSource a FROW row */
+    uint32_t blocks_at, block_count;                  /* CBLK, float[4] a form's row (FRAME-MODEL 2.11) */
+    uint32_t sources_at, source_count;                /* CROW, NebulaModelRowSource a CBLK row */
     /* Each record section's stride as written: a reader steps by it, so a field added at a record's end is read past
        (FRAME-MODEL 2.7.2; nebula_model_entry). */
     uint32_t joint_stride, step_stride, draw_matrix_stride, envelope_stride, mix_stride, mesh_stride;
-    uint32_t material_stride, gx_stride, form_stride, slot_stride, coord_stride, coord_matrix_stride, warp_stride;
+    uint32_t material_stride, msrc_stride, form_stride, slot_stride, coord_stride, coord_matrix_stride;
     uint32_t texture_stride, sampler_stride, source_stride;
 } NebulaModelView;
 
@@ -120,7 +118,7 @@ enum {
     NEBULA_MODEL_MISSING_SECTION,    /* `what`: the section's name */
     NEBULA_MODEL_UNKNOWN_REQUIRED,   /* `what`: a required section this reader does not know */
     NEBULA_MODEL_BAD_SECTION,        /* `what`: a section past the block's end, or with entries shorter than this reader's */
-    NEBULA_MODEL_BAD_RANGE,          /* `what`: the section a material's, a form's or a GXMT entry's range leaves */
+    NEBULA_MODEL_BAD_RANGE,          /* `what`: the section a material's, a form's or an MSRC entry's range leaves */
 };
 typedef struct NebulaModelCheck {
     uint32_t fault, what;
@@ -133,7 +131,7 @@ static inline const void* nebula_model_entry(const void* block, uint32_t at, uin
     return (const unsigned char*)block + at + (size_t)index * stride;
 }
 
-/* The sections of 13, in file order: the view's fields each fills, its least stride, the alignment of its place and
+/* The sections of 14, in file order: the view's fields each fills, its least stride, the alignment of its place and
    stride, and whether the stride must be exactly that (a value list or bytes, not a record that can gain fields). */
 typedef struct NebulaModelSectionUse {
     uint32_t name, at_field, count_field, size_field, stride_field;
@@ -153,13 +151,11 @@ static const NebulaModelSectionUse kNebulaModelSections[] = {
     {NEBULA_MODEL_SECTION('I', 'M', 'P', 'T'), NEBULA_MODEL_VIEW_FIELD(important_at), NEBULA_MODEL_VIEW_FIELD(important_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_NONE, 4u, 4u, 1u},
     {NEBULA_MODEL_SECTION('M', 'E', 'S', 'H'), NEBULA_MODEL_VIEW_FIELD(meshes_at), NEBULA_MODEL_VIEW_FIELD(mesh_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(mesh_stride), 100u, 4u, 0u},
     {NEBULA_MODEL_SECTION('M', 'A', 'T', 'L'), NEBULA_MODEL_VIEW_FIELD(materials_at), NEBULA_MODEL_VIEW_FIELD(material_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(material_stride), 64u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('G', 'X', 'M', 'T'), NEBULA_MODEL_VIEW_FIELD(gx_at), NEBULA_MODEL_VIEW_FIELD(gx_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(gx_stride), 120u, 4u, 0u},
+    {NEBULA_MODEL_SECTION('M', 'S', 'R', 'C'), NEBULA_MODEL_VIEW_FIELD(msrc_at), NEBULA_MODEL_VIEW_FIELD(msrc_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(msrc_stride), 252u, 4u, 0u},
     {NEBULA_MODEL_SECTION('F', 'O', 'R', 'M'), NEBULA_MODEL_VIEW_FIELD(forms_at), NEBULA_MODEL_VIEW_FIELD(form_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(form_stride), 80u, 8u, 0u},
     {NEBULA_MODEL_SECTION('S', 'L', 'O', 'T'), NEBULA_MODEL_VIEW_FIELD(slots_at), NEBULA_MODEL_VIEW_FIELD(slot_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(slot_stride), 8u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('G', 'X', 'T', 'G'), NEBULA_MODEL_VIEW_FIELD(coords_at), NEBULA_MODEL_VIEW_FIELD(coord_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_stride), 8u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('G', 'X', 'T', 'M'), NEBULA_MODEL_VIEW_FIELD(coord_matrices_at), NEBULA_MODEL_VIEW_FIELD(coord_matrix_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_matrix_stride), 104u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('G', 'X', 'W', 'P'), NEBULA_MODEL_VIEW_FIELD(warps_at), NEBULA_MODEL_VIEW_FIELD(warp_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(warp_stride), 24u, 4u, 0u},
-    {NEBULA_MODEL_SECTION('F', 'R', 'O', 'W'), NEBULA_MODEL_VIEW_FIELD(rows_at), NEBULA_MODEL_VIEW_FIELD(row_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_NONE, 4u, 4u, 1u},
+    {NEBULA_MODEL_SECTION('C', 'O', 'O', 'R'), NEBULA_MODEL_VIEW_FIELD(coords_at), NEBULA_MODEL_VIEW_FIELD(coord_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_stride), 8u, 4u, 0u},
+    {NEBULA_MODEL_SECTION('C', 'M', 'T', 'X'), NEBULA_MODEL_VIEW_FIELD(coord_matrices_at), NEBULA_MODEL_VIEW_FIELD(coord_matrix_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(coord_matrix_stride), 104u, 4u, 0u},
     {NEBULA_MODEL_SECTION('F', 'T', 'E', 'X'), NEBULA_MODEL_VIEW_FIELD(maps_at), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(maps_size), NEBULA_MODEL_VIEW_NONE, 1u, 1u, 1u},
     {NEBULA_MODEL_SECTION('F', 'I', 'N', 'P'), NEBULA_MODEL_VIEW_FIELD(inputs_at), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_FIELD(inputs_size), NEBULA_MODEL_VIEW_NONE, 1u, 1u, 1u},
     {NEBULA_MODEL_SECTION('C', 'B', 'L', 'K'), NEBULA_MODEL_VIEW_FIELD(blocks_at), NEBULA_MODEL_VIEW_FIELD(block_count), NEBULA_MODEL_VIEW_NONE, NEBULA_MODEL_VIEW_NONE, 16u, 4u, 1u},
@@ -172,7 +168,7 @@ static const NebulaModelSectionUse kNebulaModelSections[] = {
 };
 #define NEBULA_MODEL_SECTION_COUNT (sizeof(kNebulaModelSections) / sizeof(kNebulaModelSections[0]))
 
-/* A model block of `size` bytes resolved into `view`: every section of 13 found and inside the block, each entry at
+/* A model block of `size` bytes resolved into `view`: every section of 14 found and inside the block, each entry at
    least as long as this reader reads, and no required section it does not know. On a fault `view` is partly filled
    and must not be used. */
 static inline NebulaModelCheck nebula_model_view(const void* block, uint32_t size, NebulaModelView* view) {
@@ -347,30 +343,13 @@ static inline int nebula_mesh_has_coord(const NebulaModelMesh* mesh, uint32_t co
     return coord < mesh->coord_count && nebula_mesh_coords(mesh)[coord].stream != NEBULA_MESH_NO_COORD;
 }
 
-/* What a constant row of a program holds: the material fills its rows by these. A row is a kind and an index,
-   kind << 16 | index: kind 0 the fixed rows, then a coordinate's scale, a warp matrix's rows, a coordinate's rows. */
-#define NEBULA_ROW_KIND(row) ((uint32_t)(row) >> 16)
-#define NEBULA_ROW_INDEX(row) ((uint32_t)(row) & 0xFFFFu)
+/* CROW: where a form's row takes its value (FRAME-MODEL 2.11), one for each row of CBLK: a form's rows are the
+   FORM's vertex rows then its pixel rows, from first_vertex_row and first_pixel_row. CBLK holds the row in final
+   floats, as the material's cooked values give it at load, where `flags` has NEBULA_SOURCE_AT_LOAD, and zeros where
+   only the game knows it (the ambient pair, a coordinate's matrix). Every row names its source, since game code and
+   mods write any register of any material; a row the material does not have (stage colours, fog) names none. */
 enum {
-    NEBULA_ROW_REGISTER = 0,       /* registers 1 to 3 of the stages */
-    NEBULA_ROW_CONSTANT = 3,       /* constant colours 0 to 3 */
-    NEBULA_ROW_MATERIAL_COLOR = 7, /* 2 */
-    NEBULA_ROW_AMBIENT_COLOR = 9,  /* 2 */
-    NEBULA_ROW_FOG = 11,           /* start, end, near, far */
-    NEBULA_ROW_FOG_COLOR = 12,
-    NEBULA_ROW_ALPHA_REF = 13,
-    NEBULA_ROW_OVERRIDE = 14,      /* the replacing forms' values */
-    NEBULA_ROW_SCALE = 1 << 16,    /* + coordinate: xy its scale, zw the size of the map of its number */
-    NEBULA_ROW_WARP = 2 << 16,     /* + two per warp matrix */
-    NEBULA_ROW_COORD = 3 << 16,    /* + three per coordinate */
-};
-
-/* CROW: where a form's row takes its value (FRAME-MODEL 2.11), one for each FROW row; CBLK holds the row in final
-   floats, as Material::fillRow gives it at load for the material's cooked values, where `flags` has
-   NEBULA_SOURCE_AT_LOAD, and zeros where only the game knows it (the ambient pair, a coordinate's matrix). Every row
-   names its source, since game code and mods write any register of any material. */
-enum {
-    NEBULA_SOURCE_NONE = 0,           /* nothing writes it: the alpha reference, a warp row with no warp matrix */
+    NEBULA_SOURCE_NONE = 0,           /* nothing writes it: the alpha reference, a warp row with no warp matrix, a row the material does not have */
     NEBULA_SOURCE_REGISTER = 1,       /* index: the stages' register (0 to 2: registers 1 to 3) */
     NEBULA_SOURCE_CONSTANT = 2,       /* index: constant colour 0 to 3 */
     NEBULA_SOURCE_MATERIAL_COLOR = 3, /* index: 0 or 1 */
@@ -468,14 +447,54 @@ enum {
     NEBULA_FORM_PASS_FLEXIBLE_COORDINATES = 32,
 };
 
-typedef struct NebulaModelCoord {
-    uint8_t type, source, reserved[2];
-    uint32_t matrix;
-} NebulaModelCoord;
+/* NebulaModelCoordinate.input: what a material's coordinate is made from; a mesh's coordinate set n is UV0 + n. */
+enum {
+    NEBULA_COORD_INPUT_POSITION = 0,
+    NEBULA_COORD_INPUT_NORMAL = 1,
+    NEBULA_COORD_INPUT_TANGENT = 2,
+    NEBULA_COORD_INPUT_BINORMAL = 3,
+    NEBULA_COORD_INPUT_COLOR = 4,
+    NEBULA_COORD_INPUT_UV0 = 16,
+    NEBULA_COORD_INPUT_NONE = 0xFF, /* an input no program reads */
+};
 
+/* NebulaModelCoordinate.matrix: the matrix place (a slot of CMTX) of a coordinate with none. */
+#define NEBULA_COORD_IDENTITY NEBULA_NONE32
+
+/* COOR: a material's coordinate: its input by name, its rows (2, or 3 for a projection) and the place of its matrix. */
+typedef struct NebulaModelCoordinate {
+    uint8_t input; /* NEBULA_COORD_INPUT_* */
+    uint8_t rows;  /* 2 or 3 */
+    uint8_t reserved[2];
+    uint32_t matrix; /* the CMTX slot it reads, NEBULA_COORD_IDENTITY none */
+} NebulaModelCoordinate;
+
+/* NebulaModelCoordMatrix.mode: how the matrix is made, by name. Two modes are made as another and keep their number. */
+enum {
+    NEBULA_COORD_MODE_NONE = 0,
+    NEBULA_COORD_MODE_ENVMAP_BASIC = 1,
+    NEBULA_COORD_MODE_PROJMAP_BASIC = 2,
+    NEBULA_COORD_MODE_VIEW_PROJMAP_BASIC = 3,
+    NEBULA_COORD_MODE_VIEW_PROJMAP_BASIC2 = 4, /* made as VIEW_PROJMAP_BASIC */
+    NEBULA_COORD_MODE_PROJMAP_BASIC2 = 5,      /* made as PROJMAP_BASIC */
+    NEBULA_COORD_MODE_ENVMAP_OLD = 6,
+    NEBULA_COORD_MODE_ENVMAP = 7,
+    NEBULA_COORD_MODE_PROJMAP = 8,
+    NEBULA_COORD_MODE_VIEW_PROJMAP = 9,
+    NEBULA_COORD_MODE_ENVMAP_OLD_EFFECT_MTX = 10,
+    NEBULA_COORD_MODE_ENVMAP_EFFECT_MTX = 11,
+};
+
+/* NebulaModelCoordMatrix.order: the order scale, rotation and translation are applied in. */
+enum { NEBULA_COORD_ORDER_BASIC = 0, NEBULA_COORD_ORDER_MAYA = 1 };
+
+/* CMTX: a coordinate matrix of a material, from what the game's texture animation changes (center, scale, rotation,
+   translation) and the effect matrix. */
 typedef struct NebulaModelCoordMatrix {
     uint32_t slot; /* which of the material's matrices */
-    uint8_t projection, info, reserved[2];
+    uint8_t mode;  /* NEBULA_COORD_MODE_* */
+    uint8_t order; /* NEBULA_COORD_ORDER_* */
+    uint8_t projection, reserved;
     float center[3];
     float scale[2];
     float rotation;
@@ -483,22 +502,30 @@ typedef struct NebulaModelCoordMatrix {
     float effect[4][4];
 } NebulaModelCoordMatrix;
 
-typedef struct NebulaModelWarp {
-    float rows[2][3];
-} NebulaModelWarp;
+/* NebulaModelFog.curve: the fog's fall-off; the numbers are the cook's input's. */
+enum {
+    NEBULA_FOG_NONE = 0,
+    NEBULA_FOG_LINEAR = 2,
+    NEBULA_FOG_EXP = 4,
+    NEBULA_FOG_EXP2 = 5,
+    NEBULA_FOG_REVERSE_EXP = 6,
+    NEBULA_FOG_REVERSE_EXP2 = 7,
+};
 
 typedef struct NebulaModelFog {
-    uint8_t type, reserved[3];
+    uint8_t curve;        /* NEBULA_FOG_* */
+    uint8_t orthographic; /* 1: its depth is the view's, not the distance */
+    uint8_t reserved[2];
     float start, end, near_z, far_z;
-    uint8_t color[4];
+    float color[4];
 } NebulaModelFog;
 
-/* NebulaModelGx.flags */
+/* NebulaModelSources.flags: what the material has. */
 enum {
-    NEBULA_MATERIAL_HAS_AMBIENT = 1u << 0,
-    NEBULA_MATERIAL_HAS_STAGE_COLORS = 1u << 1,
-    NEBULA_MATERIAL_HAS_INDIRECT = 1u << 2,
-    NEBULA_MATERIAL_HAS_FOG = 1u << 3,
+    NEBULA_SOURCES_AMBIENT = 1u << 0,
+    NEBULA_SOURCES_STAGE_COLORS = 1u << 1,
+    NEBULA_SOURCES_INDIRECT = 1u << 2,
+    NEBULA_SOURCES_FOG = 1u << 3,
 };
 
 /* NebulaModelSlot.uses: the stages read the map, the stages or warp orders read the coordinate. */
@@ -528,7 +555,7 @@ typedef struct NebulaModelMatl {
     uint32_t flags;          /* NEBULA_MATL_* */
     uint32_t state;          /* its pipeline state, NEBULA_STATE_* */
     uint8_t light_masks[4];  /* each light channel's lights; 0 for a channel that is off */
-    uint32_t gx;             /* its GXMT entry: the console's material, read until step 3's last landing */
+    uint32_t sources;        /* its MSRC entry */
     uint32_t first_slot, slot_count; /* in SLOT */
     uint32_t first_form, form_count; /* in FORM */
     float normal_scale[3];
@@ -538,7 +565,7 @@ typedef struct NebulaModelMatl {
 typedef struct NebulaModelFormEntry {
     uint64_t vertex, pixel; /* the programs' hashes */
     uint32_t material;
-    uint32_t first_vertex_row, vertex_row_count, first_pixel_row, pixel_row_count; /* in FROW */
+    uint32_t first_vertex_row, vertex_row_count, first_pixel_row, pixel_row_count; /* in CBLK and CROW */
     uint32_t first_texture, texture_count; /* in FTEX: the material's map numbers */
     uint32_t first_input, input_count;     /* in FINP: NEBULA_INPUT_* */
     uint8_t replace, flags; /* replace: 0 the material's stages, else the replacing pass */
@@ -554,19 +581,17 @@ typedef struct NebulaModelFormEntry {
     uint8_t coord_kind[8];  /* NEBULA_FORM_COORD_KIND_* */
 } NebulaModelFormEntry;
 
-/* GXMT: the console's material fields, apart (flags NEBULA_MATERIAL_HAS_AMBIENT, _HAS_STAGE_COLORS, _HAS_INDIRECT,
-   _HAS_FOG). Goes with step 3's last landing. */
-typedef struct NebulaModelGx {
-    uint32_t flags;
-    uint8_t material_color[2][4], ambient_color[2][4];
-    int16_t registers[4][4];
-    uint8_t constants[4][4];
-    uint8_t alpha_ref0, alpha_ref1, reserved[2];
+/* MSRC: what the game starts a material's sources from (FRAME-MODEL 2.9, 2.11), in floats. */
+typedef struct NebulaModelSources {
+    uint32_t flags; /* NEBULA_SOURCES_* */
+    float material_color[2][4], ambient_color[2][4];
+    float registers[4][4];
+    float constants[4][4];
     NebulaModelFog fog;
-    uint32_t first_coord, coord_count;   /* in GXTG */
-    uint32_t first_matrix, matrix_count; /* in GXTM */
-    uint32_t first_warp, warp_count;     /* in GXWP */
-} NebulaModelGx;
+    uint32_t first_coord, coord_count;   /* in COOR */
+    uint32_t first_matrix, matrix_count; /* in CMTX */
+    uint32_t warp_count;                 /* its indirect matrices (their rows are CBLK's) */
+} NebulaModelSources;
 
 /* TEXR: a texture; its image is the record at record_at (TIMG). */
 typedef struct NebulaModelTexture {
@@ -605,7 +630,7 @@ static inline NebulaModelSampler nebula_sampler_from_codes(uint8_t wrap_s, uint8
     return s;
 }
 
-/* Every material's, form's and GXMT entry's parts lie inside their sections (FRAME-MODEL 2.9), and every texture's
+/* Every material's, form's and MSRC entry's parts lie inside their sections (FRAME-MODEL 2.9), and every texture's
    sampler in SAMP (2.10), so a reader indexes them without a check. A fault names the section a range leaves. */
 static inline int nebula_model_range_out(uint32_t first, uint32_t count, uint32_t total) {
     return (uint64_t)first + count > total;
@@ -616,8 +641,8 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
     for (uint32_t i = 0; i < view->material_count && check.fault == NEBULA_MODEL_FINE; i++) {
         const NebulaModelMatl* matl = (const NebulaModelMatl*)nebula_model_entry(base, view->materials_at, view->material_stride, i);
         check.fault = NEBULA_MODEL_BAD_RANGE;
-        if (matl->gx >= view->gx_count) {
-            check.what = NEBULA_MODEL_SECTION('G', 'X', 'M', 'T');
+        if (matl->sources >= view->msrc_count) {
+            check.what = NEBULA_MODEL_SECTION('M', 'S', 'R', 'C');
         } else if (nebula_model_range_out(matl->first_slot, matl->slot_count, view->slot_count)) {
             check.what = NEBULA_MODEL_SECTION('S', 'L', 'O', 'T');
         } else if (nebula_model_range_out(matl->first_form, matl->form_count, view->form_count)) {
@@ -626,15 +651,14 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
             check.fault = NEBULA_MODEL_FINE;
         }
     }
-    for (uint32_t i = 0; i < view->gx_count && check.fault == NEBULA_MODEL_FINE; i++) {
-        const NebulaModelGx* gx = (const NebulaModelGx*)nebula_model_entry(base, view->gx_at, view->gx_stride, i);
+    for (uint32_t i = 0; i < view->msrc_count && check.fault == NEBULA_MODEL_FINE; i++) {
+        const NebulaModelSources* sources =
+            (const NebulaModelSources*)nebula_model_entry(base, view->msrc_at, view->msrc_stride, i);
         check.fault = NEBULA_MODEL_BAD_RANGE;
-        if (nebula_model_range_out(gx->first_coord, gx->coord_count, view->coord_count)) {
-            check.what = NEBULA_MODEL_SECTION('G', 'X', 'T', 'G');
-        } else if (nebula_model_range_out(gx->first_matrix, gx->matrix_count, view->coord_matrix_count)) {
-            check.what = NEBULA_MODEL_SECTION('G', 'X', 'T', 'M');
-        } else if (nebula_model_range_out(gx->first_warp, gx->warp_count, view->warp_count)) {
-            check.what = NEBULA_MODEL_SECTION('G', 'X', 'W', 'P');
+        if (nebula_model_range_out(sources->first_coord, sources->coord_count, view->coord_count)) {
+            check.what = NEBULA_MODEL_SECTION('C', 'O', 'O', 'R');
+        } else if (nebula_model_range_out(sources->first_matrix, sources->matrix_count, view->coord_matrix_count)) {
+            check.what = NEBULA_MODEL_SECTION('C', 'M', 'T', 'X');
         } else {
             check.fault = NEBULA_MODEL_FINE;
         }
@@ -644,9 +668,9 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
         check.fault = NEBULA_MODEL_BAD_RANGE;
         if (form->material >= view->material_count) {
             check.what = NEBULA_MODEL_SECTION('M', 'A', 'T', 'L');
-        } else if (nebula_model_range_out(form->first_vertex_row, form->vertex_row_count, view->row_count) ||
-                   nebula_model_range_out(form->first_pixel_row, form->pixel_row_count, view->row_count)) {
-            check.what = NEBULA_MODEL_SECTION('F', 'R', 'O', 'W');
+        } else if (nebula_model_range_out(form->first_vertex_row, form->vertex_row_count, view->block_count) ||
+                   nebula_model_range_out(form->first_pixel_row, form->pixel_row_count, view->block_count)) {
+            check.what = NEBULA_MODEL_SECTION('C', 'B', 'L', 'K');
         } else if (nebula_model_range_out(form->first_texture, form->texture_count, view->maps_size)) {
             check.what = NEBULA_MODEL_SECTION('F', 'T', 'E', 'X');
         } else if (nebula_model_range_out(form->first_input, form->input_count, view->inputs_size)) {
@@ -655,11 +679,8 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
             check.fault = NEBULA_MODEL_FINE;
         }
     }
-    /* CBLK and CROW hold one entry for each FROW row, in its order. */
-    if (check.fault == NEBULA_MODEL_FINE && view->block_count != view->row_count) {
-        check.fault = NEBULA_MODEL_BAD_RANGE;
-        check.what = NEBULA_MODEL_SECTION('C', 'B', 'L', 'K');
-    } else if (check.fault == NEBULA_MODEL_FINE && view->source_count != view->row_count) {
+    /* CBLK and CROW hold one entry each for every row of every form, in the same order. */
+    if (check.fault == NEBULA_MODEL_FINE && view->source_count != view->block_count) {
         check.fault = NEBULA_MODEL_BAD_RANGE;
         check.what = NEBULA_MODEL_SECTION('C', 'R', 'O', 'W');
     }
@@ -676,7 +697,7 @@ static inline NebulaModelCheck nebula_model_ranges(const void* block, const Nebu
 
 #ifdef __cplusplus
 }
-static_assert(sizeof(NebulaModelCoord) == 8);
+static_assert(sizeof(NebulaModelCoordinate) == 8);
 static_assert(sizeof(NebulaModelMeshCoord) == 4);
 static_assert(sizeof(NebulaModelSlot) == 8);
 static_assert(sizeof(NebulaModelStep) == 8);
@@ -686,11 +707,10 @@ static_assert(sizeof(NebulaModelJoint) == 96);
 static_assert(sizeof(NebulaModelMesh) == 100);
 static_assert(sizeof(NebulaModelMatl) == 64);
 static_assert(sizeof(NebulaModelFormEntry) == 80);
-static_assert(sizeof(NebulaModelGx) == 120);
+static_assert(sizeof(NebulaModelSources) == 252);
 static_assert(sizeof(NebulaModelTexture) == 20);
 static_assert(sizeof(NebulaModelSampler) == 20);
 static_assert(sizeof(NebulaModelCoordMatrix) == 104);
-static_assert(sizeof(NebulaModelWarp) == 24);
-static_assert(sizeof(NebulaModelFog) == 24);
+static_assert(sizeof(NebulaModelFog) == 36);
 static_assert(sizeof(NebulaModelRowSource) == 8);
 #endif

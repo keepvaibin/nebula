@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Step 3's engine on the render thread (material_block.h, FRAME-MODEL 2.11, R3.2d's proof 1): a form's block from its
-// registered rows (CBLK) and CROW with a set of sources equals the rows today's fill and edits give for the same values
-// (Material::fillRow copies each row's source; MaterialDraw::applyEdits puts a draw's own values over them); between two
-// steps the mixed block equals today's mix of the whole block (each component, a coordinate's matrix by tex_matrix_at),
+// registered rows (CBLK) and CROW with a set of sources equals the rows each row's source gives for the same values (the
+// material's own, then the draw's own values over them); between two steps the mixed block equals the mix of the whole block (each component, a coordinate's matrix by tex_matrix_at),
 // a row whose source held its value staying exact. The instances' values are kept by the list that wrote them: a walk
 // between two lists reads each as it stood at each, a first write starts an instance over, and old values and idle
 // instances go.
@@ -93,7 +92,7 @@ Values values_a() {
     return v;
 }
 
-// Today's fill of the form (Material::fillRow: each row its source's value).
+// The form's rows as its sources give them: each row its source's value.
 void fill(const Values& v, float (*out)[4]) {
     std::memcpy(out[0], v.reg[1], 16u);
     std::memcpy(out[1], v.constant[2], 16u);
@@ -146,7 +145,7 @@ struct TestList {
     std::vector<NebulaFrameSource> sources;
     std::vector<float> rows;
     void make(std::uint32_t instance) {
-        record.flags = NEBULA_CONSTANTS_PATH_MATERIAL;
+        record.slot = 0u;
         record.instance = instance;
         record.ambient = NEBULA_NONE32;
         record.camera = NEBULA_NONE32;
@@ -389,7 +388,7 @@ void versions_and_forgetting() {
     check(instances.at(6u, 5000u) != nullptr, "an instance the lists name is kept");
 }
 
-// R3.7: a billboard's coordinate rows turned by a view as Material::fillRow turns them by the step's view (the same
+// R3.7: a billboard's coordinate rows turned by a view as the game turned them by the step's view before this step (the same
 // products in the same order: equal to the bit), a position taking the view's translation, a direction not; rows
 // unmarked stay as they are.
 void eye_rows_turn_as_the_game() {
@@ -408,7 +407,7 @@ void eye_rows_turn_as_the_game() {
     const float plain[4] = {0.1f, 0.2f, 0.3f, 0.4f};
     std::memcpy(rows[3], plain, sizeof(rows[3]));
     turn_eye_rows(sources, 4u, view, rows);
-    // Material::fillRow's turn (Material.cpp, a billboard's eye rows): pOut a row of the matrix.
+    // The game's turn of a billboard's eye rows as it was: pOut a row of the matrix.
     const auto game = [&](const float* row, bool position, float* out) {
         std::memcpy(out, row, sizeof(float) * 4u);
         const float a0 = out[0], a1 = out[1], a2 = out[2];

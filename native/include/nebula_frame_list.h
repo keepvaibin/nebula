@@ -116,19 +116,19 @@ enum { NEBULA_INSTANCE_RESEND_LISTS = 256u, NEBULA_INSTANCE_FORGET_LISTS = 1024u
 
 /* A material's constants as an item reads them: a registered slot (static), or rows in this frame's list, `vertex_rows` then
    `pixel_rows` of four floats. Rows animate between frames by `identity`.
-   Written by step 3's new path (NEBULA_CONSTANTS_PATH_MATERIAL, FRAME-MODEL 2.11): `slot` is the form's registered block
+   A material form's record (FRAME-MODEL 2.11): `slot` is the form's registered block
    (material_form_register: CBLK and CROW), `rows` null; its rows are that block's with the values of `instance` (the
    renderer's record of a material written since its load), the ambient pair `ambient` and the record's own `sources` over
    them, in that order, each where the form's CROW names it. A record with none of the three is the slot as it is.
    `camera`: the list's camera whose view turns the rows CROW marks NEBULA_SOURCE_EYE_ON_BILLBOARD (a billboard's
    coordinate that reads the eye, R3.7), at each picture as that picture has the camera; NEBULA_NONE32 for a form with none. */
 typedef struct NebulaFrameConstants {
-    uint32_t slot;               /* material_register's or material_form_register's id, or NEBULA_NONE32 */
+    uint32_t slot;               /* material_form_register's id (a record with `rows`: NEBULA_NONE32) */
     uint32_t vertex_rows, pixel_rows;
     const float (*rows)[4];
     const uint32_t* coord_rows;  /* each names the first of three rows moving as a coordinate matrix */
     uint32_t coord_row_count;
-    uint32_t flags;              /* NEBULA_CONSTANTS_*: which path of a switched step wrote them (FRAME-MODEL 2.7.3) */
+    uint32_t flags;              /* NEBULA_CONSTANTS_*: which path of a switched step wrote them (FRAME-MODEL 2.7.3); no step is switched now */
     uint32_t instance;           /* NEBULA_NONE32: none */
     uint32_t ambient;            /* the list's ambient pair in effect at the draw (two rows from 2 * ambient), or NEBULA_NONE32 */
     const NebulaFrameSource* sources;
@@ -137,10 +137,8 @@ typedef struct NebulaFrameConstants {
 } NebulaFrameConstants;
 
 /* NebulaFrameConstants.flags: one bit per step of E3 while its two paths live side by side (Game/Render/RenderPath.hpp);
-   set when the step's new path wrote the record. Two records of different paths never mix between two steps. */
-enum {
-    NEBULA_CONSTANTS_PATH_MATERIAL = 1u << 0, /* step 3: a material form's rows */
-};
+   set when the step's new path wrote the record. Two records of different paths never mix between two steps. Step 3's
+   bit went with its old path (R3.13); the later steps (R4 to R6) add theirs. */
 
 /* A texture of a table: a registered texture and how it is sampled. */
 typedef struct NebulaFrameTexture {

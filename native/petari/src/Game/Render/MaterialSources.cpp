@@ -4,7 +4,7 @@
 
 namespace {
     bool sameInfo(const CoordMatrixInfo& rA, const CoordMatrixInfo& rB) {
-        return rA.mProjection == rB.mProjection && rA.mInfo == rB.mInfo && memcmp(&rA.mCenter, &rB.mCenter, sizeof(rA.mCenter)) == 0 &&
+        return rA.mProjection == rB.mProjection && rA.mMode == rB.mMode && rA.mOrder == rB.mOrder && memcmp(&rA.mCenter, &rB.mCenter, sizeof(rA.mCenter)) == 0 &&
                memcmp(&rA.mSRT, &rB.mSRT, sizeof(rA.mSRT)) == 0 && memcmp(rA.mEffectMtx, rB.mEffectMtx, sizeof(rA.mEffectMtx)) == 0;
     }
 }  // namespace
@@ -50,9 +50,9 @@ void CoordMatrix::setCenter(const Vec& rCenter) {
 }
 
 void CoordMatrix::setOrder(u8 order) {
-    const u8 info = static_cast< u8 >((mInfo.mInfo & 0x3F) | (order << 7));
-    if (info != mInfo.mInfo) {
-        mInfo.mInfo = info;
+    const u8 value = static_cast< u8 >(order & 1);
+    if (value != mInfo.mOrder) {
+        mInfo.mOrder = value;
         mPending = true;
     }
 }
@@ -191,8 +191,8 @@ void MaterialSlots::grow(u32 count) {
             pSlots[i] = mSlots[i];
         } else {
             pSlots[i].mTextureIndex = NEBULA_NONE32;
-            pSlots[i].mCoord.mType = 0;
-            pSlots[i].mCoord.mSource = 0;
+            pSlots[i].mCoord.mInput = NEBULA_COORD_INPUT_POSITION;
+            pSlots[i].mCoord.mRows = 3;
             pSlots[i].mCoord.mMatrix = NEBULA_COORD_IDENTITY;
             pSlots[i].mMatrix = nullptr;
         }
@@ -254,7 +254,7 @@ void MaterialSources::setTextureIndex(u32 map, u32 number) {
 
 void MaterialSources::setCoord(u32 coord, const MaterialCoord& rCoord) {
     MaterialCoord& rTo = mSlots.at(coord).mCoord;
-    if (rTo.mType != rCoord.mType || rTo.mSource != rCoord.mSource || rTo.mMatrix != rCoord.mMatrix) {
+    if (rTo.mInput != rCoord.mInput || rTo.mRows != rCoord.mRows || rTo.mMatrix != rCoord.mMatrix) {
         rTo = rCoord;
         mark();
     }

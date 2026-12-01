@@ -1,14 +1,17 @@
-//! A form's constant rows as the cook writes them (FRAME-MODEL 2.11): `CBLK`, each `FROW` row in final floats, and
-//! `CROW`, where each row takes its value. The rule is `Material::fillRow` (native/petari/src/Game/Render/Material.cpp)
-//! restated for the cooked material at load, with the replacing pass's edit of the alpha reference
-//! (`MaterialDraw::applyEdits`); the game checks it against its own fill at load with `--diagnostics material-rows`
-//! (native/petari/src/Game/Render/ModelData.cpp). Every row names its source, since game code and mods write any
-//! register of any material. The cook gives as floats what the cooked material holds; the ambient pair (global, set
-//! at run time) and a coordinate's matrix rows (made by the matrix's calc, turned by the step's view on a billboard)
-//! it only names, with zeros in `CBLK`.
+//! A form's constant rows as the cook writes them (FRAME-MODEL 2.11): `CBLK`, each row of a form in final floats, and
+//! `CROW`, where each row takes its value. The game computes a source's rows from its own sources
+//! (`Material::fillSource`, native/petari/src/Game/Render/Material.cpp) and checks `CBLK` against them at load with
+//! `--diagnostics material-rows` (native/petari/src/Game/Render/ModelData.cpp). Every row names its source, since game
+//! code and mods write any register of any material; a row the material does not have (stage colours it was not cooked
+//! with, fog it does not have) names none, and `CBLK` holds its value. The cook gives as floats what the cooked material
+//! holds; the ambient pair (global, set at run time) and a coordinate's matrix rows (made by the matrix's calc, turned by
+//! the picture's view on a billboard) it only names, with zeros in `CBLK`.
+//!
+//! The row numbers below are the cook's own: the programs name the rows they read by them (programs.rs), and they end
+//! here. The model file holds no row number.
 use super::model_ir::{MaterialIr, TextureIr};
 
-/// NEBULA_ROW_* (native/include/nebula_model.h).
+/// The cook's row numbers (programs.rs).
 pub const ROW_CONSTANT: u32 = 3;
 pub const ROW_MATERIAL_COLOR: u32 = 7;
 pub const ROW_AMBIENT_COLOR: u32 = 9;
@@ -75,9 +78,9 @@ fn reads_eye(info: u8) -> bool {
     mode != 0 && !matches!(mode, 2 | 5 | 8 | 10 | 11)
 }
 
-/// The row `row` of a form of material `m` drawn under the replacing pass bits `pass`: its value in `CBLK` and its
-/// `CROW` entry. `slots` are the material's slots as SLOT holds them (material_slots), `textures` the model's.
-pub fn row(m: &MaterialIr, slots: &[(u32, u16, u8)], textures: &[TextureIr], pass: u8, row: u32) -> ([f32; 4], RowSource) {
+/// The row `row` of a form of material `m` drawn under the replacing pass bits `pass` (`fog_linear`: the form's fog is
+/// the draw's, over a material cooked without any): its value in `CBLK` and its `CROW` entry. `slots` are the material's slots as SLOT holds them (material_slots), `textures` the model's.
+pub fn row(m: &MaterialIr, slots: &[(u32, u16, u8)], textures: &[TextureIr], pass: u8, fog_linear: bool, row: u32) -> ([f32; 4], RowSource) {
     if row >= ROW_COORD {
         let at = row - ROW_COORD;
         let (coord, r) = (at / 3, at % 3);
@@ -144,17 +147,18 @@ pub fn row(m: &MaterialIr, slots: &[(u32, u16, u8)], textures: &[TextureIr], pas
         }
         ROW_FOG_COLOR => {
             let c = m.fog.color;
-            let v = if m.has_fog {
-                [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(m.fog.kind)]
-            } else {
-                [0.0; 4]
-            };
+            if !m.has_fog {
+                return ([0.0; 4], RowSource::copy(if fog_linear { SOURCE_FOG_COLOR } else { SOURCE_NONE }, 0, true));
+            }
+            let v = [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, f32::from(m.fog.kind)];
             (v, RowSource::copy(SOURCE_FOG_COLOR, 0, true))
         }
         ROW_FOG => {
             let f = &m.fog;
-            let v = if m.has_fog { [f.start, f.end, f.near, f.far] } else { [0.0; 4] };
-            (v, RowSource::copy(SOURCE_FOG, 0, true))
+            if !m.has_fog {
+                return ([0.0; 4], RowSource::copy(if fog_linear { SOURCE_FOG } else { SOURCE_NONE }, 0, true));
+            }
+            ([f.start, f.end, f.near, f.far], RowSource::copy(SOURCE_FOG, 0, true))
         }
         r if r >= ROW_AMBIENT_COLOR => ([0.0; 4], RowSource::copy(SOURCE_AMBIENT, (r - ROW_AMBIENT_COLOR) & 1, false)),
         r if r >= ROW_MATERIAL_COLOR => {
@@ -163,12 +167,16 @@ pub fn row(m: &MaterialIr, slots: &[(u32, u16, u8)], textures: &[TextureIr], pas
         }
         r if r >= ROW_CONSTANT => {
             let n = r - ROW_CONSTANT;
-            let v = if m.has_stage_colors { color(m.constants[n as usize]) } else { [1.0; 4] };
-            (v, RowSource::copy(SOURCE_CONSTANT, n, true))
+            if !m.has_stage_colors {
+                return ([1.0; 4], RowSource::copy(SOURCE_NONE, 0, true));
+            }
+            (color(m.constants[n as usize]), RowSource::copy(SOURCE_CONSTANT, n, true))
         }
         r => {
-            let v = if m.has_stage_colors { m.registers[r as usize].map(|c| f32::from(c) / 255.0) } else { [1.0; 4] };
-            (v, RowSource::copy(SOURCE_REGISTER, r, true))
+            if !m.has_stage_colors {
+                return ([1.0; 4], RowSource::copy(SOURCE_NONE, 0, true));
+            }
+            (m.registers[r as usize].map(|c| f32::from(c) / 255.0), RowSource::copy(SOURCE_REGISTER, r, true))
         }
     }
 }
@@ -215,47 +223,50 @@ mod tests {
     #[test]
     fn colours_are_divided_once_and_name_their_register() {
         let m = material();
-        let (v, s) = row(&m, &[], &[], 0, 0);
+        let (v, s) = row(&m, &[], &[], 0, false, 0);
         assert_eq!(v, [1.0, -1.0, 2.0, 1023.0 / 255.0]);
         assert_eq!(s, RowSource { source: SOURCE_REGISTER, flags: AT_LOAD, rows: 1, part: 0, index: 0 });
-        assert_eq!(row(&m, &[], &[], 0, ROW_CONSTANT).0, [0.0, 0.2, 0.4, 1.0]);
-        assert_eq!(row(&m, &[], &[], 0, ROW_CONSTANT + 3).1.index, 3);
-        assert_eq!(row(&m, &[], &[], 0, ROW_MATERIAL_COLOR + 1).0, [1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0, 4.0 / 255.0]);
-        // No stage colours: the registers and constants read all ones, still named.
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_CONSTANT).0, [0.0, 0.2, 0.4, 1.0]);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_CONSTANT + 3).1.index, 3);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_MATERIAL_COLOR + 1).0, [1.0 / 255.0, 2.0 / 255.0, 3.0 / 255.0, 4.0 / 255.0]);
+        // No stage colours: the registers and constants read all ones and name no source.
         let plain = MaterialIr { has_stage_colors: false, ..material() };
-        assert_eq!(row(&plain, &[], &[], 0, 2), ([1.0; 4], RowSource::copy(SOURCE_REGISTER, 2, true)));
-        assert_eq!(row(&plain, &[], &[], 0, ROW_CONSTANT + 1), ([1.0; 4], RowSource::copy(SOURCE_CONSTANT, 1, true)));
+        assert_eq!(row(&plain, &[], &[], 0, false, 2), ([1.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&plain, &[], &[], 0, false, ROW_CONSTANT + 1), ([1.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
     }
 
     #[test]
     fn the_ambient_pair_is_named_only() {
-        assert_eq!(row(&material(), &[], &[], 0, ROW_AMBIENT_COLOR + 1), ([0.0; 4], RowSource::copy(SOURCE_AMBIENT, 1, false)));
+        assert_eq!(row(&material(), &[], &[], 0, false, ROW_AMBIENT_COLOR + 1), ([0.0; 4], RowSource::copy(SOURCE_AMBIENT, 1, false)));
     }
 
     #[test]
     fn fog_alpha_and_the_pass() {
         let m = material();
-        assert_eq!(row(&m, &[], &[], 0, ROW_FOG).0, [10.0, 20.0, 1.0, 1000.0]);
-        assert_eq!(row(&m, &[], &[], 0, ROW_FOG_COLOR).0, [1.0, 128.0 / 255.0, 0.0, 2.0]);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_FOG).0, [10.0, 20.0, 1.0, 1000.0]);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_FOG_COLOR).0, [1.0, 128.0 / 255.0, 0.0, 2.0]);
         let unfogged = MaterialIr { has_fog: false, ..material() };
-        assert_eq!(row(&unfogged, &[], &[], 0, ROW_FOG), ([0.0; 4], RowSource::copy(SOURCE_FOG, 0, true)));
-        assert_eq!(row(&unfogged, &[], &[], 0, ROW_FOG_COLOR), ([0.0; 4], RowSource::copy(SOURCE_FOG_COLOR, 0, true)));
-        assert_eq!(row(&m, &[], &[], 0, ROW_ALPHA_REF).0, [128.0 / 255.0, 1.0, 0.0, 0.0]);
-        // The player's opacity pass: the alpha reference 0 (MaterialDraw::applyPass, applyEdits).
-        assert_eq!(row(&m, &[], &[], 16 | 32, ROW_ALPHA_REF), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
-        assert_eq!(row(&m, &[], &[], 1, ROW_ALPHA_REF).0[1], 1.0);
-        assert_eq!(row(&m, &[], &[], 0, ROW_OVERRIDE), ([0.0; 4], RowSource::copy(SOURCE_PASS, 0, true)));
+        // No fog: zeros and no source, but for the form whose fog is the draw's.
+        assert_eq!(row(&unfogged, &[], &[], 0, false, ROW_FOG), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&unfogged, &[], &[], 0, false, ROW_FOG_COLOR), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&unfogged, &[], &[], 0, true, ROW_FOG), ([0.0; 4], RowSource::copy(SOURCE_FOG, 0, true)));
+        assert_eq!(row(&unfogged, &[], &[], 0, true, ROW_FOG_COLOR), ([0.0; 4], RowSource::copy(SOURCE_FOG_COLOR, 0, true)));
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_ALPHA_REF).0, [128.0 / 255.0, 1.0, 0.0, 0.0]);
+        // The player's opacity pass: the alpha reference 0 (MaterialDraw::applyPass).
+        assert_eq!(row(&m, &[], &[], 16 | 32, false, ROW_ALPHA_REF), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&m, &[], &[], 1, false, ROW_ALPHA_REF).0[1], 1.0);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_OVERRIDE), ([0.0; 4], RowSource::copy(SOURCE_PASS, 0, true)));
     }
 
     #[test]
     fn warp_rows() {
         let none = material();
-        assert_eq!(row(&none, &[], &[], 0, ROW_WARP + 1), ([0.0, 1.0, 0.0, 0.0], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&none, &[], &[], 0, false, ROW_WARP + 1), ([0.0, 1.0, 0.0, 0.0], RowSource::copy(SOURCE_NONE, 0, true)));
         let m = MaterialIr { has_indirect: true, warps: vec![WarpIr { rows: [[0.5, 0.0, 0.25], [0.0, 0.5, -0.25]] }], ..material() };
-        assert_eq!(row(&m, &[], &[], 0, ROW_WARP + 1),
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_WARP + 1),
                    ([0.0, 0.5, -0.25, 0.0], RowSource { source: SOURCE_WARP, flags: AT_LOAD, rows: 2, part: 1, index: 0 }));
         // Past the warp count: zeros, written by nothing.
-        assert_eq!(row(&m, &[], &[], 0, ROW_WARP + 2), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_WARP + 2), ([0.0; 4], RowSource::copy(SOURCE_NONE, 0, true)));
     }
 
     #[test]
@@ -264,14 +275,14 @@ mod tests {
         let slots = [(0u32, 1u16, 3u8), (1, NO_MAP, 1), (NO_TEXTURE, NO_MAP, 0), (5, NO_MAP, 1)];
         let m = material();
         // Map 0's size and its scale map's (map 1).
-        assert_eq!(row(&m, &slots, &textures, 0, ROW_SCALE), ([128.0, 256.0, 64.0, 32.0], RowSource::copy(SOURCE_MAP_SIZE, 0, true)));
+        assert_eq!(row(&m, &slots, &textures, 0, false, ROW_SCALE), ([128.0, 256.0, 64.0, 32.0], RowSource::copy(SOURCE_MAP_SIZE, 0, true)));
         // No scale map: the map's own size twice.
-        assert_eq!(row(&m, &slots, &textures, 0, ROW_SCALE + 1).0, [128.0, 256.0, 128.0, 256.0]);
+        assert_eq!(row(&m, &slots, &textures, 0, false, ROW_SCALE + 1).0, [128.0, 256.0, 128.0, 256.0]);
         // No texture, or a coordinate past the slots: 1 by 1.
-        assert_eq!(row(&m, &slots, &textures, 0, ROW_SCALE + 2).0, [1.0; 4]);
-        assert_eq!(row(&m, &slots, &textures, 0, ROW_SCALE + 9).0, [1.0; 4]);
+        assert_eq!(row(&m, &slots, &textures, 0, false, ROW_SCALE + 2).0, [1.0; 4]);
+        assert_eq!(row(&m, &slots, &textures, 0, false, ROW_SCALE + 9).0, [1.0; 4]);
         // A texture the model does not hold: named only.
-        assert_eq!(row(&m, &slots, &textures, 0, ROW_SCALE + 3), ([0.0; 4], RowSource::copy(SOURCE_MAP_SIZE, 3, false)));
+        assert_eq!(row(&m, &slots, &textures, 0, false, ROW_SCALE + 3), ([0.0; 4], RowSource::copy(SOURCE_MAP_SIZE, 3, false)));
     }
 
     #[test]
@@ -292,18 +303,18 @@ mod tests {
             ..material()
         };
         // Through the identity: its rows at load.
-        assert_eq!(row(&m, &[], &[], 0, ROW_COORD + 2),
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_COORD + 2),
                    ([0.0, 0.0, 1.0, 0.0], RowSource { source: SOURCE_COORD, flags: AT_LOAD, rows: 3, part: 2, index: 0 }));
         // Through a matrix: named, its rows the game's.
-        assert_eq!(row(&m, &[], &[], 0, ROW_COORD + 4),
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_COORD + 4),
                    ([0.0; 4], RowSource { source: SOURCE_COORD, flags: 0, rows: 3, part: 1, index: 1 }));
         // Past the coordinates: the identity.
-        assert_eq!(row(&m, &[], &[], 0, ROW_COORD + 6).0, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(row(&m, &[], &[], 0, false, ROW_COORD + 6).0, [1.0, 0.0, 0.0, 0.0]);
         // On a billboard a matrix that reads the eye is marked; one that follows the view (mode 8, a projection map) is not.
         let board = MaterialIr { on_billboard: true, ..m.clone() };
-        assert_eq!(row(&board, &[], &[], 0, ROW_COORD + 3).1.flags, EYE_ON_BILLBOARD);
+        assert_eq!(row(&board, &[], &[], 0, false, ROW_COORD + 3).1.flags, EYE_ON_BILLBOARD);
         let follows = MaterialIr { matrices: vec![matrix(1, 8 | 0x80)], ..board };
-        assert_eq!(row(&follows, &[], &[], 0, ROW_COORD + 3).1.flags, 0);
+        assert_eq!(row(&follows, &[], &[], 0, false, ROW_COORD + 3).1.flags, 0);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
 pub const MAGIC: u32 = 0x4C44_4D4E;
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// The header's room in words: magic, version, size, flags, the section count and the table's place, then zero.
 pub const HEADER_WORDS: usize = 28;
 /// NebulaModelSection.flags: a reader that does not know the section refuses the file.
@@ -20,13 +20,15 @@ pub const JOINT_BYTES: usize = 96;
 pub const MESH_BYTES: usize = 100;
 pub const MESH_COORD_BYTES: usize = 4;
 pub const MATL_BYTES: usize = 64;
-pub const GX_BYTES: usize = 120;
+/// MSRC: a material's sources (NebulaModelSources).
+pub const SOURCES_BYTES: usize = 252;
+/// COOR: a coordinate (NebulaModelCoordinate).
+pub const COORDINATE_BYTES: usize = 8;
 pub const SLOT_BYTES: usize = 8;
 pub const FORM_BYTES: usize = 80;
 pub const TEXTURE_BYTES: usize = 20;
 pub const SAMPLER_BYTES: usize = 20;
 pub const COORD_MATRIX_BYTES: usize = 104;
-pub const WARP_BYTES: usize = 24;
 
 pub const MESH_NORMAL: u32 = 1 << 0;
 pub const MESH_COLOR0: u32 = 1 << 1;
@@ -94,6 +96,51 @@ pub fn name_hash(text: &str) -> u32 {
         h = (h ^ (c as u32 & 0xFF)).wrapping_mul(0x0100_0193);
     }
     h
+}
+
+/// NEBULA_COORD_INPUT_*: what a coordinate is made from, named. The console's generator codes are this function's input.
+pub const COORD_INPUT_POSITION: u8 = 0;
+pub const COORD_INPUT_NORMAL: u8 = 1;
+pub const COORD_INPUT_TANGENT: u8 = 2;
+pub const COORD_INPUT_BINORMAL: u8 = 3;
+pub const COORD_INPUT_COLOR: u8 = 4;
+pub const COORD_INPUT_UV0: u8 = 16;
+/// An input no program reads (a generator no stage names that the cook could not turn into one of the above).
+pub const COORD_INPUT_NONE: u8 = 0xFF;
+
+/// A coordinate's input by name from the console's generator: a colour generator (type 10, or source 32 and 33) is the
+/// vertex colour; sources 0 to 3 are the position, the normal, the tangent and the binormal; 4 to 19 a mesh coordinate.
+pub fn coord_input(c: &CoordIr) -> u8 {
+    if c.kind == 10 {
+        return COORD_INPUT_COLOR;
+    }
+    match c.source {
+        0 => COORD_INPUT_POSITION,
+        1 => COORD_INPUT_NORMAL,
+        2 => COORD_INPUT_TANGENT,
+        3 => COORD_INPUT_BINORMAL,
+        4..=19 => COORD_INPUT_UV0 + (c.source - 4),
+        32 | 33 => COORD_INPUT_COLOR,
+        _ => COORD_INPUT_NONE,
+    }
+}
+
+/// How many rows a coordinate has: three for a projection (the console's type 0), else two.
+pub fn coord_rows(c: &CoordIr) -> u8 {
+    if c.kind == 0 {
+        3
+    } else {
+        2
+    }
+}
+
+/// A cooked matrix's mode (NEBULA_COORD_MODE_*) and SRT order (NEBULA_COORD_ORDER_*: 0 basic, 1 Maya), from the console's one
+/// byte: the mode in bits 0 to 5, the order in bit 7.
+pub fn matrix_mode(info: u8) -> u8 {
+    info & 0x3F
+}
+pub fn matrix_order(info: u8) -> u8 {
+    (info >> 7) & 1
 }
 
 /// A material's slots: slot n is map n, coordinate n and matrix n. Its texture, the map its coordinate's scale comes from,
@@ -424,9 +471,6 @@ impl Blob {
     fn u16(&mut self, v: u16) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
-    fn i16(&mut self, v: i16) {
-        self.0.extend_from_slice(&v.to_le_bytes());
-    }
     fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
@@ -632,13 +676,11 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     // Materials (FRAME-MODEL 2.9): each section's entries gathered, then the sections one after another. A record names
     // its parts by index and count in their section; names stay offsets of the block.
     let mut matl = Blob(Vec::new());
-    let mut gx = Blob(Vec::new());
+    let mut sources = Blob(Vec::new());
     let mut form_entries = Blob(Vec::new());
     let mut slot_entries = Blob(Vec::new());
     let mut coord_entries = Blob(Vec::new());
     let mut matrix_entries = Blob(Vec::new());
-    let mut warp_entries = Blob(Vec::new());
-    let mut row_entries = Blob(Vec::new());
     let mut block_entries = Blob(Vec::new());
     let mut source_entries = Blob(Vec::new());
     let mut map_entries = Blob(Vec::new());
@@ -647,38 +689,42 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     let mut material_forms: Vec<Vec<(u64, u64, Vec<u8>)>> = vec![Vec::new(); ir.materials.len()];
     let count = |blob: &Blob, stride: usize| (blob.0.len() / stride) as u32;
     for (index, m) in ir.materials.iter().enumerate() {
-        // GXMT: the console's material, read until step 3's last landing.
-        let gx_index = count(&gx, GX_BYTES);
-        gx.u32(u32::from(m.has_ambient) | u32::from(m.has_stage_colors) << 1 | u32::from(m.has_indirect) << 2 | u32::from(m.has_fog) << 3);
+        // MSRC: what the game starts the material's sources from, in floats.
+        let sources_index = count(&sources, SOURCES_BYTES);
+        sources.u32(u32::from(m.has_ambient) | u32::from(m.has_stage_colors) << 1 | u32::from(m.has_indirect) << 2 | u32::from(m.has_fog) << 3);
         for c in m.material_color.iter().chain(m.ambient_color.iter()) {
-            gx.0.extend_from_slice(c);
+            for &v in c {
+                sources.f32(f32::from(v) / 255.0);
+            }
         }
         for r in &m.registers {
             for &v in r {
-                gx.i16(v);
+                sources.f32(f32::from(v) / 255.0);
             }
         }
         for c in &m.constants {
-            gx.0.extend_from_slice(c);
+            for &v in c {
+                sources.f32(f32::from(v) / 255.0);
+            }
         }
-        gx.0.extend_from_slice(&[m.alpha_ref0, m.alpha_ref1, 0, 0]);
+        // The fog: a material without one holds zeros, as its rows do.
         let f = &m.fog;
-        gx.0.extend_from_slice(&[f.kind, 0, 0, 0]);
-        gx.fs(&[f.start, f.end, f.near, f.far]);
-        gx.0.extend_from_slice(&f.color);
-        gx.u32(count(&coord_entries, 8));
-        gx.u32(m.coords.len() as u32);
-        gx.u32(count(&matrix_entries, COORD_MATRIX_BYTES));
-        gx.u32(m.matrices.len() as u32);
-        gx.u32(count(&warp_entries, WARP_BYTES));
-        gx.u32(m.warps.len() as u32);
+        let fog = m.has_fog;
+        sources.0.extend_from_slice(&[if fog { f.kind & 7 } else { 0 }, u8::from(fog && f.kind & 8 != 0), 0, 0]);
+        sources.fs(&if fog { [f.start, f.end, f.near, f.far] } else { [0.0; 4] });
+        sources.fs(&if fog { f.color.map(|v| f32::from(v) / 255.0) } else { [0.0; 4] });
+        sources.u32(count(&coord_entries, COORDINATE_BYTES));
+        sources.u32(m.coords.len() as u32);
+        sources.u32(count(&matrix_entries, COORD_MATRIX_BYTES));
+        sources.u32(m.matrices.len() as u32);
+        sources.u32(m.warps.len() as u32);
         for c in &m.coords {
-            coord_entries.0.extend_from_slice(&[c.kind, c.source, 0, 0]);
+            coord_entries.0.extend_from_slice(&[coord_input(c), coord_rows(c), 0, 0]);
             coord_entries.u32(c.matrix);
         }
         for t in &m.matrices {
             matrix_entries.u32(u32::from(t.slot));
-            matrix_entries.0.extend_from_slice(&[t.projection, t.info, 0, 0]);
+            matrix_entries.0.extend_from_slice(&[matrix_mode(t.info), matrix_order(t.info), t.projection, 0]);
             matrix_entries.fs(&t.center);
             matrix_entries.fs(&t.scale);
             matrix_entries.f32(t.rotation);
@@ -686,10 +732,6 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             for row in &t.effect {
                 matrix_entries.fs(row);
             }
-        }
-        for w in &m.warps {
-            warp_entries.fs(&w.rows[0]);
-            warp_entries.fs(&w.rows[1]);
         }
         let first_slot = count(&slot_entries, SLOT_BYTES);
         let material_slot_list = material_slots(m);
@@ -713,14 +755,14 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             form_entries.0.extend_from_slice(&vertex.to_le_bytes());
             form_entries.0.extend_from_slice(&pixel.to_le_bytes());
             form_entries.u32(index as u32);
-            form_entries.u32(count(&row_entries, 4));
+            form_entries.u32(count(&block_entries, 16));
             form_entries.u32(t.vertex_rows.len() as u32);
-            form_entries.u32(count(&row_entries, 4) + t.vertex_rows.len() as u32);
+            form_entries.u32(count(&block_entries, 16) + t.vertex_rows.len() as u32);
             form_entries.u32(t.pixel_rows.len() as u32);
-            // CBLK and CROW: each row's final floats and its source, one entry for each FROW row (FRAME-MODEL 2.11).
+            // CBLK and CROW: each row's final floats and its source, the form's vertex rows then its pixel rows (FRAME-MODEL
+            // 2.11). The cook's own row ids (programs.rs) end here.
             for &r in t.vertex_rows.iter().chain(&t.pixel_rows) {
-                row_entries.u32(r);
-                let (value, source) = constant_rows::row(m, &material_slot_list, &ir.textures, form.pass, r);
+                let (value, source) = constant_rows::row(m, &material_slot_list, &ir.textures, form.pass, form.fog_linear, r);
                 block_entries.fs(&value);
                 source_entries.0.extend_from_slice(&source.bytes());
             }
@@ -756,7 +798,7 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
             *mask = if c.enable != 0 { c.light_mask } else { 0 };
         }
         matl.0.extend_from_slice(&light_masks);
-        matl.u32(gx_index);
+        matl.u32(sources_index);
         matl.u32(first_slot);
         matl.u32(material_slot_list.len() as u32);
         matl.u32(first_form);
@@ -769,8 +811,8 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     for (offset, name) in matl_names {
         strings.push((materials_at as usize + offset, name));
     }
-    let gx_at = b.at();
-    b.0.extend_from_slice(&gx.0);
+    let sources_at = b.at();
+    b.0.extend_from_slice(&sources.0);
     b.align(8);
     let forms_at = b.at();
     b.0.extend_from_slice(&form_entries.0);
@@ -780,10 +822,6 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     b.0.extend_from_slice(&coord_entries.0);
     let coord_matrices_at = b.at();
     b.0.extend_from_slice(&matrix_entries.0);
-    let warps_at = b.at();
-    b.0.extend_from_slice(&warp_entries.0);
-    let rows_at = b.at();
-    b.0.extend_from_slice(&row_entries.0);
     let maps_at = b.at();
     b.0.extend_from_slice(&map_entries.0);
     let inputs_at = b.at();
@@ -791,21 +829,19 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     b.align(4);
     let blocks_at = b.at();
     b.0.extend_from_slice(&block_entries.0);
-    let sources_at = b.at();
+    let source_rows_at = b.at();
     b.0.extend_from_slice(&source_entries.0);
     let material_sections = [
         Section::records(*b"MATL", materials_at, count(&matl, MATL_BYTES), MATL_BYTES as u32),
-        Section::records(*b"GXMT", gx_at, count(&gx, GX_BYTES), GX_BYTES as u32),
+        Section::records(*b"MSRC", sources_at, count(&sources, SOURCES_BYTES), SOURCES_BYTES as u32),
         Section::records(*b"FORM", forms_at, count(&form_entries, FORM_BYTES), FORM_BYTES as u32),
         Section::records(*b"SLOT", slots_at, count(&slot_entries, SLOT_BYTES), SLOT_BYTES as u32),
-        Section::records(*b"GXTG", coords_at, count(&coord_entries, 8), 8),
-        Section::records(*b"GXTM", coord_matrices_at, count(&matrix_entries, COORD_MATRIX_BYTES), COORD_MATRIX_BYTES as u32),
-        Section::records(*b"GXWP", warps_at, count(&warp_entries, WARP_BYTES), WARP_BYTES as u32),
-        Section::records(*b"FROW", rows_at, count(&row_entries, 4), 4),
+        Section::records(*b"COOR", coords_at, count(&coord_entries, COORDINATE_BYTES), COORDINATE_BYTES as u32),
+        Section::records(*b"CMTX", coord_matrices_at, count(&matrix_entries, COORD_MATRIX_BYTES), COORD_MATRIX_BYTES as u32),
         Section::bytes(*b"FTEX", maps_at, map_entries.0.len() as u32),
         Section::bytes(*b"FINP", inputs_at, input_entries.0.len() as u32),
         Section::records(*b"CBLK", blocks_at, count(&block_entries, 16), 16),
-        Section::records(*b"CROW", sources_at, count(&source_entries, 8), 8),
+        Section::records(*b"CROW", source_rows_at, count(&source_entries, 8), 8),
     ];
     b.align(4);
     let textures_at = b.at();
@@ -1160,7 +1196,7 @@ mod tests {
         let table = sections(&bytes).unwrap();
         let names: Vec<&[u8; 4]> = table.iter().map(|s| &s.name).collect();
         assert_eq!(names, [b"MODL", b"JNTS", b"STEP", b"JMSH", b"DMTX", b"ENVL", b"MIXS", b"IBND", b"IMPT", b"MESH", b"TEXR", b"NAME", b"GEOM", b"TIMG",
-            b"MATL", b"GXMT", b"FORM", b"SLOT", b"GXTG", b"GXTM", b"GXWP", b"FROW", b"FTEX", b"FINP", b"CBLK", b"CROW", b"SAMP"]);
+            b"MATL", b"MSRC", b"FORM", b"SLOT", b"COOR", b"CMTX", b"FTEX", b"FINP", b"CBLK", b"CROW", b"SAMP"]);
         assert!(table.iter().all(|s| s.flags == SECTION_REQUIRED && u64::from(s.count) * u64::from(s.stride) <= u64::from(s.size)));
         // The arrays in file order, each after the one before, all past the header; the scalars after the images.
         let mut placed: Vec<Section> = table[1..].to_vec();

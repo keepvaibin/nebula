@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write as _};
 use std::path::Path;
 
-// What a constant row holds. The game fills a material's rows from these numbers (nebula_model.h NEBULA_ROW_*).
+// What a constant row holds: the cook's own row numbers, which the programs read rows by and which end in constant_rows.rs (the model file holds none).
 pub const ROW_REGISTER: u32 = 0; // registers 1 to 3
 pub const ROW_CONSTANT: u32 = 3; // constant colours 0 to 3
 pub const ROW_MATERIAL_COLOR: u32 = 7;

@@ -826,6 +826,22 @@ tests read `SLOT` through `MATL`'s `first_slot`.
   by one.
 - No switch: no path draws differently.
 
+**As built (R3.13).** Format 14: the console's sections are gone (`FROW`, `GXMT`, `GXTG`, `GXTM`, `GXWP`) and the
+store version is 55. `MATL`'s `gx` is `sources`, the material's entry in `MSRC` (252 bytes): its flags
+(`NEBULA_SOURCES_AMBIENT`, `_STAGE_COLORS`, `_INDIRECT`, `_FOG`), the material and ambient colours, four registers and
+four constants (floats), the fog (its curve `NEBULA_FOG_*`, an orthographic flag, start, end, near, far, its colour as
+floats), the range of its coordinates in `COOR` and of its matrices in `CMTX`, and its number of warp matrices. `COOR`
+(8 bytes) names a coordinate's input (`NEBULA_COORD_INPUT_*`: position, normal, tangent, binormal, colour, or the mesh's
+coordinate set n as `_UV0 + n`), its rows (2, or 3 for a projection) and its matrix place (`NEBULA_COORD_IDENTITY`
+none). `CMTX` (104 bytes) holds the slot, the mode (`NEBULA_COORD_MODE_*`, the game's `CoordMatrixMode_*` numbers),
+the order scale, rotation and translation are applied in (`NEBULA_COORD_ORDER_BASIC` or `_MAYA`), the projection, the
+centre, scale, rotation, translation and the effect matrix. The game's `CoordMatrixInfo` keeps mode and order as two
+fields, and `BtkPlayer` sets the order. A form's `first_vertex_row` and `first_pixel_row` index `CBLK` and `CROW`
+directly (they numbered the same entries as `FROW`); a warp matrix's rows and the alpha references are `CBLK`'s alone.
+The cook's row numbers (`programs.rs`) end in `constant_rows.rs`: the model file holds none. The layout material still
+names its rows by them (`Game/Render/LayoutRows.hpp`, read by `Game/Ui/Material.cpp`) until the layouts (step 6) give it
+a record of its own.
+
 ### 2.10 Step 2: samplers decided at the cook, a texture list made once
 
 Read at c8222595e.
@@ -982,8 +998,8 @@ writes.
 - 2.7.2's `CROW` held only rows that change. Since game code and mods write any register of any material, which rows
   change is not known at the cook; every row names its source, and what changes is decided at run time by which
   sources were written. 2.7.2 is corrected by this.
-- `FROW` and `GXMT`, `GXTG`, `GXTM`, `GXWP` go with this step's last landing. The cook keeps the console's codes only
-  as its input.
+- `FROW` and `GXMT`, `GXTG`, `GXTM`, `GXWP` go with this step's last landing (done at R3.13, below). The cook keeps the
+  console's codes only as its input.
 
 **The engine.**
 
@@ -1032,6 +1048,20 @@ writes.
   (`extras.nebula.passes`: player, flexible, search_light) or a game draw site draws it under them
   (`programs::passes_of`); a draw under a pass the model has no form for is not drawn and is recorded
   (`Frame::notDrawn`).
+- As built (R3.13): the old path is deleted. `MaterialDraw::constantsOf` is the new path alone (the form's block
+  registered once from `CBLK` and `CROW`, the instance, the ambient pair and the draw's own sources over it);
+  `Material::fillRow`, `fillRows`, `MaterialDraw::applyEdits`, the per-frame fill, a form's `mSlot` block and the stamps
+  that chose between them are gone, and `NEBULA_CONSTANTS_PATH_MATERIAL` with them (the render thread takes a record with
+  a slot and no rows as a material form's). `Material::fillSource` makes each source's rows from the material's own
+  sources: a register, constant or material colour as held, the fog's two rows, a map's size and its scale map's from
+  the textures, a coordinate's three matrix rows from its `CoordMatrix` (a billboard's eye rows unturned, R3.7), the
+  identity for one without. The cook decides what a material has: a register or constant row of a material without
+  stage colours, and a fog row of one without fog (but for a form whose fog is the draw's), name no source and hold
+  their value in `CBLK`. `RenderPath` holds no group (R4 adds its own); its table, `Frame::paths` and a test's `paths`
+  line stay. `--diagnostics material-rows` compares `CBLK` with `fillSource` for each row marked `AT_LOAD`.
+  Model materials no longer use `NebulaColor16`: the registers are floats in the sources, in `NormalMapBase` and in
+  `LumaDrawInst` (a draw instance rounds a register to its step as before). The type stays in `nebula_color.h` for the
+  layouts. Materials on a per-frame fill: none by construction (no code makes one).
 - Clip colours: the first landing keeps the clips' and the mod call's rounding, so its pictures are unchanged. A
   later landing of the step gives sources the clips' floats and the mod's floats as given, with its pictures looked at
   and approved and the mod call's text updated (LumaCore's `content.model.set_param`).

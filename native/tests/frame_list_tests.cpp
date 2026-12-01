@@ -275,12 +275,10 @@ int main() {
     expect(pAgain != nullptr, "frame memory again");
 
     // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
-    // defaults again.
+    // defaults again. No group is switched now (R3.13), so the setting is a set of bits no group reads.
     Frame::begin();
-    Frame::setPaths(RenderPath::groupBit(RenderPath::Group_Blended));
-    expect(Frame::paths().of(RenderPath::Group_Blended) == RenderPath::Path_New &&
-               Frame::paths().of(RenderPath::Group_PlainUnlit) == RenderPath::Path_Old,
-           "the list's setting");
+    Frame::setPaths(0x5u);
+    expect(Frame::paths().mNew == 0x5u, "the list's setting");
     Frame::addItem().mesh = 41;
     Frame::end();
     Frame::begin();
