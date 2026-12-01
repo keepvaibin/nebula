@@ -102,10 +102,10 @@ public:
     }
 
     SoundID getSoundID() const {
-        return mSoundID;
+        return SoundID(mSoundID);
     }
 
-    SoundID mSoundID;
+    u32 mSoundID;  // the BAS's number, the disc's form (0xSSGGWWWW)
     f32 mNoteOnTime;
     f32 mNoteOffTime;
     f32 mBasePitch;

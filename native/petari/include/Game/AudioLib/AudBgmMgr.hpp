@@ -15,8 +15,8 @@ public:
     AudBgmMgr();
 
     void movement();
-    SoundHandle* start(s32, u32, bool);
-    void setNextBGM(s32, u32);
+    SoundHandle* start(s32, SoundID, bool);
+    void setNextBGM(s32, SoundID);
     void clearNextBGM(s32);
     SoundHandle* startLastBGM(s32);
     void clearLastBGM(s32);
@@ -31,9 +31,9 @@ public:
     void stopRhythmProcess(s32);
 
     AudBgm* mBgm[2];
-    u32 mNextBGM[2];
-    u32 mCurrentBGM[2];
-    u32 mLastBGM[2];
+    SoundID mNextBGM[2];
+    SoundID mCurrentBGM[2];
+    SoundID mLastBGM[2];
     AudBgmKeeper mKeeper;
     AudBgmVolumeController mVolumeController[2];
 };

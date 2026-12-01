@@ -88,9 +88,9 @@ namespace MR {
     void moveVolumeStageBGMForNoteFairy(f32 volume, u32 fadeTime);
     SoundHandle* startLastStageBGM();
     bool isPlayingStageBgm();
-    bool isPlayingStageBgmID(u32);
+    bool isPlayingStageBgmID(SoundID);
     bool isPlayingStageBgmName(const char*);
-    bool isStopOrFadeoutStageBgmID(u32);
+    bool isStopOrFadeoutStageBgmID(SoundID);
     bool isStopOrFadeoutBgmName(const char*);
     bool isPreparedStageBgm();
     void setStageBGMState(s32 state, u32 time);
@@ -98,7 +98,7 @@ namespace MR {
     SoundHandle* startSubBGM(const char*, bool lock);
     void stopSubBGM(u32 fadeTime);
     void moveVolumeSubBGM(f32 volume, u32 fadeTime);
-    bool isPlayingSubBgmID(u32);
+    bool isPlayingSubBgmID(SoundID);
     void playLevelMarioPinchBGM(bool secondPinch);
     void stopMarioPinchBGMSoon();
     void submitTrigSE();

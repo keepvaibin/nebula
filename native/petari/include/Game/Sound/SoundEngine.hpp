@@ -20,7 +20,7 @@ class SoundPlayer {
 public:
     // `named`: the root's children whose own children the game names (a sequence's reserved children, 16 tracks each).
     static u32 bytes(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named);
-    static SoundPlayer* create(void* pMemory, u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, u32 ownerSound,
+    static SoundPlayer* create(void* pMemory, u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, SoundID ownerSound,
                                u8 ownerRoute);
     // The words of root children: every index a program's track byte or a reserved child can give.
     static u32 rootWords(u32 named) {
@@ -209,9 +209,8 @@ public:
     static const u32 cTicksPerSecond = 400;
     static const u32 cTicksPerStep = 7;
     static const u32 cMaxCatchUp = 28;
+    // The voices made at the start; a full pool grows by as many again (Voices::grow).
     static const u32 cVoices = 4096;
-    // Bank numbers are bytes in the programs (a track's bank register).
-    static const u32 cBankNumbers = 256;
 
     static SoundEngine* get() {
         return sEngine;
@@ -261,7 +260,7 @@ public:
     }
     bool prepareNote(u32 bankNumber, s32 program, u8 key, u8 velocity, u16 priority, SoundNote* pNote);
     void noteEvent(SoundNote* pNote, u32 event, NebulaVoice* pVoice);
-    u8 noteSound(const SoundNote& rNote, u32* pId) const;
+    u8 noteSound(const SoundNote& rNote, SoundID* pId) const;
     void mixVoices(u32 used);
     void releaseHolder(NoteHolder* pHolder);
     void addJob(SoundJob* pJob);
@@ -306,9 +305,11 @@ private:
     u32 mTapeRate = 1000;
     u32 mTapeAcc = 0;
 
-    // The banks by number, their oscillators, and the wave banks with their tables.
-    SoundBank mBanks[cBankNumbers];
-    bool mHasBank[cBankNumbers] = {};
+    // The banks by number (a track's 16-bit bank register; P-192: once 256, a higher one a panic), their oscillators, and
+    // the wave banks with their tables.
+    SoundBank* mBanks = nullptr;
+    bool* mHasBank = nullptr;
+    u32 mBankRoom = 0;
     WaveBank* mWaveBanks = nullptr;
     u32 mWaveBankCount = 0;
     FastRandom mInstRandom = FastRandom(0);

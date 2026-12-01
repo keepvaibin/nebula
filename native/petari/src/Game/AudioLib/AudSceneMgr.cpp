@@ -5,9 +5,9 @@
 #include "Game/Sound/SoundArchive.hpp"
 
 namespace {
-    // The groups of the voice bank, a bit each.
-    const u32 cMarioVoices = 2;
-    const u32 cLuigiVoices = 4;
+    // The voice bank's groups of each player's voice.
+    const u32 cMarioVoices = 1;
+    const u32 cLuigiVoices = 2;
 }  // namespace
 
 AudSceneMgr::AudSceneMgr(SoundArchive* pAudioData) : mAudioData(pAudioData), mPlayerMode(), mIsCubeBgmChangeInvalid() {
@@ -30,7 +30,8 @@ void AudSceneMgr::setPlayerLuigi(bool isLuigi) {
     if (mode == mPlayerMode) {
         return;
     }
-    mAudioData->setWaveGroups(cPlayerVoiceBank, cMarioVoices | cLuigiVoices, false);
-    mAudioData->setWaveGroups(cPlayerVoiceBank, isLuigi ? cLuigiVoices : cMarioVoices, true);
+    mAudioData->setWaveGroup(cPlayerVoiceBank, cMarioVoices, false);
+    mAudioData->setWaveGroup(cPlayerVoiceBank, cLuigiVoices, false);
+    mAudioData->setWaveGroup(cPlayerVoiceBank, isLuigi ? cLuigiVoices : cMarioVoices, true);
     mPlayerMode = mode;
 }

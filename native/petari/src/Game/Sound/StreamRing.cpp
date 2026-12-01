@@ -28,7 +28,7 @@ u32 StreamRing::bytes(u32 channels, u32 blocks) {
            channels * cPlay * sizeof(s16);
 }
 
-void StreamRing::setup(const StreamFile& rHeader, s32 file, u32 blocks, u32 ownerSound) {
+void StreamRing::setup(const StreamFile& rHeader, s32 file, u32 blocks, SoundID ownerSound) {
     u8* const base = reinterpret_cast< u8* >(this);
     mHeader = rHeader;
     mFile = file;

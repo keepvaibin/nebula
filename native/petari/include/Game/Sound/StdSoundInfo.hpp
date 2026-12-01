@@ -23,7 +23,8 @@ public:
     const SoundAudibleSwitches& getAudibleSwitches(SoundID) const;
     static const SoundAudibleSwitches cAllAudible;
     // 0xffff for a sound that is not music.
-    u16 getBgmSeqResourceID(SoundID) const;
+    // ~0 for none.
+    u32 getBgmSeqResourceID(SoundID) const;
     // The store entry of a stream (or of a mod's track), -1 for none.
     s32 getStreamFileEntry(SoundID) const;
 

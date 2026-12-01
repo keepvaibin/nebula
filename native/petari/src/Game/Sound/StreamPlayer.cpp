@@ -30,12 +30,11 @@ void StreamPlayer::init(SoundEngine* pEngine) {
     mMessageCount = 0;
 }
 
-void StreamPlayer::prepare(SoundEngine* pEngine, StreamRing* pRing, u32 ownerSound) {
+void StreamPlayer::prepare(SoundEngine* pEngine, StreamRing* pRing) {
     mEngine = pEngine;
     letGo();
     mRing = pRing;
     pRing->mPlayer = this;
-    pRing->mOwnerSound = ownerSound;
     pRing->mPaused = mPaused;
     mRate = pRing->header().rate;
     mVolume = pRing->header().volume / 127.0f;

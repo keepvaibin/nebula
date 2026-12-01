@@ -14,6 +14,8 @@ struct CategoryArrangementItem {
     u8 mMaxInactiveSe;
 };
 
+// The game's own effect categories (its arrangement and volume tables); the data may have more (an added group), which
+// play with no limit at full volume.
 const int cEffectCategoryNum = 16;
 
 struct CategoryArrangement {
@@ -76,6 +78,8 @@ public:
 class EffectManager : public SoundGlobal< EffectManager >, public SoundActivityOwner {
 public:
     EffectManager(bool setInstance);
+    // A category for each effect group of the data, at least the game's 16 (P-224: a fixed 16, a group past them refused).
+    void setCategoryCount(u32 groupCount, NebulaArena* pArena);
     void setCategoryArrangement(const CategoryArrangement& arrangement);
     void stop();
     void stop(u32 fadeTime);
@@ -92,8 +96,18 @@ public:
     int getNumActiveSe() const;
 
     // A sound's group names one of the categories that exist.
-    static bool hasCategory(int category) {
-        return category >= 0 && category < cEffectCategoryNum;
+    bool hasCategory(int category) const {
+        return hasCategoryOf(category, mCategoryCount);
+    }
+    static bool hasCategoryOf(int category, int count) {
+        return category >= 0 && category < count;
+    }
+    // The categories made for the data's effect groups: each group, at least the game's 16.
+    static u32 categoryCountOf(u32 groupCount) {
+        return groupCount > static_cast< u32 >(cEffectCategoryNum) ? groupCount : static_cast< u32 >(cEffectCategoryNum);
+    }
+    int getCategoryCount() const {
+        return mCategoryCount;
     }
     EffectCategory* getCategory(int categoryIndex) {
         return &mCategoryMgrs[categoryIndex];
@@ -115,6 +129,7 @@ public:
     SoundAudience* mAudience;
     SeqSource* mSeqDataMgr;
     void (*mSeCalc)(EffectSound*);
-    EffectCategory mCategoryMgrs[cEffectCategoryNum];
+    EffectCategory* mCategoryMgrs;
+    int mCategoryCount;
     SoundMove mParams;
 };

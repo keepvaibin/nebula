@@ -13,7 +13,7 @@ public:
 
     void update(f32);
     bool playsSound(const SoundAnimationSound*, const Vec3f&, f32);
-    u32 getSoundID(const SoundAnimationSound*, const Vec3f&, f32);
+    SoundID getSoundID(const SoundAnimationSound*, const Vec3f&, f32);
     SoundHandle* getFreeHandle(const SoundAnimationSound*);
     void skip(f32);
     void setStartPos(f32);
@@ -22,7 +22,7 @@ public:
     }
     void updateAnimSound(f32, const Vec3f&, SoundStarter*);
     void startAnimSound(const Vec3f&, f32, SoundStarter*);
-    bool releaseHandleIfNecessary(SoundHandle*, u32);
+    bool releaseHandleIfNecessary(SoundHandle*, SoundID);
 
     SoundHandles* getAnimatorHandles() {
         return SoundAnimator::mHandles;

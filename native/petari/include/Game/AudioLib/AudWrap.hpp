@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Sound/SoundID.hpp"
+
 
 class AudBgm;
 class AudBgmMgr;
@@ -22,9 +24,9 @@ namespace AudWrap {
     AudBgmMgr* getBgmMgr();
     AudBgm* getStageBgm();
     AudBgm* getSubBgm();
-    SoundHandle* startStageBgm(u32, bool);
-    SoundHandle* startSubBgm(u32, bool);
-    void setNextIdStageBgm(u32);
+    SoundHandle* startStageBgm(SoundID, bool);
+    SoundHandle* startSubBgm(SoundID, bool);
+    void setNextIdStageBgm(SoundID);
     SoundHandle* startLastStageBgm();
     AudSoundObject* getSystemSeObject();
     AudSoundObject* getAtmosphereSeObject();

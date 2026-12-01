@@ -29,7 +29,7 @@ void AudSeStrategy::calc(EffectSound* pSe) {
         cutoff = 50;
     }
 
-    switch (soundID) {
+    switch (soundID.disc()) {
     case SE_AT_LV_WATERFALL_S:
     case SE_AT_LV_WATERFALL_L:
     case SE_AT_LV_WATERFALL_UPPER_S:

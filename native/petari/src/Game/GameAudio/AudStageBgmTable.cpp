@@ -121,9 +121,9 @@ namespace {
     }
 };  // namespace
 
-u32 AudStageBgmTable::getBgmId(const char* pStageName, s32 bgmNo) {
-    const u32 modTrack = NebulaMods::areaTrack(pStageName, bgmNo);
-    if (modTrack != static_cast< u32 >(-1)) {
+SoundID AudStageBgmTable::getBgmId(const char* pStageName, s32 bgmNo) {
+    const SoundID modTrack = NebulaMods::areaTrack(pStageName, bgmNo);
+    if (!modTrack.isAnonymous()) {
         return modTrack;
     }
 

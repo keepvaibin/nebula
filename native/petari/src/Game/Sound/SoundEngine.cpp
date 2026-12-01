@@ -33,7 +33,7 @@ u32 SoundPlayer::bytes(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 nam
            tracks * TrackArena::recordBytes(mgrCount, rRoom);
 }
 
-SoundPlayer* SoundPlayer::create(void* pMemory, u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, u32 ownerSound,
+SoundPlayer* SoundPlayer::create(void* pMemory, u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, SoundID ownerSound,
                                  u8 ownerRoute) {
     u8* cursor = static_cast< u8* >(pMemory);
     SoundPlayer* player = new (cursor) SoundPlayer();
@@ -112,8 +112,20 @@ void SoundEngine::setupBank(const BankFile* pFile, u32 size, NebulaArena* pArena
         NEBULA_PANIC("a sound bank not cooked by this version of the importer");
     }
     const u32 number = bank.number();
-    if (number >= cBankNumbers) {
-        NEBULA_PANIC("sound bank number %u out of range", number);
+    if (number > 0xFFFF) {
+        NEBULA_PANIC("sound bank number %u past a track's bank register (65,535)", number);
+    }
+    if (number >= mBankRoom) {
+        const u32 room = number + 1;
+        SoundBank* banks = static_cast< SoundBank* >(zeroed(pArena, sizeof(SoundBank) * room, 16));
+        bool* hasBank = static_cast< bool* >(zeroed(pArena, room, 1));
+        for (u32 i = 0; i < room; i++) {
+            new (&banks[i]) SoundBank(i < mBankRoom ? mBanks[i] : SoundBank());
+            hasBank[i] = i < mBankRoom && mHasBank[i];
+        }
+        mBanks = banks;
+        mHasBank = hasBank;
+        mBankRoom = room;
     }
     mBanks[number] = bank;
     mHasBank[number] = true;
@@ -432,7 +444,7 @@ void SoundEngine::apply(const SoundCommand& rCommand) {
         static_cast< StreamPlayer* >(rCommand.mTarget)->init(this);
         break;
     case SOUND_STREAM_PREPARE:
-        static_cast< StreamPlayer* >(rCommand.mTarget)->prepare(this, rCommand.payload< StreamRing* >(), rCommand.mValue);
+        static_cast< StreamPlayer* >(rCommand.mTarget)->prepare(this, rCommand.payload< StreamRing* >());
         break;
     case SOUND_STREAM_START:
         static_cast< StreamPlayer* >(rCommand.mTarget)->post(StreamPlayer::MESSAGE_START);
@@ -664,7 +676,7 @@ void SoundEngine::mixVoices(u32 used) {
 }
 
 bool SoundEngine::prepareNote(u32 bankNumber, s32 program, u8 key, u8 velocity, u16 priority, SoundNote* pNote) {
-    const SoundBank* bank = bankNumber < cBankNumbers && mHasBank[bankNumber] ? &mBanks[bankNumber] : nullptr;
+    const SoundBank* bank = bankNumber < mBankRoom && mHasBank[bankNumber] ? &mBanks[bankNumber] : nullptr;
     const WaveBank* waves = bank != nullptr && bank->waveBank() < mWaveBankCount ? &mWaveBanks[bank->waveBank()] : nullptr;
     return SoundBanks::prepareNote(bank, waves, program, key, velocity, priority, &mInstRandom, pNote);
 }
@@ -687,8 +699,8 @@ void SoundEngine::noteEvent(SoundNote* pNote, u32 event, NebulaVoice* pVoice) {
 
 // The sound a note plays for, for the host's volume categories: a track's root names it (route 1 effect, 2 sequence), a stream
 // is route 3; the Me tracks name none.
-u8 SoundEngine::noteSound(const SoundNote& rNote, u32* pId) const {
-    *pId = 0;
+u8 SoundEngine::noteSound(const SoundNote& rNote, SoundID* pId) const {
+    pId->setAnonymous();
     switch (rNote.mOwner) {
     case OWNER_TRACK: {
         const ChannelMgr* mgr = static_cast< const ChannelMgr* >(rNote.mOwnerData);

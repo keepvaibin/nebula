@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Sound/SoundID.hpp"
+
 #include "Game/Sound/SoundData.hpp"
 #include "Game/Sound/SoundParams.hpp"
 #include "Game/Sound/SoundSend.hpp"
@@ -179,7 +181,8 @@ public:
     };
 
     void setup(SoundEngine* pEngine, NebulaVoice* pVoices, u32 count, Slot* pSlots, SoundNote* pNotes);
-    // A note to its slot: the lowest priority slot is taken, its note dropped. Null when none is free.
+    // A note to its slot: a free one, or a new one (a full pool grows by another `count`, P-192: the note took the lowest
+    // priority's slot or was dropped in silence). Null only when no memory is left.
     SoundNote* play(const SoundNote& rPrepared, bool force);
     // Its envelopes to their release (directRelease nonzero: that release instead), its slot to the release priority.
     void releaseNote(SoundNote* pNote, u16 directRelease);
@@ -206,6 +209,11 @@ public:
 
 private:
     s32 lowestSlot(int priority);
+    // Another `mBlock` slots, voices and notes (the audio clock's thread; the host mixes the larger voice array next).
+    bool grow();
+    SoundNote& note(u32 slot) {
+        return mNoteBlocks[slot >> mBlockShift][slot & (mBlock - 1)];
+    }
     void drop(s32 slot);
     void updateSlot(s32 slot);
     s32 noteCallback(s32 slot, u32 type);
@@ -219,8 +227,15 @@ private:
     SoundEngine* mEngine = nullptr;
     NebulaVoice* mVoices = nullptr;
     Slot* mSlots = nullptr;
-    SoundNote* mNotes = nullptr;
+    // The notes in blocks of mBlock, which never move (tracks hold their notes' addresses).
+    SoundNote** mNoteBlocks = nullptr;
+    SoundNote* mFirstNotes[1] = {};
+    u32 mBlock = 0;  // the voices made at the start, a power of two
+    u32 mBlockShift = 0;
     u32 mCount = 0;
+    // The grown voice and slot arrays (the first are the engine's), freed at the next growth.
+    void* mGrownVoices = nullptr;
+    void* mGrownSlots = nullptr;
     // Slots past this have never been used: nothing walks them.
     u32 mUsed = 0;
 };

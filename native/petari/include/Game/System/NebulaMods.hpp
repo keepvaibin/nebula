@@ -2,6 +2,7 @@
 
 #include <nebula_mod_api.h>
 #include <nebula_game_api.h>
+#include "Game/Sound/Sound.hpp"
 #include "Game/Util/TextRuns.hpp"
 
 class LiveActor;
@@ -18,7 +19,7 @@ namespace NebulaMods {
     // The event to the host's rows that wait for it, then to the mods that watch it (at the next frame's start).
     void dispatch(NebulaModEvent event, s32 value, void* pActor, const char* pName);
     // A sound effect's name by its number (NEBULA_MOD_EVENT_SOUND_START), or null.
-    const char* soundName(u32 id);
+    const char* soundName(SoundID id);
 
     inline void fire(NebulaModEvent event, s32 value = 0, void* pActor = nullptr, const char* pName = nullptr) {
         if (sWanted[event]) {
@@ -51,12 +52,13 @@ namespace NebulaMods {
     s32 hungryLumaPrice(s32 slot);
     s32 hungryLumaSlots();
 
-    // Tracks mods add: sound ids from here on have no row in the game's tables. -1 where there's no such track.
-    const u32 cFirstTrackWave = 0x4000;
-    u32 trackId(const char* pName);
+    // Tracks mods add, streams with waves from here on (past the disc's 16 bits; P-192: once 0x4000, inside them): no row
+    // in the game's tables. Anonymous where there's no such track.
+    const u32 cFirstTrackWave = 0x80000000u;
+    SoundID trackId(const char* pName);
     s32 trackFile(u32 wave);
-    u32 stageTrack(const char* pStage, s32 scenario);
-    u32 areaTrack(const char* pStage, s32 area);
+    SoundID stageTrack(const char* pStage, s32 scenario);
+    SoundID areaTrack(const char* pStage, s32 area);
 
     // A galaxy whose icon has no pane in the map's layout: the pane to make, under `pParent`.
     bool mapSpot(const char* pGalaxy, f32* pX, f32* pY, s32* pDome);
@@ -81,10 +83,10 @@ namespace NebulaMods {
     s32 takePlayerAnimations(const PlayerAnimation** ppAnimations);
     // A sound a mod plays from a file, by its name: -1 for none.
     extern bool sHasSoundEffects;
-    u32 soundEffectSlow(const char* pName);
+    SoundID soundEffectSlow(const char* pName);
     // The sound to start for id: a mod's in place of a game sound it replaced (by name, wherever the game plays it, by name
     // or by number, as the player's voices are), with one for Luigi ("<name>@luigi") while he plays; else id.
-    u32 soundFor(u32 id, bool luigi);
+    SoundID soundFor(SoundID id, bool luigi);
     // A stage asked about by its name. 1: a mod says this stage plays by that one's rules. 0: it says it doesn't. -1: nothing said.
     extern bool sHasStageRules;
     s32 stageRuleSlow(const char* pStage, const char* pAskedName);

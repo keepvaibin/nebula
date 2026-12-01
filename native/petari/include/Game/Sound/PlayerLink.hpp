@@ -11,7 +11,7 @@ public:
     }
     // A player for `tracks` tracks alive at once and `mgrCount` channel groups, each track with `rRoom`; `named` root
     // children whose own children the game names (SoundPlayer::create).
-    void create(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, u32 ownerSound, u8 ownerRoute);
+    void create(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, SoundID ownerSound, u8 ownerRoute);
     // The player goes to the audio thread to finish; SoundMemory frees it once the audio thread lets it go.
     void release();
 

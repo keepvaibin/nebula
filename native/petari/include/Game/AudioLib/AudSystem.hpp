@@ -160,7 +160,9 @@ public:
     bool mSettingsHeld = false;
     bool mPausedByWorld = false;
     s32 mWorldHoldTime = -1;
+    // The sounds held back from playing again for a while; a full list doubles (P-192: two slots, a third filed nowhere).
     AudLimitedSoundInfo* mLimitedSoundInfo;
+    u32 mLimitedSoundRoom;
     SpkSystem* mSpkSystem;
 };
 

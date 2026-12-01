@@ -108,8 +108,8 @@ const u32 sMASenarioBgmData[][AudStageBgmWrap::cScenarioRow] = {
 };
 
 SoundID AudStageBgmWrap::changeStageNameToSoundID(const char* pSceneName, const char* pStageName, s32 scenarioNo) {
-    const u32 modTrack = NebulaMods::stageTrack(pStageName, scenarioNo);
-    if (modTrack != static_cast< u32 >(-1)) {
+    const SoundID modTrack = NebulaMods::stageTrack(pStageName, scenarioNo);
+    if (!modTrack.isAnonymous()) {
         return modTrack;
     }
 

@@ -398,8 +398,8 @@ namespace {
         const Fault faults[] = {
             {sectionAt + 12, 2, 0, 0, "a section's name groups past the archive's"},
             {groupAt + 4, 1, 0, 0, "a group's items past the archive's"},
-            {itemAt + 36, 4, 0, 0, "an item's name past the names"},
-            {itemAt + 32, 9, 0, 0, "an item's stream path past the names"},
+            {itemAt + 40, 4, 0, 0, "an item's name past the names"},
+            {itemAt + 36, 9, 0, 0, "an item's stream path past the names"},
             {staticAt + 8, 17, 0, 0, "a static sequence past the file"},
             {staticAt + 4, 162, 0, 0, "a static sequence off its boundary"},
             {partAt, 160, partAt + 4, 17, "a wave bank past the file"},
@@ -474,18 +474,21 @@ namespace {
         refused(SoundDataCheck::meProgram(file.at< MeProgramFile >(0), file.mSize), "a Me phrase starting past its program");
     }
 
-    // ---- Named records (the Me table, the speaker's table): two records of 6 bytes and their names.
-    Bytes namedTable(u16 secondWave) {
+    // ---- Named records (the Me table, the speaker's table): two speaker records and their names.
+    const u32 cRecordBytes = sizeof(SpkParameters);
+    const u32 cNamesAt = 12 + 2 * cRecordBytes;
+
+    Bytes namedTable(u32 secondWave) {
         Bytes out;
         out.u32_(2);
         out.u32_(12);
-        out.u32_(24);
+        out.u32_(cNamesAt);
         const SpkParameters first = {0, 40, 100};
         const SpkParameters second = {secondWave, 40, 100};
-        out.put(&first, 6);
-        out.put(&second, 6);
-        out.u32_(32);
-        out.u32_(35);
+        out.put(&first, cRecordBytes);
+        out.put(&second, cRecordBytes);
+        out.u32_(cNamesAt + 8);
+        out.u32_(cNamesAt + 11);
         out.put("ab", 3);
         out.put("cd", 3);
         return out;
@@ -493,22 +496,22 @@ namespace {
 
     void namedRecords() {
         Bytes good = namedTable(1);
-        whole(SoundDataCheck::namedRecords(good.data(), good.mSize, 6), "a whole table of records");
+        whole(SoundDataCheck::namedRecords(good.data(), good.mSize, cRecordBytes), "a whole table of records");
         refused(SoundDataCheck::namedRecords(good.data(), good.mSize, 20), "records past the table");
         {
             Bytes file = namedTable(1);
-            *file.at< u32 >(28) = file.mSize;
-            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, 6), "a name past the table");
+            *file.at< u32 >(cNamesAt + 4) = file.mSize;
+            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, cRecordBytes), "a name past the table");
         }
         {
             Bytes file = namedTable(1);
             file.data()[file.mSize - 1] = 'x';
-            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, 6), "names not ended");
+            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, cRecordBytes), "names not ended");
         }
         {
             Bytes file = namedTable(1);
             *file.at< u32 >(0) = 0x40000001;
-            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, 6), "a record count past the table (64 bits)");
+            refused(SoundDataCheck::namedRecords(file.data(), file.mSize, cRecordBytes), "a record count past the table (64 bits)");
         }
     }
 
@@ -616,8 +619,14 @@ namespace {
 
     // ---- Ids and numbers checked against their tables (P-224, P-227, P-228).
     void tables() {
-        expect(EffectManager::hasCategory(15) && !EffectManager::hasCategory(16) && !EffectManager::hasCategory(255),
-               "an effect group of 16 or more is refused");
+        const int gameCategories = static_cast< int >(EffectManager::categoryCountOf(16));
+        expect(EffectManager::hasCategoryOf(15, gameCategories) && !EffectManager::hasCategoryOf(16, gameCategories) &&
+                   !EffectManager::hasCategoryOf(-1, gameCategories),
+               "the game's 16 effect groups have their categories, a group past them none");
+        const int addedCategories = static_cast< int >(EffectManager::categoryCountOf(300));
+        expect(EffectManager::categoryCountOf(3) == 16 && EffectManager::hasCategoryOf(299, addedCategories) &&
+                   !EffectManager::hasCategoryOf(300, addedCategories),
+               "300 effect groups in the data make 300 categories (P-224)");
 
         const MeProgramFile me = {MeProgramFile::cMagic, MeProgramFile::cVersion, 3, 0};
         expect(AudMeMgr::knows(&me, 2, 1), "Me phrase 1 is known");
@@ -631,20 +640,47 @@ namespace {
         expect(!AudStageBgmWrap::inScenarioRow(3, 5, 0), "scenario 0 plays the stage's own music");
         expect(!AudStageBgmWrap::inScenarioRow(5, 5, 1) && !AudStageBgmWrap::inScenarioRow(-1, 5, 1), "a group past the rows");
 
-        // The music settings: wave 5 has mute states (BGM settings row 1), wave 4 none; a wave past the 105, a track past 8.
-        expect(AudBgmSetting::getMuteState(SoundID(0, 0, 5), 7) != nullptr, "wave 5's mute state of track 7");
-        expect(AudBgmSetting::getMuteState(SoundID(0, 0, 4), 0) == nullptr, "wave 4 has no mute state");
-        expect(AudBgmSetting::getMuteState(SoundID(0, 0, 105), 0) == nullptr, "a wave past the settings is refused");
-        expect(AudBgmSetting::getMuteState(SoundID(0, 0, 5), 8) == nullptr, "a track past 8 is refused");
-        expect(AudBgmSetting::getMuteState(SoundID(0, 0, 5), -1) == nullptr, "track -1 is refused");
-        expect(AudBgmSetting::getExtraChordNum(SoundID(0, 0, 0xffff), 0) == 0xffff, "a wave past the settings has no chord");
-        expect(AudBgmSetting::getMultiBgm(0) != nullptr && AudBgmSetting::getMultiBgm(0)->mSeqId == BGM_LIBRARY, "multi BGM 0");
-        expect(AudBgmSetting::getMultiBgm(61) != nullptr && AudBgmSetting::getMultiBgm(61)->mStreamId == STM_ASTRO_DOME_LOFT,
-               "multi BGM 61, the last");
-        expect(AudBgmSetting::getMultiBgm(62) == nullptr, "a multi BGM past the 62 is refused");
+        // The music settings by sound id (P-228): BGM_GALAXY_01 (wave 5) has mute states, BGM_GALAXY_01_TOMB (wave 6)
+        // none; a sound of another section or a wave past 16 bits with the same wave number has none; a track past 8.
+        expect(AudBgmSetting::getMuteState(BGM_GALAXY_01, 7) != nullptr, "BGM_GALAXY_01's mute state of track 7");
+        expect(AudBgmSetting::getMuteState(BGM_GALAXY_01_TOMB, 0) == nullptr, "BGM_GALAXY_01_TOMB has no mute state");
+        expect(AudBgmSetting::getMuteState(SoundID(SoundID::SOUND_SE, 0, 5), 0) == nullptr,
+               "an effect with BGM_GALAXY_01's wave number has no music settings");
+        expect(AudBgmSetting::getMuteState(SoundID(SoundID::SOUND_SEQ, 0, 0x10005), 0) == nullptr,
+               "a sequence whose wave past 16 bits ends in 5 has no music settings");
+        expect(AudBgmSetting::getMuteState(BGM_GALAXY_01, 8) == nullptr, "a track past 8 is refused");
+        expect(AudBgmSetting::getMuteState(BGM_GALAXY_01, -1) == nullptr, "track -1 is refused");
+        expect(AudBgmSetting::getExtraChordNum(SoundID(SoundID::SOUND_SEQ, 0, 0xffff), 0) == ~0u, "a sound with no settings has no chord");
+        expect(AudBgmSetting::getMultiBgm(MBGM_LIBRARY) != nullptr && AudBgmSetting::getMultiBgm(MBGM_LIBRARY)->mSeqId == BGM_LIBRARY,
+               "multi BGM MBGM_LIBRARY");
+        expect(AudBgmSetting::getMultiBgm(MBGM_ASTRO_DOME_LOFT) != nullptr &&
+                   AudBgmSetting::getMultiBgm(MBGM_ASTRO_DOME_LOFT)->mStreamId == STM_ASTRO_DOME_LOFT,
+               "multi BGM MBGM_ASTRO_DOME_LOFT, the last");
+        expect(AudBgmSetting::getMultiBgm(SoundID(SoundID::SOUND_SEQ, 1, 62)) == nullptr, "a multi BGM past the table is refused");
+        expect(AudBgmSetting::getMultiBgm(BGM_LIBRARY) == nullptr, "a sequence's own id is no multi BGM");
 
         expect(AudTrackController::isChild(0, 16) && AudTrackController::isChild(15, 16), "tracks 0 to 15 of 16");
         expect(!AudTrackController::isChild(16, 16) && !AudTrackController::isChild(-1, 16), "a track past its table is refused");
+    }
+
+    // ---- Sound ids whole (P-192): section 8 bits, group 24, wave 32; the disc's 0xSSGGWWWW converts in.
+    void soundIds() {
+        const SoundID disc(static_cast< u32 >(BGM_GALAXY_01));
+        expect(disc.getSectionID() == SoundID::SOUND_SEQ && disc.getGroupID() == 0 && disc.getWaveID() == 5, "BGM_GALAXY_01 is section 1, wave 5");
+        expect(disc.disc() == static_cast< u32 >(BGM_GALAXY_01), "a disc number reads back as itself");
+        const SoundID coin(static_cast< u32 >(SE_SY_COIN));
+        expect(!coin.isAnonymous() && coin.disc() == 0, "SE_SY_COIN (0) is a sound, not anonymous");
+        expect(SoundID(0xffffffffu).isAnonymous() && SoundID().isAnonymous(), "the disc's all ones and the default are anonymous");
+
+        const SoundID wide(SoundID::SOUND_SE, 300, 70000);
+        expect(wide.getGroupID() == 300 && wide.getWaveID() == 70000, "group 300 and wave 70,000 are kept whole");
+        u32 packed = 0;
+        expect(!wide.toPacked(&packed) && wide.disc() == 0xffffffffu, "a number past the disc's form has none");
+        expect(wide != SoundID(SoundID::SOUND_SE, 300 & 0xFF, 70000 & 0xFFFF), "it is not the sound of its low bits");
+        const SoundID most(SoundID::SOUND_STREAM, SoundID::cGroupMax, 0xFFFFFFFFu);
+        expect(most.getSectionID() == SoundID::SOUND_STREAM && most.getGroupID() == SoundID::cGroupMax && most.getWaveID() == 0xFFFFFFFFu &&
+                   !most.isAnonymous(),
+               "the largest group and wave of a section are a sound");
     }
 }  // namespace
 
@@ -660,6 +696,7 @@ int main() {
     speaker();
     takeover();
     tables();
+    soundIds();
     if (sFailures != 0) {
         printf("%d failures\n", sFailures);
         return 1;

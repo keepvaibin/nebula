@@ -23,6 +23,8 @@ public:
     // needs more `tick` has the game make its next frame (mix, frame) on the device's thread.
     void setup(NebulaVoice* voices, std::uint32_t count, const NebulaEffectLine* effects,
                bool device);
+    // The game's voices grew (nebula_game_api.h voices_grow), on its audio thread: the mixer reads the new array.
+    void grow(NebulaVoice* voices, std::uint32_t count);
     void start(std::function<void()> tick);
     void stop();
     void mix(float gain, std::uint32_t used);

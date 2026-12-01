@@ -49,23 +49,24 @@ const SoundItem* SoundTable::getData(SoundID id) const {
     return pItem != nullptr && (pItem->mIn & cInTable) != 0 ? pItem : nullptr;
 }
 
-int SoundNameTable::getNumGroups_inSection(u8 sectionID) const {
+// 0 for a section or group with no names (it was -1, which a sum of the counts took as 4,294,967,295).
+u32 SoundNameTable::getNumGroups_inSection(u32 sectionID) const {
     if (sectionID >= mFile->mSectionCount || (mSections[sectionID].mIn & cInNames) == 0) {
-        return -1;
+        return 0;
     }
-    return static_cast< int >(mSections[sectionID].mNameGroupCount);
+    return mSections[sectionID].mNameGroupCount;
 }
 
-int SoundNameTable::getNumItems_inGroup(u8 sectionID, u8 groupID) const {
+u32 SoundNameTable::getNumItems_inGroup(u32 sectionID, u32 groupID) const {
     if (sectionID >= mFile->mSectionCount || (mSections[sectionID].mIn & cInNames) == 0) {
-        return -1;
+        return 0;
     }
     const SoundSection& rSection = mSections[sectionID];
     if (groupID >= rSection.mNameGroupCount) {
-        return -1;
+        return 0;
     }
     const SoundGroup& rGroup = mGroups[rSection.mGroupFirst + groupID];
-    return (rGroup.mIn & cInNames) != 0 ? static_cast< int >(rGroup.mNameCount) : -1;
+    return (rGroup.mIn & cInNames) != 0 ? rGroup.mNameCount : 0;
 }
 
 const char* SoundNameTable::getName(SoundID id) const {

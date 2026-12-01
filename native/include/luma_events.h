@@ -50,7 +50,7 @@ typedef enum LumaEventsEvent {
     LUMA_EVENTS_EVENT_TALK_CHOICE = 21,       /* data, a LumaEventsGame (valid during the call): the player answered a yes/no question; value 1 yes, 0 no; actor who asked, name the message id */
     LUMA_EVENTS_EVENT_CUTSCENE_PART = 22,     /* data, a LumaEventsGame (valid during the call): a part of a cutscene started; value its index, name its name */
     LUMA_EVENTS_EVENT_CAMERA_CHANGE = 23,     /* data, a LumaEventsGame (valid during the call): the camera changed; value 1 an event camera, 0 an area camera; name its id */
-    LUMA_EVENTS_EVENT_SOUND_START = 24,       /* data, a LumaEventsGame (valid during the call): a sound effect started; value its number, name its name */
+    LUMA_EVENTS_EVENT_SOUND_START = 24,       /* data, a LumaEventsGame (valid during the call): a sound effect started; value its number in the disc's form (-1 past it), name its name */
     LUMA_EVENTS_EVENT_EFFECT_START = 25,      /* data, a LumaEventsGame (valid during the call): an object started an effect; actor the object, name the effect */
     LUMA_EVENTS_EVENT_SCREEN = 26,            /* data, a LumaEventsGame (valid during the call): a screen layout was shown (value 1) or removed (value 0); name its name */
     LUMA_EVENTS_EVENT_ACTOR_MESSAGE = 27,     /* data, a LumaEventsGame (valid during the call): an object received a message; value the message, actor the receiver, name its name */

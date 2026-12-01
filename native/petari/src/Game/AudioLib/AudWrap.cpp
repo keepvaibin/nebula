@@ -31,15 +31,15 @@ namespace AudWrap {
         return getBgmMgr()->mBgm[AudBgmMgr::BgmType_Sub];
     }
 
-    SoundHandle* startStageBgm(u32 soundID, bool lock) {
+    SoundHandle* startStageBgm(SoundID soundID, bool lock) {
         return getBgmMgr()->start(AudBgmMgr::BgmType_Stage, soundID, lock);
     }
 
-    SoundHandle* startSubBgm(u32 soundID, bool lock) {
+    SoundHandle* startSubBgm(SoundID soundID, bool lock) {
         return getBgmMgr()->start(AudBgmMgr::BgmType_Sub, soundID, lock);
     }
 
-    void setNextIdStageBgm(u32 soundID) {
+    void setNextIdStageBgm(SoundID soundID) {
         getBgmMgr()->setNextBGM(AudBgmMgr::BgmType_Stage, soundID);
     }
 

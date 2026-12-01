@@ -19,9 +19,9 @@ namespace {
     }
 }  // namespace
 
-u16 StdSoundInfo::getBgmSeqResourceID(SoundID soundID) const {
+u32 StdSoundInfo::getBgmSeqResourceID(SoundID soundID) const {
     const SoundItem* data = item(soundID, DATA_BGM);
-    return data != nullptr ? data->mResource : 0xffff;
+    return data != nullptr ? data->mResource : ~0u;
 }
 
 // The table's all-ones switch: every flag, a doppler of fifteen fifteenths, half the far distance.

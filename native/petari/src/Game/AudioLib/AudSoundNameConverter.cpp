@@ -32,38 +32,59 @@ AudSoundNameConverter::AudSoundNameConverter() {
 
 SoundID AudSoundNameConverter::getSoundID(const char* pName) const {
     if (NebulaMods::sHasSoundEffects) {
-        const u32 modded = NebulaMods::soundEffectSlow(pName);
-        if (modded != static_cast< u32 >(-1)) {
+        const SoundID modded = NebulaMods::soundEffectSlow(pName);
+        if (!modded.isAnonymous()) {
             return modded;
         }
     }
 
     // A name of none of the game's categories isn't one of its sounds: a mod's track, or nothing.
-    if (isGameCategory(pName)) {
-        const u32 id = mIndex.find(pName);
-        if (id != MR::NameIndex::cNoValue) {
-            return id;
-        }
+    SoundID id;
+    if (isGameCategory(pName) && findGameSound(pName, &id)) {
+        return id;
     }
     return NebulaMods::trackId(pName);
 }
 
+bool AudSoundNameConverter::findGameSound(const char* pName, SoundID* pId) const {
+    const u32 place = mIndex.find(pName);
+    if (place == MR::NameIndex::cNoValue) {
+        return false;
+    }
+    *pId = mIds[place];
+    return true;
+}
+
+const char* AudSoundNameConverter::nameOf(SoundID id) {
+    const SoundNameTable* pTable = SoundNameTable::getInstance();
+    if (pTable == nullptr || id.isAnonymous()) {
+        return nullptr;
+    }
+    const char* pName = pTable->getName(id);
+    return pName[0] != '\0' ? pName : nullptr;
+}
+
 void AudSoundNameConverter::init() {
     const SoundNameTable* pTable = SoundNameTable::getInstance();
+    // Counted whole (P-192: once byte and 16-bit counters, so a group past 255 or an item past 65,535 wrapped).
     u32 count = 0;
-    for (u8 section = 0; section < 3; section++) {
-        for (u8 group = 0; group < pTable->getNumGroups_inSection(section); group++) {
+    for (u32 section = 0; section < 3; section++) {
+        for (u32 group = 0; group < pTable->getNumGroups_inSection(section); group++) {
             count += pTable->getNumItems_inGroup(section, group);
         }
     }
 
     mIndex.reset(count);
+    mIds = new SoundID[count + 1];
+    u32 held = 0;
     u32 heldTwice = 0;
-    for (u8 section = 0; section < 3; section++) {
-        for (u8 group = 0; group < pTable->getNumGroups_inSection(section); group++) {
-            for (u16 i = 0; i < pTable->getNumItems_inGroup(section, group); i++) {
+    for (u32 section = 0; section < 3; section++) {
+        for (u32 group = 0; group < pTable->getNumGroups_inSection(section); group++) {
+            for (u32 i = 0; i < pTable->getNumItems_inGroup(section, group); i++) {
                 const SoundID id(section, group, i);
-                if (!mIndex.add(pTable->getName(id), id)) {
+                if (mIndex.add(pTable->getName(id), held)) {
+                    mIds[held++] = id;
+                } else {
                     heldTwice++;
                 }
             }

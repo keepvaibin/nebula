@@ -24,7 +24,7 @@ void AudBgmMgr::movement() {
     }
 }
 
-SoundHandle* AudBgmMgr::start(s32 bgmIndex, u32 soundID, bool lock) {
+SoundHandle* AudBgmMgr::start(s32 bgmIndex, SoundID soundID, bool lock) {
     // A name with no sound: what was playing goes on.
     if (soundID == static_cast< u32 >(-1)) {
         return nullptr;
@@ -37,7 +37,7 @@ SoundHandle* AudBgmMgr::start(s32 bgmIndex, u32 soundID, bool lock) {
         mKeeper.release(mBgm[bgmIndex]);
     }
 
-    if ((soundID & 0x10000) == 0) {
+    if ((soundID.getGroupID() & 1) == 0) {
         mBgm[bgmIndex] = mKeeper.get(AudBgmKeeper::BgmType_Single);
     } else {
         mBgm[bgmIndex] = mKeeper.get(AudBgmKeeper::BgmType_Multi);
@@ -50,10 +50,10 @@ SoundHandle* AudBgmMgr::start(s32 bgmIndex, u32 soundID, bool lock) {
     mBgm[bgmIndex]->setVolumeController(&mVolumeController[bgmIndex]);
 
     SoundHandle* handle;
-    if ((soundID & 0x10000) == 0) {
+    if ((soundID.getGroupID() & 1) == 0) {
         handle = mBgm[bgmIndex]->start(soundID, lock);
     } else {
-        handle = mBgm[bgmIndex]->start(soundID & 0xFEFEFFFF, lock);
+        handle = mBgm[bgmIndex]->start(soundID, lock);  // a multi BGM by its own id (its table is keyed so)
     }
 
     if (handle != nullptr) {
@@ -65,7 +65,7 @@ SoundHandle* AudBgmMgr::start(s32 bgmIndex, u32 soundID, bool lock) {
     return handle;
 }
 
-void AudBgmMgr::setNextBGM(s32 bgmIndex, u32 soundID) {
+void AudBgmMgr::setNextBGM(s32 bgmIndex, SoundID soundID) {
     mNextBGM[bgmIndex] = soundID;
 }
 

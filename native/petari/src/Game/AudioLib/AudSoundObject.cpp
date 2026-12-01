@@ -256,7 +256,7 @@ void AudSoundObject::setMapCodeToPort(SoundHandle* pHandle, SoundID soundID) {
     }
 
     // only specific soundIDs can modify based on mapcode
-    switch (soundID) {
+    switch (soundID.disc()) {
     case SE_PM_HIPDROP:
     case SE_PM_FALLDOWN_S:
     case SE_PM_FALLDOWN_M:
@@ -291,7 +291,7 @@ void AudSoundObject::setCutoffToPort(SoundHandle* pHandle, SoundID soundID) {
             value = ::cLpfOpen;
         }
 
-        switch (soundID) {
+        switch (soundID.disc()) {
         case SE_AT_LV_WATERFALL_S:
         case SE_AT_LV_WATERFALL_L:
         case SE_AT_LV_WATERFALL_UPPER_S:
@@ -322,7 +322,7 @@ void AudSoundObject::setCutoffToPort(SoundHandle* pHandle, SoundID soundID) {
 SoundID AudSoundObject::convertSoundIdFromSeVersion(SoundID soundID) const {
     // Kuribo::SeVersion_2D and Metbo::SeVersion_2D; no other actor's sounds have a case below.
     if (mSeVersion == 1) {
-        switch (soundID) {
+        switch (soundID.disc()) {
         case SE_EM_KURIBO_LAND:
             return SE_EM_KURIBO_LAND_2D;
         case SE_EM_KURIBO_STEP1:

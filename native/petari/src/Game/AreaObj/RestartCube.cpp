@@ -60,10 +60,10 @@ void RestartCube::changeBgm() {
         return;
     }
 
-    u32 bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), mBgmIndex);
+    const SoundID bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), mBgmIndex);
 
-    if (bgmId != -1) {
-        u32 currBGM = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
+    if (!bgmId.isAnonymous()) {
+        const SoundID currBGM = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
 
         if (currBGM == bgmId && MR::isPlayingStageBgm()) {
             return;

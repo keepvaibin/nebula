@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 169u
+#define NEBULA_GAME_API_VERSION 170u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -955,6 +955,9 @@ typedef struct NebulaHostServices {
     void (*voices_setup)(void* user, NebulaVoice* voices, uint32_t count, const NebulaEffectLine* effects);
     void (*voices_mix)(void* user, float gain, uint32_t used); /* `used`: voices past this have never played */
     void (*voices_frame)(void* user);
+    /* The game's voices grew, on the audio clock between two voices_mix calls: the first `count` of the old array copied to
+       the start of `voices`, which the mixer reads from now on (the device stays open). */
+    void (*voices_grow)(void* user, NebulaVoice* voices, uint32_t count);
     /* The movie player's sound, on the game thread. movie_audio_open: a movie with sound opens, its samples at `rate` Hz
        (NEBULA_MOVIE_AUDIO_LOWEST_RATE to NEBULA_MOVIE_AUDIO_HIGHEST_RATE; the mixer resamples them to the output's), `mono` 1
        for mono output (both sides their mean at -3 dB); the gain is 1. movie_audio queues one frame's audio record (its stereo

@@ -3,12 +3,13 @@
 #include <nebula_types.h>
 
 // A sound of the speaker's table as the importer cooks it (native_data.rs speaker).
+// The wave is the cook's u32 (P-192: the disc's u16).
 struct SpkParameters {
-    u16 mWaveID;
+    u32 mWaveID;
     u16 mReleaseTime;
     u8 mVolume;
 };
-static_assert(sizeof(SpkParameters) == 6, "the cook's speaker record");
+static_assert(sizeof(SpkParameters) == 8, "the cook's speaker record");
 
 // The cooked table: the count, the record and name table offsets from the file's start.
 struct SpkFile {

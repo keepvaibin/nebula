@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Sound/SoundID.hpp"
+
 #include "Game/Sound/SoundData.hpp"
 #include "Game/System/NebulaAtomic.hpp"
 #include <nebula_types.h>
@@ -50,7 +52,7 @@ struct StreamRing {
     }
 
     // Game thread, in the memory of bytes(header.channels, blocks) (zeroed), before it is handed over.
-    void setup(const StreamFile& rHeader, s32 file, u32 blocks, u32 ownerSound);
+    void setup(const StreamFile& rHeader, s32 file, u32 blocks, SoundID ownerSound);
 
     // Audio thread. Issues the reads of the free blocks ahead and copies the done ones (in order) into the play ring while it
     // has room; with `started`, a block still read when the play is within cGuard of the samples copied is late. `feed`:
@@ -105,7 +107,7 @@ struct StreamRing {
     u32 mUpdateIndex;  // the play ring sample the update channel's voice was at
     bool mStarted;
     bool mPaused;
-    u32 mOwnerSound;
+    SoundID mOwnerSound;
     StreamRing* mNextLetGo;
     // Set by the audio thread: nothing reads or writes the record after it.
     NebulaAtomic< bool > mReleased;

@@ -49,7 +49,7 @@ void AudSoundObject::modifySe(SoundHandle* pHandle, s32 level, s32 subLevel) {
     f32 pitch = 1.0f;
     u32 steps = 0;
 
-    switch (pHandle->getSound()->getID()) {
+    switch (pHandle->getSound()->getID().disc()) {
     case SE_OJ_COIN_BOUND:
     case SE_OJ_LV_SNOW_DIG: {
         volume = level / 100.0f;
@@ -505,7 +505,7 @@ void AudSoundObject::modifySe(SoundHandle* pHandle, s32 level, s32 subLevel) {
 bool AudSoundObject::modifyLimitedSound(SoundID soundID) {
     f32 nearRange;
 
-    switch (soundID) {
+    switch (soundID.disc()) {
     case SE_SY_GCAPTURE_APPEAR: {
         if (isPlayingID(SE_SY_SPIN_DRIVER_APPEAR)) {
             stopSound(SE_SY_SPIN_DRIVER_APPEAR, 0);

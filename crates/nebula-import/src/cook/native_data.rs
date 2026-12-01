@@ -677,13 +677,13 @@ pub fn rhythm(bytes: &[u8], extension: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// The Wii Remote speaker's files (AudioRes/SpkRes/SpkRes.arc). BCT (the sound table): named records of 6 bytes: the
-/// wave id and release time (u16), the volume (u8), 0. CSW (the waves), in host order: the size word, the wave count, the
+/// The Wii Remote speaker's files (AudioRes/SpkRes/SpkRes.arc). BCT (the sound table): named records of 8 bytes: the
+/// wave id (u32, the disc's u16), the release time (u16), the volume (u8), 0. CSW (the waves), in host order: the size word, the wave count, the
 /// offsets, and each wave's size, loop start, loop end and 16-bit samples up to the next wave.
 pub fn speaker(bytes: &[u8], extension: &str) -> Result<Vec<u8>> {
     if extension == "bct" {
         return named_records(bytes, |b, at| {
-            let mut r = be16(b, at)?.to_le_bytes().to_vec();
+            let mut r = u32::from(be16(b, at)?).to_le_bytes().to_vec();
             r.extend_from_slice(&be16(b, at + 4)?.to_le_bytes());
             r.extend_from_slice(&[byte(b, at + 3)?, 0]);
             Ok(r)
@@ -908,8 +908,9 @@ mod tests {
         assert_eq!(&me[24..32], &[32, 0, 0, 0, 35, 0, 0, 0]);
         assert_eq!(&me[32..], b"ab\0cde\0");
         let spk = speaker(&table([[0, 7, 9, 100, 0, 40, 9, 9], [1, 0, 9, 50, 0, 80, 9, 9]]), "bct").unwrap();
-        assert_eq!(&spk[12..24], &[7, 0, 40, 0, 100, 0, 0, 1, 80, 0, 50, 0]);
-        assert_eq!(&spk[32..], b"ab\0cde\0");
+        assert_eq!(&spk[0..12], &[2, 0, 0, 0, 12, 0, 0, 0, 28, 0, 0, 0]);
+        assert_eq!(&spk[12..28], &[7, 0, 0, 0, 40, 0, 100, 0, 0, 1, 0, 0, 80, 0, 50, 0]);
+        assert_eq!(&spk[36..], b"ab\0cde\0");
     }
 
     #[test]

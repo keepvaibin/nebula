@@ -118,14 +118,13 @@ bool StreamSound::prepareStream() {
     mHeader = header;
     const u32 blocks = StreamRing::blocksFor(header.rate);
     StreamRing* ring = new (SoundMemory::alloc(StreamRing::bytes(header.channels, blocks))) StreamRing();
-    ring->setup(header, file.mEntry, blocks, (u32)getID());
+    ring->setup(header, file.mEntry, blocks, getID());
     if (mRing != nullptr) {
         SoundMemory::retire(mRing, mRing->mReleased);
     }
     mRing = ring;
     SoundCommand& rCommand = next(SOUND_STREAM_PREPARE);
     rCommand.payload< StreamRing* >() = ring;
-    rCommand.mValue = (u32)getID();
     send();
     mLoaded = true;
     return true;

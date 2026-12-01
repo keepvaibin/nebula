@@ -11,7 +11,8 @@ public:
     AudChordInfo();
 
     void init(AssetFolder* pArchive);
-    bool loadChordInfo(s16 id, bool keepCurrent);
+    // The chord table `id` of the archive (~0: none).
+    bool loadChordInfo(u32 id, bool keepCurrent);
     void invalidate();
     bool isAvailable() const;
 

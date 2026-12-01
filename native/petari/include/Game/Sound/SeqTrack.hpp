@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Sound/SoundID.hpp"
+
 #include "Game/Sound/SoundData.hpp"
 #include "Game/Sound/SoundVoices.hpp"
 
@@ -191,7 +193,7 @@ public:
     u16 mBankNumber = 0;
     u16 mProgNumber = 0xf0;
     // The sound whose root this is, for the host's volume categories: its id and route (1 effect, 2 sequence).
-    u32 mOwnerSound = 0;
+    SoundID mOwnerSound;
     u8 mOwnerRoute = 0;
     // The players' list of playing roots.
     SeqTrack* mNextRoot = nullptr;

@@ -12,7 +12,7 @@ namespace {
 
 // The memory: the groups' last sent values and the present tracks (the game's), then the player (the audio thread's until it
 // sets mReleased).
-void PlayerLink::create(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, u32 ownerSound, u8 ownerRoute) {
+void PlayerLink::create(u32 tracks, u32 mgrCount, const TrackRoom& rRoom, u32 named, SoundID ownerSound, u8 ownerRoute) {
     const u32 words = SoundPlayer::rootWords(named) + named;
     const u32 present = (mgrCount * (sizeof(SoundParams) + sizeof(bool)) + 3) & ~3u;
     const u32 head = align64(present + words * sizeof(u32));

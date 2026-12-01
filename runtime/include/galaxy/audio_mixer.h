@@ -82,6 +82,8 @@ public:
     explicit AudioMixer(std::uint32_t rate);
 
     void setup(NebulaVoice* voices, std::uint32_t count, const NebulaEffectLine* effects);
+    // A larger voice array (the old one's voices copied to its start): each voice keeps its mixing state.
+    void set_voices(NebulaVoice* voices, std::uint32_t count);
     // The output's rate changed (another device): filters and delays start over at it, the voices play on.
     void set_rate(std::uint32_t rate);
     // One subframe of the first `used` voices at `gain` into the frame being built.

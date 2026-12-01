@@ -131,10 +131,10 @@ bool Sound::calcSound_() {
         // stopped every sound. It fades out as a stopped sound does, and names itself.
         if (mCount == 1800 && asSe() != nullptr) {
             if (mHandle == nullptr && !hasLifeTime() && !isStopping()) {
-                nebula_log("audio: orphaned sound %08x stopped after 30 s\n", (u32)mSoundID);
+                nebula_log("audio: orphaned sound %llx stopped after 30 s\n", static_cast< unsigned long long >(mSoundID.value()));
                 stop(30);
             } else {
-                nebula_log("audio: sound %08x alive 30 s (lifetime %s, handle %s)\n", (u32)mSoundID,
+                nebula_log("audio: sound %llx alive 30 s (lifetime %s, handle %s)\n", static_cast< unsigned long long >(mSoundID.value()),
                          hasLifeTime() ? "on" : "off", isHandleAttached() ? "held" : "none");
             }
         }

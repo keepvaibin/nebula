@@ -214,6 +214,12 @@ void AudioMixer::setup(NebulaVoice* voices, std::uint32_t count, const NebulaEff
     effects_ = effects;
 }
 
+void AudioMixer::set_voices(NebulaVoice* voices, std::uint32_t count) {
+    voices_ = voices;
+    voice_count_ = count;
+    voice_states_.resize(count);
+}
+
 void AudioMixer::set_category_gains(const NativeAudioBusGains& gains) noexcept {
     const auto clean = [](float gain) { return gain >= 0.0f ? std::min(gain, 4.0f) : 0.0f; };
     category_gains_ = {clean(gains.music), clean(gains.voice), clean(gains.sfx), clean(gains.ambience),

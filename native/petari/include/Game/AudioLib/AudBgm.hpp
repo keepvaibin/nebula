@@ -12,7 +12,7 @@ public:
     AudBgm();
 
     virtual void init() = 0;
-    virtual SoundHandle* start(u32, bool) = 0;
+    virtual SoundHandle* start(SoundID, bool) = 0;
     virtual void stop(u32) = 0;
     virtual bool isPreparedPlay() = 0;
     virtual void playAfterPrepared() = 0;
@@ -50,7 +50,7 @@ public:
     AudSingleBgm();
 
     virtual void init();
-    virtual SoundHandle* start(u32, bool);
+    virtual SoundHandle* start(SoundID, bool);
     virtual void stop(u32);
     virtual bool isPreparedPlay();
     virtual void playAfterPrepared();
@@ -118,7 +118,7 @@ public:
     AudMultiBgm();
 
     virtual void init();
-    virtual SoundHandle* start(u32, bool);
+    virtual SoundHandle* start(SoundID, bool);
     virtual void stop(u32);
     virtual bool isPreparedPlay();
     virtual void playAfterPrepared();
@@ -139,7 +139,7 @@ public:
     void initTrackController();
     void startTrackControl();
     void updateTrackControl();
-    SoundHandle* prepare(u32);
+    SoundHandle* prepare(SoundID);
     bool isPrepared();
     void unlock();
     void updateSyncProcess();
@@ -153,6 +153,6 @@ public:
     AudTrackController mTrackController[mNumTracks];
     AudFader mFader[mNumFaders];
     s32 mSyncState;
-    s32 mBgmId;
+    SoundID mMultiId;  // the multi BGM playing, anonymous when none
     bool mIsLocked;
 };

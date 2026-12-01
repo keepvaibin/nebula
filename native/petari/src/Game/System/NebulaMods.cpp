@@ -134,7 +134,7 @@ namespace {
         const char* mStage;
         s32 mScenario;  // -1: this row is for an area
         s32 mArea;
-        u32 mId;
+        SoundID mId;
     };
     List< StageTrack > sStageTracks;
     struct ModText {
@@ -250,7 +250,7 @@ namespace {
                 return 0;
             }
         }
-        if (sTracks.mCount >= 0x10000 - static_cast< int >(NebulaMods::cFirstTrackWave)) {
+        if (sTracks.mCount >= 0x7FFFFFFF) {
             return -1;
         }
         Track track = {copyText(pName), pPath};
@@ -262,8 +262,8 @@ namespace {
         if (pStage == nullptr || pName == nullptr) {
             return -1;
         }
-        const u32 id = NebulaMods::trackId(pName);
-        if (id == static_cast< u32 >(-1)) {
+        const SoundID id = NebulaMods::trackId(pName);
+        if (id.isAnonymous()) {
             return -1;
         }
         StageTrack row = {copyText(pStage), scenario, area, id};
@@ -425,13 +425,11 @@ namespace {
         return index >= 0 && index < sPowerUps.mCount ? &sPowerUps.mItems[index] : nullptr;
     }
 
-    // A game sound's number not looked up yet (the sound names are read after the mods' rows).
-    const u32 cSoundNotLooked = 0xFFFFFFFEu;
-
     struct SoundEffect {
         const char* mName;  // without "@luigi"
-        u32 mId;            // its track
-        u32 mGameId;        // the game's sound of that name: MR::NameIndex::cNoValue for a new name
+        SoundID mId;        // its track
+        SoundID mGameId;    // the game's sound of that name, once looked up (anonymous for a new name)
+        bool mGameIdLooked; // the sound names are read after the mods' rows
         bool mLuigi;        // only while Luigi plays
     };
     List< SoundEffect > sSoundEffects;
@@ -450,7 +448,7 @@ namespace {
         const u32 suffix = sizeof(cLuigi) - 1;
         const bool luigi = length > suffix && MR::isEqualString(pName + length - suffix, cLuigi);
         MR::FormattedName name("%.*s", static_cast< int >(luigi ? length - suffix : length), pName);
-        const SoundEffect effect = {copyText(name.c_str()), NebulaMods::trackId(trackName.c_str()), cSoundNotLooked, luigi};
+        const SoundEffect effect = {copyText(name.c_str()), NebulaMods::trackId(trackName.c_str()), SoundID(), false, luigi};
         sSoundEffects.add(effect);
         NebulaMods::sHasSoundEffects = true;
         return 0;
@@ -708,13 +706,13 @@ namespace NebulaMods {
         return TextRuns::none();
     }
 
-    u32 trackId(const char* pName) {
+    SoundID trackId(const char* pName) {
         for (int i = 0; i < sTracks.mCount; i++) {
             if (MR::isEqualString(sTracks.mItems[i].mName, pName)) {
-                return 0x02000000u | (cFirstTrackWave + static_cast< u32 >(i));
+                return SoundID(SoundID::SOUND_STREAM, 0, cFirstTrackWave + static_cast< u32 >(i));
             }
         }
-        return static_cast< u32 >(-1);
+        return SoundID();
     }
 
     s32 trackFile(u32 wave) {
@@ -722,8 +720,8 @@ namespace NebulaMods {
         return index < static_cast< u32 >(sTracks.mCount) ? GameAssets::find(sTracks.mItems[index].mFile) : -1;
     }
 
-    u32 stageTrack(const char* pStage, s32 scenario) {
-        u32 forAll = static_cast< u32 >(-1);
+    SoundID stageTrack(const char* pStage, s32 scenario) {
+        SoundID forAll;
         for (int i = sStageTracks.mCount - 1; i >= 0; i--) {
             const StageTrack& rRow = sStageTracks.mItems[i];
             if (rRow.mScenario < 0 || !MR::isEqualString(rRow.mStage, pStage)) {
@@ -732,21 +730,21 @@ namespace NebulaMods {
             if (rRow.mScenario == scenario) {
                 return rRow.mId;
             }
-            if (rRow.mScenario == 0 && forAll == static_cast< u32 >(-1)) {
+            if (rRow.mScenario == 0 && forAll.isAnonymous()) {
                 forAll = rRow.mId;
             }
         }
         return forAll;
     }
 
-    u32 areaTrack(const char* pStage, s32 area) {
+    SoundID areaTrack(const char* pStage, s32 area) {
         for (int i = sStageTracks.mCount - 1; i >= 0; i--) {
             const StageTrack& rRow = sStageTracks.mItems[i];
             if (rRow.mArea == area && MR::isEqualString(rRow.mStage, pStage)) {
                 return rRow.mId;
             }
         }
-        return static_cast< u32 >(-1);
+        return SoundID();
     }
 
     bool mapSpot(const char* pGalaxy, f32* pX, f32* pY, s32* pDome) {
@@ -803,21 +801,24 @@ namespace NebulaMods {
     }
 
     // By name: the last mod's for all players (Luigi's own goes in by soundFor).
-    u32 soundEffectSlow(const char* pName) {
+    SoundID soundEffectSlow(const char* pName) {
         for (int i = sSoundEffects.mCount - 1; i >= 0; i--) {
             if (!sSoundEffects.mItems[i].mLuigi && MR::isEqualString(sSoundEffects.mItems[i].mName, pName)) {
                 return sSoundEffects.mItems[i].mId;
             }
         }
-        return static_cast< u32 >(-1);
+        return SoundID();
     }
 
-    u32 soundFor(u32 id, bool luigi) {
+    SoundID soundFor(SoundID id, bool luigi) {
         const AudSoundNameConverter* pNames = AudSingletonHolder< AudSoundNameConverter >::get();
         for (int i = 0; i < sSoundEffects.mCount; i++) {
             SoundEffect& rEffect = sSoundEffects.mItems[i];
-            if (rEffect.mGameId == cSoundNotLooked && pNames != nullptr) {
-                rEffect.mGameId = pNames->mIndex.find(rEffect.mName);
+            if (!rEffect.mGameIdLooked && pNames != nullptr) {
+                if (!pNames->findGameSound(rEffect.mName, &rEffect.mGameId)) {
+                    rEffect.mGameId.setAnonymous();
+                }
+                rEffect.mGameIdLooked = true;
             }
         }
         // Luigi's own first while he plays: in place of the game's sound, or of the mod's for every player.
@@ -828,7 +829,7 @@ namespace NebulaMods {
                 if (rEffect.mLuigi != luigiPass) {
                     continue;
                 }
-                if (rEffect.mGameId == id || (luigiPass && soundEffectSlow(rEffect.mName) == id)) {
+                if ((!rEffect.mGameId.isAnonymous() && rEffect.mGameId == id) || (luigiPass && soundEffectSlow(rEffect.mName) == id)) {
                     return rEffect.mId;
                 }
             }
@@ -836,9 +837,8 @@ namespace NebulaMods {
         return id;
     }
 
-    const char* soundName(u32 id) {
-        const AudSoundNameConverter* pNames = AudSingletonHolder< AudSoundNameConverter >::get();
-        return pNames != nullptr ? pNames->mIndex.nameOf(id) : nullptr;
+    const char* soundName(SoundID id) {
+        return AudSoundNameConverter::nameOf(id);
     }
 
     s32 stageRuleSlow(const char* pStage, const char* pAskedName) {

@@ -43,7 +43,8 @@ void AudSystemVolumeController::updateSeVolumeSetLevel() {
 }
 
 void AudSystemVolumeController::setSeVolumeSetInner(s32 volumeSet, u32 maxSteps) {
-    for (int idx = 0; idx < cEffectCategoryNum; idx++) {
+    // The game's own categories by its table; an added one keeps its full volume.
+    for (int idx = 0; idx < cEffectCategoryNum && idx < mSystem->mSeMgr.getCategoryCount(); idx++) {
         mSystem->mSeMgr.mCategoryMgrs[idx].mParams.moveVolume(AudParams::scCtgVolume[volumeSet][idx], maxSteps);
     }
 }

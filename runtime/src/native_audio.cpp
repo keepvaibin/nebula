@@ -180,6 +180,13 @@ void NativeGameAudio::setup(NebulaVoice* voices, std::uint32_t count, const Nebu
     s.mixer->set_category_gains({1.0f, audio.music, audio.voice, audio.sfx, audio.ambience, audio.cutscene});
 }
 
+void NativeGameAudio::grow(NebulaVoice* voices, std::uint32_t count) {
+    State& s = *state_;
+    if (s.mixer != nullptr) {
+        s.mixer->set_voices(voices, count);
+    }
+}
+
 void NativeGameAudio::start(std::function<void()> tick) {
     State& s = *state_;
     if (s.device != nullptr && !s.started) {

@@ -30,10 +30,15 @@ public:
     // Every wave group of every wave bank but one, whose groups hold the same waves and are chosen (setWaveGroups).
     void setAllWaves(u32 exceptWaveBank);
     // The groups `groups` names, a bit each, of a wave bank: playable or not.
-    void setWaveGroups(u32 waveBank, u32 groups, bool live);
+    // A wave group of a wave bank, by its number, loaded (live) or let go (P-192: once a 32-bit mask of the first 32).
+    void setWaveGroup(u32 waveBank, u32 group, bool live);
 
     SeqSource* getEffectSource() {
         return mEffects.mFile != nullptr ? &mEffects : nullptr;
+    }
+    // The effect programs' groups (each a category of the effect manager), 0 with none.
+    u32 getEffectGroupCount() const {
+        return mEffects.mFile != nullptr ? mEffects.mFile->mGroupCount : 0;
     }
 
     SoundTable* getSoundTable() const {
@@ -51,8 +56,6 @@ private:
         }
         const SeqFile* mFile = nullptr;
     };
-
-    void setWaveGroup(u32 waveBank, u32 group, bool live);
 
     NebulaArena* mArena;
     AssetFolder* mSeqArchive = nullptr;

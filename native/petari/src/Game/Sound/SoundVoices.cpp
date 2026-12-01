@@ -1,7 +1,9 @@
 #include "Game/Sound/SoundVoices.hpp"
 #include "Game/Sound/SoundEngine.hpp"
 #include <cstring>
+#include <new>
 #include <nebula_geometry.hpp>
+#include <nebula_module.h>
 
 namespace {
     const f32 cCurveLinear[17] = {
@@ -65,10 +67,13 @@ namespace {
         return 0.5f + (sound - 0.5f) + (effect - 0.5f) + (channel - 0.5f);
     }
 
-    // The volume setting of a sound id: its archive section in the high byte, its sound table category in the next.
-    bool categoryOfSound(u32 id, u8* pCategory) {
-        const u32 section = (id >> 24) & 0xff;
-        const u32 category = (id >> 16) & 0xff;
+    // The volume setting of a sound id: by its archive section and its sound table category (the id's group).
+    bool categoryOfSound(SoundID id, u8* pCategory) {
+        if (id.isAnonymous()) {
+            return false;
+        }
+        const u32 section = id.getSectionID();
+        const u32 category = id.getGroupID();
         if (section == 0x01 || section == 0x02) {
             *pCategory = NEBULA_SOUND_MUSIC;
             return true;
@@ -315,8 +320,88 @@ void Voices::setup(SoundEngine* pEngine, NebulaVoice* pVoices, u32 count, Slot* 
     mVoices = pVoices;
     mCount = count;
     mSlots = pSlots;
-    mNotes = pNotes;
+    mFirstNotes[0] = pNotes;
+    mNoteBlocks = mFirstNotes;
+    if (count == 0 || (count & (count - 1)) != 0) {
+        NEBULA_PANIC("the voices made at the start (%u) are not a power of two", count);
+    }
+    mBlock = count;
+    mBlockShift = 0;
+    while ((1u << mBlockShift) < count) {
+        mBlockShift++;
+    }
     mUsed = 0;
+}
+
+namespace {
+    // Host memory aligned to `alignment`; the start of the allocation is kept just before the address returned.
+    void* alignedHeap(u32 bytes, u32 alignment) {
+        const NebulaHostServices* const host = nebula_host();
+        u8* const raw = static_cast< u8* >(host->heap_alloc(host->user, bytes + alignment + sizeof(void*)));
+        if (raw == nullptr) {
+            return nullptr;
+        }
+        const uintptr_t start = reinterpret_cast< uintptr_t >(raw + sizeof(void*));
+        u8* const aligned = reinterpret_cast< u8* >((start + alignment - 1) & ~static_cast< uintptr_t >(alignment - 1));
+        reinterpret_cast< void** >(aligned)[-1] = raw;
+        std::memset(aligned, 0, bytes);
+        return aligned;
+    }
+
+    void freeAlignedHeap(void* pMemory) {
+        if (pMemory != nullptr) {
+            const NebulaHostServices* const host = nebula_host();
+            host->heap_free(host->user, static_cast< void** >(pMemory)[-1]);
+        }
+    }
+};  // namespace
+
+bool Voices::grow() {
+    const NebulaHostServices* const host = nebula_host();
+    const u32 blocks = mCount / mBlock;
+    const u32 count = mCount + mBlock;
+    if (count < mCount || host->voices_grow == nullptr) {
+        return false;
+    }
+    NebulaVoice* const voices = static_cast< NebulaVoice* >(alignedHeap(sizeof(NebulaVoice) * count, 32));
+    Slot* const slots = static_cast< Slot* >(alignedHeap(sizeof(Slot) * count, 16));
+    SoundNote* const notes = static_cast< SoundNote* >(alignedHeap(sizeof(SoundNote) * mBlock, 16));
+    SoundNote** const noteBlocks = static_cast< SoundNote** >(host->heap_alloc(host->user, sizeof(SoundNote*) * (blocks + 1)));
+    if (voices == nullptr || slots == nullptr || notes == nullptr || noteBlocks == nullptr) {
+        freeAlignedHeap(voices);
+        freeAlignedHeap(slots);
+        freeAlignedHeap(notes);
+        if (noteBlocks != nullptr) {
+            host->heap_free(host->user, noteBlocks);
+        }
+        return false;
+    }
+    std::memcpy(voices, mVoices, sizeof(NebulaVoice) * mCount);
+    for (u32 i = 0; i < count; i++) {
+        new (&slots[i]) Slot(i < mCount ? mSlots[i] : Slot());
+    }
+    for (u32 i = 0; i < mBlock; i++) {
+        new (&notes[i]) SoundNote();
+    }
+    for (u32 i = 0; i < blocks; i++) {
+        noteBlocks[i] = mNoteBlocks[i];
+    }
+    noteBlocks[blocks] = notes;
+
+    host->voices_grow(host->user, voices, count);
+    nebula_log("audio: the voices grow to %u\n", count);
+    freeAlignedHeap(mGrownVoices);
+    freeAlignedHeap(mGrownSlots);
+    if (mNoteBlocks != mFirstNotes) {
+        host->heap_free(host->user, mNoteBlocks);
+    }
+    mVoices = voices;
+    mSlots = slots;
+    mNoteBlocks = noteBlocks;
+    mGrownVoices = voices;
+    mGrownSlots = slots;
+    mCount = count;
+    return true;
 }
 
 s32 Voices::lowestSlot(int priority) {
@@ -336,7 +421,7 @@ s32 Voices::lowestSlot(int priority) {
             }
         }
     }
-    if (mUsed < mCount) {
+    if (mUsed < mCount || grow()) {
         return static_cast< s32 >(mUsed++);
     }
     return best;
@@ -346,7 +431,7 @@ s32 Voices::lowestSlot(int priority) {
 void Voices::endNote(s32 slot) {
     Slot& rSlot = mSlots[slot];
     rSlot.mHasNote = false;
-    SoundNote& rNote = mNotes[slot];
+    SoundNote& rNote = note(slot);
     rNote.mSlot = -1;
     if (rNote.mOwner != OWNER_NONE) {
         mEngine->noteEvent(&rNote, NOTE_STOP, nullptr);
@@ -391,7 +476,7 @@ SoundNote* Voices::play(const SoundNote& rPrepared, bool force) {
     rSlot.mPriority = priority;
     rSlot.mAge = 0;
     rSlot.mHasNote = true;
-    SoundNote& rNote = mNotes[slot];
+    SoundNote& rNote = note(slot);
     rNote = rPrepared;
     rNote.mSlot = slot;
     rSlot.mFlags |= 1;
@@ -488,7 +573,7 @@ void Voices::forgetOwners(const void* pBegin, const void* pEnd) {
     const u8* const begin = static_cast< const u8* >(pBegin);
     const u8* const end = static_cast< const u8* >(pEnd);
     for (u32 i = 0; i < mUsed; i++) {
-        SoundNote& rNote = mNotes[i];
+        SoundNote& rNote = note(i);
         const u8* const owner = static_cast< const u8* >(rNote.mOwnerData);
         if (mSlots[i].mHasNote && rNote.mOwner != OWNER_NONE && owner >= begin && owner < end) {
             rNote.free();
@@ -520,8 +605,8 @@ void Voices::nameSound(s32 slot) {
         return;
     }
     NebulaVoice* voice = &mVoices[slot];
-    u32 id = 0;
-    const u8 route = mSlots[slot].mHasNote ? mEngine->noteSound(mNotes[slot], &id) : 0;
+    SoundID id;
+    const u8 route = mSlots[slot].mHasNote ? mEngine->noteSound(note(slot), &id) : 0;
     voice->named = route != 0;
     if (route != 0) {
         categoryOfSound(id, &voice->category);
@@ -529,7 +614,7 @@ void Voices::nameSound(s32 slot) {
 }
 
 s32 Voices::initialUpdate(s32 slot) {
-    SoundNote& rNote = mNotes[slot];
+    SoundNote& rNote = note(slot);
     NebulaVoice* voice = &mVoices[slot];
     if (rNote.isPannerMode()) {
         if (voice->panner) {
@@ -592,7 +677,7 @@ s32 Voices::initialUpdate(s32 slot) {
 }
 
 s32 Voices::update(s32 slot) {
-    SoundNote& rNote = mNotes[slot];
+    SoundNote& rNote = note(slot);
     NebulaVoice* voice = &mVoices[slot];
     if (rNote.mOwner != OWNER_NONE) {
         mEngine->noteEvent(&rNote, NOTE_PLAY, voice);

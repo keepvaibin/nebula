@@ -3,74 +3,11 @@
 #include "Game/Sound/SoundAudible.hpp"
 #include "Game/Sound/SoundControls.hpp"
 #include "Game/Sound/SoundEngine.hpp"
+#include "Game/Sound/SoundID.hpp"
 #include <stdint.h>
 
 class Sound;
 class PlayerLink;
-
-// A sound's number, 0xSSGGWWWW: its section (effect, sequence, stream), group (an effect's category) and wave.
-class SoundID {
-public:
-    enum SoundType {
-        SOUND_SE = 0,
-        SOUND_SEQ = 1,
-        SOUND_STREAM = 2,
-    };
-
-    SoundID() {
-    }
-
-    SoundID(u32 id) : mValue(id) {
-    }
-
-    SoundID(u32 sectionID, u32 groupID, u32 waveID) {
-        mValue = (u32)(u8)sectionID << 24 | (u32)(u8)groupID << 16 | (u16)waveID;
-    }
-
-    operator u32() const {
-        return mValue;
-    }
-
-    bool isAnonymous() const {
-        return mValue == 0xffffffff;
-    }
-
-    void setAnonymous() {
-        mValue = 0xffffffff;
-    }
-
-    u8 getSectionID() const {
-        return (u8)(mValue >> 24);
-    }
-
-    void setSectionID(u8 id) {
-        mValue = (mValue & 0x00FFFFFF) | (u32)id << 24;
-    }
-
-    u8 getGroupID() const {
-        return (u8)(mValue >> 16);
-    }
-
-    void setGroupID(u8 id) {
-        mValue = (mValue & 0xFF00FFFF) | (u32)id << 16;
-    }
-
-    u16 getWaveID() const {
-        return (u16)mValue;
-    }
-
-    void setWaveID(u16 id) {
-        mValue = (mValue & 0xFFFF0000) | id;
-    }
-
-    void set(u8 sectionID, u8 groupID, u16 waveID) {
-        setSectionID(sectionID);
-        setGroupID(groupID);
-        setWaveID(waveID);
-    }
-
-    u32 mValue;
-};
 
 class SoundHandle {
 public:

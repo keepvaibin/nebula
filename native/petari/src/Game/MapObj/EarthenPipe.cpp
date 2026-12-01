@@ -453,10 +453,10 @@ void EarthenPipe::calcTrans(f32 rate) {
 void EarthenPipe::processBgmPlayerIn() {
     s32 idx = mTargetPipe->mMusicChangeIdx;
     if (idx >= 0) {
-        u32 bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), idx);
-        if (bgmId != -1) {
-            s32 cur = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
-            if (static_cast< u32 >(cur) != bgmId) {
+        const SoundID bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), idx);
+        if (!bgmId.isAnonymous()) {
+            const SoundID cur = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
+            if (cur != bgmId) {
                 MR::stopStageBGM(60);
                 return;
             }
@@ -478,10 +478,10 @@ void EarthenPipe::processBgmPlayerIn() {
 void EarthenPipe::processBgmPlayerOut() {
     s32 idx = mTargetPipe->mMusicChangeIdx;
     if (idx >= 0) {
-        u32 bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), idx);
-        if (bgmId != -1) {
-            s32 cur = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
-            if (static_cast< u32 >(cur) == bgmId && MR::isPlayingStageBgm()) {
+        const SoundID bgmId = AudStageBgmTable::getBgmId(MR::getCurrentStageName(), idx);
+        if (!bgmId.isAnonymous()) {
+            const SoundID cur = AudWrap::getBgmMgr()->mCurrentBGM[AudBgmMgr::BgmType_Stage];
+            if (cur == bgmId && MR::isPlayingStageBgm()) {
                 return;
             }
 

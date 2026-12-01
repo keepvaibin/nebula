@@ -121,11 +121,11 @@ namespace MR {
         if (level != -1) {
             AudAnmSoundObject* pSound = pActor->mSoundObject;
 
-            return pSound->startSoundParam(static_cast< u32 >(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName)), level, subLevel);
+            return pSound->startSoundParam(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName), level, subLevel);
         } else {
             AudAnmSoundObject* pSound = pActor->mSoundObject;
 
-            return pSound->startSound(static_cast< u32 >(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName)));
+            return pSound->startSound(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName));
         }
     }
 
@@ -142,7 +142,7 @@ namespace MR {
     SoundHandle* startSoundSeVer(const LiveActor* pActor, const char* pName, s32 level, s32 subLevel) {
         return startSound(pActor,
                           pActor->mSoundObject->convertSoundIdFromSeVersion(
-                              static_cast< u32 >(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName))),
+                              AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName)),
                           level, subLevel);
     }
 
@@ -169,14 +169,14 @@ namespace MR {
     SoundHandle* startLevelSoundSeVer(const LiveActor* pActor, const char* pName, s32 level, s32 subLevel, s32 lifeTime) {
         return startLevelSound(pActor,
                                pActor->mSoundObject->convertSoundIdFromSeVersion(
-                                   static_cast< u32 >(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName))),
+                                   AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName)),
                                level, subLevel, lifeTime);
     }
 
     void stopSound(const LiveActor* pActor, const char* pName, u32 fadeTime) {
         AudAnmSoundObject* pSound = pActor->mSoundObject;
 
-        pSound->stopSound(static_cast< u32 >(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName)), fadeTime);
+        pSound->stopSound(AudSingletonHolder< AudSoundNameConverter >::get()->getSoundID(pName), fadeTime);
     }
 
     void stopSound(const LiveActor* pActor, SoundID id, u32 fadeTime) {
@@ -385,7 +385,7 @@ namespace MR {
         return false;
     }
 
-    bool isPlayingStageBgmID(u32 id) {
+    bool isPlayingStageBgmID(SoundID id) {
         AudBgm* pStageBgm = AudWrap::getStageBgm();
 
         if (pStageBgm != nullptr && !pStageBgm->isStopping() && pStageBgm->getSoundID() == id) {
@@ -401,7 +401,7 @@ namespace MR {
         return isPlayingStageBgmID(id);
     }
 
-    bool isStopOrFadeoutStageBgmID(u32 id) {
+    bool isStopOrFadeoutStageBgmID(SoundID id) {
         AudBgm* pBgm = AudWrap::getStageBgm();
         if (pBgm == nullptr) {
             return true;
@@ -481,7 +481,7 @@ namespace MR {
         }
     }
 
-    bool isPlayingSubBgmID(u32 id) {
+    bool isPlayingSubBgmID(SoundID id) {
         AudBgm* pSubBgm = AudWrap::getSubBgm();
 
         if (pSubBgm != nullptr && !pSubBgm->isStopping() && pSubBgm->getSoundID() == id) {

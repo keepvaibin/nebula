@@ -92,7 +92,7 @@ void ChangeBgmCube::movement() {
                 break;
             }
 
-            SoundID bgmId = SoundID(AudStageBgmTable::getBgmId(MR::getCurrentStageName(), objArg1));
+            SoundID bgmId = (AudStageBgmTable::getBgmId(MR::getCurrentStageName(), objArg1));
 
             if (!bgmId.isAnonymous()) {
                 if (AudWrap::getBgmMgr()->mCurrentBGM[0] == bgmId) {
@@ -147,7 +147,7 @@ void ChangeBgmCube::movement() {
             }
 
             if (objArg2 >= 0) {
-                SoundID bgmId = SoundID(AudStageBgmTable::getBgmId(MR::getCurrentStageName(), objArg2));
+                SoundID bgmId = (AudStageBgmTable::getBgmId(MR::getCurrentStageName(), objArg2));
 
                 if (!bgmId.isAnonymous()) {
                     if (AudWrap::getBgmMgr()->mCurrentBGM[0] == bgmId) {

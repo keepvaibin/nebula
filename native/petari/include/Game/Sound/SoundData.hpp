@@ -241,7 +241,7 @@ static_assert(sizeof(WaveEntry) == 40, "NWBK wave");
 // an entry says which of the two hold it.
 struct SoundArchiveFile {
     static const u32 cMagic = 0x444e534e;  // "NSND"
-    static const u32 cVersion = 2;
+    static const u32 cVersion = 3;
 
     u32 mMagic;
     u32 mVersion;
@@ -325,15 +325,16 @@ struct SoundItem {
     u8 mIn;
     u8 mPriority;
     u8 mVolume;
-    u16 mResource;
-    u16 mChordResource;
+    // A sequence's file and chord table in their archives, ~0 none (P-192: once 16 bits, 0xffff none).
+    u32 mResource;
+    u32 mChordResource;
     SoundSwitches mSwitches;
     SoundAudibleSwitches mAudible;
     u8 mChannelPlace[8];  // StreamChannelPlace of each of the first eight channels
     u32 mStreamPath;    // in the names, ~0 none
     u32 mName;          // in the names, ~0 none (the name table's entry was 0)
 };
-static_assert(sizeof(SoundItem) == 40, "NSND item");
+static_assert(sizeof(SoundItem) == 44, "NSND item");
 
 static const u32 cInTable = 1;
 static const u32 cInNames = 2;

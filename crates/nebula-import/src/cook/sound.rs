@@ -23,7 +23,7 @@ const BANK_VERSION: u32 = 1;
 const WAVE_BANK_MAGIC: &[u8; 4] = b"NWBK";
 const WAVE_BANK_VERSION: u32 = 3;
 const ARCHIVE_MAGIC: &[u8; 4] = b"NSND";
-const ARCHIVE_VERSION: u32 = 2;
+const ARCHIVE_VERSION: u32 = 3;
 const ME_MAGIC: &[u8; 4] = b"NMES";
 const ME_VERSION: u32 = 3;
 
@@ -1456,8 +1456,18 @@ struct Tree {
 
 /// The sound table (BST at `table`) and its names (BSTN at `names`) as one tree:
 /// each level as long as the longer of the two, and each entry saying which trees hold it.
-/// A SoundItem's bytes (SoundData.hpp).
-const ITEM_BYTES: usize = 40;
+/// A SoundItem's bytes (SoundData.hpp): type, in, priority, volume (a byte each, the voices' priority and the item's
+/// volume), the sequence's file and chord table (u32, ~0 none; the disc's 16 bits, 0xffff none), the switches (4), the
+/// audible switches (12), the channel places (8), the stream path and the name (u32 each, ~0 none).
+const ITEM_BYTES: usize = 44;
+/// A sequence's file or chord table read from the disc's 16 bits: its all-ones is none.
+fn resource(disc: u16) -> u32 {
+    if disc == u16::MAX {
+        u32::MAX
+    } else {
+        u32::from(disc)
+    }
+}
 
 /// SoundSwitches::mFlags (SoundData.hpp).
 const SWITCH_RHYTHM: u8 = 1;
@@ -1600,16 +1610,16 @@ fn sound_tree(b: &[u8], table: Option<usize>, name_table: Option<usize>, names: 
                             let half = |at: usize| -> Result<u16> { Ok(be16(b, at)? as u16) };
                             match kind & 0xF0 {
                                 0x50 => {
-                                    record[12..24].copy_from_slice(&audible_switches(half(item + 2)?));
-                                    record[8..12].copy_from_slice(&sound_switches(half(item + 4)?));
+                                    record[16..28].copy_from_slice(&audible_switches(half(item + 2)?));
+                                    record[12..16].copy_from_slice(&sound_switches(half(item + 4)?));
                                 }
                                 0x60 => {
-                                    record[4..6].copy_from_slice(&half(item + 2)?.to_le_bytes());
-                                    record[6..8].copy_from_slice(&half(item + 4)?.to_le_bytes());
-                                    record[8..12].copy_from_slice(&sound_switches(half(item + 6)?));
+                                    record[4..8].copy_from_slice(&resource(half(item + 2)?).to_le_bytes());
+                                    record[8..12].copy_from_slice(&resource(half(item + 4)?).to_le_bytes());
+                                    record[12..16].copy_from_slice(&sound_switches(half(item + 6)?));
                                 }
                                 0x70 => {
-                                    record[24..32].copy_from_slice(&channel_places(half(item + 2)?));
+                                    record[28..36].copy_from_slice(&channel_places(half(item + 2)?));
                                     stream_path = names.add(text(b, offset(b, *base, item + 4)?)?)?;
                                 }
                                 t => bail!("a sound item of type {t:#x} at {item:#x}"),
@@ -1627,8 +1637,8 @@ fn sound_tree(b: &[u8], table: Option<usize>, name_table: Option<usize>, names: 
                     }
                 }
                 record[1] = item_in;
-                record[32..36].copy_from_slice(&stream_path.to_le_bytes());
-                record[36..40].copy_from_slice(&name.to_le_bytes());
+                record[36..40].copy_from_slice(&stream_path.to_le_bytes());
+                record[40..44].copy_from_slice(&name.to_le_bytes());
                 tree.items.extend_from_slice(&record);
                 tree.counts[2] += 1;
             }
@@ -1798,7 +1808,7 @@ pub fn sound_names(nsnd: &[u8]) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     for i in 0..items {
         let record = &nsnd[items_at + ITEM_BYTES * i..items_at + ITEM_BYTES * (i + 1)];
-        let name = u32::from_le_bytes(record[36..40].try_into().unwrap());
+        let name = u32::from_le_bytes(record[40..44].try_into().unwrap());
         if u32::from(record[1]) & IN_NAMES == 0 || name == u32::MAX {
             continue;
         }

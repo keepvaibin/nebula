@@ -21,8 +21,8 @@ s32 AudChordInfo::scaleIndex() const {
 
 // What ChordInfo::load will find, worked out here so the game sees it at once: a chord and scale only when the table is one and the
 // numbers it starts at are in it; a number not in it stays as it was.
-bool AudChordInfo::loadChordInfo(s16 id, bool keepCurrent) {
-    const u8* pFile = id >= 0 ? static_cast< const u8* >(mArchive->getResource(static_cast< u16 >(id))) : nullptr;
+bool AudChordInfo::loadChordInfo(u32 id, bool keepCurrent) {
+    const u8* pFile = id != ~0u ? static_cast< const u8* >(mArchive->getResource(id)) : nullptr;
     const bool valid = pFile != nullptr && pFile[4] == 'C' && pFile[5] == 'I' && pFile[6] == 'T' && pFile[7] == 'S';
 
     s32 chord = chordIndex();

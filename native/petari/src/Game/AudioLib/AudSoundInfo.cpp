@@ -37,10 +37,10 @@ bool AudSoundInfo::isLimitCountPlaying(SoundID soundID) const {
     return AudWrap::getSystem()->getPlayCountMin(soundID) < gap;
 }
 
-u16 AudSoundInfo::getChordResIdBgm(SoundID soundID) const {
+u32 AudSoundInfo::getChordResIdBgm(SoundID soundID) const {
     u32 type;
     const SoundItem* data = item(soundID, &type);
-    return type == DATA_BGM ? data->mChordResource : 0xffff;
+    return type == DATA_BGM ? data->mChordResource : ~0u;
 }
 
 bool AudSoundInfo::isRhythmBgm(SoundID soundID) const {

@@ -75,7 +75,7 @@ void SequenceManager::stopSoundID(SoundID id) {
     if (!id.isAnonymous()) {
         NebulaListLink< SequenceSound >* i;
         for (i = mSeqList.getFirst(); i != mSeqList.getEnd(); i = i->getNext()) {
-            if ((u32)i->getObject()->getID() == (u32)id) {
+            if (i->getObject()->getID() == id) {
                 i->getObject()->stop();
             }
         }

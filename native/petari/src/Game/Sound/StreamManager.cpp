@@ -75,7 +75,7 @@ void StreamManager::stop(u32 fadeTime) {
 void StreamManager::stopSoundID(SoundID id) {
     NebulaListLink< StreamSound >* i;
     for (i = mStreamList.getFirst(); i != nullptr; i = i->getNext()) {
-        if ((u32)i->getObject()->getID() == (u32)id) {
+        if (i->getObject()->getID() == id) {
             i->getObject()->stop();
         }
     }

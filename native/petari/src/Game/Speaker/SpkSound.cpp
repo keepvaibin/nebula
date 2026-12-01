@@ -94,7 +94,7 @@ bool SpkSound::start(s32 padChannel, s32 waveID) {
     mWaveID = waveID;
 
     const SpkParameters* params = data->getSpkTable()->getParameters(waveID);
-    const u16 id = params->mWaveID;
+    const u32 id = params->mWaveID;
     mReleaseTime = (params->mReleaseTime * 6) / 40;
 
     const WaveData* wave = data->getWave()->getWaveData(id);

@@ -3,15 +3,27 @@
 
 namespace AudBgmSetting {
 
+    // The music settings by the sequence's sound id (P-228: once by its wave number alone, in a table of 105 rows,
+    // so a sound of another section or group with that wave read them); a sound with no row has none.
     const BgmSettingInfo cBgmSettingInfo[] = {
-        {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {1, -1},  {-1, -1}, {-1, -1}, {2, -1},  {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1},
-        {-1, -1}, {3, -1},  {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {4, -1},  {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {5, -1},  {-1, -1},
-        {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {6, -1},  {-1, -1}, {-1, -1}, {7, -1},  {-1, -1},
-        {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1},
-        {8, -1},  {-1, -1}, {-1, -1}, {9, -1},  {10, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {11, -1},
-        {12, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {13, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {14, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {15, -1},
-        {16, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {17, -1}, {-1, -1},
-        {-1, -1}, {18, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1},
+        {BGM_GALAXY_01, 1, -1},
+        {BGM_BOSS_02_A, 2, -1},
+        {BGM_GALAXY_03, 3, -1},
+        {BGM_GALAXY_04, 4, -1},
+        {BGM_GALAXY_05, 5, -1},
+        {BGM_ASTRO_DOME, 6, -1},
+        {BGM_GALAXY_11, 7, -1},
+        {BGM_FILE_SELECT, 8, -1},
+        {BGM_ASTRO_DOME_2, 9, -1},
+        {BGM_BOSS_KOOPA, 10, -1},
+        {BGM_RACE_02, 11, -1},
+        {BGM_GALAXY_16, 12, -1},
+        {BGM_TAMAKORO, 13, -1},
+        {BGM_GALAXY_24, 14, -1},
+        {BGM_BOSS_09_A, 15, -1},
+        {BGM_BOSS_09_B, 16, -1},
+        {BGM_ASTRO_DOME_LOFT, 17, -1},
+        {BGM_TAMAKORO_2, 18, -1},
     };
 
     // First 8 bytes are 16 nibbles of the mute state per track
@@ -210,73 +222,73 @@ namespace AudBgmSetting {
         },
     };
 
-    static const u16 cExtraChordNum[][8] = {
-        {-1, -1, -1, -1, 0, 0, 0, 0},
+    static const u32 cExtraChordNum[][8] = {
+        {~0u, ~0u, ~0u, ~0u, 0, 0, 0, 0},
     };
 
     const MultiBgmSet cMultiBgmSet[] = {
-        {BGM_LIBRARY, STM_LIBRARY, 1.0f, 12, 48, 348870, 1745370},
-        {BGM_GALAXY_01, STM_GALAXY_01, 1.0f, 17, 200, 216731, 2710236},
-        {BGM_BOSS_01_A, STM_BOSS_01_A, 1.0f, 20, 104, 274350, 1700680},
-        {BGM_BOSS_02_A, STM_BOSS_02_A, 1.0f, 12, 160, 160052, 2293386},
-        {BGM_BOSS_02_B, STM_BOSS_02_B, 1.0f, 8, 160, 91468, 1920062},
-        {BGM_BOSS_03_A, STM_BOSS_03_A, 1.0f, 20, 160, 223076, 2009111},
-        {BGM_BOSS_03_B, STM_BOSS_03_B, 1.0f, 16, 160, 160803, 1777640},
-        {BGM_GALAXY_02, STM_GALAXY_02, 1.0f, 72, 252, 1001821, 4507909},
-        {BGM_GALAXY_02_HURRY, STM_GALAXY_02_HURRY, 1.0f, 9, 158, 98596, 1842045},
-        {BGM_GALAXY_02_CHASE, STM_GALAXY_02_CHASE, 1.0f, 20, 136, 233942, 1826130},
-        {BGM_GALAXY_03, STM_GALAXY_03, 1.0f, 12, 148, 180054, 2400186},
-        {BGM_RACE_01, STM_RACE_01, 1.0f, 20, 168, 226799, 2124211},
-        {BGM_GALAXY_04, STM_GALAXY_04, 1.0f, 64, 192, 865485, 3461548},
-        {BGM_BOSS_04, STM_BOSS_04, 1.0f, 72, 168, 842880, 2809701},
-        {BGM_GALAXY_05, STM_GALAXY_05, 1.0f, 8, 144, 147733, 2806194},
-        {BGM_GALAXY_06, STM_GALAXY_06, 1.0f, 12, 162, 185827, 2694212},
-        {BGM_GALAXY_INTER, STM_GALAXY_INTER, 1.0f, 16, 32, 255954, 767955},
-        {BGM_GALAXY_27, STM_GALAXY_27, 1.0f, 8, 96, 182956, 2377256},
-        {BGM_BOSS_05_A, STM_BOSS_05_A, 1.0f, 25, 88, 283967, 1314191},
-        {BGM_STAR_EXIST, STM_STAR_EXIST, 1.0f, 13, 32, 464332, 1600668},
-        {BGM_BOSS_06_A, STM_BOSS_06_A, 1.0f, 16, 200, 219391, 2962261},
-        {BGM_BOSS_06_B, STM_BOSS_06_B, 1.0f, 16, 200, 194438, 2624805},
-        {BGM_GALAXY_08, STM_GALAXY_08, 1.0f, 12, 186, 202100, 3335118},
-        {BGM_GALAXY_09, STM_GALAXY_09, 1.0f, 12, 128, 191926, 2240404},
-        {BGM_ASTRO_DOME, STM_ASTRO_DOME, 1.0f, 24, 102, 411536, 2160356},
-        {BGM_GALAXY_10, STM_GALAXY_10, 1.0f, 16, 128, 295359, 2658434},
-        {BGM_GALAXY_10_HURRY, STM_GALAXY_10_HURRY, 1.0f, 20, 128, 286558, 2120619},
-        {BGM_GALAXY_11, STM_GALAXY_11, 1.0f, 32, 104, 852868, 3625984},
-        {BGM_GALAXY_12, STM_GALAXY_12, 1.0f, 32, 104, 852986, 3626240},
-        {BGM_KINOPIO_TANKEN_B, STM_KINOPIO_TANKEN_B, 1.0f, 12, 24, 191870, 575863},
-        {BGM_PROLOGUE_02, STM_PROLOGUE_02, 1.0f, 44, 80, 603192, 1655440},
-        {BGM_PROLOGUE_03, STM_PROLOGUE_03, 1.0f, 16, 128, 256089, 2304079},
-        {BGM_GALAXY_13, STM_GALAXY_13, 1.0f, 4, 144, 49658, 1845009},
-        {BGM_BOSS_01_B, STM_BOSS_01_B, 1.0f, 10, 104, 119874, 1368009},
-        {BGM_GALAXY_14, STM_GALAXY_14, 1.0f, 24, 272, 303872, 3739655},
-        {BGM_FILE_SELECT, STM_FILE_SELECT, 1.0f, 32, 64, 590742, 1772279},
-        {BGM_BOSS_05_B, STM_BOSS_05_B, 1.0f, 18, 88, 191928, 1130613},
-        {BGM_ASTRO_DOME_2, STM_ASTRO_DOME_2, 1.0f, 48, 48, 822670, 1645512},
-        {BGM_BOSS_KOOPA, STM_BOSS_KOOPA, 1.0f, 52, 160, 780393, 3179877},
-        {BGM_GALAXY_15_HURRY, STM_GALAXY_15_HURRY, 1.0f, 6, 48, 68464, 616514},
-        {BGM_GALAXY_15, STM_GALAXY_15, 1.0f, 56, 120, 814662, 2560045},
-        {BGM_KINOPIO_TANKEN, STM_KINOPIO_TANKEN, 1.0f, 12, 24, 191870, 575863},
-        {BGM_GALAXY_22, STM_GALAXY_22, 1.0f, 36, 128, 566473, 2580835},
-        {BGM_RACE_02, STM_RACE_02, 1.0f, 15, 168, 169568, 2066980},
-        {BGM_GALAXY_16, STM_GALAXY_16, 1.0f, 8, 96, 182956, 2377256},
-        {BGM_GALAXY_17, STM_GALAXY_17, 1.0f, 16, 77, 204837, 1190414},
-        {BGM_GALAXY_01_TOMB, STM_GALAXY_01_TOMB, 1.0f, 34, 64, 407813, 1175815},
-        {BGM_GALAXY_18, STM_GALAXY_18, 1.0f, 6, 48, 114386, 1054878},
-        {BGM_GALAXY_19, STM_GALAXY_19, 1.0f, 41, 224, 517869, 3347355},
-        {BGM_GALAXY_20, STM_GALAXY_20, 1.0f, 24, 92, 299255, 1446261},
-        {BGM_GALAXY_21, STM_GALAXY_21, 1.0f, 8, 224, 104184, 3010033},
-        {BGM_GALAXY_23, STM_GALAXY_23, 1.0f, 16, 80, 326784, 1960839},
-        {BGM_GALAXY_24, STM_GALAXY_24, 1.0f, 12, 108, 205689, 2057097},
-        {BGM_BOSS_MECHA_KOOPA, STM_BOSS_MECHA_KOOPA, 1.0f, 32, 112, 538990, 2425313},
-        {BGM_GALAXY_25, STM_GALAXY_25, 1.0f, 28, 88, 363254, 1504892},
-        {BGM_GALAXY_26, STM_GALAXY_26, 1.0f, 4, 24, 107392, 746496},
-        {BGM_BOSS_09_A, STM_BOSS_09_A, 1.0f, 16, 128, 199525, 1795371},
-        {BGM_BOSS_09_B, STM_BOSS_09_B, 1.0f, 4, 128, 43269, 1423946},
-        {BGM_STAR_EXIST_2, STM_STAR_EXIST_2, 1.0f, 13, 32, 464332, 1600668},
-        {BGM_GALAXY_28, STM_GALAXY_28, 1.0f, 32, 160, 427180, 2559923},
-        {BGM_BOSS_KOOPA_FINAL, STM_BOSS_KOOPA_FINAL, 1.0f, 56, 156, 707899, 2678395},
-        {BGM_ASTRO_DOME_LOFT, STM_ASTRO_DOME_LOFT, 1.0f, 24, 102, 411536, 2160356},
+        {MBGM_LIBRARY, BGM_LIBRARY, STM_LIBRARY, 1.0f, 12, 48, 348870, 1745370},
+        {MBGM_GALAXY_01, BGM_GALAXY_01, STM_GALAXY_01, 1.0f, 17, 200, 216731, 2710236},
+        {MBGM_BOSS_01_A, BGM_BOSS_01_A, STM_BOSS_01_A, 1.0f, 20, 104, 274350, 1700680},
+        {MBGM_BOSS_02_A, BGM_BOSS_02_A, STM_BOSS_02_A, 1.0f, 12, 160, 160052, 2293386},
+        {MBGM_BOSS_02_B, BGM_BOSS_02_B, STM_BOSS_02_B, 1.0f, 8, 160, 91468, 1920062},
+        {MBGM_BOSS_03_A, BGM_BOSS_03_A, STM_BOSS_03_A, 1.0f, 20, 160, 223076, 2009111},
+        {MBGM_BOSS_03_B, BGM_BOSS_03_B, STM_BOSS_03_B, 1.0f, 16, 160, 160803, 1777640},
+        {MBGM_GALAXY_02, BGM_GALAXY_02, STM_GALAXY_02, 1.0f, 72, 252, 1001821, 4507909},
+        {MBGM_GALAXY_02_HURRY, BGM_GALAXY_02_HURRY, STM_GALAXY_02_HURRY, 1.0f, 9, 158, 98596, 1842045},
+        {MBGM_GALAXY_02_CHASE, BGM_GALAXY_02_CHASE, STM_GALAXY_02_CHASE, 1.0f, 20, 136, 233942, 1826130},
+        {MBGM_GALAXY_03, BGM_GALAXY_03, STM_GALAXY_03, 1.0f, 12, 148, 180054, 2400186},
+        {MBGM_RACE_01, BGM_RACE_01, STM_RACE_01, 1.0f, 20, 168, 226799, 2124211},
+        {MBGM_GALAXY_04, BGM_GALAXY_04, STM_GALAXY_04, 1.0f, 64, 192, 865485, 3461548},
+        {MBGM_BOSS_04, BGM_BOSS_04, STM_BOSS_04, 1.0f, 72, 168, 842880, 2809701},
+        {MBGM_GALAXY_05, BGM_GALAXY_05, STM_GALAXY_05, 1.0f, 8, 144, 147733, 2806194},
+        {MBGM_GALAXY_06, BGM_GALAXY_06, STM_GALAXY_06, 1.0f, 12, 162, 185827, 2694212},
+        {MBGM_GALAXY_INTER, BGM_GALAXY_INTER, STM_GALAXY_INTER, 1.0f, 16, 32, 255954, 767955},
+        {MBGM_GALAXY_27, BGM_GALAXY_27, STM_GALAXY_27, 1.0f, 8, 96, 182956, 2377256},
+        {MBGM_BOSS_05_A, BGM_BOSS_05_A, STM_BOSS_05_A, 1.0f, 25, 88, 283967, 1314191},
+        {MBGM_STAR_EXIST, BGM_STAR_EXIST, STM_STAR_EXIST, 1.0f, 13, 32, 464332, 1600668},
+        {MBGM_BOSS_06_A, BGM_BOSS_06_A, STM_BOSS_06_A, 1.0f, 16, 200, 219391, 2962261},
+        {MBGM_BOSS_06_B, BGM_BOSS_06_B, STM_BOSS_06_B, 1.0f, 16, 200, 194438, 2624805},
+        {MBGM_GALAXY_08, BGM_GALAXY_08, STM_GALAXY_08, 1.0f, 12, 186, 202100, 3335118},
+        {MBGM_GALAXY_09, BGM_GALAXY_09, STM_GALAXY_09, 1.0f, 12, 128, 191926, 2240404},
+        {MBGM_ASTRO_DOME, BGM_ASTRO_DOME, STM_ASTRO_DOME, 1.0f, 24, 102, 411536, 2160356},
+        {MBGM_GALAXY_10, BGM_GALAXY_10, STM_GALAXY_10, 1.0f, 16, 128, 295359, 2658434},
+        {MBGM_GALAXY_10_HURRY, BGM_GALAXY_10_HURRY, STM_GALAXY_10_HURRY, 1.0f, 20, 128, 286558, 2120619},
+        {MBGM_GALAXY_11, BGM_GALAXY_11, STM_GALAXY_11, 1.0f, 32, 104, 852868, 3625984},
+        {MBGM_GALAXY_12, BGM_GALAXY_12, STM_GALAXY_12, 1.0f, 32, 104, 852986, 3626240},
+        {MBGM_KINOPIO_TANKEN_B, BGM_KINOPIO_TANKEN_B, STM_KINOPIO_TANKEN_B, 1.0f, 12, 24, 191870, 575863},
+        {MBGM_PROLOGUE_02, BGM_PROLOGUE_02, STM_PROLOGUE_02, 1.0f, 44, 80, 603192, 1655440},
+        {MBGM_PROLOGUE_03, BGM_PROLOGUE_03, STM_PROLOGUE_03, 1.0f, 16, 128, 256089, 2304079},
+        {MBGM_GALAXY_13, BGM_GALAXY_13, STM_GALAXY_13, 1.0f, 4, 144, 49658, 1845009},
+        {MBGM_BOSS_01_B, BGM_BOSS_01_B, STM_BOSS_01_B, 1.0f, 10, 104, 119874, 1368009},
+        {MBGM_GALAXY_14, BGM_GALAXY_14, STM_GALAXY_14, 1.0f, 24, 272, 303872, 3739655},
+        {MBGM_FILE_SELECT, BGM_FILE_SELECT, STM_FILE_SELECT, 1.0f, 32, 64, 590742, 1772279},
+        {MBGM_BOSS_05_B, BGM_BOSS_05_B, STM_BOSS_05_B, 1.0f, 18, 88, 191928, 1130613},
+        {MBGM_ASTRO_DOME_2, BGM_ASTRO_DOME_2, STM_ASTRO_DOME_2, 1.0f, 48, 48, 822670, 1645512},
+        {MBGM_BOSS_KOOPA, BGM_BOSS_KOOPA, STM_BOSS_KOOPA, 1.0f, 52, 160, 780393, 3179877},
+        {MBGM_GALAXY_15_HURRY, BGM_GALAXY_15_HURRY, STM_GALAXY_15_HURRY, 1.0f, 6, 48, 68464, 616514},
+        {MBGM_GALAXY_15, BGM_GALAXY_15, STM_GALAXY_15, 1.0f, 56, 120, 814662, 2560045},
+        {MBGM_KINOPIO_TANKEN, BGM_KINOPIO_TANKEN, STM_KINOPIO_TANKEN, 1.0f, 12, 24, 191870, 575863},
+        {MBGM_GALAXY_22, BGM_GALAXY_22, STM_GALAXY_22, 1.0f, 36, 128, 566473, 2580835},
+        {MBGM_RACE_02, BGM_RACE_02, STM_RACE_02, 1.0f, 15, 168, 169568, 2066980},
+        {MBGM_GALAXY_16, BGM_GALAXY_16, STM_GALAXY_16, 1.0f, 8, 96, 182956, 2377256},
+        {MBGM_GALAXY_17, BGM_GALAXY_17, STM_GALAXY_17, 1.0f, 16, 77, 204837, 1190414},
+        {MBGM_GALAXY_01_TOMB, BGM_GALAXY_01_TOMB, STM_GALAXY_01_TOMB, 1.0f, 34, 64, 407813, 1175815},
+        {MBGM_GALAXY_18, BGM_GALAXY_18, STM_GALAXY_18, 1.0f, 6, 48, 114386, 1054878},
+        {MBGM_GALAXY_19, BGM_GALAXY_19, STM_GALAXY_19, 1.0f, 41, 224, 517869, 3347355},
+        {MBGM_GALAXY_20, BGM_GALAXY_20, STM_GALAXY_20, 1.0f, 24, 92, 299255, 1446261},
+        {MBGM_GALAXY_21, BGM_GALAXY_21, STM_GALAXY_21, 1.0f, 8, 224, 104184, 3010033},
+        {MBGM_GALAXY_23, BGM_GALAXY_23, STM_GALAXY_23, 1.0f, 16, 80, 326784, 1960839},
+        {MBGM_GALAXY_24, BGM_GALAXY_24, STM_GALAXY_24, 1.0f, 12, 108, 205689, 2057097},
+        {MBGM_BOSS_MECHA_KOOPA, BGM_BOSS_MECHA_KOOPA, STM_BOSS_MECHA_KOOPA, 1.0f, 32, 112, 538990, 2425313},
+        {MBGM_GALAXY_25, BGM_GALAXY_25, STM_GALAXY_25, 1.0f, 28, 88, 363254, 1504892},
+        {MBGM_GALAXY_26, BGM_GALAXY_26, STM_GALAXY_26, 1.0f, 4, 24, 107392, 746496},
+        {MBGM_BOSS_09_A, BGM_BOSS_09_A, STM_BOSS_09_A, 1.0f, 16, 128, 199525, 1795371},
+        {MBGM_BOSS_09_B, BGM_BOSS_09_B, STM_BOSS_09_B, 1.0f, 4, 128, 43269, 1423946},
+        {MBGM_STAR_EXIST_2, BGM_STAR_EXIST_2, STM_STAR_EXIST_2, 1.0f, 13, 32, 464332, 1600668},
+        {MBGM_GALAXY_28, BGM_GALAXY_28, STM_GALAXY_28, 1.0f, 32, 160, 427180, 2559923},
+        {MBGM_BOSS_KOOPA_FINAL, BGM_BOSS_KOOPA_FINAL, STM_BOSS_KOOPA_FINAL, 1.0f, 56, 156, 707899, 2678395},
+        {MBGM_ASTRO_DOME_LOFT, BGM_ASTRO_DOME_LOFT, STM_ASTRO_DOME_LOFT, 1.0f, 24, 102, 411536, 2160356},
     };
 
     template < typename T, u32 N >
@@ -284,10 +296,14 @@ namespace AudBgmSetting {
         return N;
     }
 
-    // The settings of the music's wave number, null past the table.
+    // The settings of the music's sound id, null when it has none.
     const BgmSettingInfo* settingOf(SoundID soundID) {
-        const u32 wave = soundID.getWaveID();
-        return wave < countOf(cBgmSettingInfo) ? &cBgmSettingInfo[wave] : nullptr;
+        for (const BgmSettingInfo& rInfo : cBgmSettingInfo) {
+            if (rInfo.mSoundID == soundID) {
+                return &rInfo;
+            }
+        }
+        return nullptr;
     }
 
     const MuteState* getMuteState(SoundID soundID, s32 track) {
@@ -300,17 +316,22 @@ namespace AudBgmSetting {
         return &cMuteState[pInfo->mMuteStateIndex][track];
     }
 
-    u16 getExtraChordNum(SoundID soundID, s32 track) {
+    u32 getExtraChordNum(SoundID soundID, s32 track) {
         const BgmSettingInfo* pInfo = settingOf(soundID);
         if (pInfo == nullptr || pInfo->mExtraChordIndex < 0 || static_cast< u32 >(pInfo->mExtraChordIndex) >= countOf(cExtraChordNum) ||
             track < 0 || static_cast< u32 >(track) >= countOf(cExtraChordNum[0])) {
-            return -1;
+            return ~0u;
         }
 
         return cExtraChordNum[pInfo->mExtraChordIndex][track];
     }
 
-    const MultiBgmSet* getMultiBgm(u32 bgmId) {
-        return bgmId < countOf(cMultiBgmSet) ? &cMultiBgmSet[bgmId] : nullptr;
+    const MultiBgmSet* getMultiBgm(SoundID multiId) {
+        for (const MultiBgmSet& rSet : cMultiBgmSet) {
+            if (rSet.mMultiId == multiId) {
+                return &rSet;
+            }
+        }
+        return nullptr;
     }
 };  // namespace AudBgmSetting

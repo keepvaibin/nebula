@@ -279,14 +279,14 @@ fn a_cooked_archives_sound_names_are_read_in_order() {
     for (flags, name) in [(3u8, 5u32), (1, u32::MAX), (2, 0), (2, 5)] {
         let mut record = [0u8; ITEM_BYTES];
         record[1] = flags;
-        record[36..40].copy_from_slice(&name.to_le_bytes());
+        record[40..44].copy_from_slice(&name.to_le_bytes());
         file.extend_from_slice(&record);
     }
     file.extend_from_slice(names);
     assert_eq!(sound_names(&file).unwrap(), ["SE_B", "SE_A"]);
     // A name past the names, or an archive cut short, is an error, not a guess.
     let mut bad = file.clone();
-    bad[48 + 32 + 36..48 + 32 + 40].copy_from_slice(&99u32.to_le_bytes());
+    bad[48 + 32 + 40..48 + 32 + 44].copy_from_slice(&99u32.to_le_bytes());
     assert!(sound_names(&bad).is_err());
     assert!(sound_names(&file[..file.len() - 4]).is_err());
     assert!(sound_names(b"AA_<").is_err());
@@ -865,4 +865,13 @@ fn every_switch_word_is_named() {
     assert_eq!(all[0], 63);
     assert_eq!(f32::from_le_bytes(all[4..8].try_into().unwrap()), 15.0 * (1.0f32 / 15.0f32));
     assert_eq!(f32::from_le_bytes(all[8..12].try_into().unwrap()), 0.5);
+}
+
+/// A sequence's file and chord table are u32 in the item record (P-192), the disc's 0xffff (none) read as all ones.
+#[test]
+fn an_items_file_and_chord_numbers_are_whole() {
+    assert_eq!(ITEM_BYTES, 44);
+    assert_eq!(resource(0), 0);
+    assert_eq!(resource(0xFFFE), 0xFFFE);
+    assert_eq!(resource(0xFFFF), u32::MAX);
 }

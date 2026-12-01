@@ -29,8 +29,8 @@ bool AudAnmSoundObject::playsSound(const SoundAnimationSound* pSound, const Vec3
     return !isLimitedSound(getSoundID(pSound, rPos, speed));
 }
 
-u32 AudAnmSoundObject::getSoundID(const SoundAnimationSound* pSound, const Vec3f& rPos, f32 speed) {
-    switch (pSound->getSoundID()) {
+SoundID AudAnmSoundObject::getSoundID(const SoundAnimationSound* pSound, const Vec3f& rPos, f32 speed) {
+    switch (pSound->getSoundID().disc()) {
     case SE_EM_KANINA_STEP: {
         if (mSeVersion != Kanina::SeVersion_NORMAL) {
             return SE_EM_KANINA_STEP_W;
@@ -211,7 +211,7 @@ void AudAnmSoundObject::startAnimSound(const Vec3f& rPos, f32 speed, SoundStarte
         return;
     }
 
-    u32 soundID = getSoundID(sound, rPos, speed);
+    const SoundID soundID = getSoundID(sound, rPos, speed);
     if (soundID == -1) {
         return;
     }
@@ -242,7 +242,7 @@ void AudAnmSoundObject::startAnimSound(const Vec3f& rPos, f32 speed, SoundStarte
     releaseHandleIfNecessary(handle, soundID);
 }
 
-bool AudAnmSoundObject::releaseHandleIfNecessary(SoundHandle* pHandle, u32 soundID) {
+bool AudAnmSoundObject::releaseHandleIfNecessary(SoundHandle* pHandle, SoundID soundID) {
     if (pHandle == nullptr) {
         return false;
     }
@@ -251,7 +251,7 @@ bool AudAnmSoundObject::releaseHandleIfNecessary(SoundHandle* pHandle, u32 sound
         return false;
     }
 
-    switch (soundID) {
+    switch (soundID.disc()) {
     case SE_PV_LIBRARY_SURPRISE:
         pHandle->getSound()->releaseHandle();
         return true;

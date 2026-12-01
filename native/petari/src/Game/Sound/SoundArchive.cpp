@@ -112,16 +112,8 @@ void SoundArchive::setAllWaves(u32 exceptWaveBank) {
     }
 }
 
-void SoundArchive::setWaveGroups(u32 waveBank, u32 groups, bool live) {
-    for (u32 group = 0; group < 32; group++) {
-        if ((groups & (1u << group)) != 0) {
-            setWaveGroup(waveBank, group, live);
-        }
-    }
-}
-
 bool SoundArchive::getSeqData(SoundID id, SeqData* pOut) {
-    if (const SoundStatic* pStatic = mStaticMap.find(static_cast< u32 >(id))) {
+    if (const SoundStatic* pStatic = mStaticMap.find(id.disc())) {
         pOut->set(reinterpret_cast< const SeqFile* >(part(mFile, pStatic->mFile)), 0);
         return true;
     }

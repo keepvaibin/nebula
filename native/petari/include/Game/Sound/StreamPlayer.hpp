@@ -39,7 +39,7 @@ public:
 
     // Audio thread. Init, a new ring, a cancel and the release each let the ring in use go (letGo).
     void init(SoundEngine* pEngine);
-    void prepare(SoundEngine* pEngine, StreamRing* pRing, u32 ownerSound);
+    void prepare(SoundEngine* pEngine, StreamRing* pRing);
     // Start, stop and pause run in the stream's job, in the order sent.
     void post(u32 message);
     // The queue moves into `pRoom`; the room it leaves is let go.

@@ -4317,6 +4317,14 @@ void svc_audio_setup(void*, NebulaVoice* voices, uint32_t count, const NebulaEff
 #endif
 }
 
+void svc_audio_grow(void*, NebulaVoice* voices, uint32_t count) {
+#if defined(NEBULA_HOST_RENDERER)
+    gAudio->grow(voices, count);
+#else
+    (void)voices, (void)count;
+#endif
+}
+
 void svc_audio_mix(void*, float gain, uint32_t used) {
 #if defined(NEBULA_HOST_RENDERER)
     gAudio->mix(gain, used);
@@ -6777,6 +6785,7 @@ int main(int argc, char** argv) {
     services.voices_setup = svc_audio_setup;
     services.voices_mix = svc_audio_mix;
     services.voices_frame = svc_audio_frame;
+    services.voices_grow = svc_audio_grow;
     services.movie_audio_open = svc_movie_audio_open;
     services.movie_audio = svc_movie_audio;
     services.movie_audio_gain = svc_movie_audio_gain;

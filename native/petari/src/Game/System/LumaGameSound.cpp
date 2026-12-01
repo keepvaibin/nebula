@@ -111,7 +111,7 @@ namespace {
 }  // namespace
 
 namespace LumaGameSound {
-    bool replaced(uint32_t id, const float* pPos, bool level) {
+    bool replaced(SoundID id, const float* pPos, bool level) {
         if (sReplaceStart == nullptr) {
             return false;
         }
@@ -153,7 +153,7 @@ NEBULA_GAME_API int32_t luma_game_sound_play(const void* pOwner, const char* pNa
         return LUMA_E_BUSY;
     }
     const SoundID id = pNames->getSoundID(pName);
-    if (static_cast< u32 >(id) == 0xFFFFFFFFu) {
+    if (id.isAnonymous()) {
         return LUMA_E_NOT_FOUND;
     }
     if (!pSystem->isEnableStartSound(id) ||

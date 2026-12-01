@@ -44,8 +44,8 @@ public:
     }
 
     // -1: no such section or group.
-    int getNumGroups_inSection(u8 sectionID) const;
-    int getNumItems_inGroup(u8 sectionID, u8 groupID) const;
+    u32 getNumGroups_inSection(u32 sectionID) const;
+    u32 getNumItems_inGroup(u32 sectionID, u32 groupID) const;
     // "" for a section or group the names leave out, null for an item they leave out.
     const char* getName(SoundID id) const;
 };

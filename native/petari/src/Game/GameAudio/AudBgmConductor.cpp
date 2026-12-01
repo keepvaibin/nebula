@@ -62,7 +62,7 @@ void AudBgmConductor::movement() {
 
     u32 time = 90;
     s32 state;
-    switch (id) {
+    switch (id.disc()) {
     case STM_GALAXY_03:
     case STM_GALAXY_04: {
         if ((mStateBits & StateBit_CameraInWater) != 0) {

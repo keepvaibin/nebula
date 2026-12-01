@@ -13,7 +13,7 @@ bool AudBgmRhythmStrategy::set(AudBgm* pBgm, s32 bgmIndex) {
         return false;
     }
 
-    const u32 soundID = handle->getSound()->getID();
+    const SoundID soundID = handle->getSound()->getID();
     if (!handle->isSoundAttached() || !info->isRhythmBgm(soundID)) {
         return false;
     }
@@ -48,7 +48,7 @@ bool AudBgmRhythmStrategy::setDominant() {
         return false;
     }
 
-    u32 soundID = handle->getSound()->getID();
+    const SoundID soundID = handle->getSound()->getID();
 
     if (!info->isRhythmBgm(soundID)) {
         return false;
@@ -56,8 +56,8 @@ bool AudBgmRhythmStrategy::setDominant() {
 
     AudWrap::getRhythmMeSystem()->setUsingRhythmParser(mBgmIdx);
 
-    u16 id = info->getChordResIdBgm(soundID);
-    if (id != 0xFFFF) {
+    const u32 id = info->getChordResIdBgm(soundID);
+    if (id != ~0u) {
         AudWrap::getSystem()->getChordInfo()->loadChordInfo(id, false);
     } else {
         AudWrap::getSystem()->getChordInfo()->invalidate();
