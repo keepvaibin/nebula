@@ -113,8 +113,13 @@ namespace {
 
     void addToList(NebulaArena* pArena) {
         if (sArenaCount == sArenaMax) {
-            sArenaMax = sArenaMax != 0 ? sArenaMax * 2 : 64;
-            sArenas = static_cast< NebulaArena** >(realloc(sArenas, sizeof(NebulaArena*) * sArenaMax));
+            const s32 max = sArenaMax != 0 ? sArenaMax * 2 : 64;
+            NebulaArena** const pGrown = static_cast< NebulaArena** >(realloc(sArenas, sizeof(NebulaArena*) * max));
+            if (pGrown == nullptr) {
+                ARENA_PANIC("out of memory for the list of arenas (%d)", max);
+            }
+            sArenas = pGrown;
+            sArenaMax = max;
         }
         sArenas[sArenaCount++] = pArena;
     }

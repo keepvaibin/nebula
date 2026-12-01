@@ -108,8 +108,13 @@ namespace GameAssets {
             const NebulaHostServices* const host = nebula_host();
             void* pData = host->asset_map_private(host->user, entry);
             if (pData != nullptr && sMappedCount == sMappedMax) {
-                sMappedMax = sMappedMax != 0 ? sMappedMax * 2 : 512;
-                sMapped = static_cast< Mapped* >(realloc(sMapped, sizeof(Mapped) * sMappedMax));
+                const u32 max = sMappedMax != 0 ? sMappedMax * 2 : 512;
+                Mapped* const pGrown = static_cast< Mapped* >(realloc(sMapped, sizeof(Mapped) * max));
+                if (pGrown == nullptr) {
+                    NEBULA_PANIC("out of memory for the list of mapped files (%u)", max);
+                }
+                sMapped = pGrown;
+                sMappedMax = max;
             }
             if (pData != nullptr) {
                 Mapped& rMapped = sMapped[sMappedCount++];
@@ -246,8 +251,13 @@ namespace GameAssets {
 
     void holdArchive(const char* pPath, AssetFolder* pFolder, NebulaArena* pArena, bool game) {
         if (sHeldCount == sHeldMax) {
-            sHeldMax = sHeldMax != 0 ? sHeldMax * 2 : 256;
-            sHeld = static_cast< Held* >(realloc(sHeld, sizeof(Held) * sHeldMax));
+            const u32 max = sHeldMax != 0 ? sHeldMax * 2 : 256;
+            Held* const pGrown = static_cast< Held* >(realloc(sHeld, sizeof(Held) * max));
+            if (pGrown == nullptr) {
+                NEBULA_PANIC("out of memory for the list of held archives (%u)", max);
+            }
+            sHeld = pGrown;
+            sHeldMax = max;
         }
         const u32 length = static_cast< u32 >(strlen(pPath));
         char* const pCopy = static_cast< char* >(NebulaArena::alloc(length + 1, 4, pArena));
