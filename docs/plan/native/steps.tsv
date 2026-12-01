@@ -75,7 +75,7 @@ order	step	package	title	package_needs	card_file	state	commit
 74	R3.11	R3	Sources take the clips' floats as given	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 75	R3.12	R3	Direct3D 11: P-060 and P-064 measured again; P-297's first part	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 76	R3.13	R3	The last landing: the old path is deleted	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
-77	R4.0	R4	The frame	R3	04-NATIVE-LANE-R.md	open	
+77	R4.0	R4	The frame	R3	04-NATIVE-LANE-R.md	landed	ff9dc65d1
 78	R4.1	R4	Quads, then fans	R3	04-NATIVE-LANE-R.md	open	
 79	R4.2	R4	Strips	R3	04-NATIVE-LANE-R.md	open	
 80	R4.3	R4	Shadows	R3	04-NATIVE-LANE-R.md	open	
