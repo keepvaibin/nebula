@@ -531,7 +531,8 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     const bool shake_pressed =
         script.shake || held(GameInput::Shake) || motion_shake_remote || device_shake;
     if (shake_pressed && !s_previous_shake) {
-        std::cerr << "[input-shake] frame=" << current_frame << " source="
+        // The buffered log (P-288): a shake is a player's action, never a flush of the error stream inside the sample.
+        std::clog << "[input-shake] frame=" << current_frame << " source="
                   << (motion_shake_remote || device_shake ? "motion" : held(GameInput::Shake) ? "binding" : "script")
                   << " tilt-section=" << galaxy::input::tilt::section_name(tilt_section) << '\n';
     }

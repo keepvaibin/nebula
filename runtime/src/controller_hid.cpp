@@ -34,9 +34,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "cfgmgr32.lib")
@@ -150,38 +152,12 @@ struct WinUsbPipes {
     }
 };
 
-// A wait for one overlapped read or write: the thread pool waits on the event (once, WT_EXECUTEONLYONCE) and, when it is signalled,
-// sets `ready` and the worker's `wake` event. The worker so waits on a handful of handles whatever the number of pads (one
-// WaitForMultipleObjects takes 64); each pad arms its own wait when it has a read or a write in flight. `ready` may be stale (a
-// wake from an earlier arming): the worker checks the overlapped result itself.
-struct IoWait {
-    HANDLE wait = nullptr;
-    HANDLE wake = nullptr;  // the worker's event; set when the worker owns the device
-    std::atomic<bool> ready{false};
-};
-
-VOID CALLBACK on_io_signalled(PVOID context, BOOLEAN) {
-    auto* io = static_cast<IoWait*>(context);
-    io->ready.store(true, std::memory_order_release);
-    SetEvent(io->wake);
-}
-
-// `blocking`: returns once a callback running now has finished (before the event or the IoWait goes away).
-void disarm_io(IoWait& io, bool blocking) noexcept {
-    if (io.wait == nullptr) return;
-    if (blocking) UnregisterWaitEx(io.wait, INVALID_HANDLE_VALUE); else UnregisterWait(io.wait);
-    io.wait = nullptr;
-}
-
-void arm_io(IoWait& io, HANDLE event) noexcept {
-    disarm_io(io, false);
-    io.ready.store(false, std::memory_order_release);
-    if (io.wake == nullptr || event == nullptr) return;
-    if (!RegisterWaitForSingleObject(&io.wait, event, on_io_signalled, &io, INFINITE,
-                                     WT_EXECUTEONLYONCE | WT_EXECUTEINWAITTHREAD)) {
-        io.wait = nullptr;
-    }
-}
+// The worker waits on one completion port (P-077): every pad handle is bound to it, so a read or a write that completes
+// queues its OVERLAPPED there and the worker takes a batch of completions in one wake (GetQueuedCompletionStatusEx), with
+// no wait registered per report. The keys:
+constexpr ULONG_PTR kKeyIo = 0;      // a pad's read or write (lpOverlapped: its read_ov or post_ov)
+constexpr ULONG_PTR kKeySetup = 1;   // the setup thread has devices or a scan for the worker
+constexpr ULONG_PTR kKeyRumble = 2;  // the game's vibration changed
 
 struct Device {
     std::wstring path;
@@ -207,8 +183,8 @@ struct Device {
     bool needs_driver = false;
     UniqueHandle handle;
     UniqueHandle read_event;
-    IoWait read_io;
     OVERLAPPED read_ov{};
+    bool read_ready = false;  // its completion came to the port
     bool read_pending = false;
     bool resume = false;   // read_event set by hand to continue a burst
     bool failed = false;   // read error (or `gone`): the worker drops it; the setup thread opens it again
@@ -292,14 +268,25 @@ struct Device {
         std::vector<std::uint8_t> bytes;
         bool feature = false;  // a feature report, else an output report
         bool motor = false;    // a motor's: a newer one replaces it while it waits
+        std::uint8_t get = 0;  // a feature report read (its id): the reply goes to take_playstation_feature
     };
     std::deque<Queued> outputs;
     std::vector<std::uint8_t> post_buffer;
     OVERLAPPED post_ov{};
     UniqueHandle post_event;
-    IoWait post_io;
     bool post_pending = false;
+    bool post_ready = false;     // its completion came to the port
+    std::uint8_t post_get = 0;   // the feature report read in flight (its id), else 0
     std::uint64_t post_started_us = 0;
+    std::uint64_t post_limit_us = 0;  // past this it is cancelled
+
+    Device() = default;
+    Device(const Device&) = delete;
+    Device& operator=(const Device&) = delete;
+    // A Bluetooth LE link may outlive its device: its wake (wake_ble_device) no longer points here.
+    ~Device() {
+        if (ble) ble->set_wake(nullptr, nullptr);
+    }
 };
 
 struct Published {
@@ -341,7 +328,10 @@ struct Hub {
     SRWLOCK rumble_lock = SRWLOCK_INIT;
     RumbleRequest rumble_request{};
     std::uint64_t rumble_published_us = 0;
-    UniqueHandle rumble_event;
+    // The worker's completion port: created once and never replaced. publish_rumble_request posts a change to it from
+    // the game thread, once until the worker has taken it (rumble_posted).
+    UniqueHandle port;
+    std::atomic<bool> rumble_posted{false};
     // Set by stop_all_rumble (exit, crash): no motor starts again.
     std::atomic<bool> rumble_shutdown{false};
     std::atomic<std::uint8_t> xinput_rumbling{0};  // bit per XInput user index
@@ -360,6 +350,11 @@ struct Hub {
 Hub& hub() {
     static Hub* instance = new Hub;
     return *instance;
+}
+
+// A Bluetooth LE controller's report or loss (ble::Link's wake): its read completes at the worker's port.
+void wake_ble_device(void* device) noexcept {
+    PostQueuedCompletionStatus(hub().port.get(), 0, kKeyIo, &static_cast<Device*>(device)->read_ov);
 }
 
 DWORD CALLBACK on_device_change(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION action,
@@ -1021,11 +1016,12 @@ bool write_report(HANDLE handle, HANDLE event, const std::uint8_t* data, DWORD s
     return GetOverlappedResult(handle, &ov, &done, FALSE) != FALSE;
 }
 
+constexpr DWORD kIoctlHidGetFeature = 0x000b0192;  // IOCTL_HID_GET_FEATURE
+
 // A feature report read on an overlapped handle (IOCTL_HID_GET_FEATURE, as
 // HidD_GetFeature cannot wait on one): buffer[0] is the report id. Returns the
 // bytes received including the id, 0 on failure or timeout.
 DWORD get_feature_report(HANDLE handle, HANDLE event, std::uint8_t* buffer, DWORD size, DWORD timeout_ms) noexcept {
-    constexpr DWORD kIoctlHidGetFeature = 0x000b0192;
     if (handle == nullptr || handle == INVALID_HANDLE_VALUE || event == nullptr) return 0;
     OVERLAPPED ov{};
     ov.hEvent = event;
@@ -1079,9 +1075,11 @@ void init_wii_u_pro(Device& device) {
     send(wm::build_report_mode(simple::kWiiUProReport, true, false, out));
 }
 
-// The motor-off report for a HID controller.
-bool write_rumble_off(HANDLE handle, HANDLE event, std::uint16_t output_length, OffKind kind) noexcept {
-    std::array<std::uint8_t, kLargestOutputReport> report{};
+// The motor-off report for a HID controller in `report`: its meaningful bytes (0: none). `feature`: a feature report of
+// those bytes, else an output report that goes out at the handle's full length.
+std::size_t build_rumble_off(OffKind kind, std::uint16_t output_length,
+                             std::array<std::uint8_t, kLargestOutputReport>& report, bool& feature) noexcept {
+    feature = false;
     const std::size_t length = std::min<std::size_t>(output_length, report.size());
     const std::span<std::uint8_t> out(report.data(), length);
     std::size_t built = 0;
@@ -1130,14 +1128,28 @@ bool write_rumble_off(HANDLE handle, HANDLE event, std::uint16_t output_length, 
         built = sv::build_rumble_report(0, 0, out);
         break;
     case OffKind::SteamDeck: {
-        std::array<std::uint8_t, sv::kValveFeatureBytes> feature{};
-        return sv::build_deck_rumble_report(0, 0, feature) != 0 &&
-               HidD_SetFeature(handle, feature.data(), static_cast<ULONG>(feature.size()));
+        static_assert(sv::kValveFeatureBytes <= kLargestOutputReport);
+        std::array<std::uint8_t, sv::kValveFeatureBytes> deck{};
+        if (sv::build_deck_rumble_report(0, 0, deck) == 0) return 0;
+        std::copy(deck.begin(), deck.end(), report.begin());
+        feature = true;
+        return deck.size();
     }
     case OffKind::None:
         break;
     }
-    return built != 0 && write_report(handle, event, report.data(), static_cast<DWORD>(length), 30);
+    return built;
+}
+
+// The motor-off report sent now, waiting at most 30 ms: a crash or the process's exit (stop_all_rumble).
+bool write_rumble_off(HANDLE handle, HANDLE event, std::uint16_t output_length, OffKind kind) noexcept {
+    std::array<std::uint8_t, kLargestOutputReport> report{};
+    bool feature = false;
+    const std::size_t built = build_rumble_off(kind, output_length, report, feature);
+    if (built == 0) return false;
+    if (feature) return HidD_SetFeature(handle, report.data(), static_cast<ULONG>(built)) != FALSE;
+    const std::size_t length = std::min<std::size_t>(output_length, report.size());
+    return write_report(handle, event, report.data(), static_cast<DWORD>(length), 30);
 }
 
 OffKind off_kind_of(const Device& device) noexcept {
@@ -1181,36 +1193,33 @@ constexpr std::array<std::uint8_t, 3> kLightBarColor{0x20, 0x20, 0x20};
 // A DualSense ignores its light bar until the pairing animation is over.
 constexpr std::uint64_t kDualSenseBluetoothLightDelayUs = 4'000'000;
 
-// An output report goes out at the handle's full report length; `report` is
-// zero-filled past the `built` meaningful bytes.
-bool write_output(Device& device, const std::uint8_t* report, std::size_t built) {
-    const std::size_t length = device.output_length;
-    if (built == 0 || built > length || length > kLargestOutputReport) return false;
-    return write_report(device.handle.get(), device.write_event.get(), report, static_cast<DWORD>(length), 30);
-}
-
 // Output sent without waiting for it (the motors, a Steam controller's settings): the worker never stalls on a busy
 // radio, so every controller's reports keep arriving as they come. A device's reports go out in order, one in flight
 // (the worker waits on its event and sends the next); a motor report replaces one still waiting; one stuck past
 // kPostStuckUs is cancelled.
 constexpr std::uint64_t kPostStuckUs = 100'000;
+// A feature report read is given as long as the setup thread's (get_feature_report's 200 ms).
+constexpr std::uint64_t kFeatureReadStuckUs = 200'000;
 constexpr DWORD kIoctlHidSetFeature = 0x000b0191;  // IOCTL_HID_SET_FEATURE
 constexpr std::size_t kMostQueued = 8;
 
+void take_playstation_feature(Device& device, std::uint8_t id, std::span<const std::uint8_t> reply);
+
+// The write or read in flight: taken when done; cancelled when `wait`, or once past its limit.
 void finish_post(Device& device, bool wait) {
     if (!device.post_pending) return;
     DWORD done = 0;
-    if (!wait && !GetOverlappedResult(device.handle.get(), &device.post_ov, &done, FALSE) &&
-        GetLastError() == ERROR_IO_INCOMPLETE) {
-        if (steady_us() - device.post_started_us < kPostStuckUs) return;
-        wait = true;
-    }
-    if (wait) {
+    bool ok = GetOverlappedResult(device.handle.get(), &device.post_ov, &done, FALSE) != FALSE;
+    if (!ok && GetLastError() == ERROR_IO_INCOMPLETE) {
+        if (!wait && steady_us() - device.post_started_us < device.post_limit_us) return;
         CancelIoEx(device.handle.get(), &device.post_ov);
-        GetOverlappedResult(device.handle.get(), &device.post_ov, &done, TRUE);
+        ok = GetOverlappedResult(device.handle.get(), &device.post_ov, &done, TRUE) != FALSE;
     }
     device.post_pending = false;
-    disarm_io(device.post_io, false);
+    if (const std::uint8_t get = std::exchange(device.post_get, std::uint8_t{0}); get != 0u) {
+        const std::size_t got = ok ? std::min<std::size_t>(done, device.post_buffer.size()) : 0u;
+        take_playstation_feature(device, get, std::span<const std::uint8_t>(device.post_buffer.data(), got));
+    }
 }
 
 void pump_output(Device& device) {
@@ -1224,14 +1233,27 @@ void pump_output(Device& device) {
         device.post_ov.hEvent = device.post_event.get();
         ResetEvent(device.post_event.get());
         const DWORD size = static_cast<DWORD>(device.post_buffer.size());
-        const BOOL done = next.feature ? DeviceIoControl(device.handle.get(), kIoctlHidSetFeature, device.post_buffer.data(),
-                                                         size, nullptr, 0, nullptr, &device.post_ov)
-                                       : WriteFile(device.handle.get(), device.post_buffer.data(), size, nullptr,
-                                                   &device.post_ov);
+        BOOL done = FALSE;
+        if (next.get != 0u) {
+            done = DeviceIoControl(device.handle.get(), kIoctlHidGetFeature, device.post_buffer.data(), size,
+                                   device.post_buffer.data(), size, nullptr, &device.post_ov);
+        } else if (next.feature) {
+            done = DeviceIoControl(device.handle.get(), kIoctlHidSetFeature, device.post_buffer.data(), size, nullptr, 0,
+                                   nullptr, &device.post_ov);
+        } else {
+            done = WriteFile(device.handle.get(), device.post_buffer.data(), size, nullptr, &device.post_ov);
+        }
         if (!done && GetLastError() == ERROR_IO_PENDING) {
             device.post_pending = true;
+            device.post_get = next.get;
             device.post_started_us = steady_us();
-            arm_io(device.post_io, device.post_event.get());
+            device.post_limit_us = next.get != 0u ? kFeatureReadStuckUs : kPostStuckUs;
+        } else if (next.get != 0u) {
+            // Done at once, or refused: the reply (none when refused) is taken now.
+            DWORD got = 0;
+            const bool ok = done && GetOverlappedResult(device.handle.get(), &device.post_ov, &got, FALSE);
+            const std::size_t taken = ok ? std::min<std::size_t>(got, device.post_buffer.size()) : 0u;
+            take_playstation_feature(device, next.get, std::span<const std::uint8_t>(device.post_buffer.data(), taken));
         }
     }
 }
@@ -1255,6 +1277,27 @@ void queue_output(Device& device, const std::uint8_t* report, std::size_t built,
     pump_output(device);
 }
 
+// A feature report read sent without waiting (P-083): `size` bytes asked for, the reply taken by
+// take_playstation_feature when it comes.
+void queue_feature_read(Device& device, std::uint8_t id, std::size_t size) {
+    Device::Queued queued;
+    queued.bytes.assign(size, 0u);
+    queued.bytes[0] = id;
+    queued.get = id;
+    if (device.outputs.size() >= kMostQueued) device.outputs.pop_front();
+    device.outputs.push_back(std::move(queued));
+    pump_output(device);
+}
+
+// The motor-off report queued like any write (P-083): after the writes waiting, in place of their motor reports.
+void queue_rumble_off(Device& device) {
+    if (device.ble) return;
+    std::array<std::uint8_t, kLargestOutputReport> report{};
+    bool feature = false;
+    const std::size_t built = build_rumble_off(off_kind_of(device), device.output_length, report, feature);
+    if (built != 0) queue_output(device, report.data(), built, feature, true);
+}
+
 bool send_playstation_effects(Device& device, ps::Effects effects) {
     if (!device.ps_caps.effects || (effects.apply_led && !device.ps_caps.lightbar) ||
         (effects.apply_rumble && !device.ps_caps.vibration)) {
@@ -1263,44 +1306,74 @@ bool send_playstation_effects(Device& device, ps::Effects effects) {
     effects.sequence = device.ps_sequence++;
     std::array<std::uint8_t, kLargestOutputReport> report{};
     const std::size_t built = ps::build_output_report(device.ps_model, device.ps_transport, effects, report);
-    return write_output(device, report.data(), built);
+    queue_output(device, report.data(), built, false, false);
+    return built != 0;
 }
 
 // Reads the calibration (and a DualSense's firmware version); over Bluetooth
 // this is also what switches the controller from short to full input reports.
-void read_playstation_features(Device& device) {
-    std::array<std::uint8_t, 64> feature{};
-    const auto read = [&](std::uint8_t id) -> DWORD {
-        feature.fill(0);
-        feature[0] = id;
-        return get_feature_report(device.handle.get(), device.write_event.get(), feature.data(),
-                                  static_cast<DWORD>(feature.size()), 200);
-    };
-    const bool bluetooth = device.ps_transport == ps::Transport::Bluetooth;
-    device.ps_caps = ps::capabilities_of_product(device.vendor, device.product);
+// The feature reports, in order. A licensed pad's own calibration is not read: it states its scales, if it has sensors
+// at all. Over Bluetooth a DualShock 4's first read (the USB calibration) is what switches it to full reports.
+std::size_t playstation_feature_ids(const Device& device, std::array<std::uint8_t, 2>& ids) noexcept {
     if (!device.ps_caps.official) {
-        // A licensed pad's own calibration is not read: it states its scales, if it has sensors at all.
-        const DWORD size = read(ps::kFeatureCapabilities);
-        ps::apply_capability_report(device.ps_model, device.vendor, device.product,
-                                    std::span<const std::uint8_t>(feature.data(), size), device.ps_caps, device.ps_cal);
+        ids[0] = ps::kFeatureCapabilities;
+        return 1;
+    }
+    if (device.ps_model == ps::Model::DualShock4) {
+        ids[0] = ps::kFeatureDualShock4CalibrationUsb;
+        ids[1] = ps::kFeatureDualShock4CalibrationBluetooth;
+        return device.ps_transport == ps::Transport::Bluetooth ? 2u : 1u;
+    }
+    ids[0] = ps::kFeatureDualSenseCalibration;
+    ids[1] = ps::kFeatureDualSenseFirmware;
+    return 2;
+}
+
+// A feature report's reply (empty: none came).
+void take_playstation_feature(Device& device, std::uint8_t id, std::span<const std::uint8_t> reply) {
+    const bool bluetooth = device.ps_transport == ps::Transport::Bluetooth;
+    if (!device.ps_caps.official) {
+        if (id != ps::kFeatureCapabilities) return;
+        device.ps_caps = ps::capabilities_of_product(device.vendor, device.product);
+        ps::apply_capability_report(device.ps_model, device.vendor, device.product, reply, device.ps_caps, device.ps_cal);
         return;
     }
     if (device.ps_model == ps::Model::DualShock4) {
-        // Over Bluetooth the second report also switches the controller from
-        // short to full input reports.
-        if (bluetooth) (void)read(ps::kFeatureDualShock4CalibrationUsb);
-        const DWORD size = read(bluetooth ? ps::kFeatureDualShock4CalibrationBluetooth
-                                          : ps::kFeatureDualShock4CalibrationUsb);
+        const std::uint8_t calibration =
+            bluetooth ? ps::kFeatureDualShock4CalibrationBluetooth : ps::kFeatureDualShock4CalibrationUsb;
+        if (id != calibration || reply.empty()) return;
         // The USB adapter orders them as Bluetooth does.
-        const bool plus_first = bluetooth || device.ps_caps.dongle;
-        if (size != 0) device.ps_cal = ps::parse_calibration(std::span<const std::uint8_t>(feature.data(), size), plus_first);
-    } else {
-        const DWORD size = read(ps::kFeatureDualSenseCalibration);
-        if (size != 0) device.ps_cal = ps::parse_calibration(std::span<const std::uint8_t>(feature.data(), size), false);
-        const DWORD firmware = read(ps::kFeatureDualSenseFirmware);
-        const std::uint16_t version = firmware != 0 ? ps::dualsense_firmware(std::span<const std::uint8_t>(feature.data(), firmware)) : 0;
+        device.ps_cal = ps::parse_calibration(reply, bluetooth || device.ps_caps.dongle);
+        return;
+    }
+    if (id == ps::kFeatureDualSenseCalibration) {
+        if (!reply.empty()) device.ps_cal = ps::parse_calibration(reply, false);
+    } else if (id == ps::kFeatureDualSenseFirmware) {
+        const std::uint16_t version = !reply.empty() ? ps::dualsense_firmware(reply) : 0;
         device.ps_full_range_rumble = ps::dualsense_full_range_rumble(device.ps_model, version);
     }
+}
+
+// Read on the setup thread before the device is handed over (up to 200 ms each).
+void read_playstation_features(Device& device) {
+    device.ps_caps = ps::capabilities_of_product(device.vendor, device.product);
+    std::array<std::uint8_t, 2> ids{};
+    const std::size_t count = playstation_feature_ids(device, ids);
+    std::array<std::uint8_t, 64> feature{};
+    for (std::size_t i = 0; i < count; ++i) {
+        feature.fill(0);
+        feature[0] = ids[i];
+        const DWORD size = get_feature_report(device.handle.get(), device.write_event.get(), feature.data(),
+                                              static_cast<DWORD>(feature.size()), 200);
+        take_playstation_feature(device, ids[i], std::span<const std::uint8_t>(feature.data(), size));
+    }
+}
+
+// Asked again by the worker without waiting (P-083): a Bluetooth controller still sending short reports.
+void queue_playstation_features(Device& device) {
+    std::array<std::uint8_t, 2> ids{};
+    const std::size_t count = playstation_feature_ids(device, ids);
+    for (std::size_t i = 0; i < count; ++i) queue_feature_read(device, ids[i], 64);
 }
 
 void init_playstation(Device& device) {
@@ -1374,10 +1447,8 @@ public:
     // The reports, the motors and the pairs, here; listing the controllers and setting up new ones (seconds on a slow
     // radio), on a setup thread of its own, so a controller connecting, a USB device plugged in or a busy radio never
     // holds back another controller's input.
-    void run(HANDLE stop, HANDLE rescan, HANDLE rumble) {
-        setup_done_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-        wake_.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-        if (!setup_done_ || !wake_) return;
+    void run(HANDLE stop, HANDLE rescan, HANDLE port) {
+        port_ = port;
         setup_ = std::thread([this, stop, rescan] {
             SetThreadDescription(GetCurrentThread(), L"nebula-controller-setup");
             setup_main(stop, rescan);
@@ -1386,20 +1457,31 @@ public:
         const bool ble_wanted = !hidden_test_session();
         if (ble_wanted) ble::start(rescan);
         service_device_timers();
+        std::array<OVERLAPPED_ENTRY, 64> entries{};
         for (;;) {
-            // Four handles whatever the number of pads: a pad's read or write completing wakes `wake_` through the thread
-            // pool (arm_io), and service_io then finds the pads that are ready. A timer only while a motor runs or device
+            // One wait whatever the number of pads: every pad's completions, the setup thread's hand-overs and the game's
+            // vibration changes come to the port, a batch of them in one wake. A timer only while a motor runs or device
             // work is due: it refreshes the motor, stops it when the game's state goes stale and sends deferred writes.
-            const HANDLE waits[4] = {stop, setup_done_.get(), rumble, wake_.get()};
-            const DWORD result = WaitForMultipleObjects(4, waits, FALSE, wait_timeout_ms());
-            if (result == WAIT_OBJECT_0) break;
-            if (result == WAIT_OBJECT_0 + 1) {
-                take_setup();
-            } else if (result != WAIT_OBJECT_0 + 2 && result != WAIT_OBJECT_0 + 3 && result != WAIT_TIMEOUT) {
-                break;  // WAIT_FAILED: leave rather than spin
+            ULONG taken = 0;
+            if (!GetQueuedCompletionStatusEx(port_, entries.data(), static_cast<ULONG>(entries.size()), &taken,
+                                             wait_timeout_ms(), FALSE)) {
+                if (GetLastError() != WAIT_TIMEOUT) break;  // the port failed: leave rather than spin
+                taken = 0;
             }
+            bool setup = false;
+            for (ULONG i = 0; i < taken; ++i) {
+                if (entries[i].lpCompletionKey == kKeySetup) {
+                    setup = true;
+                } else if (entries[i].lpCompletionKey == kKeyRumble) {
+                    hub().rumble_posted.store(false, std::memory_order_release);  // before the request is read
+                } else {
+                    mark_ready(entries[i].lpOverlapped);
+                }
+            }
+            if (setup) take_setup();
             service_io();
             drop_failed();
+            service_closing(false);
             service_rumble();
             service_device_timers();
         }
@@ -1407,10 +1489,24 @@ public:
         setup_.join();
         if (ble_wanted) ble::stop();
         stop_xinput_rumble();
-        for (auto& device : devices_) close_device(*device);
+        for (auto& device : devices_) begin_close(std::move(device));
         devices_.clear();
-        for (auto& device : setup_ready_) close_device(*device);
-        setup_ready_.clear();
+        setup_ready_.clear();  // set up, never read: nothing in flight on them
+        // One bounded wait (P-083): the motor-off reports go out, else they are cancelled.
+        const std::uint64_t deadline = steady_us() + kExitDrainUs;
+        while (!closing_.empty()) {
+            const std::uint64_t now = steady_us();
+            if (now >= deadline) break;
+            ULONG taken = 0;
+            if (!GetQueuedCompletionStatusEx(port_, entries.data(), static_cast<ULONG>(entries.size()), &taken,
+                                             static_cast<DWORD>((deadline - now + 999u) / 1000u), FALSE)) {
+                if (GetLastError() != WAIT_TIMEOUT) break;
+                taken = 0;
+            }
+            for (ULONG i = 0; i < taken; ++i) mark_ready(entries[i].lpOverlapped);
+            service_closing(false);
+        }
+        service_closing(true);
     }
 
 private:
@@ -1486,7 +1582,7 @@ private:
             for (const HidCandidate& candidate : candidates) setup_seen_.push_back(candidate.path);
             setup_seen_fresh_ = true;
             ReleaseSRWLockExclusive(&setup_lock_);
-            SetEvent(setup_done_.get());
+            PostQueuedCompletionStatus(port_, 0, kKeySetup, nullptr);
         }
     }
 
@@ -1517,12 +1613,20 @@ private:
             device->slot = free_slot();
             if (device->slot >= kMaxHidPads) {
                 forget_path(device->path);
-                close_device(*device);
-                continue;
+                continue;  // nothing in flight on it yet: closed with `ready`
             }
             Device& ref = *device;
-            ref.read_io.wake = wake_.get();
-            ref.post_io.wake = wake_.get();
+            // Its reads and writes complete at the port from now on; one done at once is taken where it is issued, with
+            // nothing queued for it.
+            if (!ref.ble) {
+                if (CreateIoCompletionPort(ref.handle.get(), port_, kKeyIo, 0) == nullptr) {
+                    std::cerr << "[controller] " << ref.model_name << ": cannot wait on the device (error "
+                              << GetLastError() << ")\n";
+                    forget_path(ref.path);
+                    continue;
+                }
+                SetFileCompletionNotificationModes(ref.handle.get(), FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
+            }
             devices_.push_back(std::move(device));
             if (ref.joycon == sw::JoyConSide::None && !ref.puck && !ref.grip) {
                 publish_device(ref);
@@ -1550,8 +1654,8 @@ private:
                 partner->partner = nullptr;
                 device.partner = nullptr;
             }
-            close_device(device);
             forget_path(device.path);
+            begin_close(std::move(*it));
             it = devices_.erase(it);
         }
         if (halves) update_joycon_pairs();
@@ -1602,9 +1706,8 @@ private:
             device->buffer.resize(sw::kSwitch2ReportBytes);
             device->output_length = sw::kSwitch2ReportBytes;
             device->bluetooth = true;
-            device->read_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
             device->write_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-            device->ble->set_event(device->read_event.get());
+            device->ble->set_wake(wake_ble_device, device.get());
             return device;
         }
         device->handle.reset(CreateFileW(candidate.path.c_str(), GENERIC_READ | GENERIC_WRITE,
@@ -1791,27 +1894,19 @@ private:
             ReleaseSRWLockExclusive(&hub().rumble_device_lock);
         }
         if (device.rumble_on) {
-            finish_post(device, true);  // the off report after the last one
-            device.outputs.clear();
-            if (!device.write_event) device.write_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-            (void)write_rumble_off(device.handle.get(), device.write_event.get(), device.output_length,
-                                   off_kind_of(device));
+            queue_rumble_off(device);  // never waited on (P-083)
             device.rumble_on = false;
         }
     }
 
-    void close_device(Device& device) {
-        disarm_io(device.read_io, true);
-        disarm_io(device.post_io, true);
+    // A device leaving (P-083): its slot and its motor's crash-stop entry go now, its read is cancelled and its
+    // motor-off report queued like any write. It stays open, off the pads, until its writes are out or stuck
+    // (service_closing): the worker never waits on a device.
+    void begin_close(std::unique_ptr<Device> owned) {
+        Device& device = *owned;
+        if (device.ble) device.ble->set_wake(nullptr, nullptr);
         stop_device_rumble(device);
-        finish_post(device, true);
-        device.outputs.clear();
-        if (device.read_pending && !device.resume && !device.ble) {
-            CancelIoEx(device.handle.get(), &device.read_ov);
-            DWORD done = 0;
-            GetOverlappedResult(device.handle.get(), &device.read_ov, &done, TRUE);
-            device.read_pending = false;
-        }
+        if (device.read_pending && !device.resume && !device.ble) CancelIoEx(device.handle.get(), &device.read_ov);
         if (device.slot < kMaxHidPads) {
             AcquireSRWLockExclusive(&hub().lock);
             hub().pads[device.slot] = {};
@@ -1821,11 +1916,52 @@ private:
             std::cerr << "[controller] disconnected " << input::control_scheme_id(device.scheme) << ' '
                       << device.model_name << '\n';
         }
+        closing_.push_back(std::move(owned));
+    }
+
+    // The devices leaving: closed once their writes are out, or stuck past their limit and cancelled; `force`: now,
+    // what is left cancelled.
+    void service_closing(bool force) {
+        for (auto it = closing_.begin(); it != closing_.end();) {
+            Device& device = **it;
+            device.post_ready = false;
+            if (!force && !device.ble) {
+                pump_output(device);
+                if (device.post_pending || !device.outputs.empty()) {
+                    ++it;
+                    continue;
+                }
+            }
+            device.outputs.clear();
+            finish_post(device, true);
+            if (device.read_pending && !device.resume && !device.ble) {
+                DWORD done = 0;
+                GetOverlappedResult(device.handle.get(), &device.read_ov, &done, TRUE);  // cancelled at begin_close
+            }
+            it = closing_.erase(it);
+        }
+    }
+
+    // A completion at the port: the pad whose read or write it is. Pointers are compared, never read through: a
+    // completion may come for a device already gone, or for a crash's synchronous motor-off report.
+    void mark_ready(const OVERLAPPED* ov) {
+        if (ov == nullptr) return;
+        for (auto* list : {&devices_, &closing_}) {
+            for (auto& device : *list) {
+                if (ov == &device->read_ov) {
+                    device->read_ready = true;
+                    return;
+                }
+                if (ov == &device->post_ov) {
+                    device->post_ready = true;
+                    return;
+                }
+            }
+        }
     }
 
     void issue_read(Device& device) {
         if (device.ble) {
-            ResetEvent(device.read_event.get());
             device.read_pending = true;
             std::array<std::uint8_t, sw::kSwitch2ReportBytes> report{};
             while (device.ble->next_report(report)) {
@@ -1835,10 +1971,8 @@ private:
             if (device.ble->lost()) {
                 device.read_pending = false;
                 device.failed = true;
-            } else {
-                arm_io(device.read_io, device.read_event.get());
             }
-            return;
+            return;  // the next report wakes it (wake_ble_device)
         }
         // A synchronous completion is processed inline; bound the loop so
         // a device flooding reports cannot starve the other waits.
@@ -1854,7 +1988,6 @@ private:
             }
             if (GetLastError() == ERROR_IO_PENDING) {
                 device.read_pending = true;
-                arm_io(device.read_io, device.read_event.get());
                 return;
             }
             device.read_pending = false;
@@ -1863,25 +1996,19 @@ private:
         }
         device.resume = true;
         device.read_pending = true;
-        SetEvent(device.read_event.get());  // continue after the other waits
-        arm_io(device.read_io, device.read_event.get());
+        PostQueuedCompletionStatus(port_, 0, kKeyIo, &device.read_ov);  // continue after the other completions waiting
     }
 
-    // The pads whose reads or writes completed since the last look (IoWait::ready).
+    // The pads whose reads or writes completed at the port since the last look. A completion may be stale (one taken
+    // already where it was issued): the overlapped state is checked here.
     void service_io() {
         for (auto& entry : devices_) {
             Device& device = *entry;
             if (device.failed) continue;
-            if (device.post_pending && device.post_io.ready.exchange(false, std::memory_order_acq_rel)) {
-                pump_output(device);
-                if (device.post_pending) arm_io(device.post_io, device.post_event.get());  // still in flight: wait again
-            }
-            if (device.read_pending && device.read_io.ready.exchange(false, std::memory_order_acq_rel)) {
-                if (device.ble || device.resume || HasOverlappedIoCompleted(&device.read_ov)) {
-                    complete_read(device);
-                } else {
-                    arm_io(device.read_io, device.read_event.get());  // a wake from an earlier arming: wait again
-                }
+            if (std::exchange(device.post_ready, false) && device.post_pending) pump_output(device);
+            if (std::exchange(device.read_ready, false) && device.read_pending &&
+                (device.ble || device.resume || HasOverlappedIoCompleted(&device.read_ov))) {
+                complete_read(device);
             }
         }
     }
@@ -2062,7 +2189,7 @@ private:
             } else if (device.ps_mode_attempts < kPlayStationModeAttempts && now >= device.ps_mode_next_us) {
                 ++device.ps_mode_attempts;
                 device.ps_mode_next_us = now + 1'000'000;
-                read_playstation_features(device);
+                queue_playstation_features(device);
             }
         }
         float gyro_x = 0.0f, gyro_y = 0.0f;
@@ -2404,6 +2531,10 @@ private:
                 consider(device->steam_settings_due_us);
             }
         }
+        // A leaving device's write stuck past its limit is cancelled at its time (service_closing).
+        for (const auto& device : closing_) {
+            if (device->post_pending) consider(device->post_started_us + device->post_limit_us);
+        }
         timer_due_us_ = soonest;
     }
 
@@ -2450,13 +2581,14 @@ private:
     static constexpr unsigned kPlayStationModeAttempts = 5;
 
     static constexpr DWORD kGripProbeMs = 2000;
+    static constexpr std::uint64_t kExitDrainUs = 100'000;
 
     std::vector<std::unique_ptr<Device>> devices_;
+    std::vector<std::unique_ptr<Device>> closing_;  // leaving: open until their writes are out (begin_close)
     // The setup thread and what it hands over (under setup_lock_): devices ready to read, the paths of the last scan,
     // and every path open here or handed over.
     std::thread setup_;
-    UniqueHandle setup_done_;
-    UniqueHandle wake_;  // set by a pad whose read or write completed (IoWait)
+    HANDLE port_ = nullptr;  // hub().port: every pad's completions, the setup thread's hand-overs, the game's vibration
     SRWLOCK setup_lock_ = SRWLOCK_INIT;
     std::vector<std::unique_ptr<Device>> setup_ready_;
     std::vector<std::wstring> setup_seen_;
@@ -2485,10 +2617,9 @@ void ensure_controller_hid_started() noexcept {
     try {
         h.stop_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         h.rescan_event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-        // Created once and never replaced: publish_rumble_request signals it
-        // from the game thread.
-        if (!h.rumble_event) h.rumble_event.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-        if (h.stop_event.get() == nullptr || h.rescan_event.get() == nullptr || h.rumble_event.get() == nullptr) {
+        // Created once and never replaced: publish_rumble_request posts to it from the game thread.
+        if (!h.port) h.port.reset(CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1));
+        if (h.stop_event.get() == nullptr || h.rescan_event.get() == nullptr || h.port.get() == nullptr) {
             return;
         }
         CM_NOTIFY_FILTER filter{};
@@ -2501,12 +2632,12 @@ void ensure_controller_hid_started() noexcept {
         }
         HANDLE stop = h.stop_event.get();
         HANDLE rescan = h.rescan_event.get();
-        HANDLE rumble = h.rumble_event.get();
-        h.worker = std::thread([stop, rescan, rumble] {
+        HANDLE port = h.port.get();
+        h.worker = std::thread([stop, rescan, port] {
             SetThreadDescription(GetCurrentThread(), L"nebula-controller-hid");
             Worker worker;
             worker.rescan_handle_ = rescan;
-            worker.run(stop, rescan, rumble);
+            worker.run(stop, rescan, port);
         });
         h.started.store(true, std::memory_order_release);
     } catch (...) {
@@ -2580,7 +2711,11 @@ void publish_rumble_request(const RumbleRequest& published) noexcept {
     const bool changed = previous.level != request.level || previous.strength != request.strength ||
                          !(previous.target == request.target) || previous.focused != request.focused ||
                          previous.paused != request.paused;
-    if (changed && h.started.load(std::memory_order_acquire) && h.rumble_event) SetEvent(h.rumble_event.get());
+    if (changed && h.started.load(std::memory_order_acquire) && h.port &&
+        !h.rumble_posted.exchange(true, std::memory_order_acq_rel) &&
+        !PostQueuedCompletionStatus(h.port.get(), 0, kKeyRumble, nullptr)) {
+        h.rumble_posted.store(false, std::memory_order_release);
+    }
 }
 
 void stop_all_rumble() noexcept {

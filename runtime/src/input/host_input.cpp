@@ -38,6 +38,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cassert>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -51,7 +52,6 @@
 #include <optional>
 #include <span>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -456,6 +456,17 @@ struct HostPointerButtonSample {
     std::uint64_t transition_absolute_acquired_ms{};
 };
 
+// A journal that breaks its own rules (P-288): logged, asserted in a debug build, and the buttons taken from the pointer's
+// state now with the cursor at the newest edge, as after an overrun; never an exception on the live-controls path.
+void resync_host_pointer_journal(const char* what, std::uint64_t latest_sequence, const HostPointerState& current) {
+    std::cerr << "[input] pointer journal: " << what << " (cursor=" << g_host_pointer_transition_state.cursor
+              << " latest=" << latest_sequence << "), buttons resynchronised\n";
+    assert(!"host pointer journal invariant failed");
+    g_host_pointer_transition_state.cursor = latest_sequence;
+    g_host_pointer_transition_state.left_button = current.left_button;
+    g_host_pointer_transition_state.right_button = current.right_button;
+}
+
 HostPointerButtonSample consume_host_pointer_button_transitions(
     const HostPointerState& current,
     bool preserve_each_edge) {
@@ -480,7 +491,11 @@ HostPointerButtonSample consume_host_pointer_button_transitions(
         const HostPointerTransitionPoll poll =
             provider(g_host_pointer_transition_state.cursor);
         if (poll.current_focus_epoch < g_host_pointer_transition_state.focus_epoch) {
-            throw std::runtime_error("host pointer focus epoch regressed");
+            g_host_pointer_transition_state.focus_epoch = poll.current_focus_epoch;
+            resync_host_pointer_journal("focus epoch went back", poll.latest_sequence, current);
+            sample = {};
+            drain_completed = true;
+            break;
         }
         if (poll.current_focus_epoch > g_host_pointer_transition_state.focus_epoch) {
             // Focus cancellation is authoritative even while older edges are queued. Those edges retire
@@ -508,15 +523,19 @@ HostPointerButtonSample consume_host_pointer_button_transitions(
             break;
         }
         if (poll.result != HostPointerTransitionReadResult::Ready) {
-            throw std::runtime_error(
-                "host pointer transition provider returned an invalid result");
+            resync_host_pointer_journal("invalid read result", poll.latest_sequence, current);
+            sample = {};
+            drain_completed = true;
+            break;
         }
         const HostPointerTransition& transition = poll.transition;
         if (transition.sequence !=
                 g_host_pointer_transition_state.cursor + 1u ||
             transition.focus_epoch > poll.current_focus_epoch) {
-            throw std::runtime_error(
-                "host pointer transition sequence/epoch invariant failed");
+            resync_host_pointer_journal("sequence gap or edge from a later focus", poll.latest_sequence, current);
+            sample = {};
+            drain_completed = true;
+            break;
         }
 
         g_host_pointer_transition_state.cursor = transition.sequence;
@@ -553,8 +572,8 @@ HostPointerButtonSample consume_host_pointer_button_transitions(
         }
     }
     if (!drain_completed) {
-        throw std::runtime_error(
-            "host pointer transition provider did not terminate a bounded drain");
+        resync_host_pointer_journal("drain did not end", g_host_pointer_transition_state.cursor, current);
+        sample = {};
     }
 
     sample.left_button = g_host_pointer_transition_state.left_button;

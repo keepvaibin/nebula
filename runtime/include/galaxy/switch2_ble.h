@@ -52,8 +52,10 @@ class Link {
 public:
     virtual ~Link() = default;
     [[nodiscard]] virtual const Calibration& calibration() const noexcept = 0;
-    // `event`, a Windows event, is set when a report arrives or the link is lost.
-    virtual void set_event(void* event) noexcept = 0;
+    // `wake(context)` is called when a report arrives or the link is lost, and at once when one is waiting; never
+    // after set_wake returns with another (null: none).
+    using Wake = void (*)(void* context) noexcept;
+    virtual void set_wake(Wake wake, void* context) noexcept = 0;
     [[nodiscard]] virtual bool next_report(std::array<std::uint8_t, 64>& report) noexcept = 0;
     [[nodiscard]] virtual bool lost() const noexcept = 0;
     virtual void send_motor(std::span<const std::uint8_t, kMotorBytes> value) noexcept = 0;

@@ -105,10 +105,11 @@ public:
 
     const Calibration& calibration() const noexcept override { return calibration_; }
 
-    void set_event(void* event) noexcept override {
+    void set_wake(Wake wake, void* context) noexcept override {
         const std::lock_guard lock(lock_);
-        event_ = event;
-        if (!reports_.empty() || lost_) SetEvent(event_);
+        wake_ = wake;
+        wake_context_ = context;
+        if (wake_ != nullptr && (!reports_.empty() || lost_)) wake_(wake_context_);
     }
 
     bool next_report(std::array<std::uint8_t, 64>& report) noexcept override {
@@ -133,7 +134,7 @@ private:
     void lose() {
         lost_.store(true, std::memory_order_release);
         const std::lock_guard lock(lock_);
-        if (event_ != nullptr) SetEvent(event_);
+        if (wake_ != nullptr) wake_(wake_context_);
         SetEvent(changed_);
     }
 
@@ -143,7 +144,7 @@ private:
         const std::lock_guard lock(lock_);
         if (reports_.size() >= 32u) reports_.pop_front();
         reports_.push_back(*report);
-        if (event_ != nullptr) SetEvent(event_);
+        if (wake_ != nullptr) wake_(wake_context_);
     }
 
     void take_reply(const IBuffer& value) {
@@ -206,7 +207,8 @@ private:
     winrt::event_token input_token_{};
     Calibration calibration_{};
     std::mutex lock_;
-    HANDLE event_ = nullptr;
+    Wake wake_ = nullptr;
+    void* wake_context_ = nullptr;
     std::deque<std::array<std::uint8_t, 64>> reports_;
     std::atomic<bool> lost_{false};
     std::mutex reply_lock_;
