@@ -158,7 +158,7 @@ order	step	package	title	package_needs	card_file	state	commit
 157	G8.1c	G8	Console saves only through the importer; GameData.bin converted once and kept (P-205)	S0.1	05-NATIVE-LANE-G.md	landed	9d9f775ff
 158	G8.2	G8	Bounded waits on the game thread (P-272, P-235)	S0.1,G2a	05-NATIVE-LANE-G.md	landed	43ae2d4da
 159	G8.3	G8	Table fields by index, a resource's size by its handle (P-189, P-233)	S0.1	05-NATIVE-LANE-G.md	landed	69f161334
-160	G8.4	G8	Limits that grow, names without 16-bit hashes (P-192, P-148, P-204)	S0.1	05-NATIVE-LANE-G.md	open	
+160	G8.4	G8	Limits that grow, names without 16-bit hashes (P-192, P-148, P-204)	S0.1	05-NATIVE-LANE-G.md	landed	4c48f8902
 161	G9.1	G9	Movie cues fire when the movie's place crosses them (P-203)	G6	05-NATIVE-LANE-G.md	open	
 162	G9.2	G9	The staff roll placed from the music's position (P-206)	G6	05-NATIVE-LANE-G.md	open	
 163	G9.3	G9	The Mii library's own identity (P-268)	G6	05-NATIVE-LANE-G.md	open	
