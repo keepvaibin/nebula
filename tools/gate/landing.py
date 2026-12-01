@@ -622,6 +622,8 @@ class Landing:
     moves main (gate.py's GateChecker; the self-tests' fake): a Result. `faults(agent, step, kind, check, test, message,
     run_folder)` records a tool or machine fault at once."""
 
+    had_retry = frozenset()    # branches whose one automatic retry (the machine's refusal) is used
+
     def __init__(self, queue, checker, repo=None, source=None, tree=LANDING_TREE, store=None, runner=None, faults=None,
                  say=print, sleep=time.sleep, clock=time.time, alive=process_alive, poll=5.0, main_ref=MAIN_REF, table=None,
                  precheck=None):
@@ -636,7 +638,6 @@ class Landing:
         self.main_ref, self.table = main_ref, table
         self.runs = 0
         self.last = {}        # branch -> its Result of this process (the run that decided it)
-        self.had_retry = set()    # branches whose one automatic retry (the machine's refusal) is used
 
     # --- the caller ---------------------------------------------------------------------------------------------------
 
@@ -779,7 +780,7 @@ class Landing:
             if not rows:
                 return
             names = [r["branch"] for r in rows]
-            self.had_retry.update(r["branch"] for r in rows if RETRIED_MARK in r["note"])
+            self.had_retry = self.had_retry | {r["branch"] for r in rows if RETRIED_MARK in r["note"]}
             if hasattr(self, "ran"):
                 self.ran += [n for n in names if n not in self.ran]
             agents = {r["branch"]: r["agent"] for r in rows}
@@ -887,7 +888,7 @@ class Landing:
         if refused_by_machine and not self.had_retry & set(prep.order):
             if self.identical(tree, prep.tip):
                 self.record_faults(prep.order, result)
-                self.had_retry.update(prep.order)
+                self.had_retry = self.had_retry | set(prep.order)
                 self.runs += 1
                 self.say("gate.py: the machine refused this run, not the tree (%s: %s): run %d is the one automatic retry on the "
                          "identical tree %s; the passes of that tree are kept as the identical-tree rule allows. A second refusal "
