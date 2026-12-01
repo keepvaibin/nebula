@@ -101,7 +101,7 @@ picture	pc	engine	window-wide	d3d12	play	1920	360	f738504d4505a04381dc01dda932fc
 picture	pc	engine	window-wide	vulkan	play	1920	360	edb418874adc169e6bce3fbf328573d60c18817ce8d5b0b16c3d0038745f0f59
 picture	pc	tour	001-BattleShipGalaxy-1	d3d11	after	1280	720	054199bebeefdc850934ba8b53ec0d46f167ed78977cab4ac6dafab54b0e4ae4
 picture	pc	tour	001-BattleShipGalaxy-1	d3d11	arrive	1280	720	ab0afa2a07b42dde97c7d89dab2687b82fa88d0904f06adfdbf89f6b55d87389
-picture	pc	tour	001-BattleShipGalaxy-1	d3d12	after	1280	720	8d4eaf111f2cee6f5752e6bc73dbb578b95cce6148f65fba2f6a6a5a04cf7bb0
+picture	pc	tour	001-BattleShipGalaxy-1	d3d12	after	1280	720	7f4e2a97706875f478ca1768227cbf5f6398408312c7f9cffc2499bde4b3a871
 picture	pc	tour	001-BattleShipGalaxy-1	d3d12	arrive	1280	720	dd7685c7b8ce6d03b780e3c6838d274219b5befb0c74215d04ba0039afeb72af
 picture	pc	tour	001-BattleShipGalaxy-1	vulkan	after	1280	720	a8a935d3a541aca451e5c7cec3c8446c854e81464e814b46bc5fe05e218b9d41
 picture	pc	tour	001-BattleShipGalaxy-1	vulkan	arrive	1280	720	227e5066eff2fae6aceecb022c5d2359725f1676507b67ee2c9ed25f56e802dc
@@ -155,7 +155,7 @@ picture	pc	tour	009-CannonFleetGalaxy-2	vulkan	after	1280	720	3d2e494ef60b2812cb
 picture	pc	tour	009-CannonFleetGalaxy-2	vulkan	arrive	1280	720	afefec90d54a436d7eeaa49ac0f953fb7fab6c21666bd23d58058c593a3c28c6
 picture	pc	tour	010-CannonFleetGalaxy-1	d3d11	after	1280	720	3390e3048dc5ea789ed84f87cc9a913d1c4bae87153d323384339386b447bbb8
 picture	pc	tour	010-CannonFleetGalaxy-1	d3d11	arrive	1280	720	b011bd496f01275329b86a07753fa113fa0e297a5ae1b3411a98518079e94ccb
-picture	pc	tour	010-CannonFleetGalaxy-1	d3d12	after	1280	720	5a8d66001605f381157df6214036f3b22fc9e7673f0c295bd5078fe15d792835
+picture	pc	tour	010-CannonFleetGalaxy-1	d3d12	after	1280	720	a60e1d7116667d86fb7a396a71c1b406f346e8012c1bbe1c6663b8c2931e7c6f
 picture	pc	tour	010-CannonFleetGalaxy-1	d3d12	arrive	1280	720	b2e55205b6b9a76c82fb2471e917981f56aaab0bb52b55f0bfe6ce18185ba819
 picture	pc	tour	010-CannonFleetGalaxy-1	vulkan	after	1280	720	6d0ef211dabd8c84b3732ce671f03cf0fdfb11cd4af2ce4b18f48d7f6ac4cc4a
 picture	pc	tour	010-CannonFleetGalaxy-1	vulkan	arrive	1280	720	cc36aecfa09f994f973ba00f3c28db735f898644be6ce3ffa2e4c84dd13dd304
@@ -191,7 +191,7 @@ picture	pc	tour	015-CosmosGardenGalaxy-3	vulkan	after	1280	720	8a250f05a2d52aa6d
 picture	pc	tour	015-CosmosGardenGalaxy-3	vulkan	arrive	1280	720	6d689b4b5d3e1565fa395764f7b820958a857f31eba5a9151e04fd172cce57a4
 picture	pc	tour	016-CosmosGardenGalaxy-1	d3d11	after	1280	720	7f41ce680a5558880e8936f466c87e701e9c5ea7a5b50d342e889778c33dca47
 picture	pc	tour	016-CosmosGardenGalaxy-1	d3d11	arrive	1280	720	36133a8ab02d622afc5d9061a104bd8333806a4c9c563670df1cee87f3d2ec7a
-picture	pc	tour	016-CosmosGardenGalaxy-1	d3d12	after	1280	720	8f36240af28fa3e572f49457fed3477cceee77393b5b6f8889c99bf8047bfaad
+picture	pc	tour	016-CosmosGardenGalaxy-1	d3d12	after	1280	720	233e9012ce9f3d0962750ec407e325243f3e9d7e84bd75ba2bea83bebf48388b
 picture	pc	tour	016-CosmosGardenGalaxy-1	d3d12	arrive	1280	720	2b88c65fb7886bab564eb48e6b9f1267c28a227440315d179fd283830772b408
 picture	pc	tour	016-CosmosGardenGalaxy-1	vulkan	after	1280	720	2254cdd7cfe485bbc78f3e02767a4879dee84d8b426cca8618cbeb57a2c89d7b
 picture	pc	tour	016-CosmosGardenGalaxy-1	vulkan	arrive	1280	720	d3ec84451222bf37aa6254d292cb18d616267af380724586dd2b4c2f574374a4
@@ -227,7 +227,7 @@ picture	pc	tour	021-DarkRoomGalaxy-1	vulkan	after	1280	720	a7e6532e6d2573dc4b93a
 picture	pc	tour	021-DarkRoomGalaxy-1	vulkan	arrive	1280	720	8f55c7497c5a92afe181ec87e8d54895a5c78c805d26dd8d6aa63cde259c120e
 picture	pc	tour	022-EggStarGalaxy-1	d3d11	after	1280	720	981b8cb986f89e594bf9da2b68656903fe680b13f2493e8d527349f7840f8bd5
 picture	pc	tour	022-EggStarGalaxy-1	d3d11	arrive	1280	720	98507bac548b99bd010acf7960b70efef940391d92bc8aa1116079a40eef5735
-picture	pc	tour	022-EggStarGalaxy-1	d3d12	after	1280	720	1a5c12b4ed645f7ecf42f8e4f9df149785943166674855f52460eb8be21771ba
+picture	pc	tour	022-EggStarGalaxy-1	d3d12	after	1280	720	818209503cb457f86886e7d9ed07c90af720b2707f39980215a9a60211619263
 picture	pc	tour	022-EggStarGalaxy-1	d3d12	arrive	1280	720	e83ea536d449b44dbdb7e0e16d2e7a18f03c3f5351f0862b34a26b98876a7779
 picture	pc	tour	022-EggStarGalaxy-1	vulkan	after	1280	720	ccbfe3886e471d1ffcc80d502d25c52ebe8b4abb9bd7125b7630e0a7f6ce3cd8
 picture	pc	tour	022-EggStarGalaxy-1	vulkan	arrive	1280	720	fe8274d33659ebfce23f5b76474822be1f84a82b7c980322fb1bf957aff1e067
@@ -257,7 +257,7 @@ picture	pc	tour	026-EggStarGalaxy-5	vulkan	after	1280	720	462a40050af4c80e7348f2
 picture	pc	tour	026-EggStarGalaxy-5	vulkan	arrive	1280	720	60ae14219f862eb43c46427c40ab5e9449adf0491d6b3bc481a7e8edf98f0ab2
 picture	pc	tour	027-FactoryGalaxy-1	d3d11	after	1280	720	64d77d7166a6df74c3d18458fb0403021de901394abf3b0ea2f128f04d078bb9
 picture	pc	tour	027-FactoryGalaxy-1	d3d11	arrive	1280	720	95083b5689923ecd42f76d8716bc32c89f9370f76d6a361ca701fca8475a6f62
-picture	pc	tour	027-FactoryGalaxy-1	d3d12	after	1280	720	64d77d7166a6df74c3d18458fb0403021de901394abf3b0ea2f128f04d078bb9
+picture	pc	tour	027-FactoryGalaxy-1	d3d12	after	1280	720	3ecc82e52246ab23782951b60386055ab38836494921f43cf8b12f80be7109a0
 picture	pc	tour	027-FactoryGalaxy-1	d3d12	arrive	1280	720	95083b5689923ecd42f76d8716bc32c89f9370f76d6a361ca701fca8475a6f62
 picture	pc	tour	027-FactoryGalaxy-1	vulkan	after	1280	720	1c1d8e0be1dcd4fedd37e56ad3398e0117a3c142516d665049ce50d2689e80aa
 picture	pc	tour	027-FactoryGalaxy-1	vulkan	arrive	1280	720	5dfdf9f5ee6b6747bf15a32ac1c48a7f80be93b9ccbde522577bc77f1658f4bb
@@ -305,7 +305,7 @@ picture	pc	tour	034-FloaterOtaKingGalaxy-1	vulkan	after	1280	720	48105940d1779c6
 picture	pc	tour	034-FloaterOtaKingGalaxy-1	vulkan	arrive	1280	720	0d6f34331534f00b5a95f1c312babb31af48ccd813198e6686dbc61b45b048ef
 picture	pc	tour	035-HeavenlyBeachGalaxy-1	d3d11	after	1280	720	ffb748f9c57380b0b20b1b8444e6084fec0e9b4acd4ec0cf9779aef7b28bb2fc
 picture	pc	tour	035-HeavenlyBeachGalaxy-1	d3d11	arrive	1280	720	55d1ad9c6373e3f81f8d2c2a73cafa33d3474eba7431f6ce453f6d177e47fbb2
-picture	pc	tour	035-HeavenlyBeachGalaxy-1	d3d12	after	1280	720	ffb748f9c57380b0b20b1b8444e6084fec0e9b4acd4ec0cf9779aef7b28bb2fc
+picture	pc	tour	035-HeavenlyBeachGalaxy-1	d3d12	after	1280	720	a20d5252bdb4fdf72865180d35adcee56cd07f03f0c319d6b6b5c422a41e5362
 picture	pc	tour	035-HeavenlyBeachGalaxy-1	d3d12	arrive	1280	720	36bc4a8b69948306d81225407b92ea21b27329a80c4c17c2493c037bcc84983f
 picture	pc	tour	035-HeavenlyBeachGalaxy-1	vulkan	after	1280	720	6ff4911aba264d466d023259849127c9b8bbf7063b0ddd663cceebed8bf24008
 picture	pc	tour	035-HeavenlyBeachGalaxy-1	vulkan	arrive	1280	720	22b159343c08c4e31335b5f7086cba659ddc21127656e40f992826dee22de279
@@ -347,7 +347,7 @@ picture	pc	tour	041-HeavensDoorGalaxy-2	vulkan	after	1280	720	818fe0a3672c8ea4ad
 picture	pc	tour	041-HeavensDoorGalaxy-2	vulkan	arrive	1280	720	fa10b307c25b6507dd7a79e5029a1a46ff3a372cc068d0095b9feb7b887c0195
 picture	pc	tour	042-HellProminenceGalaxy-1	d3d11	after	1280	720	f877b18313d55b72ea42563c6c34f8e725b6e7bdd77642d2241e7a32cac562c6
 picture	pc	tour	042-HellProminenceGalaxy-1	d3d11	arrive	1280	720	93d0e65f18b72ea0e797195ce6ec08a50be1f0e0a3557f1a9e28a686ac2fdc5e
-picture	pc	tour	042-HellProminenceGalaxy-1	d3d12	after	1280	720	688d7035705dbc1b305ec5613c759d5533340eaf2f9a1c3386cf1621a7306d79
+picture	pc	tour	042-HellProminenceGalaxy-1	d3d12	after	1280	720	96972bd513fe630a512be7b8a95dbba7077759068a755e027de9548e095d91fc
 picture	pc	tour	042-HellProminenceGalaxy-1	d3d12	arrive	1280	720	541a13ba0e05909aa4a3897e323b59ca4f5b048896903c772942d5ca7c5f302a
 picture	pc	tour	042-HellProminenceGalaxy-1	vulkan	after	1280	720	399df97f5d2c8c0b3937ac0e2fc05a8bf018e463489bff77f74259cc0557ccfe
 picture	pc	tour	042-HellProminenceGalaxy-1	vulkan	arrive	1280	720	71e027c64ef81b094866a1ca692e2cbf354e7226e3385c9fdabfb0ddf82cd15a
@@ -383,7 +383,7 @@ picture	pc	tour	047-HoneyBeeExGalaxy-1	vulkan	after	1280	720	cafd793847436740045
 picture	pc	tour	047-HoneyBeeExGalaxy-1	vulkan	arrive	1280	720	238e2cafd1c09d646c0d38871a8a3c4b9d1f6736b3209d04112a1a45cc4b8c22
 picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	d3d11	after	1280	720	802cb8986ae28cbbbb48505be98dcfc5f87b59f5e3f3def8304b814bbf01b9e5
 picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	d3d11	arrive	1280	720	3f5485ac81f11eddcdb7a8fea0b748be6b4f4b4f6978d8aa36d7225500b9d200
-picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	d3d12	after	1280	720	f42a8915072bfc7d305ed3b6c714416df2a87029fe554b85e63ce92214bc44cf
+picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	d3d12	after	1280	720	c7bdc1f08ede6a44a68fa0b4f482ce573a8807d414bae9a3e1737961933259cf
 picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	d3d12	arrive	1280	720	2398af4585006e697b9303694e96185ffdc4096490d13b2a966625293f8bdda6
 picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	vulkan	after	1280	720	1dcd1d368f216b2bf2444c0c17cca138f0a54559649f71d8704443c720ab7608
 picture	pc	tour	048-HoneyBeeKingdomGalaxy-1	vulkan	arrive	1280	720	d34641fc7b6c47a0848d543217cc1b7cc3ba264377763e1736f2f2227207fcc1
@@ -419,7 +419,7 @@ picture	pc	tour	053-IceVolcanoGalaxy-2	vulkan	after	1280	720	7ceff48a9412528ddd3
 picture	pc	tour	053-IceVolcanoGalaxy-2	vulkan	arrive	1280	720	355f6aa0edf0f35c45f74923b328b3bd1fb69cb811c87e061ed997b297812570
 picture	pc	tour	054-IceVolcanoGalaxy-1	d3d11	after	1280	720	1ef85dab48f0940f53484d7a0dbe8290ae067f3ac67b6ae2f940ced9a89b13e1
 picture	pc	tour	054-IceVolcanoGalaxy-1	d3d11	arrive	1280	720	ac4f889fa1faf15b8080411820a4685d14f7c5954464dfb3cddfb6f7352c273f
-picture	pc	tour	054-IceVolcanoGalaxy-1	d3d12	after	1280	720	ac06802b8fe82f74eb1126d397528f2702de0d39ebc3935524b57b5197b48495
+picture	pc	tour	054-IceVolcanoGalaxy-1	d3d12	after	1280	720	974090ba0fdc9334d19de35ab0577a7e9d81613391528229d48ff498558f4387
 picture	pc	tour	054-IceVolcanoGalaxy-1	d3d12	arrive	1280	720	505881b76d008e4cbbca939072c619507ed83a6d2b39cf7f7319de5efa8b27ba
 picture	pc	tour	054-IceVolcanoGalaxy-1	vulkan	after	1280	720	9b671f2d6ac1fe32e6e9884ea4776bec71d0b9df78bf79766fde65b6d712972f
 picture	pc	tour	054-IceVolcanoGalaxy-1	vulkan	arrive	1280	720	5c8ee4cc33c12eac75e7d3aa4c204e668acb77fc38794b3eb6b7db9aa6855425
@@ -443,7 +443,7 @@ picture	pc	tour	057-IceVolcanoGalaxy-5	vulkan	after	1280	720	00a66a390fd36102b19
 picture	pc	tour	057-IceVolcanoGalaxy-5	vulkan	arrive	1280	720	608078db0c784ec8c8a3d845769a4af8c70d869c2cfd50d3c657e6574c91dbd9
 picture	pc	tour	058-KoopaBattleVs1Galaxy-1	d3d11	after	1280	720	fa2d24615b3a476b905d8a9b8b9e918519bd43793184776b4709b08ae6793ab0
 picture	pc	tour	058-KoopaBattleVs1Galaxy-1	d3d11	arrive	1280	720	c3b89c485d9d745959e36217ed48b3caee0dbafe25459ace928599fbcbac83c9
-picture	pc	tour	058-KoopaBattleVs1Galaxy-1	d3d12	after	1280	720	fa2d24615b3a476b905d8a9b8b9e918519bd43793184776b4709b08ae6793ab0
+picture	pc	tour	058-KoopaBattleVs1Galaxy-1	d3d12	after	1280	720	645e655ed040dd762b6cd2379566d238689dfdd4e08237c2054e870fb7e74da9
 picture	pc	tour	058-KoopaBattleVs1Galaxy-1	d3d12	arrive	1280	720	56c4d00a547b7de0712cce7a5e77571a806507b9c0b261063f3e4f2991bb88e0
 picture	pc	tour	058-KoopaBattleVs1Galaxy-1	vulkan	after	1280	720	fa2d24615b3a476b905d8a9b8b9e918519bd43793184776b4709b08ae6793ab0
 picture	pc	tour	058-KoopaBattleVs1Galaxy-1	vulkan	arrive	1280	720	102778d9b6a111b41f87c3df7c3489fcd04cb1159942ac34b26595917ab8b5df
@@ -455,7 +455,7 @@ picture	pc	tour	059-KoopaBattleVs2Galaxy-1	vulkan	after	1280	720	58e75cf8cebfcd9
 picture	pc	tour	059-KoopaBattleVs2Galaxy-1	vulkan	arrive	1280	720	6271b8d5b7f0878857783d7ea46ecb5b69a42bed32090353e2b61761bf623ef9
 picture	pc	tour	060-KoopaBattleVs3Galaxy-1	d3d11	after	1280	720	951339c6181c67408cd75a511324919192da7bb43aea56e18adcf3867cd06675
 picture	pc	tour	060-KoopaBattleVs3Galaxy-1	d3d11	arrive	1280	720	6595c6e41b67fb9b539b72d494064df386f9779c02397aa3f923012f5eb86144
-picture	pc	tour	060-KoopaBattleVs3Galaxy-1	d3d12	after	1280	720	d13a4c150ca8782a67efdba2766393fa3deddc25027417a8af75c288352f261a
+picture	pc	tour	060-KoopaBattleVs3Galaxy-1	d3d12	after	1280	720	a55ed7c5a4c7648fa55bfecca6d5f18244412f29757456a9f065adeb0606194a
 picture	pc	tour	060-KoopaBattleVs3Galaxy-1	d3d12	arrive	1280	720	6595c6e41b67fb9b539b72d494064df386f9779c02397aa3f923012f5eb86144
 picture	pc	tour	060-KoopaBattleVs3Galaxy-1	vulkan	after	1280	720	f93be37af03071e9d4c46959e24217a5baa9bd5e76e2b1272b34ecd4226ce5a9
 picture	pc	tour	060-KoopaBattleVs3Galaxy-1	vulkan	arrive	1280	720	8012a0c00e800938b94724af50fbf2734a2b653c1501b97d033185209767e529
@@ -491,7 +491,7 @@ picture	pc	tour	065-OceanPhantomCaveGalaxy-3	vulkan	after	1280	720	7e2028a48807c
 picture	pc	tour	065-OceanPhantomCaveGalaxy-3	vulkan	arrive	1280	720	b2350f6a1f684183f0356c29d7a471f79de44dd34fd169406066a270a5e33f32
 picture	pc	tour	066-OceanPhantomCaveGalaxy-4	d3d11	after	1280	720	d883d4ffdd1821538c3bcce0d093db2a399a18550dbbfa2a9568d3fbfb6a1c39
 picture	pc	tour	066-OceanPhantomCaveGalaxy-4	d3d11	arrive	1280	720	d2e40875cb4380a62a378f2e68d499bcb605b3102ab5bb7ea4c7bda75a72d8b8
-picture	pc	tour	066-OceanPhantomCaveGalaxy-4	d3d12	after	1280	720	d883d4ffdd1821538c3bcce0d093db2a399a18550dbbfa2a9568d3fbfb6a1c39
+picture	pc	tour	066-OceanPhantomCaveGalaxy-4	d3d12	after	1280	720	59c7504dd3f71f01c4877f02038ebd46c4661e9902caf439034d5f9ea08b4dd4
 picture	pc	tour	066-OceanPhantomCaveGalaxy-4	d3d12	arrive	1280	720	d2e40875cb4380a62a378f2e68d499bcb605b3102ab5bb7ea4c7bda75a72d8b8
 picture	pc	tour	066-OceanPhantomCaveGalaxy-4	vulkan	after	1280	720	d54941a6cea77841430c1f0a859ca92a419fd3b2c75804fe3fea42574aa64e3f
 picture	pc	tour	066-OceanPhantomCaveGalaxy-4	vulkan	arrive	1280	720	011abaaffc5ce5429cbface462706d10b73524cc7a8cabda0a173ebbba09b950
@@ -503,7 +503,7 @@ picture	pc	tour	067-OceanPhantomCaveGalaxy-5	vulkan	after	1280	720	f658b39a6c7e9
 picture	pc	tour	067-OceanPhantomCaveGalaxy-5	vulkan	arrive	1280	720	fd86ff576c645282b801864217ef485c97ddd940882e50e0626a73555479b16a
 picture	pc	tour	068-OceanRingGalaxy-1	d3d11	after	1280	720	71be559f988a33a20c4dfee772c41824a659a82f9ed3faf2fcafa186197c1431
 picture	pc	tour	068-OceanRingGalaxy-1	d3d11	arrive	1280	720	5720b95789bbf0df935da8275810b6d31bf26967c8a4521f914efe7cd52c71e2
-picture	pc	tour	068-OceanRingGalaxy-1	d3d12	after	1280	720	e78335802287e53ca458b50aaaae240e9e24aa773c5466db1d5167958a45edf4
+picture	pc	tour	068-OceanRingGalaxy-1	d3d12	after	1280	720	847fd18d1cb144a6d3135e9a6e82000f22f92d108abad1ae96ce7bc374fa5570
 picture	pc	tour	068-OceanRingGalaxy-1	d3d12	arrive	1280	720	4af81802ed3f132dd7f0a712c80e4662843df0f9cb2c06140ed54efe923a843b
 picture	pc	tour	068-OceanRingGalaxy-1	vulkan	after	1280	720	2bab7d333e15e31a63d14a26c09c6225ef7f69aadaa130c23e50d576358d3342
 picture	pc	tour	068-OceanRingGalaxy-1	vulkan	arrive	1280	720	5350cc39c4cd500b11ac2f51911f7ecf7efe888f2427c385b1c297c343cb03af
@@ -533,7 +533,7 @@ picture	pc	tour	072-OceanRingGalaxy-5	vulkan	after	1280	720	bcc81d01787c512f1c4a
 picture	pc	tour	072-OceanRingGalaxy-5	vulkan	arrive	1280	720	668d5947c8cba33569e369dea798b5baf0b0409646e690cd48df7e6c4db4c55e
 picture	pc	tour	073-PhantomGalaxy-1	d3d11	after	1280	720	7e004836180fb17bac5258ef1d656f35536082c9240ee58f9b7b18a1e829dc45
 picture	pc	tour	073-PhantomGalaxy-1	d3d11	arrive	1280	720	7f95d6e51be9eb539187536133c43f7b9dd78d6b33095301489c7972377fcdf2
-picture	pc	tour	073-PhantomGalaxy-1	d3d12	after	1280	720	7e004836180fb17bac5258ef1d656f35536082c9240ee58f9b7b18a1e829dc45
+picture	pc	tour	073-PhantomGalaxy-1	d3d12	after	1280	720	6fadf30e96f21a32d53d6ffd27625a696e522824a415050fdd954b161483fcf4
 picture	pc	tour	073-PhantomGalaxy-1	d3d12	arrive	1280	720	803126d2ba5cf4444f5d99c26deecec22512b487d47ab05fc652e192168fd1cd
 picture	pc	tour	073-PhantomGalaxy-1	vulkan	after	1280	720	5aef5ce143d366b1098fa2947d5c48fa691adb065347da749af6fd2693e0fce0
 picture	pc	tour	073-PhantomGalaxy-1	vulkan	arrive	1280	720	1116f4890a223254703afe8ea8b63b06c710ab4f58327e50bf566bb612825ff1
@@ -563,7 +563,7 @@ picture	pc	tour	077-PhantomGalaxy-5	vulkan	after	1280	720	f2318aea5853abe0595b1a
 picture	pc	tour	077-PhantomGalaxy-5	vulkan	arrive	1280	720	9c636b172b5a69ff396e8ee93a05196964ad69a3c9b3638dbad2e9252482e296
 picture	pc	tour	078-ReverseKingdomGalaxy-1	d3d11	after	1280	720	4f2d8dbd59afbd971a42f222b407c97086813907459b19401f03a1e6cd095cbe
 picture	pc	tour	078-ReverseKingdomGalaxy-1	d3d11	arrive	1280	720	289309299185500c96593346f7c678242a9ecaafc02ac4f8cbe09a4b16403f16
-picture	pc	tour	078-ReverseKingdomGalaxy-1	d3d12	after	1280	720	429edd36a73bd0d075fd976ea60ce2ceb36729e98723d7ae33c0bbf345e4dc6e
+picture	pc	tour	078-ReverseKingdomGalaxy-1	d3d12	after	1280	720	4aaa5c20ffc9fda8a1b201d43a11280ceabd48b52b0c281f2d78980014edb83c
 picture	pc	tour	078-ReverseKingdomGalaxy-1	d3d12	arrive	1280	720	7a6572a7cdaec07ffd282e112e0c45d86ead60602073a9a20dff12e02de3eeed
 picture	pc	tour	078-ReverseKingdomGalaxy-1	vulkan	after	1280	720	724229de9d8be0ad7e47784e2bb036f5fa8816bade091517db3376821a6b6f72
 picture	pc	tour	078-ReverseKingdomGalaxy-1	vulkan	arrive	1280	720	37e1f05a65a82179dadef0c207f89eb63c2a3f23017c526b9a15c3790831754b
@@ -605,7 +605,7 @@ picture	pc	tour	084-SandClockGalaxy-3	vulkan	after	1280	720	3e216c10a74d5dcbc48f
 picture	pc	tour	084-SandClockGalaxy-3	vulkan	arrive	1280	720	f4f5ae33717f61b36fab53787a671d21f324493b7323446cdf51affc245826c8
 picture	pc	tour	085-SandClockGalaxy-1	d3d11	after	1280	720	f866ca1a0344eb4549f15da1034959fa30b3de0fd0779a0346f1c940bc6f516a
 picture	pc	tour	085-SandClockGalaxy-1	d3d11	arrive	1280	720	4dc4dd3dd899065a49c454cdd025329fd2b826db8390502b5f2fc9ff6f79550a
-picture	pc	tour	085-SandClockGalaxy-1	d3d12	after	1280	720	f866ca1a0344eb4549f15da1034959fa30b3de0fd0779a0346f1c940bc6f516a
+picture	pc	tour	085-SandClockGalaxy-1	d3d12	after	1280	720	c88499b19006ca15d373e2b82c524358112c1c26772bb6a4cd3690d839edc298
 picture	pc	tour	085-SandClockGalaxy-1	d3d12	arrive	1280	720	ac7e6bc7264627e79046db1c684a8fb621673ec2f257d4b0ded2f4f1fd282c04
 picture	pc	tour	085-SandClockGalaxy-1	vulkan	after	1280	720	e6df80ef0cb25597ad7a6686d6d6dff6f1b70c94e8abf431eb456324a9462d4c
 picture	pc	tour	085-SandClockGalaxy-1	vulkan	arrive	1280	720	47a0d535e59021b79593da1373a2ae51760ebcf1ced95252da7521b3817600d0
@@ -635,7 +635,7 @@ picture	pc	tour	089-SnowCapsuleGalaxy-1	vulkan	after	1280	720	b1a84157a675f59a87
 picture	pc	tour	089-SnowCapsuleGalaxy-1	vulkan	arrive	1280	720	1ab528e461c2f9afee47758cfb9e32578007456b52fe420b678f759dd1b41bf3
 picture	pc	tour	090-StarDustGalaxy-1	d3d11	after	1280	720	d92123bdded6aa9bab0bb47ee7376f971001a5fc2cd990c11b70c1d5d65468cf
 picture	pc	tour	090-StarDustGalaxy-1	d3d11	arrive	1280	720	1208ccb072c31ecad23a6deb51bdcb45e115ae5f65f3873d95faa0c6b8d42b6b
-picture	pc	tour	090-StarDustGalaxy-1	d3d12	after	1280	720	088488b922c526214d47b922d3472f5e2c677583012e80f3a5033ad156a592e2
+picture	pc	tour	090-StarDustGalaxy-1	d3d12	after	1280	720	bd681eea9efb0597d75c02f688f88a9da337386cf41a8ce23d5155b1fe4b1225
 picture	pc	tour	090-StarDustGalaxy-1	d3d12	arrive	1280	720	8f0affc76c9a6ad51a1bf76ba5cfe9795b1007798d1a5b41895824b9ca2e757b
 picture	pc	tour	090-StarDustGalaxy-1	vulkan	after	1280	720	31a316ee3fe304345eb5def2dac0b2de7a205ed11ca1646a159befb1663c2436
 picture	pc	tour	090-StarDustGalaxy-1	vulkan	arrive	1280	720	98be63cd56496affc77c59209bb8d0d42174ac088f20f5eb352b48e4e845ebe8
@@ -665,7 +665,7 @@ picture	pc	tour	094-StarDustGalaxy-5	vulkan	after	1280	720	a35e7d426539e53d419d7
 picture	pc	tour	094-StarDustGalaxy-5	vulkan	arrive	1280	720	ef04032262b2cf8e3d1ee1baa58af1ce992be85354ce31cb21a3d8892c540190
 picture	pc	tour	095-SurfingLv1Galaxy-1	d3d11	after	1280	720	6665b0841683cab4adf622b91350c1b372b391e05240fdf5c7d4162ab4282246
 picture	pc	tour	095-SurfingLv1Galaxy-1	d3d11	arrive	1280	720	415ec4b60df6bf4356a111351d11073a728a45dc1098885112ad50f146d0bd0e
-picture	pc	tour	095-SurfingLv1Galaxy-1	d3d12	after	1280	720	6665b0841683cab4adf622b91350c1b372b391e05240fdf5c7d4162ab4282246
+picture	pc	tour	095-SurfingLv1Galaxy-1	d3d12	after	1280	720	402dbff34fa732c8bc82fc3079a1af4151044a197296cf471af3301c5886a4e9
 picture	pc	tour	095-SurfingLv1Galaxy-1	d3d12	arrive	1280	720	415ec4b60df6bf4356a111351d11073a728a45dc1098885112ad50f146d0bd0e
 picture	pc	tour	095-SurfingLv1Galaxy-1	vulkan	after	1280	720	cab9f003dba601e8e44c2458ff83d5f9311af2192e6dafb7884f38078695468c
 picture	pc	tour	095-SurfingLv1Galaxy-1	vulkan	arrive	1280	720	50fab8745f4e8d772494f836eb27a9eb5937af7fe19465b25d7158591772d47e
@@ -677,7 +677,7 @@ picture	pc	tour	096-SurfingLv2Galaxy-1	vulkan	after	1280	720	eeb3da7084aa9a03cb3
 picture	pc	tour	096-SurfingLv2Galaxy-1	vulkan	arrive	1280	720	bf5150f0ba9e053e13762ab829cd5cbbaebc469d3ae8fe320cc27508ced2c441
 picture	pc	tour	097-TamakoroExLv1Galaxy-1	d3d11	after	1280	720	87c6fb6d96fc5cfc8f6e5eaecc7892743db81f2f99ba40c8581ccaff0cf7143d
 picture	pc	tour	097-TamakoroExLv1Galaxy-1	d3d11	arrive	1280	720	55f699a219da1e392a4b6c9c37032027e93554b8f12919f57f5687575c150fb1
-picture	pc	tour	097-TamakoroExLv1Galaxy-1	d3d12	after	1280	720	ac353965fb36c840d8802b55563824d0677c29debad2b29d6eddae956967e2d2
+picture	pc	tour	097-TamakoroExLv1Galaxy-1	d3d12	after	1280	720	df3845bc9be3514896609beea082deeaae2e0e51ed9a0abc962b90628c997d90
 picture	pc	tour	097-TamakoroExLv1Galaxy-1	d3d12	arrive	1280	720	55f699a219da1e392a4b6c9c37032027e93554b8f12919f57f5687575c150fb1
 picture	pc	tour	097-TamakoroExLv1Galaxy-1	vulkan	after	1280	720	bb94a962c58f1b36bdc23b9df301a976cbe8f730d45963889294f5f81ae7b033
 picture	pc	tour	097-TamakoroExLv1Galaxy-1	vulkan	arrive	1280	720	f0f24a8bdf31a16202624da15d750dc6414ee2a2fb5f29134e4fcc3d8f47bdba
@@ -695,7 +695,7 @@ picture	pc	tour	099-TearDropGalaxy-1	vulkan	after	1280	720	eb39d296d350f08ed7ab6
 picture	pc	tour	099-TearDropGalaxy-1	vulkan	arrive	1280	720	393ca3ac7bf4fcc78862b4187bb18f6923912e9fc41f5e1e991aaba71fb8badd
 picture	pc	tour	100-TeresaMario2DGalaxy-1	d3d11	after	1280	720	1d41c2efac5545860eeccdb633f686ff65253ae7dbdfcc7903397da06775ec4d
 picture	pc	tour	100-TeresaMario2DGalaxy-1	d3d11	arrive	1280	720	a46c8706fa28394a01b8e6bd7003cbbad3e26c455741c0c59c585d8d41a602e6
-picture	pc	tour	100-TeresaMario2DGalaxy-1	d3d12	after	1280	720	1d41c2efac5545860eeccdb633f686ff65253ae7dbdfcc7903397da06775ec4d
+picture	pc	tour	100-TeresaMario2DGalaxy-1	d3d12	after	1280	720	9b7b037dc833694e282c9255f0bd45eb6657a28030c2b6b2f6da403d70993d5e
 picture	pc	tour	100-TeresaMario2DGalaxy-1	d3d12	arrive	1280	720	a46c8706fa28394a01b8e6bd7003cbbad3e26c455741c0c59c585d8d41a602e6
 picture	pc	tour	100-TeresaMario2DGalaxy-1	vulkan	after	1280	720	1c54bb06b146d9909ecd320a7164decbe196e80d8ed2959d4c1587c2b363fcda
 picture	pc	tour	100-TeresaMario2DGalaxy-1	vulkan	arrive	1280	720	0fbb810fd39ad5c9361ae1832cec9ab4337f189acc018f796fc143b706409660
