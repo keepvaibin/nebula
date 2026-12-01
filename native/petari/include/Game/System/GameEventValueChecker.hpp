@@ -10,6 +10,9 @@ struct GameEventValue {
 class GameEventValueChecker : public BinaryDataChunkBase {
 public:
     GameEventValueChecker();
+    ~GameEventValueChecker();
+    GameEventValueChecker(const GameEventValueChecker&) = delete;
+    GameEventValueChecker& operator=(const GameEventValueChecker&) = delete;
 
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;

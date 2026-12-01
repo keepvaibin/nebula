@@ -39,6 +39,10 @@ GameEventValueChecker::GameEventValueChecker()
     initializeData();
 }
 
+GameEventValueChecker::~GameEventValueChecker() {
+    delete[] mValues;
+}
+
 // A name not in the table (a mod's) reads 0 and keeps nothing.
 u32 GameEventValueChecker::getValue(const char* pName) const {
     const s32 index = findIndex(pName);

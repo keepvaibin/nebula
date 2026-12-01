@@ -16,6 +16,10 @@ public:
     virtual s32 serialize(u8*, u32) const = 0;
     virtual ChunkRead deserialize(const u8*, u32) = 0;
     virtual void initializeData() = 0;
+
+protected:
+    // A chunk is destroyed as itself, never through this.
+    ~BinaryDataChunkBase() = default;
 };
 
 // One chunk in a user file of GameData.bin: its signature, header hash and size (header included), then its data;
@@ -30,6 +34,10 @@ namespace BinaryDataChunk {
 class BinaryDataChunkHolder {
 public:
     BinaryDataChunkHolder();
+    // Its chunk list goes; the chunks are their owners'.
+    ~BinaryDataChunkHolder();
+    BinaryDataChunkHolder(const BinaryDataChunkHolder&) = delete;
+    BinaryDataChunkHolder& operator=(const BinaryDataChunkHolder&) = delete;
 
     void addChunk(BinaryDataChunkBase* pChunk);
     // The file, each chunk made in place; capacity is room for all of it.
