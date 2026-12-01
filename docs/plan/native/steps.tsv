@@ -62,10 +62,10 @@ order	step	package	title	package_needs	card_file	state	commit
 61	R3.1	R3	The cook writes `CBLK` and `CROW`; a load-time check proves them	R2,S0.3	04-NATIVE-LANE-R.md	landed	08bf224fe
 62	R3.2a	R3	The switch and `paths new`: both paths of a group in two runs of one build	R2,S0.3	04-NATIVE-LANE-R.md	landed	13f5be4bc
 63	R3.2b	R3	`FORM`'s kind written at the cook	R2,S0.3	04-NATIVE-LANE-R.md	landed	4ada045a1
-64	R3.2c	R3	The game's sources: floats behind setters that mark a change; getters that read mark nothing	R2,S0.3	04-NATIVE-LANE-R.md	open	
-65	R3.2d	R3	The engine; group "plain unlit"; P-173	R2,S0.3	04-NATIVE-LANE-R.md	open	
-66	R3.3	R3	Group "plain lit"	R2,S0.3	04-NATIVE-LANE-R.md	open	
-67	R3.4	R3	Group "alpha-tested"	R2,S0.3	04-NATIVE-LANE-R.md	open	
+64	R3.2c	R3	The game's sources: floats behind setters that mark a change; getters that read mark nothing	R2,S0.3	04-NATIVE-LANE-R.md	landed	a22daa471
+65	R3.2d	R3	The engine; group "plain unlit"; P-173	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
+66	R3.3	R3	Group "plain lit"	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
+67	R3.4	R3	Group "alpha-tested"	R2,S0.3	04-NATIVE-LANE-R.md	landed	37766651f
 68	R3.5	R3	Group "blended"	R2,S0.3	04-NATIVE-LANE-R.md	open	
 69	R3.6	R3	Group "water and indirect"	R2,S0.3	04-NATIVE-LANE-R.md	open	
 70	R3.7	R3	Group "billboard materials"	R2,S0.3	04-NATIVE-LANE-R.md	open	
