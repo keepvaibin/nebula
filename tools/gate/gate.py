@@ -4413,6 +4413,32 @@ def validate_lane(g, r, tour):
     return lane
 
 
+def scope_plan(args, changed_paths=None):
+    """(the plan of --scope, None), with args.paths_new set, or (None, why it is refused). `changed_paths`: () -> (the changed files,
+    why they cannot be told), by default the tree's against main. A landing's scope comes from `gate.py land` as text (GateChecker): the
+    changed files are read for it too, so that a change of switched code plays paths/* whatever the text names."""
+    changed_paths = changed_paths or (lambda: scope.changed_paths(GIT, TREE, MAIN_REF))
+    if args.scope == "auto":
+        paths, why = changed_paths()
+        if why:
+            return None, why
+        plan = scope.plan_for(paths, scope.read_table())
+    else:
+        groups, full = scope.groups_from_text(args.scope)
+        plan = scope.Plan(groups, full, [], {})
+        paths, why = changed_paths()
+        if why:
+            paths = None
+    args.paths_new = paths_asked(plan.groups, paths)
+    return plan, None
+
+
+def paths_asked(groups, changed):
+    """Whether a run with a scope plays paths/* (R3.2a, the switched steps' new path): the group `paths` named, or a changed file
+    switched code (scope.SWITCHED_CODE). `changed`: the files the change touches, None when they cannot be told (the group alone)."""
+    return "paths" in groups or (changed is not None and scope.touches(changed, scope.SWITCHED_CODE))
+
+
 def paths_groups(args):
     """--paths-groups as the plan line names them ("plain-unlit blended"), or "" for every group."""
     return " ".join(n.strip() for n in (getattr(args, "paths_groups", "") or "").split(",") if n.strip())
@@ -5673,16 +5699,9 @@ def run_main(argv, left):
         if args.mode != "main" or patterns:
             return refuse("--scope goes with --main alone: the checks of the groups a change needs")
         try:
-            if args.scope == "auto":
-                paths, why = scope.changed_paths(GIT, TREE, MAIN_REF)
-                if why:
-                    return refuse(why)
-                plan = scope.plan_for(paths, scope.read_table())
-            else:
-                groups, full = scope.groups_from_text(args.scope)
-                plan = scope.Plan(groups, full, [], {})
-            # The switched steps' new path (R3.2a): a change of switched code, or the group asked for by name.
-            args.paths_new = ("paths" in plan.groups) if args.scope != "auto" else scope.touches(paths, scope.SWITCHED_CODE)
+            plan, why = scope_plan(args)
+            if why:
+                return refuse(why)
             if args.paths_new:
                 print("gate.py: switched code changed: the 12 stops on the three renderers are played again with `paths new` "
                       "(paths/*: each picture equal to the normal tour's of this run, the step hashes equal)", flush=True)
