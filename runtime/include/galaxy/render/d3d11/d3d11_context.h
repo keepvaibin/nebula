@@ -76,8 +76,9 @@ struct Buffer {
     std::uint64_t size = 0u;      // a multiple of 256
     std::uint64_t address = 0u;   // its first byte in the address space (gpu::Address)
     std::array<ComPtr<ID3D11Buffer>, static_cast<std::size_t>(BufferUse::Count)> gpu{};
-    // The video-memory buffer for `use`, made now from the whole copy if there is none (render thread).
-    [[nodiscard]] ID3D11Buffer* bound(BufferUse use);
+    // The video-memory buffer for `use`, made now from the whole copy if there is none (render thread; `late`: counted
+    // as made after the memory's creation).
+    [[nodiscard]] ID3D11Buffer* bound(BufferUse use, bool late = true);
     // A structured view of 16-byte elements from `offset` to the end (render thread; kept until the buffer goes, the
     // oldest dropped past kRowViews).
     [[nodiscard]] ID3D11ShaderResourceView* rows_view(std::uint64_t offset);
@@ -271,6 +272,27 @@ private:
     std::mutex buffers_mutex_;
     std::vector<Buffer*> upload_buffers_;  // every buffer with a system-memory copy
     std::vector<void*> written_pages_;     // upload_written's page list, made once (P-064)
+
+public:
+    // What upload_written did since the last report (R3.12's measure, P-060 and P-064; diagnostics gpu-passes): its
+    // calls, GetWriteWatch calls, pages written, UpdateSubresource1 copies and their bytes, and video-memory buffers made
+    // after the memory's creation (Buffer::bound on the render thread, P-297).
+    struct UploadCounts {
+        std::uint64_t calls = 0u, watch_calls = 0u, pages = 0u, copies = 0u, copy_bytes = 0u, late_buffers = 0u;
+    };
+    [[nodiscard]] UploadCounts take_upload_counts() {
+        std::lock_guard guard(buffers_mutex_);
+        const UploadCounts out = upload_counts_;
+        upload_counts_ = {};
+        return out;
+    }
+    void count_late_buffer() {
+        std::lock_guard guard(buffers_mutex_);
+        ++upload_counts_.late_buffers;
+    }
+
+private:
+    UploadCounts upload_counts_;
     std::array<std::atomic<AddressPage*>, kAddressIds / kAddressPageSize> address_pages_{};
     std::mutex address_mutex_;
     std::vector<std::uint32_t> free_address_ids_;

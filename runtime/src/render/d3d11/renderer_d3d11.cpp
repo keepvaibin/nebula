@@ -53,6 +53,18 @@ bool fsr_frame_generation_compiled() noexcept { return false; }
 
 // Direct3D 11 has no call that removes its device: the next present reports DXGI_ERROR_DEVICE_REMOVED instead of
 // presenting, which goes through the same recovery as a real removal (render_core.cpp restart_device).
+void RendererD3D11::report_upload_counts(std::uint64_t walks) {
+    const d3d11::Context::UploadCounts u = d3d11::Context::get().take_upload_counts();
+    const double w = static_cast<double>(std::max<std::uint64_t>(walks, 1u));
+    std::fprintf(stderr,
+                 "[d3d11-uploads] a walk: upload-calls=%.1f watch-calls=%.1f pages=%.1f copies=%.1f copy-bytes=%.0f "
+                 "late-buffers=%llu
+",
+                 static_cast<double>(u.calls) / w, static_cast<double>(u.watch_calls) / w, static_cast<double>(u.pages) / w,
+                 static_cast<double>(u.copies) / w, static_cast<double>(u.copy_bytes) / w,
+                 static_cast<unsigned long long>(u.late_buffers));
+}
+
 void RendererD3D11::lose_device() {
     loss_asked_ = true;
 }

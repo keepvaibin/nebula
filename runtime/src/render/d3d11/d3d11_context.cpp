@@ -465,7 +465,7 @@ std::shared_ptr<Buffer> Context::create_buffer(std::uint64_t size, const char*, 
         return {};
     }
     // Its copy made from the zeroed system copy, by this thread alone: upload_written reads `gpu` once it is listed.
-    if (use && buffer->bound(*use) == nullptr) {
+    if (use && buffer->bound(*use, false) == nullptr) {
         return {};
     }
     std::lock_guard guard(buffers_mutex_);
@@ -473,9 +473,12 @@ std::shared_ptr<Buffer> Context::create_buffer(std::uint64_t size, const char*, 
     return buffer;
 }
 
-ID3D11Buffer* Buffer::bound(BufferUse use) {
+ID3D11Buffer* Buffer::bound(BufferUse use, bool late) {
     ComPtr<ID3D11Buffer>& made = gpu[static_cast<std::size_t>(use)];
     if (made == nullptr) {
+        if (late) {
+            Context::get().count_late_buffer();
+        }
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = static_cast<UINT>(size);
         desc.Usage = D3D11_USAGE_DEFAULT;
@@ -534,6 +537,7 @@ Buffer::~Buffer() {
 
 void Context::upload_written() {
     std::lock_guard guard(buffers_mutex_);
+    ++upload_counts_.calls;
     std::vector<void*>& pages = written_pages_;
     if (pages.size() < 4096u) {
         pages.resize(4096u);
@@ -552,6 +556,8 @@ void Context::upload_written() {
         DWORD page_bytes = 4096u;
         // Every written page since the last call; read and reset in one call, so a write after it is seen next time.
         while (GetWriteWatch(WRITE_WATCH_FLAG_RESET, buffer->shadow, buffer->size, pages.data(), &count, &page_bytes) == 0u) {
+            ++upload_counts_.watch_calls;
+            upload_counts_.pages += count;
             if (count != 0u) {
                 // Runs of adjacent pages, each one UpdateSubresource1 into every video-memory buffer made.
                 std::size_t i = 0;
@@ -572,6 +578,8 @@ void Context::upload_written() {
                         const D3D11_BOX box{static_cast<UINT>(begin), 0u, 0u, static_cast<UINT>(end), 1u, 1u};
                         immediate_->UpdateSubresource1(buffer->gpu[use].Get(), 0u, &box, buffer->shadow + begin, 0u, 0u,
                                                        D3D11_COPY_NO_OVERWRITE);
+                        ++upload_counts_.copies;
+                        upload_counts_.copy_bytes += end - begin;
                     }
                     i = j;
                 }

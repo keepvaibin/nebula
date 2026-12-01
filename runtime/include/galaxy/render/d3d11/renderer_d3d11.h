@@ -171,6 +171,8 @@ public:
     }
     // GPU time by pass (render_api.h GpuPassTime): any thread.
     void set_gpu_timing(bool on) noexcept { gpu_timing_wanted_.store(on, std::memory_order_relaxed); }
+    // The upload counts since the last report, a walk's share of each (RenderCore::report_draw_counts; R3.12).
+    void report_upload_counts(std::uint64_t walks);
     [[nodiscard]] bool gpu_timing_on() const noexcept { return gpu_timing_wanted_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::size_t gpu_pass_times(GpuPassTime* out, std::size_t capacity) const noexcept;
     void scene_jitter_info(unsigned& index, unsigned& phases) const noexcept {

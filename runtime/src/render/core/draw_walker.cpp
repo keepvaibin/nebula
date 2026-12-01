@@ -1728,6 +1728,9 @@ void RenderCore::report_draw_counts() {
                  static_cast<double>(material_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
                  static_cast<double>(material_ring_blocks_ - reported_ring_blocks_) / w,
                  static_cast<unsigned long long>(instance_blocks_.writes() - reported_instance_writes_), material_instances_.count());
+    if constexpr (requires { renderer_.report_upload_counts(c.walks); }) {
+        renderer_.report_upload_counts(c.walks);  // Direct3D 11's uploads (R3.12)
+    }
     draw_counts_ = DrawCounts{};
     material_list_bytes_ = 0u;
     material_lists_ = 0u;
