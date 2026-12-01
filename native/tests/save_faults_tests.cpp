@@ -6,7 +6,12 @@
 #include "Game/System/GameEventValueChecker.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/ResourceHolderManager.hpp"
+#include "Game/Screen/ReplaceTagProcessor.hpp"
+#include "Game/System/NebulaDataTables.hpp"
 #include "Game/Util/HashUtil.hpp"
+#include "Game/Util/MessageUtil.hpp"
+#include "Game/Util/Table.hpp"
+#include "Game/Util/TextRunBuffer.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -25,26 +30,49 @@ void* operator new[](size_t size, NebulaArena*, int) {
     return ::operator new[](size);
 }
 
-// StringUtil.cpp's compares and MemoryUtil.cpp's clear, as they are there.
+void* NebulaArena::alloc(u32 size, int, NebulaArena*) {
+    return ::operator new[](size);
+}
+
+// StringUtil.cpp is linked; the game functions it calls that no test here reaches.
+namespace ReplaceTagProcessor {
+    void ReplaceNumbers(TextRunBuffer*, const TextRuns&, const s32*, u32) {
+        NEBULA_PANIC("the test reached the message system (ReplaceNumbers), which it leaves out");
+    }
+}  // namespace ReplaceTagProcessor
+
 namespace MR {
-    bool isEqualString(const char* pStr1, const char* pStr2) {
-        if (pStr1 == nullptr || pStr2 == nullptr) {
-            return pStr1 == pStr2;
-        }
-        return strcmp(pStr1, pStr2) == 0;
+    TextRuns getGameMessageDirect(const char*) {
+        return TextRuns::none();
     }
 
-    bool isEqualStringCase(const char* pStr1, const char* pStr2) {
-        if (pStr1 == nullptr || pStr2 == nullptr) {
-            return pStr1 == pStr2;
-        }
-        return ::nebula_stricmp(pStr1, pStr2) == 0;
+    u32 getRaceBestTime(int) {
+        return 0;
     }
 
-    void zeroMemory(void* pDst, u32 size) {
-        memset(pDst, 0, size);
+    u32 getRaceCurrentTime() {
+        return 0;
     }
 }  // namespace MR
+
+// GameEventFlagTable.cpp's open conditions read the galaxy table, which no test here reaches.
+Table::Table() {
+}
+
+Table::~Table() {
+}
+
+bool Table::attach(const void*) {
+    NEBULA_PANIC("the test reached the galaxy table, which it leaves out");
+}
+
+s32 Table::searchItemInfo(const char*) const {
+    NEBULA_PANIC("the test reached the galaxy table, which it leaves out");
+}
+
+const void* NebulaDataTables::getGalaxyInfoTable() {
+    return nullptr;
+}
 
 // The module's log: the last line kept, for what a refusal says.
 static char sLastLog[512];
