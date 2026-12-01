@@ -1,13 +1,12 @@
 # Nebula native plan: status
 
-Written 2026-11-30 19:29. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 20:19. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 67 of 172 (39%).
+Steps landed: 68 of 172 (40%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
-- R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
 - G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
@@ -23,7 +22,7 @@ In work now:
 | G6 | 8 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
-| R3 | 1 | 15 |
+| R3 | 2 | 15 |
 | R4 | 0 | 10 |
 | R4v | 0 | 2 |
 | R5 | 0 | 8 |
@@ -44,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 20:19 | R3.2a | The switch and `paths both`: both paths of a group in one run | 13f5be4bc | db7e618c2 |
 | 2026-11-30 19:29 | R-010 |  | 1be4a486a | 67ca8b0a0 |
 | 2026-11-30 18:35 | G6.8 | The audio device (P-037, P-071, P-072, P-286) | 2479a5c59 | ffe1c5922 |
 | 2026-11-30 16:18 | G6.6 | Movie sound rate and volume (P-271, P-219's movie half) | ee3ae8e4e | cd3aafb8d |
@@ -53,7 +53,6 @@ In work now:
 | 2026-11-30 05:07 | G6.4 | Checked sound data and handles (P-224, P-227, P-228) | 2757921f8 | be8987071 |
 | 2026-11-30 02:33 | G6.3 | Sound lookups by map (P-223) | 2b387a2eb | fd3609b82 |
 | 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
-| 2026-11-29 23:44 | G7.4 | Landing 4: code points through the font (P-187) | 71ed2fd37 | 3c780a807 |
 
 ## Repairs
 
