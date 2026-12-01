@@ -54,8 +54,8 @@ are never a tool fault. Report `NOT MENDED M-00N` with that line and stop.
   default). `build_apk.ps1` signs with the owner's release key unless it is given `''`: a test passes `''`.
 - Before a build or a game run of your own, see that `D:/NebulaWork/plan/gate.lock` (a folder) does not exist; while
   it does, wait. Only that lock counts: a row `running` in `landing-queue.tsv` with the lock free is a landing that
-  waits for GitHub. A self-test of a tool on your own tree is no game run: start it after
-  `python -X utf8 -I tools/gate/measure_wait.py`, which waits while a speed measure runs.
+  waits for GitHub. A self-test of a tool on your own tree is no game run: start it as `NEBULA_SELF_TEST=1 python -X utf8 -I
+  tools/gate/tests/guarded.py <the test> --work <a folder>`, which first waits while a speed measure runs.
 - A proof that needs the whole machine (a load on every processor, runs whose time is the result) runs through the gate
   (a plant run, `gate.py --main --only ...`, section 7), which takes `gate.lock` itself and waits for it, or through a
   tool's own lock option (`measure.py --gate-lock`). You never take `gate.lock`, `tablet.lock`, `measure.lock` or any

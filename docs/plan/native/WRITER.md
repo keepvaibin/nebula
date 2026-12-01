@@ -44,7 +44,9 @@ landing, that is the lander's, not yours.
    - `## Pictures declared`: each picture this step changes, as its line in `PICTURES-CHANGE.txt`; or `none`.
    - `## Expected test effects`: what the landing should show (tests added, a speed figure that may move and why); or `none`.
    - `## Hard if`: what failure would mean your change is wrong (the lander treats anything else it cannot explain as hard too).
-   `PLAN handoff <ID>` again must say `the sheet is complete`. Log line `written`.
+   `PLAN handoff <ID>` again must say `the sheet is complete`. Then, for the step you started (a stacked one needs none),
+   `PLAN handin <ID>`: the step is the lander's from now on and your folder is yours (a refusal names what is missing). Log
+   line `written`.
 7. `PLAN stack`. `STACKED: <next>`: the folder is on `native/<next>`, on top of your step: go to point 2 with it.
    `STACK END`: the package is written; go to section 3.
    When the next step in plan order is a measuring step (its card says "This is a measuring step"), `stack` prints `FILL:` and
@@ -65,6 +67,8 @@ Your last message, at most 20 lines: each step written with its branch, its comm
 clean, on the last step's branch. Do not land, do not push, do not start a helper.
 
 ## 4. Never
+
+A step that does not need the one you handed in: `PLAN next` gives it and `PLAN start` makes it from main.
 
 Never run `PLAN land`, `PLAN ahead` or `git push` (the push `icarus_writer.py` makes to the second PC is its own); never touch tags, stashes, `refs/keep`, or the branches `mods/*`, `link/*`,
 `app/*`, `ray-tracing`, `f-rt-*`; never commit with an attribution line (`Co-Authored-By`, `Claude-Session`) or skip a hook;

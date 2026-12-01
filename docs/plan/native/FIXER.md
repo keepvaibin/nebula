@@ -23,6 +23,10 @@ Only these, in this order, and code by line ranges and grep, never a whole large
 
 ## 2. Fix
 
+When the writer's folder is on another branch (the step was handed in), do not run `PLAN start`: make a work folder of your
+own on `native/<ID>` (`git worktree add`), put it on main (`git rebase origin/main`), fix and prove it there, and end with
+`PLAN handin <ID>`: the step is started and handed in again.
+
 1. `PLAN start <ID>`: the step is taken up again from its blocked state, its commits on main's tip. When it says they
    `do not apply` (the report says so too), give the one command it prints in the work folder, resolve each conflict (what
    is on main stands; the step's change is made again on top of it), `git add`, `git rebase --continue`, then `PLAN start

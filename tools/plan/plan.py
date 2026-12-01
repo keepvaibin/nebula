@@ -1,7 +1,8 @@
 """plan.py: the step tool of the native plan (package T13). The coding agent reads, codes and proves; this says what is next.
 
     python -X utf8 -I tools/plan/plan.py next | status | page | card ID | rows [ID] | start ID | land ID [--github-again] | blocked ID "WHY"
-                                         | ahead | stack [--list] | wait ID [--minutes N] [--log FILE] | handoff ID | hard ID "LINE"
+                                         | ahead | stack [--list] | wait ID [--minutes N] [--log FILE] | handoff ID | handin ID
+                                         | hard ID "LINE"
                                          | batch ID [ID ...]
                                          | owed ID "TEXT" | commands | note "TEXT" | note --clear
                                          | claim PACKAGE [--take-stale] | tool "TEXT" | toolfault --last --could-not "TEXT"
@@ -52,7 +53,7 @@ start    One work folder for each agent, kept: agent 1 works in `D:/NebulaWork/M
          `Nebula-native-2`, agent 3 in `Nebula-native-3`. `start` makes the folder the first time (git worktree add) and uses it every later time, so the
          build beside it is kept and only changed files are compiled again. It refuses, with one line saying what to do,
          when the folder has uncommitted changes or when the agent has something in work (a step or a repair that is
-         `started`: one thing at a time); then it fetches, makes the branch `native/<id>` from `origin/main` in that
+         `started` and not handed in: one thing in writing at a time); then it fetches, makes the branch `native/<id>` from `origin/main` in that
          folder, sets the step `started` and claims its package for the agent. Also refuses a step whose needs are not
          landed, a package another agent holds, for agent 2 a package that is not on its list, and for agent 3 a package it has not
          claimed. Agent 3's folder may have been made by hand: when it is on the branch `native/<id>` already, `start` takes it as it
@@ -90,8 +91,19 @@ batch    `batch ID [ID ...]`: written steps of either agent land with ONE call o
          step-checks.tsv's extra checks, the section's full check when landing them one by one would have had one. A batch that
          fails is halved: what passes lands, the failed one is named, a step that needs it is held. Each landed step is recorded with
          its own code commit. Given again while it plays it joins; `wait ID` waits for it; `land`, `start`, `blocked` of its steps
-         are refused meanwhile. Exit codes as `land`'s.
-blocked  Refuses while the agent's work folder has uncommitted changes (commit the unfinished work first); pushes the
+         are refused meanwhile. Exit codes as `land`'s. A step the gate has refused and that has not landed since never shares a
+         batch (mend M-053): named with others, it and what stands on it are set aside with a line and the ready ones are queued
+         (when none is ready, the first refused one is queued alone); the exit code is then 1 at best.
+handin   `handin ID`: the writer gives a written step away, and its next step is its own to start (mend M-053). From then on the
+         step is not in the agent's way: `next` and `start` give the next step whose needs are landed (from main; a step that
+         needs this one is written on it with `stack`), and `land ID` lands it from its branch as a batch of one, whatever the
+         work folder holds. Refused unless the step is started, its hand-off sheet is complete, the work folder on `native/<ID>`
+         has no uncommitted change and nothing that `land` checks before it queues refuses it. A step in a batch the gate has
+         counts the same. After `hard` the fixer, in a folder of its own on `native/<ID>`, commits its fix and runs `handin`:
+         the step is started and handed in again (refused while the branch still ends at the refused commit, while a step it
+         needs is not landed, or while its pair is in work).
+blocked  Refuses while the agent's work folder has uncommitted changes (commit the unfinished work first; for a step handed in
+         only a work folder that is on its branch counts); pushes the
          branch to origin so nothing is lost; sets `blocked`; writes the reason and the failure's first line into
          BLOCKED.md. The folder is free for the next `start`; `next` skips to independent work. For a repair it sets
          `set-aside` and writes the same into BLOCKED.md under "repairs".
@@ -1241,8 +1253,11 @@ def status_text(tree, work_root=WORK_ROOT, at=None, live=None, agent="1", queue_
     working = [r for r in repairs if r["state"] == "started"]
     out.append("## In work (%d, one thing for each agent)" % (len(by["started"]) + len(working)))
     out.append("")
-    out += ["- %s %s: agent %s, branch native/%s in %s" % (s["step"], s["title"], s["agent"] or "1", s["step"],
-                                                          work_folder(work_root, s["agent"] or "1").as_posix()) for s in by["started"]]
+    handed = {k: r for k, r in lv.read_handed(live_dir(live)).items() if r["state"] == lv.HANDED}
+    out += ["- %s %s: agent %s, branch native/%s in %s%s" % (
+        s["step"], s["title"], s["agent"] or "1", s["step"], work_folder(work_root, s["agent"] or "1").as_posix(),
+        (", handed in at %s: with the lander, not in the agent's way" % handed[s["step"]]["tip"][:9]) if s["step"] in handed else "")
+        for s in by["started"]]
     out += ["- %s repair of %s: agent %s, branch native/repair-%s in %s" % (
         r["id"], lv.repair_what(r), (state.get(r["id"]) or {}).get("agent", "1"), r["id"][2:],
         work_folder(work_root, (state.get(r["id"]) or {}).get("agent", "1")).as_posix()) for r in working]
@@ -1728,11 +1743,26 @@ def agent_flag(agent):
     return " --agent %s" % agent if agent != "1" else ""
 
 
+def handed_in(a, steps):
+    """{step: its row} of the steps handed in (plan.py handin) that are still started: they wait to land, or land."""
+    rows = lv.read_handed(live_dir(a.live))
+    return {k: r for k, r in rows.items() if r["state"] == lv.HANDED and (find(steps, k) or {}).get("state") == "started"}
+
+
+def given_away(a, steps):
+    """The ids of the started steps that are no longer being written: handed in, or in the batch the gate has now."""
+    out = set(handed_in(a, steps))
+    out |= {r["step"] for r in batch_active(a.live, getattr(a, "queue_file", None))}
+    return out
+
+
 def in_work(a, steps):
-    """What the agent has in work: [("step", row) or ("repair", row)], the steps and repairs that are `started` by it. One
-    thing at a time: `start` gives nothing new while this is not empty."""
+    """What the agent has in work, that is in writing: [("step", row) or ("repair", row)], the steps and repairs that are
+    `started` by it, but not a step it has given away (given_away: handed in, or in the gate's batch). One thing at a time:
+    `start` gives nothing new while this is not empty."""
     agent = agent_of(a)
-    out = [("step", s) for s in steps if s["state"] == "started" and (s["agent"] or "1") == agent]
+    away = given_away(a, steps)
+    out = [("step", s) for s in steps if s["state"] == "started" and (s["agent"] or "1") == agent and s["step"] not in away]
     state = lv.read_state(live_dir(a.live))
     out += [("repair", r) for r in lv.read_repairs(live_dir(a.live))
             if r["state"] == "started" and ((state.get(r["id"]) or {}).get("agent") or "1") == agent]
@@ -1743,8 +1773,9 @@ def in_work_line(a, work):
     kind, first = work[0]
     ident = first["step"] if kind == "step" else first["id"]
     flag = agent_flag(agent_of(a))
-    return "you have %s in work. Land it (plan.py land %s%s) or block it (plan.py blocked %s \"<why>\"%s) first." % (
-        ident, ident, flag, ident, flag)
+    return "you have %s in work. Land it (plan.py land %s%s) or block it (plan.py blocked %s \"<why>\"%s) first.%s" % (
+        ident, ident, flag, ident, flag,
+        (" Or, when it is written, hand it in (plan.py handin %s%s) and start the next." % (ident, flag)) if kind == "step" else "")
 
 
 # ---- a landing in the gate's hands ---------------------------------------------------------------------------------
@@ -2320,6 +2351,16 @@ def cmd_stack(a):
             entry["step"], entry["after"], entry["step"], agent_flag(agent)))
         return 1
     work = in_work(a, steps)
+    if not work:
+        # The step it stands on may be handed in: the one the stack begins after, else the one the work folder is on.
+        mine = {k for k, r in handed_in(a, steps).items() if r["agent"] == agent}
+        on_now = head_branch(work_folder(a.work_root, agent)) if (work_folder(a.work_root, agent) / ".git").exists() else ""
+        base_id = rows[0]["after"] if rows and rows[0]["after"] in mine else next((k for k in mine if on_now == "native/" + k), None)
+        if base_id:
+            work = [("step", find(steps, base_id))]
+        elif rows and on_now == "native/" + rows[-1]["step"] and (find(steps, rows[0]["after"]) or {}).get("state") == "landed":
+            # The step under the stack has landed while its writer wrote on: the stack goes on from its first row.
+            work, rows = [("step", find(steps, rows[0]["step"]))], rows[1:]
     if len(work) != 1 or work[0][0] != "step":
         say("plan.py: stack writes the steps after the one in work, and %s. Start the section's first step (plan.py start <ID>%s), "
             "commit its work, then run stack." % ("nothing is in work" if not work else "a repair is in work", agent_flag(agent)))
@@ -2430,6 +2471,85 @@ def handoff_problems(live, step_id):
         elif not parts[h]:
             out.append("nothing is written under '## %s' in %s" % (h, path.as_posix()))
     return out
+
+
+def cmd_handin(a):
+    """`handin <ID>`: the writer gives a written step to the lander (mend M-053): the step stays started, is no longer in the
+    agent's work, and lands from its branch. For a step blocked `hard: `, its fixer's way back: started and handed in."""
+    if mend_blocks(a, a.id):
+        return 1
+    fetch_main_landed(a)
+    steps = read_steps(a.tree, a.live)
+    s = find(steps, a.id)
+    if s is None:
+        say("plan.py: no step %s" % a.id)
+        return 1
+    if say_in_batch(a, a.id):
+        return 1
+    fixed = is_hard(s)
+    if s["state"] != "started" and not fixed:
+        say("plan.py: step %s is %s; handin is for a started step, or one blocked `%s...` after its fix" % (
+            a.id, s["state"], HARD_PREFIX))
+        return 1
+    live = live_dir(a.live)
+    claims = lv.read_claims(live)
+    held = lv.read_handed(live).get(a.id)
+    if fixed:
+        claim = lv.claim_of(claims, s["package"])
+        owner = (held or {}).get("agent") or (claim or {}).get("agent") or s["agent"] or "1"
+        waiting = unmet(s, steps)
+        if waiting:
+            say("plan.py: step %s needs first: %s" % (a.id, ", ".join("%s (%s)" % w for w in waiting)))
+            return 1
+        why = pair_conflict(s, steps)
+        if why:
+            say("plan.py: step %s waits: %s" % (a.id, why))
+            return 1
+    else:
+        owner = s["agent"] or "1"
+        if owner != agent_of(a):
+            say("plan.py: step %s was started by agent %s, not agent %s" % (a.id, owner, agent_of(a)))
+            return 1
+    rec = active_landing(a.live, owner, getattr(a, "queue_file", None))
+    if rec and rec["step"] == a.id:
+        say("plan.py: " + landing_running_line(rec, owner))
+        return 1
+    if HANDOFF_REQUIRED:
+        bad = handoff_problems(a.live, a.id)
+        if bad:
+            say("plan.py: step %s has no complete hand-off sheet, which its lander and its fixer read (docs/plan/native/WRITER.md):" % a.id)
+            for b in bad:
+                say("  " + b)
+            return 1
+    branch = "native/" + a.id
+    folder = branch_folders(a.tree).get(branch)
+    if folder is None or not folder.is_dir():
+        say("plan.py: no work folder is on %s: hand the step in from the folder it was written in, on that branch" % branch)
+        return 1
+    if folder_changes(folder):
+        say("plan.py: " + dirty_line(folder, "handin"))
+        return 1
+    tip = commit_of(folder, "refs/heads/" + branch)
+    if held and held["state"] == lv.REFUSED and held["tip"] == tip:
+        say("plan.py: native/%s still ends at %s, the commit that was refused: commit the fix first" % (a.id, tip[:9]))
+        return 1
+    groups = prechecks(a, s, folder, branch, first_only=False)
+    if groups:
+        say("plan.py: step %s is not handed in: what `land` checks before it queues refuses it:" % a.id)
+        for g in groups:
+            for line in g:
+                say(line)
+        return 1
+    if fixed:
+        set_state(a.tree, a.id, "started", agent=owner, live=a.live)
+        lv.put_claim(live, s["package"], owner, branch)
+    lv.put_handed(live, a.id, owner, tip)
+    refresh_page(a)
+    say("handed in %s: native/%s at %s, for the lander (plan.py land %s%s lands it from its branch)." % (
+        a.id, a.id, tip[:9], a.id, agent_flag(owner)))
+    say("Your work folder is yours: `plan.py next%s` gives your next step; a step that needs %s is written on it with `plan.py "
+        "stack%s`." % (agent_flag(owner), a.id, agent_flag(owner)))
+    return 0
 
 
 def cmd_handoff(a):
@@ -2711,8 +2831,11 @@ def cmd_next(a):
     running = say_landing_running(a)
     if running:
         say_ahead_in_next(a, steps, running)
+    away = [s["step"] for s in steps if s["step"] in given_away(a, steps) and (s["agent"] or "1") == agent]
     say_stale(a, claims, stale)
     work = in_work(a, steps)
+    if away and work:
+        say("HANDED IN: %s (with the lander)" % ", ".join(away))
     if work and agent == "1" and all(k == "step" for k, _ in work):
         repair = github_repair_open(a)
         if repair:                                   # a red job of GitHub on a landed commit comes before the step in work
@@ -2790,6 +2913,8 @@ def cmd_next(a):
         return 1
     if held(choice.step["step"]):
         return 0
+    if away:
+        choice.notes.append("%s %s handed in and with the lander: not in your way" % (", ".join(away), "is" if len(away) == 1 else "are"))
     print_step(a, steps, choice.step, choice.notes, choice.blocked_before)
     say_after(a, steps, choice.step)
     return 0
@@ -3036,6 +3161,7 @@ def cmd_start(a):
     if why:
         say("plan.py: " + why)
         return 1
+    lv.drop_handed(live_dir(a.live), a.id)
     set_state(a.tree, a.id, "started", agent=agent, live=a.live)
     lv.put_claim(live_dir(a.live), s["package"], agent, branch)
     refresh_page(a)
@@ -3394,6 +3520,7 @@ def found_on_main(a, steps, s):
     lv.set_state_entry(live_dir(a.live), a.id, "landed", agent)
     lv.add_landing(live_dir(a.live), a.id, code_commit, 0, agent)
     lv.drop_record(live_dir(a.live), agent, a.id)
+    lv.drop_handed(live_dir(a.live), a.id)
     settle_claim(a, steps, s, agent, renew=False)
     refresh_page(a)
     say("LANDED (found on main): %s as %s. The gate finished without this tool; what follows a pass is done now." % (a.id, code_commit))
@@ -3433,6 +3560,12 @@ def land_item(a):
         return 1
     if s["state"] == "landed" and a.id in MAIN_LANDED:
         return found_on_main(a, steps, s)
+    if a.id in handed_in(a, steps):
+        # Its writer has gone on in the work folder: it lands from its branch, which is only read (a landing that was cut is joined).
+        if batch_row(a, a.id) is None:
+            say("%s was handed in: it lands from its branch native/%s as a batch of one; no work folder is touched." % (a.id, a.id))
+        a.ids = [a.id]
+        return cmd_batch(a)
     if say_in_batch(a, a.id):
         return 1
     if s["state"] != "started":
@@ -3649,6 +3782,7 @@ def finish_landing(a, s, code_commit, verdict, seconds, summary, section=None, w
     # A landing that ends while the work folder is on a step written ahead writes no file of the working tree (steps.tsv there is
     # that step's own); what is landed is read from origin/main, and the live folder has the rest.
     set_state(a.tree, a.id, "landed", code_commit, live=a.live, write_file=write_file)
+    lv.drop_handed(live_dir(a.live), a.id)
     lv.add_landing(live_dir(a.live), a.id, code_commit, seconds, agent, main=verdict.commit or "-", figures=figures_line(verdict))
     section_after_pass(a, section, verdict.lines)
     settle_claim(a, read_steps(a.tree, a.live), s, agent, renew=renew)
@@ -4362,6 +4496,31 @@ def join_batch(a, rows):
     return code
 
 
+def set_aside_refused(a, steps, members):
+    """(the members that make this batch, [(id, why)] set aside). A step the gate has refused and that has not landed since (the
+    failure store holds it) never shares a batch: it and every member that stands on it are set aside. The ready ones go; when
+    none is ready, the first refused one goes alone."""
+    if len(members) < 2:
+        return members, []
+    store = failures.Store(a.failures)
+    refused = [s["step"] for s in members if store.count("native/" + s["step"]) > 0]
+    if not refused:
+        return members, []
+    order, before = batch_order(a, steps, members)
+    order = order or [s["step"] for s in members]
+    aside = {k: "refused by the gate and not landed since: it lands alone (plan.py batch %s)" % k for k in refused}
+    for k in order:
+        under = [j for j in before.get(k, []) if j in aside]
+        if under and k not in aside:
+            aside[k] = "it stands on %s, which is set aside" % ", ".join(under)
+    ready = [s for s in members if s["step"] not in aside]
+    if not ready:
+        first = next(k for k in order if k in refused)
+        del aside[first]
+        ready = [s for s in members if s["step"] == first]
+    return ready, [(k, aside[k]) for k in order if k in aside]
+
+
 def cmd_batch(a):
     """`batch <ID> [<ID> ...]`: the written steps named land with one call of the gate, each from its branch (the section above)."""
     ids = list(a.ids)
@@ -4395,6 +4554,9 @@ def cmd_batch(a):
     if not ids:
         return 0
     members = [find(steps, i) for i in ids]
+    members, aside = set_aside_refused(a, steps, members)
+    for k, why in aside:
+        say("SET ASIDE %s: %s" % (k, why))
     for s in members:
         a.agent = int(step_agent(a, s, claims))
         if mend_blocks(a, s["step"]):
@@ -4450,6 +4612,10 @@ def cmd_batch(a):
     finally:
         lv.drop_batch(live_dir(a.live))
     settle_github(a)
+    if aside:
+        say("Set aside from this batch: %s. A refused step goes to its fixer (plan.py hard <ID> \"<line>\") and lands alone." %
+            ", ".join(k for k, _ in aside))
+        code = code or 1
     return code
 
 
@@ -4486,14 +4652,25 @@ def cmd_blocked(a):
     if say_in_batch(a, a.id):
         return 1
     branch = "native/" + a.id
+    owner = s["agent"] or "1"
     if s["state"] == "started":                      # in work: its folder is left clean and its branch goes to origin
-        why = park_branch(a, work_folder(a.work_root, s["agent"] or "1"), branch)
+        folder = work_folder(a.work_root, owner)
+        if a.id in handed_in(a, steps):
+            # Its writer has gone on: only a folder that is on this step's branch holds its work (none: the branch is pushed as it is).
+            folder = branch_folders(a.tree).get(branch) or pathlib.Path(a.work_root) / ("no-folder-on-" + a.id)
+        why = park_branch(a, folder, branch)
         if why:
             say("plan.py: " + why)
             return 1
     first = failures.Store(a.failures).last_line(branch) or "(no failure recorded)"
     reason = " ".join(a.why.split())
     set_state(a.tree, a.id, "blocked", agent=agent_of(a), reason=reason, live=a.live)
+    if reason.startswith(HARD_PREFIX):
+        # With its fixer: the commit that was refused is kept, and handin takes a newer one back (the owner: the package's claim).
+        claim = lv.claim_of(lv.read_claims(live_dir(a.live)), s["package"])
+        lv.put_handed(live_dir(a.live), a.id, (claim or {}).get("agent") or owner, commit_of(a.tree, "refs/heads/" + branch), lv.REFUSED)
+    else:
+        lv.drop_handed(live_dir(a.live), a.id)
     append_under(blocked_path(a.live), "steps", "- %s %s: %s | first failure line: %s" % (
         datetime.date.today().isoformat(), a.id, reason, first))
     refresh_page(a)
@@ -5264,6 +5441,10 @@ def parser():
     wt.add_argument("--minutes", type=float, default=WAIT_MAX, help="0 to %d (default %d)" % (WAIT_MAX, WAIT_MAX))
     wt.add_argument("--log", help="the land command's output file: its last line is shown")
     wt.set_defaults(fn=cmd_wait)
+    hi = sub.add_parser("handin", parents=[who], help="the writer (or the fixer) gives a written step to the lander; the next step "
+                        "may then be started")
+    hi.add_argument("id")
+    hi.set_defaults(fn=cmd_handin)
     ho = sub.add_parser("handoff", help="the path of a step's hand-off sheet (made with its headings) and what it lacks")
     ho.add_argument("id")
     ho.set_defaults(fn=cmd_handoff)
@@ -5395,7 +5576,7 @@ def main(argv=None):
         if why:
             say(why)
             return 2
-    if a.cmd not in ("next", "start", "land", "status", "card", "ahead", "batch"):
+    if a.cmd not in ("next", "start", "land", "status", "card", "ahead", "batch", "handin"):
         read_main_quietly(a)           # the others read what is landed from the last fetched origin/main, with no fetch and no line
     try:
         return a.fn(a)
