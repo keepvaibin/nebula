@@ -11,6 +11,10 @@ BinaryDataChunkHolder::BinaryDataChunkHolder()
     : mChunks(new BinaryDataChunkBase*[cFirstChunkRoom]), mChunkRoom(cFirstChunkRoom), mNumChunks(0) {
 }
 
+BinaryDataChunkHolder::~BinaryDataChunkHolder() {
+    delete[] mChunks;
+}
+
 void BinaryDataChunkHolder::addChunk(BinaryDataChunkBase* pChunk) {
     if (mNumChunks == mChunkRoom) {
         mChunks = MR::growArray(mChunks, mChunkRoom);
