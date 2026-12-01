@@ -40,11 +40,10 @@ void RockCreator::init(const TableIter& rIter) {
         const s32 frames = static_cast< s32 >(travelSteps < 100000.0f ? travelSteps : 100000.0f) + Rock::getAppearFrame();
         mNumRocks = (mSpawnDelay != 0 ? frames / mSpawnDelay : frames < 0 ? -1 : 0) + 2;
 
-        // At least one rock; a spawn delay of a step or two on a long rail holds at most 1024.
+        // At least one rock. The count is the creator's own (its rail, speed and delay), with no shared cap (P-192: it
+        // was cut to 1024); the crossing's 100000 steps bound it.
         if (mNumRocks < 1) {
             mNumRocks = 1;
-        } else if (mNumRocks > 1024) {
-            mNumRocks = 1024;
         }
         MR::declareStarPiece(this, Rock::getAppearStarPieceNum(rockType) * 3);
     }

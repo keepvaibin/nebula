@@ -1,6 +1,8 @@
 #include "Game/GameAudio/AudTalkSoundData.hpp"
 #include "Game/AudioLib/AudSoundId.hpp"
 #include "Game/Sound/Sound.hpp"
+#include "Game/System/Arenas.hpp"
+#include "Game/System/NebulaArena.hpp"
 
 namespace {
     const SoundID cTalkSoundList[] = {
@@ -180,9 +182,37 @@ namespace {
     };
 };  // namespace
 
-SoundID AudTalkSoundData::getSoundIDFromTalkSoundNo(u8 soundNo) {
-    if ((s32)soundNo >= ARRAY_SIZE(::cTalkSoundList)) {
+namespace {
+    const s32 cGameTalkSounds = ARRAY_SIZE(::cTalkSoundList);
+
+    // The voices added, for the process.
+    SoundID* sAdded = nullptr;
+    s32 sAddedNum = 0;
+    s32 sAddedRoom = 0;
+}  // namespace
+
+SoundID AudTalkSoundData::getSoundIDFromTalkSoundNo(s32 soundNo) {
+    if (soundNo < 0) {
         return -1;
     }
-    return ::cTalkSoundList[soundNo];
+    if (soundNo < cGameTalkSounds) {
+        return ::cTalkSoundList[soundNo];
+    }
+    return soundNo - cGameTalkSounds < sAddedNum ? sAdded[soundNo - cGameTalkSounds] : SoundID(-1);
+}
+
+s32 AudTalkSoundData::addTalkSound(SoundID soundID) {
+    if (sAddedNum == sAddedRoom) {
+        const s32 room = sAddedRoom == 0 ? 16 : 2 * sAddedRoom;
+        SoundID* pAdded = new (Arenas::permanent(), 0) SoundID[room];
+        for (s32 i = 0; i < sAddedNum; i++) {
+            pAdded[i] = sAdded[i];
+        }
+        delete[] sAdded;
+        sAdded = pAdded;
+        sAddedRoom = room;
+    }
+    sAdded[sAddedNum] = soundID;
+    sAddedNum++;
+    return cGameTalkSounds + sAddedNum - 1;
 }

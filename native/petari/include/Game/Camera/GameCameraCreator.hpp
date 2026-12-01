@@ -2,6 +2,7 @@
 
 #include <NebulaGpu.h>
 #include <nebula_math.h>
+#include "Game/Util/BitArray.hpp"
 
 class CameraParamChunkHolder;
 
@@ -18,5 +19,6 @@ public:
     CameraParamChunkHolder* mChunkHolder;
     const char* mName;
     s32 mZoneId;
-    u8 mCodes[0x100];
+    // The codes the zone's collision names, each made into a group chunk at the collection's end; grows.
+    MR::BitArray mCodes;
 };

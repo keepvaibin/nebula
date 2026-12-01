@@ -61,32 +61,32 @@ char* CameraParamChunkID::getBuffer(u32 length) {
     return new char[length];
 }
 
-void CameraParamChunkID::createCubeID(s32 zoneID, u16 id) {
-    mZoneID = static_cast< s8 >(zoneID);
+void CameraParamChunkID::createCubeID(s32 zoneID, u32 id) {
+    mZoneID = zoneID;
 
     setName(MR::FormattedName("c:%04x", id));
 }
 
 void CameraParamChunkID::createGroupID(s32 zoneID, const char* pName, u32 index, u32 subIndex) {
-    mZoneID = static_cast< s8 >(zoneID);
+    mZoneID = zoneID;
 
     setName(MR::FormattedName("g:%s:%d:%d", pName, index, subIndex));
 }
 
 void CameraParamChunkID::createOtherID(s32 zoneID, const char* pName) {
-    mZoneID = static_cast< s8 >(zoneID);
+    mZoneID = zoneID;
 
     setName(MR::FormattedName("o:%s", pName));
 }
 
 void CameraParamChunkID::createEventID(s32 zoneID, const char* pName) {
-    mZoneID = static_cast< s8 >(zoneID);
+    mZoneID = zoneID;
 
     setName(MR::FormattedName("e:%s", pName));
 }
 
-void CameraParamChunkID::createStartID(s32 zoneID, u16 id) {
-    mZoneID = static_cast< s8 >(zoneID);
+void CameraParamChunkID::createStartID(s32 zoneID, u32 id) {
+    mZoneID = zoneID;
 
     setName(MR::FormattedName("s:%04x", id));
 }

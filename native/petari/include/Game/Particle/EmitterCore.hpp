@@ -100,10 +100,10 @@ public:
     u32 checkFlag(u32 flag) const {
         return (mpRes->getDyn()->getFlag() & flag);
     }
-    u8 getResourceManagerID() const {
+    u32 getResourceManagerID() const {
         return mResMgrID;
     }
-    u8 getGroupID() const {
+    u32 getGroupID() const {
         return mGroupID;
     }
     u8 getDrawTimes() const {
@@ -269,9 +269,9 @@ public:
     NebulaColor8 mPrmClr;
     NebulaColor8 mEnvClr;
     u8 mDrawTimes;
-    u8 mTexAnmIdx;
-    u8 mGroupID;
-    u8 mResMgrID;
+    u32 mTexAnmIdx;  // a place in the resource's texture list
+    u32 mGroupID;
+    u32 mResMgrID;
     u32 mDrawSlot;  // names its draws from frame to frame
     u32 mMotionEpoch;  // counts the pooled emitter's effects (MotionSignal)
 };

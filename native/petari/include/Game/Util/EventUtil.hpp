@@ -151,7 +151,7 @@ namespace MR {
     bool isPowerStarGetDemoWithLuigiCurrentGalaxyAndScenario(s32);
     const char* getLuigiLetterGalaxyName();
     const char* getLuigiLetterGalaxyNameForNPC();
-    void onMessageAlreadyRead(s8);
+    void onMessageAlreadyRead(s32);
     void explainBeeMarioIfAtFirst();
     void explainTeresaMarioIfAtFirst();
     void explainHopperMarioIfAtFirst();
@@ -193,5 +193,5 @@ namespace MR {
     bool isStarCompleteAllGalaxy();
     bool isStarPieceCounterStop();
     bool isOnGameEventFlagAstroGalaxyBgmBright();
-    bool isOnMessageAlreadyRead(s8);
+    bool isOnMessageAlreadyRead(s32);
 };  // namespace MR

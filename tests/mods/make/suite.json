@@ -1,6 +1,7 @@
 {
   "harness": 1,
   "tests": [
-    "1407-make"
+    "1407-make",
+    "1409-limits"
   ]
 }

@@ -770,7 +770,11 @@ namespace MR {
         return nullptr;
     }
 
-    void onMessageAlreadyRead(s8 bit) {
+    // The save keeps 16 already-read ids, the bits of a 16-bit event value; the cook refuses one past them.
+    void onMessageAlreadyRead(s32 bit) {
+        if (bit < 0 || bit >= 16) {
+            return;
+        }
         s32 value = GameDataFunction::getGameEventValue("MessageAlreadyRead");
         s32 mask = 1 << bit;
 
@@ -996,7 +1000,10 @@ namespace MR {
         return GameDataFunction::hasPowerStar("EggStarGalaxy", 1);
     }
 
-    bool isOnMessageAlreadyRead(s8 bit) {
+    bool isOnMessageAlreadyRead(s32 bit) {
+        if (bit < 0 || bit >= 16) {
+            return false;
+        }
         u16 value = GameDataFunction::getGameEventValue("MessageAlreadyRead");
         s32 mask = 1 << bit;
 

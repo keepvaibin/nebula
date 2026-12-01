@@ -34,7 +34,10 @@ public:
     Vec3f mPosition;
     f32 mRadius;
     u32 mSensorCount;
+    // The room the sensor was made with; 0: in no group, it keeps no list.
     u32 mGroupSize;
+    // The list's room: mGroupSize, doubled each time it is full (P-148).
+    u32 mSensorRoom;
     HitSensor** mSensors;
     SensorGroup* mSensorGroup;
     bool mValidBySystem;

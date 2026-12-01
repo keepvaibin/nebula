@@ -121,9 +121,9 @@ struct TouchTarget {
     float radius = 0.0f;
 };
 
+// As many as the game names (P-192: 32, the rest dropped); the two lists swap at each handoff, so their room is kept.
 struct TouchTargets {
-    std::array<TouchTarget, 32> list{};
-    std::uint32_t count = 0;
+    std::vector<TouchTarget> list;
 };
 
 // Filled by the game during its frame; the next input after it hands it to `g_touch_targets`, for the UI thread too.
@@ -173,7 +173,7 @@ bool touch_target_under(const sdl::InputState& state, float x, float y, TouchTar
                                      : half_height * 0.1f;
     float best = -1.0f;
     std::lock_guard<std::mutex> lock(g_touch_targets_mutex);
-    for (std::uint32_t i = 0; i < g_touch_targets.count; ++i) {
+    for (std::size_t i = 0; i < g_touch_targets.list.size(); ++i) {
         const TouchTarget& target = g_touch_targets.list[i];
         const float distance = std::hypot((point_x - target.x) * half_width, (point_y - target.y) * half_height);
         const float reach = target.radius * half_height * 2.0f + pad;
@@ -193,12 +193,11 @@ unsigned touch_pointer_state() noexcept {
 
 void note_touch_target(std::uint32_t circle) noexcept {
     std::lock_guard<std::mutex> lock(g_touch_targets_mutex);
-    if (g_touch_targets_coming.count < g_touch_targets_coming.list.size()) {
-        TouchTarget& target = g_touch_targets_coming.list[g_touch_targets_coming.count++];
-        target.x = static_cast<float>(circle & 0xfffu) / 4095.0f * 2.0f - 1.0f;
-        target.y = static_cast<float>((circle >> 12u) & 0xfffu) / 4095.0f * 2.0f - 1.0f;
-        target.radius = static_cast<float>(circle >> 24u) / 255.0f;
-    }
+    TouchTarget target;
+    target.x = static_cast<float>(circle & 0xfffu) / 4095.0f * 2.0f - 1.0f;
+    target.y = static_cast<float>((circle >> 12u) & 0xfffu) / 4095.0f * 2.0f - 1.0f;
+    target.radius = static_cast<float>(circle >> 24u) / 255.0f;
+    g_touch_targets_coming.list.push_back(target);
 }
 
 bool touch_target_at(float x, float y) noexcept {
@@ -280,12 +279,12 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     {
         std::lock_guard<std::mutex> lock(g_touch_targets_mutex);
         const std::uint64_t now_ms = galaxy::steady_ms();
-        if (g_touch_targets_coming.count != 0u) {
-            g_touch_targets = g_touch_targets_coming;
-            g_touch_targets_coming.count = 0u;
+        if (!g_touch_targets_coming.list.empty()) {
+            g_touch_targets.list.swap(g_touch_targets_coming.list);
+            g_touch_targets_coming.list.clear();
             g_touch_targets_ms = now_ms;
         } else if (now_ms - g_touch_targets_ms > kTouchTargetHoldMs) {
-            g_touch_targets.count = 0u;
+            g_touch_targets.list.clear();
         }
         if (g_corner_foot_coming != kNoCornerButtons) {
             g_corner_foot = g_corner_foot_coming;

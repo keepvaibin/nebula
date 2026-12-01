@@ -46,11 +46,11 @@ public:
     };
 
     TextRuns mText;  // none: no message
-    u16 mCameraSetID;
-    s8 mSoundId;
+    u32 mCameraSetID;
+    s32 mSoundId;
     u8 mCameraType;  // CameraType
     u8 mTalkType;    // TalkType
     u8 mBalloonType;  // BalloonType
-    s8 mAreaId;
-    s8 mAlreadyReadId;
+    s32 mAreaId;
+    s32 mAlreadyReadId;
 };

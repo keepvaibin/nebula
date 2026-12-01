@@ -10,6 +10,7 @@
 
 #include "Game/System/GameDataGalaxyStorage.hpp"
 #include "Game/System/GameDataHolder.hpp"
+#include "Game/System/GameDataPlayerStatus.hpp"
 #include "Game/System/SaveBytes.hpp"
 #include "Game/System/SaveDataHandler.hpp"
 #include "Game/System/SaveFileFormat.hpp"
@@ -95,6 +96,19 @@ namespace {
                    sRead->makeAccessor(SaveWorld::cLong, 11).isAlreadyVisited() &&
                    sRead->makeAccessor(SaveWorld::cLong, 9).getMaxCoinNum() == 321,
                "galaxies: the values read back");
+
+        // The story's progress past a byte (G8.4, P-192): the record keeps the table's u32 whole.
+        GameDataPlayerStatus progressWritten;
+        progressWritten.initializeData();
+        progressWritten.mStoryProgress = 300;
+        static u8 sPlayer[64];
+        SaveWriter playerWriter(sPlayer, sizeof(sPlayer));
+        progressWritten.writeRecord(playerWriter);
+        GameDataPlayerStatus progressRead;
+        progressRead.initializeData();
+        SaveReader playerReader(sPlayer, playerWriter.getPosition());
+        expect(!playerWriter.isOver() && progressRead.readRecord(playerReader) == ChunkRead::Ok && progressRead.mStoryProgress == 300,
+               "player: a story progress past 255 reads back whole");
 
         // A whole file: none made past a room too small for it.
         sFilled = new UserFile();

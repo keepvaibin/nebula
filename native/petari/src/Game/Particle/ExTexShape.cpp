@@ -8,12 +8,12 @@ void ParticleLoadExTex(EmitterWork* work) {
     ExTexShape* ets = work->mpRes->getEts();
 
     if (ets->isUseIndirect()) {
-        u8 texIdx = ets->getIndTexIdx();
+        const u32 texIdx = ets->getIndTexIdx();
         work->mpResMgr->use(work->mpRes->getTexIdx(texIdx), 2);
     }
 
     if (ets->isUseSecTex()) {
-        u8 texIdx = ets->getSecTexIdx();
+        const u32 texIdx = ets->getSecTexIdx();
         work->mpResMgr->use(work->mpRes->getTexIdx(texIdx), 3);
     }
 }

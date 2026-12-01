@@ -138,7 +138,14 @@ void NoteFairy::init(const TableIter& rIter) {
             mIsNoteAtRailPoints = true;
         } else {
             if (mSong < 0) {
-                mMelodyNoteNum = MR::getRailTotalLength(this) / mNoteCoord;
+                // A note spacing near zero (a mod's) asks for millions of notes: refused at load, loudly (P-192: the
+                // count was cut to 1024 in silence; the game's longest runs are far under a million).
+                const f32 notes = MR::getRailTotalLength(this) / mNoteCoord;
+                if (!(notes < 1000000.0f)) {
+                    NEBULA_PANIC("NoteFairy %s: a rail of %.0f with notes %f apart is too many notes", mName,
+                                 static_cast< double >(MR::getRailTotalLength(this)), static_cast< double >(mNoteCoord));
+                }
+                mMelodyNoteNum = static_cast< s32 >(notes);
             } else {
                 mMelodyNoteNum = MR::getRemixMelodyNoteNum(mSong);
                 mNoteCoord = MR::getRailTotalLength(this) / mMelodyNoteNum;
@@ -149,11 +156,6 @@ void NoteFairy::init(const TableIter& rIter) {
     // A negative count (a note spacing under zero) is no notes.
     if (mMelodyNoteNum < 0) {
         mMelodyNoteNum = 0;
-    }
-
-    // A note spacing near zero (a mod's) would make millions of notes: the game's longest runs are far under this.
-    if (mMelodyNoteNum > 1024) {
-        mMelodyNoteNum = 1024;
     }
 
     mNoteArray = new Note*[mMelodyNoteNum];

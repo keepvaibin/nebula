@@ -75,7 +75,7 @@ namespace MR {
     void startSystemME(const char*);
     s32 getMapSoundCodeFoot(const LiveActor*);
     void setMapSondCodeGravity(const LiveActor*, s32);
-    void startTalkSound(u8, const LiveActor*);
+    void startTalkSound(s32, const LiveActor*);
     void startRemixSound(s32 melodyNo, s32 noteNo, f32 beatLength);
     s32 getRemixMelodyNoteNum(s32);
     void limitedSound(const char*, s32 delay);

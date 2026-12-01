@@ -341,19 +341,13 @@ const BRANCH_GROUP: u8 = 2;
 pub const SELECT_OWN_CHOICES: u32 = 0x100;
 const GAME_SELECTS: u32 = 19;
 
-/// A line's settings past its words (MessageRecord's bytes after the camera set): sound, camera type, talk type, balloon
-/// type, area, already-read id.
-const SOUND: usize = 0;
-const CAMERA: usize = 1;
-const TALK: usize = 2;
-const BALLOON: usize = 3;
-const AREA: usize = 4;
-const ALREADY_READ: usize = 5;
-
 /// An ordinary talk, as TalkMessageInfo starts: sound 0, no camera, a normal talk, the plain balloon, no area, not read.
 fn ordinary_talk() -> Message {
-    Message { text: 0, camera_set: 0, bytes: [0, 2, 0, 0, 0xFF, 0xFF] }
+    Message { text: 0, camera_set: 0, sound: 0, camera: 2, talk: 0, balloon: 0, area: -1, already_read: -1 }
 }
+
+/// The already-read ids the save keeps: bits of the game's 16-bit event value MessageAlreadyRead (EventUtil.cpp).
+const ALREADY_READ_IDS: i64 = 16;
 
 fn named(list: &[&str], value: &Value, what: &str) -> Result<u8> {
     let name = value.as_str().with_context(|| format!("{what} is one of {}", list.join(", ")))?;
@@ -626,13 +620,13 @@ pub fn merge(message_file: &[u8], id_table: &[u8], json: &[u8], language: &str) 
             for (key, value) in settings {
                 let what = format!("{id}: {key}");
                 match key.as_str() {
-                    "talk" => record.bytes[TALK] = named(&TALK_TYPES, value, &what)?,
-                    "camera" => record.bytes[CAMERA] = named(&CAMERA_TYPES, value, &what)?,
-                    "balloon" => record.bytes[BALLOON] = small_number(value, &what, 0, 255)? as u8,
-                    "camera_set" => record.camera_set = small_number(value, &what, 0, 0xFFFF)? as u16,
-                    "sound" => record.bytes[SOUND] = small_number(value, &what, -128, 127)? as i8 as u8,
-                    "area" => record.bytes[AREA] = small_number(value, &what, -128, 127)? as i8 as u8,
-                    "already_read" => record.bytes[ALREADY_READ] = small_number(value, &what, -128, 127)? as i8 as u8,
+                    "talk" => record.talk = named(&TALK_TYPES, value, &what)?,
+                    "camera" => record.camera = named(&CAMERA_TYPES, value, &what)?,
+                    "balloon" => record.balloon = small_number(value, &what, 0, 255)? as u8,
+                    "camera_set" => record.camera_set = small_number(value, &what, 0, i64::from(u32::MAX))? as u32,
+                    "sound" => record.sound = small_number(value, &what, -1, i64::from(i32::MAX))? as i32,
+                    "area" => record.area = small_number(value, &what, -1, i64::from(i32::MAX))? as i32,
+                    "already_read" => record.already_read = small_number(value, &what, -1, ALREADY_READ_IDS - 1)? as i32,
                     _ => {} // words by language, and like
                 }
             }

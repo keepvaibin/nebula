@@ -39,10 +39,10 @@ ChunkRead GameDataPlayerStatus::readRecord(SaveReader& rReader) {
     mStockedStarPiece = rReader.readU32();
     const u32 playerLeft = rReader.readU32();
     // Values the fields hold: this game writes no others.
-    if (storyProgress > 0xFF || playerLeft > 0xFFFF) {
+    if (playerLeft > 0xFFFF) {
         return ChunkRead::Damaged;
     }
-    mStoryProgress = static_cast< u8 >(storyProgress);
+    mStoryProgress = storyProgress;
     mPlayerLeftSupply = static_cast< u16 >(playerLeft);
     mPlayerLeft = ::cStartingPlayerLeft;
     return ChunkRead::Ok;
@@ -53,7 +53,10 @@ ChunkRead GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
 
     SaveReader stream(pBuffer, size);
 
-    stream.read(&mStoryProgress, sizeof(mStoryProgress));
+    // The console's chunk keeps the progress in a byte.
+    u8 storyProgress = 0;
+    stream.read(&storyProgress, sizeof(storyProgress));
+    mStoryProgress = storyProgress;
     stream.read(&mStockedStarPiece, sizeof(mStockedStarPiece));
 
     if (stream.getAvailable() != 0) {

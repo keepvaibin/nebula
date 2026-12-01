@@ -5,8 +5,10 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Render/ModelData.hpp"
+#include "Game/Util/StringUtil.hpp"
+#include <cstring>
 
-AudSeKeeperBox::AudSeKeeperBox() : mSoundObj(nullptr), mJoint(nullptr), mHash(0) {
+AudSeKeeperBox::AudSeKeeperBox() : mSoundObj(nullptr), mJoint(nullptr), mHash(0), mName(nullptr) {
 }
 
 AudSeKeeperBox::~AudSeKeeperBox() {
@@ -14,6 +16,7 @@ AudSeKeeperBox::~AudSeKeeperBox() {
         mSoundObj->dispose();
         delete mSoundObj;
     }
+    delete[] mName;
 }
 
 void AudSeKeeperBox::update() {
@@ -23,11 +26,19 @@ void AudSeKeeperBox::update() {
     }
 }
 
-void AudSeKeeperBox::add(Joint* pJoint, u16 hash) {
+void AudSeKeeperBox::add(Joint* pJoint, const char* pName) {
     mJoint = pJoint;
-    mHash = hash;
+    mHash = MR::getHashCode(pName);
+    const u32 size = static_cast< u32 >(strlen(pName)) + 1;
+    char* pCopy = new (NebulaArena::findFromRoot(this), 0) char[size];
+    memcpy(pCopy, pName, size);
+    mName = pCopy;
     updateJointPos();
     mSoundObj = new AudSoundObject(&mPos, 8, NebulaArena::current());
+}
+
+bool AudSeKeeperBox::isEqualName(const char* pName, u32 hash) const {
+    return mHash == hash && MR::isEqualString(mName, pName);
 }
 
 void AudSeKeeperBox::updateJointPos() {
@@ -55,16 +66,14 @@ void AudSeKeeper::update() {
 // A box is named by pJointName2 when given, else by its joint.
 void AudSeKeeper::makeBox(const char* pJointName, const char* pJointName2) {
     Joint* joint = MR::getJoint(mActor, pJointName);
-    const u16 hash = MR::getHashCode(pJointName2 != nullptr ? pJointName2 : pJointName);
+    const char* pName = pJointName2 != nullptr ? pJointName2 : pJointName;
 
-    for (int idx = 0; idx < mBoxes.size(); idx++) {
-        if (hash == mBoxes[idx]->mHash) {
-            return;
-        }
+    if (getBoxEqualName(pName) >= 0) {
+        return;
     }
 
     AudSeKeeperBox* pBox = new AudSeKeeperBox();
-    pBox->add(joint, hash);
+    pBox->add(joint, pName);
     mBoxes.push_back(pBox);
 }
 
@@ -78,9 +87,9 @@ bool AudSeKeeper::playLevel(const char* pJointName, const char* pSoundName) {
 }
 
 int AudSeKeeper::getBoxEqualName(const char* pJointName) {
-    const u16 hash = MR::getHashCode(pJointName);
+    const u32 hash = MR::getHashCode(pJointName);
     for (int idx = 0; idx < mBoxes.size(); idx++) {
-        if (hash == mBoxes[idx]->mHash) {
+        if (mBoxes[idx]->isEqualName(pJointName, hash)) {
             return idx;
         }
     }

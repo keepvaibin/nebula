@@ -1,4 +1,5 @@
 #include "Game/Effect/ParticleResourceHolder.hpp"
+#include "Game/Effect/SingleEmitter.hpp"
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/Table.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -42,9 +43,9 @@ const char* ParticleResourceHolder::getParticleName(u32 index) const {
     return pName;
 }
 
-u16 ParticleResourceHolder::getUserIndex(const char* pName) const {
+u32 ParticleResourceHolder::getUserIndex(const char* pName) const {
     const u32 row = mUserIndices.find(pName);
-    return row != MR::NameIndex::cNoValue ? static_cast< u16 >(row) : 0xFFFF;
+    return row != MR::NameIndex::cNoValue ? row : SingleEmitter::cNoResource;
 }
 
 // One pass: at most one group per row.
@@ -87,10 +88,10 @@ void ParticleResourceHolder::swapTexture(const ResTIMG* pImage, const char* pNam
     mResourceMgr->swapTexture(pImage, pName);
 }
 
-bool ParticleResourceHolder::isExistInResource(const char* pName, u16* pIndex) const {
-    const u16 index = getUserIndex(pName);
+bool ParticleResourceHolder::isExistInResource(const char* pName, u32* pIndex) const {
+    const u32 index = getUserIndex(pName);
 
-    if (index == 0xFFFF) {
+    if (index == SingleEmitter::cNoResource) {
         return false;
     }
 

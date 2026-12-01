@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A message file (NMSG version 3, Game/System/MessageHolder.hpp MessageFile) as the game reads it, on the file the cook
+// A message file (NMSG version 4, Game/System/MessageHolder.hpp MessageFile) as the game reads it, on the file the cook
 // writes (message_runs_fixture.inc, crates/nebula-import cook/message.rs tests::fixture, which that crate's test
 // the_game_reads_the_runs_the_cook_writes keeps equal to the cook's bytes): each message's runs, written in the disc's
 // text form, are the fixture's text to its 0; its tags' strings are the ones their parameters name; and attach refuses a

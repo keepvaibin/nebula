@@ -141,8 +141,11 @@ void CollisionCode::readCodes(const Table& rTable, CollisionCodes* pCodes) const
         rCodes.mSound = readCode(rTable, row, sound, mSoundTable);
         rCodes.mCamera = readCode(rTable, row, camera, mCameraTable);
         rCodes.mCameraId = static_cast< u32 >(-1);
-        if (cameraId >= 0) {
-            rTable.getValueFast(row, cameraId, &rCodes.mCameraId);
+        // The column's all-ones value is none, at the width the data gives it (0xFF in the game's byte column; P-192:
+        // ids stopped below 255 wherever they were read).
+        if (cameraId >= 0 && rTable.getValueFast(row, cameraId, &rCodes.mCameraId) &&
+            rCodes.mCameraId == rTable.mData->columns()[cameraId].mMask) {
+            rCodes.mCameraId = static_cast< u32 >(-1);
         }
     }
 }

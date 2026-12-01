@@ -12,6 +12,8 @@
 #include "Game/System/NebulaMods.hpp"
 #include <nebula_geometry.hpp>
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/Arenas.hpp"
+#include "Game/System/NebulaArena.hpp"
 
 namespace {
     // By DummyDisplayModelId.
@@ -34,6 +36,41 @@ namespace {
     };
 
     const s32 cDummyDisplayModelCount = sizeof(cDummyDisplayModelInfoTable) / sizeof(cDummyDisplayModelInfoTable[0]);
+
+    // Rows past the game's, one for each model a mod shows that the table lacks (P-192: the table was closed, so a
+    // mod could show only one of its 15 models); kept for the process, ids from cDummyDisplayModelCount on.
+    DummyDisplayModelInfo* sAddedRows = nullptr;
+    s32 sAddedNum = 0;
+    s32 sAddedRoom = 0;
+
+    const DummyDisplayModelInfo& getRow(s32 modelId) {
+        return modelId < cDummyDisplayModelCount ? cDummyDisplayModelInfoTable[modelId] : sAddedRows[modelId - cDummyDisplayModelCount];
+    }
+
+    // The row showing pName, or a new one made like row `likeId` (its place, drawing and animation); its id.
+    s32 findOrAddRow(const char* pName, s32 likeId) {
+        for (s32 i = 0; i < cDummyDisplayModelCount + sAddedNum; i++) {
+            if (MR::isEqualString(getRow(i).mName, pName)) {
+                return i;
+            }
+        }
+
+        if (sAddedNum == sAddedRoom) {
+            const s32 room = sAddedRoom == 0 ? 4 : 2 * sAddedRoom;
+            DummyDisplayModelInfo* pRows = new (Arenas::permanent(), 0) DummyDisplayModelInfo[room];
+            for (s32 i = 0; i < sAddedNum; i++) {
+                pRows[i] = sAddedRows[i];
+            }
+            delete[] sAddedRows;
+            sAddedRows = pRows;
+            sAddedRoom = room;
+        }
+        DummyDisplayModelInfo row = getRow(likeId);
+        row.mName = pName;
+        sAddedRows[sAddedNum] = row;
+        sAddedNum++;
+        return cDummyDisplayModelCount + sAddedNum - 1;
+    }
 
     // Arg 6: the color (ColorChange frame) of models that have one.
     s32 getColorFrame(const TableIter& rIter) {
@@ -63,15 +100,9 @@ namespace {
         if (pShown == nullptr) {
             return nullptr;
         }
+        modelId = ::findOrAddRow(pShown, modelId);
 
-        for (s32 i = 0; i < cDummyDisplayModelCount; i++) {
-            if (MR::isEqualString(cDummyDisplayModelInfoTable[i].mName, pShown)) {
-                modelId = i;
-                break;
-            }
-        }
-
-        const DummyDisplayModelInfo* pInfo = &cDummyDisplayModelInfoTable[modelId];
+        const DummyDisplayModelInfo* pInfo = &::getRow(modelId);
         DummyDisplayModel* pModel =
             new DummyDisplayModel(pHost, pInfo, drawBufferType < 0 ? pInfo->mDrawBufferType : drawBufferType, modelId, getColorFrame(rIter));
         pModel->initWithoutIter();

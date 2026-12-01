@@ -14,7 +14,7 @@ struct CollisionCodes {
     u32 mWall;      // CollisionWallCode
     u32 mSound;     // CollisionSoundCode
     u32 mCamera;    // CollisionCameraCode
-    u32 mCameraId;  // the row's camera_id; -1 for none
+    u32 mCameraId;  // the row's camera_id; -1 for none (the column's all-ones value)
 };
 
 enum CollisionFloorCode {

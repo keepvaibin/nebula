@@ -103,7 +103,7 @@ public:
     s16 mRotateSpeed;
     NebulaColor8 mPrmClr;
     NebulaColor8 mEnvClr;
-    u8 mTexAnmIdx;
+    u32 mTexAnmIdx;  // a place in the resource's texture list
     u8 mAnmRandom;
     u8 mPrmColorAlphaAnm;
     // Where it was drawn (ParticleDraw): its matrix, or up to four corners; this game frame and the one before.

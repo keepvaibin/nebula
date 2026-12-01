@@ -7,7 +7,7 @@ class Table;
 class TalkMessageInfo;
 class TalkNode;
 
-// A message file as the importer cooks it (crates/nebula-import cook/message.rs, NMSG version 3): each message parsed
+// A message file as the importer cooks it (crates/nebula-import cook/message.rs, NMSG version 4): each message parsed
 // once into runs, text runs of code points and typed tag records (TextRuns.hpp). Counts and offsets from the file's
 // start, every array 4-aligned except the parameter units (2).
 struct MessageFileHeader {
@@ -29,7 +29,7 @@ struct MessageFileHeader {
     u32 mParamOffset;
 };
 
-static const u32 cMessageFileVersion = 3;
+static const u32 cMessageFileVersion = 4;
 
 // A message: its runs, its plain text (its text runs' code points one after another, a 0 after the last), and how it
 // is talked.
@@ -38,16 +38,18 @@ struct MessageRecord {
     u32 mRunNum;
     u32 mPlainText;
     u32 mPlainNum;
-    u16 mCameraSetID;
-    s8 mSoundId;
+    // P-192: a u16 and bytes, the sound, area and already-read ids signed bytes; -1 for none.
+    u32 mCameraSetID;
+    s32 mSoundId;
+    s32 mAreaId;
+    s32 mAlreadyReadId;
     u8 mCameraType;
     u8 mTalkType;
     u8 mBalloonType;
-    s8 mAreaId;
-    s8 mAlreadyReadId;
+    u8 mReserved;
 };
 
-static_assert(sizeof(MessageFileHeader) == 64 && sizeof(MessageRecord) == 24, "NMSG layout");
+static_assert(sizeof(MessageFileHeader) == 64 && sizeof(MessageRecord) == 36, "NMSG layout");
 
 // A message file read in place. attach checks every count, offset and index once against the file's size and the
 // arrays; the getters then need no check.
@@ -58,7 +60,7 @@ public:
           mParams(nullptr) {
     }
 
-    // False for a file that is not NMSG version 3 or whose arrays are not whole and inside it (nothing is attached then).
+    // False for a file that is not NMSG version 4 or whose arrays are not whole and inside it (nothing is attached then).
     bool attach(u8* pFile, u32 size);
 
     u32 getMessageNum() const {

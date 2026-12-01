@@ -28,7 +28,7 @@ EffectSystem::EffectSystem(const char* pName, bool createAdaptors)
 void EffectSystem::init(const TableIter& /*rIter*/) {
 }
 
-ParticleEmitter* EffectSystem::createEmitter(u16 resourceId, u8 groupId, u8 resourceManagerId) {
+ParticleEmitter* EffectSystem::createEmitter(u32 resourceId, u32 groupId, u32 resourceManagerId) {
     ParticleEmitter* pEmitter = mEmitterHolder->findAvailableParticleEmitter();
     if (pEmitter == nullptr) {
         return nullptr;

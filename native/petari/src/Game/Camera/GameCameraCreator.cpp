@@ -8,12 +8,10 @@
 #include "Game/Util/SceneUtil.hpp"
 #include <cstring>
 
-GameCameraCreator::GameCameraCreator(CameraParamChunkHolder* pChunkHolder) {
+GameCameraCreator::GameCameraCreator(CameraParamChunkHolder* pChunkHolder) : mCodes(0x100) {
     mChunkHolder = pChunkHolder;
     mName = nullptr;
     mZoneId = -1;
-
-    memset(&mCodes[0], 0, sizeof(mCodes));
 }
 
 void GameCameraCreator::initCameraCodeCollection(const char* pName, s32 zoneId) {
@@ -22,17 +20,18 @@ void GameCameraCreator::initCameraCodeCollection(const char* pName, s32 zoneId) 
 }
 
 void GameCameraCreator::registerCameraCode(u32 code) {
-    if (code >= 0xFF) {
+    // -1: none; an id past what an int holds is no camera a table can name.
+    if (code > 0x7FFFFFFFu) {
         return;
     }
 
-    mCodes[code] = 1;
+    mCodes.set(static_cast< int >(code), true);
 }
 
 void GameCameraCreator::termCameraCodeCollection() {
-    for (u32 i = 0; i < 0xFF; i++) {
-        if (mCodes[i] != 0) {
-            mCodes[i] = 0;
+    for (s32 i = 0; i < mCodes.size(); i++) {
+        if (mCodes.isOn(i)) {
+            mCodes.set(i, false);
 
             CameraParamChunkID_Tmp chunk = CameraParamChunkID_Tmp();
             chunk.createGroupID(mZoneId, mName, i, 0);

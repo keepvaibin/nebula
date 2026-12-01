@@ -13,13 +13,17 @@ public:
 
     ~AudSeKeeperBox();
     void update();
-    void add(Joint*, u16);
+    // At pJoint, named pName (copied).
+    void add(Joint* pJoint, const char* pName);
     void updateJointPos();
+    // By name and its full hash (P-204: a box was found by the low 16 bits of its name's hash).
+    bool isEqualName(const char* pName, u32 hash) const;
 
     AudSoundObject* mSoundObj;
     Joint* mJoint;
     Vec3f mPos;
-    u16 mHash;
+    u32 mHash;
+    const char* mName;
 };
 
 // Level sounds at an actor's joints, one box per joint. Each box is allocated alone: its sound object holds a

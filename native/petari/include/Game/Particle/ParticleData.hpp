@@ -8,7 +8,7 @@
 // from the file's start; 0 is none. Every packed field is split at cook, blend, compare and factor codes are the host's
 // (nebula_game_api.h), colour tables are built at cook, and rates the loader used to derive are stored.
 
-enum { cParticleFileMagic = 0x4354504E /* NPTC */, cParticleFileVersion = 1 };
+enum { cParticleFileMagic = 0x4354504E /* NPTC */, cParticleFileVersion = 2 };
 
 struct ParticleFileHeader {
     u32 mMagic;
@@ -114,8 +114,7 @@ struct ParticleShapeData {
     u8 mColorAnmType;
     u8 mTexAnm;
     u8 mTexAnmType;
-    u8 mTexIdx;
-    u8 mTexAnmKeyNum;
+    u8 mReservedTexture[2];  // version 1's byte texture place and key count
     u8 mColorLoopMask;
     u8 mTexLoopMask;
     u8 mLoopValue;
@@ -123,11 +122,13 @@ struct ParticleShapeData {
     s16 mColorAnmFrameMax;
     NebulaColor8 mPrm;
     NebulaColor8 mEnv;
-    u32 mPrmTable;    // NebulaColor8[mColorAnmFrameMax + 1], or 0
-    u32 mEnvTable;    // the same
-    u32 mTexIdxTable;  // u8[mTexAnmKeyNum], or 0
+    u32 mTexIdx;        // the sprite's place in the resource's texture list
+    u32 mTexAnmKeyNum;  // keys of the texture animation
+    u32 mPrmTable;      // NebulaColor8[mColorAnmFrameMax + 1], or 0
+    u32 mEnvTable;      // the same
+    u32 mTexIdxTable;   // u32[mTexAnmKeyNum], places in the resource's texture list, or 0
 };
-static_assert(sizeof(ParticleShapeData) == 0x6C);
+static_assert(sizeof(ParticleShapeData) == 0x74);
 
 struct ExtraShapeData {
     u8 mScaleAnm;
@@ -202,21 +203,23 @@ struct ChildShapeData {
     s16 mLife;
     s16 mRate;
     u8 mStep;
-    u8 mTexIdx;
+    u8 mReservedTexture;  // version 1's byte texture place
     s16 mRotSpeed;
+    u32 mTexIdx;  // its place in the resource's texture list
 };
-static_assert(sizeof(ChildShapeData) == 0x48);
+static_assert(sizeof(ChildShapeData) == 0x4C);
 
 struct ExTexShapeData {
     f32 mIndTexMtx[2][3];
     s8 mExpScale;
-    u8 mIndTexIdx;
-    u8 mSecTexIdx;
+    u8 mReservedTexture[2];  // version 1's byte texture places
     u8 mUseIndirect;
     u8 mUseSecTex;
     u8 mReserved[3];
+    u32 mIndTexIdx;  // places in the resource's texture list
+    u32 mSecTexIdx;
 };
-static_assert(sizeof(ExTexShapeData) == 0x20);
+static_assert(sizeof(ExTexShapeData) == 0x28);
 
 struct ParticleFieldData {
     u32 mType;     // ParticleField::Type

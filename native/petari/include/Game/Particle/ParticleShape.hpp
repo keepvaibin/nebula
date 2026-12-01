@@ -8,7 +8,7 @@ class ParticleCore;
 struct ParticleShape {
 public:
     ParticleShape(const void* pFile, const ParticleShapeData* pData)
-        : mpData(pData), mpTexIdxAnimTbl(particleRecord< u8 >(pFile, pData->mTexIdxTable)),
+        : mpData(pData), mpTexIdxAnimTbl(particleRecord< u32 >(pFile, pData->mTexIdxTable)),
           mpPrmClrAnmTbl(particleRecord< NebulaColor8 >(pFile, pData->mPrmTable)),
           mpEnvClrAnmTbl(particleRecord< NebulaColor8 >(pFile, pData->mEnvTable)) {
     }
@@ -134,7 +134,8 @@ public:
     u32 getTexIdx() const {
         return mpData->mTexIdx;
     }
-    u8 getTexIdx(u8 idx) const {
+    // The place the animation's key idx names; checked against the keys at load (ParticleResources).
+    u32 getTexIdx(u32 idx) const {
         return mpTexIdxAnimTbl[idx];
     }
 
@@ -184,13 +185,13 @@ public:
     f32 getIncRot() const {
         return mpData->mTexCrdAnm[9];
     }
-    u8 getTexAnmKeyNum() const {
+    u32 getTexAnmKeyNum() const {
         return mpData->mTexAnmKeyNum;
     }
 
 public:
     const ParticleShapeData* mpData;
-    const u8* mpTexIdxAnimTbl;
+    const u32* mpTexIdxAnimTbl;
     const NebulaColor8* mpPrmClrAnmTbl;
     const NebulaColor8* mpEnvClrAnmTbl;
 };

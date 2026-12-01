@@ -63,8 +63,8 @@ bool CubeCameraArea::isValidCameraID() const {
     return mObjArg0 >= 0;
 }
 
-u16 CubeCameraArea::getCameraID() const {
-    return mObjArg0;
+u32 CubeCameraArea::getCameraID() const {
+    return static_cast< u32 >(mObjArg0);
 }
 
 bool CubeCameraArea::isInVolume(const Vec3f& rVec) const {

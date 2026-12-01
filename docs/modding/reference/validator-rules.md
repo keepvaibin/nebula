@@ -5,6 +5,8 @@ intro: Every code the validator reports, with its level and its words, and every
 contentType: reference
 ---
 
+<!-- Written by tools/modding/validator_rules.py from localization/NebulaText.tsv. Do not edit by hand. -->
+
 ## About validator rules
 
 The validator checks a mod in LumaLink (`lumalink check`, `build` and `pack`) and again in the game, when it
@@ -632,6 +634,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Camera.NotPerspective` | camera {camera} is not a perspective camera |
 | `Cook.Camera.ParentMoves` | the camera's parent node {node} moves: animate the camera's own node |
 | `Cook.Cell.Number` | column "{name}" holds a number: give it a number |
+| `Cook.Cell.Range` | column "{name}" holds {min} to {max}: {value} does not fit |
 | `Cook.Cell.Text` | column "{name}" holds text: give it text |
 | `Cook.Cell.Whole` | column "{name}" holds a whole number: give it a whole number |
 | `Cook.Clip.Plays` | the animation {animation} plays "{found}"; it can play once, once_then_first, loop, there_and_back or loop_there_and_back |
@@ -647,7 +650,6 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Effect.Empty` | {where} has no particle; an effect has at least one |
 | `Cook.Effect.FileMissing` | {where} names the file "{uri}", which the mod does not have |
 | `Cook.Effect.FilePath` | {where} names the file "{uri}"; a texture's file is a path inside the layer's assets folder, with / between folders and no .. or : |
-| `Cook.Effect.Frames` | {where} comes to {count} textures; a particle takes at most 255 |
 | `Cook.Effect.Is.Bool` | true or false |
 | `Cook.Effect.Is.List` | a list in [ ] |
 | `Cook.Effect.Is.Number` | a number |
@@ -716,7 +718,6 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Material.Clamped` | the material {material}'s {factor} is {found}, outside what glTF allows; it was brought to the nearest allowed value |
 | `Cook.Material.CoordSet` | the material {material}'s {map} reads texture coordinates {set}, which the mesh {mesh} does not have |
 | `Cook.Material.MissingTexture` | the material {material}'s {map} names texture {texture}, which has no image in the file |
-| `Cook.RayData` | ray tracing data: read and not used by this game (a note: shader.json `ray`, a glTF material's `extras.nebula.ray`, or a `merge/NebulaData/Rt*.tsv` table; none of them is read) |
 | `Cook.Material.TextureTransform` | the material {material}'s {map} has a KHR_texture_transform; it was baked into its texture coordinates |
 | `Cook.Material.TransformShared` | the material {material}'s {map} has its own KHR_texture_transform on texture coordinates {set}, which another of its textures also reads; give it a set of its own |
 | `Cook.Merge.ChangeForm` | each item of "change" must have a "where" and a "set", each a set of columns |
@@ -789,6 +790,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Post.TooLarge` | {file} is {value} bytes; a screen pass has at most {max} |
 | `Cook.Post.TooManyParams` | {file}: the parameters take {count} floats; a screen pass has {max}, in 4 rows of 4, and a parameter never crosses a row |
 | `Cook.Post.Twice` | {file}: the name "{name}" is given twice |
+| `Cook.RayData` | ray tracing data: read and not used by this game (a note: shader.json `ray`, a glTF material's `extras.nebula.ray`, or a `merge/NebulaData/Rt*.tsv` table; none of them is read) |
 | `Cook.Shader.Compile` | {file} line {line} does not compile for {target}: {detail} |
 | `Cook.Shader.CompileProgram` | the material {material} with the shader {file} does not compile for {target} where the shader's code meets the material's: {detail} |
 | `Cook.Shader.Compiler` | the shader compiler {file} did not run: {detail} |

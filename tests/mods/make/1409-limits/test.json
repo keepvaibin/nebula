@@ -1,0 +1,73 @@
+{
+  "harness": 1,
+  "name": "1409-limits",
+  "about": "Limits that grow (G8.4, P-192, P-148): 1000 classes of a mod's own, each with its own number that class_of finds; 4096 Kuribo made while the scene makes its objects, in a grid where each touches its neighbours, every one made, of class Kuribo and alive; one object of the last class, of that class; the scene runs to frame 150 with all of them.",
+  "proves": [
+    "kernel.limits.grow"
+  ],
+  "mods": [
+    "../mods/mk-limits"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        1409
+      ],
+      "fact": "checked"
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.mk-limits.defined",
+      "is": 1000
+    },
+    {
+      "fact": "mod.mk-limits.found",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.distinct",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.made",
+      "is": 4096
+    },
+    {
+      "fact": "mod.mk-limits.present",
+      "is": 4096
+    },
+    {
+      "fact": "mod.mk-limits.class_ok",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.alive_ok",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.last_made",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.last_class",
+      "is": 1
+    },
+    {
+      "fact": "mod.mk-limits.ran",
+      "is": 4096
+    }
+  ]
+}

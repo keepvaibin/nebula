@@ -97,7 +97,7 @@ namespace MR {
             pSystem->mEmitterHolder->forceDeleteAllEmitters();
         }
 
-        bool isExistInResource(u16* pIndex, const char* pName) {
+        bool isExistInResource(u32* pIndex, const char* pName) {
             return getParticleResourceHolder()->isExistInResource(pName, pIndex);
         }
 
@@ -253,8 +253,8 @@ namespace MR {
             getEffectSystem()->mEmitterHolder->forceDeleteAllOneTimeEmitters();
         }
 
-        void createParticleEmitter(ParticleEmitter* pEmitter, EmitterManager* pManager, const Vec3f& rPosition, u16 resourceId, u8 groupId,
-                                   u8 resourceManagerId) {
+        void createParticleEmitter(ParticleEmitter* pEmitter, EmitterManager* pManager, const Vec3f& rPosition, u32 resourceId, u32 groupId,
+                                   u32 resourceManagerId) {
             EmitterCore* pBaseEmitter = pManager->createSimpleEmitterID(rPosition, resourceId, groupId, resourceManagerId, nullptr, nullptr);
             if (pBaseEmitter != nullptr) {
                 pEmitter->mEmitter = pBaseEmitter;
@@ -262,7 +262,7 @@ namespace MR {
             }
         }
 
-        bool isExistInResource(u16* pIndex, const char* pName, s32 number) {
+        bool isExistInResource(u32* pIndex, const char* pName, s32 number) {
             MR::FormattedName name("%s%02d", pName, number);
             return isExistInResource(pIndex, name.c_str());
         }

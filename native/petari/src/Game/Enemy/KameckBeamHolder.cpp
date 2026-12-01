@@ -3,36 +3,54 @@
 #include "Game/Enemy/KameckFireBall.hpp"
 #include "Game/Enemy/KameckTurtle.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/System/Arenas.hpp"
+#include "Game/System/NebulaArena.hpp"
 
 namespace {
+    // Made at load; more when every one is out.
     const s32 sMaxKameckBeam = 16;
     const s32 sMaxKameckFireBall = 16;
     const s32 sMaxKameckBeamTurtle = 16;
+
+    KameckBeam* makeBeam() {
+        NebulaArena::CurrentScope scope(Arenas::scene());
+        KameckBeam* const pBeam = new KameckBeam("カメックビーム");
+        pBeam->initWithoutIter();
+        return pBeam;
+    }
+
+    KameckFireBall* makeFireBall() {
+        NebulaArena::CurrentScope scope(Arenas::scene());
+        KameckFireBall* const pFireBall = new KameckFireBall("カメックビーム用炎");
+        pFireBall->initWithoutIter();
+        pFireBall->makeActorDead();
+        return pFireBall;
+    }
+
+    KameckTurtle* makeTurtle() {
+        NebulaArena::CurrentScope scope(Arenas::scene());
+        KameckTurtle* const pTurtle = new KameckTurtle("カメックビーム用カメ");
+        pTurtle->initWithoutIter();
+        pTurtle->makeActorDead();
+        return pTurtle;
+    }
 };  // namespace
 
 KameckBeamHolder::KameckBeamHolder() : DeriveActorGroup< KameckBeam >("カメックビーム管理", ::sMaxKameckBeam) {
     for (s32 i = 0; i < ::sMaxKameckBeam; i++) {
-        KameckBeam* const pBeam = new KameckBeam("カメックビーム");
-        pBeam->initWithoutIter();
-        registerActor(pBeam);
+        registerActor(::makeBeam());
     }
 }
 
 KameckFireBallHolder::KameckFireBallHolder() : DeriveActorGroup< KameckFireBall >("カメック火の玉管理", ::sMaxKameckFireBall) {
     for (s32 i = 0; i < ::sMaxKameckFireBall; i++) {
-        KameckFireBall* const pFireBall = new KameckFireBall("カメックビーム用炎");
-        pFireBall->initWithoutIter();
-        pFireBall->makeActorDead();
-        registerActor(pFireBall);
+        registerActor(::makeFireBall());
     }
 }
 
 KameckBeamTurtleHolder::KameckBeamTurtleHolder() : DeriveActorGroup< KameckTurtle >("カメックビーム用カメ管理", ::sMaxKameckBeamTurtle) {
     for (s32 i = 0; i < ::sMaxKameckBeamTurtle; i++) {
-        KameckTurtle* const pTurtle = new KameckTurtle("カメックビーム用カメ");
-        pTurtle->initWithoutIter();
-        pTurtle->makeActorDead();
-        registerActor(pTurtle);
+        registerActor(::makeTurtle());
     }
 }
 
@@ -69,14 +87,14 @@ namespace MR {
     }
 
     KameckBeam* getKameckBeam() {
-        return MR::getSceneObj< KameckBeamHolder >(SceneObj_KameckBeamHolder)->getDeadMember();
+        return MR::getSceneObj< KameckBeamHolder >(SceneObj_KameckBeamHolder)->takeDeadMember(::makeBeam);
     }
 
     KameckFireBall* getKameckFireBall() {
-        return MR::getSceneObj< KameckFireBallHolder >(SceneObj_KameckFireBallHolder)->getDeadMember();
+        return MR::getSceneObj< KameckFireBallHolder >(SceneObj_KameckFireBallHolder)->takeDeadMember(::makeFireBall);
     }
 
     KameckTurtle* getKameckBeamTurtle() {
-        return MR::getSceneObj< KameckBeamTurtleHolder >(SceneObj_KameckBeamTurtleHolder)->getDeadMember();
+        return MR::getSceneObj< KameckBeamTurtleHolder >(SceneObj_KameckBeamTurtleHolder)->takeDeadMember(::makeTurtle);
     }
 };  // namespace MR

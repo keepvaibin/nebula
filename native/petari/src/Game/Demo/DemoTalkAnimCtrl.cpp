@@ -65,7 +65,8 @@ namespace {
 };  // namespace
 
 void DemoTalkAnimCtrl::createBckCtrlData(BckCtrlData* pBck, s32 totalSteps) const {
-    s16 startFrame = MR::max(mAnimFrame - 1, 0);
+    // P-192: an s16, so a talk past frame 32,767 started at a wrapped frame.
+    const s32 startFrame = MR::max(mAnimFrame - 1, 0);
     pBck->mLoopMode = 2;
     pBck->mStartFrame = startFrame;
     pBck->mRepeatFrame = startFrame + 1;

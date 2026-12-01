@@ -239,7 +239,7 @@ void TalkNodeCtrl::updateMessage() {
             mMessageInfo.mTalkType = 0;
         }
 
-        s8 msgId = mMessageInfo.mAlreadyReadId;
+        const s32 msgId = mMessageInfo.mAlreadyReadId;
 
         if (msgId != -1) {
             if (MR::isOnMessageAlreadyRead(msgId)) {

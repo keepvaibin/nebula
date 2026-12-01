@@ -9,7 +9,7 @@ SingleEmitter::SingleEmitter() {
     mSpawn = SINGLE_EMITTER_UNDEF_SPAWN;
 }
 
-void SingleEmitter::init(u16 resourceId) {
+void SingleEmitter::init(u32 resourceId) {
     mResourceId = resourceId;
 }
 

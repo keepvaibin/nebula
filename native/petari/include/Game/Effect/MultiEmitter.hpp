@@ -38,8 +38,6 @@ public:
     void setOffset(const Vec3f&);
     void setBaseScale(f32);
     void setName(const char*);
-    // By the low 16 bits of the name's hash (PaneEffectKeeper, until it finds by name).
-    bool isEqualName(u16) const;
     // The name set, given its MR::getHashCode; an emitter never named matches nothing.
     bool isEqualName(const char* pName, u32 hash) const;
 

@@ -283,13 +283,13 @@ void ParticleLoadTexAnm(EmitterWork* work, ParticleCore* ptcl) {
 
 void ParticleCalcTexIdxNormal(EmitterWork* work) {
     ParticleShape* const shape = work->mpRes->getBsp();
-    u8 tick = shape->getTexAnmKeyNum() - 1 < work->mpEmtr->mTick ? shape->getTexAnmKeyNum() - 1 : work->mpEmtr->mTick;
+    const u32 tick = shape->getTexAnmKeyNum() - 1 < work->mpEmtr->mTick ? shape->getTexAnmKeyNum() - 1 : work->mpEmtr->mTick;
     work->mpEmtr->mTexAnmIdx = shape->getTexIdx(tick);
 }
 
 void ParticleCalcTexIdxNormal(EmitterWork* work, ParticleCore* ptcl) {
     ParticleShape* const shape = work->mpRes->getBsp();
-    u8 tick = shape->getTexAnmKeyNum() - 1 < ptcl->mAge ? shape->getTexAnmKeyNum() - 1 : ptcl->mAge;
+    const u32 tick = shape->getTexAnmKeyNum() - 1 < ptcl->mAge ? shape->getTexAnmKeyNum() - 1 : ptcl->mAge;
     ptcl->mTexAnmIdx = shape->getTexIdx(tick);
 }
 
@@ -301,7 +301,7 @@ void ParticleCalcTexIdxRepeat(EmitterWork* work) {
 void ParticleCalcTexIdxRepeat(EmitterWork* work, ParticleCore* ptcl) {
     ParticleShape* const shape = work->mpRes->getBsp();
     const int frame = (int)shape->getTexLoopOfst(ptcl->mAnmRandom) + ptcl->mAge;
-    u8 texIdx = shape->getTexAnmKeyNum() != 0 ? frame % shape->getTexAnmKeyNum() : frame;
+    const u32 texIdx = shape->getTexAnmKeyNum() != 0 ? frame % (int)shape->getTexAnmKeyNum() : frame;
     ptcl->mTexAnmIdx = shape->getTexIdx(texIdx);
 }
 
@@ -320,7 +320,7 @@ void ParticleCalcTexIdxReverse(EmitterWork* work, ParticleCore* ptcl) {
     int keyNum = (int)shape->getTexAnmKeyNum() - 1;
     int div = keyNum != 0 ? tick / keyNum : tick < 0 ? -1 : 0;
     int rem = keyNum != 0 ? tick % keyNum : tick;
-    u8 texIdx = rem + (div & 1) * (keyNum - rem * 2);
+    const u32 texIdx = rem + (div & 1) * (keyNum - rem * 2);
     ptcl->mTexAnmIdx = work->mpRes->getBsp()->getTexIdx(texIdx);
 }
 
@@ -332,7 +332,7 @@ void ParticleCalcTexIdxMerge(EmitterWork* work, ParticleCore* ptcl) {
     ParticleShape* const shape = work->mpRes->getBsp();
     s32 maxFrm = shape->getTexAnmKeyNum();
     s32 tick = (s32)(maxFrm * ptcl->mTime) + shape->getTexLoopOfst(ptcl->mAnmRandom);
-    u8 texIdx = maxFrm != 0 ? tick % maxFrm : tick;
+    const u32 texIdx = maxFrm != 0 ? tick % maxFrm : tick;
     ptcl->mTexAnmIdx = work->mpRes->getBsp()->getTexIdx(texIdx);
 }
 
@@ -343,7 +343,7 @@ void ParticleCalcTexIdxRandom(EmitterWork* work) {
 void ParticleCalcTexIdxRandom(EmitterWork* work, ParticleCore* ptcl) {
     ParticleShape* const shape = work->mpRes->getBsp();
     const int frame = shape->getTexLoopOfst(ptcl->mAnmRandom);
-    u8 texIdx = shape->getTexAnmKeyNum() != 0 ? frame % shape->getTexAnmKeyNum() : frame;
+    const u32 texIdx = shape->getTexAnmKeyNum() != 0 ? frame % (int)shape->getTexAnmKeyNum() : frame;
     ptcl->mTexAnmIdx = shape->getTexIdx(texIdx);
 }
 

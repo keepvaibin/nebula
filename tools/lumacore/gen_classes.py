@@ -194,9 +194,9 @@ def emit_class_ids(rows):
     lines = [HEADER, '#pragma once', '', '#include <nebula_types.h>', '']
     lines += [forward(q, kind) for (q, _, _, kind) in rows]
     lines += ['', 'namespace lumacore {', "    // A class's id: its row in kClassRows. 0 (NameObj) for a type with no row.",
-              '    template < typename T >', '    inline constexpr u16 kClassId = 0;']
+              '    template < typename T >', '    inline constexpr u32 kClassId = 0;']
     for i, (q, _, _, _) in enumerate(rows):
-        lines.append(f'    template <> inline constexpr u16 kClassId< ::{q} > = {i};')
+        lines.append(f'    template <> inline constexpr u32 kClassId< ::{q} > = {i};')
     lines += ['}  // namespace lumacore', '']
     return '\n'.join(lines)
 
@@ -212,11 +212,11 @@ def emit_class_rows(rows):
     for i, (q, _, _, _) in enumerate(rows):
         lines.append(f'    void* lc_cast{i}(NameObj* p) {{ return static_cast< ::{q}* >(p); }}')
     lines += ['}  // namespace', '', 'namespace lumacore {', '    extern const ClassRow kClassRows[];',
-              '    extern const u16 kClassRowCount;', '    const ClassRow kClassRows[] = {']
+              '    extern const u32 kClassRowCount;', '    const ClassRow kClassRows[] = {']
     for i, (q, parent, _, _) in enumerate(rows):
         pid = index[parent] if parent is not None else 0
         lines.append(f'        {{"{q}", {pid}, static_cast< u32 >(sizeof(::{q})), lc_cast{i}}},')
-    lines += ['    };', f'    const u16 kClassRowCount = {len(rows)};', '}  // namespace lumacore', '']
+    lines += ['    };', f'    const u32 kClassRowCount = {len(rows)};', '}  // namespace lumacore', '']
     for q, parent, _, _ in rows:
         if parent is not None:
             lines.append(f'static_assert(__is_base_of(::{parent}, ::{q}), "{q} does not derive from {parent}");')

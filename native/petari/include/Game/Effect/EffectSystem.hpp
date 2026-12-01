@@ -19,7 +19,7 @@ public:
 
     virtual void init(const TableIter& rIter) override;
 
-    ParticleEmitter* createEmitter(u16, u8, u8);
+    ParticleEmitter* createEmitter(u32, u32, u32);
     void forceDeleteEmitter(ParticleEmitter*) const;
     void forceDeleteSingleEmitter(SingleEmitter*) const;
     void createSingleEmitter(SingleEmitter*, MultiEmitterCallBackBase*, MultiEmitterParticleCallBack*);

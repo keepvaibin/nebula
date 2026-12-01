@@ -25,7 +25,8 @@ public:
 
     u16 mPlayerLeft;
     u32 mStockedStarPiece;
-    u8 mStoryProgress;
+    // The story progress table's value reached (its u32; P-192: a u8 was given it in silence).
+    u32 mStoryProgress;
 
 private:
     // The lives from the previous session.

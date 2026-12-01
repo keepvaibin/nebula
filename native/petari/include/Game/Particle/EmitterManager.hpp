@@ -20,21 +20,21 @@ struct EmitterList {
 
 class EmitterManager {
 public:
-    EmitterManager(u32 emitterCount, NebulaArena* pHeap, u8 groupCount, u8 resourceCount);
-    EmitterCore* createSimpleEmitterID(Vec3f const&, u16, u8, u8, EmitterCallBack*, ParticleCallBack*);
-    void calc(u8);
-    void draw(ParticleCamera const*, u8);
+    EmitterManager(u32 emitterCount, NebulaArena* pHeap, u32 groupCount, u32 resourceCount);
+    // An emitter of the resource manager's resource in the group: null when the manager has no such resource; a group
+    // or manager past the ones made is the caller's fault and refused.
+    EmitterCore* createSimpleEmitterID(Vec3f const&, u32 resourceId, u32 groupId, u32 resourceManagerId, EmitterCallBack*,
+                                       ParticleCallBack*);
+    void calc(u32);
+    void draw(ParticleCamera const*, u32);
     void forceDeleteEmitter(EmitterCore*);
-    void entryResourceManager(ParticleResources*, u8);
+    void entryResourceManager(ParticleResources*, u32);
     // Starts the emitters' seeds over: each emitter's seed comes from the scene, its resource and how many emitters of that
     // resource the scene made before it, so emitters added or removed elsewhere leave its particles as they were.
     void startScene(u32 sceneSeed);
     void calcYBBCam();
-    ParticleResources* getResourceManager(u16 idx) const {
-        return pResMgrAry[idx];
-    }
-    ParticleResources* getResourceManager(u8 res_mgr_id) const {
-        return pResMgrAry[res_mgr_id];
+    ParticleResources* getResourceManager(u32 res_mgr_id) const {
+        return res_mgr_id < ridMax ? pResMgrAry[res_mgr_id] : nullptr;
     }
     void addEmitters(u32);
     void growEmitters();
@@ -53,7 +53,7 @@ public:
     u32 mSceneSeed;
     EmitterWork* pWd;
     u32 emtrNum;
-    u8 gidMax;
-    u8 ridMax;
+    u32 gidMax;
+    u32 ridMax;
     NebulaArena* mHeap;
 };

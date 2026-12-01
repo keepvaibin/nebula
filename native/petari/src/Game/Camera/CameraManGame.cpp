@@ -512,8 +512,8 @@ void CameraManGame::updateNormal() {
 
     Triangle* tri = CameraLocalUtil::getTarget(this)->getGroundTriangle();
     if (tri != nullptr && tri->isValid()) {
-        u32 id = MR::getCameraID(tri);
-        if (id < 0xFF) {
+        const u32 id = MR::getCameraID(tri);
+        if (id != static_cast< u32 >(-1)) {
             CameraParamChunkID_Tmp chunkID = CameraParamChunkID_Tmp();
             chunkID.createGroupID(tri->getHostPlacementZoneID(), tri->getHostName(), id, 0);
 
@@ -554,7 +554,7 @@ void CameraManGame::updateGCapture() {
 
     if (area != nullptr) {
         CameraParamChunkID_Tmp chunkID = CameraParamChunkID_Tmp();
-        chunkID.createCubeID(area->mZoneID, static_cast< u16 >(area->mObjArg0));
+        chunkID.createCubeID(area->mZoneID, area->getCameraID());
 
         setChunk(chunkID);
         CubeCameraArea::setCurrentCategory(CubeCameraArea::ECategory_Normal);
@@ -579,7 +579,7 @@ bool CameraManGame::setCubeChunk(CubeCameraArea::ECategory category) {
 
     if (area != nullptr) {
         CameraParamChunkID_Tmp chunkID = CameraParamChunkID_Tmp();
-        chunkID.createCubeID(area->mZoneID, static_cast< u16 >(area->mObjArg0));
+        chunkID.createCubeID(area->mZoneID, area->getCameraID());
 
         setChunk(chunkID);
         return true;
@@ -594,7 +594,7 @@ bool CameraManGame::tryStartPosCamera() {
     }
 
     CameraParamChunkID_Tmp chunkID = CameraParamChunkID_Tmp();
-    u16 startCameraID = static_cast< u16 >(MR::getCurrentStartCameraId());
+    const u32 startCameraID = static_cast< u32 >(MR::getCurrentStartCameraId());
     s32 startZoneID = MR::getCurrentStartZoneId();
 
     chunkID.createStartID(startZoneID, startCameraID);

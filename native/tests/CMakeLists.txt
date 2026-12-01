@@ -106,6 +106,9 @@ native_test(native_ring_window_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ring_win
 native_test(native_story_event_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/story_event_tests.cpp"
     "${game_src}/System/StoryEvent.cpp" "${game_src}/Util/Table.cpp" "${game_src}/Util/HashUtil.cpp"
     "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
+# P-204 (G8.4): two joint names whose hashes share their low 16 bits each find their own sound box.
+native_test(native_name_match_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_match_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/name_match_stubs.cpp" "${game_src}/GameAudio/AudSeKeeper.cpp" "${game_src}/Util/HashUtil.cpp")
 # P-232's faults in the save, and its records (G8.1a, G8.1b): the event values, a record's or an old chunk's read and the
 # file's load, a file's room, two archive names with one hash, and two event flags with one save hash.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"

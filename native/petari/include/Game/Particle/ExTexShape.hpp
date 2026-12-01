@@ -20,10 +20,10 @@ public:
     s8 getExpScale() const {
         return mpData->mExpScale;
     }
-    u8 getIndTexIdx() const {
+    u32 getIndTexIdx() const {
         return mpData->mIndTexIdx;
     }
-    u8 getSecTexIdx() const {
+    u32 getSecTexIdx() const {
         return mpData->mSecTexIdx;
     }
     bool isUseIndirect() const {

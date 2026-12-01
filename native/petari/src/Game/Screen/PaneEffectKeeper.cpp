@@ -105,10 +105,11 @@ void PaneEffectKeeper::registerEffect(MultiEmitter* pEmitter, const char* pName)
     mEmitters.push_back(pEmitter);
 }
 
+// By name and its full hash (P-204: two names with the same low 16 bits of their hash found the first).
 MultiEmitter* PaneEffectKeeper::find(const char* pName) const {
-    u16 hash = MR::getHashCode(pName);
+    const u32 hash = MR::getHashCode(pName);
     for (MultiEmitter* const* pEmitter = mEmitters.begin(); pEmitter != mEmitters.end(); pEmitter++) {
-        if ((*pEmitter)->isEqualName(hash)) {
+        if ((*pEmitter)->isEqualName(pName, hash)) {
             return *pEmitter;
         }
     }

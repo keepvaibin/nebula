@@ -10,17 +10,17 @@ use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
 pub const MAGIC: u32 = 0x4354_504E; // NPTC
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 const HEADER: usize = 32;
 const RESOURCE: usize = 48;
 const DYNAMICS: usize = 0x74;
-const SHAPE: usize = 0x6C;
-const SHAPE_TEXTURE_KEYS: usize = 81; // ParticleShapeData::mTexAnmKeyNum
+const SHAPE: usize = 0x74;
+const SHAPE_TEXTURE_KEYS: usize = 0x64; // ParticleShapeData::mTexAnmKeyNum, a u32
 const SHAPE_LAST_FRAME: usize = 86; // mColorAnmFrameMax
 const EXTRA: usize = 0x78;
-const CHILD: usize = 0x48;
-const EXTEX: usize = 0x20;
+const CHILD: usize = 0x4C;
+const EXTEX: usize = 0x28;
 const FIELD: usize = 0x4C;
 const TEXTURE_INFO: usize = 64;
 const TEXTURE_INFO_MAGIC: u32 = 0x4954_424E; // NBTI, nebula_cooked_texture.h
@@ -92,7 +92,8 @@ pub struct Shape {
     pub record: Vec<u8>,
     pub prm_table: Option<Vec<u8>>,
     pub env_table: Option<Vec<u8>>,
-    pub texture_table: Option<Vec<u8>>,
+    /// The texture animation's keys: places in the resource's texture list.
+    pub texture_table: Option<Vec<u32>>,
 }
 
 /// One resource, its records as cooked.
@@ -300,14 +301,15 @@ fn shape(s: &Src, at: usize) -> Result<Shape> {
         .u8((color_flags >> 4) & 7)
         .bool(tex_anm)
         .u8((tex >> 2) & 7)
-        .u8(s.u8(at + 0x20)?)
-        .u8(tex_keys)
+        .zeros(2) // version 1's byte texture place and key count
         .u8(s.u8(at + 0x2F)?)
         .u8(s.u8(at + 0x30)?)
         .u8(s.u8(at + 0x2E)?)
         .zeros(1)
         .i16(last_frame)
         .raw(s.bytes(at + 0x26, 8)?) // primary and environment colours
+        .u32(u32::from(s.u8(at + 0x20)?))
+        .u32(u32::from(tex_keys))
         .zeros(12); // the table offsets
     debug_assert_eq!(r.0.len(), SHAPE);
     let table = |on: bool, offset_at: usize, keys_at: usize| -> Result<Option<Vec<u8>>> {
@@ -320,7 +322,7 @@ fn shape(s: &Src, at: usize) -> Result<Shape> {
     };
     let texture_table = if tex_anm {
         let from = at + 0x34 + if tex_crd { 0x28 } else { 0 };
-        Some(s.bytes(from, tex_keys as usize)?.to_vec())
+        Some(s.bytes(from, tex_keys as usize)?.iter().map(|&k| u32::from(k)).collect())
     } else {
         None
     };
@@ -374,8 +376,8 @@ fn child(s: &Src, at: usize) -> Result<Vec<u8>> {
     r.zeros(1);
     floats(s, &mut r, at + 0xC, 10)?;
     r.raw(s.bytes(at + 0x34, 8)?);
-    r.f32(s.f32(at + 0x3C)?).i16(s.i16(at + 0x40)?).i16(s.i16(at + 0x42)?).u8(s.u8(at + 0x44)?).u8(s.u8(at + 0x45)?);
-    r.i16(s.i16(at + 0x46)?);
+    r.f32(s.f32(at + 0x3C)?).i16(s.i16(at + 0x40)?).i16(s.i16(at + 0x42)?).u8(s.u8(at + 0x44)?).zeros(1);
+    r.i16(s.i16(at + 0x46)?).u32(u32::from(s.u8(at + 0x45)?));
     debug_assert_eq!(r.0.len(), CHILD);
     Ok(r.0)
 }
@@ -386,11 +388,12 @@ fn extex(s: &Src, at: usize) -> Result<Vec<u8>> {
     let mut r = Rec::default();
     floats(s, &mut r, at + 0xC, 6)?;
     r.u8(s.i8(at + 0x24)? as u8)
-        .u8(s.i8(at + 0x25)? as u8)
-        .u8(s.i8(at + 0x26)? as u8)
+        .zeros(2) // version 1's byte texture places
         .bool(flags & 1 != 0)
         .bool(flags & 0x100 != 0)
-        .zeros(3);
+        .zeros(3)
+        .u32(u32::from(s.u8(at + 0x25)?))
+        .u32(u32::from(s.u8(at + 0x26)?));
     debug_assert_eq!(r.0.len(), EXTEX);
     Ok(r.0)
 }
@@ -540,7 +543,8 @@ pub fn write(ir: &ParticleIr) -> Vec<u8> {
         let r = HEADER + RESOURCE * i;
         let dynamics = append(&mut out, &res.dynamics);
         let shape = append(&mut out, &res.shape.record);
-        let tables = [&res.shape.prm_table, &res.shape.env_table, &res.shape.texture_table];
+        let texture_keys = res.shape.texture_table.as_ref().map(|t| t.iter().flat_map(|k| k.to_le_bytes()).collect::<Vec<u8>>());
+        let tables = [res.shape.prm_table.as_ref(), res.shape.env_table.as_ref(), texture_keys.as_ref()];
         for (k, table) in tables.iter().enumerate() {
             if let Some(t) = table {
                 let at = append(&mut out, t);
@@ -645,12 +649,12 @@ pub fn read_nptc(bytes: &[u8]) -> Result<ParticleIr> {
         let mut shape_record = s.bytes(shape_at, SHAPE)?.to_vec();
         let last_frame = s.i16(shape_at + SHAPE_LAST_FRAME)?;
         let table_entries = (last_frame as i32 + 1).max(0) as usize * 4;
-        let tex_keys = s.u8(shape_at + SHAPE_TEXTURE_KEYS)? as usize;
+        let tex_keys = s.u32(shape_at + SHAPE_TEXTURE_KEYS)? as usize;
         let table = |k: usize, size: usize| -> Result<Option<Vec<u8>>> { block(s.u32(shape_at + SHAPE - 12 + 4 * k)?, size) };
         let shape = Shape {
             prm_table: table(0, table_entries)?,
             env_table: table(1, table_entries)?,
-            texture_table: table(2, tex_keys)?,
+            texture_table: table(2, 4 * tex_keys)?.map(|t| t.chunks_exact(4).map(|k| u32::from_le_bytes(k.try_into().unwrap())).collect()),
             record: {
                 shape_record[SHAPE - 12..].fill(0);
                 shape_record

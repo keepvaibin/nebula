@@ -1,10 +1,11 @@
 #include "Game/LiveActor/HitSensor.hpp"
+#include "Game/Util/Array.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/SensorHitChecker.hpp"
 
 HitSensor::HitSensor(u32 type, u32 groupSize, f32 radius, LiveActor* pHost)
-    : mType(type), mPosition(0.0f, 0.0f, 0.0f), mRadius(radius), mSensorCount(0), mGroupSize(groupSize), mSensors(nullptr), mSensorGroup(nullptr),
+    : mType(type), mPosition(0.0f, 0.0f, 0.0f), mRadius(radius), mSensorCount(0), mGroupSize(groupSize), mSensorRoom(groupSize), mSensors(nullptr), mSensorGroup(nullptr),
       mValidBySystem(false), mValidByHost(true), mHost(pHost) {
     if (mGroupSize != 0) {
         mSensors = new HitSensor*[mGroupSize]();
@@ -84,9 +85,17 @@ void HitSensor::invalidateBySystem() {
     }
 }
 
+// A full list grows (P-148: a sensor touching more than its group size dropped the rest without a word).
 void HitSensor::addHitSensor(HitSensor* pSensor) {
-    if (mSensorCount < mGroupSize) {
-        mSensors[mSensorCount] = pSensor;
-        mSensorCount++;
+    if (mGroupSize == 0) {
+        return;
     }
+
+    if (mSensorCount == mSensorRoom) {
+        mSensors = MR::growArray(mSensors, static_cast< s32 >(mSensorRoom));
+        mSensorRoom *= 2;
+    }
+
+    mSensors[mSensorCount] = pSensor;
+    mSensorCount++;
 }

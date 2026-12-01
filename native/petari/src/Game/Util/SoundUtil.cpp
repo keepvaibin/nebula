@@ -268,7 +268,7 @@ namespace MR {
         pActor->mSoundObject->setMapCodeExtra(code);
     }
 
-    void startTalkSound(u8 soundNo, const LiveActor* pActor) {
+    void startTalkSound(s32 soundNo, const LiveActor* pActor) {
         SoundID id = AudTalkSoundData::getSoundIDFromTalkSoundNo(soundNo);
         if (!id.isAnonymous()) {
             if (pActor == nullptr) {

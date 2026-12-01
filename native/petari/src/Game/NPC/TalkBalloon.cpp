@@ -7,6 +7,7 @@
 #include "Game/NPC/TalkState.hpp"
 #include "Game/NPC/TalkTextFormer.hpp"
 #include "Game/Screen/IconAButton.hpp"
+#include "Game/Util/Array.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
@@ -92,8 +93,15 @@ namespace {
         return b >= a ? b : a;
     }
 
-    // Short balloons are reused in turn.
+    // Short balloons made at the start, reused in turn; more when every one shows.
     const s32 sBalloonShortNum = 4;
+
+    TalkBalloonShort* makeBalloonShort() {
+        TalkBalloonShort* pBalloon = new TalkBalloonShort("会話吹き出し[簡易会話]");
+        pBalloon->initWithoutIter();
+        pBalloon->kill();
+        return pBalloon;
+    }
 }  // namespace
 
 void TalkBalloon::updateBalloon() {
@@ -521,13 +529,11 @@ void TalkBalloonIcon::open(TalkMessageCtrl* pCtrl) {
     LayoutActor::setNerve(GET_NERVE(TalkBalloonShort, TalkBalloonShortNrvOpen));
 }
 
-TalkBalloonHolder::TalkBalloonHolder() : mShortIndex() {
+TalkBalloonHolder::TalkBalloonHolder() : mShortNum(::sBalloonShortNum), mShortRoom(::sBalloonShortNum), mShortIndex() {
     mBalloonShortArray = new TalkBalloonShort*[::sBalloonShortNum];
 
     for (s32 i = 0; i < ::sBalloonShortNum; i++) {
-        mBalloonShortArray[i] = new TalkBalloonShort("会話吹き出し[簡易会話]");
-        mBalloonShortArray[i]->initWithoutIter();
-        mBalloonShortArray[i]->kill();
+        mBalloonShortArray[i] = ::makeBalloonShort();
     }
 
     mBalloonEvent = new TalkBalloonEvent("会話吹き出し[イベント]");
@@ -557,8 +563,8 @@ TalkBalloon* TalkBalloonHolder::getBalloon(const TalkMessageCtrl* pArg) {
     if (info->isNormalTalk()) {
         balloon = mBalloonEvent;
     } else if (info->isShortTalk()) {
+        balloon = takeBalloonShort();
         mBalloonShortArray[mShortIndex]->mInterval = 0;
-        balloon = mBalloonShortArray[mShortIndex];
     } else if (info->isEventTalk()) {
         balloon = mBalloonEvent;
     } else if (info->isComposeTalk()) {
@@ -575,14 +581,14 @@ TalkBalloon* TalkBalloonHolder::getBalloon(const TalkMessageCtrl* pArg) {
     } else if (info->isBalloonFix()) {
         balloon = mBalloonEvent;
     } else if (info->isBalloonCall()) {
+        balloon = takeBalloonShort();
         mBalloonShortArray[mShortIndex]->mInterval = 120;
-        balloon = mBalloonShortArray[mShortIndex];
     } else if (info->isBalloonIcon()) {
         balloon = mBalloonIcon;
     }
 
     if (balloon == mBalloonShortArray[mShortIndex]) {
-        mShortIndex = (mShortIndex + 1) % ::sBalloonShortNum;
+        mShortIndex = (mShortIndex + 1) % mShortNum;
     }
 
     return balloon;
@@ -594,11 +600,30 @@ void TalkBalloonHolder::pauseOff() {
     mBalloonSign->pauseOff();
     mBalloonIcon->pauseOff();
 
-    for (s32 i = 0; i < ::sBalloonShortNum; i++) {
+    for (s32 i = 0; i < mShortNum; i++) {
         mBalloonShortArray[i]->pauseOff();
     }
 
     MR::requestMovementOn(mAButton);
+}
+
+TalkBalloonShort* TalkBalloonHolder::takeBalloonShort() {
+    for (s32 n = 0; n < mShortNum; n++) {
+        const s32 i = (mShortIndex + n) % mShortNum;
+        if (MR::isDead(mBalloonShortArray[i])) {
+            mShortIndex = i;
+            return mBalloonShortArray[i];
+        }
+    }
+
+    if (mShortNum == mShortRoom) {
+        mBalloonShortArray = MR::growArray(mBalloonShortArray, mShortRoom);
+        mShortRoom *= 2;
+    }
+    mBalloonShortArray[mShortNum] = ::makeBalloonShort();
+    mShortIndex = mShortNum;
+    mShortNum++;
+    return mBalloonShortArray[mShortIndex];
 }
 
 void TalkBalloonHolder::balloonOff() {
@@ -609,7 +634,7 @@ void TalkBalloonHolder::update() {
 }
 
 bool TalkBalloonHolder::isActiveBalloonShort() const {
-    for (s32 i = 0; i < ::sBalloonShortNum; i++) {
+    for (s32 i = 0; i < mShortNum; i++) {
         if (!MR::isDead(mBalloonShortArray[i])) {
             return true;
         }

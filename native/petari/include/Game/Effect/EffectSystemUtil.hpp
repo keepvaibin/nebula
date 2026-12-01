@@ -27,7 +27,7 @@ namespace MR {
         void drawEffect3D(const EffectSystem* pSystem, const Pos3f& rViewMtx);
         void drawEffect2D(const EffectSystem* pSystem);
         void forceDeleteAllEmitters(const EffectSystem* pSystem);
-        bool isExistInResource(u16* pIndex, const char* pName);
+        bool isExistInResource(u32* pIndex, const char* pName);
         bool isEffect2D(const MultiEmitter* pEmitter);
         void initEffectSyncBck(EffectKeeper* pKeeper, const ModelManager* pModelManager, const char* pEffectName, const char* pAnimName,
                                s32 animCount, f32 startFrame, f32 endFrame);
@@ -49,9 +49,9 @@ namespace MR {
         void setLinkSingleEmitter(ParticleEmitter* pEmitter, SingleEmitter* pSingleEmitter);
         SingleEmitter* getLinkSingleEmitter(const EmitterCore* pEmitter);
         void forceDeleteAllOneTimeEmitter();
-        void createParticleEmitter(ParticleEmitter* pEmitter, EmitterManager* pManager, const Vec3f& rPosition, u16 resourceId, u8 groupId,
-                                   u8 resourceManagerId);
-        bool isExistInResource(u16* pIndex, const char* pName, s32 number);
+        void createParticleEmitter(ParticleEmitter* pEmitter, EmitterManager* pManager, const Vec3f& rPosition, u32 resourceId, u32 groupId,
+                                   u32 resourceManagerId);
+        bool isExistInResource(u32* pIndex, const char* pName, s32 number);
         const char* getEffectAttributeName(s32 floorCode);
         AutoEffectInfo* createAutoEffect(const char* pUniqueName);
     };  // namespace Effect

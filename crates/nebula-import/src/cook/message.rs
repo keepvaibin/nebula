@@ -4,8 +4,9 @@
 //! Layout, little-endian, every array 4-aligned but the parameter units (2):
 //! - header (64 bytes): "NMSG", the version ([`VERSION`]), then the count and offset (from the file's start) of the
 //!   messages, the flow nodes, the branches, the runs, the tag records, the code points and the parameter units;
-//! - messages (24 bytes): its first run and its runs, its plain text's first code point and their count, the camera set
-//!   (u16), then bytes: _6, camera type, talk type, balloon type, _A, _B;
+//! - messages (36 bytes): its first run and its runs, its plain text's first code point and their count, the camera set
+//!   (u32), the talk sound, the area and the already-read id (i32 each, -1 for none), then bytes: camera type, talk
+//!   type, balloon type, 0;
 //! - nodes (16 bytes): type (1 message, 2 branch, 3 event), group (an event's kind), reserved (u16, 0), index (a message's
 //!   number, a branch's condition, an event's first branch), next (a message's next node, NONE at the end; a branch's
 //!   parameter; an event's value), next group (a message's group; a branch's first branch);
@@ -26,13 +27,13 @@ use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
 pub const MAGIC: &[u8; 4] = b"NMSG";
-/// The file's version: 3, runs only (MessageHolder.hpp cMessageFileVersion).
-pub const VERSION: u32 = 3;
+/// The file's version: 4, a message's settings 32 bits wide (MessageHolder.hpp cMessageFileVersion).
+pub const VERSION: u32 = 4;
 /// A node's reserved u16 (TalkNode::mReserved).
 const NODE_RESERVED: [u8; 2] = [0, 0];
 pub const NONE: u32 = u32::MAX;
 const HEADER: usize = 64;
-const MESSAGE: usize = 24;
+const MESSAGE: usize = 36;
 /// A run's kind: code points of the text, or a tag record.
 pub const RUN_TEXT: u32 = 0;
 pub const RUN_TAG: u32 = 1;
@@ -45,11 +46,40 @@ pub const GROUP_FONT: u8 = 10;
 pub const GROUP_SYSTEM: u8 = 255;
 pub const SYSTEM_RUBY: u16 = 2;
 
+/// A message's settings past its words. The disc's are bytes (sound, area and already-read signed) and a u16 camera set;
+/// here every id is 32 bits (P-192).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Message {
     pub text: u32,
-    pub camera_set: u16,
-    pub bytes: [u8; 6],
+    pub camera_set: u32,
+    pub sound: i32,
+    pub camera: u8,
+    pub talk: u8,
+    pub balloon: u8,
+    pub area: i32,
+    pub already_read: i32,
+}
+
+impl Message {
+    /// From a BMG's INF1 entry: the camera set and the six bytes after it.
+    pub fn from_disc(text: u32, camera_set: u16, b: &[u8]) -> Message {
+        Message {
+            text,
+            camera_set: u32::from(camera_set),
+            sound: i32::from(b[0] as i8),
+            camera: b[1],
+            talk: b[2],
+            balloon: b[3],
+            area: i32::from(b[4] as i8),
+            already_read: i32::from(b[5] as i8),
+        }
+    }
+
+    /// The disc's camera set and six bytes for these settings, or None when one does not fit them.
+    pub fn disc_form(&self) -> Option<(u16, [u8; 6])> {
+        let small = |v: i32| i8::try_from(v).ok().map(|v| v as u8);
+        Some((u16::try_from(self.camera_set).ok()?, [small(self.sound)?, self.camera, self.talk, self.balloon, small(self.area)?, small(self.already_read)?]))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -265,9 +295,8 @@ impl Nmsg {
                         if offset % 2 != 0 {
                             bail!("INF1: message {i}'s text at odd byte {offset}");
                         }
-                        let mut message = Message { text: offset / 2, camera_set: be16(bytes, entry + 4)?, bytes: [0; 6] };
-                        message.bytes.copy_from_slice(&bytes[entry + 6..entry + 12]);
-                        nmsg.messages.push(message);
+                        let settings = bytes.get(entry + 6..entry + 12).context("INF1: an entry past the end")?;
+                        nmsg.messages.push(Message::from_disc(offset / 2, be16(bytes, entry + 4)?, settings));
                     }
                 }
                 b"DAT1" => {
@@ -405,7 +434,10 @@ impl Nmsg {
                 out.extend_from_slice(&word.to_le_bytes());
             }
             out.extend_from_slice(&m.camera_set.to_le_bytes());
-            out.extend_from_slice(&m.bytes);
+            for id in [m.sound, m.area, m.already_read] {
+                out.extend_from_slice(&id.to_le_bytes());
+            }
+            out.extend_from_slice(&[m.camera, m.talk, m.balloon, 0]);
         }
         for n in &self.nodes {
             out.extend_from_slice(&[n.kind, n.group]);
@@ -456,9 +488,18 @@ impl Nmsg {
                     text
                 }
             };
-            let mut m = Message { text, camera_set: le16(bytes, at + 16)?, bytes: [0; 6] };
-            m.bytes.copy_from_slice(bytes.get(at + 18..at + 24).context("past the end")?);
-            nmsg.messages.push(m);
+            let id = |k: usize| -> Result<i32> { Ok(le32(bytes, at + 20 + 4 * k)? as i32) };
+            let flags = bytes.get(at + 32..at + 35).context("past the end")?;
+            nmsg.messages.push(Message {
+                text,
+                camera_set: le32(bytes, at + 16)?,
+                sound: id(0)?,
+                camera: flags[0],
+                talk: flags[1],
+                balloon: flags[2],
+                area: id(1)?,
+                already_read: id(2)?,
+            });
         }
         for i in 0..header.nodes.0 {
             let at = header.nodes.1 + 16 * i;
@@ -616,7 +657,7 @@ pub mod proof {
             let item = be16(bytes, inf + 10)? as usize;
             for (i, m) in nmsg.messages.iter().enumerate() {
                 let entry = inf + 16 + i * item;
-                if be16(bytes, entry + 4)? != m.camera_set || bytes[entry + 6..entry + 12] != m.bytes {
+                if m.disc_form() != Some((be16(bytes, entry + 4)?, bytes[entry + 6..entry + 12].try_into().unwrap())) {
                     bail!("message {i}: attributes differ");
                 }
                 // The text to its 0: the units as the game read them (a tag's second unit as bytes).
@@ -722,7 +763,7 @@ mod tests {
     #[test]
     fn a_disc_message_file_cooks_to_arrays() {
         let nmsg = Nmsg::from_disc(&disc()).unwrap();
-        assert_eq!(nmsg.messages[0], Message { text: 0, camera_set: 7, bytes: [1, 2, 3, 4, 5, 6] });
+        assert_eq!(nmsg.messages[0], Message::from_disc(0, 7, &[1, 2, 3, 4, 5, 6]));
         assert_eq!(nmsg.messages[1].text, 2);
         assert_eq!(nmsg.text, [0x41, 0, 0x1A, u16::from_le_bytes([6, 1]), 0x0203, 0, 0, 0]);
         assert_eq!(nmsg.nodes[0], Node { kind: 1, group: 0, index: 1, next: NONE, next_group: 0 });
@@ -751,7 +792,7 @@ mod tests {
     fn fixture() -> Nmsg {
         let mut nmsg = Nmsg::default();
         let message = |nmsg: &mut Nmsg, units: Vec<u16>| {
-            nmsg.messages.push(Message { text: nmsg.text.len() as u32, camera_set: 1, bytes: [0, 1, 2, 3, 4, 5] });
+            nmsg.messages.push(Message::from_disc(nmsg.text.len() as u32, 1, &[0, 1, 2, 3, 4, 5]));
             nmsg.text.extend(units);
             nmsg.text.push(0);
         };

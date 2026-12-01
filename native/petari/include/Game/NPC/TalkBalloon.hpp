@@ -115,8 +115,13 @@ public:
     void balloonOff();
     void update();
     bool isActiveBalloonShort() const;
+    // The short balloon in turn; one still showing is passed over for the next free one, and when every one shows a
+    // new one is made (P-192: a fifth short talk took the oldest balloon with no check that it was free).
+    TalkBalloonShort* takeBalloonShort();
 
     TalkBalloonShort** mBalloonShortArray;
+    s32 mShortNum;
+    s32 mShortRoom;
     TalkBalloonEvent* mBalloonEvent;
     TalkBalloonInfo* mBalloonInfo;
     TalkBalloonSign* mBalloonSign;

@@ -1960,7 +1960,7 @@ namespace {
 
 namespace lumacore {
     extern const ClassRow kClassRows[];
-    extern const u16 kClassRowCount;
+    extern const u32 kClassRowCount;
     const ClassRow kClassRows[] = {
         {"NameObj", 0, static_cast< u32 >(sizeof(::NameObj)), lc_cast0},
         {"LiveActor", 0, static_cast< u32 >(sizeof(::LiveActor)), lc_cast1},
@@ -3021,7 +3021,7 @@ namespace lumacore {
         {"YellowChipGroup", 101, static_cast< u32 >(sizeof(::YellowChipGroup)), lc_cast1056},
         {"YesNoLayout", 776, static_cast< u32 >(sizeof(::YesNoLayout)), lc_cast1057},
     };
-    const u16 kClassRowCount = 1058;
+    const u32 kClassRowCount = 1058;
 }  // namespace lumacore
 
 static_assert(__is_base_of(::NameObj, ::LiveActor), "LiveActor does not derive from NameObj");

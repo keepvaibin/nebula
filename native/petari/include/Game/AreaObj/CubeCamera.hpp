@@ -21,7 +21,7 @@ public:
     virtual s32 getCategoryArg() const;
 
     bool isValidCameraID() const;
-    u16 getCameraID() const;
+    u32 getCameraID() const;
 
     static void setCurrentCategory(s32);
 

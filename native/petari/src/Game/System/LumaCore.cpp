@@ -5,18 +5,18 @@
 
 namespace lumacore {
     extern const ClassRow kClassRows[];
-    extern const u16 kClassRowCount;
+    extern const u32 kClassRowCount;
 }  // namespace lumacore
 
 namespace {
-    // Bit 15 of NameObj::mLumaClass: the id is the object's own class, not a base's.
-    const u16 cExact = 0x8000;
+    // Bit 31 of NameObj::mLumaClass: the id is the object's own class, not a base's (P-192: bit 15 of a u16 held at most 32,767 classes).
+    const u32 cExact = 0x80000000u;
 
     // The vtables the factory saw, by its pointer: the class of an object made elsewhere with the same one.
     const u32 cVtableSlots = 4096;  // a power of two, past the game's class count
     struct VtableSlot {
         const void* mVtable;
-        u16 mClass;
+        u32 mClass;
     };
     VtableSlot sVtables[cVtableSlots];
 
@@ -36,15 +36,15 @@ namespace {
 }  // namespace
 
 namespace lumacore {
-    u16 classCount() {
+    u32 classCount() {
         return kClassRowCount;
     }
 
-    const ClassRow& classRow(u16 id) {
+    const ClassRow& classRow(u32 id) {
         return kClassRows[id < kClassRowCount ? id : 0];
     }
 
-    bool isA(u16 id, u16 ancestor) {
+    bool isA(u32 id, u32 ancestor) {
         // The tree is shallow (under 12 levels); ids are parents-first, so a parent's id is below its child's.
         for (u32 guard = 0; guard < 64; guard++) {
             if (id == ancestor) {
@@ -58,12 +58,12 @@ namespace lumacore {
         return false;
     }
 
-    void setClass(NameObj* pObj, u16 id) {
+    void setClass(NameObj* pObj, u32 id) {
         // 0: a type with no row (a template's instance): the id its bases' constructors set stays.
         if (pObj == nullptr || id == 0 || id >= kClassRowCount) {
             return;
         }
-        pObj->mLumaClass = static_cast< u16 >(id | cExact);
+        pObj->mLumaClass = static_cast< u32 >(id | cExact);
         const void* const vtable = vtableOf(pObj);
         for (u32 i = slotOf(vtable), n = 0; n < cVtableSlots; i = (i + 1) & (cVtableSlots - 1), n++) {
             if (sVtables[i].mVtable == vtable) {
@@ -77,13 +77,13 @@ namespace lumacore {
         }
     }
 
-    u16 classOf(const NameObj* pObj) {
+    u32 classOf(const NameObj* pObj) {
         if (pObj == nullptr) {
             return 0;
         }
-        const u16 id = pObj->mLumaClass;
+        const u32 id = pObj->mLumaClass;
         if ((id & cExact) != 0) {
-            return static_cast< u16 >(id & ~cExact);
+            return static_cast< u32 >(id & ~cExact);
         }
         const void* const vtable = vtableOf(pObj);
         if (vtable == nullptr) {
@@ -91,7 +91,7 @@ namespace lumacore {
         }
         for (u32 i = slotOf(vtable), n = 0; n < cVtableSlots; i = (i + 1) & (cVtableSlots - 1), n++) {
             if (sVtables[i].mVtable == vtable) {
-                const_cast< NameObj* >(pObj)->mLumaClass = static_cast< u16 >(sVtables[i].mClass | cExact);
+                const_cast< NameObj* >(pObj)->mLumaClass = static_cast< u32 >(sVtables[i].mClass | cExact);
                 return sVtables[i].mClass;
             }
             if (sVtables[i].mVtable == nullptr) {

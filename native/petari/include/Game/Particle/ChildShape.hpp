@@ -61,7 +61,7 @@ public:
     u8 getStep() const {
         return mpData->mStep;
     }
-    u8 getTexIdx() const {
+    u32 getTexIdx() const {
         return mpData->mTexIdx;
     }
     s16 getRotInitSpeed() const {

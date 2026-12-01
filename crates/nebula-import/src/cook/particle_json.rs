@@ -147,7 +147,7 @@ pub const SHAPE: &[Field] = &[
     f("hide_children", 0x4A, Kind::Bool),
     f("color_animation", 0x4D, Kind::Choice(ANIMATION_TYPES)),
     f("texture_animation", 0x4F, Kind::Choice(ANIMATION_TYPES)),
-    f("texture_index", 0x50, Kind::U8),
+    f("texture_index", 0x60, Kind::U32),
     f("color_loop_mask", 0x52, Kind::U8),
     f("texture_loop_mask", 0x53, Kind::U8),
     f("loop_value", 0x54, Kind::U8),
@@ -157,7 +157,7 @@ pub const SHAPE: &[Field] = &[
 const SHAPE_PRM_ANM: usize = 0x4B;
 const SHAPE_ENV_ANM: usize = 0x4C;
 const SHAPE_TEX_ANM: usize = 0x4E;
-const SHAPE_TEX_KEYS: usize = 0x51;
+const SHAPE_TEX_KEYS: usize = 0x64; // a u32
 const SHAPE_LAST_COLOR_FRAME: usize = 0x56;
 
 /// ExtraShapeData: scale, alpha and rotation over a particle's life.
@@ -224,18 +224,18 @@ pub const CHILD: &[Field] = &[
     f("life", 0x40, Kind::I16),
     f("rate", 0x42, Kind::I16),
     f("step", 0x44, Kind::U8),
-    f("texture_index", 0x45, Kind::U8),
     f("rotate_speed", 0x46, Kind::I16),
+    f("texture_index", 0x48, Kind::U32),
 ];
 
 /// ExTexShapeData: a second texture and an indirect one.
 pub const EXTEX: &[Field] = &[
     f("indirect_matrix", 0, Kind::Floats(6)),
     f("indirect_scale", 0x18, Kind::I8),
-    f("indirect_texture", 0x19, Kind::U8),
-    f("second_texture", 0x1A, Kind::U8),
     f("indirect_on", 0x1B, Kind::Bool),
     f("second_on", 0x1C, Kind::Bool),
+    f("indirect_texture", 0x20, Kind::U32),
+    f("second_texture", 0x24, Kind::U32),
 ];
 
 /// ParticleFieldData: a force on the particles.
@@ -548,10 +548,10 @@ fn plain() -> Resource {
 }
 
 const DYNAMICS_SIZE: usize = 0x74;
-const SHAPE_SIZE: usize = 0x6C;
+const SHAPE_SIZE: usize = 0x74;
 const EXTRA_SIZE: usize = 0x78;
-const CHILD_SIZE: usize = 0x48;
-const EXTEX_SIZE: usize = 0x20;
+const CHILD_SIZE: usize = 0x4C;
+const EXTEX_SIZE: usize = 0x28;
 const FIELD_SIZE: usize = 0x4C;
 
 /// The rates ExtraShape::init derives, at the end of the record (particles.rs `extra` does the same from a disc file).
@@ -602,10 +602,19 @@ fn no_raw_index(values: &Map<String, Value>, at: &str, raw: &[(&str, &str)]) -> 
     }
 }
 
-const SHAPE_TEX_INDEX: usize = 0x50;
-const CHILD_TEX_INDEX: usize = 0x45;
-const EXTEX_INDIRECT: usize = 0x19;
-const EXTEX_SECOND: usize = 0x1A;
+// Texture places, u32 each (NPTC version 2).
+const SHAPE_TEX_INDEX: usize = 0x60;
+const CHILD_TEX_INDEX: usize = 0x48;
+const EXTEX_INDIRECT: usize = 0x20;
+const EXTEX_SECOND: usize = 0x24;
+
+fn place_at(record: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(record[at..at + 4].try_into().unwrap())
+}
+
+fn set_place(record: &mut [u8], at: usize, place: u32) {
+    record[at..at + 4].copy_from_slice(&place.to_le_bytes());
+}
 const EXTEX_INDIRECT_ON: usize = 0x1B;
 const EXTEX_SECOND_ON: usize = 0x1C;
 
@@ -636,16 +645,16 @@ impl Roles {
     /// A particle's roles as its records and list give them. A role its record does not draw (no child record, the
     /// second or indirect texture turned off) is none.
     pub fn of(ir: &ParticleIr, res: &Resource) -> Roles {
-        let name = |place: u8| {
-            let t = *res.texture_indices.get(usize::from(place))?;
+        let name = |place: u32| {
+            let t = *res.texture_indices.get(place as usize)?;
             ir.textures.get(t as usize).map(|t| String::from_utf8_lossy(&t.name).into_owned())
         };
         let frames = res.shape.texture_table.as_ref().and_then(|t| t.iter().map(|&p| name(p)).collect::<Option<Vec<_>>>());
         Roles {
-            sprite: name(res.shape.record[SHAPE_TEX_INDEX]),
-            child: res.child.as_ref().and_then(|c| name(c[CHILD_TEX_INDEX])),
-            second: res.extex.as_ref().filter(|e| e[EXTEX_SECOND_ON] != 0).and_then(|e| name(e[EXTEX_SECOND])),
-            indirect: res.extex.as_ref().filter(|e| e[EXTEX_INDIRECT_ON] != 0).and_then(|e| name(e[EXTEX_INDIRECT])),
+            sprite: name(place_at(&res.shape.record, SHAPE_TEX_INDEX)),
+            child: res.child.as_ref().and_then(|c| name(place_at(c, CHILD_TEX_INDEX))),
+            second: res.extex.as_ref().filter(|e| e[EXTEX_SECOND_ON] != 0).and_then(|e| name(place_at(e, EXTEX_SECOND))),
+            indirect: res.extex.as_ref().filter(|e| e[EXTEX_INDIRECT_ON] != 0).and_then(|e| name(place_at(e, EXTEX_INDIRECT))),
             frames: frames.unwrap_or_default(),
         }
     }
@@ -729,10 +738,10 @@ fn place_roles(res: &mut Resource, start: &[String], roles: &Roles, at: &str, te
     let mut names: Vec<String> = start.to_vec();
     let mut list: Vec<u32> = start.iter().map(|n| textures.index(n, &here)).collect::<Result<_>>()?;
     // Its place in the list: where it was (`was`, when that is this texture), else its first, else a new one.
-    let mut place = |name: &str, was: u8, at: &str, list: &mut Vec<u32>, names: &mut Vec<String>| -> Result<u8> {
+    let mut place = |name: &str, was: u32, at: &str, list: &mut Vec<u32>, names: &mut Vec<String>| -> Result<u32> {
         let index = textures.index(name, at)?;
-        let p = if names.get(usize::from(was)).is_some_and(|n| n == name) {
-            usize::from(was)
+        let p = if names.get(was as usize).is_some_and(|n| n == name) {
+            was as usize
         } else if let Some(p) = names.iter().position(|n| n == name) {
             p
         } else {
@@ -740,33 +749,34 @@ fn place_roles(res: &mut Resource, start: &[String], roles: &Roles, at: &str, te
             names.push(name.to_string());
             list.len() - 1
         };
-        u8::try_from(p).map_err(|_| refuse("Cook.Effect.Frames", &[("where", here.clone()), ("count", (p + 1).to_string())]))
+        Ok(p as u32)
     };
     let old_frames = res.shape.texture_table.clone().unwrap_or_default();
     let mut frames = Vec::with_capacity(roles.frames.len());
     for (k, name) in roles.frames.iter().enumerate() {
-        let was = old_frames.get(k).copied().unwrap_or(u8::MAX);
+        let was = old_frames.get(k).copied().unwrap_or(u32::MAX);
         frames.push(place(name, was, &at_index(&at_key(at, "texture_frames"), k), &mut list, &mut names)?);
     }
     if let Some(name) = roles.sprite.as_deref().or(roles.frames.first().map(String::as_str)) {
-        res.shape.record[SHAPE_TEX_INDEX] = place(name, res.shape.record[SHAPE_TEX_INDEX], &here, &mut list, &mut names)?;
+        let p = place(name, place_at(&res.shape.record, SHAPE_TEX_INDEX), &here, &mut list, &mut names)?;
+        set_place(&mut res.shape.record, SHAPE_TEX_INDEX, p);
     }
     let off = |role: &str| note("Cook.Effect.RoleOff", &[("where", at_key(&here, role)), ("role", role.to_string())]);
     if let Some(name) = &roles.child {
-        let was = res.child.as_ref().map_or(u8::MAX, |c| c[CHILD_TEX_INDEX]);
+        let was = res.child.as_ref().map_or(u32::MAX, |c| place_at(c, CHILD_TEX_INDEX));
         let p = place(name, was, &here, &mut list, &mut names)?;
         match res.child.as_mut() {
-            Some(c) => c[CHILD_TEX_INDEX] = p,
+            Some(c) => set_place(c, CHILD_TEX_INDEX, p),
             None => off("child"),
         }
     }
     for (role, given, index_at, on_at) in [("second", &roles.second, EXTEX_SECOND, EXTEX_SECOND_ON), ("indirect", &roles.indirect, EXTEX_INDIRECT, EXTEX_INDIRECT_ON)] {
         if let Some(name) = given {
-            let was = res.extex.as_ref().map_or(u8::MAX, |e| e[index_at]);
+            let was = res.extex.as_ref().map_or(u32::MAX, |e| place_at(e, index_at));
             let p = place(name, was, &here, &mut list, &mut names)?;
             match res.extex.as_mut() {
                 Some(e) => {
-                    e[index_at] = p;
+                    set_place(e, index_at, p);
                     if e[on_at] == 0 {
                         off(role);
                     }
@@ -777,11 +787,11 @@ fn place_roles(res: &mut Resource, start: &[String], roles: &Roles, at: &str, te
     }
     if !frames.is_empty() {
         res.shape.record[SHAPE_TEX_ANM] = 1;
-        res.shape.record[SHAPE_TEX_KEYS] = frames.len() as u8;
+        set_place(&mut res.shape.record, SHAPE_TEX_KEYS, frames.len() as u32);
         res.shape.texture_table = Some(frames);
     } else if res.shape.texture_table.is_some() {
         res.shape.record[SHAPE_TEX_ANM] = 0;
-        res.shape.record[SHAPE_TEX_KEYS] = 0;
+        set_place(&mut res.shape.record, SHAPE_TEX_KEYS, 0);
         res.shape.texture_table = None;
     }
     res.texture_indices = list;
@@ -826,9 +836,6 @@ pub fn particle(v: &Value, at: &str, start: Option<Start>, game: &Game, textures
     if let Some(f) = p.get("texture_frames") {
         let here = at_key(at, "texture_frames");
         let items = list(f, &here)?;
-        if items.len() > 255 {
-            return Err(refuse("Cook.Effect.Frames", &[("where", here), ("count", items.len().to_string())]));
-        }
         roles.frames = items.iter().enumerate().map(|(k, x)| text(x, &at_index(&here, k)).map(str::to_string)).collect::<Result<_>>()?;
     }
     // Colour over the particle's life: keys, from which the tables are built; the last colour frame is the latest key.
@@ -1104,8 +1111,9 @@ pub(crate) mod tests {
         assert_eq!(refused(json!({ "textures": { "glow": "Ring" } })).0, "Cook.Effect.UnknownPart");
         assert_eq!(refused(json!({ "textures": ["Ring"] })), ("Cook.Effect.Positional", own(&[("where", &format!("{at}/textures"))])));
         assert_eq!(refused(json!({ "texture_frames": [0, 1] })).1[1], ("expected", "P:Cook.Effect.Is.Text".to_string()));
-        let many: Vec<Value> = (0..256).map(|_| Value::from("Ring")).collect();
-        assert_eq!(refused(json!({ "texture_frames": many })), ("Cook.Effect.Frames", own(&[("where", &format!("{at}/texture_frames")), ("count", "256")])));
+        // P-192: 255 frames were the most a particle took; past it a key is a u32 like any.
+        let many: Vec<Value> = (0..300).map(|_| Value::from("Ring")).collect();
+        assert!(cook_one(&json!({ "texture_frames": many }), &game).is_ok());
     }
 
     #[test]
@@ -1144,7 +1152,7 @@ pub(crate) mod tests {
         let (res, out) = cook_one(&json!({ "texture_frames": ["Ring", "Other", "Ring"] }), &game).unwrap();
         assert_eq!(res.texture_indices, [0, 1]);
         assert_eq!(res.shape.texture_table, Some(vec![0, 1, 0]));
-        assert_eq!((res.shape.record[SHAPE_TEX_ANM], res.shape.record[SHAPE_TEX_KEYS], res.shape.record[SHAPE_TEX_INDEX]), (1, 3, 0));
+        assert_eq!((res.shape.record[SHAPE_TEX_ANM], place_at(&res.shape.record, SHAPE_TEX_KEYS), place_at(&res.shape.record, SHAPE_TEX_INDEX)), (1, 3, 0));
         let roles = Roles::of(&ParticleIr { resources: vec![], textures: out }, &res);
         assert_eq!(roles.frames, ["Ring", "Other", "Ring"]);
         // A role its record does not draw is said, and kept.
@@ -1159,7 +1167,7 @@ pub(crate) mod tests {
             ]
         );
         let (res, _) = cook_one(&json!({ "textures": { "sprite": "Ring", "second": "Other" }, "second_texture": { "second_on": true } }), &game).unwrap();
-        assert_eq!(res.extex.as_ref().unwrap()[EXTEX_SECOND], 1);
+        assert_eq!(place_at(res.extex.as_ref().unwrap(), EXTEX_SECOND), 1);
         assert!(said_notes().is_empty());
         // The sprite may not be taken away; the others may.
         assert_eq!(said(&cook_one(&json!({ "textures": { "sprite": null } }), &game).err().unwrap()).0, "Cook.Effect.Kind");

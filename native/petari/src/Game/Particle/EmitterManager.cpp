@@ -39,7 +39,7 @@ void EmitterManager::giveChunks(ParticleChunk* pFirst, ParticleChunk* pLast) {
     mpFreeChunks = pFirst;
 }
 
-EmitterManager::EmitterManager(u32 i_emtrNum, NebulaArena* pHeap, u8 i_gidMax, u8 i_ridMax) {
+EmitterManager::EmitterManager(u32 i_emtrNum, NebulaArena* pHeap, u32 i_gidMax, u32 i_ridMax) {
     emtrNum = i_emtrNum;
     mpFreeChunks = NULL;
     mpFreeEmtrs = NULL;
@@ -50,13 +50,13 @@ EmitterManager::EmitterManager(u32 i_emtrNum, NebulaArena* pHeap, u8 i_gidMax, u
     addEmitters(i_emtrNum);
 
     pEmtrUseList = new (pHeap, 0) EmitterList[gidMax];
-    for (int i = 0; i < gidMax; i++) {
+    for (u32 i = 0; i < gidMax; i++) {
         pEmtrUseList[i].mpFirst = NULL;
         pEmtrUseList[i].mpLast = NULL;
     }
     pResMgrAry = new (pHeap, 0) ParticleResources*[ridMax];
     mpMadeCounts = new (pHeap, 0) u32*[ridMax];
-    for (int i = 0; i < ridMax; i++) {
+    for (u32 i = 0; i < ridMax; i++) {
         pResMgrAry[i] = NULL;
         mpMadeCounts[i] = NULL;
     }
@@ -75,8 +75,13 @@ namespace {
     }
 }  // namespace
 
-EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u16 resID, u8 group_id, u8 res_mgr_id,
+EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, u32 group_id, u32 res_mgr_id,
                                                          EmitterCallBack* emtrCB, ParticleCallBack* ptclCB) {
+    // P-192: the group and manager indexed their tables with no bound and the manager was read with no null check.
+    if (group_id >= gidMax || res_mgr_id >= ridMax || pResMgrAry[res_mgr_id] == NULL) {
+        NEBULA_PANIC("a particle emitter in group %u of %u, resource manager %u of %u (%s)", group_id, gidMax, res_mgr_id, ridMax,
+                     res_mgr_id < ridMax ? "none entered" : "past the managers");
+    }
     ParticleResource* pRes = pResMgrAry[res_mgr_id]->getResource(resID);
 
     if (pRes == NULL) {
@@ -96,7 +101,7 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u16 resID, 
             list.mpFirst = emtr;
         }
         list.mpLast = emtr;
-        static_assert(sizeof(resID) == 2 && sizeof(res_mgr_id) == 1, "the resource fields of the seed state overlap");
+        // The disc's seeds as made: manager and resource in the low 32 bits (P-188's packing is R4.4's).
         const u64 resource = (u64(mSceneSeed) << 32) | (u64(res_mgr_id) << 16) | resID;
         emtr->init(this, pRes, mixSeed(resource, mpMadeCounts[res_mgr_id][resID]++));
         emtr->mpEmtrCallBack = emtrCB;
@@ -110,7 +115,10 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u16 resID, 
     return NULL;
 }
 
-void EmitterManager::calc(u8 group_id) {
+void EmitterManager::calc(u32 group_id) {
+    if (group_id >= gidMax) {
+        NEBULA_PANIC("particle group %u calculated, of %u", group_id, gidMax);
+    }
     EmitterCore* pNext = NULL;
     for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = pNext) {
         pNext = emtr->mpNextEmtr;
@@ -139,7 +147,10 @@ void EmitterManager::calcYBBCam() {
     }
 }
 
-void EmitterManager::draw(ParticleCamera const* drawInfo, u8 group_id) {
+void EmitterManager::draw(ParticleCamera const* drawInfo, u32 group_id) {
+    if (group_id >= gidMax) {
+        NEBULA_PANIC("particle group %u drawn, of %u", group_id, gidMax);
+    }
     drawInfo->getCamMtx(pWd->mPosCamMtx);
     drawInfo->getPrjMtx(pWd->mPrjMtx);
     calcYBBCam();
@@ -173,7 +184,10 @@ void EmitterManager::forceDeleteEmitter(EmitterCore* emtr) {
     mpFreeEmtrs = emtr;
 }
 
-void EmitterManager::entryResourceManager(ParticleResources* resMgr, u8 resMgrID) {
+void EmitterManager::entryResourceManager(ParticleResources* resMgr, u32 resMgrID) {
+    if (resMgrID >= ridMax || resMgr == NULL) {
+        NEBULA_PANIC("particle resource manager %u entered, of %u", resMgrID, ridMax);
+    }
     pResMgrAry[resMgrID] = resMgr;
     mpMadeCounts[resMgrID] = new (mHeap, 0) u32[resMgr->mUserIndexCount];
     for (u32 i = 0; i < resMgr->mUserIndexCount; i++) {
@@ -183,7 +197,7 @@ void EmitterManager::entryResourceManager(ParticleResources* resMgr, u8 resMgrID
 
 void EmitterManager::startScene(u32 sceneSeed) {
     mSceneSeed = sceneSeed;
-    for (int id = 0; id < ridMax; id++) {
+    for (u32 id = 0; id < ridMax; id++) {
         if (pResMgrAry[id] != NULL) {
             for (u32 i = 0; i < pResMgrAry[id]->mUserIndexCount; i++) {
                 mpMadeCounts[id][i] = 0;

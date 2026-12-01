@@ -162,7 +162,7 @@ namespace luma {
                 // Every particle the name resolves to exists, by the game's rule (effects.md 7a;
                 // MultiEmitter::allocateEmitter): a numbered name has at least its <name>00; a list has each word.
                 bool resolves(const char* pName) {
-                    u16 index = 0;
+                    u32 index = 0;
                     if (!MR::hasStringSpace(pName) && !MR::isDigitStringTail(pName, 2)) {
                         return MR::Effect::isExistInResource(&index, pName, 0);
                     }

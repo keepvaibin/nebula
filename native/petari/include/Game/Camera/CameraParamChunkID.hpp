@@ -15,15 +15,16 @@ public:
     virtual char* getBuffer(u32);
 
     bool equals(s32, const char*) const;
-    void createCubeID(s32, u16);
+    void createCubeID(s32, u32);
     void createGroupID(s32, const char*, u32, u32);
     void createOtherID(s32, const char*);
     void createEventID(s32, const char*);
-    void createStartID(s32, u16);
+    void createStartID(s32, u32);
     void setName(const MR::FormattedName& rName);
     void copyName(const char* pName);
 
-    s8 mZoneID;
+    // P-192: an s8, so a stage of more than 127 zones met the wrong zone's cameras.
+    s32 mZoneID;
     char* mName;
 };
 
