@@ -458,6 +458,42 @@ fn direct(name: &str, state: &[[Range; 2]; 4], k_range: Range) -> Range {
     operand(name, state, k_range).1
 }
 
+/// A stage's sum `d + lerp(a, b, c)` (or `d - lerp(...)`), its bias and scale, written without the terms that fold exactly
+/// (P-303: no lerp of zeros, no zero added): lerp(a, b, 0) and lerp(a, a, c) are a, lerp(0, b, c) is b * c (b where c is
+/// one, c where b is one), and d + 0 is d. Each fold is the same number lerp gives (a + c * (b - a)), so no picture moves.
+/// `zero` is the result's zero: "0.0" or "float3(0.0, 0.0, 0.0)".
+fn combine_text(d: &str, minus: bool, a: &str, b: &str, c: &str, bias: &str, scale: &str, zero: &str) -> String {
+    let is_zero = |x: &str| x == "0.0" || x == "float3(0.0, 0.0, 0.0)";
+    let is_one = |x: &str| x == "1.0" || x == "float3(1.0, 1.0, 1.0)";
+    let mix = if is_zero(c) || a == b {
+        (!is_zero(a)).then(|| a.to_string())
+    } else if is_zero(a) {
+        if is_zero(b) {
+            None
+        } else if is_one(c) {
+            Some(b.to_string())
+        } else if is_one(b) {
+            Some(c.to_string())
+        } else {
+            Some(format!("{b} * {c}"))
+        }
+    } else {
+        Some(format!("lerp({a}, {b}, {c})"))
+    };
+    let sum = match (mix, is_zero(d)) {
+        (None, true) => zero.to_string(),
+        (None, false) => d.to_string(),
+        (Some(m), true) if minus => format!("-({m})"),
+        (Some(m), true) => m,
+        (Some(m), false) => format!("{d} {} {m}", if minus { "-" } else { "+" }),
+    };
+    if bias.is_empty() && scale.is_empty() {
+        format!("({sum})")
+    } else {
+        format!("({sum}{bias}){scale}")
+    }
+}
+
 fn combine_range(d: Range, sign: i32, a: Range, b: Range, c: Range, bias: u8, scale: u8) -> Range {
     let mix = a.mul(Range::one(1.0).sub(c)).add(b.mul(c));
     let mut v = if sign < 0 { d.sub(mix) } else { d.add(mix) };
@@ -483,9 +519,8 @@ fn alpha_stage(s: &StageIr, state: &[[Range; 2]; 4], k_range: Range) -> Result<(
     let rd = direct(d, state, k_range);
     let op = s.alpha_op;
     let (expr, range) = if op <= 1 {
-        let sign = if op == 1 { "-" } else { "+" };
         (
-            format!("({d} {sign} lerp({a}, {b}, {c}){}){}", BIAS[s.alpha_bias as usize % 3], SCALE[s.alpha_scale as usize & 3]),
+            combine_text(d, op == 1, &a, &b, &c, BIAS[s.alpha_bias as usize % 3], SCALE[s.alpha_scale as usize & 3], "0.0"),
             combine_range(rd, if op == 1 { -1 } else { 1 }, ra, rb, rc, s.alpha_bias, s.alpha_scale),
         )
     } else if op == 14 || op == 15 {
@@ -506,9 +541,8 @@ fn color_stage(s: &StageIr, state: &[[Range; 2]; 4], k_range: Range) -> Result<(
     let rd = direct(d, state, k_range);
     let op = s.color_op;
     let (expr, range) = if op <= 1 {
-        let sign = if op == 1 { "-" } else { "+" };
         (
-            format!("({d} {sign} lerp({a}, {b}, {c}){}){}", BIAS[s.color_bias as usize % 3], SCALE[s.color_scale as usize & 3]),
+            combine_text(d, op == 1, &a, &b, &c, BIAS[s.color_bias as usize % 3], SCALE[s.color_scale as usize & 3], "float3(0.0, 0.0, 0.0)"),
             combine_range(rd, if op == 1 { -1 } else { 1 }, ra, rb, rc, s.color_bias, s.color_scale),
         )
     } else if op == 14 || op == 15 {
@@ -976,27 +1010,54 @@ fn shared_taps(lines: &mut [String]) -> Vec<String> {
     declarations
 }
 
-/// `TEX(n).Sample(SAMP(n), c)` at the start of `text` with c a varying as it is (`i.uvK`, maybe over a constant
-/// `float2(a, b)`): the whole expression.
+/// `TEX(n).Sample(SAMP(n), c)` at the start of `text` with c made of what no stage writes: a varying (`i.uvK`), the
+/// material's rows (`m[K]` and their fields), constants, and arithmetic (P-303: one texture sampled again at the same
+/// coordinate by each stage that reads it). A coordinate that reads what a stage makes (`tevcoord`, a register, a
+/// texel) is not one. The whole expression.
 fn plain_sample(text: &str) -> Option<String> {
     let rest = text.strip_prefix("TEX(")?;
     let digits = rest.find(|c: char| !c.is_ascii_digit())?;
     let n = &rest[..digits];
-    let rest = rest[digits..].strip_prefix(").Sample(SAMP(")?.strip_prefix(n)?.strip_prefix("), i.uv")?;
-    let uv = rest.find(|c: char| !c.is_ascii_digit())?;
-    if uv == 0 {
-        return None;
+    let open = format!("TEX({n}).Sample(SAMP({n}), ");
+    let coord_from = text.strip_prefix(open.as_str()).map(|_| open.len())?;
+    let mut depth = 1usize;
+    let mut close = None;
+    for (k, ch) in text[coord_from..].char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(coord_from + k);
+                    break;
+                }
+            }
+            _ => {}
+        }
     }
-    let mut tail = &rest[uv..];
-    if let Some(divided) = tail.strip_prefix(" / float2(") {
-        let close = divided.find(')')?;
-        if !divided[..close].chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',' || c == ' ') {
+    let close = close?;
+    let coord = &text[coord_from..close];
+    let mut reads_varying = false;
+    let mut word = String::new();
+    for ch in coord.chars().chain(std::iter::once(' ')) {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word.push(ch);
+            continue;
+        }
+        if !word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit()) {
+            let fixed = matches!(word.as_str(), "i" | "m" | "float2" | "x" | "y" | "z" | "w" | "xy" | "zw" | "yx" | "wz");
+            let varying = word.strip_prefix("uv").is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_digit()));
+            if !fixed && !varying {
+                return None;
+            }
+            reads_varying |= varying;
+        }
+        word.clear();
+        if !(ch.is_ascii_whitespace() || "()[].,*/+-".contains(ch)) {
             return None;
         }
-        tail = &divided[close + 1..];
     }
-    tail.strip_prefix(')')?;
-    Some(text[..text.len() - tail.len() + 1].to_string())
+    reads_varying.then(|| text[..=close].to_string())
 }
 
 
@@ -2030,6 +2091,32 @@ pub fn write_set(input: &Path, output: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod fold_tests {
+    use super::combine_text;
+
+    #[test]
+    fn a_stage_writes_no_term_that_folds() {
+        let z3 = "float3(0.0, 0.0, 0.0)";
+        let one3 = "float3(1.0, 1.0, 1.0)";
+        // The lerp of zeros and the zero added (P-303's p0c5b5ae9): nothing but the zero.
+        assert_eq!(combine_text(z3, false, z3, z3, "t.rgb", "", "", z3), format!("({z3})"));
+        // lerp(0, b, c) is b * c; b where c is one; c where b is one.
+        assert_eq!(combine_text(z3, false, z3, "ras.rgb", "t.rgb", "", "", z3), "(ras.rgb * t.rgb)");
+        assert_eq!(combine_text("prev.rgb", false, z3, one3, "t.rgb", "", "", z3), "(prev.rgb + t.rgb)");
+        assert_eq!(combine_text(z3, false, z3, "k.rgb", one3, "", "", z3), "(k.rgb)");
+        // lerp(a, b, 0) and lerp(a, a, c) are a.
+        assert_eq!(combine_text("0.0", false, "ras.a", "0.0", "0.0", "", "", "0.0"), "(ras.a)");
+        assert_eq!(combine_text("0.0", false, "t.a", "t.a", "ka", "", "", "0.0"), "(t.a)");
+        // A difference from zero keeps its sign; bias and scale stay where they were.
+        assert_eq!(combine_text("0.0", true, "0.0", "t.a", "ras.a", "", "", "0.0"), "(-(t.a * ras.a))");
+        assert_eq!(combine_text("prev.rgb", false, "t.rgb", "r0.rgb", "k.rgb", " - 128.0 / 255.0", " * 2.0", z3),
+                   "(prev.rgb + lerp(t.rgb, r0.rgb, k.rgb) - 128.0 / 255.0) * 2.0");
+        // Nothing mixed: d alone.
+        assert_eq!(combine_text("r1.rgb", true, z3, z3, "t.rgb", "", " * 0.5", z3), "(r1.rgb) * 0.5");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2051,13 +2138,25 @@ mod tests {
         .iter()
         .map(|l| l.to_string())
         .collect();
+        lines.push("    const float4 t = TEX(1).Sample(SAMP(1), (i.uv1 * m[3].xy) / m[4].zw).rgba;".to_string());
+        lines.push("    const float4 t = TEX(3).Sample(SAMP(3), (texel * m[3].xy) / m[4].zw).rgba;".to_string());
+        lines.push("    const float4 t = TEX(3).Sample(SAMP(3), (texel * m[3].xy) / m[4].zw).rgba;".to_string());
         let taps = shared_taps(&mut lines);
-        assert_eq!(taps, vec!["    const float4 tap0 = TEX(1).Sample(SAMP(1), i.uv1);".to_string()]);
+        assert_eq!(
+            taps,
+            vec![
+                "    const float4 tap0 = TEX(1).Sample(SAMP(1), i.uv1);".to_string(),
+                "    const float4 tap1 = TEX(1).Sample(SAMP(1), (i.uv1 * m[3].xy) / m[4].zw);".to_string(),
+            ]
+        );
         assert_eq!(lines[0], "    const float4 t = tap0.rgba;");
         assert_eq!(lines[4], lines[0]);
-        // A divided coordinate, another varying, a warp and a scaled coordinate stay as they were.
-        for i in [1, 2, 3, 5, 6] {
-            assert!(!lines[i].contains("TAP"), "{}", lines[i]);
+        // A coordinate made of the varying and the material's rows, taken twice, is one tap (P-303, p0264e6cf).
+        assert_eq!(lines[6], "    const float4 t = tap1.rgba;");
+        assert_eq!(lines[7], lines[6]);
+        // A divided coordinate, another varying and a warp stay as they were; so does what reads a stage's own value.
+        for i in [1, 2, 3, 5, 8, 9] {
+            assert!(!lines[i].contains("tap"), "{}", lines[i]);
         }
     }
 
