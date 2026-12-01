@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 21:41. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 22:11. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 69 of 172 (40%).
 
@@ -194,7 +194,7 @@ Nothing is blocked.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 | M-052 | closed | - | plan.py knows agent 3, a writer in its own claimed package (third writer) | 0 | 15 | 28f0c9a0f |
-| M-053 | open | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 41 | - |
+| M-053 | open | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 72 | - |
 
 ## Decisions (304)
 
