@@ -44,7 +44,6 @@
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Map/LightFunction.hpp"
 #include "Game/Map/SleepControllerHolder.hpp"
-#include "Game/MapObj/CoinHolder.hpp"
 #include "Game/MapObj/StarPieceDirector.hpp"
 #include "Game/NPC/EventDirector.hpp"
 #include "Game/NPC/NPCFunction.hpp"
@@ -255,14 +254,6 @@ bool GameScene::initAfterScenarioChosen() {
                 MR::getStarPieceDirector()->createStarPieces(1);
                 --mReservePiecesLeft;
                 if (slice.spend()) return false;
-            }
-            // The shared coins to the count the placed hosts declared (P-247): none is made in a step of play.
-            if (MR::isExistSceneObj(SceneObj_CoinHolder)) {
-                CoinHolder* const pCoins = MR::getCoinHolder();
-                while (pCoins->needsReserveCoin()) {
-                    pCoins->createReserveCoin();
-                    if (slice.spend()) return false;
-                }
             }
             break;
         case 6:
