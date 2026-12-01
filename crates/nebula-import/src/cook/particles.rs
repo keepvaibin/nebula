@@ -823,10 +823,10 @@ mod tests {
         // P-263: ParticleField::init left an unknown type's field null and every step called through it.
         let mut block = vec![0u8; 0x44];
         block[..4].copy_from_slice(b"FLD1");
-        block[4..8].copy_from_slice(&0x44u32.to_be_bytes());
-        block[0xB] = 8;
+        block[4..8].copy_from_slice(&0x44u32.to_le_bytes()); // the cook reads the block in host order (jpc_host)
+        block[0x8] = 8;
         assert!(field(&Src(&block), 0).is_ok());
-        block[0xB] = 9;
+        block[0x8] = 9;
         let refused = field(&Src(&block), 0).unwrap_err().to_string();
         assert!(refused.contains("field type 9 is none the game knows"), "{refused}");
     }
