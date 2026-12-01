@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TDDraw's draw mode 1 (Game/Util/DirectDraw.cpp): texture 0 at the first coordinate as it is; drawn where its alpha
-// is above a reference.
+// is above a reference (compared in float).
 struct MaterialConstants {
     float4 params;  // x: the alpha reference (0-255; drawn where the alpha is above it), -1 always drawn
 };
@@ -15,7 +15,7 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 
 float4 material_color(NativeVaryings i) {
     const float4 t = TEX(0).Sample(SAMP(0), i.uv[0].xy);
-    if (round(t.a * 255.0) <= material.params.x) {
+    if (t.a <= material.params.x / 255.0) {
         discard;
     }
     return t;

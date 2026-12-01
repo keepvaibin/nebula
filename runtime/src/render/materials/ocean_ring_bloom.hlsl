@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // OceanRingDrawer's bloom (Game/Map/OceanRingDrawer.cpp loadMaterialBloom): a base colour plus the water texture (0)
 // at two scrolls each times a colour; alpha the two textures' alphas times the colour's alpha, summed; drawn where
-// above zero.
+// above zero. Every term is 0 or more, so the one clamp of each sum (native_ps) is what the stages' chain of clamps gave.
 struct MaterialConstants {
     float4 scale;  // rgb times each texture, a times each texture's alpha
     float4 base;   // rgb
@@ -22,12 +22,9 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 float4 material_color(NativeVaryings i) {
     const float4 t0 = TEX(0).Sample(SAMP(0), i.uv[0].xy);
     const float4 t1 = TEX(0).Sample(SAMP(0), i.uv[0].zw);
-    float3 c = saturate(material.base.rgb + t0.rgb * material.scale.rgb);
-    float a = saturate(t0.a * material.scale.a);
-    c = saturate(c + t1.rgb * material.scale.rgb);
-    a = saturate(a + t1.a * material.scale.a);
-    if (round(a * 255.0) <= 0.0) {
+    const float a = (t0.a + t1.a) * material.scale.a;
+    if (a <= 0.0) {
         discard;
     }
-    return float4(c, a);
+    return float4(material.base.rgb + (t0.rgb + t1.rgb) * material.scale.rgb, a);
 }

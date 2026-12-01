@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// OceanBowl (Game/Map/OceanBowl.cpp, Beach Bowl's sea): the water texture at two scrolls multiplied, a highlight band
-// where its red meets the band's level, and above water the screen behind warped by the indirect texture and tinted;
-// alpha the vertex alpha times the shore mask, drawn where above zero. Textures: 0 the water, 1 the screen, 2 the
-// indirect warp, 3 the shore mask.
+// OceanBowl (Game/Map/OceanBowl.cpp, Beach Bowl's sea): the water texture at two scrolls multiplied and halved, a
+// highlight band where its red is within half a step of the band's level, and above water the screen behind warped by
+// the indirect texture (its alpha and blue signed about 128, read in float) and tinted; alpha the vertex alpha times the
+// shore mask, drawn where above zero. Textures: 0 the water, 1 the screen, 2 the indirect warp, 3 the shore mask.
 struct MaterialConstants {
     float4 band;           // the band's colour (rgb) and the red level it marks (a)
     float4 tint;           // the screen's tint (rgb)
@@ -25,16 +25,16 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 
 float4 material_color(NativeVaryings i) {
     const float alpha = i.color.a * TEX(3).Sample(SAMP(3), i.uv[1].zw).a;
-    if (round(alpha * 255.0) <= 0.0) {
+    if (alpha <= 0.0) {
         discard;
     }
     const float3 pattern = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
-    const float3 ring = material.band.rgb * level_line(pattern.r * 255.0, material.band.a * 255.0);
+    const float3 ring = material.band.rgb * level_line(pattern.r, material.band.a);
     if (material.warp.z > 0.5) {
-        const float2 step = round(TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0) - 128.0;
+        const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
         const float2 screen = (i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy) + step * material.warp.xy;
         const float3 behind = TEX(1).Sample(SAMP(1), screen).rgb;  // the scene behind, moved; its tint apart
         return sea_colour(pattern, ring, behind, material.tint.rgb, float3(0.0, 0.0, 0.0), alpha);
     }
-    return float4(saturate(pattern + ring), alpha);
+    return float4(pattern + ring, alpha);
 }

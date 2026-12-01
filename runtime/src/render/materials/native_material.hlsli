@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A written material: runtime/src/render/materials/<name>.hlsl includes this, defines MaterialConstants (its site's
 // SiteMaterial::constants, floats in order), `void material_vertex(NativeVertex v, inout NativeVaryings o)` (its texture
-// coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself). Bindings
+// coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself; native_ps clamps the result to 0-1). Bindings
 // and output variants are every program's (program.hlsli); b1 holds the material in both stages. NATIVE_WIDE: the vertices
 // are corners a site's line or point became. NATIVE_PARTICLE: the corners place themselves by the presented frame's time.
 // NATIVE_OWN_VERTEX: the includer writes its own vertex stage (particle_instances.hlsl).
@@ -54,10 +54,10 @@ cbuffer MaterialBlock : register(b2) {
     MaterialConstants material;
 };
 
-// How much of this pixel lies on the contour where `value` rounds to `level` (both 0-255): a line of the same share of the
-// picture at every resolution, its edge antialiased.
+// How much of this pixel lies on the contour where `value` is within half a step (0.5/255) of `level` (both 0-1): a line
+// of the same share of the picture at every resolution, its edge antialiased.
 float level_line(float value, float level) {
-    return saturate((0.5 - abs(value - level)) / max(abs(ddx_fine(value)) + abs(ddy_fine(value)), 0.001) + 0.5);
+    return saturate((0.5 / 255.0 - abs(value - level)) / max(abs(ddx_fine(value)) + abs(ddy_fine(value)), 0.001 / 255.0) + 0.5);
 }
 
 static uint g_light_base;

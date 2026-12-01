@@ -16,9 +16,10 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 
 float4 material_color(NativeVaryings i) {
     const float4 t = TEX(0).Sample(SAMP(0), i.uv[0].xy);
-    if (round(t.a * 255.0) <= 50.0) {
+    if (t.a <= 50.0 / 255.0) {
         discard;
     }
+    // The fog amount is 0 before the start and 1 past the end.
     const float f = saturate((i.pos.w - material.fog.x) / max(material.fog.y - material.fog.x, 1.0e-6));
     return float4(program_fog(t.rgb, material.fog_color.rgb, f), t.a);
 }

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // OceanRingDrawer (Game/Map/OceanRingDrawer.cpp loadMaterial): the water texture (0) at two scrolls multiplied and
-// halved; where its red equals the highlight level, the highlight added (unclamped); then the screen behind (texture
-// 1, by the draw's projection: texture matrix 3) tinted and added, its lookup moved by the indirect texture (2, the
-// third scroll; its alpha and blue signed about 128) unless warp.y is 0; alpha the vertex alpha, drawn where above zero.
+// halved; where its red is within half a step of the highlight level, the highlight added (unclamped); then the screen
+// behind (texture 1, by the draw's projection: texture matrix 3) tinted and added, its lookup moved by the indirect
+// texture (2, the third scroll; its alpha and blue signed about 128, read in float) unless warp.y is 0; alpha the vertex
+// alpha, drawn where above zero.
 struct MaterialConstants {
-    float4 highlight;  // rgb added where the red equals a (the level)
+    float4 highlight;  // rgb added where the red is at a (the level)
     float4 tint;       // the screen's tint (rgb)
     float4 warp;       // x: screen texels per indirect step; y: 1 warped, 0 not; zw: the screen texture's size
     float4 coord[12];  // texture matrices, three rows each
@@ -26,20 +27,16 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 }
 
 float4 material_color(NativeVaryings i) {
-    if (round(i.color.a * 255.0) <= 0.0) {
+    if (i.color.a <= 0.0) {
         discard;
     }
-    float3 c8 = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 127.5;
-    const float3 pattern8 = c8;
-    c8 += material.highlight.rgb * 255.0 * level_line(c8.r, material.highlight.a * 255.0);
+    const float3 pattern = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
+    const float3 ring = material.highlight.rgb * level_line(pattern.r, material.highlight.a);
     float2 screen = i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy;
-    float2 move = float2(0.0, 0.0);  // the wobble in screen texture coordinates
     if (material.warp.y != 0.0) {
-        const float2 step = round(TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0) - 128.0;
-        move = step * material.warp.x / material.warp.zw;
-        screen += move;
+        const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
+        screen += step * material.warp.x / material.warp.zw;  // the wobble in screen texture coordinates
     }
     const float3 behind = TEX(1).Sample(SAMP(1), screen).rgb;  // the scene behind, moved; its tint apart
-    return sea_colour(pattern8 / 255.0, c8 / 255.0 - pattern8 / 255.0, behind, material.tint.rgb, float3(0.0, 0.0, 0.0),
-                      i.color.a);
+    return sea_colour(pattern, ring, behind, material.tint.rgb, float3(0.0, 0.0, 0.0), i.color.a);
 }

@@ -15,7 +15,7 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 }
 
 float4 material_color(NativeVaryings i) {
-    if (round(i.color.a * 255.0) <= 0.0) {
+    if (i.color.a <= 0.0) {
         discard;
     }
     const float3 t = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb;

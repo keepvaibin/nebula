@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// TDDraw's draw mode 0 (Game/Util/DirectDraw.cpp): the vertex colour; drawn where its alpha is above a reference.
+// TDDraw's draw mode 0 (Game/Util/DirectDraw.cpp): the vertex colour; drawn where its alpha is above a reference
+// (compared in float).
 struct MaterialConstants {
     float4 params;  // x: the alpha reference (0-255; drawn where the alpha is above it), -1 always drawn
 };
@@ -12,7 +13,7 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 }
 
 float4 material_color(NativeVaryings i) {
-    if (round(i.color.a * 255.0) <= material.params.x) {
+    if (i.color.a <= material.params.x / 255.0) {
         discard;
     }
     return i.color;

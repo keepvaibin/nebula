@@ -2,7 +2,7 @@
 // FurDrawer (Game/Util/FurDrawer.cpp): one fur shell. Channel 0 lit by its lights (clamped diffuse), channel 1 the
 // specular lights; the body texture (0) by channel 0 plus the shell's brightness, mixed toward the shell colour by
 // the fur texture (1) plus the specular, doubled; the alpha the shell's base plus the fur's alpha by the shell alpha;
-// drawn above the reference; fog.
+// drawn above the reference (compared in float); fog.
 struct MaterialConstants {
     float4 mat0;     // channel 0's material and ambient colours (0-1)
     float4 amb0;
@@ -48,8 +48,9 @@ void fur_light(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 
     const float3 mat0 = (src & 2u) != 0u ? color0.rgb : material.mat0.rgb;
     const float3 amb1 = (src & 4u) != 0u ? color0.rgb : material.amb1.rgb;
     const float3 mat1 = (src & 8u) != 0u ? color0.rgb : material.mat1.rgb;
-    c0 = mat0 * saturate((AMBIENT_TERM(amb0) * 255.0 + lit0) / 255.0);
-    c1 = mat1 * saturate((AMBIENT_TERM(amb1) * 255.0 + lit1) / 255.0);
+    // The lights' sum is in 0-255 units (light_term); each channel's clamp stays, several lights add past 1.
+    c0 = mat0 * saturate(AMBIENT_TERM(amb0) + lit0 / 255.0);
+    c1 = mat1 * saturate(AMBIENT_TERM(amb1) + lit1 / 255.0);
 }
 
 void material_vertex(NativeVertex v, inout NativeVaryings o) {
@@ -64,13 +65,16 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 float4 material_color(NativeVaryings i) {
     const float4 t0 = TEX(0).Sample(SAMP(0), i.uv[0].xy);
     const float4 t1 = TEX(1).Sample(SAMP(1), i.uv[0].zw);
+    // The body's brightness added to the lit texture can pass 1, which the blend toward the shell colour would carry;
+    // and the sum doubled passes 1 before the fog blends it: both clamps stay.
     const float3 c0 = saturate(t0.rgb * i.color.rgb + material.kshell.r);
     const float3 spec = material.params.w != 0.0 ? i.color1.rgb : float3(0.0, 0.0, 0.0);
-    float3 c = saturate((lerp(material.color.rgb, c0, t1.rgb) + spec) * 2.0);
-    const float a = saturate(material.kshell.b + t1.a * material.kshell.g);
-    if (round(a * 255.0) <= material.shell.y) {
+    const float3 c = saturate((lerp(material.color.rgb, c0, t1.rgb) + spec) * 2.0);
+    // The alpha is tested as it is, in float, against the reference (0-255 units divided by 255). It is not clamped
+    // here: a value past 1 is drawn either way (the reference is under 255) and native_ps clamps what is written.
+    const float a = material.kshell.b + t1.a * material.kshell.g;
+    if (a <= material.shell.y / 255.0) {
         discard;
     }
-    c = native_fog(c, i.pos, material.fog, material.fog_color);
-    return float4(c, a);
+    return float4(native_fog(c, i.pos, material.fog, material.fog_color), a);
 }

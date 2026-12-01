@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// WhirlPool (Game/MapObj/WhirlPool.cpp): the swirl texture at two scrolls multiplied, a highlight band where its red
-// meets the band's level, over the screen behind warped by the indirect texture and tinted; alpha the vertex alpha,
-// drawn where above zero. Textures: 0 the swirl, 1 the screen, 2 the indirect warp.
+// WhirlPool (Game/MapObj/WhirlPool.cpp): the swirl texture at two scrolls multiplied and halved, a highlight band
+// where its red is within half a step of the band's level, over the screen behind warped by the indirect texture (its
+// alpha and blue signed about 128, read in float) and tinted; alpha the vertex alpha, drawn where above zero. Textures:
+// 0 the swirl, 1 the screen, 2 the indirect warp.
 struct MaterialConstants {
     float4 band;           // the band's colour (rgb) and the red level it marks (a)
     float4 tint;           // the screen's tint (rgb)
@@ -21,13 +22,13 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 }
 
 float4 material_color(NativeVaryings i) {
-    if (round(i.color.a * 255.0) <= 0.0) {
+    if (i.color.a <= 0.0) {
         discard;
     }
-    float3 c = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
-    c += material.band.rgb * level_line(c.r * 255.0, material.band.a * 255.0);
-    const float2 step = round(TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0) - 128.0;
+    const float3 pattern = TEX(0).Sample(SAMP(0), i.uv[0].xy).rgb * TEX(0).Sample(SAMP(0), i.uv[0].zw).rgb * 0.5;
+    const float3 band = material.band.rgb * level_line(pattern.r, material.band.a);
+    const float2 step = TEX(2).Sample(SAMP(2), i.uv[1].xy).ab * 255.0 - 128.0;
     const float2 screen = (i.uv[2].z != 0.0 ? i.uv[2].xy / i.uv[2].z : i.uv[2].xy) + step * material.warp.xy;
-    c = saturate(c + TEX(1).Sample(SAMP(1), screen).rgb * material.tint.rgb);
-    return float4(c, i.color.a);
+    // Every term is 0 or more, so the one clamp of the sum (native_ps) is what the stages' chain of clamps gave.
+    return float4(pattern + band + TEX(1).Sample(SAMP(1), screen).rgb * material.tint.rgb, i.color.a);
 }

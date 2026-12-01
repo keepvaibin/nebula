@@ -19,7 +19,7 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 float4 material_color(NativeVaryings i) {
     const float4 color = TEX(0).Sample(SAMP(0), i.uv[0].xy);
     const float alpha = color.a * TEX(1).Sample(SAMP(1), i.uv[0].zw).a;
-    if (round(alpha * 255.0) <= 0.0) {
+    if (alpha <= 0.0) {
         discard;
     }
     return float4(color.rgb, alpha);
