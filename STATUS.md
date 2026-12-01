@@ -1,12 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 20:19. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 20:21. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 68 of 172 (40%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- R3.2b `FORM`'s kind written at the cook (agent 1)
 - G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
@@ -43,7 +44,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
-| 2026-11-30 20:19 | R3.2a | The switch and `paths both`: both paths of a group in one run | 13f5be4bc | db7e618c2 |
+| 2026-11-30 20:19 | R3.2a | The switch and `paths new`: both paths of a group in two runs of one build | 13f5be4bc | db7e618c2 |
 | 2026-11-30 19:29 | R-010 |  | 1be4a486a | 67ca8b0a0 |
 | 2026-11-30 18:35 | G6.8 | The audio device (P-037, P-071, P-072, P-286) | 2479a5c59 | ffe1c5922 |
 | 2026-11-30 16:18 | G6.6 | Movie sound rate and volume (P-271, P-219's movie half) | ee3ae8e4e | cd3aafb8d |
@@ -194,7 +195,7 @@ Nothing is blocked.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 
-## Decisions (293)
+## Decisions (300)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -489,8 +490,15 @@ Nothing is blocked.
 - 2026-11-30 G6.8: SDL's callback renders in pieces of a buffer made at start (four device buffers, eight channels), allocating nothing; queued_frames is the stream's queue plus the device's buffer; Apple's queued_frames is the output's latency (macOS device latency, safety offset, buffer and stream latency; iOS session output latency and IO buffer), asked again on a route change (because an allocation on the device thread can stall it (P-071), and the movie clock needs the sound still to be heard (P-071))
 - 2026-11-30 G6.8: The FIR's tap count is cut to its five bits' 31 and filtered through a scratch made with the rate (31 taps' reach and a subframe), a longer count in pieces; a loop shorter than a read wraps as often as the read needs; a loop of no samples ends its voice and is the loss sound-loops-empty (because the 1024-float stack array overran at high rates and long taps, and the 8-wrap limit silenced short loops (P-286); an empty loop is a fault in the data, so it is counted, not hidden)
 - 2026-11-30 G8.1a: G8.1 is split in three, in this order: G8.1a, P-232's faults in the save as written today (the value chunk's size / 4, a damaged chunk reported as failed and an unknown entry not damage, archive names compared after a hash match, every list growth's realloc checked, a flag added at run time refused when its 15-bit save hash is taken), no row moving; G8.1b, Nebula.sav version 5 of named, sized records with version 4 converted once and kept, P-232 closing; G8.1c, console saves converted once only through the importer (the game module's conversion, on Android in the :game process), the NAND folder known only to the importer, P-205 closing (because the card held three works of different kind, each with its own proof: the faults are small and independent of the form; the records rewrite every chunk's read and write and must convert today's Nebula.sav version 4; the importer's conversion needs the game module's names and reaches the Android importer, which runs outside the game's process; the planner approved the split on 11-30, about 18:40)
+- 2026-11-30 R3.2a: the plant (NEBULA_TEST_PATHS_PLANT, a test build only) moves plain unlit's first pixel row by 8/255 on the new path, not 1/255 (because 1/255 is within the compare's tolerance of 1 (compare_snapshots.py, both_paths.py) and could pass unseen; 8/255 is past it in every renderer's 8-bit picture, so a check that lets it through is broken)
+- 2026-11-30 R3.2a: a form's group is the first rule it meets, in this order: the player's opacity pass, flexible coordinates, the reflection's alpha (its pass or replace mode 5), the player's light (its pass or replace modes 1 to 4), a billboard material, an indirect stage, translucent, an alpha test, a lit channel (a light mask or FORM's LIT), else plain unlit (because FM 2.7.3 lists the groups and not how a form that is two of them is placed; a replacing pass draws by its own rows whatever else the form is, and a billboard or an indirect stage changes how the whole draw is made, so the more particular group comes first; R3.2b's kind (FM 2.9) is read by this choice)
+- 2026-11-30 R3.2a: paths/<renderer> plays the 12 quick stops (QUICK_STOPS) a second time with `paths new [groups]` on the three renderers, only when a changed file is switched code (scope.SWITCHED_CODE) or the group paths is named; a full run without such a change has none (because the planner's condition 2 of 11-30: the second run adds a tour, so it runs only for landings whose changed paths touch the switched code (as M-032 picks suites by path); the minutes it adds are recorded at its first landing run)
+- 2026-11-30 R3.2a: the card's check is three checks, paths/d3d12, paths/vulkan and paths/d3d11, each held to the normal tour of its renderer in the same gate run (its judge waits for that tour's lane; a landing of the group paths brings tour/<renderer>), and the groups on the new path are gate.py --paths-groups (none: every group) (because one lane a renderer, as validate/* has, so the three play side by side and a fail names its renderer in the check's name too; the gate does not know a landing's step, so the group a landing moves is given by name (R3.2c names plain-unlit))
+- 2026-11-30 R3.2a: paths/d3d12, paths/vulkan and paths/d3d11 refuse from their first landing: lines of tools/gate/quarantine-live.tsv, not the 5 passes on main a new check waits for (because the planner's condition 1 of 11-30: a planted difference fails the landing; held back as report only, a landing whose new path differs or hangs passed (the plant run of 11:46 showed it); the coordinator's order of 11-30 11:58)
+- 2026-11-30 R3.2a: the gate compares both paths by two runs of one build: the 12 stops again with the plan line `paths new [groups]`, each picture held stop by stop to the same gate run's normal tour, the step hashes equal at every step; the double walk of `paths both` (picture lists, their pictures <name>.old.png and <name>.new.png) is deleted, and with it the pairing stamp of the first try (the pairing keeps the stamp before->serial + 1: RenderCore::list_arrived gives each list the list that arrived just before it as its before, so no two lists of a run share one, and Pairing pairs a list once; pairing_tests' chain case) (because the planner's decision of 11-30 about 14:18: a second walk of a frame's list does not draw what its first walk drew (stops 022, 042, 048, 054 on all renderers; ledger P-377), so a double walk cannot be a fair comparison; each picture of two seeded fixed-step runs is a first walk, as in play)
+- 2026-11-30 R3.2a: a form has an indirect stage (group water and indirect) when its material has a warp matrix (NebulaModelGx.warp_count, kept by the cook only for a material whose indirect block is on), not by the flag NEBULA_MATERIAL_HAS_INDIRECT (because the cook sets that flag on every material (the game's loader asks every material for its indirect block, model_ir.rs), so every form but the replacing passes and billboards fell into water and indirect: the plant run of 14:44 (plain unlit planted, 12 stops on three renderers) planted no form and passed; with warp matrices the tours' forms spread over eight groups and the plant fails 11 of 12 stops on every renderer, the second runs alone too (run of 14:57))
 
-## Checks changed during the run (227)
+## Checks changed during the run (228)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -719,6 +727,7 @@ Nothing is blocked.
 - 2026-11-30 M-051 tools/gate/tests/landing_suites_test.py: the helper that plays a landing takes the extra checks asked; a new case: speed/anchor is left out of every landing and said (allowed by the planner's order of 11-30; docs/plan/04-GATE-AND-MAIN.md, section 10.2)
 - 2026-11-30 G8.1 split plan tools/gate/tests/plan_test.py: the plan is read as 172 steps, no longer 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
 - 2026-11-30 G8.1 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 172 are read (161 cards), no longer 12 to 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
+- 2026-11-30 R3.2a tools/lumacore/tests/harness_wait_test.py: the host half's test build also reads native/petari/include (the game's switch, Game/Render/RenderPath.hpp) (allowed by docs/engine/FRAME-MODEL.md 2.7.3 and 2.7.4; docs/plan/native/04-NATIVE-LANE-R.md, R3.2a)
 
 ## Tool faults
 
