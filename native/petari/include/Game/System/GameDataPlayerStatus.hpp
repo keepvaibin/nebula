@@ -11,7 +11,7 @@ public:
     virtual u32 getSignature() const override;
     virtual s32 serialize(u8* pBuffer, u32 size) const override;
     // 0 or 1 on success.
-    virtual s32 deserialize(const u8* pBuffer, u32 size) override;
+    virtual ChunkRead deserialize(const u8* pBuffer, u32 size) override;
     virtual void initializeData() override;
 
     s32 getPlayerLeft() const;

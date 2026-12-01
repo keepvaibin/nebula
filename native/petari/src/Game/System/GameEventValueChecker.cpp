@@ -63,7 +63,7 @@ u32 GameEventValueChecker::getSignature() const {
 s32 GameEventValueChecker::serialize(u8* pData, u32 maxBufferSize) const {
     SaveWriter stream(pData, maxBufferSize);
 
-    // Each entry: the name's hash (low 16 bits), then the value.
+    // Each entry (cEntrySize): the name's hash (low 16 bits), then the value.
     for (s32 idx = 0; idx < mNumValues; idx++) {
         stream.writeU16(MR::getHashCode(::cGameEventValueTable[idx].mName));
         stream.writeU16(mValues[idx]);
@@ -72,23 +72,28 @@ s32 GameEventValueChecker::serialize(u8* pData, u32 maxBufferSize) const {
     return stream.getPosition();
 }
 
-s32 GameEventValueChecker::deserialize(const u8* pData, u32 maxBufferSize) {
-    bool isFailed = false;
-    SaveReader stream(pData, maxBufferSize);
-    const s32 numEntries = static_cast< s32 >(maxBufferSize) / 2;
+// Entries of four bytes (serialize): a size that is not whole entries is damage; a name this game does not have is skipped.
+ChunkRead GameEventValueChecker::deserialize(const u8* pData, u32 maxBufferSize) {
+    if (maxBufferSize % cEntrySize != 0) {
+        return ChunkRead::Damaged;
+    }
 
-    for (s32 idx = 0; idx < numEntries; idx++) {
+    bool isUnknown = false;
+    SaveReader stream(pData, maxBufferSize);
+    const u32 numEntries = maxBufferSize / cEntrySize;
+
+    for (u32 idx = 0; idx < numEntries; idx++) {
         const u16 hash = stream.readU16();
         const u16 value = stream.readU16();
         const s32 valueIndex = findIndexFromHashCode(hash);
         if (valueIndex >= 0) {
             mValues[valueIndex] = value;
         } else {
-            isFailed = true;
+            isUnknown = true;
         }
     }
 
-    return isFailed;
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 void GameEventValueChecker::initializeData() {

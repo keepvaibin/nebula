@@ -16,7 +16,7 @@ public:
 
     void resetAllData();
     s32 getPowerStarNumOwned() const;
-    s32 deserialize(const BinaryDataContentAccessor&, const u8*);
+    ChunkRead deserialize(const BinaryDataContentAccessor&, const u8*);
     void serialize(const BinaryDataContentAccessor&, u8*) const;
 
     // A mission index (scenario number - 1) it has room for; scenario 0 gives -1, which has none.
@@ -78,7 +78,7 @@ public:
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
     virtual s32 serialize(u8*, u32) const override;
-    virtual s32 deserialize(const u8*, u32) override;
+    virtual ChunkRead deserialize(const u8*, u32) override;
     virtual void initializeData() override;
 
     bool isExistAccessor(const char*, int) const;
