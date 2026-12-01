@@ -1,4 +1,5 @@
 #include <nebula_game_api.h>
+#include <nebula_module.h>
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/System/GalaxyInfoTable.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -348,6 +349,28 @@ namespace GameEventFlagTable {
         return true;
     }
 
+    // A saved flag's save hash (getSaveHash) another saved flag of the table or an added one holds: two flags would be one
+    // in the save, and a load would set the first. Says which flag holds it.
+    static bool saveHashIsTaken(const char* pName) {
+        const u16 hash = getSaveHash(pName);
+        const GameEventFlag* pHolder = nullptr;
+        for (u32 i = 0; i < ARRAY_SIZE(::sGameEventFlagStatic) && pHolder == nullptr; i++) {
+            if ((::sGameEventFlagStatic[i].mSaveFlag & 0x1) == 0 && getSaveHash(::sGameEventFlagStatic[i].mName) == hash) {
+                pHolder = &::sGameEventFlagStatic[i];
+            }
+        }
+        for (s32 i = 0; i < ::sAddedFlagCount && pHolder == nullptr; i++) {
+            if ((::sAddedFlags[i].mSaveFlag & 0x1) == 0 && getSaveHash(::sAddedFlags[i].mName) == hash) {
+                pHolder = &::sAddedFlags[i];
+            }
+        }
+        if (pHolder == nullptr) {
+            return false;
+        }
+        nebula_log("flags: %s is refused: its save hash 0x%04X is %s's\n", pName, hash, pHolder->mName);
+        return true;
+    }
+
     static void addFlag(const GameEventFlag& rFlag) {
         GameEventFlag* pFlags = new (NebulaArena::root(), 0) GameEventFlag[::sAddedFlagCount + 1];
         for (s32 i = 0; i < ::sAddedFlagCount; i++) {
@@ -362,7 +385,8 @@ namespace GameEventFlagTable {
     }
 
     bool addGalaxy(const char* pGalaxyName) {
-        if (!nameIsFree(pGalaxyName)) {
+        // A galaxy's flag is saved (mSaveFlag 0).
+        if (!nameIsFree(pGalaxyName) || saveHashIsTaken(pGalaxyName)) {
             return false;
         }
         GameEventFlag flag = {};
