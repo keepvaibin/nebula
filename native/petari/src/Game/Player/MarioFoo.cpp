@@ -655,21 +655,31 @@ void MarioFoo::draw3D() const {
         beamVertices[2] = center - side * 50.0f + front * 2000.0f * length;
         beamVertices[3] = center - side * 50.0f;
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-        sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
-        sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
-        sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
-        sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
+        if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
+            // The two beams as the shape program's quads (R4.1).
+            TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
+            beamVertices[0] = center + side * 70.0f;
+            beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
+            beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
+            beamVertices[3] = center + side * 50.0f;
+            TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
+        } else {
+            VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
+            sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
+            sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
+            sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
+            sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
 
-        beamVertices[0] = center + side * 70.0f;
-        beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
-        beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
-        beamVertices[3] = center + side * 50.0f;
-        vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-        sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
-        sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
-        sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
-        sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
+            beamVertices[0] = center + side * 70.0f;
+            beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
+            beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
+            beamVertices[3] = center + side * 50.0f;
+            vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
+            sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
+            sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
+            sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
+            sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
+        }
     }
 
     const Color8 color2(255, 64, 64, 255);

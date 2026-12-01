@@ -564,6 +564,9 @@ public:
     void drawParticles(u32 firstRow, u32 count, u32 vertices);
     // `count` NebulaGlyphInstance from instance row `firstRow`, through the font material.
     void drawGlyphs(u32 firstRow, u32 count);
+    // A shape made by the vertex stage from its numbers (NebulaShapeInstance, shape_instances.hlsl), `vertices` of them,
+    // coloured by the site's written shader.
+    void drawShape(const NebulaShapeInstance& rShape, u32 vertices);
     // `count` instances of `rows` rows from instance row `firstRow`, `vertices` each, through `pipeline`.
     void drawInstances(u32 pipeline, u32 firstRow, u32 count, u32 rows, u32 vertices);
 
@@ -636,7 +639,8 @@ protected:
     void initData(u32 stride, u32 maxVertices);
     void initIndexedData(u32 stride, u32 vertexCount, u32 indexCount, void** ppVertices, u32** ppIndices);
     void* stripData(u32 count);
-    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags) const;
+    // All its indices, or the first `indexCount`.
+    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount = 0xFFFFFFFFu) const;
 
 private:
     u32 mId;
@@ -667,6 +671,10 @@ public:
     }
     void draw(TypedDraw& rDraw) const {
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, NEBULA_ITEM_ONE_MATRIX);
+    }
+    // Its first `indexCount` indices only.
+    void drawFirst(TypedDraw& rDraw, u32 indexCount) const {
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, NEBULA_ITEM_ONE_MATRIX, indexCount);
     }
     // The vertices carry their own matrix numbers, read through the site's block.
     void drawJointed(TypedDraw& rDraw) const {

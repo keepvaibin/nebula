@@ -53,6 +53,9 @@ static_assert(sizeof(NebulaParticleInstance) == kParticleRows * 16u);
 // An instanced glyph's rows (NebulaGlyphInstance), as glyph_instances.hlsl reads them.
 inline constexpr std::uint32_t kGlyphRows = 3u;
 static_assert(sizeof(NebulaGlyphInstance) == kGlyphRows * 16u);
+// An instanced shape's rows (NebulaShapeInstance), as shape_instances.hlsl reads them.
+inline constexpr std::uint32_t kShapeRows = 6u;
+static_assert(sizeof(NebulaShapeInstance) == kShapeRows * 16u);
 
 // A presented frame's place between two lists.
 struct WalkTime {

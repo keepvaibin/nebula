@@ -518,6 +518,35 @@ void WarpPod::initDraw() {
     }
 
     mGlowTexture = new GameTexture(MR::getTexture(MR::getResourceHolder(this), "TestColor.bti"));
+
+    // The tube for the new path: four corners a point (the side's plus and minus, the up's plus and minus), each the
+    // point with the path's direction there (from the point before; the first's toward the next) and its corner and
+    // number; two quads a segment between a point and the one before (warp_tube.hlsl).
+    mTube = new SiteMesh< VertexPNT >();
+    VertexPNT* pVertices;
+    u32* pIndices;
+    mTube->initIndexed(count * 4, (count - 1) * 12, &pVertices, &pIndices);
+    for (s32 i = 0; i < count; i++) {
+        const Vec3f along(i == 0 ? mPathPoints[1] - mPathPoints[0] : mPathPoints[i] - mPathPoints[i - 1]);
+        for (u32 corner = 0; corner < 4; corner++) {
+            *pVertices++ = {mPathPoints[i].x, mPathPoints[i].y, mPathPoints[i].z, along.x, along.y, along.z,
+                            static_cast< f32 >(corner), static_cast< f32 >(i)};
+        }
+    }
+    for (s32 i = 1; i < count; i++) {
+        const u32 prev = (i - 1) * 4;
+        const u32 cur = i * 4;
+        const u32 quads[8] = {prev, cur, cur + 1, prev + 1, prev + 2, cur + 2, cur + 3, prev + 3};
+        for (u32 q = 0; q < 8; q += 4) {
+            *pIndices++ = quads[q];
+            *pIndices++ = quads[q + 1];
+            *pIndices++ = quads[q + 2];
+            *pIndices++ = quads[q];
+            *pIndices++ = quads[q + 2];
+            *pIndices++ = quads[q + 3];
+        }
+    }
+    mTube->send();
 }
 
 // A tube of two crossed ribbons along the path, facing the view, its texture's v running 1 at the ends to 0 midway.
@@ -550,6 +579,20 @@ void WarpPod::drawCylinder(u32 firstPart) const {
 
     if (openStep != 0) {
         pointCount *= 1 - static_cast< f32 >(openStep) / openTime;
+    }
+
+    if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
+        // The first pointCount points' segments, turned to the view in the vertex stage (R4.1, P-154).
+        if (pointCount < 2 || mTube == nullptr) {
+            return;
+        }
+        material.setShader(NEBULA_SHADER_WARP_TUBE);
+        material.constants[8] = static_cast< f32 >(pointCount);
+        material.constants[11] = cPathTubeRadius;
+        TypedDraw tube(material, nullptr, TypedDraw::cGameCamera);
+        tube.setPart(firstPart);
+        mTube->drawFirst(tube, (pointCount - 1) * 12);
+        return;
     }
 
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);

@@ -406,8 +406,15 @@ void MarioActor::drawWallShade(const Vec3f& rPosition, const Vec3f& rNormal, f32
     }
 
     MR::normalizeOrZero(&tangent);
-    NebulaMtxRotAxisRad(rotation, &rNormal, 0.3926991f);
     TypedDraw site = TDDraw::site(material, 0);
+    if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
+        // 16 segments of pi / 8 about the normal, 5 behind the wall's point; the mask's coordinates 10 (cos, sin) at the
+        // rim (R4.1: the shape program).
+        TDDraw::drawFan(site, subtractOffset(rPosition, rNormal * 5.0f), rNormal, tangent * radius, 0.0f, 0.3926991f, 16, 128,
+                        1, 10.0f);
+        return;
+    }
+    NebulaMtxRotAxisRad(rotation, &rNormal, 0.3926991f);
     VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_FAN, 18);
     *vtx++ = {rPosition.x - 5.0f * rNormal.x, rPosition.y - 5.0f * rNormal.y, rPosition.z - 5.0f * rNormal.z, Rgba8(128), 0.0f, 0.0f};
 

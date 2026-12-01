@@ -896,7 +896,7 @@ namespace Frame {
 
     // An instanced draw's pipeline: `vertexShader` builds the corners from the instance rows, `pixelShader` colours them.
     u32 instancePipeline(u32 vertexShader, u32 pixelShader, u32 instanceBytes, u32 state) {
-        const u64 key = static_cast< u64 >(vertexShader) << 1 << 16;
+        const u64 key = static_cast< u64 >(vertexShader) << 1 << 16 | static_cast< u64 >(pixelShader) << 32;
         SitePipeline& rEntry = siteEntry(key, state);
         if (rEntry.mPipeline != 0) {
             return rEntry.mPipeline;
@@ -920,6 +920,10 @@ namespace Frame {
 
     u32 glyphPipeline(u32 state) {
         return instancePipeline(NEBULA_SHADER_GLYPH_INSTANCES, NEBULA_SHADER_FONT_TEXT, sizeof(NebulaGlyphInstance), state);
+    }
+
+    u32 shapePipeline(u32 pixelShader, u32 state) {
+        return instancePipeline(NEBULA_SHADER_SHAPE_INSTANCES, pixelShader, sizeof(NebulaShapeInstance), state);
     }
 
     u32 sitePipeline(u32 shader, u32 state, const NebulaModelMesh* pMesh) {

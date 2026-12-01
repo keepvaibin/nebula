@@ -7,6 +7,9 @@ class ActorCameraInfo;
 class PlacementId;
 class LiveActorGroup;
 class GameTexture;
+struct VertexPNT;
+template < class T >
+class SiteMesh;
 
 class WarpPodMgr : public NameObj {
 public:
@@ -26,7 +29,7 @@ public:
 
 class WarpPod : public LiveActor {
 public:
-    WarpPod(const char* pName) : LiveActor(pName), mPlacementId(nullptr) {
+    WarpPod(const char* pName) : LiveActor(pName), mPlacementId(nullptr), mTube(nullptr) {
     }
 
     virtual void init(const TableIter& rIter) override;
@@ -71,6 +74,8 @@ public:
     bool mIsAppearDemoPending;
     WarpPod* mPairPod;
     GameTexture* mGlowTexture;
+    // The tube's corners, made once with the path (warp_tube.hlsl turns them to the picture's view; R4.1).
+    SiteMesh< VertexPNT >* mTube;
 };
 
 namespace MR {

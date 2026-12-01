@@ -1328,6 +1328,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 const NebulaFrameItem& next = list.items[i + instances];
                 if (next.mesh != item.mesh || next.pipeline != item.pipeline || !walk_same_material(next.constants, item.constants) ||
                     next.textures != item.textures || next.view != item.view || next.flags != item.flags ||
+                    next.first != item.first || next.count != item.count ||
                     next.line_width != item.line_width || next.point_size != item.point_size) {
                     break;
                 }
@@ -1420,8 +1421,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
             if (mesh->index_count != 0u) {
+                // The item's run of the list: from index `first`, `count` of them (all of it at most).
+                const std::uint32_t first = std::min(item.first, mesh->index_count);
+                const std::uint32_t count = std::min(item.count, mesh->index_count - first);
                 encoder.set_indices(mesh->indices, mesh->index_count * 4u, 4u);
-                encoder.draw_indexed(mesh->index_count, instances, 0u, 0);
+                encoder.draw_indexed(count, instances, first, 0);
             } else {
                 encoder.draw(mesh->vertex_count, instances, 0u);
             }

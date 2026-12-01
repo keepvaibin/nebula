@@ -244,6 +244,8 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_GLYPH_INSTANCES = 43, /* the font material's vertex stage for CharWriter's instanced glyphs */
     NEBULA_SHADER_FLARE_SIGHT = 44, /* LensFlareDirector: how much of its bright object shows, from the frame's depth */
     NEBULA_SHADER_FLARE_BLEND = 45, /* LensFlareDirector: the frame with the flare and without it, mixed by that share */
+    NEBULA_SHADER_SHAPE_INSTANCES = 46, /* TDDraw's shapes made by the vertex stage from their numbers (NebulaShapeInstance) */
+    NEBULA_SHADER_WARP_TUBE = 47,  /* WarpPod: its tube, turned to the picture's view in the vertex stage */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

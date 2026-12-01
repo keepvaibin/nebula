@@ -23,6 +23,14 @@ namespace TDDraw {
     void drawFillCircle(TypedDraw&, const Vec3f&, f32, u32, u32, u32);
     void drawFillCircle(TypedDraw&, const Vec3f&, const Vec3f&, f32, u32, u32);
     void drawFillFan(TypedDraw&, const Vec3f&, const Vec3f&, const Vec3f&, u32, f32, f32, u32);
+    // A fan facing the view of the picture drawn, from the view's y at `length` about its z, from `startAngle` to
+    // `endAngle` (drawFillFan with MR::getCamZdir and getCamYdir; on the quads' new path the turn is the vertex stage's).
+    void drawFillFanFacing(TypedDraw&, const Vec3f& rCenter, f32 length, u32 color, f32 startAngle, f32 endAngle, u32 segments);
+    // A fan of `segments` about `rNormal` from `rFirst`, rim point k at the angle `startAngle + k * stepAngle`, its
+    // centre and rim colours, coordinates (cos, sin) times `coordScale` at the rim and 0 at the centre: made by the shape
+    // program on the quads' new path (R4.1), else written here.
+    void drawFan(TypedDraw&, const Vec3f& rCenter, const Vec3f& rNormal, const Vec3f& rFirst, f32 startAngle, f32 stepAngle,
+                 u32 segments, u32 centerColor, u32 rimColor, f32 coordScale);
     void drawCylinder(TypedDraw&, const Vec3f&, const Vec3f&, f32, u32, u32, u32);
     void drawSpherePart(TypedDraw&, const Pos3f&, f32, f32, f32, f32, f32, u32, u32, u32);
     void drawSphere(TypedDraw&, const Vec3f&, f32, u32, u32);
@@ -32,6 +40,9 @@ namespace TDDraw {
     void drawFillBox(TypedDraw&, const Vec3f&, const Vec3f&, u32);
     void drawFillBox(TypedDraw&, const Vec2f&, const Vec2f&, u32);
     void drawFillBox3D(TypedDraw&, const Vec3f&, const Vec3f&, const Vec3f&, const Vec3f&, u32);
+    // A quad of corners `pCorners` (drawn 0 1 2, 0 2 3) at coordinates (sLeft, tTop), (sRight, tTop), (sRight, tBottom),
+    // (sLeft, tBottom), its colour `color`: made by the shape program on the quads' new path, else written here.
+    void drawQuad(TypedDraw&, const Vec3f* pCorners, f32 sLeft, f32 tTop, f32 sRight, f32 tBottom, u32 color);
     void cameraInit3D();
     void cameraInit2D();
     void project2D(Vec3f*, const Vec3f&);

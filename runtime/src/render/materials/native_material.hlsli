@@ -54,6 +54,25 @@ cbuffer MaterialBlock : register(b2) {
     MaterialConstants material;
 };
 
+#if NATIVE_TUBE
+// WarpPod's tube (warp_tube.hlsl): a corner's offset from its path point, the tube's radius (material.params.w) square to
+// the view of the picture drawn, as WarpPod's calcTubeCross made it for the step's camera: `on_screen` the path's
+// direction with the view's z taken out, the side across it as seen, the up along the view. Corner 0 and 1 the side's
+// plus and minus, 2 and 3 the up's; none where the path runs along the view.
+float3 native_tube_offset(float3 direction, uint corner, uint draw_matrix, uint instance) {
+    const uint row = instances[draw_first_instance + instance].x + draw_matrix * 6u;
+    const float3 z = -normalize(rows[row + 2u].xyz);  // MR::getCamZdir in the draw matrix's space
+    const float3 along = direction - z * dot(direction, z);
+    if (dot(along, along) == 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float3 on_screen = normalize(along);
+    const float3 side = normalize(cross(on_screen, z));
+    const float3 up = normalize(cross(side, on_screen));
+    return (corner < 2u ? side : up) * ((corner & 1u) != 0u ? -material.params.w : material.params.w);
+}
+#endif
+
 // How much of this pixel lies on the contour where `value` is within half a step (0.5/255) of `level` (both 0-1): a line
 // of the same share of the picture at every resolution, its edge antialiased.
 float level_line(float value, float level) {
@@ -172,6 +191,11 @@ NativeVaryings native_vs(NativeVertexIn input) {
     // A particle's corner: where it was a game frame ago (in the normal's place) and where it is, at this frame's time.
     const float3 here = lerp(input.nrm, input.pos, view_scale.y);
     const float3 before = lerp(input.nrm, input.pos, view_scale.z);
+#elif NATIVE_TUBE && !NATIVE_WIDE
+    // WarpPod's tube: the path point moved out square to the view (native_tube_offset): the corner in the first
+    // coordinate's s, the path's direction in the normal.
+    const float3 here = input.pos + native_tube_offset(input.nrm, uint(input.uv[0].x), input.draw_matrix, input.instance);
+    const float3 before = here;
 #elif NATIVE_SHELL && !NATIVE_WIDE
     // Fur: a shell's corner along its growth, by its length; a corner with no fur sinks under the skin.
     const float3 here = input.pos + input.binormal * (input.tangent.x == 0.0 ? -1.0 : material.shell.x * input.tangent.x);

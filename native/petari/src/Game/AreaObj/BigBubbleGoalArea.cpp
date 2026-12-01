@@ -74,8 +74,9 @@ void BigBubbleGoalArea::draw() const {
     f32 f = TWO_PI * (mMeterDisplayAmount / mMeterCapacity);
 
     TypedDraw site = TDDraw::site(material, 0);
-    TDDraw::drawFillFan(site, mTrans, MR::getCamZdir(), MR::getCamYdir() * 150.0f, 0xFFFF00FF, 0.0f, f, 16);
-    TDDraw::drawFillFan(site, mTrans, MR::getCamZdir(), MR::getCamYdir() * 150.0f, 0x80FF, f, TWO_PI, 16);
+    // Facing the view of the picture drawn (R4.1, P-194).
+    TDDraw::drawFillFanFacing(site, mTrans, 150.0f, 0xFFFF00FF, 0.0f, f, 16);
+    TDDraw::drawFillFanFacing(site, mTrans, 150.0f, 0x80FF, f, TWO_PI, 16);
 }
 
 namespace MR {

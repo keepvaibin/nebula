@@ -49,4 +49,6 @@ static const unsigned char nebula_shader_rows[] = {
     0, /* GLYPH_INSTANCES */
     18, /* FLARE_SIGHT */
     1, /* FLARE_BLEND */
+    0, /* SHAPE_INSTANCES */
+    3, /* WARP_TUBE */
 };

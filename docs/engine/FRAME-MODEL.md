@@ -1251,6 +1251,21 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   landing: the oval's one draw with its fade in the program (its pictures change), the volume box's and line's shapes
   as numbers (kind 2), the ring beam's band sites (2.12's band decision), `MarioShadow.cpp:331`'s choice of corners,
   the stencil's screen quads.
+- As built (R4.1, its second landing): `TDDraw`'s shapes (`DirectDraw.cpp`: the two filled circles, the fan, the facing
+  fan and disc, the textured quad, the filled box, the box's six faces; with the strips' cylinder and part of a sphere)
+  are drawn on their group's new path by one written vertex stage, `shape_instances.hlsl`, from a shape's numbers
+  (`NebulaShapeInstance`: six rows in the list's instance rows) and the vertex's number, with the site's own pixel
+  stage: no vertex is written for them, and the unit mesh per segment count the card names is the vertex stage's
+  arithmetic, so no mesh is registered or kept for a count. The fixed and numbers kinds are the same draw here: a
+  fixed shape's numbers are its matrix's. The box sums the same values in the same order as the old path, so its
+  corners are the same bits; a fan's rim is `cos` and `sin` of its angle in place of a repeated turn, within a unit in
+  the last place of the old. The fans that faced the step's camera (`BigBubbleGoalArea`, `WarpCube`'s disc) face the
+  view of the picture drawn (`NEBULA_SHAPE_FACING_Y`, `_AXIS`), the turn made in the vertex stage (2.3). WarpPod's tube
+  is a mesh made with its path (four corners a point, two quads a segment) drawn by `warp_tube.hlsl`, which moves each
+  corner out square to the picture's view as `calcTubeCross` did for the step's camera; a draw names the first
+  segments the opening shows. Mario's wall shade is a fan of the shape program. Left for R4.1's later landing: the
+  snow floor's footprint trail and `MarioFoo`'s trail head (kind 3, a buffer the site keeps: none exists yet) and its
+  beam quads.
 
 **Proof.**
 

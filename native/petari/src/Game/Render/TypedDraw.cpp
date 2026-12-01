@@ -389,6 +389,13 @@ void TypedDraw::drawParticles(u32 firstRow, u32 count, u32 vertices) {
                   sizeof(NebulaParticleInstance) / 16, vertices);
 }
 
+void TypedDraw::drawShape(const NebulaShapeInstance& rShape, u32 vertices) {
+    u32 first;
+    memcpy(FrameRing::instanceRows(sizeof(NebulaShapeInstance) / 16, &first), &rShape, sizeof(NebulaShapeInstance));
+    drawInstances(Frame::shapePipeline(mShader, Frame::finishState(mState.word())), first, 1, sizeof(NebulaShapeInstance) / 16,
+                  vertices);
+}
+
 void TypedDraw::drawGlyphs(u32 firstRow, u32 count) {
     // A quad's two triangles.
     drawInstances(Frame::glyphPipeline(Frame::finishState(mState.word())), firstRow, count, sizeof(NebulaGlyphInstance) / 16, 6);
@@ -727,6 +734,6 @@ void SiteMeshData::send() {
     mIndices = nullptr;
 }
 
-void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags) const {
-    rDraw.drawSiteMesh(mId, mIndexCount, mStride, pInputs, inputCount, flags);
+void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount) const {
+    rDraw.drawSiteMesh(mId, indexCount < mIndexCount ? indexCount : mIndexCount, mStride, pInputs, inputCount, flags);
 }

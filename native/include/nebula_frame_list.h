@@ -240,6 +240,42 @@ typedef struct NebulaGlyphInstance {
     uint32_t colors[4];    /* the corners' colours in that order, R << 24 | G << 16 | B << 8 | A */
 } NebulaGlyphInstance;
 
+/* A shape a NEBULA_ITEM_INSTANCES draw makes (shape_instances.hlsl, TDDraw's shapes from their numbers, R4.1): six rows
+   of four, in the draw matrix's space. Colours R << 24 | G << 16 | B << 8 | A. By kind (`kind`'s low byte):
+   - NEBULA_SHAPE_FAN: 3 vertices a segment; rim point k at angle `d[0] + k * d[1]`: `origin + c + a cos + b sin`
+     (`c` the rim's part along the normal), coordinates `(cos, sin) * e[0]` (the centre's 0); `color0` the centre's,
+     `color1` the rim's. With NEBULA_SHAPE_FACING_Y or _AXIS, a, b and c come from the view of the picture drawn:
+     the normal its z (MR::getCamZdir), the first rim point its y or the normal's square axis (DirectDraw's rule),
+     at the length d[2].
+   - NEBULA_SHAPE_QUAD: 6 vertices; corners origin, a, b, c; coordinates e: s left, t top, s right, t bottom; color0.
+   - NEBULA_SHAPE_BOX: 36 vertices; centre origin, height a, side b, front c (drawFillBox3D's faces); color0.
+   - NEBULA_SHAPE_CYLINDER: 6 vertices a segment; base origin, rim axes a and b, height c; angle step d[1]; color0 the
+     base's, color1 the top's.
+   - NEBULA_SHAPE_SPHERE: 6 vertices a segment of each; centre origin, side a, up b, front c; `count` azimuth segments;
+     d: radius, first and last azimuth; `count2` polar segments; e[0], e[1] the first and last polar angle; color0. */
+enum {
+    NEBULA_SHAPE_FAN = 0,
+    NEBULA_SHAPE_QUAD = 1,
+    NEBULA_SHAPE_BOX = 2,
+    NEBULA_SHAPE_CYLINDER = 3,
+    NEBULA_SHAPE_SPHERE = 4,
+    NEBULA_SHAPE_FACING_Y = 1u << 8,
+    NEBULA_SHAPE_FACING_AXIS = 1u << 9
+};
+typedef struct NebulaShapeInstance {
+    float origin[3];
+    uint32_t kind;
+    float a[3];
+    uint32_t color0;
+    float b[3];
+    uint32_t color1;
+    float c[3];
+    uint32_t count;
+    float d[3];
+    uint32_t count2;
+    float e[4];
+} NebulaShapeInstance;
+
 /* One draw. Everything it needs is named here. `slot`, `generation`, `part` and the view name it from frame to frame. */
 typedef struct NebulaFrameItem {
     uint32_t mesh;             /* registered mesh; the bytes of a ring vertex with NEBULA_ITEM_RING; an instance's rows

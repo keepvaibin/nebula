@@ -13,6 +13,39 @@
 #include "math_types.hpp"
 #include "Game/Render/GameTexture.hpp"
 
+namespace {
+    // A TDDraw shape is made by the shape program from its numbers (shape_instances.hlsl, R4.1) on its group's new path.
+    bool shapes(RenderPath::Group group) {
+        return Frame::paths().of(group) == RenderPath::Path_New;
+    }
+
+    NebulaShapeInstance shapeOf(u32 kind) {
+        NebulaShapeInstance shape;
+        memset(&shape, 0, sizeof(shape));
+        shape.kind = kind;
+        return shape;
+    }
+
+    void put(f32* pOut, const Vec3f& rValue) {
+        pOut[0] = rValue.x;
+        pOut[1] = rValue.y;
+        pOut[2] = rValue.z;
+    }
+
+    // A fan's rim from its first point `rFirst` turned about `rNormal`: its part along the normal and the two axes the
+    // turn mixes (NebulaMtxRotAxisRad's: first cos + (normal x first) sin + normal (normal . first)(1 - cos)).
+    void fanAxes(NebulaShapeInstance* pShape, const Vec3f& rNormal, const Vec3f& rFirst) {
+        Vec3f normal(rNormal);
+        MR::normalizeOrZero(&normal);
+        const Vec3f along(normal * normal.dot(rFirst));
+        Vec3f turned;
+        turned.cross(normal, rFirst);
+        put(pShape->a, rFirst - along);
+        put(pShape->b, turned);
+        put(pShape->c, along);
+    }
+}  // namespace
+
 namespace TDDraw {
     void close() {
         MR::loadProjectionMtx();
@@ -81,6 +114,18 @@ namespace TDDraw {
     }
 
     void drawFillCircle(TypedDraw& rDraw, const Vec3f& rCenter, f32 radius, u32 centerColor, u32 edgeColor, u32 segments) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            // Rim point i at (-radius cos, radius sin) of 2 pi i / segments about the centre, in its plane z.
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_FAN);
+            put(shape.origin, rCenter);
+            shape.a[0] = -radius;
+            shape.b[1] = radius;
+            shape.color0 = centerColor;
+            shape.color1 = edgeColor;
+            shape.d[1] = 2.0f * FloatUtil::PI() / static_cast< f32 >(segments);
+            rDraw.drawShape(shape, segments * 3);
+            return;
+        }
         Vec3f point;
         point.z = rCenter.z;
         VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_TRIANGLE_FAN, segments + 2);
@@ -102,6 +147,10 @@ namespace TDDraw {
         }
 
         MR::normalizeOrZero(&axis);
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            drawFan(rDraw, rCenter, rNormal, axis * radius, 0.0f, 6.2831855f / segments, segments, color, color, 0.0f);
+            return;
+        }
         Mtx rotation;
         NebulaMtxRotAxisRad(rotation, rNormal, (6.2831855f / segments));
 
@@ -118,6 +167,10 @@ namespace TDDraw {
     }
 
     void drawFillFan(TypedDraw& rDraw, const Vec3f& rCenter, const Vec3f& rNormal, const Vec3f& rAxis, u32 color, f32 startAngle, f32 endAngle, u32 segments) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            drawFan(rDraw, rCenter, rNormal, rAxis, startAngle, (endAngle - startAngle) / (segments), segments, color, color, 0.0f);
+            return;
+        }
         Mtx startRotation;
         NebulaMtxRotAxisRad(startRotation, rNormal, startAngle);
         Mtx stepRotation;
@@ -138,6 +191,52 @@ namespace TDDraw {
         }
     }
 
+    void drawFillFanFacing(TypedDraw& rDraw, const Vec3f& rCenter, f32 length, u32 color, f32 startAngle, f32 endAngle, u32 segments) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_FAN | NEBULA_SHAPE_FACING_Y);
+            put(shape.origin, rCenter);
+            shape.color0 = color;
+            shape.color1 = color;
+            shape.d[0] = startAngle;
+            shape.d[1] = (endAngle - startAngle) / (segments);
+            shape.d[2] = length;
+            rDraw.drawShape(shape, segments * 3);
+            return;
+        }
+        drawFillFan(rDraw, rCenter, MR::getCamZdir(), MR::getCamYdir() * length, color, startAngle, endAngle, segments);
+    }
+
+    void drawFan(TypedDraw& rDraw, const Vec3f& rCenter, const Vec3f& rNormal, const Vec3f& rFirst, f32 startAngle, f32 stepAngle,
+                 u32 segments, u32 centerColor, u32 rimColor, f32 coordScale) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_FAN);
+            put(shape.origin, rCenter);
+            fanAxes(&shape, rNormal, rFirst);
+            shape.color0 = centerColor;
+            shape.color1 = rimColor;
+            shape.d[0] = startAngle;
+            shape.d[1] = stepAngle;
+            shape.e[0] = coordScale;
+            rDraw.drawShape(shape, segments * 3);
+            return;
+        }
+        Mtx startRotation;
+        NebulaMtxRotAxisRad(startRotation, rNormal, startAngle);
+        Mtx stepRotation;
+        NebulaMtxRotAxisRad(stepRotation, rNormal, stepAngle);
+        Vec3f axis;
+        NebulaMtxMultVec(startRotation, rFirst, axis);
+        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_FAN, segments + 2);
+        *vtx++ = {rCenter.x, rCenter.y, rCenter.z, Rgba8(centerColor), 0.0f, 0.0f};
+        for (u32 i = 0; i <= segments; i++) {
+            const f32 angle = startAngle + stepAngle * static_cast< f32 >(i);
+            Vec3f point(axis);
+            point += rCenter;
+            *vtx++ = {point.x, point.y, point.z, Rgba8(rimColor), coordScale * MR::cos(angle), coordScale * MR::sin(angle)};
+            NebulaMtxMultVec(stepRotation, axis, axis);
+        }
+    }
+
     void drawCylinder(TypedDraw& rDraw, const Vec3f& rBase, const Vec3f& rHeight, f32 radius, u32 baseColor, u32 topColor, u32 segments) {
         Vec3f axis;
 
@@ -152,6 +251,18 @@ namespace TDDraw {
         }
 
         MR::normalizeOrZero(&axis);
+        if (shapes(RenderPath::Group_SiteStrips)) {
+            // The base's and the top's rim, the axis turned about the height by 2 pi / segments a step.
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_CYLINDER);
+            put(shape.origin, rBase);
+            fanAxes(&shape, rHeight, axis * radius);
+            put(shape.c, rHeight);
+            shape.color0 = baseColor;
+            shape.color1 = topColor;
+            shape.d[1] = TWO_PI / segments;
+            rDraw.drawShape(shape, segments * 6);
+            return;
+        }
         Vec3f top(rBase);
         top += rHeight;
         Mtx rotation;
@@ -177,6 +288,24 @@ namespace TDDraw {
         front.set< f32 >(rMtx(0, 2), rMtx(1, 2), rMtx(2, 2));
         Vec3f center;
         rMtx.getTrans(center);
+        if (shapes(RenderPath::Group_SiteStrips)) {
+            // A strip per azimuth segment, each of polar segments + 1 steps about the front axis.
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_SPHERE);
+            put(shape.origin, center);
+            put(shape.a, side);
+            put(shape.b, up);
+            put(shape.c, front);
+            shape.color0 = color;
+            shape.count = azimuthSegments;
+            shape.count2 = polarSegments;
+            shape.d[0] = radius;
+            shape.d[1] = startAzimuth;
+            shape.d[2] = endAzimuth;
+            shape.e[0] = startPolar;
+            shape.e[1] = endPolar;
+            rDraw.drawShape(shape, azimuthSegments * polarSegments * 6);
+            return;
+        }
         f32 azimuthSin, azimuthCos;
         azimuthSin = MR::sin(startAzimuth);
         azimuthCos = MR::cos(startAzimuth);
@@ -209,6 +338,17 @@ namespace TDDraw {
     }
 
     void drawSphere(TypedDraw& rDraw, const Vec3f& rCenter, f32 radius, u32 color, u32 segments) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            // A disc facing the view of the picture drawn (drawFillCircle about MR::getCamZdir, turned in the vertex stage).
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_FAN | NEBULA_SHAPE_FACING_AXIS);
+            put(shape.origin, rCenter);
+            shape.color0 = color;
+            shape.color1 = color;
+            shape.d[1] = 6.2831855f / segments;
+            shape.d[2] = radius;
+            rDraw.drawShape(shape, segments * 3);
+            return;
+        }
         Vec3f normal;
         normal = MR::getCamZdir();
         drawFillCircle(rDraw, rCenter, normal, radius, color, segments);
@@ -255,6 +395,19 @@ namespace TDDraw {
         f32 rightTex = flipX ? 0.0f : 1.0f;
         f32 top = flipY ? 1.0f : 0.0f;
         f32 bottom = flipY ? 0.0f : 1.0f;
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
+            put(shape.origin, p0);
+            put(shape.a, p1);
+            put(shape.b, p2);
+            put(shape.c, p3);
+            shape.e[0] = left;
+            shape.e[1] = top;
+            shape.e[2] = rightTex;
+            shape.e[3] = bottom;
+            rDraw.drawShape(shape, 6);
+            return;
+        }
         VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
         *vtx++ = {p0.x, p0.y, p0.z, left, top};
         *vtx++ = {p1.x, p1.y, p1.z, rightTex, top};
@@ -263,6 +416,16 @@ namespace TDDraw {
     }
 
     void drawFillBox(TypedDraw& rDraw, const Vec3f& rMin, const Vec3f& rMax, u32 color) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
+            put(shape.origin, rMin);
+            put(shape.a, Vec3f(rMax.x, rMin.y, rMin.z));
+            put(shape.b, rMax);
+            put(shape.c, Vec3f(rMin.x, rMax.y, rMax.z));
+            shape.color0 = color;
+            rDraw.drawShape(shape, 6);
+            return;
+        }
         VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
         {
             *vtx++ = {rMin.x, rMin.y, rMin.z, Rgba8(color)};
@@ -282,7 +445,40 @@ namespace TDDraw {
         }
     }
 
+    void drawQuad(TypedDraw& rDraw, const Vec3f* pCorners, f32 sLeft, f32 tTop, f32 sRight, f32 tBottom, u32 color) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
+            put(shape.origin, pCorners[0]);
+            put(shape.a, pCorners[1]);
+            put(shape.b, pCorners[2]);
+            put(shape.c, pCorners[3]);
+            shape.color0 = color;
+            shape.e[0] = sLeft;
+            shape.e[1] = tTop;
+            shape.e[2] = sRight;
+            shape.e[3] = tBottom;
+            rDraw.drawShape(shape, 6);
+            return;
+        }
+        VertexPCT* vtx = rDraw.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
+        *vtx++ = {pCorners[0].x, pCorners[0].y, pCorners[0].z, Rgba8(color), sLeft, tTop};
+        *vtx++ = {pCorners[1].x, pCorners[1].y, pCorners[1].z, Rgba8(color), sRight, tTop};
+        *vtx++ = {pCorners[2].x, pCorners[2].y, pCorners[2].z, Rgba8(color), sRight, tBottom};
+        *vtx++ = {pCorners[3].x, pCorners[3].y, pCorners[3].z, Rgba8(color), sLeft, tBottom};
+    }
+
     void drawFillBox3D(TypedDraw& rDraw, const Vec3f& rCenter, const Vec3f& rHeight, const Vec3f& rSide, const Vec3f& rFront, u32 color) {
+        if (shapes(RenderPath::Group_SiteQuads)) {
+            // The six faces from the same sums as below, in the same order (shape_instances.hlsl).
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_BOX);
+            put(shape.origin, rCenter);
+            put(shape.a, rHeight);
+            put(shape.b, rSide);
+            put(shape.c, rFront);
+            shape.color0 = color;
+            rDraw.drawShape(shape, 36);
+            return;
+        }
         Vec3f p7, p6, p5, p4, p3, p2, p1, p0;
         p0 = rCenter + rSide - rFront;
         p1 = rCenter - rSide - rFront;

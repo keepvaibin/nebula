@@ -133,6 +133,8 @@ namespace Frame {
     u32 particlePipeline(u32 state);
     // The font material over CharWriter's instanced glyphs.
     u32 glyphPipeline(u32 state);
+    // TDDraw's shapes made from their numbers (shape_instances.hlsl), coloured by the written shader `pixelShader`.
+    u32 shapePipeline(u32 pixelShader, u32 state);
 
     bool pixelLit();
     void notDrawn(const ModelData* pData, u32 material, u32 replace, u32 pass);
