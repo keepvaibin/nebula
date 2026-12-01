@@ -50,7 +50,11 @@ The kind worse:
   also_after_the_checks            they run after the needed checks and before the measure, one after another
   also_stress_is_a_fail            asked for by name, the stress lane is told its result is a fail; the nightly's is not
   also_refusals                    a name of the table whose part is not built is refused (exit 2, with the words), soak with soak/long, an unknown name, as before
-Exit 0 when every case holds.
+The guard:
+  guard_refuses_without_self_test  without NEBULA_SELF_TEST=1 the script refuses (exit 2) before any test runs: outside it the gate's runs here
+                                   would start a real Android build beside their fake checks (gate.early_android_wanted)
+It runs only with NEBULA_SELF_TEST=1 (the gate's harness/self sets it; by hand through tools/gate/tests/guarded.py).
+Exit 0 when every case holds, 2 when it refuses to run.
 """
 import contextlib
 import io
@@ -1521,7 +1525,52 @@ class PaceCommand(unittest.TestCase):
             self.assertEqual(args.diagnostics, "pace-fault")
 
 
+GUARD_EXIT = 2
+GUARD_LINE = ("gate_line_test: refused: NEBULA_SELF_TEST is not 1. Its runs of the gate start a real Android build outside a self-test "
+              "(gate.early_android_wanted). Run it with NEBULA_SELF_TEST=1: python -X utf8 -I tools/gate/tests/guarded.py "
+              "tools/gate/tests/gate_line_test.py")
+
+
+def guard_refusal(environ=None):
+    """Why the tests may not run in this environment ("" when they may)."""
+    environ = os.environ if environ is None else environ
+    return "" if environ.get("NEBULA_SELF_TEST") == "1" else GUARD_LINE
+
+
+def setUpModule():      # the guard also holds when unittest loads the module itself
+    why = guard_refusal()
+    if why:
+        raise RuntimeError(why)
+
+
+class Guard(unittest.TestCase):
+    def test_guard_refuses_without_self_test(self):
+        self.assertEqual(guard_refusal({"NEBULA_SELF_TEST": "1"}), "")
+        for environ in ({}, {"NEBULA_SELF_TEST": "0"}, {"NEBULA_SELF_TEST": ""}):
+            self.assertEqual(guard_refusal(environ), GUARD_LINE)
+        # The planted case, by the script's own main(): unittest.main is replaced, so that a broken guard shows here as exit 99
+        # and still runs no test and starts no build.
+        child = ("import sys, unittest
+"
+                 "sys.path.insert(0, %r)
+"
+                 "import gate_line_test as t
+"
+                 "unittest.main = lambda *a, **k: sys.exit(99)
+"
+                 "sys.exit(t.main())
+" % str(HERE))
+        env = {k: v for k, v in os.environ.items() if k != "NEBULA_SELF_TEST"}
+        r = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", child], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, GUARD_EXIT, r.stdout + r.stderr)
+        self.assertIn("refused: NEBULA_SELF_TEST is not 1", r.stdout)
+
+
 def main():
+    why = guard_refusal()
+    if why:
+        print(why)
+        return GUARD_EXIT
     result = unittest.main(argv=[sys.argv[0]], exit=False, verbosity=1).result
     print("gate_line_test: %s (%d tests)" % ("pass" if result.wasSuccessful() else "FAIL", result.testsRun))
     return 0 if result.wasSuccessful() else 1
