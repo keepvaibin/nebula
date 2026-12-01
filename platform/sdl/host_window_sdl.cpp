@@ -2961,10 +2961,12 @@ bool touch_controls_present() noexcept {
     return false;
 }
 
-// No real Wii Remote on this host (wiimote_hid.cpp is Windows' and Android's).
+#if !defined(__linux__)
+// No real Wii Remote on this host (wiimote_hid.cpp is Windows', Android's and Linux's).
 WiiRemoteState wii_remote_state() noexcept {
     return {};
 }
+#endif
 
 TouchControlsSettings touch_controls_settings() noexcept {
     return {};

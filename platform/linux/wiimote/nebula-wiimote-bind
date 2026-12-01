@@ -1,0 +1,21 @@
+#!/bin/sh
+# Nebula: binds a Wii Remote (HID device $1, e.g. 0005:057E:0306.000A) to hid-generic; run by 60-nebula-wiimote.rules.
+# hid-generic refuses a device the kernel has a special driver for (HID_QUIRK_HAVE_SPECIAL_DRIVER) unless
+# hid.ignore_special_drivers is set, so it is set for this one bind only, under a lock.
+dev=$1
+sys=/sys/bus/hid/devices/$dev
+param=/sys/module/hid/parameters/ignore_special_drivers
+[ -n "$dev" ] && [ -d "$sys" ] || exit 0
+exec 9>/run/nebula-wiimote-bind.lock
+flock 9
+if [ -e "$sys/driver" ]; then
+    [ "$(basename "$(readlink -f "$sys/driver")")" = hid-generic ] && exit 0
+    echo "$dev" > "$sys/driver/unbind" || exit 1
+fi
+modprobe -q hid-generic
+old=$(cat "$param") || exit 1
+echo 1 > "$param"
+echo "$dev" > /sys/bus/hid/drivers/hid-generic/bind
+status=$?
+echo "$old" > "$param"
+exit $status

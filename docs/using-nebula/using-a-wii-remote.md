@@ -7,7 +7,7 @@ contentType: how-tos
 
 ## About Wii Remote support
 
-Nebula reads a real Wii Remote (RVL-CNT-01 or RVL-CNT-01-TR), with or without a Nunchuk, on Windows and Android. The remote points in one of two ways:
+Nebula reads a real Wii Remote (RVL-CNT-01 or RVL-CNT-01-TR), with or without a Nunchuk, on Windows, Linux and Android. The remote points in one of two ways:
 
 * At a sensor bar, with the remote's IR camera.
 * By motion, with Wii MotionPlus, either built in (RVL-CNT-01-TR) or as an attachment.
@@ -18,6 +18,25 @@ Nebula reads the remote's buttons, accelerometer, IR camera, Nunchuk and MotionP
 
 1. Pair the Wii Remote in Windows Bluetooth settings, or plug in a Mayflash DolphinBar.
 1. Start Nebula. The **CONTROLS** page shows "WII REMOTE CONNECTED", or "WII REMOTE AND NUNCHUK CONNECTED".
+
+## Connecting a Wii Remote on Linux
+
+Nebula reads the remote through its hidraw device. This needs a one-time setup, because the kernel's own Wii Remote driver, `hid-wiimote`, otherwise takes the remote and talks to it at the same time as Nebula. The files and the reasons are in [`platform/linux/wiimote`](../../platform/linux/wiimote/README.md).
+
+1. Install the setup: from a checkout of the repository, run these commands. They install a udev rule, keep `hid-wiimote` off the remote, and let your user open the remote's device without `sudo`.
+
+   ```sh
+   cd platform/linux/wiimote
+   sudo install -D -m 755 nebula-wiimote-bind /usr/local/libexec/nebula-wiimote-bind
+   sudo install -m 644 60-nebula-wiimote.rules /etc/udev/rules.d/
+   sudo install -m 644 nebula-wiimote.conf /etc/modprobe.d/
+   sudo modprobe -r hid_wiimote 2>/dev/null; sudo udevadm control --reload-rules
+   ```
+
+1. Pair the remote with its red SYNC button, under the battery cover, not with <kbd>1</kbd> and <kbd>2</kbd>. In `bluetoothctl`, run `scan on`, press SYNC, then `pair`, `trust` and `connect` with the remote's address. Afterwards, any button reconnects it.
+1. Start Nebula. The **CONTROLS** page shows "WII REMOTE CONNECTED", or "WII REMOTE AND NUNCHUK CONNECTED".
+
+Until Nebula takes the remote, its four lights keep blinking: no driver sets them. If Nebula doesn't find the remote, the [check in the setup's README](../../platform/linux/wiimote/README.md#check) shows whether the remote reached the right driver.
 
 ## Connecting a Wii Remote on Android
 
