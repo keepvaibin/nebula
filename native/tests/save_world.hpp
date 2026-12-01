@@ -19,10 +19,12 @@ namespace SaveWorld {
     const int cFilledUsers = 2;
 
     // pUserFile as user `user`'s file (1 or 2; user 1 plays Mario, user 2 Luigi): every value of the set.
-    void fill(UserFile* pUserFile, int user);
+    // `console`: as a console's file holds it, with no mods' values (a console never wrote them).
+    void fill(UserFile* pUserFile, int user, bool console = false);
     // The failures of user `user`'s values in pUserFile (each printed with pWhere); for a user past cFilledUsers, of a
     // blank user's. `chunks`: the file was read in the console's chunk layout (to convert it), so its lives are as saved.
-    int check(UserFile* pUserFile, int user, const char* pWhere, bool chunks = false);
+    // `console`: the file came from a console's (fill's `console`), so it holds no mods' values.
+    int check(UserFile* pUserFile, int user, const char* pWhere, bool chunks = false, bool console = false);
 
     // The module's log since the last call, its lines kept (nebula_log).
     const char* takeLog();

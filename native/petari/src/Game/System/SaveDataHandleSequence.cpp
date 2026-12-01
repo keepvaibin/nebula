@@ -394,12 +394,23 @@ void SaveDataHandleSequence::exeSaveAllWithoutWindow() {
     }
 }
 
-// The save, then its copies, then an old save: the first that can be read. Nothing there starts new; only damaged
-// files, and the player is asked.
+// The save, then its copies: the first that can be read. With none there, a console save an earlier version left
+// (the importer's, given at the start) is converted once and written at once as Nebula.sav. Nothing there starts new;
+// only damaged files, and the player is asked.
 void SaveDataHandleSequence::exePreLoad() {
     if (MR::isFirstStep(this)) {
         if (!mSaveDataHandler->requestLoadSaveData(mSaveCopyLoading)) {
             mSaveCopyLoading = 0;
+            if (!mSaveDamaged && mSaveDataHandler->acceptStartImport()) {
+                mSucceeded = true;
+                mPreLoadState = 1;
+                if (!mIsNoSaveMode && !mIsCorrupted) {
+                    setNerve(GET_NERVE_ANON(SaveDataHandleSequenceQuietSave));
+                } else {
+                    setNerve(GET_NERVE_ANON(SaveDataHandleSequenceNoOperation));
+                }
+                return;
+            }
             mPreLoadState = 2;
             if (mSaveDamaged) {
                 mSaveDamaged = false;
@@ -457,8 +468,8 @@ void SaveDataHandleSequence::exePreLoadDone() {
         mSucceeded = true;
         mPreLoadState = 1;
 
-        // An older form's save (a version 4 Nebula.sav, a GameData.bin): its files, converted, written at once as
-        // Nebula.sav, so the next start reads them as they are.
+        // An older form's save (a version 4 Nebula.sav): its files, converted, written at once as Nebula.sav, so the
+        // next start reads them as they are.
         if (mSaveDataHandler->wasConverted() && !mIsNoSaveMode && !mIsCorrupted) {
             setNerve(GET_NERVE_ANON(SaveDataHandleSequenceQuietSave));
             return;

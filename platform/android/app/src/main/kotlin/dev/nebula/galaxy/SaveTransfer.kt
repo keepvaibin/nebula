@@ -175,7 +175,9 @@ object SaveTransfer {
 
     // The saves in place, copied to [staged], with [files] over them. Each imported save file replaces its group in its
     // folder (Nebula.sav and its .1/.2, or GameData.bin and its copies); a GameData.bin in a release's Wii folder also
-    // retires that release's Nebula.sav unless one comes with it, as the game reads Nebula.sav first. The rest stays.
+    // retires that release's Nebula.sav unless one comes with it: the game reads Nebula.sav only, and the :game
+    // process's start converts a console save once, into Nebula.sav, only while none is beside it (the host's
+    // left_console_save, nebula_save_import.h). The console file stays as it was. The rest stays.
     private fun stage(saveFolder: File, staged: File, files: List<Pair<String, ByteArray>>) {
         if (saveFolder.isDirectory) saveFolder.copyRecursively(staged, overwrite = true) else staged.mkdirs()
         val wiiData = Regex("^title/00010000/([0-9a-f]{8})/data/GameData\\.bin")

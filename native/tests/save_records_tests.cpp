@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The save as named records (G8.1b): the galaxy record never written past its room (G8.1's proof 4), and a version 4
 // Nebula.sav written at the step's base (data/save-v4) converted once to version 5 with every value equal, a version 5
-// one read as it is (the card's proof 3; the host keeps the version 4 file: runtime save_files_tests).
+// one read as it is (the card's proof 3; the host keeps the version 4 file: runtime save_files_tests). Console saves
+// only through the importer (G8.1c): a Wii (big-endian) and a Switch (little-endian version 2) GameData.bin made by the
+// base's save code (data/console-saves) each converted once to version 5 with every value equal, by the per-file
+// import and at the start, the console file left as it was; the game's load names no GameData.bin (G8.1's proof 1;
+// the host's half, the file found once and kept: runtime save_transfer_tests).
 #include "save_world.hpp"
 
 #include "Game/System/GameDataGalaxyStorage.hpp"
 #include "Game/System/GameDataHolder.hpp"
 #include "Game/System/SaveBytes.hpp"
 #include "Game/System/SaveDataHandler.hpp"
+#include "Game/System/SaveFileFormat.hpp"
 #include "Game/System/SaveFileId.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/System/UserFile.hpp"
@@ -18,6 +23,9 @@
 
 #ifndef NEBULA_SAVE_V4_FIXTURE
 #error "NEBULA_SAVE_V4_FIXTURE names the version 4 Nebula.sav (native/tests/CMakeLists.txt)"
+#endif
+#if !defined(NEBULA_CONSOLE_WII_FIXTURE) || !defined(NEBULA_CONSOLE_SWITCH_FIXTURE)
+#error "NEBULA_CONSOLE_WII_FIXTURE and NEBULA_CONSOLE_SWITCH_FIXTURE name the console saves (native/tests/CMakeLists.txt)"
 #endif
 
 namespace {
@@ -38,6 +46,7 @@ namespace {
     UserFile* sFilled;
     UserFile* sLoaded;
     SaveDataHandler* sHandler;
+    SaveDataHandler* sStart;
 
     u32 readU32(const u8* pBytes) {
         u32 value;
@@ -100,9 +109,9 @@ namespace {
         expect(fileSize != 0 && untouched, "a file: 0 for a room too small, nothing written past it");
     }
 
-    std::vector< u8 > readFixture() {
+    std::vector< u8 > readFixture(const char* pPath = NEBULA_SAVE_V4_FIXTURE) {
         std::vector< u8 > bytes;
-        FILE* const pFile = fopen(NEBULA_SAVE_V4_FIXTURE, "rb");
+        FILE* const pFile = fopen(pPath, "rb");
         if (pFile == nullptr) {
             return bytes;
         }
@@ -225,11 +234,99 @@ namespace {
         delete[] pAgain;
         delete[] pConverted;
     }
+
+    // Every user of a version 5 save (pSave) holds the set: read as records, each value equal; the other character's
+    // file of a filled user blank.
+    void checkConverted(const u8* pSave, u32 length, const char* pName) {
+        const u8* parts[SaveDataHandler::cFileNum] = {};
+        u32 sizes[SaveDataHandler::cFileNum] = {};
+        char where[96];
+        snprintf(where, sizeof(where), "%s: the version 5 save splits", pName);
+        expect(length > 8 && readU32(pSave + 4) == 5 && SaveDataHandler::splitSave(pSave, length, parts, sizes), where);
+        for (int user = 1; user <= 6; user++) {
+            snprintf(where, sizeof(where), "%s, user %d", pName, user);
+            expect(loadUser(parts, sizes, user, false), "console: a converted user's files load as records");
+            sFailures += SaveWorld::check(sLoaded, user, where, false, true);
+            const SaveFileId::Kind other = user == 2 ? SaveFileId::Kind_Mario : SaveFileId::Kind_Luigi;
+            const u32 at = static_cast< u32 >(user - 1) * SaveFileId::Kind_Num + other;
+            sLoaded->loadFromGameDataBinary({other, user}, parts[at], sizes[at]);
+            expect(!sLoaded->mIsGameDataCorrupted && sLoaded->getPowerStarNum() == 0 && sLoaded->getStarPieceNum() == 0,
+                   "console: the other character's file is blank");
+        }
+    }
+
+    // A console GameData.bin (pPath, of `format`) converted once by the importer: the settings' per-file import
+    // (convertSave) and the start (setStartImport, acceptStartImport), every value equal; the file left as it was.
+    void testConsole(const char* pPath, NebulaSaveFormat::Format format, const char* pName) {
+        const std::vector< u8 > fixture = readFixture(pPath);
+        NebulaSaveFormat::Header header;
+        const bool isConsole = NebulaSaveFormat::validate(fixture.data(), fixture.size(), header) == NebulaSaveFormat::Error::None &&
+                               header.format == format;
+        char what[128];
+        snprintf(what, sizeof(what), "console: the test file is a %s GameData.bin (%s)", pName, pPath);
+        expect(isConsole, what);
+        if (!isConsole) {
+            return;
+        }
+        if (sLoaded == nullptr) {
+            sLoaded = new UserFile();
+        }
+        if (sHandler == nullptr) {
+            sBlank = new UserFile();
+            sHandler = new SaveDataHandler(sBlank);
+        }
+
+        // The per-file import: the module's conversion of a picked file.
+        (void)SaveWorld::takeLog();
+        std::vector< u8 > copy = fixture;
+        u8* pConverted = nullptr;
+        u32 convertedLength = 0;
+        expect(sHandler->convertSave(copy.data(), static_cast< u32 >(copy.size()), &pConverted, &convertedLength) &&
+                   sHandler->wasConverted(),
+               "console: the import converts it");
+        expect(strstr(SaveWorld::takeLog(), "a console save: its files converted once to format 5") != nullptr,
+               "console: the log says it was converted");
+        if (pConverted != nullptr) {
+            snprintf(what, sizeof(what), "%s, imported", pName);
+            checkConverted(pConverted, convertedLength, what);
+        }
+
+        // The start: the host's bytes, converted by the first load into memory, and taken once.
+        if (sStart == nullptr) {
+            sStart = new SaveDataHandler(sBlank);
+        }
+        SaveDataHandler* const pStart = sStart;
+        SaveDataHandler::setStartImport(fixture.data(), static_cast< u32 >(fixture.size()));
+        expect(pStart->acceptStartImport() && pStart->wasConverted(), "console: the start's load converts it");
+        u8* pStarted = nullptr;
+        u32 startedLength = 0;
+        expect(pStart->makeSave(&pStarted, &startedLength), "console: the converted save is made");
+        if (pStarted != nullptr) {
+            snprintf(what, sizeof(what), "%s, at the start", pName);
+            checkConverted(pStarted, startedLength, what);
+            expect(pConverted != nullptr && startedLength == convertedLength && memcmp(pStarted, pConverted, convertedLength) == 0,
+                   "console: the start and the import make the same save");
+        }
+        expect(!pStart->acceptStartImport(), "console: the start's file is converted once");
+        const std::vector< u8 > after = readFixture(pPath);
+        expect(after == fixture, "console: the console file is left as it was");
+        delete[] pStarted;
+        delete[] pConverted;
+    }
+
+    // The game's load reads Nebula.sav and its two copies, no other name: a fourth read is refused before any request.
+    void testLoadNames() {
+        expect(!sHandler->requestLoadSaveData(3), "load: no read past Nebula.sav's copies (no GameData.bin)");
+        expect(!sHandler->acceptStartImport(), "load: no console save is converted unless the importer gave one");
+    }
 }  // namespace
 
 int main() {
     testGalaxyRoom();
     testConversion();
+    testConsole(NEBULA_CONSOLE_WII_FIXTURE, NebulaSaveFormat::Format::Wii2, "Wii");
+    testConsole(NEBULA_CONSOLE_SWITCH_FIXTURE, NebulaSaveFormat::Format::Switch2, "Switch");
+    testLoadNames();
 
     if (sFailures == 0) {
         printf("save records: all passed\n");

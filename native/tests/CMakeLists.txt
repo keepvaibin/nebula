@@ -106,7 +106,9 @@ native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_fau
     "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"
     "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
 # The save as records (G8.1b): the galaxy record bounded by its room, and a version 4 Nebula.sav written at the step's
-# base (data/save-v4, made by make_save_v4.cpp there) converted once to version 5 with every value equal.
+# base (data/save-v4, made by make_save_v4.cpp there) converted once to version 5 with every value equal. Console saves
+# only through the importer (G8.1c): a Wii and a Switch GameData.bin (data/console-saves, made by make_console_saves.cpp
+# at the same base) each converted once, by the import and at the start, every value equal.
 native_test(native_save_records_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_records_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/save_world.cpp" "${game_src}/System/SaveDataHandler.cpp" "${game_src}/System/UserFile.cpp"
     "${game_src}/System/GameDataHolder.cpp" "${game_src}/System/ConfigDataHolder.cpp" "${game_src}/System/ConfigDataMii.cpp"
@@ -120,4 +122,6 @@ native_test(native_save_records_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_re
     "${game_src}/Util/MemoryUtil.cpp" "${game_src}/Util/StringUtil.cpp" "${game_src}/Util/TextString.cpp"
     "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/System/NebulaFormat.c")
 target_compile_definitions(native_save_records_tests PRIVATE
-    NEBULA_SAVE_V4_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/save-v4/Nebula.sav")
+    NEBULA_SAVE_V4_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/save-v4/Nebula.sav"
+    NEBULA_CONSOLE_WII_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Wii.GameData.bin"
+    NEBULA_CONSOLE_SWITCH_FIXTURE="${CMAKE_CURRENT_LIST_DIR}/data/console-saves/Switch.GameData.bin")

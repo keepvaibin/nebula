@@ -1,9 +1,23 @@
 #pragma once
 
-// Reading an old save: a version 2 file holds its numbers with the most significant byte first. This is on while one is
-// read (SaveDataHandler), and it is written back in host order. It is the game's one place that knows another byte order.
+// Reading a Wii save: a version 2 file holds its numbers with the most significant byte first. This is on only while the
+// importer's conversion reads one of its files (SaveDataHandler::readOld, through OldSaveOrder); the game's load never
+// reads a console save, so never sets it. It is the game's one place that knows another byte order.
 
 inline bool gOldSaveOrder = false;
+
+// The Wii's order for one file's read: on (when asked) for the scope, off after it whatever the read did.
+class OldSaveOrder {
+public:
+    explicit OldSaveOrder(bool on) {
+        gOldSaveOrder = on;
+    }
+    ~OldSaveOrder() {
+        gOldSaveOrder = false;
+    }
+    OldSaveOrder(const OldSaveOrder&) = delete;
+    OldSaveOrder& operator=(const OldSaveOrder&) = delete;
+};
 
 // A scalar of the save being read, in host order.
 template < typename T >

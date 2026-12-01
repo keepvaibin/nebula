@@ -119,11 +119,11 @@ int main() {
     const fs::path content = root / "content";
     const fs::path save_root = root / "saves";
 
-    // Where the game's saves are: its code, and the folder the earlier versions used (the code in hex).
+    // Where the game's saves are: its code. The earlier versions' folder is the importer's NAND layout
+    // (save_transfer::game_data_path), named here only to stand in for an older install.
     const saves::SaveFolders folders = saves::save_folders("RMGE");
-    passed &= expect(folders.current == "/RMGE" && folders.earlier == "/title/00010000/524d4745/data",
-                     "a game's save folders are its code and the earlier title folder");
-    const fs::path old_folder = save_root / folders.earlier.substr(1);
+    passed &= expect(folders.current == "/RMGE", "a game's save folder is its code");
+    const fs::path old_folder = save_root / "title/00010000/524d4745/data";
     const fs::path new_folder = save_root / folders.current.substr(1);
 
     // An older install: a store of an older version, and the old save with its banner.

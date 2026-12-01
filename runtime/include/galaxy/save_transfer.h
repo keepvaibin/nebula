@@ -9,9 +9,12 @@
 // under the SD key: its GameData.bin and banner); a loose Nebula.sav. A Datel save (WIISAVE001) is recognised and
 // refused: its contents are under a cipher of Datel's own.
 //
-// What is placed is what the game reads (SaveDataHandler.cpp): <code>/Nebula.sav as it is, or a GameData.bin in
-// title/00010000/<code in hex>/data, which the game converts to Nebula.sav at its next load (the conversion is the game
-// module's own, SaveDataHandler::readOld). GameData.bin is checked with the game's own check (SaveFileFormat.hpp).
+// What is placed: <code>/Nebula.sav as it is, or a console GameData.bin in the NAND layout's folder (title/00010000/
+// <code in hex>/data, known to this importer only), which the game module converts once into Nebula.sav at the next
+// start: the host gives it to the module (left_console_save, nebula_save_import_start), whose first load converts it
+// (SaveDataHandler::readOld) and writes Nebula.sav at once; the console file stays as it was, beside it, and is not
+// converted again. The game's own load reads Nebula.sav only. GameData.bin is checked with the game's own check
+// (SaveFileFormat.hpp).
 //
 // An import replaces a release's save whole: the files it replaces and the copies the game would read before it
 // (Nebula.sav.1 and .2, GameData.bin.1 and .2; the release's Nebula.sav when a GameData.bin comes alone) move to
@@ -102,6 +105,17 @@ struct ImportPlan {
 [[nodiscard]] bool is_release_code(std::string_view code) noexcept;
 [[nodiscard]] std::string native_save_path(std::string_view code);  // <code>/Nebula.sav
 [[nodiscard]] std::string game_data_path(std::string_view code);    // title/00010000/<hex>/data/GameData.bin
+
+// At the host's start: the console save in release `code`'s NAND layout folder (an earlier version's, or a whole
+// import's: GameData.bin, then its copies .1 and .2, the first that passes the game's check) when `code`'s own folder
+// holds no Nebula.sav, .1 or .2; empty otherwise. The file is left where it is, as it was (its backup is itself): the
+// game converts it once (nebula_save_import_start) and writes Nebula.sav, after which this finds none.
+[[nodiscard]] std::vector<std::byte> left_console_save(const std::filesystem::path& save_root, std::string_view code) noexcept;
+// A mod's save folder made from the player's (the host's clone): the NAND layout folder of `code` copied from
+// `from_root` to `to_root` when it holds a GameData.bin (files already there kept), so the clone's start converts it as
+// the player's would.
+void copy_left_console_save(const std::filesystem::path& from_root, const std::filesystem::path& to_root,
+                            std::string_view code) noexcept;
 
 // Reads and checks a source (a file or folder, or a file's bytes) for the release `target_code` (the disc's game id's
 // first four characters). A save of one release only is placed for the target whatever its release; an archive keeps

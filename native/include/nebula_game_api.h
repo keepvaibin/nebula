@@ -456,7 +456,7 @@ enum {
     NEBULA_AUDIO_STOP,
 };
 
-/* One operation on a save file of the game's (by name, e.g. "GameData.bin"), in the player's save folder. */
+/* One operation on a save file of the game's (by name, e.g. "Nebula.sav"), in the player's save folder. */
 enum {
     NEBULA_SAVE_READ = 1,  /* the whole file into buffer (capacity size); *length = its length */
     NEBULA_SAVE_WRITE,     /* buffer (size bytes) as the whole file, replaced atomically */

@@ -1,4 +1,4 @@
-// The game's save files (GameData.bin) in the player's save folder, by name: whole-file reads, atomic whole-file
+// The game's save files (Nebula.sav) in the player's save folder, by name: whole-file reads, atomic whole-file
 // writes and deletes. The results are the native game's save request results (NEBULA_SAVE_*).
 #pragma once
 
@@ -34,12 +34,10 @@ inline constexpr std::string_view kReplacedFolder = "replaced";
 // Whether a write keeps the two files it replaced last beside it (<name>.1, <name>.2).
 enum class Backups { kKeep, kNone };
 
-// Where a game's saves are under the save root, as paths from it. `current` is the game's four-character code
-// ("/RMGE": Nebula.sav and its backups); `earlier` is where the versions before Nebula.sav kept GameData.bin
-// ("/title/00010000/<the code in hex>/data"), which the game reads once and leaves as it was.
+// Where a game's saves are under the save root, as a path from it: the game's four-character code ("/RMGE": Nebula.sav
+// and its backups). A console save is the importer's (save_transfer.h), never read here.
 struct SaveFolders {
     std::string current;
-    std::string earlier;
 };
 [[nodiscard]] SaveFolders save_folders(std::string_view code);
 

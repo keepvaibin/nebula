@@ -110,6 +110,10 @@ namespace NebulaSaveImport {
     }
 }  // namespace NebulaSaveImport
 
+extern "C" NEBULA_GAME_API void nebula_save_import_start(const uint8_t* bytes, uint32_t length) {
+    SaveDataHandler::setStartImport(bytes, length);
+}
+
 extern "C" NEBULA_GAME_API int32_t nebula_save_import_read(const uint8_t* bytes, uint32_t length, NebulaSaveImportDone done,
                                                            void* context) {
     if (bytes == nullptr || length == 0 || done == nullptr) {

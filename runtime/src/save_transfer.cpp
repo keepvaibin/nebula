@@ -1527,6 +1527,46 @@ std::string game_data_path(std::string_view code) {
     return "title/00010000/" + hex_of_code(code) + "/data/" + std::string(kGameData);
 }
 
+std::vector<std::byte> left_console_save(const fs::path& save_root, std::string_view code) noexcept {
+    try {
+        if (save_root.empty() || !is_release_code(code)) {
+            return {};
+        }
+        for (const std::string_view copy : kCopies) {
+            if (is_file(save_root / text_path(native_save_path(code) + std::string(copy)))) {
+                return {};  // converted already: the game reads its Nebula.sav
+            }
+        }
+        for (const std::string_view copy : kCopies) {
+            const fs::path file = save_root / text_path(game_data_path(code) + std::string(copy));
+            Bytes bytes;
+            if (is_file(file) && read_file(file, kMaxFileBytes, &bytes) == Error::kNone &&
+                check_game_data(bytes).error == Error::kNone) {
+                return bytes;
+            }
+        }
+    } catch (...) {
+    }
+    return {};
+}
+
+void copy_left_console_save(const fs::path& from_root, const fs::path& to_root, std::string_view code) noexcept {
+    try {
+        if (from_root.empty() || to_root.empty() || !is_release_code(code)) {
+            return;
+        }
+        const fs::path from = from_root / text_path(game_data_path(code));
+        if (!is_file(from)) {
+            return;
+        }
+        std::error_code error;
+        const fs::path folder = (to_root / text_path(game_data_path(code))).parent_path();
+        fs::create_directories(folder, error);
+        fs::copy(from.parent_path(), folder, fs::copy_options::recursive | fs::copy_options::skip_existing, error);
+    } catch (...) {
+    }
+}
+
 ImportPlan plan_import(std::span<const std::byte> bytes, std::string_view target_code) noexcept {
     try {
         if (!is_release_code(target_code)) {

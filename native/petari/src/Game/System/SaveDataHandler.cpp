@@ -19,11 +19,10 @@ namespace {
     // (its name, its size); the files, side by side. Little-endian. Version 5: each file named, sized records with a
     // version (BinaryDataChunkHolder.hpp, SaveRecordFile). Version 4 held each file in the console's chunk layout: it is
     // read once and its files made again as records; the host keeps the version 4 file as Nebula.sav.v4 when the game
-    // first writes over it (runtime/src/save_files.cpp, keep_other_format).
+    // first writes over it (runtime/src/save_files.cpp, keep_other_format). A console GameData.bin is never read by
+    // the load: the importer converts it (convertSave, or at the start acceptStartImport) and keeps it (P-205).
     const char cSaveFileName[] = "Nebula.sav";
-    const char* const cReadNames[] = {
-        "Nebula.sav", "Nebula.sav.1", "Nebula.sav.2", "GameData.bin", "GameData.bin.1", "GameData.bin.2",
-    };
+    const char* const cReadNames[] = {"Nebula.sav", "Nebula.sav.1", "Nebula.sav.2"};
     const u32 cMagic = 0x5653424E;
     const u32 cVersion = 5;
     const u32 cChunkVersion = 4;
@@ -39,6 +38,10 @@ namespace {
 
     // The user file an old file's files are read into to be made again as records; made once, on the game thread.
     UserFile* sConvertScratch = nullptr;
+
+    // The importer's console save for the start (setStartImport): the host's bytes, taken once.
+    const u8* sStartImport = nullptr;
+    u32 sStartImportLength = 0;
 
     // A file's name in Nebula.sav and the old saves: its kind, then its user ("luigi3").
     void makeFileName(char (&rName)[cRowNameSize], SaveFileId file) {
@@ -149,14 +152,35 @@ bool SaveDataHandler::requestLoadSaveData(int index) {
 }
 
 bool SaveDataHandler::acceptLoaded() {
-    const char* const pName = cReadNames[mReadIndex];
     mNewerFormat = 0;
     mConverted = false;
-    if (readNative(mBuffer, mReadLength, pName, mFiles)) {
-        return true;
+    return readNative(mBuffer, mReadLength, cReadNames[mReadIndex], mFiles);
+}
+
+void SaveDataHandler::setStartImport(const u8* pBytes, u32 length) {
+    sStartImport = pBytes;
+    sStartImportLength = pBytes != nullptr ? length : 0;
+}
+
+bool SaveDataHandler::acceptStartImport() {
+    if (sStartImport == nullptr || sStartImportLength == 0) {
+        return false;
     }
-    // A newer Nebula's save is not an old one either.
-    return mNewerFormat == 0 && readOld(mBuffer, mReadLength, pName, mFiles);
+    const u8* const pBytes = sStartImport;
+    const u32 length = sStartImportLength;
+    sStartImport = nullptr;
+    sStartImportLength = 0;
+
+    // Read through the handler's buffer: the console file's accessor takes it writable.
+    if (length > mBufferRoom) {
+        delete[] mBuffer;
+        mBufferRoom = length;
+        mBuffer = new (Arenas::permanent(), 0) u8[mBufferRoom];
+    }
+    memcpy(mBuffer, pBytes, length);
+    mNewerFormat = 0;
+    mConverted = false;
+    return readOld(mBuffer, length, "the console save an earlier version left", mFiles);
 }
 
 bool SaveDataHandler::readNative(const u8* pBytes, u32 length, const char* pName, File* pFiles) {
@@ -222,20 +246,20 @@ bool SaveDataHandler::convertChunkFile(SaveFileId file, bool oldOrder, const u8*
     }
     UserFile* const pUserFile = sConvertScratch;
     pUserFile->resetAllData();
-    gOldSaveOrder = oldOrder;
+    bool loaded = false;
+    {
+        const OldSaveOrder order(oldOrder);  // the Wii's order for this read only
+        if (file.mKind != SaveFileId::Kind_Config) {
+            pUserFile->loadFromChunkGameDataBinary(file, pData, size);
+            loaded = !pUserFile->mIsGameDataCorrupted;
+        } else {
+            pUserFile->loadFromChunkConfigDataBinary(file, pData, size);
+            loaded = !pUserFile->mIsConfigDataCorrupted;
+        }
+    }
     u32 made = 0;
-    if (file.mKind != SaveFileId::Kind_Config) {
-        pUserFile->loadFromChunkGameDataBinary(file, pData, size);
-        gOldSaveOrder = false;
-        if (!pUserFile->mIsGameDataCorrupted) {
-            made = makeGameData(pUserFile);
-        }
-    } else {
-        pUserFile->loadFromChunkConfigDataBinary(file, pData, size);
-        gOldSaveOrder = false;
-        if (!pUserFile->mIsConfigDataCorrupted) {
-            made = makeConfigData(pUserFile);
-        }
+    if (loaded) {
+        made = file.mKind != SaveFileId::Kind_Config ? makeGameData(pUserFile) : makeConfigData(pUserFile);
     }
 
     // A file that does not load stays as it is: its slot reads as damaged.
@@ -247,7 +271,8 @@ bool SaveDataHandler::convertChunkFile(SaveFileId file, bool oldOrder, const u8*
     return made != 0;
 }
 
-// A save of the old versions, once: the new file is written from what this keeps, the old file stays as it was.
+// A console save (the importer's conversion only: convertSave, acceptStartImport), once: the new file is written from
+// what this keeps, the old file stays as it was.
 bool SaveDataHandler::readOld(u8* pBytes, u32 length, const char* pName, File* pFiles) {
     NebulaSaveFormat::Header header;
     const NebulaSaveFormat::Error error = NebulaSaveFormat::validate(pBytes, length, header);
@@ -256,24 +281,37 @@ bool SaveDataHandler::readOld(u8* pBytes, u32 length, const char* pName, File* p
         return false;
     }
 
-    // Each file read in its order (the Wii's big-endian, else host order) and made again as records.
+    // The file table, then each file, read in the file's order (the Wii's big-endian, else host order); each file made
+    // again as records. The table's count and offsets are numbers of the file's order too.
     const bool oldOrder = header.format == NebulaSaveFormat::Format::Wii2;
-    SaveDataFileAccessor file(pBytes);
-    const u32 num = file.getUserFileInfoNum();
-    for (u32 i = 0; i < num; i++) {
-        const char* const pFileName = file.getFileName(i);
-        SaveDataUserFileInfo info;
-        file.makeUserFileInfo(&info, pFileName);
-        SaveFileId id;
-        if (info.mData == nullptr || info.mKind == SaveDataUserFileKind_SysConf || !parseFileName(pFileName, &id)) {
-            continue;
+    struct Part {
+        SaveFileId mId;
+        u8* mData;
+        u32 mSize;
+    };
+    Part parts[24];  // NebulaSaveFormat::validate: fewer than 24 entries
+    u32 count = 0;
+    {
+        const OldSaveOrder order(oldOrder);
+        SaveDataFileAccessor file(pBytes);
+        const u32 num = file.getUserFileInfoNum();
+        for (u32 i = 0; i < num && count < ARRAY_SIZEU(parts); i++) {
+            const char* const pFileName = file.getFileName(i);
+            SaveDataUserFileInfo info;
+            file.makeUserFileInfo(&info, pFileName);
+            SaveFileId id;
+            if (info.mData == nullptr || info.mKind == SaveDataUserFileKind_SysConf || !parseFileName(pFileName, &id)) {
+                continue;
+            }
+            parts[count++] = {id, info.mData, info.mDataSize};
         }
-        convertChunkFile(id, oldOrder, info.mData, info.mDataSize, pFiles);
+    }
+    for (u32 i = 0; i < count; i++) {
+        convertChunkFile(parts[i].mId, oldOrder, parts[i].mData, parts[i].mSize, pFiles);
     }
 
-    gOldSaveOrder = false;
     mConverted = true;
-    nebula_log("save: read %s, an old save: its files converted once to format %u\n", pName, cVersion);
+    nebula_log("save: read %s, a console save: its files converted once to format %u\n", pName, cVersion);
     return true;
 }
 

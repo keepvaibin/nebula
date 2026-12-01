@@ -975,10 +975,11 @@ Worker gFs(L"Nebula Host Saves");
 // The save folder's root: the game's paths under it, each checked.
 fs::path gSaveRoot;
 
-// The game's save folder under it (its four-character code); gOldSaveDataPath is where earlier versions kept the
-// save (title/00010000/<the code in hex>/data), read once; a mod's clone copies it too).
+// The game's save folder under it (its four-character code). A console save an earlier version left is the
+// importer's (save_transfer::left_console_save), given to the game once at the start (gLeftConsoleSave).
 std::string gSaveDataPath;
-std::string gOldSaveDataPath;
+// That console save's bytes, kept for the process's life: the module reads them at its first load (nebula_save_import.h).
+std::vector<std::byte> gLeftConsoleSave;
 // A mod's own save folder (Riivolution's savegame): the game's save files go there instead.
 fs::path gModSaveRoot;
 
@@ -986,7 +987,7 @@ bool save_folder_path(const char* path, fs::path* out) {
     if (path == nullptr || path[0] != '/') {
         return false;
     }
-    fs::path result = !gModSaveRoot.empty() && !gSaveDataPath.empty() && (std::string_view(path).starts_with(gSaveDataPath) || std::string_view(path).starts_with(gOldSaveDataPath))
+    fs::path result = !gModSaveRoot.empty() && !gSaveDataPath.empty() && std::string_view(path).starts_with(gSaveDataPath)
                           ? gModSaveRoot
                           : gSaveRoot;
     for (const fs::path& part : fs::path(path + 1)) {
@@ -3788,7 +3789,7 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
     auto operation = [r, name] {
         fs::path folder;
         galaxy::saves::Result result = galaxy::saves::kFailed;
-        if (save_folder_path(name.starts_with("GameData.bin") ? gOldSaveDataPath.c_str() : gSaveDataPath.c_str(), &folder)) {
+        if (save_folder_path(gSaveDataPath.c_str(), &folder)) {
             // A mod's global file (services/save.md 7): "luma/<id>.bin" in the luma folder, made at its first write,
             // kept without backups; a file save.game's offer replaced (services/save.md 8): "luma/replaced/<name>",
             // written only. Any other name is the game's own file, a plain name in the save folder.
@@ -5569,8 +5570,6 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         // A clone starts from the player's save the first time, the rest starts new; the player's stays as it is.
         const fs::path mine = gSaveRoot / gSaveDataPath.substr(1);
         const fs::path theirs = plan.save_folder / gSaveDataPath.substr(1);
-        const fs::path old_mine = gSaveRoot / gOldSaveDataPath.substr(1);
-        const fs::path old_theirs = plan.save_folder / gOldSaveDataPath.substr(1);
         std::error_code save_error;
         if (!fs::exists(theirs, save_error)) {
             fs::create_directories(theirs, save_error);
@@ -5578,10 +5577,7 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
                 fs::copy(plan.save_start, plan.save_folder, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
             } else if (plan.save_clone) {
                 fs::copy(mine, theirs, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
-                if (fs::exists(old_mine, save_error)) {
-                    fs::create_directories(old_theirs, save_error);
-                    fs::copy(old_mine, old_theirs, fs::copy_options::recursive | fs::copy_options::skip_existing, save_error);
-                }
+                galaxy::save_transfer::copy_left_console_save(gSaveRoot, plan.save_folder, std::string_view(gPak.id, 4));
             }
         }
         gModSaveRoot = plan.save_folder;
@@ -6513,7 +6509,6 @@ int main(int argc, char** argv) {
         const fs::path settings_folder = galaxy::runtime_settings_folder();
         const std::string game_id(gPak.store.game_id());
         const galaxy::saves::SaveFolders save_folders = galaxy::saves::save_folders(std::string_view(gPak.id, 4));
-        gOldSaveDataPath = save_folders.earlier;
         gSaveDataPath = save_folders.current;
         // A save import that stopped half way (the process ended between two of its moves) is undone first.
         if (!gSaveRoot.empty()) {
@@ -6834,6 +6829,22 @@ int main(int argc, char** argv) {
     if (gModule.attach(&services) != NEBULA_GAME_API_VERSION) {
         die("the game module's API version differs from the host's (%u)", NEBULA_GAME_API_VERSION);
     }
+#if defined(NEBULA_HOST_RENDERER)
+    {
+        // A console save an earlier version (or a whole import) left, with no Nebula.sav beside it: the importer finds
+        // it, and the game's first load converts it once and writes Nebula.sav (nebula_save_import.h). Every player's
+        // host has the importer; the headless test host has none and reads Nebula.sav only.
+        const fs::path root = !gModSaveRoot.empty() ? gModSaveRoot : gSaveRoot;
+        if (!root.empty() && !gSaveDataPath.empty()) {
+            gLeftConsoleSave = galaxy::save_transfer::left_console_save(root, std::string_view(gPak.id, 4));
+        }
+        if (!gLeftConsoleSave.empty() && gLeftConsoleSave.size() <= UINT32_MAX) {
+            const auto start = reinterpret_cast<NebulaSaveImportStart>(find_symbol(gModule.module, "nebula_save_import_start"));
+            start(reinterpret_cast<const std::uint8_t*>(gLeftConsoleSave.data()), static_cast<std::uint32_t>(gLeftConsoleSave.size()));
+            log_line("saves:", "a console save with no Nebula.sav beside it: the game converts it once at its first load");
+        }
+    }
+#endif
 
     name_thread(L"Nebula Host Main");
     gFs.start();

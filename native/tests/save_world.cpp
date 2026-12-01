@@ -373,7 +373,7 @@ namespace {
     }
 }  // namespace
 
-void SaveWorld::fill(UserFile* pUserFile, int user) {
+void SaveWorld::fill(UserFile* pUserFile, int user, bool console) {
     becomeFile(pUserFile, user, user == 1 ? SaveFileId::Kind_Mario : SaveFileId::Kind_Luigi);
     GameDataHolder* const pHolder = pUserFile->mGameDataHolder;
 
@@ -417,7 +417,9 @@ void SaveWorld::fill(UserFile* pUserFile, int user) {
         pHolder->addStarPieceGivingToTicoSeed(8, 300);
         pHolder->addStarPieceGivingToTicoSeed(15, 999);
 
-        pHolder->getLumaChunk()->set(cModId, cModKey, cModValue, sizeof(cModValue));
+        if (!console) {
+            pHolder->getLumaChunk()->set(cModId, cModKey, cModValue, sizeof(cModValue));
+        }
 
         const u32 icon = ConfigDataMii::IconId_Peach;
         pUserFile->setCreated();
@@ -462,7 +464,7 @@ namespace {
     }
 }  // namespace
 
-int SaveWorld::check(UserFile* pUserFile, int user, const char* pWhere, bool chunks) {
+int SaveWorld::check(UserFile* pUserFile, int user, const char* pWhere, bool chunks, bool console) {
     sFailures = 0;
     sWhere = pWhere;
     GameDataHolder* const pHolder = pUserFile->mGameDataHolder;
@@ -540,7 +542,8 @@ int SaveWorld::check(UserFile* pUserFile, int user, const char* pWhere, bool chu
     // Mods' values.
     u8 value[8] = {};
     const s64 length = pHolder->getLumaChunk()->get(cModId, cModKey, value, sizeof(value));
-    expect(one ? length == static_cast< s64 >(sizeof(cModValue)) && memcmp(value, cModValue, sizeof(cModValue)) == 0 : length < 0,
+    expect(one && !console ? length == static_cast< s64 >(sizeof(cModValue)) && memcmp(value, cModValue, sizeof(cModValue)) == 0
+                           : length < 0,
            "a mod's value");
 
     // The config.

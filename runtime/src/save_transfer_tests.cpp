@@ -969,6 +969,40 @@ void test_save_source(const fs::path& base) {
     CHECK(!st::is_save_source(mod, st::plan_import(mod, "RMGE")));
 }
 
+// G8.1c: the console save the host gives the game at its start (left_console_save): found while the release's folder
+// holds no Nebula.sav (nor a copy), the first copy that passes the game's check, never moved or changed; none once a
+// Nebula.sav is there (converted once). A mod's clone copies it (copy_left_console_save).
+void test_left_console_save(const fs::path& base) {
+    const fs::path root = base / "left";
+    const Bytes wii = make_game_data(true, 2, 21);
+    CHECK(st::left_console_save(root, "RMGE").empty());  // no save at all
+    write_all(root / fs::path(kGameDataE), wii);
+    CHECK(st::left_console_save(root, "RMGE") == wii);
+    CHECK(st::left_console_save(root, "SB4E").empty());  // not a release of this game
+    CHECK(read_all(root / fs::path(kGameDataE)) == wii);  // left where it was, as it was
+
+    // A damaged GameData.bin: its copy is given instead.
+    Bytes damaged = wii;
+    damaged[20] ^= std::byte{0xFF};
+    const Bytes copy = make_game_data(false, 2, 22);
+    write_all(root / fs::path(kGameDataE), damaged);
+    write_all(root / fs::path(kGameDataE + ".1"), copy);
+    CHECK(st::left_console_save(root, "RMGE") == copy);
+
+    // Converted once: a Nebula.sav, or one of its copies, beside it and nothing is given.
+    write_all(root / "RMGE" / "Nebula.sav.2", bytes_of("NBSV"));
+    CHECK(st::left_console_save(root, "RMGE").empty());
+    CHECK(read_all(root / fs::path(kGameDataE + ".1")) == copy);
+
+    // A mod's clone: the console folder copied, a file already in the clone kept.
+    const fs::path clone = base / "left-clone";
+    write_all(clone / fs::path(kGameDataE + ".1"), wii);
+    st::copy_left_console_save(root, clone, "RMGE");
+    CHECK(read_all(clone / fs::path(kGameDataE)) == damaged && read_all(clone / fs::path(kGameDataE + ".1")) == wii);
+    st::copy_left_console_save(base / "nothing-here", base / "left-none", "RMGE");
+    CHECK(!fs::exists(base / "left-none"));
+}
+
 int main() {
     const fs::path base = galaxy::test_temp_path("galaxy_save_transfer_tests");
     std::error_code error;
@@ -985,6 +1019,7 @@ int main() {
     test_folders(base);
     test_by_file(base);
     test_save_source(base);
+    test_left_console_save(base);
     fs::remove_all(base, error);
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";

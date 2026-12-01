@@ -11,7 +11,8 @@ class SaveDataHandler {
 public:
     SaveDataHandler(const UserFile*);
 
-    // The save's file at `index`, the newest first, then its copies, then an old save's. False past the last.
+    // The save's file at `index`: Nebula.sav, then its copies. False past the last. A console save is never read here:
+    // the importer converts it (convertSave, acceptStartImport).
     bool requestLoadSaveData(int index);
     // What the read found: taken into memory, or not usable.
     bool acceptLoaded();
@@ -20,8 +21,9 @@ public:
     u32 getNewerFormat() const {
         return mNewerFormat;
     }
-    // The last read save (acceptLoaded, convertSave) was of an older form, its files converted to Nebula.sav's records:
-    // a version 4 Nebula.sav or a GameData.bin. False for a Nebula.sav of this build's form, read as it is.
+    // The last read save (acceptLoaded, convertSave, acceptStartImport) was of an older form, its files converted to
+    // Nebula.sav's records: a version 4 Nebula.sav or a console GameData.bin. False for a Nebula.sav of this build's
+    // form, read as it is.
     bool wasConverted() const {
         return mConverted;
     }
@@ -66,6 +68,13 @@ public:
     // made again as records, and written in Nebula.sav's form into *ppSave (new[]; the caller deletes it). False:
     // neither form, damaged, or no memory.
     bool convertSave(u8* pBytes, u32 length, u8** ppSave, u32* pLength);
+    // The importer's console save for the start (nebula_save_import_start): a GameData.bin an earlier version left, which
+    // the host found with no Nebula.sav beside it. Kept by the caller for the process's life; taken once.
+    static void setStartImport(const u8* pBytes, u32 length);
+    // When the start's load found no Nebula.sav: the start's console save, if the importer gave one, converted into
+    // memory as convertSave converts it (wasConverted: the game then writes Nebula.sav at once). False: none was
+    // given, it was taken already, or it does not read.
+    bool acceptStartImport();
     // The save in memory in Nebula.sav's form, as the next save writes it (new[]; the caller deletes it). False: no
     // memory.
     bool makeSave(u8** ppSave, u32* pLength);
@@ -82,7 +91,8 @@ private:
         u32 mRoom;
     };
 
-    // A read file into `pFiles` (cFileNum of them): a Nebula.sav, or an old save's; `pName` names it in the log.
+    // A read file into `pFiles` (cFileNum of them): a Nebula.sav, or (readOld, the importer's conversion only) a console
+    // GameData.bin; `pName` names it in the log.
     bool readNative(const u8* pBytes, u32 length, const char* pName, File* pFiles);
     bool readOld(u8* pBytes, u32 length, const char* pName, File* pFiles);
     // A file of the console's chunk layout (in the Wii's order when oldOrder) made again as records into pFiles; one
