@@ -39,14 +39,15 @@ namespace {
     }
 
     // What the tests make lives as long as the program: the game's holders give nothing back, and a leak checker
-    // must not count them.
-    GameDataAllGalaxyStorage* sWritten;
-    GameDataAllGalaxyStorage* sRead;
-    UserFile* sBlank;
-    UserFile* sFilled;
-    UserFile* sLoaded;
-    SaveDataHandler* sHandler;
-    SaveDataHandler* sStart;
+    // must not count them. Volatile: an optimiser would otherwise make these pointers main's own (they are this
+    // file's alone), and the leak checker would find the objects held by nothing.
+    GameDataAllGalaxyStorage* volatile sWritten;
+    GameDataAllGalaxyStorage* volatile sRead;
+    UserFile* volatile sBlank;
+    UserFile* volatile sFilled;
+    UserFile* volatile sLoaded;
+    SaveDataHandler* volatile sHandler;
+    SaveDataHandler* volatile sStart;
 
     u32 readU32(const u8* pBytes) {
         u32 value;

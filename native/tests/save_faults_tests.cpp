@@ -333,9 +333,10 @@ namespace {
         }
     }
 
-    // The flag storages live as long as the program (their bits are never given back).
-    GameEventFlagStorage* sWritten;
-    GameEventFlagStorage* sRead;
+    // The flag storages live as long as the program (their bits are never given back). Volatile: an optimiser would
+    // otherwise make these pointers main's own, and the leak checker would find the storages held by nothing.
+    GameEventFlagStorage* volatile sWritten;
+    GameEventFlagStorage* volatile sRead;
 
     void testFlagsByName() {
         // The table's saved flags each have their own save hash: an old file's flags convert to the flags they were.
