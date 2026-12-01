@@ -194,7 +194,7 @@ void OceanRingDrawer::update() {
 
 void OceanRingDrawer::draw() const {
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     if (mRing->mIsClipped) {
         mMesh.draw(site);
@@ -210,7 +210,7 @@ void OceanRingDrawer::draw() const {
 
 void OceanRingDrawer::drawBloom() const {
     const SiteMaterial material = loadMaterialBloom();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     Vec3f zDir = MR::getCamZdir();
     zDir.scale(::sBloomCameraOffsetZ);
     Vec3f camPos = MR::getCamPos();

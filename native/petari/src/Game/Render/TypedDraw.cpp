@@ -5,6 +5,8 @@
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/Render/IndexPatterns.hpp"
+#include "Game/Util/CameraUtil.hpp"
 #include <nebula_shader_rows.h>
 
 extern "C" const NebulaHostServices* nebula_host(void);
@@ -79,13 +81,17 @@ void SiteMaterial::setMatrix(u32 first, u32 index, const f32 (*pMtx)[4]) {
 }
 
 void SiteMaterial::setTexture(u32 slot, const GameTexture* pTexture) {
-    setTexture(slot, pTexture->site());
+    // The texture's own id and decided sampler (P-155): no search by address, no console codes decoded at the draw.
+    mTextures[slot] = pTexture->frameTexture();
+    if (mTextureCount <= slot) {
+        mTextureCount = slot + 1;
+    }
 }
 
-void SiteTextures::toFrame(const SiteTexture& rTexture, NebulaFrameTexture* pOut) {
+void SiteTextures::toFrame(const SiteTexture& rTexture, NebulaFrameTexture* pOut, bool withId) {
     NebulaFrameTexture& rOut = *pOut;
     memset(&rOut, 0, sizeof(rOut));
-    rOut.texture = RenderTexture::idOf(rTexture.mImage);
+    rOut.texture = withId ? RenderTexture::idOf(rTexture.mImage) : 0;
     // A disc picture's sampler from the console's codes until E3 step 4 cooks them (P-155).
     setFrameSampler(rOut, nebula_sampler_from_codes(rTexture.mWrapS, rTexture.mWrapT, rTexture.mMinFilter, rTexture.mMagFilter,
                                                     rTexture.mMaxAniso, rTexture.mMinLod, rTexture.mMaxLod, rTexture.mLodBias));
@@ -147,6 +153,29 @@ TypedDraw::TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], const f32 
     setWorld(pWorld);
 }
 
+namespace {
+    // The game's camera by role: the scene's view sets the scene's role with the game's camera (MR::loadViewMtx); under
+    // any other role the game's camera is another camera of the list.
+    u32 gameCamera() {
+        return ModelSys::mViewRole == NEBULA_CAMERA_SCENE ? ModelSys::currentCamera()
+                                                           : Frame::camera(MR::getCameraViewMtx(), NEBULA_CAMERA_OTHER);
+    }
+}  // namespace
+
+TypedDraw::TypedDraw(const SiteMaterial& rMaterial, const f32 (*pWorld)[4], GameCamera) {
+    clearFields();
+    mCamera = gameCamera();
+    setMaterial(rMaterial);
+    setWorld(pWorld);
+}
+
+TypedDraw::TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], GameCamera) {
+    clearFields();
+    mCamera = gameCamera();
+    rMaterial.bind(*this);
+    setWorld(pWorld);
+}
+
 TypedDraw::TypedDraw(const SiteMaterial& rMaterial, const f32 (*pEye)[4], EyeTag) {
     clearFields();
     mCamera = NEBULA_NONE32;
@@ -195,21 +224,53 @@ u32 TypedDraw::pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 
     return Frame::sitePipeline(mShader, state, pInputs, inputCount, stride, wide);
 }
 
+void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
+    const u32 list = Frame::number();
+    const u32 rows = mRowCount;
+    const u32 coords = mCoordRows.count();
+    const u32 textures = mTextureCount;
+    if (mListedIn == list && mListedRowCount == rows && mListedCoordCount == coords && mListedTextureCount == textures &&
+        memcmp(mpListedRows, static_cast< const f32* >(constants), rows * 16u) == 0 &&
+        (coords == 0 || memcmp(mpListedCoordRows, mCoordRows.data(), coords * sizeof(u32)) == 0) &&
+        (textures == 0 || memcmp(mpListedTextures, static_cast< const NebulaFrameTexture* >(mTextures),
+                                 textures * sizeof(NebulaFrameTexture)) == 0)) {
+        *pConstants = mListedConstants;
+        *pTable = mListedTable;
+        return;
+    }
+    f32 (*pRows)[4] = static_cast< f32 (*)[4] >(Frame::arena(rows * 16u, 16));
+    memcpy(pRows, constants, rows * 16u);
+    u32* pCoordRows = coords != 0 ? Frame::alloc< u32 >(coords) : nullptr;
+    if (coords != 0) {
+        memcpy(pCoordRows, mCoordRows.data(), coords * sizeof(u32));
+    }
+    mListedConstants = Frame::addConstants(NEBULA_NONE32, 0, rows, pRows, pCoordRows, coords);
+    NebulaFrameTexture* pTextures = nullptr;
+    if (textures != 0) {
+        pTextures = Frame::alloc< NebulaFrameTexture >(textures);
+        memcpy(pTextures, static_cast< const NebulaFrameTexture* >(mTextures), textures * sizeof(NebulaFrameTexture));
+        const NebulaHostServices* pHost = nebula_host();
+        mListedTable = pHost->texture_table(pHost->user, pTextures, textures);
+    } else {
+        mListedTable = 0;
+    }
+    mListedIn = list;
+    mListedRowCount = rows;
+    mListedCoordCount = coords;
+    mListedTextureCount = textures;
+    mpListedRows = pRows;
+    mpListedCoordRows = pCoordRows;
+    mpListedTextures = pTextures;
+    *pConstants = mListedConstants;
+    *pTable = mListedTable;
+}
+
 void TypedDraw::setMaterial(const SiteMaterial& rMaterial) {
     finish();
     mFormVertex = 0;
     mShader = rMaterial.mShader;
     mState = rMaterial.mState;
-    const u32 rows = rMaterial.mRowCount;
-    f32 (*pRows)[4] = static_cast< f32 (*)[4] >(Frame::arena(rows * 16u, 16));
-    memcpy(pRows, rMaterial.constants, rows * 16u);
-    mConstants = Frame::addConstants(NEBULA_NONE32, 0, rows, pRows, rMaterial.mCoordRows.data(), rMaterial.mCoordRows.count());
-    if (rMaterial.mTextureCount != 0) {
-        const NebulaHostServices* pHost = nebula_host();
-        mTable = pHost->texture_table(pHost->user, rMaterial.mTextures, rMaterial.mTextureCount);
-    } else {
-        mTable = 0;
-    }
+    rMaterial.listed(&mConstants, &mTable);
 }
 
 void TypedDraw::setWorld(const f32 (*pWorld)[4]) {
@@ -410,6 +471,57 @@ namespace {
         u32 widen;  // 1 point, 2 line; 4 its right edge, 8 its bottom edge
     };
     enum { Widen_Point = 1, Widen_Line = 2, Widen_Right = 4, Widen_Bottom = 8 };
+
+    // Step 4's new path (FRAME-MODEL 2.12, R4.0): each fixed pattern's registered index list and the run it holds. A list
+    // made again for a longer run leaves the one before registered: lists in flight still name it, and it is a few
+    // kilobytes, made a few times in a run of the game.
+    u32 sPatternMesh[IndexPatterns::Kind_Count];
+    u32 sPatternRoom[IndexPatterns::Kind_Count];
+
+    // The registered list that draws a run of `count` vertices as `kind`, or 0 when the host made none.
+    u32 patternList(IndexPatterns::Kind kind, u32 count) {
+        if (sPatternRoom[kind] < count) {
+            const u32 room = IndexPatterns::grownRoom(sPatternRoom[kind], count);
+            const u32 indices = IndexPatterns::indexCount(kind, room);
+            u32* pIndices = new u32[indices];
+            IndexPatterns::write(kind, room, pIndices);
+            NebulaFrameMesh mesh;
+            mesh.vertices = pIndices;  // no vertices: the draw's are in the ring
+            mesh.vertex_bytes = 0;
+            mesh.stride = 0;
+            mesh.indices = pIndices;
+            mesh.index_count = indices;
+            const NebulaHostServices* pHost = nebula_host();
+            const u32 id = pHost->mesh_register(pHost->user, &mesh);
+            delete[] pIndices;
+            if (id == 0) {
+                return 0;
+            }
+            sPatternMesh[kind] = id;
+            sPatternRoom[kind] = room;
+        }
+        return sPatternMesh[kind];
+    }
+
+    // A primitive's pattern, and the switch's group its pattern follows (RenderPath.hpp).
+    bool patternOf(NebulaPrimitive primitive, IndexPatterns::Kind* pKind, RenderPath::Group* pGroup) {
+        switch (primitive) {
+        case NEBULA_PRIMITIVE_QUADS:
+            *pKind = IndexPatterns::Kind_Quads;
+            *pGroup = RenderPath::Group_SiteQuads;
+            return true;
+        case NEBULA_PRIMITIVE_TRIANGLE_FAN:
+            *pKind = IndexPatterns::Kind_Fan;
+            *pGroup = RenderPath::Group_SiteQuads;
+            return true;
+        case NEBULA_PRIMITIVE_TRIANGLE_STRIP:
+            *pKind = IndexPatterns::Kind_Strip;
+            *pGroup = RenderPath::Group_SiteStrips;
+            return true;
+        default:
+            return false;
+        }
+    }
 }  // namespace
 
 void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount) {
@@ -446,6 +558,18 @@ void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const N
     rItem.ring_at = mRingAt;
     rItem.ring_count = count;
     const u32 indices = indexCount(primitive, count);
+    IndexPatterns::Kind kind;
+    RenderPath::Group group;
+    const u32 pattern = indices != 0 && patternOf(primitive, &kind, &group) && Frame::paths().of(group) == RenderPath::Path_New
+                            ? patternList(kind, count)
+                            : 0u;
+    if (pattern != 0) {
+        // The pattern's list from this draw's first vertex: no index is written.
+        rItem.first = pattern;
+        rItem.count = indices;
+        rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING | NEBULA_ITEM_PATTERN);
+        return pVertices;
+    }
     if (indices != 0) {
         u32 first;
         writeIndices(primitive, count, FrameRing::indices(indices, &first));
@@ -524,7 +648,8 @@ void TypedDraw::finish() {
     }
 }
 
-SiteMeshData::SiteMeshData() : mId(0), mIndexCount(0), mStride(0), mVertexCount(0), mWritten(0), mVertices(nullptr), mIndices(nullptr) {
+SiteMeshData::SiteMeshData()
+    : mId(0), mIndexCount(0), mStride(0), mVertexCount(0), mWritten(0), mRoom(0), mVertices(nullptr), mIndices(nullptr) {
 }
 
 SiteMeshData::~SiteMeshData() {
@@ -540,6 +665,7 @@ void SiteMeshData::initData(u32 stride, u32 maxVertices) {
     mStride = stride;
     mVertexCount = 0;
     mWritten = 0;
+    mRoom = maxVertices;
     mVertices = new u8[stride * maxVertices];
     mIndices = new u32[maxVertices * 3];
 }
@@ -548,6 +674,7 @@ void SiteMeshData::initIndexedData(u32 stride, u32 vertexCount, u32 indexCount, 
     mStride = stride;
     mVertexCount = vertexCount;
     mWritten = indexCount;
+    mRoom = vertexCount;
     mVertices = new u8[stride * vertexCount];
     mIndices = new u32[indexCount];
     *ppVertices = mVertices;
@@ -555,6 +682,24 @@ void SiteMeshData::initIndexedData(u32 stride, u32 vertexCount, u32 indexCount, 
 }
 
 void* SiteMeshData::stripData(u32 count) {
+    // A strip past the room made grows it (P-255): each vertex brings at most three indices.
+    if (mVertexCount + count > mRoom) {
+        u32 room = mRoom * 2 > 16 ? mRoom * 2 : 16;
+        while (room < mVertexCount + count) {
+            room *= 2;
+        }
+        u8* pVertices = new u8[mStride * room];
+        u32* pIndices = new u32[room * 3 + mWritten];
+        if (mVertices != nullptr) {
+            memcpy(pVertices, mVertices, mVertexCount * mStride);
+            memcpy(pIndices, mIndices, mWritten * sizeof(u32));
+        }
+        delete[] mVertices;
+        delete[] mIndices;
+        mVertices = pVertices;
+        mIndices = pIndices;
+        mRoom = room;
+    }
     void* pOut = mVertices + mVertexCount * mStride;
     for (u32 t = 0; t + 2 < count; t++) {
         const bool odd = (t & 1) != 0;

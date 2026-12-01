@@ -485,7 +485,7 @@ void Creeper::draw() const {
     }
 
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     f32 delta = mNumPoints > 1 ? 1.0f / (mNumPoints - 1) : 0.0f;
 

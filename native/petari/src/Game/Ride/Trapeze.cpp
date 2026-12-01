@@ -120,7 +120,7 @@ void Trapeze::draw() const {
         return;
     }
 
-    TypedDraw site(MR::getSceneObj< TrapezeRopeDrawInit >(SceneObj_TrapezeRopeDrawInit)->mMaterial, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(MR::getSceneObj< TrapezeRopeDrawInit >(SceneObj_TrapezeRopeDrawInit)->mMaterial, nullptr, TypedDraw::cGameCamera);
 
     Vec3f left = mSide * -(::sStickLength / 2.0f);
     Vec3f right = mSide * (::sStickLength / 2.0f);

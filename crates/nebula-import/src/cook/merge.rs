@@ -44,10 +44,10 @@ pub fn add_rows(base: &[u8], extra: &[u8]) -> Result<Vec<u8>> {
 
 /// A cooked particle file with `extra`'s particles after its own, their user indices from `first_index`, their
 /// textures after its own (super::particles, on their records).
-pub fn add_particles(base: &[u8], extra: &[u8], first_index: u16) -> Result<Vec<u8>> {
+pub fn add_particles(base: &[u8], extra: &[u8], first_index: u32) -> Result<Vec<u8>> {
     let base = super::particles::read_nptc(base)?;
     let extra = super::particles::read_nptc(extra)?;
-    let merged = super::particles::merge(&base, &extra, u32::from(first_index))?;
+    let merged = super::particles::merge(&base, &extra, first_index)?;
     Ok(super::particles::write(&merged))
 }
 

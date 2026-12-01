@@ -76,7 +76,7 @@ void PlantStalk::init(const TableIter& rIter) {
 
 void PlantStalk::draw() const {
     if (MR::isValidDraw(this)) {
-        TypedDraw site(MR::getSceneObj< PlantStalkDrawInit >(SceneObj_PlantStalkDrawInit)->mMaterial, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(MR::getSceneObj< PlantStalkDrawInit >(SceneObj_PlantStalkDrawInit)->mMaterial, nullptr, TypedDraw::cGameCamera);
         drawGrowUp(site);
     }
 }

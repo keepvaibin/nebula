@@ -313,7 +313,9 @@ struct VertexLayout< VertexCornerExtras > {
 struct NebulaModelSampler;
 
 namespace SiteTextures {
-    void toFrame(const SiteTexture& rTexture, NebulaFrameTexture* pOut);
+    // The renderer's terms for a site texture: its sampler, and its id found by its image (`withId`; a GameTexture keeps
+    // its own, P-155).
+    void toFrame(const SiteTexture& rTexture, NebulaFrameTexture* pOut, bool withId = true);
     // `pImage` at its size: linear filters, no levels.
     void init(SiteTexture* pTexture, const void* pImage, u32 width, u32 height, u8 wrapS = NEBULA_WRAP_CLAMP, u8 wrapT = NEBULA_WRAP_CLAMP);
     void setFilter(SiteTexture* pTexture, u8 minFilter, u8 magFilter, f32 minLod, f32 maxLod, f32 lodBias, bool edgeLod, u8 maxAniso);
@@ -451,6 +453,10 @@ struct SiteMaterial {
         mState = rState;
     }
 
+    // The list's record of this material's values (R4.0, FRAME-MODEL 2.12): its constants and texture table, listed at
+    // the first draw of a list and named again by every later draw of the list while the values are the same.
+    void listed(u32* pConstants, u32* pTable) const;
+
     NebulaShaderId mShader;
     PassState mState;
     DrawConstants constants;
@@ -458,6 +464,18 @@ struct SiteMaterial {
     DrawMatrixRows mCoordRows;
     DrawTextures mTextures;
     u32 mTextureCount;
+
+private:
+    // The record last listed: the list's number (Frame::number), the record, and the values it holds in that list's memory.
+    mutable u32 mListedIn = 0xFFFFFFFFu;
+    mutable u32 mListedConstants = 0;
+    mutable u32 mListedTable = 0;
+    mutable u32 mListedRowCount = 0;
+    mutable u32 mListedCoordCount = 0;
+    mutable u32 mListedTextureCount = 0;
+    mutable const f32 (*mpListedRows)[4] = nullptr;
+    mutable const u32* mpListedCoordRows = nullptr;
+    mutable const NebulaFrameTexture* mpListedTextures = nullptr;
 };
 
 namespace FrameRing {
@@ -485,6 +503,12 @@ public:
     TypedDraw(const SiteMaterial& rMaterial, const f32 (*pWorld)[4], const f32 (*pCamera)[4]);
     // Through a cooked material's programs and values, as `rMaterial` holds them now.
     TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], const f32 (*pCamera)[4]);
+    // Under the game's camera (MR::getCameraViewMtx), named by its role (R4.0): the scene's camera while the scene's view
+    // is the one models draw in, else the game's camera listed as another.
+    struct GameCamera {};
+    static constexpr GameCamera cGameCamera = {};
+    TypedDraw(const SiteMaterial& rMaterial, const f32 (*pWorld)[4], GameCamera);
+    TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], GameCamera);
     ~TypedDraw();
 
     // `pEye` in eye space already (a view the site made): moves as a whole from frame to frame.
@@ -620,6 +644,7 @@ private:
     u32 mStride;
     u32 mVertexCount;
     u32 mWritten;
+    u32 mRoom;  // the vertices the writing room holds
     u8* mVertices;
     u32* mIndices;
 };

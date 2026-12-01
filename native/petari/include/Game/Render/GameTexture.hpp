@@ -2,6 +2,7 @@
 
 #include <NebulaGpu.h>
 #include <nebula_cooked_texture.h>
+#include <nebula_frame_list.h>
 #include <nebula_math.h>
 
 // Input edge for BTI and particle files; never a model's native texture API.
@@ -101,16 +102,22 @@ public:
         mSite.mWrapT = wrapT;
         mSite.mMinFilter = minFilter;
         mSite.mMagFilter = magFilter;
+        decide();
     }
     void setFilter(u8 minFilter, u8 magFilter) {
         mSite.mMinFilter = minFilter;
         mSite.mMagFilter = magFilter;
+        decide();
     }
     // Its image moved (a copy the game made of it).
     void setImage(u8* pImage) {
         mImage = pImage;
         mSite.mImage = pImage;
+        decide();
     }
+    // The renderer's texture and the sampler decided when it was set (P-155, R4.0): what a draw's table names. The id is
+    // found by the image once and kept while RenderTexture's generation stays.
+    const NebulaFrameTexture& frameTexture() const;
     // The frame as drawn so far into an image the game writes.
     void copyFrame();
 
@@ -141,6 +148,8 @@ public:
 
 private:
     void makeImage(u32 width, u32 height, u8 layout);
+    // The sampler of mSite in the renderer's terms, decided once; the id found again at the next frameTexture().
+    void decide();
 
     SiteTexture mSite = {};
     const ResTIMG* mInfo = nullptr;
@@ -150,4 +159,6 @@ private:
     f32 mShareAcross = 1.0f;
     f32 mShareDown = 1.0f;
     ResTIMG mSourceInfo = {};
+    mutable NebulaFrameTexture mFrame = {};
+    mutable u32 mFrameGeneration = 0xFFFFFFFFu;
 };

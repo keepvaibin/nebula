@@ -191,9 +191,12 @@ pub fn jpc(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
     pad32(&mut out);
     let textures_at = out.len() as u32;
     put32(&mut out, 0x0C, textures_at);
-    for _ in 0..count {
+    for n in 0..count {
         let size = be32(bytes, at + 4)? as usize;
         let block = bytes.get(at..at + size).context("a JPC texture past the file's end")?;
+        if size < 0x20 + RES_TIMG {
+            bail!("JPC texture {n} at {at:#x}: its block of {size:#x} bytes is shorter than its header ({:#x})", 0x20 + RES_TIMG);
+        }
         let start = out.len();
         out.extend_from_slice(&block[..0x20 + RES_TIMG]);
         timg_array(block, &[0x20], &mut out, &[start + 0x20], stats)?;
@@ -374,4 +377,22 @@ pub fn font(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
     let size = out.len() as u32;
     put32(&mut out, 0x08, size);
     Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_particle_texture_shorter_than_its_header_is_refused() {
+        // P-310: a texture block shorter than its 0x20 bytes and its image header was sliced past its end.
+        let mut file = b"JPAC2-10".to_vec();
+        file.extend_from_slice(&0u16.to_be_bytes()); // resources
+        file.extend_from_slice(&1u16.to_be_bytes()); // textures
+        file.extend_from_slice(&0x10u32.to_be_bytes()); // texture offset
+        file.extend_from_slice(b"TEX1");
+        file.extend_from_slice(&0x20u32.to_be_bytes());
+        file.resize(0x30, 0);
+        let refused = jpc(&file, &mut Stats::default()).unwrap_err().to_string();
+        assert!(refused.contains("JPC texture 0 at 0x10: its block of 0x20 bytes is shorter than its header (0x40)"), "{refused}");
+    }
 }

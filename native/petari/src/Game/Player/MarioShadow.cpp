@@ -313,7 +313,7 @@ void CollisionShadow::draw1() const {
     material.mState.color_write = 0;
     material.mState.alpha_write = 0;
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     sendPolygons(site, ::cMarkPartBase, false, false);
 }
 
@@ -470,7 +470,7 @@ void CollisionShadow::drawVolumeBox(const Vec3f& rPosition, const Vec3f& rDepth)
     material.mState.blend_dst = NEBULA_FACTOR_ZERO;
     material.mState.cull = NEBULA_CULL_BACK;
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     TDDraw::drawFillBox3D(site, rPosition, rDepth * 2.0f, side * mVolumeWidth, up * mVolumeHeight, 0xFFFFFF01);
     material.mState.cull = NEBULA_CULL_FRONT;
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_TAKE);
@@ -507,7 +507,7 @@ void CollisionShadow::draw3() const {
     material.mState.blend_src = NEBULA_FACTOR_ONE;
     material.mState.blend_dst = NEBULA_FACTOR_ZERO;
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     sendPolygons(site, ::cMarkPartBase, true, true);
     if (mEdgePolygonCount) {
         SiteMaterial clear = material;

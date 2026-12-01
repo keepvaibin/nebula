@@ -113,7 +113,7 @@ void WhirlPoolAccelerator::initPoints() {
 
 void WhirlPoolAccelerator::draw() const {
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     f32 u0 = mTexOffsetU0;
     f32 nextU0 = 1.0f / 6.0f + u0;
 

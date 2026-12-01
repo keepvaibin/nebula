@@ -38,7 +38,7 @@ void VolumeModelDrawer::draw() const {
     material.mState.cull = NEBULA_CULL_NONE;
     material.setDepth(false, NEBULA_COMPARE_ALWAYS, false);
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
-    TypedDraw site(material, mMtx, MR::getCameraViewMtx());
+    TypedDraw site(material, mMtx, TypedDraw::cGameCamera);
     site.drawModelFile(mModelData);
 
     material.setDepth(true, NEBULA_COMPARE_GEQUAL, false);

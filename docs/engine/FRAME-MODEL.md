@@ -1198,6 +1198,46 @@ times at scales 1, 0.9 and 0.81 (`ShadowSurfaceOval.cpp:59-65`). Every renderer'
 and points; the three sites that choose their primitive as they run; 2-D gauges and glows. A group's landing moves
 its sites, by the table, to their kind.
 
+**The band sites (decided at R4.0).** The 22 sites that draw a band along a list of points (2.12.1's sites 1-4, 23,
+25, 37-39, 43, 54-55, 59-65, 67, 75-76) keep their points: each site holds a buffer of point records (the position and
+the two axes the actor already keeps for the point, side and front or up, and a thickness where it has one), and the
+vertex program makes each band corner from its record, a small table of corner constants per band and v from the
+point's index. The actor writes only the points that changed, in place: the whirl pool's points (sites 25, 43) once
+at its start, a grown plant stalk's (62-64) no more once grown, the ring beam's (1-4) once a step. At 20 of the 22 the
+side comes from the point's own axes; at site 23 (the water plant) it is the right axis of the view the picture is
+drawn for, and at sites 54-55 (the head edge of the trail) the view's z axis, so no turn to one camera is made on the
+CPU (2.3). A corner is `position + side * x + front * y`, linear in the position and the axes, so the render thread's
+blend between game frames is exact on a record that names its position and both axes as what is blended. The pictures
+stay as today's within the tolerance of 1 but where four sites compute differently, each looked at in its group's
+landing: the whirl pool's spiral in a closed form, not a repeated product; the water plant turned to the picture's
+view, not the step's; the trail head's search along its ring in the program; the trail's alpha from the index with
+the same cut to 8 bits. Of the nine files P-154 names as turning a tube or band to the camera on the CPU, none does at
+d9cd21119 (`AstroDomeOrbit`, `BigBubbleDrawer`, `ElectricRail`, `ElectricRailMoving`, `GCaptureRibbon`,
+`SpiderThreadPart`, `SpinDriverPathDrawer`, `TrampleStar`, `WhirlPool`: each names the camera only as its draw's view);
+the turns to the camera made on the CPU are `WaterPlant.cpp:318-320` (site 23), `MarioFoo.cpp:706-722` (sites 54-55)
+and `WarpPod.cpp:61-78` (site 42, R4.1).
+
+- As built (R4.0): the switch holds step 4 and its seven groups (`RenderPath.hpp`: `site-quads`, `site-strips`,
+  `site-shadows`, `site-particles`, `site-wide`, `site-chosen`, `site-2d`). A site's fixed index pattern follows its
+  primitive's group (quads and fans, strips); a family's own records follow its family's. The patterns
+  (`IndexPatterns.hpp`) are one registered index list each, made by the game's thread through `mesh_register` at the
+  first draw that needs it and made again with twice the room when a longer run comes (no cap): the host places it on
+  every renderer and keeps it over a lost device as any site mesh, and a list made again leaves the one before
+  registered for the lists in flight. An item drawn by one is `NEBULA_ITEM_RING | NEBULA_ITEM_PATTERN` with the list's
+  mesh in `first` and its index count in `count`; the walk joins a run of them as it joins ring draws and draws each
+  from the list at its own first vertex (a base vertex), so no index is written by the game or the render thread. A
+  site material is listed once per list while its values stay (`SiteMaterial::listed`: the rows, coordinate rows and
+  texture list compared with what it last listed in that list; a draw of the same values names the same constants
+  record and texture table). A registered slot for good waits for a way to free one: `material_register` has none, and
+  a site's values change from step to step. A site under the game's camera names it by role (`TypedDraw::cGameCamera`:
+  the scene's camera while the scene's view is loaded, else the game's camera listed as another), not by comparing its
+  matrix with the view's. A `GameTexture` decides its sampler once, when it is set, and keeps its host id while
+  `RenderTexture::generation()` stays (it moves at every rewrite, forget, release and hand-over), so a site naming a
+  `GameTexture` decodes no console code and searches no address at its draw; the screen's copy is named as its target
+  (`MR::getScreenTexture`), not through a texture header (`WhirlPool`). `SiteMeshData::stripData` grows its room past
+  what `initData` made (P-255's site-mesh part). The effect cook's section table goes with its first reader, R4.4's
+  particle material record (as 2.9 adds `FORM`'s fields with their first reader).
+
 **Proof.**
 
 - The gate's pictures of both paths on every stop and renderer equal (2.7.4), the replay identical; the oval's are
@@ -1215,7 +1255,8 @@ its sites, by the table, to their kind.
 #### 2.12.1 The 109 sites
 
 Read at cfc2e368e, each site with its lines before and after and, where the shape's points come from elsewhere in the
-file, the code that makes them. The kinds are 2.12's: **fixed**, a shape that is the same at every draw under a
+file, the code that makes them. Checked at d9cd21119 (R4.0): every row's site is where it was but nine, moved only
+(rows 78-84 and 86-87, their lines as given now); no site is new or gone, and the counts hold. The kinds are 2.12's: **fixed**, a shape that is the same at every draw under a
 matrix (made once, or once at the actor's start); **numbers**, a shape made from a few values at each draw;
 **state**, a shape from a list of points the actor keeps, read at each draw (which of those lists change at every
 step is read with each family). The primitives agree with 2.12's count: 56 strips,
@@ -1304,16 +1345,16 @@ step is read with each family). The primitives agree with 2.12's count: 56 strip
 | 75 | `native/petari/src/Game/Screen/StarPointerBlur.cpp:157` | strip | state | 2-D | pointer trail points, runs of the trail |
 | 76 | `native/petari/src/Game/Screen/StarPointerBlur.cpp:178` | strip | state | 2-D | as 75 |
 | 77 | `native/petari/src/Game/Screen/WaterCameraFilter.cpp:141` | strip | numbers | 2-D | screen quad, texture centred on the player's screen position |
-| 78 | `native/petari/src/Game/System/LumaDraw.cpp:353` | quad | numbers | mods | 2-D rect |
-| 79 | `native/petari/src/Game/System/LumaDraw.cpp:745` | quad | numbers | mods | 2-D thick line |
-| 80 | `native/petari/src/Game/System/LumaDraw.cpp:780` | list | numbers | mods | 2-D triangle |
-| 81 | `native/petari/src/Game/System/LumaDraw.cpp:837` | quad | numbers | mods | 2-D image |
-| 82 | `native/petari/src/Game/System/LumaDraw.cpp:1372` | quad | numbers | mods | 3-D line, thickness |
-| 83 | `native/petari/src/Game/System/LumaDraw.cpp:1398` | list | numbers | mods | 3-D triangle |
-| 84 | `native/petari/src/Game/System/LumaDraw.cpp:1621` | quad | numbers | mods | 3-D camera-facing image |
+| 78 | `native/petari/src/Game/System/LumaDraw.cpp:354` | quad | numbers | mods | 2-D rect |
+| 79 | `native/petari/src/Game/System/LumaDraw.cpp:746` | quad | numbers | mods | 2-D thick line |
+| 80 | `native/petari/src/Game/System/LumaDraw.cpp:781` | list | numbers | mods | 2-D triangle |
+| 81 | `native/petari/src/Game/System/LumaDraw.cpp:838` | quad | numbers | mods | 2-D image |
+| 82 | `native/petari/src/Game/System/LumaDraw.cpp:1377` | quad | numbers | mods | 3-D line, thickness |
+| 83 | `native/petari/src/Game/System/LumaDraw.cpp:1403` | list | numbers | mods | 3-D triangle |
+| 84 | `native/petari/src/Game/System/LumaDraw.cpp:1637` | quad | numbers | mods | 3-D camera-facing image |
 | 85 | `native/petari/src/Game/Ui/UiCommon.cpp:51` | quad | numbers | 2-D | layout pane quad: base, size, colours, coords |
-| 86 | `native/petari/src/Game/Util/BezierSurface.cpp:716` | strip | numbers | strips | patch from its control points, by a table per divide level |
-| 87 | `native/petari/src/Game/Util/BezierSurface.cpp:746` | strip | numbers | strips | as 86 with normals and coords |
+| 86 | `native/petari/src/Game/Util/BezierSurface.cpp:735` | strip | numbers | strips | patch from its control points, by a table per divide level |
+| 87 | `native/petari/src/Game/Util/BezierSurface.cpp:765` | strip | numbers | strips | as 86 with normals and coords |
 | 88 | `native/petari/src/Game/Util/DirectDraw.cpp:50` | line list | numbers | lines | TDDraw::drawLine |
 | 89 | `native/petari/src/Game/Util/DirectDraw.cpp:75` | line strip | numbers | lines | TDDraw::drawCircle outline, segments |
 | 90 | `native/petari/src/Game/Util/DirectDraw.cpp:86` | fan | numbers | fans | TDDraw::drawFillCircle (2-D), segments |

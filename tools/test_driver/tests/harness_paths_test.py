@@ -8,7 +8,8 @@ python -X utf8 -I tools/test_driver/tests/harness_paths_test.py [--work <folder>
    that name the key; a bare test with paths is refused.
 2. The host half (tools/test_driver/extension/harness.cpp, built as harness_wait_test.py builds it):
    - no paths line: the game is never told a path; `paths old` is mode 1 with no group at every frame; `paths new`
-     is mode 2 with every group of the switch (none since R3.13);
+     is mode 2 with every group of the switch (step 4's seven since R4.0); `paths new site-strips` mode 2 with that
+     group's bit alone;
    - with pictures asked, `paths new` is the same at every frame, picture frames too, and each picture is
      kept once under its own name: the gate's comparison (FRAME-MODEL 2.7.4) is a second run of the plan, never a second
      picture of one frame;
@@ -30,9 +31,9 @@ import luma_test  # noqa: E402
 
 BASE = {"harness": 1, "name": "t", "about": "a", "steps": [{"at": 10, "end": True}], "expect": [{"no_log": "never"}]}
 
-# The switch's groups in Game/Render/RenderPath.hpp's order: their bits. None is switched since step 3's last landing
-# (R3.13): the names of its ten groups are no group now, and `paths new` puts no group on a new path.
-GROUPS = []
+# The switch's groups in Game/Render/RenderPath.hpp's order: their bits. Step 3's ten names are no group since its last
+# landing (R3.13); step 4's seven are the switch's since R4.0.
+GROUPS = ["site-quads", "site-strips", "site-shadows", "site-particles", "site-wide", "site-chosen", "site-2d"]
 EVERY = (1 << len(GROUPS)) - 1
 
 
@@ -98,6 +99,9 @@ def main():
     check(code == 0 and modes(lines) and all(m == (2, EVERY) for m in modes(lines)), "paths new: every group: %s" % lines)
     code, lines, _ = run(exe, work, "new-one", ["paths new blended", "step 4 end"])
     check(code != 0 and not modes(lines), "paths new blended: no such group any more, refused: %s" % lines)
+    code, lines, _ = run(exe, work, "new-strips", ["paths new site-strips", "step 4 end"])
+    check(code == 0 and modes(lines) and all(m == (2, bit("site-strips")) for m in modes(lines)),
+          "paths new site-strips: mode 2 with its bit alone: %s" % lines)
 
     code, lines, out = run(exe, work, "pictures", ["paths new", "step 3 picture a", "step 3 picture b",
                                                      "step 6 picture c", "step 8 end"])

@@ -80,7 +80,7 @@ void WhirlPool::initPoints() {
 
 void WhirlPool::draw() const {
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     f32 scrollAU = mTexOffsetU0;
     f32 nextScrollAU = 1.0f / 6.0f + scrollAU;
     f32 scrollBU = mTexOffsetU1;
@@ -134,8 +134,7 @@ void WhirlPool::drawPlane(TypedDraw& rDraw, f32 side0, f32 normal0, f32 side1, f
 SiteMaterial WhirlPool::loadMaterial() const {
     // runtime/src/render/materials/whirlpool.hlsl: the swirl (texture 0) over the screen behind (texture 1) warped by
     // the indirect texture (texture 2); blended by its alpha where above zero, depth tested and written.
-    
-    GameTexture screenTexture(MR::getScreenResTIMG());
+        const GameTexture& screenTexture = MR::getScreenTexture();
     SiteMaterial material;
     material.init(NEBULA_SHADER_WHIRLPOOL, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, true,
                        NEBULA_CULL_NONE);

@@ -24,7 +24,7 @@ public:
     f32 doMove(Vec2f, Vec2f, f32, f32);
     void doErase(Vec2f, f32, f32);
     void createTexture();
-    void drawLayer(TypedDraw&, s32) const;
+    void drawLayer(TypedDraw&, s32, u32) const;
 
     Vec3f mRight;
     Vec3f mUp;

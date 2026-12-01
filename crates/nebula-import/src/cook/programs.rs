@@ -78,6 +78,10 @@ pub fn with_pass(source: &MaterialIr, pass: u8) -> MaterialIr {
         m.channels[2] = off;
     }
     if pass & PASS_PLAYER_OPACITY != 0 {
+        // The pass's one stage: the material's first, or a stage of its own when it has none (P-310).
+        if m.stages.is_empty() {
+            m.stages.push(StageIr::default());
+        }
         m.pixel_stage_count = 1;
         m.channel_count = 0;
         m.coords.truncate(1);
@@ -2229,6 +2233,14 @@ mod fold_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_opacity_pass_gives_a_material_of_no_stage_a_stage_of_its_own() {
+        // P-310: a material with no stage under the player's opacity pass read one stage past its list.
+        let m = with_pass(&MaterialIr::default(), PASS_PLAYER_OPACITY);
+        assert_eq!((m.pixel_stage_count, m.stages.len()), (1, 1));
+        assert_eq!((m.stages[0].map, m.stages[0].color_in), (0, [8, 15, 15, 15]));
+    }
 
     fn tested(alpha_comp0: u8, alpha_op: u8, alpha_comp1: u8, alpha_ref0: u8, alpha_ref1: u8) -> MaterialIr {
         MaterialIr { alpha_comp0, alpha_op, alpha_comp1, alpha_ref0, alpha_ref1, ..MaterialIr::default() }

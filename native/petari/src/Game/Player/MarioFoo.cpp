@@ -654,7 +654,7 @@ void MarioFoo::draw3D() const {
         beamVertices[1] = center - side * 70.0f + front * 2000.0f * length;
         beamVertices[2] = center - side * 50.0f + front * 2000.0f * length;
         beamVertices[3] = center - side * 50.0f;
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
         sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
         sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
@@ -697,7 +697,7 @@ void MarioFoo::draw3D() const {
             const Color8 color3(255, 0, 0, alpha);
             material.setColor(0, color3.r, color3.g, color3.b, color3.a);
             material.setColor(4, color2.r, color2.g, color2.b, color2.a);
-            TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+            TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
             VertexPT* vtx;
             u32 index = (mTrailIndex + cTrailNum * 2 - 1 - i) % cTrailNum;
             if (i == 0) {

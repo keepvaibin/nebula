@@ -113,6 +113,15 @@ pub fn jpc_host(bytes: &[u8]) -> Result<Vec<u8>> {
                 }
                 b"FLD1" => host_words(bytes, &mut out, at, 0x8, 0x40)?,
                 b"BSP1" => {
+                    // Every field read lies in the block (P-310): the fixed fields to 0x26, the coordinate animation's
+                    // table to 0x5C when it has one, each colour-key table where the block says it is.
+                    let inside = |end: usize, what: &str| -> Result<()> {
+                        if end > size {
+                            bail!("BSP1 block at {at:#x}: {what} ends at {end:#x}, past the block's {size:#x} bytes");
+                        }
+                        Ok(())
+                    };
+                    inside(0x26, "its fields")?;
                     let flags = host32(bytes, &mut out, at + 0x8)?;
                     let prm = host16(bytes, &mut out, at + 0xC)? as usize;
                     let env = host16(bytes, &mut out, at + 0xE)? as usize;
@@ -120,11 +129,16 @@ pub fn jpc_host(bytes: &[u8]) -> Result<Vec<u8>> {
                     host16(bytes, &mut out, at + 0x18)?; // blend mode
                     host16(bytes, &mut out, at + 0x24)?; // colour animation's last frame
                     if flags & 0x0100_0000 != 0 {
+                        inside(0x34 + 0x28, "its texture-coordinate animation table")?;
                         host_words(bytes, &mut out, at, 0x34, 0x34 + 0x28)?; // texture-coordinate animation table
                     }
-                    let tables = [(bytes[at + 0x21] & 0x02 != 0, prm, bytes[at + 0x22]), (bytes[at + 0x21] & 0x08 != 0, env, bytes[at + 0x23])];
-                    for (on, offset, keys) in tables {
+                    let tables = [
+                        (bytes[at + 0x21] & 0x02 != 0, prm, bytes[at + 0x22], "its primary colour's key table"),
+                        (bytes[at + 0x21] & 0x08 != 0, env, bytes[at + 0x23], "its environment colour's key table"),
+                    ];
+                    for (on, offset, keys, what) in tables {
                         if on {
+                            inside(offset + 6 * keys as usize, what)?;
                             for k in 0..keys as usize {
                                 host16(bytes, &mut out, at + offset + 6 * k)?; // key frame; the colour is bytes
                             }
@@ -933,5 +947,37 @@ mod tests {
         assert_eq!(&s[20..], &[11, 0xFE, 3, 64, 0xFF, 5, 0, 0]);
         assert_eq!(bas(&out).unwrap(), out);
         assert!(bas(&disc[..8 + 0x20]).is_err());
+    }
+
+    /// A particle file of one resource holding one BSP1 block of `size` bytes, its primary colour's key table at `prm`
+    /// with `keys` keys switched on.
+    fn one_base_shape(size: usize, prm: u16, keys: u8) -> Vec<u8> {
+        let mut out = b"JPAC2-10".to_vec();
+        out.extend_from_slice(&1u16.to_be_bytes()); // resources
+        out.extend_from_slice(&0u16.to_be_bytes()); // textures
+        out.extend_from_slice(&0u32.to_be_bytes()); // texture offset
+        out.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 0]); // user index, one block
+        let at = out.len();
+        out.resize(at + size, 0);
+        out[at..at + 4].copy_from_slice(b"BSP1");
+        out[at + 4..at + 8].copy_from_slice(&(size as u32).to_be_bytes());
+        if size >= 0x24 {
+            out[at + 0xC..at + 0xE].copy_from_slice(&prm.to_be_bytes());
+            out[at + 0x21] = 0x02;
+            out[at + 0x22] = keys;
+        }
+        out
+    }
+
+    #[test]
+    fn a_base_shape_reads_nothing_outside_its_block() {
+        // P-310: the flag bytes at 0x21 to 0x23 were read with only 8 bytes checked, and the colour-key tables at offsets
+        // the block names were turned without a check against the block.
+        let short = jpc_host(&one_base_shape(0x20, 0, 0)).unwrap_err().to_string();
+        assert!(short.contains("BSP1 block at 0x18: its fields ends at 0x26"), "{short}");
+        let past = jpc_host(&one_base_shape(0x40, 0x30, 5)).unwrap_err().to_string();
+        assert!(past.contains("its primary colour's key table ends at 0x4e, past the block's 0x40 bytes"), "{past}");
+        // The same table whole inside the block is read.
+        assert!(jpc_host(&one_base_shape(0x40, 0x30, 2)).is_ok());
     }
 }

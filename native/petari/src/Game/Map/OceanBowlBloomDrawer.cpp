@@ -22,7 +22,7 @@ void OceanBowlBloomDrawer::draw() const {
     }
 
     const SiteMaterial material = mHost->loadMaterialBloom();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     const f32* pTex0 = mHost->mVtxTex0Array;
     const f32* pTex1 = mHost->mVtxTex1Array;

@@ -155,7 +155,7 @@ void MarineSnow::draw(const Vec3f& rPosition, const Vec3f& rUp, f32 surfaceDista
 
                 Frame::setObject(callerSlot, ::cellObject(cellX + i, cellY + j, cellZ + k));
                 flakes.constants[1] = static_cast< f32 >(alpha) / 255.0f;
-                TypedDraw site(flakes, MR::tmpMtxTrans(cellOrigin), MR::getCameraViewMtx());
+                TypedDraw site(flakes, MR::tmpMtxTrans(cellOrigin), TypedDraw::cGameCamera);
 
                 u16 lastParticle;
                 u16 firstParticle;

@@ -123,6 +123,10 @@ namespace MR {
         return ::getCaptureScreenDirector()->getResTIMG();
     }
 
+    const GameTexture& getScreenTexture() {
+        return ::getCaptureScreenDirector()->texture();
+    }
+
     void closeWipeCircle(s32 frame) {
         SceneWipeHolderFunction::closeWipe(::sWipeCircle, frame);
     }

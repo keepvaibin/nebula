@@ -135,7 +135,7 @@ void SpiderThread::movement() {
 void SpiderThread::draw() const {
     if (MR::isValidDraw(this)) {
         const SiteMaterial material = loadMaterial();
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
         // A free (cut) part draws nothing; each part owns its three strips' numbers so the parts after it keep theirs and
         // pair with themselves from frame to frame.

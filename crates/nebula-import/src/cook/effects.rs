@@ -195,7 +195,8 @@ pub fn apply(id: &str, cooked: &Cooked, particles: &[u8], names: &[u8]) -> Resul
     let current = super::particles::read_nptc(particles)?;
     let first = super::table::row_count(names)?;
     let total: usize = cooked.effects.iter().map(|e| e.particles.len()).sum();
-    let most = usize::from(u16::MAX) + 1;
+    // Rows 0 to u32::MAX - 1: the index u32::MAX is the game's none (SingleEmitter::cNoResource).
+    let most = u32::MAX as usize;
     if first + total > most {
         return Err(refuse("Cook.Effect.Count", &[("count", (first + total).to_string()), ("max", most.to_string())]));
     }

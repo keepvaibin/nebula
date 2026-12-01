@@ -60,7 +60,7 @@ void ShadowSurfaceBox::draw() const {
     modelMtx.setXYZDir(side, up, front);
     controller->getProjectionPos(&position);
     modelMtx.setTrans(position + normal);
-    TypedDraw rDraw(ShadowSurfaceDrawInit::material(), modelMtx.toMtxPtr(), MR::getCameraViewMtx());
+    TypedDraw rDraw(ShadowSurfaceDrawInit::material(), modelMtx.toMtxPtr(), TypedDraw::cGameCamera);
 
     sideDot = sideDot >= 0.0f ? 1.0f : -1.0f;
     upDot = upDot >= 0.0f ? 1.0f : -1.0f;

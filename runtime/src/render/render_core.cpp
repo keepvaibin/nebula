@@ -1915,6 +1915,9 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         }
         material_list_bytes_ += bytes;
         ++material_lists_;
+        // The frame's ring as the game wrote it (step 4, FRAME-MODEL 2.12: the site draws' vertices and indices).
+        ring_vertex_list_bytes_ += l.ring_vertex_bytes;
+        ring_index_list_bytes_ += std::uint64_t{l.ring_index_count} * 4u;
     }
     for (const std::uint32_t instance : forgotten_instances_) {
         instance_blocks_.forget(instance);

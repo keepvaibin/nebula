@@ -383,7 +383,7 @@ void Flag::draw() const {
     }
 
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     u8 indexA = 0;
     u8 indexB = mNumPointsU + 1;

@@ -15,6 +15,9 @@ namespace RenderTexture {
     void rewritten(const void* pAddress, u32 size);
     // These bytes are read over: their images are new ones.
     void forget(uintptr_t start, uintptr_t end);
+    // Moves whenever an image's id may change or its pixels are to be handed over again (rewritten, forget, a list's
+    // release, an image handed over again): an id kept since the same generation is the image's id now.
+    u32 generation();
 #if defined(NEBULA_PLAIN_MODULE)
     struct Range {
         uintptr_t mStart;

@@ -289,7 +289,7 @@ void NormalMapBase::shapeAnalyzeDraw(Model* pModel) const {
 }
 
 void NormalMapBase::drawShape(Model* pModel, Mesh* pShape) const {
-    TypedDraw site(sNormalMap, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(sNormalMap, nullptr, TypedDraw::cGameCamera);
     site.setModelBlock(pModel->getModelData(), pModel->block(pShape->getMaterial()));
     site.drawMesh(pShape);
 }

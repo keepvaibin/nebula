@@ -165,6 +165,9 @@ enum {
     NEBULA_ITEM_ONE_MATRIX = 1u << 9,  /* a registered mesh under one matrix, whatever its vertices name */
     NEBULA_ITEM_SPREAD_LINES = 1u << 10,
     NEBULA_ITEM_SPREAD_POINTS = 1u << 11,
+    NEBULA_ITEM_PATTERN = 1u << 12,    /* ring vertices drawn by a registered index list of quads, strips or fans
+                                          (FRAME-MODEL 2.12): `first` its mesh id, `count` indices from its start, counted
+                                          from the item's first vertex; with NEBULA_ITEM_RING, never NEBULA_ITEM_INDEXED */
     NEBULA_ITEM_CATEGORY_SHIFT = 16,   /* bits 16-23: the item's category, NEBULA_CATEGORY_* */
     NEBULA_ITEM_CATEGORY_MASK = 0xFFu << 16,
 };

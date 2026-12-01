@@ -775,7 +775,7 @@ void SpaceCocoon::endCommandStream() {
 
 void SpaceCocoon::draw() const {
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     f32 texU2 = ::sTexStartU;
     f32 texU1 = texU2 + ::sTexDiffU;

@@ -215,7 +215,7 @@ void BigBubble::calcAnim() {
 void BigBubble::draw() const {
     if (isDraw()) {
         BigBubbleDrawer::setWarningColor(mWarningColor);
-        TypedDraw site(BigBubbleDrawer::material(), nullptr, MR::getCameraViewMtx());
+        TypedDraw site(BigBubbleDrawer::material(), nullptr, TypedDraw::cGameCamera);
         mSurface->draw(site);
     }
 }

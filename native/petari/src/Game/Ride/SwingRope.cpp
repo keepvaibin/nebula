@@ -129,7 +129,7 @@ void SwingRope::draw() const {
     }
 
     // A held rope draws through its points like a free one.
-    TypedDraw site(MR::getSceneObj< SwingRopeGroup >(SceneObj_SwingRopeGroup)->mMaterial, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(MR::getSceneObj< SwingRopeGroup >(SceneObj_SwingRopeGroup)->mMaterial, nullptr, TypedDraw::cGameCamera);
     if (isNerve(GET_NERVE(SwingRope, SwingRopeNrvStop))) {
         drawStop(site);
     } else {

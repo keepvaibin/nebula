@@ -150,7 +150,10 @@ namespace {
         return pFree;
     }
 
+    u32 sGeneration;
+
     void release(const void* pImage) {
+        sGeneration++;
         Entry* pEntry = find(pImage, false);
         if (pEntry == nullptr) {
             return;
@@ -215,6 +218,7 @@ namespace RenderTexture {
             return 0;
         }
         Entry* pEntry = find(pImage, true);
+        sGeneration++;
         NebulaTextureImage image;
         image.bytes = pImage;
         image.size = linearSize(format, width, height, levels);
@@ -236,7 +240,12 @@ namespace RenderTexture {
         return pEntry->mId;
     }
 
+    u32 generation() {
+        return sGeneration;
+    }
+
     void rewritten(const void* pAddress, u32 size) {
+        sGeneration++;
         const uintptr_t start = reinterpret_cast< uintptr_t >(pAddress);
         for (u32 i = 0; i < sRoom; i++) {
             const uintptr_t at = reinterpret_cast< uintptr_t >(sTable[i].mImage);
@@ -248,6 +257,7 @@ namespace RenderTexture {
     }
 
     void forget(uintptr_t start, uintptr_t end) {
+        sGeneration++;
         const NebulaHostServices* pHost = nebula_host();
         for (u32 i = 0; i < sRoom; i++) {
             const uintptr_t at = reinterpret_cast< uintptr_t >(sTable[i].mImage);
@@ -292,6 +302,7 @@ namespace RenderTexture {
     }  // namespace
 
     void forget(const Range* pRanges, u32 count) {
+        sGeneration++;
         const NebulaHostServices* pHost = nebula_host();
         // pByStart[count], pFirst[count + 1] (where each range's images begin in pOrder), pOrder[sRoom].
         u32* const pBuffer = count > 1 && sRoom != 0 ? static_cast< u32* >(pHost->heap_alloc(pHost->user, (2 * count + 1 + sRoom) * sizeof(u32)))

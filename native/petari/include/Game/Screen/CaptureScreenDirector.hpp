@@ -21,6 +21,10 @@ public:
     void requestCaptureTiming(const char* pName);
     void invalidateCaptureTiming(const char* pName);
     const ResTIMG* getResTIMG() const;
+    // The copy of the screen as the target it is (P-155, R4.0): a draw names it by its id, not by a texture header.
+    const GameTexture& texture() const {
+        return *mTexture;
+    }
     const TimingInfo* getUsingTiming() const;
     const TimingInfo* getCurrentTiming() const;
     const TimingInfo* findFromName(const char* pName) const;

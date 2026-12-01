@@ -10,6 +10,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include <cstring>
+#include <nebula_module.h>
 
 namespace {
     void refusePlace(u32 resource, const char* pWhat, u32 place, u32 count) {
@@ -94,12 +95,17 @@ ParticleResources::ParticleResources(void const* pFile, NebulaArena* pHeap) : mp
         if (data.mExTex != 0) {
             pRes->mpExTexShape = new (pHeap, 0) ExTexShape(particleRecord< ExTexShapeData >(pFile, data.mExTex));
         }
-        pRes->mFieldBlockNum = data.mFieldCount;
+        pRes->mFieldBlockNum = 0;
         if (data.mFieldCount != 0) {
             const ParticleFieldData* pFields = particleRecord< ParticleFieldData >(pFile, data.mFields);
             pRes->mpFieldBlocks = new (pHeap, 0) ParticleField*[data.mFieldCount];
             for (u32 k = 0; k < data.mFieldCount; k++) {
-                pRes->mpFieldBlocks[k] = new (pHeap, 0) ParticleField(&pFields[k], pHeap);
+                if (!ParticleField::isKnownType(pFields[k])) {
+                    nebula_log("particle resource %u: field %u is of type %u, which the game does not know; it is left out\n", i, k,
+                               pFields[k].mType);
+                    continue;
+                }
+                pRes->mpFieldBlocks[pRes->mFieldBlockNum++] = new (pHeap, 0) ParticleField(&pFields[k], pHeap);
             }
         }
         pRes->mKeyBlockNum = data.mKeyCount;

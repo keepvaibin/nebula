@@ -694,7 +694,7 @@ void Plant::draw() const {
 
     PlantLeafDrawInit* pInit = MR::getSceneObj< PlantLeafDrawInit >(SceneObj_PlantLeafDrawInit);
     MaterialDraw material(pInit->mMaterial);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     for (s32 leaf = 0; leaf < mNumLeaves; leaf++) {
         site.setWorld(mLeaves[leaf]->getBaseMtx());
         material.drawUnder(site, pInit->mShape);

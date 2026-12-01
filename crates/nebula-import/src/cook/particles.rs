@@ -248,6 +248,29 @@ fn color_table(s: &Src, keys_at: usize, key_count: u8, last_frame: i16) -> Resul
     Ok(table.concat())
 }
 
+/// The animation types of a base shape's texture and colour animations (ParticleResource::Anim less one).
+const ANIM_NORMAL: u8 = 0;
+const ANIM_REVERSE: u8 = 2;
+/// The last of ParticleField::Type (FIELD_SPIN).
+const FIELD_TYPE_LAST: u32 = 8;
+
+/// A base shape's texture animation, normalised (P-263): one of no key is no animation (the sprite's own place is drawn,
+/// as with none), and Reverse over one key is Normal (both name that key at every frame; Reverse divided by the key
+/// count less one). Returns whether it is on and its type.
+fn texture_animation(on: bool, kind: u8, keys: u8) -> (bool, u8) {
+    match (on, keys) {
+        (false, _) | (true, 0) => (false, kind),
+        (true, 1) if kind == ANIM_REVERSE => (true, ANIM_NORMAL),
+        _ => (true, kind),
+    }
+}
+
+/// A base shape's colour animation type, normalised (P-263): Reverse over a last frame of 0 is Normal (both name frame 0
+/// at every frame; Reverse divided by the last frame).
+fn color_animation(kind: u8, last_frame: i16) -> u8 {
+    if kind == ANIM_REVERSE && last_frame == 0 { ANIM_NORMAL } else { kind }
+}
+
 /// BSP1: ParticleShapeData and its tables.
 fn shape(s: &Src, at: usize) -> Result<Shape> {
     let flags = s.u32(at + 8)?;
@@ -258,10 +281,10 @@ fn shape(s: &Src, at: usize) -> Result<Shape> {
     let color_flags = s.u8(at + 0x21)?;
     let last_frame = s.i16(at + 0x24)?;
     let tex_crd = flags & 0x0100_0000 != 0;
-    let tex_anm = tex & 1 != 0;
     let prm_anm = color_flags & 0x02 != 0;
     let env_anm = color_flags & 0x08 != 0;
     let tex_keys = s.u8(at + 0x1F)?;
+    let (tex_anm, tex_anm_type) = texture_animation(tex & 1 != 0, (tex >> 2) & 7, tex_keys);
     let mut r = Rec::default();
     r.f32(s.f32(at + 0x10)?).f32(s.f32(at + 0x14)?);
     if tex_crd {
@@ -298,9 +321,9 @@ fn shape(s: &Src, at: usize) -> Result<Shape> {
         .bool((flags >> 28) & 1 != 0)
         .bool(prm_anm)
         .bool(env_anm)
-        .u8((color_flags >> 4) & 7)
+        .u8(color_animation((color_flags >> 4) & 7, last_frame))
         .bool(tex_anm)
-        .u8((tex >> 2) & 7)
+        .u8(tex_anm_type)
         .zeros(2) // version 1's byte texture place and key count
         .u8(s.u8(at + 0x2F)?)
         .u8(s.u8(at + 0x30)?)
@@ -401,6 +424,9 @@ fn extex(s: &Src, at: usize) -> Result<Vec<u8>> {
 /// FLD1: ParticleFieldData, with the fade rates ParticleField::init derived.
 fn field(s: &Src, at: usize) -> Result<Vec<u8>> {
     let flags = s.u32(at + 8)?;
+    if flags & 0xF > FIELD_TYPE_LAST {
+        bail!("FLD1 block at {at:#x}: field type {} is none the game knows (0 to {FIELD_TYPE_LAST})", flags & 0xF);
+    }
     let f = |o: usize| s.f32(at + o);
     let (fade_in, fade_out, enable, disable) = (f(0x30)?, f(0x34)?, f(0x38)?, f(0x3C)?);
     let mut r = Rec::default();
@@ -763,6 +789,46 @@ mod tests {
         let seen: Vec<(u32, u32)> = out.resources.iter().map(|r| (r.user_index, r.texture_indices[0])).collect();
         assert_eq!(seen, [(0, 0), (1, 1), (100, 2), (101, 2)]);
         assert_eq!(out.textures[2].name, b"c");
+    }
+
+    #[test]
+    fn a_particle_past_row_65535_keeps_its_index() {
+        // P-188: the index was 16 bits from the name table to the emitter; row 65,535 was the run time's none.
+        let base = ParticleIr { resources: vec![resource(0, 0)], textures: vec![texture("a", 1)] };
+        let extra = ParticleIr { resources: vec![resource(0, 0), resource(1, 0)], textures: vec![texture("c", 3)] };
+        let out = read_nptc(&write(&merge(&base, &extra, 0xFFFF).unwrap())).unwrap();
+        let seen: Vec<u32> = out.resources.iter().map(|r| r.user_index).collect();
+        assert_eq!(seen, [0, 0xFFFF, 0x1_0000]);
+        assert!(merge(&base, &extra, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn animations_of_no_key_or_one_are_normalised() {
+        // P-263: Normal, Repeat, Merge and Random read past their table at no key, Reverse at one.
+        for kind in 0..5u8 {
+            assert_eq!(texture_animation(true, kind, 0), (false, kind));
+            assert_eq!(texture_animation(true, kind, 2), (true, kind));
+            assert_eq!(texture_animation(false, kind, 3), (false, kind));
+        }
+        assert_eq!(texture_animation(true, ANIM_REVERSE, 1), (true, ANIM_NORMAL));
+        assert_eq!(texture_animation(true, 1, 1), (true, 1));
+        // The colour's Reverse took the raw tick at a last frame of 0.
+        assert_eq!(color_animation(ANIM_REVERSE, 0), ANIM_NORMAL);
+        assert_eq!(color_animation(ANIM_REVERSE, 5), ANIM_REVERSE);
+        assert_eq!(color_animation(1, 0), 1);
+    }
+
+    #[test]
+    fn a_field_of_unknown_type_is_refused() {
+        // P-263: ParticleField::init left an unknown type's field null and every step called through it.
+        let mut block = vec![0u8; 0x44];
+        block[..4].copy_from_slice(b"FLD1");
+        block[4..8].copy_from_slice(&0x44u32.to_be_bytes());
+        block[0xB] = 8;
+        assert!(field(&Src(&block), 0).is_ok());
+        block[0xB] = 9;
+        let refused = field(&Src(&block), 0).unwrap_err().to_string();
+        assert!(refused.contains("field type 9 is none the game knows"), "{refused}");
     }
 
     #[test]

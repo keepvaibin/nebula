@@ -825,13 +825,15 @@ bool RenderCore::walk_same_material(std::uint32_t a, std::uint32_t b) {
 // Ring draws after `first` join its draw while they differ from it only in their rows, vertices and indices. Each
 // joining draw's vertices name their rows by matrix number from the first draw's rows (the rows lie in block order, six
 // a matrix), and its indices count from the first draw's vertices. The patches go into this walk's copies of the ring,
-// which each draw pass reads once per walk.
+// which each draw pass reads once per walk. Pattern draws (NEBULA_ITEM_PATTERN) of one index list join the same way but
+// keep their indices: each is drawn from the list at its own first vertex (FRAME-MODEL 2.12).
 std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t matrix_at, std::uint32_t& index_count) {
     const NebulaFrameList& list = *walk_.now->list;
     const NebulaFrameItem& head = list.items[first];
     const std::uint32_t stride = head.mesh;
     index_count = head.count;
-    if (walk_ring_cpu_ == nullptr || walk_index_cpu_ == nullptr || stride == 0u) {
+    const bool pattern = (head.flags & NEBULA_ITEM_PATTERN) != 0u;
+    if (walk_ring_cpu_ == nullptr || (walk_index_cpu_ == nullptr && !pattern) || stride == 0u) {
         return 1u;
     }
     const auto rows_of = [&](const NebulaFrameItem& item) {
@@ -846,8 +848,8 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
         const NebulaFrameItem& next = list.items[first + count];
         if (next.flags != head.flags || next.pipeline != head.pipeline || next.textures != head.textures || next.view != head.view ||
             next.light_set != head.light_set || next.mesh != stride || next.line_width != head.line_width ||
-            next.point_size != head.point_size || next.first != head.first + index_count || next.ring_at < head.ring_at ||
-            (next.ring_at - head.ring_at) % stride != 0u) {
+            next.point_size != head.point_size || next.first != (pattern ? head.first : head.first + index_count) ||
+            next.ring_at < head.ring_at || (next.ring_at - head.ring_at) % stride != 0u) {
             break;
         }
         const std::int64_t rows = rows_of(next) - head_rows;
@@ -874,6 +876,9 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
                 matrix += add_matrix;
                 std::memcpy(walk_ring_cpu_ + at, &matrix, sizeof(matrix));
             }
+        }
+        if (pattern) {
+            continue;
         }
         const std::uint32_t add_vertex = (item.ring_at - head.ring_at) / stride;
         for (std::uint32_t n = 0; n < item.count; ++n) {
@@ -1340,7 +1345,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         // Consecutive ring draws of one material are one draw.
         std::uint32_t ring_index_count = item.count;
         const bool motion_form = aux_motion_form(aux);
-        if (ring && !instanced && (item.flags & NEBULA_ITEM_INDEXED) != 0u && !motion_form) {
+        if (ring && !instanced && (item.flags & (NEBULA_ITEM_INDEXED | NEBULA_ITEM_PATTERN)) != 0u && !motion_form) {
             instances = merge_ring_run(i, end, entry.matrix_at, ring_index_count);
         }
 
@@ -1393,7 +1398,15 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 encoder.set_stream(gpu::kStreamBefore, {ring_item_before(i, at), bytes, stride});
             }
             encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
-            if ((item.flags & NEBULA_ITEM_INDEXED) != 0u) {
+            if ((item.flags & NEBULA_ITEM_PATTERN) != 0u) {
+                // The pattern's registered list; the run's draws each from their own first vertex, in the order listed.
+                const core::GpuMesh& indices = registries_.mesh(item.first);
+                encoder.set_indices(indices.indices, indices.index_count * 4u, 4u);
+                for (std::uint32_t k = 0; k < instances; ++k) {
+                    const NebulaFrameItem& run = list.items[i + k];
+                    encoder.draw_indexed(run.count, 1u, 0u, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
+                }
+            } else if ((item.flags & NEBULA_ITEM_INDEXED) != 0u) {
                 encoder.set_indices(walk_.ring_indices, list.ring_index_count * 4u, 4u);
                 encoder.draw_indexed(ring_index_count, 1u, item.first, 0);
             } else {
@@ -1729,18 +1742,23 @@ void RenderCore::report_draw_counts() {
                  "[draw-counts] walks=%llu a walk: draw-passes=%.1f target-passes=%.1f items=%.1f culled=%.1f draws=%.1f "
                  "instances=%.1f tris-asked=%.0f tris-drawn=%.0f (asked/drawn: frame layers %.0f/%.0f, targets %.0f/%.0f) refined-draws=%.1f "
                  "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f material-list-bytes=%.0f "
-                 "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu\n",
+                 "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu ring-vertex-bytes=%.0f "
+                 "ring-index-bytes=%.0f\n",
                  static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
                  c.material_changes / w, c.texture_changes / w,
                  static_cast<double>(material_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
                  static_cast<double>(material_ring_blocks_ - reported_ring_blocks_) / w,
-                 static_cast<unsigned long long>(instance_blocks_.writes() - reported_instance_writes_), material_instances_.count());
+                 static_cast<unsigned long long>(instance_blocks_.writes() - reported_instance_writes_), material_instances_.count(),
+                 static_cast<double>(ring_vertex_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
+                 static_cast<double>(ring_index_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)));
     report_uploads(renderer_, c.walks);  // Direct3D 11's uploads (R3.12)
     draw_counts_ = DrawCounts{};
     material_list_bytes_ = 0u;
     material_lists_ = 0u;
+    ring_vertex_list_bytes_ = 0u;
+    ring_index_list_bytes_ = 0u;
     reported_ring_blocks_ = material_ring_blocks_;
     reported_instance_writes_ = instance_blocks_.writes();
 }

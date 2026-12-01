@@ -552,7 +552,7 @@ void WarpPod::drawCylinder(u32 firstPart) const {
         pointCount *= 1 - static_cast< f32 >(openStep) / openTime;
     }
 
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     TubeCross prev;
     TubeCross cur;
     Vec3f prevPoint;

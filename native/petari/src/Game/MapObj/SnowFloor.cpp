@@ -629,7 +629,7 @@ void SnowFloor::draw() const {
         // Every layer's channels stay within 0..255.
         Color8 color(r, g, b, a);
         material.setColor(0, color.r, color.g, color.b, color.a);
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         drawLayer(site, i);
     }
 }

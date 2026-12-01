@@ -279,7 +279,7 @@ void ElectricRail::drawWith(MaterialDraw& rMaterial) const {
         return;
     }
 
-    TypedDraw site(rMaterial, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(rMaterial, nullptr, TypedDraw::cGameCamera);
     if (isNerve(GET_NERVE(ElectricRail, ElectricRailNrvWait))) {
         mMesh.draw(site);
     } else {

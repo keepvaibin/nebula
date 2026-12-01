@@ -729,7 +729,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
         let path = c.path.to_ascii_lowercase();
         path.ends_with(".jpc") || path.ends_with(".jpc.json")
     });
-    let mut first_particle: BTreeMap<PathBuf, u16> = BTreeMap::new();
+    let mut first_particle: BTreeMap<PathBuf, u32> = BTreeMap::new();
     let lower = |text: &str| text.to_ascii_lowercase();
     let place_of = |text: &str| store::store_path(text.trim_start_matches('/')).to_ascii_lowercase();
     let mut outcomes = Vec::new();
@@ -787,7 +787,9 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
                 if table_key.ends_with("particlenames.bcsv") {
                     let folder = change.source.parent().map(Path::to_path_buf).unwrap_or_default();
                     let first = super::table::row_count(&current)?;
-                    names_start = Some((folder, u16::try_from(first).context("too many particles")?));
+                    // Every new row's number below u32::MAX, the game's none (P-188: it was the first's alone, in 16 bits).
+                    first.checked_add(rows.len()).filter(|&end| end <= u32::MAX as usize).context("too many particles")?;
+                    names_start = Some((folder, first as u32));
                     for (i, row) in rows.iter_mut().enumerate() {
                         if let Some(fields) = row.as_object_mut() {
                             fields.insert("id".to_string(), serde_json::Value::from(first + i));

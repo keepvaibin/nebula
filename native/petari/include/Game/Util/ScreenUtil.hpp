@@ -5,6 +5,7 @@
 #include "Game/Util/SystemUtil.hpp"
 
 struct ResTIMG;
+class GameTexture;
 struct TextRuns;
 
 namespace MR {
@@ -27,6 +28,8 @@ namespace MR {
     void endToCaptureScreen(const char*);
     void captureScreenIfAllow(const char*);
     const ResTIMG* getScreenResTIMG();
+    // The copy of the screen as its target (R4.0): what a draw names, by id.
+    const GameTexture& getScreenTexture();
     void closeWipeCircle(s32 frame = -1);
     void forceOpenWipeCircle();
     void forceCloseWipeCircle();

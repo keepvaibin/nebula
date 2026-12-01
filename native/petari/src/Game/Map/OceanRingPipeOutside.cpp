@@ -52,7 +52,7 @@ void OceanRingPipeOutside::draw() const {
         return;
 
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     mMesh.draw(site);
 }
 

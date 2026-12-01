@@ -298,7 +298,7 @@ void SpinDriverPathDrawer::draw() const {
 
     sPathMaterial.setMatrix(0, 0, mtx);
 
-    TypedDraw site(sPathMaterial, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(sPathMaterial, nullptr, TypedDraw::cGameCamera);
     for (u32 i = 1; i < mPositionCount; i++) {
         Vec3f prevPos(mPositions[i - 1]), currPos(mPositions[i]);
         Vec3f prevSide(mSides[i - 1] * 100.0f), currSide(mSides[i] * 100.0f);

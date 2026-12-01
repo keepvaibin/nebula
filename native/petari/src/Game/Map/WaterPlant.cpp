@@ -194,7 +194,7 @@ void WaterPlant::draw() const {
 
     const WaterPlantDrawInit* pDrawInit = ::getWaterPlantDrawInit();
     const SiteMaterial material = pDrawInit->material(mType);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     drawDirect(site, pDrawInit->mCameraSide);
 }
 

@@ -322,7 +322,7 @@ void OceanBowl::draw() const {
     }
 
     const SiteMaterial material = loadMaterial();
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     for (s32 x = 0; x < cPointNum - 1; x++) {
         VertexPCT4* vtx = site.vertices< VertexPCT4 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, cPointNum * 2);

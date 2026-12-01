@@ -290,6 +290,7 @@ private:
     // --diagnostics gpu-passes: the material bytes the lists carried (constants records, sources, their values, ambient
     // pairs) and the lists, since the last [draw-counts]; the blocks written as of it.
     std::uint64_t material_list_bytes_ = 0u, material_lists_ = 0u;
+    std::uint64_t ring_vertex_list_bytes_ = 0u, ring_index_list_bytes_ = 0u;  // the lists' ring bytes, as many lists
     std::uint64_t reported_ring_blocks_ = 0u, reported_instance_writes_ = 0u;
     // A settled entry's rows. Reads only: a pointer from it stays valid until the next walk_material_settle.
     [[nodiscard]] const float* walk_material_rows(std::uint32_t index) const;

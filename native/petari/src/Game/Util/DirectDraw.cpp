@@ -43,7 +43,7 @@ namespace TDDraw {
             mtx[1][1] = -1.0f;
             return TypedDraw::eyeSpace(rMaterial, mtx);
         }
-        return TypedDraw(rMaterial, nullptr, MR::getCameraViewMtx());
+        return TypedDraw(rMaterial, nullptr, TypedDraw::cGameCamera);
     }
 
     void drawLine(TypedDraw& rDraw, const Vec3f& rStart, const Vec3f& rEnd, u32 color) {

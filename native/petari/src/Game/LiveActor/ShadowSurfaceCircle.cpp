@@ -66,7 +66,7 @@ void ShadowSurfaceCircle::draw() const {
     circleMtx.setTrans(pos + normal);
 
     const f32 step = 6.2831855f / static_cast< f32 >(cSegments);
-    TypedDraw site(ShadowSurfaceDrawInit::material(), circleMtx.toMtxPtr(), MR::getCameraViewMtx());
+    TypedDraw site(ShadowSurfaceDrawInit::material(), circleMtx.toMtxPtr(), TypedDraw::cGameCamera);
     VertexPC* vtx = site.vertices< VertexPC >(NEBULA_PRIMITIVE_TRIANGLE_FAN, cSegments + 2);
     *vtx++ = {0.0f, 0.0f, 0.0f, Rgba8(0x80)};
     for (u32 i = 0; i <= cSegments; i++) {

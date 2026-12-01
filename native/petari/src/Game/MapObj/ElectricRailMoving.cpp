@@ -84,7 +84,7 @@ void ElectricRailMoving::drawWith(MaterialDraw& rMaterial) const {
 
     rMaterial.setCoordinate(1, mTexMtx);
     rMaterial.setRegister(MaterialRegister_1, Color8(0xFF, 0xFF, 0xFF, mAlpha));
-    TypedDraw site(rMaterial, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(rMaterial, nullptr, TypedDraw::cGameCamera);
 
     if (isNerve(GET_NERVE(ElectricRailMoving, ElectricRailMovingNrvWait))) {
         mMesh.draw(site);

@@ -121,6 +121,10 @@ public:
 class ParticleField {
 public:
     ParticleField(const ParticleFieldData* pData, NebulaArena* pHeap);
+    // Whether init makes a field of this data's type (P-263: the cook refuses another, a file cooked elsewhere may hold one).
+    static bool isKnownType(const ParticleFieldData& rData) {
+        return rData.mType <= FIELD_SPIN;
+    }
     void init(NebulaArena*);
 
     u32 getType() {

@@ -55,7 +55,7 @@ void ShadowSurfaceOval::draw() const {
     MR::preScaleMtx(mtx, size);
     MR::flattenMtx(mtx, normal);
     mtx.setTrans(pos);
-    TypedDraw site(ShadowSurfaceDrawInit::material(), mtx.toMtxPtr(), MR::getCameraViewMtx());
+    TypedDraw site(ShadowSurfaceDrawInit::material(), mtx.toMtxPtr(), TypedDraw::cGameCamera);
     site.drawModelFile(mModelData);
     MR::preScaleMtx(mtx, 0.9f);
     site.setWorld(mtx.toMtxPtr());

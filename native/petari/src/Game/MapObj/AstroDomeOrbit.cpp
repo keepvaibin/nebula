@@ -110,7 +110,7 @@ void AstroDomeOrbit::drawBand(const Color8& rColor, f32 width, f32 height) const
     Pos3f rotateMtx;
     SphereSelectorFunction::calcHandledRotateMtx(mRotation, &rotateMtx);
     const SiteMaterial material = ::loadMaterial(rColor);
-    TypedDraw site(material, rotateMtx, MR::getCameraViewMtx());
+    TypedDraw site(material, rotateMtx, TypedDraw::cGameCamera);
 
     drawFlat(site, width, true, height);
     drawFlat(site, width, false, height);

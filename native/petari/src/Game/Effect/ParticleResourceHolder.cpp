@@ -22,7 +22,8 @@ ParticleResourceHolder::ParticleResourceHolder(const char* pArchiveName)
     const s32 column = rows > 0 ? mParticleNames->searchItemInfo("name") : -1;
     mUserIndices.reset(column >= 0 ? static_cast< u32 >(rows) : 0);
     u32 heldTwice = 0;
-    for (s32 row = 0; column >= 0 && row < rows && row < 0xFFFF; row++) {
+    // Every row is named (P-188: the index is 32 bits to the emitter, SingleEmitter::cNoResource its none).
+    for (s32 row = 0; column >= 0 && row < rows; row++) {
         const char* pName = "";
         mParticleNames->getValueFast(row, column, &pName);
         if (!mUserIndices.add(pName, static_cast< u32 >(row))) {

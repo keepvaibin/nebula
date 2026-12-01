@@ -434,13 +434,17 @@ void SnowFloorTile::attackSensor(HitSensor* /*pSender*/, HitSensor* pReceiver) {
 void SnowFloorTile::draw() const {
     MR::resetDrawState();
     // runtime/src/render/materials/color_tex_alpha.hlsl: each layer its colour at the snow texture's alpha, drawn
-    // where that is above the layer's threshold; blended by alpha, back faces culled, depth tested and written.
+    // where that is above the layer's threshold; blended by alpha, back faces culled, depth tested and written. A layer
+    // was sStripCount quads in one place, each blended over the one before; the new path (P-196, R4.1) draws one quad
+    // whose alpha is that of the sStripCount blends.
+    const bool oneQuad = Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New;
     SiteMaterial material;
     TDDraw::setupNative(&material, 1, 1, false);
     material.setShader(NEBULA_SHADER_COLOR_TEX_ALPHA);
     material.mState.cull = NEBULA_CULL_BACK;
     material.setDepth(true, NEBULA_COMPARE_LEQUAL, true);
     material.setTexture(0, mTexture);
+    material.constants[7] = oneQuad ? static_cast< f32 >(::sStripCount) : 1.0f;
 
     for (u32 i = 0; i < static_cast< u32 >(::sLayerCount); i++) {
         u8 threshold = i * (240 / ::sLayerCount) + 1;
@@ -452,19 +456,19 @@ void SnowFloorTile::draw() const {
         // Every layer's channels stay within 0..255.
         Color8 color(r, g, b, a);
         material.setColor(0, color.r, color.g, color.b, color.a);
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
-        drawLayer(site, i);
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+        drawLayer(site, i, oneQuad ? 1u : static_cast< u32 >(::sStripCount));
     }
 }
 
-void SnowFloorTile::drawLayer(TypedDraw& rDraw, s32 layer) const {
+void SnowFloorTile::drawLayer(TypedDraw& rDraw, s32 layer, u32 quads) const {
     Vec3f p3, p2, p1, p0;
     p0 = -mRight * mTextureSize * mCellSize - mForward * mTextureSize * mCellSize;
     p1 = mRight * mTextureSize * mCellSize - mForward * mTextureSize * mCellSize;
     p2 = mRight * mTextureSize * mCellSize + mForward * mTextureSize * mCellSize;
     p3 = -mRight * mTextureSize * mCellSize + mForward * mTextureSize * mCellSize;
 
-    for (u32 i = 0; i < ::sStripCount; i++) {
+    for (u32 i = 0; i < quads; i++) {
         Vec3f center(mPosition + mUp * (5.0f + ::sLayerHeight * layer));
         VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
         *vtx++ = {center.x + p0.x, center.y + p0.y, center.z + p0.z, 0.0f, 0.0f};

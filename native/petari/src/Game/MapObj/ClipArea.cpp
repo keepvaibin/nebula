@@ -38,7 +38,7 @@ void ClipArea::draw() const {
     MR::initShadowVolumeMaterial(material, ::sShapeColor);
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
     material.mState.cull = NEBULA_CULL_FRONT;
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     mShape->drawVolumeShape(site, mBaseMtx, mScale);
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_TAKE);
     material.mState.cull = NEBULA_CULL_BACK;

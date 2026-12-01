@@ -613,7 +613,7 @@ void TrampleStar::drawSelf() const {
     material.setTexture(0, mTexture);
     material.setTexture(1, MR::getMarioShadowTexForLoad());
 
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     VertexPNT* pOut = site.vertices< VertexPNT >(NEBULA_PRIMITIVE_TRIANGLES, mNumDrawVtxs);
     {
         Vec3f* pos = mDrawPos;

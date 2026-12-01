@@ -250,18 +250,18 @@ void WaterRoadModelInfo::initMesh() {
 void WaterRoadModelInfo::drawGD() const {
     if (mIsLow) {
         const SiteMaterial material = loadMaterialLow();
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         mMeshLow.draw(site);
     } else {
         const SiteMaterial material = loadMaterialHigh(nullptr);
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         mMeshHigh.draw(site);
     }
 }
 
 void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
     const SiteMaterial material = loadMaterialHigh(pRoad);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     s32 pointNum = calcDemoDrawPointNum(pRoad);
     u16 numPoints = pointNum * 2;

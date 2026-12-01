@@ -98,7 +98,7 @@ void ShadowVolumeDrawer::draw() const {
         MR::initShadowVolumeMaterial(material, shapeColor);
         material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ADD);
         material.mState.cull = NEBULA_CULL_FRONT;
-        TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
         loadModelDrawMtx(site);
         // The two passes draw one shape: each pass pairs with its own pass of the frame before, whatever the shape wrote
         // (its draw count can change), and both pair or neither does.

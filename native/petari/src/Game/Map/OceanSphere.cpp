@@ -652,7 +652,7 @@ void OceanSphere::draw() const {
 
     if (mIsStartPosCamera && !mIsCameraInside) {
         const SiteMaterial back = loadMaterialBack();
-        TypedDraw site(back, nullptr, MR::getCameraViewMtx());
+        TypedDraw site(back, nullptr, TypedDraw::cGameCamera);
 
         if (mUseMesh) {
             mMeshBack.draw(site);
@@ -662,7 +662,7 @@ void OceanSphere::draw() const {
     }
 
     const SiteMaterial face = loadMaterialFace();
-    TypedDraw site(face, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(face, nullptr, TypedDraw::cGameCamera);
 
     if (mIsStartPosCamera) {
         if (mIsCameraInside) {

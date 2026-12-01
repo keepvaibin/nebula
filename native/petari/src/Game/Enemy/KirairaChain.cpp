@@ -90,7 +90,7 @@ void KirairaChain::initPoints() {
 
 void KirairaChain::draw() const {
     MaterialDraw material(mModelDrawer->mMaterial);
-    TypedDraw site(material, nullptr, MR::getCameraViewMtx());
+    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     Pos3f mtx;
     mtx.identity();

@@ -59,6 +59,21 @@ namespace {
         return type <= 4 ? static_cast< u8 >(type + 1) : ParticleResource::Anim_None;
     }
 
+    // The texture animation's type, as the cook normalises it (P-263, crates/nebula-import/src/cook/particles.rs
+    // texture_animation), for a file cooked elsewhere: Normal for Reverse over one key (one of no key is no animation,
+    // init's is_tex_anm).
+    u8 texAnimOf(const ParticleShape& rShape) {
+        const u8 anim = animOf(rShape.getTexAnmType());
+        return rShape.getTexAnmKeyNum() == 1 && anim == ParticleResource::Anim_Reverse ? ParticleResource::Anim_Normal : anim;
+    }
+
+    // The colour animation, as the cook normalises it (particles.rs color_animation): Normal for Reverse over a last
+    // frame of 0.
+    u8 clrAnimOf(const ParticleShape& rShape) {
+        const u8 anim = animOf(rShape.getClrAnmType());
+        return rShape.getClrAnmMaxFrm() == 0 && anim == ParticleResource::Anim_Reverse ? ParticleResource::Anim_Normal : anim;
+    }
+
     // ScaleAnim of an extra shape's scale animation type (0 normal, 1 repeat, 2 reverse).
     u8 scaleAnimOf(u32 type) {
         return type <= 2 ? static_cast< u8 >(type + 1) : ParticleResource::ScaleAnim_None;
@@ -207,7 +222,8 @@ void ParticleResource::init() {
     const bool is_glbl_tex_anm = mpBaseShape->isGlblTexAnm();
     const bool is_prm_anm = mpBaseShape->isPrmAnm();
     const bool is_env_anm = mpBaseShape->isEnvAnm();
-    const bool is_tex_anm = mpBaseShape->isTexAnm();
+    // A texture animation of no key is none (P-263; the cook writes it so, a file cooked elsewhere may not).
+    const bool is_tex_anm = mpBaseShape->isTexAnm() && mpBaseShape->getTexAnmKeyNum() != 0;
     const bool is_tex_crd_anm = mpBaseShape->isTexCrdAnm();
     const bool is_prj_tex = mpBaseShape->isPrjTex();
     const bool is_enable_scale_anm = mpExtraShape != NULL && mpExtraShape->isEnableScaleAnm();
@@ -227,19 +243,19 @@ void ParticleResource::init() {
 
     // Each emitter frame: the texture and colour indices and colours when the whole emitter shares them.
     if (is_glbl_tex_anm && is_tex_anm) {
-        p.mEmitterTexIdx = animOf(mpBaseShape->getTexAnmType());
+        p.mEmitterTexIdx = texAnimOf(*mpBaseShape);
     }
     if (is_glbl_clr_anm) {
         p.mEmitterPrm = is_prm_anm;
         p.mEmitterEnv = is_env_anm;
         if (is_prm_anm || is_env_anm) {
-            p.mEmitterClrIdx = animOf(mpBaseShape->getClrAnmType());
+            p.mEmitterClrIdx = clrAnimOf(*mpBaseShape);
         }
     }
 
     // Each particle frame.
     if (!is_glbl_tex_anm && is_tex_anm) {
-        p.mTexIdx = animOf(mpBaseShape->getTexAnmType());
+        p.mTexIdx = texAnimOf(*mpBaseShape);
     }
     if (!base_type_5_6 && is_enable_alpha_anm) {
         p.mAlpha = is_enable_alpha_flick ? Alpha_Flick : Alpha_Anim;
@@ -248,7 +264,7 @@ void ParticleResource::init() {
         p.mPrm = is_prm_anm;
         p.mEnv = is_env_anm;
         if (is_prm_anm || is_env_anm) {
-            p.mClrIdx = animOf(mpBaseShape->getClrAnmType());
+            p.mClrIdx = clrAnimOf(*mpBaseShape);
         }
     } else {
         p.mColorCopy = true;
