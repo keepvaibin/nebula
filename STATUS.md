@@ -7,6 +7,7 @@ Steps landed: 67 of 172 (39%).
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- R3.2a The switch and `paths both`: both paths of a group in one run (agent 1)
 - G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
@@ -150,7 +151,7 @@ Nothing waits for the owner.
 
 ## Blocked
 
-- R3.2a The switch and `paths both`: both paths of a group in one run: hard: pace/pc pace-match-30/vulkan: jumps 1 (4.17 ms) and covered-flag lead 2->1 in play, 2 of 3 plays; 43 of 44 pass, paths/* 12 of 12; same raise 1->2 before frame 0 in the passing 16:33 run (identical game code), there stepped down before frame 0 (report: D:/NebulaWork/plan/native/hard/R3.2a.md)
+Nothing is blocked.
 
 ## Tool mends
 
