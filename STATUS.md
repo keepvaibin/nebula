@@ -1,12 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 22:12. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 22:13. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 69 of 172 (40%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
+- G1.1 The record: the device's own motion, a pointer in the picture's terms, one fixed space for speed (agent 3)
 - G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
