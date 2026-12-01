@@ -1550,16 +1550,8 @@ class Guard(unittest.TestCase):
             self.assertEqual(guard_refusal(environ), GUARD_LINE)
         # The planted case, by the script's own main(): unittest.main is replaced, so that a broken guard shows here as exit 99
         # and still runs no test and starts no build.
-        child = ("import sys, unittest
-"
-                 "sys.path.insert(0, %r)
-"
-                 "import gate_line_test as t
-"
-                 "unittest.main = lambda *a, **k: sys.exit(99)
-"
-                 "sys.exit(t.main())
-" % str(HERE))
+        child = "; ".join(("import sys, unittest", "sys.path.insert(0, %r)" % str(HERE), "import gate_line_test as t",
+                           "unittest.main = lambda *a, **k: sys.exit(99)", "sys.exit(t.main())"))
         env = {k: v for k, v in os.environ.items() if k != "NEBULA_SELF_TEST"}
         r = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", child], env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, GUARD_EXIT, r.stdout + r.stderr)

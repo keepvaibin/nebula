@@ -9,6 +9,9 @@ it a temporary folder), never in an untracked file inside one work folder:
     landings.tsv      step, commit, finished, seconds, agent, main   (commit: the code's commit on the step's branch; main:
                       the commit main moved to, `-` where it is not known; figures: the speed checks' lines of the landing, `-` when it had none)
     landing-<agent>.tsv   step, branch, tip, time, pid   the landing handed to the gate and not yet answered (one file for each agent)
+    handed.tsv        step, agent, state, tip, time      the written steps their writer has given away (plan.py handin, mend M-053):
+                      `handed` waits to land or lands (the agent writes its next step meanwhile), `refused` is with its fixer
+                      (plan.py hard) until a new commit of it is handed in
     ahead-<agent>.tsv step, after, base, handed, time    the step written ahead while a landing plays (plan.py ahead): its branch is
                       native/<step>, `after` is the item being landed, `base` the commit the step's own commits stand on, `handed`
                       the tip of that item the last landing was given
@@ -49,6 +52,8 @@ LANDING_COLUMNS = ["step", "commit", "finished", "seconds", "agent", "main", "fi
 RECORD_COLUMNS = ["step", "branch", "tip", "time", "pid"]
 AHEAD_COLUMNS = ["step", "after", "base", "handed", "time"]
 STACK_COLUMNS = ["step", "after", "base", "time"]
+HANDED_COLUMNS = ["step", "agent", "state", "tip", "time"]
+HANDED, REFUSED = "handed", "refused"
 OWED_COLUMNS = ["time", "agent", "step", "text"]
 REPAIR_COLUMNS = ["id", "opened", "source", "kind", "check", "renderer", "step", "commit", "evidence", "row", "state", "closed",
                   "seen", "note"]
@@ -402,6 +407,28 @@ def drop_ahead(live, agent, step=None):
         old = read_ahead(live, agent)
         if old is not None and (step is None or old["step"] == step):
             ahead_path(live, agent).unlink(missing_ok=True)
+
+
+# ---- steps handed in (plan.py handin) --------------------------------------------------------------------------------
+
+def read_handed(live):
+    """{step: {step, agent, state, tip, time}} of the steps handed in or refused, in the order written."""
+    return {r["step"]: r for r in read_rows(pathlib.Path(live) / "handed.tsv", HANDED_COLUMNS) if r["state"] in (HANDED, REFUSED)}
+
+
+def put_handed(live, step, agent, tip, state=HANDED, now=None):
+    with locked(live):
+        rows = read_handed(live)
+        rows.pop(step, None)
+        rows[step] = {"step": step, "agent": str(agent), "state": state, "tip": tip, "time": stamp(now)}
+        write_rows(pathlib.Path(live) / "handed.tsv", HANDED_COLUMNS, list(rows.values()))
+
+
+def drop_handed(live, step):
+    with locked(live):
+        rows = read_handed(live)
+        if rows.pop(step, None) is not None:
+            write_rows(pathlib.Path(live) / "handed.tsv", HANDED_COLUMNS, list(rows.values()))
 
 
 def stack_path(live, agent):
