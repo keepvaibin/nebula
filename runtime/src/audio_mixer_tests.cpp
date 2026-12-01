@@ -1,12 +1,36 @@
 #include "galaxy/audio_mixer.h"
+#include "galaxy/audio_pacing.h"
+#include "galaxy/loss_report.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <new>
 #include <vector>
+
+// Every allocation this program makes is counted (test_pull_in_pieces: the device's thread makes none).
+std::atomic<std::uint64_t> g_allocations{0u};
+
+void* operator new(std::size_t size) {
+    g_allocations.fetch_add(1u, std::memory_order_relaxed);
+    if (void* const block = std::malloc(size != 0u ? size : 1u)) {
+        return block;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* block) noexcept {
+    std::free(block);
+}
+
+void operator delete(void* block, std::size_t) noexcept {
+    std::free(block);
+}
 
 namespace {
 
@@ -715,6 +739,170 @@ void test_forced_stop() {
     expect(v.finished == 1u, "forced stop finishes", v.finished);
 }
 
+// A loop shorter than a read (one sample, about 80 wraps a subframe) plays on as long as it is asked for (P-286); a
+// loop of no samples ends its voice and is noted in the loss report.
+void test_pcm_short_loop() {
+    Game game;
+    for (std::uint32_t i = 0; i < 16u; ++i) {
+        game.put16(i * 2u, 8192);  // 0.25
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 16u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    v.loop_start = 15u;
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    const std::vector<float> out = run(mixer, 40u);
+    const double level = 0.25 * 32767.0 / 65536.0;
+    expect(v.finished == 0u, "a one-sample loop never finishes", v.finished);
+    for (const std::size_t at : {std::size_t{1000}, std::size_t{2000}, std::size_t{4700}}) {
+        expect(near(out[at * 2u], level, 1e-4), "a one-sample loop plays its sample on", out[at * 2u]);
+    }
+    const auto lost = [] {
+        return galaxy::loss::counters[static_cast<unsigned>(galaxy::loss::Kind::SoundLoop)].load(std::memory_order_relaxed);
+    };
+    const std::uint64_t before = lost();
+    NebulaVoice& empty = game.pcm16(1u, 0u, 16u, NEBULA_AUDIO_BUS_RIGHT, 32767, true);
+    empty.loop_start = 16u;
+    const std::vector<float> after = run(mixer, 20u);
+    expect(empty.finished == 1u, "a loop of no samples ends the voice", empty.finished);
+    expect(lost() == before + 1u, "a loop of no samples is a loss", static_cast<double>(lost() - before));
+    expect(near(after[1000u * 2u + 1u], 0.0, 1e-6), "a loop of no samples: silence after it", after[1000u * 2u + 1u]);
+}
+
+// The longest FIR (31 taps back at 32 kHz; a larger tap count is cut to it) at the highest output rate: the whole of its
+// reach and a subframe pass through the scratch made with the rate (P-286): a step comes out 31 x 6 samples later.
+void test_fir_longest() {
+    Game game;
+    for (std::uint32_t i = 0; i < 4096u; ++i) {
+        game.put16(i * 2u, i >= 200u ? 16384 : 0);
+    }
+    (void)game.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767);
+    NebulaVoice& filtered = game.pcm16(1u, 0u, 4096u, NEBULA_AUDIO_BUS_RIGHT, 32767);
+    filtered.fir_taps = 255u;
+    filtered.fir[0] = 32767.0f / 32768.0f;
+    AudioMixer mixer(192000u);
+    game.attach(mixer);
+    const std::vector<float> out = run(mixer, 8u);
+    std::size_t rise_left = 0;
+    std::size_t rise_right = 0;
+    for (std::size_t i = 0; i < out.size() / 2u; ++i) {
+        if (rise_left == 0 && out[i * 2u] > 0.06f) rise_left = i;
+        if (rise_right == 0 && out[i * 2u + 1u] > 0.06f) rise_right = i;
+    }
+    expect(rise_left != 0u && rise_right == rise_left + 186u, "the longest FIR at 192 kHz: 186 samples late",
+           static_cast<double>(rise_right) - static_cast<double>(rise_left));
+}
+
+// No device: the clock gives the rate's frames each second whatever the steps' grain (44.1 kHz in 5 ms steps is 220.5
+// frames a step), and a stall starts it over with no burst (P-286).
+void test_pull_clock() {
+    using galaxy::host::PullClock;
+    for (const std::uint32_t rate : {44100u, 48000u, 22050u, 96000u}) {
+        PullClock clock;
+        std::int64_t now = 7'000'000'000;  // any origin
+        clock.start(now, rate);
+        std::uint64_t made = 0u;
+        // 10 minutes of steps of 4 to 6 ms (a wait's grain), in a fixed pattern.
+        const std::int64_t steps[] = {5'000'000, 4'000'000, 6'000'000, 5'300'000, 4'700'000};
+        std::uint32_t most = 0u;
+        for (std::size_t i = 0; now < 7'000'000'000 + 600 * PullClock::kSecondNs; ++i) {
+            now += steps[i % 5u];
+            const std::uint32_t frames = clock.take(now);
+            made += frames;
+            most = std::max(most, frames);
+        }
+        const std::int64_t elapsed = now - 7'000'000'000;
+        const auto due = static_cast<std::uint64_t>(elapsed / PullClock::kSecondNs * rate +
+                                                    elapsed % PullClock::kSecondNs * rate / PullClock::kSecondNs);
+        expect(made == due, "the clock: every frame of 10 minutes, none lost to rounding", static_cast<double>(made) - static_cast<double>(due));
+        expect(most <= rate * 6u / 1000u + 1u, "the clock: a step's frames, no more", most);
+        // A stall of 2 s: nothing owed for it, then the rate again from that moment.
+        now += 2 * PullClock::kSecondNs;
+        expect(clock.take(now) == 0u, "after a stall: no burst", 0.0);
+        std::uint64_t again = 0u;
+        for (int i = 0; i < 200; ++i) {
+            now += 5'000'000;
+            again += clock.take(now);
+        }
+        expect(again == rate, "after a stall: the rate again", static_cast<double>(again));
+    }
+}
+
+// The Windows fill (P-072): two periods from the start; a late wake raises it a period and two quiet minutes lower it
+// again; an under-run raises the floor for good; never past four periods or the buffer.
+void test_fill_policy() {
+    using galaxy::host::FillPolicy;
+    constexpr std::int64_t kMs = 1'000'000;
+    FillPolicy fill;
+    fill.open(480u, 4800u, 48000u);  // 10 ms periods
+    std::int64_t now = 0;
+    fill.started(now);
+    expect(fill.fill() == 960u, "the fill starts at two periods", fill.fill());
+    const auto steady = [&](std::int64_t for_ns) {
+        bool changed = false;
+        for (const std::int64_t end = now + for_ns; now < end;) {
+            now += 10 * kMs;
+            changed = fill.wake(now, 480u) != FillPolicy::Change::None || changed;
+        }
+        return changed;
+    };
+    expect(!steady(600 * 1000 * kMs), "ten steady minutes: no change", fill.fill());
+    now += 16 * kMs;  // a wake more than one and a half periods late
+    expect(fill.wake(now, 480u) == FillPolicy::Change::Raised && fill.periods() == 3u, "a late wake raises a period",
+           fill.periods());
+    (void)steady(100 * 1000 * kMs);
+    expect(fill.periods() == 3u, "kept through 100 quiet seconds", fill.periods());
+    (void)steady(30 * 1000 * kMs);
+    expect(fill.periods() == 2u, "lowered after two quiet minutes", fill.periods());
+    (void)steady(600 * 1000 * kMs);
+    expect(fill.periods() == 2u, "never below two periods", fill.periods());
+    // An under-run at two periods: three is the floor from now on.
+    now += 10 * kMs;
+    expect(fill.wake(now, 0u) == FillPolicy::Change::Raised && fill.periods() == 3u && fill.underruns() == 1u,
+           "an under-run raises and is counted", static_cast<double>(fill.underruns()));
+    (void)steady(900 * 1000 * kMs);
+    expect(fill.periods() == 3u && fill.floor_periods() == 3u, "a level once needed is kept", fill.periods());
+    // A slow render raises above the floor; the quiet takes it back to the floor, no lower.
+    expect(fill.rendered(now, now + 8 * kMs) == FillPolicy::Change::Raised && fill.periods() == 4u,
+           "a render over three quarters of a period raises", fill.periods());
+    now += 10 * kMs;
+    expect(fill.wake(now, 0u) == FillPolicy::Change::None && fill.periods() == 4u, "never past four periods", fill.periods());
+    (void)steady(900 * 1000 * kMs);
+    expect(fill.periods() == 4u, "the floor rose with the under-run at four", fill.periods());
+    // A stream opened again keeps the session's floor; a small buffer caps the frames.
+    fill.open(480u, 1000u, 48000u);
+    expect(fill.periods() == 4u && fill.fill() == 1000u, "reopened: the floor kept, the buffer the most", fill.fill());
+    FillPolicy fresh;
+    fresh.open(480u, 4800u, 48000u);
+    expect(fresh.fill() == 960u && fresh.underruns() == 0u, "a new session starts at two periods", fresh.fill());
+}
+
+// A device's request is made in pieces no larger than the buffer made before it, with no allocation, the same samples
+// as one render of the whole, and the queue read before each piece (P-037, P-071).
+void test_pull_in_pieces() {
+    std::vector<float> whole(10000u * 2u);
+    std::uint32_t made = 0u;
+    const auto render = [&made](float* out, std::uint32_t frames) {
+        for (std::uint32_t i = 0; i < frames; ++i, ++made) {
+            out[i * 2u] = static_cast<float>(made);
+            out[i * 2u + 1u] = -static_cast<float>(made);
+        }
+    };
+    render(whole.data(), 10000u);
+    std::vector<float> scratch(256u * 2u);
+    std::vector<float> got;
+    got.reserve(whole.size());
+    made = 0u;
+    std::uint32_t befores = 0u;
+    const std::uint64_t allocations = g_allocations.load(std::memory_order_relaxed);
+    galaxy::host::pull_in_pieces(
+        10000u, 2u, scratch.data(), 256u, [&befores] { ++befores; }, render,
+        [&got](const float* out, std::size_t samples) { got.insert(got.end(), out, out + samples); });
+    const std::uint64_t during = g_allocations.load(std::memory_order_relaxed) - allocations;
+    expect(during == 0u, "pieces: nothing allocated", static_cast<double>(during));
+    expect(got == whole, "pieces: the samples of one render", static_cast<double>(got.size()));
+    expect(befores == (10000u + 255u) / 256u, "pieces: the queue read before each", befores);
+}
+
 }  // namespace
 
 int main() {
@@ -740,6 +928,11 @@ int main() {
     test_stream_32k_as_before();
     test_movie_fade_steps();
     test_forced_stop();
+    test_pcm_short_loop();
+    test_fir_longest();
+    test_pull_clock();
+    test_fill_policy();
+    test_pull_in_pieces();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);
         return 1;

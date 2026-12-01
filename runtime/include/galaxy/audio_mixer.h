@@ -110,6 +110,8 @@ public:
 private:
     static constexpr std::size_t kMaxSubframe = 512u;  // output samples of one subframe at 192 kHz, rounded up
     static constexpr std::uint32_t kVoiceTaps = 16u;
+    // A voice's FIR reaches at most this many 32 kHz samples back (the filter's five bits; fir_taps above it is cut).
+    static constexpr std::uint32_t kMostFirTaps = 31u;
     // The movie's interpolation (stream_kernel_).
     static constexpr std::uint32_t kStreamTaps = 128u;
     static constexpr double kStreamBeta = 7.0;
@@ -201,6 +203,7 @@ private:
     [[nodiscard]] const std::byte* wave_bytes(const NebulaVoice& voice, std::uint32_t offset,
                                               std::uint32_t size) const;
     [[nodiscard]] std::uint32_t authored_to_output_delay(double authored_samples) const noexcept;
+    void size_fir_scratch();
 
     std::uint32_t rate_;
     double authored_ratio_;  // output samples per 32 kHz sample
@@ -220,6 +223,8 @@ private:
     std::uint32_t ramp_samples_{};
     std::array<std::array<float, kMaxSubframe>, kBusCount> buses_{};
     std::array<float, kMaxSubframe> voice_out_{};
+    // The FIRs' history and samples (run_fir): the longest reach at this rate and a subframe, made with the rate.
+    std::vector<float> fir_scratch_;
     std::vector<float> source_;
     std::vector<VoiceState> voice_states_;
     // The game's four lines, then the rear echo lines: line 2's and line 3's settings, returning to rear left and right.

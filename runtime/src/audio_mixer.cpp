@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace galaxy::audio {
@@ -73,25 +74,36 @@ constexpr float kRearEchoSend = 1.0f / kFold;
 }
 
 // y[n] = sum weights[m] x[n - m], with `history` holding the previous inputs (newest at the back, resized to the
-// weights' reach).
-void run_fir(const std::vector<float>& weights, std::vector<float>& history, float* samples, std::size_t count) {
+// weights' reach). `scratch` (AudioMixer::fir_scratch_, sized at the rate for the longest FIR) holds the history and a
+// piece of the samples; a count past its room is filtered a piece at a time, so nothing is written past it.
+void run_fir(const std::vector<float>& weights, std::vector<float>& history, float* samples, std::size_t count,
+             std::vector<float>& scratch) {
     const std::size_t reach = weights.size();
     if (history.size() != reach) {
         history.assign(reach, 0.0f);
     }
-    // Only [0, reach + count) is read, all of it written first: no fill.
-    std::array<float, 1024> x;
-    std::copy(history.begin(), history.end(), x.begin());
-    std::copy_n(samples, count, x.begin() + static_cast<std::ptrdiff_t>(reach));
-    for (std::size_t n = 0; n < count; ++n) {
-        float sum = 0.0f;
-        const float* now = x.data() + reach + n;
-        for (std::size_t m = 0; m < reach; ++m) {
-            sum += weights[m] * now[-static_cast<std::ptrdiff_t>(m)];
-        }
-        samples[n] = sum;
+    if (scratch.size() <= reach) {
+        std::abort();  // AudioMixer::kMostFirTaps bounds every reach, and the scratch is sized past it
     }
-    std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(count), reach, history.begin());
+    const std::size_t room = scratch.size() - reach;
+    while (count != 0u) {
+        const std::size_t piece = std::min(count, room);
+        // Only [0, reach + piece) is read, all of it written first: no fill.
+        float* const x = scratch.data();
+        std::copy(history.begin(), history.end(), x);
+        std::copy_n(samples, piece, x + reach);
+        for (std::size_t n = 0; n < piece; ++n) {
+            float sum = 0.0f;
+            const float* now = x + reach + n;
+            for (std::size_t m = 0; m < reach; ++m) {
+                sum += weights[m] * now[-static_cast<std::ptrdiff_t>(m)];
+            }
+            samples[n] = sum;
+        }
+        std::copy_n(x + piece, reach, history.begin());
+        samples += piece;
+        count -= piece;
+    }
 }
 
 }  // namespace
@@ -159,11 +171,20 @@ AudioMixer::AudioMixer(std::uint32_t rate)
     panner_send_left_.reset(subframe);
     panner_send_right_.reset(subframe / 2u);
     frame_.reserve(subframe * 2u * 16u);
+    size_fir_scratch();
+}
+
+// The longest FIR's reach at this rate (kMostFirTaps samples back at 32 kHz, delays_to_weights' size) and a subframe.
+void AudioMixer::size_fir_scratch() {
+    const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
+    const auto reach = static_cast<std::size_t>(std::ceil(kMostFirTaps * authored_ratio_)) + 2u;
+    fir_scratch_.assign(reach + subframe, 0.0f);
 }
 
 void AudioMixer::set_rate(std::uint32_t rate) {
     rate_ = std::clamp<std::uint32_t>(rate, 8000u, 192000u);
     authored_ratio_ = static_cast<double>(rate_) / kAuthoredRate;
+    size_fir_scratch();
     const std::size_t subframe = (rate_ + kSubframesPerSecond - 1u) / kSubframesPerSecond;
     fold_left_.reset(subframe);
     fold_right_.reset(subframe);
@@ -530,13 +551,21 @@ void AudioMixer::read_pcm(VoiceState& state, NebulaVoice& voice, float* out, std
     if (voice.starting != 0u) {
         restart();
     }
+    // A loop shorter than the read wraps as often as the read needs (each pass takes at least one sample); one of no
+    // samples (its start at or past its end) has nothing to play: the voice ends there, and the loss report says so.
     bool pending = state.loop_pending;
-    for (std::uint32_t loops = 0;; ++loops) {
+    for (;;) {
         if (pending) {
             state.loop_pending = false;
-            if (voice.loop == 0u || loops >= 8u) {
+            if (voice.loop == 0u) {
                 std::fill_n(out, count, 0.0f);
                 voice.finished = 1u;
+                return;
+            }
+            if (voice.loop_start >= voice.end) {
+                std::fill_n(out, count, 0.0f);
+                voice.finished = 1u;
+                galaxy::loss::note(galaxy::loss::Kind::SoundLoop);
                 return;
             }
             voice.restart = voice.loop_start;
@@ -638,7 +667,8 @@ void AudioMixer::render_oscillator(VoiceState& state, const NebulaVoice& voice, 
 // FIR: taps (filter bits 0-4) over the previous inputs at 32 kHz, fir[k] at taps - k samples back; at the output
 // rate each tap sits at the same time back.
 void AudioMixer::apply_fir(VoiceState& state, const NebulaVoice& voice, float* samples) {
-    const std::uint32_t taps = voice.fir_taps;
+    // The tap count is the filter's five bits: a larger one (a field of eight) reaches no further.
+    const std::uint32_t taps = std::min<std::uint32_t>(voice.fir_taps, kMostFirTaps);
     if (taps == 0u) {
         return;
     }
@@ -657,7 +687,7 @@ void AudioMixer::apply_fir(VoiceState& state, const NebulaVoice& voice, float* s
         state.fir_key_mode = static_cast<std::uint16_t>(taps);
         state.fir_key = key;
     }
-    run_fir(state.fir, state.fir_history, samples, samples_);
+    run_fir(state.fir, state.fir_history, samples, samples_, fir_scratch_);
 }
 
 // IIR: y[n] = c0 x[n] + c1 x[n-1] + c2 y[n-1] + c3 y[n-2] at 32 kHz, carried to the output rate through the analog
@@ -853,11 +883,11 @@ void AudioMixer::effects_begin() {
             at = at + 1u == size ? 0u : at + 1u;
         }
         if ((config.filter & 1u) != 0u) {
-            run_fir(e.fir, e.history_a, delayed, n);
+            run_fir(e.fir, e.history_a, delayed, n, fir_scratch_);
         }
         std::copy_n(delayed, n, e.input.begin());
         if ((config.filter & 2u) != 0u) {
-            run_fir(e.fir, e.history_b, e.input.data(), n);
+            run_fir(e.fir, e.history_b, e.input.data(), n, fir_scratch_);
         }
     }
     // The sends, after every line's feedback is in place (a line may send into another's input). A rear echo line
