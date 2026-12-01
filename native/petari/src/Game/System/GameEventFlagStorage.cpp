@@ -38,8 +38,12 @@ s32 GameEventFlagStorage::serialize(u8* pData, u32 size) const {
     return stream.getPosition();
 }
 
-s32 GameEventFlagStorage::deserialize(const u8* pData, u32 size) {
-    bool isFailed = false;
+ChunkRead GameEventFlagStorage::deserialize(const u8* pData, u32 size) {
+    if (size % sizeof(u16) != 0) {
+        return ChunkRead::Damaged;
+    }
+
+    bool isUnknown = false;
     SaveReader stream(pData, size);
     const s32 num = static_cast< s32 >(size) / static_cast< s32 >(sizeof(u16));
 
@@ -52,11 +56,11 @@ s32 GameEventFlagStorage::deserialize(const u8* pData, u32 size) {
         if (index >= 0) {
             mFlagBitArray->set(index, (data & 0x8000) != 0);
         } else {
-            isFailed = true;
+            isUnknown = true;
         }
     }
 
-    return isFailed;
+    return isUnknown ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 void GameEventFlagStorage::initializeData() {

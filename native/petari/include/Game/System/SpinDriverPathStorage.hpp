@@ -37,6 +37,7 @@ public:
     s32 setup(int zoneId, int spinDriverId, f32* pDrawRange);
     void updateValue(int spinDriverIndex, f32 drawRange);
     s32 serialize(u8* pData, u32 dataSize) const;
+    // The scenario's block read: its size, or 0 when the block does not hold together.
     s32 deserialize(const u8* pData, u32 dataSize);
     s32 calcMaxZoneId() const;
 
@@ -50,7 +51,8 @@ public:
     void resetAllData();
     void updateValue(int scenarioNo, int spinDriverIndex, f32 drawRange);
     s32 serialize(u8* pData, u32 maxBufferSize) const;
-    s32 deserialize(const u8* pData, u32 maxBufferSize);
+    // The galaxy's block read; false when a scenario's block in it does not hold together.
+    bool deserialize(const u8* pData, u32 maxBufferSize);
 
     // Scenario scenarioNo's storage, or nullptr for a number the galaxy's table doesn't have.
     SpinDriverPathStorageScenario* getScenarioStorage(int scenarioNo) {
@@ -69,7 +71,7 @@ public:
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
     virtual s32 serialize(u8* pData, u32 maxBufferSize) const override;
-    virtual s32 deserialize(const u8* pData, u32 maxBufferSize) override;
+    virtual ChunkRead deserialize(const u8* pData, u32 maxBufferSize) override;
     virtual void initializeData() override;
 
     s32 setup(const char* pGalaxyName, int scenarioNo, int zoneId, int spinDriverId, f32* pDrawRange);

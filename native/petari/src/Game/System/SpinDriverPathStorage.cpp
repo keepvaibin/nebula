@@ -219,11 +219,9 @@ s32 SpinDriverPathStorageGalaxy::serialize(u8* pData, u32 maxBufferSize) const {
     return blockSize;
 }
 
-s32 SpinDriverPathStorageGalaxy::deserialize(const u8* pData, u32 maxBufferSize) {
-    const s32 blockSize = MR::loadSaveU16(pData + 2);
-
+bool SpinDriverPathStorageGalaxy::deserialize(const u8* pData, u32 maxBufferSize) {
     if (MR::loadSaveU16(pData + 0) != static_cast< u16 >(MR::getHashCode(mGalaxyName))) {
-        return blockSize;
+        return true;
     }
 
     resetAllData();
@@ -231,9 +229,14 @@ s32 SpinDriverPathStorageGalaxy::deserialize(const u8* pData, u32 maxBufferSize)
 
     s32 size = 0;
     for (s32 idx = 0; idx < savedScenarios; idx++) {
-        size += mScenarioStorage[idx].deserialize(pData + size + cGalaxyHeaderSize, maxBufferSize - size - cGalaxyHeaderSize);
+        const s32 scenarioSize =
+            mScenarioStorage[idx].deserialize(pData + size + cGalaxyHeaderSize, maxBufferSize - size - cGalaxyHeaderSize);
+        if (scenarioSize == 0) {
+            return false;
+        }
+        size += scenarioSize;
     }
-    return blockSize;
+    return true;
 }
 
 SpinDriverPathStorage::SpinDriverPathStorage() {
@@ -287,11 +290,11 @@ s32 SpinDriverPathStorage::serialize(u8* pData, u32 maxBufferSize) const {
     return stream.getPosition();
 }
 
-s32 SpinDriverPathStorage::deserialize(const u8* pData, u32 maxBufferSize) {
+ChunkRead SpinDriverPathStorage::deserialize(const u8* pData, u32 maxBufferSize) {
     bool isMissingGalaxy = false;
 
     if (maxBufferSize == 0) {
-        return -1;
+        return ChunkRead::Damaged;
     }
 
     SaveReader stream(pData, maxBufferSize);
@@ -301,25 +304,25 @@ s32 SpinDriverPathStorage::deserialize(const u8* pData, u32 maxBufferSize) {
         // A block's header and its whole size in what is left of the chunk.
         const u32 remaining = maxBufferSize - stream.getPosition();
         if (remaining < cGalaxyHeaderSize) {
-            return -1;
+            return ChunkRead::Damaged;
         }
 
         const u8* pBlock = stream.getCursor();
         const u32 blockSize = MR::loadSaveU16(pBlock + 2);
         if (blockSize < cGalaxyHeaderSize || blockSize > remaining) {
-            return -1;
+            return ChunkRead::Damaged;
         }
 
         SpinDriverPathStorageGalaxy* pStorage = findFromHashCode(MR::loadSaveU16(pBlock));
-        if (pStorage != nullptr) {
-            pStorage->deserialize(pBlock, blockSize);
-        } else {
+        if (pStorage == nullptr) {
             isMissingGalaxy = true;
+        } else if (!pStorage->deserialize(pBlock, blockSize)) {
+            return ChunkRead::Damaged;
         }
         stream.skip(blockSize);
     }
 
-    return isMissingGalaxy ? 1 : 0;
+    return isMissingGalaxy ? ChunkRead::Unknown : ChunkRead::Ok;
 }
 
 SpinDriverPathStorageGalaxy* SpinDriverPathStorage::findFromGalaxy(const char* pGalaxyName) {

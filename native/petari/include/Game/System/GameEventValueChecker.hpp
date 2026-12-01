@@ -14,8 +14,11 @@ public:
     virtual u32 makeHeaderHashCode() const override;
     virtual u32 getSignature() const override;
     virtual s32 serialize(u8*, u32) const override;
-    virtual s32 deserialize(const u8*, u32) override;
+    virtual ChunkRead deserialize(const u8*, u32) override;
     virtual void initializeData() override;
+
+    // An entry: the name's hash (low 16 bits), then the value, each a u16.
+    static const u32 cEntrySize = 4;
 
     u32 getValue(const char*) const;
     void setValue(const char*, u16);

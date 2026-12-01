@@ -31,7 +31,7 @@ s32 GameDataPlayerStatus::serialize(u8* pBuffer, u32 size) const {
     return stream.getPosition();
 }
 
-s32 GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
+ChunkRead GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
     initializeData();
 
     SaveReader stream(pBuffer, size);
@@ -45,7 +45,7 @@ s32 GameDataPlayerStatus::deserialize(const u8* pBuffer, u32 size) {
 
     mPlayerLeft = ::cStartingPlayerLeft;
 
-    return 0;
+    return ChunkRead::Ok;
 }
 
 void GameDataPlayerStatus::initializeData() {
