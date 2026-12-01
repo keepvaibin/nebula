@@ -88,6 +88,9 @@ namespace MR {
     void moveVolumeStageBGMForNoteFairy(f32 volume, u32 fadeTime);
     SoundHandle* startLastStageBGM();
     bool isPlayingStageBgm();
+    // The stage music's own time played, in steps (its stream's place on the step clock, P-206); -1 when no stream
+    // plays it.
+    s32 getStageBgmPlayedSteps();
     bool isPlayingStageBgmID(SoundID);
     bool isPlayingStageBgmName(const char*);
     bool isStopOrFadeoutStageBgmID(SoundID);

@@ -14,6 +14,7 @@
 #include "galaxy/virtual_keys.h"
 #include "galaxy/path_text.h"
 #include "galaxy/ui/settings_save_model.h"
+#include "galaxy/ui/settings_threads.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/controller_hid.h"
 
@@ -2619,8 +2620,32 @@ std::string mod_title(const galaxy::mods::ModInfo& mod) {
 }
 
 // The pictures a mod's page shows: at most kMenuPictureSide texels a side, a larger one shown by the first of its
-// halved levels that fits. Files over 64 MB, and pictures over 8192 a side, are not read at all.
+// halved levels that fits, else shrunk to it (P-211). Files over 64 MB, and pictures over 8192 a side, are not read at
+// all.
 constexpr unsigned kMenuPictureSide = 1024u;
+
+// RGBA8 pixels shrunk by a whole factor, each texel its block's mean (a block past the edge takes the edge's texels).
+std::vector<std::uint8_t> shrink_picture(const std::vector<std::uint8_t>& from, unsigned width, unsigned height,
+                                         unsigned factor, unsigned to_width, unsigned to_height) {
+    std::vector<std::uint8_t> to(std::size_t{to_width} * to_height * 4u);
+    for (unsigned y = 0u; y < to_height; ++y) {
+        for (unsigned x = 0u; x < to_width; ++x) {
+            unsigned sum[4]{};
+            for (unsigned by = 0u; by < factor; ++by) {
+                const unsigned sy = std::min(y * factor + by, height - 1u);
+                for (unsigned bx = 0u; bx < factor; ++bx) {
+                    const unsigned sx = std::min(x * factor + bx, width - 1u);
+                    const std::size_t texel = (std::size_t{sy} * width + sx) * 4u;
+                    for (unsigned c = 0u; c < 4u; ++c) sum[c] += from[texel + c];
+                }
+            }
+            for (unsigned c = 0u; c < 4u; ++c) {
+                to[(std::size_t{y} * to_width + x) * 4u + c] = static_cast<std::uint8_t>(sum[c] / (factor * factor));
+            }
+        }
+    }
+    return to;
+}
 
 // A PNG in a mod as the menu shows it; null when it can't be read.
 std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesystem::path& file) {
@@ -2652,10 +2677,17 @@ std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesy
         width = std::max(1u, width / 2u);
         height = std::max(1u, height / 2u);
     }
-    if (width > kMenuPictureSide || height > kMenuPictureSide || pixels.levels[level].size() != std::size_t{width} * height * 4u) {
-        return nullptr;
-    }
+    if (pixels.levels[level].size() != std::size_t{width} * height * 4u) return nullptr;
     auto picture = std::make_shared<NativeSettingsPicture>();
+    if (width > kMenuPictureSide || height > kMenuPictureSide) {
+        const unsigned factor = (std::max(width, height) + kMenuPictureSide - 1u) / kMenuPictureSide;
+        picture->width = std::max(1u, width / factor);
+        picture->height = std::max(1u, height / factor);
+        picture->rgba = shrink_picture(pixels.levels[level], width, height, factor, picture->width, picture->height);
+        std::cerr << "[mods] picture " << file.filename().string() << " (" << width << " by " << height << ") shown at "
+                  << picture->width << " by " << picture->height << '\n';
+        return picture;
+    }
     picture->width = width;
     picture->height = height;
     picture->rgba = std::move(pixels.levels[level]);
@@ -5495,10 +5527,13 @@ std::string native_settings_row_text(
 }
 
 enum class VendorOffer : std::uint8_t { None, Ask, License, Downloading, Ready, Failed };
-VendorOffer s_vendor_offer = VendorOffer::None;
+// The question's state: the menu's (under s_native_settings_mutex), read by the render thread's poll with no lock.
+std::atomic<VendorOffer> s_vendor_offer{VendorOffer::None};
 unsigned s_vendor_upscaler = 3u;  // what it is about: 3 DLSS, 4 XeSS
 std::atomic<bool> s_vendor_downloading{false};
 std::atomic<unsigned> s_vendor_percent{0u};
+// The download's end, from the render thread's poll to the menu (take_vendor_install); Running: none waiting.
+std::atomic<host_window::VendorInstall> s_vendor_finished{host_window::VendorInstall::Running};
 bool s_dlss_installed_now = false;
 bool s_xess_installed_now = false;
 std::uint64_t s_vendor_failed_until_ms = 0u;
@@ -5705,26 +5740,39 @@ bool restart_ask_key(std::uintptr_t key, bool was_down) {
     return true;
 }
 
-// Render thread, every frame: follows the download, and takes the license when it arrives.
+// Render thread, every frame: follows the download, publishing its percent and its end. It takes no settings lock: the
+// menu applies the end (take_vendor_install) (P-306).
 void poll_dlss_download() {
-    if (s_vendor_offer == VendorOffer::License && s_license_pages.empty()) {
-        const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
-        std::string text;
-        if (host_window::vendor_license(text) == host_window::VendorLicense::Ready) {
-            s_license_pages = license_pages(text);
-        }
-    }
     if (!s_vendor_downloading.load(std::memory_order_acquire)) {
         return;
     }
-    const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
     unsigned percent = 0u;
     const host_window::VendorInstall install = host_window::poll_vendor_install(percent);
     s_vendor_percent.store(percent, std::memory_order_relaxed);
     if (install == host_window::VendorInstall::Running) {
         return;
     }
+    s_vendor_finished.store(install, std::memory_order_release);
     s_vendor_downloading.store(false, std::memory_order_release);
+}
+
+// Under s_native_settings_mutex: the license once it arrived, in pages.
+void take_vendor_license() {
+    if (s_vendor_offer == VendorOffer::License && s_license_pages.empty()) {
+        std::string text;
+        if (host_window::vendor_license(text) == host_window::VendorLicense::Ready) {
+            s_license_pages = license_pages(text);
+        }
+    }
+}
+
+// Under s_native_settings_mutex: the download's end, applied (the setting and its save, the question's next state).
+void take_vendor_install() {
+    const host_window::VendorInstall install =
+        s_vendor_finished.exchange(host_window::VendorInstall::Running, std::memory_order_acq_rel);
+    if (install == host_window::VendorInstall::Running) {
+        return;
+    }
     if (install == host_window::VendorInstall::Canceled) {
         vendor_revert_draft();
         s_vendor_offer = VendorOffer::None;
@@ -6005,8 +6053,12 @@ float upscaler_render_fraction(const RenderConfig& render, unsigned output_width
     return render::upscaler_render_fraction(render, output_width, output_height);
 }
 
-// Exit paths: waits for a queued or running save (at most 5 s), then writes what is still unsaved here.
-void save_native_settings_now() { s_settings_save.save_now(); }
+// Exit paths: the save asked of the model's thread and waited for, at most 5 s; nothing is written beside it (P-306).
+void save_native_settings_now() {
+    if (s_settings_save.save_now(std::chrono::seconds(5)) == ui::SettingsSaveModel::SaveNow::Late) {
+        std::cerr << "[settings] the settings' save still runs after 5 s: it ends on its own thread\n";
+    }
+}
 
 namespace {
 // Nebula Settings can save config.ini while the game runs. The game takes the file's settings as the menu's
@@ -6127,10 +6179,16 @@ NativeSettingsView build_native_settings_view() {
     view.open = s_native_settings_visible.load(std::memory_order_relaxed);
     const unsigned tab = s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount;
     view.page = shown_position(tab);
+    // A download that ended is applied whether or not the menu shows (its setting and its save).
+    if (s_vendor_finished.load(std::memory_order_acquire) != VendorInstall::Running) {
+        const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+        take_vendor_install();
+    }
     if (!view.open) {
         return view;
     }
     const std::lock_guard<std::recursive_mutex> settings_lock(s_native_settings_mutex);
+    take_vendor_license();
     expire_display_confirmation();
     expire_controls_capture();
     if (tab == kControlsTab) {
@@ -6543,17 +6601,58 @@ void route_dropped_files(std::vector<std::filesystem::path> files) {
         set_native_settings_visible(true);
     }
     if (!miis.empty()) {
-        std::thread([miis = std::move(miis)] {
-            std::string message;
-            (void)galaxy::host::import_mii_files(miis, &message);
-            std::cerr << "[settings] mii import (dropped): " << message << '\n';
-            {
-                const std::lock_guard<std::mutex> lock(s_mii_mutex);
-                s_mii_status = message;
-            }
-            s_mii_count.store(-1, std::memory_order_release);
-        }).detach();
+        // On the dropped files' worker already (native_settings_files_dropped).
+        std::string message;
+        (void)galaxy::host::import_mii_files(miis, &message);
+        std::cerr << "[settings] mii import (dropped): " << message << '\n';
+        {
+            const std::lock_guard<std::mutex> lock(s_mii_mutex);
+            s_mii_status = message;
+        }
+        s_mii_count.store(-1, std::memory_order_release);
     }
+}
+
+// The dropped files' worker: each drop sorted and its Miis imported, one after another, off the window's thread. Owned,
+// and joined as the game ends (finish_settings_threads), the drops not begun then left (P-306).
+std::mutex s_drop_mutex;
+std::condition_variable s_drop_wake;
+std::vector<std::vector<std::filesystem::path>> s_drops;  // under s_drop_mutex, oldest first
+bool s_drop_stop = false;                                 // under s_drop_mutex
+std::thread s_drop_worker;                                // under s_drop_mutex
+
+void drop_worker_loop() {
+    galaxy::host::name_current_thread(L"Nebula Dropped Files");
+    for (;;) {
+        std::vector<std::filesystem::path> files;
+        {
+            std::unique_lock<std::mutex> lock(s_drop_mutex);
+            s_drop_wake.wait(lock, [] { return s_drop_stop || !s_drops.empty(); });
+            if (s_drop_stop) return;
+            files = std::move(s_drops.front());
+            s_drops.erase(s_drops.begin());
+        }
+        // A drop that could not be sorted or imported is left; the worker goes on.
+        try {
+            route_dropped_files(std::move(files));
+        } catch (const std::exception& failure) {
+            std::cerr << "[settings] dropped files: " << failure.what() << '\n';
+        } catch (...) {
+            std::cerr << "[settings] dropped files: not imported\n";
+        }
+    }
+}
+
+void stop_drop_worker() noexcept {
+    std::thread worker;
+    {
+        const std::lock_guard<std::mutex> lock(s_drop_mutex);
+        s_drop_stop = true;
+        s_drops.clear();
+        worker = std::move(s_drop_worker);
+    }
+    s_drop_wake.notify_all();
+    if (worker.joinable()) worker.join();
 }
 
 }  // namespace
@@ -6563,14 +6662,17 @@ void route_dropped_files(std::vector<std::filesystem::path> files) {
 // A nebula:// link (the system's Open with a link, --import) opens the MODS page: importing by link waits on
 // net.internet. Sorted off the caller's thread (the window's): a save is told from a mod or a Mii file by reading it.
 void native_settings_files_dropped(std::vector<std::filesystem::path> files) {
-    std::thread([files = std::move(files)]() mutable {
-        // An exception out of this thread ends the process: a drop that could not be sorted is left.
-        try {
-            route_dropped_files(std::move(files));
-        } catch (const std::exception& failure) {
-            std::cerr << "[settings] dropped files: " << failure.what() << '\n';
+    try {
+        {
+            const std::lock_guard<std::mutex> lock(s_drop_mutex);
+            if (s_drop_stop) return;
+            if (!s_drop_worker.joinable()) s_drop_worker = std::thread(drop_worker_loop);
+            s_drops.push_back(std::move(files));
         }
-    }).detach();
+        s_drop_wake.notify_all();
+    } catch (const std::exception& failure) {
+        std::cerr << "[settings] dropped files: " << failure.what() << '\n';
+    }
 }
 
 namespace {
@@ -6759,3 +6861,30 @@ std::int32_t take_pointer_wheel() noexcept {
 }
 
 }  // namespace galaxy::render
+
+void galaxy::ui::finish_settings_threads(unsigned save_wait_ms) noexcept {
+    galaxy::render::finish_settings_save(save_wait_ms);
+    galaxy::render::finish_drop_worker();
+    benchmark_menu::finish();
+}
+
+namespace galaxy::render {
+
+// The settings' save at the end: asked of the model's thread and waited for; its thread then joined. A drive that
+// stopped answering does not hold the end: the write ends on its thread or with the process.
+void finish_settings_save(unsigned save_wait_ms) noexcept {
+    try {
+        if (s_settings_save.save_now(std::chrono::milliseconds(save_wait_ms)) == ui::SettingsSaveModel::SaveNow::Late) {
+            std::cerr << "[settings] the settings' save still runs at the end: its thread is left to it\n";
+        } else {
+            s_settings_save.stop();
+        }
+    } catch (...) {
+    }
+}
+
+void finish_drop_worker() noexcept {
+    stop_drop_worker();
+}
+
+}  // namespace galaxy::render}

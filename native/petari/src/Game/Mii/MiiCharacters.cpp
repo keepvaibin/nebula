@@ -198,8 +198,7 @@ namespace Mii {
                m.glass_y <= MaxGlassY &&
                m.mole_type <= MaxMoleType && m.mole_scale <= MaxMoleScale && m.mole_x <= MaxMoleX && m.mole_y <= MaxMoleY &&
                m.name[0] != 0 && m.height <= MaxHeight && m.build <= MaxBuild && m.sex <= 1 &&
-               validBirthday(m.birth_month, m.birth_day) && m.favorite_color < FavoriteColorCount &&
-               !(isSpecialId(idOf(m)) && m.local_only == 0);
+               validBirthday(m.birth_month, m.birth_day) && m.favorite_color < FavoriteColorCount;
     }
 
     void copyName(const Character& rMii, char16_t* pOut) {
@@ -218,9 +217,10 @@ namespace Mii {
     }
 }  // namespace Mii
 
+// The game's check of a Mii the host's library takes in, once at its import: its parts. The library gives every Mii
+// an identity of its own (a create ID unique in it, the key saves carry), so the ID is not the game's to refuse.
 NEBULA_GAME_API uint32_t nebula_game_mii_valid(const NebulaMii* pMii) {
-    const Mii::Id& rId = Mii::idOf(*pMii);
-    return Mii::isValidId(rId) && !Mii::isTemporaryId(rId) && Mii::isValid(*pMii) ? 1 : 0;
+    return Mii::isValid(*pMii) ? 1 : 0;
 }
 
 NEBULA_GAME_API void nebula_game_mii_changed(void) {

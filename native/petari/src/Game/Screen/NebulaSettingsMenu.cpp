@@ -1,5 +1,6 @@
 #include "Game/Util/TextString.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/ScreenCounts.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/GameSystemFunction.hpp"
@@ -320,8 +321,9 @@ namespace {
     // dimming zone or the eye's adaptation hide the star early.
     const f32 cHdrBlackShade = 0.7f;
     const s32 cHdrSteps = 3;
-    // The ABOUT window's pictures: at most this many texels a side (the host fits them so).
-    const u32 cModPictureSide = 1024;
+    // The ABOUT window's pictures: the largest side every renderer takes (Vulkan's least maxImageDimension2D; Direct3D
+    // and Metal take more). A larger picture is shown scaled down to it, and the log says so (P-211).
+    const u32 cModPictureSideMost = 4096;
     // The benchmark's two questions: a wider window than the others, as tall as their text.
     const f32 cLongQuestionWidth = 580.0f;
     // The benchmark's results window: its title and the page's number over the page's table and, on the summary, the
@@ -1362,10 +1364,12 @@ private:
     s32 mJoyConBits;     // the Pair Joy-Con screen's status_number this frame (NEBULA_JOYCON_*)
     f32 mQuestionInk;    // the question text's height from its first capitals' tops to its last baseline
     // The ABOUT window's picture (a mod's icon or one of its pictures): its pane, made when first shown, and the game's
-    // copy of the host's pixels in a texture record of its own (cModPictureSide a side at most, taken once).
+    // copy of the host's pixels in a texture record of its own (made at the picture's size, larger when a larger
+    // picture comes; cModPictureSideMost a side at most).
     Picture* mModPicture;
     Ui::TexMap mModPictureMap;
     u8* mModPictureRecord;
+    u32 mModPictureRoom;  // mModPictureRecord's bytes
     const u8* mModPictureFrom;  // the host's pixels last copied (the same pointer: the same picture)
     u32 mModPictureWidth;
     u32 mModPictureHeight;
@@ -1552,7 +1556,7 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     : LayoutActor("NebulaSettingsMenu", true), mBuilt(false), mRoot(nullptr), mDim(nullptr), mMenu(nullptr), mPage(nullptr), mShadow(nullptr),
       mPanel(nullptr), mTitle(nullptr), mList(nullptr), mHighlight(nullptr), mTrack(nullptr), mThumb(nullptr), mStatus(nullptr),
       mStatusWidth(0.0f), mStatusRoom(-1.0f), mQuestion(nullptr), mQuestionDim(nullptr), mQuestionShadow(nullptr), mQuestionPanel(nullptr),
-      mQuestionText(nullptr), mProgressTrack(nullptr), mProgressFill(nullptr), mChoiceCount(0), mJoyCon(nullptr), mJoyConPaired(false), mJoyConBits(0), mQuestionInk(0.0f), mModPicture(nullptr), mModPictureRecord(nullptr), mModPictureFrom(nullptr), mModPictureWidth(0), mModPictureHeight(0), mModPictureReady(false), mModPictureNew(false), mOpen(0.0f), mClosing(false), mFading(false), mQuestionShown(-1), mHome(false), mHomeView(-1),
+      mQuestionText(nullptr), mProgressTrack(nullptr), mProgressFill(nullptr), mChoiceCount(0), mJoyCon(nullptr), mJoyConPaired(false), mJoyConBits(0), mQuestionInk(0.0f), mModPicture(nullptr), mModPictureRecord(nullptr), mModPictureRoom(0), mModPictureFrom(nullptr), mModPictureWidth(0), mModPictureHeight(0), mModPictureReady(false), mModPictureNew(false), mOpen(0.0f), mClosing(false), mFading(false), mQuestionShown(-1), mHome(false), mHomeView(-1),
       mFocusButton(nullptr), mFrame(0), mScroll(0.0f),
       mScrollTarget(0.0f), mHighlightY(0.0f), mPointerMode(false), mPointerX(0.0f), mPointerY(0.0f), mPointerRow(-1), mHoverRow(-1),
       mHoverTab(-1), mPressing(false), mPressRow(-1), mPressArrow(0), mPressSlider(false), mPressX(0.0f), mPressY(0.0f), mPressScroll(0.0f), mScrollDrag(false), mSwipeFrames(0), mDraggedAt(-1), mHoverArrow(0),
@@ -4965,21 +4969,41 @@ void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
     mModPictureWidth = width;
     mModPictureHeight = height;
     mModPictureReady = false;
-    if (pFrom == nullptr || width == 0 || height == 0 || width > cModPictureSide || height > cModPictureSide) {
+    if (pFrom == nullptr || width == 0 || height == 0) {
         return;
     }
-    const u32 room = NEBULA_TEXTURE_HEADER + cModPictureSide * cModPictureSide * 4;
-    if (mModPictureRecord == nullptr) {
+    // Past the largest side every renderer takes: shrunk by a whole factor to fit, each texel its block's mean.
+    const u32 factor = ScreenCounts::shrinkFactor(width, height, cModPictureSideMost);
+    const u32 w = ScreenCounts::shrunkSide(width, factor);
+    const u32 h = ScreenCounts::shrunkSide(height, factor);
+    if (factor > 1) {
+        nebula_log("NebulaSettingsMenu: a picture of %u by %u is shown at %u by %u (the largest side every renderer takes is %u)\n",
+                   width, height, w, h, cModPictureSideMost);
+    }
+    const u32 room = NEBULA_TEXTURE_HEADER + w * h * 4;
+    if (mModPictureRecord == nullptr || room > mModPictureRoom) {
+        if (mModPictureRecord != nullptr) {
+            RenderTexture::forget(reinterpret_cast< uintptr_t >(mModPictureRecord),
+                                  reinterpret_cast< uintptr_t >(mModPictureRecord) + mModPictureRoom);
+            NebulaArena::free(mModPictureRecord, NebulaArena::root());
+        }
         mModPictureRecord = static_cast< u8* >(NebulaArena::alloc(room, 16, NebulaArena::root()));
+        mModPictureRoom = mModPictureRecord != nullptr ? room : 0;
         if (mModPictureRecord == nullptr) {
+            nebula_log("NebulaSettingsMenu: no memory for a picture of %u by %u\n", w, h);
             return;
         }
     }
-    nebula_texture_init(mModPictureRecord, width, height, 1, NEBULA_TEXTURE_RGBA8, 0);
-    memcpy(mModPictureRecord + NEBULA_TEXTURE_HEADER, pFrom, static_cast< size_t >(width) * height * 4);
+    nebula_texture_init(mModPictureRecord, w, h, 1, NEBULA_TEXTURE_RGBA8, 0);
+    u8* const pTo = mModPictureRecord + NEBULA_TEXTURE_HEADER;
+    if (factor == 1) {
+        memcpy(pTo, pFrom, static_cast< size_t >(width) * height * 4);
+    } else {
+        ScreenCounts::shrinkPicture(pFrom, width, height, factor, pTo);
+    }
     RenderTexture::rewritten(mModPictureRecord, room);
     mModPictureMap.SetImage(mModPictureRecord);
-    mModPictureMap.SetSize(static_cast< u16 >(width), static_cast< u16 >(height));
+    mModPictureMap.SetSize(static_cast< u16 >(w), static_cast< u16 >(h));
     mModPictureMap.SetTexelFormat(Ui::TexMap::TEXEL_RGBA8);
     mModPictureMap.SetWrapMode(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
     mModPictureMap.SetMipMap(false);

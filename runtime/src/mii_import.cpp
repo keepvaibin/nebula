@@ -114,7 +114,7 @@ bool has_id(const MiiFields& mii) {
     return std::any_of(mii.create_id.begin(), mii.create_id.end(), [](std::uint8_t b) { return b != 0u; });
 }
 
-// A create ID a console keeps (not temporary), read from an imported record.
+// A create ID a console keeps (not none, not temporary), read from an imported record; else the library gives one.
 bool stored_id(const MiiRecord& record) {
     const auto id = std::span<const std::byte>(record).subspan(0x18, 8);
     return std::any_of(id.begin(), id.end(), [](std::byte b) { return b != std::byte{0}; }) &&
@@ -362,11 +362,12 @@ MiiMergeResult merge_miis(MiiCollection& library, std::span<const MiiRecord> mii
     std::uint32_t next_time = static_cast<std::uint32_t>(
         ((std::chrono::duration_cast<std::chrono::seconds>(now).count() - 1136073600) / 4) & 0x1FFFFFFF);
     for (MiiRecord record : miis) {
-        if (!stored_id(record) || (prepare && !prepare(record))) {
+        if (prepare && !prepare(record)) {
             ++result.invalid;
             continue;
         }
-        const bool placeholder = mii_placeholder_id(record);
+        // No create ID a console keeps (none, temporary, or a tool's placeholder): one of the library's own (P-268).
+        const bool placeholder = !stored_id(record) || mii_placeholder_id(record);
         MiiFields mii = decode_wii_mii(record);
         std::size_t id_at = held.size();
         bool duplicate = false;
@@ -386,8 +387,8 @@ MiiMergeResult merge_miis(MiiCollection& library, std::span<const MiiRecord> mii
             continue;
         }
         if (placeholder || id_at != held.size()) {
-            // A create ID of its own: its type bits kept (special or not), unique in the library.
-            const std::uint32_t type = static_cast<std::uint32_t>(mii.create_id[0] & 0xE0u) << 24u;
+            // A create ID of its own: its special bit kept, never temporary, unique in the library.
+            const std::uint32_t type = static_cast<std::uint32_t>(mii.create_id[0] & 0xC0u) << 24u;
             for (;;) {
                 set_create_id(mii, (type != 0u ? type : 0x80000000u) | (next_time++ & 0x1FFFFFFFu));
                 const bool taken = std::any_of(held.begin(), held.end(),

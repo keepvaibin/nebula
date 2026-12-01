@@ -63,6 +63,37 @@ namespace {
         expect(clock.samples() == 10 * 32000, "a loop's place goes on past its end");
     }
 
+    // The stream's own time in steps (P-206): a step at pitch 1 is one; at pitch 2 two; a pause holds it.
+    void playedSteps() {
+        StreamClock clock;
+        clock.start(32000, true, 32000);
+        for (u32 i = 0; i < 90; i++) {
+            clock.step(1.0f);
+        }
+        expect(clock.playedSteps() == 90, "90 steps at pitch 1 are 90 of the music's");
+        clock.start(22050, true, 22050);
+        for (u32 i = 0; i < 1000; i++) {
+            clock.step(1.0f);
+        }
+        expect(clock.playedSteps() == 1000, "at 22050 Hz too, exactly");
+        clock.start(48000, true, 48000);
+        for (u32 i = 0; i < 30; i++) {
+            clock.step(2.0f);
+        }
+        expect(clock.playedSteps() == 60, "pitch 2: two of the music's steps a step");
+        clock.start(32000, true, 32000);
+        for (u32 i = 0; i < 10; i++) {
+            clock.step(1.0f);
+        }
+        clock.stop(3);
+        clock.step(1.0f);
+        expect(clock.playedSteps() == 10, "a stopping stream's time stays");
+        StreamClock none;
+        none.start(0, true, 0);
+        none.step(1.0f);
+        expect(none.playedSteps() == 0, "no rate: no time");
+    }
+
     void stops() {
         // The stop the audio thread gives a stream (directRelease 10 on an envelope of rate 1): the envelope moves 1.5 a
         // tick, so 7 ticks (10 / 1.5 rounded up), which at 400 ticks and 60 steps a second is 2 steps.
@@ -95,6 +126,7 @@ namespace {
 
 int main() {
     endsBySteps();
+    playedSteps();
     stops();
     if (sFailures != 0) {
         printf("%d failed\n", sFailures);

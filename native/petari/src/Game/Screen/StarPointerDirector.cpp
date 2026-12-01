@@ -247,8 +247,8 @@ namespace StarPointerFunction {
         return 2;
     }
 
-    const Vec2f& getNextPastPosition(s32 channel, s32 index) {
-        return getStarPointerDirector()->getStarPointerController(channel)->mNextPastPosition[index];
+    const Vec2f& getNextPastPosition(s32 channel) {
+        return getStarPointerDirector()->getStarPointerController(channel)->mNextPastPosition;
     }
 
     s32 getNextPastPointNum(s32 channel) {

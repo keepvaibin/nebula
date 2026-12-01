@@ -27,13 +27,25 @@ void check(bool value, const char* message) { if (!value) throw std::runtime_err
 std::atomic<int> looks{0};
 std::atomic<bool> writing{false}, looked_while_writing{false}, looked_on_caller{false};
 std::thread::id caller;
-galaxy::ui::SettingsSaveModel* g_watched = nullptr;  // held for the process: its thread is never joined
+galaxy::ui::SettingsSaveModel* g_watched = nullptr;
 bool slow_writer() {
     writing = true;
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
     writing = false;
     return true;
 }
+// Two writes at once: the save-now beside the model's thread (P-306).
+std::atomic<int> inside{0};
+std::atomic<bool> overlapped{false};
+std::atomic<int> counted{0};
+bool counted_writer() {
+    if (inside.fetch_add(1) != 0) overlapped = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    inside.fetch_sub(1);
+    ++counted;
+    return true;
+}
+bool quiet_writer() { return true; }
 void look() {
     if (writing) looked_while_writing = true;
     if (std::this_thread::get_id() == caller) looked_on_caller = true;
@@ -58,12 +70,36 @@ int main() {
         model.dirty = true; throws = true;
         check(!model.write() && model.dirty && failures == 2 && writes == 8, "writer exception retains dirty state and attempts other writer");
         throws = false;
-        model.save_now();
-        check(!model.dirty && !model.pending(), "save-now flushes unqueued changes");
+        check(model.save_now() == galaxy::ui::SettingsSaveModel::SaveNow::Saved && !model.dirty && !model.pending(),
+              "save-now flushes unqueued changes");
+
+        // Every write on the model's one thread: save-now asks it and waits, at most its limit, never writing beside it.
+        {
+            galaxy::ui::SettingsSaveModel one(counted_writer, quiet_writer, failed);
+            one.dirty = true;
+            check(one.queue(), "a save is queued");
+            check(wait_for([] { return inside.load() == 1; }), "the queued save writes");
+            one.dirty = true;
+            check(one.save_now(std::chrono::seconds(30)) == galaxy::ui::SettingsSaveModel::SaveNow::Saved,
+                  "save-now waits for the save it asks of the model's thread");
+            check(!overlapped && counted == 2 && !one.dirty, "two saves, never at once");
+            one.dirty = true;
+            check(one.queue(), "a save is queued again");
+            check(wait_for([] { return inside.load() == 1; }), "it writes");
+            one.dirty = true;
+            check(one.save_now(std::chrono::milliseconds(1)) == galaxy::ui::SettingsSaveModel::SaveNow::Late,
+                  "save-now past its limit says so");
+            check(!overlapped, "a late save-now writes nothing beside the model's thread");
+            one.stop();
+            check(!one.pending() && counted == 4 && !one.dirty && !overlapped,
+                  "stop ends the thread after the save asked of it, joined");
+            one.dirty = true;
+            check(one.save_now() == galaxy::ui::SettingsSaveModel::SaveNow::Saved && counted == 5 && !overlapped,
+                  "once stopped, save-now writes on its caller");
+        }
 
         // The watch looks on the model's thread, again and again, and never while a save is written: the caller (the
         // render thread in the game) only starts it.
-        // Lives as long as the process, as the game's does: its thread is never joined.
         g_watched = new galaxy::ui::SettingsSaveModel(slow_writer, render_writer, failed);
         galaxy::ui::SettingsSaveModel& watched = *g_watched;
         caller = std::this_thread::get_id();
@@ -78,6 +114,8 @@ int main() {
         const int before = looks;
         check(wait_for([&] { return looks > before; }), "the watch goes on after saves");
         check(!looked_while_writing, "the watch never looks during a save");
+        watched.stop();
+        check(!watched.pending(), "the watching thread stops and is joined");
         std::cout << "settings save model: passed\n";
         return 0;
     } catch (const std::exception& error) {

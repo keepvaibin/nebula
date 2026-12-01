@@ -1,4 +1,5 @@
 #include "Game/Demo/DemoPadRumbler.hpp"
+#include "Game/Screen/MovieCue.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 
@@ -20,10 +21,10 @@ DemoPadRumbler::DemoPadRumbler(const char* pName) : mNumPadRumbleEntries(), mPad
     }
 }
 
-void DemoPadRumbler::update(s32 frame) {
+void DemoPadRumbler::update(s32 from, s32 to) {
     for (int i = 0; i < mNumPadRumbleEntries; i++) {
         PadRumbleInfo* rumble = &mPadRumbleEntries[i];
-        if (rumble->mStartFrame == frame) {
+        if (MovieCueFrames::passes(from, to, rumble->mStartFrame)) {
             MR::tryRumblePad(this, rumble->mName, PLAYER_1);
         }
     }

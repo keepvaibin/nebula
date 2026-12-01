@@ -6,7 +6,8 @@ class WipeLayoutBase;
 
 class WipeHolderBase : public NameObj {
 public:
-    WipeHolderBase(u32, const char*);
+    // `num`: the wipes it has room for at first; the room grows with the wipes added (P-208).
+    WipeHolderBase(u32 num, const char*);
 
     virtual void setCurrent(const char*);
     virtual void wipe(const char*, s32);
@@ -29,4 +30,5 @@ private:
     WipeLayoutBase* mCurrentWipeLayout;
     WipeLayoutBase** mWipeLayoutArray;
     u32 mWipeLayoutCount;
+    u32 mWipeLayoutRoom;
 };

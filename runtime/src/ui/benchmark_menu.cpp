@@ -12,14 +12,20 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace galaxy::ui::benchmark_menu {
@@ -47,10 +53,28 @@ struct State {
     Sending sending = Sending::Idle;
     SendOutcome failure = SendOutcome::NotMade;
     std::string failure_detail;
+    // The reader's last request (its number): a reading handed over for an older one is dropped.
+    std::uint64_t asked = 0u;
 };
 
 std::mutex s_mutex;
 State s_state;
+
+// What the reader reads: the kept results, and for the window the run shown (`file`: a result's file, or a results
+// folder for its newest; else the newest).
+struct Request {
+    bool open = false;
+    std::filesystem::path file;
+    std::uint64_t number = 0u;
+};
+
+// The reader: one owned thread reads the results' files (by their size) and draws the window's pages and graph off the
+// menu's thread; the latest request waits, an older one not begun is replaced (P-306).
+std::mutex s_read_mutex;
+std::condition_variable s_read_wake;
+std::optional<Request> s_read_request;  // under s_read_mutex
+bool s_read_stop = false;               // under s_read_mutex
+std::thread s_reader;                   // under s_read_mutex
 std::atomic<void (*)(const std::filesystem::path&)> s_send{nullptr};
 std::atomic<void (*)(const std::filesystem::path&)> s_show{nullptr};
 std::atomic<bool (*)()> s_start{nullptr};
@@ -71,19 +95,20 @@ std::filesystem::path sent_marker(const std::filesystem::path& result) {
 constexpr std::size_t kMostResultBytes = std::size_t{1} << 20;
 constexpr std::size_t kMostFrameBytes = std::size_t{16} << 20;
 
-// A file's bytes; empty when it does not read or is larger than `most`.
+// A file's bytes, read at its size; empty when it does not read or is larger than `most`.
 std::string file_text(const std::filesystem::path& file, std::size_t most) {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    if (error || size > most) return {};
     std::ifstream in(file, std::ios::binary);
     if (!in) return {};
-    std::string text(most + 1u, '\0');
+    std::string text(static_cast<std::size_t>(size), '\0');
     in.read(text.data(), static_cast<std::streamsize>(text.size()));
-    const auto read = static_cast<std::size_t>(in.gcount());
-    if (read > most) return {};
-    text.resize(read);
+    text.resize(static_cast<std::size_t>(in.gcount()));
     return text;
 }
 
-// Holds s_mutex.
+// The reader's: `state` is its own until handed over.
 void read_results(State& state) {
     state.files.clear();
     state.runs.clear();
@@ -128,16 +153,107 @@ void draw_graph(State& state) {
     state.graph.stage_starts = std::move(drawn.stage_starts);
 }
 
-// Holds s_mutex.
-bool open_window(State& state, std::size_t shown) {
-    if (shown >= state.runs.size()) return false;
+// The reader's work for one request: the results read, the window's pages and graph drawn; handed over under s_mutex
+// when no newer request came.
+void read_request(const Request& request) {
+    State read;
+    read_results(read);
+    bool shown_found = false;
+    if (request.open) {
+        std::size_t shown = 0u;
+        std::error_code error;
+        shown_found = !read.runs.empty();
+        if (!request.file.empty() && !std::filesystem::is_directory(request.file, error)) {
+            const auto at = std::find_if(read.files.begin(), read.files.end(), [&](const std::filesystem::path& file) {
+                std::error_code same;
+                return std::filesystem::equivalent(file, request.file, same);
+            });
+            shown_found = at != read.files.end();
+            shown = static_cast<std::size_t>(at - read.files.begin());
+        }
+        if (shown_found) {
+            read.shown = shown;
+            read.pages = benchmark_pages(read.runs, shown, benchmark_local_time);
+            draw_graph(read);
+            shown_found = !read.pages.empty();
+        }
+    }
+    const std::lock_guard<std::mutex> lock(s_mutex);
+    State& state = s_state;
+    if (state.asked != request.number) return;
+    state.files = std::move(read.files);
+    state.runs = std::move(read.runs);
+    state.newest_text = std::move(read.newest_text);
+    state.newest_sent = read.newest_sent;
+    // The window, unless it was closed meanwhile.
+    if (!request.open || !state.window) return;
+    if (!shown_found) {
+        state.window = false;
+        std::cerr << "[settings] the benchmark's result could not be read\n";
+        return;
+    }
+    state.shown = read.shown;
+    state.page = 0u;
+    state.pages = std::move(read.pages);
+    state.graph_picture = std::move(read.graph_picture);
+    state.graph = std::move(read.graph);
+}
+
+void reader_loop() {
+    for (;;) {
+        Request request;
+        {
+            std::unique_lock<std::mutex> lock(s_read_mutex);
+            s_read_wake.wait(lock, [] { return s_read_stop || s_read_request.has_value(); });
+            if (s_read_stop) return;
+            request = std::move(*s_read_request);
+            s_read_request.reset();
+        }
+        try {
+            read_request(request);
+        } catch (const std::exception& failure) {
+            std::cerr << "[settings] the benchmark's results could not be read: " << failure.what() << '\n';
+        } catch (...) {
+            std::cerr << "[settings] the benchmark's results could not be read\n";
+        }
+    }
+}
+
+// Holds s_mutex. A reading asked of the reader (started at the first); false when it could not be started.
+bool ask_read(State& state, bool open, std::filesystem::path file) {
+    Request request;
+    request.open = open;
+    request.file = std::move(file);
+    request.number = ++state.asked;
+    try {
+        {
+            const std::lock_guard<std::mutex> lock(s_read_mutex);
+            if (s_read_stop) return false;
+            if (!s_reader.joinable()) s_reader = std::thread(reader_loop);
+            s_read_request = std::move(request);
+        }
+        s_read_wake.notify_all();
+    } catch (const std::exception& failure) {
+        std::cerr << "[settings] the benchmark's results are not read: " << failure.what() << '\n';
+        return false;
+    }
+    return true;
+}
+
+// Holds s_mutex. The results window opens on the run of `file` (none: the newest) once the reader has read it; until
+// then it is up with no page (fill shows nothing, its keys wait or close it).
+bool open_window(State& state, std::filesystem::path file) {
     state.ask = Ask::None;
     state.window = true;
-    state.shown = shown;
     state.page = 0u;
-    state.pages = benchmark_pages(state.runs, shown, benchmark_local_time);
-    draw_graph(state);
-    return !state.pages.empty();
+    state.pages.clear();
+    state.graph_picture.reset();
+    state.graph = {};
+    if (!ask_read(state, true, std::move(file))) {
+        state.window = false;
+        return false;
+    }
+    return true;
 }
 
 // Whether the newest result may be sent: the build sends reports, the run completed or failed (one the player stopped
@@ -187,7 +303,7 @@ void report_sent(SendOutcome outcome, std::string_view detail) noexcept {
 
 void refresh() {
     const std::lock_guard<std::mutex> lock(s_mutex);
-    if (!s_state.window) read_results(s_state);
+    if (!s_state.window) (void)ask_read(s_state, false, {});
 }
 
 BenchmarkView rows(const render::RenderConfig& draft, std::string_view adapter,
@@ -207,7 +323,7 @@ BenchmarkView rows(const render::RenderConfig& draft, std::string_view adapter,
     view.last_outcome = benchmark_outcome(last);
     view.view = [] {
         const std::lock_guard<std::mutex> inner(s_mutex);
-        (void)open_window(s_state, 0u);
+        (void)open_window(s_state, {});
     };
 
     render::RenderConfig recommended = draft;
@@ -249,18 +365,7 @@ BenchmarkView rows(const render::RenderConfig& draft, std::string_view adapter,
 
 bool open_results(const std::filesystem::path& result) {
     const std::lock_guard<std::mutex> lock(s_mutex);
-    read_results(s_state);
-    std::size_t shown = 0u;
-    std::error_code error;
-    if (!std::filesystem::is_directory(result, error)) {
-        const auto at = std::find_if(s_state.files.begin(), s_state.files.end(), [&](const std::filesystem::path& file) {
-            std::error_code same;
-            return std::filesystem::equivalent(file, result, same);
-        });
-        if (at == s_state.files.end()) return false;
-        shown = static_cast<std::size_t>(at - s_state.files.begin());
-    }
-    return open_window(s_state, shown);
+    return open_window(s_state, result);
 }
 
 bool up() noexcept {
@@ -416,6 +521,18 @@ void close() noexcept {
         s_state.graph = {};
     } catch (...) {
     }
+}
+
+void finish() noexcept {
+    std::thread reader;
+    {
+        const std::lock_guard<std::mutex> lock(s_read_mutex);
+        s_read_stop = true;
+        s_read_request.reset();
+        reader = std::move(s_reader);
+    }
+    s_read_wake.notify_all();
+    if (reader.joinable()) reader.join();
 }
 
 }  // namespace galaxy::ui::benchmark_menu

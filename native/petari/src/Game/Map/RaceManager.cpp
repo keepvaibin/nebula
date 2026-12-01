@@ -585,5 +585,9 @@ namespace RaceManagerFunction {
     bool hasPowerStarRaceScenario(int index) {
         return MR::isOnGameEventFlagPowerStarSuccess(::getRaceStructData(index).mGalaxyName, ::getRaceStructData(index).mScenarioNo);
     }
+
+    s32 getRaceNum() {
+        return static_cast< s32 >(ARRAY_SIZE(::sRaceStruct));
+    }
 };  // namespace RaceManagerFunction
 

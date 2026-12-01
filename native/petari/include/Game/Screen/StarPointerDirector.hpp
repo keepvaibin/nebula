@@ -70,7 +70,7 @@ namespace StarPointerFunction {
     bool forceInsideScreenEdge(Vec2f*);
     StarPointerDirector* getStarPointerDirector();
     s32 getNumStarPointer();
-    const Vec2f& getNextPastPosition(s32, s32);
+    const Vec2f& getNextPastPosition(s32 channel);
     s32 getNextPastPointNum(s32);
     bool canShoot(s32);
 };  // namespace StarPointerFunction

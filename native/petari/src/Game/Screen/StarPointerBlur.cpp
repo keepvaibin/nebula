@@ -72,11 +72,9 @@ void StarPointerBlur::movement() {
         return;
     }
 
-    for (s32 idx = pastPointNum - 1; idx >= 0; idx--) {
-        Vec2f pastPos = StarPointerFunction::getNextPastPosition(mPadChannel, idx);
-        StarPointerFunction::forceInsideScreenEdge(&pastPos);
-        updatePoint(pastPos, false, nullptr);
-    }
+    Vec2f pastPos = StarPointerFunction::getNextPastPosition(mPadChannel);
+    StarPointerFunction::forceInsideScreenEdge(&pastPos);
+    updatePoint(pastPos, false, nullptr);
 }
 
 void StarPointerBlur::updatePoint(const Vec2f& rPos, bool hide, Vec2f* pDir) {

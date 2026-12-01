@@ -89,6 +89,11 @@ native_test(native_sound_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sou
 # A stream's end by the step clock (P-226): the step a stream that does not loop ends on follows from its rate, pitch and
 # pauses only; a stop ends after its release's steps.
 native_test(native_stream_clock_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_clock_tests.cpp")
+# A movie's cues by the frames its place passed (P-203, header only).
+native_test(native_movie_cue_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/movie_cue_tests.cpp")
+# Sizes the 2D screens take from their content: digits, places past the widest, a picture shrunk (P-208, P-211;
+# header only).
+native_test(native_screen_counts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen_counts_tests.cpp")
 # A stream's samples read ahead (P-225): a file nothing mapped, read by a slow reader thread, plays every sample right from
 # the ring with none late; a stopped drive's blocks play as silence, counted; refused and failed reads.
 native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_ring_tests.cpp" "${game_src}/Sound/StreamRing.cpp")

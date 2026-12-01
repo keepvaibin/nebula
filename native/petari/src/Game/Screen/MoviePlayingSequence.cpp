@@ -231,7 +231,8 @@ namespace {
     }
 };  // namespace
 
-MoviePlayingSequence::MoviePlayingSequence(const char* pName, s32 movieType) : LayoutActor(pName, true), mInfo(&::sInfoTable[movieType]), mSubtitles() {
+MoviePlayingSequence::MoviePlayingSequence(const char* pName, s32 movieType)
+    : LayoutActor(pName, true), mInfo(&::sInfoTable[movieType]), mSubtitles(), mPadRumbler(nullptr), mCues() {
     lumacore::setClass(this, lumacore::kClassId< MoviePlayingSequence >);
     mPadRumbler = new DemoPadRumbler(getMovieName(MovieType(movieType)));
 
@@ -305,6 +306,7 @@ void MoviePlayingSequence::exePlayStart() {
     if (MR::isFirstStep(this)) {
         MR::startMoviePlayer(::getMovieName(mInfo));
         MR::tryFrameToScreenCinemaFrame();
+        mCues.reset();
     } else if (MR::isMoviePlayerPlaying()) {
         MR::setMovieVolume(0.0f, 0);
         setNerve(GET_NERVE(MoviePlayingSequence, HostTypePlay));
@@ -320,8 +322,13 @@ void MoviePlayingSequence::exePlay() {
         MR::setMovieVolume(mInfo->mVolume, 50);
     }
 
-    tryStartSubtitles();
-    mPadRumbler->update(MR::getMovieCurrentFrame());
+    // The frame at the movie's place, picked in the step (MovieStream::pickFrameAtPosition): every cue it passed.
+    s32 from;
+    s32 to;
+    if (mCues.advance(MR::getMovieCurrentFrame(), &from, &to)) {
+        tryStartSubtitles(from, to);
+        mPadRumbler->update(from, to);
+    }
 
     if (trySkip()) {
         return;
@@ -332,21 +339,22 @@ void MoviePlayingSequence::exePlay() {
     }
 }
 
-bool MoviePlayingSequence::tryStartSubtitles() {
+// Each subtitle line whose start frame the movie passed from `from` (exclusive) to `to`.
+bool MoviePlayingSequence::tryStartSubtitles(s32 from, s32 to) {
+    bool started = false;
     for (MovieSubtitles** pSubtitles = mSubtitles.begin(); pSubtitles != mSubtitles.end(); pSubtitles++) {
         s32 index = pSubtitles - mSubtitles.begin();
-
-        if (MR::getMovieCurrentFrame() != MovieSubtitlesUtil::getSubtitlesStartStep(mInfo->mMovieName, index)) {
+        const s32 start = MovieSubtitlesUtil::getSubtitlesStartStep(mInfo->mMovieName, index);
+        if (!MovieCueFrames::passes(from, to, start)) {
             continue;
         }
 
         MR::requestMovementOn(*pSubtitles);
         (*pSubtitles)->appear();
-
-        return true;
+        started = true;
     }
 
-    return false;
+    return started;
 }
 
 bool MoviePlayingSequence::tryEnd() {

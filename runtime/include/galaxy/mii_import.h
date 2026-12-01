@@ -43,9 +43,9 @@ struct MiiFields {
     bool operator==(const MiiFields&) const = default;
 };
 
-// The game's checks of a Mii for the library, run on the imported record after fixing what the console would refuse
-// (a birthday it does not take, a special Mii not kept local, no name). Empty: only a stored, non-temporary create ID
-// is required.
+// The game's checks of a Mii for the library (its parts), run once on the imported record after fixing what the
+// console would refuse (a birthday it does not take, no name). Empty: none. Who a Mii is is the library's: one with no
+// create ID a console keeps gets one of its own.
 using MiiPreparer = std::function<bool(MiiRecord&)>;
 
 // The library's Miis in the order they were added. The game names one by its place while it runs; a save names it

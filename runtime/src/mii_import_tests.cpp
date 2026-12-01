@@ -230,10 +230,14 @@ bool merging() {
     std::vector<std::pair<unsigned, MiiFields>> placed;
     const std::vector<MiiRecord> miis{mii(1u), mii(2u), mii(1u), mii(4u, 0xA0u)};
     const auto r = merge_miis(db, miis, {}, &placed);
-    ok &= expect(r.added == 2u && r.duplicates == 1u && r.invalid == 1u, "two added, a duplicate, a temporary ID refused");
-    ok &= expect(placed.size() == 2u && placed[0].first == 0u && placed[1].first == 1u, "in order");
-    ok &= expect(galaxy::host::count_miis(db) == 2u, "two held");
-    ok &= expect(db.miis.size() == 2u && db.miis[1] == galaxy::host::decode_wii_mii(mii(2u)), "held as its fields");
+    ok &= expect(r.added == 3u && r.duplicates == 1u && r.invalid == 0u,
+                 "three added (a temporary ID given one of the library's), a duplicate");
+    ok &= expect(placed.size() == 3u && placed[0].first == 0u && placed[1].first == 1u && placed[2].first == 2u, "in order");
+    ok &= expect((placed[2].second.create_id[0] & 0x20u) == 0u && (placed[2].second.create_id[0] & 0x80u) != 0u &&
+                     placed[2].second.create_id != galaxy::host::decode_wii_mii(mii(4u, 0xA0u)).create_id,
+                 "the temporary one's own create ID: never temporary, not special");
+    ok &= expect(galaxy::host::count_miis(db) == 3u, "three held");
+    ok &= expect(db.miis.size() == 3u && db.miis[1] == galaxy::host::decode_wii_mii(mii(2u)), "held as its fields");
     const auto again = merge_miis(db, std::vector<MiiRecord>{mii(2u)}, {}, nullptr);
     ok &= expect(again.added == 0u && again.duplicates == 1u, "importing again adds nothing");
     const auto refused = merge_miis(db, std::vector<MiiRecord>{mii(9u)}, [](MiiRecord&) { return false; }, nullptr);
@@ -245,7 +249,16 @@ bool merging() {
     placed.clear();
     const auto update = merge_miis(db, std::vector<MiiRecord>{changed}, {}, &placed);
     ok &= expect(update.updated == 1u && placed.size() == 1u && placed[0].first == 1u, "a changed Mii updated");
-    ok &= expect(db.miis[1].height == 99u && db.miis.size() == 2u, "its new fields kept in its place");
+    ok &= expect(db.miis[1].height == 99u && db.miis.size() == 3u, "its new fields kept in its place");
+
+    // A special Mii (its create ID's first bit clear) not kept local: taken as it is (owner 11-19), its ID kept.
+    MiiRecord special = mii(7u, 0x00u);
+    galaxy::host::fix_wii_mii(special);
+    placed.clear();
+    const auto taken = merge_miis(db, std::vector<MiiRecord>{special}, {}, &placed);
+    ok &= expect(taken.added == 1u && placed.size() == 1u && placed[0].second.local_only == 0u &&
+                     placed[0].second.create_id == galaxy::host::decode_wii_mii(mii(7u, 0x00u)).create_id,
+                 "a special Mii not kept local imports as it is");
 
     // Placeholder create IDs (tools write 80000000 00000000): fresh ones, each unique; the same Mii again a duplicate.
     MiiRecord a = mii(0u);
@@ -277,7 +290,7 @@ bool merging() {
     std::vector<MiiRecord> many;
     for (std::uint32_t i = 100u; i < 400u; ++i) many.push_back(mii(i));
     const auto grown = merge_miis(db, many, {}, nullptr);
-    ok &= expect(grown.added == 300u && galaxy::host::count_miis(db) == 329u, "no limit on Miis");
+    ok &= expect(grown.added == 300u && galaxy::host::count_miis(db) == 331u, "no limit on Miis");
 
     // The library file: every field and place read back as written.
     const std::string text = galaxy::host::write_mii_library(db);

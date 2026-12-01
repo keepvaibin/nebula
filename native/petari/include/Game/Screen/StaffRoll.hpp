@@ -49,6 +49,10 @@ public:
 
 private:
     Ui::TexMap** mReplaceTexture;
+    // The music's steps when the pictures started, and the last of the music's steps their timings are taken to: each
+    // picture starts when the music passes its step (P-206).
+    s32 mMusicAtStart;
+    s32 mMusicTaken;
 };
 
 class StaffRoll : public LayoutActor {
@@ -74,6 +78,7 @@ public:
     bool tryGenerateLine();
     void makeLine();
     StaffRollLine* getDeadLineLayout() const;
+    StaffRollLine* addLineLayout();
     void exePrepareDemo();
     void exePrepareBgm();
     void exeTitleLogoAppear();
@@ -93,6 +98,8 @@ public:
 private:
     InformationMessage* mInfo;
     StaffRollLine** mLine;
+    s32 mLineNum;   // the line layouts made: more are made when a list shows more lines at once (P-208)
+    s32 mLineRoom;  // mLine's room
     StaffRollPicture* mPicture;
     TextRuns mMsg;
     u32 mMsgLineNum;
@@ -100,7 +107,7 @@ private:
     Vec2f mTitleLogoPos;
     Vec2f mEndLogoPos;
     s32 mLineStep;
-    s32 mBgmFrame;
+    s32 mBgmFrame;  // the music's steps played when it was let go (getStageBgmPlayedSteps)
 };
 
 namespace MR {

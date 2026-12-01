@@ -831,10 +831,6 @@ void fix_wii_mii(MiiRecord& r) noexcept {
         set_bits(r, kBirthMonth, 0);
         set_bits(r, kBirthDay, 0);
     }
-    // A special Mii (its create ID's first bit clear) stays on this console.
-    if ((static_cast<u8>(r[kCreateIdAt]) & 0x80u) == 0u) {
-        set_bits(r, kLocalOnly, 1);
-    }
     if (get_bits(r, kFavoriteColor) >= 12u) {
         set_bits(r, kFavoriteColor, 0);
     }

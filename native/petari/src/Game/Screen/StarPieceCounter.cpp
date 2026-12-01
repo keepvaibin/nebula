@@ -3,6 +3,7 @@
 #include "Game/Screen/CountUpPaneRumbler.hpp"
 #include "Game/Screen/CounterLayoutAppearer.hpp"
 #include "Game/Screen/CounterLayoutController.hpp"
+#include "Game/Screen/ScreenCounts.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
@@ -19,6 +20,24 @@ namespace {
     const f32 cBaseOffsetEatTicoY = -120.0f;
     const f32 cBaseOffsetTicoFatY = -94.0f;
     const s32 cHideFrameMinTicoEat = 20;
+    // The counter's places by the number's width, one digit first: the centre's and the corner's.
+    const char* const cCenterPositionNames[] = {"TPosition0001", "TPosition0010", "TPosition0100", "TPosition1000"};
+    const char* const cCornerPositionNames[] = {"Position001", "Position010", "Position100"};
+
+    // The counter's place for a number `digits` wide: the layout's pane for that width; past its widest, the widest
+    // moved on a digit's step (the two widest panes' difference) for each digit more (P-208).
+    void copyCounterPosition(Vec2f* pPos, const LayoutActor* pActor, const char* const* pNames, s32 nameNum, s32 digits) {
+        if (digits <= nameNum) {
+            MR::copyPaneTrans(pPos, pActor, pNames[digits - 1]);
+            return;
+        }
+        Vec2f widest;
+        Vec2f next;
+        MR::copyPaneTrans(&widest, pActor, pNames[nameNum - 1]);
+        MR::copyPaneTrans(&next, pActor, pNames[nameNum - 2]);
+        pPos->x = ScreenCounts::pastWidest(widest.x, next.x, digits - nameNum);
+        pPos->y = ScreenCounts::pastWidest(widest.y, next.y, digits - nameNum);
+    }
 };  // namespace
 
 namespace NrvStarPieceCounter {
@@ -128,37 +147,18 @@ void StarPieceCounter::control() {
 }
 
 void StarPieceCounter::updateCounter() {
-    const char* pPaneName;
-
     mStarPieceNum = MR::getStarPieceNum();
 
     updateCounterValue();
 
+    const s32 digits = ScreenCounts::countDigits(mStarPieceDisplayNum);
     if (isDispCenter()) {
-        if (mStarPieceDisplayNum >= 1000) {
-            pPaneName = "TPosition1000";
-        } else if (mStarPieceDisplayNum >= 100) {
-            pPaneName = "TPosition0100";
-        } else if (mStarPieceDisplayNum >= 10) {
-            pPaneName = "TPosition0010";
-        } else {
-            pPaneName = "TPosition0001";
-        }
-
         MR::setTextBoxNumberRecursive(this, "TCounter", mStarPieceDisplayNum);
+        copyCounterPosition(&mFollowPos, this, ::cCenterPositionNames, ARRAY_SIZE(::cCenterPositionNames), digits);
     } else {
-        if (mStarPieceDisplayNum >= 100) {
-            pPaneName = "Position100";
-        } else if (mStarPieceDisplayNum >= 10) {
-            pPaneName = "Position010";
-        } else {
-            pPaneName = "Position001";
-        }
-
         MR::setTextBoxNumberRecursive(this, "Counter", mStarPieceDisplayNum);
+        copyCounterPosition(&mFollowPos, this, ::cCornerPositionNames, ARRAY_SIZE(::cCornerPositionNames), digits);
     }
-
-    MR::copyPaneTrans(&mFollowPos, this, pPaneName);
 }
 
 void StarPieceCounter::updateCounterValue() {

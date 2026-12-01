@@ -23,8 +23,6 @@
 #include <cstdio>
 #include "Game/System/LumaCore.hpp"
 
-#define PICTURE_TEXTURE_NUM 20
-#define LINE_NUM 64
 
 namespace {
     struct StaffRollParam {
@@ -53,6 +51,20 @@ namespace {
         {8500, 14, 3, 2},  {8900, 14, 3, 3},  {9400, 15, 3, 0},  {10200, 15, 3, 1}, {10300, 16, 2, 0}, {11100, 16, 2, 1}, {11200, 17, 1, 0},
         {12000, 17, 1, 1}, {12090, 18, 0, 0}, {12890, 18, 0, 1}, {12990, 19, 3, 0}, {13390, 19, 3, 1},
     };
+    // The line layouts made at the start: more are made when the list shows more lines at once.
+    const s32 cLineLayoutNumAtStart = 64;
+
+    // The pictures the timing table names (P-208).
+    s32 getPictureTextureNum() {
+        s32 num = 0;
+        for (u32 i = 0; i < ARRAY_SIZE(::sPictureTimingTable); i++) {
+            if (::sPictureTimingTable[i].mReplaceTextureId >= num) {
+                num = ::sPictureTimingTable[i].mReplaceTextureId + 1;
+            }
+        }
+        return num;
+    }
+
     const char* cStaffRollDemoName = "StaffRoll";
     const char* cSaveAfterStaffRollDemoName = "SaveAfterStaffRoll";
     const char* cReplaceTextureArcName = "StaffRollTexture";
@@ -144,7 +156,8 @@ namespace NrvStaffRollPicture {
     NEW_NERVE(StaffRollPictureNrvWork, StaffRollPicture, Work);
 };  // namespace NrvStaffRollPicture
 
-StaffRollPicture::StaffRollPicture(const char* pName) : LayoutActor(pName, true), mReplaceTexture() {
+StaffRollPicture::StaffRollPicture(const char* pName)
+    : LayoutActor(pName, true), mReplaceTexture(), mMusicAtStart(0), mMusicTaken(-1) {
     lumacore::setClass(this, lumacore::kClassId< StaffRollPicture >);
 }
 
@@ -160,11 +173,23 @@ void StaffRollPicture::init(const TableIter& /*rIter*/) {
     kill();
 }
 
+// The pictures placed from the music (P-206): a timing is the music's steps from the first step the pictures work.
 void StaffRollPicture::exeWork() {
+    const s32 music = MR::getStageBgmPlayedSteps();
+    if (MR::isFirstStep(this)) {
+        mMusicAtStart = music;
+        mMusicTaken = -1;
+    }
+    const s32 now = music - mMusicAtStart;
+    if (music < 0 || now <= mMusicTaken) {
+        return;
+    }
+    const s32 from = mMusicTaken;
+    mMusicTaken = now;
     for (u32 i = 0; i < ARRAY_SIZE(::sPictureTimingTable); i++) {
         const PictureTiming* pPictureTiming = &::sPictureTimingTable[i];
 
-        if (MR::isStep(this, pPictureTiming->mAppearStep)) {
+        if (from < pPictureTiming->mAppearStep && pPictureTiming->mAppearStep <= now) {
             startPictureAction(pPictureTiming->mReplaceTextureId, ::cPaneNameTable[pPictureTiming->mPaneId],
                                ::cAnimNameTable[pPictureTiming->mAnimId]);
         }
@@ -175,7 +200,8 @@ void StaffRollPicture::initReplaceTexture() {
     MR::FormattedName replaceTextureName;
     const char* pReplaceTexturePrefix;
 
-    mReplaceTexture = new Ui::TexMap*[PICTURE_TEXTURE_NUM];
+    const s32 textureNum = ::getPictureTextureNum();
+    mReplaceTexture = new Ui::TexMap*[textureNum];
 
     if (MR::isStarCompleteAllGalaxy()) {
         pReplaceTexturePrefix = ::cReplaceTexturePrefixComp;
@@ -183,7 +209,7 @@ void StaffRollPicture::initReplaceTexture() {
         pReplaceTexturePrefix = ::cReplaceTexturePrefixHalf;
     }
 
-    for (s32 i = 0; i < PICTURE_TEXTURE_NUM; i++) {
+    for (s32 i = 0; i < textureNum; i++) {
         replaceTextureName.format("%s%03d.bti", pReplaceTexturePrefix, i);
         mReplaceTexture[i] = MR::createLytTexMap(::cReplaceTextureArcName, replaceTextureName.c_str());
     }
@@ -243,7 +269,7 @@ namespace NrvStaffRoll {
 };  // namespace NrvStaffRoll
 
 StaffRoll::StaffRoll(const char* pName)
-    : LayoutActor(pName, true), mInfo(), mLine(), mPicture(), mMsg(), mMsgLineNum(), mMsgLine(), mTitleLogoPos(0.0f, 0.0f), mEndLogoPos(0.0f, 0.0f),
+    : LayoutActor(pName, true), mInfo(), mLine(), mLineNum(), mLineRoom(), mPicture(), mMsg(), mMsgLineNum(), mMsgLine(), mTitleLogoPos(0.0f, 0.0f), mEndLogoPos(0.0f, 0.0f),
       mLineStep(-1), mBgmFrame() {
     lumacore::setClass(this, lumacore::kClassId< StaffRoll >);
 }
@@ -265,11 +291,10 @@ void StaffRoll::init(const TableIter& /*rIter*/) {
     MR::setFollowPos(&mEndLogoPos, this, ::cPaneNameTheEnd);
     MR::hidePane(this, ::cPaneNameTheEnd);
 
-    mLine = new StaffRollLine*[LINE_NUM];
-
-    for (s32 i = 0; i < LINE_NUM; i++) {
-        mLine[i] = new StaffRollLine("スタッフロール一行");
-        mLine[i]->initWithoutIter();
+    mLine = new StaffRollLine*[::cLineLayoutNumAtStart];
+    mLineRoom = ::cLineLayoutNumAtStart;
+    for (s32 i = 0; i < ::cLineLayoutNumAtStart; i++) {
+        (void)addLineLayout();
     }
 
     mMsg = MR::getGameMessageDirect(::cStaffRollMsgId);
@@ -294,7 +319,7 @@ void StaffRoll::kill() {
         mPicture->kill();
     }
 
-    for (s32 i = 0; i < LINE_NUM; i++) {
+    for (s32 i = 0; i < mLineNum; i++) {
         if (!MR::isDead(mLine[i])) {
             mLine[i]->kill();
         }
@@ -340,7 +365,7 @@ void StaffRoll::exePrepareBgm() {
 
     if (MR::isGreaterStep(this, ::sStepForTitleLogoAppear)) {
         MR::unlockStageBGM();
-        mBgmFrame = 0;
+        mBgmFrame = MR::getStageBgmPlayedSteps();
         setNerve(GET_NERVE(StaffRoll, StaffRollNrvTitleLogoAppear));
     }
 }
@@ -376,7 +401,9 @@ void StaffRoll::exeLineScroll() {
     s32 screenHeight = MR::getScreenHeight();
     s32 hasRemainder = MR::mod(screenHeight - ::sEndLogoPosY, pParam->mScrollSpeed) != 0.0f;
     s32 scrollSteps = (MR::getScreenHeight() - ::sEndLogoPosY) / ::getStaffRollParam()->mScrollSpeed;
-    if (mBgmFrame >= 14211 - (hasRemainder + scrollSteps)) {
+    // The end logo from the music's place (P-206): its steps played since it was let go.
+    const s32 music = MR::getStageBgmPlayedSteps() - mBgmFrame;
+    if (music >= 14211 - (hasRemainder + scrollSteps)) {
         setNerve(GET_NERVE(StaffRoll, StaffRollNrvEndLogoScroll));
     }
 }
@@ -529,23 +556,19 @@ void StaffRoll::movement() {
     mInfo->movement();
     mPicture->movement();
 
-    for (s32 i = 0; i < LINE_NUM; i++) {
+    for (s32 i = 0; i < mLineNum; i++) {
         mLine[i]->movement();
     }
 
     LayoutActor::movement();
     tryGenerateLine();
-
-    if (MR::isPlayingStageBgm()) {
-        mBgmFrame++;
-    }
 }
 
 void StaffRoll::calcAnim() {
     mInfo->calcAnim();
     mPicture->calcAnim();
 
-    for (s32 i = 0; i < LINE_NUM; i++) {
+    for (s32 i = 0; i < mLineNum; i++) {
         mLine[i]->calcAnim();
     }
 
@@ -563,7 +586,7 @@ void StaffRoll::draw() const {
     mInfo->draw();
     mPicture->draw();
 
-    for (s32 i = 0; i < LINE_NUM; i++) {
+    for (s32 i = 0; i < mLineNum; i++) {
         mLine[i]->draw();
     }
 
@@ -650,9 +673,9 @@ void StaffRoll::makeLine() {
         }
 
         pLine = getDeadLineLayout();
-        // Every line layout in use (a staff list with many columns or very short lines): the rest of this line is dropped.
+        // Every line layout in use (a staff list with many columns or very short lines): one more (P-208).
         if (pLine == nullptr) {
-            break;
+            pLine = addLineLayout();
         }
         pLine->setPositionX(positionX);
         TextRunBuffer column;
@@ -663,13 +686,32 @@ void StaffRoll::makeLine() {
 }
 
 StaffRollLine* StaffRoll::getDeadLineLayout() const {
-    for (s32 i = 0; i < LINE_NUM; i++) {
+    for (s32 i = 0; i < mLineNum; i++) {
         if (MR::isDead(mLine[i])) {
             return mLine[i];
         }
     }
 
     return nullptr;
+}
+
+// A line layout made and held (dead until a line is shown on it); the room doubles when full.
+StaffRollLine* StaffRoll::addLineLayout() {
+    if (mLineNum == mLineRoom) {
+        const s32 room = mLineRoom > 0 ? mLineRoom * 2 : ::cLineLayoutNumAtStart;
+        StaffRollLine** pLines = new StaffRollLine*[room];
+        for (s32 i = 0; i < mLineNum; i++) {
+            pLines[i] = mLine[i];
+        }
+        delete[] mLine;
+        mLine = pLines;
+        mLineRoom = room;
+    }
+
+    StaffRollLine* pLine = new StaffRollLine("スタッフロール一行");
+    pLine->initWithoutIter();
+    mLine[mLineNum++] = pLine;
+    return pLine;
 }
 
 namespace MR {

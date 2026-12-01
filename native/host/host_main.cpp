@@ -74,6 +74,7 @@
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
+#include "galaxy/ui/settings_threads.h"
 #if defined(NEBULA_DIAG_REPORTS)
 #include "galaxy/diag_report.h"
 #endif
@@ -5151,6 +5152,8 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::achievements::flush();
     galaxy::stats::flush();
+    // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
+    galaxy::ui::finish_settings_threads(5000u);
 #endif
     // The record of mods' numbers (services/mods.md 7), written off the game thread.
     galaxy::luma_mods::flush_ids(2000u);

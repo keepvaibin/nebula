@@ -4,6 +4,7 @@
 #include "Game/Map/RaceManager.hpp"
 #include "Game/Screen/ButtonPaneController.hpp"
 #include "Game/Screen/ReplaceTagProcessor.hpp"
+#include "Game/Screen/ScreenCounts.hpp"
 #include "Game/Screen/SysInfoWindow.hpp"
 #include "Game/System/GalaxyStatusAccessor.hpp"
 #include "Game/System/GameDataConst.hpp"
@@ -114,7 +115,7 @@ namespace {
     s32 getDisplayRaceBestTimeNum() {
         s32 num = 0;
 
-        for (s32 idx = 0; idx < 5; idx++) {
+        for (s32 idx = 0; idx < RaceManagerFunction::getRaceNum(); idx++) {
             if (RaceManagerFunction::hasPowerStarRaceScenario(idx)) {
                 num++;
             }
@@ -139,7 +140,7 @@ namespace {
         for (ScenarioDataIter iter = MR::makeBeginScenarioDataIter(); !iter.isEnd(); iter.goNext()) {
             galaxies++;
         }
-        return galaxies + 2 * ITEMS_PER_PAGE + 5;
+        return galaxies + 2 * ITEMS_PER_PAGE + RaceManagerFunction::getRaceNum();
     }
 
     s32 getSortedList(ListItem* pItems) {
@@ -181,7 +182,7 @@ namespace {
                 outCount++;
             }
 
-            for (s32 raceIdx = 0; raceIdx < 5; raceIdx++) {
+            for (s32 raceIdx = 0; raceIdx < RaceManagerFunction::getRaceNum(); raceIdx++) {
                 if (RaceManagerFunction::hasPowerStarRaceScenario(raceIdx)) {
                     pItems[outCount].mType = 1;
                     pItems[outCount].mRaceId = raceIdx;
@@ -545,24 +546,14 @@ void PowerStarList::makeCoinText(TextRunBuffer& rBuffer, const GalaxyStatusAcces
         rBuffer.addCode(u'\n');
     }
 
-    s32 coinScore = MR::getCoinBestScore(pAccessor->getName());
-    // Three digits: a save's score outside 0..999 is held to them.
-    if (coinScore < 0) {
-        coinScore = 0;
-    } else if (coinScore > 999) {
-        coinScore = 999;
-    }
-
     rBuffer.addTag(MessageTagGroup_Picture, static_cast< u16 >(u'A' - u'0'), nullptr, 0);
 
-    rBuffer.addCode(static_cast< char32_t >(coinScore / 100 + u'0'));
-
-    coinScore -= coinScore / 100 * 100;
-    s32 value = coinScore / 10;
-
-    rBuffer.addCode(static_cast< char32_t >(value + u'0'));
-    coinScore -= 10 * value;
-    rBuffer.addCode(static_cast< char32_t >(coinScore + u'0'));
+    // Three digits at least, as the console showed; a larger score to its own width (P-208).
+    char32_t digits[10];
+    const s32 digitNum = ScreenCounts::toDigits(MR::getCoinBestScore(pAccessor->getName()), 3, digits);
+    for (s32 i = 0; i < digitNum; i++) {
+        rBuffer.addCode(digits[i]);
+    }
 }
 
 void PowerStarList::makeCrownText(TextRunBuffer& rBuffer, const GalaxyStatusAccessor* pAccessor, bool isFirstLine) const {

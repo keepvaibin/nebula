@@ -42,8 +42,8 @@ public:
     PointerInfo mInfo;
     Vec2f mScreenPos;  // the screen position before this step's
     s32 mOutScreenTime;
-    Vec2f* mNextPastPosition;
-    s32 mNextPastPointNum;
+    Vec2f mNextPastPosition;  // the pointer's last point on the screen, when mNextPastPointNum is 1
+    s32 mNextPastPointNum;    // 0 or 1: the input keeps one (InputPointer::getEnablePastCount, P-208)
     f32 mScreenDist;
     // The pointer's speed and velocity for the game's rules, a step's move in the rules' space (StarPointerSpace.hpp):
     // the same whatever the screen's shape.

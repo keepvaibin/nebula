@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Screen/LayoutActor.hpp"
+#include "Game/Screen/MovieCue.hpp"
 #include "Game/Util/Array.hpp"
 
 class DemoPadRumbler;
@@ -69,7 +70,7 @@ public:
     void exePlayWait();
     void exePlayStart();
     void exePlay();
-    bool tryStartSubtitles();
+    bool tryStartSubtitles(s32 from, s32 to);
     bool tryEnd();
     bool trySkip();
     void exeCloseWipeOnPlaying();
@@ -79,6 +80,8 @@ private:
     const MoviePlayingInfo* mInfo;
     MR::Vector< MR::AssignableArray< MovieSubtitles* > > mSubtitles;
     DemoPadRumbler* mPadRumbler;
+    // The frames the cues (subtitles, rumbles) are taken to (P-203).
+    MovieCueFrames mCues;
 };
 
 class MoviePlayingSequenceHolder : public NameObj {

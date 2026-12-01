@@ -45,7 +45,8 @@ enum class SendOutcome : int {
 // A send ended (any thread). `detail` is the error as the sending reported it, shown under the reason.
 void report_sent(SendOutcome outcome, std::string_view detail) noexcept;
 
-// The kept results read again (the SYSTEM page as it opens; after a send).
+// The kept results read again (the SYSTEM page as it opens; after a send), on the menu's reader: the rows show them
+// once read.
 void refresh();
 
 // The BENCHMARK rows' state. `draft` the settings the menu shows (the changes not yet applied included), `adapter` the
@@ -55,7 +56,8 @@ void refresh();
                                  std::function<void(const render::RenderConfig&)> set_draft);
 
 // The results window for `result` (a kept result's file, or a results folder for its newest), as the game starts after a
-// run; false when there is none to show.
+// run: up at once, its pages once the reader has read them (it closes, and the log says so, when there is none to show);
+// false when the reader could not be asked.
 bool open_results(const std::filesystem::path& result);
 
 // A question or the results window is up: the page under it waits.
@@ -73,5 +75,7 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
 bool fill(render::NativeSettingsView& view);
 // The menu closed: whatever was up goes.
 void close() noexcept;
+// The game ends: the reader is joined (a reading under way ends first).
+void finish() noexcept;
 
 }  // namespace galaxy::ui::benchmark_menu

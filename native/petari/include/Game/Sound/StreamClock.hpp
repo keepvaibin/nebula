@@ -58,6 +58,10 @@ public:
     u64 samples() const {
         return (mPlace >> cFractionBits) / NebulaFrameClock::cStepsPerSecond;
     }
+    // The stream's own time played, in whole steps: a step played at pitch 1 is one, exactly.
+    u32 playedSteps() const {
+        return mRate != 0 ? static_cast< u32 >(mPlace / (static_cast< u64 >(mRate) << cFractionBits)) : 0u;
+    }
 
     // One step's move at `pitch`: rate x pitch with the fraction, a product only, so no compiler fuses it differently on
     // another device.

@@ -137,4 +137,6 @@ namespace RaceManagerFunction {
     const char* getRaceMessageId(int);
     s32 getRaceId(const char*, s32);
     bool hasPowerStarRaceScenario(int);
+    // The races the game has (its race table).
+    s32 getRaceNum();
 };  // namespace RaceManagerFunction

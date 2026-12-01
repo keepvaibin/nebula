@@ -58,18 +58,18 @@ namespace {
         return textureNo;
     }
 
+    // The chapter's pages: up to the first with no first line (P-208).
     s32 getPageNum(s32 chapterNo) {
-        for (s32 pageNo = 0; pageNo < 100; pageNo++) {
+        s32 pageNo = 0;
+        for (;; pageNo++) {
             const MR::FormattedName messageId("PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo + 1, 0);
 
-            if (MR::isExistGameMessage(messageId.c_str())) {
-                continue;
+            if (!MR::isExistGameMessage(messageId.c_str())) {
+                break;
             }
-
-            return pageNo;
         }
 
-        return 1;
+        return pageNo;
     }
 };  // namespace
 
@@ -429,17 +429,17 @@ s32 PictureBookLayout::getCurrentMaxTextIndex() const {
     pageNo = mPageNo;
     chapterNo = mChapterNo;
 
-    for (s32 i = 0; i < 100; i++) {
+    // The page's lines: up to the first missing (P-208).
+    s32 i = 0;
+    for (;; i++) {
         const MR::FormattedName messageId("PictureBookChapter%d_Page%d_%03d", chapterNo, pageNo, i);
 
-        if (MR::isExistGameMessage(messageId.c_str())) {
-            continue;
+        if (!MR::isExistGameMessage(messageId.c_str())) {
+            break;
         }
-
-        return i - 1;
     }
 
-    return 0;
+    return i - 1;
 }
 
 void PictureBookLayout::exeOpen() {

@@ -18,6 +18,8 @@
 #include "Game/RhythmLib/AudChordInfo.hpp"
 #include "Game/RhythmLib/AudMeObject.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Sound/Sound.hpp"
+#include "Game/Sound/StreamSound.hpp"
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
@@ -383,6 +385,19 @@ namespace MR {
         }
 
         return false;
+    }
+
+    s32 getStageBgmPlayedSteps() {
+        AudBgm* pStageBgm = AudWrap::getStageBgm();
+        if (pStageBgm == nullptr) {
+            return -1;
+        }
+        SoundHandle* pHandle = pStageBgm->getHandle();
+        if (pHandle == nullptr || !pHandle->isSoundAttached()) {
+            return -1;
+        }
+        const StreamSound* pStream = (*pHandle)->asStream();
+        return pStream != nullptr ? static_cast< s32 >(pStream->clock().playedSteps()) : -1;
     }
 
     bool isPlayingStageBgmID(SoundID id) {

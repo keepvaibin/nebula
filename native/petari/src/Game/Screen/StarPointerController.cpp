@@ -13,10 +13,9 @@ PointerInfo::PointerInfo() : mPos(0.0f, 0.0f), mInScreen(), mViewDistZ() {
 }
 
 StarPointerController::StarPointerController()
-    : mPadChannel(-1), mScreenPos(0.0f, 0.0f), mOutScreenTime(), mNextPastPosition(), mNextPastPointNum(),
+    : mPadChannel(-1), mScreenPos(0.0f, 0.0f), mOutScreenTime(), mNextPastPosition(0.0f, 0.0f), mNextPastPointNum(),
       mScreenDist(), mScreenSpeed(), mScreenVel(0.0f, 0.0f), mScreenDelta(0.0f, 0.0f), mRulePos(0.0f, 0.0f), mPastRulePos(0.0f, 0.0f),
       mWorldVel(0.0f, 0.0f, 0.0f), mWorldPos(0.0f, 0.0f, 0.0f) {
-    mNextPastPosition = new Vec2f[16];
 }
 
 bool StarPointerController::isOutScreenLong() const {
@@ -50,11 +49,9 @@ void StarPointerController::updateWorldPos(bool isQueried) {
 }
 
 void StarPointerController::storePastPointingData() {
-    s32 pastCount = MR::min(MR::getPointerPastCount(mPadChannel), 16);
-    mNextPastPointNum = pastCount;
-
-    for (s32 idx = 0; idx < pastCount; idx++) {
-        calcPastPointingPosOnScreen(&mNextPastPosition[idx], idx);
+    mNextPastPointNum = MR::getPointerPastCount(mPadChannel) > 0 ? 1 : 0;
+    if (mNextPastPointNum != 0) {
+        calcPastPointingPosOnScreen(&mNextPastPosition, 0);
     }
 }
 
@@ -85,7 +82,7 @@ void StarPointerController::updatePointerInfo() {
         mScreenPos.set(mInfo.mPos);
         mPastRulePos.set(mRulePos);
         mInfo.mInScreen = true;
-        mInfo.mPos.set(mNextPastPosition[0]);
+        mInfo.mPos.set(mNextPastPosition);
         StarPointerFunction::forceInsideScreenEdge(&mInfo.mPos);
         Vec2f picture;
         MR::getPointerPastPos(&picture, 0, mPadChannel);

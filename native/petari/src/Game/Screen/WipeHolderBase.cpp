@@ -5,7 +5,8 @@
 #include "Game/System/LumaCore.hpp"
 
 WipeHolderBase::WipeHolderBase(u32 num, const char* pName)
-    : NameObj(pName), mCurrentWipeLayout(), mWipeLayoutArray(new WipeLayoutBase*[num]), mWipeLayoutCount() {
+    : NameObj(pName), mCurrentWipeLayout(), mWipeLayoutArray(new WipeLayoutBase*[num > 0 ? num : 1]), mWipeLayoutCount(),
+      mWipeLayoutRoom(num > 0 ? num : 1) {
     lumacore::setClass(this, lumacore::kClassId< WipeHolderBase >);
 }
 
@@ -66,6 +67,16 @@ void WipeHolderBase::addWipeLayout(WipeLayoutBase* pWipeLayout) {
 
     if (mCurrentWipeLayout == nullptr) {
         mCurrentWipeLayout = pWipeLayout;
+    }
+
+    if (mWipeLayoutCount == mWipeLayoutRoom) {
+        WipeLayoutBase** pGrown = new WipeLayoutBase*[mWipeLayoutRoom * 2];
+        for (u32 i = 0; i < mWipeLayoutCount; i++) {
+            pGrown[i] = mWipeLayoutArray[i];
+        }
+        delete[] mWipeLayoutArray;
+        mWipeLayoutArray = pGrown;
+        mWipeLayoutRoom *= 2;
     }
 
     mWipeLayoutArray[mWipeLayoutCount] = pWipeLayout;

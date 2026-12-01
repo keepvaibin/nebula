@@ -30,7 +30,7 @@ public:
         state.auto_icons = galaxy::ButtonIcons::Keyboard;
         state.display_language = settings.language.empty() ? galaxy::GameLanguage("English") : settings.language;
         if (!empty_languages) state.languages = {"English", "French", "Portuguese"};
-        state.mii_count = 3;
+        state.mii_count = 150;
         state.focus_loss_offered = focus_offered;
         state.discord_offered = discord_offered;
         state.saves_offered = saves;
@@ -70,7 +70,7 @@ int main() {
         galaxy::ui::RenderConfig render;
         auto rows = galaxy::ui::general_page(runtime, runtime, host);
         check(row(rows, "BUTTON ICONS").value == "AUTO (KEYBOARD AND MOUSE)", "auto icon label");
-        check(row(rows, "YOUR MIIS").value == "3 OF 100", "Mii count label");
+        check(row(rows, "YOUR MIIS").value == "150", "the Mii count alone, past the Wii's 100 (P-306)");
         row(rows, "TEXT SPEED").change(render, 1);
         check(runtime.text_speed == 2, "text speed action");
         row(rows, "LANGUAGE").change(render, 1);

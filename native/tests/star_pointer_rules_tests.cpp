@@ -82,7 +82,6 @@ namespace {
             rStep.bell = rStep.velocity.x * rStep.velocity.x + rStep.velocity.y * rStep.velocity.y > cBellSpeedSq;
             rStep.cocoon = rStep.speed > cCocoonSpeed;
         }
-        delete[] controller.mNextPastPosition;
     }
 }  // namespace
 
