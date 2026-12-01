@@ -32,6 +32,20 @@ public:
 
     s32 steps() const { return mSteps; }
 
+    // The game's step, in nanoseconds of wall time.
+    static constexpr s64 cStepNs = 1000000000ll / NEBULA_STEPS_PER_SECOND;
+    // The skip's unseen steps take this share of a frame's wall time, the rest left to the frame's own work.
+    static constexpr s64 cShareNumerator = 1;
+    static constexpr s64 cShareDenominator = 2;
+
+    // The wall time the extra steps of one frame may take (P-235): a share of the picture interval (the host's,
+    // `pictureNs`), or of the game's step where the host gives none (0: no slot clock, an unlimited rate) or a longer
+    // one (a display slower than the step: a frame of the step is still the most a step may take).
+    static s64 frameBudgetNs(s64 pictureNs) {
+        const s64 frame = pictureNs > 0 && pictureNs < cStepNs ? pictureNs : cStepNs;
+        return frame * cShareNumerator / cShareDenominator;
+    }
+
     // Wall time from the start to the last step, for the log.
     f32 wallSeconds() const { return static_cast< f32 >(mLastNs - mStartNs) / 1e9f; }
 

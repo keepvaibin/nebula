@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "save-slow-exit",
-  "about": "Slow storage (each save write takes 7 s): file 1 is copied to 3 and the game is ended at once. The end waits for the save, however long it takes, and says so (P-018: it gave up after 5 s and the copy was lost).",
+  "about": "Slow storage (each save write takes 7 s): file 1 is copied to 3 and the game is ended at once. The end waits for the save and says so (P-018: it gave up after 5 s and the copy was lost); its wait is bounded (P-272: 30 s with no player to ask), well past the write.",
   "time": "real",
   "save": {
     "spin": true

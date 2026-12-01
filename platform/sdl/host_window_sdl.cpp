@@ -1829,6 +1829,22 @@ void show_fatal(const char* message) noexcept {
     }
 }
 
+int ask(const char* title, const char* text, const char* yes, const char* no) noexcept {
+    if (std::this_thread::get_id() != g_sdl_thread) {
+        return -1;
+    }
+    const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, yes},
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, no},
+    };
+    const SDL_MessageBoxData box = {SDL_MESSAGEBOX_WARNING, g_window, title, text, 2, buttons, nullptr};
+    int chosen = -1;
+    if (!SDL_ShowMessageBox(&box, &chosen)) {
+        return -1;
+    }
+    return chosen == 1 ? 1 : 0;
+}
+
 void set_title_screen(bool title) noexcept {
     g_title_screen.store(title, std::memory_order_relaxed);
 }

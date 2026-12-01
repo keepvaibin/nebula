@@ -26,6 +26,8 @@
     "save-newer",
     "save-slow-exit",
     "save-slow-exit-again",
+    "save-stuck-game",
+    "save-stuck-exit",
     "text-layout",
     "text-layout-pal",
     "text-layout-jp",

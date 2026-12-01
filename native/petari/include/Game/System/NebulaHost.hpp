@@ -33,6 +33,11 @@ namespace NebulaHost {
         return nebula_host()->clock_ns(nebula_host()->user);
     }
 
+    // How often the display takes a picture, in nanoseconds; 0 with no slot clock (nebula_game_api.h).
+    inline u64 pictureIntervalNs() {
+        return nebula_host()->picture_interval_ns(nebula_host()->user);
+    }
+
 
     // An object as the host names it (markers, lights, names): its address.
     inline u64 objectId(const void* pObject) {

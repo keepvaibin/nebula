@@ -11,6 +11,7 @@
 #include "Game/System/Arenas.hpp"
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaClock.hpp"
 #include <nebula_module.h>
 #include <cstring>
 
@@ -133,22 +134,28 @@ void SaveDataHandler::initializeAllUserFileMemory(const UserFile* pUserFile) {
     }
 }
 
-void SaveDataHandler::waitRequest() const {
-    mSaveRequest->wait();
-}
-
 bool SaveDataHandler::requestLoadSaveData(int index) {
     if (static_cast< u32 >(index) >= ARRAY_SIZEU(cReadNames)) {
         return false;
     }
+    mAskedNs = NebulaClock::nowNs();
+    mAskedWrite = false;
+    mStuck = false;
+    if (!mSaveRequest->isDone()) {
+        mQueued = Queued_Load;
+        mQueuedIndex = index;
+        return true;
+    }
+    mQueued = Queued_None;
+    startLoad(index);
+    return true;
+}
 
-    waitRequest();
-
+void SaveDataHandler::startLoad(int index) {
     mReadIndex = index;
     mReadLength = 0;
     mSaveRequest->setReadSeq(cReadNames[index], mBuffer, mBufferRoom, &mReadLength);
     mSaveRequest->start();
-    return true;
 }
 
 bool SaveDataHandler::acceptLoaded() {
@@ -614,7 +621,19 @@ void SaveDataHandler::makeSaveInto(const File* pFiles, u8* pOut, u32 total) {
 }
 
 void SaveDataHandler::requestSaveSaveData() {
-    waitRequest();
+    mAskedNs = NebulaClock::nowNs();
+    mAskedWrite = true;
+    mStuck = false;
+    if (!mSaveRequest->isDone()) {
+        mQueued = Queued_Save;
+        return;
+    }
+    mQueued = Queued_None;
+    startSave();
+}
+
+// The files in memory as they are now: a save queued behind another writes the latest.
+void SaveDataHandler::startSave() {
     luma::save::applyForgets(this, nullptr);
     const u32 total = saveSize(mFiles);
     if (total > mBufferRoom) {
@@ -711,7 +730,30 @@ bool SaveDataHandler::splitSave(const u8* pSave, u32 length, const u8* ppParts[]
 
 bool SaveDataHandler::isDone() {
     if (!mSaveRequest->isDone()) {
+        if (mAskedWrite && NebulaClock::nowNs() - mAskedNs >= cStuckNs) {
+            if (!mStuck) {
+                nebula_log("save: a write has been with the host for %d s (a drive that stopped answering): the game is "
+                           "told the save failed; later requests wait behind it\n",
+                           static_cast< int >(cStuckNs / 1000000000ll));
+            }
+            mStuck = true;
+            mQueued = Queued_None;  // the asker has its answer; its next ask is queued behind the write anew
+            return true;
+        }
         return false;
+    }
+    if (mQueued != Queued_None) {
+        const Queued queued = mQueued;
+        mQueued = Queued_None;
+        if (queued == Queued_Load) {
+            startLoad(mQueuedIndex);
+        } else {
+            startSave();
+        }
+        return false;
+    }
+    if (mStuck) {
+        return true;  // the stuck write ended since; the asker was answered then
     }
 
     // Larger than the room (a save made with more mods): read again with room for it.
@@ -728,5 +770,5 @@ bool SaveDataHandler::isDone() {
 }
 
 SaveRequest::Result SaveDataHandler::getLastResult() const {
-    return mSaveRequest->getResult();
+    return mStuck ? SaveRequest::Result_Failed : mSaveRequest->getResult();
 }

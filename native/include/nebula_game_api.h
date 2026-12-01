@@ -1114,9 +1114,10 @@ typedef struct NebulaHostServices {
     /* The finger on a touch screen, for Nebula's menus (NebulaMenuFinger): 1 and `finger` filled while a finger is the
        pointer, 0 while a mouse moved last or none has touched. Game thread. */
     int32_t (*menu_finger)(void* user, NebulaMenuFinger* finger);
-    /* Returns once a save_request's `status` has left NEBULA_SAVE_PENDING, the thread asleep meanwhile (an acquire
-       load: the request's buffer and length are the host's result). Game thread. */
-    void (*save_wait)(void* user, const int32_t* status);
+    /* The picture interval in nanoseconds: how often the display takes a picture as the frame pacer leaves it (the
+       vblank grid's slot, or one over the pacer's rate where its own clock runs); 0 with no slot clock (no in-between
+       pictures, an unlimited rate), and on a host with no display. Any thread. */
+    uint64_t (*picture_interval_ns)(void* user);
     /* The calling thread's load costs so far (NebulaLoadCost). Any thread. */
     void (*load_cost)(void* user, NebulaLoadCost* cost);
     /* Reads `size` bytes at `offset` of a file into dst without waiting: returns at once, from any thread, with no lock.

@@ -1,0 +1,35 @@
+{
+  "harness": 1,
+  "name": "save-stuck-game",
+  "about": "A drive that stops answering in play (each save write takes 20 s): file 1 is copied to 3 at frame 60. The game's step goes on, and 10 s after the save was asked the game is told it failed (P-272: it waited on the host's request for good); the end at frame 780, 12 s after the copy, waits for the write that is still going and says so. File 1 is in the start save, so its setup writes nothing and only the copy meets the slow drive.",
+  "time": "real",
+  "saves": "saves",
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_TEST_SAVE_DELAY_US=20000000"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "copy_file": [
+        1,
+        3
+      ]
+    },
+    {
+      "at": 780,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "save: a write has been with the host for 10 s \\(a drive that stopped answering\\): the game is told the save failed; later requests wait behind it"
+    },
+    {
+      "log": "host: the save finished"
+    }
+  ]
+}

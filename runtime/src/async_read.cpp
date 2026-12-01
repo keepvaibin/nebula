@@ -9,7 +9,7 @@ namespace galaxy::assets {
 namespace {
 
 // A read's status, stored for the game's acquire load. libc++ without atomic_ref (Android NDK r28): the compiler's builtin,
-// the same store (save_files.cpp's StatusBoard does the same).
+// the same store (save_files.cpp's store_status does the same).
 void store_status(std::int32_t* status, std::int32_t value, std::memory_order order) noexcept {
 #if defined(__cpp_lib_atomic_ref)
     std::atomic_ref<std::int32_t>(*status).store(value, order);

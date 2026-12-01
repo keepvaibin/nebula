@@ -44,6 +44,22 @@ int main() {
     const s32 sheet = NebulaFrameClock::stepsOfSeconds(600);
     expect(stepsUntilEnd(225000, sheet + bound * 2, sheet) == sheet + bound, "a moving sheet does not count");
     expect(bound == NebulaFrameClock::stepsOfSeconds(180), "three minutes of play");
+
+    // The extra steps' share of a frame (P-235): half the picture interval at 60, 120 and 240 Hz, never a whole one;
+    // with no slot clock (0), or a display slower than the step, half the step.
+    const s64 step = NebulaCutsceneSkipBound::cStepNs;
+    const s64 rates[] = {60, 120, 240};
+    for (const s64 hz : rates) {
+        const s64 interval = 1000000000ll / hz;
+        const s64 budget = NebulaCutsceneSkipBound::frameBudgetNs(interval);
+        char what[96];
+        snprintf(what, sizeof(what), "the skip at %lld Hz takes half the picture interval", static_cast< long long >(hz));
+        expect(budget == interval / 2 && budget < interval, what);
+    }
+    expect(NebulaCutsceneSkipBound::frameBudgetNs(0) == step / 2, "no slot clock: half the step");
+    expect(NebulaCutsceneSkipBound::frameBudgetNs(1000000000ll / 30) == step / 2, "a 30 Hz display: half the step");
+    expect(NebulaCutsceneSkipBound::frameBudgetNs(1000000000ll / 240) < 9000000 / 4,
+           "at 240 Hz the share is under a quarter of the old 9 ms");
     if (sFailures == 0) {
         printf("cutscene skip bound: pass\n");
     }

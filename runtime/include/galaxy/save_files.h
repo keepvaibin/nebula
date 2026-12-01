@@ -2,10 +2,10 @@
 // writes and deletes. The results are the native game's save request results (NEBULA_SAVE_*).
 #pragma once
 
-#include <condition_variable>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <mutex>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -51,18 +51,20 @@ struct SaveFolders {
                            std::uint32_t size, Backups backups = Backups::kKeep) noexcept;
 [[nodiscard]] Result remove(const std::filesystem::path& folder, std::string_view name) noexcept;
 
-// The status words of the game's save requests: the save worker stores each result, the game's thread sleeps until
-// its request's word leaves `pending` (the host's save_wait), never spinning.
-class StatusBoard {
-public:
-    // A release store, then every waiter woken.
-    void store(std::int32_t* status, std::int32_t value) noexcept;
-    // Returns once *status is not `pending` (an acquire load), asleep meanwhile; true when it had to sleep.
-    bool wait(const std::int32_t* status, std::int32_t pending) noexcept;
+// A save request's result, stored by the save worker into the game's status word with release ordering: the game's
+// acquire load of the word sees the request's buffer and length as the worker left them. The game polls the word each
+// step and never waits on it (G8.2: a request made while one runs is queued behind it, SaveDataHandler).
+void store_status(std::int32_t* status, std::int32_t value) noexcept;
 
-private:
-    std::mutex mutex_;
-    std::condition_variable stored_;
-};
+// The player's answer at the exit while a save is still being written.
+enum class ExitAnswer { kWait, kQuit, kCannotAsk };
+// The exit's wait for the saves still on the worker (P-272): bounded, so a drive that stopped answering (a network
+// folder gone, a card pulled) never holds the game. `wait_for(slice)` waits up to `slice` and returns whether they
+// ended; after each slice in vain the player is asked (`ask`) whether to wait another slice or quit without them; where
+// no question can be shown (kCannotAsk) the wait ends once `unasked` has passed. True when the saves ended; false
+// when the game ends without them (a write cut off keeps the file it was replacing whole: atomic_file.h).
+[[nodiscard]] bool wait_at_exit(const std::function<bool(std::chrono::milliseconds)>& wait_for,
+                                const std::function<ExitAnswer()>& ask, std::chrono::milliseconds slice,
+                                std::chrono::milliseconds unasked);
 
 }  // namespace galaxy::saves

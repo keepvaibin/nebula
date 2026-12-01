@@ -1192,6 +1192,27 @@ void show_fatal(const char* message) noexcept {
     }
 }
 
+int ask(const char* title, const char* text, const char* yes, const char* no) noexcept {
+    // An alert is the main thread's.
+    if (std::this_thread::get_id() != g_main_thread || NSApp == nil) {
+        return -1;
+    }
+    @autoreleasepool {
+        g_panels.fetch_add(1, std::memory_order_relaxed);
+        update_cursor();
+        NSAlert* const alert = [NSAlert new];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = @(title);
+        alert.informativeText = @(text);
+        [alert addButtonWithTitle:@(yes)];
+        [alert addButtonWithTitle:@(no)];
+        [NSApp activateIgnoringOtherApps:YES];
+        const NSModalResponse response = [alert runModal];
+        g_panels.fetch_sub(1, std::memory_order_relaxed);
+        return response == NSAlertFirstButtonReturn ? 1 : 0;
+    }
+}
+
 void set_title_screen(bool title) noexcept {
     g_title_screen.store(title, std::memory_order_relaxed);
 }

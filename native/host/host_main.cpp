@@ -469,9 +469,9 @@ private:
     Clock::time_point began_;
 };
 
-#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
-// The language folder of the start's message (the table's column): the player's setting; Auto is English (the Mac host's own
-// messages are English until the system's language is read there, ledger P-106).
+#if !defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
+// The language folder of the host's own messages outside Windows (the table's column): the player's setting; Auto is
+// English (the host's own messages are English until the system's language is read there, ledger P-106).
 const char* start_message_language() {
     switch (galaxy::get_runtime_settings().language) {
     case galaxy::GameLanguage::Japanese: return "JpJapanese";
@@ -2759,6 +2759,17 @@ void svc_movie_frame(void*, const char* name, int32_t frame, float frame_rate, c
 #endif
 }
 
+// The picture interval for the game (nebula_game_api.h picture_interval_ns): the render thread's slot clock
+// (present_clock.h g_slot_period_qpc); 0 with none, on a host with no display, and in deterministic test mode (the
+// game's time is its frames there).
+uint64_t svc_picture_interval_ns(void*) {
+    if (deterministic_mode()) {
+        return 0u;
+    }
+    const std::int64_t slot = galaxy::render::g_slot_period_qpc.load(std::memory_order_relaxed);
+    return slot > 0 ? static_cast<uint64_t>(galaxy::qpc_to_ns(slot)) : 0u;
+}
+
 // The game's steady clock: nanoseconds since the process's first read, plus one (0 means "never" to its users).
 uint64_t svc_clock_ns(void*) {
     if (deterministic_mode()) {
@@ -3759,18 +3770,10 @@ std::atomic<int> gSavesPending{0};
 fs::path gCookFacts;
 // Each planned file's store path and its mod: the cook's facts name the mod by it (mod-log.md 9).
 std::vector<std::pair<std::string, std::string>> gCookOwners;
-// The exit waits here for the saves still on the worker.
+// The exit waits here for the saves still on the worker (bounded: finish_and_exit). The game never waits on a request:
+// it polls the status word the worker stores (galaxy::saves::store_status).
 std::mutex gSavesMutex;
 std::condition_variable gSavesDone;
-// The requests' status words: the worker stores each, the game's save_wait sleeps on its own.
-galaxy::saves::StatusBoard gSaveStatus;
-
-// The game's wait for its last request (SaveDataHandler::waitRequest), asleep until the worker ends it.
-void svc_save_wait(void*, const int32_t* status) {
-    if (gSaveStatus.wait(status, NEBULA_SAVE_PENDING)) {
-        log_line("saves:", "the game waited for its last save request to end");
-    }
-}
 
 // gFs stays one worker taking its queue in order (FIFO): the game's save, save.global's luma/<id>.bin writes and a
 // broken file's luma/<id>.bin.broken copy rely on a later request never passing an earlier one.
@@ -3834,7 +3837,7 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
                 }
             }
         }
-        gSaveStatus.store(r.status, result);
+        galaxy::saves::store_status(r.status, result);
         if (gSavesPending.fetch_sub(1, std::memory_order_acq_rel) == 1) {
             { const std::lock_guard<std::mutex> lock(gSavesMutex); }
             gSavesDone.notify_all();
@@ -4697,7 +4700,8 @@ int svc_galaxy_travel(void*, char* stage, uint32_t capacity, int32_t* star) {
 
 // A restart starts this executable again with the same arguments (the game's boot); the
 // other power events close the game.
-// Every way out of the game: pending saves written (bounded: a dead drive does not hold the game), counters flushed.
+// Every way out of the game: pending saves written (bounded: a dead drive does not hold the game; past each slice the
+// player chooses to wait on or quit, ask_wait_for_save), counters flushed.
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
 // One game per settings folder, so two never write the same saves. A second start brings the first's window forward and
 // ends. Test runs have their own folders, so they run side by side.
@@ -5012,6 +5016,41 @@ void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
 }
 #endif
 
+// The exit's wait for a save in slices of this (the player asked after each), and at most this with no one to ask.
+constexpr std::chrono::milliseconds kExitSaveSlice{5000};
+constexpr std::chrono::milliseconds kExitSaveUnasked{30000};
+
+// A save still being written at the exit (galaxy::saves::wait_at_exit): the player says whether to wait for it. Only a
+// player's own start asks (a test's, a timed or a hidden run cannot); so does a host with no window to ask from.
+galaxy::saves::ExitAnswer ask_wait_for_save() {
+    using galaxy::saves::ExitAnswer;
+    if (!galaxy::ordinary_start()) {
+        return ExitAnswer::kCannotAsk;
+    }
+#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
+    const char* const language = crash_dialog_language();
+    const std::wstring title = wide_of(galaxy::crash::translated("A save is still being written", language));
+    const std::wstring text = wide_of(galaxy::crash::translated("Wait for it to finish? If the game quits now, the save before it is kept.", language));
+    switch (MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST)) {
+    case IDYES: return ExitAnswer::kWait;
+    case IDNO: return ExitAnswer::kQuit;
+    default: return ExitAnswer::kCannotAsk;
+    }
+#elif defined(NEBULA_HOST_SDL)
+    const char* const language = start_message_language();
+    switch (galaxy::sdl::ask(std::string(galaxy::crash::translated("A save is still being written", language)).c_str(),
+                             std::string(galaxy::crash::translated("Wait for it to finish? If the game quits now, the save before it is kept.", language)).c_str(),
+                             std::string(galaxy::crash::translated("Wait", language)).c_str(),
+                             std::string(galaxy::crash::translated("Quit", language)).c_str())) {
+    case 1: return ExitAnswer::kWait;
+    case 0: return ExitAnswer::kQuit;
+    default: return ExitAnswer::kCannotAsk;
+    }
+#else
+    return ExitAnswer::kCannotAsk;
+#endif
+}
+
 [[noreturn]] void finish_and_exit(bool restart) {
 #if defined(_WIN32)
     game_profile::finish();
@@ -5051,14 +5090,28 @@ void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
 #endif
     log_line("host:", restart ? "restart" : "the game ended");
     {
-        // Every save on the worker ends before the process does, however slow the drive (an SD card, a network folder):
-        // a write cut off keeps the old file, and the player's latest progress would be lost without a word.
-        std::unique_lock<std::mutex> lock(gSavesMutex);
-        const auto none_pending = [] { return gSavesPending.load(std::memory_order_acquire) == 0; };
-        if (!gSavesDone.wait_for(lock, std::chrono::seconds(1), none_pending)) {
-            log_line("host:", "waiting for a save to finish before the game ends");
-            gSavesDone.wait(lock, none_pending);
-            log_line("host:", "the save finished");
+        // The saves on the worker end before the process does, however slow the drive (an SD card, a network folder):
+        // a write cut off keeps the old file, and the player's latest progress would be lost without a word. A drive
+        // that stopped answering does not hold the game: past each slice the player chooses to wait on or quit, and
+        // with no one to ask the wait ends at kExitSaveUnasked (P-272).
+        const auto wait_for = [](std::chrono::milliseconds slice) {
+            std::unique_lock<std::mutex> lock(gSavesMutex);
+            return gSavesDone.wait_for(lock, slice, [] { return gSavesPending.load(std::memory_order_acquire) == 0; });
+        };
+        bool waited = false;
+        const auto ask = [&waited] {
+            if (!waited) {
+                log_line("host:", "waiting for a save to finish before the game ends");
+                waited = true;
+            }
+            return ask_wait_for_save();
+        };
+        if (galaxy::saves::wait_at_exit(wait_for, ask, kExitSaveSlice, kExitSaveUnasked)) {
+            if (waited) {
+                log_line("host:", "the save finished");
+            }
+        } else {
+            log_line("host:", "the game ended with a save still being written: the file it was replacing is kept");
         }
     }
 #if defined(NEBULA_HOST_RENDERER)
@@ -6714,7 +6767,7 @@ int main(int argc, char** argv) {
     services.frame_wait = svc_frame_wait;
     services.frame_begun = svc_frame_begun;
     services.save_request = svc_save_request;
-    services.save_wait = svc_save_wait;
+    services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
     services.system_setting = svc_system_setting;
     services.input_read = svc_input_read;

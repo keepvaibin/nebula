@@ -1,0 +1,35 @@
+{
+  "harness": 1,
+  "name": "save-stuck-exit",
+  "about": "A drive that stops answering at the end (each save write takes 40 s): file 1 is copied to 3 and the game is ended at once. The end waits for it, bounded (P-272: it waited for good); with no player to ask, it ends after 30 s and says the save before it is kept. File 1 is in the start save, so its setup writes nothing and only the copy meets the slow drive.",
+  "time": "real",
+  "saves": "saves",
+  "save": {
+    "spin": true
+  },
+  "settings": [
+    "GALAXY_TEST_SAVE_DELAY_US=40000000"
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "copy_file": [
+        1,
+        3
+      ]
+    },
+    {
+      "at": 90,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "host: waiting for a save to finish before the game ends"
+    },
+    {
+      "log": "host: the game ended with a save still being written: the file it was replacing is kept"
+    }
+  ]
+}

@@ -171,38 +171,61 @@ int main() {
     passed &= expect(!fs::exists(sameFolder / "Nebula.sav.v5") && !fs::exists(sameFolder / "GameData.bin.v6"),
                      "only another format of the same tag is kept aside");
 
-    // A save request's wait sleeps (P-080: the game's thread spun a whole core while a slow save was written). The waiter
-    // is given the wait to itself for 800 ms of wall time, long enough for a spinning wait to show in its CPU time. The
-    // waiter's thread may start later than the worker's result: then its wait ends at once without sleeping (`slept`
-    // false), and that attempt shows nothing about sleeping, so it is made again (a busy machine starts a thread seconds
-    // late: N-1073). A wait that never sleeps fails every attempt.
+    // libc++ without atomic_ref: the compiler's builtin, the same acquire load (async_read_tests.cpp).
+    const auto acquire_status = [](std::int32_t& word) {
+#if defined(__cpp_lib_atomic_ref)
+        return std::atomic_ref<std::int32_t>(word).load(std::memory_order_acquire);
+#else
+        return __atomic_load_n(&word, __ATOMIC_ACQUIRE);
+#endif
+    };
+    // A request's result reaches the game's thread through the status word (store_status, a release store): a reader
+    // that sees the result sees the buffer the worker wrote before it. The game never waits on the word (G8.2); it
+    // reads it each step.
     {
-        StatusBoard board;
         constexpr std::int32_t kPending = 1;
-        std::int32_t done = kDone;
-        passed &= expect(!board.wait(&done, kPending), "a request already done is not waited for");
-        bool slept = false;
-        bool ended_with_result = false;
-        std::chrono::nanoseconds used{};
-        for (int attempt = 0; attempt < 10 && !slept; ++attempt) {
-            std::int32_t status = kPending;
-            std::int32_t seen = kPending;
-            std::atomic<bool> entering{false};
-            std::thread waiter([&] {
-                const std::chrono::nanoseconds before = thread_cpu_time();
-                entering.store(true);
-                slept = board.wait(&status, kPending);
-                seen = status;
-                used = thread_cpu_time() - before;
-            });
-            while (!entering.load()) std::this_thread::yield();
-            std::this_thread::sleep_for(std::chrono::milliseconds(800));
-            board.store(&status, kFailed);
-            waiter.join();
-            ended_with_result = seen == kFailed;
-        }
-        passed &= expect(slept && ended_with_result, "the wait ends with the worker's result");
-        passed &= expect(used < std::chrono::milliseconds(80), "the waiting thread sleeps (under 10% of the 800 ms)");
+        std::int32_t status = kPending;
+        std::array<std::uint8_t, 64> written{};
+        std::atomic<bool> seen_whole{false};
+        std::thread reader([&] {
+            while (acquire_status(status) == kPending) std::this_thread::yield();
+            bool whole = true;
+            for (const std::uint8_t b : written) whole &= b == 0x5A;
+            seen_whole.store(whole);
+        });
+        written.fill(0x5A);
+        store_status(&status, kDone);
+        reader.join();
+        passed &= expect(status == kDone && seen_whole.load(), "the result is stored after the buffer it describes");
+    }
+
+    // The exit's wait (P-272): bounded by slices; past each, the player waits on or quits; with no one to ask, it ends at
+    // the unasked bound. A save that never ends (a drive that stopped answering) holds the exit no longer than that.
+    {
+        using std::chrono::milliseconds;
+        const milliseconds slice{5000};
+        const milliseconds unasked{30000};
+        int slices = 0;
+        int asked = 0;
+        const auto never = [&](milliseconds) { ++slices; return false; };
+        const auto after = [&](int n) { return [&slices, n](milliseconds) { return ++slices >= n; }; };
+        passed &= expect(wait_at_exit(after(1), [&] { ++asked; return ExitAnswer::kWait; }, slice, unasked) && slices == 1 &&
+                             asked == 0,
+                         "exit: a save that ends within the first slice is not asked about");
+        slices = asked = 0;
+        passed &= expect(!wait_at_exit(never, [&] { ++asked; return ExitAnswer::kQuit; }, slice, unasked) && slices == 1 &&
+                             asked == 1,
+                         "exit: a stuck save; the player quits after one slice");
+        slices = asked = 0;
+        int answers = 0;
+        passed &= expect(wait_at_exit(after(3), [&] { ++asked; return ++answers < 9 ? ExitAnswer::kWait : ExitAnswer::kQuit; },
+                                      slice, unasked) &&
+                             slices == 3 && asked == 2,
+                         "exit: the player waits on and the save ends");
+        slices = asked = 0;
+        passed &= expect(!wait_at_exit(never, [&] { ++asked; return ExitAnswer::kCannotAsk; }, slice, unasked) &&
+                             slices == 6 && asked == 6,
+                         "exit: with no one to ask, the wait ends at the unasked bound (6 slices of 5 s)");
     }
 
     std::error_code error;

@@ -317,8 +317,51 @@ namespace {
 
     // The game's load reads Nebula.sav and its two copies, no other name: a fourth read is refused before any request.
     void testLoadNames() {
-        expect(!sHandler->requestLoadSaveData(3), "load: no read past Nebula.sav's copies (no GameData.bin)");
+        const int started = SaveWorld::startedRequests();
+        expect(!sHandler->requestLoadSaveData(3) && SaveWorld::startedRequests() == started,
+               "load: no read past Nebula.sav's copies (no GameData.bin)");
         expect(!sHandler->acceptStartImport(), "load: no console save is converted unless the importer gave one");
+    }
+
+    // The game's save requests never wait (G8.2, P-235): one asked while the host has another is queued and started when
+    // that one ends. A write the host keeps past cStuckNs (a drive that stopped answering) is answered failed (P-272: the
+    // game's save-failed message), and the next request waits behind it; a read is waited for however long it takes.
+    void testRequestQueue() {
+        SaveDataHandler* const pHandler = sHandler;
+        const int first = SaveWorld::startedRequests();
+        pHandler->requestSaveSaveData();
+        expect(SaveWorld::startedRequests() == first + 1 && SaveWorld::lastStartedWrite() && !pHandler->isDone(),
+               "queue: a save starts at once and is with the host");
+        pHandler->requestSaveSaveData();
+        expect(SaveWorld::startedRequests() == first + 1 && !pHandler->isDone(),
+               "queue: a save asked meanwhile is queued, not started, and the step goes on");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(!pHandler->isDone() && SaveWorld::startedRequests() == first + 2,
+               "queue: the first save's end starts the queued one");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "queue: the queued save is done");
+
+        (void)SaveWorld::takeLog();
+        pHandler->requestSaveSaveData();
+        SaveWorld::advanceClockNs(SaveDataHandler::cStuckNs - 1);
+        expect(!pHandler->isDone(), "stuck: a write within the bound is waited for");
+        SaveWorld::advanceClockNs(1);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Failed,
+               "stuck: past the bound the save is answered failed");
+        expect(strstr(SaveWorld::takeLog(), "the game is told the save failed") != nullptr, "stuck: the log says so");
+        const int started = SaveWorld::startedRequests();
+        pHandler->requestSaveSaveData();
+        expect(SaveWorld::startedRequests() == started && !pHandler->isDone(), "stuck: the next save waits behind the write");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(!pHandler->isDone() && SaveWorld::startedRequests() == started + 1, "stuck: the write's end starts the next");
+        SaveWorld::endRequest(SaveRequest::Result_Done);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_Done, "stuck: the next save is written");
+
+        expect(pHandler->requestLoadSaveData(0) && !SaveWorld::lastStartedWrite() && !pHandler->isDone(), "read: started");
+        SaveWorld::advanceClockNs(SaveDataHandler::cStuckNs * 6);
+        expect(!pHandler->isDone(), "read: a minute on, still waited for");
+        SaveWorld::endRequest(SaveRequest::Result_NoFile);
+        expect(pHandler->isDone() && pHandler->getLastResult() == SaveRequest::Result_NoFile, "read: its own result");
     }
 }  // namespace
 
@@ -328,6 +371,7 @@ int main() {
     testConsole(NEBULA_CONSOLE_WII_FIXTURE, NebulaSaveFormat::Format::Wii2, "Wii");
     testConsole(NEBULA_CONSOLE_SWITCH_FIXTURE, NebulaSaveFormat::Format::Switch2, "Switch");
     testLoadNames();
+    testRequestQueue();
 
     if (sFailures == 0) {
         printf("save records: all passed\n");

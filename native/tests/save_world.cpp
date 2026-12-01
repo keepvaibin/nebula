@@ -32,6 +32,7 @@
 #include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/TextRunBuffer.hpp"
 
+#include <nebula_game_api.h>
 #include <nebula_module.h>
 
 #include <cstdarg>
@@ -253,30 +254,73 @@ const luma::modlog::Entry* luma::modlog::add(const LumaModLogEntry&, const char*
     return nullptr;
 }
 
-// The host's save requests: none is made by the tests.
+// The host's save requests: one at a time with the host, until the test ends it.
+namespace {
+    const SaveRequest* sRunning = nullptr;
+    bool sRunningPending = false;
+    SaveRequest::Result sRunningResult = SaveRequest::Result_Done;
+    int sStarted = 0;
+    bool sStartedWrite = false;
+    s64 sClockNs = 1;
+
+    uint64_t clockNs(void*) {
+        return static_cast< uint64_t >(sClockNs);
+    }
+}  // namespace
+
+// The host's services the save code asks: the steady clock.
+extern "C" const NebulaHostServices* nebula_host(void) {
+    static NebulaHostServices sHost;
+    sHost.clock_ns = clockNs;
+    return &sHost;
+}
+
+int SaveWorld::startedRequests() {
+    return sStarted;
+}
+
+bool SaveWorld::lastStartedWrite() {
+    return sStartedWrite;
+}
+
+void SaveWorld::endRequest(int result) {
+    sRunningPending = false;
+    sRunningResult = static_cast< SaveRequest::Result >(result);
+}
+
+void SaveWorld::advanceClockNs(s64 ns) {
+    sClockNs += ns;
+}
+
 SaveRequest::SaveRequest() : mName(nullptr), mType(Type_None), mBuffer(nullptr), mSize(0), mReadLength(nullptr) {
 }
 
 bool SaveRequest::isDone() const {
-    return true;
-}
-
-void SaveRequest::wait() const {
+    return this != sRunning || !sRunningPending;
 }
 
 SaveRequest::Result SaveRequest::getResult() const {
-    return Result_Done;
+    return this == sRunning ? sRunningResult : Result_Done;
 }
 
 void SaveRequest::start() {
-    NEBULA_PANIC("the test asked the host for a save request");
+    if (this == sRunning && sRunningPending) {
+        NEBULA_PANIC("a save request started while the host still had the one before");
+    }
+    sRunning = this;
+    sRunningPending = true;
+    sRunningResult = Result_Done;
+    sStarted++;
+    sStartedWrite = mType == Type_Write;
 }
 
 const char* SaveRequest::setWriteSeq(const char* pName, const void*, u32) {
+    mType = Type_Write;
     return pName;
 }
 
 const char* SaveRequest::setReadSeq(const char* pName, void*, u32, u32*) {
+    mType = Type_Read;
     return pName;
 }
 

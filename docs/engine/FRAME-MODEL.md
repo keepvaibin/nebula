@@ -111,7 +111,6 @@ The game thread runs the game module's loop; each wait below is a call it makes 
 | Suspended (minimised, or the system's suspend) | `wait_while_suspended` (:1027), from the step wait (:1181) | until resumed | by design |
 | Room in the render queue | `render_frame`'s wait (`render_core.cpp:595-626`, 1.2 item 3) | none of its own | every frame the render thread is behind |
 | The render thread idle | the output's shape latched (`svc_frame_begun`, :3224-3232, `wait_for_render_idle`) | none | a window or aspect change |
-| The last save request | `svc_save_wait` (:3491) to `StatusBoard::wait` (`runtime/src/save_files.cpp:179`) | none | the game's own `waitRequest` |
 | A file's bytes | `svc_asset_read` (:3144): a copy from the store's mapped view (`gPak.store.read`), so a page not in memory is read from the drive on this thread | the drive | loads |
 
 The start check's wait for each list's release (:2086-2094) and its final `wait_for_render_idle` (:2100) are the
@@ -119,7 +118,9 @@ The start check's wait for each list's release (:2086-2094) and its final `wait_
 
 Two of these hold the game for the whole render queue: the aspect latch (all queued frames, then the picture is fitted)
 and a render queue already at its depth. The asset read is the one wait on the drive inside a step; every other file the
-game touches goes through the save worker.
+game touches goes through the save worker, which the game never waits on (G8.2): a save request asked while another is
+with the worker is queued behind it (`SaveDataHandler::isDone`), and a write the worker keeps past 10 s is answered failed
+so the game says the save failed. The exit's wait for the worker is bounded too (`galaxy::saves::wait_at_exit`).
 
 ### 1.6 The other threads, and what of the frame each touches
 

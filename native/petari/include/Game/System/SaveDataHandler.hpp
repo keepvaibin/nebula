@@ -12,7 +12,8 @@ public:
     SaveDataHandler(const UserFile*);
 
     // The save's file at `index`: Nebula.sav, then its copies. False past the last. A console save is never read here:
-    // the importer converts it (convertSave, acceptStartImport).
+    // the importer converts it (convertSave, acceptStartImport). Neither request waits: one asked while the host still
+    // has the one before is queued and started by isDone when that one ends (a later ask replaces it).
     bool requestLoadSaveData(int index);
     // What the read found: taken into memory, or not usable.
     bool acceptLoaded();
@@ -36,8 +37,13 @@ public:
     void requestSaveSaveData();
     // pSrc's game data and config into pDst, as a save and a load of them would (the backup the sequence keeps).
     void copyUserFile(UserFile* pDst, const UserFile* pSrc);
+    // The request asked last is done. A write still with the host cStuckNs after it was asked (a drive that stopped
+    // answering) is done too, failed (getLastResult): the game's save flow says the save failed, and later requests
+    // wait behind it. A read is waited for as long as it takes: an unanswered read failed would be read as no save.
     bool isDone();
     SaveRequest::Result getLastResult() const;
+    // Ten seconds: a slow card or network folder writes Nebula.sav well within it.
+    static const s64 cStuckNs = 10000000000ll;
     // FORGET (services/save.md 5): `pId`'s values out of each game-data file in memory (written by the next save). True
     // when a file held some.
     bool forgetLumaMod(const char* pId);
@@ -113,9 +119,9 @@ private:
     // pUserFile's game data or config made into mMake, mMake grown until the file fits: its size.
     u32 makeGameData(const UserFile* pUserFile);
     u32 makeConfigData(const UserFile* pUserFile);
-    // A request still with the host finished first: mBuffer is the host's until then (a sequence that takes over from
-    // the quiet save starts its own request at once).
-    void waitRequest() const;
+    // The request started now: mBuffer is the host's until it ends.
+    void startLoad(int index);
+    void startSave();
 
     SaveRequest* mSaveRequest;
     int mReadIndex;
@@ -129,4 +135,12 @@ private:
     u32 mBaseRoom;
     u32 mNewerFormat = 0;
     bool mConverted = false;
+    // The request asked while the host had the one before (started by isDone), when the last ask was made
+    // (NebulaClock), whether it was a write, and whether it was answered as stuck.
+    enum Queued { Queued_None, Queued_Load, Queued_Save };
+    Queued mQueued = Queued_None;
+    int mQueuedIndex = 0;
+    s64 mAskedNs = 0;
+    bool mAskedWrite = false;
+    bool mStuck = false;
 };

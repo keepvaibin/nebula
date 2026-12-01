@@ -150,7 +150,7 @@ bool SaveDataHandleSequence::startQuietSave() {
 
 // mSucceeded is the game's own sequences' answer: left as it was. A refused write is logged; the game's next save
 // writes the same files (the forgotten ids are applied at every save) and shows its own error window if it fails too.
-// A sequence the game starts meanwhile takes over; its request waits for this one (SaveDataHandler::waitRequest).
+// A sequence the game starts meanwhile takes over; its request is queued behind this one (SaveDataHandler::isDone).
 void SaveDataHandleSequence::exeQuietSave() {
     if (MR::isFirstStep(this)) {
         mSaveDataHandler->requestSaveSaveData();
