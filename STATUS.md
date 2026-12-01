@@ -194,7 +194,7 @@ Nothing is blocked.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 | M-052 | closed | - | plan.py knows agent 3, a writer in its own claimed package (third writer) | 0 | 15 | 28f0c9a0f |
-| M-053 | open | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 72 | - |
+| M-053 | closed | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 72 | a0bd56c82 |
 
 ## Decisions (304)
 
@@ -503,7 +503,7 @@ Nothing is blocked.
 - 2026-11-30 R3.2b: Proof 1 runs as two Rust tests: a cooked glTF model's kinds with every planted wrong kind refused (every landing's rust check), and every_form_of_the_discs_has_its_kind, ignored, over the three discs' game.pak named by NEBULA_GAME_PAKS (because the gate's rust check runs before and beside the data checks and gets no store; the disc test is run by hand on stores cooked by this branch's importer)
 - 2026-11-30 R3.2b: R3.2a's landing figure for paths/*: paths/vulkan 176 s, paths/d3d11 274 s, paths/d3d12 334 s, played beside the tours (local gate 1244 s) (because the planner asked for the minutes paths/* add in a decisions line of the next R3 branch; run D:/NebulaWork/build/gate-runs/20261130-193148-db7e618c2-land)
 
-## Checks changed during the run (229)
+## Checks changed during the run (231)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -734,6 +734,8 @@ Nothing is blocked.
 - 2026-11-30 G8.1 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 172 are read (161 cards), no longer 12 to 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
 - 2026-11-30 R3.2a tools/lumacore/tests/harness_wait_test.py: the host half's test build also reads native/petari/include (the game's switch, Game/Render/RenderPath.hpp) (allowed by docs/engine/FRAME-MODEL.md 2.7.3 and 2.7.4; docs/plan/native/04-NATIVE-LANE-R.md, R3.2a)
 - 2026-11-30 M-052 tools/gate/tests/plan_agents_test.py: the parser takes --agent 3 and refuses --agent 4 (before: refused 3); the folder Nebula-native-4 stands for a tree that is no agent's own (before: Nebula-native-3) (allowed by the planner's order of 11-30 about 20:40 (a third writer); docs/plan/04-GATE-AND-MAIN.md, the step tool's paragraph on agents' folders)
+- 2026-11-30 M-053 tools/gate/icarus_writer.py: the wait for a speed measure moved from fetch (20 minutes, then on) to the writer's three local parts (snapshot and push, fetch, sign), 90 minutes, then NOT JUDGED (allowed by the planner's anti-stall mend of 11-30, parts d and e (builds and tests started by hand wait while a measure runs; gate_line_test runs only inside a self-test); docs/plan/04-GATE-AND-MAIN.md, the measure's locks)
+- 2026-11-30 M-053 tools/gate/tests/gate_line_test.py: the docstring's last line says exit 2 for the new refusal (before: Exit 0 when every case holds.) (allowed by the planner's anti-stall mend of 11-30, parts d and e (builds and tests started by hand wait while a measure runs; gate_line_test runs only inside a self-test); docs/plan/04-GATE-AND-MAIN.md, the measure's locks)
 
 ## Tool faults
 
