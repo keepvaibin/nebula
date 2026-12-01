@@ -76,11 +76,11 @@ order	step	package	title	package_needs	card_file	state	commit
 75	R3.12	R3	Direct3D 11: P-060 and P-064 measured again; P-297's first part	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 76	R3.13	R3	The last landing: the old path is deleted	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 77	R4.0	R4	The frame	R3	04-NATIVE-LANE-R.md	landed	ff9dc65d1
-78	R4.1	R4	Quads, then fans	R3	04-NATIVE-LANE-R.md	open	
-79	R4.2	R4	Strips	R3	04-NATIVE-LANE-R.md	open	
-80	R4.3	R4	Shadows	R3	04-NATIVE-LANE-R.md	open	
-81	R4.4	R4	Particles	R3	04-NATIVE-LANE-R.md	open	
-82	R4.5	R4	Widened lines and points	R3	04-NATIVE-LANE-R.md	open	
+78	R4.1	R4	Quads, then fans	R3	04-NATIVE-LANE-R.md	landed	b04120a55
+79	R4.2	R4	Strips	R3	04-NATIVE-LANE-R.md	landed	b04120a55
+80	R4.3	R4	Shadows	R3	04-NATIVE-LANE-R.md	landed	8feb862ce
+81	R4.4	R4	Particles	R3	04-NATIVE-LANE-R.md	landed	fc0b68e8b
+82	R4.5	R4	Widened lines and points	R3	04-NATIVE-LANE-R.md	landed	b04120a55
 83	R4.6	R4	2-D gauges and glows	R3	04-NATIVE-LANE-R.md	open	
 84	R4.7	R4	The seven mod draw-service sites	R3	04-NATIVE-LANE-R.md	open	
 85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	open	
