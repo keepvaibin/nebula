@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-11-30 17:33. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 17:34. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 66 of 170 (39%).
 
@@ -56,12 +56,12 @@ In work now:
 
 ## Repairs
 
-2 open of kind fail, 10 in all.
+1 open of kind fail, 10 in all.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
 | R-006 | open | fail | soak | - | not traced | 4 |
-| R-010 | open | fail | pace/pc | vulkan | commit cd3aafb8d | 1 |
+| R-010 | started | fail | pace/pc | vulkan | commit cd3aafb8d | 1 |
 | R-005 | landed | fail | soak | - | not traced | 1 |
 | R-007 | landed | worse | measure/step/pc | - | step G2.3.1 commit d7682d740 | 1 |
 | R-008 | landed | worse | measure/step/pc | - | commit a360c2e0a | 1 |
