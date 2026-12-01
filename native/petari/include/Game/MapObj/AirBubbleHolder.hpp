@@ -13,6 +13,8 @@ public:
 
     void appearAirBubble(const Vec3f&, s32);
     void createAirBubbles();
+    // One bubble made and started if none is dead (P-247).
+    void growSpare();
 };
 
 namespace MR {

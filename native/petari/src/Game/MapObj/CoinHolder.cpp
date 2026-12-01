@@ -4,6 +4,7 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/Coin.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Scene/ScenePools.hpp"
 #include "Game/Util.hpp"
 
 namespace {
@@ -12,9 +13,13 @@ namespace {
     const f32 sCoinVelVertical = 25.0f;
     const f32 sCircleVelHRatio = 0.25f;
     const f32 sCircleVelLength = 30.0f;
+
+    void growCoins(void* pPool) {
+        static_cast< CoinHolder* >(pPool)->growSpare();
+    }
 };  // namespace
 
-CoinHolder::CoinHolder(const char* pName) : DeriveActorGroup< Coin >(pName, ::sCreateCoinNum) {
+CoinHolder::CoinHolder(const char* pName) : DeriveActorGroup< Coin >(pName, ::sCreateCoinNum), mDeclaredTotal(0) {
     mHostInfos.init(::sCreateCoinNum);
 }
 
@@ -101,7 +106,16 @@ CoinHostInfo* CoinHolder::declare(const NameObj* pObj, s32 count) {
     }
 
     hostInfo->mDeclared += count;
+    mDeclaredTotal += count;
+    // A host declared after the load's reserve (one made in play): its coins are made one a step from the next.
+    ScenePools::ask(this, &growCoins);
     return hostInfo;
+}
+
+CoinHostInfo* CoinHolder::declarePlaced(const NameObj* pObj) {
+    CoinHostInfo* const pInfo = declare(pObj, 1);
+    mDeclaredTotal -= 1;
+    return pInfo;
 }
 
 s32 CoinHolder::getDeclareRemnantCoinCount(const NameObj* pObj) const {
@@ -129,17 +143,34 @@ void CoinHolder::init(const TableIter& /*rIter*/) {
 }
 
 Coin* CoinHolder::takeDeadCoin() {
+    ScenePools::ask(this, &growCoins);
     Coin* pCoin = getDeadMember();
     if (pCoin == nullptr) {
-        const s32 first = getObjNum();
-        createCoins();
-        for (s32 i = first; i < getObjNum(); i++) {
-            getMember(i)->initAfterPlacement();
-        }
+        growSpare();
         pCoin = getDeadMember();
     }
 
     return pCoin;
+}
+
+void CoinHolder::growSpare() {
+    if (getDeadMember() != nullptr && !needsReserveCoin()) {
+        return;
+    }
+
+    createReserveCoin();
+    getMember(getObjNum() - 1)->initAfterPlacement();
+    if (needsReserveCoin()) {
+        ScenePools::ask(this, &growCoins);
+    }
+}
+
+// Made as createCoins makes them; its after-placement start is the scene's, which runs after the reserve.
+void CoinHolder::createReserveCoin() {
+    NebulaArena::CurrentScope scope(Arenas::scene());
+    Coin* pCoin = new Coin("コイン(共用)");
+    pCoin->initWithoutIter();
+    registerActor(pCoin);
 }
 
 void CoinHolder::createCoins() {
@@ -162,7 +193,7 @@ namespace MR {
     }
 
     void addToCoinHolder(const NameObj* pNameObj, Coin* pCoin) {
-        pCoin->setHostInfo(getCoinHolder()->declare(pNameObj, 1));
+        pCoin->setHostInfo(getCoinHolder()->declarePlaced(pNameObj));
     }
 };  // namespace MR
 

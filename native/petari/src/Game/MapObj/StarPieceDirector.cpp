@@ -5,6 +5,7 @@
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/StarPiece.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Scene/ScenePools.hpp"
 #include "Game/Screen/StarPointerDirector.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/NebulaAchievements.hpp"
@@ -254,7 +255,14 @@ bool StarPieceDirector::giftToTarget(HitSensor* pGiftSensor, u32 numGift) {
     return true;
 }
 
+void StarPieceDirector::growSpare() {
+    if (getDeadActor() == nullptr) {
+        createStarPieces(1);
+    }
+}
+
 StarPiece* StarPieceDirector::getDeadStarPiece() {
+    ScenePools::ask(this, [](void* pPool) { static_cast< StarPieceDirector* >(pPool)->growSpare(); });
     LiveActor* deadActor = getDeadActor();
 
     if (deadActor == nullptr) {

@@ -48,6 +48,8 @@ public:
     bool giftToTarget(HitSensor*, u32);
     StarPiece* getDeadStarPiece();
     void createStarPieces(unsigned count = 70);
+    // One piece made if none is dead (P-247).
+    void growSpare();
     Vec3f calcPosCameraShoot(s32);
     void clearGotCountReceiver(const NameObj*);
     StarPieceHostInfo* findHostInfo(const NameObj*);

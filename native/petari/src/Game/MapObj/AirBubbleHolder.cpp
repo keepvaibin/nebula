@@ -1,6 +1,7 @@
 #include "Game/MapObj/AirBubbleHolder.hpp"
 #include "Game/MapObj/AirBubble.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Scene/ScenePools.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 
@@ -11,18 +12,34 @@ namespace {
 AirBubbleHolder::AirBubbleHolder(const char* pName) : DeriveActorGroup< AirBubble >(pName, ::sCreateAirBubbleNum) {
 }
 
+namespace {
+    void growAirBubbles(void* pPool) {
+        static_cast< AirBubbleHolder* >(pPool)->growSpare();
+    }
+}  // namespace
+
 void AirBubbleHolder::appearAirBubble(const Vec3f& rTrans, s32 lifeTime) {
     AirBubble* pAirBubble = getDeadMember();
     if (pAirBubble == nullptr) {
-        const s32 first = getObjNum();
-        createAirBubbles();
-        for (s32 i = first; i < getObjNum(); i++) {
-            getMember(i)->initAfterPlacement();
-        }
+        growSpare();
         pAirBubble = getDeadMember();
     }
 
     pAirBubble->appearMove(rTrans, lifeTime);
+    ScenePools::ask(this, &growAirBubbles);
+}
+
+void AirBubbleHolder::growSpare() {
+    if (getDeadMember() != nullptr) {
+        return;
+    }
+
+    NebulaArena::CurrentScope scope(Arenas::scene());
+    AirBubble* pAirBubble = new AirBubble("空気アワ(共用)");
+    pAirBubble->initWithoutIter();
+    pAirBubble->makeActorDead();
+    registerActor(pAirBubble);
+    pAirBubble->initAfterPlacement();
 }
 
 namespace MR {

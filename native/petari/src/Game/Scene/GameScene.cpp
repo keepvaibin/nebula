@@ -1,4 +1,5 @@
 #include "Game/Scene/GameScene.hpp"
+#include "Game/Scene/ScenePools.hpp"
 #include "Game/NameObj/LoadSlice.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/NebulaLoadTrace.hpp"
@@ -43,6 +44,7 @@
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Map/LightFunction.hpp"
 #include "Game/Map/SleepControllerHolder.hpp"
+#include "Game/MapObj/CoinHolder.hpp"
 #include "Game/MapObj/StarPieceDirector.hpp"
 #include "Game/NPC/EventDirector.hpp"
 #include "Game/NPC/NPCFunction.hpp"
@@ -122,7 +124,62 @@ GameScene::~GameScene() {
     MR::onStarPointerSceneOut();
 }
 
+namespace {
+    struct AskedPool {
+        void* mPool;
+        ScenePools::Grow mGrow;
+    };
+
+    // Room for every pool kind a scene has and the added content's; an ask past it is left to the take's own making.
+    AskedPool sAskedPools[64];
+    s32 sAskedPoolNum = 0;
+    bool sPoolsStarted = false;
+}  // namespace
+
+void ScenePools::ask(void* pPool, Grow pGrow) {
+    for (s32 i = 0; i < sAskedPoolNum; i++) {
+        if (sAskedPools[i].mPool == pPool) {
+            return;
+        }
+    }
+
+    if (sAskedPoolNum < static_cast< s32 >(sizeof(sAskedPools) / sizeof(sAskedPools[0]))) {
+        sAskedPools[sAskedPoolNum].mPool = pPool;
+        sAskedPools[sAskedPoolNum].mGrow = pGrow;
+        sAskedPoolNum++;
+    }
+}
+
+// A pool's growing may ask again (coins short of their hosts' count): those asks are the next step's.
+void ScenePools::growAsked() {
+    if (!sPoolsStarted) {
+        return;
+    }
+
+    AskedPool asked[sizeof(sAskedPools) / sizeof(sAskedPools[0])];
+    const s32 num = sAskedPoolNum;
+    for (s32 i = 0; i < num; i++) {
+        asked[i] = sAskedPools[i];
+    }
+
+    sAskedPoolNum = 0;
+    for (s32 i = 0; i < num; i++) {
+        asked[i].mGrow(asked[i].mPool);
+    }
+}
+
+void ScenePools::start() {
+    sPoolsStarted = true;
+}
+
+void ScenePools::clear() {
+    sAskedPoolNum = 0;
+    sPoolsStarted = false;
+}
+
 void GameScene::init() {
+    // The asks of the scene before were its pools'.
+    ScenePools::clear();
     MR::createSceneObj(SceneObj_SceneDataInitializer);
     initNerve(GET_NERVE(GameScene, GameSceneScenarioOpeningCamera));
     SceneFunction::initForNameObj();
@@ -199,6 +256,14 @@ bool GameScene::initAfterScenarioChosen() {
                 --mReservePiecesLeft;
                 if (slice.spend()) return false;
             }
+            // The shared coins to the count the placed hosts declared (P-247): none is made in a step of play.
+            if (MR::isExistSceneObj(SceneObj_CoinHolder)) {
+                CoinHolder* const pCoins = MR::getCoinHolder();
+                while (pCoins->needsReserveCoin()) {
+                    pCoins->createReserveCoin();
+                    if (slice.spend()) return false;
+                }
+            }
             break;
         case 6:
             MR::completeCameraParameters();
@@ -256,6 +321,7 @@ namespace {
 };  // namespace
 
 void GameScene::start() {
+    ScenePools::start();
     NebulaMods::fire(NEBULA_MOD_EVENT_STAGE_START, MR::getCurrentScenarioNo(), nullptr, MR::getCurrentStageName());
     AudWrap::getSceneMgr()->startScene();
     sBoardRequested = false;
@@ -304,6 +370,7 @@ void GameScene::update() {
         }
     }
     NebulaMods::stageFrame();
+    ScenePools::growAsked();
     mPauseCtrl->updateNerve();
     updateNerve();
     NebulaLoadTrace::gameScene();

@@ -5,6 +5,7 @@
 #include "Game/Ride/BigBubble.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Scene/ScenePools.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util.hpp"
@@ -77,8 +78,19 @@ BigBubble* BigBubbleHolder::generateBigBubble(LiveActor* pHost, const Vec3f& rPo
 
     pBubble->setHost(pHost);
     pBubble->generate(rPos, rUp, volume, isObstruct, actionType, shapeType, limitter);
+    ScenePools::ask(this, [](void* pPool) { static_cast< BigBubbleHolder* >(pPool)->growSpare(); });
 
     return pBubble;
+}
+
+void BigBubbleHolder::growSpare() {
+    for (s32 idx = 0; idx < mBubbles.size(); idx++) {
+        if (MR::isDead(mBubbles[idx])) {
+            return;
+        }
+    }
+
+    createBubble()->initAfterPlacement();
 }
 
 BigBubble* BigBubbleHolder::createBubble() {

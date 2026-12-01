@@ -21,8 +21,10 @@ public:
     void sortDrawOrder();
 
     BigBubble* createBubble();
+    // One bubble made and started if none is dead (P-247).
+    void growSpare();
 
-    // Made at init; when all are out, generate makes one more.
+    // Made at init; a generate asks for one more at the next step's start when all are out (P-247).
     static const s32 cBubbleCount = 16;
 
     BigBubbleDrawer* mDrawer;
