@@ -340,12 +340,13 @@ pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
             (2, COORD_KIND_ENVIRONMENT)
         } else {
             match coord_source(m, coord) {
-                Ok(From::Uv(n)) => (16 + n, COORD_KIND_UV),
+                Ok(From::Uv(n)) => (16 + n, if is_projective(coord) { COORD_KIND_PROJECTION } else { COORD_KIND_UV }),
                 Ok(From::Color) => (9, COORD_KIND_COLOR),
                 Ok(From::Tangent) => (7, COORD_KIND_PLANAR),
                 Ok(From::Binormal) => (8, COORD_KIND_PLANAR),
                 Ok(normal @ (From::ObjectNormal | From::WorldNormal | From::EyeNormal)) => {
-                    (match normal { From::ObjectNormal => 2, From::WorldNormal => 4, _ => 6 }, COORD_KIND_ENVIRONMENT)
+                    let kind = if is_projective(coord) { COORD_KIND_PROJECTION } else { COORD_KIND_ENVIRONMENT };
+                    (match normal { From::ObjectNormal => 2, From::WorldNormal => 4, _ => 6 }, kind)
                 }
                 Ok(position) => (
                     match position { From::ObjectPosition => 1, From::WorldPosition => 3, _ => 5 },
@@ -394,10 +395,10 @@ fn coord_source(m: &MaterialIr, c: &CoordIr) -> Result<From> {
     })
 }
 
-/// A projection: a three-row coordinate of a position (P-304: a texture projected on the scene). A three-row coordinate
-/// of anything else has a third row of 0, 0, 1 and is not divided.
+/// A projection: a three-row coordinate, divided per pixel (P-304). Its third row is the game's: a texture projected on the
+/// scene from a position, a highlight sprite projected from a normal; a two-row coordinate is never divided.
 fn is_projective(c: &CoordIr) -> bool {
-    c.kind == 0 && c.source == 0
+    c.kind == 0
 }
 
 struct Pixel<'a> {
@@ -2299,9 +2300,9 @@ mod tests {
         let d = describe(&m, Form::default()).unwrap();
         assert_eq!((d.alpha_mode, d.alpha_cutoff), (ALPHA_GEQUAL, 128.0 / 255.0));
         // A mesh set through a transform; a normal (an environment); a position divided (a projection) and through
-        // two rows (planar); a three-row coordinate of a mesh set is not a projection.
+        // two rows (planar); a three-row coordinate of a mesh set is divided too (a projection).
         assert_eq!(&d.coord_from[..6], &[16, 2, 1, 1, 17, 0]);
-        assert_eq!(&d.coord_kind[..6], &[COORD_KIND_UV, COORD_KIND_ENVIRONMENT, COORD_KIND_PROJECTION, COORD_KIND_PLANAR, COORD_KIND_UV, 0]);
+        assert_eq!(&d.coord_kind[..6], &[COORD_KIND_UV, COORD_KIND_ENVIRONMENT, COORD_KIND_PROJECTION, COORD_KIND_PLANAR, COORD_KIND_PROJECTION, 0]);
         // The normal-coordinate form's coordinate 0 is the normal.
         let d = describe(&m, Form { normal_coord: true, ..Form::default() }).unwrap();
         assert_eq!((d.coord_from[0], d.coord_kind[0]), (2, COORD_KIND_ENVIRONMENT));

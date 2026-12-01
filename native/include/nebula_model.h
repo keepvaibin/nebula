@@ -455,7 +455,7 @@ enum {
     NEBULA_FORM_COORD_KIND_NONE = 0,
     NEBULA_FORM_COORD_KIND_UV = 1,          /* a mesh coordinate through a transform */
     NEBULA_FORM_COORD_KIND_ENVIRONMENT = 2, /* from a normal: an environment map */
-    NEBULA_FORM_COORD_KIND_PROJECTION = 3,  /* a position projected (divided per pixel) */
+    NEBULA_FORM_COORD_KIND_PROJECTION = 3,  /* three rows, divided per pixel (a projection) */
     NEBULA_FORM_COORD_KIND_PLANAR = 4,      /* a position through two rows, not divided */
     NEBULA_FORM_COORD_KIND_COLOR = 5,       /* a vertex colour's red and green */
 };

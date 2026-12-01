@@ -1,0 +1,44 @@
+#include "program.hlsli"
+cbuffer MaterialPixel : register(b2) {
+    float4 m[7];
+};
+#define NEBULA_MOTION_CURRENT_INDEX 3
+#define NEBULA_MOTION_PREVIOUS_INDEX 4
+struct Varyings {
+    float4 pos : SV_Position;
+    PER_SAMPLE float4 color : COLOR0;
+    PER_SAMPLE float2 uv0 : TEXCOORD0;
+    PER_SAMPLE float3 uv1 : TEXCOORD1;
+    PER_SAMPLE float3 uv2 : TEXCOORD2;
+    VARYINGS_MOTION
+};
+NativeOut program_ps(Varyings i) {
+    float4 prev = float4(1.0, 1.0, 1.0, 1.0);
+    float4 r0 = m[0];
+    float4 r1 = m[1];
+    const float3 warp0 = TEX(0).Sample(SAMP(0), i.uv0).abg * 255.0;
+    {
+        const float4 t = ENV_FETCH(TEX(1).Sample(SAMP(1), (i.uv1.xy / i.uv1.z)).rgba);
+        const float4 ras = i.color.rgba;
+        const float3 rc = (ras.rgb + lerp(low8(r0.rgb), low8(r1.rgb), t.rgb) - 128.0 / 255.0);
+        const float ra = saturate((t.a * ras.a));
+        prev.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(0, float4(rc, ra))
+    }
+    {
+        const float3 sv = warp0 - float3(128.0, 128.0, 128.0);
+        const float2 base = ((i.uv2.xy / i.uv2.z) * m[2].xy) / m[2].zw;
+        const float2 warped = base + float2(dot(m[3].xyz, sv), dot(m[4].xyz, sv)) / m[2].zw;
+        const float4 t = ENV_FETCH(TEX(2).Sample(SAMP(2), warped).rgba);
+        const float4 ras = i.color.rgba;
+        const float3 rc = saturate((prev.rgb + ras.rgb * t.rgb - 128.0 / 255.0));
+        const float ra = (ras.a);
+        prev.rgb = rc;
+        prev.a = ra;
+        NATIVE_STAGE(1, float4(rc, ra))
+    }
+    prev = float4(prev.rgb, prev.a);
+    prev.rgb = program_fog_curve(prev.rgb, m[6].rgb, fog_amount(i.pos.w, m[5].x, m[5].y));
+    PROGRAM_RETURN(saturate(prev));
+}

@@ -29,6 +29,12 @@ fn swapped(v: [f32; 4], table: &[u8; 4]) -> [f32; 4] {
     [v[table[0] as usize & 3], v[table[1] as usize & 3], v[table[2] as usize & 3], v[table[3] as usize & 3]]
 }
 
+/// A register read as an operand: its low 8 bits, as programs.rs operand writes it where the cook cannot show the value
+/// stays in 0 to 1 (an unclamped stage's value past 1 or below 0 wraps; one in range is unchanged).
+fn low8(x: f32) -> f32 {
+    x - (x * 255.0 / 256.0).floor() * 256.0 / 255.0
+}
+
 /// The material's stages run once: `map(n)` is map n's sample, `raster(n)` colour channel n as the rasteriser hands it
 /// over. The generated programs' combiner (programs.rs `color_stage`, `alpha_stage`), without warps.
 pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8) -> [f32; 4]) -> [f32; 4] {
@@ -44,10 +50,13 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
         let ras = swapped(raster(s.channel), &m.swaps[s.raster_swap as usize & 3]);
         let k = constant_colour(m, s.color_constant);
         let ka = constant_alpha(m, s.alpha_constant);
-        // Registers read as they are, in float (programs.rs operand).
-        let colour = |sel: u8| -> [f32; 3] {
-            let of = |r: usize| [reg[r][0], reg[r][1], reg[r][2]];
-            let alpha_of = |r: usize| [reg[r][3]; 3];
+        // Registers read as operands wrap to 8 bits (programs.rs operand); the added term is read as it is.
+        let colour = |sel: u8, operand: bool| -> [f32; 3] {
+            let of = |r: usize| {
+                let v = [reg[r][0], reg[r][1], reg[r][2]];
+                if operand { v.map(low8) } else { v }
+            };
+            let alpha_of = |r: usize| [if operand { low8(reg[r][3]) } else { reg[r][3] }; 3];
             match sel & 15 {
                 0 => of(0),
                 1 => alpha_of(0),
@@ -67,9 +76,12 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
                 _ => [0.0; 3],
             }
         };
-        let alpha = |sel: u8| -> f32 {
+        let alpha = |sel: u8, operand: bool| -> f32 {
             match sel & 7 {
-                r @ 0..=3 => reg[r as usize][3],
+                r @ 0..=3 => {
+                    let v = reg[r as usize][3];
+                    if operand { low8(v) } else { v }
+                }
                 4 => t[3],
                 5 => ras[3],
                 6 => ka,
@@ -90,7 +102,7 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
             };
             if clamp != 0 { v.clamp(0.0, 1.0) } else { v }
         };
-        let (a, b, c, d) = (colour(s.color_in[0]), colour(s.color_in[1]), colour(s.color_in[2]), colour(s.color_in[3]));
+        let (a, b, c, d) = (colour(s.color_in[0], true), colour(s.color_in[1], true), colour(s.color_in[2], true), colour(s.color_in[3], false));
         let mut out = [0.0f32; 4];
         if s.color_op <= 1 {
             for i in 0..3 {
@@ -119,7 +131,7 @@ pub fn evaluate(m: &MaterialIr, map: &dyn Fn(u8) -> [f32; 4], raster: &dyn Fn(u8
                 out[i] = if s.color_clamp != 0 { v.clamp(0.0, 1.0) } else { v };
             }
         }
-        let (aa, ab, ac, ad) = (alpha(s.alpha_in[0]), alpha(s.alpha_in[1]), alpha(s.alpha_in[2]), alpha(s.alpha_in[3]));
+        let (aa, ab, ac, ad) = (alpha(s.alpha_in[0], true), alpha(s.alpha_in[1], true), alpha(s.alpha_in[2], true), alpha(s.alpha_in[3], false));
         out[3] = if s.alpha_op <= 1 {
             let mix = aa + (ab - aa) * ac;
             finish(if s.alpha_op == 1 { ad - mix } else { ad + mix }, s.alpha_bias, s.alpha_scale, s.alpha_clamp)
