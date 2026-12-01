@@ -61,7 +61,7 @@ const std::uint32_t kCoordRows[1] = {10u};
 
 // A material's values, as today's fill reads them.
 struct Values {
-    float reg[3][4], konst[4][4], color[2][4], ambient[2][4], fog[2][4], alpha[4], pass[4], scale[4], warp[4], coord[3][4];
+    float reg[3][4], constant[4][4], color[2][4], ambient[2][4], fog[2][4], alpha[4], pass[4], scale[4], warp[4], coord[3][4];
 };
 
 Values values_a() {
@@ -74,7 +74,7 @@ Values values_a() {
     }
     for (unsigned r = 0; r < 4u; ++r) {
         for (unsigned c = 0; c < 4u; ++c) {
-            v.konst[r][c] = 0.2f + 0.05f * static_cast<float>(r) + 0.003f * static_cast<float>(c);
+            v.constant[r][c] = 0.2f + 0.05f * static_cast<float>(r) + 0.003f * static_cast<float>(c);
         }
     }
     const float color[2][4] = {{0.5f, 0.25f, 0.125f, 1.0f}, {0.75f, 0.5f, 0.25f, 0.5f}};
@@ -96,7 +96,7 @@ Values values_a() {
 // Today's fill of the form (Material::fillRow: each row its source's value).
 void fill(const Values& v, float (*out)[4]) {
     std::memcpy(out[0], v.reg[1], 16u);
-    std::memcpy(out[1], v.konst[2], 16u);
+    std::memcpy(out[1], v.constant[2], 16u);
     std::memcpy(out[2], v.color[0], 16u);
     std::memcpy(out[3], v.ambient[1], 16u);
     std::memcpy(out[4], v.fog[0], 16u);
@@ -130,7 +130,7 @@ std::vector<NebulaFrameSource> sources_of(const Values& v, std::uint32_t instanc
         out.push_back(s);
     };
     add(NEBULA_SOURCE_REGISTER, 1u, 1u, v.reg[1]);
-    add(NEBULA_SOURCE_CONSTANT, 2u, 1u, v.konst[2]);
+    add(NEBULA_SOURCE_CONSTANT, 2u, 1u, v.constant[2]);
     add(NEBULA_SOURCE_MATERIAL_COLOR, 0u, 1u, v.color[0]);
     add(NEBULA_SOURCE_FOG, 0u, 1u, v.fog[0]);
     add(NEBULA_SOURCE_FOG_COLOR, 0u, 1u, v.fog[1]);
