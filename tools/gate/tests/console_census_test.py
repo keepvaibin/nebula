@@ -2,10 +2,9 @@
 
     python -X utf8 -I tools/gate/tests/console_census_test.py [--work FOLDER]
 
-The four section names GXMT, GXTG, GXTM and GXWP are counted by the open group `gx_sections`, which has a ceiling (31, the uses at the tip of
-S0.1.5); `fifo` stays closed and refuses every other GX name:
-  the four names alone, 31 uses     exit 0, fifo 0, gx_sections 31
-  a 32nd use                        exit 1, "OVER THE CEILING", the file named
+The four section names GXMT, GXTG, GXTM and GXWP are counted by the group `gx_sections`, closed since card R3.13 deleted them from the model
+file (it held a ceiling of 31 before); `fifo` stays closed and refuses every other GX name:
+  one use of a section name         exit 1, fifo 0, gx_sections 1, the file named
   GXBegin( / GXSetTevColor / GXZZ   exit 1, fifo, the file named
   GXMTZ, GXMT2, GXTGX               refused by fifo: only the four whole words are excluded
   GP and FIFO names                 refused by fifo as before
@@ -44,13 +43,10 @@ def main():
     code, out, counts = census("")
     check(code == 0 and counts.get("gx_sections") == 0 and counts.get("fifo") == 0, "an empty tree: exit 0, both groups 0: %s" % out)
 
-    code, out, counts = census("\n".join("/* %s */" % names[i % 4] for i in range(31)))
-    check(code == 0 and counts["fifo"] == 0 and counts["gx_sections"] == 31 and "(ceiling 31)" in out,
-          "the four names 31 times: exit 0, fifo 0, gx_sections 31: %s" % out)
-
-    code, out, counts = census("\n".join("/* %s */" % names[i % 4] for i in range(32)), "native/model.h")
-    check(code == 1 and counts["gx_sections"] == 32 and "OVER THE CEILING" in out and "native/model.h" in out,
-          "a 32nd use: exit 1, over the ceiling, the file named: %s" % out)
+    for name in names:
+        code, out, counts = census("/* %s */" % name, "native/model.h")
+        check(code == 1 and counts["fifo"] == 0 and counts["gx_sections"] == 1 and "native/model.h" in out,
+              "%s once: exit 1, fifo 0, gx_sections 1 (closed), the file named: %s" % (name, out))
 
     for text in ("GXBegin(GX_QUADS, 0, 4);", "GXSetTevColor(0, c);", "int GXZZ;", "GXMTZ x;", "b = GXMT2;", "GXTGX", "GXWPP"):
         code, out, counts = census(text, "native/b.cpp")
