@@ -13,6 +13,8 @@
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Map/CollisionCategorizedKeeper.hpp"
 #include "Game/Map/CollisionDirector.hpp"
+#include "Game/Gravity/PlanetGravityManager.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
 
 ShadowControllerHolder::ShadowControllerHolder()
     : NameObj("影管理"), mControllers(), mRequested()
@@ -93,6 +95,10 @@ void ShadowControllerHolder::updateController() {
             delete[] mPassHits;
             mPassHits = new (NebulaArena::findFromRoot(this), 0) HitInfo[ranges * ::sShadowRoom];
             mPassHitRanges = ranges;
+        }
+        // The workers' gravity searches read each gravity's bound; one made stale since is made again here first.
+        if (MR::isExistSceneObj(SceneObj_PlanetGravityManager)) {
+            MR::getSceneObj< PlanetGravityManager >(SceneObj_PlanetGravityManager)->refreshStaleBounds();
         }
         CollisionDirector* const pDirector = MR::getCollisionDirector();
         const ::ShadowPass pass = {&mRequested[0], pDirector->getCategoryKeeper(0), pDirector->getCategoryKeeper(2), mPassHits};

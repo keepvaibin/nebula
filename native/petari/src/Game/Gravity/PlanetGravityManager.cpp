@@ -83,6 +83,16 @@ bool PlanetGravityManager::calcTotalGravityVector(Vec3f* pGravity, GravityInfo* 
     return hasCalculated;
 }
 
+#if defined(NEBULA_PLAIN_MODULE)
+void PlanetGravityManager::refreshStaleBounds() {
+    for (s32 i = 0; i < mNumGravities; i++) {
+        if (mGravities[i]->isBoundStale()) {
+            mGravities[i]->refreshBound();
+        }
+    }
+}
+#endif
+
 void PlanetGravityManager::registerGravity(PlanetGravity* pGravity) {
     pGravity->mIsRegistered = true;
     if (mNumGravities >= mMaxGravities) {

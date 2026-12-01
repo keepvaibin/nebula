@@ -344,7 +344,8 @@ bool CollisionParts::checkStrikePoint(HitInfo* pHitInfo, const Vec3f& rPos) {
 namespace {
     // Lists for queries that ask for more hits than the stack holds, kept from one query to the next (P-131): one set per
     // depth of queries in progress (a triangle filter may make a query while its caller's lists are in use), each grown
-    // to the most asked for, in the permanent arena. Queries are made on the game thread only.
+    // to the most asked for, in the permanent arena. Only those queries count a depth and use the kept lists, and they are
+    // the game thread's: a query of at most 64 hits (a shadow worker's line query, G3.3) touches nothing shared.
     constexpr u32 cKeptDepths = 8;
 
     struct KeptStrikeLists {
@@ -360,12 +361,17 @@ namespace {
     // A query's working lists: room for the common case on the stack, the kept lists of its depth when more hits were
     // asked for (lists of its own past cKeptDepths).
     struct StrikeLists {
-        explicit StrikeLists(u32 maxHits) : mDepth(sStrikeDepth++), mOwned(false) {
+        explicit StrikeLists(u32 maxHits) : mDepth(0), mCounted(false), mOwned(false) {
             if (maxHits <= ARRAY_SIZEU(mPrismRoom)) {
                 mPrisms = mPrismRoom;
                 mDistances = mDistanceRoom;
                 mClassifications = mClassificationRoom;
-            } else if (mDepth < cKeptDepths) {
+                return;
+            }
+
+            mDepth = sStrikeDepth++;
+            mCounted = true;
+            if (mDepth < cKeptDepths) {
                 KeptStrikeLists& rKept = sKeptStrikeLists[mDepth];
                 if (rKept.mRoom < maxHits) {
                     delete[] rKept.mPrisms;
@@ -393,13 +399,16 @@ namespace {
                 delete[] mDistances;
                 delete[] mClassifications;
             }
-            sStrikeDepth--;
+            if (mCounted) {
+                sStrikeDepth--;
+            }
         }
 
         StrikeLists(const StrikeLists&) = delete;
         StrikeLists& operator=(const StrikeLists&) = delete;
 
         u32 mDepth;
+        bool mCounted;
         bool mOwned;
         KC_PrismData* mPrismRoom[64];
         f32 mDistanceRoom[64];

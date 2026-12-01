@@ -53,8 +53,11 @@ public:
     void refreshBound();
     // False only when rPosition is outside the bound, where calcGravity gives nothing. Makes the bound again first when
     // mRange or mDistant changed since (the placement sets them after the first updateMtx may have run).
+    bool isBoundStale() const {
+        return mBoundRange != mRange || mBoundDistant != mDistant;
+    }
     bool isInBound(const Vec3f& rPosition) {
-        if (mBoundRange != mRange || mBoundDistant != mDistant) {
+        if (isBoundStale()) {
             refreshBound();
         }
         // Written so a NaN anywhere keeps the gravity.
