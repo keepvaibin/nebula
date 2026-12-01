@@ -129,7 +129,8 @@ void WaterBazooka::init(const TableIter& rIter) {
 
     initNerve(GET_NERVE(WaterBazooka, WaterBazookaNrvWait));
 
-    if (MR::isEqualStageName("OceanPhantomCaveGalaxy")) {
+    mInPhantomCave = MR::isEqualStageName("OceanPhantomCaveGalaxy");
+    if (mInPhantomCave) {
         u32 isDone = 0;
         mAlreadyDoneFlag = MR::setupAlreadyDoneFlag("ウォータバズーカ撃破", rIter, &isDone);
 
@@ -648,7 +649,7 @@ void WaterBazooka::control() {
     switchShowOrHide();
 
     if (!MR::isStageStateScenarioOpeningCamera()) {
-        if (MR::isEqualStageName("OceanPhantomCaveGalaxy")) {
+        if (mInPhantomCave) {
             if (MR::isExecScenarioStarter()) {
                 MR::playLevelMarioPinchBGM(mIsPinchBGMStarted);
                 mIsPinchBGMStarted = true;

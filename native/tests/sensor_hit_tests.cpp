@@ -96,7 +96,7 @@ namespace MR {
     }
 }  // namespace MR
 namespace lumacore {
-    void setClass(NameObj*, u16) {}
+    void setClass(NameObj*, u32) {}
 }  // namespace lumacore
 namespace NebulaMods {
     bool sWanted[NEBULA_MOD_EVENT_COUNT];

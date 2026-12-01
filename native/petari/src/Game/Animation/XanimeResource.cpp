@@ -47,6 +47,10 @@ XanimeResourceTable::XanimeResourceTable(ResourceHolder* pResourceHolder, Xanime
     }
 
     mAmountOfBckTables = count;
+    mSingleIndex.reset(count);
+    for (u32 i = 0; i < count; i++) {
+        mSingleIndex.add(mBckTables[i].mParent.mAnimationName, mBckTables[i].mAnimationHash, i);
+    }
 
     initNonGroupInfo(&mNonGroupInfo, "non-group");
 }
@@ -185,15 +189,8 @@ u32 XanimeResourceTable::getSingleIndex(const char* pName) const {
         return MR::NameIndex::cNoValue;
     }
 
-    const u32 hash = MR::getHashCode(pName);
-
-    for (u32 i = 0; i < mAmountOfBckTables; i++) {
-        if (hash == mBckTables[i].mAnimationHash) {
-            return i;
-        }
-    }
-
-    return MR::NameIndex::cNoValue;
+    // The first clip whose name hashes alike, as the walk of the table found it (P-136).
+    return mSingleIndex.findHash(MR::getHashCode(pName));
 }
 
 void XanimeResourceTable::createSortTable() {
@@ -205,8 +202,8 @@ void XanimeResourceTable::createSortTable() {
 
 Clip* XanimeResourceTable::findResMotion(const char* pName) const {
     const char* pFileName = swapBckName(pName, mSwapTable);
-    ResTable* pTable = mResourceHolder->mMotionResTable;
-    return pTable->isExistRes(pFileName) ? static_cast< Clip* >(pTable->getRes(pFileName)) : nullptr;
+    // One lookup: getRes gives null where isExistRes is false (P-136).
+    return static_cast< Clip* >(mResourceHolder->mMotionResTable->getRes(pFileName));
 }
 
 const char* XanimeResourceTable::findStringMotion(const char* pName) const {

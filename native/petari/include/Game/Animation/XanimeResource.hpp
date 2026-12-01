@@ -122,5 +122,6 @@ public:
     XanimeGroupInfo mNonGroupInfo;
     ResourceHolder* mResourceHolder;
     MR::NameIndex mGroupIndex;  // a group's name to its index in mGroupInfos
+    MR::NameIndex mSingleIndex;  // a single clip's name to its index in mBckTables, the first of a hash (P-136)
     XanimeSwapTable* mSwapTable;
 };

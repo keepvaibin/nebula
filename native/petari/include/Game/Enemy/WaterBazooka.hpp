@@ -99,6 +99,7 @@ public:
     bool mIsPinchBGMStarted;
     bool mHasPowerStar;
     bool mIsElectric;
+    bool mInPhantomCave;  // the stage is OceanPhantomCaveGalaxy: asked once at init, read each step (P-136)
     ElectricPressureBullet** mBullets;
     s32 mElectricTime;
 };

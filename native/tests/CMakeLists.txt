@@ -43,15 +43,6 @@ native_test(native_name_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_inde
 # The game's arenas, on the host's address services as the host gives them.
 native_test(native_arena_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/arena_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
     "${game_src}/System/NebulaArena.cpp")
-if(NEBULA_SANITIZE AND WIN32)
-    # NebulaArena.cpp defines operator new/delete, as in the module: the sanitizer runtime's own give way (N-1062).
-    target_link_options(native_arena_tests PRIVATE LINKER:/force:multiple)
-elseif(NEBULA_SANITIZE MATCHES "thread")
-    # The same on Linux: the address sanitizer's operators are weak and give way by themselves, the thread sanitizer's
-    # are not (its C++ runtime, tsan_new_delete.cpp), so the program is linked without that runtime and the arena's
-    # operators are the program's, as in the module (P-012).
-    target_link_options(native_arena_tests PRIVATE -fno-sanitize-link-c++-runtime)
-endif()
 # The tables of draws that swap one map's image, registered once per distinct swap (R2.4, header only).
 native_test(native_swap_tables_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/swap_tables_tests.cpp")
 # The switch's table of FRAME-MODEL 2.7.3: step 4's groups, defaults, a setting (R3.2a, R4.0, header only).
@@ -73,11 +64,39 @@ native_test(native_sensor_hit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sensor_hi
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
     "${game_src}/LiveActor/SensorHitChecker.cpp" "${game_src}/LiveActor/HitSensor.cpp" "${game_src}/System/NebulaArena.cpp")
 target_compile_definitions(native_sensor_hit_tests PRIVATE NEBULA_PLAIN_MODULE=1)
+# The binder keeps every plane a bind meets (P-166), on the game's arenas.
+native_test(native_binder_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/binder_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/LiveActor/Binder.cpp" "${game_src}/System/NebulaArena.cpp")
+# The same in the plain module, which checks a still actor's place once (P-138).
+native_test(native_binder_plain_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/binder_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/LiveActor/Binder.cpp" "${game_src}/System/NebulaArena.cpp")
+target_compile_definitions(native_binder_plain_tests PRIVATE NEBULA_PLAIN_MODULE=1)
+# The plain module's gravity bounds hold every point a gravity takes (P-139).
+native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravity_bound_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
+    "${game_src}/Gravity/PlanetGravity.cpp" "${game_src}/Gravity/PointGravity.cpp" "${game_src}/Gravity/SegmentGravity.cpp"
+    "${game_src}/Gravity/DiskGravity.cpp" "${game_src}/Gravity/DiskTorusGravity.cpp" "${game_src}/Gravity/ConeGravity.cpp"
+    "${game_src}/Gravity/CubeGravity.cpp" "${game_src}/Gravity/ParallelGravity.cpp" "${game_src}/Gravity/WireGravity.cpp"
+    "${game_src}/Util/MathUtil.cpp" "${game_src}/Util/MtxUtil.cpp" "${game_src}/System/NebulaArena.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
+target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The plain module's collision parts by place give every part the keeper's tests take, in order (P-129).
 native_test(native_collision_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/collision_index_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c" "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp"
     "${game_src}/Map/CollisionPartIndex.cpp" "${game_src}/System/NebulaArena.cpp")
 target_compile_definitions(native_collision_index_tests PRIVATE NEBULA_PLAIN_MODULE=1 NEBULA_COLLISION_INDEX_VERIFY=1)
+# Every test built with the game's arenas (NebulaArena.cpp, which defines operator new/delete as in the module) under
+# the sanitizers: on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the address sanitizer's
+# are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime, tsan_new_delete.cpp), so the
+# program is linked without that runtime and the arena's operators are the program's, as in the module (P-012).
+foreach(arena_test native_arena_tests native_sensor_hit_tests native_binder_tests native_binder_plain_tests
+        native_gravity_bound_tests native_collision_index_tests)
+    if(NEBULA_SANITIZE AND WIN32)
+        target_link_options(${arena_test} PRIVATE LINKER:/force:multiple)
+    elseif(NEBULA_SANITIZE MATCHES "thread")
+        target_link_options(${arena_test} PRIVATE -fno-sanitize-link-c++-runtime)
+    endif()
+endforeach()
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
 # The cutscene skip's bound, in steps of play (header only).
