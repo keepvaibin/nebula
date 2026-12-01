@@ -77,6 +77,19 @@ void ShadowVolumeLine::drawShape(TypedDraw& rDraw) const {
     }
 
     f32 fromLength = mFromWidth + calcBaseDropLength(mFromShadowController);
+    // On the shadows' new path the shape is a kept mesh, written when it changed (R4.3).
+    const bool kept = Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New;
+    if (kept) {
+        mShape.begin();
+    }
+    const auto run = [&](NebulaPrimitive primitive, u32 count) -> VertexP* {
+        if (!kept) {
+            return rDraw.vertices< VertexP >(primitive, count);
+        }
+        return primitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP ? mShape.strip(count)
+               : primitive == NEBULA_PRIMITIVE_TRIANGLE_FAN ? mShape.fan(count)
+                                                             : mShape.quads(count);
+    };
     f32 toLength = mToWidth + calcBaseDropLength(mToShadowController);
     points[0].scaleAdd(-mFromWidth, fromSide, from);
     points[1].scaleAdd(mFromWidth, fromSide, from);
@@ -87,19 +100,19 @@ void ShadowVolumeLine::drawShape(TypedDraw& rDraw) const {
     points[6].scaleAdd(toLength, toDrop, points[4]);
     points[7].scaleAdd(toLength, toDrop, points[5]);
 
-    VertexP* vtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_QUADS, 4);
+    VertexP* vtx = run(NEBULA_PRIMITIVE_QUADS, 4);
     *vtx++ = {points[1].x, points[1].y, points[1].z};
     *vtx++ = {points[5].x, points[5].y, points[5].z};
     *vtx++ = {points[7].x, points[7].y, points[7].z};
     *vtx++ = {points[3].x, points[3].y, points[3].z};
 
-    vtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_QUADS, 4);
+    vtx = run(NEBULA_PRIMITIVE_QUADS, 4);
     *vtx++ = {points[0].x, points[0].y, points[0].z};
     *vtx++ = {points[2].x, points[2].y, points[2].z};
     *vtx++ = {points[6].x, points[6].y, points[6].z};
     *vtx++ = {points[4].x, points[4].y, points[4].z};
 
-    vtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 10);
+    vtx = run(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 10);
     *vtx++ = {points[0].x, points[0].y, points[0].z};
     *vtx++ = {points[1].x, points[1].y, points[1].z};
     *vtx++ = {points[2].x, points[2].y, points[2].z};
@@ -110,6 +123,10 @@ void ShadowVolumeLine::drawShape(TypedDraw& rDraw) const {
     *vtx++ = {points[5].x, points[5].y, points[5].z};
     *vtx++ = {points[0].x, points[0].y, points[0].z};
     *vtx++ = {points[1].x, points[1].y, points[1].z};
+    if (kept) {
+        mShape.send();
+        mShape.draw(rDraw, 0, 0xFFFFFFFFu);
+    }
 }
 
 // The line stands between two shadows' hosts: either host renewed starts a new object.

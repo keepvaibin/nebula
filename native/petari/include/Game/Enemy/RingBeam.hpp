@@ -50,4 +50,6 @@ public:
 
     const LiveActor* mHost;
     f32 mRadius;
+    // The volume's four strips as band records (R4.3), handed again as the ring grows.
+    mutable SiteStateMesh< VertexBand > mBand;
 };

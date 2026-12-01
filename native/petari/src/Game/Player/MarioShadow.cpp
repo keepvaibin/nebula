@@ -326,6 +326,27 @@ void CollisionShadow::sendPolygons(TypedDraw& rDraw, u32 partBase, bool sorted, 
         shift = -mDirection * 5.0f;
     }
 
+    if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+        // One kept mesh, each polygon a run of its own pattern: four corners a quad, three a triangle (the choice the old
+        // draw made per polygon, R4.3); each polygon is drawn as its range under its own part.
+        SiteStateMesh< VertexPT >& rMesh = mPolygonMeshes[(sorted ? 2 : 0) + (offset ? 1 : 0)];
+        rMesh.begin();
+        for (u32 i = 0; i < mPolygonCount; i++) {
+            VertexPT* vtx = mVertsPerPolygon == 4 ? rMesh.quads(4) : rMesh.list(mVertsPerPolygon);
+            for (u32 j = 0; j < mVertsPerPolygon; j++) {
+                const Vec3f& point = sorted ? getDrawPos(i, j) : getDrawPos(i * mVertsPerPolygon + j);
+                *vtx++ = {point.x + shift.x, point.y + shift.y, point.z + shift.z, 0.0f, 0.0f};
+            }
+        }
+        rMesh.send();
+        const u32 indices = mVertsPerPolygon == 4 ? 6u : mVertsPerPolygon / 3u * 3u;
+        for (u32 i = 0; i < mPolygonCount; i++) {
+            rDraw.setPart(partBase + getDrawPart(i, sorted));
+            rMesh.draw(rDraw, i * indices, indices);
+        }
+        return;
+    }
+
     for (u32 i = 0; i < mPolygonCount; i++) {
         rDraw.setPart(partBase + getDrawPart(i, sorted));
         VertexPT* vtx = rDraw.vertices< VertexPT >(mVertsPerPolygon == 4 ? NEBULA_PRIMITIVE_QUADS : NEBULA_PRIMITIVE_TRIANGLES, mVertsPerPolygon);
@@ -517,12 +538,21 @@ void CollisionShadow::draw3() const {
         // One draw of many triangles, which have no identity inside it: it shows its newest triangles.
         site.setFlags(NEBULA_ITEM_DISCRETE_VERTICES);
         site.setPart(::cEdgePart);
-        VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLES, mEdgePolygonCount * 3);
+        // On the shadows' new path a kept mesh, drawn with no motion (its triangles have no identity, R4.3).
+        const bool kept = Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New;
+        if (kept) {
+            mEdgeMesh.begin();
+        }
+        VertexPT* vtx = kept ? mEdgeMesh.list(mEdgePolygonCount * 3) : site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLES, mEdgePolygonCount * 3);
         for (u32 i = 0; i < mEdgePolygonCount; i++) {
             for (u32 j = 0; j < 3; j++) {
                 const Vec3f& point = *mPolygons[mEdgePolygons[i]].getPos(j);
                 *vtx++ = {point.x, point.y, point.z, -1.0f, -1.0f};
             }
+        }
+        if (kept) {
+            mEdgeMesh.send();
+            mEdgeMesh.drawStill(site, 0, 0xFFFFFFFFu);
         }
 
         site.setFlags(0);

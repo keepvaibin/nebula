@@ -2,6 +2,7 @@
 
 #include "Game/Player/MarioState.hpp"
 #include <nebula_geometry.hpp>
+#include "Game/Render/TypedDraw.hpp"
 
 class MarioActor;
 class AreaObj;
@@ -67,4 +68,6 @@ public:
     u32 mTrailLength;  // points in the trail
     u32 mTrailIndex;  // the next trail point
     GameTexture* mTrailTexture;  // FooLine.bti
+    // The trail's band quads (R4.1), handed again as it moves.
+    mutable SiteStateMesh< VertexBand > mTrailBand;
 };

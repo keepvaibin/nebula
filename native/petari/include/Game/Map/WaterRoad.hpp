@@ -83,6 +83,9 @@ public:
     // The tube as the renderer draws it (its points and normals by index, texture coordinates its own).
     SiteMesh< VertexPNT3 > mMeshHigh;
     SiteMesh< VertexPNT2 > mMeshLow;
+    // The growing road's end (R4.2): a strip a loop from the last line passed to the row mixed toward the next, handed
+    // as it grows; the rows passed are a range of mMeshHigh.
+    mutable SiteStateMesh< VertexPNT3 > mDemoEnd;
     // The road whose textures it draws with.
     const WaterRoad* mRoad;
 };

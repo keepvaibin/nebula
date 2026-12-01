@@ -398,6 +398,18 @@ void TypedDraw::drawShape(const NebulaShapeInstance& rShape, u32 vertices) {
                   vertices);
 }
 
+void TypedDraw::drawShapes(const NebulaShapeInstance* pShapes, u32 count, u32 vertices) {
+    if (count == 0) {
+        return;
+    }
+    const u32 rows = sizeof(NebulaShapeInstance) / 16;
+    u32 first;
+    memcpy(FrameRing::instanceRows(rows * count, &first), pShapes, sizeof(NebulaShapeInstance) * count);
+    drawInstances(Frame::shapePipeline(mShader, Frame::finishState(mState.word())), first, count, rows, vertices);
+    // A line's half width in pixels (the walk's draw_half_line), as a widened draw's.
+    Frame::itemAt(Frame::itemCount() - 1).line_width = mState.line_width * (1.0f / NebulaFrameClock::cScreenHeight);
+}
+
 void TypedDraw::drawGlyphs(u32 firstRow, u32 count) {
     // A quad's two triangles.
     drawInstances(Frame::glyphPipeline(Frame::finishState(mState.word())), firstRow, count, sizeof(NebulaGlyphInstance) / 16, 6);
@@ -854,9 +866,12 @@ void SiteStateData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs,
         return;
     }
     const u32 count = indexCount < mSentIndexCount - firstIndex ? indexCount : mSentIndexCount - firstIndex;
-    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX | flags, firstIndex, mMotionId);
+    const u32 motion = (flags & cStill) != 0u ? 0u : mMotionId;
+    rDraw.drawSiteMesh(mId, count, mStride, pInputs, inputCount, NEBULA_ITEM_ONE_MATRIX | (flags & ~cStill), firstIndex, motion);
 }
 
-void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount) const {
-    rDraw.drawSiteMesh(mId, indexCount < mIndexCount ? indexCount : mIndexCount, mStride, pInputs, inputCount, flags);
+void SiteMeshData::drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount,
+                            u32 firstIndex) const {
+    const u32 room = firstIndex < mIndexCount ? mIndexCount - firstIndex : 0u;
+    rDraw.drawSiteMesh(mId, indexCount < room ? indexCount : room, mStride, pInputs, inputCount, flags, firstIndex);
 }

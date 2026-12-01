@@ -29,4 +29,6 @@ public:
     mutable Vec3f mLastToSide;
     mutable u32 mSideFlips;
     mutable bool mHasSides;
+    // Its shape (R4.3), handed again when it changes.
+    mutable SiteStateMesh< VertexP > mShape;
 };

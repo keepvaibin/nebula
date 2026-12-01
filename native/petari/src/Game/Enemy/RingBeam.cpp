@@ -74,6 +74,32 @@ void RingBeamShadowDrawer::drawShape(TypedDraw& rDraw) const {
         NebulaMtxMultVec(stepRotation, &radial, &radial);
     }
 
+    if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+        // The four strips as band records (R4.2's band program, FRAME-MODEL 2.12's sites 1-4): each corner its point,
+        // the point's x axis as side and its -y as front, by (+-5, 0 or 500); the same sums as the strips below.
+        mBand.begin();
+        const auto strip = [&](f32 x0, f32 y0, f32 x1, f32 y1) {
+            VertexBand* pOut = mBand.strip(64);
+            for (int i = 0; i < 32; i++) {
+                pointMtx[i].getXDir(pointXDir);
+                pointMtx[i].getYDir(pointYDir);
+                pointMtx[i].getTrans(pointPos);
+                const Vec3f front(-pointYDir);
+                *pOut++ = {pointPos.x, pointPos.y, pointPos.z, pointXDir.x, pointXDir.y, pointXDir.z, front.x, front.y, front.z, x0, y0, 1.0f,
+                           Rgba8(0u), 0.0f, 0.0f};
+                *pOut++ = {pointPos.x, pointPos.y, pointPos.z, pointXDir.x, pointXDir.y, pointXDir.z, front.x, front.y, front.z, x1, y1, 1.0f,
+                           Rgba8(0u), 0.0f, 0.0f};
+            }
+        };
+        strip(5.0f, 0.0f, -5.0f, 0.0f);
+        strip(-5.0f, 500.0f, 5.0f, 500.0f);
+        strip(-5.0f, 0.0f, -5.0f, 500.0f);
+        strip(5.0f, 500.0f, 5.0f, 0.0f);
+        mBand.send();
+        mBand.drawBand(rDraw);
+        return;
+    }
+
     // Volume: the band 10 wide, the same band 500 down, then the -x and +x walls joining them.
     Vec3f edgeNeg;
     Vec3f edgePos;

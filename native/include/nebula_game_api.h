@@ -246,6 +246,7 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_FLARE_BLEND = 45, /* LensFlareDirector: the frame with the flare and without it, mixed by that share */
     NEBULA_SHADER_SHAPE_INSTANCES = 46, /* TDDraw's shapes made by the vertex stage from their numbers (NebulaShapeInstance) */
     NEBULA_SHADER_WARP_TUBE = 47,  /* WarpPod: its tube, turned to the picture's view in the vertex stage */
+    NEBULA_SHADER_SHADOW_OVAL = 48, /* ShadowSurfaceOval: its flattened sphere once, the edge's fade by the place on it */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

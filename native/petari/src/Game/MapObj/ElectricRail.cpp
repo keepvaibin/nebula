@@ -447,8 +447,10 @@ void ElectricRail::initMesh() {
 
 // Two crossed planes of half-width `radius` along each level.
 void ElectricRail::drawRail(TypedDraw& rDraw, f32 radius) const {
-    drawPlaneQuad(rDraw, radius, radius, -radius, -radius);
-    drawPlaneQuad(rDraw, -radius, radius, radius, -radius);
+    KeptStrips< VertexPT > strips(rDraw, mVanish);
+    drawPlaneQuad(strips, radius, radius, -radius, -radius);
+    drawPlaneQuad(strips, -radius, radius, radius, -radius);
+    strips.finish();
 }
 
 void ElectricRail::drawPlane(f32 side0, f32 up0, f32 side1, f32 up1) {
@@ -457,9 +459,9 @@ void ElectricRail::drawPlane(f32 side0, f32 up0, f32 side1, f32 up1) {
     }
 }
 
-void ElectricRail::drawPlaneQuad(TypedDraw& rDraw, f32 side0, f32 up0, f32 side1, f32 up1) const {
+void ElectricRail::drawPlaneQuad(KeptStrips< VertexPT >& rStrips, f32 side0, f32 up0, f32 side1, f32 up1) const {
     for (s32 level = 0; level < mRailHeight; level++) {
-        writePlaneStrip(rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 2 * mSeparatorCount), mSeparators, mSeparatorCount, level, side0, up0,
+        writePlaneStrip(rStrips.strip(2 * mSeparatorCount), mSeparators, mSeparatorCount, level, side0, up0,
                         side1, up1);
     }
 }

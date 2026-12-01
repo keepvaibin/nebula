@@ -167,6 +167,39 @@ float3 native_lit_normal(NativeVertex v) {
     return dot(nt, nt) > 0.0 ? normalize(nt) : nt;
 }
 
+// A band record's side when its binormal's z is 0 (WaterPlant, FRAME-MODEL 2.12's site 23): the right axis of the view
+// the picture is drawn for, in the draw matrix's space, flat on the ground (y 0).
+float3 native_view_side(uint draw_matrix, uint instance) {
+    const float4 right = rows[instances[draw_first_instance + instance].x + draw_matrix * 6u];
+    return float3(right.x, 0.0, right.z);
+}
+
+// A band record's side and front when its binormal's z is 3 (the marine snow's flakes, R4.5): the right and up axes of
+// the view the picture is drawn for, unit length, in the draw matrix's space.
+float3 native_view_axis(uint axis, uint draw_matrix, uint instance) {
+    const float3 a = rows[instances[draw_first_instance + instance].x + draw_matrix * 6u + axis].xyz;
+    return dot(a, a) > 0.0 ? normalize(a) : a;
+}
+
+// A band record's front when its binormal's z is 2 (MarioFoo's trail head, FRAME-MODEL 2.12's sites 54-55): the way
+// along the band (the tangent) with the view's z taken out, unit length, turned a quarter about the view's z
+// (MR::getCamZdir of the picture's view, in the draw matrix's space); none where the band runs along the view.
+float3 native_turned_front(float3 along, uint draw_matrix, uint instance) {
+    const uint row = instances[draw_first_instance + instance].x + draw_matrix * 6u;
+    const float3 z = -normalize(rows[row + 2u].xyz);
+    const float3 across = along - z * dot(along, z);
+    if (dot(across, across) == 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return cross(normalize(across), z);
+}
+
+#if NATIVE_BAND_OFFSET
+// Set by a material whose band points move as values (the whirls' spiral): the offset of the point numbered `index`
+// (the binormal's z), added to its position before the corner's side and front.
+float3 material_band_offset(float index);
+#endif
+
 #if NATIVE_WIDE
 // A spreading line's or point's texture coordinates move a whole texel-space unit on its far edges.
 void native_texcoord_spread(inout NativeVaryings v, bool right, bool bottom) {
@@ -203,11 +236,28 @@ NativeVaryings native_vs(NativeVertexIn input) {
 #elif !NATIVE_WIDE
     // A band corner (NEBULA_ITEM_BAND, draw flag 4; FRAME-MODEL 2.12's band sites): the point's position, side (the
     // normal) and front (the tangent) and the corner's numbers (the binormal's x and y), summed in the order the site's
-    // old draw summed them. Its motion: the corner's offset from the point a list before.
+    // old draw summed them. The binormal's z: 1 the record's side and front; 0 the side the view's (native_view_side);
+    // 2 the front a way along the band turned square to the view (native_turned_front); 3 both the view's right and up
+    // (native_view_axis). A material with its own offset
+    // (NATIVE_BAND_OFFSET) reads the z as the point's number instead. Its motion: the corner's offset from the point a
+    // list before.
     precise float3 here = input.pos;
     if ((draw_flags & 4u) != 0u) {
-        here = here + input.nrm * input.binormal.x;
-        here = here + input.tangent * input.binormal.y;
+#if NATIVE_BAND_OFFSET
+        here = here + material_band_offset(input.binormal.z);
+        const float3 side = input.nrm;
+        const float3 front = input.tangent;
+#else
+        const float3 side = input.binormal.z == 0.0 ? native_view_side(input.draw_matrix, input.instance)
+                            : input.binormal.z == 3.0 ? native_view_axis(0u, input.draw_matrix, input.instance)
+                                                      : input.nrm;
+        const float3 front = input.binormal.z == 2.0 ? native_turned_front(input.tangent, input.draw_matrix, input.instance)
+                             : input.binormal.z == 3.0 ? native_view_axis(1u, input.draw_matrix, input.instance)
+                                                       : input.tangent;
+#endif
+        here = here + side * input.binormal.x;
+        here = here + front * input.binormal.y;
+        v.pos = here;
     }
 #if NATIVE_MOTION
     const float3 before = input.before + (here - input.pos);

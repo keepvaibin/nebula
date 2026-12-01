@@ -59,7 +59,8 @@ public:
     void writeSphere(Begin begin) const;
     void writeVertex(const OceanSpherePoint* pPoint, VertexPN*& rVtx) const;
     void writeVertex(const OceanSpherePoint* pPoint, VertexPNT2*& rVtx) const;
-    void drawFace(TypedDraw& rDraw) const;
+    // `rWritten`: whether this draw's live face was written (it is drawn up to twice a draw, at two cullings).
+    void drawFace(TypedDraw& rDraw, bool& rWritten) const;
     void drawBack(TypedDraw& rDraw) const;
 
     f32 mRadius;
@@ -97,6 +98,9 @@ public:
     // The sphere's face and back as the renderer draws them.
     SiteMesh< VertexPNT2 > mMeshFace;
     SiteMesh< VertexPN > mMeshBack;
+    // Near the player, its moving face and back (R4.2): kept meshes handed again when the waves move them.
+    mutable SiteStateMesh< VertexPNT2 > mLiveFace;
+    mutable SiteStateMesh< VertexPN > mLiveBack;
     bool mAlwaysUseRealDrawing;
     bool mIsCameraInside;
     bool mIsStartPosCamera;

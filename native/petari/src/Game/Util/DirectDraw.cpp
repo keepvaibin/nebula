@@ -80,6 +80,16 @@ namespace TDDraw {
     }
 
     void drawLine(TypedDraw& rDraw, const Vec3f& rStart, const Vec3f& rEnd, u32 color) {
+        if (shapes(RenderPath::Group_SiteWide)) {
+            // The segment's two ends as the shape program's line, widened there (R4.5).
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_LINE);
+            put(shape.origin, rStart);
+            put(shape.a, rEnd);
+            shape.color0 = color;
+            shape.color1 = color;
+            rDraw.drawShapes(&shape, 1, 6);
+            return;
+        }
         VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_LINES, 2);
         {
             *vtx++ = {rStart.x, rStart.y, rStart.z, Rgba8(color)};
@@ -104,6 +114,24 @@ namespace TDDraw {
         Vec3f axis(rAxis);
         Mtx rotation;
         NebulaMtxRotAxisRad(rotation, rNormal, 6.2831855f / segments);
+
+        if (shapes(RenderPath::Group_SiteWide)) {
+            // A line shape a segment between rim points turned as the strip's (R4.5), one draw.
+            NebulaShapeInstance* pShapes = Frame::alloc< NebulaShapeInstance >(segments);
+            Vec3f previous(rCenter + axis * radius);
+            for (u32 i = 0; i < segments; i++) {
+                NebulaMtxMultVec(rotation, axis, axis);
+                const Vec3f point(rCenter + axis * radius);
+                pShapes[i] = shapeOf(NEBULA_SHAPE_LINE);
+                put(pShapes[i].origin, previous);
+                put(pShapes[i].a, point);
+                pShapes[i].color0 = color;
+                pShapes[i].color1 = color;
+                previous = point;
+            }
+            rDraw.drawShapes(pShapes, segments, 6);
+            return;
+        }
 
         VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_LINE_STRIP, segments + 1);
         for (u32 i = 0; i <= segments; i++) {

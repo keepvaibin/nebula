@@ -2,6 +2,7 @@
 
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/MapObj/ElectricRailHolder.hpp"
 #include <nebula_geometry.hpp>
 
@@ -33,7 +34,7 @@ public:
     void initMesh();
     void drawRail(TypedDraw& rDraw, f32 width) const;
     void drawPlane(f32 side0, f32 up0, f32 side1, f32 up1);
-    void drawPlaneQuad(TypedDraw& rDraw, f32 side0, f32 up0, f32 side1, f32 up1) const;
+    void drawPlaneQuad(KeptStrips< VertexPT >& rStrips, f32 side0, f32 up0, f32 side1, f32 up1) const;
     // Two strip corners of one rail position at rVtx.
     void setVertexAttribute(int pointIndex, int level, f32 side0, f32 up0, f32 side1, f32 up1, VertexPT*& rVtx) const;
     void updateHitSensorPos();
@@ -58,6 +59,8 @@ public:
     s32 mPointNum;
     // The rail as the renderer draws it while it waits.
     SiteMesh< VertexPT > mMesh;
+    // And while it vanishes (R4.2): a kept mesh handed again as it narrows.
+    mutable SiteStateMesh< VertexPT > mVanish;
     s32 mRailPosNum;
     Vec3f* mRailPositions;
     f32 mCoord;

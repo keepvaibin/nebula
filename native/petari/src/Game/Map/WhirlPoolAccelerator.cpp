@@ -111,8 +111,42 @@ void WhirlPoolAccelerator::initPoints() {
     }
 }
 
+void writeWhirlBand(SiteStateMesh< VertexBand >& rBand, WhirlPoolPoint* const* pPoints, s32 count, f32 tStep) {
+    rBand.begin();
+    for (s32 plane = 0; plane < 6; plane++) {
+        VertexBand* pOut = rBand.strip(count * 2);
+        for (s32 i = 0; i < count; i++) {
+            const WhirlPoolPoint& rPoint = *pPoints[i];
+            Vec3f side(rPoint.mSide);
+            Vec3f normal(rPoint.mNormal);
+            side.scale(rPoint.mRadius);
+            normal.scale(rPoint.mRadius);
+            const Rgba8 color(0xFF, 0xFF, 0xFF, rPoint.mAlpha);
+            for (s32 k = 0; k < 2; k++) {
+                const f32* pCorner = cWhirlPoolOutline[plane + k];
+                *pOut++ = {rPoint.mPosition.x, rPoint.mPosition.y, rPoint.mPosition.z, side.x, side.y, side.z, normal.x, normal.y, normal.z,
+                           pCorner[0], pCorner[1], static_cast< f32 >(i), color, (plane + k) / 6.0f + rPoint.mTexCoord, tStep * i};
+            }
+        }
+    }
+    rBand.send();
+}
+
 void WhirlPoolAccelerator::draw() const {
-    const SiteMaterial material = loadMaterial();
+    SiteMaterial material = loadMaterial();
+    if (Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New) {
+        // The points never move: their records are handed once; the scroll and the spiral's turn are values.
+        material.constants[8] = mTexOffsetU0;
+        material.constants[9] = mTexOffsetV0;
+        material.constants[10] = mRotation;
+        material.constants[11] = 30.0f;
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+        if (!mBand.held()) {
+            writeWhirlBand(mBand, mPoints, mPointCount, 0.02f);
+        }
+        mBand.drawBand(site);
+        return;
+    }
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     f32 u0 = mTexOffsetU0;
     f32 nextU0 = 1.0f / 6.0f + u0;

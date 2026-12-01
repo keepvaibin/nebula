@@ -35,4 +35,5 @@ public:
     GameTexture* mTexture;
     GameTexture* mIndirectTexture;
     Vec3f mClippingCenter;
+    mutable SiteStateMesh< VertexBand > mBand;
 };

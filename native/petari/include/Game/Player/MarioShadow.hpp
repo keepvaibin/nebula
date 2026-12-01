@@ -3,6 +3,7 @@
 class TypedDraw;
 
 #include "Game/NameObj/NameObj.hpp"
+#include "Game/Render/TypedDraw.hpp"
 #include <nebula_geometry.hpp>
 
 class PlayerModel;
@@ -62,6 +63,10 @@ public:
     Vec3f mProjCenter;  // the point at the texture's middle
     u32 mProjJumps;  // steps the projection jumped (create); part of every polygon's draw number
     GameTexture* mCaptureTex;  // the captured shadow
+    // The polygons' corners as sendPolygons sends them (by its sorted and offset choices) and the edge polygons (R4.3):
+    // kept meshes handed again when they change.
+    mutable SiteStateMesh< VertexPT > mPolygonMeshes[4];
+    mutable SiteStateMesh< VertexPT > mEdgeMesh;
     u8 mUpdate;  // the capture is due (setUpdateFlag)
     bool mSnapDirection;  // the direction snaps instead of blending (the bee's wall stick)
     u8 mViewDone;  // calcView ran: the capture may draw

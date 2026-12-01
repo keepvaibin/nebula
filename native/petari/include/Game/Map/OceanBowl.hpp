@@ -66,4 +66,6 @@ public:
     GameTexture* mMaskTex;
     OceanBowlBloomDrawer* mBloomDrawer;
     bool mIsClipped;  // the camera is in other water or the player is far
+    // The wave grid's strips (R4.2), handed again when the waves move them.
+    mutable SiteStateMesh< VertexPCT4 > mStrips;
 };

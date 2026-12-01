@@ -611,6 +611,8 @@ public:
     // A shape made by the vertex stage from its numbers (NebulaShapeInstance, shape_instances.hlsl), `vertices` of them,
     // coloured by the site's written shader.
     void drawShape(const NebulaShapeInstance& rShape, u32 vertices);
+    // `count` shapes of `vertices` vertices each in one draw; lines widened by the material's line width.
+    void drawShapes(const NebulaShapeInstance* pShapes, u32 count, u32 vertices);
     // `count` instances of `rows` rows from instance row `firstRow`, `vertices` each, through `pipeline`.
     void drawInstances(u32 pipeline, u32 firstRow, u32 count, u32 rows, u32 vertices);
 
@@ -684,7 +686,8 @@ protected:
     void initIndexedData(u32 stride, u32 vertexCount, u32 indexCount, void** ppVertices, u32** ppIndices);
     void* stripData(u32 count);
     // All its indices, or the first `indexCount`.
-    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount = 0xFFFFFFFFu) const;
+    void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags, u32 indexCount = 0xFFFFFFFFu,
+                  u32 firstIndex = 0) const;
 
 private:
     u32 mId;
@@ -720,6 +723,10 @@ public:
     void drawFirst(TypedDraw& rDraw, u32 indexCount) const {
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, NEBULA_ITEM_ONE_MATRIX, indexCount);
     }
+    // `indexCount` of its indices from `firstIndex`.
+    void drawRange(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, NEBULA_ITEM_ONE_MATRIX, indexCount, firstIndex);
+    }
     // The vertices carry their own matrix numbers, read through the site's block.
     void drawJointed(TypedDraw& rDraw) const {
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, 0);
@@ -743,10 +750,16 @@ public:
     u32 indexCount() const {
         return mIndexCount;
     }
+    // Whether a shape was handed: a site whose shape never changes writes it once.
+    bool held() const {
+        return mId != 0u;
+    }
 
 protected:
     // A run's kind: one of the fixed patterns, or a triangle list (cList: each index its own vertex).
     static constexpr IndexPatterns::Kind cList = IndexPatterns::Kind_Count;
+    // drawData's flag for a draw with no motion (not an item flag).
+    static constexpr u32 cStill = 1u << 31;
     void beginData(u32 stride);
     void* runData(IndexPatterns::Kind kind, u32 count);
     void drawData(TypedDraw& rDraw, const NebulaLayoutInput* pInputs, u32 inputCount, u32 firstIndex, u32 indexCount, u32 flags) const;
@@ -782,6 +795,9 @@ public:
     T* strip(u32 count) {
         return static_cast< T* >(runData(IndexPatterns::Kind_Strip, count));
     }
+    T* fan(u32 count) {
+        return static_cast< T* >(runData(IndexPatterns::Kind_Fan, count));
+    }
     // Room for `count` vertices drawn as a triangle list (each three a triangle).
     T* list(u32 count) {
         return static_cast< T* >(runData(cList, count));
@@ -789,6 +805,10 @@ public:
     // `indexCount` indices of what was sent, from `firstIndex`, under the site's matrix.
     void draw(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, firstIndex, indexCount, 0);
+    }
+    // As draw, with no motion: a shape whose vertices have no identity from one hand-over to the next.
+    void drawStill(TypedDraw& rDraw, u32 firstIndex, u32 indexCount) const {
+        drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, firstIndex, indexCount, cStill);
     }
     // All of it: band records (VertexBand), each vertex a corner the vertex stage places.
     void drawBand(TypedDraw& rDraw) const {

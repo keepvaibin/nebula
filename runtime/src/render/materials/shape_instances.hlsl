@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TDDraw's shapes from their numbers (Game/Util/DirectDraw.cpp; FRAME-MODEL 2.12, R4.1): each instance is a shape
 // (NebulaShapeInstance, six rows from the instance table's z) and its vertices are the shape's triangles, made here
-// from the vertex's number: a fan, a quad, a box's six faces, a cylinder's side, part of a sphere. The corners are in
+// from the vertex's number: a fan, a quad, a box's six faces, a cylinder's side, part of a sphere, a widened line
+// (R4.5). The corners are in
 // the draw matrix's space, where the site wrote its vertices before. The pixel stage is the site's (vertex_color.hlsl,
 // dd_texture.hlsl, dd_texture_color.hlsl, tex_vertex_alpha.hlsl: their varyings are the same).
 #define NATIVE_OWN_VERTEX 1
@@ -13,6 +14,7 @@
 #define SHAPE_BOX 2u
 #define SHAPE_CYLINDER 3u
 #define SHAPE_SPHERE 4u
+#define SHAPE_LINE 5u
 // A fan whose axes are the picture's view's (NEBULA_SHAPE_FACING_*): its normal the view's z; its first rim point the
 // view's y (FACING_Y) or the normal's own square axis (FACING_AXIS), at the length d.z.
 #define SHAPE_FACING_Y 0x100u
@@ -58,7 +60,20 @@ NativeVaryings native_vs(ShapeVertexIn input) {
     float3 pos = r0.xyz;
     float2 uv = float2(0.0, 0.0);
     uint color = asuint(r1.w);
+    // A line's corner: its end, the other end and which edge (TypedDraw::widen's corners a b, a b right, b a right, b a).
+    bool is_line = false;
+    bool right = false;
+    float3 other = pos;
     switch (kind & 0xFFu) {
+    case SHAPE_LINE: {
+        const uint q = shape_quad_corner(v);
+        is_line = true;
+        right = q == 1u || q == 2u;
+        pos = q < 2u ? r0.xyz : r1.xyz;
+        other = q < 2u ? r1.xyz : r0.xyz;
+        color = q < 2u ? asuint(r1.w) : asuint(r2.w);
+        break;
+    }
     case SHAPE_FAN: {
         // Triangle t is the centre and rim points t and t + 1; rim point k at the angle start + k * step about the
         // normal: centre + P + A cos + B sin (A and B the rim's first point square to the normal and turned a quarter
@@ -148,5 +163,14 @@ NativeVaryings native_vs(ShapeVertexIn input) {
     PLACE_OUT(o, place);
     o.color = shape_color(color);
     o.uv[0] = float4(uv, 1.0, 0.0);
+    if (is_line) {
+        // Moved out by the draw's half width in pixels across the line's major axis on screen (a steep one across x, a
+        // flat one across y), as native_material.hlsli's widened lines.
+        const float4 tip = mul(projection, float4(row_times_point(place.row, float4(other, 1.0)), 1.0));
+        const float2 delta = abs(o.pos.xy / o.pos.w - tip.xy / tip.w);
+        const bool tall = line_point_raster.y * delta.y > line_point_raster.x * delta.x;
+        const float2 offset = tall ? float2(draw_half_line / line_point_raster.x, 0.0) : float2(0.0, -draw_half_line / line_point_raster.y);
+        o.pos.xy += (right ? offset : -offset) * o.pos.w;
+    }
     return o;
 }

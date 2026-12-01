@@ -1291,6 +1291,39 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   own texels (P-239's fur part: a picture change, the strands' places; the shells' look the same). The water plant
   (site 23, the view's right axis), the whirl pools (sites 25, 43), the trail (54, 55), the ring beam (1-4) and the 2-D
   sites (75, 76) follow with their groups' landings.
+- As built (R4.1's, R4.2's and R4.3's later landings): the rest of the band sites. A record's binormal z says where
+  its side and front come from: 1 its own; 0 the side is the right axis of the view the picture is drawn for, flat on
+  the ground (`native_view_side`: the water plant, site 23); 2 the front is a way along the band turned square to that
+  view (`native_turned_front`: the trail's head, sites 54-55, MR::getCamZdir's turn). A material with its own offset
+  (`NATIVE_BAND_OFFSET`) reads the z as the point's number: the whirl pools (sites 25, 43) hand their points' records
+  once (`SiteStateData::held`) and give the spiral's turn and radius and their coordinates' scrolls as values, the
+  spiral in a closed form (`turn + 25 degrees a point`) in place of the repeated turn. The trail is one kept mesh of
+  band quads, its head's way the first trail point apart from it (found without a camera; where that way runs along
+  the view the head has no width, where the old search went on to the next point), a segment's alpha its corners'
+  colour, cut to 8 bits as the old per-quad colour was
+  (`tex_alpha_lerp.hlsl` multiplies it in on band draws). The ring beam's volume (sites 1-4) is band records with the
+  same sums as the strips. Pictures change at the water plant, the whirl pools and the trail (each looked at in the
+  landing): the turn is the picture's view's, the spiral and scrolls closed forms.
+  P-195: no water or rail site writes its shape into the ring. The ocean bowl and its bloom, the ocean ring's near parts
+  and their bloom and the ocean sphere's live face and back are kept meshes handed when the waves move them (the
+  sphere's face written once a draw, drawn at both its cullings); the waves stay the step's and the far meshes stay
+  (moving the waves into a vertex program at every distance, the card's other choice, would change the far ocean's
+  pictures and is not taken). The water road's growing demo draws the rows
+  passed as a range of its kept mesh (`SiteMesh::drawRange`: each loop's strip cut after its last row passed) and
+  writes only the end, from that row to the one mixed toward the next, as a kept mesh handed as it grows. The rails
+  vanishing are a kept mesh handed as they narrow: their program is the model material's generated one, which places
+  a vertex by its position alone, so a narrowing as a value over the mesh would need a band form of the generated
+  programs; the narrowing lasts the vanish. The big bubble's patches (`BezierSurface`, sites 86-87) are kept strips
+  handed when the bubble moves.
+  R4.3: the volume box's and line's shapes are kept meshes written when they change (`SiteStateMesh::fan` with its
+  strips and quads); Mario's collision polygons are one kept mesh a pass's order, each polygon a run of its own
+  pattern (four corners a quad, three a triangle: the choice per polygon carried by the run, one mesh), drawn as its
+  range under its own part; the edge polygons a kept triangle list drawn with no motion (`drawStill`: they have no
+  identity from one step to the next). The stencil's two screen quads are the shape program's quad. The oval is one
+  draw (`shadow_oval.hlsl`): a fragment's place on the oval is its point on the sphere with the direction the
+  flattening collapses taken out, over the sphere's radius, and the layers the old draw stacked (three inside 0.81 of
+  the rim, two to 0.9, one to the rim) fall smoothly from three to one, the alpha `1 - (1 - a)^layers`: its pictures
+  change, looked at in the landing.
 
 **Proof.**
 

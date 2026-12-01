@@ -25,6 +25,11 @@ const f32 cWhirlPoolOutline[7][2] = {
     {0.5f, -0.70710677f}, {1.0f, 0.0f},        {0.5f, 0.70710677f},
 };
 
+// A whirl's six planes as band records (R4.2, FRAME-MODEL 2.12's sites 25 and 43), handed once: each corner its point's
+// position, side and normal by its radius, the outline's weights and the point's number (the spiral's, a value), its
+// alpha, s the corner's share of the outline and the point's coordinate, t the point's number by `tStep`.
+void writeWhirlBand(SiteStateMesh< VertexBand >& rBand, WhirlPoolPoint* const* pPoints, s32 count, f32 tStep);
+
 class WhirlPoolAccelerator : public LiveActor {
 public:
     WhirlPoolAccelerator(const char* pName);
@@ -48,4 +53,5 @@ public:
     f32 mTexOffsetV0;
     GameTexture* mTexture;
     Vec3f mClippingCenter;
+    mutable SiteStateMesh< VertexBand > mBand;
 };

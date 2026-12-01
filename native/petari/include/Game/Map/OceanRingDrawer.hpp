@@ -30,6 +30,9 @@ public:
     f32 mTexU2;
     // The ring's surface as the renderer draws it from far away.
     SiteMesh< VertexPCT3 > mMesh;
+    // Near the player, its moving water and its bloom (R4.2): kept meshes handed again when the waves move them.
+    mutable SiteStateMesh< VertexPCT3 > mNear;
+    mutable SiteStateMesh< VertexPT2 > mNearBloom;
 };
 
 class OceanRingDrawer {

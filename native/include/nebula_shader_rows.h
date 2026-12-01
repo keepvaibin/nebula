@@ -4,13 +4,13 @@
 
 static const unsigned char nebula_shader_rows[] = {
     0, /* NONE */
-    6, /* WHIRLPOOL */
+    8, /* WHIRLPOOL */
     8, /* OCEAN_BOWL */
     1, /* SCREEN_BLUR */
     1, /* FLAT_COLOR */
     2, /* CLIP_FILL */
     5, /* BIG_BUBBLE */
-    2, /* WHIRLPOOL_ACCELERATOR */
+    3, /* WHIRLPOOL_ACCELERATOR */
     6, /* SPIN_DRIVER_PATH */
     1, /* SPIDER_THREAD */
     1, /* TEX_MODULATE */
@@ -51,4 +51,5 @@ static const unsigned char nebula_shader_rows[] = {
     1, /* FLARE_BLEND */
     0, /* SHAPE_INSTANCES */
     3, /* WARP_TUBE */
+    2, /* SHADOW_OVAL */
 };

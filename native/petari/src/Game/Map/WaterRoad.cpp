@@ -276,15 +276,23 @@ void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
     f32 texU2A = 0.0f;
     f32 texU2B = ::sTexRateU2;
 
-    for (s32 loopIdx = 0; loopIdx < mNumLoopPoints; loopIdx++) {
+    // On the strips' new path the rows passed are drawn from the kept mesh (each loop's strip cut after `pointNum` rows)
+    // and only the end, from the last row passed to the mixed one, is written (a kept mesh handed as the road grows).
+    const bool kept = Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New;
+    const bool growing = pointNum < mNumLinePoints;
+    if (kept && growing) {
+        mDemoEnd.begin();
+    }
+
+    for (s32 loopIdx = 0; loopIdx < mNumLoopPoints && (!kept || growing); loopIdx++) {
         s32 nextLoopIdx = loopIdx + 1;
         if (loopIdx == mNumLoopPoints - 1) {
             nextLoopIdx = 0;
         }
 
-        VertexPNT3* vtx = site.vertices< VertexPNT3 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints);
+        VertexPNT3* vtx = kept ? mDemoEnd.strip(4) : site.vertices< VertexPNT3 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints);
 
-        for (s32 lineIdx = 0; lineIdx < pointNum; lineIdx++) {
+        for (s32 lineIdx = kept ? pointNum - 1 : 0; lineIdx < pointNum; lineIdx++) {
             f32 texV0 = mRailCoords[lineIdx] * ::sTexRateV0;
             f32 texV1 = mRailCoords[lineIdx] * ::sTexRateV1;
             f32 texV2 = mRailCoords[lineIdx] * ::sTexRateV2;
@@ -345,6 +353,21 @@ void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
         texU0B += ::sTexRateU0;
         texU1B += ::sTexRateU1;
         texU2B += ::sTexRateU2;
+    }
+
+    if (kept) {
+        if (growing) {
+            mDemoEnd.send();
+        }
+        // Each loop in the old draw's order: its rows passed (a strip's triangles before its row `pointNum`), then its end.
+        const u32 perLoop = (2u * mNumLinePoints - 2u) * 3u;
+        const u32 passed = (2u * pointNum - 2u) * 3u;
+        for (s32 loopIdx = 0; loopIdx < mNumLoopPoints; loopIdx++) {
+            mMeshHigh.drawRange(site, loopIdx * perLoop, passed);
+            if (growing) {
+                mDemoEnd.draw(site, loopIdx * 6u, 6u);
+            }
+        }
     }
 }
 

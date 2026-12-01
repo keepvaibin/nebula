@@ -1,5 +1,6 @@
 #include "Game/Map/OceanBowlBloomDrawer.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Map/OceanBowl.hpp"
 #include "Game/Map/OceanBowlPoint.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -23,11 +24,12 @@ void OceanBowlBloomDrawer::draw() const {
 
     const SiteMaterial material = mHost->loadMaterialBloom();
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+    KeptStrips< VertexPCT2 > strips(site, mStrips);
 
     const f32* pTex0 = mHost->mVtxTex0Array;
     const f32* pTex1 = mHost->mVtxTex1Array;
     for (s32 x = 0; x < OceanBowl::cPointNum - 1; x++) {
-        VertexPCT2* vtx = site.vertices< VertexPCT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, OceanBowl::cPointNum * 2);
+        VertexPCT2* vtx = strips.strip(OceanBowl::cPointNum * 2);
         for (s32 y = 0; y < OceanBowl::cPointNum; y++) {
             const OceanBowlPoint* pNext = mHost->getPoint(x + 1, y);
             const OceanBowlPoint* pCur = mHost->getPoint(x, y);
@@ -40,4 +42,5 @@ void OceanBowlBloomDrawer::draw() const {
                       pTex0[tex + 2], pTex0[tex + 3], pTex1[tex + 2], pTex1[tex + 3]};
         }
     }
+    strips.finish();
 }

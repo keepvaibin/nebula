@@ -1,8 +1,7 @@
 #pragma once
 
 #include <nebula_geometry.hpp>
-
-class TypedDraw;
+#include "Game/Render/TypedDraw.hpp"
 
 class BezierSurface {
 public:
@@ -31,4 +30,7 @@ public:
     Vec2f mSTPoints[3];
     s32 mDivideLevel;
     bool mIsLit;
+    // The patch's strip (R4.2), handed again when its points move: positions only, or lit.
+    mutable SiteStateMesh< VertexP > mPosStrip;
+    mutable SiteStateMesh< VertexPNT > mLitStrip;
 };

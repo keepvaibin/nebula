@@ -1,6 +1,7 @@
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Util/DirectDraw.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/Material.hpp"
 #include "Game/Scene/GameSceneFunction.hpp"
@@ -154,6 +155,12 @@ namespace MR {
         material.setColor(0, 0, 0, 0, 0);
         material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
         TypedDraw site = TypedDraw::eyeSpace(material, matrix);
+        if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+            // The screen's quad as the shape program's (R4.3, fixed).
+            const Vec3f corners[4] = {Vec3f(0.0f, 0.0f, 0.0f), Vec3f(width, 0.0f, 0.0f), Vec3f(width, height, 0.0f), Vec3f(0.0f, height, 0.0f)};
+            TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFFu);
+            return;
+        }
 
         VertexP* vtx = site.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
         *vtx++ = {0.0f, 0.0f, 0.0f};
@@ -217,6 +224,12 @@ namespace MR {
 
         const f32 width = MR::getScreenWidth();
         const f32 height = MR::getScreenHeight();
+        if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
+            // The screen's quad as the shape program's (R4.3, fixed).
+            const Vec3f corners[4] = {Vec3f(0.0f, 0.0f, 0.0f), Vec3f(width, 0.0f, 0.0f), Vec3f(width, height, 0.0f), Vec3f(0.0f, height, 0.0f)};
+            TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFFu);
+            return;
+        }
         VertexP* vtx = site.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
         *vtx++ = {0.0f, 0.0f, 0.0f};
         *vtx++ = {width, 0.0f, 0.0f};

@@ -156,6 +156,28 @@ void MarineSnow::draw(const Vec3f& rPosition, const Vec3f& rUp, f32 surfaceDista
                 Frame::setObject(callerSlot, ::cellObject(cellX + i, cellY + j, cellZ + k));
                 flakes.constants[1] = static_cast< f32 >(alpha) / 255.0f;
                 TypedDraw site(flakes, MR::tmpMtxTrans(cellOrigin), TypedDraw::cGameCamera);
+                if (Frame::paths().of(RenderPath::Group_SiteWide) == RenderPath::Path_New) {
+                    // The cell's flakes at its stride, one draw: band quads whose corners face the picture's view
+                    // (binormal z 3: the view's right and up by +-10), made once (R4.5).
+                    const u32 which = particleStride == 1 ? 0u : particleStride == 2 ? 1u : particleStride == 4 ? 2u : 3u;
+                    SiteStateMesh< VertexBand >& rFlakes = mFlakes[which];
+                    if (!rFlakes.held()) {
+                        rFlakes.begin();
+                        for (s32 point = 0; point < mParticleCount; point += particleStride) {
+                            const Vec3f& rAt = mParticlePositions[point];
+                            VertexBand* pOut = rFlakes.quads(4);
+                            const f32 corners[4][4] = {{-10.0f, 10.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 1.0f, 0.0f}, {10.0f, -10.0f, 1.0f, 1.0f},
+                                                       {-10.0f, -10.0f, 0.0f, 1.0f}};
+                            for (u32 c = 0; c < 4; c++) {
+                                *pOut++ = {rAt.x, rAt.y, rAt.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, corners[c][0], corners[c][1], 3.0f, Rgba8(255u),
+                                           corners[c][2], corners[c][3]};
+                            }
+                        }
+                        rFlakes.send();
+                    }
+                    rFlakes.drawBand(site);
+                    continue;
+                }
 
                 u16 lastParticle;
                 u16 firstParticle;

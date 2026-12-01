@@ -48,6 +48,8 @@ public:
     f32 mHalfWidth;
     f32 mHeight;
     s32 mType;
+    // Its plants' band records (R4.2), handed again when they sway.
+    mutable SiteStateMesh< VertexBand > mBand;
 };
 
 class WaterPlantDrawInit : public NameObj {

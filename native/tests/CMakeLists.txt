@@ -51,6 +51,8 @@ native_test(native_render_path_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_p
 native_test(native_index_pattern_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/index_pattern_tests.cpp")
 # The shadow volume's one draw (R4.3, P-143): the wrapping depth-fail count against the two saturating passes.
 native_test(native_stencil_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stencil_volume_tests.cpp")
+# The shape program's widened line (R4.5) against TypedDraw::widen's corners as the widened program moved them.
+native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_line_tests.cpp")
 # The renderer's numbers for the game's textures: kept as the table grows; a table the heap cannot hold panics (P-255).
 native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_texture_tests.cpp" "${game_src}/Render/RenderTexture.cpp")
 # Work done once by the first thread that asks (P-183: the creator index), header only.

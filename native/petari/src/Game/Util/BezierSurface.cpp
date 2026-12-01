@@ -1,3 +1,4 @@
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Util/BezierSurface.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -732,12 +733,14 @@ void BezierSurface::drawTrianglePatchPos(TypedDraw& rDraw) const {
         vertices = vertexBuffer;
     }
 
-    VertexP* vtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints);
+    KeptStrips< VertexP > strips(rDraw, mPosStrip);
+    VertexP* vtx = strips.strip(numPoints);
 
     for (s32 idx = 0; idx < numPoints; idx++) {
         u16 vertexIndex = vertexOrder[idx];
         *vtx++ = {vertices[vertexIndex].x, vertices[vertexIndex].y, vertices[vertexIndex].z};
     }
+    strips.finish();
 }
 
 void BezierSurface::drawTrianglePatchPosNormST(TypedDraw& rDraw) const {
@@ -762,7 +765,8 @@ void BezierSurface::drawTrianglePatchPosNormST(TypedDraw& rDraw) const {
         normal = normalBuffer;
     }
 
-    VertexPNT* vtx = rDraw.vertices< VertexPNT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints);
+    KeptStrips< VertexPNT > strips(rDraw, mLitStrip);
+    VertexPNT* vtx = strips.strip(numPoints);
 
     for (s32 idx = 0; idx < numPoints; idx++) {
         u16 vertexIndex = vertexOrder[idx];
@@ -770,4 +774,5 @@ void BezierSurface::drawTrianglePatchPosNormST(TypedDraw& rDraw) const {
             (mSTPoints[0] * triangleST[vertexIndex].x + mSTPoints[1] * triangleST[vertexIndex].y + mSTPoints[2] * triangleST[vertexIndex].z);
         *vtx++ = {vertices[vertexIndex].x, vertices[vertexIndex].y, vertices[vertexIndex].z, normal[vertexIndex].x, normal[vertexIndex].y, normal[vertexIndex].z, texCoord.x, texCoord.y};
     }
+    strips.finish();
 }

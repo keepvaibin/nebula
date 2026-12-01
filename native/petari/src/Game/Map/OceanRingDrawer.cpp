@@ -1,5 +1,6 @@
 #include "Game/Map/OceanRingDrawer.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Map/OceanRing.hpp"
 #include "Game/Map/WaterAreaHolder.hpp"
@@ -147,23 +148,27 @@ void OceanRingPartDrawer::drawGD(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCo
 }
 
 void OceanRingPartDrawer::drawDynamic(TypedDraw& rDraw) const {
+    KeptStrips< VertexPCT3 > strips(rDraw, mNear);
     VertexPCT3* vtx = nullptr;
     walkPartSegments(
-        *this, [&](s32 count) { vtx = rDraw.vertices< VertexPCT3 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count); },
+        *this, [&](s32 count) { vtx = strips.strip(count); },
         [&](const WaterPoint* pNear, const OceanRingUV& rNearUV, const WaterPoint* pFar, const OceanRingUV& rFarUV) {
             *vtx++ = makeVertexPCT3(pNear, rNearUV);
             *vtx++ = makeVertexPCT3(pFar, rFarUV);
         });
+    strips.finish();
 }
 
 void OceanRingPartDrawer::drawDynamicBloom(TypedDraw& rDraw) const {
+    KeptStrips< VertexPT2 > strips(rDraw, mNearBloom);
     VertexPT2* vtx = nullptr;
     walkPartSegments(
-        *this, [&](s32 count) { vtx = rDraw.vertices< VertexPT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count); },
+        *this, [&](s32 count) { vtx = strips.strip(count); },
         [&](const WaterPoint* pNear, const OceanRingUV& rNearUV, const WaterPoint* pFar, const OceanRingUV& rFarUV) {
             *vtx++ = {pNear->mPosition.x, pNear->mPosition.y, pNear->mPosition.z, rNearUV.u0, rNearUV.v01, rNearUV.u1, rNearUV.v01};
             *vtx++ = {pFar->mPosition.x, pFar->mPosition.y, pFar->mPosition.z, rFarUV.u0, rFarUV.v01, rFarUV.u1, rFarUV.v01};
         });
+    strips.finish();
 }
 
 OceanRingDrawer::OceanRingDrawer(const OceanRing* pOceanRing) {

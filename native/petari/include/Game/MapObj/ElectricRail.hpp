@@ -3,6 +3,7 @@
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/ShadowVolumeDrawer.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/BandStrips.hpp"
 #include "Game/MapObj/ElectricRailHolder.hpp"
 
 class ElectricRailPoint : public LiveActor {
@@ -64,7 +65,7 @@ public:
     void initMesh();
     void drawRail(TypedDraw& rDraw, f32 radius) const;
     void drawPlane(f32 side0, f32 up0, f32 side1, f32 up1);
-    void drawPlaneQuad(TypedDraw& rDraw, f32 side0, f32 up0, f32 side1, f32 up1) const;
+    void drawPlaneQuad(KeptStrips< VertexPT >& rStrips, f32 side0, f32 up0, f32 side1, f32 up1) const;
     void initShadow(const TableIter&);
     void updateHitSensorPos();
     void calcGravity(Vec3f* pOut, const Vec3f& rPos) const;
@@ -80,6 +81,8 @@ public:
     s32 mSeparatorCount;
     // The rail as the renderer draws it while it waits.
     SiteMesh< VertexPT > mMesh;
+    // And while it vanishes (R4.2): a kept mesh handed again as it narrows.
+    mutable SiteStateMesh< VertexPT > mVanish;
     s32 mRailHeight;  // Obj_arg0
     f32 mEaseIn;
     ElectricRailShadowDrawer* mShadowDrawer;
