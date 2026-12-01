@@ -13,6 +13,8 @@ public:
 
     bool get(int index) const;
     void set(int index, bool isOn);
+    // Room for the switch `index` (a placement's), so setting it later never grows the bits in a step (P-240).
+    void reserve(int index);
 
 private:
     u32* mFlags;
@@ -27,6 +29,7 @@ public:
 
     PlacementId* mIDInfo;
     bool mIsGlobal;
+    ZoneSwitch* mZoneSwitch;  // the set this switch is in, resolved when it is made (P-240)
 };
 
 class StageSwitchContainer : public NameObj {
@@ -38,7 +41,10 @@ public:
 
     StageSwitchContainer();
 
-    void createAndAddZone(const SwitchIdInfo& rInfo);
+    ZoneSwitch* createAndAddZone(const SwitchIdInfo& rInfo);
+    ZoneSwitch* getGlobalSwitches() const {
+        return mGlobalSwitches;
+    }
     ZoneSwitch* getZoneSwitch(const SwitchIdInfo& rInfo);
     ZoneSwitch* findZoneSwitchFromTable(const SwitchIdInfo& rInfo);
 

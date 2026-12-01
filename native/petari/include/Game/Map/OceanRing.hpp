@@ -58,4 +58,15 @@ public:
     AudSoundObject* mCamSoundObj;
     OceanRingPipe* mOceanRingPipe;
     OceanRingBloomDrawer* mBloomDrawer;
+
+    // Center points by blocks of cSegBlock segments, each with a sphere holding them (P-240): null for a short ring.
+    struct SegBlock {
+        Vec3f mCenter;
+        f32 mRadius;
+    };
+    static const s32 cSegBlock = 16;
+    SegBlock* mSegBlocks;
+    s32 mSegBlockNum;
+    void initSegBlocks();
+    s32 findNearestSeg(const Vec3f& rPos) const;
 };

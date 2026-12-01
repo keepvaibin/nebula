@@ -26,6 +26,20 @@
 #include <Game/Ui/TextBox.hpp>
 
 namespace {
+    // The pane when it holds text, then every pane under it in the tree's order, each by itself (P-238): a child is not
+    // looked up again by its name, which another pane of the layout may share.
+    void executeTextBoxPane(Ui::Pane* pPane, const TextBoxRecursiveOperation& rOperation) {
+        Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(pPane);
+
+        if (pTextBox != nullptr) {
+            rOperation.execute(pTextBox);
+        }
+
+        for (Ui::Pane* pChild : pPane->GetChildList()) {
+            executeTextBoxPane(pChild, rOperation);
+        }
+    }
+
     void setInfluencedAlphaToChild(Ui::Pane* pPane) {
         pPane->SetInfluencedAlpha(true);
 
@@ -169,15 +183,7 @@ void MR::executeTextBoxRecursive(LayoutActor* pActor, const char* pPaneName, con
         return;
     }
 
-    Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(pPane);
-
-    if (pTextBox != nullptr) {
-        rOperation.execute(pTextBox);
-    }
-
-    for (Ui::Pane* pChild : pPane->GetChildList()) {
-        executeTextBoxRecursive(pActor, pChild->mName, rOperation);
-    }
+    executeTextBoxPane(pPane, rOperation);
 }
 
 void MR::setTextBoxGameMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char* pMessageId) {

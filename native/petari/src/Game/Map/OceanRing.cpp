@@ -63,6 +63,8 @@ OceanRing::OceanRing(const char* pName) : LiveActor(pName) {
     mCamSoundObj = nullptr;
     mOceanRingPipe = nullptr;
     mBloomDrawer = nullptr;
+    mSegBlocks = nullptr;
+    mSegBlockNum = 0;
     mUpdateBox.i.zero();
     mUpdateBox.f.zero();
     mClippingBox.i.zero();
@@ -76,6 +78,7 @@ void OceanRing::init(const TableIter& rIter) {
     MR::initDefaultPos(this, rIter);
     initRailRider(rIter);
     initPoints();
+    initSegBlocks();
     mRingDrawer = new OceanRingDrawer(this);
     calcClippingBox();
     WaterAreaFunction::entryOceanRing(this);
@@ -184,20 +187,80 @@ bool OceanRing::calcWaterInfo(const Vec3f& rPos, const Vec3f& rGravity, WaterInf
 
 // The rail coord nearest rPos (by the nearest center point and the foot on the segment toward the nearer
 // neighbour). pNearPos gets the foot, pDir the rail direction there, pCrossPos the foot on the cross-section.
-f32 OceanRing::calcNearestPos(const Vec3f& rPos, Vec3f* pNearPos, Vec3f* pDir, Vec3f* pCrossPos) const {
-    WaterPoint* pNearest = getPoint(cCenterPoint, 0);
-    f32 nearestDist = pNearest->mOrigPos.distance(rPos);
+void OceanRing::initSegBlocks() {
+    if (mSegCount < 4 * cSegBlock) {
+        return;
+    }
 
+    mSegBlockNum = (mSegCount + cSegBlock - 1) / cSegBlock;
+    mSegBlocks = new SegBlock[mSegBlockNum];
+    for (s32 b = 0; b < mSegBlockNum; b++) {
+        const s32 first = b * cSegBlock;
+        const s32 last = first + cSegBlock < mSegCount ? first + cSegBlock : mSegCount;
+        Vec3f center(0.0f, 0.0f, 0.0f);
+        for (s32 seg = first; seg < last; seg++) {
+            center.add(getPoint(cCenterPoint, seg)->mOrigPos);
+        }
+        center.scale(1.0f / static_cast< f32 >(last - first));
+        f32 radius = 0.0f;
+        for (s32 seg = first; seg < last; seg++) {
+            const f32 dist = getPoint(cCenterPoint, seg)->mOrigPos.distance(center);
+            if (dist > radius) {
+                radius = dist;
+            }
+        }
+        mSegBlocks[b].mCenter = center;
+        // Out by a part in a thousand and a unit: the sphere holds its points whatever the rounding.
+        mSegBlocks[b].mRadius = radius * 1.001f + 1.0f;
+    }
+}
+
+// The first segment whose center point is nearest rPos, as the walk of every segment found it.
+s32 OceanRing::findNearestSeg(const Vec3f& rPos) const {
     s32 nearestSeg = 0;
-    for (s32 seg = 1; seg < mSegCount; seg++) {
-        WaterPoint* pPoint = getPoint(cCenterPoint, seg);
-        f32 dist = pPoint->mOrigPos.distance(rPos);
-        if (dist < nearestDist) {
-            nearestDist = dist;
-            pNearest = pPoint;
-            nearestSeg = seg;
+    f32 nearestDist = getPoint(cCenterPoint, 0)->mOrigPos.distance(rPos);
+    if (mSegBlocks == nullptr) {
+        for (s32 seg = 1; seg < mSegCount; seg++) {
+            const f32 dist = getPoint(cCenterPoint, seg)->mOrigPos.distance(rPos);
+            if (dist < nearestDist) {
+                nearestDist = dist;
+                nearestSeg = seg;
+            }
+        }
+        return nearestSeg;
+    }
+
+    // Every point is within some block's far bound; a block whose near bound is past it holds no nearest point. The
+    // margin covers the rounding of the distances compared.
+    f32 bound = nearestDist;
+    for (s32 b = 0; b < mSegBlockNum; b++) {
+        const f32 far = mSegBlocks[b].mCenter.distance(rPos) + mSegBlocks[b].mRadius;
+        if (far < bound) {
+            bound = far;
         }
     }
+    const f32 limit = bound * 1.001f + 1.0f;
+
+    for (s32 b = 0; b < mSegBlockNum; b++) {
+        if (mSegBlocks[b].mCenter.distance(rPos) - mSegBlocks[b].mRadius > limit) {
+            continue;
+        }
+        const s32 first = b * cSegBlock;
+        const s32 last = first + cSegBlock < mSegCount ? first + cSegBlock : mSegCount;
+        for (s32 seg = first == 0 ? 1 : first; seg < last; seg++) {
+            const f32 dist = getPoint(cCenterPoint, seg)->mOrigPos.distance(rPos);
+            if (dist < nearestDist) {
+                nearestDist = dist;
+                nearestSeg = seg;
+            }
+        }
+    }
+    return nearestSeg;
+}
+
+f32 OceanRing::calcNearestPos(const Vec3f& rPos, Vec3f* pNearPos, Vec3f* pDir, Vec3f* pCrossPos) const {
+    const s32 nearestSeg = findNearestSeg(rPos);
+    WaterPoint* pNearest = getPoint(cCenterPoint, nearestSeg);
 
     f32 coord = 0.0f;
     if (nearestSeg > 0 && nearestSeg < mSegCount - 1) {

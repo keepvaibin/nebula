@@ -92,14 +92,12 @@ namespace MR {
         hideJoint(MR::getModel(pActor), pName);
     }
 
+    // The joint and every joint under it, each once (P-238): its children are mChild and that child's mYounger chain.
     void hideJointAndChildren(Joint* pJoint) {
         MR::hideJoint(pJoint);
 
-        Joint *j, *i;
-        for (i = pJoint->mChild; i != nullptr; i = i->mChild) {
-            for (j = i; j != nullptr; j = j->mYounger) {
-                MR::hideJointAndChildren(j);
-            }
+        for (Joint* pChild = pJoint->mChild; pChild != nullptr; pChild = pChild->mYounger) {
+            MR::hideJointAndChildren(pChild);
         }
     }
 
@@ -125,14 +123,12 @@ namespace MR {
         showJoint(MR::getModel(pActor), pName);
     }
 
+    // The joint and every joint under it, each once (P-238): its children are mChild and that child's mYounger chain.
     void showJointAndChildren(Joint* pJoint) {
         MR::showJoint(pJoint);
 
-        Joint *j, *i;
-        for (i = pJoint->mChild; i != nullptr; i = i->mChild) {
-            for (j = i; j != nullptr; j = j->mYounger) {
-                MR::showJointAndChildren(j);
-            }
+        for (Joint* pChild = pJoint->mChild; pChild != nullptr; pChild = pChild->mYounger) {
+            MR::showJointAndChildren(pChild);
         }
     }
 

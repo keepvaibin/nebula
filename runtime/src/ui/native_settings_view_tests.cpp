@@ -3,6 +3,7 @@
 // rows about twice per row). Each page's rows are printed as one hash, so two builds' outputs show whether they made the
 // same rows.
 #include "galaxy/render_api.h"
+#include "galaxy/ui/settings_threads.h"
 
 #include <chrono>
 #include <cstdint>
@@ -64,6 +65,8 @@ int main() {
                     static_cast<unsigned long long>(rows), best);
     }
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
+    // As the game ends: the settings' save made and its threads joined before the program's statics go.
+    galaxy::ui::finish_settings_threads(5000);
     std::printf("native_settings_view: %s\n", ok ? "every case holds" : "FAILED");
     return ok ? 0 : 1;
 }
