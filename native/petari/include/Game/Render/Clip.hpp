@@ -69,8 +69,8 @@ public:
         return targets()[entry].slot;
     }
 
-    // Colour clips.
-    void getColor(u32 entry, NebulaColor8* pOut) const;
+    // Colour clips: rgba as 0-1 floats (Clip.cpp).
+    void getColor(u32 entry, f32* pOut) const;
 
     // Register clips: entries of the colour registers, then those of the constant ones.
     u32 getRegisterCount() const {
@@ -79,8 +79,8 @@ public:
     u32 getConstantCount() const {
         return static_cast< u32 >(mFile->second_count);
     }
-    void getRegister(u32 entry, NebulaColor16* pOut) const;
-    void getConstant(u32 entry, NebulaColor8* pOut) const;
+    void getRegister(u32 entry, f32* pOut) const;
+    void getConstant(u32 entry, f32* pOut) const;
     u32 getConstantMaterial(u32 entry) const {
         return mBound[mFile->first_count + entry];
     }

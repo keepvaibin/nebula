@@ -13,14 +13,18 @@ void BrkPlayer::apply(Clip* pClip, Model* pModel) {
     for (u32 i = 0; i < registers; i++) {
         const u8 slot = pClip->getSlot(i);
         if (pClip->hasMaterial(i) && slot < 3) {
-            pClip->getRegister(i, pModel->ownMaterial(pClip->getMaterial(i))->getRegisterColor(slot));
+            f32 color[4];
+            pClip->getRegister(i, color);
+            pModel->ownMaterial(pClip->getMaterial(i))->mSources.setRegister(slot, color);
         }
     }
     const u32 constants = pClip->getConstantCount();
     for (u32 i = 0; i < constants; i++) {
         const u32 material = pClip->getConstantMaterial(i);
         if (material != NEBULA_NONE32) {
-            pClip->getConstant(i, pModel->ownMaterial(material)->getConstantColor(pClip->getConstantSlot(i)));
+            f32 color[4];
+            pClip->getConstant(i, color);
+            pModel->ownMaterial(material)->mSources.setConstant(pClip->getConstantSlot(i), color);
         }
     }
 }

@@ -1430,14 +1430,24 @@ namespace luma {
             ItemBuffer* sMeshOpa = nullptr;  // made once, in the permanent arena (file-scope pointers: no local statics)
             ItemBuffer* sMeshXlu = nullptr;
 
-            NebulaColor8* meshColour(Material* pMaterial, u32 which) {
+            // Colour `which` of a material: material 0 1, ambient 0 1, constant 0 to 3, in the console's bytes.
+            NebulaColor8 meshColour(const Material* pMaterial, u32 which) {
+                const MaterialSources& rSources = pMaterial->mSources;
+                return colorBytes(which < 2 ? rSources.getMaterialColor(which)
+                                  : which < 4 ? rSources.getAmbientColor(which - 2)
+                                              : rSources.getConstant(which - 4));
+            }
+
+            void setMeshColour(Material* pMaterial, u32 which, NebulaColor8 colour) {
+                f32 value[4];
+                colorFromBytes(colour, value);
                 if (which < 2) {
-                    return &pMaterial->mMaterialColor[which];
+                    pMaterial->mSources.setMaterialColor(which, value);
+                } else if (which < 4) {
+                    pMaterial->mSources.setAmbientColor(which - 2, value);
+                } else {
+                    pMaterial->mSources.setConstant(which - 4, value);
                 }
-                if (which < 4) {
-                    return &pMaterial->mAmbientColor[which - 2];
-                }
-                return &pMaterial->mConstants[which - 4];
             }
 
             // The scene's model of that name: made the first time (null: no room, no scene); its `model` null when the
@@ -1482,7 +1492,7 @@ namespace luma {
                 for (u32 i = 0; i < count; i++) {
                     Material* const pMaterial = pModel->ownMaterial(i);
                     for (u32 k = 0; k < kMeshColours; k++) {
-                        rMesh.colours[i * kMeshColours + k] = *meshColour(pMaterial, k);
+                        rMesh.colours[i * kMeshColours + k] = meshColour(pMaterial, k);
                     }
                 }
                 rMesh.materials = count;
@@ -1500,11 +1510,12 @@ namespace luma {
                     Material* const pMaterial = rMesh.model->mMaterials[i];
                     for (u32 k = 0; k < kMeshColours; k++) {
                         const NebulaColor8& rWas = rMesh.colours[i * kMeshColours + k];
-                        NebulaColor8* const pNow = meshColour(pMaterial, k);
-                        pNow->r = static_cast< u8 >((rWas.r * m[0] + 127u) / 255u);
-                        pNow->g = static_cast< u8 >((rWas.g * m[1] + 127u) / 255u);
-                        pNow->b = static_cast< u8 >((rWas.b * m[2] + 127u) / 255u);
-                        pNow->a = static_cast< u8 >((rWas.a * m[3] + 127u) / 255u);
+                        NebulaColor8 now;
+                        now.r = static_cast< u8 >((rWas.r * m[0] + 127u) / 255u);
+                        now.g = static_cast< u8 >((rWas.g * m[1] + 127u) / 255u);
+                        now.b = static_cast< u8 >((rWas.b * m[2] + 127u) / 255u);
+                        now.a = static_cast< u8 >((rWas.a * m[3] + 127u) / 255u);
+                        setMeshColour(pMaterial, k, now);
                     }
                 }
                 rMesh.applied = colour;

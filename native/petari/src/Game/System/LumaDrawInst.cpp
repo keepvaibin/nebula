@@ -149,14 +149,25 @@ namespace luma {
 
                 // ---- Colours ----
 
-                NebulaColor8* colour8(Material* pMaterial, u32 which) {
+                // Colour `which` of a material (material 0 1, ambient 0 1, constant 0 to 3) in the console's bytes,
+                // and its setter, which marks the material when the value changes.
+                NebulaColor8 colour8(const Material* pMaterial, u32 which) {
+                    const MaterialSources& rSources = pMaterial->mSources;
+                    return colorBytes(which < 2 ? rSources.getMaterialColor(which)
+                                      : which < 4 ? rSources.getAmbientColor(which - 2)
+                                                  : rSources.getConstant(which - 4));
+                }
+
+                void setColour8(Material* pMaterial, u32 which, NebulaColor8 colour) {
+                    f32 value[4];
+                    colorFromBytes(colour, value);
                     if (which < 2) {
-                        return &pMaterial->mMaterialColor[which];
+                        pMaterial->mSources.setMaterialColor(which, value);
+                    } else if (which < 4) {
+                        pMaterial->mSources.setAmbientColor(which - 2, value);
+                    } else {
+                        pMaterial->mSources.setConstant(which - 4, value);
                     }
-                    if (which < 4) {
-                        return &pMaterial->mAmbientColor[which - 2];
-                    }
-                    return &pMaterial->mConstants[which - 4];
                 }
 
                 bool same8(const NebulaColor8& rA, const NebulaColor8& rB) {
@@ -221,11 +232,10 @@ namespace luma {
                     for (u32 i = 0; i < rInst.materialCount; i++) {
                         Material* const pMaterial = rInst.model->mMaterials[i];
                         MaterialState& rState = rInst.materials[i];
-                        bool changed = false;
                         for (u32 k = 0; k < kColours8; k++) {
-                            NebulaColor8* const pColour = colour8(pMaterial, k);
-                            if (!rState.seen || !same8(*pColour, rState.wrote8[k])) {
-                                rState.game8[k] = *pColour;  // the game wrote it (or it is the first look)
+                            const NebulaColor8 colour = colour8(pMaterial, k);
+                            if (!rState.seen || !same8(colour, rState.wrote8[k])) {
+                                rState.game8[k] = colour;  // the game wrote it (or it is the first look)
                             }
                             NebulaColor8 value = rState.game8[k];
                             if (!restore) {
@@ -238,16 +248,15 @@ namespace luma {
                                 }
                                 value = {byte(c[0] * m[0]), byte(c[1] * m[1]), byte(c[2] * m[2]), byte(c[3] * m[3])};
                             }
-                            if (!same8(*pColour, value)) {
-                                *pColour = value;
-                                changed = true;
+                            if (!same8(colour, value)) {
+                                setColour8(pMaterial, k, value);  // the renderer takes its rows again
                             }
                             rState.wrote8[k] = value;
                         }
                         for (u32 k = 0; k < kColours16; k++) {
-                            NebulaColor16* const pColour = &pMaterial->mRegisters[k];
-                            if (!rState.seen || !same16(*pColour, rState.wrote16[k])) {
-                                rState.game16[k] = *pColour;
+                            const NebulaColor16 colour = colorRegister(pMaterial->mSources.getRegister(k));
+                            if (!rState.seen || !same16(colour, rState.wrote16[k])) {
+                                rState.game16[k] = colour;
                             }
                             NebulaColor16 value = rState.game16[k];
                             if (!restore) {
@@ -260,16 +269,14 @@ namespace luma {
                                 }
                                 value = {tenBits(c[0] * m[0]), tenBits(c[1] * m[1]), tenBits(c[2] * m[2]), tenBits(c[3] * m[3])};
                             }
-                            if (!same16(*pColour, value)) {
-                                *pColour = value;
-                                changed = true;
+                            if (!same16(colour, value)) {
+                                f32 floats[4];
+                                colorFromRegister(value, floats);
+                                pMaterial->mSources.setRegister(k, floats);
                             }
                             rState.wrote16[k] = value;
                         }
                         rState.seen = true;
-                        if (changed) {
-                            pMaterial->touch();  // the renderer takes its rows again
-                        }
                     }
                 }
 

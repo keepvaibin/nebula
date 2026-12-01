@@ -158,37 +158,38 @@ void Clip::getTextureTransform(u32 entry, TextureTransform* pOut) const {
     pOut->mTranslationY = value(p[4], 0.0f);
 }
 
-void Clip::getColor(u32 entry, NebulaColor8* pOut) const {
+// Colours as a material's sources take them (0-1 floats), rounded to the console's byte and 11-bit forms first
+// (FRAME-MODEL 2.11: kept until R3.11).
+void Clip::getColor(u32 entry, f32* pOut) const {
     const NebulaClipTrack* p = tracks() + entry * 4u;
-    pOut->r = colorByte(p[0]);
-    pOut->g = colorByte(p[1]);
-    pOut->b = colorByte(p[2]);
-    pOut->a = colorByte(p[3]);
-}
-
-void Clip::getRegister(u32 entry, NebulaColor16* pOut) const {
-    const NebulaClipTrack* p = tracks() + entry * 4u;
-    s16* pChannels[4] = {&pOut->r, &pOut->g, &pOut->b, &pOut->a};
     for (u32 c = 0; c < 4; c++) {
-        const f32 color = value(p[c], 0.0f);
-        if (p[c].count < 2) {
-            *pChannels[c] = static_cast< s16 >(static_cast< int >(color));
-        } else if (color < -0x400) {
-            *pChannels[c] = -0x400;
-        } else if (color > 0x3FF) {
-            *pChannels[c] = 0x3FF;
-        } else {
-            *pChannels[c] = nebula_f32_to_s16(color);
-        }
+        pOut[c] = colorByte(p[c]) / 255.0f;
     }
 }
 
-void Clip::getConstant(u32 entry, NebulaColor8* pOut) const {
+void Clip::getRegister(u32 entry, f32* pOut) const {
+    const NebulaClipTrack* p = tracks() + entry * 4u;
+    for (u32 c = 0; c < 4; c++) {
+        const f32 color = value(p[c], 0.0f);
+        s16 step;
+        if (p[c].count < 2) {
+            step = static_cast< s16 >(static_cast< int >(color));
+        } else if (color < -0x400) {
+            step = -0x400;
+        } else if (color > 0x3FF) {
+            step = 0x3FF;
+        } else {
+            step = nebula_f32_to_s16(color);
+        }
+        pOut[c] = step / 255.0f;
+    }
+}
+
+void Clip::getConstant(u32 entry, f32* pOut) const {
     const NebulaClipTrack* p = tracks() + (mFile->first_count + entry) * 4u;
-    pOut->r = colorByte(p[0]);
-    pOut->g = colorByte(p[1]);
-    pOut->b = colorByte(p[2]);
-    pOut->a = colorByte(p[3]);
+    for (u32 c = 0; c < 4; c++) {
+        pOut[c] = colorByte(p[c]) / 255.0f;
+    }
 }
 
 void Clip::getTexture(u32 entry, u32* pOut) const {

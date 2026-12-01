@@ -60,6 +60,10 @@ native_test(native_render_path_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_p
 native_test(native_render_texture_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/render_texture_tests.cpp" "${game_src}/Render/RenderTexture.cpp")
 # Work done once by the first thread that asks (P-183: the creator index), header only.
 native_test(native_once_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/once_tests.cpp")
+# A material's sources (R3.2c, FRAME-MODEL 2.11): each setter marks a change, reads and the same value mark nothing, a
+# coordinate matrix's calc reports whether it made the matrix again.
+native_test(native_material_sources_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/material_sources_tests.cpp"
+    "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
 # The cutscene skip's bound, in steps of play (header only).

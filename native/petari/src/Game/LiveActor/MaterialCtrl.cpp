@@ -24,7 +24,7 @@ FogCtrl::FogCtrl(Model* pModel, bool useAllMaterials) : MaterialCtrl(pModel, nul
     Material* firstMaterial = nullptr;
     for (u32 i = 0; i < pModelData->getMaterialCount(); i++) {
         Material* material = pModelData->getMaterialAt(i);
-        if (useAllMaterials || material->getFog()->mType) {
+        if (useAllMaterials || material->mSources.getFogType() != 0) {
             if (!firstMaterial) {
                 firstMaterial = material;
             }
@@ -40,14 +40,14 @@ FogCtrl::FogCtrl(Model* pModel, bool useAllMaterials) : MaterialCtrl(pModel, nul
     }
 
     if (firstMaterial) {
-        mFogInfo = *firstMaterial->getFog();
+        mFogInfo = firstMaterial->mSources.getFog();
     }
     if (mNumMaterials > 0) {
         mMaterials = new Material*[mNumMaterials];
         s32 materialCount = 0;
         for (u32 i = 0; i < pModelData->getMaterialCount(); i++) {
             Material* material = pModelData->getMaterialAt(i);
-            if (useAllMaterials || material->getFog()->mType) {
+            if (useAllMaterials || material->mSources.getFogType() != 0) {
                 mMaterials[materialCount++] = pModel->ownMaterial(i);
             }
         }
@@ -56,8 +56,7 @@ FogCtrl::FogCtrl(Model* pModel, bool useAllMaterials) : MaterialCtrl(pModel, nul
 
 void FogCtrl::update() {
     for (s32 i = 0; i < mNumMaterials; i++) {
-        *mMaterials[i]->getFog() = mFogInfo;
-        mMaterials[i]->touch();
+        mMaterials[i]->mSources.setFog(mFogInfo);
     }
 }
 
@@ -67,8 +66,9 @@ MatColorCtrl::MatColorCtrl(Model* pModel, const char* pName, u32 color, const Co
 }
 
 void MatColorCtrl::updateMaterial(Material* pMaterial) {
-    const NebulaColor8 color = *mColor;
-    pMaterial->setMaterialColor(mColorChoice, &color);
+    f32 color[4];
+    colorFromBytes(*mColor, color);
+    pMaterial->mSources.setMaterialColor(mColorChoice, color);
 }
 
 ViewProjmapEffectMtxSetter::ViewProjmapEffectMtxSetter(Model* pModel) : MaterialCtrl(pModel, nullptr), mMatricies(), mNumMatricies() {
@@ -85,9 +85,9 @@ ViewProjmapEffectMtxSetter::ViewProjmapEffectMtxSetter(Model* pModel) : Material
         }
     };
     each([&](u32, u32) { ++mNumMatricies; });
-    mMatricies = new CoordMatrixInfo*[mNumMatricies];
+    mMatricies = new CoordMatrix*[mNumMatricies];
     u32 next = 0;
-    each([&](u32 material, u32 slot) { mMatricies[next++] = &pModel->ownMaterial(material)->getCoordMatrix(slot)->getInfo(); });
+    each([&](u32 material, u32 slot) { mMatricies[next++] = pModel->ownMaterial(material)->getCoordMatrix(slot); });
 
 }
 
@@ -102,7 +102,7 @@ void ViewProjmapEffectMtxSetter::update() {
     projection[3][2] = 0.0f;
     projection[3][3] = 1.0f;
     for (s32 i = 0; i < mNumMatricies; i++) {
-        memcpy(mMatricies[i]->mEffectMtx, &projection, sizeof(Mtx44));
+        mMatricies[i]->setEffectMtx44(projection.mMtx);
     }
 }
 

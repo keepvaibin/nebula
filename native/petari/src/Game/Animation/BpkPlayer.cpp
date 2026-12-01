@@ -12,7 +12,9 @@ void BpkPlayer::apply(Clip* pClip, Model* pModel) {
     const u32 num = pClip->getEntryCount();
     for (u32 i = 0; i < num; i++) {
         if (pClip->hasMaterial(i)) {
-            pClip->getColor(i, pModel->ownMaterial(pClip->getMaterial(i))->getMaterialColor(0));
+            f32 color[4];
+            pClip->getColor(i, color);
+            pModel->ownMaterial(pClip->getMaterial(i))->mSources.setMaterialColor(0, color);
         }
     }
 }

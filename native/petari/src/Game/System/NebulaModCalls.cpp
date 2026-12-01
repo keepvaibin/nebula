@@ -127,12 +127,13 @@ extern "C" int32_t nebula_mod_list_materials(const char* pModel, NebulaMaterialC
             info.name = pData->getMaterialName(static_cast< u32 >(m));
             info.coord_count = 0;
             for (u32 c = 0; c < pMaterial->getCoordCount() && c < sizeof(sCoords) / sizeof(sCoords[0]); ++c) {
-                const MaterialCoord* pCoord = pMaterial->getCoord(c);
-                CoordMatrix* pMtx = pMaterial->getCoordMatrix(c);
+                // Read only: nothing of the material is marked (P-173).
+                const MaterialCoord* pCoord = pMaterial->mSources.findCoord(c);
+                const CoordMatrix* pMtx = pMaterial->getCoordMatrix(c);
                 NebulaMaterialCoord& rOut = sCoords[c];
-                rOut.type = pCoord->mType;
-                rOut.source = pCoord->mSource;
-                rOut.matrix = pCoord->mMatrix;
+                rOut.type = pCoord != nullptr ? pCoord->mType : 0u;
+                rOut.source = pCoord != nullptr ? pCoord->mSource : 0u;
+                rOut.matrix = pCoord != nullptr ? pCoord->mMatrix : NEBULA_COORD_IDENTITY;
                 rOut.matrix_kind = pMtx != nullptr ? pMtx->getInfo().mInfo : 255u;
                 rOut.projection = pMtx != nullptr ? pMtx->getInfo().mProjection : 255u;
                 rOut.used = pMaterial->usesCoord(c) ? 1u : 0u;

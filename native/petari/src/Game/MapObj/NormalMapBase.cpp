@@ -341,7 +341,7 @@ void NormalMapBase::loadTexture1(Material* pMaterial) const {
 void NormalMapBase::drawMaterialSetting(Material* pMaterial) const {
     loadTexture1(pMaterial);
     // A material with no texture matrix uses the identity.
-    CoordMatrix* pCoordMatrix = pMaterial->getCoordMatrix(0);
+    const CoordMatrix* pCoordMatrix = pMaterial->getCoordMatrix(0);
     if (pCoordMatrix != nullptr) {
         sNormalMap.setMatrix(9, 2, pCoordMatrix->getMtx());
     } else {
@@ -353,43 +353,44 @@ void NormalMapBase::drawMaterialSetting(Material* pMaterial) const {
     Color8 material;
     ambient.set(mAmbColor, mAmbColor, mAmbColor, mAmbAlpha);
     material.set(mMatColor, mMatColor, mMatColor, mMatAlpha);
+    // The material's colours as it holds them, read without marking anything (P-173).
+    const NebulaColor8 modelAmbient = colorBytes(pMaterial->mSources.getAmbientColor(0));
+    const NebulaColor8 modelMaterial = colorBytes(pMaterial->mSources.getMaterialColor(0));
     if (mUseModelLightReg & 1) {
-        NebulaColor8* pColor = pMaterial->getAmbientColor(0);
-        ambient.r = pColor->r;
-        ambient.g = pColor->g;
-        ambient.b = pColor->b;
+        ambient.r = modelAmbient.r;
+        ambient.g = modelAmbient.g;
+        ambient.b = modelAmbient.b;
     }
 
     if (mUseModelLightReg & 2) {
-        ambient.a = pMaterial->getAmbientColor(0)->a;
+        ambient.a = modelAmbient.a;
     }
 
     if (mUseModelLightReg & 4) {
-        NebulaColor8* pColor = pMaterial->getMaterialColor(0);
-        material.r = pColor->r;
-        material.g = pColor->g;
-        material.b = pColor->b;
+        material.r = modelMaterial.r;
+        material.g = modelMaterial.g;
+        material.b = modelMaterial.b;
     }
 
     if (mUseModelLightReg & 8) {
-        material.a = pMaterial->getMaterialColor(0)->a;
+        material.a = modelMaterial.a;
     }
 
     sNormalMap.setColor(0, material.r, material.g, material.b, material.a);
     sNormalMap.setColor(4, ambient.r, ambient.g, ambient.b, ambient.a);
-    const NebulaColor16& rColor0 = mUseModelStageColor ? static_cast< const NebulaColor16& >(*pMaterial->getRegisterColor(0))
-                                                : static_cast< const NebulaColor16& >(mStageColor0);
-    const NebulaColor16& rColor1 = mUseModelStageColor ? static_cast< const NebulaColor16& >(*pMaterial->getRegisterColor(1))
-                                                : static_cast< const NebulaColor16& >(mStageColor1);
+    const NebulaColor16 color0 = mUseModelStageColor ? colorRegister(pMaterial->mSources.getRegister(0))
+                                                      : static_cast< const NebulaColor16& >(mStageColor0);
+    const NebulaColor16 color1 = mUseModelStageColor ? colorRegister(pMaterial->mSources.getRegister(1))
+                                                      : static_cast< const NebulaColor16& >(mStageColor1);
     // The two stage colours as the shader reads them: the low 8 bits of each channel, 0 to 1.
-    sNormalMap.constants[8] = static_cast< u8 >(rColor0.r) / 255.0f;
-    sNormalMap.constants[9] = static_cast< u8 >(rColor0.g) / 255.0f;
-    sNormalMap.constants[10] = static_cast< u8 >(rColor0.b) / 255.0f;
-    sNormalMap.constants[11] = static_cast< u8 >(rColor0.a) / 255.0f;
-    sNormalMap.constants[12] = static_cast< u8 >(rColor1.r) / 255.0f;
-    sNormalMap.constants[13] = static_cast< u8 >(rColor1.g) / 255.0f;
-    sNormalMap.constants[14] = static_cast< u8 >(rColor1.b) / 255.0f;
-    sNormalMap.constants[15] = static_cast< u8 >(rColor1.a) / 255.0f;
+    sNormalMap.constants[8] = static_cast< u8 >(color0.r) / 255.0f;
+    sNormalMap.constants[9] = static_cast< u8 >(color0.g) / 255.0f;
+    sNormalMap.constants[10] = static_cast< u8 >(color0.b) / 255.0f;
+    sNormalMap.constants[11] = static_cast< u8 >(color0.a) / 255.0f;
+    sNormalMap.constants[12] = static_cast< u8 >(color1.r) / 255.0f;
+    sNormalMap.constants[13] = static_cast< u8 >(color1.g) / 255.0f;
+    sNormalMap.constants[14] = static_cast< u8 >(color1.b) / 255.0f;
+    sNormalMap.constants[15] = static_cast< u8 >(color1.a) / 255.0f;
 }
 
 void NormalMapBase::drawSetting(MtxPtr pMtx) const {

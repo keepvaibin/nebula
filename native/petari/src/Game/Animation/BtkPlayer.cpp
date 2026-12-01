@@ -19,13 +19,14 @@ void BtkPlayer::apply(Clip* pClip, Model* pModel) {
         if (pMaterial->getCoordMatrix(texMtxID) == nullptr) {
             pMaterial->setCoordMatrix(texMtxID, CoordMatrix());
         }
-        pMaterial->getCoord(texMtxID)->setMatrix(texMtxID);
-        CoordMatrixInfo& rInfo = pMaterial->getCoordMatrix(texMtxID)->getInfo();
-        rInfo.mInfo = (rInfo.mInfo & 0x3f) | (pClip->getCoordMode() << 7);
+        pMaterial->mSources.setCoordMatrixPlace(texMtxID, texMtxID);
+        CoordMatrix* pMatrix = pMaterial->getCoordMatrix(texMtxID);
+        pMatrix->setOrder(pClip->getCoordMode());
         const f32* pCenter = pClip->getCenter(no);
-        rInfo.mCenter.x = pCenter[0];
-        rInfo.mCenter.y = pCenter[1];
-        rInfo.mCenter.z = pCenter[2];
-        pClip->getTextureTransform(no, &rInfo.mSRT);
+        const Vec center = {pCenter[0], pCenter[1], pCenter[2]};
+        pMatrix->setCenter(center);
+        TextureTransform srt;
+        pClip->getTextureTransform(no, &srt);
+        pMatrix->setSRT(srt);
     }
 }

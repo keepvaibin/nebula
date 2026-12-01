@@ -362,8 +362,12 @@ void MiniatureGalaxy::initPartsModel() {
         MR::hideMaterial(mStarPlateModel, "StarNumber1");
     }
 
-    mOnesTexMtx.mInfo.mSRT.mTranslationY = powerStarNum % ::cDigitBase * ::cDigitTexStep;
-    mTensTexMtx.mInfo.mSRT.mTranslationY = powerStarNum / ::cDigitBase * ::cDigitTexStep;
+    TextureTransform ones = mOnesTexMtx.getInfo().mSRT;
+    ones.mTranslationY = powerStarNum % ::cDigitBase * ::cDigitTexStep;
+    mOnesTexMtx.setSRT(ones);
+    TextureTransform tens = mTensTexMtx.getInfo().mSRT;
+    tens.mTranslationY = powerStarNum / ::cDigitBase * ::cDigitTexStep;
+    mTensTexMtx.setSRT(tens);
 
     MR::prepareMaterials(mStarPlateModel);
     ::initGalaxyPart(mStarPlateModel);

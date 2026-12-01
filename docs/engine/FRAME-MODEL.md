@@ -759,7 +759,7 @@ alpha cutoff, the glow row, the base map, the baked light, the coordinate source
 are not written in step 1: nothing on main reads them, and a field written with no reader cannot be proved. Each is
 added at `FORM`'s end by the landing that brings its first reader; `stride` makes that an added field, not a format.
 The kind's first reader is the switch's group choice (2.7.3), which every group landing of step 3 reads: it is added
-by R3.2b, after the switch (R3.2a) and before the engine's first group (R3.2c) (the planner's decision of 11-30).
+by R3.2b, after the switch (R3.2a) and before the engine's first group (R3.2d) (the planner's decisions of 11-30).
 R3.2b writes it as one byte at the end of the entry and seven zero bytes, so the stride stays a multiple of the
 hashes' 8 bytes (56 to 64); a reader of 64 refuses a `FORM` of 56 as short entries, and the store version goes up so
 every model is cooked again. The cook's rule (`model_write::form_kind`): blended when the material is translucent
@@ -970,7 +970,7 @@ writes.
   its identity rows). The `PLAYER_OPACITY` form's alpha reference is written 0, the pass's edit (`Material.cpp:551-553`).
   Three kinds of row are only named, with zeros in `CBLK` and no `AT_LOAD` mark in `CROW`: the ambient pair (global,
   set at run time); a coordinate's three matrix rows where it has a matrix (they come from `CoordMatrix::calc`, whose
-  sine and cosine are the game's own and which clips rewrite every step; R3.2c builds them from the source); and a scale
+  sine and cosine are the game's own and which clips rewrite every step; R3.2d builds them from the source); and a scale
   row whose texture is not the model's (a material table's, known when the table is joined). `--diagnostics
   material-rows` checks every row marked `AT_LOAD` against `fillRow` as each model loads (corrected at R3.1).
 - `CROW`: per form, per row, its source and how it is written: a coordinate matrix n (three rows, or two for a warp),
@@ -989,7 +989,9 @@ writes.
 - The game holds, per material it draws, the sources' values (a few float4s), and no rows. A clip, a game call or a
   mod writes a source; the write marks it changed for the step. The game's setters take floats: the colour getters
   that hand out a writable pointer and touch to read go; `Material::calc`'s before-and-after compare goes, a matrix's
-  calc reports whether it changed.
+  calc reports whether it changed. This part lands first, as R3.2c (`MaterialSources`): a setter marks only a value
+  that differs from the one held, a getter is const and marks nothing, and until R3.2d the stamp it moves still sends
+  the material to the per-frame fill (the planner's split of 11-30). The rest of this list is R3.2d's.
 - At load the game registers each form's `CBLK` once (`material_register`, as the plain path today) and its `CROW` with
   it. A material written since its load (its own copy, `Model::ownMaterial`) has an instance: one record of its
   sources' values on the render thread, made at the first write. Per step the list carries only the sources written

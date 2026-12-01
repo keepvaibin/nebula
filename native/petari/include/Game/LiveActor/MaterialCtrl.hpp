@@ -52,7 +52,7 @@ public:
 
     virtual void update() override;
 
-    CoordMatrixInfo** mMatricies;
+    CoordMatrix** mMatricies;
     s32 mNumMatricies;
 };
 

@@ -95,7 +95,9 @@ void AstroCountDownPlate::exeCountToZero() {
     }
 
     f32 rate = MR::calcNerveRate(this, ::sStepForCountToZero);
-    mOnesTexMtx.getInfo().mSRT.mTranslationY = MR::getConvergeVibrationValue(rate, 0.1f, 0.0f, 0.3f, 4.0f);
+    TextureTransform srt = mOnesTexMtx.getInfo().mSRT;
+    srt.mTranslationY = MR::getConvergeVibrationValue(rate, 0.1f, 0.0f, 0.3f, 4.0f);
+    mOnesTexMtx.setSRT(srt);
 
     if (mIsLightOn) {
         MR::startLevelSound(this, "SE_OJ_LV_CDN_PLATE_LIGHT");
@@ -115,8 +117,12 @@ void AstroCountDownPlate::initTextureAtNumLeftStar() {
 void AstroCountDownPlate::setNumLeftStar() {
     s32 starLeft = MR::getPowerStarLeftToDisplayCountDownPlate();
     f32 mod = starLeft % 10;
-    mTensTexMtx.getInfo().mSRT.mTranslationY = 0.1f * (starLeft / 10);
-    mOnesTexMtx.getInfo().mSRT.mTranslationY = 0.1f * mod;
+    TextureTransform tens = mTensTexMtx.getInfo().mSRT;
+    tens.mTranslationY = 0.1f * (starLeft / 10);
+    mTensTexMtx.setSRT(tens);
+    TextureTransform ones = mOnesTexMtx.getInfo().mSRT;
+    ones.mTranslationY = 0.1f * mod;
+    mOnesTexMtx.setSRT(ones);
 }
 
 void AstroCountDownPlate::selectNrvWait() {

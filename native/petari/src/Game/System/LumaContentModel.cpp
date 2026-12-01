@@ -776,18 +776,15 @@ namespace luma {
                         const f32 steps = std::round(value * 255.0f);
                         return steps < low ? low : steps > high ? high : steps;
                     };
+                    // The console's steps of 1/255 and ranges, kept until R3.11 (FRAME-MODEL 2.11, "Clip colours").
+                    f32 color[4];
+                    for (u32 c = 0; c < 4; c++) {
+                        color[c] = (place < 3 ? held(pRgba[c], -1024.0f, 1023.0f) : held(pRgba[c], 0.0f, 255.0f)) / 255.0f;
+                    }
                     if (place < 3) {
-                        NebulaColor16* const pColor = pOwn->getRegisterColor(static_cast< u32 >(place));
-                        pColor->r = static_cast< s16 >(held(pRgba[0], -1024.0f, 1023.0f));
-                        pColor->g = static_cast< s16 >(held(pRgba[1], -1024.0f, 1023.0f));
-                        pColor->b = static_cast< s16 >(held(pRgba[2], -1024.0f, 1023.0f));
-                        pColor->a = static_cast< s16 >(held(pRgba[3], -1024.0f, 1023.0f));
+                        pOwn->mSources.setRegister(static_cast< u32 >(place), color);
                     } else {
-                        NebulaColor8* const pColor = pOwn->getConstantColor(static_cast< u32 >(place - 3));
-                        pColor->r = static_cast< u8 >(held(pRgba[0], 0.0f, 255.0f));
-                        pColor->g = static_cast< u8 >(held(pRgba[1], 0.0f, 255.0f));
-                        pColor->b = static_cast< u8 >(held(pRgba[2], 0.0f, 255.0f));
-                        pColor->a = static_cast< u8 >(held(pRgba[3], 0.0f, 255.0f));
+                        pOwn->mSources.setConstant(static_cast< u32 >(place - 3), color);
                     }
                     return place;
                 }
