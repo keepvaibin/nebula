@@ -1,13 +1,13 @@
 # Nebula native plan: status
 
-Written 2026-11-30 18:36. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 18:59. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 67 of 170 (39%).
+Steps landed: 67 of 172 (39%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
-- G8.1 The save as named, sized records with a version (P-205, P-232) (agent 2)
+- G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
 
@@ -35,7 +35,7 @@ In work now:
 | R9 | 0 | 2 |
 | R10 | 0 | 4 |
 | G7 | 7 | 7 |
-| G8 | 0 | 4 |
+| G8 | 0 | 6 |
 | G9 | 0 | 5 |
 | Z | 0 | 3 |
 
@@ -194,7 +194,7 @@ Nothing waits for the owner.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 
-## Decisions (292)
+## Decisions (293)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -488,8 +488,9 @@ Nothing waits for the owner.
 - 2026-11-30 G6.8: Every device thread joins: the WASAPI thread waits on a stop event in every wait and the destructor joins it, the endpoint watch is unregistered, the null device's thread joined; the device is dropped before the mixer; no console output on the audio thread, the host logs the device's report on each change (because a detached thread outlived the mixer it read at exit (P-037); console output can block the audio thread)
 - 2026-11-30 G6.8: SDL's callback renders in pieces of a buffer made at start (four device buffers, eight channels), allocating nothing; queued_frames is the stream's queue plus the device's buffer; Apple's queued_frames is the output's latency (macOS device latency, safety offset, buffer and stream latency; iOS session output latency and IO buffer), asked again on a route change (because an allocation on the device thread can stall it (P-071), and the movie clock needs the sound still to be heard (P-071))
 - 2026-11-30 G6.8: The FIR's tap count is cut to its five bits' 31 and filtered through a scratch made with the rate (31 taps' reach and a subframe), a longer count in pieces; a loop shorter than a read wraps as often as the read needs; a loop of no samples ends its voice and is the loss sound-loops-empty (because the 1024-float stack array overran at high rates and long taps, and the 8-wrap limit silenced short loops (P-286); an empty loop is a fault in the data, so it is counted, not hidden)
+- 2026-11-30 G8.1a: G8.1 is split in three, in this order: G8.1a, P-232's faults in the save as written today (the value chunk's size / 4, a damaged chunk reported as failed and an unknown entry not damage, archive names compared after a hash match, every list growth's realloc checked, a flag added at run time refused when its 15-bit save hash is taken), no row moving; G8.1b, Nebula.sav version 5 of named, sized records with version 4 converted once and kept, P-232 closing; G8.1c, console saves converted once only through the importer (the game module's conversion, on Android in the :game process), the NAND folder known only to the importer, P-205 closing (because the card held three works of different kind, each with its own proof: the faults are small and independent of the form; the records rewrite every chunk's read and write and must convert today's Nebula.sav version 4; the importer's conversion needs the game module's names and reaches the Android importer, which runs outside the game's process; the planner approved the split on 11-30, about 18:40)
 
-## Checks changed during the run (225)
+## Checks changed during the run (227)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -716,6 +717,8 @@ Nothing waits for the owner.
 - 2026-11-30 M-051 tools/measure/tests/pair_test.py: the memory worse in rounds (1, 3) or (1, 2) was expected ok and is expected worse; a planted run's frame 0 line carries its time, and its loads are planted with their work; new cases for the ceiling and the load row (allowed by the planner's order of 11-30; docs/plan/04-GATE-AND-MAIN.md, section 10.1)
 - 2026-11-30 M-051 tools/gate/tests/gate_line_test.py: the fake pair's result holds the loads; two new expectations of the memory ceiling's option (allowed by the planner's order of 11-30; docs/plan/04-GATE-AND-MAIN.md, section 10.2)
 - 2026-11-30 M-051 tools/gate/tests/landing_suites_test.py: the helper that plays a landing takes the extra checks asked; a new case: speed/anchor is left out of every landing and said (allowed by the planner's order of 11-30; docs/plan/04-GATE-AND-MAIN.md, section 10.2)
+- 2026-11-30 G8.1 split plan tools/gate/tests/plan_test.py: the plan is read as 172 steps, no longer 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
+- 2026-11-30 G8.1 split plan tools/gate/tests/plan_cards_test.py: the cards of steps 12 to 172 are read (161 cards), no longer 12 to 170 (allowed by the planner's approval of 11-30, about 18:40 (G8.1 split in three: G8.1a P-232's faults in today's form, G8.1b the save as named records with Nebula.sav version 4 converted once, G8.1c console saves only through the importer); docs/plan/native/05-NATIVE-LANE-G.md, G8.1a to G8.1c)
 
 ## Tool faults
 
