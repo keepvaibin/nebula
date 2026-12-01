@@ -1,13 +1,12 @@
 # Nebula native plan: status
 
-Written 2026-11-30 20:59. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-11-30 21:41. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 68 of 172 (40%).
+Steps landed: 69 of 172 (40%).
 
 Now: in work: small plan landing (G10.6 needs G10.5, G10.5m after G10.9, Swappy step)
 
 In work now:
-- R3.2b `FORM`'s kind written at the cook (agent 1)
 - G8.1a The save's faults in today's form: the value chunk's size, a chunk's failure, archive names, allocations, a taken flag hash refused (P-232's items) (agent 2)
 
 ## Packages
@@ -23,7 +22,7 @@ In work now:
 | G6 | 8 | 8 |
 | G10 | 17 | 21 |
 | G1 | 0 | 5 |
-| R3 | 2 | 15 |
+| R3 | 3 | 15 |
 | R4 | 0 | 10 |
 | R4v | 0 | 2 |
 | R5 | 0 | 8 |
@@ -44,6 +43,7 @@ In work now:
 
 | When | Step | Title | Code commit | Main commit |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 21:41 | R3.2b | `FORM`'s kind written at the cook | 4ada045a1 | ab881737a |
 | 2026-11-30 20:19 | R3.2a | The switch and `paths new`: both paths of a group in two runs of one build | 13f5be4bc | db7e618c2 |
 | 2026-11-30 19:29 | R-010 |  | 1be4a486a | 67ca8b0a0 |
 | 2026-11-30 18:35 | G6.8 | The audio device (P-037, P-071, P-072, P-286) | 2479a5c59 | ffe1c5922 |
@@ -53,7 +53,6 @@ In work now:
 | 2026-11-30 05:07 | G7.5 | Landing 5a: P-237's last parts, the shared helpers bounded and checked | 1d5e43ba4 | 922fa425f |
 | 2026-11-30 05:07 | G6.4 | Checked sound data and handles (P-224, P-227, P-228) | 2757921f8 | be8987071 |
 | 2026-11-30 02:33 | G6.3 | Sound lookups by map (P-223) | 2b387a2eb | fd3609b82 |
-| 2026-11-30 02:33 | G6.1 | Sound sequences in host order (P-186) | 58be50011 | 5972c64f4 |
 
 ## Repairs
 
@@ -195,9 +194,9 @@ Nothing is blocked.
 | M-050 | closed | - | pace/pc: the median of three plays with an early stop, and only what the check attributes to the game refuses | 0 | 11 | 9f2981551 |
 | M-051 | closed | - | speed/anchor is the long run's alone; the step pair refuses a memory rise over 48 MB; the long run judges the loads' work | 0 | 11 | fbe829503 |
 | M-052 | closed | - | plan.py knows agent 3, a writer in its own claimed package (third writer) | 0 | 15 | 28f0c9a0f |
-| M-053 | open | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 0 | - |
+| M-053 | open | - | stalls: a handed-in step frees its writer, refused steps run alone, one machine retry, builds wait for a measure, gate_line_test guard | 0 | 41 | - |
 
-## Decisions (300)
+## Decisions (304)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -499,6 +498,10 @@ Nothing is blocked.
 - 2026-11-30 R3.2a: paths/d3d12, paths/vulkan and paths/d3d11 refuse from their first landing: lines of tools/gate/quarantine-live.tsv, not the 5 passes on main a new check waits for (because the planner's condition 1 of 11-30: a planted difference fails the landing; held back as report only, a landing whose new path differs or hangs passed (the plant run of 11:46 showed it); the coordinator's order of 11-30 11:58)
 - 2026-11-30 R3.2a: the gate compares both paths by two runs of one build: the 12 stops again with the plan line `paths new [groups]`, each picture held stop by stop to the same gate run's normal tour, the step hashes equal at every step; the double walk of `paths both` (picture lists, their pictures <name>.old.png and <name>.new.png) is deleted, and with it the pairing stamp of the first try (the pairing keeps the stamp before->serial + 1: RenderCore::list_arrived gives each list the list that arrived just before it as its before, so no two lists of a run share one, and Pairing pairs a list once; pairing_tests' chain case) (because the planner's decision of 11-30 about 14:18: a second walk of a frame's list does not draw what its first walk drew (stops 022, 042, 048, 054 on all renderers; ledger P-377), so a double walk cannot be a fair comparison; each picture of two seeded fixed-step runs is a first walk, as in play)
 - 2026-11-30 R3.2a: a form has an indirect stage (group water and indirect) when its material has a warp matrix (NebulaModelGx.warp_count, kept by the cook only for a material whose indirect block is on), not by the flag NEBULA_MATERIAL_HAS_INDIRECT (because the cook sets that flag on every material (the game's loader asks every material for its indirect block, model_ir.rs), so every form but the replacing passes and billboards fell into water and indirect: the plant run of 14:44 (plain unlit planted, 12 stops on three renderers) planted no form and passed; with warp matrices the tours' forms spread over eight groups and the plant fails 11 of 12 stops on every renderer, the second runs alone too (run of 14:57))
+- 2026-11-30 R3.2b: No form is of kind water: the kinds are opaque, alpha-tested and blended; R3.6's group is chosen by the warp matrix (because the removed tracer's 39 water materials of the US disc, read beside their own data in the three discs' stores (store 52): all translucent, blended by source alpha, 38 without depth writes, 15 with a warp matrix; 124 other materials with a warp matrix or a water-like name have the same data (waterfalls, glass, barriers); no field holds water apart. Census: D:/NebulaWork/build/Nebula-native/runs/r3.2b/water-census.tsv)
+- 2026-11-30 R3.2b: FORM's kind is one byte at the entry's end and seven zero bytes: stride 56 to 64; a reader of 64 refuses a FORM of 56 (because the entry holds u64 hashes, so its stride stays a multiple of 8; a store-52 model must be cooked again (store 53), not read as opaque)
+- 2026-11-30 R3.2b: Proof 1 runs as two Rust tests: a cooked glTF model's kinds with every planted wrong kind refused (every landing's rust check), and every_form_of_the_discs_has_its_kind, ignored, over the three discs' game.pak named by NEBULA_GAME_PAKS (because the gate's rust check runs before and beside the data checks and gets no store; the disc test is run by hand on stores cooked by this branch's importer)
+- 2026-11-30 R3.2b: R3.2a's landing figure for paths/*: paths/vulkan 176 s, paths/d3d11 274 s, paths/d3d12 334 s, played beside the tours (local gate 1244 s) (because the planner asked for the minutes paths/* add in a decisions line of the next R3 branch; run D:/NebulaWork/build/gate-runs/20261130-193148-db7e618c2-land)
 
 ## Checks changed during the run (229)
 
