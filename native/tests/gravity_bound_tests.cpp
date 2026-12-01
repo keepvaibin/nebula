@@ -115,9 +115,11 @@ namespace {
         // The middle of the bound when there is one (else the origin), so the points fall round the shape.
         const Vec3f center = pGravity->mBoundRadiusSquared >= 0.0f ? pGravity->mBoundCenter : Vec3f(0.0f, 0.0f, 0.0f);
         const f32 reach = pGravity->mBoundRadiusSquared >= 0.0f ? sqrtf(pGravity->mBoundRadiusSquared) : 10000.0f;
-        for (int i = 0; i < 400; i++) {
-            const f32 size = i < 200 ? reach * 1.2f : reach * 4.0f;
-            const Vec3f point = center + randomVec(size);
+        for (int i = 0; i < 600; i++) {
+            // A third just inside and outside the bound's surface, where a bound a little short leaves a gravity out.
+            const Vec3f point = i < 200   ? center + randomDir() * (reach * between(0.99f, 1.01f))
+                                : i < 400 ? center + randomVec(reach * 1.2f)
+                                          : center + randomVec(reach * 4.0f);
             Vec3f gravity;
             const bool applies = pGravity->calcGravity(&gravity, point);
             const bool inside = pGravity->isInBound(point);
