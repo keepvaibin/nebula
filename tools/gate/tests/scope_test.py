@@ -304,6 +304,28 @@ class Groups(unittest.TestCase):
             self.assertFalse(scope.touches([path], scope.SWITCHED_CODE), path)
         self.assertFalse(scope.touches([], scope.SWITCHED_CODE), "no file known: nothing added")
 
+    def test_a_landing_scope_text_plays_paths_for_switched_code(self):
+        """R3.2a: `gate.py land` gives the inner gate its groups as text (GateChecker.command), which never names `paths`: the inner
+        gate reads the changed files itself, and a change of switched code plays paths/* (with the normal tours they are held to)
+        whatever the text; other files do not, and an unknown change plays them only when the text names the group."""
+        known, planned, _ = gate.read_lists()
+        switched = ["docs/a.md", "native/petari/src/Game/Render/Material.cpp"]
+        for text, changed, want in (("tour3", switched, True), ("tour3", ["docs/a.md", "runtime/src/render/renderer_d3d12.cpp"], False),
+                                    ("tour3", None, False), ("paths", None, True), ("full", switched, True), ("auto", switched, True),
+                                    ("auto", ["docs/a.md"], False)):
+            args = gate.parser().parse_args(["--main", "--scope", text, "--tablet", "T"])
+            plan, why = gate.scope_plan(args, lambda: (changed, None if changed is not None else "no main to compare with"))
+            if text == "auto" and changed is None:
+                continue
+            self.assertIsNone(why, text)
+            self.assertEqual(args.paths_new, want, "%s with %s" % (text, changed))
+            if text == "tour3":
+                args.mode = gate.LAND_LEVEL
+                chosen = gate.landing_selection(args, plan, [], known, planned)
+                for r in ("d3d12", "vulkan", "d3d11"):
+                    self.assertEqual("paths/%s" % r in chosen, want, "%s with %s: %s" % (text, changed, sorted(chosen)))
+                    self.assertIn("tour/%s" % r, chosen)
+
     def test_groups_name_real_checks(self):
         import fnmatch
         for g in scope.GROUP_NAMES:
