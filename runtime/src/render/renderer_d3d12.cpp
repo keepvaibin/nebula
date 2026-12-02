@@ -1009,15 +1009,15 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
 
     // Commit. Callers have drained the GPU, so the descriptor slots below can
     // be rewritten (OMSetRenderTargets copied the old views when recorded).
-    scene_color_ = std::move(color);
-    scene_depth_ = std::move(depth);
-    scene_hdr_ = float_scene_;
+    live_->color = std::move(color);
+    live_->depth = std::move(depth);
+    live_->hdr = float_scene_;
 
     D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
     dsv.Format = kSceneDepthFormat;
     dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
     device_->CreateDepthStencilView(
-        scene_depth_.Get(), &dsv, dsv_heap_->GetCPUDescriptorHandleForHeapStart());
+        live_->depth.Get(), &dsv, dsv_heap_->GetCPUDescriptorHandleForHeapStart());
 
     // scene target RTV at slot kSwapChainBuffers of the backbuffer RTV heap.
     {
@@ -1026,19 +1026,19 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
         D3D12_CPU_DESCRIPTOR_HANDLE h =
             rtv_heap_->GetCPUDescriptorHandleForHeapStart();
         h.ptr += static_cast<SIZE_T>(kSwapChainBuffers) * stride;
-        device_->CreateRenderTargetView(scene_color_.Get(), nullptr, h);
-        scene_rtv_ = h;
+        device_->CreateRenderTargetView(live_->color.Get(), nullptr, h);
+        live_->rtv = h;
     }
-    scene_dsv_ = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
-    // MSAA: draws and clears go to the multisampled targets; scene_color_ and scene_depth_ hold their resolves.
-    if (!create_scene_msaa(scene_msaa_, scene_color_.Get(), scene_depth_.Get(), wanted_msaa_samples(), scene_rtv_, scene_dsv_)) {
+    live_->dsv = dsv_heap_->GetCPUDescriptorHandleForHeapStart();
+    // MSAA: draws and clears go to the multisampled targets; live_->color and live_->depth hold their resolves.
+    if (!create_scene_msaa(live_->msaa, live_->color.Get(), live_->depth.Get(), wanted_msaa_samples(), live_->rtv, live_->dsv)) {
         std::cerr << "[Renderer] MSAA targets unavailable; the scene target draws without MSAA\n";
-        scene_msaa_.samples = 1u;
+        live_->msaa.samples = 1u;
         const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        scene_rtv_ = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-        scene_rtv_.ptr += static_cast<SIZE_T>(kSwapChainBuffers) * stride;
-    } else if (scene_msaa_.samples > 1u) {
-        std::cout << "[Renderer] scene target MSAA " << scene_msaa_.samples << "x\n";
+        live_->rtv = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+        live_->rtv.ptr += static_cast<SIZE_T>(kSwapChainBuffers) * stride;
+    } else if (live_->msaa.samples > 1u) {
+        std::cout << "[Renderer] scene target MSAA " << live_->msaa.samples << "x\n";
     }
     return true;
 }
@@ -1161,7 +1161,7 @@ namespace {
 }  // namespace
 
 void RendererD3D12::resolve_scene(bool depth, bool color_wanted) {
-    SceneMsaa& msaa = scene_msaa_;
+    SceneMsaa& msaa = live_->msaa;
     const bool color = color_wanted && msaa.color_dirty;
     depth = depth && msaa.depth_dirty;
     if (msaa.samples <= 1u || (!color && !depth)) {
@@ -1173,7 +1173,7 @@ void RendererD3D12::resolve_scene(bool depth, bool color_wanted) {
     if (depth) {
         // The scene target's own targets and the state again, as the next draw expects them.
         command_list_->SetGraphicsRootSignature(root_signature_.Get());
-        command_list_->OMSetRenderTargets(1, &scene_rtv_, FALSE, &scene_dsv_);
+        command_list_->OMSetRenderTargets(1, &live_->rtv, FALSE, &live_->dsv);
         bound_rt_aux_ = 0u;
         invalidate_draw_bindings();
         msaa.depth_dirty = false;
@@ -1185,24 +1185,24 @@ void RendererD3D12::resolve_scene_on(ID3D12GraphicsCommandList* list, bool color
         resolve_scene(depth);
         return;
     }
-    color = color && scene_msaa_.color_dirty;
-    depth = depth && scene_msaa_.depth_dirty;
+    color = color && live_->msaa.color_dirty;
+    depth = depth && live_->msaa.depth_dirty;
     if (color || depth) {
         record_scene_resolve(list, color, depth);
     }
 }
 
 void RendererD3D12::record_scene_resolve(ID3D12GraphicsCommandList* list, bool color, bool depth) {
-    SceneMsaa& msaa = scene_msaa_;
+    SceneMsaa& msaa = live_->msaa;
     if (msaa.samples <= 1u) {
         return;
     }
     if (color) {
         BarriersD3D12 uses{list};
         uses.texture(msaa.color.Get(), gpu::Use::ColorWrite, gpu::Use::ResolveSource);
-        uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::ResolveDest);
+        uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::ResolveDest);
         uses.issue();
-        list->ResolveSubresource(scene_color_.Get(), 0u, msaa.color.Get(), 0u, scene_color_->GetDesc().Format);
+        list->ResolveSubresource(live_->color.Get(), 0u, msaa.color.Get(), 0u, live_->color->GetDesc().Format);
         uses.undo();
     }
     if (depth) {
@@ -1215,10 +1215,10 @@ void RendererD3D12::record_scene_resolve(ID3D12GraphicsCommandList* list, bool c
         uses.issue();
         D3D12_CPU_DESCRIPTOR_HANDLE resolve_dsv = msaa.dsv_heap->GetCPUDescriptorHandleForHeapStart();
         resolve_dsv.ptr += device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-        const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(frame_.width),
-                                      static_cast<float>(frame_.height), 0.0f, 1.0f};
-        const D3D12_RECT scissor{0, 0, static_cast<LONG>(frame_.width),
-                                 static_cast<LONG>(frame_.height)};
+        const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(live_->map.width),
+                                      static_cast<float>(live_->map.height), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, static_cast<LONG>(live_->map.width),
+                                 static_cast<LONG>(live_->map.height)};
         list->SetGraphicsRootSignature(s_blit_root_sig.Get());
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
@@ -1539,14 +1539,14 @@ bool RendererD3D12::create_conversion_pipeline() {
 }
 
 void RendererD3D12::refresh_scene_conversion_source_views() {
-    if (!scene_color_ || !scene_depth_) {
+    if (!live_->color || !live_->depth) {
         throw std::runtime_error("scene target conversion source resource unavailable");
     }
-    if (!conv_scene_source_table_) {
-        conv_scene_source_table_ = allocate_persistent_descriptors(2u);
+    if (!live_->conv_table) {
+        live_->conv_table = allocate_persistent_descriptors(2u);
     }
-    release_conv_table(conv_scene_table_);
-    write_scene_conversion_views(*conv_scene_source_table_);
+    release_conv_table(live_->conv_ring);
+    write_scene_conversion_views(*live_->conv_table);
 }
 
 void RendererD3D12::retire_persistent(std::optional<DescriptorRing::Persistent>& table, unsigned count) {
@@ -1601,16 +1601,16 @@ void RendererD3D12::write_scene_conversion_views(const DescriptorRing::Persisten
     view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     view.Texture2D.MipLevels = 1u;
-    view.Format = scene_color_->GetDesc().Format;
+    view.Format = live_->color->GetDesc().Format;
     const D3D12_CPU_DESCRIPTOR_HANDLE color_cpu = srv_ring_.persistent_cpu(table.index);
-    device_->CreateShaderResourceView(scene_color_.Get(), &view, color_cpu);
+    device_->CreateShaderResourceView(live_->color.Get(), &view, color_cpu);
     auto depth_cpu = color_cpu;
     depth_cpu.ptr += stride;
     view.Format = kSceneDepthSrvFormat;
-    device_->CreateShaderResourceView(scene_depth_.Get(), &view, depth_cpu);
+    device_->CreateShaderResourceView(live_->depth.Get(), &view, depth_cpu);
     srv_ring_.commit(table, 2u);
-    conv_scene_color_index_ = table.index;
-    conv_scene_depth_index_ = table.index + 1u;
+    live_->conv_color_index = table.index;
+    live_->conv_depth_index = table.index + 1u;
 }
 
 void RendererD3D12::apply_dynamic_resolution() {
@@ -1623,8 +1623,8 @@ void RendererD3D12::apply_dynamic_resolution() {
         if (alt_scene_.extent == scene_extent_) {
             alt_scene_.map = alt_scene_.extent;
         }
-    } else if (frame_extent_ == scene_extent_ && frame_ != frame_extent_) {
-        frame_ = frame_extent_;
+    } else if (live_->extent == scene_extent_ && live_->map != live_->extent) {
+        live_->map = live_->extent;
         invalidate_draw_bindings();
         bind_scene();
     }
@@ -1648,7 +1648,7 @@ unsigned RendererD3D12::dynamic_resolution_floor() const {
 void RendererD3D12::begin_scene_rectangle() {
     // The main scene target only, at the size the rectangle is taken from (a target pass, the output scene and the wide
     // scene are each their own size).
-    if (output_scene_active_ || target_pass_active_ || wide_live_ || layer2d_live_ || frame_extent_ != scene_extent_) {
+    if (output_scene_active_ || target_pass_active_ || wide_live_ || layer2d_live_ || live_->extent != scene_extent_) {
         return;
     }
     if (rectangle_frame_ != frame_index_) {
@@ -1671,19 +1671,19 @@ void RendererD3D12::begin_scene_rectangle() {
                          dynamic_resolution_.lowest_sixteenths(), static_cast<std::size_t>(sampler_slots_.used()));
         }
     }
-    if (!(scene_rectangle_.width <= frame_extent_.width && scene_rectangle_.height <= frame_extent_.height) ||
-        scene_rectangle_.empty() || frame_ == scene_rectangle_) {
+    if (!(scene_rectangle_.width <= live_->extent.width && scene_rectangle_.height <= live_->extent.height) ||
+        scene_rectangle_.empty() || live_->map == scene_rectangle_) {
         return;
     }
-    frame_ = scene_rectangle_;
+    live_->map = scene_rectangle_;
     invalidate_draw_bindings();
     bind_scene();
 }
 
 bool RendererD3D12::publish_scene_depth_copy(std::uint64_t key, TextureStore& textures) {
     const GpuPassScope pass{*this, GpuPass::FramePass};
-    const FrameExtent extent = frame_pass_extent(frame_extent_);
-    if (extent.width == 0u || extent.height == 0u || conv_scene_depth_index_ == ~0u) {
+    const FrameExtent extent = frame_pass_extent(live_->extent);
+    if (extent.width == 0u || extent.height == 0u || live_->conv_depth_index == ~0u) {
         return false;
     }
     make_depth_copy_pipeline();
@@ -1723,7 +1723,7 @@ bool RendererD3D12::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
 
     resolve_scene(true);
     BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(scene_depth_.Get(), gpu::Use::DepthWrite, gpu::Use::PixelRead);
+    uses.texture(live_->depth.Get(), gpu::Use::DepthWrite, gpu::Use::PixelRead);
     uses.issue();
     command_list_->OMSetRenderTargets(1, &dest.rtv, FALSE, nullptr);
     bound_rt_aux_ = 0u;
@@ -1733,13 +1733,13 @@ bool RendererD3D12::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
     command_list_->RSSetScissorRects(1, &sci);
     command_list_->SetGraphicsRootSignature(s_conv_root_sig.Get());
     command_list_->SetPipelineState(depth_copy_pso_.Get());
-    const FramePassGeometry sampling = frame_pass_geometry(extent.width, extent.height, frame_);
+    const FramePassGeometry sampling = frame_pass_geometry(extent.width, extent.height, live_->map);
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(0u, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
-                                        static_cast<float>(frame_.width), static_cast<float>(frame_.height));
+                                        static_cast<float>(live_->map.width), static_cast<float>(live_->map.height));
     command_list_->SetGraphicsRoot32BitConstants(0, kSceneConversionConstantCount, &constants, 0);
     srv_ring_.bind(command_list_.Get());
-    command_list_->SetGraphicsRootDescriptorTable(1, srv_ring_.gpu_at(conv_scene_depth_index_));
+    command_list_->SetGraphicsRootDescriptorTable(1, srv_ring_.gpu_at(live_->conv_depth_index));
     command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     command_list_->DrawInstanced(3, 1, 0, 0);
     ++frame_passes_drawn_;
@@ -1755,13 +1755,13 @@ bool RendererD3D12::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
 }
 
 bool RendererD3D12::can_trade_scene() const noexcept {
-    return scene_color_ && !frame_generation_running() && !output_scene_active_ && !target_pass_active_ && scene_msaa_.samples <= 1u &&
+    return live_->color && !frame_generation_running() && !output_scene_active_ && !target_pass_active_ && live_->msaa.samples <= 1u &&
            !wide_live_ && !layer2d_live_;
 }
 
 // The game is given the picture whole: only where the frame is all of the scene target.
 bool RendererD3D12::can_take_scene() const noexcept {
-    return can_trade_scene() && frame_ == frame_extent_;
+    return can_trade_scene() && live_->map == live_->extent;
 }
 
 bool RendererD3D12::take_scene(std::uint64_t key, gpu::TextureRef fresh, TextureStore& textures, gpu::TextureRef& released) {
@@ -1769,13 +1769,13 @@ bool RendererD3D12::take_scene(std::uint64_t key, gpu::TextureRef fresh, Texture
         released = it->second.viewed;
     }
     gpu::TextureRef picture = swap_scene_color(std::move(fresh));
-    const FrameExtent size = frame_pass_extent(frame_);
+    const FrameExtent size = frame_pass_extent(live_->map);
     return publish_picture(key, size.width, size.height, std::move(picture), 0u, textures);
 }
 
 void RendererD3D12::open_frame_for_pass(std::uint64_t color_key, std::uint8_t channels, std::uint64_t depth_key,
                                         TextureStore& textures) {
-    if (frame_ != frame_extent_) {
+    if (live_->map != live_->extent) {
         // Dynamic resolution's rectangle: the pass reads pictures of the whole frame at the extent's size, as at the
         // whole render size (the game samples a picture whole).
         if (color_key != 0u) {
@@ -1794,18 +1794,18 @@ void RendererD3D12::open_frame_for_pass(std::uint64_t color_key, std::uint8_t ch
     resolve_scene(depth_key != 0u);
     BarriersD3D12 uses{command_list_.Get()};
     if (color_key != 0u) {
-        uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
+        uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
     }
     if (depth_key != 0u) {
-        uses.texture(scene_depth_.Get(), gpu::Use::DepthWrite, gpu::Use::PixelRead);
+        uses.texture(live_->depth.Get(), gpu::Use::DepthWrite, gpu::Use::PixelRead);
     }
     uses.issue();
-    const FrameExtent size = frame_pass_extent(frame_);
+    const FrameExtent size = frame_pass_extent(live_->map);
     if (color_key != 0u) {
-        (void)publish_picture(color_key, size.width, size.height, scene_color_, channels, textures);
+        (void)publish_picture(color_key, size.width, size.height, live_->color, channels, textures);
     }
     if (depth_key != 0u) {
-        (void)publish_picture(depth_key, size.width, size.height, scene_depth_, 0u, textures);
+        (void)publish_picture(depth_key, size.width, size.height, live_->depth, 0u, textures);
     }
     frame_pass_color_key_ = color_key;
     frame_pass_depth_key_ = depth_key;
@@ -1814,8 +1814,8 @@ void RendererD3D12::open_frame_for_pass(std::uint64_t color_key, std::uint8_t ch
 void RendererD3D12::close_frame_for_pass(TextureStore& textures) {
     BarriersD3D12 uses{command_list_.Get()};
     for (const auto& [resource, use, key] :
-         {std::tuple{scene_color_.Get(), gpu::Use::ColorWrite, frame_pass_color_key_},
-          std::tuple{scene_depth_.Get(), gpu::Use::DepthWrite, frame_pass_depth_key_}}) {
+         {std::tuple{live_->color.Get(), gpu::Use::ColorWrite, frame_pass_color_key_},
+          std::tuple{live_->depth.Get(), gpu::Use::DepthWrite, frame_pass_depth_key_}}) {
         if (key == 0u) {
             continue;
         }
@@ -1842,7 +1842,7 @@ gpu::TextureRef RendererD3D12::take_frame_picture(gpu::TextureRef fresh) {
 
 gpu::TextureRef RendererD3D12::swap_scene_color(gpu::TextureRef fresh) {
     const GpuPassScope pass{*this, GpuPass::DisplayCopy};
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     BarriersD3D12 uses{command_list_.Get()};
     std::erase_if(old_scene_targets_, [this](const OldSceneTarget& old) { return frame_index_ >= old.free_from; });
     if (fresh) {
@@ -1867,17 +1867,17 @@ gpu::TextureRef RendererD3D12::swap_scene_color(gpu::TextureRef fresh) {
                   "Create scene target colour");
     }
     // The picture becomes an display picture: a shader resource, as presentation reads pictures.
-    uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
+    uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
     uses.issue();
 
-    gpu::TextureRef picture = std::move(scene_color_);
-    scene_color_ = std::move(fresh);
+    gpu::TextureRef picture = std::move(live_->color);
+    live_->color = std::move(fresh);
     // RTVs are copied when recorded: the scene target's slot takes the new target now. Its conversion views, which the GPU reads
     // when it runs, go to a free table (a frame in flight still reads the one before; a set put aside keeps its own).
-    if (scene_msaa_.samples <= 1u) {
-        device_->CreateRenderTargetView(scene_color_.Get(), nullptr, scene_rtv_);
+    if (live_->msaa.samples <= 1u) {
+        device_->CreateRenderTargetView(live_->color.Get(), nullptr, live_->rtv);
     }
-    release_conv_table(conv_scene_table_);
+    release_conv_table(live_->conv_ring);
     std::size_t table = 0u;
     while (table < conv_scene_tables_.size() && frame_index_ < conv_scene_tables_[table].free_from) {
         ++table;
@@ -1886,7 +1886,7 @@ gpu::TextureRef RendererD3D12::swap_scene_color(gpu::TextureRef fresh) {
         conv_scene_tables_.push_back({allocate_persistent_descriptors(2u)});
     }
     conv_scene_tables_[table].free_from = ~std::uint64_t{0};
-    conv_scene_table_ = table;
+    live_->conv_ring = table;
     write_scene_conversion_views(conv_scene_tables_[table].table);
     bind_scene();
     return picture;
@@ -1905,7 +1905,7 @@ void RendererD3D12::sync_post_process_settings() {
 }
 
 void RendererD3D12::apply_window_size() {
-    if (!device_ || !scene_color_ || output_scene_active_ || wide_live_ || layer2d_live_) {
+    if (!device_ || !live_->color || output_scene_active_ || wide_live_ || layer2d_live_) {
         return;
     }
     // HDR output keeps the scene's light past white: the scene's targets in the wide format (float_scene_), the post
@@ -1932,7 +1932,7 @@ void RendererD3D12::apply_window_size() {
         D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
     wanted = FrameMap(render_width, render_height);
     const unsigned samples = wanted_msaa_samples();
-    if (wanted == scene_extent_ && samples == scene_msaa_.samples && !format_changes) {
+    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes) {
         return;
     }
     if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
@@ -1971,19 +1971,19 @@ void RendererD3D12::apply_window_size() {
     if (!create_scene_targets(wanted)) {
         if (format_changes) {
             // The old targets stay; so does their format.
-            float_scene_ = scene_hdr_;
+            float_scene_ = live_->hdr;
             static_cast<void>(post_process_.set_wide(float_scene_));
         }
         return;
     }
     // Dynamic resolution starts again from the whole of the new size (apply_dynamic_resolution).
-    frame_ = frame_extent_ = scene_extent_ = scene_rectangle_ = wanted;
+    live_->map = live_->extent = scene_extent_ = scene_rectangle_ = wanted;
     refresh_scene_conversion_source_views();
     invalidate_draw_bindings();
     std::cout << "[Renderer] internal resolution " << previous.width << "x" << previous.height << " -> "
-              << frame_.width << "x" << frame_.height;
-    if (scene_msaa_.samples > 1u) {
-        std::cout << " MSAA " << scene_msaa_.samples << 'x';
+              << live_->map.width << "x" << live_->map.height;
+    if (live_->msaa.samples > 1u) {
+        std::cout << " MSAA " << live_->msaa.samples << 'x';
     }
     std::cout << '\n';
 }
@@ -2087,8 +2087,8 @@ void RendererD3D12::prepare_utility_pipelines() {
 }
 
 bool RendererD3D12::initialize(int window_width, int window_height, const FrameMap& frame) {
-    frame_   = frame;
-    frame_extent_ = scene_extent_ = scene_rectangle_ = frame;
+    live_->map   = frame;
+    live_->extent = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;
     frame_index_ = 0;
     fence_values_.fill(0);
@@ -2593,7 +2593,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
         if (!fence_event_) throw std::runtime_error("CreateEvent failed");
 
         boot_step("queue and swap chain");
-        if (!create_scene_targets(frame_)) return false;
+        if (!create_scene_targets(live_->map)) return false;
 
         if (!create_root_signature()) return false;
 
@@ -2969,9 +2969,9 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
     };
     // The scene targets: the live set, the output-resolution one, the open target pass's, the wide and HUD-less ones, and the
     // motion, reactive and effects-layer targets.
-    std::uint64_t scene = allocation_bytes(scene_color_.Get()) + allocation_bytes(scene_depth_.Get()) +
-                          allocation_bytes(scene_msaa_.color.Get()) + allocation_bytes(scene_msaa_.depth.Get());
-    scene += set_bytes(alt_scene_) + set_bytes(target_scene_) + set_bytes(hdr_scene_scene_) + set_bytes(fg_hudless_scene_target_) +
+    std::uint64_t scene = allocation_bytes(live_->color.Get()) + allocation_bytes(live_->depth.Get()) +
+                          allocation_bytes(live_->msaa.color.Get()) + allocation_bytes(live_->msaa.depth.Get());
+    scene += set_bytes(alt_scene_) + set_bytes(hdr_scene_scene_) + set_bytes(fg_hudless_scene_target_) +
              set_bytes(layer2d_set_) + allocation_bytes(layer2d_base_.Get());
     scene += allocation_bytes(fg_hudless_display_.texture.Get()) + allocation_bytes(fg_hudless_target_.Get()) +
              allocation_bytes(motion_target_.Get()) + allocation_bytes(reactive_target_.Get()) +
@@ -3127,12 +3127,12 @@ void RendererD3D12::shutdown() {
     conv_scratch_rtv_slot_.reset();
     conv_rtv_heap_.Reset();
     conv_scratch_rtv_ = {};
-    conv_scene_color_index_ = conv_scene_depth_index_ = DescriptorRing::kNoPersistent;
-    conv_scene_source_table_.reset();
+    live_->conv_color_index = live_->conv_depth_index = DescriptorRing::kNoPersistent;
+    live_->conv_table.reset();
     conv_scene_tables_.clear();
     retired_persistent_.clear();
-    conv_scene_table_ = ~std::size_t{0};
-    for (SceneTargetSet* set : {&alt_scene_, &target_scene_, &fg_hudless_scene_target_, &hdr_scene_scene_, &layer2d_set_}) {
+    live_->conv_ring = ~std::size_t{0};
+    for (SceneTargetSet* set : {&alt_scene_, &fg_hudless_scene_target_, &hdr_scene_scene_, &layer2d_set_}) {
         set->conv_ring = ~std::size_t{0};
     }
     layer2d_set_ = {};
@@ -3169,8 +3169,8 @@ void RendererD3D12::shutdown() {
     for (auto& retired : retired_targets_) {
         retired.clear();
     }
-    scene_color_.Reset();
-    scene_depth_.Reset();
+    live_->color.Reset();
+    live_->depth.Reset();
     for (auto& b : backbuffers_) b.Reset();
     retire_ring_.release_all();
     rtv_heap_.Reset(); dsv_heap_.Reset(); sampler_heap_.Reset(); root_signature_.Reset();
@@ -3420,13 +3420,13 @@ void RendererD3D12::compose_rows(const compose::Constants& constants) {
 
 void RendererD3D12::set_render_targets(ID3D12GraphicsCommandList* list, unsigned aux) const {
     if (aux == 3u) {
-        const D3D12_CPU_DESCRIPTOR_HANDLE targets[4]{scene_rtv_, reactive_rtv_, layer_color_rtv_, layer_trans_rtv_};
-        list->OMSetRenderTargets(4, targets, FALSE, &scene_dsv_);
+        const D3D12_CPU_DESCRIPTOR_HANDLE targets[4]{live_->rtv, reactive_rtv_, layer_color_rtv_, layer_trans_rtv_};
+        list->OMSetRenderTargets(4, targets, FALSE, &live_->dsv);
     } else if (aux != 0u) {
-        const D3D12_CPU_DESCRIPTOR_HANDLE targets[2]{scene_rtv_, aux == 1u ? motion_rtv_ : reactive_rtv_};
-        list->OMSetRenderTargets(2, targets, FALSE, &scene_dsv_);
+        const D3D12_CPU_DESCRIPTOR_HANDLE targets[2]{live_->rtv, aux == 1u ? motion_rtv_ : reactive_rtv_};
+        list->OMSetRenderTargets(2, targets, FALSE, &live_->dsv);
     } else {
-        list->OMSetRenderTargets(1, &scene_rtv_, FALSE, &scene_dsv_);
+        list->OMSetRenderTargets(1, &live_->rtv, FALSE, &live_->dsv);
     }
 }
 
@@ -4748,7 +4748,7 @@ void RendererD3D12::trim_idle_effect_targets() {
 bool RendererD3D12::ensure_motion_target() {
     motion_used_frame_ = frame_index_;  // mod post: motion drawn this frame
     motion_used_step_ = idle_clock();
-    if (motion_target_ && motion_target_map_ == frame_extent_) {
+    if (motion_target_ && motion_target_map_ == live_->extent) {
         return true;
     }
     if (motion_target_) {
@@ -4776,8 +4776,8 @@ bool RendererD3D12::ensure_motion_target() {
     hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    rd.Width = frame_extent_.width;
-    rd.Height = frame_extent_.height;
+    rd.Width = live_->extent.width;
+    rd.Height = live_->extent.height;
     rd.DepthOrArraySize = 1;
     rd.MipLevels = 1;
     rd.Format = kMotionVectorFormat;
@@ -4827,7 +4827,7 @@ bool RendererD3D12::ensure_motion_target() {
     command_list_->ClearRenderTargetView(motion_rtv_, zero, 0u, nullptr);
     command_list_->ClearRenderTargetView(reactive_rtv_, zero, 0u, nullptr);
     record_layer_begin();  // an empty layer until the first layer window, as that window starts
-    motion_target_map_ = frame_extent_;
+    motion_target_map_ = live_->extent;
     return true;
 }
 
@@ -4978,11 +4978,11 @@ bool RendererD3D12::scene_temporal_begin(float& jitter_x, float& jitter_y) {
     jitter_y = 0.0f;
     scene_temporal_ = false;
     scene_motion_ = false;
-    const unsigned rw = frame_.width;
+    const unsigned rw = live_->map.width;
     const unsigned ow = temporal_output_w_;
     // The context is replaced only by begin_frame (prepare_temporal_upscaler).
-    if (!temporal_ || !temporal_mode() || output_scene_active_ || frame_extent_.width != temporal_render_w_ ||
-        frame_extent_.height != temporal_render_h_ || rw > temporal_render_w_ || frame_.height > temporal_render_h_) {
+    if (!temporal_ || !temporal_mode() || output_scene_active_ || live_->extent.width != temporal_render_w_ ||
+        live_->extent.height != temporal_render_h_ || rw > temporal_render_w_ || live_->map.height > temporal_render_h_) {
         temporal_history_valid_ = false;
         return false;
     }
@@ -5046,13 +5046,13 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     }
     TemporalUpscaleInputs in{};
     in.list = command_list_.Get();
-    in.color = scene_color_.Get();
-    in.depth = scene_depth_.Get();
+    in.color = live_->color.Get();
+    in.depth = live_->depth.Get();
     in.motion = motion_target_.Get();
     in.reactive = reactive_target_.Get();
     in.output = alt_scene_.color.Get();
-    in.render_width = frame_.width;
-    in.render_height = frame_.height;
+    in.render_width = live_->map.width;
+    in.render_height = live_->map.height;
     in.output_width = output.width;
     in.output_height = output.height;
     in.jitter_x = scene_jitter_[0];
@@ -5345,55 +5345,27 @@ bool RendererD3D12::create_scene_set(
 }
 
 void RendererD3D12::swap_scene_with(SceneTargetSet& other) {
-    std::swap(scene_color_, other.color);
-    std::swap(scene_depth_, other.depth);
-    std::swap(scene_msaa_, other.msaa);
-    std::swap(frame_, other.map);
-    std::swap(frame_extent_, other.extent);
-    std::swap(scene_hdr_, other.hdr);
-    std::swap(scene_rtv_, other.rtv);
-    std::swap(scene_dsv_, other.dsv);
-    std::swap(conv_scene_source_table_, other.conv_table);
-    std::swap(conv_scene_color_index_, other.conv_color_index);
-    std::swap(conv_scene_depth_index_, other.conv_depth_index);
-    std::swap(conv_scene_table_, other.conv_ring);
+    std::swap(*live_, other);
     invalidate_draw_bindings();
 }
 
 void RendererD3D12::swap_scene_sets() {
-    std::swap(scene_color_, alt_scene_.color);
-    std::swap(scene_depth_, alt_scene_.depth);
-    std::swap(scene_msaa_, alt_scene_.msaa);
-    std::swap(frame_, alt_scene_.map);
-    std::swap(frame_extent_, alt_scene_.extent);
-    std::swap(scene_hdr_, alt_scene_.hdr);
-    std::swap(scene_rtv_, alt_scene_.rtv);
-    std::swap(scene_dsv_, alt_scene_.dsv);
-    std::swap(conv_scene_source_table_, alt_scene_.conv_table);
-    std::swap(conv_scene_color_index_, alt_scene_.conv_color_index);
-    std::swap(conv_scene_depth_index_, alt_scene_.conv_depth_index);
-    std::swap(conv_scene_table_, alt_scene_.conv_ring);
+    std::swap(*live_, alt_scene_);
     output_scene_active_ = !output_scene_active_;
     invalidate_draw_bindings();
     bind_scene();
 }
 
-// The scene target and the target passes' set trade places (begin_target_pass): targets, scale and copy sources, the output
-// scene target's state kept.
-void RendererD3D12::swap_target_set() {
-    std::swap(scene_color_, target_scene_.color);
-    std::swap(scene_depth_, target_scene_.depth);
-    std::swap(scene_msaa_, target_scene_.msaa);
-    std::swap(frame_, target_scene_.map);
-    std::swap(frame_extent_, target_scene_.extent);
-    std::swap(scene_hdr_, target_scene_.hdr);
-    std::swap(scene_rtv_, target_scene_.rtv);
-    std::swap(scene_dsv_, target_scene_.dsv);
-    std::swap(conv_scene_source_table_, target_scene_.conv_table);
-    std::swap(conv_scene_color_index_, target_scene_.conv_color_index);
-    std::swap(conv_scene_depth_index_, target_scene_.conv_depth_index);
-    std::swap(conv_scene_table_, target_scene_.conv_ring);
-    target_pass_active_ = !target_pass_active_;
+void RendererD3D12::name_target_attachments(TargetSlot& slot) {
+    live_ = &slot.set;
+    target_pass_active_ = true;
+    invalidate_draw_bindings();
+    bind_scene();
+}
+
+void RendererD3D12::name_scene_attachments() {
+    live_ = &scene_set_;
+    target_pass_active_ = false;
     invalidate_draw_bindings();
     bind_scene();
 }
@@ -5431,8 +5403,7 @@ bool RendererD3D12::begin_target_pass(std::uint64_t key, std::uint32_t width, st
     }
     slot.used = idle_clock();
     target_key_ = key;
-    std::swap(target_scene_, slot.set);
-    swap_target_set();
+    name_target_attachments(slot);
     // Generated frames sample its picture, never draw it again.
     return true;
 }
@@ -5441,16 +5412,15 @@ void RendererD3D12::end_target_pass(std::uint8_t channels, TextureStore& texture
     if (!target_pass_active_) {
         return;
     }
-    swap_target_set();
+    name_scene_attachments();
     if (frame_pass_color_key_ != 0u || frame_pass_depth_key_ != 0u) {
         close_frame_for_pass(textures);
     }
     // The picture is sampled until the key's next pass.
-    BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(target_scene_.color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
-    uses.issue();
     TargetSlot& slot = target_slots_[target_key_];
-    std::swap(slot.set, target_scene_);
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(slot.set.color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
+    uses.issue();
     (void)publish_picture(target_key_, slot.width, slot.height, slot.set.color, channels, textures);
 }
 
@@ -5524,7 +5494,7 @@ bool RendererD3D12::publish_picture(std::uint64_t key, std::uint32_t width, std:
     const std::array<std::uint8_t, 4> swizzle = target_channel_swizzle(channels);
     // D3D12's component mapping: 0-3 the texture's R, G, B, A, 5 one.
     D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
-    desc.Format = picture.viewed.Get() == scene_depth_.Get() ? kSceneDepthSrvFormat : picture.viewed->GetDesc().Format;
+    desc.Format = picture.viewed.Get() == live_->depth.Get() ? kSceneDepthSrvFormat : picture.viewed->GetDesc().Format;
     desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     desc.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
         swizzle[0] == 4u ? 5u : swizzle[0], swizzle[1] == 4u ? 5u : swizzle[1], swizzle[2] == 4u ? 5u : swizzle[2],
@@ -5537,7 +5507,7 @@ bool RendererD3D12::publish_picture(std::uint64_t key, std::uint32_t width, std:
 }
 
 bool RendererD3D12::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {
-    const FrameExtent size = frame_pass_extent(frame_extent_);
+    const FrameExtent size = frame_pass_extent(live_->extent);
     return publish_picture(params.key, size.width, size.height, std::move(texture), frame_copy_channels(params.channels),
                            textures);
 }
@@ -5549,16 +5519,16 @@ void RendererD3D12::take_fg_hudless_scene() {
     if (!frame_generation_running()) {
         return;
     }
-    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != frame_) {
-        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, frame_)) {
+    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != live_->map) {
+        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, live_->map)) {
             return;
         }
     }
     BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::CopySource);
+    uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::CopySource);
     uses.texture(fg_hudless_scene_target_.color.Get(), gpu::Use::ColorWrite, gpu::Use::CopyDest);
     uses.issue();
-    command_list_->CopyResource(fg_hudless_scene_target_.color.Get(), scene_color_.Get());
+    command_list_->CopyResource(fg_hudless_scene_target_.color.Get(), live_->color.Get());
     uses.undo();
     fg_hudless_scene_ = true;
 }
@@ -5567,7 +5537,7 @@ void RendererD3D12::take_fg_hudless_scene() {
 void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
     const bool taken = fg_hudless_scene_;
     fg_hudless_scene_ = false;
-    if (!taken || fg_hudless_scene_target_.map != frame_ || !dest.texture) {
+    if (!taken || fg_hudless_scene_target_.map != live_->map || !dest.texture) {
         return;
     }
     const D3D12_RESOURCE_DESC desc = dest.texture->GetDesc();
@@ -5593,7 +5563,7 @@ void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
     uses.texture(fg_hudless_display_.texture.Get(), gpu::Use::PixelRead, gpu::Use::ColorWrite);
     uses.issue();
     const FramePassGeometry sampling =
-        frame_pass_geometry(dest.width, dest.height, frame_);
+        frame_pass_geometry(dest.width, dest.height, live_->map);
     swap_scene_with(fg_hudless_scene_target_);
     record_conversion_blit(fg_hudless_display_.texture.Get(), dest.width, dest.height, fg_hudless_display_.rtv, kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
     swap_scene_with(fg_hudless_scene_target_);
@@ -5693,7 +5663,7 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
 
 void RendererD3D12::record_scene_aa() {
     const GpuPassScope pass{*this, GpuPass::SceneAa};
-    if (!post_process_.ready() || scene_temporal_ || !scene_color_ ||
+    if (!post_process_.ready() || scene_temporal_ || !live_->color ||
         post_process_.settings().aa == PostProcessSettings::Aa::kOff) {
         return;
     }
@@ -5703,19 +5673,19 @@ void RendererD3D12::record_scene_aa() {
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     // A scene target whose image may change hands (take_scene's) trades it to the passes instead of copying it.
     PostProcessor::SceneTrade trade;
     if (can_trade_scene()) {
         trade = [this](gpu::TextureRef spare) { return swap_scene_color(std::move(spare)); };
     }
     static_cast<void>(post_process_.record_scene_aa(
-        command_list_.Get(), srv_ring_, scene_color_.Get(), scene_rtv_, static_cast<unsigned>(desc.Width),
-        desc.Height, frame_.width, frame_.height,
+        command_list_.Get(), srv_ring_, live_->color.Get(), live_->rtv, static_cast<unsigned>(desc.Width),
+        desc.Height, live_->map.width, live_->map.height,
         static_cast<unsigned>(std::max(content.width, 1)), static_cast<unsigned>(std::max(content.height, 1)),
-        frame_index_, kFramesInFlight, scene_msaa_.samples, trade));
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+        frame_index_, kFramesInFlight, live_->msaa.samples, trade));
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
@@ -5725,8 +5695,8 @@ void RendererD3D12::record_scene_aa() {
 // The wide colour targets for the live scene target's size and samples, over its depth. False when the device cannot
 // make them: the scene then stays in the scene target.
 bool RendererD3D12::ensure_wide_set(SceneTargetSet& set, ComPtr<ID3D12DescriptorHeap>& rtv_heap, DXGI_FORMAT format) {
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
-    const unsigned samples = scene_msaa_.samples;
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
+    const unsigned samples = live_->msaa.samples;
     const bool same = set.color && set.color->GetDesc().Width == desc.Width &&
                       set.color->GetDesc().Height == desc.Height && set.color->GetDesc().Format == format &&
                       set.msaa.samples == samples;
@@ -5773,20 +5743,20 @@ bool RendererD3D12::ensure_wide_set(SceneTargetSet& set, ComPtr<ID3D12Descriptor
         set.msaa.samples = samples;
         set.depth.Reset();
     }
-    if (samples > 1u && !scene_msaa_.depth_srv) {
-        write_msaa_depth_view(scene_msaa_);
+    if (samples > 1u && !live_->msaa.depth_srv) {
+        write_msaa_depth_view(live_->msaa);
     }
     set.hdr = format == kSceneHdrColorFormat;
-    set.map = frame_;
-    set.extent = frame_extent_;
-    set.dsv = scene_dsv_;
-    set.msaa.depth = scene_msaa_.depth;
-    set.msaa.dsv_heap = scene_msaa_.dsv_heap;
-    set.msaa.depth_srv = scene_msaa_.depth_srv;
+    set.map = live_->map;
+    set.extent = live_->extent;
+    set.dsv = live_->dsv;
+    set.msaa.depth = live_->msaa.depth;
+    set.msaa.dsv_heap = live_->msaa.dsv_heap;
+    set.msaa.depth_srv = live_->msaa.depth_srv;
     set.msaa.color_dirty = false;
-    set.msaa.depth_dirty = scene_msaa_.depth_dirty;
-    if (set.depth != scene_depth_) {
-        set.depth = scene_depth_;
+    set.msaa.depth_dirty = live_->msaa.depth_dirty;
+    if (set.depth != live_->depth) {
+        set.depth = live_->depth;
         write_scene_set_views(set, set.conv_table ? *set.conv_table : fresh_persistent(2u));
     }
     return true;
@@ -5794,7 +5764,7 @@ bool RendererD3D12::ensure_wide_set(SceneTargetSet& set, ComPtr<ID3D12Descriptor
 
 bool RendererD3D12::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
     end_layer_2d();  // a scene begins: the 2D layer before it goes back into the float scene
-    if (!wanted || wide_live_ || float_scene_ || !camera_pass_.ready() || !scene_color_ || output_scene_active_ ||
+    if (!wanted || wide_live_ || float_scene_ || !camera_pass_.ready() || !live_->color || output_scene_active_ ||
         target_pass_active_) {
         return false;
     }
@@ -5807,11 +5777,11 @@ bool RendererD3D12::begin_wide_scene(bool wanted, const SceneClearValues* initia
         const GpuPassScope pass{*this, GpuPass::Camera};
         swap_scene_with(set);
         wide_live_ = true;
-        command_list_->ClearRenderTargetView(scene_rtv_, initial_clear->color.data(), 0u, nullptr);
-        command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+        command_list_->ClearRenderTargetView(live_->rtv, initial_clear->color.data(), 0u, nullptr);
+        command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              initial_clear->reversed_depth, 0u, 0u, nullptr);
-        scene_msaa_.color_dirty = scene_msaa_.samples > 1u;
-        scene_msaa_.depth_dirty = scene_msaa_.samples > 1u;
+        live_->msaa.color_dirty = live_->msaa.samples > 1u;
+        live_->msaa.depth_dirty = live_->msaa.samples > 1u;
         invalidate_draw_bindings();
         bound_rt_aux_ = 0xFFu;
         bind_scene();
@@ -5827,16 +5797,16 @@ void RendererD3D12::record_hdr_begin() {
     // What the scene target holds goes on under the scene.
     resolve_scene(false, true);
     SceneCamera::WidenInputs in{};
-    in.picture = scene_color_.Get();
+    in.picture = live_->color.Get();
     in.rtv = set.rtv;
     // The drawn part (dynamic resolution's rectangle; the whole target without it): the wide set is made at the same
     // extent and the scene goes on in the same part of it (ensure_wide_set gave it this map).
-    in.width = frame_.width;
-    in.height = frame_.height;
-    in.samples = scene_msaa_.samples;
+    in.width = live_->map.width;
+    in.height = live_->map.height;
+    in.samples = live_->msaa.samples;
     static_cast<void>(camera_pass_.widen(command_list_.Get(), srv_ring_, in));
-    set.msaa.color_dirty = scene_msaa_.samples > 1u;
-    set.msaa.depth_dirty = scene_msaa_.depth_dirty;
+    set.msaa.color_dirty = live_->msaa.samples > 1u;
+    set.msaa.depth_dirty = live_->msaa.depth_dirty;
     swap_scene_with(set);
     wide_live_ = true;
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
@@ -5860,13 +5830,13 @@ void RendererD3D12::record_hdr_end() {
     SceneTargetSet& set = hdr_scene_scene_;
     swap_scene_with(set);
     wide_live_ = false;
-    scene_msaa_.depth_dirty = set.msaa.depth_dirty;
-    const bool resolve_output = set.msaa.samples > 1u && output_frame_for_window() == frame_ &&
-                                ensure_output_scene(frame_);
+    live_->msaa.depth_dirty = set.msaa.depth_dirty;
+    const bool resolve_output = set.msaa.samples > 1u && output_frame_for_window() == live_->map &&
+                                ensure_output_scene(live_->map);
     if (resolve_output) {
         swap_scene_sets();
         const auto far_values = make_scene_clear_values(0x000000FFu);
-        command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+        command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              far_values.reversed_depth, 0u, 0u, nullptr);
     }
     const auto now = std::chrono::steady_clock::now();
@@ -5876,7 +5846,7 @@ void RendererD3D12::record_hdr_end() {
     in.wide = set.color.Get();
     in.wide_ms = set.msaa.samples > 1u ? set.msaa.color.Get() : nullptr;
     in.depth = set.depth.Get();
-    in.rtv = scene_rtv_;
+    in.rtv = live_->rtv;
     // The drawn part of the wide set (its map, the rectangle): what the camera meters and writes.
     in.width = set.map.width;
     in.height = set.map.height;
@@ -5885,8 +5855,8 @@ void RendererD3D12::record_hdr_end() {
     // After a load or a long pause the eye starts open.
     in.seconds = seconds > 1.0f ? -1.0f : seconds;
     static_cast<void>(camera_pass_.record(command_list_.Get(), srv_ring_, in));
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
@@ -5967,12 +5937,12 @@ void RendererD3D12::record_layer_draw(ID3D12PipelineState* pipeline, ID3D12RootS
 }
 
 void RendererD3D12::begin_layer_2d() {
-    if (!float_scene_ || !scene_hdr_ || layer2d_live_ || layer2d_failed_ || wide_live_ || target_pass_active_ ||
-        !scene_color_) {
+    if (!float_scene_ || !live_->hdr || layer2d_live_ || layer2d_failed_ || wide_live_ || target_pass_active_ ||
+        !live_->color) {
         return;
     }
     layer2d_used_step_ = idle_clock();
-    const unsigned samples = scene_msaa_.samples;
+    const unsigned samples = live_->msaa.samples;
     ID3D12PipelineState* const start = layer_pipeline(false, samples);
     ID3D12PipelineState* const start_base = layer_pipeline(false, 1u);
     if (start == nullptr || start_base == nullptr || layer_pipeline(true, samples) == nullptr) {
@@ -5983,7 +5953,7 @@ void RendererD3D12::begin_layer_2d() {
     if (!ensure_wide_set(layer2d_set_, layer2d_rtv_heap_, kSceneColorFormat)) {
         return;
     }
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     if (!layer2d_base_ || layer2d_base_->GetDesc().Width != desc.Width || layer2d_base_->GetDesc().Height != desc.Height) {
         if (layer2d_base_) {
             retired_targets_[frame_slot_].push_back(std::move(layer2d_base_));
@@ -6019,9 +5989,9 @@ void RendererD3D12::begin_layer_2d() {
     // The float scene in one sample a pixel, read by both starts: the layer's target (each sample) and its copy.
     resolve_scene(false);
     BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
+    uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
     uses.issue();
-    const D3D12_GPU_DESCRIPTOR_HANDLE source = srv_ring_.gpu_at(conv_scene_color_index_);
+    const D3D12_GPU_DESCRIPTOR_HANDLE source = srv_ring_.gpu_at(live_->conv_color_index);
     const unsigned width = static_cast<unsigned>(desc.Width);
     const unsigned height = desc.Height;
     record_layer_draw(start, s_conv_root_sig.Get(), layer2d_set_.rtv, width, height, source, true);
@@ -6046,8 +6016,8 @@ void RendererD3D12::end_layer_2d() {
     resolve_scene(false);
     swap_scene_with(layer2d_set_);
     layer2d_live_ = false;
-    scene_msaa_.depth_dirty = layer2d_set_.msaa.depth_dirty;
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
+    live_->msaa.depth_dirty = layer2d_set_.msaa.depth_dirty;
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     BarriersD3D12 uses{command_list_.Get()};
     uses.texture(layer2d_set_.color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
     uses.texture(layer2d_base_.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
@@ -6063,11 +6033,11 @@ void RendererD3D12::end_layer_2d() {
     second.ptr += device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     srv_ring_.write_view(second, layer2d_base_.Get(), view);
     // Into the float set's target (each sample with MSAA, resolved again when next read).
-    record_layer_draw(layer_pipeline(true, scene_msaa_.samples), layer2d_merge_root_.Get(), scene_rtv_,
+    record_layer_draw(layer_pipeline(true, live_->msaa.samples), layer2d_merge_root_.Get(), live_->rtv,
                       static_cast<unsigned>(desc.Width), desc.Height, table.gpu, false);
     uses.undo();
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
@@ -6079,24 +6049,24 @@ void RendererD3D12::end_layer_2d() {
 // scene target's own colour target, every sample of a multisampled one.
 void RendererD3D12::record_scene_ao() {
     const GpuPassScope pass{*this, GpuPass::SceneAo};
-    if (!ambient_occlusion_.ready() || !scene_depth_ || !scene_color_) {
+    if (!ambient_occlusion_.ready() || !live_->depth || !live_->color) {
         return;
     }
     resolve_scene(true, false);
     BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(scene_depth_.Get(), gpu::Use::DepthWrite, gpu::Use::ShaderRead);
+    uses.texture(live_->depth.Get(), gpu::Use::DepthWrite, gpu::Use::ShaderRead);
     uses.issue();
-    const D3D12_RESOURCE_DESC desc = scene_depth_->GetDesc();
+    const D3D12_RESOURCE_DESC desc = live_->depth->GetDesc();
     AmbientOcclusion::Inputs in{};
-    in.depth = scene_depth_.Get();
-    in.width = std::min(frame_.width, static_cast<unsigned>(desc.Width));
-    in.height = std::min(frame_.height, desc.Height);
+    in.depth = live_->depth.Get();
+    in.width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
+    in.height = std::min(live_->map.height, desc.Height);
     in.extent_width = static_cast<unsigned>(desc.Width);
     in.extent_height = desc.Height;
-    in.lowest_sixteenths = frame_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
-    in.color_rtv = scene_rtv_;
-    in.samples = scene_msaa_.samples;
-    in.hdr = scene_hdr_;
+    in.lowest_sixteenths = live_->extent == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
+    in.color_rtv = live_->rtv;
+    in.samples = live_->msaa.samples;
+    in.hdr = live_->hdr;
     in.view = scene_ao_view_;
     in.ssao = get_render_config().ambient_occlusion_ssao;
     in.objects = &scene_ao_objects_;
@@ -6105,8 +6075,8 @@ void RendererD3D12::record_scene_ao() {
     in.ring = &constant_ring_;
     static_cast<void>(ambient_occlusion_.record(command_list_.Get(), srv_ring_, in, frame_index_, kFramesInFlight));
     uses.undo();
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
@@ -6117,30 +6087,30 @@ void RendererD3D12::record_scene_ao() {
 // The game's bloom on the scene target's single-sample colour (MSAA resolves it first); the composite lands on every sample of
 // a multisampled scene target.
 void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b) {
-    if (!game_bloom_.ready() || !scene_color_) {
+    if (!game_bloom_.ready() || !live_->color) {
         return;
     }
     const GpuPassScope pass{*this, GpuPass::Bloom};
     // The bloom's hold over MSAA resolves the scene straight into its kept scene (P-025); every other use reads the
     // resolved scene.
-    const bool hold_samples = kind == NEBULA_PASS_BLOOM_HOLD && scene_msaa_.samples > 1u && scene_msaa_.color;
+    const bool hold_samples = kind == NEBULA_PASS_BLOOM_HOLD && live_->msaa.samples > 1u && live_->msaa.color;
     if (!hold_samples) {
         resolve_scene(false, true);
     }
-    const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     GameBloom::Inputs in{};
-    in.scene_target = scene_color_.Get();
-    in.rtv = scene_rtv_;
-    in.samples = scene_msaa_.samples;
-    in.hdr = scene_hdr_;
-    in.scale = static_cast<float>(frame_.height / kAuthoredLines);
-    in.frame_width = std::min(frame_.width, static_cast<unsigned>(desc.Width));
-    in.frame_height = std::min(frame_.height, static_cast<unsigned>(desc.Height));
-    in.extent_width = std::min(frame_extent_.width, static_cast<unsigned>(desc.Width));
-    in.extent_height = std::min(frame_extent_.height, static_cast<unsigned>(desc.Height));
-    in.lowest_sixteenths = frame_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
+    in.scene_target = live_->color.Get();
+    in.rtv = live_->rtv;
+    in.samples = live_->msaa.samples;
+    in.hdr = live_->hdr;
+    in.scale = static_cast<float>(live_->map.height / kAuthoredLines);
+    in.frame_width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
+    in.frame_height = std::min(live_->map.height, static_cast<unsigned>(desc.Height));
+    in.extent_width = std::min(live_->extent.width, static_cast<unsigned>(desc.Width));
+    in.extent_height = std::min(live_->extent.height, static_cast<unsigned>(desc.Height));
+    in.lowest_sixteenths = live_->extent == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
-        if (scene_msaa_.samples <= 1u) {
+        if (live_->msaa.samples <= 1u) {
             // The scene and the bloom's image trade places instead of the scene being copied (the wide scene's too: its
             // set keeps its own conversion table). The game draws the bloom's objects on black into the new target, over
             // the same depth.
@@ -6150,7 +6120,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
             clear_scene(0x000000FFu, true, false);
             return;
         }
-        if (!game_bloom_.keep_resolved(command_list_.Get(), in, scene_msaa_.color.Get(), frame_index_, kFramesInFlight)) {
+        if (!game_bloom_.keep_resolved(command_list_.Get(), in, live_->msaa.color.Get(), frame_index_, kFramesInFlight)) {
             resolve_scene(false, true);
             static_cast<void>(game_bloom_.keep(command_list_.Get(), in, frame_index_, kFramesInFlight));
         }
@@ -6175,7 +6145,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
-        if (scene_msaa_.samples <= 1u &&
+        if (live_->msaa.samples <= 1u &&
             bloom::adds_nothing(p.threshold, kind == NEBULA_PASS_BLOOM_NORMAL ? 0u : p.channel, p.tap1, p.intensity,
                                 p.strength)) {
             // The bloom adds nothing: the simple one leaves the frame as it is; the normal one's scene, kept by a trade,
@@ -6191,18 +6161,18 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
         // The simple bloom's source is the frame: the scene and the source trade places instead of the scene being
         // copied, where the composite then writes all of the target that is read from it (as the bloom hold's trade):
         // the whole target, or dynamic resolution's rectangle, outside which no pass reads.
-        if (kind == NEBULA_PASS_BLOOM_SIMPLE && scene_msaa_.samples <= 1u &&
+        if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->msaa.samples <= 1u &&
             in.whole_width() == desc.Width && in.whole_height() == desc.Height && game_bloom_.can_take_source(in)) {
             game_bloom_.give_source(
                 swap_scene_color(game_bloom_.take_source_image(command_list_.Get(), in, frame_index_, kFramesInFlight)), in);
-            in.scene_target = scene_color_.Get();
+            in.scene_target = live_->color.Get();
         }
         if (!game_bloom_.apply(command_list_.Get(), srv_ring_, in, p, frame_index_, kFramesInFlight)) {
             return;
         }
     }
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
@@ -6210,8 +6180,8 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
 }
 
 bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
-    if (resolve_msaa_only && (output_scene_active_ || scene_temporal_ || scene_msaa_.samples <= 1u ||
-                             output_frame_for_window() != frame_)) {
+    if (resolve_msaa_only && (output_scene_active_ || scene_temporal_ || live_->msaa.samples <= 1u ||
+                             output_frame_for_window() != live_->map)) {
         return false;
     }
     const bool temporal = scene_temporal_;
@@ -6221,7 +6191,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // least the design's density on a window wider than 16:9 or narrower than 4:3, never above the window's.
     // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the
     // output's size, whatever the step (the HUD never follows it).
-    const bool rectangle = frame_ != frame_extent_;
+    const bool rectangle = live_->map != live_->extent;
     const bool full = resolve_msaa_only || temporal || rectangle || render_hud_at_output(get_render_config()) ||
                       sharp_2d_requested();
     if (output_scene_active_ || !full) {
@@ -6230,8 +6200,8 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // A temporal upscaler outputs the internal resolution; the 2D layer alone
     // goes to the window's.
     const FrameMap output = temporal ? FrameMap(temporal_output_w_, temporal_output_h_) : output_frame_for_window();
-    if (output.empty() || (output.width < frame_.width && !rectangle) ||
-        (output == frame_ && !temporal && !resolve_msaa_only && !rectangle) || !ensure_output_scene(output)) {
+    if (output.empty() || (output.width < live_->map.width && !rectangle) ||
+        (output == live_->map && !temporal && !resolve_msaa_only && !rectangle) || !ensure_output_scene(output)) {
         temporal_history_valid_ = false;
         return false;
     }
@@ -6242,7 +6212,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         swap_scene_sets();
         const auto far_values = make_scene_clear_values(0x000000FFu);
         command_list_->ClearDepthStencilView(
-            scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+            live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
             far_values.reversed_depth, 0u, 0u, nullptr);
         take_fg_hudless_scene();
         return true;
@@ -6251,12 +6221,12 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // copy's identity settings (no filter, gamma 1.0, alpha kept).
     const unsigned w = output.width;
     const unsigned h = output.height;
-    const FramePassGeometry sampling = frame_pass_geometry(w, h, frame_);
+    const FramePassGeometry sampling = frame_pass_geometry(w, h, live_->map);
     record_conversion_blit(alt_scene_.color.Get(), w, h, {}, kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
     swap_scene_sets();
     const auto far_values = make_scene_clear_values(0x000000FFu);
     command_list_->ClearDepthStencilView(
-        scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+        live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
         far_values.reversed_depth, 0u, 0u, nullptr);
     return true;
 }
@@ -6269,37 +6239,37 @@ void RendererD3D12::end_output_scene() {
 }
 
 void RendererD3D12::bind_scene() {
-    command_list_->OMSetRenderTargets(1, &scene_rtv_, FALSE, &scene_dsv_);
+    command_list_->OMSetRenderTargets(1, &live_->rtv, FALSE, &live_->dsv);
     bound_rt_aux_ = 0u;
-    const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(frame_.width), static_cast<float>(frame_.height), 0.0f, 1.0f};
-    const D3D12_RECT sci{0, 0, static_cast<LONG>(frame_.width), static_cast<LONG>(frame_.height)};
+    const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(live_->map.width), static_cast<float>(live_->map.height), 0.0f, 1.0f};
+    const D3D12_RECT sci{0, 0, static_cast<LONG>(live_->map.width), static_cast<LONG>(live_->map.height)};
     command_list_->RSSetViewports(1, &vp);
     command_list_->RSSetScissorRects(1, &sci);
     encoder_.forget_rects();
 }
 
 void RendererD3D12::clear_scene(std::uint32_t clear_rgba, bool color, bool depth) {
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty |= color;
-        scene_msaa_.depth_dirty |= depth;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty |= color;
+        live_->msaa.depth_dirty |= depth;
     }
     // The whole set: nothing past the drawn part is read, and a whole clear is the fast one.
     const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     if (color) {
-        command_list_->ClearRenderTargetView(scene_rtv_, clear.color.data(), 0u, nullptr);
+        command_list_->ClearRenderTargetView(live_->rtv, clear.color.data(), 0u, nullptr);
     }
     if (depth) {
         // Reversed depth: far is 0, which the flipped compares pass.
-        command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+        command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              clear.reversed_depth, 0, 0u, nullptr);
     }
 }
 
 void RendererD3D12::clear_scene_stencil() {
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.depth_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.depth_dirty = true;
     }
-    command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0u, nullptr);
+    command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0u, nullptr);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE RendererD3D12::allocate_conversion_rtv(
@@ -6329,14 +6299,14 @@ void RendererD3D12::record_conversion_blit(
     float step_x,
     float step_y) {
     resolve_scene(false);
-    ID3D12Resource* src = scene_color_.Get();
+    ID3D12Resource* src = live_->color.Get();
 
     // scene target -> shader resource.
     BarriersD3D12 uses{command_list_.Get()};
     uses.texture(src, gpu::Use::ColorWrite, gpu::Use::PixelRead);
     uses.issue();
 
-    const D3D12_GPU_DESCRIPTOR_HANDLE src_srv = srv_ring_.gpu_at(conv_scene_color_index_);
+    const D3D12_GPU_DESCRIPTOR_HANDLE src_srv = srv_ring_.gpu_at(live_->conv_color_index);
 
     // CPU RTVs are consumed at recording time. Empty-handle callers use the
     // same shared slot writer, keeping its cached resource identity coherent.
@@ -6366,7 +6336,7 @@ void RendererD3D12::record_conversion_blit(
 
     // The source is the bound target: its drawn part (dynamic resolution's rectangle) bounds every sample.
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
-        copy_format, src_x, src_y, step_x, step_y, static_cast<float>(frame_.width), static_cast<float>(frame_.height));
+        copy_format, src_x, src_y, step_x, step_y, static_cast<float>(live_->map.width), static_cast<float>(live_->map.height));
     command_list_->SetGraphicsRoot32BitConstants(0, kSceneConversionConstantCount, &constants, 0);
     srv_ring_.bind(command_list_.Get());
     command_list_->SetGraphicsRootDescriptorTable(1, src_srv);
@@ -6392,7 +6362,7 @@ bool RendererD3D12::draw_frame_pass(
     const GpuPassScope pass{*this, GpuPass::FramePass};
     // The picture is the bound target's allocated size whatever part of it the frame is drawn in (dynamic
     // resolution's rectangle, resampled into it below): its texture is not made again at each step.
-    const FrameExtent extent = frame_pass_extent(frame_extent_);
+    const FrameExtent extent = frame_pass_extent(live_->extent);
     const UINT w = extent.width;
     const UINT h = extent.height;
     if (w == 0 || h == 0) {
@@ -6472,7 +6442,7 @@ bool RendererD3D12::draw_frame_pass(
     uses.issue();
 
     const FramePassGeometry sampling =
-        frame_pass_geometry(w, h, frame_);
+        frame_pass_geometry(w, h, live_->map);
 
     record_conversion_blit(dest.texture.Get(), w, h, dest.rtv, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
 
@@ -6483,7 +6453,7 @@ bool RendererD3D12::draw_frame_pass(
 }
 
 bool RendererD3D12::draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures) {
-    if (!shown.texture || output_scene_active_ || target_pass_active_ || wide_live_ || layer2d_live_ || scene_msaa_.color_dirty) {
+    if (!shown.texture || output_scene_active_ || target_pass_active_ || wide_live_ || layer2d_live_ || live_->msaa.color_dirty) {
         return draw_frame_pass(params, textures);
     }
     const D3D12_RESOURCE_DESC picture = shown.texture->GetDesc();
@@ -6495,7 +6465,7 @@ bool RendererD3D12::draw_shown_frame_pass(const FramePassRequest& params, const 
         return desc.Width == picture.Width && desc.Height == picture.Height && desc.Format == picture.Format;
     };
     // An upscaler's frame is the scene's alone at the render size here: the picture is the output scene target's size.
-    const bool output = !fits(scene_color_.Get());
+    const bool output = !fits(live_->color.Get());
     if (output && (alt_scene_.msaa.samples > 1u || !fits(alt_scene_.color.Get()))) {
         return draw_frame_pass(params, textures);
     }
@@ -6506,9 +6476,9 @@ bool RendererD3D12::draw_shown_frame_pass(const FramePassRequest& params, const 
         const GpuPassScope pass{*this, GpuPass::FramePass};
         BarriersD3D12 uses{command_list_.Get()};
         uses.texture(shown.texture.Get(), gpu::Use::PixelRead, gpu::Use::CopySource);
-        uses.texture(scene_color_.Get(), gpu::Use::ColorWrite, gpu::Use::CopyDest);
+        uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::CopyDest);
         uses.issue();
-        command_list_->CopyResource(scene_color_.Get(), shown.texture.Get());
+        command_list_->CopyResource(live_->color.Get(), shown.texture.Get());
         uses.undo();
     }
     const bool made = draw_frame_pass(params, textures);

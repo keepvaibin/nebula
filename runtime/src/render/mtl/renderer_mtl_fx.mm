@@ -21,7 +21,7 @@ using namespace mtl_detail;
 // SMAA or FXAA of the 3D scene in the scene target, before the 2D layer draws.
 void RendererMtl::record_scene_aa() {
     // A temporal upscaler antialiases the jittered scene itself.
-    if (!post_.ready() || scene_temporal_ || !scene_.color || scene_.wide || target_pass_active_ ||
+    if (!post_.ready() || scene_temporal_ || !live_->color || live_->wide || target_pass_active_ ||
         post_.settings().aa == PostProcessSettings::Aa::kOff) {
         return;
     }
@@ -29,39 +29,39 @@ void RendererMtl::record_scene_aa() {
     // The picture the display copy takes, against its size on screen, decides AUTO.
     const FrameMap shown = output_frame_for_window();
     end_scene_pass();
-    const unsigned width = scene_.color->width;
-    const unsigned height = scene_.color->height;
+    const unsigned width = live_->color->width;
+    const unsigned height = live_->color->height;
     // A scene target whose image may change hands (take_scene's) trades it to the passes instead of copying it; the
     // image that takes its place is then written whole, so the pass opens without loading it.
     mtl::PostProcessor::SceneTrade trade;
     if (can_trade_scene()) {
         trade = [this](gpu::TextureRef spare) { return swap_scene_color(std::move(spare)); };
     }
-    const AaRun ran = post_.prepare_scene_aa(commands_, *scene_.color, width, height, scene_map_.width, scene_map_.height,
+    const AaRun ran = post_.prepare_scene_aa(commands_, *live_->color, width, height, live_map_->width, live_map_->height,
                                              std::max(shown.width, 1u), std::max(shown.height, 1u), trade);
     begin_scene_pass_with(0u, nullptr, post_.scene_traded(), "record_scene_aa");
-    post_.finish_scene_aa(pass_, ran, width, height, scene_.samples);
+    post_.finish_scene_aa(pass_, ran, width, height, live_->samples);
     reset_draw_bindings();
 }
 
 // The occlusion of the opaque scene: the scene pass ends for its compute passes, which read the depth, and the
 // multiply draws in it again.
 void RendererMtl::record_scene_ao() {
-    if (!ao_.ready() || !scene_.color || !scene_.depth || target_pass_active_) {
+    if (!ao_.ready() || !live_->color || !live_->depth || target_pass_active_) {
         return;
     }
     const GpuPassScope scope{*this, GpuPass::SceneAo};
     end_scene_pass();
     resolve_scene_depth();
     const FrameMap part = scene_part();
-    const unsigned lowest = frame_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
-    const bool made = ao_.prepare(commands_, *scene_.depth, part.width, part.height, lowest, scene_ao_view_,
+    const unsigned lowest = *live_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
+    const bool made = ao_.prepare(commands_, *live_->depth, part.width, part.height, lowest, scene_ao_view_,
                                   get_render_config().ambient_occlusion_ssao, scene_ao_objects_,
                                   constant_ring_);  // read in this frame alone; chunks take any count
     gpu_pass(GpuPass::AoApply);
     begin_scene_pass();
     if (made) {
-        ao_.finish(pass_, scene_.wide ? draw_layout_.wide_color : draw_layout_.scene_color, scene_.samples);
+        ao_.finish(pass_, live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color, live_->samples);
     }
     reset_draw_bindings();
 }
@@ -69,26 +69,26 @@ void RendererMtl::record_scene_ao() {
 // The game's bloom at this point of the stream: the scene pass ends for the passes that copy or read the scene, and
 // the composite is drawn in it again.
 void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b) {
-    if (!bloom_.ready() || !scene_.color || target_pass_active_) {
+    if (!bloom_.ready() || !live_->color || target_pass_active_) {
         return;
     }
     const float strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
-    if (kind == NEBULA_PASS_BLOOM_SIMPLE && scene_.samples <= 1u &&
+    if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->samples <= 1u &&
         bloom::adds_nothing(a & 0xFFu, (a >> 8u) & 0xFFu, (a >> 16u) & 0xFFu, a >> 24u, strength)) {
         return;  // a simple bloom that adds nothing leaves the frame, and its pass open
     }
     const GpuPassScope scope{*this, GpuPass::Bloom};
     end_scene_pass();
     mtl::GameBloom::Inputs in{};
-    in.color = scene_.color.get();
-    in.scale = static_cast<float>(scene_map_.height / kAuthoredLines);
-    in.frame_width = std::min(scene_map_.width, scene_.color->width);
-    in.frame_height = std::min(scene_map_.height, scene_.color->height);
-    in.extent_width = std::min(frame_extent_.width, scene_.color->width);
-    in.extent_height = std::min(frame_extent_.height, scene_.color->height);
-    in.lowest_sixteenths = frame_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
+    in.color = live_->color.get();
+    in.scale = static_cast<float>(live_map_->height / kAuthoredLines);
+    in.frame_width = std::min(live_map_->width, live_->color->width);
+    in.frame_height = std::min(live_map_->height, live_->color->height);
+    in.extent_width = std::min(live_extent_->width, live_->color->width);
+    in.extent_height = std::min(live_extent_->height, live_->color->height);
+    in.lowest_sixteenths = *live_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
-        if (scene_.samples <= 1u) {
+        if (live_->samples <= 1u) {
             // The scene and the bloom's texture trade places instead of the scene being copied (the wide scene's too: a
             // pass takes its target's format from the texture). The game draws the bloom's objects on black into the new
             // target, over the same depth.
@@ -118,14 +118,14 @@ void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t 
         p.strength = strength;
         // The composite covers all of the target that is read: the whole target, or dynamic resolution's rectangle
         // (the scene pass's viewport), outside which no pass reads.
-        const bool whole = in.whole_width() == scene_.color->width && in.whole_height() == scene_.color->height;
-        const mtl::Format color_format = scene_.wide ? draw_layout_.wide_color : draw_layout_.scene_color;
+        const bool whole = in.whole_width() == live_->color->width && in.whole_height() == live_->color->height;
+        const mtl::Format color_format = live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
         // As RendererVk::game_bloom: the simple bloom's source is the frame, traded with the scene instead of copied where
         // the composite writes all of the target that is read from it; with nothing to draw, the frame is drawn back from
         // its picture.
         gpu::TextureRef source;
-        if (p.kind == mtl::GameBloom::Kind::Simple && whole && scene_.samples <= 1u &&
-            bloom_.prepare_draw_back(color_format, scene_.samples)) {
+        if (p.kind == mtl::GameBloom::Kind::Simple && whole && live_->samples <= 1u &&
+            bloom_.prepare_draw_back(color_format, live_->samples)) {
             source = swap_scene_color(bloom_.take_source_image());
             bloom_.give_source(source);
         }
@@ -133,10 +133,10 @@ void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t 
             // The composite writes every channel of each pixel it covers, unblended (from the kept scene and the
             // levels): over the whole target the pass opens without loading the colour it replaces.
             begin_scene_pass_with(0u, nullptr, whole);
-            bloom_.finish(pass_, color_format, scene_.samples);
+            bloom_.finish(pass_, color_format, live_->samples);
         } else if (source) {
             begin_scene_pass_with(0u, nullptr, true);
-            bloom_.draw_back(pass_, color_format, scene_.samples, *source, in.frame_width, in.frame_height);
+            bloom_.draw_back(pass_, color_format, live_->samples, *source, in.frame_width, in.frame_height);
         }
     }
     reset_draw_bindings();
@@ -147,39 +147,39 @@ void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t 
 // The wide colour targets for the live scene target's size and samples, over its depth. False when the device cannot
 // make them: the scene stays in the scene target.
 bool RendererMtl::ensure_wide_set(SceneSet& set) {
-    if (set.color && set.depth_serial == scene_.depth_serial && set.samples == scene_.samples) {
-        set.depth = scene_.depth;
-        set.ms_depth = scene_.ms_depth;
+    if (set.color && set.depth_serial == live_->depth_serial && set.samples == live_->samples) {
+        set.depth = live_->depth;
+        set.ms_depth = live_->ms_depth;
         return true;
     }
     mtl::Context& context = mtl::Context::get();
-    const std::uint32_t width = scene_.color->width;
-    const std::uint32_t height = scene_.color->height;
+    const std::uint32_t width = live_->color->width;
+    const std::uint32_t height = live_->color->height;
     retire(std::move(set.color));
     retire(std::move(set.ms_color));
     gpu::TextureRef color = context.create_texture(width, height, 1u, draw_layout_.wide_color, mtl::kUseTarget | mtl::kUseSample,
                                                    mtl::Storage::Private, "wide scene color");
     gpu::TextureRef ms_color;
-    if (scene_.samples > 1u) {
+    if (live_->samples > 1u) {
         ms_color = context.create_texture(width, height, 1u, draw_layout_.wide_color, mtl::kUseTarget | mtl::kUseSample,
-                                          mtl::Storage::Private, "wide scene color MSAA", scene_.samples);
+                                          mtl::Storage::Private, "wide scene color MSAA", live_->samples);
     }
-    if (!color || (scene_.samples > 1u && !ms_color)) {
+    if (!color || (live_->samples > 1u && !ms_color)) {
         std::cerr << "[scene-camera] wide scene " << width << 'x' << height << " allocation failed\n";
         return false;
     }
     set.color = std::move(color);
     set.ms_color = std::move(ms_color);
-    set.depth = scene_.depth;
-    set.ms_depth = scene_.ms_depth;
-    set.samples = scene_.samples;
-    set.depth_serial = scene_.depth_serial;
+    set.depth = live_->depth;
+    set.ms_depth = live_->ms_depth;
+    set.samples = live_->samples;
+    set.depth_serial = live_->depth_serial;
     set.wide = true;
     return true;
 }
 
 bool RendererMtl::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
-    if (!wanted || scene_.wide || !scene_camera_.ready() || !scene_.color || output_scene_active_ || target_pass_active_) {
+    if (!wanted || live_->wide || !scene_camera_.ready() || !live_->color || output_scene_active_ || target_pass_active_) {
         return false;
     }
     end_scene_pass();
@@ -199,25 +199,25 @@ void RendererMtl::record_wide_begin(const SceneClearValues* initial_clear) {
     if (initial_clear != nullptr) {
         // A full clear immediately before the first scene draw has no background picture to copy: the wide colour
         // and the shared depth clear together, and the pass stays open for the geometry.
-        std::swap(scene_, set);
+        std::swap(*live_, set);
         begin_scene_pass(initial_clear);
         reset_draw_bindings();
         return;
     }
-    const gpu::TextureRef picture = scene_.color;
-    set.depth_dirty = scene_.depth_dirty;
-    std::swap(scene_, set);
+    const gpu::TextureRef picture = live_->color;
+    set.depth_dirty = live_->depth_dirty;
+    std::swap(*live_, set);
     begin_scene_pass_with(0u, nullptr, true);
     // The drawn part (dynamic resolution's rectangle; the whole target without it): the wide set is made at the same
     // size and the scene goes on in the same part of it.
     const FrameMap part = scene_part();
-    scene_camera_.widen(pass_, draw_layout_.wide_color, scene_.samples, *picture, part.width, part.height);
+    scene_camera_.widen(pass_, draw_layout_.wide_color, live_->samples, *picture, part.width, part.height);
     // The pass stays open for the scene's geometry.
     reset_draw_bindings();
 }
 
 void RendererMtl::end_wide_scene() {
-    if (!scene_.wide) {
+    if (!live_->wide) {
         return;
     }
     end_scene_pass();
@@ -232,27 +232,27 @@ void RendererMtl::compose_rows(const compose::Constants& constants) {
 }
 
 void RendererMtl::record_wide_end() {
-    if (!scene_.wide) {
+    if (!live_->wide) {
         return;
     }
     const GpuPassScope scope{*this, GpuPass::Camera};
     end_scene_pass();
     SceneSet& set = wide_scene_;  // the scene target's own set, waiting
-    const bool per_sample = scene_.samples > 1u;
-    const gpu::TextureRef wide = scene_.color;
-    const gpu::TextureRef wide_ms = scene_.ms_color;
+    const bool per_sample = live_->samples > 1u;
+    const gpu::TextureRef wide = live_->color;
+    const gpu::TextureRef wide_ms = live_->ms_color;
     const auto now = std::chrono::steady_clock::now();
     const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
     camera_metered_ = now;
     resolve_scene_depth();
     // The drawn part of the wide set: what the camera meters and writes. After a load or a long pause the eye starts open.
     const FrameMap part = scene_part();
-    scene_camera_.meter(commands_, *wide, *scene_.depth, part.width, part.height, seconds > 1.0f ? -1.0f : seconds);
-    const bool depth_dirty = scene_.depth_dirty;
-    const bool resolve_output = scene_.samples > 1u && output_frame_for_window() == scene_map_ &&
-                                ensure_output_set(scene_map_, false);
-    std::swap(scene_, set);
-    scene_.depth_dirty = depth_dirty;
+    scene_camera_.meter(commands_, *wide, *live_->depth, part.width, part.height, seconds > 1.0f ? -1.0f : seconds);
+    const bool depth_dirty = live_->depth_dirty;
+    const bool resolve_output = live_->samples > 1u && output_frame_for_window() == *live_map_ &&
+                                ensure_output_set(*live_map_, false);
+    std::swap(*live_, set);
+    live_->depth_dirty = depth_dirty;
     if (resolve_output) {
         // All 3D samples remain available to the tone mapper; its averaged result goes straight to the single-sample
         // picture used by post-AA and 2D, not back into a multisampled target.
@@ -260,7 +260,7 @@ void RendererMtl::record_wide_end() {
         clear_scene(0u, false, true);
     }
     begin_scene_pass_with(0u, nullptr, true);
-    scene_camera_.draw(pass_, draw_layout_.scene_color, scene_.samples, resolve_output || per_sample ? *wide_ms : *wide,
+    scene_camera_.draw(pass_, draw_layout_.scene_color, live_->samples, resolve_output || per_sample ? *wide_ms : *wide,
                        part.width, part.height, per_sample, resolve_output);
     reset_draw_bindings();
 }

@@ -135,18 +135,18 @@ ID3D12PipelineState* RendererD3D12::mod_post_pipeline(const ModPostProgram& prog
 
 void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
                                     bool depth_known) {
-    if (!picture || !scene_color_ || !ensure_mod_post_root()) {
+    if (!picture || !live_->color || !ensure_mod_post_root()) {
         return;
     }
     const GpuPassScope pass{*this, GpuPass::FramePass};
-    const D3D12_RESOURCE_DESC target = scene_color_->GetDesc();
-    const UINT samples = std::max(scene_msaa_.samples, 1u);
+    const D3D12_RESOURCE_DESC target = live_->color->GetDesc();
+    const UINT samples = std::max(live_->msaa.samples, 1u);
     ID3D12PipelineState* const pipeline = mod_post_pipeline(program, target.Format, samples);
     if (pipeline == nullptr) {
         return;
     }
-    const float width = static_cast<float>(frame_.width);
-    const float height = static_cast<float>(frame_.height);
+    const float width = static_cast<float>(live_->map.width);
+    const float height = static_cast<float>(live_->map.height);
     constants.size[0] = width;
     constants.size[1] = height;
     constants.inv_size[0] = 1.0f / width;
@@ -159,10 +159,10 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     ID3D12Resource* depth = nullptr;
     if (depth_known && (program.reads & kModPostReadsDepth) != 0u && !target_pass_active_) {
         if (!output_scene_active_) {
-            if (scene_depth_ && scene_msaa_.samples > 1u) {
+            if (live_->depth && live_->msaa.samples > 1u) {
                 resolve_scene(true, false);
             }
-            depth = scene_depth_.Get();
+            depth = live_->depth.Get();
         } else if (alt_scene_.depth) {
             // The scene ended with its samples' depth unresolved (begin_output_scene carries its colour only): that
             // set in place for its resolve, then the output scene target back.
@@ -178,8 +178,8 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     }
     // The scene's part of its targets (dynamic resolution's rectangle of the main set: bound, or held by the output
     // scene's swap), as a share of their size.
-    const FrameMap& scene_part = output_scene_active_ ? alt_scene_.map : frame_;
-    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_.extent : frame_extent_;
+    const FrameMap& scene_part = output_scene_active_ ? alt_scene_.map : live_->map;
+    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_.extent : live_->extent;
     if (scene_whole.width != 0u && scene_whole.height != 0u) {
         constants.scene_share[0] = static_cast<float>(scene_part.width) / static_cast<float>(scene_whole.width);
         constants.scene_share[1] = static_cast<float>(scene_part.height) / static_cast<float>(scene_whole.height);
@@ -228,7 +228,7 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     }
 
     ID3D12GraphicsCommandList* const list = command_list_.Get();
-    list->OMSetRenderTargets(1, &scene_rtv_, FALSE, nullptr);
+    list->OMSetRenderTargets(1, &live_->rtv, FALSE, nullptr);
     list->SetGraphicsRootSignature(mod_post_root_.Get());
     list->SetPipelineState(pipeline);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -236,13 +236,13 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
     srv_ring_.bind(list);
     list->SetGraphicsRootDescriptorTable(1, table.gpu);
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
-    const D3D12_RECT scissor{0, 0, static_cast<LONG>(frame_.width), static_cast<LONG>(frame_.height)};
+    const D3D12_RECT scissor{0, 0, static_cast<LONG>(live_->map.width), static_cast<LONG>(live_->map.height)};
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
     list->DrawInstanced(3, 1, 0, 0);
     uses.undo();
-    if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty = true;
+    if (live_->msaa.samples > 1u) {
+        live_->msaa.color_dirty = true;
     }
     // The scene's own state again for the draws after it.
     list->SetGraphicsRootSignature(root_signature_.Get());
@@ -252,36 +252,36 @@ void RendererD3D12::record_mod_post(const ModPostProgram& program, ModPostConsta
 }
 
 void RendererD3D12::record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point) {
-    if (call.fn == nullptr || !scene_color_) {
+    if (call.fn == nullptr || !live_->color) {
         return;
     }
     const GpuPassScope pass{*this, GpuPass::FramePass};
-    const bool msaa = scene_msaa_.samples > 1u;
-    ID3D12Resource* const target = msaa ? scene_msaa_.color.Get() : scene_color_.Get();
-    ID3D12Resource* const depth = scene_point ? (msaa ? scene_msaa_.depth.Get() : scene_depth_.Get()) : nullptr;
+    const bool msaa = live_->msaa.samples > 1u;
+    ID3D12Resource* const target = msaa ? live_->msaa.color.Get() : live_->color.Get();
+    ID3D12Resource* const depth = scene_point ? (msaa ? live_->msaa.depth.Get() : live_->depth.Get()) : nullptr;
     if (target == nullptr) {
         return;
     }
     frame.backend = LUMA_DRAW_NATIVE_D3D12;
-    frame.width = frame_.width;
-    frame.height = frame_.height;
-    frame.samples = std::max(scene_msaa_.samples, 1u);
+    frame.width = live_->map.width;
+    frame.height = live_->map.height;
+    frame.samples = std::max(live_->msaa.samples, 1u);
     frame.d3d12.device = device_.Get();
     frame.d3d12.queue = queue_.Get();
     frame.d3d12.command_list = command_list_.Get();
     frame.d3d12.target = target;
-    frame.d3d12.target_rtv = scene_rtv_.ptr;
+    frame.d3d12.target_rtv = live_->rtv.ptr;
     frame.d3d12.target_format = static_cast<std::uint32_t>(target->GetDesc().Format);
     if (depth != nullptr) {
         frame.d3d12.depth = depth;
-        frame.d3d12.depth_dsv = scene_dsv_.ptr;
+        frame.d3d12.depth_dsv = live_->dsv.ptr;
         frame.d3d12.depth_format = static_cast<std::uint32_t>(kSceneDepthFormat);
     }
     call.fn(call.user, &frame);
     // What the function drew is in the targets it was given; its bindings, heaps and state are its own.
     if (msaa) {
-        scene_msaa_.color_dirty = true;
-        scene_msaa_.depth_dirty = scene_msaa_.depth_dirty || depth != nullptr;
+        live_->msaa.color_dirty = true;
+        live_->msaa.depth_dirty = live_->msaa.depth_dirty || depth != nullptr;
     }
     ID3D12GraphicsCommandList* const list = command_list_.Get();
     list->SetGraphicsRootSignature(root_signature_.Get());

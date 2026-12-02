@@ -211,8 +211,8 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
 
 bool RendererVk::initialize(int window_width, int window_height, const FrameMap& frame) {
     store_check_ = std::getenv("NEBULA_TEST_STORE_CHECK") != nullptr;
-    scene_map_ = frame;
-    frame_extent_ = scene_extent_ = scene_rectangle_ = frame;
+    *live_map_ = frame;
+    *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;
     frame_index_ = 0;
     if (window_ != nullptr) {
@@ -238,7 +238,7 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
             pool_info.queueFamilyIndex = vk::Context::get().queue_family();
             vk::check(vkCreateCommandPool(device, &pool_info, nullptr, &utility_pool_), "vkCreateCommandPool");
         }
-        if (!create_scene_targets(scene_map_, wanted_msaa_samples()) || !create_utility_pipelines()) {
+        if (!create_scene_targets(*live_map_, wanted_msaa_samples()) || !create_utility_pipelines()) {
             shutdown();
             return false;
         }
@@ -376,7 +376,7 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
         shutdown();
         return false;
     }
-    std::cout << "[Renderer] Vulkan scene target=" << scene_map_.width << 'x' << scene_map_.height
+    std::cout << "[Renderer] Vulkan scene target=" << live_map_->width << 'x' << live_map_->height
               << " depth=" << (depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32FS8") << '\n';
     return true;
 }
@@ -1728,7 +1728,7 @@ void RendererVk::shutdown() {
         ao_.shutdown();
         scene_camera_.shutdown();
         compose_.shutdown();
-        for (SceneSet* set : {&scene_, &wide_scene_, &alt_scene_, &target_scene_, &layer2d_set_}) destroy_scene_set(*set);
+        for (SceneSet* set : {&scene_set_, &wide_scene_, &alt_scene_, &layer2d_set_}) destroy_scene_set(*set);
         retire(std::move(layer2d_base_));
         for (VkPipeline& pipeline : layer2d_merge_pipelines_) {
             if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
@@ -1737,6 +1737,10 @@ void RendererVk::shutdown() {
         layer2d_live_ = layer2d_failed_ = false;
         for (auto& [key, slot] : target_slots_) destroy_scene_set(slot.set);
         target_slots_.clear();
+        live_ = &scene_set_;  // no slot is left to name
+        live_map_ = &scene_set_map_;
+        live_extent_ = &scene_set_extent_;
+        target_pass_active_ = false;
         for (auto& [key, picture] : pictures_) {
             if (picture.sampled != VK_NULL_HANDLE) vkDestroyImageView(device, picture.sampled, nullptr);
         }

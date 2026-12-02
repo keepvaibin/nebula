@@ -203,8 +203,8 @@ public:
     void note_scene_draw(std::uint32_t state) {
         scene_drawn_ = true;
         constexpr std::uint32_t depth_write = (1u << 10u) | (1u << 14u);
-        if ((state & depth_write) == depth_write && scene_.samples > 1u) {
-            scene_.depth_dirty = true;
+        if ((state & depth_write) == depth_write && live_->samples > 1u) {
+            live_->depth_dirty = true;
         }
     }
     // A buffer of `bytes` zeros, for streams a mesh lacks.
@@ -273,20 +273,20 @@ public:
     void set_debug_capture_paths(std::string backbuffer_ppm_path);
 
     [[nodiscard]] gpu::Device* device() const noexcept { return static_cast<gpu::Device*>(mtl::Context::get().device()); }
-    [[nodiscard]] const FrameMap& frame_map() const noexcept { return scene_map_; }
+    [[nodiscard]] const FrameMap& frame_map() const noexcept { return *live_map_; }
     // The bound scene target's allocated size: the render size while dynamic resolution draws the scene in a part of it
     // (frame_map, the step's rectangle), else frame_map itself. Pictures for the game and target passes take this size.
-    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return frame_extent_; }
+    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return *live_extent_; }
     // The 3D scene's pass opens (its clear, or walk_scene_begin): dynamic resolution decides this picture's rectangle
     // (once a frame) and the main scene target is drawn in it from here to the end of the frame.
     void begin_scene_rectangle();
     // The rectangle the last scene was drawn in (the render size while dynamic resolution is off).
     [[nodiscard]] const FrameMap& scene_rectangle() const noexcept { return scene_rectangle_; }
     [[nodiscard]] std::uint8_t scene_samples_log2() const noexcept {
-        return static_cast<std::uint8_t>(std::countr_zero(scene_.samples));
+        return static_cast<std::uint8_t>(std::countr_zero(live_->samples));
     }
     [[nodiscard]] std::uint8_t scene_variant() const noexcept {
-        return static_cast<std::uint8_t>(scene_samples_log2() | (scene_.wide ? kSceneVariantHdr : 0u) |
+        return static_cast<std::uint8_t>(scene_samples_log2() | (live_->wide ? kSceneVariantHdr : 0u) |
                                          (target_pass_active_ ? kSceneVariantTarget : 0u));
     }
     [[nodiscard]] void* pipeline_root() noexcept { return &draw_layout_; }
@@ -394,6 +394,7 @@ private:
     struct TargetSlot {
         SceneSet set;
         FrameMap map{};
+        FrameMap extent{};  // its allocated size: the map's
         std::uint64_t used = 0;
         std::uint32_t width = 0, height = 0;  // frame units
     };
@@ -546,10 +547,10 @@ private:
     std::array<mtl::Object, static_cast<std::size_t>(mtl::UtilityShader::Count)> utility_functions_{};
 
     // The scene target.
-    FrameMap scene_map_{};     // the bound scene target's map: the part of it drawn in
-    FrameMap frame_extent_{};  // the bound scene target's allocated size (frame_extent)
+    FrameMap scene_set_map_{};     // the bound scene target's map: the part of it drawn in
+    FrameMap scene_set_extent_{};  // the bound scene target's allocated size (frame_extent)
     FrameMap scene_extent_{};  // the size the main scene targets are made at (the render size)
-    // Dynamic resolution (dynamic_resolution.h): its rectangle is the main scene's scene_map_ from begin_scene_rectangle
+    // Dynamic resolution (dynamic_resolution.h): its rectangle is the main scene's *live_map_ from begin_scene_rectangle
     // to the frame's end.
     DynamicResolution dynamic_resolution_;
     FrameMap scene_rectangle_{};
@@ -560,16 +561,21 @@ private:
     [[nodiscard]] unsigned dynamic_resolution_floor() const;
     // The bound target's drawn part, within its textures (the viewport and scissor of its passes).
     [[nodiscard]] FrameMap scene_part() const noexcept {
-        return scene_.color ? FrameMap(std::min(scene_map_.width, scene_.color->width),
-                                       std::min(scene_map_.height, scene_.color->height))
-                            : scene_map_;
+        return live_->color ? FrameMap(std::min(live_map_->width, live_->color->width),
+                                       std::min(live_map_->height, live_->color->height))
+                            : *live_map_;
     }
     // A depth picture for the game at the extent's size holding the whole frame (dynamic resolution's rectangle
     // resampled, point sampled), for a frame pass over the frame; its colour is draw_frame_pass's.
     bool publish_scene_depth_copy(std::uint64_t key, TextureStore& textures);
     // R32 float where the device filters it (a material may sample the picture so), else 16-bit float.
     mtl::Format depth_copy_format_ = mtl::Format::R32f;
-    SceneSet scene_;
+    SceneSet scene_set_;  // the scene's own set
+    // The set the open pass draws into, its map (the part drawn) and its allocated size: the scene's, or a target pass's
+    // slot's (begin_target_pass). A pass names its attachments: no set trades places with another for it.
+    SceneSet* live_ = &scene_set_;
+    FrameMap* live_map_ = &scene_set_map_;
+    FrameMap* live_extent_ = &scene_set_extent_;
     SceneSet wide_scene_;
     bool ensure_wide_set(SceneSet& set);
     void record_wide_begin(const SceneClearValues* initial_clear);
@@ -578,7 +584,7 @@ private:
     std::uint64_t scene_depth_serial_ = 0;
     SceneSet alt_scene_;
     FrameMap alt_scene_map_{};
-    FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with frame_extent_
+    FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with *live_extent_
     std::unordered_map<std::uint64_t, Picture> pictures_;
     bool publish_picture(std::uint64_t key, std::uint32_t width, std::uint32_t height, gpu::TextureRef texture,
                          std::uint8_t channels, TextureStore& textures);
@@ -590,15 +596,14 @@ private:
     void retire_target_slot(TargetSlot& slot);
     void sweep_target_slots(bool swept);  // once a frame: the slots target_sweep_ lets go (`swept`: its due() said so)
     std::uint64_t target_key_ = 0;
-    SceneSet target_scene_;
-    FrameMap target_scene_map_{};
-    FrameMap target_scene_extent_{};  // traded with frame_extent_ as target_scene_map_ with scene_map_
     bool target_pass_active_ = false;
     bool output_scene_active_ = false;
     [[nodiscard]] FrameMap output_frame_for_window() const;
     bool enter_output_scene(const FrameMap& output);
     void swap_scene_sets();
-    void swap_target_set();
+    // The open pass's attachments: the slot's set, or the scene's again.
+    void name_target_attachments(TargetSlot& slot);
+    void name_scene_attachments();
     bool scene_pass_open_ = false;
     unsigned scene_pass_aux_ = 0u;
     bool scene_depth_needed_ = true;   // set_scene_depth_needed

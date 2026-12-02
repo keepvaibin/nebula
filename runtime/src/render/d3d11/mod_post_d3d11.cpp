@@ -46,7 +46,7 @@ const RendererD3D11::ModPostShaders* RendererD3D11::mod_post_stages(const ModPos
 // s1. Into the scene target's pass views (the multisampled colour with MSAA), every sample of a pixel the same value.
 void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
                                     bool depth_known) {
-    if (!picture || !picture->view || !scene_.color) {
+    if (!picture || !picture->view || !live_->color) {
         return;
     }
     ID3D11DeviceContext1* const ctx = context();
@@ -73,7 +73,7 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     if (depth_known && (program.reads & kModPostReadsDepth) != 0u && !target_pass_active_) {
         if (!output_scene_active_) {
             resolve_scene_depth();
-            depth = scene_.depth ? scene_.depth->view.Get() : nullptr;
+            depth = live_->depth ? live_->depth->view.Get() : nullptr;
         } else if (alt_scene_.depth) {
             // The scene ended with its samples' depth unresolved (begin_output_scene carries its colour only): that set
             // in place for its resolve, then the output scene target back.
@@ -89,8 +89,8 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     }
     // The scene's part of its depth (dynamic resolution's rectangle of the main set: bound, or held by the output
     // scene's swap), as a share of its size.
-    const FrameMap& scene_in = output_scene_active_ ? alt_scene_map_ : scene_map_;
-    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_extent_ : frame_extent_;
+    const FrameMap& scene_in = output_scene_active_ ? alt_scene_map_ : *live_map_;
+    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_extent_ : *live_extent_;
     if (scene_whole.width != 0u && scene_whole.height != 0u) {
         constants.scene_share[0] = static_cast<float>(scene_in.width) / static_cast<float>(scene_whole.width);
         constants.scene_share[1] = static_cast<float>(scene_in.height) / static_cast<float>(scene_whole.height);
@@ -103,7 +103,7 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
         return;
     }
 
-    ID3D11RenderTargetView* const rtv = scene_.rtv();
+    ID3D11RenderTargetView* const rtv = live_->rtv();
     ctx->OMSetRenderTargets(1u, &rtv, nullptr);
     d3d11::bind_place(ctx, d3d11::kPixelConstants, 0u, block);
     ID3D11ShaderResourceView* const views[3] = {picture->view.Get(), depth, nullptr};
@@ -126,7 +126,7 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     ID3D11ShaderResourceView* const none[3] = {};
     ctx->PSSetShaderResources(0u, 3u, none);
     ctx->OMSetRenderTargets(0u, nullptr, nullptr);
-    scene_.color_dirty |= scene_.samples > 1u;
+    live_->color_dirty |= live_->samples > 1u;
     // The draws after it bind their own state again; the scene pass opens with their first.
     reset_draw_bindings();
 }
@@ -134,7 +134,7 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
 // The function draws on a context state of its own, made the first time (the device's interface and feature level):
 // whatever it binds stays out of the renderer's state, which comes back whole after it.
 void RendererD3D11::record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point) {
-    if (call.fn == nullptr || !scene_.color || native_state_failed_) {
+    if (call.fn == nullptr || !live_->color || native_state_failed_) {
         return;
     }
     ID3D11Device1* const device = d3d11::Context::get().device();
@@ -150,14 +150,14 @@ void RendererD3D11::record_native_call(const NebulaCall& call, LumaDrawNativeFra
     const GpuPassScope pass{*this, GpuPass::FramePass};
     // The draws recorded so far run first, and the scene's targets are let go.
     end_scene_pass();
-    const bool msaa = scene_.samples > 1u && scene_.ms_color;
-    const d3d11::Texture& target = msaa ? *scene_.ms_color : *scene_.color;
-    const d3d11::Texture* const depth = scene_point ? (msaa ? scene_.ms_depth.get() : scene_.depth.get()) : nullptr;
+    const bool msaa = live_->samples > 1u && live_->ms_color;
+    const d3d11::Texture& target = msaa ? *live_->ms_color : *live_->color;
+    const d3d11::Texture* const depth = scene_point ? (msaa ? live_->ms_depth.get() : live_->depth.get()) : nullptr;
     ID3D11DeviceContext1* const ctx = context();
     frame.backend = LUMA_DRAW_NATIVE_D3D11;
     frame.width = target.width;
     frame.height = target.height;
-    frame.samples = std::max(scene_.samples, 1u);
+    frame.samples = std::max(live_->samples, 1u);
     frame.d3d11.device = device;
     frame.d3d11.context = ctx;
     frame.d3d11.target = target.texture.Get();
@@ -176,8 +176,8 @@ void RendererD3D11::record_native_call(const NebulaCall& call, LumaDrawNativeFra
     ctx->SwapDeviceContextState(renderer_state.Get(), nullptr);
     // What the function drew is in the targets it was given: the multisampled ones' resolves are stale.
     if (msaa) {
-        scene_.color_dirty = true;
-        scene_.depth_dirty = scene_.depth_dirty || depth != nullptr;
+        live_->color_dirty = true;
+        live_->depth_dirty = live_->depth_dirty || depth != nullptr;
     }
     reset_draw_bindings();
 }

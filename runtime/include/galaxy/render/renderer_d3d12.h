@@ -547,10 +547,10 @@ public:
     void set_draw_aux(unsigned aux);
     void note_scene_draw(std::uint32_t state) noexcept {
         scene_drawn_ = true;
-        if (scene_msaa_.samples > 1u) {
+        if (live_->msaa.samples > 1u) {
             constexpr std::uint32_t depth_write = (1u << 10u) | (1u << 14u);
-            scene_msaa_.depth_dirty |= (state & depth_write) == depth_write;
-            scene_msaa_.color_dirty |= (state & ((1u << 17u) | (1u << 18u) | (1u << 19u))) != 0u;
+            live_->msaa.depth_dirty |= (state & depth_write) == depth_write;
+            live_->msaa.color_dirty |= (state & ((1u << 17u) | (1u << 18u) | (1u << 19u))) != 0u;
         }
     }
     // A buffer of `bytes` zeros, for streams a mesh lacks.
@@ -603,10 +603,10 @@ public:
     void set_debug_capture_paths(std::string backbuffer_ppm_path);
 
     [[nodiscard]] ID3D12Device* device() const { return device_.Get(); }
-    [[nodiscard]] const FrameMap& frame_map() const noexcept { return frame_; }
+    [[nodiscard]] const FrameMap& frame_map() const noexcept { return live_->map; }
     // The bound scene target's allocated size: the render size while dynamic resolution draws the scene in a part of it
     // (frame_map, the step's rectangle), else frame_map itself. Pictures for the game and target passes take this size.
-    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return frame_extent_; }
+    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return live_->extent; }
     // The 3D scene's pass opens (its clear, or walk_scene_begin): dynamic resolution decides this picture's rectangle
     // (once a frame) and the main scene target is drawn in it from here to the end of the frame.
     void begin_scene_rectangle();
@@ -614,12 +614,12 @@ public:
     [[nodiscard]] const FrameMap& scene_rectangle() const noexcept { return scene_rectangle_; }
     // The scene target's samples per pixel as a power of two (MSAA; 0 for one sample).
     [[nodiscard]] std::uint8_t scene_samples_log2() const noexcept {
-        return static_cast<std::uint8_t>(std::countr_zero(scene_msaa_.samples));
+        return static_cast<std::uint8_t>(std::countr_zero(live_->msaa.samples));
     }
     // The live scene target's variant, which its draws' pipelines share (render_state_key.h RenderStateKey::samples_log2): its
     // samples, and kSceneVariantHdr while the HDR scene scene target stands in.
     [[nodiscard]] std::uint8_t scene_variant() const noexcept {
-        return static_cast<std::uint8_t>(scene_samples_log2() | (scene_hdr_ ? kSceneVariantHdr : 0u) |
+        return static_cast<std::uint8_t>(scene_samples_log2() | (live_->hdr ? kSceneVariantHdr : 0u) |
                                          (target_pass_active_ ? kSceneVariantTarget : 0u));
     }
     [[nodiscard]] ID3D12RootSignature* pipeline_root() const { return root_signature_.Get(); }
@@ -723,7 +723,10 @@ private:
     [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
     [[nodiscard]] bool ensure_output_scene(const FrameMap& map);
     void swap_scene_sets();
-    void swap_target_set();
+    // The open pass's attachments: the slot's set, or the scene's again.
+    struct TargetSlot;
+    void name_target_attachments(TargetSlot& slot);
+    void name_scene_attachments();
     // Live internal-resolution change, applied between frames by begin_frame
     // when the frame's size differs from the live targets.
     void apply_window_size();
@@ -753,9 +756,6 @@ private:
         std::uint64_t free_from = 0u;
     };
     std::vector<ConvSceneTable> conv_scene_tables_;
-    // The live set's entry (each set keeps its own: swap_scene_with and the other set swaps trade it); an entry a set
-    // holds is never free.
-    std::size_t conv_scene_table_ = ~std::size_t{0};
     void release_conv_table(std::size_t& entry);
     // Presents so far.
     std::uint64_t presented_frames_ = 0;
@@ -893,14 +893,10 @@ private:
 
 
     // scene target.
-    Microsoft::WRL::ComPtr<ID3D12Resource> scene_color_;
-    Microsoft::WRL::ComPtr<ID3D12Resource> scene_depth_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> rtv_heap_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> dsv_heap_;
-    FrameMap frame_{};  // the bound scene target's map (E-08)
-    FrameMap frame_extent_{};  // the bound scene target's allocated size (frame_extent)
     FrameMap scene_extent_{};  // the size the main scene targets are made at (the render size)
-    // Dynamic resolution (dynamic_resolution.h): updated at begin_frame; its rectangle is the main scene's frame_ from
+    // Dynamic resolution (dynamic_resolution.h): updated at begin_frame; its rectangle is the main scene's live_->map from
     // begin_scene_rectangle to the frame's end.
     DynamicResolution dynamic_resolution_;
     FrameMap scene_rectangle_{};
@@ -913,8 +909,6 @@ private:
     // resampled), for a frame pass over the frame: colour (as draw_frame_pass) and depth (point sampled).
     bool publish_scene_depth_copy(std::uint64_t key, TextureStore& textures);
     Microsoft::WRL::ComPtr<ID3D12PipelineState> depth_copy_pso_;
-    D3D12_CPU_DESCRIPTOR_HANDLE scene_rtv_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE scene_dsv_{};
     // The inactive scene target target set (the output-resolution one between frames).
     // MSAA: an scene target's draws and clears go to these multisampled targets (the set's rtv and dsv name them); its color
     // and depth, which copies read, are their resolves (resolve_scene).
@@ -933,7 +927,6 @@ private:
                          D3D12_CPU_DESCRIPTOR_HANDLE& rtv, D3D12_CPU_DESCRIPTOR_HANDLE& dsv);
     void write_msaa_depth_view(SceneMsaa& msaa);
     // The clear's pipeline for a scene variant (scene_variant()'s bits).
-    SceneMsaa scene_msaa_;
     mutable unsigned msaa_max_samples_ = 0u;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> depth_resolve_pso_;
     struct SceneTargetSet {
@@ -952,6 +945,13 @@ private:
         std::size_t conv_ring = ~std::size_t{0};  // the conv_scene_tables_ entry its views are in after a swap_scene_color
     };
     SceneTargetSet alt_scene_;
+    // The scene's own set: its targets, map and allocated size, views and conversion entry (conv_scene_tables_; an entry
+    // a set holds is never free).
+    SceneTargetSet scene_set_;
+    // The set the open pass draws into: the scene's, or a target pass's slot's (begin_target_pass). A pass names its
+    // attachments: no set trades places with another for it. The output, wide and 2-D layer sets trade with the
+    // scene's whole (swap_scene_with).
+    SceneTargetSet* live_ = &scene_set_;
     // A target made again at another size while frames are in flight (P-028): its resources wait in
     // retired_targets_[frame_slot_] and its persistent views in retired_persistent_ until the frames that could still
     // read them are done, in place of a GPU drain. The open command list may name them too: they outlive it.
@@ -999,7 +999,6 @@ private:
     // From begin_frame, once a frame: the slots target_sweep_ lets go give their targets back (`swept`: its due() said so).
     void sweep_target_slots(bool swept);
     std::uint64_t target_key_ = 0;
-    SceneTargetSet target_scene_;
     bool target_pass_active_ = false;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> alt_scene_rtv_heap_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> alt_scene_dsv_heap_;
@@ -1092,8 +1091,6 @@ private:
     bool layer2d_live_ = false;
     bool layer2d_failed_ = false;  // a pipeline could not be made: the 2D layer is drawn in the float scene
     std::uint64_t layer2d_used_step_ = 0u;  // idle_clock() when a frame last drew a 2D layer
-    // The live scene target's colour is kSceneHdrColorFormat (the wide set, or the float scene).
-    bool scene_hdr_ = false;
     // The wide set is the live scene target (begin_wide_scene to end_wide_scene), swapped with the set that held it.
     bool wide_live_ = false;
     // HDR output: the scene target, the output scene and the frame shown are kSceneHdrColorFormat, and the post chain's
@@ -1355,9 +1352,6 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> conv_rtv_heap_;
     D3D12_CPU_DESCRIPTOR_HANDLE conv_scratch_rtv_{};
     detail::ConversionRtvSlot conv_scratch_rtv_slot_;
-    std::optional<DescriptorRing::Persistent> conv_scene_source_table_;
-    std::uint32_t conv_scene_color_index_ = DescriptorRing::kNoPersistent;
-    std::uint32_t conv_scene_depth_index_ = DescriptorRing::kNoPersistent;
 
     static const std::uint8_t* pin_readback_mapping(ID3D12Resource* readback);
 

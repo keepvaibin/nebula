@@ -354,8 +354,8 @@ bool RendererMtl::parallel_record_begin(const std::uint8_t* chunk_aux, unsigned 
     record_aux_.assign(chunk_aux, chunk_aux + chunk_count);
     record_encoders_.assign(chunk_count, nullptr);
     record_runs_.clear();
-    record_width_ = scene_.color->width;
-    record_height_ = scene_.color->height;
+    record_width_ = live_->color->width;
+    record_height_ = live_->color->height;
     @autoreleasepool {
         for (std::size_t first = 0; first < record_aux_.size();) {
             const unsigned aux = effective_draw_aux(record_aux_[first]);
@@ -409,8 +409,8 @@ bool RendererMtl::parallel_record_in_pass(const std::uint8_t* chunk_aux, unsigne
     record_aux_.assign(chunk_aux, chunk_aux + chunk_count);
     record_encoders_.assign(chunk_count, nullptr);
     record_runs_.clear();
-    record_width_ = scene_.color->width;
-    record_height_ = scene_.color->height;
+    record_width_ = live_->color->width;
+    record_height_ = live_->color->height;
     // The encoders run in the order they are made: the draws before, the chunks, then pass_ again for those after.
     if (mirrored_store_ != nullptr) {
         mirrored_store_->backend().set_open_pass(nullptr);
@@ -435,10 +435,10 @@ void RendererMtl::parallel_record_chunk(unsigned chunk, const gpu::DrawOp* ops, 
     @autoreleasepool {
         const mtl::Object pass = record_encoders_[chunk];
         if (bindless_ && mirrored_store_ != nullptr) {
-            const mtl::Object targets[] = {scene_.color->texture,
-                                           scene_.depth->texture,
-                                           scene_.ms_color ? scene_.ms_color->texture : nullptr,
-                                           scene_.ms_depth ? scene_.ms_depth->texture : nullptr,
+            const mtl::Object targets[] = {live_->color->texture,
+                                           live_->depth->texture,
+                                           live_->ms_color ? live_->ms_color->texture : nullptr,
+                                           live_->ms_depth ? live_->ms_depth->texture : nullptr,
                                            motion_.motion ? motion_.motion->texture : nullptr,
                                            motion_.reactive ? motion_.reactive->texture : nullptr,
                                            motion_.layer_color ? motion_.layer_color->texture : nullptr,
@@ -613,12 +613,12 @@ bool RendererMtl::scene_temporal_begin(float& jitter_x, float& jitter_y) {
     jitter_y = 0.0f;
     scene_temporal_ = false;
     scene_motion_ = false;
-    const unsigned rw = scene_map_.width;
+    const unsigned rw = live_map_->width;
     const unsigned ow = temporal_output_w_;
     // The upscaler is replaced only by begin_frame (prepare_temporal_upscaler).
     if (!temporal_ || !temporal_mode() || output_scene_active_ || target_pass_active_ ||
-        frame_extent_.width != temporal_render_w_ || frame_extent_.height != temporal_render_h_ || rw > temporal_render_w_ ||
-        scene_map_.height > temporal_render_h_) {
+        live_extent_->width != temporal_render_w_ || live_extent_->height != temporal_render_h_ || rw > temporal_render_w_ ||
+        live_map_->height > temporal_render_h_) {
         temporal_history_valid_ = false;
         return false;
     }
@@ -650,11 +650,11 @@ void RendererMtl::trim_idle_effect_targets() {
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
     // sets of their own.
-    if (alt_scene_.color && !output_scene_active_ && !scene_.wide && idle_since(output_scene_used_step_)) {
+    if (alt_scene_.color && !output_scene_active_ && !live_->wide && idle_since(output_scene_used_step_)) {
         destroy_scene_set(alt_scene_);
         alt_scene_map_ = alt_scene_extent_ = FrameMap{};
     }
-    if (wide_scene_.color && !scene_.wide && !output_scene_active_ && !target_pass_active_ &&
+    if (wide_scene_.color && !live_->wide && !output_scene_active_ && !target_pass_active_ &&
         idle_since(wide_scene_used_step_)) {
         destroy_scene_set(wide_scene_);
     }
@@ -662,7 +662,7 @@ void RendererMtl::trim_idle_effect_targets() {
 
 bool RendererMtl::ensure_motion_targets() {
     motion_used_step_ = idle_clock();
-    if (motion_.motion && motion_.map == frame_extent_) {
+    if (motion_.motion && motion_.map == *live_extent_) {
         return true;
     }
     retire(std::move(motion_.motion));
@@ -673,8 +673,8 @@ bool RendererMtl::ensure_motion_targets() {
     reactive_scene_ = false;
     motion_.map = FrameMap{};
     mtl::Context& context = mtl::Context::get();
-    const std::uint32_t width = scene_.color->width;
-    const std::uint32_t height = scene_.color->height;
+    const std::uint32_t width = live_->color->width;
+    const std::uint32_t height = live_->color->height;
     const std::uint32_t use = mtl::kUseTarget | mtl::kUseSample;
     gpu::TextureRef motion = context.create_texture(width, height, 1u, draw_layout_.motion, use, mtl::Storage::Private, "motion vectors");
     gpu::TextureRef reactive = context.create_texture(width, height, 1u, draw_layout_.reactive, use, mtl::Storage::Private, "reactive mask");
@@ -699,7 +699,7 @@ bool RendererMtl::ensure_motion_targets() {
     motion_.reactive = std::move(reactive);
     motion_.layer_color = std::move(layer_color);
     motion_.layer_trans = std::move(layer_trans);
-    motion_.map = frame_extent_;
+    motion_.map = *live_extent_;
     // The layer targets start as an empty layer (nothing added, everything let through), as clear_layer_targets leaves
     // them, so a read before the first layer window sees that; the others start at zero.
     end_scene_pass("ensure_motion_targets");
@@ -748,8 +748,8 @@ void RendererMtl::clear_layer_targets() {
 bool RendererMtl::begin_cleared_motion_scene(std::uint32_t clear_rgba) {
     // scene_temporal_begin's conditions, which the scene's begin tests next.
     if (scene_pass_open_ || target_pass_active_ || output_scene_active_ || !temporal_ || !temporal_mode() ||
-        frame_extent_.width != temporal_render_w_ || frame_extent_.height != temporal_render_h_ ||
-        scene_map_.width > temporal_render_w_ || scene_map_.height > temporal_render_h_ || scene_.samples != 1u ||
+        live_extent_->width != temporal_render_w_ || live_extent_->height != temporal_render_h_ ||
+        live_map_->width > temporal_render_w_ || live_map_->height > temporal_render_h_ || live_->samples != 1u ||
         !ensure_motion_targets()) {
         return false;
     }
@@ -805,17 +805,17 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
     const GpuPassScope scope{*this, GpuPass::Upscale};
     // The scene's rectangle within the scaler's render size (dynamic resolution's step: the upscale names the size it
     // reads).
-    if (!temporal_ || !motion_.motion || !scene_.color || !alt_scene_.color || frame_extent_.width != temporal_render_w_ ||
-        frame_extent_.height != temporal_render_h_ || scene_map_.width > temporal_render_w_ ||
-        scene_map_.height > temporal_render_h_ || scene_map_.empty() || output.width != temporal_output_w_ ||
-        output.height != temporal_output_h_ || scene_.wide) {
+    if (!temporal_ || !motion_.motion || !live_->color || !alt_scene_.color || live_extent_->width != temporal_render_w_ ||
+        live_extent_->height != temporal_render_h_ || live_map_->width > temporal_render_w_ ||
+        live_map_->height > temporal_render_h_ || live_map_->empty() || output.width != temporal_output_w_ ||
+        output.height != temporal_output_h_ || live_->wide) {
         temporal_history_valid_ = false;
         return false;
     }
     mtl::TemporalUpscaleInputs in{};
     in.commands = commands_;
-    in.color = scene_.color.get();
-    in.depth = scene_.depth.get();
+    in.color = live_->color.get();
+    in.depth = live_->depth.get();
     in.motion = motion_.motion.get();
     in.reactive = motion_.reactive.get();
     in.output = alt_scene_.color.get();
@@ -824,8 +824,8 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
     in.fov_y = scene_lens_[2];
     in.view = scene_view_;
     in.view_known = scene_view_known_;
-    in.render_width = scene_map_.width;
-    in.render_height = scene_map_.height;
+    in.render_width = live_map_->width;
+    in.render_height = live_map_->height;
     in.output_width = output.width;
     in.output_height = output.height;
     in.jitter_x = scene_jitter_[0];
@@ -845,7 +845,7 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
 bool RendererMtl::begin_output_scene(bool resolve_msaa_only) {
     if (resolve_msaa_only) {
         const FrameMap output = output_frame_for_window();
-        if (output_scene_active_ || scene_temporal_ || scene_.samples <= 1u || output != scene_map_) {
+        if (output_scene_active_ || scene_temporal_ || live_->samples <= 1u || output != *live_map_) {
             return false;
         }
         return enter_output_scene(output);
@@ -857,7 +857,7 @@ bool RendererMtl::begin_output_scene(bool resolve_msaa_only) {
     }
     if (temporal) {
         const FrameMap upscaled_map(temporal_output_w_, temporal_output_h_);
-        if (!upscaled_map.empty() && upscaled_map.width >= scene_map_.width &&
+        if (!upscaled_map.empty() && upscaled_map.width >= live_map_->width &&
             ensure_output_set(upscaled_map, temporal_ && temporal_->writes_output()) && record_temporal_upscale(upscaled_map)) {
             swap_scene_sets();
             bind_scene();
@@ -870,10 +870,10 @@ bool RendererMtl::begin_output_scene(bool resolve_msaa_only) {
     // Nebula's screens with small text are drawn at the window's resolution whatever the HUD's. Dynamic resolution's
     // rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the output's size,
     // whatever the step (the HUD never follows it).
-    const bool rectangle = scene_map_ != frame_extent_;
+    const bool rectangle = *live_map_ != *live_extent_;
     const bool full = temporal || rectangle || render_hud_at_output(get_render_config()) || sharp_2d_requested();
-    if (!full || output.empty() || (output.width < scene_map_.width && !rectangle) ||
-        (!temporal && !rectangle && output.width == scene_map_.width)) {
+    if (!full || output.empty() || (output.width < live_map_->width && !rectangle) ||
+        (!temporal && !rectangle && output.width == live_map_->width)) {
         return false;
     }
     return enter_output_scene(output);
@@ -887,7 +887,7 @@ bool RendererMtl::enter_output_scene(const FrameMap& output) {
     if (!ensure_output_set(output, false)) {
         return false;
     }
-    const FramePassGeometry sampling = frame_pass_geometry(output.width, output.height, scene_map_);
+    const FramePassGeometry sampling = frame_pass_geometry(output.width, output.height, *live_map_);
     const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f;
     // The drawn part (dynamic resolution's rectangle) bounds every sample.
     const FrameMap part = scene_part();

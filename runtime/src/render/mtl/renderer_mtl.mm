@@ -55,8 +55,8 @@ void RendererMtl::lose_device() {
 }
 
 bool RendererMtl::initialize(int window_width, int window_height, const FrameMap& frame) {
-    scene_map_ = frame;
-    frame_extent_ = scene_extent_ = scene_rectangle_ = frame;
+    *live_map_ = frame;
+    *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;
     frame_index_ = 0;
     if (const char* const delay = std::getenv("NEBULA_TEST_RENDER_DELAY_MS"); delay != nullptr) {
@@ -80,7 +80,7 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
         }
         report_adapter();
         choose_first_start_scale();
-        if (!create_scene_targets(scene_map_, wanted_msaa_samples())) {
+        if (!create_scene_targets(*live_map_, wanted_msaa_samples())) {
             shutdown();
             return false;
         }
@@ -187,7 +187,7 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
         shutdown();
         return false;
     }
-    std::cout << "[Renderer] Metal scene target=" << scene_map_.width << 'x' << scene_map_.height << " depth=D32FS8\n";
+    std::cout << "[Renderer] Metal scene target=" << live_map_->width << 'x' << live_map_->height << " depth=D32FS8\n";
     return true;
 }
 
@@ -436,8 +436,12 @@ void RendererMtl::shutdown() {
         scene_camera_.shutdown();
         compose_.shutdown();
         motion_ = MotionTargets{};
-        scene_ = wide_scene_ = alt_scene_ = target_scene_ = SceneSet{};
+        scene_set_ = wide_scene_ = alt_scene_ = SceneSet{};
         target_slots_.clear();
+        live_ = &scene_set_;  // no slot is left to name
+        live_map_ = &scene_set_map_;
+        live_extent_ = &scene_set_extent_;
+        target_pass_active_ = false;
         for (auto& [key, picture] : pictures_) {
             mtl::release(picture.sampled);
         }
@@ -1108,7 +1112,7 @@ void RendererMtl::log_video_memory(const VideoMemoryOutside& outside) {
         return allocation_bytes(set.color.get()) + allocation_bytes(set.depth.get()) + allocation_bytes(set.ms_color.get()) +
                allocation_bytes(set.ms_depth.get());
     };
-    std::uint64_t scene = set_bytes(scene_) + set_bytes(alt_scene_) + set_bytes(target_scene_) +
+    std::uint64_t scene = set_bytes(scene_set_) + set_bytes(alt_scene_) +
                           allocation_bytes(wide_scene_.color.get()) + allocation_bytes(wide_scene_.ms_color.get());
     for (const gpu::TextureRef* texture : {&motion_.motion, &motion_.reactive, &motion_.layer_color, &motion_.layer_trans,
                                            &capture_target_}) {

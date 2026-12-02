@@ -286,8 +286,8 @@ public:
     void note_scene_draw(std::uint32_t state) {
         scene_drawn_ = true;
         constexpr std::uint32_t depth_write = (1u << 10u) | (1u << 14u);
-        if ((state & depth_write) == depth_write && scene_.samples > 1u) {
-            scene_.depth_dirty = true;
+        if ((state & depth_write) == depth_write && live_->samples > 1u) {
+            live_->depth_dirty = true;
         }
     }
     // A buffer of `bytes` zeros, for streams a mesh lacks.
@@ -376,10 +376,10 @@ public:
     void set_debug_capture_paths(std::string backbuffer_ppm_path);
 
     [[nodiscard]] gpu::Device* device() const noexcept { return vk::Context::get().device(); }
-    [[nodiscard]] const FrameMap& frame_map() const noexcept { return scene_map_; }
+    [[nodiscard]] const FrameMap& frame_map() const noexcept { return *live_map_; }
     // The bound scene target's allocated size: the render size while dynamic resolution draws the scene in a part of it
     // (frame_map, the step's rectangle), else frame_map itself. Pictures for the game and target passes take this size.
-    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return frame_extent_; }
+    [[nodiscard]] const FrameMap& frame_extent() const noexcept { return *live_extent_; }
     // The 3D scene's pass opens (its clear, or walk_scene_begin): dynamic resolution decides this picture's rectangle
     // (once a frame) and the main scene target is drawn in it from here to the end of the frame.
     void begin_scene_rectangle();
@@ -387,7 +387,7 @@ public:
     [[nodiscard]] const FrameMap& scene_rectangle() const noexcept { return scene_rectangle_; }
     // log2 of the scene target's samples per pixel (MSAA; the output scene target has one): the pipelines' sample count.
     [[nodiscard]] std::uint8_t scene_samples_log2() const noexcept {
-        return static_cast<std::uint8_t>(std::countr_zero(scene_.samples));
+        return static_cast<std::uint8_t>(std::countr_zero(live_->samples));
     }
     // The scene target passes by samples (log2), wide (float) or not; null where the device has none.
     [[nodiscard]] std::array<VkRenderPass, 4> scene_passes(bool wide) const noexcept {
@@ -399,7 +399,7 @@ public:
     }
     // The pipelines' scene target variant (render_state_key.h RenderStateKey::samples_log2): no HDR scene scene target here.
     [[nodiscard]] std::uint8_t scene_variant() const noexcept {
-        return static_cast<std::uint8_t>(scene_samples_log2() | (scene_.wide ? kSceneVariantHdr : 0u) |
+        return static_cast<std::uint8_t>(scene_samples_log2() | (live_->wide ? kSceneVariantHdr : 0u) |
                                          (target_pass_active_ ? kSceneVariantTarget : 0u));
     }
     [[nodiscard]] void* pipeline_root() noexcept { return &draw_layout_; }
@@ -809,10 +809,10 @@ private:
     std::uint32_t persistent_overflow_sets_ = 0;  // sets of the last overflow pool made (the next has twice as many)
 
     // The scene target.
-    FrameMap scene_map_{};  // the bound scene target's map (E-08): the part of it drawn in
-    FrameMap frame_extent_{};  // the bound scene target's allocated size (frame_extent)
+    FrameMap scene_set_map_{};  // the bound scene target's map (E-08): the part of it drawn in
+    FrameMap scene_set_extent_{};  // the bound scene target's allocated size (frame_extent)
     FrameMap scene_extent_{};  // the size the main scene targets are made at (the render size)
-    // Dynamic resolution (dynamic_resolution.h): its rectangle is the main scene's scene_map_ from begin_scene_rectangle
+    // Dynamic resolution (dynamic_resolution.h): its rectangle is the main scene's *live_map_ from begin_scene_rectangle
     // to the frame's end.
     DynamicResolution dynamic_resolution_;
     FrameMap scene_rectangle_{};
@@ -823,7 +823,7 @@ private:
     [[nodiscard]] unsigned dynamic_resolution_floor() const;
     // The bound target's drawn part, within its images (the viewport, scissor and render area of its passes).
     [[nodiscard]] VkExtent2D scene_part() const noexcept {
-        return {std::min(scene_map_.width, scene_.color->width), std::min(scene_map_.height, scene_.color->height)};
+        return {std::min(live_map_->width, live_->color->width), std::min(live_map_->height, live_->color->height)};
     }
     // A depth picture for the game at the extent's size holding the whole frame (dynamic resolution's rectangle
     // resampled, point sampled), for a frame pass over the frame; its colour is draw_frame_pass's.
@@ -853,10 +853,15 @@ private:
         bool wide = false;  // the wide scene's colour (kSceneVariantHdr), over the scene target's own depth
         bool wide_read = false;  // its colour is in the sampling layout, since the last camera
     };
-    SceneSet scene_;
+    SceneSet scene_set_;  // the scene's own set
+    // The set the open pass draws into, its map (the part drawn) and its allocated size: the scene's, or a target pass's
+    // slot's (begin_target_pass). A pass names its attachments: no set trades places with another for it.
+    SceneSet* live_ = &scene_set_;
+    FrameMap* live_map_ = &scene_set_map_;
+    FrameMap* live_extent_ = &scene_set_extent_;
     // The wide scene's colour targets (begin_wide_scene).
     SceneSet wide_scene_;
-    // The wide set is the live scene target (begin_wide_scene to end_wide_scene; scene_.wide is the live set's format).
+    // The wide set is the live scene target (begin_wide_scene to end_wide_scene; live_->wide is the live set's format).
     bool wide_live_ = false;
     // HDR output: the scene target, the output set and the frame shown are RGBA16F (SceneSet::wide), and the post chain's
     // pictures too (PostProcessorVk::set_wide), so the scene's light past white reaches the last write, which fits it
@@ -875,16 +880,17 @@ private:
     VkDescriptorSet turn_source_ = VK_NULL_HANDLE;
     const vk::Texture* turn_source_image_ = nullptr;
     std::uint64_t turn_source_frame_ = ~std::uint64_t{0};
-    // The output scene target (begin_output_scene) and its size; they trade places with scene_ and scene_target_scale_ while it is active.
+    // The output scene target (begin_output_scene) and its size; they trade places with *live_ and scene_target_scale_ while it is active.
     SceneSet alt_scene_;
     FrameMap alt_scene_map_{};
-    FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with frame_extent_
+    FrameMap alt_scene_extent_{};  // its allocated size (alt_scene_map_: the part drawn), traded with *live_extent_
     // The open target pass's set (begin_target_pass) while the scene target holds it, and each key's set between passes
     // ( its colour shared with its picture), dropped at a load once unused (TargetSweep, idle_clock.h). A picture is sampled
     // through its own view slot (TextureStore::allocate_view) reading the pass's channels.
     struct TargetSlot {
         SceneSet set;
         FrameMap map{};
+        FrameMap extent{};  // its allocated size: the map's
         std::uint64_t used = 0;
         std::uint32_t width = 0, height = 0;  // frame units
     };
@@ -913,9 +919,6 @@ private:
     // From begin_frame, once a frame: the slots target_sweep_ lets go give their targets back (`swept`: its due() said so).
     void sweep_target_slots(bool swept);
     std::uint64_t target_key_ = 0;
-    SceneSet target_scene_;
-    FrameMap target_scene_map_{};
-    FrameMap target_scene_extent_{};  // traded with frame_extent_ as target_scene_map_ with scene_map_
     bool target_pass_active_ = false;
     bool output_scene_active_ = false;
     // The scene target's colour, which the output scene's first draw sampled, waits in the sampling layout until
@@ -924,7 +927,9 @@ private:
     [[nodiscard]] FrameMap output_frame_for_window() const;
     bool enter_output_scene(const FrameMap& output);
     void swap_scene_sets();
-    void swap_target_set();
+    // The open pass's attachments: the slot's set, or the scene's again.
+    void name_target_attachments(TargetSlot& slot);
+    void name_scene_attachments();
     bool scene_pass_open_ = false;
     unsigned scene_pass_aux_ = 0u;
     // The temporal scene (RendererD3D12's scene_temporal_, its targets and its upscaler).

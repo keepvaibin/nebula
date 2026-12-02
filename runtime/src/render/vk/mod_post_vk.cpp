@@ -216,23 +216,23 @@ VkPipeline RendererVk::mod_post_pipeline(const ModPostProgram& program, VkFormat
 
 void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
                                  bool depth_known) {
-    if (!picture || !scene_.color || !ensure_mod_post_layout()) {
+    if (!picture || !live_->color || !ensure_mod_post_layout()) {
         return;
     }
     const GpuPassScope pass_scope{*this, GpuPass::FramePass};
     end_scene_pass("mod_post");
-    const unsigned samples = std::max(scene_.samples, 1u);
-    const VkFormat format = scene_.color->format;
+    const unsigned samples = std::max(live_->samples, 1u);
+    const VkFormat format = live_->color->format;
     const VkRenderPass pass = mod_post_pass(format, samples);
-    if (pass == VK_NULL_HANDLE || (samples > 1u && !scene_.ms_color)) {
+    if (pass == VK_NULL_HANDLE || (samples > 1u && !live_->ms_color)) {
         return;
     }
     const VkPipeline pipeline = mod_post_pipeline(program, format, samples, pass);
     if (pipeline == VK_NULL_HANDLE) {
         return;
     }
-    const std::uint32_t width = scene_map_.width;
-    const std::uint32_t height = scene_map_.height;
+    const std::uint32_t width = live_map_->width;
+    const std::uint32_t height = live_map_->height;
     constants.size[0] = static_cast<float>(width);
     constants.size[1] = static_cast<float>(height);
     constants.inv_size[0] = 1.0f / static_cast<float>(width);
@@ -244,10 +244,10 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     const vk::Texture* depth = nullptr;
     if (depth_known && (program.reads & kModPostReadsDepth) != 0u && !target_pass_active_) {
         if (!output_scene_active_) {
-            if (scene_.depth && scene_.samples > 1u && scene_.depth_dirty) {
+            if (live_->depth && live_->samples > 1u && live_->depth_dirty) {
                 resolve_scene_depth(commands_);
             }
-            depth = scene_.depth.get();
+            depth = live_->depth.get();
         } else if (alt_scene_.depth) {
             // The scene ended with its samples' depth unresolved (begin_output_scene carries its colour only): that
             // set in place for its resolve, then the output scene target back.
@@ -263,8 +263,8 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     }
     // The scene's part of its targets (dynamic resolution's rectangle of the main set: bound, or held by the output
     // scene's swap), as a share of their size.
-    const FrameMap& scene_part = output_scene_active_ ? alt_scene_map_ : scene_map_;
-    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_extent_ : frame_extent_;
+    const FrameMap& scene_part = output_scene_active_ ? alt_scene_map_ : *live_map_;
+    const FrameMap& scene_whole = output_scene_active_ ? alt_scene_extent_ : *live_extent_;
     if (scene_whole.width != 0u && scene_whole.height != 0u) {
         constants.scene_share[0] = static_cast<float>(scene_part.width) / static_cast<float>(scene_whole.width);
         constants.scene_share[1] = static_cast<float>(scene_part.height) / static_cast<float>(scene_whole.height);
@@ -318,14 +318,14 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     vkUpdateDescriptorSets(device, 1u, &write, 0u, nullptr);
 
     // The framebuffer over this target, gone after the frames in flight (the scene's colour changes with every post).
-    const VkImageView views[2] = {samples > 1u ? scene_.ms_color->target_view : scene_.color->target_view,
-                                  scene_.color->target_view};
+    const VkImageView views[2] = {samples > 1u ? live_->ms_color->target_view : live_->color->target_view,
+                                  live_->color->target_view};
     VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fb.renderPass = pass;
     fb.attachmentCount = samples > 1u ? 2u : 1u;
     fb.pAttachments = views;
-    fb.width = scene_.color->width;
-    fb.height = scene_.color->height;
+    fb.width = live_->color->width;
+    fb.height = live_->color->height;
     fb.layers = 1u;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     if (vkCreateFramebuffer(device, &fb, nullptr, &framebuffer) == VK_SUCCESS) {
@@ -365,19 +365,19 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
 }
 
 void RendererVk::record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point) {
-    if (call.fn == nullptr || !scene_.color) {
+    if (call.fn == nullptr || !live_->color) {
         return;
     }
     const GpuPassScope pass_scope{*this, GpuPass::FramePass};
     end_scene_pass("native_call");
-    const bool msaa = scene_.samples > 1u && scene_.ms_color;
-    const vk::Texture& target = msaa ? *scene_.ms_color : *scene_.color;
-    const vk::Texture* depth = scene_point ? (msaa ? scene_.ms_depth.get() : scene_.depth.get()) : nullptr;
+    const bool msaa = live_->samples > 1u && live_->ms_color;
+    const vk::Texture& target = msaa ? *live_->ms_color : *live_->color;
+    const vk::Texture* depth = scene_point ? (msaa ? live_->ms_depth.get() : live_->depth.get()) : nullptr;
     vk::Context& context = vk::Context::get();
     frame.backend = LUMA_DRAW_NATIVE_VULKAN;
-    frame.width = scene_map_.width;
-    frame.height = scene_map_.height;
-    frame.samples = std::max(scene_.samples, 1u);
+    frame.width = live_map_->width;
+    frame.height = live_map_->height;
+    frame.samples = std::max(live_->samples, 1u);
     frame.vulkan.instance = context.instance();
     frame.vulkan.physical_device = context.physical_device();
     frame.vulkan.device = context.device();
@@ -406,7 +406,7 @@ void RendererVk::record_native_call(const NebulaCall& call, LumaDrawNativeFrame&
     if (msaa) {
         // What the function drew into the samples reaches the scene's colour at the end of the scene's pass (its
         // resolve): the pass opens now, so a picture taken next ends it.
-        scene_.depth_dirty = scene_.depth_dirty || depth != nullptr;
+        live_->depth_dirty = live_->depth_dirty || depth != nullptr;
         begin_scene_pass(nullptr, "native_call");
     }
     bind_scene();

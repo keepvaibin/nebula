@@ -74,8 +74,8 @@ void RendererD3D11::allocation_failed(const char* what) const {
 }
 
 bool RendererD3D11::initialize(int window_width, int window_height, const FrameMap& frame) {
-    scene_map_ = frame;
-    frame_extent_ = scene_extent_ = scene_rectangle_ = frame;
+    *live_map_ = frame;
+    *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;
     frame_index_ = 0;
     if (window_ != nullptr) {
@@ -95,7 +95,7 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
         }
         report_adapter();
         memory_.attach(d3d11::Context::get().adapter());
-        if (!create_scene_targets(scene_map_, wanted_msaa_samples())) {
+        if (!create_scene_targets(*live_map_, wanted_msaa_samples())) {
             shutdown();
             return false;
         }
@@ -159,7 +159,7 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
         shutdown();
         return false;
     }
-    std::cout << "[Renderer] Direct3D 11 scene target=" << scene_map_.width << 'x' << scene_map_.height << " depth=D32FS8\n";
+    std::cout << "[Renderer] Direct3D 11 scene target=" << live_map_->width << 'x' << live_map_->height << " depth=D32FS8\n";
     return true;
 }
 
@@ -396,8 +396,12 @@ void RendererD3D11::shutdown() {
         ao_.shutdown();
         scene_camera_.shutdown();
         compose_cs_.Reset();
-        scene_ = wide_scene_ = alt_scene_ = target_scene_ = SceneSet{};
+        scene_set_ = wide_scene_ = alt_scene_ = SceneSet{};
         target_slots_.clear();
+        live_ = &scene_set_;  // no slot is left to name
+        live_map_ = &scene_set_map_;
+        live_extent_ = &scene_set_extent_;
+        target_pass_active_ = false;
         pictures_.clear();
         frame_pass_targets_.clear();
         captures_.clear();
@@ -920,7 +924,7 @@ void RendererD3D11::log_video_memory(const VideoMemoryOutside& outside) {
         return allocation_bytes(set.color.get()) + allocation_bytes(set.depth.get()) + allocation_bytes(set.ms_color.get()) +
                allocation_bytes(set.ms_depth.get());
     };
-    const std::uint64_t scene = set_bytes(scene_) + set_bytes(alt_scene_) + set_bytes(target_scene_) +
+    const std::uint64_t scene = set_bytes(scene_set_) + set_bytes(alt_scene_) +
                                 allocation_bytes(wide_scene_.color.get()) + allocation_bytes(wide_scene_.ms_color.get());
     std::uint64_t slots = 0u;
     for (const auto& entry : target_slots_) {
@@ -1033,7 +1037,7 @@ void RendererD3D11::flush_draws() {
     d3d11::Context& device = d3d11::Context::get();
     device.upload_written();
     // The draws go to the scene target: a multisampled one's resolve is stale from here.
-    scene_.color_dirty |= scene_.samples > 1u;
+    live_->color_dirty |= live_->samples > 1u;
     ID3D11DeviceContext1* const ctx = context();
     const auto bind_root = [this, ctx](UINT first) {
         ID3D11Buffer* const root = root_buffer_.Get();
