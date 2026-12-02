@@ -301,7 +301,44 @@ fn check_code(file: &str, code: &str) -> Result<()> {
     if !has_post {
         return Err(refuse("Cook.Post.NoPost", &[("file", file.to_string())]));
     }
-    Ok(())
+    super::shader_loops::check(file, code)
+}
+
+/// A post program's text as the game gives it while running (render/mod_post.cpp, through luma_post_check): the cook's
+/// whole check of the mod's code, so that path skips none of it (M-162). The cook's own prelude (`text`) is taken off
+/// first, and only in its exact form: a parameter's `#define` is the host's, not the mod's.
+pub fn check_text(file: &str, text: &str) -> Result<()> {
+    let code = without_prelude(text);
+    if code.len() > MOST_BYTES {
+        return Err(refuse("Cook.Post.TooLarge", &[("file", file.to_string()), ("value", code.len().to_string()), ("max", MOST_BYTES.to_string())]));
+    }
+    check_code(file, code)
+}
+
+/// `text` without what `text()` put before the mod's code: its lines `#define <name> (post_params[<row>].<columns>)`
+/// and then `#line 1`; the whole text when it does not start so.
+fn without_prelude(text: &str) -> &str {
+    let is_param = |line: &str| -> bool {
+        let Some(rest) = line.strip_prefix("#define ") else { return false };
+        let Some((name, value)) = rest.split_once(' ') else { return false };
+        let named = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let Some(place) = value.strip_prefix("(post_params[").and_then(|v| v.strip_suffix(')')) else { return false };
+        let Some((row, columns)) = place.split_once("].") else { return false };
+        named && matches!(row, "0" | "1" | "2" | "3") && ["x", "y", "z", "w", "xy", "yz", "zw", "xyz", "yzw", "xyzw"].contains(&columns)
+    };
+    let mut rest = text;
+    let mut any = false;
+    while let Some((line, after)) = rest.split_once('\n') {
+        if !is_param(line) {
+            break;
+        }
+        rest = after;
+        any = true;
+    }
+    match rest.strip_prefix("#line 1\n") {
+        Some(code) if any => code,
+        _ => text,
+    }
 }
 
 #[cfg(test)]
@@ -343,6 +380,26 @@ mod tests {
         let text = std::str::from_utf8(&file[24 + 3 * PARAM_BYTES..]).unwrap();
         assert_eq!(text.len() as u32, u32_at(&file, 20));
         assert!(text.starts_with("#define strength (post_params[0].x)\n#define tint (post_params[1].xyzw)\n#define offset (post_params[0].yzw)\n#line 1\nfloat4 post("));
+    }
+
+    /// The text the game sends at run time (the cooked file's) meets the same check as the mod's file: its parameters'
+    /// prelude is the host's and passes, a loop using them passes, and the mod's own directives are still refused.
+    #[test]
+    fn the_cooked_text_passes_the_runtime_check() {
+        let json = br#"{"params": [{"name": "strength", "type": "float", "default": 0.5}, {"name": "tint", "type": "float4", "default": [1, 1, 1, 1]}]}"#;
+        let code: &[u8] = b"float4 post(PostIn i)\n{\n    float4 s = 0;\n    for (int k = 0; k < 8; k++) s += scene(i.uv + k * strength) * tint;\n    return s;\n}\n";
+        let file = cook("assets/post/Blur.json", json, "assets/post/Blur.hlsl", Some(code)).unwrap();
+        let text = std::str::from_utf8(&file[24 + 2 * PARAM_BYTES..]).unwrap();
+        assert!(text.starts_with("#define strength"), "{text}");
+        check_text("post", text).unwrap();
+        // Only the exact prelude comes off: another define before the #line, or a #line of the mod's, is checked.
+        let mine = "#define strength (post_params[0].x)\n#define LOOP while (true)\n#line 1\nfloat4 post(PostIn i) { return 0; }\n";
+        assert_eq!(why(check_text("post", mine).unwrap_err()), "Cook.Post.Forbidden");
+        let moved = "#define strength (post_params[9].x)\n#line 1\nfloat4 post(PostIn i) { return 0; }\n";
+        assert_eq!(why(check_text("post", moved).unwrap_err()), "Cook.Post.Forbidden");
+        assert_eq!(why(check_text("post", "#line 1\nfloat4 post(PostIn i) { return 0; }\n").unwrap_err()), "Cook.Post.Forbidden");
+        let looping = "#define strength (post_params[0].x)\n#line 1\nfloat4 post(PostIn i) { while (strength > 0) {} return 0; }\n";
+        assert_eq!(why(check_text("post", looping).unwrap_err()), "Cook.Shader.Loop");
     }
 
     #[test]

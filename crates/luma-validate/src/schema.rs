@@ -18,9 +18,10 @@
 //! Any other keyword, a value of the wrong form, a `$ref` to no definition, or `$ref`/`oneOf`/`anyOf` that lead back to
 //! themselves without reading into the value make the schema one the validator does not read (L700 on the library).
 
+use crate::budget::Over;
 use crate::json::{Kind, Pos, Value};
 use crate::Arg;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 const NOTES: [&str; 6] = ["$schema", "$id", "$comment", "title", "description", "default"];
 const TYPES: [&str; 7] = ["object", "array", "string", "number", "integer", "boolean", "null"];
@@ -139,20 +140,42 @@ impl Schema {
         Ok(Schema { nodes: r.nodes, top })
     }
 
-    /// Every fault of `value` against the schema, in the order met.
-    pub fn check(&self, value: &Value) -> Vec<Problem> {
+    /// Every fault of `value` against the schema, in the order met; Over when checking it would pass this thread's
+    /// budget (budget.rs). Whether a value passes a `oneOf` or `anyOf` branch is worked out once (M-160): a branch
+    /// that reaches its own node again through `items` or `properties` costs once a value, not once a path.
+    pub fn check(&self, value: &Value) -> Result<Vec<Problem>, Over> {
         let mut out = Vec::new();
-        self.at(self.top, value, "", &mut out);
-        out
+        let mut walk = Walk::default();
+        self.at(self.top, value, "", &mut out, &mut walk);
+        match walk.over {
+            Some(o) => Err(o),
+            None => Ok(out),
+        }
     }
 
-    fn passes(&self, node: usize, value: &Value, ptr: &str) -> bool {
+    fn passes(&self, node: usize, value: &Value, ptr: &str, walk: &mut Walk) -> bool {
+        // The value's place in its tree names it while the check runs: the tree is not changed under it.
+        let key = (node, value as *const Value as usize);
+        if let Some(&known) = walk.passes.get(&key) {
+            return known;
+        }
         let mut out = Vec::new();
-        self.at(node, value, ptr, &mut out);
-        out.is_empty()
+        self.at(node, value, ptr, &mut out, walk);
+        let passed = out.is_empty();
+        if walk.over.is_none() {
+            walk.passes.insert(key, passed);
+        }
+        passed
     }
 
-    fn at(&self, index: usize, value: &Value, ptr: &str, out: &mut Vec<Problem>) {
+    fn at(&self, index: usize, value: &Value, ptr: &str, out: &mut Vec<Problem>, walk: &mut Walk) {
+        if walk.over.is_some() {
+            return;
+        }
+        if let Err(o) = crate::budget::steps(1) {
+            walk.over = Some(o);
+            return;
+        }
         let node = &self.nodes[index];
         let shown_ptr = if ptr.is_empty() { "/".to_string() } else { ptr.to_string() };
         let say = |out: &mut Vec<Problem>, phrase: &'static str, mut args: Vec<(&'static str, Arg)>| {
@@ -195,10 +218,10 @@ impl Schema {
                     let child = format!("{ptr}/{}", esc(&m.key));
                     if let Some(names) = node.property_names {
                         let as_value = Value { kind: Kind::String(m.key.clone()), pos: m.key_pos };
-                        self.at(names, &as_value, &child, out);
+                        self.at(names, &as_value, &child, out, walk);
                     }
                     match node.properties.iter().find(|(k, _)| *k == m.key) {
-                        Some((_, schema)) => self.at(*schema, &m.value, &child, out),
+                        Some((_, schema)) => self.at(*schema, &m.value, &child, out, walk),
                         None => match node.extra {
                             Extra::Any => {}
                             Extra::No => out.push(Problem {
@@ -207,7 +230,7 @@ impl Schema {
                                 phrase: "Kit.NotAllowed",
                                 args: vec![("key", Arg::Text(shown_ptr.clone())), ("name", Arg::Text(m.key.clone()))],
                             }),
-                            Extra::Each(schema) => self.at(schema, &m.value, &child, out),
+                            Extra::Each(schema) => self.at(schema, &m.value, &child, out, walk),
                         },
                     }
                 }
@@ -230,7 +253,7 @@ impl Schema {
                 }
                 if let Some(schema) = node.items {
                     for (i, item) in items.iter().enumerate() {
-                        self.at(schema, item, &format!("{ptr}/{i}"), out);
+                        self.at(schema, item, &format!("{ptr}/{i}"), out, walk);
                     }
                 }
             }
@@ -273,10 +296,10 @@ impl Schema {
             _ => {}
         }
         if let Some(target) = node.reference {
-            self.at(target, value, ptr, out);
+            self.at(target, value, ptr, out, walk);
         }
         if !node.one_of.is_empty() {
-            let matched = node.one_of.iter().filter(|b| self.passes(**b, value, ptr)).count();
+            let matched = node.one_of.iter().filter(|b| self.passes(**b, value, ptr, walk)).count();
             if matched != 1 {
                 out.push(Problem {
                     pointer: ptr.to_string(),
@@ -286,7 +309,7 @@ impl Schema {
                 });
             }
         }
-        if !node.any_of.is_empty() && !node.any_of.iter().any(|b| self.passes(*b, value, ptr)) {
+        if !node.any_of.is_empty() && !node.any_of.iter().any(|b| self.passes(*b, value, ptr, walk)) {
             out.push(Problem {
                 pointer: ptr.to_string(),
                 pos: value.pos,
@@ -295,6 +318,13 @@ impl Schema {
             });
         }
     }
+}
+
+/// One check's memory: which branches each value passes, and the overrun that stopped it.
+#[derive(Default)]
+struct Walk {
+    passes: HashMap<(usize, usize), bool>,
+    over: Option<Over>,
 }
 
 fn is_type(value: &Value, name: &str) -> bool {
@@ -713,7 +743,22 @@ mod tests {
     }
 
     fn problems(s: &Schema, data: &str) -> Vec<(&'static str, String)> {
-        s.check(&crate::json::parse(data.as_bytes()).unwrap()).into_iter().map(|p| (p.phrase, p.pointer)).collect()
+        s.check(&crate::json::parse(data.as_bytes()).unwrap()).unwrap().into_iter().map(|p| (p.phrase, p.pointer)).collect()
+    }
+
+    /// M-160's smallest input: each level's two branches reach the node again through `items`. Checked once a value,
+    /// it ends in a few hundred steps; a schema whose checks would still pass the budget is Over, never a hang.
+    #[test]
+    fn branches_that_reach_their_node_again_cost_once_a_value() {
+        let s = schema(r##"{"$defs":{"x":{"oneOf":[{"items":{"$ref":"#/$defs/x"}},{"items":{"$ref":"#/$defs/x"}}]}},"$ref":"#/$defs/x"}"##).unwrap();
+        let data = format!("{}{}", "[".repeat(62), "]".repeat(62));
+        // Within 2000 steps (2^62 without the memory): the innermost list passes both branches, so every list above
+        // passes neither, and the top's oneOf is the one fault.
+        let _scope = crate::budget::scope(crate::budget::Limits { steps: 2000, ..crate::budget::MOD_FILE });
+        assert_eq!(problems(&s, &data), vec![("Kit.OneOf", String::new())]);
+        let _small = crate::budget::scope(crate::budget::Limits { steps: 100, ..crate::budget::MOD_FILE });
+        let over = s.check(&crate::json::parse(data.as_bytes()).unwrap()).unwrap_err();
+        assert_eq!(over, Over { resource: crate::budget::Resource::Steps, limit: 100 });
     }
 
     #[test]

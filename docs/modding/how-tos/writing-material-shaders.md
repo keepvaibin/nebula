@@ -93,6 +93,8 @@ Colors are 0 to 1, in the same color space as the game's colors. The glTF base c
 
 A shader is one function and its helpers. It can't bind anything of its own, so these words are refused, with the line they are on: `register`, `cbuffer`, `tbuffer`, `ConstantBuffer`, texture, sampler and buffer types, `groupshared`, `globallycoherent`, `#include`, `#pragma`, `#line` and `[[`. A shader file is at most 64 KB.
 
+Loops are counted before the shader is compiled, because the GPU runs it for every pixel and a loop that never ends stops the game. A loop is a `for` that counts its own counter from a whole number written in it to another, by a written step: `for (int i = 0; i < 16; i++)`, or with `<=`, `>`, `>=`, `--`, `+= 2`, `-= 2`. Nothing else in the loop may change the counter, and it is never given alone as an `out` or `inout` argument. `while` and `do` are refused, and so is a loop in a `#define` or a `#define`d name in a loop. A loop turns at most 256 times, and all the loops of a program together, counting the loops around each one and the functions it calls, at most 1024 times a pixel.
+
 ## Using the shader on a material
 
 In your 3D tool, set the material's custom properties (glTF `extras`). Name the shader by its path in `assets/`, without the ending. Give values for its params, and a texture of the glTF file for each of its textures:
@@ -147,6 +149,8 @@ A param is kept in one of the material's seven places, fewer if the material's o
 | The shader was not compiled for RENDERER: no compiler was found | A note: the check found no compiler for that renderer. Install Nebula with Nebula Setup, which brings both. |
 | A word the shader may not use | Remove it. Read values through `params` and textures through `textures`. |
 | The shader has no surface() | Define `void surface(in SurfaceIn i, inout Surface s)`. |
+| A loop must be a for that counts its own counter | Write the loop as a `for` with written numbers, as above. A count read from a param can't bound a loop: loop to the most and skip the turns past it with `if`. |
+| The loop turns too many times | Take fewer samples, or larger steps. |
 | The material and the shader disagree | A param or texture of the material isn't in the shader's description, or one the shader needs is missing. |
 | More parameters than fit | Use fewer params, or pack several values into one `float4`. |
 

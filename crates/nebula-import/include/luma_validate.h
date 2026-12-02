@@ -113,7 +113,8 @@ LumaReport* luma_validate(const LumaValidateInput* input);
    form, cut short, changed), luma_report_invalid saying why. Never null; give it back to luma_report_free. */
 LumaReport* luma_report_read_kept(const uint8_t* kept, uint64_t kept_size);
 /* 0: every rule ran; 1: a start's check; 2: read by luma_report_read_kept; -1: the input was not valid
-   (luma_report_invalid says why, in English). */
+   (luma_report_invalid says why, in English); -2: the check could not finish (a fault of its own, or the game's
+   self-description did not read): its one finding, an L807 Error, refuses the mod; nothing is kept. */
 int32_t luma_report_state(const LumaReport* report);
 const char* luma_report_invalid(const LumaReport* report);
 uint32_t luma_report_count(const LumaReport* report);
@@ -129,6 +130,11 @@ const char* luma_report_not_checked_at(const LumaReport* report, uint32_t index,
 const uint8_t* luma_report_kept(const LumaReport* report, uint64_t* size);
 /* The mod's id and version from its luma.json; null when not given well formed. */
 const char* luma_report_id(const LumaReport* report);
+
+/* A post program's text (draw.post_register) checked as the cook checks a screen pass's HLSL: the words it may not
+   write, #include and the other directives, the loops' turns. 0: it passes; 1: refused, the reason (English) in `why`,
+   cut to `capacity` bytes with its NUL. */
+int32_t luma_post_check(const uint8_t* text, uint64_t size, char* why, uint32_t capacity);
 const char* luma_report_version(const LumaReport* report);
 /* The service number `index` (0 first) that the mod's entry library for `platform` imports without LUMA_OPTIONAL, in
    import order, each once: its name; null past the last. The same after a start's check that took the kept report. A

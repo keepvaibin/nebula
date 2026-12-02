@@ -38,7 +38,8 @@ const Validator* validator() {
     looked = true;
 #if defined(__APPLE__)
     found = {&luma_validate, &luma_report_state, &luma_report_invalid, &luma_report_count, &luma_report_at,
-             &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start};
+             &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
+             &luma_post_check};
 #else
 #if defined(_WIN32)
     void* const library =
@@ -64,6 +65,7 @@ const Validator* validator() {
     found.read_kept = reinterpret_cast<decltype(found.read_kept)>(symbol("luma_report_read_kept"));
     found.id = reinterpret_cast<decltype(found.id)>(symbol("luma_report_id"));
     found.after_start = reinterpret_cast<decltype(found.after_start)>(symbol("luma_report_after_start"));
+    found.post_check = reinterpret_cast<decltype(found.post_check)>(symbol("luma_post_check"));
 #endif
     ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
@@ -84,6 +86,16 @@ std::string read_file(const std::filesystem::path& path) {
 }
 
 namespace {
+
+// One of the host's sentences in the played language: its S. row (spaces as _) through the game's words, else as
+// written. What an import finding of the host's says (code 0), as the validator's own findings come in the player's words.
+std::string host_sentence(const Game& game, const char* sentence) {
+    if (game.words == nullptr) return sentence;
+    std::string row = "S.";
+    for (const char* c = sentence; *c != '\0'; ++c) row += *c == ' ' ? '_' : *c;
+    std::string words = game.words(row.c_str());
+    return words.empty() ? std::string(sentence) : words;
+}
 
 // The self-description folder read as luma-validate's Names::from_rows_folder reads it (LumaLink's --names): false,
 // with why, when it holds a second types file or services catalog, or a file it names does not read.
@@ -137,7 +149,42 @@ bool read_description(const std::filesystem::path& folder, Description& out, std
     return true;
 }
 
+// A report's findings, in English and the played language.
+void read_findings(const Validator* v, const LumaReport* report, const Game& game, std::vector<Kept>& out) {
+    out.clear();
+    const std::uint32_t count = v->count(report);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        Kept k;
+        const LumaFinding* f = v->at(report, i, "UsEnglish");
+        if (f == nullptr) break;
+        k.code = f->code;
+        k.level = f->level;
+        k.line = f->line;
+        k.column = f->column;
+        k.file = f->file != nullptr ? f->file : "";
+        k.english = f->text != nullptr ? f->text : "";
+        f = v->at(report, i, game.played.c_str());
+        k.played = f != nullptr && f->text != nullptr ? f->text : k.english;
+        out.push_back(std::move(k));
+    }
+}
+
 }  // namespace
+
+bool check_post_text(std::string_view text, std::string& why) {
+    const Validator* const v = validator();
+    if (v == nullptr || v->post_check == nullptr) {
+        // Fails closed (M-144): a program no check read is never compiled.
+        why = "no check for post programs: the importer's library did not load";
+        return false;
+    }
+    char reason[512] = {};
+    if (v->post_check(reinterpret_cast<const std::uint8_t*>(text.data()), text.size(), reason,
+                      static_cast<std::uint32_t>(sizeof(reason))) == 0)
+        return true;
+    why = reason;
+    return false;
+}
 
 const Description& description() {
     static const Description found = [] {
@@ -216,52 +263,29 @@ bool validate_package(const Validator* v, std::string_view id, const std::filesy
         input.store = view->get();
         input.store_key = key.c_str();
     }
-    LumaReport* report = v->validate(&input);
-    if (v->state(report) < 0 && input.names != nullptr) {
-        // The self-description is the game's own: one the validator does not take (a file of another release) is a
-        // fault of the install, said; the mod is still checked as without it.
+    LumaReport* const report = v->validate(&input);
+    const std::int32_t state = v->state(report);
+    if (state < 0) {
+        // Fails closed (M-144, M-150, M-161): -2, the check could not finish (a fault of its own, or the game's
+        // self-description did not read), gives its one L807 Error, which refuses the mod; the mod is never checked
+        // again without the self-description. -1 (an input of the caller's) leaves `findings` empty: the caller refuses.
         const char* why = v->invalid(report);
-        std::fprintf(stderr, "[modlog] %.*s: checked without the game's self-description, which the validator refuses: %s\n",
-                     static_cast<int>(id.size()), id.data(), why != nullptr ? why : "?");
-        v->release(report);
-        input.names = nullptr;
-        input.names_size = 0;
-        input.types = nullptr;
-        input.types_size = 0;
-        input.services = nullptr;
-        input.services_size = 0;
-        input.placement = nullptr;
-        input.placement_size = 0;
-        report = v->validate(&input);
-    }
-    if (v->state(report) < 0) {
-        const char* why = v->invalid(report);
-        std::fprintf(stderr, "[modlog] %.*s: the check did not run: %s\n", static_cast<int>(id.size()), id.data(),
+        std::fprintf(stderr, "[modlog] %.*s: not checked, so it is off: %s\n", static_cast<int>(id.size()), id.data(),
                      why != nullptr ? why : "?");
+        if (findings != nullptr) {
+            if (state == -2) {
+                read_findings(v, report, game, *findings);
+            } else {
+                findings->clear();
+            }
+        }
         v->release(report);
         return false;
     }
     std::uint64_t size = 0;
     const std::uint8_t* bytes = v->kept(report, &size);
     kept_out.assign(reinterpret_cast<const char*>(bytes), bytes != nullptr ? static_cast<std::size_t>(size) : 0u);
-    if (findings != nullptr) {
-        findings->clear();
-        const std::uint32_t count = v->count(report);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            Kept k;
-            const LumaFinding* f = v->at(report, i, "UsEnglish");
-            if (f == nullptr) break;
-            k.code = f->code;
-            k.level = f->level;
-            k.line = f->line;
-            k.column = f->column;
-            k.file = f->file != nullptr ? f->file : "";
-            k.english = f->text != nullptr ? f->text : "";
-            f = v->at(report, i, game.played.c_str());
-            k.played = f != nullptr && f->text != nullptr ? f->text : k.english;
-            findings->push_back(std::move(k));
-        }
-    }
+    if (findings != nullptr) read_findings(v, report, game, *findings);
     v->release(report);
     return true;
 }
@@ -270,7 +294,12 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
                    const std::function<bool(std::string_view)>& refused_at_start) {
     ImportCheck out;
     const Validator* const v = validator();
-    if (v == nullptr) return out;
+    if (v == nullptr) {
+        // No validator, no import (M-144): the mod's code would otherwise run unchecked.
+        out.refused = true;
+        out.findings.push_back({0u, true, {}, host_sentence(game, "THE MOD CHECKER DID NOT LOAD: REINSTALL NEBULA"), 0u, 0u});
+        return out;
+    }
     // The packages placed now, each by its kept report: the last start's, else (placed since, or before any start's
     // check) one made now, alone. On as the list has it, but off when it would not start: refused at the last start, a
     // report made now with an Error, or a report naming no id (the validator takes those only off).
@@ -306,7 +335,15 @@ ImportCheck import(const std::filesystem::path& folder, const std::vector<StartP
     // One call at import (validator.md 2: no kept report of its own, every rule), last in the list, against them all.
     std::string kept;
     std::vector<Kept> findings;
-    if (!validate_package(v, "import", folder, game, installed, UINT32_MAX, {}, kept, &findings)) return out;
+    if (!validate_package(v, "import", folder, game, installed, UINT32_MAX, {}, kept, &findings)) {
+        // Not checked, not imported (M-144): the validator's L807 in the player's words, else the host's sentence.
+        out.refused = true;
+        if (findings.empty()) {
+            out.findings.push_back({0u, true, {}, host_sentence(game, "THIS MOD COULD NOT BE CHECKED, SO IT WAS NOT IMPORTED"), 0u, 0u});
+        }
+        for (const Kept& k : findings) out.findings.push_back({k.code, k.level == 0, k.file, k.played, k.line, k.column});
+        return out;
+    }
     out.ran = true;
     for (const Kept& k : findings) {
         out.findings.push_back({k.code, k.level == 0, k.file, k.played, k.line, k.column});

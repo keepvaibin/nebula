@@ -139,11 +139,12 @@ impl Document {
             .ok_or_else(|| refuse("Cook.Model.ViewPast", &[("view", index.to_string())]))
     }
 
-    /// The `byteStride` of a buffer view, or `packed` (its elements side by side) when it has none.
+    /// The `byteStride` of a buffer view, or `packed` (its elements side by side) when it has none. A stride shorter
+    /// than an element (0 among them, M-145) is not glTF's: one view's few bytes would stand for every element.
     fn stride(&self, view: u64, packed: usize) -> Option<usize> {
         match &self.root["bufferViews"][place(view)?]["byteStride"] {
             Value::Null => Some(packed),
-            s => place(s.as_u64()?),
+            s => place(s.as_u64()?).filter(|s| *s >= packed && *s > 0),
         }
     }
 
@@ -156,6 +157,8 @@ impl Document {
             return Err(refuse("Cook.Model.Accessor", &[("accessor", index.to_string()), ("count", count.to_string()), ("max", MAX_ELEMENTS.to_string())]));
         }
         let count = count as usize;
+        // Each read of an accessor is charged, however many primitives name it (M-145).
+        super::budget::bytes((count * width * std::mem::size_of::<f32>()) as u64)?;
         let past = || refuse("Cook.Model.AccessorPast", &[("accessor", index.to_string())]);
         let kind = accessor["componentType"].as_u64().or_invalid(|| format!("/accessors/{index}/componentType"))?;
         let normalized = accessor["normalized"].as_bool().unwrap_or(false);
@@ -181,7 +184,7 @@ impl Document {
             Some(view_index) => {
                 let view = self.view(place(view_index).ok_or_else(past)?)?;
                 let start = place(accessor["byteOffset"].as_u64().unwrap_or(0)).ok_or_else(past)?;
-                let stride = self.stride(view_index, size * width).ok_or_else(past)?;
+                let stride = self.stride(view_index, size * width).ok_or_else(|| invalid(format!("/bufferViews/{view_index}/byteStride")))?;
                 // The last number is in the view, before any memory is taken for them all.
                 if count > 0 {
                     element_at(view, start, count - 1, stride, (width - 1) * size, size).ok_or_else(past)?;
@@ -258,7 +261,7 @@ impl Document {
                     return Err(refuse("Cook.Model.Accessor", &[("accessor", index.to_string()), ("count", count.to_string()), ("max", MAX_ELEMENTS.to_string())]));
                 }
                 let count = count as usize;
-                let stride = self.stride(view_index, size).ok_or_else(past)?;
+                let stride = self.stride(view_index, size).ok_or_else(|| invalid(format!("/bufferViews/{view_index}/byteStride")))?;
                 if count > 0 {
                     element_at(view, start, count - 1, stride, 0, size).ok_or_else(past)?;
                 }

@@ -38,6 +38,8 @@ struct Validator {
     const char* (*id)(const LumaReport*) = nullptr;
     // A report's after-start rows (references.md 3). Optional: without it no placement is checked after the start.
     std::uint32_t (*after_start)(const LumaReport*, std::uint32_t, const char**, const char**, std::uint32_t*) = nullptr;
+    // A post program's text checked as the cook checks one. Optional: without it every runtime post program is refused.
+    std::int32_t (*post_check)(const std::uint8_t*, std::uint64_t, char*, std::uint32_t) = nullptr;
 };
 
 // Null when the importer's library is missing or lacks luma_validate (said once on stderr).
@@ -53,6 +55,9 @@ struct Game {
     std::string region;
     std::string played;
     const galaxy::assets::AssetStore* store = nullptr;
+    // A row of the game's text table in the played language, "" where it has none (modlog::row_words): the game's
+    // checks give it; the Android launcher has no game text, and its host sentences stay as written.
+    std::string (*words)(const char* row) = nullptr;
 };
 
 // What identifies a store's content for a kept report (LumaValidateInput.store_key): its version and the game it came
@@ -86,7 +91,10 @@ struct Kept {
 
 // One luma_validate call on the package in `folder`: `installed` the other packages (with `kept_in` empty: every rule,
 // alone), `position` its place among them (UINT32_MAX alone). Its kept report into `kept_out`, its findings (when
-// asked) in English and the played language. False: the validator did not run (no library, or the package unreadable).
+// asked) in English and the played language. False: the check did not finish, and the package is refused (M-144,
+// M-150, M-161): `findings` (when asked) then holds the validator's L807 Error when it could word it (a fault of its
+// own, or the game's self-description did not read; never checked again without it), else nothing (no library, or an
+// input of the caller's); the caller refuses either way.
 bool validate_package(const Validator* v, std::string_view id, const std::filesystem::path& folder, const Game& game,
                       const std::vector<LumaInstalledMod>& installed, std::uint32_t position, const std::string& kept_in,
                       std::string& kept_out, std::vector<Kept>* findings);
@@ -97,7 +105,7 @@ std::string read_file(const std::filesystem::path& path);
 // The check at import (validator.md 2: every rule) of the package staged in `folder`, last in the list, against the
 // packages placed now (`others`), each by its kept report in the mods folder's .cooked/validate (else one made now,
 // alone). A placed package counts as off when `refused_at_start(id)` (the last start refused it), when a report made
-// now has an error, or when its report names no id.
+// now has an error, or when its report names no id. A package the check cannot finish is refused (fails closed).
 ImportCheck import(const std::filesystem::path& folder, const std::vector<StartPackage>& others, const Game& game,
                    const std::function<bool(std::string_view)>& refused_at_start);
 

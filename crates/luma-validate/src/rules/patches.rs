@@ -71,16 +71,6 @@ fn fits(v: &Value, column: ColumnType) -> bool {
     }
 }
 
-/// `*` any run of characters, `?` one, as the applier's select does (it compares bytes; a selector is UTF-8).
-fn glob(pattern: &[u8], word: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => word.is_empty(),
-        Some((b'*', rest)) => (0..=word.len()).any(|skip| glob(rest, &word[skip..])),
-        Some((b'?', rest)) => !word.is_empty() && glob(rest, &word[1..]),
-        Some((c, rest)) => word.first() == Some(c) && glob(rest, &word[1..]),
-    }
-}
-
 pub(crate) fn check(ctx: &mut Ctx) {
     let names: Vec<String> = ctx
         .m
@@ -676,13 +666,18 @@ fn one(pc: &mut P, root: &Value, target: &str) {
             if tests.len() != m.members().len() {
                 continue; // L406 named it
             }
+            // A `glob` is the applier's one match (budget::glob, M-167): it compares bytes, a selector being UTF-8.
+            let over = std::cell::Cell::new(None);
             let hit = |row: &[String]| {
                 tests.iter().all(|(at, kind, value)| {
                     let cell = row.get(*at).map(String::as_str).unwrap_or("");
                     match kind.as_str() {
                         "equals" => cell == value || cell.parse::<f64>().ok().zip(value.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < 1e-4),
                         "prefix" => cell.starts_with(value.as_str()),
-                        _ => glob(value.as_bytes(), cell.as_bytes()),
+                        _ => crate::budget::glob(value.as_bytes(), cell.as_bytes()).unwrap_or_else(|o| {
+                            over.set(Some(o));
+                            false
+                        }),
                     }
                 })
             };
@@ -691,7 +686,13 @@ fn one(pc: &mut P, root: &Value, target: &str) {
                 .iter()
                 .map(|row| tb.columns.iter().map(|(name, _)| row.members().iter().find(|mm| same_column(name, &mm.key)).and_then(|mm| cell_text(&mm.value)).unwrap_or_default()).collect())
                 .collect();
-            if !game_rows.iter().chain(added_rows.iter()).any(|r| hit(r)) {
+            let found = game_rows.iter().chain(added_rows.iter()).any(|r| over.get().is_none() && hit(r));
+            if let Some(o) = over.get() {
+                // The match is refused, not run: the applier would meet the same at every start.
+                pc.at(808, m, &format!("/select/{i}/match"), vec![("what", p(o.resource.phrase())), ("max", t(o.limit.to_string()))]);
+                return;
+            }
+            if !found {
                 pc.at(407, m, &format!("/select/{i}/match"), vec![("target", t(target.to_string()))]);
             }
         }

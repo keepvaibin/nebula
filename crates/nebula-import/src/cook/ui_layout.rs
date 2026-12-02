@@ -1057,6 +1057,8 @@ pub fn read_animation(bytes: &[u8]) -> Result<UiAnimationIr> {
                     for t in 0..target_count {
                         let ta = ia + be32(block, ia + 8 + 4 * t)? as usize;
                         let key_count = be16(block, ta + 4)? as usize;
+                        // Offsets may all name one record (M-157): each target read, and its keys, is charged.
+                        super::budget::items(key_count as u64 + 1)?;
                         let keys_at = ta + be32(block, ta + 8)? as usize;
                         let keys = if is_step(&kind) {
                             UiKeys::Step(

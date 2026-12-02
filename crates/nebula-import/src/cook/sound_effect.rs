@@ -163,7 +163,10 @@ fn read_ogg(b: &[u8], file: &str) -> Result<Pcm> {
     let mut samples = Vec::new();
     loop {
         match reader.read_dec_packet_itl() {
-            Ok(Some(packet)) => samples.extend(packet.iter().map(|&v| f32::from(v) / 32768.0)),
+            Ok(Some(packet)) => {
+                super::budget::bytes((packet.len() * std::mem::size_of::<f32>()) as u64)?;
+                samples.extend(packet.iter().map(|&v| f32::from(v) / 32768.0));
+            }
             Ok(None) => break,
             // A stream that ends inside a page or packet: cut off.
             Err(_) => return Err(cut(file)),
@@ -190,12 +193,15 @@ pub fn decode(b: &[u8], file: &str) -> Result<Pcm> {
     if b.starts_with(b"fLaC") {
         return match flac::decode(b) {
             Ok(f) => {
+                super::budget::bytes((f.samples.len() * std::mem::size_of::<f32>()) as u64)?;
                 let scale = (1u64 << (f.bits - 1)) as f32;
                 Ok(Pcm { channels: f.channels, rate: f.rate, samples: f.samples.iter().map(|&v| v as f32 / scale).collect(), loop_points: f.loop_points })
             }
             Err(FlacError::Cut) => Err(cut(file)),
             Err(FlacError::Broken(at)) => Err(broken(file, at)),
             Err(FlacError::NotFlac) => Err(unreadable(file)),
+            Err(FlacError::TooLong(seconds)) => Err(refuse("Cook.Sound.TooLong", &[("seconds", format!("{seconds:.1}")), ("max", format!("{:.0}", super::sound_stream::MOST_SECONDS))])),
+            Err(FlacError::Over(o)) => Err(super::budget::over(o)),
         };
     }
     if b.starts_with(b"OggS") {

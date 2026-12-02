@@ -24,6 +24,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <set>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -82,6 +83,21 @@ bool system_clutter(const std::string& name) {
 // gigabytes and a hundred thousand files.
 constexpr std::uint64_t kImportByteLimit = std::uint64_t{256} << 30u;
 constexpr std::uint64_t kImportEntryLimit = 1000000u;
+// Free space an import leaves on the disk, for the system and the game (M-143).
+constexpr std::uint64_t kFreeReserve = std::uint64_t{1} << 30u;
+// A few megabytes of xz or deflate can stand for tens of gigabytes (M-143): past kRatioFree unpacked, an archive gives
+// at most kRatioMost bytes for each byte of it read. Packed game files and textures stay far below.
+constexpr std::uint64_t kRatioFree = std::uint64_t{64} << 20u;
+constexpr std::uint64_t kRatioMost = 200u;
+
+// What an import may write into `staging`: the disk's free space less kFreeReserve, and never past kImportByteLimit;
+// the limit alone when the disk does not say.
+std::uint64_t import_room(const fs::path& staging) {
+    std::error_code error;
+    const fs::space_info space = fs::space(staging, error);
+    if (error) return kImportByteLimit;
+    return std::min(kImportByteLimit, space.available > kFreeReserve ? space.available - kFreeReserve : 0u);
+}
 
 // An entry's path inside the staging folder; empty when it would leave it (absolute, a drive, `..`) or is clutter.
 fs::path safe_relative(std::string name) {
@@ -314,9 +330,13 @@ bool extract_archive(const fs::path& source, Writer& writer, ImportResult& resul
     }
     std::error_code error;
     writer.state.total = fs::file_size(source, error);
+    const std::uint64_t room = import_room(writer.staging);
     std::vector<char> buffer(1u << 20);
     archive_entry* entry = nullptr;
     std::uint64_t entries = 0;
+    // The files written, by their path in the archive: one the disk already holds in the fresh staging folder is a
+    // name it folds into another (a case clash) or a name given twice, which would leave the validator one of them.
+    std::set<std::string> written;
     for (;;) {
         const int next = archive_read_next_header(reader, &entry);
         if (next == ARCHIVE_EOF) break;
@@ -362,6 +382,11 @@ bool extract_archive(const fs::path& source, Writer& writer, ImportResult& resul
             continue;
         }
         fs::create_directories(target.parent_path(), error);
+        std::error_code exists_error;
+        if (!written.insert(utf8(relative)).second || fs::exists(target, exists_error)) {
+            result.message = "TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM: " + utf8(relative);
+            return false;
+        }
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         if (!out) {
             result.message = "CANNOT WRITE: " + utf8(relative.filename()) + ". IS THE DISK FULL?";
@@ -382,11 +407,16 @@ bool extract_archive(const fs::path& source, Writer& writer, ImportResult& resul
                 return false;
             }
             result.bytes += static_cast<std::uint64_t>(read);
-            if (result.bytes > kImportByteLimit) {
+            const auto packed = static_cast<std::uint64_t>(std::max<la_int64_t>(archive_filter_bytes(reader, -1), 0));
+            if (result.bytes > kImportByteLimit || (result.bytes > kRatioFree && result.bytes / kRatioMost > packed)) {
                 result.message = "THE ARCHIVE UNPACKS TO TOO MUCH DATA";
                 return false;
             }
-            writer.state.done = static_cast<std::uint64_t>(archive_filter_bytes(reader, -1));
+            if (result.bytes > room) {
+                result.message = "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD";
+                return false;
+            }
+            writer.state.done = packed;
             writer.report();
             if (writer.cancelled()) {
                 result.message = "CANCELLED";
@@ -405,6 +435,10 @@ bool copy_folder(const fs::path& source, Writer& writer, ImportResult& result) {
         if (it->is_regular_file(error)) writer.state.total += it->file_size(error);
     }
     error.clear();
+    if (writer.state.total > import_room(writer.staging)) {
+        result.message = "THERE IS NOT ENOUGH FREE SPACE FOR THIS MOD";
+        return false;
+    }
     for (auto it = fs::recursive_directory_iterator(source, fs::directory_options::skip_permission_denied, error);
          !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
         if (system_clutter(utf8(it->path().filename()))) {

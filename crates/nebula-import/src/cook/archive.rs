@@ -27,6 +27,8 @@ pub fn expand(bytes: &[u8]) -> Result<Vec<u8>> {
     if size > 256 << 20 {
         bail!("a compressed file that expands to {size} bytes");
     }
+    // Every level of archives inside archives charges the file's one budget (M-158).
+    super::budget::bytes(size as u64)?;
     let mut out = Vec::with_capacity(size);
     if be32(bytes, 0)? == YAZ0 {
         let mut src = 16usize;
@@ -183,6 +185,9 @@ fn walk(bytes: &[u8], layout: &Layout, folder: usize, prefix: &str, depth: usize
         }
         let size = be32(bytes, at + 12)? as usize;
         let start = layout.data_start + offset;
+        // Entries may share bytes: each copy is charged (M-158).
+        super::budget::items(1)?;
+        super::budget::bytes(size as u64)?;
         let mut member = bytes.get(start..start + size).with_context(|| format!("{name} lies past the archive's end"))?.to_vec();
         if flags & FLAG_COMPRESSED != 0 || is_compressed(&member) {
             member = expand(&member).with_context(|| format!("{name} cannot be expanded"))?;

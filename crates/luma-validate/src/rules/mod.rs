@@ -64,6 +64,8 @@ impl<'i, 'a> Ctx<'i, 'a> {
 }
 
 pub(crate) fn run(input: &Input, start: Option<(&Saved, &str)>) -> Report {
+    // One budget for the whole check (budget.rs): a selector or a schema that would run for hours is L808 instead.
+    let _budget = crate::budget::scope(crate::budget::MOD_FILE);
     let mut report = Report {
         findings: Vec::new(),
         not_checked: Vec::new(),

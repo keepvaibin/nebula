@@ -1140,6 +1140,24 @@ pub fn is_record(bytes: &[u8]) -> bool {
     bytes.len() >= HEADER && &bytes[..8] == MAGIC && u32::from_le_bytes(bytes[8..12].try_into().unwrap()) == VERSION
 }
 
+/// A record a mod gives (M-168): what the game reads in place lies in it. A known layout, 1 to 32 levels of a size
+/// within the cook's, and the record's size the header plus its levels, within the bytes.
+pub fn verify_record(record: &[u8]) -> Result<()> {
+    if !is_record(record) {
+        bail!("not a texture record of this version");
+    }
+    let word = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+    let (size, width, height, levels, layout) = (word(12) as usize, word(16), word(20), word(24), record[28]);
+    if layout > LAYOUT_ASTC4 || !(1..=MAX_LEVELS).contains(&levels) || !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+        bail!("a texture record of {width} by {height}, {levels} levels, layout {layout}");
+    }
+    let texels: usize = (0..levels).map(|l| record_level_bytes((width >> l).max(1), (height >> l).max(1), layout)).sum();
+    if size != HEADER + texels || size > record.len() {
+        bail!("a texture record of {size} bytes; its levels take {}, and {} are there", HEADER + texels, record.len());
+    }
+    Ok(())
+}
+
 /// The RGBA texels of a record's level 0 (tests and the cook check).
 pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if !is_record(record) {
@@ -1161,6 +1179,23 @@ pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 
 #[cfg(test)]
 mod tests {
+    /// M-166 (withdrawn, closed by this test): record_level0 multiplies a record's sides in 32 bits, and that is safe because
+    /// every record a mod gives meets verify_record first (the cook's bti path, M-168), whose sides are at most 16384: 2^28
+    /// texels. A record of 65536 by 65536, whose texels would wrap to 0 in 32 bits, is refused before any level is read.
+    #[test]
+    fn a_records_sides_are_bounded_before_any_level_is_read() {
+        let mut record = super::record_of(1, 1, 1, 0, super::LAYOUT_L8, [0, 0], &[], &[vec![[7, 7, 7, 255]]]).unwrap();
+        super::verify_record(&record).unwrap();
+        record[16..20].copy_from_slice(&65536u32.to_le_bytes());
+        record[20..24].copy_from_slice(&65536u32.to_le_bytes());
+        assert!(super::verify_record(&record).is_err());
+        let mut file = vec![0u8; 0x20];
+        file.extend_from_slice(&record);
+        let error = super::super::cook_file("ObjectData/Big.bti", file, &mut super::super::Stats::default()).unwrap_err();
+        assert!(format!("{error:#}").contains("65536 by 65536"), "{error:#}");
+        assert!(16384u64 * 16384 <= u64::from(u32::MAX));
+    }
+
     #[test]
     fn a_normal_map_is_swapped_once_at_the_cook_as_the_game_swapped_it() {
         // Two levels of RGBA8: 2 x 1 and 1 x 1. Each texel's x (alpha), y (blue), z (green) about 128.

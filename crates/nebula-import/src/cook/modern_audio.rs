@@ -94,9 +94,16 @@ fn read_ogg(bytes: &[u8]) -> Result<Audio> {
         (Some(start), None, Some(length)) => Some((start, start.saturating_add(length))),
         _ => None,
     };
+    // A stream's own limit, met while it is decoded, not after (M-159); each packet charged first.
+    let most = (super::sound_stream::MOST_SECONDS * f64::from(rate.max(1))) as usize * channels.max(1);
     let mut samples = Vec::new();
     while let Some(packet) = reader.read_dec_packet_itl().context("the Ogg file can't be read")? {
+        super::budget::bytes((packet.len() * std::mem::size_of::<i16>()) as u64)?;
         samples.extend_from_slice(&packet);
+        if samples.len() > most {
+            let seconds = samples.len() as f64 / channels.max(1) as f64 / f64::from(rate.max(1));
+            return Err(super::refuse::refuse("Cook.Sound.TooLong", &[("seconds", format!("{seconds:.1}")), ("max", format!("{:.0}", super::sound_stream::MOST_SECONDS))]));
+        }
     }
     Ok(Audio { channels, rate, samples, loop_points })
 }
@@ -286,7 +293,18 @@ fn read_nintendo_stream(bytes: &[u8]) -> Result<Audio> {
     if info.channels == 0 || info.blocks == 0 {
         bail!("a stream with no sound");
     }
+    // A header may claim any count (M-146): blocks of 0 bytes, or more than the file holds, would loop for billions of
+    // turns over nothing. The last block starts inside the file.
+    if info.blocks > 1 && info.block_size == 0 {
+        bail!("a stream whose blocks are 0 bytes");
+    }
+    let last_at = (info.blocks - 1).checked_mul(info.block_size).and_then(|n| n.checked_mul(info.channels)).and_then(|n| n.checked_add(info.data));
+    if last_at.map_or(true, |at| at >= bytes.len()) {
+        bail!("{} blocks past the file's end", info.blocks);
+    }
+    super::budget::steps(info.blocks as u64 * info.channels as u64)?;
     let frames = info.frames as usize;
+    super::budget::bytes((frames.min(bytes.len() * 2) * info.channels * std::mem::size_of::<i16>()) as u64)?;
     // A header may claim any count: no channel holds more samples than two a byte of the file (DSP ADPCM's 14 from 8).
     let mut channels: Vec<Vec<i16>> = vec![Vec::with_capacity(frames.min(bytes.len() * 2)); info.channels];
     let mut history = vec![(0i32, 0i32); info.channels];

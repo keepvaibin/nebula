@@ -255,6 +255,16 @@ impl TableIr {
         let text_at = le32(bytes, 16)? as usize;
         let text_size = le32(bytes, 20)? as usize;
         let text = bytes.get(text_at..text_at + text_size).context("a table's text past its end")?;
+        // The header's counts are the file's word (M-169): its columns and every row's cells lie in it, and the rows
+        // are charged, before any is kept.
+        if count > bytes.len().saturating_sub(HEADER) / COLUMN {
+            bail!("{count} columns past the table's end");
+        }
+        if rows.checked_mul(count).and_then(|n| n.checked_mul(4)).and_then(|n| n.checked_add(rows_at)).map_or(true, |end| end > bytes.len()) {
+            bail!("{rows} rows past the table's end");
+        }
+        super::budget::items(rows as u64)?;
+        super::budget::bytes((rows * (std::mem::size_of::<Vec<Cell>>() + count * std::mem::size_of::<Cell>())) as u64)?;
         let mut columns = Vec::with_capacity(count);
         for c in 0..count {
             let at = HEADER + COLUMN * c;
@@ -509,10 +519,14 @@ impl TableIr {
     }
 }
 
-/// A table file cooked: Some(NTBL) for a disc table, None for a file that is not one or is cooked already.
+/// A table file cooked: Some(NTBL) for a disc table, None for a file that is not one or is cooked already (a mod's,
+/// taken only when it reads whole and writes back to the same bytes, M-168).
 /// `listed`: the name says it is a table, so one that does not read as one stops the cook.
 pub fn cook(bytes: &[u8], listed: bool) -> Result<Option<Vec<u8>>> {
     if bytes.starts_with(MAGIC) {
+        if TableIr::from_ntbl(bytes)?.to_ntbl() != bytes {
+            bail!("a cooked table of another layout");
+        }
         return Ok(None);
     }
     match TableIr::from_bcsv(bytes)? {

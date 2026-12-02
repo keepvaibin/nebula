@@ -132,12 +132,7 @@ impl Ncol {
         let masks = [be32(bytes, 0x20)?, be32(bytes, 0x24)?, be32(bytes, 0x28)?];
         let shift = be32(bytes, 0x2C)?;
         let (x_shift, xy_shift) = (be32(bytes, 0x30)?, be32(bytes, 0x34)?);
-        let roots = if x_shift as i32 == -1 && xy_shift as i32 == -1 {
-            1usize
-        } else {
-            let side = |mask: u32| -> usize { (!mask).checked_shr(shift).unwrap_or(0) as usize + 1 };
-            side(masks[0]).saturating_mul(side(masks[1])).saturating_mul(side(masks[2]))
-        };
+        let roots = roots(masks, shift, x_shift, xy_shift);
         let mut disc = DiscOctree { blocks: BTreeMap::new(), lists: BTreeSet::new() };
         disc.walk(bytes, octree_at, 0, roots, 0)?;
 
@@ -259,6 +254,9 @@ impl Ncol {
         };
         let words = |at: usize, count: usize| -> Result<Vec<u32>> { (0..count).map(|i| le32(bytes, at + 4 * i)).collect() };
         let (prisms_at, prism_count, octree_at, lists_at) = (w(5)? as usize, w(6)? as usize, w(7)? as usize, w(8)? as usize);
+        if lists_at < octree_at {
+            bail!("a cooked collision model whose lists come before its octree");
+        }
         let prisms = (1..=prism_count)
             .map(|p| {
                 let at = prisms_at + 28 * p;
@@ -287,10 +285,100 @@ impl Ncol {
     }
 }
 
+/// The root blocks' words: one when both shifts are -1 (a model the game moves), else a block a cell of the masks.
+fn roots(masks: [u32; 3], shift: u32, x_shift: u32, xy_shift: u32) -> usize {
+    if x_shift as i32 == -1 && xy_shift as i32 == -1 {
+        return 1;
+    }
+    side(masks[0], shift).saturating_mul(side(masks[1], shift)).saturating_mul(side(masks[2], shift))
+}
+
+/// The cells along one axis: a coordinate the game takes has no bit of the mask (KCollision.cpp), so it is at most
+/// !mask, and its cell at most !mask >> shift.
+fn side(mask: u32, shift: u32) -> usize {
+    (!mask).checked_shr(shift).unwrap_or(0) as usize + 1
+}
+
+impl Ncol {
+    /// Everything the game reads of the model in place lies in it (M-168), as KCollisionServer::searchBlock and the
+    /// checks after it walk it: the root slot of any coordinate inside the masks, each child block and every word of it,
+    /// no deeper than the block shift goes, each list to its 0, each prism's vectors.
+    pub fn verify(&self) -> Result<()> {
+        let (vectors, normals, prisms) = (self.positions.len() as u64, self.normals.len() as u64, self.prisms.len() as u64);
+        for (i, p) in self.prisms.iter().enumerate() {
+            if u64::from(p.position) >= vectors || u64::from(p.normal) >= normals || p.edges.iter().any(|e| u64::from(*e) >= normals) {
+                bail!("prism {} names a vector the model does not have", i + 1);
+            }
+        }
+        if self.shift >= 32 {
+            bail!("a block shift of {}", self.shift);
+        }
+        let roots = roots(self.masks, self.shift, self.x_shift, self.xy_shift);
+        if roots > self.octree.len() {
+            bail!("{roots} root blocks, {} octree words", self.octree.len());
+        }
+        if !(self.x_shift as i32 == -1 && self.xy_shift as i32 == -1) {
+            // searchBlock's slot: (z << xy_shift) | (y << x_shift) | x, at most their sum.
+            if self.x_shift >= 32 || self.xy_shift >= 32 {
+                bail!("block shifts of {} and {}", self.x_shift, self.xy_shift);
+            }
+            let most = |mask: u32| side(mask, self.shift) as u64 - 1;
+            let slot = (most(self.masks[2]) << self.xy_shift) + (most(self.masks[1]) << self.x_shift) + most(self.masks[0]);
+            if slot >= roots as u64 {
+                bail!("a root slot of {slot} past {roots} root blocks");
+            }
+        }
+        // Each block once at the deepest level it is met at; each list once.
+        let mut deepest: Vec<Option<u32>> = vec![None; self.octree.len()];
+        let mut lists = vec![false; self.lists.len()];
+        let mut stack = vec![(0usize, roots, 0u32)];
+        while let Some((block, count, depth)) = stack.pop() {
+            super::budget::steps(count as u64)?;
+            for i in 0..count {
+                let word = self.octree[block + i];
+                if word & 0x8000_0000 == 0 {
+                    let child = block + word as usize;
+                    if word == 0 || child + 8 > self.octree.len() {
+                        bail!("octree word {} names a block past the octree", block + i);
+                    }
+                    // Each level down takes one off the block shift, which a coordinate is shifted by.
+                    if depth + 1 > self.shift {
+                        bail!("an octree deeper than its block shift ({})", self.shift);
+                    }
+                    if deepest[child].map_or(true, |d| d < depth + 1) {
+                        deepest[child] = Some(depth + 1);
+                        stack.push((child, 8, depth + 1));
+                    }
+                } else {
+                    let list = (word & 0x7FFF_FFFF) as usize;
+                    if list >= self.lists.len() {
+                        bail!("octree word {} names a list past the lists", block + i);
+                    }
+                    if std::mem::replace(&mut lists[list], true) {
+                        continue;
+                    }
+                    let rest = &self.lists[list + 1..];
+                    let end = rest.iter().position(|p| *p == 0).with_context(|| format!("list {list} without its end"))?;
+                    if let Some(p) = rest[..end].iter().find(|p| u64::from(**p) > prisms) {
+                        bail!("list {list} names prism {p} of {prisms}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A collision file cooked: a disc's KCL to NCOL, proved to reach the same prisms from every place (proof::walks_agree,
-/// counted in `stats`); a cooked one as it is.
+/// counted in `stats`); a cooked one (a mod's) only when it reads whole, writes back to the same bytes and everything
+/// the game reads lies in it (M-168).
 pub fn cook(bytes: &[u8], stats: &mut super::Stats) -> Result<Vec<u8>> {
     if bytes.starts_with(MAGIC) {
+        let ncol = Ncol::from_ncol(bytes)?;
+        if ncol.to_bytes() != bytes {
+            bail!("a cooked collision model of another layout");
+        }
+        ncol.verify()?;
         return Ok(bytes.to_vec());
     }
     let ncol = Ncol::from_disc(bytes)?.to_bytes();

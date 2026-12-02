@@ -77,7 +77,7 @@ void set_check_store(const galaxy::assets::AssetStore* store);
 
 // One finding of an import's check, worded in the played language.
 struct ImportFinding {
-    std::uint32_t code = 0;  // 509 is L509
+    std::uint32_t code = 0;  // 509 is L509; 0: `text` is a host sentence, in the played language (its S. row)
     bool error = false;      // an Error refuses the import; else a Note
     std::string file;        // the entry inside the mod ("" for the whole mod)
     std::string text;
@@ -85,8 +85,9 @@ struct ImportFinding {
     std::uint32_t column = 0;
 };
 
-// An import's check (validator 2 "at import"): `ran` false when the validator did not run (the importer's
-// library is missing; nothing is refused then, as at the start); `refused` when it found an Error.
+// An import's check (validator 2 "at import"): `ran` false when the check did not finish; it then refuses the mod
+// (fails closed, M-144: no library, a fault of the check's own, the game's self-description unreadable), with why;
+// `refused` when it found an Error or did not finish.
 struct ImportCheck {
     bool ran = false;
     bool refused = false;
@@ -100,6 +101,14 @@ struct ImportCheck {
 // take them). Any thread; it reads the validator's library, the kept reports and the packages it has to check alone.
 // The work is mod_check.h's, which the Android launcher's import calls too.
 ImportCheck check_import(const std::filesystem::path& folder, const std::vector<StartPackage>& others);
+
+namespace check {
+// A post program a mod's code gives while running (draw.post_register), checked as the cook checks a screen pass's
+// HLSL (nebula-import luma_post_check): false with the reason (English) in `why`, and false when the importer's
+// library did not load (M-162: the path skips none of the cook's checks). What the host installs as the renderers'
+// post check (galaxy::render::set_mod_post_checker).
+bool check_post_text(std::string_view text, std::string& why);
+}  // namespace check
 
 // After add_not_started: the start's check's findings, each a VALIDATOR entry (Error or Note as the validator's).
 void add_start_findings();
@@ -115,7 +124,8 @@ void add_start_findings();
 void add_cook_facts(const std::filesystem::path& facts_file,
                     const std::vector<std::pair<std::string, std::string>>& owners = {});
 
-// The start's check found an Error in the package `id`: it is refused (the validator's errors refuse, as at import).
+// The start's check found an Error in the package `id`, or could not check it (fails closed, M-144, M-150): it is
+// refused (the validator's errors refuse, as at import) and its code does not run.
 [[nodiscard]] bool package_refused(std::string_view id);
 
 // The Mods page's sentence for a package refused by the start's check (a host sentence: S. row in 14 languages).

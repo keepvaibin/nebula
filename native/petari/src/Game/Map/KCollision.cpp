@@ -66,6 +66,16 @@ void KCollisionServer::setData(void* pData) {
     if (pHeader->mMagic[0] != 'N' || pHeader->mMagic[1] != 'C' || pHeader->mMagic[2] != 'O' || pHeader->mMagic[3] != 'L') {
         NEBULA_PANIC("KCollisionServer: a collision file the importer did not cook");
     }
+    // Each part where the cooked layout puts it (cook/kcl.rs Ncol::to_bytes), so no offset reads past the others (M-168);
+    // the cook proves the rest of what is read in place (Ncol::verify) before a model reaches the store.
+    const u64 posAt = pHeader->mPosOffset, normAt = pHeader->mNormOffset, prismAt = pHeader->mPrismOffset;
+    const u64 octreeAt = pHeader->mOctreeOffset, listAt = pHeader->mListOffset;
+    if (posAt != sizeof(NcolHeader) || normAt != posAt + 12u * static_cast< u64 >(pHeader->mPosNum) ||
+        prismAt != normAt + 12u * static_cast< u64 >(pHeader->mNormNum) ||
+        octreeAt != prismAt + sizeof(KC_PrismData) * (static_cast< u64 >(pHeader->mPrismNum) + 1u) || listAt < octreeAt ||
+        (listAt - octreeAt) % 4u != 0u) {
+        NEBULA_PANIC("KCollisionServer: a collision file of another layout");
+    }
     u8* pBase = static_cast< u8* >(pData);
     mModel.mPos = reinterpret_cast< Vec3f* >(pBase + pHeader->mPosOffset);
     mModel.mNorms = reinterpret_cast< Vec3f* >(pBase + pHeader->mNormOffset);

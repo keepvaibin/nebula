@@ -249,7 +249,8 @@ pub fn apply_patches(plan: &PlanPatches, base: Option<&Path>, pak: &mut File, te
         if json.contains_key(&p.source) || is_layout(&p.path) {
             continue;
         }
-        match fs::read(&p.source) {
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        match super::budget::read(&p.source) {
             Ok(bytes) => {
                 let value = serde_json::from_slice(&bytes).ok();
                 if value.is_none() {

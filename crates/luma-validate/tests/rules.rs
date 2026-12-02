@@ -558,7 +558,7 @@ fn every_rule_has_a_broken_mod() {
         }
     }
     // The rules no broken mod here can reach yet, each with why (`libraries.rs` covers the code rules on libraries).
-    let elsewhere: [(u16, &str); 13] = [
+    let elsewhere: [(u16, &str); 15] = [
         (407, "table_keys.rs"),
         (503, "libraries.rs"),
         (504, "libraries.rs"),
@@ -571,6 +571,8 @@ fn every_rule_has_a_broken_mod() {
         (805, "libraries.rs"),
         (511, "libraries.rs"),
         (806, "renderer.rs"),
+        (807, "nebula-import's validate_c.rs: a_panic_refuses_the_mod, and its self-description cases"),
+        (808, "table_keys.rs: a_selector_past_the_budget_is_refused; schema.rs: branches_that_reach_their_node_again_cost_once_a_value"),
         (804, "the cook's refusals: a_cook_refusal_says_its_reason_as_its_text and nebula-import's overlay tests"),
     ];
     for code in luma_validate::CODES {

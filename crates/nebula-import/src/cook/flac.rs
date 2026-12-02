@@ -23,6 +23,10 @@ pub enum FlacError {
     Cut,
     /// Data that breaks the format, at a byte.
     Broken(usize),
+    /// Longer than a stream may be: its seconds.
+    TooLong(f64),
+    /// Past the file's budget (luma_validate::budget).
+    Over(luma_validate::budget::Over),
 }
 
 impl std::fmt::Display for FlacError {
@@ -31,6 +35,8 @@ impl std::fmt::Display for FlacError {
             FlacError::NotFlac => write!(f, "not a FLAC file"),
             FlacError::Cut => write!(f, "the FLAC file is cut off"),
             FlacError::Broken(at) => write!(f, "the FLAC file is damaged at byte {at}"),
+            FlacError::TooLong(seconds) => write!(f, "the FLAC file is {seconds:.1} seconds long"),
+            FlacError::Over(over) => write!(f, "{over:?}"),
         }
     }
 }
@@ -115,8 +121,6 @@ fn crc16(bytes: &[u8]) -> u16 {
     c
 }
 
-/// Most samples a file may hold (an effect is far shorter: this only keeps a lying header from asking for memory).
-const MOST_SAMPLES: u64 = 1 << 28;
 
 pub fn decode(b: &[u8]) -> Result<Flac, FlacError> {
     if b.get(..4) != Some(b"fLaC") {
@@ -159,16 +163,22 @@ pub fn decode(b: &[u8]) -> Result<Flac, FlacError> {
         }
     }
     let (rate, channels, bits, total) = info.ok_or(FlacError::Broken(4))?;
-    if total > MOST_SAMPLES {
-        return Err(FlacError::Broken(4));
+    // The longest a stream may be, a channel's samples (M-151): refused from STREAMINFO's count before decoding, and
+    // while decoding when it gives none; every frame's samples charged to the budget first.
+    let most = (super::sound_stream::MOST_SECONDS * f64::from(rate)) as u64;
+    let too_long = |samples: u64| FlacError::TooLong(samples as f64 / f64::from(rate));
+    if total > most {
+        return Err(too_long(total));
     }
     let mut samples: Vec<i32> = Vec::with_capacity((total as usize).saturating_mul(channels).min(1 << 24));
     let mut r = Bits { b, at: at * 8 };
     while r.byte() + 2 <= b.len() {
         let start = r.byte();
+        let before = samples.len();
         frame(&mut r, b, start, channels, bits, &mut samples)?;
-        if samples.len() as u64 > MOST_SAMPLES * channels as u64 {
-            return Err(FlacError::Broken(start));
+        luma_validate::budget::bytes(((samples.len() - before) * std::mem::size_of::<i32>()) as u64).map_err(FlacError::Over)?;
+        if (samples.len() / channels) as u64 > most {
+            return Err(too_long((samples.len() / channels) as u64));
         }
     }
     if total != 0 && (samples.len() / channels) as u64 != total {

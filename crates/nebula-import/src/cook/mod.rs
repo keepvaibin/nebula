@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod audio_data;
+pub mod budget;
 pub mod beside;
 pub mod block_forms;
 pub mod distance;
@@ -51,6 +52,7 @@ pub mod placement_args;
 pub mod clip_events;
 pub mod font_cook;
 pub mod ui_layout;
+pub mod shader_loops;
 pub mod sound;
 pub mod movie_cook;
 pub mod sound_effect;
@@ -376,6 +378,8 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
     } else if extension(name) == "bti" {
         // A texture file whose image is a record already keeps it; every one's header turns host order.
         let textured = if texture::is_record(bytes.get(0x20..).unwrap_or(&[])) {
+            // A record a mod gives in its texture file is read in place by the game: it lies whole (M-168).
+            texture::verify_record(&bytes[0x20..]).with_context(|| format!("{name}: texture record"))?;
             bytes.clone()
         } else {
             formats::bti(&bytes, stem, stats).with_context(|| format!("{name}: texture"))?
@@ -532,6 +536,7 @@ pub fn write_cooked_pak(
                 let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok((index, file, bytes)) = job else { break };
                 let mut stats = Stats::default();
+                let _budget = budget::scope(budget::MOD_FILE);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cook_one(&file.path, bytes, &mut stats)))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be cooked", file.path)));
                 if done_tx.send((index, result, stats)).is_err() {

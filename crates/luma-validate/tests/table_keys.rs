@@ -208,6 +208,22 @@ fn a_key_value_that_names_no_row_is_said() {
     assert_eq!(said(&seen), one(400, "Patch.AddNoKey"));
 }
 
+/// M-167: a selector whose match would pass the check's budget is refused (L808), never run for hours; 2^30 steps of
+/// a p x w match (30,001 by 70,000 here) come first.
+#[test]
+fn a_selector_past_the_budget_is_refused() {
+    let word = "a".repeat(100_000);
+    let pattern = format!("*{}b", "a".repeat(30_000));
+    let seen = check(KEYED, &format!(r#"{{{K}, "add": [{{"name": "{word}", "count": 1}}], "select": [{{"match": {{"name": {{"glob": "{pattern}"}}}}, "values": {{"count": 2}}}}]}}"#));
+    let codes: Vec<u16> = seen.findings.iter().map(|f| f.code).collect();
+    assert!(codes.contains(&808) && !codes.contains(&407), "{codes:?}");
+    // The same match within the budget runs: a word one hundredth as long is no match, L407.
+    let short = format!("*{}b", "a".repeat(300));
+    let seen = check(KEYED, &format!(r#"{{{K}, "add": [{{"name": "{}", "count": 1}}], "select": [{{"match": {{"name": {{"glob": "{short}"}}}}, "values": {{"count": 2}}}}]}}"#, "a".repeat(1000)));
+    let codes: Vec<u16> = seen.findings.iter().map(|f| f.code).collect();
+    assert!(codes.contains(&407) && !codes.contains(&808), "{codes:?}");
+}
+
 #[test]
 fn a_selector_is_matched_against_the_game_values() {
     let sel = |m: &str| check(KEYED, &format!(r#"{{{K}, "select": [{{"match": {m}, "values": {{"count": 1}}}}]}}"#));

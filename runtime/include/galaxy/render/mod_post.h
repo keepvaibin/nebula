@@ -60,6 +60,11 @@ std::vector<std::uint8_t> compile_mod_post_stage(const std::string& source, cons
 // The renderer that draws installs its compiler when it starts (nullptr when it stops); with none every program is
 // refused ("no compiler for post programs on this renderer").
 void set_mod_post_compiler(ModPostCompiler compiler, bool spirv) noexcept;
+// The check a program's text meets before it is compiled: the cook's own for a screen pass (its words, no #include,
+// counted loops; M-162). False with the reason in `why`. The host installs it (galaxy::modlog::check::check_post_text);
+// with none every program is refused.
+using ModPostChecker = bool (*)(std::string_view text, std::string& why);
+void set_mod_post_checker(ModPostChecker checker) noexcept;
 // Where compiles write scratch files: the host's cooked-mods folder for the session (host_main), so a test run keeps
 // to its work folder. Unset, the system's temporary folder.
 void set_mod_post_work_folder(const std::filesystem::path& folder);

@@ -161,7 +161,15 @@ pub(crate) fn check(ctx: &mut Ctx) {
                     continue;
                 }
             };
-            for problem in schema.check(&value) {
+            let problems = match schema.check(&value) {
+                Ok(problems) => problems,
+                // Its check would pass the budget (M-160): refused, at every start alike.
+                Err(o) => {
+                    ctx.add(808, &name, None, None, vec![("what", p(o.resource.phrase())), ("max", t(o.limit.to_string()))]);
+                    continue;
+                }
+            };
+            for problem in problems {
                 let mut args = vec![("module", t(key.clone())), ("text", p(problem.phrase))];
                 args.extend(problem.args);
                 ctx.add(701, &name, Some(problem.pos), Some(&problem.pointer), args);

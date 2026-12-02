@@ -139,10 +139,30 @@ What the game finds when it prepares, loads and starts the mods.
 | L804 | Error | {mod}: {file}: {text}. |
 | L805 | Error | {mod}: {file} replaces "{found}" ({sig}), which {other} replaces already; only one mod may replace a function. |
 | L806 | Error | {mod} needs {feature}, which this device's graphics do not have. |
+| L807 | Error | {mod} was not checked, so it is off: {why}. |
+| L808 | Error | {mod}: {file} needs more {what} than one mod may use ({max}). |
+
+L807 is the game's: when the check cannot finish, the mod is not imported, or it is off at the start and its code does
+not run. It is never checked again without the game's description of itself.
+
+L808: a mod's check, and the cook of each of its files, has one budget: 2 GiB of memory, 64 Mi records, 64 levels of
+nesting and 2^30 steps of work. A patch selector's `glob` or a library's data schema that would need more is refused,
+as the game's start would meet it every time; a file the cook would need more for is refused with `Cook.Budget`.
 
 ## Reasons
 
 A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its key.
+
+### The check
+
+| Key | Words |
+|---|---|
+| `Budget.Bytes` | memory (bytes) |
+| `Budget.Depth` | levels of nesting |
+| `Budget.Items` | records |
+| `Budget.Steps` | work (steps) |
+| `Check.Failed` | the check stopped on a fault of its own |
+| `Check.SelfDescription` | the game's list of what mods may use could not be read; reinstall Nebula |
 
 ### The ZIP archive
 
@@ -794,6 +814,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Shader.Compiler` | the shader compiler {file} did not run: {detail} |
 | `Cook.Shader.Forbidden` | {file} line {line}: a shader may not write {word}; its parameters, textures and inputs come through SurfaceIn and Surface |
 | `Cook.Shader.Json` | {file}: {key} is not what a shader's interface takes (stage material; params, textures and reads as the materials contract 3.4 says) |
+| `Cook.Shader.Loop` | {file} line {line}: a loop must be a for that counts its own counter from a written whole number to another by a written step, with nothing else changing it (while and do are not taken) |
 | `Cook.Shader.Missing` | the material {material} names the shader "{name}", but the mod has no {file} in any layer |
 | `Cook.Shader.Name` | the material {material} names the shader "{name}": a shader is named by its path under assets without its ending (letters, digits, _ and -) |
 | `Cook.Shader.NoSurface` | {file} defines no surface(in SurfaceIn i, inout Surface s) |
@@ -804,6 +825,8 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Cook.Shader.Text` | {file} is not UTF-8 text |
 | `Cook.Shader.TooLarge` | {file} is {value} bytes; a shader has at most {max} |
 | `Cook.Shader.TooManyParams` | the shader of the material {material} has {count} parameters; {max} of the material's places are free |
+| `Cook.Shader.Total` | {file} line {line}: by here the program runs {count} loop turns for each pixel; it may run at most {max} |
+| `Cook.Shader.Turns` | {file} line {line}: the loop turns {count} times; a loop turns at most {max} |
 | `Cook.Shader.Twice` | {file}: the name "{name}" is given twice |
 | `Cook.Shader.UnknownParam` | the material {material} gives the parameter {param}, which the shader {shader} does not have |
 | `Cook.Shader.UnknownTexture` | the material {material} gives the texture {texture}, which the shader {shader} does not have |

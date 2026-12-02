@@ -352,6 +352,15 @@ fn a_faulty_input_is_refused_with_its_reason() {
         let reason = got.invalid.unwrap();
         assert!(reason.contains(why), "{reason}");
     };
+    // The game's description of itself that does not read refuses the mod (fails closed, M-161): state -2, one L807
+    // Error, nothing kept; never checked again without it.
+    let not_checked = |input: Option<&LumaValidateInput>, why: &str| {
+        let got = c_call(input);
+        assert_eq!((got.state, got.findings.len(), got.kept.len(), got.errors), (-2, 1, 0, 1));
+        assert_eq!((got.findings[0].0, got.findings[0].1), (807, 0), "{:?}", got.findings);
+        let reason = got.invalid.unwrap();
+        assert!(reason.contains("self-description") && reason.contains(why), "{reason}");
+    };
     refused(None, "null");
     let mut i = call.input(None);
     i.size -= 8;
@@ -367,7 +376,7 @@ fn a_faulty_input_is_refused_with_its_reason() {
     let mut i = call.input(None);
     i.names = bad_names.as_ptr().cast();
     i.names_size = bad_names.len() as u64;
-    refused(Some(&i), "names line 1");
+    not_checked(Some(&i), "names line 1");
     let mut store = c_store(call.store.context);
     store.path = None;
     let mut i = call.input(None);
@@ -391,9 +400,9 @@ fn a_faulty_input_is_refused_with_its_reason() {
     // A types file that does not read names where; one given without names is the caller's fault.
     let mut typed = Call::new(&path, "windows-x64");
     typed.types = br#"{"types": [], "globals": [], "left_out": [{"kind": "nerve", "name": "x", "file": "a.hpp", "line": 1, "reason": "r"}]}"#.to_vec();
-    refused(Some(&typed.input(None)), "types: left_out[0].kind");
+    not_checked(Some(&typed.input(None)), "types: left_out[0].kind");
     typed.types = b"{".to_vec();
-    refused(Some(&typed.input(None)), "types: line 1");
+    not_checked(Some(&typed.input(None)), "types: line 1");
     let mut i = typed.input(None);
     i.names = null();
     refused(Some(&i), "types given without names");
@@ -479,8 +488,9 @@ fn the_placement_facts_leave_only_unknown_classes_after_the_start() {
     let (state, _, _, why) = after(&i);
     assert_eq!((state, why.as_deref()), (-1, Some("placement given without names")));
     facts.placement = br#"{"factory": [{"creator": "x"}]}"#.to_vec();
-    let (state, _, _, why) = after(&facts.input(None));
-    assert_eq!((state, why.as_deref()), (-1, Some("placement: factory[0].name: missing, or not a name")));
+    let (state, _, kept, why) = after(&facts.input(None));
+    assert_eq!((state, kept.len()), (-2, 0));
+    assert!(why.unwrap().contains("placement: factory[0].name: missing, or not a name"));
 }
 
 /// Validator revision 3: the C store's folder and table give the views the Rust store gives (one code builds them):
@@ -573,7 +583,7 @@ fn the_required_services_are_read_per_platform_and_after_a_start_s_check() {
     // A catalog not in services/registry.md 9's form is the caller's fault, said; one without names likewise.
     other.services = br#"{"services": [{"name": "Net", "major": 1, "minor": 0, "permission": null}]}"#.to_vec();
     let got = c_call(Some(&other.input(None)));
-    assert_eq!(got.state, -1);
+    assert_eq!((got.state, got.errors), (-2, 1));
     assert!(got.invalid.unwrap().contains("services: services[0].name"));
     let mut i = call.input(None);
     i.names = null();
@@ -618,7 +628,9 @@ fn renderer_features_and_the_device_s_reach_l806() {
     // The caller's faults, said.
     let mut bad = Call::new(&path, "windows-x64");
     bad.renderer = br#"{"renderer": {"features": ["b", "a"]}}"#.to_vec();
-    assert!(c_call(Some(&bad.input(None))).invalid.unwrap().contains("renderer: renderer.features[1]"));
+    let got = c_call(Some(&bad.input(None)));
+    assert_eq!((got.state, got.errors), (-2, 1));
+    assert!(got.invalid.unwrap().contains("renderer: renderer.features[1]"));
     let mut bad = Call::new(&path, "windows-x64");
     bad.set_device(&["Ray Tracing"]);
     assert!(c_call(Some(&bad.input(None))).invalid.unwrap().contains("device_features[0] \"Ray Tracing\" is not a feature name"));

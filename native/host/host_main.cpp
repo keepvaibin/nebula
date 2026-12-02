@@ -5673,6 +5673,7 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
 #if defined(NEBULA_HOST_RENDERER)
     // draw.post's compiles write their scratch files beside the cooked mods (a test run keeps to its own folder).
     galaxy::render::set_mod_post_work_folder(settings_folder / "mods" / ".cooked");
+    galaxy::render::set_mod_post_checker(&galaxy::modlog::check::check_post_text);
 #endif
     // What the .luma mods' materials need: what they brought, then what the game built for them.
     {

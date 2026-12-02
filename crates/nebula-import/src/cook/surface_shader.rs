@@ -295,7 +295,7 @@ fn check_code(file: &str, code: &str) -> Result<()> {
     if !has_surface {
         return Err(refuse("Cook.Shader.NoSurface", &[("file", file.to_string())]));
     }
-    Ok(())
+    super::shader_loops::check(file, code)
 }
 
 /// A material's `extras.nebula` against its shader: each parameter's value (the material's, else the default), each

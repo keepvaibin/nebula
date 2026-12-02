@@ -469,7 +469,8 @@ pub fn check_merges<'c>(changes: &'c [Change], base: &Path) -> Vec<(&'c Change, 
             let at = c.path.trim_start_matches('/');
             store::same_path(at, path) || at.to_ascii_lowercase().strip_suffix(".json").is_some_and(|stem| store::same_path(stem, path))
         })?;
-        let bytes = fs::read(&change.source).ok()?;
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        let bytes = super::budget::read(&change.source).ok()?;
         let made = cook_one(change, bytes, &BTreeMap::new(), Some(base), &mut Stats::default()).ok()?;
         super::refuse::take_notes();
         super::refuse::take_facts();
@@ -493,6 +494,7 @@ fn cook_one(change: &Change, bytes: Vec<u8>, waves: &BTreeMap<String, Vec<audio_
     // A member of a mod's archive the store leaves out (a file of the tools that made the game) is said, never only
     // counted: no file of a mod is dropped without a word.
     let before = stats.left_out.len();
+    let _from_a_mod = super::refuse::mod_cook();
     let cooked = cook_one_files(change, bytes, waves, base, stats);
     for left in &stats.left_out[before..] {
         super::refuse::note("Cook.ToolFile", &[("file", left.path.clone())]);
@@ -587,7 +589,8 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
         waves = audio_data::parse_layout_text(&String::from_utf8_lossy(&bytes)).context("the game's wave layout")?;
     }
     for change in changes.iter().filter(|c| is_sound_archive(&c.path)) {
-        let bytes = fs::read(&change.source).with_context(|| format!("{} cannot be read", change.source.display()))?;
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        let bytes = super::budget::read(&change.source)?;
         waves = audio_data::wave_layout(&bytes).context("the mod's sound archive")?;
     }
     let mut placed = Vec::new();
@@ -609,8 +612,9 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
         if let Some(file) = &progress {
             let _ = fs::write(file, format!("{done} {}\n", changes.len()));
         }
-        let result = fs::read(&change.source)
-            .with_context(|| format!("{} cannot be read", change.source.display()))
+        // Each of a mod's files cooks under its own budget, read whole only within it (M-143).
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        let result = super::budget::read(&change.source)
             .and_then(|bytes| {
                 stats.bytes_in += bytes.len() as u64;
                 level_alone(change, changes)?;
@@ -735,6 +739,9 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
     let mut outcomes = Vec::new();
     for change in merges {
         super::refuse::take_notes();
+        // One budget a merge: its file read, its rows (a table's, a message file's; ray tracing's Rt*.tsv when their
+        // merge comes back) and what it makes.
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
         let result = (|| -> Result<()> {
             // What merge/ may hold is the validator's one list (L309): the branches below take each kind it allows.
             let path = lower(&change.path);
@@ -746,7 +753,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
                 super::refuse::note("Cook.RayData", &[]);
                 return Ok(());
             }
-            let bytes = fs::read(&change.source).with_context(|| format!("{} cannot be read", change.source.display()))?;
+            let bytes = super::budget::read(&change.source)?;
             if let Some(languages) = message_languages(&change.path, has)? {
                 // Every language or none: a merge that fails in one is left out of all.
                 let mut done = Vec::new();
@@ -777,6 +784,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
                     None => start(&path)?,
                 };
                 let mut rows = super::table::read_rows(&bytes)?;
+                super::budget::items(rows.len() as u64)?;
                 // A stage's placement rows may give their objects' arguments by name (stages.md section 1).
                 if lower(&change.path).contains(".arc/jmp/") && super::placement_args::any_args(&rows) {
                     let facts = super::placement_args::objects()?;

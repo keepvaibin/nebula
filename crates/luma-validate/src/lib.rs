@@ -2,6 +2,7 @@
 //! LumaLink runs it before packing and the game runs it at import and at each start; what passes one passes the
 //! other, with the same findings. It reads, never writes, never touches the network, and never panics on any input.
 
+pub mod budget;
 pub mod json;
 pub mod names;
 pub mod schema;
@@ -463,6 +464,45 @@ pub struct Input<'a> {
     pub position: Option<usize>,
 }
 
+/// Why a mod was not checked (L807, M-144, M-150, M-161): a check that cannot finish fails closed. The mod is off and
+/// its code does not run, and the reason is said in the player's language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotCheckedWhy {
+    /// The check stopped on a fault of its own (a panic caught at the library's boundary).
+    Failed,
+    /// The game's own description of itself (what a mod's code may call and place) did not read: an install's fault.
+    /// The mod is never checked again without it, which would leave the rules that need it unchecked.
+    SelfDescription,
+}
+
+/// The report of a mod the check could not finish: one L807 Error for `file` (the mod's folder or `.luma` name),
+/// no rule run, nothing kept. Its `{mod}` is `file`: its luma.json was not read.
+pub fn not_checked(file: &str, why: NotCheckedWhy) -> Report {
+    let phrase = match why {
+        NotCheckedWhy::Failed => "Check.Failed",
+        NotCheckedWhy::SelfDescription => "Check.SelfDescription",
+    };
+    Report {
+        findings: vec![Finding {
+            code: 807,
+            level: Level::Error,
+            mod_id: None,
+            file: file.to_string(),
+            line: None,
+            column: None,
+            pointer: None,
+            args: vec![("why", Arg::Phrase(phrase))],
+        }],
+        not_checked: Vec::new(),
+        touches: Touches::default(),
+        validator: VERSION,
+        format: FORMAT,
+        about: None,
+        fingerprint: None,
+        full: false,
+    }
+}
+
 /// Validates a mod: every rule, every finding, in one pass. Never panics.
 pub fn validate(input: &Input) -> Report {
     finish(rules::run(input, None))
@@ -640,5 +680,5 @@ pub fn level_of(code: u16) -> Level {
 pub const CODES: &[u16] = &[
     100, 101, 102, 103, 104, 105, 106, 107, 108, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213,
     214, 215, 216, 217, 218, 219, 220, 221, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 400, 401, 402, 403, 404, 405, 406, 407, 500, 501,
-    502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 700, 701, 702, 800, 801, 802, 803, 804, 805, 806,
+    502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 512, 513, 700, 701, 702, 800, 801, 802, 803, 804, 805, 806, 807, 808,
 ];

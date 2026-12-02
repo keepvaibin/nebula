@@ -285,6 +285,13 @@ fn a_cooked_archives_sound_names_are_read_in_order() {
     }
     file.extend_from_slice(names);
     assert_eq!(sound_names(&file).unwrap(), ["SE_B", "SE_A"]);
+    // The same archive from a mod is refused, naming the form a mod gives (M-168); the game's own is read as above.
+    {
+        let _from_a_mod = crate::cook::refuse::mod_cook();
+        let refused = archive(&file).unwrap_err();
+        assert_eq!(crate::cook::refuse::said(&refused).0, "Cook.Cooked");
+    }
+    assert_eq!(sound_names(&file).unwrap(), ["SE_B", "SE_A"]);
     // A name past the names, or an archive cut short, is an error, not a guess.
     let mut bad = file.clone();
     bad[48 + 32 + 40..48 + 32 + 44].copy_from_slice(&99u32.to_le_bytes());

@@ -311,3 +311,27 @@ mod tests {
 pub fn said_notes() -> Vec<(&'static str, Vec<(&'static str, String)>)> {
     take_notes().iter().map(said_finding).collect()
 }
+
+thread_local! {
+    static FROM_A_MOD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// While it lives, what this thread cooks comes from a mod (nested archives' members included): a form only the game's
+/// own cook makes is refused, not passed (M-168).
+pub struct FromAMod(());
+
+impl Drop for FromAMod {
+    fn drop(&mut self) {
+        FROM_A_MOD.with(|c| c.set(c.get() - 1));
+    }
+}
+
+pub fn mod_cook() -> FromAMod {
+    FROM_A_MOD.with(|c| c.set(c.get() + 1));
+    FromAMod(())
+}
+
+/// Whether this thread is cooking a mod's file now (mod_cook).
+pub fn from_a_mod() -> bool {
+    FROM_A_MOD.with(|c| c.get() > 0)
+}

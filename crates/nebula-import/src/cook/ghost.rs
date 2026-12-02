@@ -195,9 +195,55 @@ pub fn to_bytes(frames: &[Frame], names: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A recording cooked: a disc's to NGST; a cooked one as it is.
+/// A cooked recording read back: its frames and names' pool, each frame's name in the pool (M-168).
+pub fn from_ngst(bytes: &[u8]) -> Result<(Vec<Frame>, Vec<u8>)> {
+    if !bytes.starts_with(MAGIC) {
+        bail!("not a cooked recording");
+    }
+    let le32 = |at: usize| -> Result<u32> {
+        let b = bytes.get(at..at + 4).context("past the recording's end")?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (count, names_at, names_size) = (le32(4)? as usize, le32(8)? as usize, le32(12)? as usize);
+    if count.checked_mul(FRAME).and_then(|n| n.checked_add(HEADER)) != Some(names_at) {
+        bail!("a cooked recording whose names do not follow its frames");
+    }
+    let names = bytes.get(names_at..names_at.checked_add(names_size).context("past the recording's end")?).context("names past the recording's end")?.to_vec();
+    if names.first() != Some(&0) || names.last() != Some(&0) {
+        bail!("a cooked recording whose names are not a pool");
+    }
+    let mut frames = Vec::with_capacity(count);
+    for i in 0..count {
+        let b = &bytes[HEADER + FRAME * i..HEADER + FRAME * (i + 1)];
+        let s8 = |k: usize| b[k] as i8;
+        let f = Frame {
+            flags: u16::from_le_bytes([b[0], b[1]]),
+            anim_frame: i16::from_le_bytes([b[2], b[3]]),
+            position: [i16::from_le_bytes([b[4], b[5]]), i16::from_le_bytes([b[6], b[7]]), i16::from_le_bytes([b[8], b[9]])],
+            velocity: [s8(10), s8(11), s8(12)],
+            scale: [s8(13), s8(14), s8(15)],
+            rotation: [s8(16), s8(17), s8(18)],
+            weights: [s8(19), s8(20), s8(21), s8(22)],
+            rate: s8(23),
+            name: u32::from_le_bytes([b[24], b[25], b[26], b[27]]),
+            hash: u32::from_le_bytes([b[28], b[29], b[30], b[31]]),
+        };
+        if f.name as usize >= names.len() {
+            bail!("frame {i} names a name past the pool");
+        }
+        frames.push(f);
+    }
+    Ok((frames, names))
+}
+
+/// A recording cooked: a disc's to NGST; a cooked one (a mod's) only when it reads whole and writes back to the same
+/// bytes (M-168).
 pub fn cook(bytes: &[u8]) -> Result<Vec<u8>> {
     if bytes.starts_with(MAGIC) {
+        let (frames, names) = from_ngst(bytes)?;
+        if to_bytes(&frames, &names) != bytes {
+            bail!("a cooked recording of another layout");
+        }
         return Ok(bytes.to_vec());
     }
     let (frames, names) = from_disc(bytes)?;

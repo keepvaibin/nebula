@@ -58,6 +58,8 @@ unsafe fn cook_one(name: *const c_char, bytes: *const u8, size: u64) -> LumaCook
     let _cook = cook::COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut stats = Stats::default();
     let reading = refuse::reading();
+    let _budget = cook::budget::scope(cook::budget::MOD_FILE);
+    let _from_a_mod = refuse::mod_cook();
     let result = cook::cook_entry(name, data, &mut stats);
     let added = std::mem::take(&mut stats.pipelines).into_records();
     // What the cook noted for an install's report is not this call's.

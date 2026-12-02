@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // draw.post's host side: the registry of mods' post programs, their prelude and entry point (mod_post.h).
 #include "galaxy/render/mod_post.h"
+#include "galaxy/render/compile_within.h"
 
 #include <algorithm>
 #include <atomic>
@@ -111,6 +112,7 @@ float4 program_ps(float4 position : SV_Position) : SV_Target0 {
 struct Registry {
     std::mutex mutex;
     ModPostCompiler compiler = nullptr;
+    ModPostChecker checker = nullptr;
     bool spirv = false;
     std::filesystem::path work;
     std::vector<std::uint8_t> vertex;  // compiled once per compiler
@@ -165,6 +167,12 @@ void set_mod_post_compiler(ModPostCompiler compiler, bool spirv) noexcept {
     r.spirv = spirv;
 }
 
+void set_mod_post_checker(ModPostChecker checker) noexcept {
+    Registry& r = registry();
+    const std::lock_guard<std::mutex> lock(r.mutex);
+    r.checker = checker;
+}
+
 void set_mod_post_motion(bool available) noexcept {
     g_motion.store(available, std::memory_order_relaxed);
 }
@@ -204,12 +212,14 @@ std::int32_t mod_post_register(const void* text, std::uint32_t size, std::uint32
                       kModPostNoMotion);
     }
     ModPostCompiler compiler;
+    ModPostChecker checker;
     bool spirv;
     std::filesystem::path work;
     {
         Registry& r = registry();
         const std::lock_guard<std::mutex> lock(r.mutex);
         compiler = r.compiler;
+        checker = r.checker;
         spirv = r.spirv;
         work = r.work;
     }
@@ -231,9 +241,19 @@ std::int32_t mod_post_register(const void* text, std::uint32_t size, std::uint32
     if (body.find('\0') != std::string_view::npos) {
         return refuse(error, capacity, "the program's text holds a NUL");
     }
+    // The cook's whole check of a screen pass, before any compile (M-162); none installed refuses.
+    if (checker == nullptr) {
+        return refuse(error, capacity, "no check for post programs");
+    }
+    {
+        std::string why;
+        if (!checker(body, why)) {
+            return refuse(error, capacity, why);
+        }
+    }
     const std::string source = mod_post_source(body, spirv);
     std::string problem;
-    program->pixel = compiler(source, work, true, problem);
+    program->pixel = compile_within([compiler, source, work](std::string& words) { return compiler(source, work, true, words); }, problem);
     if (program->pixel.empty()) {
         return refuse(error, capacity, first_error(problem.empty() ? std::string("the compiler gave nothing") : problem));
     }
@@ -246,7 +266,7 @@ std::int32_t mod_post_register(const void* text, std::uint32_t size, std::uint32
     if (vertex.empty()) {
         // The vertex stage is the host's own and the same for every program: compiled with the first.
         problem.clear();
-        vertex = compiler(source, work, false, problem);
+        vertex = compile_within([compiler, source, work](std::string& words) { return compiler(source, work, false, words); }, problem);
         if (vertex.empty()) {
             return refuse(error, capacity, "the host's vertex stage: " + first_error(problem));
         }

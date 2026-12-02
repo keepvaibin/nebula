@@ -39,6 +39,7 @@ mod tests {
     /// The phrase ids written in the sources: string literals of the form `Word.Word` with capitals.
     fn phrase_ids() -> Vec<String> {
         let sources = [
+            include_str!("budget.rs"),
             include_str!("json.rs"),
             include_str!("schema.rs"),
             include_str!("lib.rs"),

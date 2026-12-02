@@ -9,6 +9,8 @@ contentType: reference
 
 The `draw.post` service runs your mod's full-screen pixel programs over the picture. You write a program in `assets/post/<name>.hlsl` with a `post/<name>.json`, and LumaLink cooks it into `<name>.post`.
 
+A program's code has the same rules as a material shader's ([What a shader can't do](../../how-tos/writing-material-shaders.md)). Loops are counted before the shader is compiled, because the GPU runs it for every pixel and a loop that never ends stops the game. A loop is a `for` that counts its own counter from a whole number written in it to another, by a written step: `for (int i = 0; i < 16; i++)`, or with `<=`, `>`, `>=`, `--`, `+= 2`, `-= 2`. Nothing else in the loop may change the counter, and it is never given alone as an `out` or `inout` argument. `while` and `do` are refused, and so is a loop in a `#define` or a `#define`d name in a loop. A loop turns at most 256 times, and all the loops of a program together, counting the loops around each one and the functions it calls, at most 1024 times a pixel. The game checks a program again when `program` loads it, before compiling it, and a compile that takes more than 30 seconds is refused.
+
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|
 | `draw.post` | 1.0 | None | `LUMA_SERVICE(slot, "draw.post", "1.0")` | `use svc.draw.post` |

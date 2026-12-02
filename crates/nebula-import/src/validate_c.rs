@@ -112,6 +112,8 @@ pub struct LumaReport {
     after_start: Vec<(CString, CString, u32)>,
     /// Made by luma_report_read_kept: no rule ran (luma_report_state 2).
     from_kept: bool,
+    /// The check could not finish (luma_report_state -2): the report holds one L807 Error and nothing is kept.
+    failed: bool,
     shown: RefCell<Option<(CString, LumaFinding)>>,
     shown_not_checked: RefCell<Option<CString>>,
     /// Why the input was not valid (for the developer's log, in English).
@@ -279,10 +281,34 @@ fn invalid(why: &str) -> *mut LumaReport {
         required: Vec::new(),
         after_start: Vec::new(),
         from_kept: false,
+        failed: false,
         shown: RefCell::new(None),
         shown_not_checked: RefCell::new(None),
         invalid: Some(c(why)),
     }))
+}
+
+/// A mod the check could not finish (M-144, M-150, M-161): its one L807 Error, state -2, nothing kept, so the game
+/// refuses it at import and at the start with the reason in the player's words; `detail` (English) is for the
+/// developer's log, through luma_report_invalid.
+fn failed(path: &std::path::Path, why: luma_validate::NotCheckedWhy, detail: &str) -> LumaReport {
+    let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+    let report = luma_validate::not_checked(&name, why);
+    let strings = report.findings.iter().map(|f| [f.mod_id.as_deref().map(c), Some(c(&f.file)), f.pointer.as_deref().map(c)]).collect();
+    LumaReport {
+        report: Some(report),
+        kept: Vec::new(),
+        strings,
+        id: None,
+        version: None,
+        required: Vec::new(),
+        after_start: Vec::new(),
+        from_kept: false,
+        failed: true,
+        shown: RefCell::new(None),
+        shown_not_checked: RefCell::new(None),
+        invalid: Some(c(detail)),
+    }
 }
 
 unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
@@ -331,15 +357,25 @@ unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
         out.dedup();
         Some(out)
     };
+    // The game's description of itself is the install's: one that does not read refuses the mod (L807), and it is never
+    // checked again without it (M-161), which would leave the rules on its code and placements unchecked.
     let names = match &names_text {
         Some(t) => {
-            let mut n = Names { api: input.luma_api, ..Names::default() };
-            n.add_rows(t).map_err(|line| format!("names line {line}: not name, signature, kind, line"))?;
-            n.types = types_bytes.map(luma_validate::names::Types::from_json).transpose().map_err(|e| format!("types: {e}"))?;
-            n.services = services_bytes.map(luma_validate::names::Services::from_json).transpose().map_err(|e| format!("services: {e}"))?;
-            n.renderer_features = renderer_bytes.map(luma_validate::names::renderer_features_from_json).transpose().map_err(|e| format!("renderer: {e}"))?;
-            n.factory = placement_bytes.map(luma_validate::names::factory_from_json).transpose().map_err(|e| format!("placement: {e}"))?;
-            Some(n)
+            let read = || -> Result<Names, String> {
+                let mut n = Names { api: input.luma_api, ..Names::default() };
+                n.add_rows(t).map_err(|line| format!("names line {line}: not name, signature, kind, line"))?;
+                n.types = types_bytes.map(luma_validate::names::Types::from_json).transpose().map_err(|e| format!("types: {e}"))?;
+                n.services = services_bytes.map(luma_validate::names::Services::from_json).transpose().map_err(|e| format!("services: {e}"))?;
+                n.renderer_features = renderer_bytes.map(luma_validate::names::renderer_features_from_json).transpose().map_err(|e| format!("renderer: {e}"))?;
+                n.factory = placement_bytes.map(luma_validate::names::factory_from_json).transpose().map_err(|e| format!("placement: {e}"))?;
+                Ok(n)
+            };
+            match read() {
+                Ok(n) => Some(n),
+                Err(why) => {
+                    return Ok(failed(&path, luma_validate::NotCheckedWhy::SelfDescription, &format!("the game's self-description does not read: {why}")));
+                }
+            }
         }
         None => None,
     };
@@ -412,7 +448,7 @@ unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
         .map(|f| [f.mod_id.as_deref().map(c), Some(c(&f.file)), f.pointer.as_deref().map(c)])
         .collect();
     let (id, version, required, after_start) = from_touches(report.about.as_ref(), &report.touches);
-    Ok(LumaReport { report: Some(report), kept, strings, id, version, required, after_start, from_kept: false, shown: RefCell::new(None), shown_not_checked: RefCell::new(None), invalid: None })
+    Ok(LumaReport { report: Some(report), kept, strings, id, version, required, after_start, from_kept: false, failed: false, shown: RefCell::new(None), shown_not_checked: RefCell::new(None), invalid: None })
 }
 
 type Facts = (Option<CString>, Option<CString>, Vec<(String, CString)>, Vec<(CString, CString, u32)>);
@@ -467,6 +503,7 @@ pub unsafe extern "C" fn luma_report_read_kept(kept: *const u8, kept_size: u64) 
                 required,
                 after_start,
                 from_kept: true,
+                failed: false,
                 shown: RefCell::new(None),
                 shown_not_checked: RefCell::new(None),
                 invalid: None,
@@ -511,10 +548,20 @@ pub unsafe extern "C" fn luma_validate(input: *const LumaValidateInput) -> *mut 
         return invalid(&format!("input size is {}, not sizeof(LumaValidateInput) = {}", (*input).size, std::mem::size_of::<LumaValidateInput>()));
     }
     let input = &*input;
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(input))) {
+    let path = PathBuf::from(text(input.path).unwrap_or_default());
+    answer(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(input))), &path)
+}
+
+/// The check's outcome as the C side gets it: a fault of the check's own (a panic) refuses the mod (L807, state -2),
+/// never taken unchecked (M-144, M-150).
+fn answer(outcome: std::thread::Result<Result<LumaReport, String>>, path: &std::path::Path) -> *mut LumaReport {
+    match outcome {
         Ok(Ok(r)) => Box::into_raw(Box::new(r)),
         Ok(Err(why)) => invalid(&why),
-        Err(payload) => invalid(&format!("the validator failed (a bug): {}", panic_text(payload.as_ref()))),
+        Err(payload) => {
+            let detail = format!("the validator failed (a bug): {}", panic_text(payload.as_ref()));
+            Box::into_raw(Box::new(failed(path, luma_validate::NotCheckedWhy::Failed, &detail)))
+        }
     }
 }
 
@@ -532,6 +579,30 @@ pub(crate) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 
 #[cfg(test)]
 mod panic_tests {
+    /// A fault of the check's own refuses the mod (M-144, M-150): state -2, one L807 Error naming the mod's file,
+    /// nothing kept, the panic's text for the log; in every language the reason is said, never the panic's words.
+    #[test]
+    fn a_panic_refuses_the_mod() {
+        let outcome = std::panic::catch_unwind(|| -> Result<super::LumaReport, String> { panic!("index 7 past 3") });
+        let r = super::answer(outcome, std::path::Path::new("mods/ab.cd"));
+        unsafe {
+            assert_eq!(super::luma_report_state(r), -2);
+            assert_eq!((super::luma_report_count(r), super::luma_report_errors(r)), (1, 1));
+            let mut size = 7u64;
+            assert!(super::luma_report_kept(r, &mut size).is_null() || size == 0);
+            let why = std::ffi::CStr::from_ptr(super::luma_report_invalid(r)).to_string_lossy().into_owned();
+            assert!(why.contains("index 7 past 3"), "{why}");
+            for language in ["UsEnglish", "EuGerman", "JpJapanese"] {
+                let name = std::ffi::CString::new(language).unwrap();
+                let f = &*super::luma_report_at(r, 0, name.as_ptr());
+                assert_eq!((f.code, f.level), (807, 0));
+                let text = std::ffi::CStr::from_ptr(f.text).to_string_lossy().into_owned();
+                assert!(text.starts_with("ab.cd") && !text.contains("index 7") && !text.contains('{'), "{language}: {text}");
+            }
+            super::luma_report_free(r);
+        }
+    }
+
     #[test]
     fn a_panic_names_its_message() {
         let a = std::panic::catch_unwind(|| panic!("index 7 past 3")).unwrap_err();
@@ -544,7 +615,8 @@ mod panic_tests {
     }
 }
 
-/// Why the input was not valid (luma_report_state -1), in English for the developer's log; null otherwise.
+/// Why the input was not valid (luma_report_state -1) or the check could not finish (-2), in English for the
+/// developer's log; null otherwise.
 ///
 /// # Safety
 /// As luma_report_state.
@@ -554,13 +626,17 @@ pub unsafe extern "C" fn luma_report_invalid(report: *const LumaReport) -> *cons
 }
 
 /// 0: every rule ran; 1: a start's check (the whole-file rules from the kept report); 2: a kept report read by
-/// luma_report_read_kept (no rule ran); -1: the input was not valid (luma_report_invalid says why).
+/// luma_report_read_kept (no rule ran); -1: the input was not valid (luma_report_invalid says why); -2: the check
+/// could not finish: its one finding, an L807 Error, refuses the mod (luma_report_invalid says why, in English).
 ///
 /// # Safety
 /// `report` is null or from luma_validate or luma_report_read_kept, not yet freed.
 #[no_mangle]
 pub unsafe extern "C" fn luma_report_state(report: *const LumaReport) -> i32 {
     let Some(r) = report.as_ref() else { return -1 };
+    if r.failed {
+        return -2;
+    }
     match r.report.as_ref() {
         Some(rep) if rep.full => 0,
         Some(_) => 1,

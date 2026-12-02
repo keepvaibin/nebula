@@ -451,6 +451,7 @@ on start {
 | 165 | `Mods.OptionUnknown` | Error | `{mod} asked for an option it does not have: {key}.` |
 | 166 | `Mods.OptionNotOwn` | Error | `{mod} asked for {key}, another mod's option; a mod reads only its own.` |
 | 167 | `Mods.OptionBufferShort` | Error | `{mod} gave {size} bytes for its option {key}, which needs {needed}.` |
+| 173 | `Mods.NotChecked` | Error | `{mod} was not checked, so it is off: its folder cannot be read, or the mod checker did not load (reinstall Nebula).` |
 
 The services also use `Mods.KitNotNeeded` and `Mods.KitTooLarge`, and the common messages. For more information, see [Calling services](calling-services.md#mod-log-messages).
 

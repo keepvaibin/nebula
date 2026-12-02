@@ -62,6 +62,23 @@ int main() {
     expect(std::string(error).find("no compiler") != std::string::npos, "no compiler: said");
 
     set_mod_post_compiler(&fake_compiler, false);
+    // No check installed: refused before any compile (M-162).
+    expect(mod_post_register(text.data(), static_cast<std::uint32_t>(text.size()), 0u, &id, error, sizeof(error)) ==
+               kModPostCompile,
+           "no check: refused");
+    expect(std::string(error).find("no check") != std::string::npos, "no check: said");
+    // A check that refuses: its reason is the error, and nothing is compiled.
+    set_mod_post_checker([](std::string_view body, std::string& why) {
+        if (body.find("while") == std::string_view::npos) return true;
+        why = "post line 1: a loop must count";
+        return false;
+    });
+    const std::string looping = "float4 post(PostIn i) { while (true) {} return 0; }";
+    expect(mod_post_register(looping.data(), static_cast<std::uint32_t>(looping.size()), 0u, &id, error, sizeof(error)) ==
+               kModPostCompile,
+           "a refused text: refused");
+    expect(std::string(error) == "post line 1: a loop must count", "a refused text: its reason");
+    expect(id == 0u, "a refused text: id 0");
     // A good program: its pixel stage, then the host's vertex stage once; the work folder made.
     expect(mod_post_register(text.data(), static_cast<std::uint32_t>(text.size()), kModPostReadsDepth, &id, error,
                              sizeof(error)) == kModPostOk,

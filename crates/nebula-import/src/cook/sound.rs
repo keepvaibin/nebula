@@ -908,8 +908,21 @@ fn program_file(authored: &[u8], groups: &[Vec<usize>]) -> Result<Vec<u8>> {
 }
 
 /// Whether bytes are a cooked file of `magic`: this version's, or refused as another's.
+/// A cooked sound form from a mod is refused (M-168): the game reads it in place, trusting what the cook refused (this
+/// file's head), and no reader here proves one whole. A mod gives the game's own form, which is cooked and checked.
 fn cooked(bytes: &[u8], magic: &[u8; 4], version: u32) -> Result<bool> {
-    if bytes.len() < 8 || &bytes[..4] != magic {
+    if bytes.len() < 4 || &bytes[..4] != magic {
+        return Ok(false);
+    }
+    if super::refuse::from_a_mod() {
+        let source = match magic {
+            b"NSND" => "AudioRes/SMR.szs (BAA)",
+            b"NSEQ" => "BMS",
+            _ => "BME",
+        };
+        return Err(super::refuse::refuse("Cook.Cooked", &[("kind", String::from_utf8_lossy(magic).into_owned()), ("expected", source.to_string())]));
+    }
+    if bytes.len() < 8 {
         return Ok(false);
     }
     let found = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
@@ -1807,7 +1820,11 @@ pub fn archive(bytes: &[u8]) -> Result<Vec<u8>> {
         files.push(bank_file(bytes, *at, *wave_bank).with_context(|| format!("the bank at {at:#x}"))?);
         bank_files.push(files.len() - 1);
     }
-    let wave_bank_count = wave_banks.keys().next_back().map_or(0, |n| n + 1);
+    // A wave bank's number is any u32 (M-156): the table it sizes, and the head's entries, are charged before they are
+    // made, so one `ws  ` command cannot ask for 64 GiB.
+    let wave_bank_count = wave_banks.keys().next_back().map_or(0u64, |n| u64::from(*n) + 1);
+    super::budget::bytes(wave_bank_count * (std::mem::size_of::<Option<usize>>() as u64 + 8))?;
+    let wave_bank_count = wave_bank_count as u32;
     let mut wave_bank_files = vec![None; wave_bank_count as usize];
     for (number, at) in &wave_banks {
         files.push(wave_bank_file(bytes, *at, *number, &layout).with_context(|| format!("wave bank {number}"))?);

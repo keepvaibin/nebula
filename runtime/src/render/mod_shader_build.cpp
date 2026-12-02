@@ -2,6 +2,7 @@
 // Programs a mod needs and didn't bring, or brought for an earlier Nebula: built here from the texts the cooker wrote, in the file
 // format of mod_shaders.h. Each graphics interface compiles a stage its own way (compile_mod_shader_stage).
 #include "galaxy/cpu_count.h"
+#include "galaxy/render/compile_within.h"
 #include "galaxy/render/mod_shaders.h"
 
 #include <algorithm>
@@ -157,8 +158,11 @@ ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, c
                             continue;
                         }
                         std::string problem;
-                        std::vector<std::uint8_t> bytes =
-                            compile_mod_shader_stage(job.text, sources, job.pixel, variant.defines, problem, bound);
+                        std::vector<std::uint8_t> bytes = compile_within(
+                            [text = job.text, sources, pixel = job.pixel, defines = variant.defines, bound](std::string& words) {
+                                return compile_mod_shader_stage(text, sources, pixel, defines, words, bound);
+                            },
+                            problem);
                         if (bytes.empty()) {
                             good = false;
                             const std::lock_guard<std::mutex> guard(lock);

@@ -255,6 +255,8 @@ unsafe fn run(input: *const LumaPatchInput) -> Result<LumaPatched, String> {
 /// `input` is null or a valid `LumaPatchInput` whose pointers are valid for the call.
 #[no_mangle]
 pub unsafe extern "C" fn luma_patch_table(input: *const LumaPatchInput) -> *mut LumaPatched {
+    // One table's patches at a start under one budget (a selector's glob, M-167).
+    let _budget = crate::cook::budget::scope(crate::cook::budget::MOD_FILE);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(input))) {
         Ok(Ok(result)) => Box::into_raw(Box::new(result)),
         Ok(Err(why)) => failed(&why),

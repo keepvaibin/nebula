@@ -364,7 +364,14 @@ impl Applier<'_> {
             }
             let mut count = 0;
             for r in 0..self.table.rows.len() {
-                if tests.iter().all(|(c, kind, value)| self.test(r, *c, kind, value)) {
+                let mut all = true;
+                for (c, kind, value) in &tests {
+                    if !self.test(r, *c, kind, value)? {
+                        all = false;
+                        break;
+                    }
+                }
+                if all {
                     count += 1;
                     self.write(r, &cells, values, p.mod_id);
                 }
@@ -518,21 +525,24 @@ impl Applier<'_> {
         Ok(None)
     }
 
-    fn test(&self, r: usize, c: usize, kind: &str, value: &Value) -> bool {
+    /// Whether row `r`'s cell `c` passes a selector's test; a `glob` past the budget is L808 (M-167), as the validator
+    /// says it.
+    fn test(&self, r: usize, c: usize, kind: &str, value: &Value) -> Result<bool> {
         let column = &self.table.columns[c];
         let cell = &self.table.rows[r][c];
-        match kind {
+        Ok(match kind {
             "equals" => TableIr::cell_is(column, cell, value),
             "prefix" | "glob" => {
-                let (Cell::Text(word), Some(pattern)) = (cell, value.as_str()) else { return false };
+                let (Cell::Text(word), Some(pattern)) = (cell, value.as_str()) else { return Ok(false) };
                 if kind == "prefix" {
                     word.starts_with(pattern.as_bytes())
                 } else {
-                    glob(pattern.as_bytes(), word)
+                    luma_validate::budget::glob(pattern.as_bytes(), word)
+                        .map_err(|o| refuse(808, vec![("what", Arg::Phrase(o.resource.phrase())), ("max", Arg::Text(o.limit.to_string()))]))?
                 }
             }
             _ => false,
-        }
+        })
     }
 
     fn cell_text(&self, c: usize, cell: &Cell) -> String {
@@ -612,16 +622,6 @@ fn usual(c: &Column, text: &str) -> Cell {
         Kind::Text => Cell::Text(text.as_bytes().to_vec()),
         Kind::Float => text.parse::<f32>().map_or_else(|_| blank(c), |f| Cell::Bits(f.to_bits())),
         Kind::Int | Kind::Field => text.parse::<i64>().map_or_else(|_| blank(c), |n| Cell::Bits(n as u32 & c.mask)),
-    }
-}
-
-/// `*` any run of bytes, `?` one byte.
-fn glob(pattern: &[u8], word: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => word.is_empty(),
-        Some((b'*', rest)) => (0..=word.len()).any(|skip| glob(rest, &word[skip..])),
-        Some((b'?', rest)) => !word.is_empty() && glob(rest, &word[1..]),
-        Some((c, rest)) => word.first() == Some(c) && glob(rest, &word[1..]),
     }
 }
 

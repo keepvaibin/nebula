@@ -441,6 +441,11 @@ using check::Validator;
 using check::validator;
 using CheckGame = check::Game;
 
+// The game's rows for the check's own sentences (CheckGame::words).
+std::string game_row_words(const char* row) {
+    return row_words(row, {}, {});
+}
+
 // FNV-1a, 64 bits: the stamps' hash (no secret; a change of any byte changes it).
 std::uint64_t fnv(std::uint64_t h, std::string_view bytes) {
     for (const char c : bytes) {
@@ -615,6 +620,9 @@ std::string check_text(const Check& check) {
 struct StartResult {
     std::string id;
     std::vector<Kept> findings;
+    // Not checked, and no validator finding says why (its folder unreadable, no validator, an input of the caller's):
+    // refused all the same (M-144, M-150), its log row Mods.NotChecked.
+    bool unchecked = false;
 };
 std::mutex g_start_lock;
 std::vector<StartResult> g_start_results;
@@ -649,7 +657,7 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
     // luma.md's platform names carry the processor ("windows-x64"), as a package's code does.
     const CheckGame side{std::string(galaxy::luma::plugin_target()), std::string(program),
                          language.empty() ? std::string("UsEnglish") : std::string(language),
-                         g_check_store.load(std::memory_order_acquire)};
+                         g_check_store.load(std::memory_order_acquire), &game_row_words};
     {
         const std::lock_guard<std::mutex> lock(g_start_lock);
         g_start_results.clear();
@@ -674,6 +682,9 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
         Check check;
         std::string kept;
         std::string content;  // the content key: the package's identity for the others' keys
+        // The check could not finish (fails closed, M-144, M-150): refused, with the validator's L807 when it gave one.
+        bool unchecked = false;
+        std::vector<Kept> not_checked;
     };
     std::vector<Placed> placed;
     placed.reserve(packages.size());
@@ -691,8 +702,9 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
         Placed one{&p, files_stamp(p.folder), read_check(folder / (p.id + ".check")), read_file(folder / (p.id + ".kept")), {}};
         const std::string files_key = hex(fnv(fnv(kFnvStart, one.files), game));
         if (one.files.empty()) {
-            std::fprintf(stderr, "[modlog] %s: its folder cannot be read; not checked\n", p.id.c_str());
+            std::fprintf(stderr, "[modlog] %s: its folder cannot be read; not checked, so it is off\n", p.id.c_str());
             one.kept.clear();
+            one.unchecked = true;
         } else if (one.check.files == files_key && !one.check.content.empty() && !one.kept.empty()) {
             one.content = one.check.content;
         } else {
@@ -705,13 +717,17 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
                 one.content = content_key;
             } else {
                 std::string kept;
-                if (!content_key.empty() && run(p, {}, UINT32_MAX, {}, kept, nullptr)) {
+                std::vector<Kept> why;
+                if (!content_key.empty() && run(p, {}, UINT32_MAX, {}, kept, &why)) {
                     one.kept = std::move(kept);
                     one.check = Check{files_key, content_key, {}};
                     one.content = content_key;
                     (void)write_file(folder / (p.id + ".kept"), one.kept);
                 } else {
+                    // Fails closed: refused at this start, checked again at the next (no kept report is written).
                     one.kept.clear();
+                    one.unchecked = true;
+                    one.not_checked = std::move(why);
                 }
             }
         }
@@ -777,7 +793,14 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
             } else {
                 std::string kept;
                 std::vector<Kept> findings;
-                if (!run(*one.package, installed, position, one.kept, kept, &findings)) continue;
+                if (!run(*one.package, installed, position, one.kept, kept, &findings)) {
+                    // Fails closed (M-150): refused, so off for the others in the next round.
+                    one.unchecked = true;
+                    one.not_checked = std::move(findings);
+                    refused[i] = true;
+                    more = true;
+                    continue;
+                }
                 verdict_of[i] = findings;
                 one.check.files = one.files;
                 one.check.content = one.content;
@@ -797,7 +820,12 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
     }
     std::vector<StartResult> results;
     for (std::size_t i = 0; i < placed.size(); ++i) {
-        if (checked[i]) results.push_back({placed[i].package->id, std::move(verdict_of[i])});
+        if (placed[i].unchecked) {
+            const bool worded = !placed[i].not_checked.empty();
+            results.push_back({placed[i].package->id, std::move(placed[i].not_checked), !worded});
+        } else if (checked[i]) {
+            results.push_back({placed[i].package->id, std::move(verdict_of[i]), false});
+        }
     }
     // The placements of classes only code makes, from the kept reports of the packages that are in the game, for the
     // game's check after the mods' start (luma_refs.h).
@@ -838,6 +866,7 @@ void add_start_findings() {
         results = g_start_results;
     }
     for (const StartResult& result : results) {
+        if (result.unchecked) add_row(LUMA_MODLOG_CODE, LUMA_MODLOG_ERROR, result.id, 173u, "", "Mods.NotChecked", {});
         for (const Kept& k : result.findings) add_kept(result.id, k);
     }
     // A number option's kept value outside its range or off its steps: it reads its default.
@@ -1005,6 +1034,7 @@ bool package_refused(std::string_view id) {
     const std::lock_guard<std::mutex> lock(g_start_lock);
     for (const StartResult& result : g_start_results) {
         if (result.id != id) continue;
+        if (result.unchecked) return true;
         for (const Kept& k : result.findings) {
             if (k.level == 0) return true;
         }
@@ -1024,7 +1054,7 @@ ImportCheck check_import(const std::filesystem::path& folder, const std::vector<
     // only at the next start.
     if (side.platform.empty()) {
         side = CheckGame{std::string(galaxy::luma::plugin_target()), galaxy::mods::mods_game_id(), "UsEnglish",
-                         g_check_store.load(std::memory_order_acquire)};
+                         g_check_store.load(std::memory_order_acquire), &game_row_words};
 #if defined(NEBULA_HOST_RENDERER)  // a headless host has no language setting: its words stay in English
         std::string played = galaxy::game_language_folder(
             side.region, galaxy::game_language_resolved(galaxy::get_runtime_settings().language));

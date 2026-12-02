@@ -188,9 +188,13 @@ fn host_timg(src: &[u8], out: &mut [u8], at: usize) -> Result<()> {
     Ok(())
 }
 
-/// A texture file (BTI, after cook::formats::bti) in host order: its image header.
+/// A texture file (BTI, after cook::formats::bti) in host order: its image header. A cooked one (a mod's) only when its
+/// record lies whole after its 64-byte header (M-168).
 pub fn bti_host(bytes: &[u8]) -> Result<Vec<u8>> {
-    if bytes.starts_with(b"NBTI") { return Ok(bytes.to_vec()); }
+    if bytes.starts_with(b"NBTI") {
+        verify_nbti(bytes)?;
+        return Ok(bytes.to_vec());
+    }
     if bytes.len() < 0x20 { bail!("a texture file shorter than its header"); }
     let image_at = be32(bytes, 0x1C)? as usize;
     let image_at = if image_at == 0 { 32 } else { image_at };
@@ -206,6 +210,15 @@ pub fn bti_host(bytes: &[u8]) -> Result<Vec<u8>> {
     out.resize(64, 0);
     out.extend_from_slice(image);
     Ok(out)
+}
+
+/// A cooked texture file: version 1, its record at 64, the record's own size within the file (texture::verify_record).
+pub fn verify_nbti(bytes: &[u8]) -> Result<()> {
+    let word = |at: usize| -> Result<u32> { Ok(u32::from_le_bytes(bytes.get(at..at + 4).context("a cooked texture file shorter than its header")?.try_into().unwrap())) };
+    if word(4)? != 1 || word(20)? != 64 {
+        bail!("a cooked texture file of another layout");
+    }
+    super::texture::verify_record(&bytes[64..])
 }
 
 /// The font layout's version ("NFNT").
