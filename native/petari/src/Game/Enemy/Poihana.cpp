@@ -1,4 +1,5 @@
 #include "Game/Enemy/Poihana.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/WalkerStateBindStarPointer.hpp"
@@ -803,6 +804,10 @@ void Poihana::calcMyGravity() {
 }
 
 bool Poihana::tryNonActive() {
+    // With the switch on every actor runs: no sleep by the player's distance (P-243).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return false;
+    }
     if (!MR::isStageStateScenarioOpeningCamera()) {
         bool notNear = !MR::isNearPlayerAnyTime(this, ::sActiveRadius);
         if (notNear && MR::isBindedGround(this)) {

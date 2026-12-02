@@ -28,11 +28,20 @@ public:
     virtual bool isShining() const {
         return true;
     }
-    // Its centre on the screen now.
+    // Its centre on the screen now. With G5's switch on, its place from the screen's centre in screen lines at the camera's
+    // own field of view, the same on every screen (LensFlareModel::calcAndSetBaseMtx makes the picture's place).
     virtual void getNowCenter(Vec2f*) const = 0;
 
     // Its samples seen with the scene's camera as it stands; how many are on the screen.
     u32 calcSamples(BrightSample*) const;
+    // How many of its samples are inside the reference volume (G5's "seen", the same on every screen).
+    u32 countSeenSamples() const;
+
+protected:
+    // The points of calcSamples and the near surface in front of each; false when the camera is at the object's centre.
+    bool makeSamplePoints(Vec3f* pPoints, Vec3f* pFronts) const;
+
+public:
 
     Vec3f mDrawPos;
     f32 mDrawRadius;

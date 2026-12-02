@@ -1,4 +1,6 @@
 #include "Game/Camera/CameraViewInterpolator.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
+#include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/Util/MotionSignal.hpp"
 #include "Game/AreaObj/AreaObj.hpp"
 #include "Game/AreaObj/CameraRepulsiveArea.hpp"
@@ -190,9 +192,21 @@ bool CameraViewInterpolator::calcBinder(Vec3f* pBindDir, const Vec3f& rTargetPos
     mGravity.set(grav);
 
     // The near plane the picture is drawn with: the render field of view (taller below 4:3) and the screen's own aspect,
-    // so the ball keeps the near plane out of walls on any screen, not only 16:9.
-    f32 nearPlaneHeight = MR::tanDegree(MR::getRenderFovy() * 0.5f) * ::sNearZ;
-    f32 nearPlaneWidth = nearPlaneHeight * MR::getAspect();
+    // so the ball keeps the near plane out of walls on any screen, not only 16:9. With the switch on, the reference
+    // volume's near plane (the widest and tallest picture offered), the same on every screen (P-256); the renderer keeps
+    // a picture out of walls with its own near plane.
+    f32 nearPlaneHeight = 0.0f;
+    f32 nearPlaneWidth = 0.0f;
+    if (MR::getClippingJudge()->isRunAll()) {
+        f32 across = 0.0f;
+        f32 up = 0.0f;
+        ReferenceVolume::tangents(MR::getFovy(), &across, &up);
+        nearPlaneHeight = up * ::sNearZ;
+        nearPlaneWidth = across * ::sNearZ;
+    } else {
+        nearPlaneHeight = MR::tanDegree(MR::getRenderFovy() * 0.5f) * ::sNearZ;
+        nearPlaneWidth = nearPlaneHeight * MR::getAspect();
+    }
 
     mBinder->mRadius = MR::sqrt(::sCollisionBallRadius + nearPlaneHeight * nearPlaneHeight + nearPlaneWidth * nearPlaneWidth);
     *pBindDir = mBinder->bind(diff);

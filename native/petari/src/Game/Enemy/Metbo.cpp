@@ -1,4 +1,5 @@
 #include "Game/Enemy/Metbo.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/SpinHitController.hpp"
@@ -566,6 +567,10 @@ void Metbo::startSwoon(bool isFromPlayer) {
 }
 
 bool Metbo::tryNonActive() {
+    // With the switch on every actor runs: no sleep by the player's distance (P-243).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return false;
+    }
     if (!MR::isNearPlayerAnyTime(this, ::cActiveRadius) && MR::isBindedGround(this)) {
         setNerve(GET_NERVE(Metbo, MetboNrvNonActive));
         return true;

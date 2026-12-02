@@ -1,4 +1,5 @@
 #include "Game/LiveActor/ViewGroupCtrl.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/AreaObj/AreaObj.hpp"
 #include "Game/LiveActor/ClippingActorInfo.hpp"
 #include "Game/LiveActor/LodCtrl.hpp"
@@ -86,6 +87,10 @@ void ViewGroupCtrl::update() {
     // A player on a cube's edge (or a platform carrying it across) leaves and re-enters every few steps; each time the
     // whole group switched between the camera's far plane and its own far level, stopping and starting every actor in
     // it. Staying "inside" a while after leaving only keeps those actors running a little longer. A hiding cube is not held.
+    // With the switch on no actor stops, and the cubes are the player's own place: no hold (P-253).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return;
+    }
     for (s32 i = 0; i < mMaxViewGroupId; i++) {
         ViewGroupCtrlDataEntry& rEntry = mViewGroupData[i];
         if (rEntry.mIsPlayerInside) {

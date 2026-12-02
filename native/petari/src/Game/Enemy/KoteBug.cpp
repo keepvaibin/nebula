@@ -1,4 +1,5 @@
 #include "Game/Enemy/KoteBug.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/AnimStampController.hpp"
@@ -197,7 +198,7 @@ void KoteBug::exeWait() {
         } else {
             setNerve(GET_NERVE(KoteBug, HostTypeNrvSearch));
         }
-    } else if (MR::isOnGround(this)) {
+    } else if (MR::isOnGround(this) && !MR::getClippingJudge()->isRunAll()) {  // with the switch on, no sleep by the player's distance (P-243)
         setNerve(GET_NERVE(KoteBug, HostTypeNrvNoCalcWait));
     } else {
         MR::applyVelocityDampAndGravity(this, ::hCommonGravity, ::hGroundDamp, ::hAirDampH, ::hAirDampV, 1.0f);

@@ -1,4 +1,5 @@
 #include "Game/Effect/SimpleEffectObj.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Util/ActorSwitchUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
@@ -74,8 +75,9 @@ void SimpleEffectObj::init(const TableIter& rIter) {
     MR::setGroupClipping(this, rIter, 0x40);
     // An always-on effect (a torch's flame, a lamp's glow) has no logic to wake: it shows wherever the camera sees it.
     // The Comet Observatory's torches were dark until the player came within 50 m. Those that shake the screen when
-    // they start keep the level's distance.
-    if (mData == nullptr || mData->mShake == SimpleEffectData::cNoShake) {
+    // they start keep the level's distance. With the switch on nothing is stopped far away: every effect keeps the level's
+    // distance (P-253).
+    if (!MR::getClippingJudge()->isRunAll() && (mData == nullptr || mData->mShake == SimpleEffectData::cNoShake)) {
         MR::setClippingFarMax(this);
     } else {
         MR::setClippingFar(this, getFarClipDistance());

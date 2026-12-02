@@ -6,6 +6,8 @@
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
+#include "Game/Util/MtxUtil.hpp"
 #include "Game/MapObj/BrightObj.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/ImageEffectLocalUtil.hpp"
@@ -136,6 +138,22 @@ void LensFlareModel::control() {
     controlAnim();
 }
 
+// With G5's switch on the step keeps the flare's place from the screen's centre at the camera's own field of view, the same
+// on every screen (BrightObjBase::getNowCenter); the picture's place is made here, at its own width and field of view.
+void LensFlareModel::calcAndSetBaseMtx() {
+    if (!MR::getClippingJudge()->isRunAll()) {
+        LiveActor::calcAndSetBaseMtx();
+        return;
+    }
+
+    const f32 scale = MR::tanDegree(MR::getFovy() * 0.5f) / MR::tanDegree(MR::getRenderFovy() * 0.5f);
+    const f32 lines = static_cast< f32 >(static_cast< s32 >(NebulaFrameClock::cScreenLines));
+    Pos3f mtx;
+    MR::makeMtxTR(mtx, 0.5f * MR::getScreenWidth() + scale * mPosition.x, -0.5f * lines + scale * mPosition.y, mPosition.z, mRotation.x,
+                  mRotation.y, mRotation.z);
+    MR::setBaseTRMtx(this, mtx);
+}
+
 void LensFlareModel::notifyInArea() {
     if (MR::isDead(this)) {
         appear();
@@ -261,7 +279,10 @@ bool LensFlareDirector::checkBrightObj(bool inArea) {
     BrightSample samples[BrightObjBase::cSampleCount];
     for (u32 i = 0; i < mBrightObjCount; i++) {
         BrightObjBase* pObj = mBrightObjArray[i];
-        if (pObj->isShining() && pObj->calcSamples(samples) != 0) {
+        // With G5's switch on, seen in the reference volume (the same on every screen); the picture's sight pass shows only
+        // what its own picture holds.
+        const bool seen = MR::getClippingJudge()->isRunAll() ? pObj->countSeenSamples() != 0 : pObj->calcSamples(samples) != 0;
+        if (pObj->isShining() && seen) {
             mSightObj = static_cast< s32 >(i);
             pObj->getNowCenter(&mNowCenter);
             return true;
@@ -290,10 +311,17 @@ void LensFlareDirector::controlFlare(s32 area, bool hasBrightObj) {
 
     f32 screenRadius = screenCenter.length();
     Vec2f offset(screenCenter - position);
+    Vec2f direction(offset.x, offset.y);
+    if (MR::getClippingJudge()->isRunAll()) {
+        // The place is from the centre already (getNowCenter); the picture's offset scales it by the two fields of view, and
+        // the ring's turn is read from the place alone, the same on every screen. Its strength is the picture's.
+        direction.set(-position.x, -position.y);
+        const f32 scale = MR::tanDegree(MR::getFovy() * 0.5f) / MR::tanDegree(MR::getRenderFovy() * 0.5f);
+        offset.set(direction.x * scale, direction.y * scale);
+    }
     f32 distanceRate = offset.length() / screenRadius;
 
     Vec3f rotation(0.0f, 0.0f, 0.0f);
-    Vec2f direction(offset.x, offset.y);
 
     if (MR::isNearZero(direction)) {
         rotation.z = 0.0f;

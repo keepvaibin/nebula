@@ -1,5 +1,7 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/MapObj/BrightObj.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
+#include "Game/LiveActor/ReferenceVolume.hpp"
 #include "Game/MapObj/Sun.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Screen/LensFlare.hpp"
@@ -62,6 +64,29 @@ namespace {
         return isOnScreen;
     }
 
+    // With G5's switch on: the point's place from the screen's centre (y down), in screen lines at the camera's own field
+    // of view. A picture of any shape with that field of view puts it at its centre plus this; one taller than 4:3 scales
+    // it by the ratio of the two fields of view.
+    void calcCenterRelative(Vec2f* pDst, const Vec3f& rTrans, const Pos3f& rViewMtx) {
+        Vec3f vec;
+        rViewMtx.mult(rTrans, vec);
+        f32 w = -vec.z;
+        if (w < 1.0f) {
+            w = 1.0f;
+        }
+        const f32 lines = 0.5f * static_cast< f32 >(static_cast< s32 >(NebulaFrameClock::cScreenLines)) / MR::tanDegree(MR::getFovy() * 0.5f);
+        pDst->x = lines * vec.x / w;
+        pDst->y = lines * -vec.y / w;
+    }
+
+    void calcNowCenter(Vec2f* pDst, const Vec3f& rTrans) {
+        if (MR::getClippingJudge()->isRunAll()) {
+            ::calcCenterRelative(pDst, rTrans, MR::getCameraViewMtx());
+        } else {
+            ::calcScreenPosition(pDst, rTrans, MR::getCameraViewMtx(), MR::getCameraProjectionMtx());
+        }
+    }
+
     // One sample: the point's place in the frame and the depth of `rFront`, the sphere's near surface in front of it.
     bool calcSample(BrightSample* pSample, const Vec3f& rPoint, const Vec3f& rFront, const Pos3f& rView, const Proj3f& rProj) {
         Vec2f screenPos;
@@ -82,12 +107,6 @@ BrightObjBase::BrightObjBase() : mDrawPos(0.0f, 0.0f, 0.0f), mDrawRadius(0.0f) {
 // The sphere's samples as the scene's camera sees them: the step's camera when the step asks, the picture's when its draw
 // does (the same camera: the picture is drawn with the step's).
 u32 BrightObjBase::calcSamples(BrightSample* pSamples) const {
-    const Pos3f& rView = MR::getCameraViewMtx();
-    const Proj3f& rProj = MR::getCameraProjectionMtx();
-    Vec3f drawPos(mDrawPos);
-    Vec3f camDir(MR::getCamYdir());
-    Vec3f drawDir(MR::getCamPos() - drawPos);
-
     for (u32 idx = 0; idx < cSampleCount; idx++) {
         pSamples[idx].mFrameX = 0.0f;
         pSamples[idx].mFrameY = 0.0f;
@@ -95,8 +114,57 @@ u32 BrightObjBase::calcSamples(BrightSample* pSamples) const {
         pSamples[idx].mOnScreen = false;
     }
 
-    if (MR::isNearZero(drawDir)) {
+    Vec3f points[cSampleCount];
+    Vec3f fronts[cSampleCount];
+    if (!makeSamplePoints(points, fronts)) {
         return 0;
+    }
+
+    const Pos3f& rView = MR::getCameraViewMtx();
+    const Proj3f& rProj = MR::getCameraProjectionMtx();
+    u32 onScreen = 0;
+    for (u32 idx = 0; idx < cSampleCount; idx++) {
+        if (::calcSample(&pSamples[idx], points[idx], fronts[idx], rView, rProj)) {
+            onScreen++;
+        }
+    }
+
+    return onScreen;
+}
+
+// A sample is seen when it stands in front of the camera inside the reference volume's tangents (the near plane's
+// smallest, 1, as the judge's).
+u32 BrightObjBase::countSeenSamples() const {
+    Vec3f points[cSampleCount];
+    Vec3f fronts[cSampleCount];
+    if (!makeSamplePoints(points, fronts)) {
+        return 0;
+    }
+
+    f32 across = 0.0f;
+    f32 up = 0.0f;
+    ReferenceVolume::tangents(MR::getFovy(), &across, &up);
+    const Pos3f& rView = MR::getCameraViewMtx();
+    u32 seen = 0;
+    for (u32 idx = 0; idx < cSampleCount; idx++) {
+        Vec3f vec;
+        rView.mult(points[idx], vec);
+        const f32 w = -vec.z;
+        if (w > 1.0f && MR::abs(vec.x) <= across * w && MR::abs(vec.y) <= up * w) {
+            seen++;
+        }
+    }
+
+    return seen;
+}
+
+bool BrightObjBase::makeSamplePoints(Vec3f* pPoints, Vec3f* pFronts) const {
+    Vec3f drawPos(mDrawPos);
+    Vec3f camDir(MR::getCamYdir());
+    Vec3f drawDir(MR::getCamPos() - drawPos);
+
+    if (MR::isNearZero(drawDir)) {
+        return false;
     }
 
     MR::normalize(&drawDir);
@@ -108,10 +176,8 @@ u32 BrightObjBase::calcSamples(BrightSample* pSamples) const {
     Pos3f mtx;
     mtx.setTR(side, camDir, drawDir, drawPos);
 
-    u32 onScreen = 0;
-    if (::calcSample(&pSamples[0], drawPos, drawPos + drawDir * (mDrawRadius * (1.0f + ::sSurfaceMargin)), rView, rProj)) {
-        onScreen++;
-    }
+    pPoints[0] = drawPos;
+    pFronts[0] = drawPos + drawDir * (mDrawRadius * (1.0f + ::sSurfaceMargin));
 
     for (u32 idx = 0; idx < 8; idx++) {
         f32 angle = idx * MR::pi() / 4.0f;
@@ -120,10 +186,8 @@ u32 BrightObjBase::calcSamples(BrightSample* pSamples) const {
 
         mtx.mult(innerPoint, innerPoint);
 
-        if (::calcSample(&pSamples[1 + idx], innerPoint, innerPoint + drawDir * (mDrawRadius * (0.9165f + ::sSurfaceMargin)), rView,
-                         rProj)) {
-            onScreen++;
-        }
+        pPoints[1 + idx] = innerPoint;
+        pFronts[1 + idx] = innerPoint + drawDir * (mDrawRadius * (0.9165f + ::sSurfaceMargin));
     }
 
     for (u32 idx = 0; idx < 8; idx++) {
@@ -133,13 +197,11 @@ u32 BrightObjBase::calcSamples(BrightSample* pSamples) const {
 
         mtx.mult(outerPoint, outerPoint);
 
-        if (::calcSample(&pSamples[9 + idx], outerPoint, outerPoint + drawDir * (mDrawRadius * (0.7141f + ::sSurfaceMargin)), rView,
-                         rProj)) {
-            onScreen++;
-        }
+        pPoints[9 + idx] = outerPoint;
+        pFronts[9 + idx] = outerPoint + drawDir * (mDrawRadius * (0.7141f + ::sSurfaceMargin));
     }
 
-    return onScreen;
+    return true;
 }
 
 BrightObj::BrightObj(const char* pName) : LiveActor(pName), BrightObjBase(), mRadius(::sSunModelScale) {
@@ -164,7 +226,7 @@ void BrightObj::control() {
 }
 
 void BrightObj::getNowCenter(Vec2f* pDst) const {
-    ::calcScreenPosition(pDst, mPosition, MR::getCameraViewMtx(), MR::getCameraProjectionMtx());
+    ::calcNowCenter(pDst, mPosition);
 }
 
 BrightSun::BrightSun(const char* pName) : LiveActor(pName), BrightObjBase(), mSun() {
@@ -196,7 +258,7 @@ bool BrightSun::isShining() const {
 }
 
 void BrightSun::getNowCenter(Vec2f* pDst) const {
-    ::calcScreenPosition(pDst, mPosition, MR::getCameraViewMtx(), MR::getCameraProjectionMtx());
+    ::calcNowCenter(pDst, mPosition);
 }
 
 void BrightSun::controlSunModel() {

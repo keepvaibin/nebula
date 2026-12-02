@@ -1,4 +1,5 @@
 #include "Game/Enemy/BegomanBase.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/BegomanBaby.hpp"
@@ -317,7 +318,8 @@ void BegomanBase::exeWaitCore(const MR::ActorMoveParam& rMoveParam, const Nerve*
     }
 
     if (!(MR::calcDistanceToPlayer(mPosition) < ::hWakeDist)) {
-        if (MR::isOnGround(this)) {
+        // With the switch on it keeps waiting with its work on: no sleep by the player's distance (P-243).
+        if (MR::isOnGround(this) && !MR::getClippingJudge()->isRunAll()) {
             setNerve(pFarNerve);
         }
 

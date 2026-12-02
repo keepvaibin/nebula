@@ -1,4 +1,5 @@
 #include "Game/Enemy/TakoHei.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
 #include "Game/Enemy/TakoHeiInkHolder.hpp"
 #include "Game/Enemy/WalkerStateBindStarPointer.hpp"
@@ -339,6 +340,10 @@ bool TakoHei::tryActive() {
 }
 
 bool TakoHei::tryNonActive() {
+    // With the switch on every actor runs: no sleep by the player's distance (P-243).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return false;
+    }
     bool isNotNearPlayer = MR::isNearPlayerAnyTime(this, ::sActiveDistance) ? false : true;
     if (isNotNearPlayer && MR::isBindedGround(this)) {
         MR::zeroVelocity(this);

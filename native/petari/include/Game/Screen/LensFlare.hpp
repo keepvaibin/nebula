@@ -16,6 +16,7 @@ public:
 
     virtual void appear() override;
     virtual void control() override;
+    virtual void calcAndSetBaseMtx() override;
     virtual void appearAnim() {
     }
     virtual void controlAnim() {

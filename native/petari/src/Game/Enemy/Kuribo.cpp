@@ -1,4 +1,5 @@
 #include "Game/Enemy/Kuribo.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/ItemGenerator.hpp"
 #include "Game/Enemy/WalkerStateChase.hpp"
@@ -467,6 +468,10 @@ void Kuribo::appearHipDropped(const Vec3f& rPosition, const Quat4f& rPose) {
 }
 
 bool Kuribo::tryNonActive() {
+    // With the switch on every actor runs: no sleep by the player's distance (P-243).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return false;
+    }
     bool isNotNearPlayer = !MR::isNearPlayerAnyTime(this, 3000.0f);
     if (isNotNearPlayer && MR::isBindedGround(this)) {
         MR::zeroVelocity(this);

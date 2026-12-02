@@ -1,4 +1,5 @@
 #include "Game/Map/OceanBowl.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/BandStrips.hpp"
@@ -158,12 +159,13 @@ void OceanBowl::movement() {
     const Vec3f& rCenter = getPoint(cCenterPoint, cCenterPoint)->mPosition;
     f32 distToPlayer = MR::calcDistanceToPlayer(mPosition);
 
-    if ((MR::isCameraInWater() && WaterAreaFunction::getCameraWaterInfo()->mOceanBowl != this) || distToPlayer > sClippingDistance + mRadius) {
-        mIsClipped = true;
+    // Not drawn when the camera is in other water or the player is far. With the switch on the waves still move then, and
+    // calcWaterInfo's height, which gameplay reads, follows them (P-191).
+    mIsClipped = (MR::isCameraInWater() && WaterAreaFunction::getCameraWaterInfo()->mOceanBowl != this) || distToPlayer > sClippingDistance + mRadius;
+    if (mIsClipped && !MR::getClippingJudge()->isRunAll()) {
         return;
     }
 
-    mIsClipped = false;
     Vec3f toPlayer(*MR::getPlayerPos());
     toPlayer.sub(rCenter);
     f32 sideDist = mSide.dot(toPlayer);

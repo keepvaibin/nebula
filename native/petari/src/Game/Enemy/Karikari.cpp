@@ -1,4 +1,5 @@
 #include "Game/Enemy/Karikari.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Enemy/KarikariDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
@@ -285,7 +286,8 @@ void Karikari::exeWait() {
         return;
     }
 
-    if (MR::isOnGround(this)) {
+    // With the switch on it keeps waiting with its work on: no sleep by the player's distance (P-243).
+    if (MR::isOnGround(this) && !MR::getClippingJudge()->isRunAll()) {
         setNerve(GET_NERVE(Karikari, HostTypeNrvNoCalcWait));
     }
 }
