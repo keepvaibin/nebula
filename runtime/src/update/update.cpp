@@ -563,9 +563,9 @@ std::string format_time(std::int64_t seconds) {
     return text;
 }
 
-Kept read_kept(Service& s) {
+// update-check.json as it is on disk. Called with the service's lock released: a read never holds it (P-307).
+Kept read_kept(const std::filesystem::path& path) {
     Kept kept;
-    const std::filesystem::path path = cache_path(s);
     if (path.empty()) return kept;
     std::ifstream in(path, std::ios::binary);
     if (!in) return kept;
@@ -593,6 +593,20 @@ Kept read_kept(Service& s) {
         kept.release = std::move(release);
     }
     return kept;
+}
+
+// The kept answer in memory, read from update-check.json first when it is not: the read with the lock released, the
+// first answer set kept (P-307).
+void load_kept(Service& s) {
+    std::filesystem::path path;
+    {
+        std::lock_guard lock(s.mutex);
+        if (s.kept) return;
+        path = cache_path(s);
+    }
+    Kept read = read_kept(path);
+    std::lock_guard lock(s.mutex);
+    if (!s.kept) s.kept = std::move(read);
 }
 
 void write_kept(const std::filesystem::path& path, const Kept& kept) {
@@ -706,12 +720,19 @@ void start_check(Service& s) {
 
 void begin(std::string_view installed_version) {
     Service& s = service();
+    std::filesystem::path path;
+    {
+        std::lock_guard lock(s.mutex);
+        if (s.check) return;
+        path = cache_path(s);
+    }
+    Kept read = read_kept(path);  // the disk, with the lock released
     std::lock_guard lock(s.mutex);
     if (s.check) return;
     s.installed = std::string(installed_version);
     s.asset = detail::platform_asset(is_beta(installed_version));
     if (s.asset.empty()) return;
-    s.kept = read_kept(s);
+    s.kept = std::move(read);
     const Kept& kept = *s.kept;
     const std::int64_t now = now_seconds();
     if (!kept.enabled) return;
@@ -748,8 +769,9 @@ std::optional<Release> poll() { return offer(0); }
 
 void skip(std::string_view version) {
     Service& s = service();
+    load_kept(s);
     std::unique_lock lock(s.mutex);
-    Kept kept = s.kept ? *s.kept : read_kept(s);
+    Kept kept = s.kept ? *s.kept : Kept{};
     if (!kept.readable) kept.checked = 0;  // no answer yet: the next start checks
     if (!kept.skipped.empty() && compare_versions(kept.skipped, version) >= 0) return;
     kept.skipped = std::string(version);
@@ -760,16 +782,17 @@ void skip(std::string_view version) {
 
 bool check_enabled() {
     Service& s = service();
+    load_kept(s);
     std::lock_guard lock(s.mutex);
-    if (!s.kept) s.kept = read_kept(s);
-    return s.kept->enabled;
+    return !s.kept || s.kept->enabled;
 }
 
 void set_check_enabled(bool on) {
     Service& s = service();
+    load_kept(s);
     {
         std::lock_guard lock(s.mutex);
-        if (!s.kept) s.kept = read_kept(s);
+        if (!s.kept) s.kept = Kept{};
         if (s.kept->enabled == on) return;
         s.kept->enabled = on;
         if (!s.kept->readable) s.kept->checked = 0;  // no answer yet: the next start checks
@@ -788,6 +811,7 @@ bool check_now(std::string_view installed_version) {
         std::lock_guard check_lock(running->mutex);
         if (!running->done) return false;
     }
+    load_kept(s);
     std::lock_guard lock(s.mutex);
     if (s.check != running) return false;  // another caller started one meanwhile
     if (s.installed.empty()) {
@@ -795,7 +819,7 @@ bool check_now(std::string_view installed_version) {
         s.asset = detail::platform_asset(is_beta(installed_version));
     }
     if (s.asset.empty()) return false;
-    if (!s.kept) s.kept = read_kept(s);
+    if (!s.kept) s.kept = Kept{};  // load_kept above read the file; set again meanwhile (reset): an empty answer
     start_check(s);
     return true;
 }

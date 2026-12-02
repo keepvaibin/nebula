@@ -98,6 +98,13 @@ bool settings_pad_toggles_navigates_and_hides_buttons() {
     s = step(0u, true, 750u);
     s = step(pad::kStart, true, 760u);
     ok &= expect(only_key(s, pad::kKeyClose), "Menu alone closes the overlay");
+    // Every key one poll can emit reaches the overlay (P-287: four slots dropped the last two).
+    s = step(0u, true, 800u);
+    s = step(pad::kShoulderLeft | pad::kShoulderRight | pad::kA | pad::kY | pad::kX | pad::kDown, true, 810u);
+    ok &= expect(s.key_count == 6u && s.keys[0] == pad::kKeyPreviousPage && s.keys[1] == pad::kKeyNextPage &&
+                     s.keys[2] == pad::kKeyAccept && s.keys[3] == pad::kKeyApply && s.keys[4] == pad::kKeyRevert &&
+                     s.keys[5] == pad::kKeyDown,
+                 "six keys pressed at once all reach the overlay");
     return ok;
 }
 

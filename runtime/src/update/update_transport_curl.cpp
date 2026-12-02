@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <mutex>
 
 namespace galaxy::update::detail {
@@ -70,6 +71,9 @@ const Curl& curl() {
 struct Sink {
     std::string* text = nullptr;
     std::FILE* file = nullptr;
+    // A package's download: the answer's status is read at its first bytes, which go where it says (P-307).
+    void* handle = nullptr;
+    bool placed = false;
     std::uint64_t written = 0;
     std::uint64_t limit = 0;
     bool over = false;
@@ -81,6 +85,20 @@ std::size_t write_body(char* data, std::size_t size, std::size_t count, void* us
     auto* sink = static_cast<Sink*>(user);
     const std::size_t bytes = size * count;
     if (sink->cancel != nullptr && sink->cancel->load(std::memory_order_relaxed)) return 0;
+    if (sink->file != nullptr && !sink->placed) {
+        sink->placed = true;
+        long status = 0;
+        curl().getinfo(static_cast<CurlHandle*>(sink->handle), kInfoResponseCode, &status);
+        const BodyPlace place = package_body_place(static_cast<int>(status), sink->written);
+        if (place == BodyPlace::Nothing) return 0;  // the transfer ends; perform returns the status
+        if (place == BodyPlace::FromStart) {
+            // The server sent the whole file instead of the rest: the file again from its start.
+            if (std::fflush(sink->file) != 0 || ftruncate(fileno(sink->file), 0) != 0 || std::fseek(sink->file, 0, SEEK_SET) != 0) {
+                return 0;
+            }
+            sink->written = 0;
+        }
+    }
     if (sink->written + bytes > sink->limit) {
         sink->over = true;
         return 0;  // curl ends the transfer with a write error
@@ -152,6 +170,7 @@ int perform(const std::string& url, Sink& sink, long long resume_from, int timeo
         c.setopt(handle, kOptLowSpeedLimit, 1024L);
         c.setopt(handle, kOptLowSpeedTime, 30L);
     }
+    sink.handle = handle;
     c.setopt(handle, kOptWriteFunction, &write_body);
     c.setopt(handle, kOptWriteData, &sink);
     c.setopt(handle, kOptNoProgress, 0L);
@@ -205,15 +224,6 @@ public:
         sink.cancel = &cancel;
         sink.progress = &progress;
         int status = perform(url, sink, static_cast<long long>(have), 15000);
-        if (status == 200 && have > 0u) {
-            // The server sent the whole file instead of the rest: start the file again.
-            std::fclose(out);
-            out = std::fopen(file.c_str(), "wb");
-            if (out == nullptr) return -1;
-            sink.file = out;
-            sink.written = 0;
-            status = perform(url, sink, 0, 15000);
-        }
         if (std::fflush(out) != 0) status = -1;
         std::fclose(out);
         return status;

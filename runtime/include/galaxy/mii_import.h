@@ -113,4 +113,9 @@ struct MiiFolderAdd {
 // The game thread: the Miis written since the last call, by place.
 [[nodiscard]] std::vector<std::pair<unsigned, MiiFields>> take_mii_installs();
 
+namespace detail {
+// Tests: whether the library file is there cannot be told (as an error from the file system would).
+void set_mii_library_check_fails(bool fails) noexcept;
+}  // namespace detail
+
 }  // namespace galaxy::host

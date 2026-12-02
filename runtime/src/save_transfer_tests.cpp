@@ -612,6 +612,18 @@ void test_commit(const fs::path& base) {
     CHECK(listing(root) == before);
     fs::remove(root.parent_path() / "saves.import-journal");
 
+    // A journal that cannot be removed (P-285): the import is undone and fails, never told as done; the next start finds
+    // every file in its place and leaves it so.
+    st::detail::set_journal_stays(true);
+    const st::ImportResult held = st::commit_import(plan, root);
+    st::detail::set_journal_stays(false);
+    CHECK(held.error == Error::kIo);
+    CHECK(listing(root) == before);
+    CHECK(fs::exists(root.parent_path() / "saves.import-journal"));
+    CHECK(st::recover_import(root).starts_with("a save import that stopped half way was undone: 0 files put back, 0 removed"));
+    CHECK(listing(root) == before);
+    CHECK(siblings(root).empty());
+
     const st::ImportResult result = st::commit_import(plan, root);
     CHECK(result.error == Error::kNone && result.written == 1 && !result.backup.empty());
     const auto after = listing(root);

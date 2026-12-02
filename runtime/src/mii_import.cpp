@@ -176,7 +176,11 @@ struct Library {
     MiiCollection miis;
     bool loaded = false;
     bool damaged = false;  // the file exists and is not a library: imports leave it alone
+    bool unknown = false;  // whether the file is there could not be told: nothing loaded, nothing written
 };
+
+// A test's library file whose presence cannot be told (set_mii_library_check_fails).
+std::atomic<bool> gCheckFails{false};
 
 Library& library() {
     static Library instance;
@@ -196,7 +200,16 @@ void load(Library& lib) {
         return;
     }
     std::error_code error;
-    if (std::filesystem::exists(lib.file, error)) {
+    const bool there = std::filesystem::exists(lib.file, error);
+    if (error || gCheckFails.load()) {
+        // Not "no file" (P-285): seeding from the console database would write over a library that may be there. Nothing
+        // is loaded or written, and the next ask tries again.
+        lib.loaded = false;
+        lib.unknown = true;
+        return;
+    }
+    lib.unknown = false;
+    if (there) {
         const std::vector<std::byte> bytes = read_file(lib.file);
         std::optional<MiiCollection> read =
             read_mii_library(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
@@ -450,6 +463,10 @@ MiiMergeResult import_mii_files(std::span<const std::filesystem::path> files, st
             if (message != nullptr) *message = "THE MII LIBRARY FILE IS DAMAGED";
             return total;
         }
+        if (lib.unknown) {
+            if (message != nullptr) *message = "CANNOT READ";
+            return total;
+        }
         miis = lib.miis;
         library_file = lib.file;
         folder = lib.folder;
@@ -568,5 +585,13 @@ std::vector<std::pair<unsigned, MiiFields>> take_mii_installs() {
     lib.pending.store(false, std::memory_order_relaxed);
     return std::exchange(lib.installs, {});
 }
+
+namespace detail {
+
+void set_mii_library_check_fails(bool fails) noexcept {
+    gCheckFails.store(fails);
+}
+
+}  // namespace detail
 
 }  // namespace galaxy::host

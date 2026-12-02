@@ -53,7 +53,7 @@ __declspec(noinline) DWORD run_baseline_build() {
     DWORD code = 1u;
     if (!nebula_run_sibling(path, &code)) {
         const DWORD error = GetLastError();
-        write_error("host: the CPU lacks x86-64-v3 and the x86-64-v2 build beside the program did not start\n");
+        write_error("host: the CPU lacks x86-64-v3 and the x86-64-v2 build beside the program did not start or was lost\n");
         return error != 0u ? error : ERROR_FILE_NOT_FOUND;
     }
     return code;
@@ -61,7 +61,43 @@ __declspec(noinline) DWORD run_baseline_build() {
 
 }  // namespace
 
+namespace {
+
+int kernel_assign(void* job, void* process) {
+    return AssignProcessToJobObject(job, process);
+}
+unsigned long kernel_resume(void* thread) {
+    return ResumeThread(thread);
+}
+unsigned long kernel_wait(void* handle, unsigned long ms) {
+    return WaitForSingleObject(handle, ms);
+}
+int kernel_exit_code(void* process, unsigned long* code) {
+    return GetExitCodeProcess(process, code);
+}
+
+// A child that could not be held, started or followed: ended (it is suspended or running in a job this process holds),
+// its handles closed, the error kept for the caller.
+int lose_child(const PROCESS_INFORMATION& process, HANDLE job, DWORD error) {
+    TerminateProcess(process.hProcess, error != 0u ? error : 1u);
+    WaitForSingleObject(process.hProcess, 5000u);
+    if (process.hThread != nullptr) CloseHandle(process.hThread);
+    gChild = nullptr;
+    CloseHandle(process.hProcess);
+    CloseHandle(job);
+    SetLastError(error != 0u ? error : ERROR_GEN_FAILURE);
+    return FALSE;
+}
+
+}  // namespace
+
 extern "C" int nebula_run_sibling(const wchar_t* path, unsigned long* exit_code) {
+    return nebula_run_sibling_with(path, exit_code, nullptr);
+}
+
+extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_code, const NebulaSiblingCalls* calls) {
+    const NebulaSiblingCalls kernel = {kernel_assign, kernel_resume, kernel_wait, kernel_exit_code};
+    const NebulaSiblingCalls& call = calls != nullptr ? *calls : kernel;
     const HANDLE heap = GetProcessHeap();
     // CreateProcessW may write to the command line: a copy.
     const wchar_t* line = GetCommandLineW();
@@ -79,31 +115,42 @@ extern "C" int nebula_run_sibling(const wchar_t* path, unsigned long* exit_code)
     startup.cb = sizeof(startup);
     startup.lpReserved = nullptr;
 
-    // A nested job: Windows 8 and later accept it inside a caller's job (the test driver's, a launcher's).
+    // A nested job: Windows 8 and later accept it inside a caller's job (the test driver's, a launcher's). Without it
+    // the child would outlive this process when that one is killed: no start.
     const HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job != nullptr) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
-        SecureZeroMemory(&limits, sizeof(limits));
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-    }
-    PROCESS_INFORMATION process;
-    if (!CreateProcessW(path, command, nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &startup,
-                        &process)) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+    SecureZeroMemory(&limits, sizeof(limits));
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    if (job == nullptr || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
         const DWORD error = GetLastError();
         HeapFree(heap, 0, command);
         if (job != nullptr) CloseHandle(job);
-        SetLastError(error);
+        SetLastError(error != 0u ? error : ERROR_GEN_FAILURE);
         return FALSE;
     }
-    if (job != nullptr) AssignProcessToJobObject(job, process.hProcess);
+    PROCESS_INFORMATION process;
+    const BOOL started = CreateProcessW(path, command, nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &startup,
+                                       &process);
+    const DWORD start_error = GetLastError();
+    HeapFree(heap, 0, command);
+    if (!started) {
+        CloseHandle(job);
+        SetLastError(start_error);
+        return FALSE;
+    }
+    // Suspended until it is in the job, so it never runs outside it.
+    if (!call.assign(job, process.hProcess)) return lose_child(process, job, GetLastError());
     gChild = process.hProcess;
     SetConsoleCtrlHandler(on_console_event, TRUE);
-    ResumeThread(process.hThread);
+    if (call.resume(process.hThread) == static_cast<DWORD>(-1)) return lose_child(process, job, GetLastError());
     CloseHandle(process.hThread);
-    WaitForSingleObject(process.hProcess, INFINITE);
+    process.hThread = nullptr;
+    if (call.wait(process.hProcess, INFINITE) != WAIT_OBJECT_0) return lose_child(process, job, GetLastError());
     DWORD code = 1u;
-    GetExitCodeProcess(process.hProcess, &code);
+    if (!call.exit_code(process.hProcess, &code)) return lose_child(process, job, GetLastError());
+    gChild = nullptr;
+    CloseHandle(process.hProcess);
+    CloseHandle(job);
     *exit_code = code;
     return TRUE;
 }

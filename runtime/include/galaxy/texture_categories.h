@@ -11,6 +11,7 @@
 #include <vector>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -71,8 +72,12 @@ struct TextureName {
 // The table's text as rows, sorted by hash; rows it can't read are left out.
 [[nodiscard]] std::vector<TextureName> parse_names(std::string_view text);
 
-// Starts the index, once: the names table of the store at `store_file`, read on its own thread. Any thread.
+// Starts the index, once: the names table of the store at `store_file`, read on its own thread. Any thread. When the
+// thread cannot be made the index stays not started (wait_for_index gives false) and a later call tries again.
 void start_index(const std::filesystem::path& store_file);
+// start_index with the thread made by `start_thread` (a test's, which may throw).
+using StartThread = void (*)(std::function<void()> work);
+void start_index_with(const std::filesystem::path& store_file, StartThread start_thread);
 [[nodiscard]] bool index_ready() noexcept;
 // Waits until the index is ready; false when none was started or it failed.
 bool wait_for_index();

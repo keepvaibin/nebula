@@ -24,10 +24,16 @@
 #include <iterator>
 #include <cstdint>
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <optional>
+#include <system_error>
+#include <thread>
 #include <limits>
 #include <set>
 #include <string>
@@ -703,6 +709,33 @@ bool luma_rules() {
 
 }  // namespace
 
+// A names index whose thread cannot be made (P-287): a waiter there before, and one after, is let go with false, not
+// kept for ever; the index is not started, so a later start goes ahead. Runs before any other test starts the index.
+bool texture_index_with_no_thread() {
+    using namespace galaxy::textures;
+    static std::atomic<bool> starting{false};
+    static std::atomic<int> waited{0};  // 0: still waiting; 1: let go with false; 2: with true
+    std::thread waiter([] {
+        while (!starting.load()) std::this_thread::yield();
+        waited = wait_for_index() ? 2 : 1;  // the index is started, its thread not yet refused: this waits
+    });
+    start_index_with("missing-store.pak", [](std::function<void()>) {
+        starting = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "no thread");
+    });
+    for (int i = 0; i < 200 && waited.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (waited.load() == 0) {
+        expect(false, "a waiter is let go when the index's thread could not be made");
+        std::cout << "mods tests FAILED" << '\n';
+        std::_Exit(1);  // the waiter is kept for ever: no join
+    }
+    waiter.join();
+    bool ok = expect(waited.load() == 1, "a waiter is let go with false when the index's thread could not be made");
+    ok &= expect(!wait_for_index(), "the index is not started: false, at once");
+    return ok;
+}
+
 // Each kind of game file goes to the category a player would look for it in.
 void test_texture_categories() {
     using galaxy::textures::Category;
@@ -1155,12 +1188,13 @@ bool module_names() {
 }
 
 int main() {
+    const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names()};
-    bool ok = true;
+    bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';
     return ok ? 0 : 1;

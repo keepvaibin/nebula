@@ -6,9 +6,12 @@
 #include "galaxy/switch_controller.h"
 
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -34,6 +37,51 @@ struct Advert {
 [[nodiscard]] std::vector<std::uint8_t> flash_read(std::uint32_t address);
 // The flash block in a read's reply (0x40 bytes), empty if the reply is short.
 [[nodiscard]] std::span<const std::uint8_t> flash_block(std::span<const std::uint8_t> reply) noexcept;
+
+// The reply characteristic's one value per command. A command's wait is bounded; a reply that comes after its command
+// was given up on is dropped, never taken as the next one's: after a wait that timed out, the next command goes out
+// only once `late` has passed with nothing asked (P-287). Any thread delivers; one thread asks.
+class ReplySlot {
+public:
+    explicit ReplySlot(std::chrono::milliseconds late) : late_(late) {}
+
+    // Before a command goes out: waits out a late reply's time if the last wait timed out; from here a reply is its.
+    void open() {
+        std::unique_lock lock(lock_);
+        if (std::chrono::steady_clock::now() < quiet_until_) {
+            const auto until = quiet_until_;
+            (void)ready_.wait_until(lock, until, [] { return false; });
+        }
+        asking_ = true;
+        have_ = false;
+    }
+    // A value the controller sent: kept when a command is asking and has none yet, else dropped.
+    void deliver(std::span<const std::uint8_t> value) {
+        const std::lock_guard lock(lock_);
+        if (!asking_ || have_) return;
+        reply_.assign(value.begin(), value.end());
+        have_ = true;
+        ready_.notify_all();
+    }
+    // The command's reply, or empty when none came within `wait`.
+    std::vector<std::uint8_t> wait(std::chrono::milliseconds wait) {
+        std::unique_lock lock(lock_);
+        (void)ready_.wait_for(lock, wait, [this] { return have_; });
+        asking_ = false;
+        if (have_) return reply_;
+        quiet_until_ = std::chrono::steady_clock::now() + late_;
+        return {};
+    }
+
+private:
+    std::chrono::milliseconds late_;
+    std::mutex lock_;
+    std::condition_variable ready_;
+    std::vector<std::uint8_t> reply_;
+    bool asking_ = false;
+    bool have_ = false;
+    std::chrono::steady_clock::time_point quiet_until_{};
+};
 
 // The common report's GATT value as report 0x05.
 [[nodiscard]] std::optional<std::array<std::uint8_t, 64>> usb_report(std::span<const std::uint8_t> value) noexcept;

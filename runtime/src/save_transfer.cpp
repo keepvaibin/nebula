@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -38,6 +39,7 @@
 #include <optional>
 #include <set>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace galaxy::save_transfer {
@@ -96,6 +98,8 @@ std::atomic<int> gCommitCrash{0};
 
 // An import's moves end by this throw when a test stops it as the process ending would (set_commit_crash).
 struct CommitCrash {};
+// A test's journal that will not be removed, as a file another program holds open (set_journal_stays).
+std::atomic<bool> gJournalStays{false};
 
 // ---- bytes ----
 
@@ -1436,6 +1440,25 @@ fs::path free_sibling(const fs::path& root, const std::string& suffix) {
     return candidate;
 }
 
+// An import's journal gone: tried again a few times over half a second (a scanner or indexer may hold the file a moment).
+// False when it is still there.
+bool remove_journal(const fs::path& journal) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (attempt != 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        std::error_code error;
+        if (!gJournalStays.load()) {
+            fs::remove(journal, error);
+        }
+        const bool there = fs::exists(journal, error);
+        if (!there && !error) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool move_file(const fs::path& from, const fs::path& to) {
     if (const int fault = gCommitFault.load(); fault > 0 && gCommitFault.fetch_sub(1) == 1) {
         return false;
@@ -1700,6 +1723,16 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
             return result;
         }
         std::vector<std::pair<fs::path, fs::path>> moved;
+        // Each move made so far undone, in reverse: true when every file is back where it was.
+        const auto undo_moves = [&moved] {
+            bool undone = true;
+            for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+                std::error_code back;
+                fs::rename(it->second, it->first, back);
+                undone = undone && !back;
+            }
+            return undone;
+        };
         bool failed = false;
         for (const std::string& path : replaced) {
             const fs::path from = root / text_path(path);
@@ -1719,26 +1752,25 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
             }
             moved.emplace_back(from, to);
         }
+        // Every file in: the import is done once its journal is gone. A journal that stays would make the next start
+        // undo the import, and every save made after it, once the player was told it was done (P-285): the import is
+        // undone now and fails.
+        if (!failed && !remove_journal(journal_path(root))) {
+            failed = true;
+        }
         if (failed) {
-            bool undone = true;
-            for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
-                std::error_code back;
-                fs::rename(it->second, it->first, back);
-                undone = undone && !back;
-            }
-            if (undone) {
+            if (undo_moves()) {
                 fs::remove_all(staging, error);
                 if (!backup.empty()) {
                     fs::remove_all(backup, error);  // empty again: every file went back
                 }
-                fs::remove(journal_path(root), error);
+                (void)remove_journal(journal_path(root));
             }
-            // Else the journal stays, with the folders it names: the next start puts the rest back.
+            // Else, or when it will not go, the journal stays with the folders it names: the next start puts back what
+            // is not back yet (recover_import), and leaves alone what is.
             result.error = Error::kIo;
             return result;
         }
-        // Every file in: the import is done once its journal is gone.
-        fs::remove(journal_path(root), error);
         fs::remove_all(staging, error);
         result.backup = backup;
         result.written = plan.files.size();
@@ -2482,6 +2514,10 @@ void set_commit_fault(int step) noexcept {
 
 void set_commit_crash(int step) noexcept {
     gCommitCrash.store(step);
+}
+
+void set_journal_stays(bool stays) noexcept {
+    gJournalStays.store(stays);
 }
 
 }  // namespace detail

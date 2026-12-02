@@ -4494,8 +4494,10 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_OPEN: {
         const bool opened = galaxy::ui::launcher_open();
 #if defined(NEBULA_UPDATE_CHECK)
+        // The screen at once: the check's answer, if it is not here yet, is offered when it comes (LAUNCHER_POLL); the
+        // game thread never waits on the network (P-307).
         if (opened) {
-            if (const std::optional<galaxy::update::Release> release = galaxy::update::offer(galaxy::update::kFreshBudgetMs)) {
+            if (const std::optional<galaxy::update::Release> release = galaxy::update::poll()) {
                 galaxy::ui::launcher_offer_update(release->version, release->notes, galaxy::update::can_install());
                 gUpdateOffered = true;
             }
@@ -5051,7 +5053,7 @@ std::wstring renderer_restart_program() {
 // module's choice, the mods folder and the window all its own (nebula_run_sibling: same command line, startup
 // information, handles, environment and folder, in a job, waited for); this process ends with its exit code, so a
 // caller sees one lifetime and one code. The other renderers' hosts have no hand-off, so the chain ends there. Returns
-// when that program is not there or did not start.
+// when that program is not there, did not start, or was lost (ended by nebula_run_sibling: this one plays instead).
 void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
     const std::wstring path = program_of(kind, why);
     if (path.empty()) {
@@ -5061,7 +5063,7 @@ void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
     galaxy::whole_lines::flush();
     unsigned long code = 1u;
     if (!nebula_run_sibling(path.c_str(), &code)) {
-        log_line((std::string("host: the ") + renderer_title(kind) + " program did not start:").c_str(), why);
+        log_line((std::string("host: the ") + renderer_title(kind) + " program did not start or was lost (ended):").c_str(), why);
         return;
     }
     galaxy::whole_lines::flush();

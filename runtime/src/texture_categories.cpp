@@ -8,7 +8,9 @@
 #include <cctype>
 #include <condition_variable>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -338,13 +340,27 @@ std::vector<TextureName> parse_names(std::string_view text) {
 }
 
 void start_index(const std::filesystem::path& store_file) {
+    start_index_with(store_file, [](std::function<void()> work) { std::thread(std::move(work)).detach(); });
+}
+
+void start_index_with(const std::filesystem::path& store_file, StartThread start_thread) {
     Index& i = index();
     {
         const std::lock_guard<std::mutex> lock(i.mutex);
         if (i.started) return;
         i.started = true;
     }
-    std::thread([store_file] { build(store_file); }).detach();
+    try {
+        start_thread([store_file] { build(store_file); });
+    } catch (const std::exception& error) {
+        // No thread (P-287): not started, so a later start tries again, and a waiter already there is let go.
+        std::cerr << "[textures] the names index did not start: " << error.what() << '\n';
+        {
+            const std::lock_guard<std::mutex> lock(i.mutex);
+            i.started = false;
+        }
+        i.done.notify_all();
+    }
 }
 
 bool index_ready() noexcept {
@@ -355,8 +371,8 @@ bool wait_for_index() {
     Index& i = index();
     std::unique_lock<std::mutex> lock(i.mutex);
     if (!i.started) return false;
-    i.done.wait(lock, [&i] { return i.ready.load(std::memory_order_acquire); });
-    return i.ok;
+    i.done.wait(lock, [&i] { return i.ready.load(std::memory_order_acquire) || !i.started; });
+    return i.ready.load(std::memory_order_acquire) && i.ok;
 }
 
 std::span<const TextureName> names() noexcept {

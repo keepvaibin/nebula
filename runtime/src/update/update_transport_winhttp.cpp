@@ -10,6 +10,7 @@
 #include <winhttp.h>
 
 #include <cstdio>
+#include <io.h>
 
 namespace galaxy::update::detail {
 
@@ -121,6 +122,18 @@ int perform(const std::string& url, Sink& sink, std::uint64_t range_from, int ti
             target = std::move(location);  // checked for HTTPS by the next hop's crack
             continue;
         }
+        // A package's file takes the download's own bytes only, by the status read above (P-307).
+        if (sink.file != nullptr) {
+            const BodyPlace place = package_body_place(static_cast<int>(status), sink.written);
+            if (place == BodyPlace::Nothing) return static_cast<int>(status);
+            if (place == BodyPlace::FromStart) {
+                // The server sent the whole file instead of the rest: the file again from its start.
+                if (std::fflush(sink.file) != 0 || _chsize_s(_fileno(sink.file), 0) != 0 || std::fseek(sink.file, 0, SEEK_SET) != 0) {
+                    return -1;
+                }
+                sink.written = 0;
+            }
+        }
         // The body: into the sink (a POST's answer is counted, never kept), stopped by a cancel or the limit.
         char buffer[64 * 1024];
         for (;;) {
@@ -172,15 +185,6 @@ public:
         sink.cancel = &cancel;
         sink.progress = &progress;
         int status = perform(url, sink, have, 15000);
-        if (status == 200 && have > 0u) {
-            // The server sent the whole file instead of the rest: start the file again.
-            std::fclose(out);
-            out = open_file(file, L"wb");
-            if (out == nullptr) return -1;
-            sink.file = out;
-            sink.written = 0;
-            status = perform(url, sink, 0u, 15000);
-        }
         if (std::fflush(out) != 0) status = -1;
         std::fclose(out);
         return status;

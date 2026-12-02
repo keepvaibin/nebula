@@ -8,6 +8,8 @@
 
 #include <zlib.h>
 
+#include "galaxy/inflate_chunk.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -389,21 +391,9 @@ bool extract(Remote& remote, const Entry& entry, std::uint64_t limit, Sink&& sin
             sink(in.data(), got);
             continue;
         }
-        stream.next_in = in.data();
-        stream.avail_in = static_cast<uInt>(got);
-        do {
-            stream.next_out = out.data();
-            stream.avail_out = static_cast<uInt>(out.size());
-            status = inflate(&stream, Z_NO_FLUSH);
-            if (status != Z_OK && status != Z_STREAM_END) {
-                return false;
-            }
-            produced += out.size() - stream.avail_out;
-            if (produced > limit) {
-                return false;
-            }
-            sink(out.data(), out.size() - stream.avail_out);
-        } while (stream.avail_out == 0u);
+        if (!inflate_chunk(stream, in.data(), got, out, limit, produced, status, sink)) {
+            return false;
+        }
     }
     return entry.method == 0u || status == Z_STREAM_END;
 }

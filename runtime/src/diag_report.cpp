@@ -278,8 +278,9 @@ std::string read_tail(const std::filesystem::path& path, std::size_t max) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) return {};
     const std::streamoff size = file.tellg();
+    if (size < 0) return {};  // a size it cannot tell: no tail, never a length of -1
     const std::streamoff start = size > static_cast<std::streamoff>(max) ? size - static_cast<std::streamoff>(max) : 0;
-    file.seekg(start);
+    if (!file.seekg(start)) return {};
     std::string out(static_cast<std::size_t>(size - start), '\0');
     file.read(out.data(), static_cast<std::streamsize>(out.size()));
     out.resize(static_cast<std::size_t>(file.gcount()));

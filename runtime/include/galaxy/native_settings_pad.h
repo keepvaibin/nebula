@@ -56,7 +56,7 @@ struct NativeSettingsPadState {
 };
 
 struct NativeSettingsPadStep {
-    std::array<std::uint8_t, 4> keys{};
+    std::array<std::uint8_t, 6> keys{};  // every key one poll can emit: L, R, A, Y, X and a direction
     std::size_t key_count{};
     std::uint8_t repeats{};  // bit i: keys[i] is a held direction's repeat, not a press (a list stops at its end for it)
     std::uint16_t game_buttons{};  // the buttons the game sees

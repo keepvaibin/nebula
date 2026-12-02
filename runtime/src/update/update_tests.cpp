@@ -182,6 +182,19 @@ int main(int argc, char** argv) {
               is_beta("2.0.0-beta.1") && !is_beta("2.0.0"),
           "2.0.0-beta.1 is a beta, below 2.0.0 and above 1.0.2");
 
+    // The package file takes a download's own bytes only (P-307): a resume's 206 after what it holds, a 200 to a resume
+    // from the start, an error page nothing.
+    {
+        using detail::BodyPlace;
+        using detail::package_body_place;
+        check(package_body_place(206, 1000u) == BodyPlace::Append && package_body_place(200, 0u) == BodyPlace::Append &&
+                  package_body_place(200, 1000u) == BodyPlace::FromStart,
+              "a resume's rest appended, a whole file from the start");
+        check(package_body_place(404, 0u) == BodyPlace::Nothing && package_body_place(503, 1000u) == BodyPlace::Nothing &&
+                  package_body_place(416, 1000u) == BodyPlace::Nothing && package_body_place(302, 0u) == BodyPlace::Nothing,
+              "an error page reaches no package file");
+    }
+
     // Listing selection.
     bool is_list = false;
     auto found = select_newer(listing("9.9.9-beta.1", "## News\\n\\n* One **fix**, [notes](https://example.org/n)."), "2.0.8-beta.1", kRelease, kAsset, is_list);

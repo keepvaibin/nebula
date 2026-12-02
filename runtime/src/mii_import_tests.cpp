@@ -399,6 +399,21 @@ bool library() {
     (void)galaxy::host::import_mii_files(std::span<const std::filesystem::path>(&b, 1u), &message);
     ok &= expect(message == "THE MII LIBRARY FILE IS DAMAGED" && std::filesystem::file_size(file) == 3u,
                  "a damaged file left alone");
+
+    // A library file whose presence cannot be told is not taken as none (P-285): nothing seeded from the console
+    // database, nothing written, nothing loaded, and the import says it cannot read.
+    std::filesystem::remove(file, error);
+    write_file(console, database);
+    galaxy::host::detail::set_mii_library_check_fails(true);
+    galaxy::host::set_mii_library(file, console, root / "miis", {});
+    const unsigned unknown_count = galaxy::host::mii_library_count();
+    message.clear();
+    (void)galaxy::host::import_mii_files(std::span<const std::filesystem::path>(&b, 1u), &message);
+    galaxy::host::detail::set_mii_library_check_fails(false);
+    ok &= expect(unknown_count == 0u && message == "CANNOT READ" && !std::filesystem::exists(file),
+                 "a library that cannot be checked: nothing loaded or written, and the import says so");
+    ok &= expect(galaxy::host::mii_library_count() != 0u && std::filesystem::exists(file),
+                 "once it can be checked, the library seeds itself as before");
     std::filesystem::remove_all(root, error);
     return ok;
 }

@@ -72,6 +72,19 @@ Transport& platform_transport();
 // update_probe_posix.cpp: Transport::unreachable for Linux and Apple's systems, without a proxy.
 bool posix_unreachable(const std::string& url, int connect_ms);
 
+// Where a download's answer goes in the package file, by its status, when the file already holds `have` bytes (a
+// resume asked for the rest). Nothing but the package's own bytes reaches the file (P-307): an error page never does.
+enum class BodyPlace {
+    Append,     // 206, the rest after what the file holds; or a 200 to a download from the start
+    FromStart,  // a 200 to a resume: the whole file again, so the file is emptied first
+    Nothing,    // any other status: the file is left as it is and the status returned
+};
+[[nodiscard]] constexpr BodyPlace package_body_place(int status, std::uint64_t have) noexcept {
+    if (status == 206) return BodyPlace::Append;
+    if (status == 200) return have > 0u ? BodyPlace::FromStart : BodyPlace::Append;
+    return BodyPlace::Nothing;
+}
+
 // The release asset this build installs ("" for none: the check is off), and the platform's install step.
 std::string platform_asset(bool beta);
 bool platform_can_install() noexcept;
