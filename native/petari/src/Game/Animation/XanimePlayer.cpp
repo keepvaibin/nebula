@@ -75,6 +75,7 @@ void XanimePlayer::init() {
 }
 
 void XanimePlayer::setDefaultAnimation(const char* pAnimationName) {
+    mCore->settleWaiting();
     const XanimeGroupInfo* pDefaultAnimation = mResourceTable->getGroupInfo(pAnimationName);
 
     if (mCurrentAnimation == mDefaultAnimation) {
@@ -86,6 +87,7 @@ void XanimePlayer::setDefaultAnimation(const char* pAnimationName) {
 }
 
 void XanimePlayer::changeCurrentAnimation(const XanimeGroupInfo* pAnimation) {
+    mCore->settleWaiting();
     if (mCurrentAnimation == pAnimation) {
         return;
     }
@@ -96,16 +98,19 @@ void XanimePlayer::changeCurrentAnimation(const XanimeGroupInfo* pAnimation) {
 }
 
 void XanimePlayer::stopAnimation() {
+    mCore->settleWaiting();
     runDefaultAnimation();
 }
 
 void XanimePlayer::stopAnimation(const char* pName) {
+    mCore->settleWaiting();
     if (mResourceTable->getGroupInfo(pName) == mCurrentAnimation) {
         stopAnimation();
     }
 }
 
 void XanimePlayer::changeTrackAnimation(u8 track, const char* pName) {
+    mCore->settleWaiting();
     u32 index = mResourceTable->getSingleIndex(pName);
     if (index != MR::NameIndex::cNoValue) {
         changeTrackAnimation(track, index);
@@ -113,6 +118,7 @@ void XanimePlayer::changeTrackAnimation(u8 track, const char* pName) {
 }
 
 void XanimePlayer::changeTrackAnimation(u8 track, u32 index) {
+    mCore->settleWaiting();
     if (track > mCurrentAnimation->mBckTableVariant) {
         return;
     }
@@ -124,10 +130,12 @@ void XanimePlayer::changeTrackAnimation(u8 track, u32 index) {
 }
 
 void XanimePlayer::changeAnimationBck(const char* pName) {
+    mCore->settleWaiting();
     changeSimpleBck(pName);
 }
 
 bool XanimePlayer::changeSimpleBck(const char* pName) {
+    mCore->settleWaiting();
     Clip* pAnm = mResourceTable->findResMotion(pName);
     if (pAnm == nullptr) {
         mCurrentBckName = nullptr;
@@ -141,6 +149,7 @@ bool XanimePlayer::changeSimpleBck(const char* pName) {
 }
 
 void XanimePlayer::changeAnimation(const char* pName) {
+    mCore->settleWaiting();
     const XanimeGroupInfo* pInfo = mResourceTable->getGroupInfo(pName);
     if (pInfo == nullptr) {
         changeSimpleBck(pName);
@@ -151,6 +160,7 @@ void XanimePlayer::changeAnimation(const char* pName) {
 }
 
 void XanimePlayer::changeAnimationByHash(u32 hash) {
+    mCore->settleWaiting();
     const XanimeGroupInfo* pInfo = mResourceTable->getGroupInfoFromHash(hash);
     if (pInfo != nullptr) {
         changeAnimation(pInfo);
@@ -159,6 +169,7 @@ void XanimePlayer::changeAnimationByHash(u32 hash) {
 
 // Sets up the other frame control for pInfo; the running one keeps playing until runNextAnimation.
 void XanimePlayer::swapFrameCtrl(const XanimeGroupInfo* pInfo) {
+    mCore->settleWaiting();
     if (pInfo == nullptr || pInfo->mBcks[0] == nullptr) {
         return;
     }
@@ -180,6 +191,7 @@ void XanimePlayer::swapFrameCtrl(const XanimeGroupInfo* pInfo) {
 }
 
 void XanimePlayer::changeAnimation(const XanimeGroupInfo* pInfo) {
+    mCore->settleWaiting();
     if (pInfo == nullptr || mCurrentAnimation == pInfo) {
         return;
     }
@@ -191,6 +203,7 @@ void XanimePlayer::changeAnimation(const XanimeGroupInfo* pInfo) {
 }
 
 void XanimePlayer::prepareAnimation(const XanimeGroupInfo* pInfo) {
+    mCore->settleWaiting();
     if (pInfo == nullptr) {
         return;
     }
@@ -202,12 +215,14 @@ void XanimePlayer::prepareAnimation(const XanimeGroupInfo* pInfo) {
 }
 
 void XanimePlayer::setModel(Model* pModel) {
+    mCore->settleWaiting();
     mModel = pModel;
     mModelData = pModel->mModelData;
     mCore->reconfigJointTransform(mModelData);
 }
 
 void XanimePlayer::runNextAnimation() {
+    mCore->settleWaiting();
     if (!mIsPrepared) {
         return;
     }
@@ -244,6 +259,7 @@ void XanimePlayer::runNextAnimation() {
 }
 
 void XanimePlayer::changeAnimationSimple(Clip* pAnm) {
+    mCore->settleWaiting();
     mPendingAnimation = nullptr;
     mFrameCtrlIndex = mNextFrameCtrlIndex;
 
@@ -273,10 +289,12 @@ void XanimePlayer::changeAnimationSimple(Clip* pAnm) {
 }
 
 void XanimePlayer::changeSpeed(f32 speed) {
+    mCore->settleWaiting();
     mFrameCtrl->mRate = speed;
 }
 
 void XanimePlayer::changeInterpoleFrame(s32 frame) {
+    mCore->settleWaiting();
     mFrameCtrl->mInterpoleFrame = frame;
     if (frame == 0) {
         mInterpoleRatio = 1.0f;
@@ -290,6 +308,7 @@ void XanimePlayer::changeInterpoleFrame(s32 frame) {
 }
 
 bool XanimePlayer::changeTrackWeight(u32 track, f32 weight) {
+    mCore->settleWaiting();
     if (mCurrentAnimation == nullptr || track >= mCurrentAnimation->mBckTableVariant) {
         return false;
     }
@@ -299,6 +318,7 @@ bool XanimePlayer::changeTrackWeight(u32 track, f32 weight) {
 }
 
 void XanimePlayer::calcAnm(u32 joint) {
+    mCore->settleWaiting();
     f32 currentFrame;
     if (mFrameCtrl->checkState(1) != 0) {
         currentFrame = mFrameCtrl->getEnd();
@@ -323,10 +343,12 @@ void XanimePlayer::calcAnm(u32 joint) {
 }
 
 void XanimePlayer::overWriteMtxCalc(u32 joint) {
+    mCore->settleWaiting();
     mModelData->getJointAt(joint)->mMtxCalc = mCore;
 }
 
 void XanimePlayer::clearMtxCalc(u32 joint) {
+    mCore->settleWaiting();
     mModelData->getJointAt(joint)->mMtxCalc = nullptr;
 }
 
@@ -339,6 +361,7 @@ void XanimePlayer::clearAnm(u32 joint) {
 }
 
 void XanimePlayer::updateBeforeMovement() {
+    mCore->settleWaiting();
     if (!mIsStarted) {
         return;
     }
@@ -350,6 +373,7 @@ void XanimePlayer::updateBeforeMovement() {
 }
 
 void XanimePlayer::updateAfterMovement() {
+    mCore->settleWaiting();
     prepareAnimation(mPendingAnimation);
     mPendingAnimation = nullptr;
 
@@ -382,6 +406,7 @@ void XanimePlayer::updateAfterMovement() {
 
 // Moves mInterpoleRatio 1/frames-left of the way to 1 while the animation plays.
 void XanimePlayer::updateInterpoleRatio() {
+    mCore->settleWaiting();
     if (mFrameCtrl->getRate() != 0.0f || mFrameCtrl->getAttribute() == 1) {
         if (mFrameCtrl->mInterpoleFrame != 0) {
             mInterpoleRatio += (1.0f - mInterpoleRatio) / mFrameCtrl->mInterpoleFrame;
@@ -453,6 +478,7 @@ f32 XanimePlayer::tellAnimationFrame() const {
 }
 
 void XanimePlayer::runDefaultAnimation() {
+    mCore->settleWaiting();
     mPendingAnimation = nullptr;
 
     if (!mHasDefaultAnimation || mResourceTable->mAmountOfGroupInfos == 0) {
@@ -508,6 +534,7 @@ XanimeGroupInfo* XanimePlayer::getSimpleGroup() const {
 }
 
 void XanimePlayer::duplicateSimpleGroup() {
+    mCore->settleWaiting();
     mSimpleGroup = new XanimeGroupInfo();
     mSimpleGroup->init();
     mSimpleGroup->mParent.mAnimationName = "dup-non-group";

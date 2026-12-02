@@ -70,6 +70,8 @@ public:
 
     Clip* mClip;
     f32 mWeight;
+    // The track's frame at the last updateFrame: the walk reads it, not the clip's, which every model playing it sets.
+    f32 mFrame;
 };
 
 class XanimeCore : public MtxCalc {
@@ -91,20 +93,26 @@ public:
     XanimeCore(u32, XanimeCore*);
 
     virtual void setWeight(u8, f32) override;
-    virtual void init(const Vec&, const Mtx&) override;
-    virtual void calc() override;
+    virtual void init(Skeleton::State& rS, const Vec&, const Mtx&) override;
+    virtual void calc(Skeleton::State& rS) override;
+    // G3.4: its walk writes only its own joint list (no other core shares it, no joint transform list an actor writes).
+    virtual bool posesAlone() const override {
+        return !mShared && mTransformList == nullptr;
+    }
+    // Makes the pose waiting on this core now, before what its walk reads changes.
+    void settleWaiting();
 
     void shareJointTransform(const XanimeCore*);
     void doFreeze();
     void setBck(u32, Clip*);
-    void calcBlend(Vec3f*, Vec3f*);
-    void calcSingle(Vec3f*, Vec3f*);
-    void calcBlendSpecial();
-    void calcScaleBlendMaya(const Vec3f&, const Vec3f&);
-    void calcScaleBlendMayaNoTransform(const Vec3f&, const Vec3f&);
-    void calcScaleBlendSI(const Vec3f&, const Vec3f&);
-    void calcScaleBlendBasic(const Vec3f&, const Vec3f&);
-    void calcScaleBlendSpecial();
+    void calcBlend(Skeleton::State& rS, Vec3f*, Vec3f*);
+    void calcSingle(Skeleton::State& rS, Vec3f*, Vec3f*);
+    void calcBlendSpecial(Skeleton::State& rS);
+    void calcScaleBlendMaya(Skeleton::State& rS, const Vec3f&, const Vec3f&);
+    void calcScaleBlendMayaNoTransform(Skeleton::State& rS, const Vec3f&, const Vec3f&);
+    void calcScaleBlendSI(Skeleton::State& rS, const Vec3f&, const Vec3f&);
+    void calcScaleBlendBasic(Skeleton::State& rS, const Vec3f&, const Vec3f&);
+    void calcScaleBlendSpecial(Skeleton::State& rS);
     void freezeCopy(ModelData*, XanimeCore*, u32, u32);
     void initT(ModelData*);
     void reconfigJointTransform(ModelData*);
@@ -124,7 +132,7 @@ public:
 
 private:
     f32 sumTrackWeight() const;
-    void blendTracks(u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation) const;
+    void blendTracks(const Skeleton::State& rS, u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation) const;
     void blendWithFrozenAndLast(u32 joint, f32 blend, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation);
     void captureFrozen(u32 joint);
     void divideParentTransformScale(MtxPtr pMtx, u32 joint) const;
@@ -150,4 +158,6 @@ public:
     // doFreeze asks; the next updateFrame turns it into mIsCaptureFrozen for one calc.
     bool mIsFreezeRequested;
     bool mIsCaptureFrozen;
+    // Its joint list or joint transforms are another core's too (G3.4: its walk never waits).
+    bool mShared = false;
 };

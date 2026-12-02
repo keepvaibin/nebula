@@ -71,6 +71,7 @@ namespace {
 void XanimeTrack::init() {
     mClip = nullptr;
     mWeight = 0.0f;
+    mFrame = 0.0f;
 }
 
 XjointInfo::XjointInfo() {
@@ -102,6 +103,8 @@ XjointTransform::XjointTransform() {
 
 void XanimeCore::shareJointTransform(const XanimeCore* pOther) {
     mTransformList = pOther->mTransformList;
+    mShared = true;
+    const_cast< XanimeCore* >(pOther)->mShared = true;
 }
 
 void XanimeCore::enableJointTransform(ModelData* pModelData) {
@@ -171,15 +174,19 @@ XanimeCore::XanimeCore(u32 trackCount, XanimeCore* pOtherCore) {
     mScaleMode = pOtherCore->mScaleMode;
     mJointList = pOtherCore->mJointList;
     mTransformList = pOtherCore->mTransformList;
+    mShared = true;
+    pOtherCore->mShared = true;
     initMember(trackCount);
 }
 
 void XanimeCore::doFreeze() {
+    settleWaiting();
     mIsFreezeRequested = true;
     mInterpoleRatio = 0.0f;
 }
 
 void XanimeCore::setBck(u32 index, Clip* pAnm) {
+    settleWaiting();
     // A clip with more joints than the model is made for another skeleton: it does not play, the model keeps its pose
     // and the log names the mismatch. One with fewer plays on the joints it has: a model that replaces a game model
     // keeps the game's joints first and its extra joints after (models.md section 4), which keep their rest places
@@ -194,6 +201,7 @@ void XanimeCore::setBck(u32 index, Clip* pAnm) {
 }
 
 void XanimeCore::setWeight(u8 idx, f32 weight) {
+    settleWaiting();
     mTrackList[idx].mWeight = weight;
 }
 
@@ -210,7 +218,7 @@ f32 XanimeCore::sumTrackWeight() const {
 }
 
 // Adds each weighted track's scale and translation into the outputs and slerps the rotation by running weight.
-void XanimeCore::blendTracks(u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation) const {
+void XanimeCore::blendTracks(const Skeleton::State& rS, u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* pTranslate, Quaternion* pRotation) const {
     TransformInfo transform;
     f32 accumulatedWeight = 0.0f;
     f32 inverseWeight = 1.0f / totalWeight;
@@ -219,8 +227,8 @@ void XanimeCore::blendTracks(u32 joint, f32 totalWeight, Vec3f* pScale, Vec3f* p
         const XanimeTrack* pTrack = &mTrackList[i];
 
         if (pTrack->mClip != nullptr && pTrack->mWeight != 0.0f) {
-            if (!pTrack->mClip->getTransform(joint, &transform)) {
-                transform = Skeleton::mModel->getModelData()->getJointAt(joint)->getTransformInfo();
+            if (!pTrack->mClip->getTransform(joint, pTrack->mFrame, &transform)) {
+                transform = rS.mModel->getModelData()->getJointAt(joint)->getTransformInfo();
             }
             Quaternion trackRotation;
             eulerRadiansToQuat(transform.mRotation.x, transform.mRotation.y, transform.mRotation.z, &trackRotation);
@@ -261,9 +269,9 @@ void XanimeCore::captureFrozen(u32 joint) {
     }
 }
 
-void XanimeCore::calcBlend(Vec3f* pScale, Vec3f* pTranslate) {
-    u32 joint = Skeleton::getJoint()->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+void XanimeCore::calcBlend(Skeleton::State& rS, Vec3f* pScale, Vec3f* pTranslate) {
+    u32 joint = rS.mJoint->getJntNo();
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
     Quaternion rotation;
     pScale->z = 0.0f;
     pScale->y = 0.0f;
@@ -282,15 +290,15 @@ void XanimeCore::calcBlend(Vec3f* pScale, Vec3f* pTranslate) {
         return;
     }
 
-    blendTracks(joint, totalWeight, pScale, pTranslate, &rotation);
+    blendTracks(rS, joint, totalWeight, pScale, pTranslate, &rotation);
     captureFrozen(joint);
     blendWithFrozenAndLast(joint, mInterpoleRatio, pScale, pTranslate, &rotation);
     NebulaMtxQuat(pMtx, &rotation);
 }
 
-void XanimeCore::calcSingle(Vec3f* pScale, Vec3f* pTranslate) {
-    u32 joint = Skeleton::getJoint()->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+void XanimeCore::calcSingle(Skeleton::State& rS, Vec3f* pScale, Vec3f* pTranslate) {
+    u32 joint = rS.mJoint->getJntNo();
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
     XjointInfo& rJoint = mJointList[joint];
     TransformInfo transform;
     Quaternion rotation;
@@ -302,8 +310,8 @@ void XanimeCore::calcSingle(Vec3f* pScale, Vec3f* pTranslate) {
         return;
     }
 
-    if (!mTrackList[0].mClip->getTransform(joint, &transform)) {
-        transform = Skeleton::mModel->getModelData()->getJointAt(joint)->getTransformInfo();
+    if (!mTrackList[0].mClip->getTransform(joint, mTrackList[0].mFrame, &transform)) {
+        transform = rS.mModel->getModelData()->getJointAt(joint)->getTransformInfo();
     }
     eulerRadiansToQuat(transform.mRotation.x, transform.mRotation.y, transform.mRotation.z, &rotation);
     *pScale = reinterpret_cast< const Vec3f& >(transform.mScale);
@@ -325,8 +333,8 @@ void XanimeCore::calcSingle(Vec3f* pScale, Vec3f* pTranslate) {
 }
 
 // Updates mLast only; the joint's matrix is left for calcScaleBlendSpecial.
-void XanimeCore::calcBlendSpecial() {
-    u32 joint = Skeleton::getJoint()->getJntNo();
+void XanimeCore::calcBlendSpecial(Skeleton::State& rS) {
+    u32 joint = rS.mJoint->getJntNo();
     Quaternion rotation;
     Vec3f scale(0.0f, 0.0f, 0.0f);
     Vec3f translate(0.0f, 0.0f, 0.0f);
@@ -338,7 +346,7 @@ void XanimeCore::calcBlendSpecial() {
         return;
     }
 
-    blendTracks(joint, totalWeight, &scale, &translate, &rotation);
+    blendTracks(rS, joint, totalWeight, &scale, &translate, &rotation);
     captureFrozen(joint);
 
     XjointInfo& rJoint = mJointList[joint];
@@ -354,10 +362,13 @@ void XanimeCore::calcBlendSpecial() {
 }
 
 void XanimeCore::updateFrame() {
+    settleWaiting();
     for (u32 i = 0; i < mTrackCount; i++) {
         Clip* pClip = mTrackList[i].mClip;
         if (pClip != nullptr) {
-            pClip->setFrame(mFrameRatio * pClip->getFrameMax());
+            const f32 frame = mFrameRatio * pClip->getFrameMax();
+            mTrackList[i].mFrame = frame;
+            pClip->setFrame(frame);
         }
     }
 
@@ -398,10 +409,10 @@ Vec3f XanimeCore::calcTransformScale(const Vec3f& rScale, u32 joint) const {
     return scale;
 }
 
-void XanimeCore::calcScaleBlendMaya(const Vec3f& rScale, const Vec3f& rTranslate) {
-    Joint* pJoint = Skeleton::getJoint();
+void XanimeCore::calcScaleBlendMaya(Skeleton::State& rS, const Vec3f& rScale, const Vec3f& rTranslate) {
+    Joint* pJoint = rS.mJoint;
     u32 joint = pJoint->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
 
     applyLocalMatrices(pMtx, joint);
 
@@ -418,70 +429,70 @@ void XanimeCore::calcScaleBlendMaya(const Vec3f& rScale, const Vec3f& rTranslate
         addTranslation(pMtx, mTransformList[joint].mTranslateOffset);
     }
 
-    applyScale(Skeleton::mModel, joint, pMtx, calcTransformScale(rScale, joint));
+    applyScale(rS.mModel, joint, pMtx, calcTransformScale(rScale, joint));
     divideParentTransformScale(pMtx, joint);
 
     if (pJoint->getScaleCompensate() == 1) {
-        divideRowsByScale(pMtx, Skeleton::mParentS);
+        divideRowsByScale(pMtx, rS.mParentS);
     }
 
-    NebulaMtxConcat(Skeleton::mCurrentMtx, pMtx, Skeleton::mCurrentMtx);
+    NebulaMtxConcat(rS.mCurrentMtx, pMtx, rS.mCurrentMtx);
 
     if (mTransformList != nullptr && mTransformList[joint].mMirrorMtx != nullptr) {
         Vec3f translate;
-        MR::extractMtxTrans(Skeleton::mCurrentMtx, &translate);
-        MR::setMtxTrans(Skeleton::mCurrentMtx, 0.0f, 0.0f, 0.0f);
-        NebulaMtxConcat(mTransformList[joint].mMirrorMtx, Skeleton::mCurrentMtx, Skeleton::mCurrentMtx);
-        MR::setMtxTrans(Skeleton::mCurrentMtx, translate.x, translate.y, translate.z);
+        MR::extractMtxTrans(rS.mCurrentMtx, &translate);
+        MR::setMtxTrans(rS.mCurrentMtx, 0.0f, 0.0f, 0.0f);
+        NebulaMtxConcat(mTransformList[joint].mMirrorMtx, rS.mCurrentMtx, rS.mCurrentMtx);
+        MR::setMtxTrans(rS.mCurrentMtx, translate.x, translate.y, translate.z);
     }
 
     if (mTransformList != nullptr) {
-        addTranslation(Skeleton::mCurrentMtx, mTransformList[joint].mWorldTranslate);
+        addTranslation(rS.mCurrentMtx, mTransformList[joint].mWorldTranslate);
     }
 
-    NebulaMtxCopy(Skeleton::mCurrentMtx, pMtx);
+    NebulaMtxCopy(rS.mCurrentMtx, pMtx);
 
     if (mTransformList != nullptr) {
         addZeroTranslation(pMtx);
     }
 
-    Skeleton::mParentS.x = rScale.x;
-    Skeleton::mParentS.y = rScale.y;
-    Skeleton::mParentS.z = rScale.z;
+    rS.mParentS.x = rScale.x;
+    rS.mParentS.y = rScale.y;
+    rS.mParentS.z = rScale.z;
 }
 
-void XanimeCore::calcScaleBlendMayaNoTransform(const Vec3f& rScale, const Vec3f& rTranslate) {
-    Joint* pJoint = Skeleton::getJoint();
+void XanimeCore::calcScaleBlendMayaNoTransform(Skeleton::State& rS, const Vec3f& rScale, const Vec3f& rTranslate) {
+    Joint* pJoint = rS.mJoint;
     u32 joint = pJoint->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
 
     setTranslation(pMtx, rTranslate);
-    applyScale(Skeleton::mModel, joint, pMtx, rScale);
+    applyScale(rS.mModel, joint, pMtx, rScale);
 
     if (pJoint->getScaleCompensate() == 1) {
-        divideRowsByScale(pMtx, Skeleton::mParentS);
+        divideRowsByScale(pMtx, rS.mParentS);
     }
 
-    NebulaMtxConcat(Skeleton::mCurrentMtx, pMtx, Skeleton::mCurrentMtx);
-    NebulaMtxCopy(Skeleton::mCurrentMtx, pMtx);
+    NebulaMtxConcat(rS.mCurrentMtx, pMtx, rS.mCurrentMtx);
+    NebulaMtxCopy(rS.mCurrentMtx, pMtx);
 
-    Skeleton::mParentS.x = rScale.x;
-    Skeleton::mParentS.y = rScale.y;
-    Skeleton::mParentS.z = rScale.z;
+    rS.mParentS.x = rScale.x;
+    rS.mParentS.y = rScale.y;
+    rS.mParentS.z = rScale.z;
 }
 
-void XanimeCore::calcScaleBlendSI(const Vec3f& rScale, const Vec3f& rTranslate) {
-    Vec& rCurrentScale = Skeleton::mCurrentS;
-    Joint* pJoint = Skeleton::getJoint();
+void XanimeCore::calcScaleBlendSI(Skeleton::State& rS, const Vec3f& rScale, const Vec3f& rTranslate) {
+    Vec& rCurrentScale = rS.mCurrentS;
+    Joint* pJoint = rS.mJoint;
     u32 joint = pJoint->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
 
     applyLocalMatrices(pMtx, joint);
-    applyScale(Skeleton::mModel, joint, pMtx, calcTransformScale(rScale, joint));
+    applyScale(rS.mModel, joint, pMtx, calcTransformScale(rScale, joint));
     divideParentTransformScale(pMtx, joint);
 
     if (pJoint->getScaleCompensate() == 1) {
-        divideRowsByScale(pMtx, Skeleton::mParentS);
+        divideRowsByScale(pMtx, rS.mParentS);
     }
 
     pMtx[0][3] = rTranslate.x * rCurrentScale.x;
@@ -492,21 +503,21 @@ void XanimeCore::calcScaleBlendSI(const Vec3f& rScale, const Vec3f& rTranslate) 
         addTranslation(pMtx, mTransformList[joint].mTranslateOffset);
     }
 
-    NebulaMtxConcat(Skeleton::mCurrentMtx, pMtx, Skeleton::mCurrentMtx);
+    NebulaMtxConcat(rS.mCurrentMtx, pMtx, rS.mCurrentMtx);
 
     rCurrentScale.x *= rScale.x;
     rCurrentScale.y *= rScale.y;
     rCurrentScale.z *= rScale.z;
 
     if (rCurrentScale.x == 1.0f && rCurrentScale.y == 1.0f && rCurrentScale.z == 1.0f) {
-        Skeleton::mModel->setScaleFlag(joint, 1);
-        NebulaMtxCopy(Skeleton::mCurrentMtx, pMtx);
+        rS.mModel->setScaleFlag(joint, 1);
+        NebulaMtxCopy(rS.mCurrentMtx, pMtx);
     } else {
-        Skeleton::mModel->setScaleFlag(joint, 0);
-        NebulaMtxApplyScale(Skeleton::mCurrentMtx, pMtx, rCurrentScale.x, rCurrentScale.y, rCurrentScale.z);
-        pMtx[0][3] = Skeleton::mCurrentMtx[0][3];
-        pMtx[1][3] = Skeleton::mCurrentMtx[1][3];
-        pMtx[2][3] = Skeleton::mCurrentMtx[2][3];
+        rS.mModel->setScaleFlag(joint, 0);
+        NebulaMtxApplyScale(rS.mCurrentMtx, pMtx, rCurrentScale.x, rCurrentScale.y, rCurrentScale.z);
+        pMtx[0][3] = rS.mCurrentMtx[0][3];
+        pMtx[1][3] = rS.mCurrentMtx[1][3];
+        pMtx[2][3] = rS.mCurrentMtx[2][3];
     }
 
     if (mTransformList != nullptr) {
@@ -514,12 +525,12 @@ void XanimeCore::calcScaleBlendSI(const Vec3f& rScale, const Vec3f& rTranslate) 
     }
 }
 
-void XanimeCore::calcScaleBlendBasic(const Vec3f& rScale, const Vec3f& rTranslate) {
-    Joint* pJoint = Skeleton::getJoint();
+void XanimeCore::calcScaleBlendBasic(Skeleton::State& rS, const Vec3f& rScale, const Vec3f& rTranslate) {
+    Joint* pJoint = rS.mJoint;
     u32 joint = pJoint->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
 
-    Vec3f& rCurrentScale = reinterpret_cast< Vec3f& >(Skeleton::mCurrentS);
+    Vec3f& rCurrentScale = reinterpret_cast< Vec3f& >(rS.mCurrentS);
     setTranslation(pMtx, rTranslate);
 
     rCurrentScale.x *= rScale.x;
@@ -527,29 +538,31 @@ void XanimeCore::calcScaleBlendBasic(const Vec3f& rScale, const Vec3f& rTranslat
     rCurrentScale.z *= rScale.z;
 
     if (rCurrentScale.x == 1.0f && rCurrentScale.y == 1.0f && rCurrentScale.z == 1.0f) {
-        Skeleton::mModel->setScaleFlag(joint, 1);
+        rS.mModel->setScaleFlag(joint, 1);
     } else {
-        Skeleton::mModel->setScaleFlag(joint, 0);
+        rS.mModel->setScaleFlag(joint, 0);
         NebulaMtxApplyScale(pMtx, pMtx, rScale.x, rScale.y, rScale.z);
     }
 
-    NebulaMtxConcat(Skeleton::mCurrentMtx, pMtx, Skeleton::mCurrentMtx);
-    NebulaMtxCopy(Skeleton::mCurrentMtx, pMtx);
+    NebulaMtxConcat(rS.mCurrentMtx, pMtx, rS.mCurrentMtx);
+    NebulaMtxCopy(rS.mCurrentMtx, pMtx);
 }
 
-void XanimeCore::calcScaleBlendSpecial() {
-    u32 joint = Skeleton::getJoint()->getJntNo();
-    MtxPtr pMtx = Skeleton::mModel->getAnmMtx(joint);
+void XanimeCore::calcScaleBlendSpecial(Skeleton::State& rS) {
+    u32 joint = rS.mJoint->getJntNo();
+    MtxPtr pMtx = rS.mModel->poseMtx(joint);
     Vec3f scale;
     Vec3f translate;
     scale = mJointList[joint].mLast.mScale;
     translate = mJointList[joint].mLast.mTranslate;
     NebulaMtxQuat(pMtx, &mJointList[joint].mLast.mRotation);
-    calcScaleBlendMaya(scale, translate);
+    calcScaleBlendMaya(rS, scale, translate);
 }
 
 // Copies this core's last pose of `joint` and its descendants into pOther's frozen pose, blended away over `duration` frames.
 void XanimeCore::freezeCopy(ModelData* pModelData, XanimeCore* pOther, u32 joint, u32 duration) {
+    settleWaiting();
+    pOther->settleWaiting();
     for (Joint* pChild = pModelData->getJointAt(joint)->getChild(); pChild != nullptr; pChild = pChild->getYounger()) {
         freezeCopy(pModelData, pOther, pChild->getJntNo(), duration);
     }
@@ -583,16 +596,22 @@ XtransformInfo::XtransformInfo() {
     setIdentityRotation(&mRotation);
 }
 
-void XanimeCore::calc() {
-    Skeleton::mCurrentMtxCalc = this;
+void XanimeCore::settleWaiting() {
+    if (mWaitingModel != nullptr) {
+        mWaitingModel->settlePose();
+    }
+}
+
+void XanimeCore::calc(Skeleton::State& rS) {
+    rS.mCurrentMtxCalc = this;
 
     if (mCalcMode == CalcMode_BlendSpecial) {
-        calcBlendSpecial();
+        calcBlendSpecial(rS);
         return;
     }
 
     if (mCalcMode == CalcMode_ScaleBlendSpecial) {
-        calcScaleBlendSpecial();
+        calcScaleBlendSpecial(rS);
         return;
     }
 
@@ -600,37 +619,37 @@ void XanimeCore::calc() {
     Vec3f translate;
 
     if (mTrackCount == 1) {
-        calcSingle(&scale, &translate);
+        calcSingle(rS, &scale, &translate);
     } else {
-        calcBlend(&scale, &translate);
+        calcBlend(rS, &scale, &translate);
     }
 
     switch (mScaleMode) {
     case ScaleMode_SoftImage:
-        calcScaleBlendSI(scale, translate);
+        calcScaleBlendSI(rS, scale, translate);
         break;
     case ScaleMode_Basic:
         if (mTransformList == nullptr) {
-            calcScaleBlendBasic(scale, translate);
+            calcScaleBlendBasic(rS, scale, translate);
             break;
         }
         [[fallthrough]];
     case ScaleMode_Maya:
         if (mTransformList != nullptr) {
-            calcScaleBlendMaya(scale, translate);
+            calcScaleBlendMaya(rS, scale, translate);
         } else {
-            calcScaleBlendMayaNoTransform(scale, translate);
+            calcScaleBlendMayaNoTransform(rS, scale, translate);
         }
         break;
     }
 }
 
-void XanimeCore::init(const Vec& rScale, const Mtx& rMtx) {
+void XanimeCore::init(Skeleton::State& rS, const Vec& rScale, const Mtx& rMtx) {
     switch (mScaleMode) {
     case ScaleMode_Basic:
     case ScaleMode_SoftImage:
     case ScaleMode_Maya:
-        Skeleton::initMaya(rScale, rMtx);
+        Skeleton::initMaya(rS, rScale, rMtx);
         break;
     }
 }

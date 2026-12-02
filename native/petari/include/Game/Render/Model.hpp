@@ -9,6 +9,9 @@ class ItemBuffer;
 class MaterialEntry;
 class Model;
 class MeshEntry;
+namespace Skeleton {
+    struct State;
+}
 
 // Turns a joint's place into its matrix. The game's animation is one (XanimeCore); a model file's scale mode is the plain
 // one.
@@ -21,45 +24,62 @@ public:
     virtual f32 getWeight(u8) const {
         return 0.0f;
     }
-    virtual void init(const Vec& rScale, const Mtx& rMtx) = 0;
-    virtual void calc() = 0;
+    virtual void init(Skeleton::State& rState, const Vec& rScale, const Mtx& rMtx) = 0;
+    virtual void calc(Skeleton::State& rState) = 0;
+    // G3.4: true when calc reads and writes only this calculator, the model it poses and the walk's state, so a pose may
+    // wait for the calcAnim pass's end and be made on a worker.
+    virtual bool posesAlone() const {
+        return true;
+    }
+
+    // G3.4: the model whose waiting pose this calculator makes (Model::settlePose), or null.
+    Model* mWaitingModel = nullptr;
 };
 
 // The joint walk, and what a matrix calculator reads and writes while it runs: the matrix so far, the scale so far and the
-// parent's own scale. Same maths in the three scale modes the files use.
+// parent's own scale. Same maths in the three scale modes the files use. G3.4 (P-040, P-146): the state is a walk's own,
+// one for the game thread and one for each range of poses the workers make.
 namespace Skeleton {
-    extern Mtx mCurrentMtx;
-    extern Vec mCurrentS;
-    extern Vec mParentS;
-    extern Joint* mJoint;
-    extern Model* mModel;
-    extern MtxCalc* mCurrentMtxCalc;
+    struct Saved;
 
-    void evaluate(Model* pModel, const Vec& rScale, const Mtx& rMtx);
+    struct State {
+        Mtx mCurrentMtx;
+        Vec mCurrentS;
+        Vec mParentS;
+        Joint* mJoint;
+        Model* mModel;
+        MtxCalc* mCurrentMtxCalc;
+        Saved* mStack;  // a joint's place on the way down, for its way back
+        u32 mStackRoom;
+    };
 
-    void initBasic(const Vec& rScale, const Mtx& rMtx);
-    void initSoftimage(const Vec& rScale, const Mtx& rMtx);
-    void initMaya(const Vec& rScale, const Mtx& rMtx);
-    void calcBasic(const TransformInfo& rInfo);
-    void calcSoftimage(const TransformInfo& rInfo);
-    void calcMaya(const TransformInfo& rInfo);
+    // The model's joints from its base. `waited`: a pose that waited for the pass's end, whose joint 0 calculator is
+    // `pRoot` and whose other joints had none (Model::waitPose); otherwise each joint's own in the model's data.
+    void evaluate(State& rState, Model* pModel, const Vec& rScale, const Mtx& rMtx, bool waited, MtxCalc* pRoot);
+    // Room in the state's stack for a model of `joints` joints (the game thread only: it takes the host's heap).
+    void reserve(State& rState, u32 joints);
+    // The game thread's walk: a joint callback's (a model with one never waits, so its walk is always this one).
+    State& gameWalk();
+
+    void initBasic(State& rState, const Vec& rScale, const Mtx& rMtx);
+    void initSoftimage(State& rState, const Vec& rScale, const Mtx& rMtx);
+    void initMaya(State& rState, const Vec& rScale, const Mtx& rMtx);
+    void calcBasic(State& rState, const TransformInfo& rInfo);
+    void calcSoftimage(State& rState, const TransformInfo& rInfo);
+    void calcMaya(State& rState, const TransformInfo& rInfo);
 
     void translateRotateMtx(const TransformInfo& rInfo, Mtx mtx);
     void translateRotateMtx(f32 rx, f32 ry, f32 rz, f32 tx, f32 ty, f32 tz, Mtx mtx);
-
-    inline Joint* getJoint() {
-        return mJoint;
-    }
 }  // namespace Skeleton
 
-template < void (*Calc)(const TransformInfo&), void (*Init)(const Vec&, const Mtx&) >
+template < void (*Calc)(Skeleton::State&, const TransformInfo&), void (*Init)(Skeleton::State&, const Vec&, const Mtx&) >
 class PlainMtxCalc : public MtxCalc {
 public:
-    virtual void init(const Vec& rScale, const Mtx& rMtx) {
-        Init(rScale, rMtx);
+    virtual void init(Skeleton::State& rState, const Vec& rScale, const Mtx& rMtx) {
+        Init(rState, rScale, rMtx);
     }
-    virtual void calc() {
-        Calc(Skeleton::getJoint()->getTransformInfo());
+    virtual void calc(Skeleton::State& rState) {
+        Calc(rState, rState.mJoint->getTransformInfo());
     }
 };
 
@@ -210,6 +230,12 @@ namespace ModelSys {
     // draw.view (draw.md 14): while not null, a camera (eye from world) the scene's poses draw under in
     // place of their own, in blocks never kept: the scene seen from another camera. Mirror and shadow poses keep theirs.
     extern const f32 (*mViewOverride)[4];
+
+    // G3.4 (P-040, P-146): the scene's calcAnim pass. Between the two, a model's pose that nothing outside it reads waits
+    // (Model::waitPose); endPoses makes the waiting ones on the workers, each with its own walk state, before anything
+    // after the pass reads them. Only the plain module's (NEBULA_PLAIN_MODULE): elsewhere both do nothing.
+    void beginPoses();
+    void endPoses();
 }  // namespace ModelSys
 
 enum ModelFlag {
@@ -302,15 +328,33 @@ public:
     }
     Material* ownMaterial(u32 index);
 
+    // A joint's matrix for code outside the joint walk: a pose still waiting is made now, and the model is watched from
+    // then on (a pointer to its matrices may be kept, so its pose never waits again; G3.4).
     MtxPtr getAnmMtx(int joint) {
+        if (!mPoseWatched) {
+            watchPose();
+        }
         return mAnmMtx[joint];
     }
-    const Mtx* getAnmMtxBuffer() const {
+    const Mtx* getAnmMtxBuffer() {
+        if (!mPoseWatched) {
+            watchPose();
+        }
         return mAnmMtx;
     }
     void setAnmMtx(int joint, const Mtx m) {
+        if (!mPoseWatched) {
+            watchPose();
+        }
         NebulaMtxCopy(m, mAnmMtx[joint]);
     }
+    // The joint walk's own: the matrix it writes, never waiting or watched.
+    MtxPtr poseMtx(int joint) {
+        return mAnmMtx[joint];
+    }
+    // G3.4: makes a pose waiting for the pass's end now, on this thread (before anything changes what it reads).
+    void settlePose();
+    void watchPose();
     void setScaleFlag(int joint, u8 flag) {
         mScaleFlags[joint] = flag;
     }
@@ -352,11 +396,15 @@ public:
     u32 mSlot;
     u32 mMotionEpoch;  // counts the model's lives (MotionSignal)
     u32 mItemJumps;    // counts steps whose constants must not blend into the next (items only; the pose keeps its pair)
+    bool mPoseWatched;  // G3.4: its matrices were read outside the walk; its pose is made when asked, never waiting
+    bool mPoseWaiting;  // G3.4: its pose waits for the pass's end (ModelSys::endPoses), in slot mPoseSlot
+    u32 mPoseSlot;
     ModelPose mPose;
     ModelPose* mDrawPose;
     ModelPose* mNormalPose;  // the pose the normals were last worked out for
 
 protected:
+    bool waitPose(const Vec& rScale, const Mtx& rBase);
     void capturePose(ModelPose* pPose, const Mtx* pJoints, u32 jointCount, const u8* pScaleFlags, const f32 (*pBase)[4]);
     u32 poseBlock(ModelPose* pPose);
     u32 addPoseBlock(ModelPose* pPose, const f32* pNormalScale);

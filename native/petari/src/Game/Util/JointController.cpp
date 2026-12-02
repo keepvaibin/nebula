@@ -28,7 +28,7 @@ void JointController::calcJointMatrixAndSetSystem(Joint* pJoint) {
 
     if (calcJointMatrix(&mtx, info)) {
         NebulaMtxCopy(mtx, pJointMtx);
-        NebulaMtxCopy(mtx, Skeleton::mCurrentMtx);
+        NebulaMtxCopy(mtx, Skeleton::gameWalk().mCurrentMtx);
     }
 }
 

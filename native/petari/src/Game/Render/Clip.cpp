@@ -91,7 +91,7 @@ namespace {
     }
 }  // namespace
 
-f32 Clip::value(const NebulaClipTrack& rTrack, f32 rest) const {
+f32 Clip::value(const NebulaClipTrack& rTrack, f32 rest, f32 at) const {
     if (rTrack.count == 0) {
         return rest;
     }
@@ -101,40 +101,40 @@ f32 Clip::value(const NebulaClipTrack& rTrack, f32 rest) const {
     }
     switch (rTrack.stride) {
     case NEBULA_TRACK_STEP:
-        if (mFrame < 0.0f) {
+        if (at < 0.0f) {
             return pValues[0];
         }
-        return mFrame >= rTrack.count ? pValues[rTrack.count - 1] : pValues[static_cast< int >(mFrame)];
+        return at >= rTrack.count ? pValues[rTrack.count - 1] : pValues[static_cast< int >(at)];
     case NEBULA_TRACK_STEP_NEAREST: {
-        if (mFrame < 0.0f) {
+        if (at < 0.0f) {
             return pValues[0];
         }
-        const u32 frame = static_cast< u32 >(mFrame + 0.5f);
+        const u32 frame = static_cast< u32 >(at + 0.5f);
         return frame >= rTrack.count ? pValues[rTrack.count - 1] : pValues[frame];
     }
     default:
-        return evaluateKeys(rTrack, pValues, mFrame);
+        return evaluateKeys(rTrack, pValues, at);
     }
 }
 
-f32 Clip::rotation(const NebulaClipTrack& rTrack) const {
-    return value(rTrack, 0.0f);
+f32 Clip::rotation(const NebulaClipTrack& rTrack, f32 at) const {
+    return value(rTrack, 0.0f, at);
 }
 
-bool Clip::getTransform(u32 joint, TransformInfo* pOut) const {
+bool Clip::getTransform(u32 joint, f32 at, TransformInfo* pOut) const {
     if (joint >= jointCapacity()) {
         return false;
     }
     const NebulaClipTrack* p = tracks() + joint * 9u;
-    pOut->mScale.x = value(p[0], 1.0f);
-    pOut->mRotation.x = rotation(p[1]);
-    pOut->mTranslate.x = value(p[2], 0.0f);
-    pOut->mScale.y = value(p[3], 1.0f);
-    pOut->mRotation.y = rotation(p[4]);
-    pOut->mTranslate.y = value(p[5], 0.0f);
-    pOut->mScale.z = value(p[6], 1.0f);
-    pOut->mRotation.z = rotation(p[7]);
-    pOut->mTranslate.z = value(p[8], 0.0f);
+    pOut->mScale.x = value(p[0], 1.0f, at);
+    pOut->mRotation.x = rotation(p[1], at);
+    pOut->mTranslate.x = value(p[2], 0.0f, at);
+    pOut->mScale.y = value(p[3], 1.0f, at);
+    pOut->mRotation.y = rotation(p[4], at);
+    pOut->mTranslate.y = value(p[5], 0.0f, at);
+    pOut->mScale.z = value(p[6], 1.0f, at);
+    pOut->mRotation.z = rotation(p[7], at);
+    pOut->mTranslate.z = value(p[8], 0.0f, at);
     return true;
 }
 

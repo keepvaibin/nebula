@@ -95,6 +95,8 @@ void SceneFunction::executeMovementListOnPlayingMovie() {
 
 void SceneFunction::executeCalcAnimList() {
     MR::loadViewMtx();
+    // G3.4: poses nothing outside reads wait until the shadows' pass reads the joints, and are made on the workers.
+    ModelSys::beginPoses();
     CategoryList::execute(MR::CalcAnimType_Environment);
     CategoryList::execute(MR::CalcAnimType_MapObj);
     CategoryList::execute(MR::CalcAnimType_NPC);
@@ -107,6 +109,7 @@ void SceneFunction::executeCalcAnimList() {
     CategoryList::execute(MR::CalcAnimType_Layout);
     CategoryList::execute(MR::CalcAnimType_LayoutDecoration);
     CategoryList::execute(MR::CalcAnimType_MirrorMapObj);
+    ModelSys::endPoses();
     CategoryList::execute(MR::MovementType_ShadowControllerHolder);
     CategoryList::execute(MR::CalcAnimType_AnimParticle);
 }

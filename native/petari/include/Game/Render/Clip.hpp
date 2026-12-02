@@ -50,7 +50,11 @@ public:
     // Joint clips. A joint past the clip's last has no tracks (an extra joint of a model that replaces a game model
     // plays no game animation, models.md section 4): false, and *pOut is left as it was (it then takes the joint's
     // rest).
-    bool getTransform(u32 joint, TransformInfo* pOut) const;
+    bool getTransform(u32 joint, TransformInfo* pOut) const {
+        return getTransform(joint, mFrame, pOut);
+    }
+    // The same at frame `at` (G3.4: a track's own frame; the clip's is the last one any model set).
+    bool getTransform(u32 joint, f32 at, TransformInfo* pOut) const;
 
     // Texture matrix clips, entry by entry.
     u32 getEntryCount() const {
@@ -123,8 +127,14 @@ private:
         return reinterpret_cast< const f32* >(reinterpret_cast< const u8* >(mFile) + mFile->values_at);
     }
     u32 targetCount() const;
-    f32 value(const NebulaClipTrack& rTrack, f32 rest) const;
-    f32 rotation(const NebulaClipTrack& rTrack) const;
+    f32 value(const NebulaClipTrack& rTrack, f32 rest, f32 at) const;
+    f32 rotation(const NebulaClipTrack& rTrack, f32 at) const;
+    f32 value(const NebulaClipTrack& rTrack, f32 rest) const {
+        return value(rTrack, rest, mFrame);
+    }
+    f32 rotation(const NebulaClipTrack& rTrack) const {
+        return rotation(rTrack, mFrame);
+    }
 
     const NebulaClipHeader* mFile;
     u32* mBound;
