@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2702-tcp-mistakes",
-  "about": "a host outside the local network or a name, port 0, a null fn, local_network 2: ARGUMENT; 16 listeners then LIMIT; send on a listener, take outside DATA, close twice: HANDLE; a port nobody listens on: ERROR UNREACHABLE",
+  "about": "a host outside the local network or a name, port 0, a null fn, local_network 2: ARGUMENT; 16 listeners then LIMIT; send on a listener, take outside DATA, close twice: HANDLE; a port nobody listens on: ERROR UNREACHABLE; a link-local fe80::1 without its zone and a zone on 127.0.0.1 ARGUMENT, fe80::1%1 taken (M-099)",
   "proves": [
     "services.net.local",
     "services.registry"
@@ -69,6 +69,22 @@
     {
       "fact": "mod.net-mistakes.bad_network",
       "is": -1
+    },
+    {
+      "fact": "mod.net-mistakes.link_local_no_zone",
+      "is": -1
+    },
+    {
+      "fact": "mod.net-mistakes.zone_on_v4",
+      "is": -1
+    },
+    {
+      "fact": "mod.net-mistakes.link_local_zone",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-mistakes.link_local_close",
+      "is": 0
     },
     {
       "fact": "mod.net-mistakes.listeners_made",

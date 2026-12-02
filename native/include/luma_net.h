@@ -35,6 +35,8 @@ extern "C" {
 #define LUMA_NET_RECEIVED_MOST (1u << 20u)    /* bytes a socket holds received and not taken; reading pauses past it */
 #define LUMA_NET_DATAGRAM_MOST 65507u        /* 1.1: bytes of one datagram (IPv4's most) */
 #define LUMA_NET_ENDPOINT_MOST 64u           /* 1.2: bytes of an endpoint's name */
+#define LUMA_NET_ENDPOINT_FULL_MOST 136u     /* 1.2: bytes of an endpoint ipc_connect reaches: a mod's own is
+                                                "nebula.<mod id>.<name>", at most 7 + 64 + 1 + 64 */
 #define LUMA_NET_REQUESTS_MOST 8u            /* 1.3: requests a mod has open at once (each also counts as a socket) */
 #define LUMA_NET_BODY_MOST (64u << 20u)      /* 1.3: bytes of one answer's body (after gzip); more: ERROR TOO_LARGE */
 #define LUMA_NET_URL_MOST 2048u              /* 1.3: bytes of a request's url */
@@ -124,7 +126,9 @@ typedef struct LumaNetHttpRequest {
 typedef struct LumaNetLocalService {
     LumaServiceTable base;
     /* 1.0. Connects to `host`:`port` by TCP: "localhost", a loopback or local-network address in text (127.0.0.0/8,
-       ::1, 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10). LUMA_PENDING and *out: CONNECTED or ERROR
+       ::1, 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10; a link-local fe80:: address with its zone, the
+       interface it is reached by: "fe80::1%12", or "%eth0" where the system names interfaces; without one, or a zone on
+       another address: LUMA_E_ARGUMENT). LUMA_PENDING and *out: CONNECTED or ERROR
        follows. A host outside those, port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 17th socket:
        LUMA_E_LIMIT (Service.Limit), reported. */
     /* events: CONNECTED(socket, data), ERROR(socket, status, value), DATA(socket, data), SENT(socket, value),
@@ -186,9 +190,10 @@ typedef struct LumaNetLocalService {
        a null buf with size: LUMA_E_ARGUMENT, reported. `take` on a UDP socket: LUMA_E_HANDLE. */
     int64_t (*take_datagram)(const LumaMod* mod, LumaHandle socket, void* buf, uint64_t size, LumaNetPeer* from);
     /* 1.2. Connects to the endpoint `name` on this device (letters, digits, '.', '_', '-'; 1 to
-       LUMA_NET_ENDPOINT_MOST bytes): the named pipe \\.\pipe\<name> on Windows (LiveSplit's is "LiveSplit"), a Unix
-       socket elsewhere (Linux and Android: the abstract name <name>; Apple: <TMPDIR>/<name>.sock). A mod's own
-       endpoints are "nebula.<mod id>.<name>" (ipc_listen). LUMA_PENDING and *out: CONNECTED or ERROR (LUMA_E_NOT_FOUND:
+       LUMA_NET_ENDPOINT_FULL_MOST bytes): the named pipe \\.\pipe\<name> on Windows (LiveSplit's is "LiveSplit"), a
+       Unix socket elsewhere (Linux and Android: the abstract name <name>; Apple: <TMPDIR>/<name>.sock; a name too long
+       for the system's socket address is "nebula-<16 hex digits>", the FNV-1a hash of the name, so every Nebula finds
+       the same one). A mod's own endpoints are "nebula.<mod id>.<name>" (ipc_listen). LUMA_PENDING and *out: CONNECTED or ERROR (LUMA_E_NOT_FOUND:
        nothing listens there; LUMA_E_TIMEOUT: every pipe instance busy for 10 s; LUMA_E_DENIED: the system refused;
        LUMA_E_IO), then the stream calls and events of tcp_connect's sockets. A wrong name, a null fn or out:
        LUMA_E_ARGUMENT, reported; a 17th socket: LUMA_E_LIMIT, reported. */
@@ -223,7 +228,8 @@ typedef struct LumaNetLocalService {
        A request smaller than 1.3's, a url not http(s) or past LUMA_NET_URL_MOST, a host outside those, a method not
        listed, a header the service writes or of the wrong form, more than LUMA_NET_REQUEST_HEADERS_MOST, a timeout
        past LUMA_NET_TIMEOUT_MOST_MS, an unknown flag, a null request, url, fn or out: LUMA_E_ARGUMENT, reported; a
-       9th request or a 17th socket: LUMA_E_LIMIT, reported. The service sends Host, Content-Length (with a body),
+       9th request or a 17th socket, a body above LUMA_NET_SEND_QUEUED_MOST: LUMA_E_LIMIT, reported. The service sends
+       Host, Content-Length (with a body),
        Accept-Encoding: gzip (without LUMA_NET_HTTP_RAW), Connection: close and User-Agent: Nebula/<version> <mod
        id> unless the mod names one. */
     /* events: HEADERS(socket, value, data), DATA(socket, data), DONE(socket, value), ERROR(socket, status, value) */
@@ -243,7 +249,8 @@ typedef struct LumaNetLocalService {
                           LumaHandle* out);
     /* 1.4. Queues one message of `bytes` (copied): `binary` 0 text (must be UTF-8), 1 bytes. LUMA_OK; SENT follows
        once all queued is sent. Before CONNECTED or after the close: LUMA_E_CLOSED (an answer); past
-       LUMA_NET_MESSAGE_MOST: LUMA_E_TOO_LARGE (an answer); the send queue full: LUMA_E_LIMIT, reported; text not
+       LUMA_NET_MESSAGE_MOST: LUMA_E_TOO_LARGE (an answer); the send queue full (LUMA_NET_SEND_QUEUED_MOST queued for
+       the mod; a message larger than that is taken only when nothing of the mod's waits): LUMA_E_LIMIT, reported; text not
        UTF-8, a binary other than 0 or 1, a null data with bytes: LUMA_E_ARGUMENT, reported; a handle not this mod's
        WebSocket: LUMA_E_HANDLE, reported. */
     int32_t (*ws_send)(const LumaMod* mod, LumaHandle socket, const void* data, uint64_t bytes, uint32_t binary);
@@ -266,7 +273,8 @@ typedef struct LumaNetInternetService {
        network's, whatever a name resolves to: that is net.local's). LUMA_PENDING and *out: CONNECTED or ERROR
        follows. A host luma.json does not name: LUMA_E_DENIED, reported (Net.HostNotNamed); a host not a name or an
        address (or past LUMA_NET_HOST_MOST), port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 17th socket:
-       LUMA_E_LIMIT, reported. */
+       LUMA_E_LIMIT, reported. Names are looked up eight at a time for every mod together, the rest waiting their turn;
+       a socket closed while its name is looked up counts toward the 16 until the lookup ends. */
     /* events: CONNECTED(socket, data), ERROR(socket, status, value), DATA(socket, data), SENT(socket, value),
        CLOSED(socket, status, value, data) */
     int32_t (*tcp_connect)(const LumaMod* mod, const char* host, uint16_t port, LumaEventFn fn, void* user,

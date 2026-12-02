@@ -185,10 +185,28 @@ static void on_event(void* user, const LumaEvent* event) {
 #elif CASE == 5
 static LumaHandle listener, client, server, nobody;
 static int32_t connected, accepted, server_data, client_data, sent, closed, errors_client, nobody_errors, others;
+/* M-097: an endpoint past 64 bytes ("nebula.net-ipc." and a 60-byte name, 75), listened on and reached. */
+static LumaHandle far_listener, far_client, far_server;
+static int32_t far_connected, far_accepted, far_other;
 
 static void on_event(void* user, const LumaEvent* event) {
     (void)user;
     char got[64];
+    if (event->handle == far_listener || event->handle == far_client || (far_server != 0 && event->handle == far_server)) {
+        if (event->handle == far_listener && event->kind == LUMA_NET_EVENT_ACCEPTED) {
+            far_accepted++;
+            far_server = (LumaHandle)event->value;
+        } else if (event->handle == far_client && event->kind == LUMA_NET_EVENT_CONNECTED) {
+            far_connected++;
+        } else if (event->handle == far_client && event->kind == LUMA_NET_EVENT_ERROR) {
+            lt_fact("far_error", event->status);
+        } else if (event->handle == far_server && (event->kind == LUMA_NET_EVENT_CLOSED || event->kind == LUMA_NET_EVENT_SENT)) {
+            /* its end, after the client's close */
+        } else {
+            far_other++;
+        }
+        return;
+    }
     if (event->handle == nobody) {
         if (event->kind == LUMA_NET_EVENT_ERROR) {
             nobody_errors++;
@@ -724,6 +742,11 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("port_zero", net->tcp_connect(lt_mod, "127.0.0.1", 0, on_event, 0, &h));
         lt_fact("null_fn", net->tcp_connect(lt_mod, "127.0.0.1", 9, 0, 0, &h));
         lt_fact("bad_network", net->tcp_listen(lt_mod, 0, 2, on_event, 0, &h));
+        /* M-099: a link-local address needs its zone; with it the connect is made (closed at once: no event). */
+        lt_fact("link_local_no_zone", net->tcp_connect(lt_mod, "fe80::1", 9, on_event, 0, &h));
+        lt_fact("zone_on_v4", net->tcp_connect(lt_mod, "127.0.0.1%1", 9, on_event, 0, &h));
+        lt_fact("link_local_zone", net->tcp_connect(lt_mod, "fe80::1%1", 9, on_event, 0, &h));
+        lt_fact("link_local_close", net->close(lt_mod, h));
         LumaHandle listeners[17];
         int32_t made = 0, last = 0;
         for (int i = 0; i < 17; i++) {
@@ -996,9 +1019,16 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("listen_twice", net->ipc_listen(lt_mod, "echo", on_event, 0, &h));
         lt_fact("port_ipc", net->port(lt_mod, listener, &port));
         lt_fact("bad_name", net->ipc_connect(lt_mod, "bad/name", on_event, 0, &h));
+        /* Past LUMA_NET_ENDPOINT_FULL_MOST (137 bytes). */
         lt_fact("long_name", net->ipc_connect(lt_mod,
-                                              "a123456789b123456789c123456789d123456789e123456789f123456789g1234",
+                                              "a123456789b123456789c123456789d123456789e123456789f123456789g123456789"
+                                              "h123456789i123456789j123456789k123456789l123456789m123456789n1234567",
                                               on_event, 0, &h));
+        lt_fact("far_listen", net->ipc_listen(lt_mod, "far0123456789far0123456789far0123456789far0123456789far01234",
+                                              on_event, 0, &far_listener));
+        lt_fact("far_connect",
+                net->ipc_connect(lt_mod, "nebula.net-ipc.far0123456789far0123456789far0123456789far0123456789far01234",
+                                 on_event, 0, &far_client));
         lt_fact("internet_connect", inet->ipc_connect(lt_mod, "nebula.net-ipc.echo", on_event, 0, &h));
         lt_fact("internet_listen", inet->ipc_listen(lt_mod, "other", on_event, 0, &h));
         lt_fact("connect", net->ipc_connect(lt_mod, "nebula.net-ipc.echo", on_event, 0, &client));
@@ -1015,6 +1045,11 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("nobody_errors", nobody_errors);
         lt_fact("others", others);
         lt_fact("close_listener", net->close(lt_mod, listener));
+        lt_fact("far_connected", far_connected);
+        lt_fact("far_accepted", far_accepted);
+        lt_fact("far_other", far_other);
+        lt_fact("far_close", net->close(lt_mod, far_client));
+        lt_fact("far_close_listener", net->close(lt_mod, far_listener));
     }
 #endif
     return 0;

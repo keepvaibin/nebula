@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2705-ipc",
-  "about": "endpoints on this device (1.2): ipc_listen on the mod's endpoint, ipc_connect to it, ping and pong:ping both ways, the client's close is the server's CLOSED 0; the same endpoint again: EXISTS; port on it: HANDLE; a wrong or 65-byte name: ARGUMENT; net.internet's ipc calls: DENIED; an endpoint nobody listens on: ERROR NOT_FOUND",
+  "about": "endpoints on this device (1.2): ipc_listen on the mod's endpoint, ipc_connect to it, ping and pong:ping both ways, the client's close is the server's CLOSED 0; the same endpoint again: EXISTS; port on it: HANDLE; a wrong or 65-byte name: ARGUMENT; net.internet's ipc calls: DENIED; an endpoint nobody listens on: ERROR NOT_FOUND; a mod's endpoint of 75 bytes (its id and a 60-byte name) listened on and reached by ipc_connect, past the 64 it took before (M-097); a name past 136 bytes ARGUMENT",
   "proves": [
     "services.net.local",
     "services.net.ipc",
@@ -54,6 +54,38 @@
     {
       "fact": "mod.net-ipc.long_name",
       "is": -1
+    },
+    {
+      "fact": "mod.net-ipc.far_listen",
+      "is": 0
+    },
+    {
+      "fact": "mod.net-ipc.far_connect",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-ipc.far_connected",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-ipc.far_accepted",
+      "is": 1
+    },
+    {
+      "fact": "mod.net-ipc.far_other",
+      "is": 0
+    },
+    {
+      "fact": "mod.net-ipc.far_close",
+      "is": 0
+    },
+    {
+      "fact": "mod.net-ipc.far_close_listener",
+      "is": 0
+    },
+    {
+      "fact": "mod.net-ipc.far_error",
+      "absent": true
     },
     {
       "fact": "mod.net-ipc.internet_connect",

@@ -57,6 +57,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #else
 #include <arpa/inet.h>
+#include <net/if.h>
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
@@ -209,14 +210,53 @@ bool system_ready() noexcept { return true; }
 
 // ---- What a mod may reach (layer 1: this machine and the local network, by address) --------------------------------
 
-// The address of `host` (text, never a name looked up: layer 1) and port into *out; false when it is not local.
+// An IPv6 zone's interface (RFC 4007 11): its number, or (where the system names interfaces) its name. 0: none such.
+std::uint32_t zone_index(const std::string& zone) noexcept {
+    if (zone.empty() || zone.size() > 15u) {
+        return 0u;
+    }
+    std::uint64_t number = 0;
+    bool digits = true;
+    for (const char c : zone) {
+        if (c < '0' || c > '9') {
+            digits = false;
+            break;
+        }
+        number = number * 10u + static_cast<std::uint64_t>(c - '0');
+    }
+    if (digits) {
+        return number <= 0xFFFFFFFFull ? static_cast<std::uint32_t>(number) : 0u;
+    }
+#if defined(_WIN32)
+    return 0u;  // Windows gives zones by number ("fe80::1%12")
+#else
+    return static_cast<std::uint32_t>(::if_nametoindex(zone.c_str()));
+#endif
+}
+
+// The address of `host` (text, never a name looked up: layer 1) and port into *out; false when it is not local. A
+// link-local IPv6 address comes with its zone ("fe80::1%12"), the interface it is reached by, and only it takes one: the
+// system cannot send to one without it (M-099).
 bool local_address(const char* host, std::uint16_t port, sockaddr_storage* out, socklen_t* length) noexcept {
     std::memset(out, 0, sizeof(*out));
     std::string_view text(host);
     if (text == "localhost") {
         text = "127.0.0.1";
     }
-    const std::string copy(text);
+    std::string copy;
+    std::uint32_t zone = 0;
+    try {
+        copy.assign(text);
+        if (const std::size_t at = copy.find('%'); at != std::string::npos) {
+            zone = zone_index(copy.substr(at + 1u));
+            if (zone == 0u) {
+                return false;
+            }
+            copy.resize(at);
+        }
+    } catch (...) {
+        return false;
+    }
     sockaddr_in v4{};
     sockaddr_in6 v6{};
     static const unsigned char kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFFu, 0xFFu};
@@ -225,10 +265,18 @@ bool local_address(const char* host, std::uint16_t port, sockaddr_storage* out, 
         if (inet_pton(AF_INET6, copy.c_str(), &v6.sin6_addr) != 1) {
             return false;
         }
+        const bool link_local = v6.sin6_addr.s6_addr[0] == 0xFEu && (v6.sin6_addr.s6_addr[1] & 0xC0u) == 0x80u;
+        if (link_local != (zone != 0u)) {
+            return false;
+        }
+        v6.sin6_scope_id = zone;
         if (std::memcmp(v6.sin6_addr.s6_addr, kMapped, 12) == 0) {
             std::memcpy(&v4.sin_addr.s_addr, v6.sin6_addr.s6_addr + 12, 4);  // ::ffff:a.b.c.d is a.b.c.d
             is_v4 = true;
         }
+    }
+    if (is_v4 && zone != 0u) {
+        return false;  // a zone is an IPv6 link-local address's
     }
     if (is_v4) {
         v4.sin_family = AF_INET;
@@ -538,6 +586,7 @@ struct Socket {
     // net.internet's (layer 2).
     bool internet = false;       // made by net.internet: its calls only, its name in the kernel's calls
     bool resolving = false;      // its lookup thread still holds it: never freed before that thread lets go
+    bool counted_lookup = false; // closed while its lookup ran: in its mod's count until the lookup ends (M-095)
     bool looked_up = false;      // the lookup's answer is in: `addresses` and `lookup_status`
     std::int32_t lookup_status = LUMA_OK;
     std::vector<sockaddr_storage> addresses;  // public ones, in the lookup's order; tried one after another
@@ -595,9 +644,11 @@ struct ModState {
     std::shared_ptr<const Roots> roots;  // its luma.json's TLS roots, or null (read at its begin)
 };
 
-std::mutex g_lock;  // every Socket's fields but node.event's (the kernel's), g_sockets, ModState::open
-std::vector<Socket*> g_sockets;  // g_lock
-std::vector<std::unique_ptr<ModState>> g_mods;  // game thread
+// The I/O thread and the lookup threads are detached and may still run as the process ends (M-098): what they use
+// is made once and never destroyed, so no static destructor frees it under them.
+std::mutex& g_lock = *new std::mutex;  // every Socket's fields but node.event's (the kernel's), g_sockets, ModState::open
+std::vector<Socket*>& g_sockets = *new std::vector<Socket*>;  // g_lock
+std::vector<std::unique_ptr<ModState>>& g_mods = *new std::vector<std::unique_ptr<ModState>>;  // game thread
 std::atomic<LumaHandle> g_next_handle{1};
 const Socket* g_in_data = nullptr;  // game thread: the socket whose DATA (or HEADERS) call runs
 bool g_in_headers = false;          // game thread: that call is a HEADERS: `take` gives the header lines
@@ -806,7 +857,13 @@ void refuse_peer_locked(Socket* socket) {
 
 // With g_lock: the socket leaves its mod's count (once).
 void uncount_locked(Socket* socket) {
-    if (socket->owner != nullptr && socket->owner->open > 0u && !socket->finished) {
+    if (socket->owner != nullptr && socket->owner->open > 0u && !socket->finished && !socket->counted_lookup) {
+        if (socket->resolving) {
+            // Its lookup's thread still runs (getaddrinfo has no time of its own): the mod's count keeps it until
+            // look_up lets go, so a mod cannot start lookups without end by connecting and closing (M-095).
+            socket->counted_lookup = true;
+            return;
+        }
         socket->owner->open--;
     }
 }
@@ -1239,6 +1296,7 @@ void udp_turn_locked(Socket* socket, short revents) {
 std::string host_text(const char* given);
 bool host_named(const std::vector<std::string>& hosts, std::string_view host);
 void look_up(Socket* socket, std::string host, std::uint16_t port);
+bool start_lookup(Socket* socket, std::string host, std::uint16_t port);
 
 // With g_lock, I/O thread: reads the socket into `in` while it holds less than `most` (straight into it, grown by up
 // to 64 KiB and cut back after; nothing on the stack, R9). False once the other side ended (*broke: it broke).
@@ -2258,9 +2316,7 @@ void start_redirect_locked(Socket* socket) {
         socket->addresses.clear();
         socket->next_address = 0;
         socket->resolving = true;
-        try {
-            std::thread(look_up, socket, h.host, h.port).detach();
-        } catch (...) {
+        if (!start_lookup(socket, h.host, h.port)) {
             socket->resolving = false;
             socket->looked_up = true;
             socket->lookup_status = LUMA_E_IO;  // no thread: the Resolving turn gives the ERROR
@@ -3495,15 +3551,18 @@ std::int32_t port_on(const LumaMod* mod, const char* where, bool internet, LumaH
 }
 
 // With g_lock: LUMA_OK when `bytes` more fit the mod's send queue (streams and datagrams together), else LIMIT,
-// reported.
-std::int32_t room_locked(const LumaMod* mod, const char* where, const ModState* state, std::uint64_t bytes) noexcept {
+// reported. `one_most`: the most one call may queue when nothing of the mod's waits (a WebSocket message, up to
+// LUMA_NET_MESSAGE_MOST, M-096); with something waiting, the queue's LUMA_NET_SEND_QUEUED_MOST holds.
+std::int32_t room_locked(const LumaMod* mod, const char* where, const ModState* state, std::uint64_t bytes,
+                         std::uint64_t one_most = LUMA_NET_SEND_QUEUED_MOST) noexcept {
     std::uint64_t queued = 0;
     for (const Socket* other : g_sockets) {
         if (other->owner == state) {
             queued += other->outgoing.size() + other->datagrams_out_bytes + other->tls_queued;
         }
     }
-    if (bytes > LUMA_NET_SEND_QUEUED_MOST || queued + bytes > LUMA_NET_SEND_QUEUED_MOST) {
+    const std::uint64_t most = queued == 0u && one_most > LUMA_NET_SEND_QUEUED_MOST ? one_most : LUMA_NET_SEND_QUEUED_MOST;
+    if (bytes > most || queued + bytes > most) {
         report(mod, where, 104u, "4194304");  // Service.Limit
         return LUMA_E_LIMIT;
     }
@@ -4174,7 +4233,9 @@ std::int32_t ws_send_on(const LumaMod* mod, const char* where, bool internet, Lu
         if (binary == 0u && !utf8(payload)) {
             return argument(mod, where, "data");  // text must be UTF-8 (RFC 6455 5.6)
         }
-        if (const std::int32_t status = room_locked(mod, where, state, bytes + 14u); status != LUMA_OK) {
+        // The frame's header is at most 14 bytes (RFC 6455 5.2: 2, an 8-byte length, a 4-byte mask).
+        if (const std::int32_t status = room_locked(mod, where, state, bytes + 14u, LUMA_NET_MESSAGE_MOST + 14u);
+            status != LUMA_OK) {
             return status;
         }
         try {
@@ -4412,13 +4473,30 @@ std::int32_t make_pipe(const LumaMod* mod, const char* where, ModState* state, L
     return LUMA_OK;
 }
 #else
+// A name too long for the system's socket address, the same short one in every Nebula (M-097): "nebula-" and the
+// 64-bit FNV-1a hash of the name in hex.
+std::string short_endpoint(const std::string& name) {
+    std::uint64_t hash = 0xCBF29CE484222325ull;
+    for (const char c : name) {
+        hash = (hash ^ static_cast<unsigned char>(c)) * 0x100000001B3ull;
+    }
+    static const char kHex[] = "0123456789abcdef";
+    std::string out = "nebula-";
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        out += kHex[(hash >> shift) & 0xFu];
+    }
+    return out;
+}
+
 // An endpoint's Unix socket address: Linux and Android's abstract name (no file; gone with its last socket), elsewhere
-// a socket file in the temporary folder (*path). False: too long for the system's address.
-bool unix_address(const std::string& name, sockaddr_un* out, socklen_t* length, std::string* path) {
+// a socket file in the temporary folder (*path); a name too long for the address takes short_endpoint's. False: the
+// temporary folder's own path leaves no room.
+bool unix_address(const std::string& given, sockaddr_un* out, socklen_t* length, std::string* path) {
     std::memset(out, 0, sizeof(*out));
     out->sun_family = AF_UNIX;
     path->clear();
 #if defined(__linux__)
+    const std::string name = given.size() + 1u > sizeof(out->sun_path) ? short_endpoint(given) : given;
     if (name.size() + 1u > sizeof(out->sun_path)) {
         return false;
     }
@@ -4430,9 +4508,10 @@ bool unix_address(const std::string& name, sockaddr_un* out, socklen_t* length, 
     if (file.back() != '/') {
         file += '/';
     }
-    file += name;
+    const std::size_t room = sizeof(out->sun_path) - 1u;
+    file += file.size() + given.size() + 5u > room ? short_endpoint(given) : given;
     file += ".sock";
-    if (file.size() + 1u > sizeof(out->sun_path)) {
+    if (file.size() > room) {
         return false;
     }
     std::memcpy(out->sun_path, file.c_str(), file.size() + 1u);
@@ -4449,8 +4528,10 @@ std::int32_t net_ipc_connect(const LumaMod* mod, const char* name, LumaEventFn f
     if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
         return status;
     }
+    // Every endpoint a listen makes, "nebula.<mod id>.<name>" included (M-097).
     std::string name_keep;
-    if (!mod_text_in(mod, name, LUMA_NET_ENDPOINT_MOST, &name_keep) || !endpoint_ok(name, LUMA_NET_ENDPOINT_MOST)) {
+    if (!mod_text_in(mod, name, LUMA_NET_ENDPOINT_FULL_MOST, &name_keep) ||
+        !endpoint_ok(name, LUMA_NET_ENDPOINT_FULL_MOST)) {
         return argument(mod, where, "name");
     }
     if (!galaxy::mod_memory::code(mod_kernel(), mod, reinterpret_cast<const void*>(fn))) {
@@ -4519,7 +4600,7 @@ std::int32_t net_ipc_listen(const LumaMod* mod, const char* name, LumaEventFn fn
         const LumaServiceKernel* kernel = g_kernel.load(std::memory_order_acquire);
         const char* id = kernel != nullptr ? kernel->mod_id(mod) : nullptr;
         const std::string endpoint = std::string("nebula.") + (id != nullptr ? id : "") + "." + name;
-        if (id == nullptr || !endpoint_ok(endpoint.c_str(), 100u)) {
+        if (id == nullptr || !endpoint_ok(endpoint.c_str(), LUMA_NET_ENDPOINT_FULL_MOST)) {
             return argument(mod, where, "name");  // with the mod's id: too long, or a letter no endpoint takes
         }
         ModState* state = state_of(mod);
@@ -4702,8 +4783,62 @@ void look_up(Socket* socket, std::string host, std::uint16_t port) {
         socket->lookup_status = status;
         socket->looked_up = true;
         socket->resolving = false;
+        if (socket->counted_lookup) {
+            socket->counted_lookup = false;
+            if (socket->owner != nullptr && socket->owner->open > 0u) {
+                socket->owner->open--;
+            }
+        }
     }
     wake_io();
+}
+
+// Name lookups run on at most kLookupThreads threads at once (M-095): a lookup asked while they all run waits in
+// g_lookups, and each thread takes the next one as it ends. A thread lives as long as the system's lookup, which has no
+// time of its own, so a DNS server that does not answer holds these threads and no more.
+constexpr std::size_t kLookupThreads = 8;
+struct Lookup {
+    Socket* socket;
+    std::string host;
+    std::uint16_t port;
+};
+std::mutex& g_lookup_lock = *new std::mutex;  // never destroyed (M-098)
+std::deque<Lookup>& g_lookups = *new std::deque<Lookup>;  // g_lookup_lock
+std::size_t g_lookup_running = 0;  // g_lookup_lock
+
+void lookup_thread(Lookup lookup) {
+    for (;;) {
+        look_up(lookup.socket, std::move(lookup.host), lookup.port);
+        const std::lock_guard<std::mutex> lock(g_lookup_lock);
+        if (g_lookups.empty()) {
+            g_lookup_running--;
+            return;
+        }
+        lookup = std::move(g_lookups.front());
+        g_lookups.pop_front();
+    }
+}
+
+// The socket's lookup (its `resolving` set by the caller), now or once a thread is free. False: no thread could be
+// started and none runs to take it (the caller gives the lookup's ERROR).
+bool start_lookup(Socket* socket, std::string host, std::uint16_t port) {
+    std::unique_lock<std::mutex> lock(g_lookup_lock);
+    try {
+        if (g_lookup_running >= kLookupThreads) {
+            g_lookups.push_back(Lookup{socket, std::move(host), port});
+            return true;
+        }
+        g_lookup_running++;
+        lock.unlock();
+        std::thread(lookup_thread, Lookup{socket, std::move(host), port}).detach();
+        return true;
+    } catch (...) {
+        if (!lock.owns_lock()) {
+            lock.lock();
+            g_lookup_running--;
+        }
+        return false;
+    }
 }
 
 // tcp_connect and udp_connect of net.internet: the host's name looked up, then a stream or a datagram socket tied to
@@ -4774,9 +4909,7 @@ std::int32_t internet_connect(const LumaMod* mod, const char* where, bool udp, c
             g_sockets.push_back(socket);
             state->open++;
         }
-        try {
-            std::thread(look_up, socket, name, port).detach();
-        } catch (...) {
+        if (!start_lookup(socket, name, port)) {
             const std::lock_guard<std::mutex> lock(g_lock);
             socket->resolving = false;
             socket->looked_up = true;
