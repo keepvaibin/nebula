@@ -16,6 +16,7 @@ Exit 0 when every case holds.
 """
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -49,17 +50,25 @@ def read(path):
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def plant_package(top, support=True):
+# The package's name for this computer's processor family (install.sh's uname -m mapping).
+MACHINE = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
+
+
+def plant_package(top, support=True, arch=None):
     write_script(top / "install.sh", (LINUX / "install.sh").read_text(encoding="utf-8"))
     (top / "README.txt").write_text("START HERE\n", encoding="utf-8")
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
-    # The importer writes the game as the real one does: <output>/game.pak.
+    # The importer writes the game as the real one does: <output>/game.pak, into an output that is not there (it refuses one that is,
+    # lib.rs write_content). A disc named bad.iso fails half way: the output half written, then removed, as the real one does.
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
+                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
+                 'mkdir -p "$4" && printf "%s" "$(basename "$2")" > "$4/game.pak"\n'
+                 'case $2 in *bad.iso) rm -rf "$4"; exit 3 ;; esac\n')
     if support:
         write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))
         write_script(top / "support" / "uninstall.sh", (LINUX / "uninstall.sh").read_text(encoding="utf-8"))
         (top / "support" / "VERSION").write_text("2.0.0-beta.1\n", encoding="utf-8")
+        (top / "support" / "ARCH").write_text(arch or MACHINE, encoding="utf-8")
         (top / "support" / "dev.nebula.galaxy.desktop").write_text("[Desktop Entry]\nExec=nebula-launch\n", encoding="utf-8")
         (top / "support" / "dev.nebula.galaxy.png").write_bytes(b"png")
 
@@ -188,6 +197,43 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     top, xdg = fresh("j", support=False)
     done = run(top, "--disc", str(disc), xdg=xdg)
     check(done.returncode == 1 and "support" in read(top / "nebula-message.txt"), "no support folder is said: %r" % read(top / "nebula-message.txt"))
+
+    # The game imported again over an installed one (a second --disc): the new game takes the old one's place.
+    top, xdg = fresh("l")
+    other = tmp / "other.iso"
+    other.write_bytes(b"disc")
+    first = run(top, "--disc", str(disc), terminal=True, xdg=xdg)
+    again = run(top, "--disc", str(other), terminal=True, xdg=xdg)
+    pak = xdg / "Nebula" / "content" / "game.pak"
+    check(first.returncode == 0 and again.returncode == 0 and read(pak) == "other.iso" and not (xdg / "Nebula" / "content.new").exists(),
+          "a second import over an installed game replaces it: %r %r %r" % (again.returncode, again.stderr, read(pak)))
+    # An import that fails half way: the game before stays whole, and nothing half written is left.
+    bad = tmp / "bad.iso"
+    bad.write_bytes(b"disc")
+    failed = run(top, "--disc", str(bad), terminal=True, xdg=xdg)
+    check(failed.returncode == 1 and "could not be read" in failed.stderr and read(pak) == "other.iso" and
+          not (xdg / "Nebula" / "content.new").exists() and not (xdg / "Nebula" / "content.old").exists(),
+          "a failed import leaves the game before: %r %r %r" % (failed.returncode, failed.stderr, read(pak)))
+
+    # A package for the other processor family: said, nothing installed.
+    top, xdg = fresh("m", arch="arm64" if MACHINE == "x64" else "x64")
+    done = run(top, "--disc", str(disc), xdg=xdg)
+    message = read(top / "nebula-message.txt")
+    check(done.returncode == 1 and "this computer is %s" % MACHINE in message and not (xdg / "Nebula" / "current.json").exists(),
+          "a package for another processor is refused and says so: %r %r" % (done.returncode, message))
+
+    # uninstall.sh with no terminal and no screen: its answer is in the home folder's nebula-message.txt; the game stays.
+    top, xdg = fresh("n")
+    run(top, "--disc", str(disc), xdg=xdg)
+    home = xdg.parent / "home"
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "NEBULA_TERMINAL")}
+    env.update(HOME=home.as_posix(), XDG_DATA_HOME=xdg.as_posix())
+    gone = subprocess.run([bash(), str(xdg / "Nebula" / "uninstall.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env=env)
+    check(gone.returncode == 0 and "Nebula was removed" in read(home / "nebula-message.txt") and
+          (xdg / "Nebula" / "content" / "game.pak").is_file() and not (xdg / "Nebula" / "versions").exists(),
+          "uninstall.sh with no terminal: removed, the game kept, and the words in the home folder: %r %r" % (
+              gone.returncode, read(home / "nebula-message.txt")))
 
     # A command that fails with no word of its own (the importer ends with an error after install began): the trap speaks.
     top, xdg = fresh("k")

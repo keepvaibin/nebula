@@ -93,6 +93,16 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# The package is built for one processor family (support/ARCH, x64 or arm64): the computer must be of it.
+[ -f "$support/ARCH" ] || fail "this is not the whole download: support/ARCH is missing. Unpack the archive again and run install.sh from the folder it made."
+arch=$(cat "$support/ARCH")
+case $(uname -m) in
+    x86_64 | amd64) machine=x64 ;;
+    aarch64 | arm64) machine=arm64 ;;
+    *) machine=$(uname -m) ;;
+esac
+[ "$arch" = "$machine" ] || fail "this download is for $arch computers and this computer is $machine. Download the Linux $machine package of Nebula instead."
+
 # A file chooser when the desktop has one, else the terminal.
 choose_disc() {
     if has_screen && command -v zenity >/dev/null 2>&1; then
@@ -166,8 +176,20 @@ fi
 if [ -n "$disc" ]; then
     say ""
     announce "Reading the disc image and preparing the game. This takes a few minutes. Nebula tells you when it is done."
-    LD_LIBRARY_PATH="$target${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$target/nebula-import" import "$disc" --output "$root/content" ||
-        fail "the disc image could not be read (is it Super Mario Galaxy?)"
+    # Into content.new (the importer makes it and refuses one that is there), then in place of the game before, whole: a
+    # failed import leaves the game that was there.
+    rm -rf "$root/content.new" "$root/content.old"
+    LD_LIBRARY_PATH="$target${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$target/nebula-import" import "$disc" --output "$root/content.new" &&
+        [ -f "$root/content.new/game.pak" ] ||
+        { rm -rf "$root/content.new"; fail "the disc image could not be read (is it Super Mario Galaxy?)"; }
+    if [ -d "$root/content" ]; then
+        mv "$root/content" "$root/content.old" || { rm -rf "$root/content.new"; fail "the game in $root/content cannot be replaced"; }
+    fi
+    if ! mv "$root/content.new" "$root/content"; then
+        [ ! -d "$root/content.old" ] || mv "$root/content.old" "$root/content" || true
+        fail "the prepared game could not be put in $root/content"
+    fi
+    rm -rf "$root/content.old"
 fi
 [ -f "$root/content/game.pak" ] || fail "there is no game in $root/content"
 

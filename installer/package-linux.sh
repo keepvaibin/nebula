@@ -96,6 +96,8 @@ else
         "$repo/platform/linux/dev.nebula.galaxy.desktop" > "$support/dev.nebula.galaxy.desktop"
 fi
 printf '%s\n' "$version" > "$support/VERSION"
+# The processor family the programs are built for: install.sh refuses a computer of another.
+printf '%s\n' "$arch" > "$support/ARCH"
 # The icon: the largest picture in installer/assets/nebula.ico (each is a PNG or a BMP; the PNG is taken).
 python3 - "$repo/installer/assets/nebula.ico" "$support/dev.nebula.galaxy.png" <<'EOF'
 import struct, sys

@@ -4,6 +4,17 @@
 #
 #   ./uninstall.sh [--all]
 set -eu
+# Says `$1` where the person will see it: in a terminal, there; else in a window of the desktop (zenity, kdialog, then
+# notify-send); else in nebula-message.txt in the home folder (this folder may go). NEBULA_TERMINAL=1: a terminal (the tests).
+say() {
+    if [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${NEBULA_TERMINAL:-}" ]; then printf '%s\n' "$1"; return 0; fi
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        if command -v zenity >/dev/null 2>&1 && zenity --info --no-markup --title=Nebula --text="$1" >/dev/null 2>&1; then return 0; fi
+        if command -v kdialog >/dev/null 2>&1 && kdialog --title Nebula --msgbox "$1" >/dev/null 2>&1; then return 0; fi
+        if command -v notify-send >/dev/null 2>&1 && notify-send Nebula "$1" >/dev/null 2>&1; then return 0; fi
+    fi
+    printf '%s\n' "$1" > "${HOME:-/tmp}/nebula-message.txt" 2>/dev/null || true
+}
 root=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)
 all=0
 [ "${1:-}" = "--all" ] && all=1
@@ -18,9 +29,9 @@ if [ ! -f "$root/portable.txt" ]; then
 fi
 if [ "$all" = 1 ]; then
     rm -rf "$root/content" "$root/saves" "$root/settings" "$root/mods" "$root/data" "$root/portable.txt"
-    echo "Nebula and its saves, settings, mods and game files were removed."
+    say "Nebula and its saves, settings, mods and game files were removed."
 else
-    echo "Nebula was removed. Your saves, settings, mods and game files are still in $root."
+    say "Nebula was removed. Your saves, settings, mods and game files are still in $root."
 fi
 rm -f "$root/uninstall.sh"
 rmdir "$root" 2>/dev/null || true
