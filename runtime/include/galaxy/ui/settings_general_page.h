@@ -11,6 +11,11 @@ namespace galaxy::ui {
 // asked, an import being written (the game restarts after it), an export being made or saved.
 enum class SavesStep : unsigned { Idle, Choosing, Reading, Confirm, Importing, Exporting };
 
+// While a save import is written and the game starts again to read it (Importing), the menu stays open: its frozen
+// scene starts no save of the game's own between the write and the restart (P-082). Back, Escape, F1 and the game's
+// own close leave it open.
+[[nodiscard]] constexpr bool saves_step_holds_menu(SavesStep step) noexcept { return step == SavesStep::Importing; }
+
 // One user file of a save in the per-file import, as the game reads it (nebula_save_import.h).
 struct SaveImportFile {
     bool exists = false;   // created

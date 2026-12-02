@@ -239,4 +239,40 @@ struct Pixels {
     return window_focused && !window_minimized;
 }
 
+// A window size the player gives the window on a host that is not told when a drag ends (SDL: X11 and Wayland report
+// sizes only), kept as the windowed size as Windows keeps a drag's (WM_EXITSIZEMOVE, P-356). A size is the player's
+// when the window, windowed and not maximised, has held it for kHandSizeSettleMs and it is more than kHandSizeSlack
+// pixels from the size it was placed at (the system's rounding of a placed size to its units is not a choice). A
+// compositor that sizes the window itself (a tiling one) gives a size the player keeps too, as on that desktop it is the
+// window's size.
+class HandSize {
+public:
+    static constexpr std::uint64_t kHandSizeSettleMs = 500u;
+    static constexpr unsigned kHandSizeSlack = 2u;
+    // The window's client size now and the size it was placed at, `free` when it is windowed and not maximised: the size
+    // to keep, once, when it has settled.
+    [[nodiscard]] std::optional<std::pair<unsigned, unsigned>> step(std::uint64_t now_ms, unsigned width, unsigned height,
+                                                                     unsigned placed_width, unsigned placed_height,
+                                                                     bool free) noexcept {
+        const auto close_to = [](unsigned a, unsigned b) { return (a > b ? a - b : b - a) <= kHandSizeSlack; };
+        if (!free || width == 0u || height == 0u || (close_to(width, placed_width) && close_to(height, placed_height))) {
+            seen_.reset();
+            return std::nullopt;
+        }
+        if (!seen_ || seen_->first != width || seen_->second != height) {
+            seen_.emplace(width, height);
+            since_ms_ = now_ms;
+            return std::nullopt;
+        }
+        if (now_ms - since_ms_ < kHandSizeSettleMs) return std::nullopt;
+        const std::pair<unsigned, unsigned> kept = *seen_;
+        seen_.reset();
+        return kept;
+    }
+
+private:
+    std::optional<std::pair<unsigned, unsigned>> seen_;
+    std::uint64_t since_ms_ = 0u;
+};
+
 }  // namespace galaxy::render::desktop_display

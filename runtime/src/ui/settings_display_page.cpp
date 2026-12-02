@@ -10,6 +10,10 @@
 
 namespace galaxy::ui {
 using namespace galaxy::render;
+bool hdr_offered(const render::RenderFeatureStatus& renderer_hdr, bool display_hdr, bool display_switchable) noexcept {
+    return renderer_hdr.implemented && renderer_hdr.runtime_supported && (display_hdr || display_switchable);
+}
+
 std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayPageHost& host) {
     std::vector<SettingsRow> rows;
     char text[96]{};

@@ -34,6 +34,9 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         if (offered && render.upscaler == 4u && !state.xess_supported) {
             value += state.xess_installed ? " (AFTER RESTART)" : " (DOWNLOAD)";
         }
+        if (offered && render.upscaler < state.upscaler_needs.size() && state.upscaler_needs[render.upscaler] != nullptr) {
+            value += std::string(" (") + state.upscaler_needs[render.upscaler] + ")";
+        }
         rows.push_back({"UPSCALING", value,
                         [&host](RenderConfig& draft, int delta) {
                             const std::vector<unsigned> options = host.query(draft).upscalers;
@@ -120,14 +123,17 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         },
                         "HIGHER FINDS MORE EDGES"});
     }
-    if (!temporal) {
-        const unsigned samples = std::bit_floor(std::clamp(render.msaa_samples, 1u, 8u));
+    // MSAA up to the samples the renderer's scene target takes (P-087): the row shows the count that runs. None: no row.
+    const unsigned most_samples = std::bit_floor(std::clamp(state.msaa_max_samples, 1u, 8u));
+    if (!temporal && most_samples > 1u) {
+        const unsigned samples = std::bit_floor(std::clamp(render.msaa_samples, 1u, most_samples));
         const std::string value = samples <= 1u ? "OFF" : std::to_string(samples) + "X";
         rows.push_back({"MSAA", value,
-                        [&host](RenderConfig& draft, int delta) {
+                        [most_samples](RenderConfig& draft, int delta) {
                             const unsigned index = static_cast<unsigned>(
-                                std::countr_zero(std::bit_floor(std::clamp(draft.msaa_samples, 1u, 8u))));
-                            draft.msaa_samples = 1u << settings_step(index, 4u, delta);
+                                std::countr_zero(std::bit_floor(std::clamp(draft.msaa_samples, 1u, most_samples))));
+                            const unsigned steps = static_cast<unsigned>(std::countr_zero(most_samples)) + 1u;
+                            draft.msaa_samples = 1u << settings_step(index, steps, delta);
                         },
                         "SAMPLES EACH EDGE OF THE 3D SCENE SEVERAL TIMES. COSTS GPU TIME"});
     }

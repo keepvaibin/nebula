@@ -60,4 +60,32 @@ inline void apply_physical_key_event(KeyboardMouseLevels& levels, int vk, bool d
     apply_key_event(levels, vk, vk >= 'A' && vk <= 'Z' ? vk : 0, down);
 }
 
+// The virtual key of a key on a host that tells a key's place and the character its layout prints apart (SDL: the
+// scancode and the keycode), as Windows' virtual keys name it (P-355): a key that prints a Latin letter is that letter,
+// a key at a letter's place that prints a mark Windows names (, . ; / - = [ ] \ ' `) is that mark's key, and any
+// other key (one that prints no Latin letter, as on a Cyrillic or Greek layout) keeps `place_vk`, the virtual key of
+// its place on a US keyboard. A custom binding to Key.Z is then the key printed Z on a French or German keyboard on
+// every host; the default layout binds places (KeyPosition) and is unaffected.
+inline int logical_key_of(int place_vk, std::uint32_t printed) noexcept {
+    if (printed >= 'a' && printed <= 'z') return static_cast<int>(printed - 'a') + 'A';
+    if (printed >= 'A' && printed <= 'Z') return static_cast<int>(printed);
+    if (place_vk < 'A' || place_vk > 'Z') return place_vk;
+    // VK_OEM_1, VK_OEM_PLUS, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6,
+    // VK_OEM_7 (input/key_codes.h; not included here, as above).
+    switch (printed) {
+    case ';': return 0xBA;
+    case '=': return 0xBB;
+    case ',': return 0xBC;
+    case '-': return 0xBD;
+    case '.': return 0xBE;
+    case '/': return 0xBF;
+    case '`': return 0xC0;
+    case '[': return 0xDB;
+    case '\\': return 0xDC;
+    case ']': return 0xDD;
+    case '\'': return 0xDE;
+    default: return place_vk;
+    }
+}
+
 }  // namespace galaxy::input

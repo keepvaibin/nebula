@@ -68,6 +68,13 @@ inline constexpr ULONG_PTR kImportCopyData = 0x4E42494Du;  // "NBIM"
 // The window's outer rect for a windowed client size on a monitor.
 [[nodiscard]] RECT windowed_rect_on_monitor(const MonitorInfo& monitor, unsigned width, unsigned height);
 
+// The window placed as the display settings say, the same for every renderer (P-110): run on the render thread at
+// each frame's start. It places the window when the mode, the monitor or, windowed, the size chosen differ from the
+// last placed, or when the desktop's displays changed. A windowed size and monitor the window already has (the player
+// dragged it there: native_settings_window_resized, P-111) are taken as placed. True when it placed the window: the
+// renderer follows the new client size.
+bool reconcile_display_state(HWND window);
+
 // The settings the D3D12 renderer reads (temporal upscaling and interpolation).
 LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 

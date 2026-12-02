@@ -563,16 +563,16 @@ int virtual_key(SDL_Scancode code) noexcept {
     }
 }
 
-void set_key(int vk, bool down) {
+// `vk` the key as its layout prints it (galaxy::input::logical_key_of, P-355), `position` the letter at its place on a US
+// keyboard (0: not a letter's place), which the default layout binds movement, Z, C, the shake and the pointer keys to
+// (input_bindings.h KeyPosition: W A S D are where the hand rests, whatever the keyboard prints on them).
+void set_key(int vk, int position, bool down) {
     if (vk <= 0 || vk > 0xFF) {
         return;
     }
-    // A scancode is a physical place, so virtual_key's letter is also the letter at that place on a US keyboard, which is
-    // what the default layout binds movement, Z, C, the shake and the pointer keys to (input_bindings.h KeyPosition: W A S D
-    // are where the hand rests, whatever the keyboard prints on them). Without it those keys did nothing on these hosts.
-    galaxy::input::apply_physical_key_event(g_input.keys, vk, down);
+    galaxy::input::apply_key_event(g_input.keys, vk, position, down);
     if (down) {
-        galaxy::input::apply_physical_key_event(g_keys_pressed, vk, true);
+        galaxy::input::apply_key_event(g_keys_pressed, vk, position, true);
         g_last_input.store(kLastKeyboard, std::memory_order_relaxed);
     }
 }
@@ -1211,6 +1211,8 @@ DesktopDisplays g_displays;                      // guarded by g_displays_mutex
 std::atomic<bool> g_displays_dirty{true};        // a display was added, removed or changed: read them again (SDL's events)
 std::atomic<double> g_window_display_hz{0.0};    // the refresh rate of the display the window is on, from SDL's thread
 std::optional<desktop::Choice> g_placed;         // what the window was last placed for (SDL's thread)
+std::pair<unsigned, unsigned> g_placed_client;   // the client size in pixels it was placed at, windowed (SDL's thread)
+desktop::HandSize g_hand_size;                   // a size the player gives the window (P-356; SDL's thread)
 desktop::Pixels g_fullscreen_pixels{};           // the display's own pixels while the window is, or is about to be, full screen
 bool g_cursor_hidden = false;                    // the system's pointer is hidden over the window (SDL's thread)
 bool g_logged_window = false;
@@ -1330,6 +1332,7 @@ void place_on_display(const desktop::Placement& placement, const DesktopDisplays
                                    : static_cast<double>(std::max(1.0f, SDL_GetWindowPixelDensity(window)));
         (void)SDL_SetWindowSize(window, static_cast<int>(desktop::window_points(placement.client_width, density)),
                                 static_cast<int>(desktop::window_points(placement.client_height, density)));
+        g_placed_client = {placement.client_width, placement.client_height};
         (void)SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(target), SDL_WINDOWPOS_CENTERED_DISPLAY(target));
     }
     (void)SDL_SyncWindow(window);
@@ -1384,6 +1387,19 @@ void follow_display_settings() {
         g_logged_width = width;
         g_logged_height = height;
         std::fprintf(stderr, "[window] %s %d x %d pixels\n", full ? "borderless full screen" : "windowed", width, height);
+    }
+    // A size the player gave the window and kept: the windowed size, saved, and taken as placed (P-356).
+    if (g_placed && g_placed->mode == kDisplayWindowed && (flags & SDL_WINDOW_HIDDEN) == 0u) {
+        const bool free = !full && (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)) == 0u;
+        if (const auto kept = g_hand_size.step(now_ms, static_cast<unsigned>(std::max(width, 0)),
+                                               static_cast<unsigned>(std::max(height, 0)), g_placed_client.first,
+                                               g_placed_client.second, free)) {
+            galaxy::render::native_settings_window_resized(kept->first, kept->second, "");
+            g_placed->window_width = kept->first;
+            g_placed->window_height = kept->second;
+            g_placed_client = *kept;
+            std::fprintf(stderr, "[window] the player's window size %u x %u pixels kept\n", kept->first, kept->second);
+        }
     }
     const desktop::Choice wanted = desktop::choice_of(galaxy::render::get_render_config(), false);
     if (!desktop::must_place(g_placed, wanted, changed)) {
@@ -1613,7 +1629,10 @@ void pump_events(int timeout_ms) noexcept {
         int key;
         bool down;
         bool repeat;
+        int position = 0;  // the US letter at the key's place (set_key)
     };
+    // The virtual key each place went down as: it comes up as that one, though the layout changed meanwhile.
+    static std::array<int, SDL_SCANCODE_COUNT> s_down_as{};
     std::vector<MenuKey> menu_keys;
     int menu_wheel = 0;
     std::vector<std::filesystem::path> dropped;
@@ -1801,7 +1820,22 @@ void pump_events(int timeout_ms) noexcept {
                 }
                 break;
             }
-            menu_keys.push_back({virtual_key(event.key.scancode), event.type == SDL_EVENT_KEY_DOWN, event.key.repeat});
+            {
+                const int place = virtual_key(event.key.scancode);
+                const bool down = event.type == SDL_EVENT_KEY_DOWN;
+                int vk = galaxy::input::logical_key_of(place, static_cast<std::uint32_t>(event.key.key));
+                if (event.key.scancode >= 0 && event.key.scancode < SDL_SCANCODE_COUNT) {
+                    int& was = s_down_as[static_cast<std::size_t>(event.key.scancode)];
+                    if (down) {
+                        if (!event.key.repeat || was == 0) was = vk;
+                        vk = was;
+                    } else {
+                        if (was != 0) vk = was;
+                        was = 0;
+                    }
+                }
+                menu_keys.push_back({vk, down, event.key.repeat, place >= 'A' && place <= 'Z' ? place : 0});
+            }
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             open_gamepad(event.gdevice.which);
@@ -1873,7 +1907,7 @@ void pump_events(int timeout_ms) noexcept {
         const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key));
         if (!taken) {
             std::lock_guard<std::mutex> lock(g_input_mutex);
-            set_key(key.key, key.down);
+            set_key(key.key, key.position, key.down);
         }
     }
     if (!dropped.empty()) {

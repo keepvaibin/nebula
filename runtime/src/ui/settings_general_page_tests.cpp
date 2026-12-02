@@ -135,6 +135,12 @@ int main() {
         host.step = galaxy::ui::SavesStep::Importing;
         rows = galaxy::ui::general_page(runtime, runtime, host);
         check(row(rows, "IMPORT SAVES").value == "IMPORTING" && row(rows, "IMPORT SAVES").buttons.empty(), "importing shows its state");
+        // P-082: the menu stays open while an import is written, and only then.
+        using galaxy::ui::SavesStep;
+        check(galaxy::ui::saves_step_holds_menu(SavesStep::Importing) && !galaxy::ui::saves_step_holds_menu(SavesStep::Idle) &&
+                  !galaxy::ui::saves_step_holds_menu(SavesStep::Choosing) && !galaxy::ui::saves_step_holds_menu(SavesStep::Reading) &&
+                  !galaxy::ui::saves_step_holds_menu(SavesStep::Confirm) && !galaxy::ui::saves_step_holds_menu(SavesStep::Exporting),
+              "only an import being written holds the menu open");
         host.step = galaxy::ui::SavesStep::Exporting;
         rows = galaxy::ui::general_page(runtime, runtime, host);
         check(row(rows, "EXPORT SAVES").value == "EXPORTING", "exporting shows its state");

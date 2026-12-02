@@ -439,6 +439,20 @@ bool metalfx_temporal_available() noexcept {
 #endif
 }
 
+const char* upscaler_needs(unsigned upscaler) noexcept {
+#if defined(NEBULA_GPU_VULKAN) && defined(GALAXY_WITH_FSR3_VK)
+    if (upscaler == 2u) {
+        const vk::Context& context = vk::Context::get();
+        if (context.device() != VK_NULL_HANDLE && !context.temporal_upscaling()) return "NEEDS NEWER GPU FEATURES";
+    }
+#endif
+#if defined(NEBULA_GPU_METAL)
+    if (upscaler == 6u && mtl::Context::get().device() != nullptr && !metalfx_available()) return "NEEDS NEWER GPU FEATURES";
+#endif
+    (void)upscaler;
+    return nullptr;
+}
+
 #if defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
 // AMD's FSR 3 is not this renderer's: its temporal upscalers are MetalFX's and SGSR 2.
 bool fsr3_available() noexcept {

@@ -324,5 +324,9 @@ void set_post_process_status(const PostProcessStatus& status);
 // they run its temporal scaler (else the spatial one enlarges the picture). False before there is a device.
 [[nodiscard]] bool metalfx_available() noexcept;
 [[nodiscard]] bool metalfx_temporal_available() noexcept;
+// Why an upscaler this renderer's build holds does not run on its device (the UPSCALING row's "(NEEDS ...)"): FSR 3 on
+// a Vulkan device without the features it needs, MetalFX on a Mac whose GPU or system lacks it. Null when it runs,
+// when the build lacks it, or before there is a device.
+[[nodiscard]] const char* upscaler_needs(unsigned upscaler) noexcept;
 
 }  // namespace galaxy::render

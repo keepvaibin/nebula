@@ -323,6 +323,10 @@ struct RenderFeatureCaps {
     std::array<char, 128> adapter_description{};
     bool streamline_bridge_built = false;
     RenderFeatureStatus msaa;
+    // The most samples the scene target takes (1: none); 0 before a renderer has a device.
+    unsigned msaa_max_samples = 0;
+    // The renderer writes HDR10 to a display in HDR (the DISPLAY page offers HDR only then).
+    RenderFeatureStatus hdr_output;
     RenderFeatureStatus taa;
     RenderFeatureStatus streamline;
     RenderFeatureStatus reflex;

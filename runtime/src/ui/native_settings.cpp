@@ -43,6 +43,7 @@
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/runtime_settings.h"
+#include "galaxy/wiimote_link.h"
 #include "galaxy/speaker_law.h"
 #include "galaxy/ui/home_menu_model.h"
 #include "galaxy/ui/launcher.h"
@@ -123,6 +124,8 @@ bool dlss_installed_now();
 bool xess_offered();
 bool xess_installed_now();
 bool vendor_prompting();
+// A save import is being written: the menu stays open (ui::saves_step_holds_menu; defined below).
+bool saves_import_holds_menu();
 unsigned vendor_upscaler();
 bool frame_generation_offered();
 bool dlss_hold_back(RenderConfig& applied, const RenderConfig& live);
@@ -160,13 +163,28 @@ unsigned temporal_upscaler(const RenderConfig& render) {
     return 0u;
 }
 
-// The upscaler choices this runtime and machine offer, in menu order.
+// Why an upscaler this build holds cannot run on the device (P-362): FSR 3 and MetalFX by the renderer's device
+// (render::upscaler_needs), DLSS where the build holds Streamline and the GPU, now known, is no NVIDIA RTX. Null where
+// it runs or the build lacks it.
+const char* upscaler_needs(unsigned upscaler) {
+    if (upscaler == 3u) {
+        const bool adapter_known = get_render_feature_caps().adapter_description[0] != '\0';
+        return kStreamlineBuilt && adapter_known && !host_window::upscaler_caps().dlss && !dlss_offered() &&
+                       !host_window::rtx_adapter.load(std::memory_order_relaxed)
+                   ? "NEEDS AN NVIDIA RTX GPU"
+                   : nullptr;
+    }
+    return render::upscaler_needs(upscaler);
+}
+
+// The upscaler choices this runtime and machine offer, in menu order; one the build holds and the device cannot run is
+// listed with its reason (upscaler_needs), chosen, it runs FSR 1 like any upscaler that cannot start.
 std::vector<unsigned> available_upscalers() {
     std::vector<unsigned> choices{0u, 1u};
-    if (metalfx_available()) choices.push_back(6u);
+    if (metalfx_available() || upscaler_needs(6u) != nullptr) choices.push_back(6u);
     if (sgsr2_available()) choices.push_back(5u);
-    if (fsr3_available()) choices.push_back(2u);
-    if (host_window::upscaler_caps().dlss || dlss_offered()) choices.push_back(3u);
+    if (fsr3_available() || upscaler_needs(2u) != nullptr) choices.push_back(2u);
+    if (host_window::upscaler_caps().dlss || dlss_offered() || upscaler_needs(3u) != nullptr) choices.push_back(3u);
     if (host_window::upscaler_caps().xess || xess_offered()) choices.push_back(4u);
     return choices;
 }
@@ -1335,11 +1353,15 @@ void adjust_native_setting_unlogged(int delta) {
                                                           RuntimeInputMode::Controller, RuntimeInputMode::RealWiimote,
                                                           RuntimeInputMode::WiimoteMotion};
 #endif
+            // The Wii Remote modes close the list; without a link (macOS, Linux, iOS) the list stops before them.
+            constexpr unsigned kCount = static_cast<unsigned>(std::size(kModes)) - (galaxy::host::wiimote_link::kBuilt ? 0u : 2u);
+            static_assert(kModes[std::size(kModes) - 2u] == RuntimeInputMode::RealWiimote &&
+                          kModes[std::size(kModes) - 1u] == RuntimeInputMode::WiimoteMotion);
             unsigned index = 0u;
-            for (unsigned i = 0; i < std::size(kModes); ++i) {
+            for (unsigned i = 0; i < kCount; ++i) {
                 if (kModes[i] == s_input_mode_draft) index = i;
             }
-            s_input_mode_draft = kModes[step(index, static_cast<unsigned>(std::size(kModes)))];
+            s_input_mode_draft = kModes[step(index, kCount)];
             refresh_controls_devices(true);
             return;
         }
@@ -1557,6 +1579,10 @@ std::atomic<bool> s_last_key_from_pad{false};  // the menu's last key came from 
 
 void set_native_settings_visible(bool visible) {
     const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+    if (!visible && s_native_settings_visible.load(std::memory_order_relaxed) && saves_import_holds_menu()) {
+        std::cerr << "[settings] the menu stays open: a save import is being written" << std::endl;
+        return;
+    }
     s_settings_leave_asking = false;
     s_settings_held = false;
     if (visible && !s_native_settings_visible.load(std::memory_order_relaxed)) {
@@ -2073,7 +2099,7 @@ public:
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
         {
             const DisplayHdr hdr = get_display_hdr();
-            state.hdr_offered = hdr.available || hdr.switchable;
+            state.hdr_offered = ui::hdr_offered(get_render_feature_caps().hdr_output, hdr.available, hdr.switchable);
             state.hdr_display_on = hdr.available;
             state.hdr_active = hdr.active;
             state.hdr_in_use = get_render_config_chosen().hdr;
@@ -2110,6 +2136,10 @@ public:
     ui::GraphicsPageState query(const RenderConfig& render) const override {
         ui::GraphicsPageState state;
         state.upscalers = available_upscalers();
+        for (unsigned upscaler = 0; upscaler < state.upscaler_needs.size(); ++upscaler) {
+            state.upscaler_needs[upscaler] = upscaler_needs(upscaler);
+        }
+        if (const unsigned most = get_render_feature_caps().msaa_max_samples; most != 0u) state.msaa_max_samples = most;
         // While DLSS or XeSS waits for its download or a restart (the UPSCALING row says which), the mode row shows the
         // scale the chosen mode draws at, not the whole frame drawn meanwhile.
         const bool waiting = (render.upscaler == 3u && !host_window::upscaler_caps().dlss) ||
@@ -2214,6 +2244,10 @@ void open_mii_folder() { open_folder_in_explorer(galaxy::host::mii_import_folder
 // folder's .export and copied where the player chooses (host_window::save_copy).
 std::mutex s_saves_mutex;
 std::atomic<ui::SavesStep> s_saves_step{ui::SavesStep::Idle};
+
+bool saves_import_holds_menu() {
+    return ui::saves_step_holds_menu(s_saves_step.load(std::memory_order_acquire));
+}
 std::shared_ptr<const galaxy::save_transfer::ImportPlan> s_saves_plan;  // under s_saves_mutex: the plan Confirm asks about
 bool s_saves_replace = false;                                            // under s_saves_mutex
 std::string s_saves_import_status;                                       // under s_saves_mutex
@@ -6724,13 +6758,19 @@ bool native_settings_launch_imports_taken() noexcept {
     return s_launch_imports_taken.load(std::memory_order_acquire);
 }
 
-// A size the player drags the window to becomes the windowed size. Saved now, not when the game closes: Nebula Settings
-// reads the file meanwhile.
-void native_settings_window_resized(unsigned width, unsigned height) {
+// A size and a monitor the player drags the window to become the windowed size and the monitor (P-111). Saved now, not
+// when the game closes: Nebula Settings reads the file meanwhile.
+void native_settings_window_resized(unsigned width, unsigned height, const char* monitor) {
     RenderConfig render = get_render_config_chosen();
-    if (render.window_width != width || render.window_height != height) {
+    const bool moved = monitor != nullptr && monitor[0] != '\0' && std::strlen(monitor) < render.monitor.size() &&
+                       std::strcmp(render.monitor.data(), monitor) != 0;
+    if (render.window_width != width || render.window_height != height || moved) {
         render.window_width = width;
         render.window_height = height;
+        if (moved) {
+            render.monitor.fill('\0');
+            std::memcpy(render.monitor.data(), monitor, std::strlen(monitor));
+        }
         set_render_config(render);
         s_settings_save.dirty.store(true, std::memory_order_release);
         if (!s_native_settings_visible.load(std::memory_order_relaxed)) {
@@ -6786,6 +6826,8 @@ void native_settings_input(NativeSettingsInput input, int arg) {
         // nothing closes as Escape closes it. One that asks is hidden as it stands, its question unanswered and its
         // draft kept, so the game goes on; it opens again where the game first shows a menu.
         if (!visible) return;
+        // A save import being written keeps the menu, and the scene held, until the game starts again (P-082).
+        if (saves_import_holds_menu()) return;
         // The calibration's test patterns never stay over a game that shows no menu: cancelled.
         ui::hdr_calibration::close();
         if (!native_settings_asking()) {

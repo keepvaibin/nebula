@@ -6,6 +6,10 @@
 
 namespace galaxy::ui {
 
+// HDR is offered where the renderer writes HDR10 (RenderFeatureCaps::hdr_output: Direct3D 12 and Vulkan, not Direct3D 11
+// or Metal) to a display in HDR, or one Windows can turn HDR on for (P-032).
+[[nodiscard]] bool hdr_offered(const render::RenderFeatureStatus& renderer_hdr, bool display_hdr, bool display_switchable) noexcept;
+
 struct DisplayMonitorChoice {
     std::string id;
     std::string name;

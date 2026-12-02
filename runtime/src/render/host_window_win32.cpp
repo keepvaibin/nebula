@@ -485,6 +485,86 @@ RECT windowed_rect_on_monitor(const MonitorInfo& monitor, unsigned width,
     return RECT{left, top, left + outer_w, top + outer_h};
 }
 
+namespace {
+// The display the window was last placed for (reconcile_display_state); the render thread's alone.
+struct AppliedDisplay {
+    bool valid = false;
+    unsigned mode = 0;
+    std::array<char, 64> monitor{};
+    unsigned window_width = 0;
+    unsigned window_height = 0;
+};
+AppliedDisplay s_applied_display;
+
+// The window is windowed with a client of `width` x `height` on `monitor` now.
+bool window_already_at(HWND window, const MonitorInfo& monitor, unsigned width, unsigned height) {
+    RECT client{};
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    return !borderless_active.load(std::memory_order_acquire) && GetClientRect(window, &client) &&
+           static_cast<unsigned>(client.right) == width && static_cast<unsigned>(client.bottom) == height &&
+           GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info) &&
+           _wcsicmp(info.szDevice, monitor.device.c_str()) == 0;
+}
+}  // namespace
+
+bool reconcile_display_state(HWND window) {
+    if (window == nullptr || hidden_window_mode_enabled()) {
+        return false;
+    }
+    const RenderConfig cfg = get_render_config();
+    const unsigned mode = std::min(cfg.display_mode, kDisplayBorderless);
+    AppliedDisplay& applied = s_applied_display;
+    const bool changed = display_changed.exchange(false, std::memory_order_acq_rel);
+    const bool same_display = !changed && applied.valid && applied.mode == mode && applied.monitor == cfg.monitor;
+    if (same_display) {
+        if (mode != kDisplayWindowed ||
+            (applied.window_width == cfg.window_width && applied.window_height == cfg.window_height) ||
+            move_size_active.load(std::memory_order_acquire)) {
+            return false;
+        }
+    }
+    const std::vector<MonitorInfo> monitors = enumerate_monitors();
+    const MonitorInfo* monitor = find_monitor(monitors, widen_utf8(cfg.monitor.data()));
+    if (monitor == nullptr) {
+        return false;
+    }
+    const auto record = [&applied, &cfg, mode] {
+        applied.valid = true;
+        applied.mode = mode;
+        applied.monitor = cfg.monitor;
+        applied.window_width = cfg.window_width;
+        applied.window_height = cfg.window_height;
+    };
+    // The player's own drag: the window is where and as large as the settings now say. Placing it again would centre it
+    // on the monitor (P-111).
+    if (!changed && applied.valid && applied.mode == mode && mode == kDisplayWindowed &&
+        window_already_at(window, *monitor, cfg.window_width, cfg.window_height)) {
+        record();
+        return false;
+    }
+    WindowPlacement placement{};
+    if (mode == kDisplayWindowed) {
+        placement.style = kWindowStyle;
+        placement.rect = windowed_rect_on_monitor(*monitor, cfg.window_width, cfg.window_height);
+        placement.borderless = false;
+    } else {
+        placement.style = WS_POPUP;
+        placement.rect = monitor->bounds;
+        placement.borderless = true;
+    }
+    DWORD_PTR result = 0u;
+    if (SendMessageTimeoutW(window, kPlaceWindowMessage, 0u, reinterpret_cast<LPARAM>(&placement), SMTO_NORMAL, 2000u,
+                            &result) == 0) {
+        std::cerr << "[Renderer] display change: the window did not respond\n";
+        return false;
+    }
+    record();
+    std::cout << "[Renderer] display " << (mode == kDisplayWindowed ? "windowed" : "borderless") << ' '
+              << narrow_utf8(monitor->device) << '\n';
+    return true;
+}
+
 OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_height) {
     OpenedWindow opened;
     quit_request.store(false, std::memory_order_release);
@@ -761,8 +841,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == kResizeClientMessage) {
         RECT rect{0, 0, static_cast<LONG>(wp), static_cast<LONG>(lp)};
-        (void)AdjustWindowRectEx(&rect, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
-                                 static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)));
+        // The frame at the window's own density, as every other frame here (P-112): on a monitor scaled unlike the
+        // primary the system's would leave the client a few pixels off.
+        (void)AdjustWindowRectExForDpi(&rect, static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
+                                       static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), GetDpiForWindow(hwnd));
         (void)SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
@@ -809,10 +891,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (msg == WM_EXITSIZEMOVE &&
         !host_window::borderless_active.load(std::memory_order_acquire)) {
-        // A size the player drags the window to becomes the windowed size.
+        // A size and a monitor the player drags the window to become the windowed size and the monitor (P-111).
         RECT client{};
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
         if (GetClientRect(hwnd, &client) && client.right > 0 && client.bottom > 0) {
-            native_settings_window_resized(static_cast<unsigned>(client.right), static_cast<unsigned>(client.bottom));
+            const bool known = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) != FALSE;
+            native_settings_window_resized(static_cast<unsigned>(client.right), static_cast<unsigned>(client.bottom),
+                                           known ? narrow_utf8(info.szDevice).c_str() : "");
         }
     }
     if (msg == WM_EXITMENULOOP || msg == WM_EXITSIZEMOVE) {

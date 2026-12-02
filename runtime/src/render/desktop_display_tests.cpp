@@ -145,6 +145,22 @@ void placing_again() {
     check(!must_place(full, full_larger, false), "full screen: a windowed size that changed is not a reason");
 }
 
+// P-356: a size the player gives the window and keeps is the windowed size, once; the placed size and its rounding are not.
+void the_players_size() {
+    HandSize hand;
+    check(!hand.step(0u, 1280u, 720u, 1280u, 720u, true), "the placed size is not the player's");
+    check(!hand.step(10u, 1281u, 719u, 1280u, 720u, true) && !hand.step(900u, 1281u, 719u, 1280u, 720u, true),
+          "the system's rounding of the placed size is not a choice");
+    check(!hand.step(1000u, 1500u, 800u, 1280u, 720u, true), "a new size is watched first");
+    check(!hand.step(1200u, 1600u, 900u, 1280u, 720u, true), "a drag goes on");
+    check(!hand.step(1600u, 1600u, 900u, 1280u, 720u, true), "not yet settled");
+    const auto kept = hand.step(1700u, 1600u, 900u, 1280u, 720u, true);
+    check(kept && kept->first == 1600u && kept->second == 900u, "a size held for half a second is kept");
+    check(!hand.step(2500u, 1600u, 900u, 1280u, 720u, true), "kept once");
+    check(!hand.step(3000u, 1600u, 900u, 1280u, 720u, false) && !hand.step(3600u, 1600u, 900u, 1280u, 720u, false),
+          "a maximised or full screen window's size is not the windowed size");
+}
+
 void placing() {
     std::vector<Display> displays{plain("Main", 0, true, 2560, 1440), plain("Side", 2560, false, 1920, 1080)};
     const auto ids = display_ids(displays);
@@ -196,6 +212,7 @@ int main() {
         choosing();
         the_choice();
         placing_again();
+        the_players_size();
         placing();
         full_screen_pixels();
         the_pointer();

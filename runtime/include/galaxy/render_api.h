@@ -208,7 +208,9 @@ void native_settings_files_dropped(std::vector<std::filesystem::path> files);
 // that restarts the game is not made again.
 [[nodiscard]] std::vector<std::filesystem::path> native_settings_take_launch_imports();
 [[nodiscard]] bool native_settings_launch_imports_taken() noexcept;
-void native_settings_window_resized(unsigned width, unsigned height);
+// The player dragged the window to `width` x `height` on `monitor` (the device name the settings keep; empty: unknown):
+// the windowed size and the monitor, saved.
+void native_settings_window_resized(unsigned width, unsigned height, const char* monitor);
 // The graphics device lost at the renderer's next frame, as a driver reset loses it (an extension's lose_gpu_device).
 void lose_gpu_device() noexcept;
 // True while the renderer makes a new graphics device after a loss (a test run's stall watchdog leaves that time out).

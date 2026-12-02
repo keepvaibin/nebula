@@ -23,6 +23,20 @@ LogicalInput play(const KeyboardMouseLevels& levels) {
 void down(KeyboardMouseLevels& levels, int vk) { apply_physical_key_event(levels, vk, true); }
 void up(KeyboardMouseLevels& levels, int vk) { apply_physical_key_event(levels, vk, false); }
 
+// P-355: on an SDL host a letter key is the letter its layout prints (the keycode), its place the US letter there.
+void printed_letters() {
+    check(logical_key_of('W', 'z') == 'Z' && logical_key_of('Z', 'w') == 'W', "German and French: W and Z by the print");
+    check(logical_key_of('Q', 'a') == 'A' && logical_key_of('A', 'q') == 'Q', "French: A and Q by the print");
+    check(logical_key_of(keys::OEM_1, 'm') == 'M', "French: the key printed M beside L is M");
+    check(logical_key_of('M', ',') == keys::OEM_COMMA, "French: the key at M's place printed with a comma is the comma");
+    check(logical_key_of('F', 0x0430u) == 'F', "Russian: a key printing no Latin letter keeps its place's letter");
+    check(logical_key_of('5', '(') == '5' && logical_key_of(keys::SPACE, ' ') == keys::SPACE, "the other keys keep their place");
+    // A custom binding to Key.Z, pressed on a German keyboard (Z printed at Y's place): the key Z and the place Y are down.
+    KeyboardMouseLevels levels;
+    apply_key_event(levels, logical_key_of('Y', 'z'), 'Y', true);
+    check(levels.key('Z') && !levels.key('Y'), "the binding to Key.Z is the key printed Z");
+}
+
 void movement() {
     KeyboardMouseLevels levels;
     down(levels, 'W');
@@ -98,6 +112,7 @@ void a_non_letter_sets_no_place() {
 
 int main() {
     try {
+        printed_letters();
         movement();
         the_other_letters_of_the_layout();
         the_keys_that_never_failed();

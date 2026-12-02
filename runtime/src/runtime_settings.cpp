@@ -7,6 +7,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/c_locale_number.h"
+#include "galaxy/wiimote_link.h"
 
 #include <algorithm>
 #include <atomic>
@@ -123,10 +124,11 @@ RuntimeInputMode parse_input_mode(
     }
     if (text == "wiimote" || text == "wii_remote" || text == "wii-remote" ||
         text == "real_wiimote" || text == "real-wiimote") {
-        return RuntimeInputMode::RealWiimote;
+        // Without a link to a remote on this platform (wiimote_link.h) the mode is not offered: the fallback (P-087).
+        return galaxy::host::wiimote_link::kBuilt ? RuntimeInputMode::RealWiimote : fallback;
     }
     if (text == "wiimote_motion" || text == "wiimote-motion") {
-        return RuntimeInputMode::WiimoteMotion;
+        return galaxy::host::wiimote_link::kBuilt ? RuntimeInputMode::WiimoteMotion : fallback;
     }
     return fallback;
 }

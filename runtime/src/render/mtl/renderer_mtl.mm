@@ -255,6 +255,8 @@ void RendererMtl::report_adapter() {
     caps.msaa = make_render_feature_status(true, msaa, true, true,
                                            msaa ? "the scene target is multisampled"
                                                 : "the GPU has no multisampled scene target formats");
+    caps.msaa_max_samples = std::max(draw_layout_.max_samples, 1u);
+    caps.hdr_output = make_render_feature_status(false, false, false, false, "HDR output runs on Direct3D 12 and Vulkan");
     caps.taa = make_render_feature_status(false, false, false, false, "motion vectors, jitter, and history resources are not built");
     caps.streamline_bridge_built = false;
     caps.streamline = make_render_feature_status(false, false, false, false, "NVIDIA Streamline is not running");

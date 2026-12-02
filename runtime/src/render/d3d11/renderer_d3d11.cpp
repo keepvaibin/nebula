@@ -270,6 +270,8 @@ void RendererD3D11::report_adapter() {
     const bool msaa = draw_layout_.max_samples > 1u;
     caps.msaa = make_render_feature_status(true, msaa, true, true,
                                            msaa ? "the scene target is multisampled" : "the GPU has no multisampled scene target formats");
+    caps.msaa_max_samples = std::max(draw_layout_.max_samples, 1u);
+    caps.hdr_output = make_render_feature_status(false, false, false, false, "HDR output runs on Direct3D 12 and Vulkan");
     caps.taa = make_render_feature_status(false, false, false, false, "temporal upscaling runs on Direct3D 12 and Vulkan");
     caps.streamline_bridge_built = false;
     caps.streamline = make_render_feature_status(false, false, false, false, "NVIDIA Streamline runs on Direct3D 12");
@@ -887,6 +889,9 @@ void RendererD3D11::follow_window_and_resize() {
     if (host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         return;
     }
+    // The display settings and the desktop's display changes placed on the window, as every renderer has them (P-110);
+    // the placement's size message is the extent read below.
+    (void)host_window::reconcile_display_state(window_);
     const std::uint64_t extent = host_window::pending_resize_extent.exchange(0u, std::memory_order_acq_rel);
     if (extent != 0u) {
         const auto width = static_cast<std::uint32_t>(extent >> 32u);

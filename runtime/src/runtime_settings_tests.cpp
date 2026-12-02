@@ -2,6 +2,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/wiimote_link.h"
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
@@ -212,12 +213,14 @@ int main() {
             galaxy::RuntimeInputMode::Controller,
         "input_mode=controller is accepted");
 
+    // Without a link to a remote (wiimote_link.h: macOS, Linux, iOS) a Wii Remote mode reads as the mode before it.
+    constexpr bool kRemote = galaxy::host::wiimote_link::kBuilt;
     append_text(settings_path, "input_mode=wiimote\n");
     galaxy::load_runtime_settings_from_file();
     passed &= expect(
         galaxy::get_runtime_settings().input_mode ==
-            galaxy::RuntimeInputMode::RealWiimote,
-        "input_mode=wiimote selects the real Wii Remote source");
+            (kRemote ? galaxy::RuntimeInputMode::RealWiimote : galaxy::RuntimeInputMode::Controller),
+        "input_mode=wiimote selects the real Wii Remote source where a link is built");
     passed &= expect(
         std::string(galaxy::runtime_input_mode_name(
             galaxy::RuntimeInputMode::RealWiimote)) == "real_wiimote",
@@ -226,16 +229,15 @@ int main() {
     write_text(settings_path, "input_mode=real_wiimote\n");
     galaxy::load_runtime_settings_from_file();
     passed &= expect(
-        galaxy::get_runtime_settings().input_mode ==
-            galaxy::RuntimeInputMode::RealWiimote,
-        "file input_mode=real_wiimote round-trips back to RealWiimote");
+        (galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::RealWiimote) == kRemote,
+        "file input_mode=real_wiimote round-trips back to RealWiimote where a link is built");
 
     write_text(settings_path, "input_mode=wiimote_motion\n");
     galaxy::load_runtime_settings_from_file();
     passed &= expect(
-        galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::WiimoteMotion &&
+        (galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::WiimoteMotion) == kRemote &&
             std::string(galaxy::runtime_input_mode_name(galaxy::RuntimeInputMode::WiimoteMotion)) == "wiimote_motion",
-        "file input_mode=wiimote_motion round-trips back to WiimoteMotion");
+        "file input_mode=wiimote_motion round-trips back to WiimoteMotion where a link is built");
 
     galaxy::RuntimeSettings settings{};
     settings.input_mode = galaxy::RuntimeInputMode::Auto;

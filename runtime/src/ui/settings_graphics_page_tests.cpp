@@ -16,11 +16,18 @@ public:
     bool clock_missing = false;
     bool missed = false;
     bool dynamic_offered = false;
+    unsigned msaa_max = 8;
+    const char* fsr3_needs = nullptr;
     unsigned refresh_hz = 144;
     mutable int opened = -1;
     galaxy::ui::GraphicsPageState query(const galaxy::ui::RenderConfig&) const override {
         galaxy::ui::GraphicsPageState state;
         state.upscalers = {0, 1, 5};
+        if (fsr3_needs != nullptr) {
+            state.upscalers.push_back(2);
+            state.upscaler_needs[2] = fsr3_needs;
+        }
+        state.msaa_max_samples = msaa_max;
         state.render_percent = 50;
         state.frame_rates.refresh_hz = refresh_hz;
         state.frame_rates.display_clock_missing = clock_missing;
@@ -128,6 +135,31 @@ int main() {
         check(!has(rows, "RAY TRACING") && !has(rows, "RAY TRACING QUALITY") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") &&
                   has(rows, "LIGHTING") && has(rows, "AMBIENT OCCLUSION"),
               "no ray tracing rows; anti-aliasing, MSAA, lighting and occlusion are always offered");
+        // P-087: MSAA offers no more samples than the renderer's scene target takes, and shows the count that runs.
+        host.msaa_max = 4;
+        config.msaa_samples = 8;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "MSAA").value == "4X", "a device that takes 4 samples shows the 4X that runs, not 8X");
+        row(rows, "MSAA").change(config, 1);
+        check(config.msaa_samples == 4, "no step past the device's most");
+        row(rows, "MSAA").change(config, -1);
+        check(config.msaa_samples == 2, "a step down");
+        host.msaa_max = 1;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(!has(rows, "MSAA"), "no multisampled scene target: no MSAA row");
+        host.msaa_max = 8;
+        config.msaa_samples = 1;
+        // P-362: an upscaler the device cannot run is listed with its reason.
+        host.fsr3_needs = "NEEDS NEWER GPU FEATURES";
+        config.upscaler = 2;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "UPSCALING").value == "FSR 3 (NEEDS NEWER GPU FEATURES)", "FSR 3 shown with what the device lacks");
+        config.upscaler = 5;
+        rows = galaxy::ui::graphics_page(config, host);
+        row(rows, "UPSCALING").change(config, 1);
+        check(config.upscaler == 2, "the listed upscaler can be chosen (it runs FSR 1 meanwhile)");
+        host.fsr3_needs = nullptr;
+        config.upscaler = 0;
         std::cout << "graphics page: passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -316,6 +316,7 @@ static void clamp_feature_caps(RenderFeatureCaps& caps) {
     }
 
     sanitize_feature_status(caps.msaa);
+    sanitize_feature_status(caps.hdr_output);
     sanitize_feature_status(caps.taa);
     sanitize_feature_status(caps.streamline);
     sanitize_feature_status(caps.reflex);

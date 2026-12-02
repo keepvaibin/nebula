@@ -158,6 +158,15 @@ int main() {
         host.phone = true;
         rows = galaxy::ui::display_page(config, host);
         check(std::none_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "RESOLUTION" || r.label == "MONITOR" || r.label == "DISPLAY MODE"; }), "phone output follows the surface, without desktop display controls");
+        // P-032: HDR is offered where the renderer writes HDR10 (Direct3D 12, Vulkan) and the display takes it.
+        {
+            galaxy::render::RenderFeatureStatus writes{};
+            check(!galaxy::ui::hdr_offered(writes, true, true), "a renderer that writes no HDR (Direct3D 11, Metal) offers none");
+            writes.implemented = writes.runtime_supported = true;
+            check(galaxy::ui::hdr_offered(writes, true, false) && galaxy::ui::hdr_offered(writes, false, true),
+                  "an HDR renderer offers HDR on an HDR display or one Windows can switch");
+            check(!galaxy::ui::hdr_offered(writes, false, false), "no HDR display: none offered");
+        }
         std::cout << "Display page: passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -11,6 +11,13 @@
 
 namespace galaxy::host::wiimote_link {
 
+// A link is built on this platform (Windows, Android): the INPUT row offers the Wii Remote modes only then (P-087).
+#if defined(_WIN32) || defined(__ANDROID__)
+inline constexpr bool kBuilt = true;
+#else
+inline constexpr bool kBuilt = false;
+#endif
+
 // One remote, open.
 class Link {
 public:

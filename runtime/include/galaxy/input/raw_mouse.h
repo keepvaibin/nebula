@@ -10,6 +10,34 @@ struct RawMouseMotion {
     bool moved = false;
 };
 
+// A pointing device that reports where it is, not how far it moved (Remote Desktop, Parsec in absolute mode, a virtual
+// machine, a pen tablet: Windows' MOUSE_MOVE_ABSOLUTE, 0 to 65535 across the desktop). Its motion is the difference of
+// its successive positions in desktop pixels, so one sensitivity turns the look as far as a mouse's counts would (P-076).
+class AbsoluteMouseTracker {
+public:
+    // The position `x`, `y` (0 to 65535 across a desktop `width` x `height` pixels): the motion since the last one, none
+    // for the first after a clear.
+    RawMouseMotion step(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height) noexcept {
+        const std::int64_t px = pixel(x, width);
+        const std::int64_t py = pixel(y, height);
+        RawMouseMotion motion{};
+        if (known_) motion = {px - x_, py - y_, px != x_ || py != y_};
+        known_ = true;
+        x_ = px;
+        y_ = py;
+        return motion;
+    }
+    void clear() noexcept { known_ = false; }
+
+private:
+    static constexpr std::int64_t pixel(std::int32_t normalized, std::int32_t size) noexcept {
+        const std::int64_t clamped = normalized < 0 ? 0 : normalized > 65535 ? 65535 : normalized;
+        return (clamped * (size > 1 ? size - 1 : 0) + 32767) / 65535;
+    }
+    bool known_ = false;
+    std::int64_t x_ = 0, y_ = 0;
+};
+
 // Relative device motion is activity, never an absolute pointer position.
 class RawMouseAccumulator {
 public:
