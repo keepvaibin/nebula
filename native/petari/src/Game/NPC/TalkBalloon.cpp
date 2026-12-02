@@ -22,6 +22,7 @@
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Ui/DrawInfo.hpp"
 #include "Game/Ui/Pane.hpp"
 #include "Game/System/LumaCore.hpp"
 
@@ -297,6 +298,10 @@ void TalkBalloonShort::keepBodyOnScreen() {
     MR::convertScreenPosToLayoutPos(&low, Vec2f(margin, 0.0f));
     MR::convertScreenPosToLayoutPos(&high, Vec2f(static_cast< f32 >(MR::getScreenWidth()) - margin, 0.0f));
     MR::convertScreenPosToLayoutPos(&speaker, Vec2f(mMessageCtrl->mBalloonPos.x, mMessageCtrl->mBalloonPos.y));
+    // In the root's units, the layout's authored ones.
+    low.x *= Ui::cSquareToAuthored;
+    high.x *= Ui::cSquareToAuthored;
+    speaker.x *= Ui::cSquareToAuthored;
 
     f32 shift = 0.0f;
     if (right - left >= high.x - low.x) {

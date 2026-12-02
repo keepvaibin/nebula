@@ -43,12 +43,10 @@ f32 CameraContext::getAspect() const {
 // so the view keeps 4:3's width and grows taller (Vert+). What projects as the picture does (particles, clipping,
 // blur, the pointer) uses it; the cameras' own framing keeps mFovy.
 f32 CameraContext::getRenderFovy() const {
-    if (MR::isScreen16Per9() && MR::getDisplay().wide) {
-        const f32 aspect = MR::getDisplay().content_aspect;
-        if (aspect < 4.0f / 3.0f - 1e-4f) {
-            const f32 halfTan = tanf(mFovy * (0.5f * PI / 180.0f)) * (4.0f / 3.0f) / aspect;
-            return 2.0f * atanf(halfTan) * (180.0f / PI);
-        }
+    const f32 aspect = MR::getDisplay().content_aspect;
+    if (aspect < 4.0f / 3.0f - 1e-4f) {
+        const f32 halfTan = tanf(mFovy * (0.5f * PI / 180.0f)) * (4.0f / 3.0f) / aspect;
+        return 2.0f * atanf(halfTan) * (180.0f / PI);
     }
     return mFovy;
 }

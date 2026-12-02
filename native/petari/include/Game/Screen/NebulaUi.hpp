@@ -14,7 +14,7 @@ class TextRunBuffer;
 
 // What Nebula's own screens (the achievement board, the settings menu) are built from: the game's message font placed
 // by its letters (not its box), the game's windows reshaped and repainted, its buttons stretched to their labels. In
-// screen units: the layout's units made square (readScreen).
+// screen units: square, under a screen root (makeScreenRoot; readScreen).
 namespace NebulaUi {
     typedef Ui::Pane Pane;
     typedef Ui::Picture Picture;
@@ -128,6 +128,9 @@ namespace NebulaUi {
     Window* makeWindow(const Kits& rKits, Pane* pParent, const char* pName);
     TextBox* makeText(const Kits& rKits, Pane* pParent, const char* pName, u32 length);
     Pane* makeGroup(Pane* pParent, const char* pName);
+    // A screen's own root under its layout's root: a square branch (it adjusts its location), so that every size in
+    // it is what it looks like.
+    Pane* makeScreenRoot(Pane* pLayoutRoot, const char* pName);
     Picture* makePicture(Pane* pParent, const char* pName, Ui::TexMap* pTexture);
     // A button in the game's art with a label of `textSize` in `textColor`; `arrow`: Back's arrow on its face.
     bool makeChip(const Kits& rKits, Pane* pParent, Chip* pChip, const char* pName, bool arrow, f32 textSize, u32 textColor);
@@ -143,8 +146,8 @@ namespace NebulaUi {
     enum { SharpBoard = 1, SharpSettings = 2, SharpPrepare = 4 };
     void setSharp(u32 screen, bool shown);
     bool isSharpScreenShown();
-    // The screen in screen units (LayoutAspect's canvas, its width made square) and the root's horizontal scale.
-    void readScreen(f32* pScaleX, f32* pWidth, f32* pHeight);
+    // The screen in screen units: the square layout canvas.
+    void readScreen(f32* pWidth, f32* pHeight);
     // `pPane` drawn cut to the box `left`..`right`, `top`..`bottom` (in its parent's units),
     // so that a list scrolled past its window never covers what is around it. After its layout's own draw.
     void drawClipped(Pane* pPane, const Ui::DrawInfo& rDrawInfo, f32 left, f32 right, f32 top, f32 bottom);

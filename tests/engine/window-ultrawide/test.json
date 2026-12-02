@@ -1,0 +1,32 @@
+{
+  "harness": 1,
+  "name": "window-ultrawide",
+  "about": "The game in a 2520x1080 window (21:9): the stage plays, its picture taken, no crash.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    2520,
+    1080
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 300,
+      "picture": "play"
+    },
+    {
+      "at": 360,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "no_log": "exceeds the video-memory"
+    }
+  ]
+}

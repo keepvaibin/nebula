@@ -467,6 +467,14 @@ namespace NebulaUi {
         return pPane;
     }
 
+    Pane* makeScreenRoot(Pane* pLayoutRoot, const char* pName) {
+        Pane* pPane = makeGroup(pLayoutRoot, pName);
+        if (pPane != nullptr) {
+            pPane->SetLocationAdjust(true);
+        }
+        return pPane;
+    }
+
     Picture* makePicture(Pane* pParent, const char* pName, Ui::TexMap* pTexture) {
         if (pTexture == nullptr) {
             return nullptr;
@@ -578,17 +586,9 @@ namespace NebulaUi {
         }
     }
 
-    // The screen in screen units (LayoutAspect's canvas, its width made square).
-    void readScreen(f32* pScaleX, f32* pWidth, f32* pHeight) {
-        f32 canvasWidth = NebulaFrameClock::cLayoutWidth;
-        f32 canvasHeight = NebulaFrameClock::cScreenHeight;
-        if (MR::isScreen16Per9() && MR::getDisplay().wide) {
-            canvasWidth = MR::getDisplay().layout_width;
-            canvasHeight = NebulaFrameClock::cScreenHeight * MR::getDisplay().vertical_fit;
-        }
-        *pScaleX = MR::isScreen16Per9() ? 0.75f : 1.0f;
-        *pWidth = canvasWidth / *pScaleX;
-        *pHeight = canvasHeight;
+    void readScreen(f32* pWidth, f32* pHeight) {
+        *pWidth = MR::getLayoutCanvasWidth();
+        *pHeight = MR::getLayoutCanvasHeight();
     }
 
     static u32 sShown = 0;
@@ -608,11 +608,9 @@ namespace NebulaUi {
     // the scissor is in the frame's units: the layout's canvas spans the default viewport.
     void drawClipped(Pane* pPane, const Ui::DrawInfo& rDrawInfo, f32 left, f32 right, f32 top, f32 bottom) {
         const Mtx34f& rPlace = pPane->mpParent->mGlbMtx;
-        f32 scaleX;
-        f32 width;
+        f32 canvasWidth;
         f32 canvasHeight;
-        readScreen(&scaleX, &width, &canvasHeight);
-        const f32 canvasWidth = width * scaleX;
+        readScreen(&canvasWidth, &canvasHeight);
         const f32 x0f = (rPlace.mMtx[0][0] * left + rPlace.mMtx[0][3]) / canvasWidth + 0.5f;
         const f32 x1f = (rPlace.mMtx[0][0] * right + rPlace.mMtx[0][3]) / canvasWidth + 0.5f;
         const f32 y0f = 0.5f - (rPlace.mMtx[1][1] * top + rPlace.mMtx[1][3]) / canvasHeight;

@@ -142,7 +142,7 @@ void TitleSequenceProduct::initVersion() {
         for (Ui::Pane* pChild : pRoot->GetChildList()) {
             pChild->SetVisible(false);
         }
-        mVersionRoot = NebulaUi::makeGroup(pRoot, "VerRoot");
+        mVersionRoot = NebulaUi::makeScreenRoot(pRoot, "VerRoot");
         mVersionText = mVersionRoot != nullptr ? NebulaUi::makeText(kits, mVersionRoot, "VerText", cVersionRoom) : nullptr;
     }
     if (mVersionText == nullptr) {
@@ -185,11 +185,9 @@ void TitleSequenceProduct::stepVersion(f32 target) {
     if (!shown) {
         return;
     }
-    f32 scaleX;
     f32 screenWidth;
     f32 screenHeight;
-    NebulaUi::readScreen(&scaleX, &screenWidth, &screenHeight);
-    mVersionRoot->mScale = Vec2f(scaleX, 1.0f);
+    NebulaUi::readScreen(&screenWidth, &screenHeight);
     const f32 capsMiddle = -screenHeight * 0.5f + cVersionBottom + cVersionSize * NebulaUi::cCapHeight * 0.5f;
     mVersionText->mTranslate = Vec3f(screenWidth * 0.5f - cVersionRight, NebulaUi::textCentre(capsMiddle, cVersionSize), 0.0f);
     mVersionRoot->SetAlpha(mVersionAlpha * cVersionOpacity);

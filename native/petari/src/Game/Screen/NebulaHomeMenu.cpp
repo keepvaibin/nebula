@@ -32,9 +32,9 @@ namespace {
 }  // namespace
 
 namespace NebulaHomeMenu {
-    void open(bool widescreen) {
+    void open() {
         sChoice = cChoiceNone;
-        request(NEBULA_HOME_MENU_OPEN, widescreen ? 1 : 0);
+        request(NEBULA_HOME_MENU_OPEN, 0);
         sView = request(NEBULA_HOME_MENU_VIEW, 0);
         play(cSoundHomeButton);
     }

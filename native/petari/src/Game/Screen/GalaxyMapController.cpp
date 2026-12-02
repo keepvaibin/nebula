@@ -193,7 +193,7 @@ void GalaxyMapController::prepareCapture() {
 void GalaxyMapController::recordCapture() const {
     Mtx44 projectionMtx;
     f32 halfHeight = MR::getScreenHeight() * 0.5f;
-    f32 halfWidth = NebulaFrameClock::cLayoutWidth * 0.5f;
+    f32 halfWidth = NebulaFrameClock::cLayoutWidth * Ui::cAuthoredToSquare * 0.5f;
     NebulaMtxOrtho(projectionMtx, halfHeight, -halfHeight, -halfWidth, halfWidth, -1000.0f, 1000.0f);
     Frame::targetBegin(mCaptureTexture->image(), mCaptureTexture->shareAcross(), mCaptureTexture->shareDown(), 0);
     MR::useOrthographic(projectionMtx);

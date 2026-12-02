@@ -1,3 +1,4 @@
+#include "Game/Screen/IconAButtonPictures.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include <nebula_module.h>
 #include "Game/Render/RenderTexture.hpp"
@@ -2370,27 +2371,20 @@ namespace {
         MR::InlineVector< Ui::TexMap, 8 > mSaved;
     };
 
-    void swapPane(Ui::Pane* pPane, Swaps& rSwaps, s32 depth) {
+    void swapPane(Ui::Pane* pPane, Swaps& rSwaps) {
         Ui::Material* pMaterial = pPane->GetMaterial();
         for (u32 i = 0; pMaterial != nullptr && i < pMaterial->GetTextureNum(); i++) {
             Ui::TexMap& rMap = pMaterial->GetTexMapAry()[i];
-            for (s32 k = 0; k < 2; k++) {
-                if (rMap.mWidth == cPictureSizes[k] && rMap.mHeight == cPictureSizes[k] && rMap.GetTexelFormat() == Ui::TexMap::TEXEL_IA4) {
-                    rSwaps.mMaps.push_back(&rMap);
-                    rSwaps.mSaved.push_back(rMap);
-                    rMap.SetImage(sPictures[k].mRecord);
-                    rMap.SetTexelFormat(Ui::TexMap::TEXEL_RGBA8);
-                    rMap.SetMipMap(false);
-                    rMap.SetLOD(0.0f, 0.0f);
-                    break;
-                }
+            const s32 k = aButtonPictureOf(rMap.GetName());
+            if (k < 0) {
+                continue;
             }
-        }
-        if (depth > 16) {
-            return;
-        }
-        for (Ui::Pane* pChild : pPane->GetChildList()) {
-            swapPane(pChild, rSwaps, depth + 1);
+            rSwaps.mMaps.push_back(&rMap);
+            rSwaps.mSaved.push_back(rMap);
+            rMap.SetImage(sPictures[k].mRecord);
+            rMap.SetTexelFormat(Ui::TexMap::TEXEL_RGBA8);
+            rMap.SetMipMap(false);
+            rMap.SetLOD(0.0f, 0.0f);
         }
     }
 };  // namespace
@@ -2525,8 +2519,11 @@ namespace NebulaIcons {
     void drawWithIcons(const LayoutActor* pActor) {
         LayoutManager* pManager = pActor->getLayoutManager();
         Swaps swaps;
-        if (sPicturesShown && pManager != nullptr && pManager->mLayout != nullptr && pManager->mLayout->mpRootPane != nullptr) {
-            swapPane(pManager->mLayout->mpRootPane, swaps, 0);
+        if (sPicturesShown && pManager != nullptr && pManager->mLayout != nullptr) {
+            const Ui::Layout::Order& rOrder = pManager->mLayout->GetOrder();
+            for (u32 i = 0; i < rOrder.mNum; i++) {
+                swapPane(rOrder.mPanes[i], swaps);
+            }
         }
         pActor->LayoutActor::draw();
         // The game's own pictures back: its animation and the next frame see the layout as it was.

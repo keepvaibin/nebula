@@ -1,5 +1,6 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util/ScreenUtil.hpp"
+#include "Game/Ui/DrawInfo.hpp"
 #include "Game/Scene/GameSceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Screen/BloomEffect.hpp"
@@ -85,18 +86,21 @@ namespace {
 };  // namespace
 
 namespace MR {
+    // The display's own (NebulaFrameClock::refreshDisplay): 832 units and 16:9 until the host reports a shape.
     s32 getScreenWidth() {
-        if (isScreen16Per9() && getDisplay().wide) {
-            return getDisplay().screen_width;
-        }
-        return isScreen16Per9() ? NebulaFrameClock::cWideScreenWidth : static_cast< s32 >(NebulaFrameClock::cLayoutWidth);
+        return getDisplay().screen_width;
+    }
+
+    f32 getLayoutCanvasWidth() {
+        return getDisplay().layout_width * Ui::cAuthoredToSquare;
+    }
+
+    f32 getLayoutCanvasHeight() {
+        return static_cast< f32 >(getScreenHeight()) * getDisplay().vertical_fit;
     }
 
     f32 getScreenAspect() {
-        if (isScreen16Per9()) {
-            return getDisplay().wide ? getDisplay().content_aspect : 16.0f / 9.0f;
-        }
-        return static_cast< f32 >(getScreenWidth()) / getScreenHeight();
+        return getDisplay().content_aspect;
     }
 
     s32 getScreenMargin() {

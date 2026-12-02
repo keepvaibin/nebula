@@ -3,7 +3,7 @@
 #include <cstring>
 
 namespace Ui {
-    DrawInfo::DrawInfo() : mLocationAdjustScale(1.0f, 1.0f), mGlobalAlpha(1.0f) {
+    DrawInfo::DrawInfo() : mGlobalAlpha(1.0f) {
         memset(&mFlag, 0, sizeof(mFlag));
         mViewMtx.identity();
     }

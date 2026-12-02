@@ -721,10 +721,6 @@ void StarPointerLayout::calcPoseNozzle(const Vec2f& rTargetPos, const Vec2f& rPo
     Vec2f diff = rPointerPos;
     diff.sub(rTargetPos);
 
-    if (MR::isScreen16Per9()) {
-        // stripped
-    }
-
     if (mPicNozzlePane != nullptr && !MR::isNearZero(diff)) {
         f32 dist;
         MR::separateScalarAndDirection(&dist, &diff, diff);

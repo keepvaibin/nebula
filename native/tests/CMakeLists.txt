@@ -37,6 +37,8 @@ native_test(native_name_text_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_text_
 native_test(native_ui_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ui_data_check_tests.cpp" "${game_src}/Ui/UiDataCheck.cpp"
     "${game_src}/System/NebulaFormat.c")
 # Windows Setup's uninstall questions (installer/native/uninstall_choice.h, header only): run on every platform.
+# A layout's language panes past the 128th child, the A button's pictures by name (R10.3; P-200, P-210), square layout units (R10.4; P-197).
+native_test(native_layout_pick_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/layout_pick_tests.cpp")
 native_test(native_uninstall_choice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/uninstall_choice_tests.cpp")
 # Windows Setup's update channels (installer/native/release_channel.h, header only): run on every platform.
 native_test(native_release_channel_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/release_channel_tests.cpp")

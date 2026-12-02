@@ -233,6 +233,7 @@ namespace Ui {
                 if (const void* const pChecked = TexMap::CheckFile(pFile, bytes, pTextureName)) {
                     texMaps[i].ReplaceImage(pChecked, 0);
                 }
+                texMaps[i].SetName(pTextureName);
                 texMaps[i].SetWrapMode(rMap.mWrapS, rMap.mWrapT);
                 texMaps[i].SetFilter(rMap.mMinFilter, rMap.mMagFilter);
             }

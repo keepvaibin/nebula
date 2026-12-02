@@ -360,7 +360,7 @@ enum {
    it is closed, else the selected answer in bits 0-7 and in bits 8-15 the choice it asks about (0 none: the list,
    whose rows are close, reset and leave; 1 leave or 2 reset: "are you sure?", whose answers are no and yes). */
 enum {
-    NEBULA_HOME_MENU_OPEN = 1, /* value: 1 on a 16:9 screen */
+    NEBULA_HOME_MENU_OPEN = 1, /* value: none */
     NEBULA_HOME_MENU_POLL,
     NEBULA_HOME_MENU_CLOSE,    /* closed at once (a reset or power event) */
     NEBULA_HOME_MENU_VIEW,

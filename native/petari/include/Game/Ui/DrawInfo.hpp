@@ -1,6 +1,7 @@
 #pragma once
 
 #include <nebula_geometry.hpp>
+#include "Game/Ui/PaneUnits.hpp"
 #include "Game/Ui/Rect.hpp"
 
 namespace Ui {
@@ -14,17 +15,15 @@ namespace Ui {
         void SetMultipleViewMtxOnDraw(bool bEnable) { mFlag.mulViewDraw = bEnable; }
         bool IsInfluencedAlpha() const { return mFlag.influencedAlpha; }
         void SetInfluencedAlpha(bool bEnable) { mFlag.influencedAlpha = bEnable; }
+        // A pane flagged for location adjust draws square (Pane::IsLocationAdjust); off, it keeps the authored width.
         bool IsLocationAdjust() const { return mFlag.locationAdjust; }
         void SetLocationAdjust(bool bEnable) { mFlag.locationAdjust = bEnable; }
-        const Vec2f& GetLocationAdjustScale() const { return mLocationAdjustScale; }
-        void SetLocationAdjustScale(const Vec2f& scale) { mLocationAdjustScale = scale; }
         f32 GetGlobalAlpha() const { return mGlobalAlpha; }
         bool IsInvisiblePaneCalculateMtx() const { return mFlag.invisiblePaneCalculateMtx; }
         bool IsYAxisUp() const { return mViewRect.bottom - mViewRect.top < 0.0f; }
 
         Mtx34f mViewMtx;
         Rect mViewRect;
-        Vec2f mLocationAdjustScale;
         f32 mGlobalAlpha;
 
         struct {

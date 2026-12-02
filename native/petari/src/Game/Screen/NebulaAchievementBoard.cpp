@@ -51,9 +51,8 @@ namespace {
     enum { FilterAll, FilterUnlocked, FilterLocked, FilterNum };
     enum { ZoneTabs, ZoneFilter, ZoneList };
 
-    // Board units: the layout's units made square. The game draws its 2D for a 16:9 picture on a canvas three quarters
-    // as wide as it is shown (MR::isScreen16Per9), so the board's root pane narrows by 0.75 there and every size here
-    // is what it looks like. The screen is 456 high at 16:9 and wider, taller below 16:9.
+    // Board units: square (the board is a screen root, NebulaUi::makeScreenRoot), so every size here is what it looks
+    // like. The screen is 456 high at 16:9 and wider, taller below 16:9.
     const f32 cMargin = 16.0f;   // the panel from the screen's sides and top
     const f32 cFooter = 50.0f;   // below the panel: Back and the pad's guide
     const f32 cPad = 18.0f;      // inside the panel
@@ -370,7 +369,6 @@ struct NebulaBoardParts {
     bool mShown;     // drawn: from the black after the world until the black before it
 
     // Layout, again whenever the screen's shape or the list changes.
-    f32 mScaleX;
     f32 mWidth;
     f32 mHeight;
     s32 mColumns;
@@ -481,7 +479,7 @@ namespace {
 
     // Where everything goes for the screen's shape, and what the tab and filter show.
     void arrange(NebulaBoardParts* p) {
-        readScreen(&p->mScaleX, &p->mWidth, &p->mHeight);
+        readScreen(&p->mWidth, &p->mHeight);
         const f32 left = -p->mWidth * 0.5f + cMargin + cPad;
         const f32 right = p->mWidth * 0.5f - cMargin - cPad;
         const f32 top = p->mHeight * 0.5f - cMargin - cPad;
@@ -673,7 +671,6 @@ namespace {
     // One frame of placement: the open and tab animations, the scroll, the highlight.
     void place(NebulaBoardParts* p, f32 open, s32 frame) {
         const f32 pulse = 0.7f + 0.3f * __builtin_sinf(frame * 0.12f);
-        p->mBoard->mScale = Vec2f(p->mScaleX, 1.0f);
         p->mBoard->SetAlpha(open);
         p->mBoard->mTranslate = Vec3f(0.0f, (1.0f - easeOut(open)) * -16.0f, 0.0f);
 
@@ -893,7 +890,7 @@ namespace {
         Vec2f screen = MR::getStarPointerScreenPositionOrEdge(PLAYER_1);
         Vec2f layout;
         MR::convertScreenPosToLayoutPos(&layout, screen);
-        *pX = layout.x / p->mScaleX;
+        *pX = layout.x;
         *pY = layout.y - p->mBoard->mTranslate.y;
         return true;
     }
@@ -1175,7 +1172,7 @@ void NebulaAchievementBoard::init(const TableIter& /*rIter*/) {
         }
     }
 
-    Pane* pBoard = makeGroup(pRoot, "NbBoard");
+    Pane* pBoard = makeScreenRoot(pRoot, "NbBoard");
     p->mBoard = pBoard;
     if (pBoard == nullptr) {
         return;
@@ -1669,9 +1666,9 @@ void NebulaAchievementBoard::control() {
         return;
     }
     // A new screen shape (a resized window) lays the board out again.
-    f32 scaleX, width, height;
-    readScreen(&scaleX, &width, &height);
-    if (!p->mArranged || __builtin_fabsf(width - p->mWidth) > 0.5f || __builtin_fabsf(height - p->mHeight) > 0.5f || scaleX != p->mScaleX) {
+    f32 width, height;
+    readScreen(&width, &height);
+    if (!p->mArranged || __builtin_fabsf(width - p->mWidth) > 0.5f || __builtin_fabsf(height - p->mHeight) > 0.5f) {
         arrange(p);
         followFocus(p);
     }

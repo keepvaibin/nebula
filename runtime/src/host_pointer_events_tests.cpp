@@ -1772,11 +1772,11 @@ bool snapshot_mutation_invocation_matches_its_nothrow_contract() {
 }
 
 bool published_content_is_coherent_and_bounded() {
-    if (!expect(galaxy::presentation_content_aspect(21.0/9.0,true)==16.0/9.0 &&
-        galaxy::presentation_content_aspect(16.0/10.0,true)==16.0/9.0 &&
+    if (!expect(galaxy::presentation_content_aspect(21.0/9.0,true)==21.0/9.0 &&
+        galaxy::presentation_content_aspect(16.0/10.0,true)==16.0/10.0 &&
         galaxy::presentation_content_aspect(4.0/3.0,true)==4.0/3.0 &&
         galaxy::presentation_content_aspect(21.0/9.0,false)==21.0/9.0,
-        "owned movie composition preserves native paths while real-time content keeps its camera aspect")) return false;
+        "a movie keeps the gameplay aspect at every output; the game fits it by its frames' aspect")) return false;
     galaxy::PresentationContentPublication publication;
     bool passed=expect(!publication.read(),"unpublished presentation has no invented input rectangle");
     passed &= expect(publication.publish(3840,2160,{480,0,2880,2160}),"4:3 physical pillarbox publishes");

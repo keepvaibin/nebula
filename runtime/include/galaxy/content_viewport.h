@@ -24,12 +24,12 @@ inline constexpr double kDesignContentAspect = 16.0 / 9.0;
 inline constexpr double kNarrowestContentAspect = 9.0 / 21.0;
 inline constexpr double kWidestContentAspect = 96.0 / 9.0;
 
-// Movies keep their 16:9 composition at every gameplay aspect except 4:3, where
-// the game's own 4:3 movie path (with its authored crop) applies.
+// One rule for every output: the picture keeps the gameplay aspect, and a movie is
+// fitted inside it by its frames' own aspect, with black around it, by the game
+// (MoviePlayerSimple::draw), as at any other screen.
 [[nodiscard]] inline double presentation_content_aspect(double gameplay_aspect,
-    bool prerecorded_movie) noexcept {
-    return prerecorded_movie && std::abs(gameplay_aspect-4.0/3.0)>1e-10
-        ? kDesignContentAspect : gameplay_aspect;
+    bool /*prerecorded_movie*/) noexcept {
+    return gameplay_aspect;
 }
 
 struct PresentationContentSnapshot {

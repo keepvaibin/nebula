@@ -88,9 +88,6 @@ void StarPointerCommandStream::calcPose(const Vec2f& rPos, const Vec2f& rInsideP
     diff.x = rInsidePos.x - rPos.x;
     diff.y = rInsidePos.y - rPos.y;
 
-    if (MR::isScreen16Per9()) {
-    }
-
     if (!MR::isNearZero(diff)) {
         f32 length;
         MR::separateScalarAndDirection(&length, &diff, diff);

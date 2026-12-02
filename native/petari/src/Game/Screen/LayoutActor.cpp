@@ -4,6 +4,7 @@
 #include "Game/LiveActor/Spine.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Ui/DrawInfo.hpp"
 #include "Game/Screen/PaneEffectKeeper.hpp"
 #include "Game/Screen/StarPointerTarget.hpp"
 #include "Game/Util/LayoutUtil.hpp"
@@ -106,6 +107,8 @@ namespace {
 void LayoutActor::setTrans(const Vec2f& rTrans) {
     Vec2f trans;
     MR::convertScreenPosToLayoutPos(&trans, rTrans);
+    // The root's place is in the layout's authored units (its world takes their width).
+    trans.x *= Ui::cSquareToAuthored;
     ::setRootTranslation(this, trans);
 }
 

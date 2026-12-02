@@ -441,6 +441,8 @@ namespace Ui {
         const Canvas& rCanvas = mCanvas;
         Pane* const pPane = rAnchor.mpPane;
         Mtx34f& rScreen = pPane->mGlbMtx;
+        // The canvas's growth across in world units (square; the canvas counts it in authored units).
+        const f32 deltaX = rCanvas.mHorizontalDelta * cAuthoredToSquare;
         // A scale multiplies a row of the screen matrix: the pane scales about the canvas centre.
         if (rAnchor.mFit & AnchorCover) {
             const f32 k = rCanvas.mScaleX > rCanvas.mScaleY ? rCanvas.mScaleX : rCanvas.mScaleY;
@@ -488,15 +490,15 @@ namespace Ui {
             const f32 sx = __builtin_fabsf(rScreen.mMtx[0][0]);
             const f32 sy = __builtin_fabsf(rScreen.mMtx[1][1]);
             if (sx > 0.0f && sy > 0.0f) {
-                pPane->mDrawSize = Size(rAnchor.mWidth + 2.0f * rCanvas.mHorizontalDelta / sx,
+                pPane->mDrawSize = Size(rAnchor.mWidth + 2.0f * deltaX / sx,
                                         rAnchor.mHeight + 2.0f * rCanvas.mVerticalDelta / sy);
                 pPane->mHasDrawSize = true;
             }
         }
-        f32 x = (rAnchor.mFit & AnchorLeft) ? -rCanvas.mHorizontalDelta : (rAnchor.mFit & AnchorRight) ? rCanvas.mHorizontalDelta : 0.0f;
+        f32 x = (rAnchor.mFit & AnchorLeft) ? -deltaX : (rAnchor.mFit & AnchorRight) ? deltaX : 0.0f;
         // A pane the game slides off the 16:9 canvas (local x reaching mWidth) must leave the wider one too.
         if (rAnchor.mFit & AnchorSlide) {
-            x += pPane->mTranslate.x * rCanvas.mHorizontalDelta / rAnchor.mWidth;
+            x += pPane->mTranslate.x * deltaX / rAnchor.mWidth;
         }
         const f32 y = (rAnchor.mFit & AnchorTop) ? rCanvas.mVerticalDelta : (rAnchor.mFit & AnchorBottom) ? -rCanvas.mVerticalDelta : 0.0f;
         if (x != 0.0f || y != 0.0f) {

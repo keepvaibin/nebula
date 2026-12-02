@@ -28,33 +28,10 @@
 #include <Game/Ui/Rect.hpp>
 #include <nebula_math.h>
 #include <nebula_format.h>
+#include "Game/Screen/LayoutLanguage.hpp"
 
 namespace {
     namespace Local {
-        class BitFlagBase {
-        public:
-            virtual ~BitFlagBase() {
-            }
-            virtual void onBit(int) = 0;
-            virtual void offBit(int) = 0;
-            virtual bool isTrue(int) const = 0;
-            virtual bool isAnythingTrue() const = 0;
-        };
-
-        template < int N >
-        class BitFlag : public BitFlagBase {
-        public:
-            BitFlag() {
-                MR::zeroMemory(mBits, sizeof(mBits));
-            }
-
-            virtual bool isAnythingTrue() const;
-            virtual void onBit(int);
-            virtual void offBit(int);
-            virtual bool isTrue(int) const;
-
-            u32 mBits[N / 32];
-        };
     };  // namespace Local
 
     static const char* const cRemoveString[] = {
@@ -66,71 +43,37 @@ namespace {
 
 namespace {
     namespace Local {
-        // Whether the first four characters of two names match (a name shorter than four ends the compare).
-        inline bool isSameFirstFour(const char* pA, const char* pB) {
-            for (u32 i = 0; i < 4; i++) {
-                if (pA[i] != pB[i]) {
-                    return false;
-                }
-                if (pA[i] == '\0') {
-                    return true;
-                }
+        // Each child's language mark (LayoutLanguage::markOf), one per child; whether any is a language's pane and
+        // whether any is the shown language's.
+        inline void collectLanguagePanes(Ui::Pane* pPane, LayoutLanguage::Mark* pMarks, bool* pAny, bool* pAnyCurrent) {
+            const char* prefixes[32];
+            const u32 languages = MR::getLanguageNum() < 32 ? MR::getLanguageNum() : 32;
+            for (u32 i = 0; i < languages; i++) {
+                prefixes[i] = MR::getLanguagePrefixByIndex(i);
             }
-            return true;
-        }
-
-        inline void collectLanguagePanes(Ui::Pane* pPane, BitFlagBase& rLanguagePanes, BitFlagBase& rCurrentLanguagePanes) {
-            Ui::PaneList& rPaneList = pPane->mChildList;
-            s32 index = -1;
-            for (Ui::Pane* pChild : rPaneList) {
-                index++;
-                const char* pName = pChild->mName;
-                u32 length = strlen(pName);
-                if (length < 4) {
-                    continue;
-                }
-
-                const char* pSuffix = pName + (length - 4);
-                for (u32 i = 0; i < MR::getLanguageNum(); i++) {
-                    if (isSameFirstFour(pSuffix, MR::getLanguagePrefixByIndex(i))) {
-                        rLanguagePanes.onBit(index);
-                        if (isSameFirstFour(pSuffix, MR::getCurrentLanguagePrefix())) {
-                            rCurrentLanguagePanes.onBit(index);
-                        }
-
-                        break;
-                    }
-                }
+            const char* const pCurrent = MR::getCurrentLanguagePrefix();
+            u32 index = 0;
+            for (Ui::Pane* pChild : pPane->mChildList) {
+                const LayoutLanguage::Mark mark = LayoutLanguage::markOf(pChild->mName, prefixes, languages, pCurrent);
+                pMarks[index++] = mark;
+                *pAny = *pAny || mark != LayoutLanguage::MARK_NONE;
+                *pAnyCurrent = *pAnyCurrent || mark == LayoutLanguage::MARK_CURRENT;
             }
         }
 
-        inline void removeLanguagePanes(Ui::Pane* pPane, const BitFlagBase& rLanguagePanes, const BitFlagBase& rCurrentLanguagePanes) {
-            const char* pName;
+        inline void removeLanguagePanes(Ui::Pane* pPane, const LayoutLanguage::Mark* pMarks, bool anyCurrent) {
             Ui::PaneList& rChildren = pPane->mChildList;
-            u32 length;
-            s32 childIndex = 0;
-            if (rCurrentLanguagePanes.isAnythingTrue()) {
-                for (Ui::Pane *pChild = rChildren.First(), *pNext; pChild != nullptr; pChild = pNext) {
-                    pNext = Ui::PaneList::Next(pChild);
-                    if (rCurrentLanguagePanes.isTrue(childIndex)) {
-                        pName = pChild->mName;
-                        length = strlen(pName) - 4;
-                        const MR::FormattedName name("%.*s", static_cast< int >(length), pName);
-                        pChild->SetName(name.c_str());
-                    } else {
-                        pPane->RemoveChild(pChild);
-                    }
-
-                    childIndex++;
-                }
-            } else {
-                for (Ui::Pane *pChild = rChildren.First(), *pNext; pChild != nullptr; pChild = pNext) {
-                    pNext = Ui::PaneList::Next(pChild);
-                    if (rLanguagePanes.isTrue(childIndex)) {
-                        pPane->RemoveChild(pChild);
-                    }
-
-                    childIndex++;
+            u32 childIndex = 0;
+            for (Ui::Pane *pChild = rChildren.First(), *pNext; pChild != nullptr; pChild = pNext) {
+                pNext = Ui::PaneList::Next(pChild);
+                const LayoutLanguage::Mark mark = pMarks[childIndex++];
+                if (LayoutLanguage::removes(mark, anyCurrent)) {
+                    pPane->RemoveChild(pChild);
+                } else if (mark == LayoutLanguage::MARK_CURRENT) {
+                    const char* const pName = pChild->mName;
+                    const u32 length = strlen(pName) - 4;
+                    const MR::FormattedName name("%.*s", static_cast< int >(length), pName);
+                    pChild->SetName(name.c_str());
                 }
             }
         }
@@ -198,18 +141,6 @@ void LayoutManager::movement() {
 }
 
 void LayoutManager::calcAnim() {
-    if (MR::isScreen16Per9()) {
-        Vec2f scale;
-        scale.x = 0.75f;
-        scale.y = 1.0f;
-        mDrawInfo.SetLocationAdjustScale(scale);
-    } else {
-        Vec2f scale;
-        scale.x = 1.0f;
-        scale.y = 1.0f;
-        mDrawInfo.SetLocationAdjustScale(scale);
-    }
-
     calcAnimWithoutLocationAdjust(mDrawInfo);
 }
 
@@ -476,9 +407,8 @@ void LayoutManager::calcAnimWithoutLocationAdjust(const Ui::DrawInfo& rDrawInfo)
 
 void LayoutManager::copyPaneMtxRef(const Ui::Pane* pPane, MtxPtr pMtxRef) {
     NebulaMtxCopy(pPane->mGlbMtx, pMtxRef);
-    if (MR::isScreen16Per9()) {
-        pMtxRef[0][3] *= MR::getScreenWidth() / NebulaFrameClock::cLayoutWidth;
-    }
+    // Across in screen units, the pane effects' projection (ParticleDrawExecutor), at every shape.
+    pMtxRef[0][3] *= MR::getScreenWidth() / MR::getLayoutCanvasWidth();
 }
 
 void LayoutManager::copyPaneMtxRefs() {
@@ -592,59 +522,51 @@ Ui::Pane* LayoutManager::findPaneByName(const char* pName) const {
 }
 
 void LayoutManager::replaceIndDummyTexture() {
-    if (!mLayoutHolder->isExistResOther("IndDummy.tpl")) {
-        return;
-    }
-
-    GameTexture screenTex(MR::getScreenResTIMG());
-
-    mIndDummyTexMap = new Ui::TexMap(screenTex.site());
-
-    void* pIndDummyResStart = mLayoutHolder->getResOther("IndDummy.tpl");
-    void* pIndDummyResEnd = reinterpret_cast< void* >(-1);
-
-    for (u32 i = 0; i < mLayoutHolder->getResOtherNum(); i++) {
-        void* pRes = mLayoutHolder->getResOther(i);
-
-        if (pIndDummyResStart < pRes && pIndDummyResEnd > pRes) {
-            pIndDummyResEnd = pRes;
-        }
-    }
-
+    // A picture of the screen: each picture's map whose texture the layout names IndDummy.tpl shows the screen's copy
+    // (an added layout's; the discs' layouts name none).
     const Ui::Layout::Order& rOrder = mLayout->GetOrder();
     for (u32 paneIdx = 0; paneIdx < rOrder.mNum; paneIdx++) {
-        Ui::Pane* pCurrPane = rOrder.mPanes[paneIdx];
-        Ui::Picture* pPicPane = Ui::PaneCast< Ui::Picture >(pCurrPane);
-
+        Ui::Picture* pPicPane = Ui::PaneCast< Ui::Picture >(rOrder.mPanes[paneIdx]);
         if (pPicPane == nullptr) {
             continue;
         }
 
         Ui::Material* pMaterial = pPicPane->GetMaterial();
-
         for (u32 texMapIdx = 0; texMapIdx < pMaterial->GetTextureNum(); texMapIdx++) {
-            void* pImage = pMaterial->GetTexture(texMapIdx).mImage;
-
-            if (pImage < pIndDummyResStart) {
+            if (!MR::isEqualStringCase(pMaterial->GetTexture(texMapIdx).GetName(), "IndDummy.tpl")) {
                 continue;
             }
-
-            if (pImage >= pIndDummyResEnd) {
-                continue;
+            if (mIndDummyTexMap == nullptr) {
+                GameTexture screenTex(MR::getScreenResTIMG());
+                mIndDummyTexMap = new Ui::TexMap(screenTex.site());
+                mIndDummyTexMap->SetName("IndDummy.tpl");
             }
-
             pMaterial->SetTexture(texMapIdx, *mIndDummyTexMap);
         }
     }
 }
 
 void LayoutManager::removeUnnecessaryPanes(Ui::Pane* pPane) {
-    Local::BitFlag< 128 > languagePanes;
-    Local::BitFlag< 128 > currentLanguagePanes;
-    Local::collectLanguagePanes(pPane, languagePanes, currentLanguagePanes);
-    if (languagePanes.isAnythingTrue()) {
-        Local::removeLanguagePanes(pPane, languagePanes, currentLanguagePanes);
+    // One mark per child, however many the pane has.
+    u32 children = 0;
+    for (Ui::Pane* pChild : pPane->mChildList) {
+        (void)pChild;
+        children++;
+    }
+    LayoutLanguage::Mark inlineMarks[64];
+    LayoutLanguage::Mark* const pMarks = children <= 64 ? inlineMarks : new LayoutLanguage::Mark[children];
+    bool any = false;
+    bool anyCurrent = false;
+    Local::collectLanguagePanes(pPane, pMarks, &any, &anyCurrent);
+    if (any) {
+        Local::removeLanguagePanes(pPane, pMarks, anyCurrent);
+        if (pMarks != inlineMarks) {
+            delete[] pMarks;
+        }
     } else {
+        if (pMarks != inlineMarks) {
+            delete[] pMarks;
+        }
         Ui::PaneList& rChildren = pPane->mChildList;
         for (Ui::Pane* pChild : rChildren) {
             removeUnnecessaryPanes(pChild);
@@ -652,51 +574,3 @@ void LayoutManager::removeUnnecessaryPanes(Ui::Pane* pPane) {
     }
 }
 
-namespace {
-    namespace Local {
-        template < int N >
-        bool BitFlag< N >::isAnythingTrue() const {
-            for (u32 i = 0; i < N / 32; i++) {
-                if (mBits[i] != 0) {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        template < int N >
-        void BitFlag< N >::onBit(int index) {
-            // A layout with more children than bits (a mod's) marks the first N.
-            if (index < 0 || index >= N) {
-                return;
-            }
-
-            int word = index / 32;
-            index -= word * 32;
-            mBits[word] |= 1 << index;
-        }
-
-        template < int N >
-        void BitFlag< N >::offBit(int index) {
-            if (index < 0 || index >= N) {
-                return;
-            }
-
-            int word = index / 32;
-            index -= word * 32;
-            mBits[word] &= ~(1 << index);
-        }
-
-        template < int N >
-        bool BitFlag< N >::isTrue(int index) const {
-            if (index < 0 || index >= N) {
-                return false;
-            }
-
-            int word = index / 32;
-            index -= word * 32;
-            return (mBits[word] & (1 << index)) != 0;
-        }
-    };  // namespace Local
-};  // namespace

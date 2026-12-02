@@ -88,8 +88,6 @@ Ui::Pane* NebulaPaneKit::build(const char* pName, const char* pNewName, s32 kind
         pPane->mTranslate = Vec3f(0.0f, 0.0f, 0.0f);
         pPane->SetVisible(true);
         pPane->SetInfluencedAlpha(true);
-        // Placed by its screen, which keeps its own 16:9 width (the authored location adjust would narrow it again).
-        Ui::detail::SetBit(&pPane->mFlag, 2, false);
     }
     return pPane;
 }

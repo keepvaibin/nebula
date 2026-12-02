@@ -180,10 +180,8 @@ namespace Ui {
     void Pane::CalculateMtxSelf(const DrawInfo& rInfo, f32& rContextAlpha, bool& rContextInfluenced, u32 rootVersion,
                                 bool resetScreen) {
         Vec2f scale = mScale;
-        if (rInfo.IsLocationAdjust() && IsLocationAdjust()) {
-            scale.x *= rInfo.GetLocationAdjustScale().x;
-            scale.y *= rInfo.GetLocationAdjustScale().y;
-        }
+        mAuthoredBranch = branchUnits(mpParent != NULL ? mpParent->mAuthoredBranch : true,
+                                      rInfo.IsLocationAdjust() && IsLocationAdjust(), &scale.x);
 
         const bool localChanged = !mLocalBuilt || !SameBits(&mTranslate.x, &mBuiltTranslate.x, 3) ||
                                   !SameBits(&mRotate.x, &mBuiltRotate.x, 3) || !SameBits(&scale.x, &mBuiltScale.x, 2);
@@ -217,10 +215,16 @@ namespace Ui {
             Mtx34f world;
             if (mpParent != NULL) {
                 world.concat(mpParent->mWorldMtx, mMtx);
-            } else if (rInfo.IsMultipleViewMtxOnDraw()) {
-                world = mMtx;
             } else {
-                world.concat(rInfo.GetViewMtx(), mMtx);
+                if (rInfo.IsMultipleViewMtxOnDraw()) {
+                    world = mMtx;
+                } else {
+                    world.concat(rInfo.GetViewMtx(), mMtx);
+                }
+                // On the square canvas, an authored unit across is cAuthoredToSquare.
+                for (s32 col = 0; col < 4; col++) {
+                    world.mMtx[0][col] *= cAuthoredToSquare;
+                }
             }
             if (mpFollow != nullptr) {
                 mpFollow->Follow(*this, world);

@@ -20,6 +20,10 @@ namespace MR {
     inline s32 getScreenHeight() {
         return NebulaFrameClock::cScreenLines;
     }
+    // The layout canvas setupDrawForLayout projects, in square units (the layouts' world matrices, the pointer's
+    // layout positions): 608 * 4/3 x 456 at 16:9; a wider picture widens it, a narrower one makes it taller.
+    f32 getLayoutCanvasWidth();
+    f32 getLayoutCanvasHeight();
     // What a plate keeps from the screen's sides.
     s32 getScreenMargin();
     // A point of the screen as fractions of the frame.

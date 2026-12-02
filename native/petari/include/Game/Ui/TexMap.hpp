@@ -34,6 +34,15 @@ namespace Ui {
             mImage = pImage;
         }
 
+        // The layout's name for its texture file, as its texture list gives it (null for a picture set in code): a
+        // swap finds its maps by it (LayoutManager::replaceIndDummyTexture, NebulaIcons).
+        const char* GetName() const {
+            return mName;
+        }
+        void SetName(const char* pName) {
+            mName = pName;
+        }
+
         void SetAnisotropy(u8 aniso) {
             mBits.anisotropy = aniso;
         }
@@ -136,6 +145,7 @@ namespace Ui {
         }
 
         void* mImage;
+        const char* mName = nullptr;
         u16 mWidth;
         u16 mHeight;
         f32 mMinLOD;

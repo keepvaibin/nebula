@@ -682,14 +682,7 @@ bool MR::isRegisteredEffect(const LayoutActor* pActor, const char* pParam2) {
 
 void MR::copyLayoutDrawInfoWithAspect(Ui::DrawInfo* pDrawInfo, const LayoutActor* pActor, bool aspect) {
     *pDrawInfo = pActor->getLayoutManager()->mDrawInfo;
-
-    if (aspect) {
-        pDrawInfo->mFlag.locationAdjust = true;
-        pDrawInfo->mLocationAdjustScale = Vec2f(0.75f, 1.0f);
-    } else {
-        pDrawInfo->mFlag.locationAdjust = false;
-        pDrawInfo->mLocationAdjustScale = Vec2f(1.0f, 1.0f);
-    }
+    pDrawInfo->SetLocationAdjust(aspect);
 }
 
 void MR::calcAnimLayoutWithDrawInfo(const LayoutActor* pActor, const Ui::DrawInfo& rDrawInfo) {

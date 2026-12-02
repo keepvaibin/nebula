@@ -372,12 +372,12 @@ void NebulaAchievementToast::start(const char16_t* pName, const NebulaAchievemen
 }
 
 // `rise` 0: just below the screen's bottom edge; 1: `cMargin` above it, as far in from the right edge. The canvas
-// rules move the branch to the real edges at any aspect ratio. The game draws its 2D for a 16:9 picture: a pane that
-// adjusts its location (this window, as the HUD's) is drawn three quarters as wide as its units, so its width and its
-// horizontal margin count in those units.
+// rules move the branch to the real edges at any aspect ratio. The window is placed in the root's units, the layout's
+// authored ones; a pane that adjusts its location (this window, as the HUD's) is square, so its width and its
+// horizontal margin, which are square, count three quarters as much there.
 void NebulaAchievementToast::place(f32 rise, f32 alpha, f32 iconScale) {
     Ui::Pane* pRoot = getLayoutManager()->mLayout->mpRootPane;
-    const f32 adjust = mToast->IsLocationAdjust() && MR::isScreen16Per9() ? 0.75f : 1.0f;
+    const f32 adjust = mToast->IsLocationAdjust() ? Ui::cSquareToAuthored : 1.0f;
     const f32 width = mWidth * cScale * adjust;
     const f32 height = mHeight * cScale;
     const f32 bottom = -pRoot->mSize.height * 0.5f;

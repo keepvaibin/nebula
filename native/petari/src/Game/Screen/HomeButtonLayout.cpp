@@ -72,7 +72,7 @@ void HomeButtonLayout::exeActive() {
         mFlag.mIsHidden = false;
         mFlag.mIsOffCalcAnim = false;
 
-        NebulaHomeMenu::open(MR::isScreen16Per9());
+        NebulaHomeMenu::open();
     }
 
     const NebulaHomeMenu::Choice choice = NebulaHomeMenu::update();

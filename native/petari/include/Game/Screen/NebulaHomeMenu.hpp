@@ -13,7 +13,7 @@ namespace NebulaHomeMenu {
     };
 
     // Opens the menu, with the HOME button's sound.
-    void open(bool widescreen);
+    void open();
     // Each frame while open: the choice so far, with the sounds of what changed since the last frame (a row selected,
     // "are you sure?" asked or left, the choice made). Once made, the choice stays until the menu is opened again.
     Choice update();

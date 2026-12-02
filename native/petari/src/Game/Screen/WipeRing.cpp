@@ -19,7 +19,6 @@ namespace {
 
     f32 ringCanvasScale() {
         const auto& display = MR::getDisplay();
-        if (!MR::isScreen16Per9() || !display.wide) return 1.0f;
         return __builtin_fmaxf(1.0f, __builtin_fmaxf(display.layout_width / NebulaFrameClock::cLayoutWidth,
                                                    display.vertical_fit));
     }
@@ -202,14 +201,11 @@ f32 WipeRing::calcRadius() const {
     // Measure in the ring's circular coordinate system, including the taller layout canvas.
     // Screen positions themselves always use the game's logical 456-line height.
     const f32 width = MR::getScreenWidth(), height = MR::getScreenHeight();
-    const auto& display = MR::getDisplay();
-    const bool extended = MR::isScreen16Per9() && display.wide;
-    const f32 canvasWidth = extended ? display.layout_width : NebulaFrameClock::cLayoutWidth;
-    const f32 vertical = extended ? display.vertical_fit : 1.0f;
-    const f32 locationX = MR::isScreen16Per9() ? 0.75f : 1.0f;
+    // In the square layout canvas's units.
     const f32 x = __builtin_fmaxf(__builtin_fabsf(mCenterPos.x), __builtin_fabsf(width - mCenterPos.x)) *
-                  canvasWidth / (width * locationX);
-    const f32 y = __builtin_fmaxf(__builtin_fabsf(mCenterPos.y), __builtin_fabsf(height - mCenterPos.y)) * vertical;
+                  MR::getLayoutCanvasWidth() / width;
+    const f32 y = __builtin_fmaxf(__builtin_fabsf(mCenterPos.y), __builtin_fabsf(height - mCenterPos.y)) *
+                  MR::getDisplay().vertical_fit;
     return NebulaSqrt(x * x + y * y) / ringCanvasScale();
 }
 

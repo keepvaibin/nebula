@@ -1523,7 +1523,6 @@ private:
     bool mModSwipeLive = false;
 
     // The layout, again whenever the screen's shape changes.
-    f32 mScaleX;
     f32 mZoom = 1.0f;  // the menu's size (arrange): every measure below is in its own units
     f32 mScreenWidth = 0.0f;
     f32 mScreenHeight = 0.0f;
@@ -1560,7 +1559,7 @@ NebulaSettingsScreen::NebulaSettingsScreen()
       mFocusButton(nullptr), mFrame(0), mScroll(0.0f),
       mScrollTarget(0.0f), mHighlightY(0.0f), mPointerMode(false), mPointerX(0.0f), mPointerY(0.0f), mPointerRow(-1), mHoverRow(-1),
       mHoverTab(-1), mPressing(false), mPressRow(-1), mPressArrow(0), mPressSlider(false), mPressX(0.0f), mPressY(0.0f), mPressScroll(0.0f), mScrollDrag(false), mSwipeFrames(0), mDraggedAt(-1), mHoverArrow(0),
-      mHoverSlider(false), mHeldArrow(0), mHeldFrames(0), mSliderRow(-1), mHoverRowButton(-1), mHoverButton(nullptr), mScaleX(1.0f), mWidth(0.0f), mHeight(0.0f), mPanelWidth(0.0f),
+      mHoverSlider(false), mHeldArrow(0), mHeldFrames(0), mSliderRow(-1), mHoverRowButton(-1), mHoverButton(nullptr), mWidth(0.0f), mHeight(0.0f), mPanelWidth(0.0f),
       mPanelHeight(0.0f), mLeft(0.0f), mRight(0.0f), mTitleY(0.0f), mTabY(0.0f), mListTop(0.0f), mListBottom(0.0f), mStatusY(0.0f),
       mHintsY(0.0f), mFooterY(0.0f), mValueRight(0.0f) {
     memset(&mTabs, 0, sizeof(mTabs));
@@ -1856,7 +1855,7 @@ bool NebulaSettingsScreen::build() {
     for (Ui::Pane* pChild : pRoot->GetChildList()) {
         pChild->SetVisible(false);
     }
-    mRoot = makeGroup(pRoot, "NsRoot");
+    mRoot = makeScreenRoot(pRoot, "NsRoot");
     mDim = mModalKit.make("BG", "NsDim");
     if (mRoot == nullptr || mDim == nullptr) {
         return false;
@@ -2096,7 +2095,7 @@ bool NebulaSettingsScreen::addCellBox() {
 
 // Where everything goes for the screen's shape: the window as large as the screen allows, at most cMaxWidth wide.
 void NebulaSettingsScreen::arrange() {
-    readScreen(&mScaleX, &mWidth, &mHeight);
+    readScreen(&mWidth, &mHeight);
     mTextSizeChosen = static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_MENU_TEXT_SIZE));
     mWindowDp = static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP));
     mScreenWidth = mWidth;
@@ -2124,7 +2123,7 @@ void NebulaSettingsScreen::arrange() {
     mTitle->SetVisible(titled);
     mWidth /= mZoom;
     mHeight /= mZoom;
-    mRoot->mScale = Vec2f(mScaleX * mZoom, mZoom);
+    mRoot->mScale = Vec2f(mZoom, mZoom);
     mPanelWidth = mWidth - cMargin * 2.0f;
     mPanelWidth = mPanelWidth > cMaxWidth ? cMaxWidth : mPanelWidth;
     mPanelHeight = mHeight - cMargin * 2.0f;
@@ -3516,7 +3515,7 @@ void NebulaSettingsScreen::toMenu(f32 pointerX, f32 pointerY, f32* pX, f32* pY) 
     screen.y = (pointerY + 1.0f) * static_cast< s32 >(NebulaFrameClock::cScreenLines) * 0.5f;
     Vec2f layout;
     MR::convertScreenPosToLayoutPos(&layout, screen);
-    *pX = layout.x / (mScaleX * mZoom);
+    *pX = layout.x / mZoom;
     *pY = layout.y / mZoom - mMenu->mTranslate.y;
 }
 
@@ -5258,11 +5257,10 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     }
     mFrame++;
     bool refill = false;
-    f32 scaleX;
     f32 width;
     f32 height;
-    readScreen(&scaleX, &width, &height);
-    if (scaleX != mScaleX || __builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
+    readScreen(&width, &height);
+    if (__builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_MENU_TEXT_SIZE)) != mTextSizeChosen ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP)) != mWindowDp) {
         arrange();
@@ -5583,10 +5581,9 @@ public:
             mShown = 0.0f;
         }
         mFrame++;
-        f32 scaleX;
         f32 screenWidth;
         f32 screenHeight;
-        readScreen(&scaleX, &screenWidth, &screenHeight);
+        readScreen(&screenWidth, &screenHeight);
         const bool screen = screenWidth != mScreenWidth || screenHeight != mScreenHeight;
         if (!mHave || screen || changed(*pState)) {
             mScreenWidth = screenWidth;
@@ -5604,7 +5601,6 @@ public:
         const f32 drawn = fill > cRunBarHeight ? fill : cRunBarHeight;
         shape(mFill, -mBarWidth * 0.5f + drawn * 0.5f, mBarY, drawn, cRunBarHeight, cRunBarHeight * 0.5f);
         mFill->SetVisible(fill > 0.5f);
-        mRoot->mScale = Vec2f(scaleX, 1.0f);
         mRoot->SetAlpha(clamp(static_cast< f32 >(mFrame) / cRunAppearFrames, 0.0f, 1.0f));
         calcAnim();
     }
@@ -5626,7 +5622,7 @@ private:
         for (Ui::Pane* pChild : pRoot->GetChildList()) {
             pChild->SetVisible(false);
         }
-        mRoot = makeGroup(pRoot, "BrRoot");
+        mRoot = makeScreenRoot(pRoot, "BrRoot");
         mWindow = mRoot != nullptr ? makeGroup(mRoot, "BrWindow") : nullptr;
         mShadow = mModalKit.makeWindow("ShaInfo", "BrShadow");
         mPanel = mModalKit.makeWindow("WinInfo", "BrPanel");

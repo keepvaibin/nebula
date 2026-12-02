@@ -118,15 +118,9 @@ namespace MR {
     }
 
     void setupDrawForLayout() {
-        f32 height = MR::getScreenHeight();
-        f32 width = NebulaFrameClock::cLayoutWidth;
-        // The layout canvas widens with the picture; under 16:9 the layouts keep their width and gain height.
-        if (MR::isScreen16Per9() && MR::getDisplay().wide) {
-            height *= MR::getDisplay().vertical_fit;
-            width = MR::getDisplay().layout_width;
-        }
-        f32 halfWidth = width / 2.0f;
-        height *= 0.5f;
+        // The square layout canvas: it widens with the picture; under 16:9 the layouts keep their width and gain height.
+        const f32 halfWidth = MR::getLayoutCanvasWidth() * 0.5f;
+        const f32 height = MR::getLayoutCanvasHeight() * 0.5f;
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, height, -height, -halfWidth, halfWidth, -1000.0f, 1000.0f);
         MR::useOrthographic(projMtx);

@@ -86,29 +86,16 @@ namespace LayoutCoreUtil {
 };  // namespace LayoutCoreUtil
 
 namespace MR {
+    // The layout canvas setupDrawForLayout projects, square (pointer hit tests, panes following screen positions).
     void convertScreenPosToLayoutPos(Vec2f* pLayoutPos, const Vec2f& rScreenPos) {
-        // The layout canvas setupDrawForLayout projects (pointer hit tests, panes following screen positions).
-        if (MR::isScreen16Per9() && MR::getDisplay().wide) {
-            const NebulaDisplay& display = MR::getDisplay();
-            pLayoutPos->x = rScreenPos.x * display.layout_width / MR::getScreenWidth() - display.layout_width * 0.5f;
-            pLayoutPos->y = -(rScreenPos.y * MR::getScreenHeight() / MR::getScreenHeight() - (MR::getScreenHeight() * 0.5f)) *
-                            display.vertical_fit;
-            return;
-        }
-        pLayoutPos->x = rScreenPos.x * NebulaFrameClock::cLayoutWidth / MR::getScreenWidth() - NebulaFrameClock::cLayoutWidth * 0.5f;
-        pLayoutPos->y = -(rScreenPos.y * MR::getScreenHeight() / MR::getScreenHeight() - (MR::getScreenHeight() * 0.5f));
+        const f32 width = MR::getLayoutCanvasWidth();
+        pLayoutPos->x = rScreenPos.x * width / MR::getScreenWidth() - width * 0.5f;
+        pLayoutPos->y = -(rScreenPos.y - MR::getScreenHeight() * 0.5f) * MR::getDisplay().vertical_fit;
     }
 
     void convertLayoutPosToScreenPos(Vec2f* pScreenPos, const Vec2f& rLayoutPos) {
-        if (MR::isScreen16Per9() && MR::getDisplay().wide) {
-            const NebulaDisplay& display = MR::getDisplay();
-            pScreenPos->x = rLayoutPos.x * MR::getScreenWidth() / display.layout_width + MR::getScreenWidth() * 0.5f;
-            pScreenPos->y = MR::getScreenHeight() * 0.5f +
-                            -(rLayoutPos.y / display.vertical_fit) * MR::getScreenHeight() / MR::getScreenHeight();
-            return;
-        }
-        pScreenPos->x = rLayoutPos.x * MR::getScreenWidth() / NebulaFrameClock::cLayoutWidth + MR::getScreenWidth() * 0.5f;
-        pScreenPos->y = MR::getScreenHeight() * 0.5f + -rLayoutPos.y * MR::getScreenHeight() / MR::getScreenHeight();
+        pScreenPos->x = rLayoutPos.x * MR::getScreenWidth() / MR::getLayoutCanvasWidth() + MR::getScreenWidth() * 0.5f;
+        pScreenPos->y = MR::getScreenHeight() * 0.5f - rLayoutPos.y / MR::getDisplay().vertical_fit;
     }
 
     void convertPaneLocalPosToScreenPos(Vec2f* pScreenPos, const Ui::Pane* pPane, const Vec2f& rLocalPos) {

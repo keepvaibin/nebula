@@ -86,8 +86,12 @@ namespace Ui {
             return detail::TestBit(mFlag, 1);
         }
 
+        // Flagged: the pane and its branch are square, where its parent's units are the layout's authored ones.
         bool IsLocationAdjust() const {
             return detail::TestBit(mFlag, 2);
+        }
+        void SetLocationAdjust(bool enable) {
+            detail::SetBit(&mFlag, 2, enable);
         }
 
         Pane* GetParent() const {
@@ -184,6 +188,7 @@ namespace Ui {
         Vec3f mBuiltTranslate;
         Vec3f mBuiltRotate;
         Vec2f mBuiltScale;  // with the location adjust
+        bool mAuthoredBranch = true;  // its children's units are the layout's authored ones (not square)
         u32 mWorldVersion = 0;  // moves whenever the world changes
         u32 mBuiltParentVersion = cNoVersion;
         f32 mBuiltScreenScale = 1.0f;

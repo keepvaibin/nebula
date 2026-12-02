@@ -127,7 +127,7 @@ private:
         for (Ui::Pane* pChild : pRoot->GetChildList()) {
             pChild->SetVisible(false);
         }
-        mRoot = makeGroup(pRoot, "RpRoot");
+        mRoot = makeScreenRoot(pRoot, "RpRoot");
         mWindow = mRoot != nullptr ? makeGroup(mRoot, "RpWindow") : nullptr;
         mShadow = mModalKit.makeWindow("ShaInfo", "RpShadow");
         mPanel = mModalKit.makeWindow("WinInfo", "RpPanel");
@@ -182,10 +182,9 @@ private:
 
     // `since`: frames since the bar reached 100 % (0 before).
     void place(s32 since) {
-        f32 scaleX;
         f32 screenWidth;
         f32 screenHeight;
-        readScreen(&scaleX, &screenWidth, &screenHeight);
+        readScreen(&screenWidth, &screenHeight);
         f32 alpha = clamp(static_cast< f32 >(mFrame) / cAppearFrames, 0.0f, 1.0f);
         f32 scale = 0.96f + 0.04f * easeOut(alpha);
         if (since > cHoldFrames) {
@@ -194,7 +193,6 @@ private:
             alpha *= 1.0f - eased;
             scale *= 1.0f - (1.0f - cOutroScale) * eased;
         }
-        mRoot->mScale = Vec2f(scaleX, 1.0f);
         mRoot->SetAlpha(alpha);
         mWindow->mScale = Vec2f(scale, scale);
         const f32 fill = mBarWidth * mShown;
