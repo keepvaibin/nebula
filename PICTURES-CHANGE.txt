@@ -33,3 +33,9 @@ tour/085-SandClockGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD'
 tour/095-SurfingLv1Galaxy-1 after pc * * :: not R10: the sky's clouds on main draw this way too (another branch on the same main makes the identical picture); a step of 1 on 221 pixels
 tour/095-SurfingLv1Galaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
 tour/100-TeresaMario2DGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/luigi-stages second pc * * :: R6.2: every point light asked is lit, each fading in and out at its own place; Mario a little brighter (up to 14 levels on 583 pixels)
+tour/027-FactoryGalaxy-1 after pc * * :: R6.2: every point light asked is lit; far lamps add a step of 1 on 4 pixels
+tour/022-EggStarGalaxy-1 arrive pc * * :: R6.2 as well as R10.4: every point light asked is lit; Mario a little brighter at the start (up to 16 levels)
+tour/066-OceanPhantomCaveGalaxy-4 after pc * * :: R6.2 as well as R10.4: Mario lit by both blue lamps, not only the nearest (up to 105 levels)
+tour/066-OceanPhantomCaveGalaxy-4 arrive pc * * :: R6.2 as well as R10.4: Mario lit by both blue lamps, not only the nearest (up to 168 levels)
+engine/lens-flare-hidden behind-house pc * * :: R6.2 as well as R10.4: every point light asked is lit; Mario a little brighter (up to 15 levels)
