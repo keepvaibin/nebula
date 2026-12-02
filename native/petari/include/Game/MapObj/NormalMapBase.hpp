@@ -6,6 +6,7 @@
 class Material;
 class Model;
 class Mesh;
+class Joint;
 class GameTexture;
 
 class NormalMapBase : public LiveActor {
@@ -25,22 +26,31 @@ public:
     void setupTexture();
 
     void updateLightMtx(MtxPtr) const;
-    bool isNormalMapMaterial(const char*) const;
+    void findMaterials();
     void standardDraw(Model*) const;
     void shapeAnalyzeDraw(Model*) const;
 
     void drawShape(Model*, Mesh*) const;
     void loadTexture1(Material*) const;
-    void createGradTexture();
-    void swapColorGB(GameTexture*);
     void loadData(const char*, u32);
 
-    void loadDiffuseGradTex(u32 slot) const;
     void loadNormalTex(const GameTexture*, u32 slot) const;
+
+    // A normal-mapped shape: the first joint whose materials hold a normal-mapped one on it, and that material.
+    struct NormalMapShape {
+        Mesh* mShape;
+        Joint* mJoint;
+        Material* mMaterial;
+    };
 
     GameTexture* mNormalTex;
     GameTexture** mTextures;  // one for each texture of the model
-    void* mImagePtr;
+    // Found once when the model is set up (findMaterials): the normal-mapped shapes in the model's order, and the other
+    // materials, drawn as they are.
+    NormalMapShape* mShapes;
+    u32 mShapeCount;
+    Material** mPlainMaterials;
+    u32 mPlainCount;
     s32 mGradTexMode;
     mutable Mtx mDrawMtx;  // the model-view matrix of the draw (const)
     u8 mBackLightMode;

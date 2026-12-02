@@ -365,6 +365,33 @@ pub fn cook(image: &Image) -> Result<Vec<u8>> {
     cook_with(image, LAYOUT_L8, true)
 }
 
+/// A texture the game's normal-mapped objects (NormalMapBase) read as a normal map whose channels they swap: named with
+/// "Zormal" (a model's texture, or a separate file).
+pub fn is_swapped_normal_map(name: &str) -> bool {
+    name.contains("Zormal")
+}
+
+/// The normal map final (P-190): each RGBA8 texel's normal, x in alpha, y in blue and z in green (each 128 less, in
+/// 128ths), written as 0, y, z, x in 127ths about 128, every level; the game read the old copy's texels this way at each
+/// actor's start (NormalMapBase::swapColorGB). A record in another layout is left as it is, as the game left it.
+pub fn swap_normal_map(record: &mut [u8]) {
+    if record.len() < HEADER || record[28] != LAYOUT_RGBA8 {
+        return;
+    }
+    let word = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+    let (width, height, levels) = (word(16), word(20), word(24));
+    let unit = |v: u8| ((128.0f32 + 127.0f32 * (((i32::from(v) - 128) as i8) as f32 / 128.0f32)) as i32) as u8;
+    let mut at = HEADER;
+    for level in 0..levels {
+        let texels = ((width >> level).max(1) * (height >> level).max(1)) as usize;
+        for t in record.get_mut(at..at + texels * 4).into_iter().flat_map(|l| l.chunks_exact_mut(4)) {
+            let (x, y, z) = (t[3], t[2], t[1]);
+            t.copy_from_slice(&[0, unit(y), unit(z), unit(x)]);
+        }
+        at += texels * 4;
+    }
+}
+
 /// The record of one sheet of a font in at least layout `wider`: glyphs read it at its own size, so one level.
 pub fn cook_sheet(image: &Image, wider: u8) -> Result<Vec<u8>> {
     cook_with(image, wider, false)
@@ -1134,6 +1161,27 @@ pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_normal_map_is_swapped_once_at_the_cook_as_the_game_swapped_it() {
+        // Two levels of RGBA8: 2 x 1 and 1 x 1. Each texel's x (alpha), y (blue), z (green) about 128.
+        let texels: Vec<Vec<[u8; 4]>> = vec![vec![[9, 200, 0, 255], [1, 128, 127, 0]], vec![[0, 64, 192, 129]]];
+        let mut record = super::record_of(2, 1, 6, 0, super::LAYOUT_RGBA8, [0, 0], &[], &texels).unwrap();
+        assert!(super::is_swapped_normal_map("SubmarineColumnZormal") && !super::is_swapped_normal_map("SubmarineColumnNormal"));
+        super::swap_normal_map(&mut record);
+        let at = super::HEADER;
+        // The game's arithmetic (NormalMapBase::swapColorGB): (s32)(128 + 127 * (s8)(v - 128) / 128.0f).
+        let game = |v: u8| ((128.0f32 + 127.0f32 * (((v as i32 - 128) as i8) as f32 / 128.0f32)) as i32) as u8;
+        assert_eq!(&record[at..at + 4], &[0, game(0), game(200), game(255)]);
+        assert_eq!(&record[at..at + 4], &[0, 1, 199, 254]);
+        assert_eq!(&record[at + 4..at + 8], &[0, game(127), game(128), game(0)]);
+        assert_eq!(&record[at + 8..at + 12], &[0, game(192), game(64), game(129)]);
+        // Another layout is left as it is.
+        let mut grey = super::record_of(1, 1, 1, 0, super::LAYOUT_L8, [0, 0], &[], &[vec![[7, 7, 7, 255]]]).unwrap();
+        let before = grey.clone();
+        super::swap_normal_map(&mut grey);
+        assert_eq!(grey, before);
+    }
+
     use super::*;
 
     #[test]

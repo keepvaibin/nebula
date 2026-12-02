@@ -92,6 +92,9 @@ pub fn bti(bytes: &[u8], name: &str, stats: &mut Stats) -> Result<Vec<u8>> {
         bail!("a texture file shorter than its header");
     }
     let mut record = timg_record(bytes, 0, stats)?;
+    if texture::is_swapped_normal_map(name) {
+        texture::swap_normal_map(&mut record);
+    }
     texture::name_record(&mut record, name, timg_palette_hash(bytes, 0)?);
     let mut out = bytes[..RES_TIMG].to_vec();
     point_timg(&mut out, 0, RES_TIMG);

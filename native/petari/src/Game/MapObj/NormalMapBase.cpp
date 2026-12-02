@@ -1,7 +1,5 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/MapObj/NormalMapBase.hpp"
-#include "Game/System/Arenas.hpp"
-#include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -25,16 +23,20 @@
 #include "Game/System/LumaCore.hpp"
 
 namespace {
-    // The gradient texture's size in texels.
-    const u32 cGradTexWidth = 0x100;
-    const u32 cGradTexHeight = 0x100;
-
     // The object's native material (runtime/src/render/materials/normal_map.hlsl): drawSetting and setStageForObject
     // set its program, each normal-mapped shape its textures, colours and indirect matrix (drawMaterialSetting).
     SiteMaterial sNormalMap;
+    // Its coordinate matrices' first row among its constants (MaterialConstants::coord).
+    const u32 cCoordRows = 10;
+
+    // A material the object draws through its normal map, by the name its model gives it.
+    bool isNormalMapMaterial(const char* pName) {
+        return strstr(pName, "Normal") != nullptr || strstr(pName, "Nrm") != nullptr;
+    }
 }  // namespace
 
-NormalMapBase::NormalMapBase(const char* pName) : LiveActor(pName), mTextures(nullptr) {
+NormalMapBase::NormalMapBase(const char* pName)
+    : LiveActor(pName), mTextures(nullptr), mShapes(nullptr), mShapeCount(0), mPlainMaterials(nullptr), mPlainCount(0) {
     lumacore::setClass(this, lumacore::kClassId< NormalMapBase >);
     mTexFlags = 0;
     mGradTexMode = 0;
@@ -106,14 +108,45 @@ void NormalMapBase::setupTexture() {
         } else {
             mTextures[i] = new GameTexture(*pOwn);
         }
+        // A "Zormal" normal map is final at the cook (cook::texture::swap_normal_map): read as it is.
+    }
+    findMaterials();
+}
 
-        if (strstr(pName, "Zormal")) {
-            swapColorGB(mTextures[i]);
+// The normal-mapped shapes, each with the first joint whose materials hold a normal-mapped one on it, and the other
+// materials: by name, once.
+void NormalMapBase::findMaterials() {
+    const ModelData* pData = MR::getModelData(this);
+    delete[] mShapes;
+    delete[] mPlainMaterials;
+    mShapes = new NormalMapShape[pData->getMeshCount()];
+    mShapeCount = 0;
+    for (u32 i = 0; i < pData->getMeshCount(); i++) {
+        Mesh* pShape = pData->getMeshAt(i);
+        for (u32 j = 0; j < pData->getJointCount(); j++) {
+            Joint* pJoint = pData->getJointAt(j);
+            Material* pMaterial = pJoint->getMesh();
+            while (pMaterial != nullptr &&
+                   !(isNormalMapMaterial(MR::getMaterialName(pData, pMaterial->mIndex)) && pMaterial->getMesh() == pShape)) {
+                pMaterial = pMaterial->mNext;
+            }
+            if (pMaterial != nullptr) {
+                NormalMapShape& rShape = mShapes[mShapeCount++];
+                rShape.mShape = pShape;
+                rShape.mJoint = pJoint;
+                rShape.mMaterial = pMaterial;
+                break;
+            }
         }
     }
-
-    mImagePtr = new (Arenas::scene(), 0) u16[::cGradTexWidth * ::cGradTexHeight];
-    createGradTexture();
+    mPlainMaterials = new Material*[pData->getMaterialCount()];
+    mPlainCount = 0;
+    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+        Material* pMaterial = pData->getMaterialAt(i);
+        if (!isNormalMapMaterial(MR::getMaterialName(pData, pMaterial->mIndex))) {
+            mPlainMaterials[mPlainCount++] = pMaterial;
+        }
+    }
 }
 
 void NormalMapBase::control() {
@@ -211,80 +244,43 @@ void NormalMapBase::updateLightMtx(MtxPtr pMtx) const {
     }
 }
 
-bool NormalMapBase::isNormalMapMaterial(const char* pName) const {
-    if (strstr(pName, "Normal")) {
-        return true;
-    }
-
-    return strstr(pName, "Nrm") != 0;
-}
-
 void NormalMapBase::standardDraw(Model* pModel) const {
     if ((mDrawFlags & 0x10) == 0) {
-        for (u32 i = 0; i < pModel->mModelData->getMaterialCount(); i++) {
-            Material* pMaterial = pModel->mModelData->getMaterialAt(i);
-            const char* pMaterialName = MR::getMaterialName(pModel->mModelData, pMaterial->mIndex);
-            if (!isNormalMapMaterial(pMaterialName)) {
-                MR::simpleDraw(pModel, pMaterial);
-            }
+        for (u32 i = 0; i < mPlainCount; i++) {
+            MR::simpleDraw(pModel, mPlainMaterials[i]);
         }
     }
 }
 
 void NormalMapBase::shapeAnalyzeDraw(Model* pModel) const {
-    for (u32 i = 0; i < pModel->mModelData->getMeshCount(); i++) {
-        Mesh* pShape = pModel->mModelData->getMeshAt(i);
-        bool found = false;
-        for (u32 j = 0; j < pModel->mModelData->getJointCount(); j++) {
-            Joint* pJoint = pModel->mModelData->getJointAt(j);
-            Material* pMaterial = pJoint->getMesh();
-            while (pMaterial) {
-                const char* pName = MR::getMaterialName(pModel->mModelData, pMaterial->mIndex);
-                if (!isNormalMapMaterial(pName)) {
-                    pMaterial = pMaterial->mNext;
-                    continue;
-                }
-
-                if (pMaterial->getMesh() == pShape) {
-                    Pos3f localMtx;
-                    Pos3f viewMtx;
-                    const TransformInfo& rTransform = pJoint->getTransformInfo();
-                    f32 rotationZ = rTransform.mRotation.z * Angle::cRadianToDegree;
-                    f32 rotationY = rTransform.mRotation.y * Angle::cRadianToDegree;
-                    f32 rotationX = rTransform.mRotation.x * Angle::cRadianToDegree;
-                    MR::makeMtxTRS(localMtx, rTransform.mTranslate.x, rTransform.mTranslate.y, rTransform.mTranslate.z, rotationX, rotationY,
-                                   rotationZ, rTransform.mScale.x, rTransform.mScale.y, rTransform.mScale.z);
-                    NebulaMtxConcat(mDrawMtx, localMtx, viewMtx);
-                    if (pJoint->getMtxType() == 1) {
-                        billboardMtx(viewMtx);
-                        Pos3f inverse;
-                        NebulaMtxInverse(mDrawMtx, inverse);
-                        NebulaMtxConcat(inverse, viewMtx, localMtx);
-                    } else if (pJoint->getMtxType() == 2) {
-                        billboardYMtx(viewMtx);
-                        Pos3f inverse;
-                        NebulaMtxInverse(mDrawMtx, inverse);
-                        NebulaMtxConcat(inverse, viewMtx, localMtx);
-                    }
-
-                    MR::normalize(&localMtx);
-                    updateLightMtx(localMtx);
-                    drawMaterialSetting(pModel->getMaterial(pMaterial->mIndex));
-                    found = true;
-                    break;
-                }
-
-                pMaterial = pMaterial->mNext;
-            }
-
-            if (found) {
-                break;
-            }
+    for (u32 i = 0; i < mShapeCount; i++) {
+        const NormalMapShape& rShape = mShapes[i];
+        Joint* pJoint = rShape.mJoint;
+        Pos3f localMtx;
+        Pos3f viewMtx;
+        const TransformInfo& rTransform = pJoint->getTransformInfo();
+        f32 rotationZ = rTransform.mRotation.z * Angle::cRadianToDegree;
+        f32 rotationY = rTransform.mRotation.y * Angle::cRadianToDegree;
+        f32 rotationX = rTransform.mRotation.x * Angle::cRadianToDegree;
+        MR::makeMtxTRS(localMtx, rTransform.mTranslate.x, rTransform.mTranslate.y, rTransform.mTranslate.z, rotationX, rotationY,
+                       rotationZ, rTransform.mScale.x, rTransform.mScale.y, rTransform.mScale.z);
+        NebulaMtxConcat(mDrawMtx, localMtx, viewMtx);
+        if (pJoint->getMtxType() == 1) {
+            billboardMtx(viewMtx);
+            Pos3f inverse;
+            NebulaMtxInverse(mDrawMtx, inverse);
+            NebulaMtxConcat(inverse, viewMtx, localMtx);
+        } else if (pJoint->getMtxType() == 2) {
+            billboardYMtx(viewMtx);
+            Pos3f inverse;
+            NebulaMtxInverse(mDrawMtx, inverse);
+            NebulaMtxConcat(inverse, viewMtx, localMtx);
         }
 
-        if (found) {
-            drawShape(pModel, pShape);
-        }
+        MR::normalize(&localMtx);
+        updateLightMtx(localMtx);
+        drawMaterialSetting(pModel->getMaterial(rShape.mMaterial->mIndex));
+        drawShape(pModel, rShape.mShape);
     }
 }
 
@@ -292,19 +288,6 @@ void NormalMapBase::drawShape(Model* pModel, Mesh* pShape) const {
     TypedDraw site(sNormalMap, nullptr, TypedDraw::cGameCamera);
     site.setModelBlock(pModel->getModelData(), pModel->block(pShape->getMaterial()));
     site.drawMesh(pShape);
-}
-
-void NormalMapBase::loadDiffuseGradTex(u32 slot) const {
-    SiteTexture obj;
-    SiteTextures::init(&obj, mImagePtr, ::cGradTexWidth, ::cGradTexHeight, NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
-
-    if (mTexFlags & 1) {
-        SiteTextures::setFilter(&obj, NEBULA_FILTER_NEAREST, NEBULA_FILTER_NEAREST, 0.0f, 0.0f, 0.0f, false, 0);
-    } else {
-        SiteTextures::setFilter(&obj, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR, 0.0f, 0.0f, 0.0f, false, 0);
-    }
-
-    sNormalMap.setTexture(slot, obj);
 }
 
 void NormalMapBase::loadNormalTex(const GameTexture* pTex, u32 slot) const {
@@ -343,11 +326,11 @@ void NormalMapBase::drawMaterialSetting(Material* pMaterial) const {
     // A material with no texture matrix uses the identity.
     const CoordMatrix* pCoordMatrix = pMaterial->getCoordMatrix(0);
     if (pCoordMatrix != nullptr) {
-        sNormalMap.setMatrix(9, 2, pCoordMatrix->getMtx());
+        sNormalMap.setMatrix(::cCoordRows, 2, pCoordMatrix->getMtx());
     } else {
         Mtx identity;
         NebulaMtxIdentity(identity);
-        sNormalMap.setMatrix(9, 2, identity);
+        sNormalMap.setMatrix(::cCoordRows, 2, identity);
     }
     Color8 ambient;
     Color8 material;
@@ -398,10 +381,6 @@ void NormalMapBase::drawSetting(MtxPtr pMtx) const {
     sNormalMap.mState.color_write = 1;
     sNormalMap.mState.alpha_write = 0;
     updateLightMtx(pMtx);
-    Mtx scale_mtx;
-    NebulaMtxScale(scale_mtx, 0.0f, 0.0f, 0.0f);
-    MR::setMtxTrans(scale_mtx, 0.5f, 0.5f, 0.0f);
-    sNormalMap.setMatrix(9, 1, scale_mtx);
 
     // Channel 0: lit by the hard light mask with the ambient colour from the material and the material colour from
     // the vertex; else by no lights from the material's colours (the model's light registers) or the vertex's. Its
@@ -418,13 +397,12 @@ void NormalMapBase::drawSetting(MtxPtr pMtx) const {
     sNormalMap.constants[25] = static_cast< f32 >(mHardLightAlphaMask & 0xFF);
     sNormalMap.constants[26] = static_cast< f32 >(sources);
     setStageForObject();
-    loadDiffuseGradTex(1);
 }
 
 // The stages' selections (normal_map.hlsl): light A and B's colours, the raster, light B's alpha, the back-light mode.
 void NormalMapBase::setStageForObject() const {
-    // Light A: one, none where the colour mask leaves light 0 out, the gradient for modes 0 and 1. Light B: one, none
-    // where the mask leaves light 1 out, stage 0's alpha for mode 1.
+    // Light A: one, none where the colour mask leaves light 0 out, the ramp for modes 0 and 1. Light B: one, none
+    // where the mask leaves light 1 out, the ramp's alpha for mode 1.
     f32 lightA = (mHardLightColorMask & 0x1) == 0 ? 0.0f : 1.0f;
     f32 lightB = (mHardLightColorMask & 0x2) == 0 ? 0.0f : 1.0f;
     if (mLightAMode <= 1) {
@@ -439,114 +417,14 @@ void NormalMapBase::setStageForObject() const {
     sNormalMap.constants[30] = mBackLightMode == 4 ? 1.0f : 0.0f;
     sNormalMap.constants[31] = mLightBMode == 2 ? 1.0f : 0.0f;
     sNormalMap.constants[33] = 1.0f;
-    sNormalMap.constants[34] = ::cGradTexWidth;
-    sNormalMap.constants[35] = ::cGradTexHeight;
-}
-
-namespace {
-    // The gradient's level at `index` of `count` steps (the light's ramp between the low and high levels).
-    s32 gradLevel(u32 index, u32 count, s32 low, s32 high, s32 mode) {
-        s32 value = index * (256.0f / count);
-        if (value < low) {
-            return 0;
-        }
-        if (value >= high) {
-            return 255;
-        }
-        f32 rate = 1.0f - static_cast< f32 >(high - value) / (high - low);
-        switch (mode) {
-        case 0:
-            value = 255.0f * rate;
-            break;
-        case 1:
-            value = 255.0f * (rate * rate);
-            break;
-        case 2:
-            value = 255.0f * MR::sqrt(rate);
-            break;
-        }
-        return value;
-    }
-
-    u8 sGradIntensity[0x100];
-    u8 sGradAlpha[0x100];
-}  // namespace
-
-// The light gradient as LA8 rows (NEBULA_TEXTURE_LINEAR_LA8): intensity by column (the ambient-to-material ramp),
-// alpha by row (the same ramp down the rows, none when mDrawFlags & 1), laid out as the picture the game has always shown.
-// The game wrote both ramps as two-channel texels in rows and ran its tile conversion on them, which leaves the
-// first 2 KB as each 4-row band's first eight intensities (two to a texel: alpha, then intensity) and the rest as the
-// rows' bytes read as 4x4 tiles: texel (x, y) here is what those tiles showed there.
-void NormalMapBase::createGradTexture() {
-    for (u32 x = 0; x < ::cGradTexWidth; x++) {
-        const f32 ratio = gradLevel(x, ::cGradTexWidth, mLightingLowLevel, mLightingHighLevel, mGradTexMode) / 255.0f;
-        sGradIntensity[x] = static_cast< u8 >(static_cast< s32 >(mAmbColor + ratio * (mMatColor - mAmbColor)));
-    }
-    for (u32 y = 0; y < ::cGradTexHeight; y++) {
-        if (mDrawFlags & 1) {
-            sGradAlpha[y] = 0;
-            continue;
-        }
-        const f32 ratio = gradLevel(y, ::cGradTexHeight, mLightingLowLevel, mLightingHighLevel, mGradTexMode) / 255.0f;
-        sGradAlpha[y] = static_cast< u8 >(static_cast< s32 >(mAmbColor + ratio * (mMatColor - mAmbColor)));
-    }
-
-    u8* pTexels = static_cast< u8* >(mImagePtr);
-    const u32 tilesAcross = ::cGradTexWidth / 4;
-    for (u32 y = 0; y < ::cGradTexHeight; y++) {
-        for (u32 x = 0; x < ::cGradTexWidth; x++) {
-            const u32 tile = (y / 4) * tilesAcross + x / 4;
-            const u32 inTile = (y % 4) * 4 + x % 4;
-            u8 alpha;
-            u8 intensity;
-            if (tile < ::cGradTexHeight / 4) {
-                // Band `tile`'s entries 2 * inTile and 2 * inTile + 1: columns 0-3 of its rows, then columns 4-7.
-                const u32 first = 2 * inTile;
-                const u32 second = first + 1;
-                alpha = sGradIntensity[first < 16 ? first % 4 : 4 + (first - 16) % 4];
-                intensity = sGradIntensity[second < 16 ? second % 4 : 4 + (second - 16) % 4];
-            } else {
-                const u32 written = tile * 16 + inTile;
-                alpha = sGradAlpha[written / ::cGradTexWidth];
-                intensity = sGradIntensity[written % ::cGradTexWidth];
-            }
-            u8* pTexel = pTexels + 2 * (y * ::cGradTexWidth + x);
-            pTexel[0] = intensity;
-            pTexel[1] = alpha;
-        }
-    }
-
-    RenderTexture::linear(mImagePtr, NEBULA_TEXTURE_LINEAR_LA8, ::cGradTexWidth, ::cGradTexHeight, 1);
-}
-
-void NormalMapBase::swapColorGB(GameTexture* pTexture) {
-    const NebulaTexture* pRecord = nebula_texture_record(pTexture->image());
-    if (pRecord == nullptr || pRecord->layout != NEBULA_TEXTURE_RGBA8) {
-        return;
-    }
-    // The file's own texels stay as they are.
-    u8* pCopy = new u8[pRecord->size];
-    memcpy(pCopy, pRecord, pRecord->size);
-    u8* pTexel = pCopy + NEBULA_TEXTURE_HEADER;
-    for (u32 level = 0; level < pRecord->levels; level++) {
-        const u32 levelWidth = pRecord->width >> level != 0 ? pRecord->width >> level : 1;
-        const u32 levelHeight = pRecord->height >> level != 0 ? pRecord->height >> level : 1;
-        for (u32 at = 0; at < levelWidth * levelHeight; at++, pTexel += 4) {
-            const u32 color = pTexel[0] << 24 | pTexel[1] << 16 | pTexel[2] << 8 | pTexel[3];
-                Vec3f normal;
-                normal.set(static_cast< s8 >((color & 0xFF) - 128) / 128.0f, static_cast< s8 >(((color >> 8) & 0xFF) - 128) / 128.0f,
-                           static_cast< s8 >(((color >> 16) & 0xFF) - 128) / 128.0f);
-                u8 r = (s32)(128.0f + 127.0f * normal.x);
-                u8 g = (s32)(128.0f + 127.0f * normal.y);
-                u8 b = (s32)(128.0f + 127.0f * normal.z);
-            pTexel[0] = 0;
-            pTexel[1] = g;
-            pTexel[2] = b;
-            pTexel[3] = r;
-        }
-    }
-
-    pTexture->setImage(pCopy);
+    // Light A's ramp, evaluated by the shader where the game made a texture of it: its low and high levels, the ambient
+    // and material levels it runs between, its curve, nearest sampling and no alpha.
+    sNormalMap.constants[34] = mLightingLowLevel;
+    sNormalMap.constants[35] = mLightingHighLevel;
+    sNormalMap.constants[36] = mAmbColor;
+    sNormalMap.constants[37] = mMatColor;
+    sNormalMap.constants[38] = static_cast< f32 >(mGradTexMode);
+    sNormalMap.constants[39] = static_cast< f32 >(((mTexFlags & 1) != 0 ? 1u : 0u) | ((mDrawFlags & 1) != 0 ? 2u : 0u));
 }
 
 // One setting per line: the number leads the line and the name anywhere on it picks the setting.

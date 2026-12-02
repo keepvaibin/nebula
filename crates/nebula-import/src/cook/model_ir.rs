@@ -1209,10 +1209,16 @@ fn read_textures(b: &[u8], ir: &mut ModelIr, stats: &mut Stats) -> Result<()> {
         key.extend_from_slice(&(h as i64 + be32(b, h + 0x0C)? as i32 as i64).to_le_bytes());
         key.extend_from_slice(&(h as i64 + be32(b, h + 0x1C)? as i32 as i64).to_le_bytes());
         key.push(header[0x18]);
+        // A normal map the game's NormalMapBase reads by its name: its own record, final here (texture::swap_normal_map).
+        let swapped = label.get(i).is_some_and(|n| super::texture::is_swapped_normal_map(n));
+        key.push(u8::from(swapped));
         let record = match cooked.get(&key) {
             Some(&r) => r,
             None => {
-                let bytes = formats::timg_record(b, h, stats)?;
+                let mut bytes = formats::timg_record(b, h, stats)?;
+                if swapped {
+                    super::texture::swap_normal_map(&mut bytes);
+                }
                 ir.records.push(bytes);
                 ir.record_palettes.push(formats::timg_palette_hash(b, h)?);
                 cooked.insert(key, ir.records.len() - 1);
