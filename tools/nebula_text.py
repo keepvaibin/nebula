@@ -195,16 +195,22 @@ def host_missing(text, ids):
     return [text]
 
 
-def host_literals():
+# A name handed to an environment call is a variable's name, never a text the menu shows (P-369: LUMA_HARNESS_PLAN).
+ENVIRONMENT_CALL = re.compile(r'\b((?:std::)?(?:getenv|_wgetenv|secure_getenv|setenv|unsetenv|_putenv|_wputenv|_dupenv_s|'
+                              r'GetEnvironmentVariable[AW]?|SetEnvironmentVariable[AW]?)\s*\()\s*L?"(?:[^"\\\n]|\\.)*"')
+
+
+def host_literals(root=ROOT, patterns=None):
     """The capitals the host hands the menu, as the sources spell them. Pieces joined at run time (a space at an end) and
-    %s cannot be checked."""
-    for pattern in HOST_TEXT:
-        for path in glob.glob(os.path.join(ROOT, pattern)):
+    %s cannot be checked, and a name inside an environment call is no text."""
+    for pattern in HOST_TEXT if patterns is None else patterns:
+        for path in glob.glob(os.path.join(root, pattern)):
             if path.endswith('_tests.cpp'):
                 continue
             with open(path, encoding='utf-8') as f:
                 source = re.sub(r'//.*', '', f.read())
             source = re.sub(r'"\s*\n\s*"', '', source)  # adjacent literals are one text
+            source = ENVIRONMENT_CALL.sub(r'\1', source)
             for match in re.finditer(r'"((?:[^"\\\n]|\\.)*)"', source):
                 text = match.group(1)
                 if text.startswith(' (') and text.endswith(')'):
