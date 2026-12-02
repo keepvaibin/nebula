@@ -206,6 +206,14 @@ def fuzz(name, exe, work, seconds, log):
     return True, detail
 
 
+# Targets this system does not build, with why: they run on Linux (Icarus), where they were proved.
+# cook_fuzz on Windows: the importer's C code (zstd) is built for the C library's DLL, and AddressSanitizer's runtime
+# thunk for it then defines malloc, calloc and free twice at the link (the static C library leaves zstd's DLL imports
+# unresolved instead).
+NOT_HERE = {"cook_fuzz": "not built on Windows (the C library's DLL and AddressSanitizer's thunk both define malloc); "
+                         "it runs on Linux"} if WINDOWS else {}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -219,6 +227,9 @@ def main(argv=None):
     llvm = find_llvm(args.llvm)
     passed = True
     for name in targets(args.only):
+        if name in NOT_HERE:
+            say("TARGET %s skip %s" % (name, NOT_HERE[name]))
+            continue
         log = args.work / ("%s.log" % name)
         log.write_bytes(b"")
         try:

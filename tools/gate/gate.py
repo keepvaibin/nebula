@@ -5300,10 +5300,12 @@ def fuzz_check(g, name):
         code = run([sys.executable, "-X", "utf8", "-I", TREE / "tools" / "fuzz" / "fuzz.py", "run", "--work", g.work / "fuzz",
                     "--seconds", str(FUZZ_SECONDS), "--only", name], log, cwd=TREE)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
-        said = re.findall(r"^TARGET %s (pass|fail) (.*)$" % re.escape(name), text, re.M)
+        said = re.findall(r"^TARGET %s (pass|fail|skip) (.*)$" % re.escape(name), text, re.M)
         if not said:
             return False, "it said nothing of %s: %s" % (name, last_line(text)), None, "tool"
         state, detail = said[-1]
+        if state == "skip":
+            return False, detail, None, "owed"  # a target this system does not build (fuzz.py NOT_HERE)
         return code == 0 and state == "pass", detail
     return fn
 
