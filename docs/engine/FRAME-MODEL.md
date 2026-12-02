@@ -1603,6 +1603,14 @@ Read at cfc2e368e.
 
 **Groups.** As 2.7.3: the actors' lights (`loadActorLightInfo`); point lights; the player's light; the map's lights.
 
+**Landed (R6.1-R6.7).** No group was switched: each moved whole with its pictures. The coin's shine, the white eye
+lights and the Mii icon's light are records (the icon is drawn in its own camera's eye, its head's matrix already
+there, so its light is a record at that eye). The ambient pair is the light state's (`Frame::useAmbient`); a material
+record that reads it names the pair in force (`Frame::currentAmbient`), and a layout draw no longer writes it. A scene
+draw starts the lights with `Frame::startLights` (numbers 0 to 7 the old white light at the eye). A channel's light
+mask is the data's byte (lights 0 to 7); light 4's term sums every point light past it, so the material shaders loop
+to 8, not 24. A channel's sum over its ambient stays the game's (the look).
+
 **Proof.**
 
 - The gate's pictures of both paths on every stop and renderer equal (2.7.4); the step hash identical with and

@@ -10,36 +10,9 @@
 extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
-    f32 sAmbient[2][4];
-    // Raised when an ambient colour takes another value: rows filled under one generation read the same colours.
-    u32 sAmbientGeneration = 1;
     // The last material instance's id (FRAME-MODEL 2.11): ids are never given twice in a session.
     u32 sLastInstance = 0;
 }  // namespace
-
-namespace MaterialAmbient {
-    void set(u32 channel, NebulaColor8 color) {
-        f32 value[4];
-        colorFromBytes(color, value);
-        set(channel, value);
-    }
-
-    void set(u32 channel, const f32* pColor) {
-        f32* pAmbient = sAmbient[channel & 1];
-        if (memcmp(pAmbient, pColor, sizeof(f32) * 4) != 0) {
-            memcpy(pAmbient, pColor, sizeof(f32) * 4);
-            sAmbientGeneration++;
-        }
-    }
-
-    const f32* get(u32 channel) {
-        return sAmbient[channel & 1];
-    }
-
-    u32 generation() {
-        return sAmbientGeneration;
-    }
-}  // namespace MaterialAmbient
 
 const NebulaModelSlot& Material::fileSlot(u32 slot) const {
     return mData->getSlot(mFile->first_slot + slot);
@@ -366,8 +339,8 @@ void MaterialDraw::send(Material* pMaterial) {
     clear();
     mMaterial = pMaterial;
     if (pMaterial->hasAmbient()) {
-        MaterialAmbient::set(0, pMaterial->mSources.getAmbientColor(0));
-        MaterialAmbient::set(1, pMaterial->mSources.getAmbientColor(1));
+        Frame::useAmbient(0, pMaterial->mSources.getAmbientColor(0));
+        Frame::useAmbient(1, pMaterial->mSources.getAmbientColor(1));
     }
 }
 
@@ -674,8 +647,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
         pState->mFormSlot = pHost->material_form_register(pHost->user, pRows, pSources, rForm.vertex_row_count, rForm.pixel_row_count);
     }
     const u32 instance = pMaterial->instanceOf();
-    const u32 ambient = pState->mReadsAmbient ? Frame::ambient(MaterialAmbient::generation(), MaterialAmbient::get(0), MaterialAmbient::get(1))
-                                              : NEBULA_NONE32;
+    const u32 ambient = pState->mReadsAmbient ? Frame::currentAmbient() : NEBULA_NONE32;
     // The camera whose view each picture takes for the record: a billboard's eye rows, an anchored fog's range.
     const u32 camera = pState->mEyeRows || (mEdits & Edit_FogAnchor) != 0 ? ModelSys::currentCamera() : NEBULA_NONE32;
     const bool own = mEdits != 0 || mHasOverride;

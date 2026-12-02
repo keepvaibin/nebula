@@ -92,7 +92,7 @@ SiteMaterial OceanRingPipeOutside::loadMaterial() const {
     material.constants[6] = static_cast< f32 >(mWaterPipeHighLightTex->getWidth());
     material.constants[7] = static_cast< f32 >(mWaterPipeHighLightTex->getHeight());
     material.constants[8] = 1.0f;
-    material.constants[9] = MaterialAmbient::get(0)[3];
+    material.constants[9] = Frame::ambientColor(0)[3];
     material.setTexture(0, mWaterPipeIndirectTex);
     material.setTexture(1, mWaterPipeHighLightTex);
     return material;

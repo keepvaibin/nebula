@@ -81,7 +81,7 @@ namespace Frame {
     // `flags`: NEBULA_CONSTANTS_*, the path of a switched step that wrote them (0 for a record no switch covers).
     u32 addConstants(u32 slot, u32 vertexRows, u32 pixelRows, const f32 (*pRows)[4], const u32* pCoordRows, u32 coordCount, u32 flags = 0);
     // A material form's record (FRAME-MODEL 2.11): the form's registered block (`slot`, material_form_register) with the
-    // values of `instance`, the ambient pair `ambient` (Frame::ambient) and the draw's own `pSources` (in the frame's
+    // values of `instance`, the ambient pair `ambient` (Frame::currentAmbient) and the draw's own `pSources` (in the frame's
     // memory, their values in addSourceValues's rows) over it; NEBULA_NONE32 for none.
     u32 addMaterialConstants(u32 slot, u32 vertexRows, u32 pixelRows, const u32* pCoordRows, u32 coordCount, u32 instance,
                              u32 ambient, const NebulaFrameSource* pSources, u32 sourceCount, u32 camera);
@@ -89,8 +89,8 @@ namespace Frame {
     u32 addSourceValues(const f32 (*pRows)[4], u32 count);
     // A source of `instance` written this step: NEBULA_SOURCE_* `source` and `index`, `rows` rows from `value`.
     void addSource(u32 instance, u32 source, u32 index, u32 rows, u32 flags, u32 value);
-    // The list's ambient pair as it stands (MaterialAmbient), listed again only when its generation moved.
-    u32 ambient(u32 generation, const f32* pColor0, const f32* pColor1);
+    // The ambient pair of the lights now (useAmbient) as the list holds it: listed again only when a colour changed.
+    u32 currentAmbient();
     u32 addBlock(const NebulaFrameBlock& rBlock);
     u32 camera(const f32 (*pView)[4], u32 role);
 
@@ -153,6 +153,15 @@ namespace Frame {
         cMorePointLights = 8,
     };
     void usePointLights(const LightRecord* const* ppRecords, u32 count);
+    // The lights' ambient colours now (0-1), channels 0 and 1 (FRAME-MODEL 2.14: a set is its lights and its ambient): a
+    // material with its own sets them (MaterialDraw::send), an actor's light channel 0's after it; they stay for the draws
+    // after them. A material record that reads the ambient names this pair (currentAmbient).
+    void useAmbient(u32 channel, const f32* pColor);
+    void useAmbient(u32 channel, NebulaColor8 color);
+    const f32* ambientColor(u32 channel);
+    // The lights at a scene draw's start: numbers 0 to 7 the white light at the eye, its specular
+    // direction down; no point lights.
+    void startLights();
     // The list's set of the lights now, under the block's camera (whose view the world lights take); each set once a list.
     u32 currentLightSet(u32 block);
 

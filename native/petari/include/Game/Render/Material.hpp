@@ -177,16 +177,6 @@ public:
     Instance mInstance;
 };
 
-// The light environment's ambient colours (0-1 floats): a material with its own sets them, an actor's light after that,
-// and they stay for the materials after it.
-namespace MaterialAmbient {
-    void set(u32 channel, NebulaColor8 color);
-    void set(u32 channel, const f32* pColor);
-    const f32* get(u32 channel);
-    // Moves whenever a colour takes another value.
-    u32 generation();
-}  // namespace MaterialAmbient
-
 // Where a mesh keeps a vertex input, or the zero stream: appended to `pInputs` at pDesc->input_count, which counts it.
 void meshLayoutInput(NebulaPipelineDesc* pDesc, NebulaLayoutInput* pInputs, u16 semantic, const NebulaModelMesh& rMesh);
 // One value per layout meshLayoutInput gives: meshes with one value read their inputs from the same places.

@@ -35,8 +35,8 @@ void fur_light(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 
     const uint src = uint(material.params.z);
     float3 lit0 = float3(0.0, 0.0, 0.0);
     float3 lit1 = float3(0.0, 0.0, 0.0);
-    // The masks travel in float constants (24 bits); the set holds as many lights as the game lit.
-    for (uint n = 0u; n < min(native_light_count(), 24u); ++n) {
+    // A mask is the data's byte, lights 0 to 7: light 4's term sums the point lights from number 8 on (light_term).
+    for (uint n = 0u; n < min(native_light_count(), 8u); ++n) {
         if (((mask0 >> n) & 1u) != 0u) {
             lit0 += channel_light(n, 2u, 2u, eye, nrm).rgb;
         }

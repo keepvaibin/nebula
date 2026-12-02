@@ -710,11 +710,6 @@ namespace Ui {
         const NebulaHostServices* pHost = nebula_host();
         const u32 table = textureCount != 0 ? pHost->texture_table(pHost->user, list, textureCount) : 0;
 
-        // A layout material is the last word on ambient: models after it that keep the ambient in force read black.
-        const NebulaColor8 black = {0, 0, 0, 0};
-        MaterialAmbient::set(0, black);
-        MaterialAmbient::set(1, black);
-
         detail::SetDrawForm(pForm, pFormInputs, constants, table, state.word());
 
         return useRasStage && useVtxColor;

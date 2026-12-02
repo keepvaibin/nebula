@@ -30,8 +30,8 @@ Vec3f mShadowVec;
 namespace MR {
     void resetDrawState() {
         const NebulaColor8 black = {0, 0, 0, 0};
-        MaterialAmbient::set(0, black);
-        MaterialAmbient::set(1, black);
+        Frame::useAmbient(0, black);
+        Frame::useAmbient(1, black);
     }
 
     void loadViewMtxFor2DModel() {

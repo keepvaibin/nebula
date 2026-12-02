@@ -33,7 +33,7 @@ float3 mii_light(float3 eye, float3 nrm) {
     const uint diffuse = uint(material.lights.y);
     const uint atten = uint(material.lights.z);
     float3 sum = float3(0.0, 0.0, 0.0);
-    for (uint n = 0u; n < min(native_light_count(), 24u); ++n) {
+    for (uint n = 0u; n < min(native_light_count(), 8u); ++n) {
         if ((mask & (1u << n)) != 0u) {
             sum += channel_light(n, atten, diffuse, eye, nrm).rgb;
         }

@@ -12,7 +12,6 @@ struct AreaFindMemo;
 
 class LightFunction {
 public:
-    static void initLightRegisterAll();
     static void initLightData();
     static ResourceHolder* loadLightArchive();
     static s32 createLightDataParser(Table**);

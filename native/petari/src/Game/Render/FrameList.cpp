@@ -272,7 +272,6 @@ namespace {
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
         Grown< InstanceRow > mAmbients;
-        u32 mAmbientGeneration;  // the pair last listed's, 0 none
         u8* mRingVertices;
         u32 mRingBytes;
         u32 mRingRoom;
@@ -306,6 +305,11 @@ namespace {
     bool sLightsSet = false;
     u32 sLightSet = NEBULA_NONE32;
     u32 sLightRecordStamp = 0;  // the last stamp given
+    // The lights' ambient pair now (black to begin with), and its pair in the list being written (none: list it again).
+    f32 sAmbient[2][4];
+    u32 sAmbientPair = NEBULA_NONE32;
+    // The lights at a scene draw's start (startLights).
+    Frame::LightRecord sStartLight;
 
     // The pass's own decisions.
     bool sPassAlpha = false;
@@ -346,7 +350,6 @@ namespace {
         pStore->mSources.mCount = 0;
         pStore->mSourceValues.mCount = 0;
         pStore->mAmbients.mCount = 0;
-        pStore->mAmbientGeneration = 0;
         pStore->mRingBytes = 0;
         pStore->mPage = pStore->mFirstPage;
         if (pStore->mPage != nullptr) {
@@ -381,6 +384,7 @@ namespace {
         sMove = 0;
         sLightsDirty = true;
         sLightSet = NEBULA_NONE32;
+        sAmbientPair = NEBULA_NONE32;
         sSceneCamera = NEBULA_NONE32;
         sSceneView = NEBULA_NONE32;
         return pFree;
@@ -631,15 +635,13 @@ namespace Frame {
         rSource.value = value;
     }
 
-    u32 ambient(u32 generation, const f32* pColor0, const f32* pColor1) {
-        Store* pStore = store();
-        if (pStore->mAmbientGeneration != generation || pStore->mAmbients.mCount == 0) {
-            InstanceRow* pPair = pStore->mAmbients.addRun(2);
-            memcpy(pPair[0], pColor0, sizeof(InstanceRow));
-            memcpy(pPair[1], pColor1, sizeof(InstanceRow));
-            pStore->mAmbientGeneration = generation;
+    u32 currentAmbient() {
+        if (sAmbientPair == NEBULA_NONE32) {
+            Store* pStore = store();
+            memcpy(pStore->mAmbients.addRun(2), sAmbient, sizeof(sAmbient));
+            sAmbientPair = pStore->mAmbients.mCount / 2 - 1;
         }
-        return pStore->mAmbients.mCount / 2 - 1;
+        return sAmbientPair;
     }
 
 
@@ -901,6 +903,39 @@ namespace Frame {
             takeLight(cMorePointLights + i - 1, *ppRecords[i]);
         }
         trimLights(cMorePointLights + count - 1);
+    }
+
+    void useAmbient(u32 channel, const f32* pColor) {
+        f32* pAmbient = sAmbient[channel & 1];
+        if (memcmp(pAmbient, pColor, sizeof(sAmbient[0])) != 0) {
+            memcpy(pAmbient, pColor, sizeof(sAmbient[0]));
+            sAmbientPair = NEBULA_NONE32;
+        }
+    }
+
+    void useAmbient(u32 channel, NebulaColor8 color) {
+        const f32 value[4] = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
+        useAmbient(channel, value);
+    }
+
+    const f32* ambientColor(u32 channel) {
+        return sAmbient[channel & 1];
+    }
+
+    void startLights() {
+        NebulaLight light = {};
+        LightValues::color(&light, NebulaColor8{255, 255, 255, 255});
+        LightValues::pos(&light, 0.0f, 0.0f, 0.0f);
+        LightValues::dir(&light, 0.0f, -1.0f, 0.0f);
+        LightValues::attn(&light, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+        LightValues::specularDir(&light, 0.0f, -1.0f, 0.0f);
+        LightValues::specularDirHA(&light, 0.0f, -1.0f, 0.0f, 0.0f, -1.0f, 0.0f);
+        LightValues::attn(&light, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+        setLightRecord(&::sStartLight, light, true);
+        for (u32 i = 0; i < cMorePointLights; i++) {
+            takeLight(i, ::sStartLight);
+        }
+        trimLights(cMorePointLights);
     }
 
     u32 finishState(u32 state) {

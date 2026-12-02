@@ -12,26 +12,9 @@
 #include "Game/Util/StringUtil.hpp"
 
 namespace {
-    // The lights at the eye that two loaders take for every number (FRAME-MODEL 2.14's eye records).
-    Frame::LightRecord sRegisterLight;  // initLightRegisterAll's: white, straight down
-    Frame::LightRecord sWhiteLight;     // loadAllLightWhite's: white
+    // The lights at the eye that loadAllLightWhite takes for every number (FRAME-MODEL 2.14's eye records): white.
+    Frame::LightRecord sWhiteLight;
 }  // namespace
-
-void LightFunction::initLightRegisterAll() {
-    Color8 c(255, 255, 255, 255);
-    NebulaLight obj = {};
-    LightValues::color(&obj, c);
-    LightValues::pos(&obj, 0.0f, 0.0f, 0.0f);
-    LightValues::dir(&obj, 0.0f, -1.0f, 0.0f);
-    LightValues::attn(&obj, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
-    LightValues::specularDir(&obj, 0.0f, -1.0f, 0.0f);
-    LightValues::specularDirHA(&obj, 0.0f, -1.0f, 0.0f, 0.0f, -1.0f, 0.0f);
-    LightValues::attn(&obj, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
-    Frame::setLightRecord(&::sRegisterLight, obj, true);
-    for (u32 i = 0; i < 8; i++) {
-        Frame::useLight(i, ::sRegisterLight);
-    }
-}
 
 void LightFunction::initLightData() {
     MR::getSceneObj< LightDirector >(SceneObj_LightDirector)->initData();
@@ -176,7 +159,7 @@ void LightFunction::loadActorLightInfo(const ActorLightInfo* pInfo) {
     for (u32 i = 0; i < 3; i++) {
         Frame::useLight(i, pInfo->mRecords[i]);
     }
-    MaterialAmbient::set(0, NebulaColor8(pInfo->mColor));
+    Frame::useAmbient(0, NebulaColor8(pInfo->mColor));
 }
 
 void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
