@@ -1787,6 +1787,16 @@ Draws ordered at a camera are a list record (`NebulaFrameSortRun`): the bubbles'
 is (no model buffer was ever set to the depth order, which is deleted), ordered again at each in-between picture's
 camera; a real frame draws the game's order.
 
+**Landed (R7.3-R7.4).** A clear is the target's whole colour or its depth with the stencil (`NebulaClearChannels`), and
+the stencil alone is a clear too: Vulkan and Metal open the pass with it where it is closed, Direct3D clears the view.
+The planner gives each pass what the frame's depth and stencil are to it (`plan_depth_needs`): a pass where nothing
+needs them neither loads nor stores them, and the HUD's depth clear nothing reads is dropped. Vulkan makes a render
+pass per load and store at first use; Metal sets its store actions as the encoder ends; `--diagnostics store-check`
+clears what a Vulkan pass left unstored, so a read the plan missed changes the pictures. A copy keeps its target's
+format and is read through a swizzle; with MSAA the resolved scene is read where it lies. A pass names its
+attachments (`live_`): the scene's set stays in place and no set trades with another for a target pass. The
+multisampled colour's store and opening a pass at its first draw are R7.6's.
+
 ### 2.16 E6b: how a picture reaches the display, and what it costs
 
 Read at 241395b49 and, for the schedule, at I-016's commit on `rows/i016` (697535a86, built, not landed), on 11-19.

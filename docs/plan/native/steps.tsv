@@ -86,7 +86,7 @@ order	step	package	title	package_needs	card_file	state	commit
 85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	landed	2c2425832
 86	R4.9	R4	The last landing	R3	04-NATIVE-LANE-R.md	landed	05f92a82a
 87	R4v.1	R4v	A view is one record	R4	04-NATIVE-LANE-R.md	landed	86d269b7a
-88	R4v.2	R4v	Translucent draws are ordered per view at the picture's camera (done in R7.2)	R4	04-NATIVE-LANE-R.md	landed	817190544
+88	R4v.2	R4v	Translucent draws are ordered per view at the picture's camera (done in R7.2)	R4	04-NATIVE-LANE-R.md	landed	96d97ef63
 89	R5.1	R5	The game writes a block's joints once a step; the list's joints uploaded once; the shared compute pass; group "one joint"	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
 90	R5.2	R5	Many rigid joints	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
 91	R5.3	R5	Weighted (skinned) blocks	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
@@ -119,10 +119,10 @@ order	step	package	title	package_needs	card_file	state	commit
 118	G5.3	G5	Landing 3: drawing culled per picture	G4,R4	05-NATIVE-LANE-G.md	open	
 119	G5.4	G5	Landing 4: the actors' own skips	G4,R4	05-NATIVE-LANE-G.md	landed	59a5cfefe
 120	G5.5	G5	Landing 5: the measure and the choice	G4,R4	05-NATIVE-LANE-G.md	open	
-121	R7.1	R7	Landing 1: each pass states its reads and writes; the recorded-list fixtures	R6	04-NATIVE-LANE-R.md	landed	b37dafea2
-122	R7.2	R7	Landing 2: the planner; the mirror's own target; the capture's late answer; translucent order per view	R6	04-NATIVE-LANE-R.md	landed	817190544
-123	R7.3	R7	Landing 3: instances, loads and stores, resolves, transient attachments; clears as load actions; copies read through a swizzle	R6	04-NATIVE-LANE-R.md	open	
-124	R7.4	R7	Landing 4: barriers from the plan; each backend's set trade deleted	R6	04-NATIVE-LANE-R.md	open	
+121	R7.1	R7	Landing 1: each pass states its reads and writes; the recorded-list fixtures	R6	04-NATIVE-LANE-R.md	landed	1b3dd2247
+122	R7.2	R7	Landing 2: the planner; the mirror's own target; the capture's late answer; translucent order per view	R6	04-NATIVE-LANE-R.md	landed	96d97ef63
+123	R7.3	R7	Landing 3: instances, loads and stores, resolves, transient attachments; clears as load actions; copies read through a swizzle	R6	04-NATIVE-LANE-R.md	landed	a256efaac
+124	R7.4	R7	Landing 4: barriers from the plan; each backend's set trade deleted	R6	04-NATIVE-LANE-R.md	landed	6403ed3b9
 125	R7.5	R7	Landing 5: one instance under parallel recording	R6	04-NATIVE-LANE-R.md	open	
 126	R7.6	R7	Landing 6: the after-scene instance; the cover's single draw; the phone's bloom setting	R6	04-NATIVE-LANE-R.md	open	
 127	R7.7	R7	Landing 7: targets beside the old at a size change; upscalers and frame generation made ahead; the game no longer waits for the queue at a window change	R6	04-NATIVE-LANE-R.md	open	
