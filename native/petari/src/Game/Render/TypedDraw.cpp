@@ -313,7 +313,7 @@ void TypedDraw::drawMesh(Mesh* pMesh) {
     rItem.generation = Frame::objectGeneration();
     rItem.part = Frame::nextPart();
     rItem.source_hash = mSource;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     if (mJointsOf != nullptr) {
         rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
@@ -338,7 +338,7 @@ void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaL
     rItem.generation = Frame::objectGeneration();
     rItem.part = Frame::nextPart();
     rItem.source_hash = mSource;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.matrix = 0;
     rItem.first = firstIndex;
@@ -521,7 +521,7 @@ void TypedDraw::drawInstances(u32 pipeline, u32 firstRow, u32 count, u32 rows, u
     rItem.generation = Frame::objectGeneration();
     rItem.part = Frame::nextPart();
     rItem.source_hash = mSource;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = NEBULA_NONE32;
     rItem.matrix = 0;
     rItem.ring_at = firstRow;
@@ -608,7 +608,7 @@ void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const N
     rItem.source_hash = mSource;
     rItem.generation = Frame::objectGeneration();
     rItem.part = Frame::nextPart();
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.mesh = stride;
     rItem.pipeline = pipelineOf(pInputs, inputCount, stride);

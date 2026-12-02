@@ -909,7 +909,7 @@ void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     rItem.part = pMesh->mIndex;
     rItem.source_hash = pMaterial->mSourceHash;
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0);
     rItem.line_width = 0.0f;
@@ -939,7 +939,7 @@ void MaterialDraw::drawUnder(TypedDraw& rDraw, Mesh* pMesh) {
     rItem.part = Frame::nextPart();
     rItem.source_hash = pMaterial->mSourceHash;
     rItem.matrix = 0;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.flags = NEBULA_ITEM_PLAIN_MESH | NEBULA_ITEM_ONE_MATRIX;
     rItem.line_width = 0.0f;
@@ -960,7 +960,7 @@ void MaterialDraw::drawFlat(Model* pModel, Mesh* pMesh) {
     rItem.part = pMesh->mIndex;
     rItem.source_hash = getMaterial()->mSourceHash;
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
-    rItem.view = Frame::currentView();
+    rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
     rItem.flags = NEBULA_ITEM_PLAIN_MESH;
     rItem.line_width = 0.0f;

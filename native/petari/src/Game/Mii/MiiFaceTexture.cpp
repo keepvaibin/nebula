@@ -205,28 +205,23 @@ namespace Mii {
         }
         const Character m = expressed(rMii, expression);
         const FaceLayout face = layout(m, *pParts, size);
-        f32 sx, sy, sw, sh;
-        f32 vp[6];
         Mtx44 proj;
 
-        Frame::getScissor(&sx, &sy, &sw, &sh);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        const u32 before = Frame::viewId();
         // Twice the texels the parts are laid out in, whatever the frame's size.
         Frame::targetBeginPixels(pKey, size * 2u, size * 2u, 0x00000000u);
-        Frame::getViewportv(vp);
         NebulaMtxOrtho(proj, 0.0f, static_cast< f32 >(size), 0.0f, static_cast< f32 >(size), 0.0f, 1.0f);
-        Frame::setOrthographic(proj);
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        Frame::setZScaleOffset(1.0f, 0.0f);
+        Frame::View layoutView = Frame::View::whole();
+        layoutView.orthographic(proj);
+        Frame::useView(layoutView);
 
         // The parts' colours over each other, then their alpha again on a cleared alpha channel.
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_DST_ALPHA, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 1, 1));
         Frame::clear(0x00000000u, NEBULA_CLEAR_ALPHA | NEBULA_CLEAR_DEPTH);
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_ONE, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 0, 1));
 
-        Frame::setViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
         Frame::targetEnd(pKey);
-        Frame::setScissor(sx, sy, sw, sh);
+        Frame::useViewId(before);
     }
 
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground) {
@@ -238,14 +233,9 @@ namespace Mii {
 
         NebulaColor8 back = pBackground != nullptr ? *pBackground : favoriteColor(rMii.favorite_color);
         back.a = 0;
-        f32 sx, sy, sw, sh;
-        f32 vp[6];
-        Frame::getScissor(&sx, &sy, &sw, &sh);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        const u32 before = Frame::viewId();
         Frame::targetBeginPixels(pKey, width * 2u, height * 2u,
                                  (u32(back.r) << 24) | (u32(back.g) << 16) | (u32(back.b) << 8) | back.a);
-        Frame::getViewportv(vp);
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
 
         // The head 600 units in front, its face filling the picture's height (43.2 units above and below its middle).
         const f32 aspect = static_cast< f32 >(width) / static_cast< f32 >(height);
@@ -253,7 +243,9 @@ namespace Mii {
         const f32 fovy = 2.0f * 57.29578f * NebulaAtan2(half, 500.0f);
         Mtx44 proj;
         NebulaMtxPerspective(proj, fovy, aspect, 500.0f, 700.0f);
-        Frame::setPerspective(proj);
+        Frame::View icon = Frame::View::whole();
+        icon.perspective(proj, 500.0f, 700.0f, fovy);
+        Frame::useView(icon);
 
         Point3d camera = {0.0f, 34.5f, 600.0f};
         Point3d target = {0.0f, 34.5f, 0.0f};
@@ -286,7 +278,6 @@ namespace Mii {
         head.drawXlu(style);
 
         Frame::targetEnd(pKey);
-        Frame::setViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
-        Frame::setScissor(sx, sy, sw, sh);
+        Frame::useViewId(before);
     }
 }  // namespace Mii

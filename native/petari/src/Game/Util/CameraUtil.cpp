@@ -123,13 +123,18 @@ namespace MR {
     }
 
     void sceneOpaqueEnd() {
-        f32 view[3][4];
-        Frame::hostView(::getCameraContext()->mProjection, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, &view[0][0]);
-        Frame::opaqueEnd(view);
+        Frame::opaqueEnd();
+    }
+
+    Frame::View cameraView() {
+        const CameraContext* pContext = ::getCameraContext();
+        Frame::View view = Frame::view();
+        view.perspective(pContext->mProjection, pContext->getNearZ(), pContext->getFarZ(), pContext->getRenderFovy());
+        return view;
     }
 
     void loadProjectionMtx() {
-        Frame::setPerspective(::getCameraContext()->mProjection);
+        Frame::useView(cameraView());
     }
 
     void loadViewMtx() {

@@ -421,17 +421,19 @@ void CollisionShadow::drawAndCaptureTex(PlayerModel* pModel, const Vec3f& rPosit
         TDDraw::setupNative(&view, 0, 0, 1);
         Mtx44 projection;
         NebulaMtxOrtho(projection, -150.0f, 150.0f, 150.0f, -150.0f, 10.0f, 100000.0f);
-        Frame::setOrthographic(projection);
+        Frame::View light = Frame::view();
+        light.orthographic(projection);
+        light.scissor(cEdge, cEdge, 1.0f - 2.0f * cEdge, 1.0f - 2.0f * cEdge);
         if (mCaptureOn) {
-            Frame::setViewport(-0.2f, -0.2f, 1.4f, 1.4f, 0.0f, 1.0f);
-            Frame::setScissor(cEdge, cEdge, 1.0f - 2.0f * cEdge, 1.0f - 2.0f * cEdge);
+            light.viewport(-0.2f, -0.2f, 1.4f, 1.4f, 0.0f, 1.0f);
+            Frame::useView(light);
             pModel->setDrawView(2);
             pModel->mDrawPasses = PlayerModel::Pass_ShadowLight | PlayerModel::Pass_ShadowCapture;
             pModel->directDraw();
         }
 
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        Frame::setScissor(cEdge, cEdge, 1.0f - 2.0f * cEdge, 1.0f - 2.0f * cEdge);
+        light.viewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
+        Frame::useView(light);
         pModel->setDrawView(2);
         pModel->mDrawPasses = PlayerModel::Pass_ShadowCapture;
         pModel->directDraw();

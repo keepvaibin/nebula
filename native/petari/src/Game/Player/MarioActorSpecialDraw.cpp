@@ -596,14 +596,17 @@ void MarioActor::drawSphereMask() const {
 
     SiteMaterial material;
     TDDraw::setupNative(&material, 0, 2, 0);
-    Frame::setZScaleOffset(1.0f, 0.00001f);
+    const u32 plain = Frame::viewId();
+    Frame::View farther = Frame::view();
+    farther.depth(1.0f, 0.00001f);
+    Frame::useView(farther);
     material.mState.cull = NEBULA_CULL_FRONT;
     material.setDepth(true, NEBULA_COMPARE_GREATER, true);
     Vec3f position;
     getRealPos("Spine1", &position);
     TypedDraw site4 = TDDraw::site(material, 0);
     TDDraw::drawSphere3D(site4, position, 180.0f, 0xFFFFFF30, 16);
-    Frame::setZScaleOffset(1.0f, 0.0f);
+    Frame::useViewId(plain);
 }
 
 void MarioActor::initDarkMask() {

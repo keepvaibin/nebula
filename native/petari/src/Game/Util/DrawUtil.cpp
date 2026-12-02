@@ -46,7 +46,7 @@ namespace MR {
 
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, 0.0f, -MR::getScreenHeight(), 0.0f, MR::getScreenWidth(), ::cNearZ, ::cFarZ);
-        Frame::setOrthographic(projMtx);
+        MR::useOrthographic(projMtx);
 
         Mtx viewMtx;
         NebulaMtxIdentity(viewMtx);
@@ -55,8 +55,16 @@ namespace MR {
     }
 
     void setDefaultViewportAndScissor() {
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::View view = Frame::view();
+        view.viewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
+        view.scissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::useView(view);
+    }
+
+    void useOrthographic(const f32 (*pMtx)[4]) {
+        Frame::View view = Frame::view();
+        view.orthographic(pMtx);
+        Frame::useView(view);
     }
 
     // The whole screen, for a fill or a picture over it.
@@ -64,7 +72,7 @@ namespace MR {
         setDefaultViewportAndScissor();
         Mtx44 projection;
         NebulaMtxOrtho(projection, 0.0f, ::getScreenHeightInline(), 0.0f, getScreenWidth(), -30000.0f, 30000.0f);
-        Frame::setOrthographic(projection);
+        MR::useOrthographic(projection);
     }
 
     // runtime/src/render/materials/vertex_color.hlsl: the colour over the screen, blended by its alpha.
@@ -106,7 +114,7 @@ namespace MR {
         MR::setupScreen2D();
         Mtx44 projection;
         NebulaMtxOrtho(projection, 0.0f, ::getScreenHeightInline(), 0.0f, MR::getScreenWidth(), -30000.0f, 30000.0f);
-        Frame::setOrthographic(projection);
+        MR::useOrthographic(projection);
     }
 
     void setupDrawForLayout() {
@@ -121,7 +129,7 @@ namespace MR {
         height *= 0.5f;
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, height, -height, -halfWidth, halfWidth, -1000.0f, 1000.0f);
-        Frame::setOrthographic(projMtx);
+        MR::useOrthographic(projMtx);
     }
 
     // The frame's depth cleared to far, with the view, matrix and pixel state the next draws start from.
@@ -130,7 +138,7 @@ namespace MR {
         const f32 height = NebulaFrameClock::cScreenLines;
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, 0.0f, height, 0.0f, width, 0.0f, 1.0f);
-        Frame::setOrthographic(projMtx);
+        MR::useOrthographic(projMtx);
         MR::setDefaultViewportAndScissor();
         Frame::clearFrame(0, NEBULA_CLEAR_DEPTH);
     }
@@ -141,7 +149,7 @@ namespace MR {
         const f32 height = NebulaFrameClock::cScreenLines;
         Mtx44 projection;
         NebulaMtxOrtho(projection, 0.0f, ::getScreenHeightInline(), 0.0f, getScreenWidth(), -1.0f, 1.0f);
-        Frame::setOrthographic(projection);
+        MR::useOrthographic(projection);
         Mtx matrix;
         NebulaMtxIdentity(matrix);
         SiteMaterial material;
@@ -161,7 +169,7 @@ namespace MR {
     SiteMaterial fillScreenSetup(const NebulaColor8& rColor, bool opaque) {
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, 0.0f, ::getScreenHeightInline(), 0.0f, MR::getScreenWidth(), -1.0f, 1.0f);
-        Frame::setOrthographic(projMtx);
+        MR::useOrthographic(projMtx);
         // runtime/src/render/materials/flat_color.hlsl in the colour, depth off, no culling; the blending and writes
         // the drawing state has (its callers set them).
         SiteMaterial material;
@@ -198,7 +206,7 @@ namespace MR {
     void fillSilhouetteColor() {
         Mtx44 projMtx;
         NebulaMtxOrtho(projMtx, 0.0f, MR::getScreenHeight(), 0.0f, MR::getScreenWidth(), -1.0f, 1.0f);
-        Frame::setOrthographic(projMtx);
+        MR::useOrthographic(projMtx);
         Mtx34f mtxImm;
         mtxImm.identity();
         // Half black where the volumes and marks left the stencil set, and the stencil cleared there.

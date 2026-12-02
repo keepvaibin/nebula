@@ -176,7 +176,9 @@ bool ScenarioSelectScene::isResetEnd() const {
 
 void ScenarioSelectScene::setupCameraMtx() const {
     NebulaMtxCopy(mCameraContext->getViewMtx(), ModelSys::mViewMtx);
-    Frame::setPerspective(mCameraContext->mProjection);
+    Frame::View view = Frame::view();
+    view.perspective(mCameraContext->mProjection, mCameraContext->getNearZ(), mCameraContext->getFarZ(), mCameraContext->getRenderFovy());
+    Frame::useView(view);
 }
 
 bool ScenarioSelectScene::trySetCurrentScenarioNo() const {

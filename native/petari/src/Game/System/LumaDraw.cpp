@@ -299,8 +299,10 @@ namespace luma {
                 if (!clipOpen()) {
                     return;
                 }
-                Frame::setScissor(rClip.left / sScreenW, rClip.top / sScreenH, (rClip.right - rClip.left) / sScreenW,
-                                  (rClip.bottom - rClip.top) / sScreenH);
+                Frame::View clipped = Frame::view();
+                clipped.scissor(rClip.left / sScreenW, rClip.top / sScreenH, (rClip.right - rClip.left) / sScreenW,
+                                (rClip.bottom - rClip.top) / sScreenH);
+                Frame::useView(clipped);
             }
 
             // The mod's primitives this frame, `more` with this call; false past the most (said once a frame).
@@ -1830,8 +1832,7 @@ namespace luma {
                 }
                 sCalling[j] = moving;
             }
-            f32 projection[7];
-            Frame::getProjectionv(projection);
+            const u32 before = Frame::viewId();
             const bool flat = is2D(point);
             LumaDrawScreen screen;
             screenNow(screen, point);
@@ -1876,7 +1877,7 @@ namespace luma {
             sModDraw = nullptr;
             sClipDepth = 0;
             sTransformDepth = 0;
-            Frame::setProjectionv(projection);
+            Frame::useViewId(before);
             if (flat) {
                 MR::setDefaultViewportAndScissor();
             }

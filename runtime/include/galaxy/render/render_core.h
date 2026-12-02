@@ -211,7 +211,7 @@ private:
     bool ambient_occlusion_ = false;
     // The view of a perspective scene draw for ambient occlusion: its projection with the upscaler's jitter, depth
     // range and viewport.
-    [[nodiscard]] SceneView scene_depth_view(const float terms[6], const ScaledViewport& viewport) const;
+    [[nodiscard]] SceneView scene_depth_view(const core::ViewProjection& projection, const ScaledViewport& viewport) const;
     // A list and what came with it, from its arrival until nothing can read it.
     struct ListEntry {
         core::ListData data;
@@ -391,7 +391,7 @@ private:
     std::vector<float> walk_rows_, walk_joints_, walk_lerped_;
     std::vector<float> walk_skin_;            // a weighted block's joint products (core::ComposeInput::skin)
     std::vector<std::uint8_t> walk_skin_made_;
-    std::vector<std::array<float, 6>> walk_view_terms_, walk_view_previous_;
+    std::vector<core::ViewProjection> walk_view_projections_, walk_view_previous_;
     std::vector<std::array<float, 16>> walk_view_planes_;  // item_culled's four side planes a view: normal, length
     std::vector<WalkView> walk_views_;
     std::vector<core::StaticSlot> walk_constants_;

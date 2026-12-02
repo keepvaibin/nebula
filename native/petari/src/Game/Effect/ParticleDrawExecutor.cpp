@@ -1,5 +1,6 @@
 #include "Game/Effect/ParticleDrawExecutor.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Util/DrawUtil.hpp"
 #include "Game/Effect/EffectSystem.hpp"
 #include "Game/NameObj/NameObjAdaptor.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -44,7 +45,7 @@ void ParticleDrawExecutor::draw2D() const {
 
     Mtx44 projection;
     NebulaMtxOrtho(projection, height, -height, -width, width, -1000.0f, 1000.0f);
-    Frame::setOrthographic(projection);
+    MR::useOrthographic(projection);
     NebulaMtxLightOrtho(drawInfo.mPrjMtx, height, -height, -width, width, 0.5f, 0.5f, 0.5f, 0.5f);
     mHost->mEmitterManager->draw(&drawInfo, 6);
     mHost->mEmitterManager->draw(&drawInfo, 7);

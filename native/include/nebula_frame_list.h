@@ -25,10 +25,14 @@ typedef struct NebulaFrameCamera {
     uint32_t role;
 } NebulaFrameCamera;
 
-/* How draws project and which part of the target they cover. Projection `terms`: the six of a perspective or orthographic
-   matrix. */
+/* How draws project and which part of the target they cover, one record. `projection`: the whole matrix in the host's
+   depth terms (clip z / w from 1 at the near plane to 0 at the far one); `near_z`, `far_z`, `fov_y`: a perspective view's
+   planes and vertical field of view in radians as the game built it, 0 for an orthographic one. */
 typedef struct NebulaFrameView {
-    float terms[6];
+    float projection[4][4];
+    float near_z;
+    float far_z;
+    float fov_y;
     float viewport[6]; /* left, top, width, height (NEBULA_FRAME_UNITS: all of the pass's target), near, far */
     float scissor[4];  /* left, top, width, height */
     uint8_t orthographic;

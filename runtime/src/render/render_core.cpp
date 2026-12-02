@@ -708,14 +708,11 @@ void RenderCore::wait_for_render_idle() {
 // A perspective draw in the temporal scene: the clip-space offset that moves
 // the image by the scene jitter in render pixels at this draw's viewport.
 // The first such draw also supplies the camera planes and field of view.
-SceneView RenderCore::scene_depth_view(const float terms[6], const ScaledViewport& viewport) const {
-    const auto projection = [terms](unsigned i) {
-        return terms[i];
-    };
-    // fill_vs_projection: D3D clip z = -(z E + F) (1 - 1e-7).
+SceneView RenderCore::scene_depth_view(const core::ViewProjection& projection, const ScaledViewport& viewport) const {
+    // walk_view: the clip z is the host's (1 at the near plane, 0 at the far one) times (1 - 1e-7).
     constexpr float kFarEps = 1.0f - 1e-7f;
     SceneView view{};
-    view.projection = {projection(0u), projection(1u), projection(2u), projection(3u)};
+    view.projection = {projection.matrix[0][0], projection.x_offset(), projection.matrix[1][1], projection.y_offset()};
     // The scene's depth is drawn with the temporal upscaler's jitter (clip x + jx w, so the
     // projection's x offset B becomes B - jx; y likewise). Passes rebuild every sample's position from that depth, so
     // the view carries the jitter too, or each sample would land up to half a pixel off its surface.
@@ -728,8 +725,8 @@ SceneView RenderCore::scene_depth_view(const float terms[6], const ScaledViewpor
             view.jitter = {scene_jitter_px_[0], scene_jitter_px_[1]};
         }
     }
-    view.z_scale = -projection(4u) * kFarEps;
-    view.z_offset = -projection(5u) * kFarEps;
+    view.z_scale = projection.matrix[2][2] * kFarEps;
+    view.z_offset = projection.matrix[2][3] * kFarEps;
     view.viewport = {viewport.x, viewport.y, viewport.width, viewport.height};
     view.min_depth = viewport.min_depth;
     view.max_depth = viewport.max_depth;
@@ -1884,7 +1881,7 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         emptied(entry->data.block_camera, kept.block_camera);
         emptied(entry->data.light_camera, kept.light_camera);
         emptied(entry->data.block_world_wanted, kept.block_world_wanted);
-        emptied(entry->data.view_terms, kept.view_terms);
+        emptied(entry->data.view_projections, kept.view_projections);
     } else {
         entry = std::make_unique<ListEntry>();
     }

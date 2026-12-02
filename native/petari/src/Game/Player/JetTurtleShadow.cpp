@@ -21,8 +21,6 @@ void JetTurtleShadow::drawType0() const {
 
     pModel->mDrawPasses = PlayerModel::Pass_Reflection;
 
-    Frame::setZScaleOffset(1.0f, 0.0f);
-
     pModel->directDraw();
 }
 

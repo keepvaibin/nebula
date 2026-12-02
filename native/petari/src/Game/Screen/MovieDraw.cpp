@@ -29,9 +29,9 @@ namespace MovieDraw {
         // The screen in its own pixels, the frame as it is.
         Mtx44 projection;
         NebulaMtxOrtho(projection, 0.0f, screenHeight, 0.0f, screenWidth, 0.0f, -1.0f);
-        Frame::setOrthographic(projection);
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::View view = Frame::View::whole();
+        view.orthographic(projection);
+        Frame::useView(view);
 
         const u16 chromaWidth = static_cast< u16 >(textureWidth >> 1);
         const u16 chromaHeight = static_cast< u16 >(textureHeight >> 1);

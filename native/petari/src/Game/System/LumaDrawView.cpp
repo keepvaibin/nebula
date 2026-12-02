@@ -265,26 +265,21 @@ namespace luma {
 
                 // One view into its target: the scene's model lists under its camera, everything put back after.
                 void drawView(View& rView, GameTexture* pTarget) {
-                    f32 sx, sy, sw, sh;
-                    f32 viewport[6];
-                    f32 projection[7];
-                    Frame::getScissor(&sx, &sy, &sw, &sh);
-                    Frame::getViewportv(viewport);
-                    Frame::getProjectionv(projection);
+                    const u32 before = Frame::viewId();
                     Mtx sceneView;
                     NebulaMtxCopy(ModelSys::mViewMtx, sceneView);
                     const u32 sceneRole = ModelSys::mViewRole;
                     Pos3f contextView;
                     contextView.set(MR::getCameraViewMtx());
 
-                    Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
                     Frame::targetBeginPixels(pTarget->image(), rView.width, rView.height, rView.clear);
-                    Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
                     Mtx44 perspective;
+                    const f32 nearZ = rView.nearZ > 0.0f ? rView.nearZ : MR::getRenderNearZ();
                     NebulaMtxPerspective(perspective, rView.fovY,
-                                         static_cast< f32 >(rView.width) / static_cast< f32 >(rView.height),
-                                         rView.nearZ > 0.0f ? rView.nearZ : MR::getRenderNearZ(), MR::getFarZ());
-                    Frame::setPerspective(perspective);
+                                         static_cast< f32 >(rView.width) / static_cast< f32 >(rView.height), nearZ, MR::getFarZ());
+                    Frame::View view = Frame::View::whole();
+                    view.perspective(perspective, nearZ, MR::getFarZ(), rView.fovY);
+                    Frame::useView(view);
                     NebulaMtxCopy(rView.view, ModelSys::mViewMtx);
                     ModelSys::mViewRole = NEBULA_CAMERA_OTHER;
                     ModelSys::mViewOverride = rView.view;
@@ -309,9 +304,7 @@ namespace luma {
                     // The view's picture is opaque: the game writes its own destination alpha in these lists (setPassAlpha,
                     // the silhouettes' and the bloom's masks), which is no picture's coverage, so it is read as one.
                     Frame::targetEnd(pTarget->image(), NEBULA_TARGET_RGB);
-                    Frame::setProjectionv(projection);
-                    Frame::setViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
-                    Frame::setScissor(sx, sy, sw, sh);
+                    Frame::useViewId(before);
                 }
 
                 // A view with no camera yet: its target cleared once to opaque black, the picture it shows until drawn.

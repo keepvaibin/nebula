@@ -87,7 +87,7 @@ void ImageEffectLocalUtil::setMode(EMode mode, const NebulaColor8& rEdge) {
 void ImageEffectLocalUtil::setupDrawTexture() {
     Mtx44 projectionMtx;
     NebulaMtxOrtho(projectionMtx, 0.0f, 1.0f, 0.0f, 1.0f, -10000.0f, 10000.0f);
-    Frame::setOrthographic(projectionMtx);
+    MR::useOrthographic(projectionMtx);
 
     MR::loadViewMtxFor2DModel();
 

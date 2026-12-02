@@ -628,8 +628,12 @@ namespace NebulaUi {
         if (x1 <= x0 || y1 <= y0) {
             return;
         }
-        Frame::setScissor(x0, y0, x1 - x0, y1 - y0);
+        Frame::View clipped = Frame::view();
+        clipped.scissor(x0, y0, x1 - x0, y1 - y0);
+        Frame::useView(clipped);
         pPane->Draw(rDrawInfo);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::View after = Frame::view();
+        after.scissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::useView(after);
     }
 };  // namespace NebulaUi

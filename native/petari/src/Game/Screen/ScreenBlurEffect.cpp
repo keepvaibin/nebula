@@ -70,7 +70,9 @@ void ScreenBlurEffect::drawBlur() const {
 
     Proj3f projectionMtx;
     projectionMtx.makePerspective(MR::getRenderFovy(), MR::getAspect(), MR::getRenderNearZ(), MR::getFarZ());
-    Frame::setPerspective(projectionMtx);
+    Frame::View view = Frame::view();
+    view.perspective(projectionMtx, MR::getRenderNearZ(), MR::getFarZ(), MR::getRenderFovy());
+    Frame::useView(view);
 
     const SiteMaterial material = blurMaterial(mFullTexture, mHalfTexture, static_cast< u8 >(static_cast< s32 >(getFadeLevel() * 220.0f * mIntensity)));
     TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);

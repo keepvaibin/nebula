@@ -94,19 +94,36 @@ namespace Frame {
     u32 addBlock(const NebulaFrameBlock& rBlock);
     u32 camera(const f32 (*pView)[4], u32 role);
 
-    // How draws project and where they land now.
-    u32 currentView();
-    void setPerspective(const f32 (*pMtx)[4]);
-    void setOrthographic(const f32 (*pMtx)[4]);
-    void setProjectionv(const f32* pValues);
-    void getProjectionv(f32* pValues);
-    void setViewport(f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ);
-    void getViewportv(f32* pValues);
-    void setZScaleOffset(f32 scale, f32 offset);
-    void setScissor(f32 left, f32 top, f32 width, f32 height);
-    void getScissor(f32* pLeft, f32* pTop, f32* pWidth, f32* pHeight);
-    // A projection and viewport as the renderer's values (six terms, six viewport values).
-    void hostView(const f32 (*pMtx)[4], f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ, f32* pOut);
+    // A view: how draws project and which part of the target they cover, one record (P-254). The projection is in the
+    // host's depth terms, clip z / w from 1 at the near plane to 0 at the far one (reversed depth): the game's builders
+    // (NebulaMtxPerspective, NebulaMtxOrtho, Proj3f) make the console's form, -1 at the near plane to 0 at the far one,
+    // which the CPU's own readers keep, and perspective and orthographic turn its depth row over once.
+    struct View {
+        f32 mProjection[4][4];
+        // A perspective view's planes and vertical field of view (radians) as the game built it; 0 when orthographic.
+        f32 mNear;
+        f32 mFar;
+        f32 mFovY;
+        f32 mViewport[6];  // left, top, width, height in parts of the pass's target; the depth range's near and far
+        f32 mScissor[4];   // left, top, width, height in parts of the pass's target
+        bool mOrthographic;
+
+        // All of the target, depths 0 to 1, under the orthographic projection of [-1, 1] across and down.
+        static View whole();
+        void perspective(const f32 (*pMtx)[4], f32 nearZ, f32 farZ, f32 fovYDegrees);
+        void orthographic(const f32 (*pMtx)[4]);
+        void viewport(f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ);
+        // The depth range scaled and moved (the console's z scale and offset): near * scale + offset, far likewise.
+        void depth(f32 scale, f32 offset);
+        void scissor(f32 left, f32 top, f32 width, f32 height);
+    };
+
+    // The view draws take from now on: a record (listed at the next draw), or one this list holds by its id.
+    void useView(const View& rView);
+    void useViewId(u32 id);
+    // The view draws take now, and its id in the list (listed when asked).
+    const View& view();
+    u32 viewId();
 
     // The lights draws take now.
     u32 currentLightSet(u32 block);
@@ -168,7 +185,7 @@ namespace Frame {
     void show();
 
     void sceneBegin(const f32 (*pView)[4]);  // rows of the camera, then the player's up and 1, or zeros
-    void opaqueEnd(const f32 (*pView)[4]);
+    void opaqueEnd();  // the scene's camera (sceneBegin's) under the view draws take now
     void sceneEnd();
     void scene2D(bool begin);
     void mirror(bool begin);

@@ -8,6 +8,9 @@ class ActorCameraInfo;
 class CameraTargetArg;
 class NameObj;
 class TableIter;
+namespace Frame {
+    struct View;
+}
 
 namespace MR {
     bool calcScreenPosition(LUMA_OUT Vec2f*, const Vec3f&);
@@ -20,6 +23,8 @@ namespace MR {
 
     f32 calcCameraDistanceZ(const Vec3f&);
     void loadProjectionMtx();
+    // The view draws take now under the camera's projection.
+    Frame::View cameraView();
     // The scene's opaque surfaces are drawn: tells the renderer, with the camera's projection and the screen.
     void sceneOpaqueEnd();
     void loadViewMtx();

@@ -89,8 +89,12 @@ void FallOutFieldDraw::draw() const {
     // What the field fills, by the volumes' stencil (arg 0: inside them, else outside), marked in the depth with the
     // nearest value there is, which nothing in the map reaches. The fill below writes the depth again.
     const u8 filled = mFillInsideVolume ? NEBULA_STENCIL_IF_SET : NEBULA_STENCIL_IF_ZERO;
-    Frame::setZScaleOffset(0.0f, 0.0f);
+    const u32 screen = Frame::viewId();
+    Frame::View marked = Frame::view();
+    marked.depth(0.0f, 0.0f);
+    Frame::useView(marked);
     ImageEffectLocalUtil::drawQuad(flatMaterial(::sFillColor, false, filled));
+    Frame::useViewId(screen);
 
     // The mark as a half-size mask (arg 0: a pixel with any mark under it, else one with all marked), halved again and
     // blurred, each into its own texture, for the glow along the edge.
@@ -117,9 +121,12 @@ void FallOutFieldDraw::draw() const {
     ImageEffectLocalUtil::setMode(ImageEffectLocalUtil::Mode_Edge, ::sEdgeColor);
     ImageEffectLocalUtil::drawTexture(mEdgeBlurred, 255, ImageEffectLocalUtil::TexDrawType_2);
 
-    Frame::setZScaleOffset(0.0f, 1.0f);
+    const u32 glow = Frame::viewId();
+    Frame::View behind = Frame::view();
+    behind.depth(0.0f, 1.0f);
+    Frame::useView(behind);
     ImageEffectLocalUtil::drawQuad(flatMaterial(::sFillColor, true, filled));
-    Frame::setZScaleOffset(1.0f, 0.0f);
+    Frame::useViewId(glow);
 
     MR::clearStencil();
     MR::loadViewMtx();

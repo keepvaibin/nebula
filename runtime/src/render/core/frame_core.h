@@ -168,6 +168,20 @@ static_assert(offsetof(ViewRows, sky_up) == 128 && offsetof(ViewRows, view_flags
               offsetof(ViewRows, scale) == 144 && offsetof(ViewRows, map_bias) == 160 && sizeof(ViewRows) == 176);
 
 // Everything one list needs that lasts as long as the list.
+// A view's projection at a walk's time (P-254): the list's whole matrix in the host's depth terms (clip z / w 1 at the near
+// plane, 0 at the far one) and a perspective camera's planes and vertical field of view as the game built them.
+struct ViewProjection {
+    float matrix[4][4]{};
+    float near_z = 0.0f;
+    float far_z = 0.0f;
+    float fov_y = 0.0f;
+    bool orthographic = false;
+
+    // The x and y offsets: a perspective view's from z, an orthographic one's constant.
+    [[nodiscard]] float x_offset() const { return orthographic ? matrix[0][3] : matrix[0][2]; }
+    [[nodiscard]] float y_offset() const { return orthographic ? matrix[1][3] : matrix[1][2]; }
+};
+
 struct ListData {
     NebulaFrameList* list = nullptr;
     std::uint64_t fence = 0u;
@@ -204,9 +218,9 @@ struct ListData {
     std::vector<std::uint32_t> light_camera;
     std::vector<std::uint8_t> block_world_wanted;
 
-    // The last walk's: where the rows and vertices were, and the view terms.
+    // The last walk's: where the rows and vertices were, and the views' projections.
     std::vector<std::uint32_t> block_rows;
-    std::vector<std::array<float, 6>> view_terms;
+    std::vector<ViewProjection> view_projections;
     gpu::Address ring_address = 0u;
     std::uint64_t rows_walk = 0u;
 };

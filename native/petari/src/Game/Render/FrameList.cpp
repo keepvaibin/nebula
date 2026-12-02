@@ -244,6 +244,7 @@ namespace {
         Grown< NebulaFramePass > mPasses;
         Grown< NebulaFrameItem > mItems;
         Grown< NebulaFrameView > mViews;
+        Grown< Frame::View > mViewRecords;  // the game's record of each of mViews
         Grown< NebulaFrameCamera > mCameras;
         Grown< NebulaFrameBlock > mBlocks;
         Grown< NebulaFrameLightSet > mLightSets;
@@ -275,16 +276,9 @@ namespace {
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
     RenderPath::Setting sPaths;
 
-    // How draws project now.
-    bool sPerspective = false;
-    f32 sTerms[6] = {1.0f, 0.0f, 1.0f, 0.0f, -1.0f, -2.0f};
-    bool sViewportSet = false;
-    f32 sViewport[6] = {};
-    f32 sDepthScale = 1.0f;
-    f32 sDepthOffset = 0.0f;
-    bool sScissorSet = false;
-    f32 sScissor[4] = {};
-    bool sViewDirty = true;
+    // The view draws take now (P-254): its record (initDefaults sets the first), and its id once the list holds it.
+    Frame::View sView;
+    bool sViewListed = false;
     u32 sViewIndex;
 
     // The lights now: as many as the game has set (the highest number set, plus one), and the words saying which follow the
@@ -319,6 +313,7 @@ namespace {
         pStore->mPasses.mCount = 0;
         pStore->mItems.mCount = 0;
         pStore->mViews.mCount = 0;
+        pStore->mViewRecords.mCount = 0;
         pStore->mCameras.mCount = 0;
         pStore->mBlocks.mCount = 0;
         pStore->mLightSets.mCount = 0;
@@ -363,7 +358,7 @@ namespace {
         resetStore(pFree);
         sCurrent = pFree;
         sOpenDraw = -1;
-        sViewDirty = true;
+        sViewListed = false;
         sLightsDirty = true;
         sLightSet = NEBULA_NONE32;
         sSceneCamera = NEBULA_NONE32;
@@ -385,24 +380,12 @@ namespace {
         return rPass;
     }
 
-    void hostViewport(const f32* pViewport, f32* pOut) {
-        const f32 viewport[6] = {pViewport[0] * NEBULA_FRAME_UNITS,    pViewport[1] * NEBULA_FRAME_UNITS,
-                                 pViewport[2] * NEBULA_FRAME_UNITS,    pViewport[3] * NEBULA_FRAME_UNITS,
-                                 pViewport[4] * sDepthScale + sDepthOffset, pViewport[5] * sDepthScale + sDepthOffset};
-        for (u32 i = 0; i < 6; i++) {
-            pOut[i] = viewport[i];
+    // A projection of the game's builders in the host's depth terms: the depth row turned over (P-254).
+    void hostProjection(const f32 (*pMtx)[4], f32 (*pOut)[4]) {
+        memcpy(pOut, pMtx, sizeof(f32) * 16);
+        for (u32 i = 0; i < 4; i++) {
+            pOut[2][i] = -pMtx[2][i];
         }
-    }
-
-    void setProjection(const f32 (*pMtx)[4], bool perspective) {
-        sPerspective = perspective;
-        sTerms[0] = pMtx[0][0];
-        sTerms[2] = pMtx[1][1];
-        sTerms[4] = pMtx[2][2];
-        sTerms[5] = pMtx[2][3];
-        sTerms[1] = perspective ? pMtx[0][2] : pMtx[0][3];
-        sTerms[3] = perspective ? pMtx[1][2] : pMtx[1][3];
-        sViewDirty = true;
     }
 
     // Site pipelines by what names them; the renderer's table is the real one, this saves building a description.
@@ -444,10 +427,7 @@ namespace {
 
 namespace Frame {
     void initDefaults() {
-        static const f32 cDefaultProjection[7] = {1.0f, 0.0f, 1.0f, 0.0f, -1.0f, -2.0f, 0.0f};
-        setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        setProjectionv(cDefaultProjection);
-        setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        useView(View::whole());
     }
 
     u32 number() {
@@ -665,100 +645,93 @@ namespace Frame {
         return static_cast< u32 >(pStore->mCameras.mCount - 1);
     }
 
-    u32 currentView() {
+    View View::whole() {
+        View view;
+        memset(&view, 0, sizeof(view));
+        const f32 projection[4][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f, -2.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+        view.orthographic(projection);
+        view.viewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
+        view.scissor(0.0f, 0.0f, 1.0f, 1.0f);
+        return view;
+    }
+
+    void View::perspective(const f32 (*pMtx)[4], f32 nearZ, f32 farZ, f32 fovYDegrees) {
+        hostProjection(pMtx, mProjection);
+        mNear = nearZ;
+        mFar = farZ;
+        mFovY = fovYDegrees * (3.14159265f / 180.0f);
+        mOrthographic = false;
+    }
+
+    void View::orthographic(const f32 (*pMtx)[4]) {
+        hostProjection(pMtx, mProjection);
+        mNear = 0.0f;
+        mFar = 0.0f;
+        mFovY = 0.0f;
+        mOrthographic = true;
+    }
+
+    void View::viewport(f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ) {
+        mViewport[0] = left;
+        mViewport[1] = top;
+        mViewport[2] = width;
+        mViewport[3] = height;
+        mViewport[4] = nearZ;
+        mViewport[5] = farZ;
+    }
+
+    void View::depth(f32 scale, f32 offset) {
+        mViewport[4] = mViewport[4] * scale + offset;
+        mViewport[5] = mViewport[5] * scale + offset;
+    }
+
+    void View::scissor(f32 left, f32 top, f32 width, f32 height) {
+        mScissor[0] = left;
+        mScissor[1] = top;
+        mScissor[2] = width;
+        mScissor[3] = height;
+    }
+
+    void useView(const View& rView) {
+        sView = rView;
+        sViewListed = false;
+    }
+
+    void useViewId(u32 id) {
         Store* pStore = store();
-        if (sViewDirty) {
+        if (id >= pStore->mViewRecords.mCount) {
+            NEBULA_PANIC("Frame: a view id this list does not hold");
+        }
+        sView = pStore->mViewRecords.mData[id];
+        sViewIndex = id;
+        sViewListed = true;
+    }
+
+    const View& view() {
+        return sView;
+    }
+
+    u32 viewId() {
+        Store* pStore = store();
+        if (!sViewListed) {
             NebulaFrameView& rView = pStore->mViews.add();
             memset(&rView, 0, sizeof(rView));
-            memcpy(rView.terms, sTerms, sizeof(sTerms));
-            hostViewport(sViewport, rView.viewport);
+            memcpy(rView.projection, sView.mProjection, sizeof(rView.projection));
+            rView.near_z = sView.mNear;
+            rView.far_z = sView.mFar;
+            rView.fov_y = sView.mFovY;
             for (u32 i = 0; i < 4; i++) {
-                rView.scissor[i] = sScissor[i] * NEBULA_FRAME_UNITS;
+                rView.viewport[i] = sView.mViewport[i] * NEBULA_FRAME_UNITS;
+                rView.scissor[i] = sView.mScissor[i] * NEBULA_FRAME_UNITS;
             }
-            rView.orthographic = sPerspective ? 0 : 1;
+            rView.viewport[4] = sView.mViewport[4];
+            rView.viewport[5] = sView.mViewport[5];
+            rView.orthographic = sView.mOrthographic ? 1 : 0;
+            pStore->mViewRecords.add() = sView;
             sViewIndex = static_cast< u32 >(pStore->mViews.mCount - 1);
-            sViewDirty = false;
+            sViewListed = true;
         }
         return sViewIndex;
-    }
-
-    void setPerspective(const f32 (*pMtx)[4]) {
-        setProjection(pMtx, true);
-    }
-
-    void setOrthographic(const f32 (*pMtx)[4]) {
-        setProjection(pMtx, false);
-    }
-
-    void setProjectionv(const f32* pValues) {
-        sPerspective = pValues[0] == 0.0f;
-        for (u32 i = 0; i < 6; i++) {
-            sTerms[i] = pValues[1 + i];
-        }
-        sViewDirty = true;
-    }
-
-    void getProjectionv(f32* pValues) {
-        pValues[0] = sPerspective ? 0.0f : 1.0f;
-        for (u32 i = 0; i < 6; i++) {
-            pValues[1 + i] = sTerms[i];
-        }
-    }
-
-    void setViewport(f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ) {
-        sViewport[0] = left;
-        sViewport[1] = top;
-        sViewport[2] = width;
-        sViewport[3] = height;
-        sViewport[4] = nearZ;
-        sViewport[5] = farZ;
-        sViewportSet = true;
-        sViewDirty = true;
-    }
-
-    void getViewportv(f32* pValues) {
-        if (!sViewportSet) {
-            NEBULA_PANIC("Frame: the viewport read before the game set one");
-        }
-        for (u32 i = 0; i < 6; i++) {
-            pValues[i] = sViewport[i];
-        }
-    }
-
-    void setZScaleOffset(f32 scale, f32 offset) {
-        sDepthScale = scale;
-        sDepthOffset = offset;
-        sViewDirty = true;
-    }
-
-    void setScissor(f32 left, f32 top, f32 width, f32 height) {
-        sScissor[0] = left;
-        sScissor[1] = top;
-        sScissor[2] = width;
-        sScissor[3] = height;
-        sScissorSet = true;
-        sViewDirty = true;
-    }
-
-    void getScissor(f32* pLeft, f32* pTop, f32* pWidth, f32* pHeight) {
-        if (!sScissorSet) {
-            NEBULA_PANIC("Frame: the scissor read before the game set one");
-        }
-        *pLeft = sScissor[0];
-        *pTop = sScissor[1];
-        *pWidth = sScissor[2];
-        *pHeight = sScissor[3];
-    }
-
-    void hostView(const f32 (*pMtx)[4], f32 left, f32 top, f32 width, f32 height, f32 nearZ, f32 farZ, f32* pOut) {
-        pOut[0] = pMtx[0][0];
-        pOut[1] = pMtx[0][2];
-        pOut[2] = pMtx[1][1];
-        pOut[3] = pMtx[1][2];
-        pOut[4] = pMtx[2][2];
-        pOut[5] = pMtx[2][3];
-        const f32 viewport[6] = {left, top, width, height, nearZ, farZ};
-        hostViewport(viewport, pOut + 6);
     }
 
     static void growLights(u32 count) {
@@ -1162,7 +1135,7 @@ namespace Frame {
         rPass.scene_view = NEBULA_NONE32;
         if (pView != nullptr) {
             sSceneCamera = camera(pView, NEBULA_CAMERA_SCENE);
-            sSceneView = currentView();
+            sSceneView = viewId();
             rPass.scene_camera = sSceneCamera;
             rPass.scene_view = sSceneView;
             if (pView[3][3] != 0.0f) {
@@ -1182,15 +1155,10 @@ namespace Frame {
         }
     }
 
-    void opaqueEnd(const f32 (*pView)[4]) {
+    void opaqueEnd() {
         NebulaFramePass& rPass = addPass(NEBULA_PASS_OPAQUE_END);
-        if (pView != nullptr) {
-            rPass.scene_camera = camera(pView, NEBULA_CAMERA_SCENE);
-            rPass.scene_view = currentView();
-        } else {
-            rPass.scene_camera = sSceneCamera;
-            rPass.scene_view = sSceneView;
-        }
+        rPass.scene_camera = sSceneCamera;
+        rPass.scene_view = viewId();
     }
 
     void sceneEnd() {

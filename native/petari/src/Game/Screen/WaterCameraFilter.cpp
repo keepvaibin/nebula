@@ -1,7 +1,6 @@
 #include "Game/Screen/WaterCameraFilter.hpp"
 #include "Game/Render/FrameList.hpp"
-#include "Game/Render/FrameList.hpp"
-#include "Game/Render/FrameList.hpp"
+#include "Game/Util/DrawUtil.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/LiveActor/Nerve.hpp"
@@ -157,7 +156,7 @@ SiteMaterial WaterCameraFilter::loadMaterial() const {
     Mtx44 projection;
     s32 height = MR::getScreenHeight();
     NebulaMtxOrtho(projection, 0.0f, height, 0.0f, MR::getScreenWidth(), -10000.0f, 10000.0f);
-    Frame::setOrthographic(projection);
+    MR::useOrthographic(projection);
     Vec2f screenPos;
     screenPos.x = 0.0f;
     screenPos.y = 0.0f;

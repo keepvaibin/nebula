@@ -196,7 +196,7 @@ void GalaxyMapController::recordCapture() const {
     f32 halfWidth = NebulaFrameClock::cLayoutWidth * 0.5f;
     NebulaMtxOrtho(projectionMtx, halfHeight, -halfHeight, -halfWidth, halfWidth, -1000.0f, 1000.0f);
     Frame::targetBegin(mCaptureTexture->image(), mCaptureTexture->shareAcross(), mCaptureTexture->shareDown(), 0);
-    Frame::setOrthographic(projectionMtx);
+    MR::useOrthographic(projectionMtx);
     MR::drawLayoutWithDrawInfoWithoutProjectionSetup(mMapBackground, mCaptureDrawInfo);
     mMap->drawForCapture(mCaptureDrawInfo);
     Frame::targetEnd(mCaptureTexture->image(), NEBULA_TARGET_RGB);

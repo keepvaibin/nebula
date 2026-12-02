@@ -99,7 +99,7 @@ void DepthOfFieldBlur::draw() const {
 void DepthOfFieldBlur::drawZAlphaTex() const {
     Mtx44 projectionMtx;
     NebulaMtxOrtho(projectionMtx, 0.0f, 2.0f, 0.0f, 128.0f, -::sViewDistance, ::sViewDistance);
-    Frame::setOrthographic(projectionMtx);
+    MR::useOrthographic(projectionMtx);
     MR::loadViewMtxFor2DModel();
 
     const SiteMaterial material = zAlphaMaterial();

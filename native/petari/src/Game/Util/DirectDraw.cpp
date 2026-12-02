@@ -352,27 +352,27 @@ namespace TDDraw {
         height = MR::getScreenHeight() / 2;
         Mtx44 projection;
         NebulaMtxOrtho(projection, height, -height, -width, width, nearZ, -farZ);
-        Frame::setOrthographic(projection);
+        MR::useOrthographic(projection);
         MR::setDefaultViewportAndScissor();
     }
 
     void project2D(Vec3f* pDest, const Vec3f& rPosition) {
-        // The point in the camera's view, its perspective projection, then the viewport (left, top, width, height,
-        // near, far).
-        f32 viewport[6];
-        Frame::getViewportv(viewport);
-        const Proj3f& rProjection = MR::getCameraProjectionMtx();
+        // The point in the camera's view, the camera's projection in the host's depth terms (1 at the near plane, 0 at
+        // the far one), then the viewport of the view draws take now (left, top, width, height, near, far).
+        const Frame::View camera = MR::cameraView();
+        const f32* viewport = camera.mViewport;
+        const f32 (*rProjection)[4] = camera.mProjection;
         const Pos3f& rView = MR::getCameraViewMtx();
         const f32 eyeX = rView.mMtx[0][0] * rPosition.x + rView.mMtx[0][1] * rPosition.y + rView.mMtx[0][2] * rPosition.z + rView.mMtx[0][3];
         const f32 eyeY = rView.mMtx[1][0] * rPosition.x + rView.mMtx[1][1] * rPosition.y + rView.mMtx[1][2] * rPosition.z + rView.mMtx[1][3];
         const f32 eyeZ = rView.mMtx[2][0] * rPosition.x + rView.mMtx[2][1] * rPosition.y + rView.mMtx[2][2] * rPosition.z + rView.mMtx[2][3];
-        const f32 clipX = eyeX * rProjection.mMtx[0][0] + eyeZ * rProjection.mMtx[0][2];
-        const f32 clipY = eyeY * rProjection.mMtx[1][1] + eyeZ * rProjection.mMtx[1][2];
-        const f32 clipZ = eyeZ * rProjection.mMtx[2][2] + rProjection.mMtx[2][3];
+        const f32 clipX = eyeX * rProjection[0][0] + eyeZ * rProjection[0][2];
+        const f32 clipY = eyeY * rProjection[1][1] + eyeZ * rProjection[1][2];
+        const f32 clipZ = eyeZ * rProjection[2][2] + rProjection[2][3];
         const f32 invW = 1.0f / -eyeZ;
         pDest->x = (clipX * viewport[2] / 2 * invW + viewport[0] + viewport[2] / 2) * MR::getScreenWidth();
         pDest->y = (-clipY * viewport[3] / 2 * invW + viewport[1] + viewport[3] / 2) * MR::getScreenHeight();
-        pDest->z = clipZ * (viewport[5] - viewport[4]) * invW + viewport[5];
+        pDest->z = viewport[5] - clipZ * (viewport[5] - viewport[4]) * invW;
     }
 
     void project2D(Vec2f* pDest, const Vec3f& rPosition) {

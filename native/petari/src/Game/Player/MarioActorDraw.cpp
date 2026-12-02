@@ -880,10 +880,15 @@ void MarioActor::drawReflectModel() const {
     model->mDrawPasses = 0;
 
     if (mShadowMode == 2) {
-        Frame::setZScaleOffset(1.0f, 0.00001f);
+        // The depth a hair farther, so the pass after it draws over its own depth.
+        const u32 plain = Frame::viewId();
+        Frame::View farther = Frame::view();
+        farther.depth(1.0f, 0.00001f);
+        Frame::useView(farther);
         model->mDrawPasses |= PlayerModel::Pass_DepthOnly;
         model->setDrawView(3);
         model->directDraw();
+        Frame::useViewId(plain);
         model->mDrawPasses &= ~PlayerModel::Pass_DepthOnly;
         model->mDrawPasses |= PlayerModel::Pass_AddTexture;
         model->setDynamicList(&mAlphaTint);
@@ -895,7 +900,6 @@ void MarioActor::drawReflectModel() const {
         model->mDrawPasses |= PlayerModel::Pass_Reflection;
     }
 
-    Frame::setZScaleOffset(1.0f, 0.0f);
     model->setDrawView(3);
     model->directDraw();
     model->mDrawPasses = 0;

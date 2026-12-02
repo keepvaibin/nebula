@@ -13,9 +13,9 @@ namespace {
         const f32 frameHeight = NebulaFrameClock::cScreenLines;
         Mtx44 proj;
         NebulaMtxOrtho(proj, 0.0f, frameHeight, 0.0f, frameWidth, 0.0f, 1.0f);
-        Frame::setOrthographic(proj);
-        Frame::setViewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
-        Frame::setScissor(0.0f, 0.0f, 1.0f, 1.0f);
+        Frame::View view = Frame::View::whole();
+        view.orthographic(proj);
+        Frame::useView(view);
         Frame::clearFrame(0,
                                     NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH);
     }

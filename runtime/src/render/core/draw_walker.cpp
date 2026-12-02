@@ -501,37 +501,50 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         walk_index_cpu_ = reinterpret_cast<std::uint32_t*>(indices.cpu);
     }
 
-    // Views: their terms at t, and where the projection was on the frame before.
-    walk_view_terms_.resize(list.view_count);
+    // Views: their projections at t (each value of the record between the two frames'), and where the projection was on
+    // the frame before.
+    walk_view_projections_.resize(list.view_count);
     walk_view_previous_.resize(list.view_count);
+    const auto lerp = [&time](float& at, float from, float to) {
+        if (std::isfinite(from) && std::isfinite(to)) {
+            at = from + (to - from) * time.t;
+        }
+    };
     for (std::uint32_t v = 0; v < list.view_count; ++v) {
         const NebulaFrameView& view = list.views[v];
-        std::array<float, 6>& terms = walk_view_terms_[v];
-        std::copy_n(view.terms, 6u, terms.begin());
+        core::ViewProjection& at = walk_view_projections_[v];
+        std::memcpy(at.matrix, view.projection, sizeof(at.matrix));
+        at.near_z = view.near_z;
+        at.far_z = view.far_z;
+        at.fov_y = view.fov_y;
+        at.orthographic = view.orthographic != 0u;
         const std::uint32_t pair = now.view_before.empty() ? NEBULA_NONE32 : now.view_before[v];
         const NebulaFrameView* other = pair != NEBULA_NONE32 ? &before->list->views[pair] : nullptr;
         if (between && other != nullptr && other->orthographic == view.orthographic && !now.cut) {
-            for (unsigned i = 0; i < 6u; ++i) {
-                if (std::isfinite(other->terms[i]) && std::isfinite(view.terms[i])) {
-                    terms[i] = other->terms[i] + (view.terms[i] - other->terms[i]) * time.t;
+            for (unsigned r = 0; r < 4u; ++r) {
+                for (unsigned c = 0; c < 4u; ++c) {
+                    lerp(at.matrix[r][c], other->projection[r][c], view.projection[r][c]);
                 }
             }
+            lerp(at.near_z, other->near_z, view.near_z);
+            lerp(at.far_z, other->far_z, view.far_z);
+            lerp(at.fov_y, other->fov_y, view.fov_y);
         }
-        std::array<float, 6>& previous = walk_view_previous_[v];
-        previous = terms;
+        core::ViewProjection& previous = walk_view_previous_[v];
+        previous = at;
         if (same_list) {
-            previous = now.view_terms[v];
+            previous = now.view_projections[v];
         } else if (from_before && other != nullptr && other->orthographic == view.orthographic) {
-            previous = before->view_terms[pair];
+            previous = before->view_projections[pair];
         }
     }
-    now.view_terms = walk_view_terms_;
+    now.view_projections = walk_view_projections_;
     // Each view's four side planes in eye space, from x and y against w = -z, with the jitter's room: normal and length.
     walk_view_planes_.resize(list.view_count);
     for (std::uint32_t v = 0; v < list.view_count; ++v) {
-        const std::array<float, 6>& terms = walk_view_terms_[v];
-        const float x_slack = std::fabs(terms[0]) * 0.01f + 0.01f, y_slack = std::fabs(terms[2]) * 0.01f + 0.01f;
-        const float a = terms[0], b = terms[1], c = terms[2], d = terms[3];
+        const core::ViewProjection& projection = walk_view_projections_[v];
+        const float a = projection.matrix[0][0], b = projection.x_offset(), c = projection.matrix[1][1], d = projection.y_offset();
+        const float x_slack = std::fabs(a) * 0.01f + 0.01f, y_slack = std::fabs(c) * 0.01f + 0.01f;
         const float sides[4][3] = {{a, 0.0f, b - 1.0f - x_slack}, {-a, 0.0f, -b - 1.0f - x_slack},
                                    {0.0f, c, d - 1.0f - y_slack}, {0.0f, -c, -d - 1.0f - y_slack}};
         std::array<float, 16>& planes = walk_view_planes_[v];
@@ -576,25 +589,12 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
 
     const UploadRing::Allocation out = renderer_.constant_ring().allocate(sizeof(core::ViewRows), 256u);
     core::ViewRows rows{};
-    const std::array<float, 6>& terms = walk_view_terms_[index];
-    const float a = terms[0], b = terms[1], c = terms[2], d = terms[3], e = terms[4], f = terms[5];
+    // The record's projection, its depth a hair inside the far plane (fill_vs_projection: nothing at the far plane is
+    // clipped by it).
     constexpr float kFarEps = 1.0f - 1e-7f;
-    if (view.orthographic != 0u) {
-        rows.projection[0][0] = a;
-        rows.projection[0][3] = b;
-        rows.projection[1][1] = c;
-        rows.projection[1][3] = d;
-        rows.projection[2][2] = -e * kFarEps;
-        rows.projection[2][3] = -f * kFarEps;
-        rows.projection[3][3] = 1.0f;
-    } else {
-        rows.projection[0][0] = a;
-        rows.projection[0][2] = b;
-        rows.projection[1][1] = c;
-        rows.projection[1][2] = d;
-        rows.projection[2][2] = -e * kFarEps;
-        rows.projection[2][3] = -f * kFarEps;
-        rows.projection[3][2] = -1.0f;
+    std::memcpy(rows.projection, walk_view_projections_[index].matrix, sizeof(rows.projection));
+    for (unsigned col = 0; col < 4u; ++col) {
+        rows.projection[2][col] *= kFarEps;
     }
     const float width = std::fabs(view.viewport[2]) * map.sx;
     const float height = std::fabs(view.viewport[3]) * map.sy;
@@ -607,13 +607,15 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
             rows.projection[1][col] += jitter_y * rows.projection[3][col];
         }
     }
-    const std::array<float, 6>& previous = walk_view_previous_[index];
-    rows.previous[0][0] = previous[0];
-    rows.previous[0][1] = previous[1];
-    rows.previous[0][2] = previous[2];
-    rows.previous[0][3] = previous[3];
-    rows.previous[1][0] = previous[4];
-    rows.previous[1][1] = previous[5];
+    // The frame before's projection as the motion rows take it: x scale and offset, y's, and the depth row's two terms
+    // in the console's sign (the shaders' previous_projection).
+    const core::ViewProjection& previous = walk_view_previous_[index];
+    rows.previous[0][0] = previous.matrix[0][0];
+    rows.previous[0][1] = previous.x_offset();
+    rows.previous[0][2] = previous.matrix[1][1];
+    rows.previous[0][3] = previous.y_offset();
+    rows.previous[1][0] = -previous.matrix[2][2];
+    rows.previous[1][1] = -previous.matrix[2][3];
     rows.previous[1][2] = view.orthographic != 0u ? 1.0f : 0.0f;
     rows.motion[0] = jitter_x;
     rows.motion[1] = jitter_y;
@@ -1522,9 +1524,9 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
         renderer_.reset_temporal_history();
     }
     if (pass.scene_view != NEBULA_NONE32) {
-        const std::array<float, 6>& terms = walk_view_terms_[pass.scene_view];
-        if (list.views[pass.scene_view].orthographic == 0u) {
-            renderer_.set_scene_camera(terms[5] / (terms[4] - 1.0f), terms[5] / terms[4], 2.0f * std::atan(1.0f / std::fabs(terms[2])));
+        const core::ViewProjection& projection = walk_view_projections_[pass.scene_view];
+        if (!projection.orthographic) {
+            renderer_.set_scene_camera(projection.near_z, projection.far_z, projection.fov_y);
         }
     }
     bool switched = false;
@@ -1544,7 +1546,7 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
         const NebulaFrameView& view = list.views[pass.scene_view];
         const ScaledViewport viewport = viewport_pixels(view.viewport, renderer_.frame_map());
         if (viewport.valid()) {
-            post_scene_view_ = scene_depth_view(walk_view_terms_[pass.scene_view].data(), viewport);
+            post_scene_view_ = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
             std::memcpy(post_scene_camera_.data(), walk_cameras_[pass.scene_camera].data(), sizeof(post_scene_camera_));
             post_scene_ortho_ = view.orthographic != 0u;
             post_scene_target_[0] = static_cast<float>(renderer_.frame_map().width);
@@ -1563,7 +1565,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
         const NebulaFrameView& view = list.views[pass.scene_view];
         const ScaledViewport viewport = viewport_pixels(view.viewport, renderer_.frame_map());
         if (viewport.valid()) {
-            post_scene_view_ = scene_depth_view(walk_view_terms_[pass.scene_view].data(), viewport);
+            post_scene_view_ = scene_depth_view(walk_view_projections_[pass.scene_view], viewport);
             std::memcpy(post_scene_camera_.data(), walk_cameras_[pass.scene_camera].data(), sizeof(post_scene_camera_));
             post_scene_ortho_ = view.orthographic != 0u;
             post_scene_target_[0] = static_cast<float>(renderer_.frame_map().width);
@@ -1571,8 +1573,8 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
             post_scene_known_ = true;
         }
         if (view.orthographic == 0u) {
-            const std::array<float, 6>& terms = walk_view_terms_[pass.scene_view];
-            renderer_.set_scene_camera(terms[5] / (terms[4] - 1.0f), terms[5] / terms[4], 2.0f * std::atan(1.0f / std::fabs(terms[2])));
+            const core::ViewProjection& projection = walk_view_projections_[pass.scene_view];
+            renderer_.set_scene_camera(projection.near_z, projection.far_z, projection.fov_y);
         }
     }
     if (!ambient_occlusion_ || !scene_phase_ || pass.scene_view == NEBULA_NONE32) {
@@ -1583,7 +1585,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
     if (!viewport.valid()) {
         return;
     }
-    renderer_.set_scene_ao_view(scene_depth_view(walk_view_terms_[pass.scene_view].data(), viewport));
+    renderer_.set_scene_ao_view(scene_depth_view(walk_view_projections_[pass.scene_view], viewport));
     ao_objects_.finish();
     collect_ao_objects_ = false;
     renderer_.set_scene_ao_objects(ao_objects_.list());
@@ -1923,9 +1925,9 @@ void RenderCore::walk_post(const NebulaFrameList& list, const NebulaFramePass& p
     // Distance along the view axis from the depth target's value D (scene_depth_view: the host's clip z is
     // z z_scale + z_offset, w = -z; reversed, the far plane at 0). With distance = -z,
     // ndc = (D - min) / (max - min) = z_offset / distance - z_scale, so
-    // distance = z_offset (max - min) / (D - min + z_scale (max - min)). GX's perspective has E = -n / (f - n) and
-    // F = -f n / (f - n), so z_scale = -E k and z_offset = -F k are both positive: the numerator is positive and so is
-    // the denominator for every depth the scene drew (D 0, the far plane, gives z_offset / z_scale = f).
+    // distance = z_offset (max - min) / (D - min + z_scale (max - min)). A perspective record's depth row is
+    // n / (f - n) and f n / (f - n), times k, both positive: the numerator is positive and so is the denominator for
+    // every depth the scene drew (D 0, the far plane, gives z_offset / z_scale = f).
     bool depth = false;
     constants.depth_terms[3] = 3.0e38f;
     if (post_scene_known_ && !post_scene_ortho_ && (program->reads & kModPostReadsDepth) != 0u) {
@@ -1934,7 +1936,7 @@ void RenderCore::walk_post(const NebulaFrameList& list, const NebulaFramePass& p
         constants.depth_terms[0] = v.z_offset * range;
         constants.depth_terms[1] = 1.0f;
         constants.depth_terms[2] = v.z_scale * range - v.min_depth;
-        // The far plane: F / E (ndc 0); an infinite one (E 0) the largest number.
+        // The far plane: z_offset / z_scale (ndc 0); an infinite one (z_scale 0) the largest number.
         constants.depth_terms[3] = v.z_scale != 0.0f ? std::min(v.z_offset / v.z_scale, 3.0e38f) : 3.0e38f;
         depth = constants.depth_terms[0] > 0.0f && constants.depth_terms[3] > 0.0f;
     }

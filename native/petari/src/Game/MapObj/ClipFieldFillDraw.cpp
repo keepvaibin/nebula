@@ -35,7 +35,7 @@ void ClipFieldFillDraw::setModeSubColor() {
 void ClipFieldFillDraw::setUpFillScreen() const {
     Mtx44 projectionMtx;
     NebulaMtxOrtho(projectionMtx, 0.0f, MR::getScreenHeight(), 0.0f, MR::getScreenWidth(), -1.0f, 1.0f);
-    Frame::setOrthographic(projectionMtx);
+    MR::useOrthographic(projectionMtx);
 }
 
 void ClipFieldFillDraw::sendFillScreen(NebulaColor8 color) const {
@@ -62,7 +62,6 @@ void ClipFieldFillDraw::draw() const {
     sendFillScreen(mFillColor);
     MR::loadViewMtx();
     MR::loadProjectionMtx();
-    Frame::setZScaleOffset(1.0f, 0.0f);
     MR::clearStencil();
     MR::loadViewMtx();
     MR::loadProjectionMtx();

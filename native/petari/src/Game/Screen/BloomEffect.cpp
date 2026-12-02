@@ -83,7 +83,7 @@ void BloomEffect::initDraw() const {
 
     Mtx44 projectionMtx;
     NebulaMtxOrtho(projectionMtx, 0.0f, MR::getScreenHeight(), 0.0f, MR::getScreenWidth(), -10000.0f, 10000.0f);
-    Frame::setOrthographic(projectionMtx);
+    MR::useOrthographic(projectionMtx);
 
     MR::loadViewMtxFor2DModel();
 }

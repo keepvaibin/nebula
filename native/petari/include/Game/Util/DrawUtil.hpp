@@ -20,6 +20,8 @@ namespace MR {
     void loadViewMtxFor2DModel();
     void drawInitFor2DModel();
     void setDefaultViewportAndScissor();
+    // The view draws take now under this orthographic projection, its viewport and scissor kept.
+    void useOrthographic(const f32 (*pMtx)[4]);
     void loadProjectionMtxFor2D();
     void setupDrawForLayout();
     void clearZBuffer();
