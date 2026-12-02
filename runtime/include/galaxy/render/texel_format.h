@@ -7,9 +7,9 @@
 namespace galaxy::render {
 
 // How a texture's texels sit in memory, on the GPU as in its record (nebula_cooked_texture.h).
-// R8: the value in every channel. Rg8: r = g = b = the first byte, a = the second. Bc1: 4x4 blocks of 8 bytes. Astc4x4:
-// 4x4 blocks of 16 bytes (a BLOCK4 record's blocks on a GPU without BC1: block4_astc.h). Rgb565: 16 bits, red in the
-// top 5 (a BLOCK4 record's texels on a GPU with neither BC1 nor ASTC, each colour the nearest 5/6/5-bit one).
+// R8: the value in every channel. Rg8: r = g = b = the first byte, a = the second. Bc1: 4x4 blocks of 8 bytes (a BC1
+// record's). Astc4x4: 4x4 blocks of 16 bytes (an ASTC4 record's). Rgb565: 16 bits, red in the top 5 (a block record's
+// texels on a GPU that does not sample its form, each colour the nearest 5/6/5-bit one: texture_blocks.h).
 enum class TexelFormat : std::uint8_t { Rgba8, R8, Rg8, Bc1, Astc4x4, Rgb565 };
 
 // A level's rows as a copy takes them: how many, and the bytes of each.

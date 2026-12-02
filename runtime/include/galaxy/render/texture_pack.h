@@ -41,11 +41,6 @@
 
 namespace galaxy::render {
 
-// A block record's third and fourth colours (nebula_cooked_texture.h NEBULA_TEXTURE_BLOCK4): 5/8 and 3/8.
-[[nodiscard]] constexpr std::uint8_t block4_interpolated_channel(std::uint8_t primary, std::uint8_t secondary) {
-    return static_cast<std::uint8_t>((5u * primary + 3u * secondary) >> 3u);
-}
-
 // A DDS file's layout: levels are contiguous after the header(s).
 enum class DdsFormat : std::uint8_t { Unknown, BC1, BC2, BC3, BC4, BC5, BC7, RGBA8, BGRA8 };
 struct DdsLayout {

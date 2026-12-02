@@ -6,7 +6,7 @@
 #include "galaxy/benchmark.h"
 
 #include "galaxy/loss_report.h"
-#include "galaxy/render/block4_astc.h"
+#include "galaxy/render/texture_blocks.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/release_worker.h"
@@ -87,40 +87,25 @@ void detail::expand_record_level(std::uint8_t layout, const std::uint8_t* src, s
             out[i] = RGBA8{src[i * 2u], src[i * 2u], src[i * 2u], src[i * 2u + 1u]};
         }
         break;
-    case NEBULA_TEXTURE_BLOCK4: {
-        const auto widen = [](std::uint16_t v) {
-            const auto r = static_cast<std::uint8_t>((v >> 11) & 0x1Fu);
-            const auto g = static_cast<std::uint8_t>((v >> 5) & 0x3Fu);
-            const auto b = static_cast<std::uint8_t>(v & 0x1Fu);
-            return RGBA8{static_cast<std::uint8_t>((r << 3) | (r >> 2)), static_cast<std::uint8_t>((g << 2) | (g >> 4)),
-                         static_cast<std::uint8_t>((b << 3) | (b >> 2)), 0xFFu};
-        };
+    case NEBULA_TEXTURE_BC1:
+    case NEBULA_TEXTURE_ASTC4: {
+        // As the GPU that samples the blocks shows them (texture_blocks.h, the cook's decoders).
+        const bool astc = layout == NEBULA_TEXTURE_ASTC4;
+        const std::uint32_t bytes = astc ? texture_blocks::kAstcBytes : texture_blocks::kBc1Bytes;
         const std::uint32_t blocks_x = (width + 3u) / 4u;
+        texture_blocks::Texel texels[16];
         for (std::uint32_t by = 0; by < (height + 3u) / 4u; ++by) {
             for (std::uint32_t bx = 0; bx < blocks_x; ++bx) {
-                const std::uint8_t* block = src + (static_cast<std::size_t>(by) * blocks_x + bx) * 8u;
-                const auto c0 = static_cast<std::uint16_t>(block[0] | block[1] << 8);
-                const auto c1 = static_cast<std::uint16_t>(block[2] | block[3] << 8);
-                const RGBA8 a = widen(c0);
-                const RGBA8 b = widen(c1);
-                RGBA8 entries[4] = {a, b, {}, {}};
-                if (c0 > c1) {
-                    entries[2] = {block4_interpolated_channel(a.r, b.r), block4_interpolated_channel(a.g, b.g),
-                                  block4_interpolated_channel(a.b, b.b), 0xFFu};
-                    entries[3] = {block4_interpolated_channel(b.r, a.r), block4_interpolated_channel(b.g, a.g),
-                                  block4_interpolated_channel(b.b, a.b), 0xFFu};
+                const std::uint8_t* block = src + (static_cast<std::size_t>(by) * blocks_x + bx) * bytes;
+                if (astc) {
+                    (void)texture_blocks::astc_texels(block, texels);
                 } else {
-                    entries[2] = {static_cast<std::uint8_t>((a.r + b.r) / 2u), static_cast<std::uint8_t>((a.g + b.g) / 2u),
-                                  static_cast<std::uint8_t>((a.b + b.b) / 2u), 0xFFu};
-                    entries[3] = entries[2];
-                    entries[3].a = 0u;
+                    texture_blocks::bc1_texels(block, texels);
                 }
-                const std::uint32_t indices = static_cast<std::uint32_t>(block[4]) | block[5] << 8 | block[6] << 16 |
-                                              static_cast<std::uint32_t>(block[7]) << 24;
                 for (std::uint32_t y = 0; y < 4u && by * 4u + y < height; ++y) {
                     for (std::uint32_t x = 0; x < 4u && bx * 4u + x < width; ++x) {
-                        out[static_cast<std::size_t>(by * 4u + y) * width + bx * 4u + x] =
-                            entries[(indices >> (2u * (y * 4u + x))) & 3u];
+                        const texture_blocks::Texel& t = texels[y * 4u + x];
+                        out[static_cast<std::size_t>(by * 4u + y) * width + bx * 4u + x] = RGBA8{t[0], t[1], t[2], t[3]};
                     }
                 }
             }
@@ -395,12 +380,14 @@ TextureStore::Staged TextureStore::stage(const std::uint8_t* texels, std::uint32
     switch (layout) {
     case NEBULA_TEXTURE_L8: staged.format = TexelFormat::R8; break;
     case NEBULA_TEXTURE_LA8: staged.format = TexelFormat::Rg8; break;
-    // Without BC1: ASTC 4x4 where the GPU samples it (block4_astc.h: the colours as close as it states); without either,
-    // 16-bit R5G6B5 (each texel the nearest such colour: within 4.10 of a 255th in red and blue, 2.00 in green; the
-    // record's blocks are opaque), RGBA8 while textures are dumped (a dump holds the record's own colours).
-    case NEBULA_TEXTURE_BLOCK4:
-        staged.format = TextureBackend::supports_bc1()       ? TexelFormat::Bc1
-                        : TextureBackend::supports_astc4x4() ? TexelFormat::Astc4x4
+    // A block record's blocks as they are where the GPU samples their form (the cook wrote the cooking device's:
+    // block_forms.rs); else its texels as that form shows them, in 16-bit R5G6B5 (each texel the nearest such colour:
+    // within 4.10 of a 255th in red and blue, 2.00 in green; the record's blocks are opaque), RGBA8 while textures are
+    // dumped (a dump holds the record's own colours).
+    case NEBULA_TEXTURE_BC1:
+    case NEBULA_TEXTURE_ASTC4:
+        staged.format = layout == NEBULA_TEXTURE_BC1 && TextureBackend::supports_bc1()         ? TexelFormat::Bc1
+                        : layout == NEBULA_TEXTURE_ASTC4 && TextureBackend::supports_astc4x4() ? TexelFormat::Astc4x4
                         : TextureBackend::supports_rgb565() && !dumping_.load(std::memory_order_relaxed)
                             ? TexelFormat::Rgb565
                             : TexelFormat::Rgba8;
@@ -445,15 +432,6 @@ TextureStore::Staged TextureStore::stage(const std::uint8_t* texels, std::uint32
                 for (std::uint32_t y = 0; y < lh; ++y) {
                     std::memcpy(out + std::size_t{y} * staged.pitches[l], expanded.data() + std::size_t{y} * lw,
                                 std::size_t{lw} * 4u);
-                }
-            }
-        } else if (staged.format == TexelFormat::Astc4x4) {
-            const std::uint32_t across = (lw + 3u) / 4u;
-            const std::uint32_t rows = texel_rows(staged.format, lh);
-            for (std::uint32_t y = 0; y < rows; ++y) {
-                std::uint8_t* const row = out + std::size_t{y} * staged.pitches[l];
-                for (std::uint32_t x = 0; x < across; ++x) {
-                    block4_astc::from_block4(source + (std::size_t{y} * across + x) * 8u, row + std::size_t{x} * block4_astc::kBlockBytes);
                 }
             }
         } else {
@@ -514,7 +492,7 @@ bool TextureStore::stage_image(Op& op, const void* bytes, std::uint32_t size, st
         return true;
     }
     // Levels the cook generated are not staged: a draw reads the first level alone (a quarter of such an image's memory
-    // and upload; on a GPU without BC1, a quarter of its texels expanded to RGBA8).
+    // and upload; on a GPU that samples no form of its blocks, a quarter of its texels widened).
     op.trimmed = op.generated && record->levels > 1u;
     op.full_levels = record->levels;
     op.staged = stage(texels, record->width, record->height, op.trimmed ? 1u : record->levels, record->layout);
@@ -1023,12 +1001,7 @@ void TextureStore::dump_base_level(const Staged& staged, const PackName& name) {
         for (std::uint32_t y = 0; y < rows; ++y) {
             std::memcpy(packed.data() + std::size_t{y} * row, base + std::size_t{y} * staged.pitches[0], row);
         }
-        if (staged.format == TexelFormat::Astc4x4) {
-            // The record's blocks back, so the dump holds the texture's own colours.
-            for (std::size_t b = 0; b < packed.size() / block4_astc::kBlockBytes; ++b) {
-                block4_astc::to_block4(packed.data() + b * block4_astc::kBlockBytes, packed.data() + b * 8u);
-            }
-        }
+        // The staged bytes are the record's own (blocks copied as they are).
         detail::expand_record_level(staged.layout, packed.data(), width, height, pixels.data());
     }
     packs_.dump(name.hash, width, height, reinterpret_cast<const std::uint8_t*>(pixels.data()));

@@ -5,6 +5,7 @@
 //! 5- and 6-bit channels, CMPR's 5/8 + 3/8 colours and its averaged three-colour mode, RGBA8's AR/GB tile halves. The
 //! texels are stored in the smallest layout that holds them exactly; the renderer widens them to RGBA8 as it uploads.
 
+use super::block_forms::{self, BlockForm, Source};
 use anyhow::{bail, Result};
 
 /// The disc's texel formats.
@@ -102,13 +103,19 @@ pub struct Image<'a> {
 }
 
 const MAGIC: &[u8; 8] = b"NbTextur";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 pub const HEADER: usize = 64;
 const MAX_LEVELS: u32 = 32;
 const LAYOUT_RGBA8: u8 = 0;
 const LAYOUT_L8: u8 = 1;
 const LAYOUT_LA8: u8 = 2;
-const LAYOUT_BLOCK4: u8 = 3;
+/// The disc's CMPR blocks in the form the cooking device samples (nebula_cooked_texture.h, block_forms.rs).
+const LAYOUT_BC1: u8 = 3;
+const LAYOUT_ASTC4: u8 = 4;
+
+fn is_block_layout(layout: u8) -> bool {
+    layout == LAYOUT_BC1 || layout == LAYOUT_ASTC4
+}
 /// The source format of a record that has no source image (nebula_cooked_texture.h NEBULA_TEXTURE_MADE).
 const MADE: u8 = 0xFF;
 /// Levels below the first were made here (nebula_cooked_texture.h NEBULA_TEXTURE_GENERATED_LEVELS).
@@ -432,13 +439,13 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
         add_generated_levels(&mut texels, image.width, image.height);
     }
     let fits = fitting_layout(&texels);
-    // CMPR stays 4 bits a texel when the GPU can sample its blocks as they are: opaque, whole blocks.
+    // CMPR stays in blocks (4 or 8 bits a texel) in the form the device's GPU samples: opaque, whole blocks.
     let mut blocks = Vec::new();
     if image.format == Format::Cmpr && !filtered && image.width % 4 == 0 && image.height % 4 == 0 {
         let mut at = 0usize;
         for l in 0..levels {
             let (w, h) = ((image.width >> l).max(1), (image.height >> l).max(1));
-            block4_level(&image.data[at..], w, h, &mut blocks);
+            cmpr_blocks(&image.data[at..], w, h, &mut blocks);
             at += image.format.level_bytes(w, h);
         }
         if !blocks_opaque(&blocks) {
@@ -446,10 +453,13 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
         }
     }
     let layout = if !blocks.is_empty() {
+        let mut made = Vec::new();
         for l in levels..texels.len() as u32 {
-            encode_blocks(&texels[l as usize], (image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize, &mut blocks);
+            encode_blocks(&texels[l as usize], (image.width >> l).max(1) as usize, (image.height >> l).max(1) as usize, &mut made);
         }
-        LAYOUT_BLOCK4
+        let (layout, formed) = formed_blocks(block_forms::device_form(), &blocks, &made);
+        blocks = formed;
+        layout
     } else if rank(wider) > rank(fits) {
         wider
     } else {
@@ -460,6 +470,31 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
     // it (name_record).
     let image_id = xxh64(&image.data[..image.format.level_bytes(image.width, image.height)]);
     record_of(image.width, image.height, image.format as u8, flags, layout, [image_id, 0], &blocks, &texels)
+}
+
+/// The disc's CMPR blocks and the cook's own BC1 blocks (of levels it made, after them) in a block form: the record's
+/// layout and its blocks.
+fn formed_blocks(form: BlockForm, cmpr: &[u8], made: &[u8]) -> (u8, Vec<u8>) {
+    match form {
+        BlockForm::Bc1 => {
+            let mut out = Vec::with_capacity(cmpr.len() + made.len());
+            for b in cmpr.chunks_exact(block_forms::BC1_BLOCK) {
+                out.extend_from_slice(&block_forms::to_bc1(b));
+            }
+            out.extend_from_slice(made);
+            (LAYOUT_BC1, out)
+        }
+        BlockForm::Astc => {
+            let mut out = Vec::with_capacity((cmpr.len() + made.len()) * 2);
+            for b in cmpr.chunks_exact(block_forms::BC1_BLOCK) {
+                out.extend_from_slice(&block_forms::to_astc(b, Source::Cmpr));
+            }
+            for b in made.chunks_exact(block_forms::BC1_BLOCK) {
+                out.extend_from_slice(&block_forms::to_astc(b, Source::Bc1));
+            }
+            (LAYOUT_ASTC4, out)
+        }
+    }
 }
 
 /// Where a record keeps its image id and its name's hash (nebula_cooked_texture.h).
@@ -606,7 +641,7 @@ fn record_of(width: u32, height: u32, format: u8, flags: u8, layout: u8, hashes:
     record.extend_from_slice(&hashes[1].to_le_bytes());
     record.resize(HEADER, 0);
     record.extend_from_slice(blocks);
-    for level in texels.iter().filter(|_| layout != LAYOUT_BLOCK4) {
+    for level in texels.iter().filter(|_| !is_block_layout(layout)) {
         for t in level {
             match layout {
                 LAYOUT_L8 => record.push(t[0]),
@@ -665,7 +700,8 @@ impl SrgbCurve {
 fn record_level_bytes(width: u32, height: u32, layout: u8) -> usize {
     let (w, h) = (width as usize, height as usize);
     match layout {
-        LAYOUT_BLOCK4 => w.div_ceil(4) * h.div_ceil(4) * 8,
+        LAYOUT_BC1 => w.div_ceil(4) * h.div_ceil(4) * block_forms::BC1_BLOCK,
+        LAYOUT_ASTC4 => w.div_ceil(4) * h.div_ceil(4) * block_forms::ASTC_BLOCK,
         LAYOUT_L8 => w * h,
         LAYOUT_LA8 => w * h * 2,
         _ => w * h * 4,
@@ -678,38 +714,7 @@ fn expand_record_level(layout: u8, src: &[u8], width: u32, height: u32) -> Vec<[
     match layout {
         LAYOUT_L8 => src[..count].iter().map(|&l| [l, l, l, l]).collect(),
         LAYOUT_LA8 => src[..count * 2].chunks_exact(2).map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        LAYOUT_BLOCK4 => {
-            let widen = |v: u16| [expand5(v >> 11), expand6(v >> 5), expand5(v), 0xFF];
-            let interpolated = |p: u8, s: u8| ((5 * p as u32 + 3 * s as u32) >> 3) as u8;
-            let mut out = vec![[0u8; 4]; count];
-            let blocks_x = width.div_ceil(4);
-            for by in 0..height.div_ceil(4) {
-                for bx in 0..blocks_x {
-                    let block = &src[(by * blocks_x + bx) as usize * 8..][..8];
-                    let c0 = u16::from_le_bytes([block[0], block[1]]);
-                    let c1 = u16::from_le_bytes([block[2], block[3]]);
-                    let (a, b) = (widen(c0), widen(c1));
-                    let mut entries = [a, b, [0; 4], [0; 4]];
-                    if c0 > c1 {
-                        entries[2] = [interpolated(a[0], b[0]), interpolated(a[1], b[1]), interpolated(a[2], b[2]), 0xFF];
-                        entries[3] = [interpolated(b[0], a[0]), interpolated(b[1], a[1]), interpolated(b[2], a[2]), 0xFF];
-                    } else {
-                        let half = |p: u8, s: u8| ((p as u32 + s as u32) / 2) as u8;
-                        entries[2] = [half(a[0], b[0]), half(a[1], b[1]), half(a[2], b[2]), 0xFF];
-                        entries[3] = [entries[2][0], entries[2][1], entries[2][2], 0];
-                    }
-                    let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
-                    for y in 0..4 {
-                        for x in 0..4 {
-                            if by * 4 + y < height && bx * 4 + x < width {
-                                out[((by * 4 + y) * width + bx * 4 + x) as usize] = entries[((indices >> (2 * (y * 4 + x))) & 3) as usize];
-                            }
-                        }
-                    }
-                }
-            }
-            out
-        }
+        LAYOUT_BC1 | LAYOUT_ASTC4 => block_texels(layout, src, width, height).expect("a record's blocks"),
         _ => src[..count * 4].chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
     }
 }
@@ -1054,11 +1059,11 @@ fn remove_texel_checker(p: &mut [[u8; 4]], w: usize, h: usize) -> bool {
     true
 }
 
-/// One CMPR level as the record's BLOCK4 layout: its 4x4 blocks in row order, ceil(w / 4) across, each 8 bytes:
-/// the two RGB565 colours (little-endian) and sixteen 2-bit indices (little-endian, texel (x, y) at bit 2 * (4y + x)),
-/// BC1's block. The colours between them: 5/8 + 3/8 in four-colour blocks (c0 > c1), the average and
-/// transparent black in three-colour ones (nebula_cooked_texture.h).
-fn block4_level(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
+/// One CMPR level's blocks in row order, ceil(w / 4) across, each 8 bytes: the two RGB565 colours (little-endian) and
+/// sixteen 2-bit indices (little-endian, texel (x, y) at bit 2 * (4y + x)), BC1's layout with the console's colours
+/// between them: 5/8 + 3/8 in four-colour blocks (c0 > c1), the average and transparent black in three-colour ones.
+/// block_forms.rs makes the device's form of them.
+fn cmpr_blocks(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
     let tiles_x = width.div_ceil(8) as usize;
     for by in 0..height.div_ceil(4) as usize {
         for bx in 0..width.div_ceil(4) as usize {
@@ -1079,6 +1084,30 @@ fn block4_level(src: &[u8], width: u32, height: u32, out: &mut Vec<u8>) {
     }
 }
 
+/// A level of a block layout as a GPU that samples it shows it (block_forms.rs bc1_texels, astc_texels; the run time's
+/// expand_record_level decodes alike), or None when the bytes are short of it or hold a block the cook does not write.
+fn block_texels(layout: u8, src: &[u8], width: u32, height: u32) -> Option<Vec<[u8; 4]>> {
+    let bytes = if layout == LAYOUT_ASTC4 { block_forms::ASTC_BLOCK } else { block_forms::BC1_BLOCK };
+    let (w, h) = (width as usize, height as usize);
+    let across = w.div_ceil(4);
+    let mut out = vec![[0u8; 4]; w * h];
+    for by in 0..h.div_ceil(4) {
+        for bx in 0..across {
+            let block = src.get((by * across + bx) * bytes..(by * across + bx + 1) * bytes)?;
+            let texels = if layout == LAYOUT_ASTC4 { block_forms::astc_texels(block)? } else { block_forms::bc1_texels(block) };
+            for row in 0..4 {
+                for column in 0..4 {
+                    let (x, y) = (bx * 4 + column, by * 4 + row);
+                    if x < w && y < h {
+                        out[y * w + x] = texels[row * 4 + column];
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Whether `bytes` start with a texture record (an already cooked file).
 pub fn is_record(bytes: &[u8]) -> bool {
     bytes.len() >= HEADER && &bytes[..8] == MAGIC && u32::from_le_bytes(bytes[8..12].try_into().unwrap()) == VERSION
@@ -1095,36 +1124,7 @@ pub fn record_level0(record: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let texels = &record[HEADER..];
     let n = (w * h) as usize;
     let out = match layout {
-        LAYOUT_BLOCK4 => {
-            let mut out = vec![[0u8; 4]; n];
-            for by in 0..h.div_ceil(4) as usize {
-                for bx in 0..w.div_ceil(4) as usize {
-                    let b = texels.get((by * w.div_ceil(4) as usize + bx) * 8..)?;
-                    let c0 = u16::from_le_bytes([b[0], b[1]]);
-                    let c1 = u16::from_le_bytes([b[2], b[3]]);
-                    let a = colour(c0, PaletteFormat::Rgb565);
-                    let z = colour(c1, PaletteFormat::Rgb565);
-                    let mix = |p: u8, q: u8| ((5 * p as u32 + 3 * q as u32) >> 3) as u8;
-                    let half = |p: u8, q: u8| ((p as u32 + q as u32) / 2) as u8;
-                    let entries = if c0 > c1 {
-                        [a, z, [mix(a[0], z[0]), mix(a[1], z[1]), mix(a[2], z[2]), 255], [mix(z[0], a[0]), mix(z[1], a[1]), mix(z[2], a[2]), 255]]
-                    } else {
-                        let m = [half(a[0], z[0]), half(a[1], z[1]), half(a[2], z[2])];
-                        [a, z, [m[0], m[1], m[2], 255], [m[0], m[1], m[2], 0]]
-                    };
-                    let indices = u32::from_le_bytes(b[4..8].try_into().unwrap());
-                    for row in 0..4 {
-                        for column in 0..4 {
-                            let (x, y) = (bx * 4 + column, by * 4 + row);
-                            if x < w as usize && y < h as usize {
-                                out[y * w as usize + x] = entries[((indices >> (2 * (row * 4 + column))) & 3) as usize];
-                            }
-                        }
-                    }
-                }
-            }
-            out
-        }
+        LAYOUT_BC1 | LAYOUT_ASTC4 => block_texels(layout, texels, w, h)?,
         LAYOUT_L8 => texels.get(..n)?.iter().map(|&v| [v, v, v, v]).collect(),
         LAYOUT_LA8 => texels.get(..n * 2)?.chunks_exact(2).map(|p| [p[0], p[0], p[0], p[1]]).collect(),
         _ => texels.get(..n * 4)?.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
@@ -1249,13 +1249,23 @@ mod tests {
 
     #[test]
     fn cmpr_uses_five_eighths_and_three_colour_alpha() {
-        // c0 white > c1 black: entry 2 = 5/8 white.
+        // c0 white > c1 black: entry 2 = 5/8 white (159), as near as the device's form shows it: ASTC exactly (a block of
+        // two colours), BC1 within the nearest 565 colour (its thirds would give 170).
         let mut data = vec![0u8; 32];
         data[0..2].copy_from_slice(&0xFFFFu16.to_be_bytes());
         data[4] = 0b1000_0000;
         let image = Image { format: Format::Cmpr, width: 8, height: 8, levels: 1, data: &data, palette: None };
-        let (_, _, t) = record_level0(&cook(&image).unwrap()).unwrap();
-        assert_eq!(t[0], [159, 159, 159, 255]);
+        let record = cook(&image).unwrap();
+        let (_, _, t) = record_level0(&record).unwrap();
+        let bound = if record[28] == LAYOUT_ASTC4 { 0 } else { 4 };
+        assert!(t[0][..3].iter().all(|&c| c.abs_diff(159) <= bound) && t[0][3] == 255, "{:?}", t[0]);
+        for form in [BlockForm::Bc1, BlockForm::Astc] {
+            let blocks: Vec<u8> = (0..4).flat_map(|_| [0xFF, 0xFF, 0, 0, 0x02, 0, 0, 0]).collect();
+            let (layout, formed) = formed_blocks(form, &blocks, &[]);
+            let shown = block_texels(layout, &formed, 8, 8).unwrap();
+            let bound = if form == BlockForm::Astc { 0 } else { 4 };
+            assert!(shown[0][..3].iter().all(|&c| c.abs_diff(159) <= bound), "{form:?}: {:?}", shown[0]);
+        }
         // c0 == c1: three-colour mode, index 3 transparent.
         let mut data = vec![0u8; 32];
         data[4] = 0b1100_0000;

@@ -7,7 +7,7 @@
 
 #include "galaxy/windows_api.h"
 
-#include "galaxy/render/block4_astc.h"
+#include "galaxy/render/texture_blocks.h"
 #include "galaxy/render/render_core.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/texture_pack.h"
@@ -770,47 +770,43 @@ void test_built_in_restart(Gpu& gpu) {
 
 }  // namespace
 
-// BLOCK4 blocks as ASTC 4x4: two blocks against bytes an independent decoder of the ASTC specification decodes to the
-// record's colours (within the header's bound), and every block back to itself.
-void test_block4_astc() {
-    namespace astc = galaxy::render::block4_astc;
-    const std::uint8_t four[8] = {0x00, 0xF8, 0x1F, 0x00, 0xE4, 0xE4, 0xE4, 0xE4};
-    const std::uint8_t four_astc[16] = {0x43, 0x00, 0xFF, 0x01, 0x00, 0x00, 0x00, 0xFE,
-                                        0x01, 0x00, 0x40, 0x39, 0x8D, 0x70, 0xA4, 0x70};
-    const std::uint8_t three[8] = {0x1F, 0x00, 0x00, 0xF8, 0x24, 0x49, 0x92, 0x24};
-    const std::uint8_t three_astc[16] = {0x51, 0x00, 0x01, 0xFE, 0x01, 0x00, 0xFE, 0x01,
-                                         0x00, 0x00, 0x00, 0x00, 0x00, 0x63, 0xE4, 0x1E};
-    std::uint8_t out[16];
-    astc::from_block4(four, out);
-    expect(std::memcmp(out, four_astc, 16) == 0, "a four-colour block as ASTC");
-    astc::from_block4(three, out);
-    expect(std::memcmp(out, three_astc, 16) == 0, "a three-colour block as ASTC");
-    std::uint32_t state = 12345u;
-    bool round_trip = true;
-    for (unsigned n = 0; n < 20000u; ++n) {
-        std::uint8_t block[8];
-        for (auto& byte : block) {
-            state = state * 1664525u + 1013904223u;
-            byte = static_cast<std::uint8_t>(state >> 24);
+// A block record's blocks decoded as the cook decodes them (crates/nebula-import/src/cook/block_forms.rs bc1_texels,
+// astc_texels): blocks the cook wrote, one ASTC block at each of its weight ranges and BC1 blocks, with the texels the
+// cook's decoder gives them; and a block of another ASTC mode refused.
+void test_texture_blocks() {
+    namespace blocks = galaxy::render::texture_blocks;
+    struct Vector {
+        bool astc;
+        std::uint8_t block[16];
+        std::uint8_t texels[64];
+    };
+    static const Vector kVectors[] = {
+        {true, {67, 0, 133, 132, 130, 146, 98, 98, 0, 0, 0, 128, 60, 244, 0, 4}, {66, 65, 49, 255, 66, 68, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 70, 49, 255, 66, 70, 49, 255, 66, 73, 49, 255, 66, 65, 49, 255, 66, 73, 49, 255, 66, 73, 49, 255, 66, 70, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255}},
+        {false, {70, 66, 6, 66, 93, 165, 4, 86, 0, 0, 0, 0, 0, 0, 0, 0}, {66, 65, 49, 255, 66, 68, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 70, 49, 255, 66, 70, 49, 255, 66, 73, 49, 255, 66, 65, 49, 255, 66, 73, 49, 255, 66, 73, 49, 255, 66, 70, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255, 66, 65, 49, 255}},
+        {true, {81, 2, 165, 104, 165, 210, 131, 66, 128, 193, 238, 126, 60, 24, 17, 6}, {82, 82, 65, 255, 117, 136, 54, 255, 82, 82, 65, 255, 180, 233, 33, 255, 180, 233, 33, 255, 117, 136, 54, 255, 82, 82, 65, 255, 145, 179, 45, 255, 180, 233, 33, 255, 145, 179, 45, 255, 145, 179, 45, 255, 145, 179, 45, 255, 145, 179, 45, 255, 117, 136, 54, 255, 82, 82, 65, 255, 117, 136, 54, 255}},
+        {true, {66, 0, 165, 106, 163, 214, 133, 66, 0, 0, 0, 0, 98, 213, 225, 35}, {82, 81, 66, 255, 114, 132, 55, 255, 82, 81, 66, 255, 181, 235, 33, 255, 181, 235, 33, 255, 114, 132, 55, 255, 82, 81, 66, 255, 149, 184, 44, 255, 181, 235, 33, 255, 149, 184, 44, 255, 149, 184, 44, 255, 149, 184, 44, 255, 149, 184, 44, 255, 114, 132, 55, 255, 82, 81, 66, 255, 114, 132, 55, 255}},
+        {false, {36, 183, 168, 82, 29, 156, 168, 222, 0, 0, 0, 0, 0, 0, 0, 0}, {82, 85, 66, 255, 115, 134, 55, 255, 82, 85, 66, 255, 181, 231, 33, 255, 181, 231, 33, 255, 115, 134, 55, 255, 82, 85, 66, 255, 148, 182, 44, 255, 181, 231, 33, 255, 148, 182, 44, 255, 148, 182, 44, 255, 148, 182, 44, 255, 148, 182, 44, 255, 115, 134, 55, 255, 82, 85, 66, 255, 115, 134, 55, 255}},
+        {false, {209, 241, 111, 241, 67, 192, 88, 162, 0, 0, 0, 0, 0, 0, 0, 0}, {247, 48, 129, 255, 247, 56, 140, 255, 247, 56, 140, 255, 247, 44, 123, 255, 247, 56, 140, 255, 247, 56, 140, 255, 247, 56, 140, 255, 247, 48, 129, 255, 247, 56, 140, 255, 247, 52, 134, 255, 247, 44, 123, 255, 247, 44, 123, 255, 247, 52, 134, 255, 247, 56, 140, 255, 247, 52, 134, 255, 247, 52, 134, 255}},
+        {true, {81, 0, 165, 74, 65, 32, 16, 214, 0, 0, 0, 0, 128, 181, 74, 168}, {124, 24, 58, 255, 124, 24, 58, 255, 124, 24, 58, 255, 82, 32, 8, 255, 82, 32, 8, 255, 165, 16, 107, 255, 82, 32, 8, 255, 124, 24, 58, 255, 165, 16, 107, 255, 82, 32, 8, 255, 124, 24, 58, 255, 165, 16, 107, 255, 165, 16, 107, 255, 124, 24, 58, 255, 124, 24, 58, 255, 124, 24, 58, 255}},
+        {true, {83, 0, 165, 164, 20, 29, 133, 132, 0, 0, 145, 114, 28, 138, 158, 235}, {82, 142, 66, 255, 82, 139, 66, 255, 82, 142, 66, 255, 82, 140, 66, 255, 82, 142, 66, 255, 82, 139, 66, 255, 82, 140, 66, 255, 82, 139, 66, 255, 82, 138, 66, 255, 82, 142, 66, 255, 82, 138, 66, 255, 82, 142, 66, 255, 82, 140, 66, 255, 82, 139, 66, 255, 82, 139, 66, 255, 82, 140, 66, 255}},
+    };
+    bool same = true;
+    for (const Vector& v : kVectors) {
+        blocks::Texel texels[16];
+        if (v.astc) {
+            same = same && blocks::astc_texels(v.block, texels);
+        } else {
+            blocks::bc1_texels(v.block, texels);
         }
-        if (n % 4u == 0u) {
-            block[2] = block[0];
-            block[3] = block[1];
-        }
-        // The record's blocks are opaque (texture.rs blocks_opaque): a three-colour block has no index 3.
-        const unsigned c0 = block[0] | block[1] << 8, c1 = block[2] | block[3] << 8;
-        if (c0 <= c1) {
-            for (unsigned k = 4; k < 8u; ++k) {
-                const unsigned threes = block[k] & block[k] >> 1 & 0x55u;
-                block[k] = static_cast<std::uint8_t>(block[k] & ~threes);
-            }
-        }
-        std::uint8_t back[8];
-        astc::from_block4(block, out);
-        astc::to_block4(out, back);
-        round_trip = round_trip && std::memcmp(back, block, 8) == 0;
+        same = same && std::memcmp(texels, v.texels, sizeof(v.texels)) == 0;
     }
-    expect(round_trip, "every block back to itself");
+    expect(same, "every block decodes as the cook decodes it");
+    // A block of two partitions (bits 11-12 not 0): not one the cook writes.
+    std::uint8_t other[16];
+    std::memcpy(other, kVectors[0].block, 16);
+    other[1] = static_cast<std::uint8_t>(other[1] | 0x08u);
+    blocks::Texel texels[16];
+    expect(!blocks::astc_texels(other, texels) && texels[0] == blocks::Texel{0, 0, 0, 0xFFu}, "another mode is refused");
 }
 
 // A category off leaves its textures out of a pack's index; the others stay.
@@ -856,7 +852,7 @@ int main() {
     test_pack_pictures();
     test_sampler_shift();
     test_authored_levels();
-    test_block4_astc();
+    test_texture_blocks();
     test_priority(root);
     Gpu gpu;
     if (!gpu.create()) {

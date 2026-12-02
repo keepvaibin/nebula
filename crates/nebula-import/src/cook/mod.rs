@@ -6,6 +6,7 @@
 pub mod archive;
 pub mod audio_data;
 pub mod beside;
+pub mod block_forms;
 pub mod distance;
 pub mod dol;
 pub mod ghost;
