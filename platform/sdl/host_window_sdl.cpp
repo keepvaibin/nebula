@@ -2569,6 +2569,14 @@ struct PickRequest {
 
 void SDLCALL picked(void* userdata, const char* const* files, int) {
     std::unique_ptr<PickRequest> request(static_cast<PickRequest*>(userdata));
+    // No list at all: the dialog did not open (on Linux, no XDG desktop portal and no Zenity); an empty one is a cancel.
+    if (files == nullptr) {
+        std::fprintf(stderr, "[sdl] file picker failed: %s\n", SDL_GetError());
+        galaxy::PickedFiles none;
+        none.no_picker = true;
+        request->done(std::move(none));
+        return;
+    }
     std::vector<std::filesystem::path> chosen;
     for (const char* const* file = files; file != nullptr && *file != nullptr; ++file) {
         chosen.emplace_back(*file);

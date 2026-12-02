@@ -16,6 +16,7 @@ struct PickedFiles {
     std::vector<std::filesystem::path> files;
     unsigned failed = 0;       // chosen, not handed over
     bool storage_low = false;  // a failure was for want of room on the device
+    bool no_picker = false;    // no picker could open (Linux with no XDG desktop portal and no Zenity, P-036)
 
     PickedFiles() = default;
     // A desktop picker's answer: every file chosen is there.
@@ -25,6 +26,7 @@ struct PickedFiles {
 // What the settings menu tells the player of the files a picker could not hand over; empty when every one came. Each
 // text has its row in localization/NebulaText.tsv (tools/nebula_text.py reads this file's capitals).
 inline std::string picked_files_problem(const PickedFiles& picked) {
+    if (picked.no_picker) return "NO FILE PICKER COULD OPEN: INSTALL XDG-DESKTOP-PORTAL OR ZENITY";
     if (picked.failed == 0u) return {};
     if (picked.storage_low) return "NO ROOM ON THIS DEVICE FOR A FILE CHOSEN: FREE UP SPACE, THEN TRY AGAIN";
     if (picked.failed == 1u) return "A FILE CHOSEN COULD NOT BE READ";

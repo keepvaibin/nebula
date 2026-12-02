@@ -31,6 +31,10 @@ int main() {
         one.failed = 3u;
         check(galaxy::picked_files_problem(one) == "3 FILES CHOSEN COULD NOT BE READ", "several, counted");
         check(one.files.size() == 1u, "the files that came stay with the problem");
+        // A picker that could not open is said, not taken for a cancel (P-036).
+        galaxy::PickedFiles none;
+        none.no_picker = true;
+        check(galaxy::picked_files_problem(none).find("ZENITY") != std::string::npos, "a picker that could not open is named");
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';
         return 1;
