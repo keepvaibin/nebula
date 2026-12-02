@@ -348,6 +348,9 @@ public:
     // one cleared). One opened where they die later is recorded in a secondary command buffer and begun as it ends, its
     // depth and stencil stored only when still needed (P-006).
     void set_scene_depth_needed(bool needed, bool dies);
+    // Whether a draw pass of the list being walked is recorded in parallel: its scene passes are held, and a recorded
+    // pass's chunks run inside the held pass between the commands before and after them (P-007).
+    void set_scene_records_parallel(bool on) noexcept { scene_records_parallel_ = on; }
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
@@ -465,9 +468,10 @@ public:
     [[nodiscard]] gpu::TextureArrays draw_texture_arrays(gpu::Address lists);
 
     // Parallel recording of a draw pass (draw_walker.cpp): the pass was recorded as ops in chunks; each chunk is replayed into a
-    // secondary command buffer of its own, on any thread, and run in a render pass of its draw targets (a run of chunks with the
-    // same targets shares one) after the commands recorded so far. begin says each chunk's draw targets (false: not possible now,
-    // nothing changed); chunk replays chunk `i`; end runs them. replay_draws replays one chunk inline.
+    // secondary command buffer of its own, on any thread, and run after the commands recorded so far: inside the held scene
+    // pass when it has the chunks' draw targets, else in a render pass of their targets (a run of chunks with the same targets
+    // shares one). begin says each chunk's draw targets (false: not possible now, nothing changed); chunk replays chunk `i`;
+    // end runs them. replay_draws replays one chunk inline.
     [[nodiscard]] bool parallel_record_begin(const std::uint8_t* chunk_aux, unsigned chunk_count);
     void parallel_record_chunk(unsigned chunk, const gpu::DrawOp* ops, std::size_t count);
     void parallel_record_end();
@@ -488,10 +492,14 @@ private:
         VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;
     // One more of the slot's secondary command buffers (record_commands_), or none past kMaxRecordBuffers.
     [[nodiscard]] VkCommandBuffer take_record_commands();
-    // The held scene pass (set_scene_depth_needed): recorded in `commands`, begun with `begin` as it ends.
+    // The held scene pass (set_scene_depth_needed, set_scene_records_parallel): recorded in `commands` after the secondary
+    // command buffers in `ran` (a recorded pass's chunks and the commands before them), begun as it ends.
     struct HeldPass {
         bool open = false;
+        bool frame_depth = false;  // the scene target's own: its depth's stores are chosen as it ends
         VkCommandBuffer commands = VK_NULL_HANDLE;
+        std::vector<VkCommandBuffer> ran;
+        VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
         VkRenderPass pass = VK_NULL_HANDLE;
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         VkRect2D area{};
@@ -502,6 +510,9 @@ private:
         unsigned variant = 0u, ops = 0u;  // scene_render_pass's: its stores are chosen as it ends
     } held_pass_;
     void end_held_pass();
+    // `commands` begun to record into the held pass (held_pass_.inherit), and made the one the frame records into.
+    void begin_held_commands(VkCommandBuffer commands);
+    bool scene_records_parallel_ = false;
     bool scene_depth_needed_ = true;
     bool scene_depth_dies_ = false;
     bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth and stencil unstored
@@ -1241,6 +1252,7 @@ private:
     // Every ten seconds ([vk-gpu]): the GPU's frame time (timestamps), and how often the scene target pass reopened (each
     // reopening loads and stores the whole scene target on a tiled GPU) and the scene target was copied.
     galaxy::ClockInterval cpu_report_{10'000};  // the report every ten seconds
+    void report_window();
     struct GpuWindow {
         double ms = 0.0;
         double max_ms = 0.0;

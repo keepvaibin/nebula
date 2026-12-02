@@ -242,6 +242,7 @@ public:
     // The depth needs (frame_plan.h plan_depth_needs): an immediate-mode GPU writes no tile out as a pass ends, so
     // nothing is dropped here.
     void set_scene_depth_needed(bool, bool) noexcept {}
+    void set_scene_records_parallel(bool) noexcept {}  // no parallel recording (parallel_record_begin)
     void reset_temporal_history() noexcept {}
     void set_present_game_frame(bool game_frame) noexcept { present_game_frame_ = game_frame; }
     // A present rate above 60: pictures between game steps.

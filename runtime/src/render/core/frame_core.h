@@ -211,6 +211,7 @@ struct ListData {
     std::vector<core::PlannedRun> plan_runs;
     std::uint32_t plan_dropped = 0u;
     std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_depth_needs)
+    bool records_parallel = false;          // a draw pass drawn is recorded in parallel (RenderCore::recording_workers)
 
     // Read once from the list.
     bool scanned = false;

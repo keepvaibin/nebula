@@ -1375,7 +1375,9 @@ constexpr std::uint32_t kRecordMinParallelDraws = 96u;
 unsigned RenderCore::recording_workers(const NebulaFramePass& pass) const {
     // Asked once: this runs for every draw pass of every walk, and the count asks the OS (it cannot change in a run).
     static const unsigned cores = logical_cores();
-    if (cores < kRecordMinCores || pass.item_count < kRecordThreshold) {
+    static const std::uint32_t threshold =
+        ::galaxy::diagnosing(::galaxy::kDiagnoseRecordAll) ? kRecordMinParallelDraws : kRecordThreshold;
+    if (cores < kRecordMinCores || pass.item_count < threshold) {
         return 0u;
     }
     return std::clamp(cores / 2u, 2u, 8u);
@@ -1463,6 +1465,7 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
         return;
     }
     // A big pass is resolved here as ever, in order; its encoder calls are recorded and replayed afterwards.
+    draw_counts_.recorded_passes += count_draws_ ? 1u : 0u;
     draw_record_.begin(std::max(kRecordMinChunkDraws, pass.item_count / (workers * 2u)));
     RecordedDraws draws(draw_record_, renderer_);
     walk_draw_items(pass, draws);
@@ -1914,12 +1917,19 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         const PlanLookup lookup{registries_};
         now.plan_dropped = core::plan_frame(list, now.plan_runs);
         core::plan_depth_needs(list, now.plan_runs, now.scene_depth);
+        now.records_parallel = false;
+        for (const core::PlannedRun& run : now.plan_runs) {
+            for (std::uint32_t p = run.first; p < run.end && !now.records_parallel; ++p) {
+                now.records_parallel = list.passes[p].kind == NEBULA_PASS_DRAW && recording_workers(list.passes[p]) != 0u;
+            }
+        }
         if (::galaxy::diagnosing(::galaxy::kDiagnoseFramePlans) && list.game_frame % kFramePlanEvery == 0u) [[unlikely]] {
             write_frame_plan(list, lookup, now);
         }
     }
     // Until the list's first pass the depth may hold what the list before left for it.
     renderer_.set_scene_depth_needed(true, false);
+    renderer_.set_scene_records_parallel(now.records_parallel);
     // The planner's runs (frame_plan.h). A run drawn away from its place touches no key of the frame: it is drawn with
     // its target opened and closed around it, under the sky of the scene it sat in.
     std::uint32_t open_scene = NEBULA_NONE32;
@@ -1976,12 +1986,12 @@ void RenderCore::report_draw_counts() {
     const DrawCounts& c = draw_counts_;
     const double w = static_cast<double>(std::max<std::uint64_t>(c.walks, 1u));
     std::fprintf(stderr,
-                 "[draw-counts] walks=%llu a walk: draw-passes=%.1f target-passes=%.1f items=%.1f culled=%.1f draws=%.1f "
+                 "[draw-counts] walks=%llu a walk: draw-passes=%.1f recorded-passes=%.2f target-passes=%.1f items=%.1f culled=%.1f draws=%.1f "
                  "instances=%.1f tris-asked=%.0f tris-drawn=%.0f (asked/drawn: frame layers %.0f/%.0f, targets %.0f/%.0f) refined-draws=%.1f "
                  "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f material-list-bytes=%.0f "
                  "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu ring-vertex-bytes=%.0f "
                  "ring-index-bytes=%.0f light-sets=%.1f lights=%.1f world-lights=%.1f\n",
-                 static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.target_passes / w, c.items / w, c.culled / w,
+                 static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.recorded_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
                  c.material_changes / w, c.texture_changes / w,

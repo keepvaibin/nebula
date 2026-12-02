@@ -503,30 +503,29 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
         begin.clearValueCount = aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
-    // A pass whose depth dies later in the list is held (recorded in a secondary command buffer, begun as it ends with
-    // the depth's store as the walk then has it). Not while the frame's statistics query runs without inherited queries.
+    // A pass is held (recorded in secondary command buffers, begun as it ends) where its depth dies later in the list, to
+    // store the depth as the walk then has it, and in a list with a pass recorded in parallel, whose chunks then run inside
+    // it. Not while the frame's statistics query runs without inherited queries.
     const bool stats_open = profile_frame_ && stats_queries_ != VK_NULL_HANDLE;
     pass_depth_unstored_ = (ops & kDepthUnstored) != 0u;
     pass_framebuffer_ = begin.framebuffer;
     pass_variant_ = scene_variant();
     pass_area_ = begin.renderArea;
-    if (frame_depth && !secondary && !pass_depth_unstored_ && scene_depth_dies_ &&
-        (!stats_open || vk::Context::get().inherited_queries())) {
+    const bool hold_depth = frame_depth && !pass_depth_unstored_ && scene_depth_dies_;
+    if (!secondary && (hold_depth || scene_records_parallel_) && (!stats_open || vk::Context::get().inherited_queries())) {
         const VkCommandBuffer held = take_record_commands();
         if (held != VK_NULL_HANDLE) {
-            VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+            VkCommandBufferInheritanceInfo& inherit = held_pass_.inherit;
+            inherit = VkCommandBufferInheritanceInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
             inherit.renderPass = begin.renderPass;
             inherit.subpass = 0u;
             inherit.framebuffer = begin.framebuffer;
             if (stats_open) {
                 inherit.pipelineStatistics = kStatsQueryFlags;
             }
-            VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-            info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
-            info.pInheritanceInfo = &inherit;
-            vk::check(vkBeginCommandBuffer(held, &info), "vkBeginCommandBuffer (held scene pass)");
+            begin_held_commands(held);
             held_pass_.open = true;
-            held_pass_.commands = held;
+            held_pass_.frame_depth = frame_depth;
             held_pass_.pass = begin.renderPass;
             held_pass_.framebuffer = begin.framebuffer;
             held_pass_.area = begin.renderArea;
@@ -536,8 +535,6 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
             held_pass_.mark = current_pass_;
             held_pass_.variant = pass_variant_;
             held_pass_.ops = ops;
-            commands_ = held;
-            encoder_.attach(held);
         }
     }
     if (!held_pass_.open) {
@@ -608,10 +605,21 @@ void RendererVk::spoil_unstored_depth(VkFramebuffer framebuffer, unsigned varian
     vkCmdEndRenderPass(commands_);
 }
 
-// The held pass ends: begun in the frame's command buffer with its depth stored only if the walk still needs it, its
-// recorded draws run, ended. Its timestamps stand where an inline pass's would.
+void RendererVk::begin_held_commands(VkCommandBuffer commands) {
+    VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+    info.pInheritanceInfo = &held_pass_.inherit;
+    vk::check(vkBeginCommandBuffer(commands, &info), "vkBeginCommandBuffer (held scene pass)");
+    held_pass_.commands = commands;
+    commands_ = commands;
+    encoder_.attach(commands);
+}
+
+// The held pass ends: begun in the frame's command buffer (the scene target's with its depth stored only if the walk still
+// needs it), its recorded commands run in order, ended. Its timestamps stand where an inline pass's would.
 void RendererVk::end_held_pass() {
     vk::check(vkEndCommandBuffer(held_pass_.commands), "vkEndCommandBuffer (held scene pass)");
+    held_pass_.ran.push_back(held_pass_.commands);
     const VkCommandBuffer frame = frames_[frame_slot_].commands;
     commands_ = frame;
     encoder_.attach(frame);
@@ -621,19 +629,21 @@ void RendererVk::end_held_pass() {
     next_mark_label_ = held_pass_.caller;
     (void)gpu_pass_mark(held_pass_.mark, true);
     next_mark_label_ = nullptr;
+    const unsigned ops = held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored);
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = scene_render_pass(held_pass_.variant, held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored));
+    begin.renderPass = held_pass_.frame_depth ? scene_render_pass(held_pass_.variant, ops) : held_pass_.pass;
     begin.framebuffer = held_pass_.framebuffer;
     begin.renderArea = held_pass_.area;
     begin.clearValueCount = held_pass_.value_count;
     begin.pClearValues = held_pass_.value_count != 0u ? held_pass_.values.data() : nullptr;
     vkCmdBeginRenderPass(frame, &begin, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-    vkCmdExecuteCommands(frame, 1u, &held_pass_.commands);
+    vkCmdExecuteCommands(frame, static_cast<std::uint32_t>(held_pass_.ran.size()), held_pass_.ran.data());
     vkCmdEndRenderPass(frame);
-    if (!scene_depth_needed_ && store_check_) [[unlikely]] {
+    if (held_pass_.frame_depth && (ops & kDepthUnstored) != 0u && store_check_) [[unlikely]] {
         spoil_unstored_depth(held_pass_.framebuffer, held_pass_.variant, held_pass_.area);
     }
     held_pass_.commands = VK_NULL_HANDLE;
+    held_pass_.ran.clear();
     open_pass_mark_ = kNoPassMark;
     current_pass_ = at_end;
     gpu_pass(current_pass_);
@@ -2584,7 +2594,23 @@ void RendererVk::parallel_record_chunk(unsigned chunk, const gpu::DrawOp* ops, s
 void RendererVk::parallel_record_end() {
     recording_parallel_.store(false, std::memory_order_release);
     const std::vector<RecordCommands>& list = record_commands_[frame_slot_];
-    // The pass the walk had open ran its draws before; the chunks run in passes of their own (secondary buffers only).
+    // The held pass has the chunks' targets: they run inside it, after its commands so far, and it goes on in another
+    // secondary command buffer (one render pass instance: nothing is stored and loaded again between, P-007).
+    const bool inside = held_pass_.open && std::all_of(record_aux_.begin(), record_aux_.end(), [this](std::uint8_t aux) {
+        return effective_draw_aux(aux) == scene_pass_aux_;
+    });
+    const VkCommandBuffer next = inside ? take_record_commands() : VK_NULL_HANDLE;
+    if (next != VK_NULL_HANDLE) {
+        vk::check(vkEndCommandBuffer(held_pass_.commands), "vkEndCommandBuffer (held scene pass)");
+        held_pass_.ran.push_back(held_pass_.commands);
+        for (std::size_t chunk = 0; chunk < record_aux_.size(); ++chunk) {
+            held_pass_.ran.push_back(list[record_base_ + chunk].commands);
+        }
+        begin_held_commands(next);
+        reset_draw_bindings();  // a new command buffer inherits no state
+        return;
+    }
+    // Else the pass the walk had open ran its draws before; the chunks run in passes of their own (secondary buffers only).
     end_scene_pass("parallel recording");
     std::vector<VkCommandBuffer> run;
     for (std::size_t first = 0; first < record_aux_.size();) {

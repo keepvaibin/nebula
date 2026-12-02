@@ -250,6 +250,8 @@ public:
     // ends (MTLStoreActionUnknown, then setDepthStoreAction) only when they still are. A pass opened without them ends
     // where they are needed again (a whole clear opens the next one cleared).
     void set_scene_depth_needed(bool needed, bool dies);
+    // On Apple's GPUs a recorded pass's chunks run inside the open parallel encoder (parallel_record_in_pass).
+    void set_scene_records_parallel(bool) noexcept {}
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.

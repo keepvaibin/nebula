@@ -430,6 +430,7 @@ private:
     // ([draw-counts], G10.11). Triangles are indices / 3 (vertices / 3 without indices), lines and points as the same.
     struct DrawCounts {
         std::uint64_t walks = 0u, draw_passes = 0u, target_passes = 0u, items = 0u, culled = 0u, draws = 0u, instances = 0u;
+        std::uint64_t recorded_passes = 0u;  // draw passes recorded in chunks (recording_workers)
         std::uint64_t tris_asked = 0u, tris_drawn = 0u, refined_draws = 0u, refined_extra = 0u;
         std::uint64_t pipeline_changes = 0u, material_changes = 0u, texture_changes = 0u;
         std::uint64_t asked_scene = 0u, drawn_scene = 0u, asked_target = 0u, drawn_target = 0u;

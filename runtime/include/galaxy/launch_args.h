@@ -117,6 +117,9 @@ enum Diagnostic : std::uint64_t {
     // store-check (Vulkan; R7.3's proof, not a setting): the depth and stencil a scene pass leaves unstored are cleared to
     // values no frame has as it ends, so a later pass that read them would draw wrong
     kDiagnoseStoreCheck = std::uint64_t{1} << 47u,
+    // record-all (R7.5's proof, not a setting): every draw pass of 96 items or more is recorded in parallel, not only
+    // those of 1500 or more, so a short run takes the recorded path
+    kDiagnoseRecordAll = std::uint64_t{1} << 48u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -178,6 +181,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"overlay-probe", kDiagnoseOverlayProbe},
     {"kept-steps", kDiagnoseKeptSteps},
     {"store-check", kDiagnoseStoreCheck},
+    {"record-all", kDiagnoseRecordAll},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

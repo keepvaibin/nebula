@@ -1713,6 +1713,9 @@ RendererVk::Kept RendererVk::take_apart_lost_device() {
 
 void RendererVk::shutdown() {
     vk::Context& context = vk::Context::get();
+    if (gpu_window_.recorded != 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
+        report_window();  // a run shorter than the window reports too
+    }
     const VkDevice device = context.device();
     if (device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device);
@@ -2174,62 +2177,68 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
     surface_lock_ = {};  // an image acquired but not presented
     swap_image_ = UINT32_MAX;
     ++frame_index_;
-    // Every ten seconds (Linux, Android): the render thread's CPU time and how much of it the driver's calls took.
     ++gpu_window_.recorded;
-    if (cpu_report_.due()) {
-        static std::int64_t last_cpu = 0;
-        static auto last_time = std::chrono::steady_clock::now();
-        const std::int64_t cpu = vk::thread_cpu_ns();
-        const auto now = std::chrono::steady_clock::now();
-        const double seconds = std::chrono::duration<double>(now - last_time).count();
-        const auto driver = vk::take_driver_cpu();
-        if (cpu != 0 && last_cpu != 0 && seconds > 0.0) {
-            const auto per_second = [&](std::int64_t ns) { return static_cast<double>(ns) / 1e6 / seconds; };
-            std::fprintf(stderr, "[vk-cpu] render thread %.1f ms/s; in the driver: acquire %.1f, present %.1f, submit %.1f, "
-                         "fence waits %.1f, fence polls %.1f ms/s; persistent descriptor pools %zu\n", per_second(cpu - last_cpu),
-                         per_second(driver[0]), per_second(driver[1]), per_second(driver[2]), per_second(driver[3]),
-                         per_second(driver[4]), 1u + persistent_overflow_.size());
-        }
-        last_cpu = cpu;
-        last_time = now;
-        if (gpu_window_.frames != 0u) {
-            const double frames = static_cast<double>(gpu_window_.frames);
-            std::fprintf(stderr, "[vk-gpu] frame %.2f ms average, %.2f ms longest; %.1f scene target passes and %.1f scene target copies a "
-                         "frame; scene target %ux%u, swap chain %ux%u\n", gpu_window_.ms / frames, gpu_window_.max_ms,
-                         static_cast<double>(gpu_window_.passes) / gpu_window_.recorded,
-                         static_cast<double>(gpu_window_.copies) / gpu_window_.recorded, scene_extent_.width,
-                         scene_extent_.height, swapchain_.image.width, swapchain_.image.height);
-            galaxy::whole_lines::Line line;
-            line.add("[vk-gpu] scene target opened a frame (closed by > opened by):");
-            for (const GpuWindow::Open& open : gpu_window_.opens) {
-                if (open.count != 0u) {
-                    line.add(" %s > %s%s %.2f;", open.closed, open.opened, open.cleared ? " (clear)" : "",
-                             static_cast<double>(open.count) / gpu_window_.recorded);
-                }
-            }
-            line.write(stderr);
-        }
-        if (pass_split_frames_ != 0u) {
-            std::sort(pass_split_.begin(), pass_split_.end(), [](const PassSplit& a, const PassSplit& b) { return a.ms > b.ms; });
-            const double frames = static_cast<double>(pass_split_frames_);
-            galaxy::whole_lines::Line line;
-            line.add("[vk-pass-split] %u frames, GPU ms a frame by the pass a mark began (times a frame):", pass_split_frames_);
-            for (const PassSplit& split : pass_split_) {
-                line.add(" %s %.3f (%.2f);", split.name, split.ms / frames, static_cast<double>(split.count) / frames);
-            }
-            line.write(stderr);
-            pass_split_.clear();
-            pass_split_frames_ = 0u;
-        }
-        if (!trace_present_stats_enabled() && pass_times_.window_frames() != 0u) {
-            galaxy::whole_lines::Line line;
-            line.add("[gpu-profile] %u sampled submissions; GPU ms:", pass_times_.window_frames());
-            line.add("%s", pass_times_.take_window_list().c_str());
-            line.write(stderr);
-        }
-        gpu_window_ = GpuWindow{};
+    // Under --diagnostics gpu-passes also every 120 frames, as the walk's draw counts, so a short run reports its passes.
+    if (cpu_report_.due() || (gpu_window_.recorded >= 120u && ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses))) {
+        report_window();
     }
     return fence;
+}
+
+// The window's report (every ten seconds, and at shutdown under --diagnostics gpu-passes): the render thread's CPU time
+// and how much of it the driver's calls took (Linux, Android), the GPU's frame time and the scene target's passes.
+void RendererVk::report_window() {
+    static std::int64_t last_cpu = 0;
+    static auto last_time = std::chrono::steady_clock::now();
+    const std::int64_t cpu = vk::thread_cpu_ns();
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - last_time).count();
+    const auto driver = vk::take_driver_cpu();
+    if (cpu != 0 && last_cpu != 0 && seconds > 0.0) {
+        const auto per_second = [&](std::int64_t ns) { return static_cast<double>(ns) / 1e6 / seconds; };
+        std::fprintf(stderr, "[vk-cpu] render thread %.1f ms/s; in the driver: acquire %.1f, present %.1f, submit %.1f, "
+                     "fence waits %.1f, fence polls %.1f ms/s; persistent descriptor pools %zu\n", per_second(cpu - last_cpu),
+                     per_second(driver[0]), per_second(driver[1]), per_second(driver[2]), per_second(driver[3]),
+                     per_second(driver[4]), 1u + persistent_overflow_.size());
+    }
+    last_cpu = cpu;
+    last_time = now;
+    if (gpu_window_.frames != 0u) {
+        const double frames = static_cast<double>(gpu_window_.frames);
+        std::fprintf(stderr, "[vk-gpu] frame %.2f ms average, %.2f ms longest; %.1f scene target passes and %.1f scene target copies a "
+                     "frame; scene target %ux%u, swap chain %ux%u\n", gpu_window_.ms / frames, gpu_window_.max_ms,
+                     static_cast<double>(gpu_window_.passes) / gpu_window_.recorded,
+                     static_cast<double>(gpu_window_.copies) / gpu_window_.recorded, scene_extent_.width,
+                     scene_extent_.height, swapchain_.image.width, swapchain_.image.height);
+        galaxy::whole_lines::Line line;
+        line.add("[vk-gpu] scene target opened a frame (closed by > opened by):");
+        for (const GpuWindow::Open& open : gpu_window_.opens) {
+            if (open.count != 0u) {
+                line.add(" %s > %s%s %.2f;", open.closed, open.opened, open.cleared ? " (clear)" : "",
+                         static_cast<double>(open.count) / gpu_window_.recorded);
+            }
+        }
+        line.write(stderr);
+    }
+    if (pass_split_frames_ != 0u) {
+        std::sort(pass_split_.begin(), pass_split_.end(), [](const PassSplit& a, const PassSplit& b) { return a.ms > b.ms; });
+        const double frames = static_cast<double>(pass_split_frames_);
+        galaxy::whole_lines::Line line;
+        line.add("[vk-pass-split] %u frames, GPU ms a frame by the pass a mark began (times a frame):", pass_split_frames_);
+        for (const PassSplit& split : pass_split_) {
+            line.add(" %s %.3f (%.2f);", split.name, split.ms / frames, static_cast<double>(split.count) / frames);
+        }
+        line.write(stderr);
+        pass_split_.clear();
+        pass_split_frames_ = 0u;
+    }
+    if (!trace_present_stats_enabled() && pass_times_.window_frames() != 0u) {
+        galaxy::whole_lines::Line line;
+        line.add("[gpu-profile] %u sampled submissions; GPU ms:", pass_times_.window_frames());
+        line.add("%s", pass_times_.take_window_list().c_str());
+        line.write(stderr);
+    }
+    gpu_window_ = GpuWindow{};
 }
 
 // Presents the acquired image after the submission that draws it (end_frame's and a generated frame's), paced to the
