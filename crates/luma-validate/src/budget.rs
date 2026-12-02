@@ -47,7 +47,14 @@ pub struct Limits {
 }
 
 /// One mod file's cook, or one mod's check: 2 GiB, 64 Mi records, 64 levels, 2^30 steps (seconds on a phone).
+#[cfg(not(nebula_fuzz))]
 pub const MOD_FILE: Limits = Limits { bytes: 2 << 30, items: 1 << 26, depth: 64, steps: 1 << 30 };
+
+/// A fuzz build (tools/fuzz/fuzz.py builds the library with --cfg nebula_fuzz) has a sixteenth of the bytes and records
+/// and a sixty-fourth of the steps: a file that spends the whole budget is refused within libFuzzer's memory and time
+/// for one input, under AddressSanitizer and coverage counters. The real limits are held by tests/hostile.rs.
+#[cfg(nebula_fuzz)]
+pub const MOD_FILE: Limits = Limits { bytes: 128 << 20, items: 1 << 22, depth: 64, steps: 1 << 24 };
 
 /// A budget overrun: what ran out, and the limit it had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -31,6 +31,8 @@ fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let tsv = manifest.join("../../localization/NebulaText.tsv");
     println!("cargo:rerun-if-changed={}", tsv.display());
+    // The fuzz build's flag (budget::MOD_FILE; tools/fuzz/fuzz.py): a known name to rustc's cfg check.
+    println!("cargo:rustc-check-cfg=cfg(nebula_fuzz)");
     let text = std::fs::read_to_string(&tsv).unwrap_or_else(|e| panic!("{}: {e}", tsv.display()));
     let mut lines = text.lines();
     let header: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();

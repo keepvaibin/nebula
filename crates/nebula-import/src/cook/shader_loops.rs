@@ -114,7 +114,8 @@ fn tokens(code: &str) -> Vec<Token> {
             out.push(Token { text: code[start..at].to_string(), kind: Kind::Number, line, directive });
             continue;
         }
-        let mark = MARKS.iter().find(|m| code[at..].starts_with(*m)).map_or_else(|| (b as char).to_string(), |m| (*m).to_string());
+        // Any other character is a mark of its own, whole: a letter past ASCII is several bytes.
+        let mark = MARKS.iter().find(|m| code[at..].starts_with(*m)).map_or_else(|| code[at..].chars().next().map(String::from).unwrap_or_default(), |m| (*m).to_string());
         at += mark.len();
         out.push(Token { text: mark, kind: Kind::Mark, line, directive });
     }
@@ -543,5 +544,13 @@ mod tests {
     #[test]
     fn comments_and_strings_are_not_code() {
         ok("// while (true) {}\n/* do { } */ float4 post(PostIn i) { return 0; }");
+    }
+
+    #[test]
+    fn a_character_past_ascii_is_one_mark() {
+        // Found by cook_fuzz (tests/fuzz/cook_fuzz/crash-dcc5b12b...): one byte of it was taken, and the next mark sliced
+        // the text inside the character.
+        let marks: Vec<String> = tokens("a \u{75b7}+ b \u{e9}").into_iter().map(|t| t.text).collect();
+        assert_eq!(marks, ["a", "\u{75b7}", "+", "b", "\u{e9}"]);
     }
 }

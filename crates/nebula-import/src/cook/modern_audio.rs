@@ -368,6 +368,22 @@ pub fn to_stream(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    // M-159: an Ogg stream is charged packet by packet while it decodes, so one that would decode past the file's budget
+    // is refused at the packet that crosses it, not after its whole length is in memory.
+    #[test]
+    fn an_ogg_stream_is_charged_as_it_decodes() {
+        let _reading = super::super::refuse::reading();
+        let ogg = include_bytes!("../../data/sound/s16.ogg");
+        let whole = {
+            let _scope = super::super::budget::scope(super::super::budget::MOD_FILE);
+            read_ogg(ogg).unwrap().samples.len() * std::mem::size_of::<i16>()
+        };
+        let _scope = super::super::budget::scope(super::super::budget::Limits { bytes: (whole / 2) as u64, ..super::super::budget::MOD_FILE });
+        let Err(error) = read_ogg(ogg) else { panic!("decoded past half its bytes") };
+        let finding = super::super::refuse::refusal_of(&error).expect("a refusal");
+        assert!(finding.args.iter().any(|(k, a)| *k == "why" && *a == luma_validate::Arg::Phrase("Cook.Budget")), "{error:#}");
+    }
+
     fn wav(channels: u16, samples: &[i16], looped: Option<(u32, u32)>) -> Vec<u8> {
         let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
         let mut chunks = Vec::new();

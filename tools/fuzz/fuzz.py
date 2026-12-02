@@ -108,7 +108,8 @@ def rust_library(work, log):
     target = work / "cargo"
     triple = host_triple()
     # The C library as the C++ targets have it (on Windows the DLL one, which AddressSanitizer's runtime needs).
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTFLAGS=" ".join(SANCOV))
+    # --cfg nebula_fuzz: the mod file budget a fuzz build has (luma_validate::budget::MOD_FILE), within -rss_limit_mb and -timeout.
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTFLAGS=" ".join(SANCOV + ["--cfg", "nebula_fuzz"]))
     out = work / "cargo.log"
     code = run(["cargo", "rustc", "--release", "--locked", "--offline", "--target", triple, "-p", "nebula-import", "--lib", "--crate-type",
                 "staticlib", "--", "--print", "native-static-libs"], out, env=env)
@@ -131,10 +132,6 @@ def rust_library(work, log):
             system.append("-Wl," + word)
         else:
             system.append(word)
-    # The C code cargo builds (zstd) imports the C library's DLL (qsort_s, clock): its import library, which the driver
-    # leaves out when it links AddressSanitizer's runtime.
-    if WINDOWS:
-        system.append("-lucrt")
     return library, system
 
 
@@ -143,13 +140,17 @@ def build(name, llvm, work, log):
     exe = work / "bin" / (name + EXE)
     exe.parent.mkdir(parents=True, exist_ok=True)
     clang = llvm / ("clang++" + EXE)
+    # On Windows, libFuzzer's runtime is built without the C++ library's AddressSanitizer annotations, and the linker
+    # refuses objects that differ (/failifmismatch annotate_string): the targets are built without them too.
+    annotations = ["-D_DISABLE_STRING_ANNOTATION", "-D_DISABLE_VECTOR_ANNOTATION"] if WINDOWS else []
     if name == "cook_fuzz":
         library, system = rust_library(work, log)
-        cmd = [clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address", FUZZ / "cook_fuzz.cpp", library] + system + ["-o", exe]
+        # The Rust library and the C code cargo builds in it (zstd) use the C library's DLL (/MD, rustc's default): the
+        # program is linked against it too, with AddressSanitizer's runtime for it (the driver's default is the static one).
+        runtime = ["-fms-runtime-lib=dll"] if WINDOWS else []
+        cmd = ([clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address"] + runtime + annotations
+               + [FUZZ / "cook_fuzz.cpp", library] + system + ["-o", exe])
     else:
-        # On Windows, libFuzzer's runtime is built without the C++ library's AddressSanitizer annotations, and the linker
-        # refuses objects that differ (/failifmismatch annotate_string): the targets are built without them too.
-        annotations = ["-D_DISABLE_STRING_ANNOTATION", "-D_DISABLE_VECTOR_ANNOTATION"] if WINDOWS else []
         cmd = [clang] + annotations + written_build(name) + ["-o", exe]
     if run(cmd, log) != 0 or not exe.is_file():
         raise RuntimeError("%s did not build (see %s)" % (name, log))
@@ -165,7 +166,7 @@ def seeds(name, folder):
     folder.mkdir(parents=True, exist_ok=True)
     count = 0
     for f in sorted((STORED / name).glob("*")) if (STORED / name).is_dir() else []:
-        if f.is_file():
+        if f.is_file() and not f.name.startswith("."):
             shutil.copy2(f, folder / f.name)
             count += 1
     if name == "cook_fuzz":

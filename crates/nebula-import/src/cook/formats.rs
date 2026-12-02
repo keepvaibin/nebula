@@ -193,6 +193,10 @@ pub fn j3d_model(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
 pub fn jpc(bytes: &[u8], stats: &mut Stats) -> Result<Vec<u8>> {
     let count = be16(bytes, 0x0A)? as usize;
     let mut at = be32(bytes, 0x0C)? as usize;
+    // The header (to 0x10) is copied with what follows it and its texture offset rewritten in the copy.
+    if at < 0x10 {
+        bail!("JPC textures at {at:#x}, inside the file's header");
+    }
     let mut out = bytes.get(..at).context("JPC textures past the file's end")?.to_vec();
     pad32(&mut out);
     let textures_at = out.len() as u32;
@@ -456,5 +460,19 @@ mod tests {
         file.resize(0x30, 0);
         let refused = jpc(&file, &mut Stats::default()).unwrap_err().to_string();
         assert!(refused.contains("JPC texture 0 at 0x10: its block of 0x20 bytes is shorter than its header (0x40)"), "{refused}");
+    }
+
+    #[test]
+    fn particle_textures_inside_the_header_are_refused() {
+        // Found by cook_fuzz (tests/fuzz/cook_fuzz/crash-53689f44...): textures at 0 left an empty copy whose texture
+        // offset was then written past its end.
+        let mut file = b"JPAC2-10".to_vec();
+        file.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 0]);
+        file.extend_from_slice(&[0, 0, 0, 0xC7, 0x09, 0x8D, 0x54, 0x41]);
+        for at in [0u32, 0x0F] {
+            file[0x0C..0x10].copy_from_slice(&at.to_be_bytes());
+            let refused = jpc(&file, &mut Stats::default()).unwrap_err().to_string();
+            assert!(refused.contains("inside the file's header"), "{refused}");
+        }
     }
 }
