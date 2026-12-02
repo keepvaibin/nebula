@@ -294,7 +294,7 @@ try {
     $tasks = @("assembleRelease")
     if ($UnitTests) { $tasks += "testReleaseUnitTest" }
     Invoke-Logged (Join-Path $Work "gradle.log") {
-        if ($onWindows) { & .\gradlew.bat --no-daemon @tasks "-PnebulaAbis=$Abis" @properties } else { & sh ./gradlew --no-daemon @tasks "-PnebulaAbis=$Abis" @properties }
+        if ($onWindows) { & .\gradlew.bat --no-daemon @tasks "-PnebulaAbis=$Abis" @properties } else { & bash ./gradlew --no-daemon @tasks "-PnebulaAbis=$Abis" @properties }
     }
 } finally { Pop-Location }
 if ($Unsigned) {

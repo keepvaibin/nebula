@@ -29,23 +29,32 @@ inline constexpr std::size_t kBytes = 64u * 1024u;
 
 namespace detail {
 
-// The thread's alternate stack while it lives (disabled, then unmapped, when the thread ends) and its stack's bounds.
-struct Owned {
-    void* stack = nullptr;
-    Bounds bounds{};
-    Owned() = default;
-    Owned(const Owned&) = delete;
-    Owned& operator=(const Owned&) = delete;
-    ~Owned() {
-        if (stack == nullptr) return;
-        stack_t now{};
-        if (sigaltstack(nullptr, &now) == 0 && now.ss_sp == stack) {
-            stack_t off{};
-            off.ss_flags = SS_DISABLE;
-            (void)sigaltstack(&off, nullptr);
-        }
-        (void)munmap(stack, kBytes);
+// The alternate stack given back when its thread ends (the key's destructor): disabled if it is still the thread's, then
+// unmapped.
+inline void give_back(void* stack) noexcept {
+    if (stack == nullptr) return;
+    stack_t now{};
+    if (sigaltstack(nullptr, &now) == 0 && now.ss_sp == stack) {
+        stack_t off{};
+        off.ss_flags = SS_DISABLE;
+        (void)sigaltstack(&off, nullptr);
     }
+    (void)munmap(stack, kBytes);
+}
+
+// The key whose value is the thread's alternate stack (made once).
+inline pthread_key_t g_stack_key;
+inline pthread_once_t g_stack_key_once = PTHREAD_ONCE_INIT;
+inline bool g_stack_key_made = false;
+
+inline void make_stack_key() noexcept {
+    g_stack_key_made = pthread_key_create(&g_stack_key, [](void* stack) { give_back(stack); }) == 0;
+}
+
+// The thread's stack bounds. Trivially destructible and constant-initialized: no thread-local initialization routine
+// is made for it in any file (Apple's linker takes the ones of an inline variable as duplicates).
+struct Owned {
+    Bounds bounds{};
 };
 
 inline thread_local Owned t_owned;
@@ -80,16 +89,18 @@ inline void enter() noexcept {
     owned.bounds = detail::read_bounds();
     stack_t now{};
     if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0) return;  // one already
+    // Only a stack that is given back when the thread ends is taken.
+    (void)pthread_once(&detail::g_stack_key_once, detail::make_stack_key);
+    if (!detail::g_stack_key_made) return;
     void* const stack = mmap(nullptr, kBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (stack == MAP_FAILED) return;
     stack_t alt{};
     alt.ss_sp = stack;
     alt.ss_size = kBytes;
-    if (sigaltstack(&alt, nullptr) != 0) {
-        (void)munmap(stack, kBytes);
+    if (sigaltstack(&alt, nullptr) != 0 || pthread_setspecific(detail::g_stack_key, stack) != 0) {
+        detail::give_back(stack);
         return;
     }
-    owned.stack = stack;
 }
 
 // The calling thread's stack bounds as enter() kept them (zero before it): a signal handler may read them.
