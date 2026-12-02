@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 pub const LAYOUT_MAGIC: u32 = 0x5459_4C4E; // NLYT
 pub const ANIMATION_MAGIC: u32 = 0x4E41_4C4E; // NLAN
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 pub const KIND_PANE: u8 = 0;
 pub const KIND_PICTURE: u8 = 1;
@@ -21,16 +21,58 @@ pub const KIND_TEXT_BOX: u8 = 2;
 pub const KIND_WINDOW: u8 = 3;
 pub const KIND_BOUNDING: u8 = 4;
 
-pub const NONE16: u16 = 0xFFFF;
+/// No pane, material or font (cUiNone in UiData.hpp).
+pub const NONE: u32 = u32::MAX;
 
 const LAYOUT_HEADER: usize = 92;
-const PANE: usize = 72;
+/// A pane record's size and the fields others edit in place (layout_patch).
+pub const PANE: usize = 88;
+pub const PANE_KIND: usize = 20;
+pub const PANE_ALPHA: usize = 22;
+pub const PANE_VISIBLE: usize = 23;
+pub const PANE_NAME: usize = 28;
+pub const PANE_TRANSLATE: usize = 40;
+pub const PANE_ROTATE: usize = 52;
+pub const PANE_SCALE: usize = 64;
+pub const PANE_SIZE: usize = 72;
+pub const PANE_PAYLOAD: usize = 80;
+/// A text box record's fields others edit in place: its buffer and text bytes, its text, its colours, its text units.
+pub const TEXT_BUFFER_BYTES: usize = 0;
+pub const TEXT_BYTES: usize = 4;
+pub const TEXT_AT: usize = 20;
+pub const TEXT_COLOURS: usize = 24;
+pub const TEXT_UNITS: usize = 48;
 // A material: fixed fields, five counted lists, four forms (8-aligned: they hold 64-bit hashes). A form's three lists
 // are counted too.
-const MATERIAL: usize = 296;
+const MATERIAL: usize = 328;
 const FORM: usize = 48;
 const FORMS: usize = 4;
-const MAP: usize = 6;
+const MAP: usize = 8;
+const GENERATOR: usize = 4;
+const PICTURE: usize = 28;
+const TEXT_BOX: usize = 52;
+const WINDOW: usize = 28;
+const WINDOW_FRAME: usize = 8;
+
+/// The renderer's blend and compare codes (nebula_game_api.h NEBULA_BLEND_*, NEBULA_FACTOR_*).
+const BLEND_REPLACE: u8 = 0;
+const BLEND_ADD: u8 = 1;
+const BLEND_SUBTRACT: u8 = 2;
+const FACTOR_SRC_ALPHA: u8 = 4;
+const FACTOR_INV_SRC_ALPHA: u8 = 5;
+const FACTOR_DST_COLOR: u8 = 8;
+const FACTOR_INV_DST_COLOR: u8 = 9;
+/// A layout file's codes (ModelFileNumbers.h): blend types, the source factors that name the destination's colour,
+/// the 2x4 coordinate generator and the matrix slots.
+const SOURCE_BLEND_ADD: u8 = 1;
+const SOURCE_BLEND_SUBTRACT: u8 = 3;
+const SOURCE_FACTOR_DST_COLOR: u8 = 2;
+const SOURCE_FACTOR_INV_DST_COLOR: u8 = 3;
+const SOURCE_TEXGEN_2X4: u8 = 1;
+const SOURCE_MATRIX_FIRST: u8 = 30;
+const SOURCE_MATRIX_IDENTITY: u8 = 60;
+/// A generator with no matrix of its own (the identity).
+const NO_MATRIX: u8 = 255;
 
 /// Material flags (UiMaterialFlag_* in UiData.hpp).
 const MATERIAL_CHANNEL: u8 = 1;
@@ -159,7 +201,8 @@ pub struct UiPane {
     pub base_position: u8,
     pub alpha: u8,
     pub name: String,
-    pub user_data: [u8; 8],
+    /// The pane's user data, any length (the disc's panes hold 8 bytes, zeros cut from the end).
+    pub user_data: Vec<u8>,
     pub translate: [f32; 3],
     pub rotate: [f32; 3],
     pub scale: [f32; 2],
@@ -339,7 +382,7 @@ fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPa
         base_position: block[9],
         alpha: block[10],
         name: name_field(block, 12, 16)?,
-        user_data: block.get(28..36).context("a short pane")?.try_into()?,
+        user_data: user_data(block.get(28..36).context("a short pane")?),
         translate: floats::<3>(block, 0x24)?,
         rotate: floats::<3>(block, 0x30)?,
         scale: floats::<2>(block, 0x3C)?,
@@ -386,6 +429,13 @@ fn read_pane(block: &[u8], kind: &[u8; 4], parent: Option<usize>) -> Result<UiPa
         _ => bail!("pane block {}", String::from_utf8_lossy(kind)),
     };
     Ok(pane)
+}
+
+/// A source pane's 8-byte user data field as the game reads it (a string, LayoutCoreUtil): the bytes before the zeros
+/// that end it.
+fn user_data(field: &[u8]) -> Vec<u8> {
+    let end = field.iter().rposition(|&c| c != 0).map_or(0, |i| i + 1);
+    field[..end].to_vec()
 }
 
 /// The first pane named `name` in tree order (Pane::FindPaneByName from the root, recursive).
@@ -516,21 +566,17 @@ fn hash_table(names: &[&str]) -> Vec<u32> {
     table
 }
 
-/// For each name, the next index with the same name (NONE16 at the last).
-fn same_name_links(names: &[&str]) -> Vec<u16> {
-    let mut next = vec![NONE16; names.len()];
+/// For each name, the next index with the same name (NONE at the last).
+fn same_name_links(names: &[&str]) -> Vec<u32> {
+    let mut next = vec![NONE; names.len()];
     let mut last: HashMap<&str, usize> = HashMap::new();
     for (i, &n) in names.iter().enumerate() {
         if let Some(&p) = last.get(n) {
-            next[p] = i as u16;
+            next[p] = i as u32;
         }
         last.insert(n, i);
     }
     next
-}
-
-fn put16(out: &mut [u8], at: usize, v: u16) {
-    out[at..at + 2].copy_from_slice(&v.to_le_bytes());
 }
 
 fn put32(out: &mut [u8], at: usize, v: u32) {
@@ -594,16 +640,101 @@ fn form_record(out: &mut Vec<u8>, f: &material_layout::LayoutForm) -> [u8; FORM]
 }
 
 fn picture_record(p: &UiPicture, out: &mut Vec<u8>) -> u32 {
-    let mut r = vec![0u8; 24];
+    let mut r = vec![0u8; PICTURE];
     for (i, c) in p.vertex_colors.iter().enumerate() {
         r[4 * i..4 * i + 4].copy_from_slice(c);
     }
-    put16(&mut r, 16, p.material);
-    r[18] = p.coords.len() as u8;
+    put32(&mut r, 16, u32::from(p.material));
     let coords: Vec<f32> = p.coords.iter().flat_map(|q| q.iter().flat_map(|c| c.iter().copied())).collect();
-    let coords_at = if coords.is_empty() { 0 } else { append(out, &words32(&coords.iter().map(|f| f.to_bits()).collect::<Vec<_>>())) };
-    put32(&mut r, 20, coords_at);
+    let coords_at = table(out, &words32(&coords.iter().map(|f| f.to_bits()).collect::<Vec<_>>()));
+    put_list(&mut r, 20, p.coords.len(), coords_at);
     append(out, &r)
+}
+
+/// A material's blend in the renderer's terms (blend op, source factor, destination factor), as Material::Setup made it
+/// at every draw before: none is source-alpha over; a layout's source factors 2 and 3 name the destination's colour;
+/// a type other than add and subtract replaces.
+fn blend_state(blend: Option<[u8; 4]>) -> [u8; 3] {
+    match blend {
+        None => [BLEND_ADD, FACTOR_SRC_ALPHA, FACTOR_INV_SRC_ALPHA],
+        Some([kind, src, dst, _]) => [
+            match kind {
+                SOURCE_BLEND_ADD => BLEND_ADD,
+                SOURCE_BLEND_SUBTRACT => BLEND_SUBTRACT,
+                _ => BLEND_REPLACE,
+            },
+            match src {
+                SOURCE_FACTOR_DST_COLOR => FACTOR_DST_COLOR,
+                SOURCE_FACTOR_INV_DST_COLOR => FACTOR_INV_DST_COLOR,
+                f => f,
+            },
+            dst,
+        ],
+    }
+}
+
+/// A coordinate generator as the draw uses it: whether it is a 2x4 matrix generator, and its matrix's slot among the
+/// material's SRTs (NO_MATRIX for the identity).
+fn generator_record(g: [u8; 3]) -> [u8; GENERATOR] {
+    // A code below the first matrix names none: the identity, as the console's matrix list read it.
+    let slot = if g[2] == SOURCE_MATRIX_IDENTITY || g[2] < SOURCE_MATRIX_FIRST { NO_MATRIX } else { (g[2] - SOURCE_MATRIX_FIRST) / 3 };
+    [u8::from(g[0] == SOURCE_TEXGEN_2X4), slot, 0, 0]
+}
+
+/// Every index the layout's records hold, checked before it is written (P-230): a pane's parent before it, a picture's,
+/// text box's and window frame's material, a text box's font, a map's texture, a coordinate's map, a group's panes.
+fn check_indices(ir: &UiLayoutIr) -> Result<()> {
+    let materials = ir.materials.len();
+    let check_material = |what: &str, m: u16| -> Result<()> {
+        if usize::from(m) >= materials {
+            bail!("{what}: material {m} of {materials}");
+        }
+        Ok(())
+    };
+    for (i, p) in ir.panes.iter().enumerate() {
+        if p.parent.is_some_and(|q| q >= i) {
+            bail!("pane {}: its parent {} not before it", p.name, p.parent.unwrap_or(0));
+        }
+        if i > 0 && p.parent.is_none() {
+            bail!("pane {}: a second root", p.name);
+        }
+        match &p.payload {
+            UiPayload::Picture(pic) => check_material(&p.name, pic.material)?,
+            UiPayload::TextBox(t) => {
+                check_material(&p.name, t.material)?;
+                if usize::from(t.font) >= ir.fonts.len() {
+                    bail!("{}: font {} of {}", p.name, t.font, ir.fonts.len());
+                }
+            }
+            UiPayload::Window(w) => {
+                // A window's frames: one, two, four or eight (Window::GetFrameSize).
+                if w.frames.len() > 8 {
+                    bail!("{}: {} window frames", p.name, w.frames.len());
+                }
+                check_material(&p.name, w.content.material)?;
+                for &(m, _) in &w.frames {
+                    check_material(&p.name, m)?;
+                }
+            }
+            UiPayload::Pane | UiPayload::Bounding => {}
+        }
+    }
+    for m in &ir.materials {
+        for map in &m.maps {
+            if usize::from(map.texture) >= ir.textures.len() {
+                bail!("material {}: texture {} of {}", m.name, map.texture, ir.textures.len());
+            }
+        }
+        if let Some(&c) = m.coord_map.iter().find(|&&c| c != 255 && usize::from(c) >= m.maps.len()) {
+            bail!("material {}: a coordinate's map {c} of {}", m.name, m.maps.len());
+        }
+    }
+    for g in &ir.groups {
+        if let Some(&p) = g.panes.iter().find(|&&p| p >= ir.panes.len()) {
+            bail!("group {}: pane {p} of {}", g.name, ir.panes.len());
+        }
+    }
+    Ok(())
 }
 
 /// The cooked layout.
@@ -611,43 +742,48 @@ fn picture_record(p: &UiPicture, out: &mut Vec<u8>) -> u32 {
 /// Header (LAYOUT_HEADER bytes): magic, version, flags (bit 0 centred, bit 1 a group container), width, height; then (count, offset) for panes,
 /// materials, textures, fonts, groups; the string pool's offset and size; the pane, material and group hash tables'
 /// (slots, offset).
-/// Material (MATERIAL bytes, in one run): name, next same name, flags, reserved, registers[3][4] (s16), constants[4][4], channel[2],
-/// material colour[4], alpha compare[4], blend[4], reserved, then the lists (count, offset): maps (6 bytes each), SRTs
-/// (5 floats), generators (3 bytes), indirect SRTs, coordinate map (a byte per coordinate); four forms (FORM bytes: shader
-/// pair hashes, lists of rows (u32, the model's row codes), textures (u8) and inputs (u8), the count of rows that are the vertex program's, flags).
-/// Pane (PANE bytes): parent, first child, next sibling, subtree end (one past its last descendant), next same name;
-/// kind, base position, alpha, visible, influenced alpha, location adjust; name, user data[8], translate[3],
-/// rotate[3], scale[2], size[2], payload offset.
+/// Material (MATERIAL bytes, in one run): name, next same name, flags, reserved[3], registers[3][4] (floats, the
+/// renderer's: the file's signed register value / 255), constants[4][4], channel[2], reserved[2], material colour[4],
+/// alpha compare (compare 0, compare 1, op, reference 0, reference 1, reserved[3]: the compares in the renderer's codes),
+/// blend (op, source factor, destination factor in the renderer's codes, reserved), then the lists (count, offset): maps
+/// (texture, wrap s, wrap t, min filter, mag filter, reserved[2]), SRTs (5 floats), generators (2x4, matrix slot or 255,
+/// reserved[2]), indirect SRTs, coordinate map (a byte per coordinate); four forms (FORM bytes: shader pair hashes, lists
+/// of rows (u32, the model's row codes), textures (u8) and inputs (u8), the count of rows that are the vertex program's,
+/// flags).
+/// Pane (PANE bytes): parent, first child, next sibling, subtree end (one past its last descendant), next same name
+/// (u32, NONE none); kind, base position, alpha, visible, influenced alpha, location adjust, reserved[2]; name; user
+/// data (count, offset); translate[3], rotate[3], scale[2], size[2]; payload offset; reserved.
 pub fn write_layout(ir: &UiLayoutIr) -> Result<Vec<u8>> {
     let n = ir.panes.len();
-    if n >= NONE16 as usize || ir.materials.len() >= NONE16 as usize {
-        bail!("{n} panes, {} materials: past a 16-bit index", ir.materials.len());
+    if n >= NONE as usize || ir.materials.len() >= NONE as usize {
+        bail!("{n} panes, {} materials: past a 32-bit index", ir.materials.len());
     }
+    check_indices(ir)?;
     let mut pool = Pool::default();
     let mut out = vec![0u8; LAYOUT_HEADER];
 
     // Tree links: children in file order.
-    let mut first_child = vec![NONE16; n];
-    let mut next_sibling = vec![NONE16; n];
+    let mut first_child = vec![NONE; n];
+    let mut next_sibling = vec![NONE; n];
     let mut last_child: Vec<Option<usize>> = vec![None; n];
     for (i, p) in ir.panes.iter().enumerate() {
         if let Some(q) = p.parent {
             match last_child[q] {
-                Some(prev) => next_sibling[prev] = i as u16,
-                None => first_child[q] = i as u16,
+                Some(prev) => next_sibling[prev] = i as u32,
+                None => first_child[q] = i as u32,
             }
             last_child[q] = Some(i);
         }
     }
-    let mut subtree_end = vec![0u16; n];
+    let mut subtree_end = vec![0u32; n];
     for i in (0..n).rev() {
         let mut end = i + 1;
         let mut c = first_child[i];
-        while c != NONE16 {
+        while c != NONE {
             end = end.max(subtree_end[c as usize] as usize);
             c = next_sibling[c as usize];
         }
-        subtree_end[i] = end as u16;
+        subtree_end[i] = end as u32;
     }
     let pane_names: Vec<&str> = ir.panes.iter().map(|p| p.name.as_str()).collect();
     let pane_next = same_name_links(&pane_names);
@@ -659,69 +795,70 @@ pub fn write_layout(ir: &UiLayoutIr) -> Result<Vec<u8>> {
             UiPayload::Picture(pic) => picture_record(pic, &mut out),
             UiPayload::TextBox(t) => {
                 let text_at = append(&mut out, &words16(&t.text));
-                let mut r = vec![0u8; 44];
-                put16(&mut r, 0, t.buffer_bytes);
-                put16(&mut r, 2, t.text_bytes);
-                put16(&mut r, 4, t.material);
-                put16(&mut r, 6, t.font);
-                r[8] = t.position;
-                r[9] = t.alignment;
-                put32(&mut r, 12, text_at);
-                r[16..20].copy_from_slice(&t.colors[0]);
-                r[20..24].copy_from_slice(&t.colors[1]);
-                putf(&mut r, 24, &t.font_size);
-                putf(&mut r, 32, &[t.char_space, t.line_space]);
-                put16(&mut r, 40, t.text.len() as u16);
+                let mut r = vec![0u8; TEXT_BOX];
+                put32(&mut r, 0, u32::from(t.buffer_bytes));
+                put32(&mut r, 4, u32::from(t.text_bytes));
+                put32(&mut r, 8, u32::from(t.material));
+                put32(&mut r, 12, u32::from(t.font));
+                r[16] = t.position;
+                r[17] = t.alignment;
+                put32(&mut r, 20, text_at);
+                r[24..28].copy_from_slice(&t.colors[0]);
+                r[28..32].copy_from_slice(&t.colors[1]);
+                putf(&mut r, 32, &t.font_size);
+                putf(&mut r, 40, &[t.char_space, t.line_space]);
+                put32(&mut r, 48, t.text.len() as u32);
                 append(&mut out, &r)
             }
             UiPayload::Window(w) => {
                 let content = picture_record(&w.content, &mut out);
                 let frames: Vec<u8> = w.frames.iter().flat_map(|&(m, flip)| {
-                    let mut f = m.to_le_bytes().to_vec();
-                    f.extend_from_slice(&[flip, 0]);
+                    let mut f = u32::from(m).to_le_bytes().to_vec();
+                    f.extend_from_slice(&[flip, 0, 0, 0]);
                     f
                 }).collect();
-                let frames_at = if frames.is_empty() { 0 } else { append(&mut out, &frames) };
-                let mut r = vec![0u8; 28];
+                debug_assert_eq!(frames.len(), WINDOW_FRAME * w.frames.len());
+                let frames_at = table(&mut out, &frames);
+                let mut r = vec![0u8; WINDOW];
                 putf(&mut r, 0, &w.inflation);
-                r[16] = w.frames.len() as u8;
-                put32(&mut r, 20, content);
-                put32(&mut r, 24, frames_at);
+                put32(&mut r, 16, content);
+                put_list(&mut r, 20, w.frames.len(), frames_at);
                 append(&mut out, &r)
             }
         };
         payloads.push(at);
     }
 
+    let user_data: Vec<u32> = ir.panes.iter().map(|p| table(&mut out, &p.user_data)).collect();
     align(&mut out, 16);
     let panes_at = out.len();
     out.resize(panes_at + PANE * n, 0);
     for (i, p) in ir.panes.iter().enumerate() {
         let r = panes_at + PANE * i;
-        put16(&mut out, r, p.parent.map_or(NONE16, |q| q as u16));
-        put16(&mut out, r + 2, first_child[i]);
-        put16(&mut out, r + 4, next_sibling[i]);
-        put16(&mut out, r + 6, subtree_end[i]);
-        put16(&mut out, r + 8, pane_next[i]);
-        out[r + 10] = match p.payload {
+        put32(&mut out, r, p.parent.map_or(NONE, |q| q as u32));
+        put32(&mut out, r + 4, first_child[i]);
+        put32(&mut out, r + 8, next_sibling[i]);
+        put32(&mut out, r + 12, subtree_end[i]);
+        put32(&mut out, r + 16, pane_next[i]);
+        out[r + 20] = match p.payload {
             UiPayload::Pane => KIND_PANE,
             UiPayload::Picture(_) => KIND_PICTURE,
             UiPayload::TextBox(_) => KIND_TEXT_BOX,
             UiPayload::Window(_) => KIND_WINDOW,
             UiPayload::Bounding => KIND_BOUNDING,
         };
-        out[r + 11] = p.base_position;
-        out[r + 12] = p.alpha;
-        out[r + 13] = u8::from(p.visible);
-        out[r + 14] = u8::from(p.influenced_alpha);
-        out[r + 15] = u8::from(p.location_adjust);
-        put32(&mut out, r + 16, pool.add(&p.name));
-        out[r + 20..r + 28].copy_from_slice(&p.user_data);
-        putf(&mut out, r + 28, &p.translate);
-        putf(&mut out, r + 40, &p.rotate);
-        putf(&mut out, r + 52, &p.scale);
-        putf(&mut out, r + 60, &p.size);
-        put32(&mut out, r + 68, payloads[i]);
+        out[r + 21] = p.base_position;
+        out[r + 22] = p.alpha;
+        out[r + 23] = u8::from(p.visible);
+        out[r + 24] = u8::from(p.influenced_alpha);
+        out[r + 25] = u8::from(p.location_adjust);
+        put32(&mut out, r + 28, pool.add(&p.name));
+        put_list(&mut out, r + 32, p.user_data.len(), user_data[i]);
+        putf(&mut out, r + 40, &p.translate);
+        putf(&mut out, r + 52, &p.rotate);
+        putf(&mut out, r + 64, &p.scale);
+        putf(&mut out, r + 72, &p.size);
+        put32(&mut out, r + 80, payloads[i]);
     }
 
     let material_names: Vec<&str> = ir.materials.iter().map(|m| m.name.as_str()).collect();
@@ -735,53 +872,49 @@ pub fn write_layout(ir: &UiLayoutIr) -> Result<Vec<u8>> {
         }
         let mut r = [0u8; MATERIAL];
         put32(&mut r, 0, pool.add(&m.name));
-        put16(&mut r, 4, material_next[i]);
-        r[6] = (u8::from(m.channel.is_some()) * MATERIAL_CHANNEL)
+        put32(&mut r, 4, material_next[i]);
+        r[8] = (u8::from(m.channel.is_some()) * MATERIAL_CHANNEL)
             | (u8::from(m.material_color.is_some()) * MATERIAL_COLOR)
             | (u8::from(m.alpha_compare.is_some()) * MATERIAL_ALPHA_COMPARE)
             | (u8::from(m.blend.is_some()) * MATERIAL_BLEND)
             | (u8::from(m.has_stages) * MATERIAL_STAGES);
         for (a, reg) in m.registers.iter().enumerate() {
-            for (c, v) in reg.iter().enumerate() {
-                put16(&mut r, 8 + a * 8 + c * 2, *v as u16);
-            }
+            putf(&mut r, 12 + a * 16, &reg.map(|v| f32::from(v) / 255.0));
         }
         for (k, c) in m.constants.iter().enumerate() {
-            r[32 + 4 * k..36 + 4 * k].copy_from_slice(c);
+            r[60 + 4 * k..64 + 4 * k].copy_from_slice(c);
         }
         if let Some(c) = m.channel {
-            r[48..50].copy_from_slice(&c);
+            r[76..78].copy_from_slice(&c);
         }
         if let Some(c) = m.material_color {
-            r[50..54].copy_from_slice(&c);
+            r[80..84].copy_from_slice(&c);
         }
-        if let Some(a) = m.alpha_compare {
-            r[54..58].copy_from_slice(&a);
+        if let Some([comp, op, ref0, ref1]) = m.alpha_compare {
+            r[84..89].copy_from_slice(&[comp & 15, comp >> 4, op, ref0, ref1]);
         }
-        if let Some(b) = m.blend {
-            r[58..62].copy_from_slice(&b);
-        }
+        r[92..95].copy_from_slice(&blend_state(m.blend));
         let maps: Vec<u8> = m
             .maps
             .iter()
             .flat_map(|map| {
-                let mut b = map.texture.to_le_bytes().to_vec();
+                let mut b = u32::from(map.texture).to_le_bytes().to_vec();
                 b.extend_from_slice(&[map.wrap_s, map.wrap_t, map.min_filter, map.mag_filter]);
                 b
             })
             .collect();
         debug_assert_eq!(maps.len(), MAP * m.maps.len());
         let srts: Vec<u8> = words32(&m.srts.iter().flat_map(|s| s.iter().map(|f| f.to_bits())).collect::<Vec<_>>());
-        let generators: Vec<u8> = m.generators.iter().flat_map(|g| g.iter().copied()).collect();
+        let generators: Vec<u8> = m.generators.iter().flat_map(|&g| generator_record(g)).collect();
         let indirect: Vec<u8> = words32(&m.indirect_srts.iter().flat_map(|s| s.iter().map(|f| f.to_bits())).collect::<Vec<_>>());
-        put_list(&mut r, 64, m.maps.len(), table(&mut out, &maps));
-        put_list(&mut r, 72, m.srts.len(), table(&mut out, &srts));
-        put_list(&mut r, 80, m.generators.len(), table(&mut out, &generators));
-        put_list(&mut r, 88, m.indirect_srts.len(), table(&mut out, &indirect));
-        put_list(&mut r, 96, m.coord_map.len(), table(&mut out, &m.coord_map));
+        put_list(&mut r, 96, m.maps.len(), table(&mut out, &maps));
+        put_list(&mut r, 104, m.srts.len(), table(&mut out, &srts));
+        put_list(&mut r, 112, m.generators.len(), table(&mut out, &generators));
+        put_list(&mut r, 120, m.indirect_srts.len(), table(&mut out, &indirect));
+        put_list(&mut r, 128, m.coord_map.len(), table(&mut out, &m.coord_map));
         for (k, f) in m.forms.iter().enumerate() {
             let form = form_record(&mut out, f);
-            r[104 + FORM * k..104 + FORM * (k + 1)].copy_from_slice(&form);
+            r[136 + FORM * k..136 + FORM * (k + 1)].copy_from_slice(&form);
         }
         records.push(r);
     }
@@ -799,7 +932,7 @@ pub fn write_layout(ir: &UiLayoutIr) -> Result<Vec<u8>> {
     let group_names: Vec<&str> = ir.groups.iter().map(|g| g.name.as_str()).collect();
     let mut group_records = Vec::new();
     for g in &ir.groups {
-        let members = append(&mut out, &words16(&g.panes.iter().map(|&p| p as u16).collect::<Vec<_>>()));
+        let members = table(&mut out, &words32(&g.panes.iter().map(|&p| p as u32).collect::<Vec<_>>()));
         group_records.push((pool.add(&g.name), g.panes.len() as u32, members));
     }
     let groups_at = append(&mut out, &group_records.iter().flat_map(|&(a, b, c)| words32(&[a, b, c])).collect::<Vec<_>>());
@@ -955,9 +1088,32 @@ pub fn read_animation(bytes: &[u8]) -> Result<UiAnimationIr> {
 /// Header (40 bytes): magic, version, frame size, loop, file count and offset (string offsets), content count and
 /// offset, pool offset and size. Content (16 bytes): name, material (0 pane, 1 material), info count, info offset.
 /// Info (12 bytes): kind (the four characters as one word, 'RLPA' as C++ spells it), target count, target offset.
-/// Target (12 bytes): id, target, step (0 hermite, 1 step), pad, key count, key offset. Hermite keys are
-/// (frame, value, slope) floats; step keys (frame float, value u16, pad u16).
+/// Target (16 bytes): id (u32), target, step (0 hermite, 1 step), reserved[2], key count, key offset. Hermite keys are
+/// (frame, value, slope) floats; step keys (frame float, value u32). A texture-pattern key names one of the file's
+/// images (checked: P-230).
 pub fn write_animation(ir: &UiAnimationIr) -> Result<Vec<u8>> {
+    for c in &ir.contents {
+        for info in &c.infos {
+            for t in &info.targets {
+                let keys = match &t.keys {
+                    UiKeys::Step(k) => k.len(),
+                    UiKeys::Hermite(k) => k.len(),
+                };
+                if keys == 0 {
+                    bail!("{}: a target without a key", c.name);
+                }
+            }
+        }
+        for info in c.infos.iter().filter(|i| &i.kind == b"RLTP") {
+            for t in &info.targets {
+                if let UiKeys::Step(keys) = &t.keys {
+                    if let Some(&(_, v)) = keys.iter().find(|&&(_, v)| usize::from(v) >= ir.files.len()) {
+                        bail!("{}: a texture-pattern key names image {v} of {}", c.name, ir.files.len());
+                    }
+                }
+            }
+        }
+    }
     let mut pool = Pool::default();
     let mut out = vec![0u8; 40];
     let mut content_records = Vec::new();
@@ -976,15 +1132,15 @@ pub fn write_animation(ir: &UiAnimationIr) -> Result<Vec<u8>> {
                             .iter()
                             .flat_map(|&(f, v)| {
                                 let mut b = f.to_bits().to_le_bytes().to_vec();
-                                b.extend_from_slice(&v.to_le_bytes());
-                                b.extend_from_slice(&[0, 0]);
+                                b.extend_from_slice(&u32::from(v).to_le_bytes());
                                 b
                             })
                             .collect();
                         (1u8, k.len(), append(&mut out, &flat))
                     }
                 };
-                let mut r = vec![t.id, t.target, step, 0];
+                let mut r = u32::from(t.id).to_le_bytes().to_vec();
+                r.extend_from_slice(&[t.target, step, 0, 0]);
                 r.extend_from_slice(&(count as u32).to_le_bytes());
                 r.extend_from_slice(&keys.to_le_bytes());
                 target_records.extend_from_slice(&r);
@@ -1039,7 +1195,7 @@ mod tests {
             }
             assert_eq!(table[s] as usize - 1, first, "{i} {n}");
         }
-        assert_eq!(same_name_links(&names), vec![NONE16, 3, NONE16, NONE16, NONE16]);
+        assert_eq!(same_name_links(&names), vec![NONE, 3, NONE, NONE, NONE]);
     }
 
     #[test]

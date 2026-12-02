@@ -47,9 +47,10 @@ namespace Ui {
         static void FreeMemory(void* mem) { delete[] static_cast< u8* >(mem); }
 
         virtual ~Layout();
-        virtual bool Build(const void*, ResourceAccessor*);
+        // A cooked layout of `bytes` bytes (UiData.hpp), refused (false) when uiCheckLayout finds a problem in it.
+        virtual bool Build(const void*, u32 bytes, ResourceAccessor*);
         virtual AnimTransform* CreateAnimTransform();
-        virtual AnimTransform* CreateAnimTransform(const void*, ResourceAccessor*);
+        virtual AnimTransform* CreateAnimTransform(const void*, u32 bytes, ResourceAccessor*);
         virtual AnimTransform* CreateAnimTransform(const AnimResource&, ResourceAccessor*);
         virtual void BindAnimation(AnimTransform*);
         virtual void UnbindAnimation(AnimTransform*);
@@ -100,8 +101,8 @@ namespace Ui {
         const Order& GetOrder() const;
         // Its place in GetOrder(); Pane::cNoListIndex when it is not in this layout's tree.
         u32 GetOrderIndex(const Pane* pPane) const;
-        // The first pane in tree order whose name matches pName's first 16 characters (detail::EqualsResName),
-        // through a name index built with the order; null when none.
+        // The first pane in tree order named pName (detail::EqualsResName), through a name index built with the order;
+        // null when none.
         Pane* FindPane(const char* pName) const;
 
         // Every pane made in this layout has an id below this, kept for the layout's life (removed ones too).

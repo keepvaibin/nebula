@@ -524,7 +524,7 @@ fn font_model(face: &Face, codes: &[(u32, GlyphId)], m: &Metrics, l: &SheetLayou
         widest: m.widest,
         default_widths: m.widths[alternate],
         alternate: alternate as u32,
-        sheet_format: Format::I8 as u16,
+        sheet_kind: super::native_data::SHEET_INTENSITY,
         sheet_width: l.width as u16,
         sheet_height: l.height as u16,
         across: l.across as u16,

@@ -42,8 +42,8 @@ namespace Ui {
         void SetDrawPicture(const SiteMaterial& rMaterial);
         void SetDrawForm(const UiFormData* pForm, const u8* pInputs, u32 constants, u32 table, u32 state);
 
-        void DrawQuad(const Vec2f&, const Size&, u8, const Vec2f (*)[4], const Color8*);
-        void DrawQuad(const Vec2f&, const Size&, u8, const Vec2f (*)[4], const Color8*, u8);
+        void DrawQuad(const Vec2f&, const Size&, u32, const Vec2f (*)[4], const Color8*);
+        void DrawQuad(const Vec2f&, const Size&, u32, const Vec2f (*)[4], const Color8*, u8);
 
         class TexCoordAry {
         public:
@@ -51,22 +51,23 @@ namespace Ui {
             TexCoordAry();
 
             void Free();
-            void Reserve(u8);
-            void SetSize(u8);
-            void Copy(const void*, u8);
+            void Reserve(u32);
+            void SetSize(u32);
+            // The first `num` coordinate sets of a layout's record; past the room Reserve made, none is written.
+            void Copy(const void*, u32 num);
 
             bool IsEmpty() const {
                 return mCap == 0;
             }
-            u8 GetSize() const {
+            u32 GetSize() const {
                 return mNum;
             }
             ConstArrayType GetArray() const {
                 return mData;
             }
 
-            u8 mCap;
-            u8 mNum;
+            u32 mCap;
+            u32 mNum;
             Vec2f (*mData)[4];
         };
     };  // namespace detail

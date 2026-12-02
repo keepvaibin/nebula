@@ -7,6 +7,7 @@
 #include <Game/Ui/Layout.hpp>
 #include <Game/Ui/Pane.hpp>
 #include <Game/Ui/TextBox.hpp>
+#include <Game/Ui/UiDataCheck.hpp>
 #include <Game/Ui/Window.hpp>
 
 namespace {
@@ -15,12 +16,11 @@ namespace {
         if (pHolder == nullptr || pHolder->mLayoutRes.mCount == 0) {
             return Ui::ResBlockSet{nullptr, nullptr, nullptr};
         }
-        const UiLayoutHeader* const pLayout = static_cast< const UiLayoutHeader* >(pHolder->mLayoutRes.getRes(0u));
-        if (pLayout == nullptr || pLayout->mMagic != cUiLayoutMagic || pLayout->mVersion != cUiDataVersion) {
-            if (pLayout != nullptr && pLayout->mMagic == cUiLayoutMagic) {
-                nebula_log("UiData: a layout of version %u; this game reads version %u (the pak needs a new cook)\n",
-                        static_cast< unsigned >(pLayout->mVersion), static_cast< unsigned >(cUiDataVersion));
-            }
+        const ResFileInfo* const pInfo = pHolder->mLayoutRes.getFileInfo(0u);
+        const UiLayoutHeader* const pLayout = static_cast< const UiLayoutHeader* >(pInfo->mResource);
+        UiProblem problem;
+        if (!uiCheckLayout(pLayout, pInfo->mSize, problem)) {
+            nebula_log("UiData: a layout refused: %s\n", problem.mText);
             return Ui::ResBlockSet{nullptr, nullptr, nullptr};
         }
         return Ui::ResBlockSet{pLayout, pHolder, nullptr};
@@ -57,10 +57,10 @@ bool NebulaPaneKit::init(LayoutHolder* pHolder, const char* pArchive, Ui::Layout
 
 u32 NebulaPaneKit::find(const Ui::ResBlockSet& rBlocks, const char* pName, s32 kind) {
     if (rBlocks.pLayout == nullptr) {
-        return cUiNone16;
+        return cUiNone;
     }
     const u32 idx = uiFindPane(rBlocks.pLayout, pName);
-    return idx != cUiNone16 && (kind < 0 || rBlocks.PaneAt(idx)->mKind == kind) ? idx : cUiNone16;
+    return idx != cUiNone && (kind < 0 || rBlocks.PaneAt(idx)->mKind == kind) ? idx : cUiNone;
 }
 
 Ui::Pane* NebulaPaneKit::make(const char* pName, const char* pNewName) const {
@@ -70,14 +70,14 @@ Ui::Pane* NebulaPaneKit::make(const char* pName, const char* pNewName) const {
 Ui::Pane* NebulaPaneKit::build(const char* pName, const char* pNewName, s32 kind) const {
     const Ui::ResBlockSet* pBlocks = &mBlocks;
     u32 idx = find(mBlocks, pName, kind);
-    if (idx == cUiNone16) {
+    if (idx == cUiNone) {
         if (!mGameOpened) {
             mGameOpened = true;
             mGame = blocksOf(MR::createAndAddGameLayoutHolder(mpArchive));
         }
         pBlocks = &mGame;
         idx = find(mGame, pName, kind);
-        if (idx == cUiNone16) {
+        if (idx == cUiNone) {
             return nullptr;
         }
         nebula_log("%s: a mod's copy has no pane %s of its kind; the game's own is used\n", mpArchive, pName);

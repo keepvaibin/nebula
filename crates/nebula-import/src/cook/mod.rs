@@ -329,8 +329,7 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
         stats.pipelines.add_particles(&ir);
         Some(particles::write(&ir))
     } else if bytes.starts_with(&[0x00, 0x20, 0xAF, 0x30]) {
-        let textured = formats::tpl(&bytes, stem, stats).with_context(|| format!("{name}: layout textures"))?;
-        Some(native_data::tpl_host(&textured).with_context(|| format!("{name}: layout textures (host order)"))?)
+        Some(formats::tpl(&bytes, stem, stats).with_context(|| format!("{name}: layout textures"))?)
     } else if bytes.starts_with(b"RLYT") {
         let ir = ui_layout::read_layout(&bytes).with_context(|| format!("{name}: layout"))?;
         Some(ui_layout::write_layout(&ir).with_context(|| format!("{name}: cooked layout"))?)

@@ -22,9 +22,9 @@ namespace Ui {
         virtual void SetVtxColorElement(u32 idx, u8 value) override;
         virtual void Append(const TexMap& rTexMap);
 
-        void Init(u8);
-        void ReserveTexCoord(u8);
-        void SetTexCoordNum(u8);
+        void Init(u32);
+        void ReserveTexCoord(u32);
+        void SetTexCoordNum(u32);
 
         Color8 mVtxColors[4];
         detail::TexCoordAry mTexCoordAry;

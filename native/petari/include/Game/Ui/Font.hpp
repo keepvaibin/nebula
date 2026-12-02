@@ -15,13 +15,15 @@ namespace Ui {
     };
 
     // A sheet's format as a font file names it.
-    enum SheetFormat { SHEET_I4 = 0, SHEET_I8, SHEET_IA4, SHEET_IA8, SHEET_RGB565, SHEET_RGB5A3, SHEET_RGBA8 };
+    // How the glyph writer draws a font's sheets, as the cook decided it (native_data.rs sheet_kind): an intensity (the value
+    // in every channel, the colours mapped over it), a coverage (alpha only) or colours of their own.
+    enum SheetKind { SHEET_INTENSITY = 0, SHEET_COVERAGE = 1, SHEET_COLOUR = 2 };
 
     struct Glyph {
         void* pTexture;
         CharWidths widths;
         u16 height;
-        u8 texFormat;
+        u8 sheetKind;  // SheetKind
         u16 texWidth;
         u16 texHeight;
         u16 cellX;
@@ -52,7 +54,7 @@ namespace Ui {
         virtual int GetCellWidth() const = 0;
         virtual int GetMaxCharWidth() const = 0;
         virtual Type GetType() const = 0;
-        virtual u8 GetTextureFormat() const = 0;
+        virtual u8 GetSheetKind() const = 0;
         // The sheets' distance range in texels, 0 when they are images (FontTextureGlyph::fieldRange).
         virtual u8 GetFieldRange() const = 0;
         virtual int GetLineFeed() const = 0;

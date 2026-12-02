@@ -80,19 +80,8 @@ namespace {
         bool intensity = false;
         u8 range = glyph.fieldRange;
         if (!mapped) {
-            switch (glyph.texFormat) {
-            case Ui::SHEET_I4:
-            case Ui::SHEET_I8:
-                intensity = true;
-                break;
-            case Ui::SHEET_RGB565:
-            case Ui::SHEET_RGB5A3:
-            case Ui::SHEET_RGBA8:
-                range = 0;
-                break;
-            default:
-                break;
-            }
+            intensity = glyph.sheetKind == Ui::SHEET_INTENSITY;
+            range = glyph.sheetKind == Ui::SHEET_COLOUR ? 0 : range;
         }
         const f32 wantIntensity = intensity ? 1.0f : 0.0f;
         const f32 wantRange = static_cast< f32 >(range);
@@ -159,28 +148,13 @@ namespace Ui {
             SetupWithColorMapping(mColorMapping.min, mColorMapping.max);
         } else {
             if (mFont) {
-                u8 format = mFont->GetTextureFormat();
-
-                switch (format) {
-                case SHEET_I4:
-                case SHEET_I8:
+                const u8 kind = mFont->GetSheetKind();
+                if (kind == SHEET_INTENSITY) {
                     SetupForIntensity();
-                    break;
-
-                case SHEET_IA4:
-                case SHEET_IA8:
-                    SetupDefault();
-                    break;
-
-                case SHEET_RGB565:
-                case SHEET_RGB5A3:
-                case SHEET_RGBA8:
+                } else if (kind == SHEET_COLOUR) {
                     SetupForColor();
-                    break;
-
-                default:
+                } else {
                     SetupDefault();
-                    break;
                 }
             } else {
                 SetupDefault();

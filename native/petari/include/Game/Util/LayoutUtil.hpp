@@ -208,9 +208,9 @@ namespace MR {
     bool isPaneAnimStopped(const LayoutActor*, const char*, u32);
     f32 getAnimFrame(const LayoutActor*, u32);
     f32 getPaneAnimFrame(const LayoutActor*, const char*, u32);
-    s16 getAnimFrameMax(const LayoutActor*, u32);
-    s16 getPaneAnimFrameMax(const LayoutActor*, const char*, u32);
-    s16 getAnimFrameMax(const LayoutActor*, const char*);
+    f32 getAnimFrameMax(const LayoutActor*, u32);
+    f32 getPaneAnimFrameMax(const LayoutActor*, const char*, u32);
+    f32 getAnimFrameMax(const LayoutActor*, const char*);
     FrameCtrl* getAnimCtrl(const LayoutActor*, u32);
     FrameCtrl* getPaneAnimCtrl(const LayoutActor*, const char*, u32);
     void emitEffect(LayoutActor*, const char*);

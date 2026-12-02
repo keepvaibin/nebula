@@ -38,7 +38,7 @@ namespace {
 
     // Four vertices of a quad, `num` coordinates each: the stride and the inputs follow from the count. A quad with no
     // coordinate still has room for one, which nothing reads.
-    void writeQuad(TypedDraw& rSite, const Vec2f& rBase, const Ui::Size& rSize, u8 num, const Vec2f (*pCoords)[4],
+    void writeQuad(TypedDraw& rSite, const Vec2f& rBase, const Ui::Size& rSize, u32 num, const Vec2f (*pCoords)[4],
                    const Color8* pColors) {
         const u32 stride = cQuadCoordAt + 8 * (num > 0 ? num : 1);
         const u32 inputCount = 2 + num;
@@ -93,7 +93,7 @@ namespace Ui {
             }
         }
 
-        void TexCoordAry::Reserve(u8 num) {
+        void TexCoordAry::Reserve(u32 num) {
             if (mCap < num) {
                 Free();
                 const u32 coordNum = num;
@@ -105,12 +105,12 @@ namespace Ui {
             }
         }
 
-        void TexCoordAry::SetSize(u8 num) {
+        void TexCoordAry::SetSize(u32 num) {
             if (mData != nullptr && num <= mCap) {
                 const Vec2f texCoords[] = {Vec2f(0.0f, 0.0f), Vec2f(1.0f, 0.0f), Vec2f(0.0f, 1.0f),
                                                        Vec2f(1.0f, 1.0f)};
 
-                for (int j = mNum; j < num; j++) {
+                for (u32 j = mNum; j < num; j++) {
                     for (int i = 0; i < 4; i++) {
                         mData[j][i] = texCoords[i];
                     }
@@ -119,11 +119,11 @@ namespace Ui {
             }
         }
 
-        void TexCoordAry::Copy(const void* pResTex, u8 texCoordNum) {
-            mNum = Max(mNum, texCoordNum);
-            // The resource's coordinates, big-endian.
+        void TexCoordAry::Copy(const void* pResTex, u32 texCoordNum) {
+            const u32 num = Min(texCoordNum, mCap);
+            mNum = Max(mNum, num);
             const Vec2f(*src)[4] = reinterpret_cast< const Vec2f(*)[4] >(pResTex);
-            for (int j = 0; j < texCoordNum; j++) {
+            for (u32 j = 0; j < num; j++) {
                 for (int i = 0; i < 4; i++) {
                     mData[j][i] = src[j][i];
                 }
@@ -185,7 +185,7 @@ namespace Ui {
             sDrawState = state;
         }
 
-        void DrawQuad(const Vec2f& basePt, const Size& size, u8 num, const Vec2f (*texCoords)[4], const Color8* vtxColors) {
+        void DrawQuad(const Vec2f& basePt, const Size& size, u32 num, const Vec2f (*texCoords)[4], const Color8* vtxColors) {
             if (sDrawKind == Draw_Nothing) {
                 return;
             }
@@ -200,7 +200,7 @@ namespace Ui {
             writeQuad(site, basePt, size, num, texCoords, vtxColors);
         }
 
-        void DrawQuad(const Vec2f& basePt, const Size& size, u8 num, const Vec2f (*texCoords)[4], const Color8* vtxColors,
+        void DrawQuad(const Vec2f& basePt, const Size& size, u32 num, const Vec2f (*texCoords)[4], const Color8* vtxColors,
                       u8 alpha) {
             Color8 colors[4];
             if (vtxColors) {

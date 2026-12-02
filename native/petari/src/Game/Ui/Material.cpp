@@ -15,7 +15,7 @@
 #include "Game/Ui/UiInlines.hpp"
 #include <cstdio>
 
-const NebulaColor16 DefaultBlackColor = {0, 0, 0, 0};
+const Ui::StageColor DefaultBlackColor = {0.0f, 0.0f, 0.0f, 0.0f};
 
 namespace Ui {
     namespace {
@@ -82,15 +82,15 @@ namespace Ui {
             // The second material colour, ambient, fog and the replacing forms' values: none in a layout.
         }
 
-        bool IsWhiteColor(const NebulaColor16& color) {
-            return color.r == 255 && color.g == 255 && color.b == 255 && color.a == 255;
+        bool IsWhiteColor(const StageColor& color) {
+            return color.r == 1.0f && color.g == 1.0f && color.b == 1.0f && color.a == 1.0f;
         }
 
-        bool operator==(const NebulaColor16& rLhs, const NebulaColor16& rRhs) {
+        bool operator==(const StageColor& rLhs, const StageColor& rRhs) {
             return rLhs.r == rRhs.r && rLhs.g == rRhs.g && rLhs.b == rRhs.b && rLhs.a == rRhs.a;
         }
 
-        bool operator!=(const NebulaColor16& rLhs, const NebulaColor16& rRhs) {
+        bool operator!=(const StageColor& rLhs, const StageColor& rRhs) {
             return !(rLhs == rRhs);
         }
 
@@ -135,10 +135,6 @@ namespace Ui {
             mtx[1][0] = sr * rSrt.scale.x;
             mtx[1][1] = cr * rSrt.scale.y;
             mtx[1][2] = rSrt.translate.y;
-        }
-
-        inline u32 GetTexMtxIdx(u32 mtx) {
-            return (mtx - MODEL_FILE_MATRIX_FIRST) / 3;
         }
 
         void SetColorComponentValue(Color8* pColor, u32 idx, s16 value) {
@@ -259,8 +255,12 @@ namespace Ui {
             TexMap* const texMaps = GetTexMapAry();
             for (u32 i = 0; i < texMapNum; ++i) {
                 const UiMapData& rMap = pMaps[i];
-                void* const pTplRes = resBlockSet.pResAccessor->GetResource(0x74696D67, resBlockSet.TextureName(rMap.mTexture), nullptr);
-                texMaps[i].ReplaceImage(pTplRes, 0);
+                const char* const pTextureName = resBlockSet.TextureName(rMap.mTexture);
+                u32 bytes = 0;
+                const void* const pFile = resBlockSet.pResAccessor->GetResource(0x74696D67, pTextureName, &bytes);
+                if (const void* const pChecked = TexMap::CheckFile(pFile, bytes, pTextureName)) {
+                    texMaps[i].ReplaceImage(pChecked, 0);
+                }
                 texMaps[i].SetWrapMode(rMap.mWrapS, rMap.mWrapT);
                 texMaps[i].SetFilter(rMap.mMinFilter, rMap.mMagFilter);
             }
@@ -275,7 +275,7 @@ namespace Ui {
             TexCoordGen* texCoordGens = GetTexCoordGenAry();
             SetTexCoordGenNum(texCoordGenNum);
             for (u32 i = 0; i < mNum.texCoordGen; ++i) {
-                texCoordGens[i] = TexCoordGen(pGenerators[i].mType, pGenerators[i].mSource, pGenerators[i].mMatrix);
+                texCoordGens[i] = TexCoordGen{pGenerators[i].mMatrix2x4 != 0, pGenerators[i].mSlot};
             }
 
             if (allocChanCtrl) {
@@ -294,12 +294,12 @@ namespace Ui {
 
             if (allocAlpComp) {
                 const u8* const a = pRes->mAlphaCompare;
-                *GetAlphaComparePtr() = AlphaCompare(a[0] & 15, a[2], a[1], a[0] >> 4, a[3]);
+                *GetAlphaComparePtr() = AlphaCompare{a[0], a[1], a[2], a[3], a[4]};
             }
 
             if (allocBlendMode) {
                 const u8* const b = pRes->mBlend;
-                *GetBlendModePtr() = BlendMode(b[0], b[1], b[2], b[3]);
+                *GetBlendModePtr() = BlendMode{b[0], b[1], b[2]};
             }
         }
         mpFile = resBlockSet.pLayout;
@@ -312,8 +312,8 @@ namespace Ui {
 
     void Material::Init() {
         mRegisterColors[0] = DefaultBlackColor;
-        mRegisterColors[1].a = mRegisterColors[1].b = mRegisterColors[1].g = mRegisterColors[1].r = 255;
-        mRegisterColors[2].a = mRegisterColors[2].b = mRegisterColors[2].g = mRegisterColors[2].r = 255;
+        mRegisterColors[1].a = mRegisterColors[1].b = mRegisterColors[1].g = mRegisterColors[1].r = 1.0f;
+        mRegisterColors[2].a = mRegisterColors[2].b = mRegisterColors[2].g = mRegisterColors[2].r = 1.0f;
 
         InitStorageNums(&mCap);
         InitStorageNums(&mNum);
@@ -496,16 +496,16 @@ namespace Ui {
             const u32 regIdx = (idx - detail::ANIMTARGET_MATCOLOR_TEVCOLOR0_R) / 4;
             switch ((idx - detail::ANIMTARGET_MATCOLOR_TEVCOLOR0_R) % 4) {
             case 0:
-                mRegisterColors[regIdx].r = value;
+                mRegisterColors[regIdx].r = value / 255.0f;
                 break;
             case 1:
-                mRegisterColors[regIdx].g = value;
+                mRegisterColors[regIdx].g = value / 255.0f;
                 break;
             case 2:
-                mRegisterColors[regIdx].b = value;
+                mRegisterColors[regIdx].b = value / 255.0f;
                 break;
             case 3:
-                mRegisterColors[regIdx].a = value;
+                mRegisterColors[regIdx].a = value / 255.0f;
                 break;
             }
         } break;
@@ -611,23 +611,22 @@ namespace Ui {
         bool* const useTexMtx = frameZeroed< bool >(mNum.texSRT);
         u8* const places = frameZeroed< u8 >(coordCount);
         for (u32 c = 0; c < coordCount; c++) {
-            places[c] = MODEL_FILE_MATRIX_IDENTITY;
+            places[c] = cUiNoMatrix;
             values.coord[c * 12] = values.coord[c * 12 + 5] = values.coord[c * 12 + 10] = 1.0f;
         }
         if (mNum.texCoordGen > 0) {
             const TexCoordGen* const pTexCoordGen = GetTexCoordGenAry();
 
             for (u32 i = 0; i < genCount; i++) {
-                u32 texMtx = pTexCoordGen[i].GetTexMtx();
-
-                if (pTexCoordGen[i].GetTexGenType() == MODEL_FILE_TEXGEN_MATRIX_2x4 && texMtx != MODEL_FILE_MATRIX_IDENTITY) {
-                    if (GetTexMtxIdx(texMtx) < mNum.texSRT) {
-                        useTexMtx[GetTexMtxIdx(texMtx)] = true;
+                const u8 slot = pTexCoordGen[i].slot;
+                if (pTexCoordGen[i].matrix2x4 && slot != cUiNoMatrix) {
+                    if (slot < mNum.texSRT) {
+                        useTexMtx[slot] = true;
                     }
                     setTexMtx = true;
                 }
 
-                places[i] = static_cast< u8 >(texMtx);
+                places[i] = slot;
             }
         }
 
@@ -635,12 +634,12 @@ namespace Ui {
             const TexSRT* const pTexSrt = GetTexSRTAry();
 
             for (u32 c = 0; c < coordCount; c++) {
-                if (places[c] == MODEL_FILE_MATRIX_IDENTITY || GetTexMtxIdx(places[c]) >= mNum.texSRT || !useTexMtx[GetTexMtxIdx(places[c])]) {
+                if (places[c] == cUiNoMatrix || places[c] >= mNum.texSRT || !useTexMtx[places[c]]) {
                     continue;
                 }
 
                 Mtx34f mtx;
-                CalcTextureMtx(&mtx, pTexSrt[GetTexMtxIdx(places[c])]);
+                CalcTextureMtx(&mtx, pTexSrt[places[c]]);
                 memcpy(values.coord + c * 12, &mtx, 12 * sizeof(f32));
             }
         }
@@ -657,10 +656,10 @@ namespace Ui {
         }
 
         for (u32 r = 0; r < 3; r++) {
-            values.registers[r][0] = mRegisterColors[r].r / 255.0f;
-            values.registers[r][1] = mRegisterColors[r].g / 255.0f;
-            values.registers[r][2] = mRegisterColors[r].b / 255.0f;
-            values.registers[r][3] = mRegisterColors[r].a / 255.0f;
+            values.registers[r][0] = mRegisterColors[r].r;
+            values.registers[r][1] = mRegisterColors[r].g;
+            values.registers[r][2] = mRegisterColors[r].b;
+            values.registers[r][3] = mRegisterColors[r].a;
         }
         for (u32 k = 0; k < 4; k++) {
             values.constants[k][0] = mConstantColors[k].r / 255.0f;
@@ -693,25 +692,17 @@ namespace Ui {
 
         if (IsAlphaCompareCap()) {
             const AlphaCompare* const pAlphaComp = GetAlphaComparePtr();
-            values.alpha_ref[0] = pAlphaComp->GetRef0() / 255.0f;
-            values.alpha_ref[1] = pAlphaComp->GetRef1() / 255.0f;
+            values.alpha_ref[0] = pAlphaComp->ref0 / 255.0f;
+            values.alpha_ref[1] = pAlphaComp->ref1 / 255.0f;
         }
 
         PassState state = PassStates::plain();
         state.depth_func = NEBULA_COMPARE_NEVER;
-        if (IsBlendModeCap()) {
-            const BlendMode* const pBlendMode = GetBlendModePtr();
-            const u8 type = pBlendMode->GetType();
-            // NEBULA_FACTOR_*: source colour factors 2 and 3 are the destination's colour.
-            const u8 src = pBlendMode->GetSrcFactor();
-            state.blend_op = type == MODEL_FILE_BLEND_ADD ? NEBULA_BLEND_ADD : type == MODEL_FILE_BLEND_SUBTRACT ? NEBULA_BLEND_SUBTRACT : NEBULA_BLEND_REPLACE;
-            state.blend_src = src == MODEL_FILE_FACTOR_DST_COLOR ? NEBULA_FACTOR_DST_COLOR : src == MODEL_FILE_FACTOR_INV_DST_COLOR ? NEBULA_FACTOR_INV_DST_COLOR : src;
-            state.blend_dst = pBlendMode->GetDstFactor();
-        } else {
-            state.blend_op = NEBULA_BLEND_ADD;
-            state.blend_src = NEBULA_FACTOR_SRC_ALPHA;
-            state.blend_dst = NEBULA_FACTOR_INV_SRC_ALPHA;
-        }
+        // The blend as the cook wrote it, in the renderer's terms; source alpha over without one.
+        const BlendMode blend = IsBlendModeCap() ? *GetBlendModePtr() : BlendMode();
+        state.blend_op = blend.op;
+        state.blend_src = blend.src;
+        state.blend_dst = blend.dst;
 
         const bool remap = mRegisterColors[0] != DefaultBlackColor || !IsWhiteColor(mRegisterColors[1]);
         const UiFormData* pForm = mNativeForms + ((useRasStage ? 1 : 0) | (remap ? 2 : 0));

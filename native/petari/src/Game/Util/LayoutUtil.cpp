@@ -596,18 +596,18 @@ f32 MR::getPaneAnimFrame(const LayoutActor* pActor, const char* pPaneName, u32 a
     return getPaneAnimCtrl(pActor, pPaneName, animLayer)->getFrame();
 }
 
-s16 MR::getAnimFrameMax(const LayoutActor* pActor, u32 animLayer) {
+f32 MR::getAnimFrameMax(const LayoutActor* pActor, u32 animLayer) {
     return getAnimCtrl(pActor, animLayer)->getEnd();
 }
 
-s16 MR::getPaneAnimFrameMax(const LayoutActor* pActor, const char* pPaneName, u32 animLayer) {
+f32 MR::getPaneAnimFrameMax(const LayoutActor* pActor, const char* pPaneName, u32 animLayer) {
     return getPaneAnimCtrl(pActor, pPaneName, animLayer)->getEnd();
 }
 
-s16 MR::getAnimFrameMax(const LayoutActor* pActor, const char* pAnimName) {
+f32 MR::getAnimFrameMax(const LayoutActor* pActor, const char* pAnimName) {
     // An animation the layout lacks (a mod's layout) has no frames.
     Ui::AnimTransform* pAnimTransform = pActor->getLayoutManager()->getAnimTransform(pAnimName);
-    return pAnimTransform != nullptr ? pAnimTransform->GetFrameSize() : 0;
+    return pAnimTransform != nullptr ? static_cast< f32 >(pAnimTransform->GetFrameSize()) : 0.0f;
 }
 
 FrameCtrl* MR::getAnimCtrl(const LayoutActor* pActor, u32 animLayer) {

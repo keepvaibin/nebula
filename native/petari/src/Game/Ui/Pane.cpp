@@ -34,7 +34,6 @@ namespace Ui {
         Init();
         rLayout.Join(this);
         mBasePosition = 4;
-        memset(mUserData, 0, sizeof(mUserData));
         mTranslate = Vec3f(0.0f, 0.0f, 0.0f);
         mRotate = Vec3f(0.0f, 0.0f, 0.0f);
         mScale = Vec2f(1.0f, 1.0f);
@@ -53,8 +52,7 @@ namespace Ui {
         mBasePosition = pRes->mBasePosition;
 
         SetName(rBlockSet.String(pRes->mName));
-        memcpy(mUserData, pRes->mUserData, sizeof(pRes->mUserData));
-        mUserData[sizeof(pRes->mUserData)] = '\0';
+        mUserData.set(rBlockSet.At< char >(pRes->mUserData.mOffset), pRes->mUserData.mCount);
 
         mTranslate = Vec3f(pRes->mTranslate[0], pRes->mTranslate[1], pRes->mTranslate[2]);
         mRotate = Vec3f(pRes->mRotate[0], pRes->mRotate[1], pRes->mRotate[2]);

@@ -39,7 +39,7 @@ namespace Ui {
             virtual int GetCellWidth() const;
             virtual int GetMaxCharWidth() const;
             virtual Type GetType() const;
-            virtual u8 GetTextureFormat() const;
+            virtual u8 GetSheetKind() const;
             virtual u8 GetFieldRange() const;
             virtual int GetLineFeed() const;
             virtual const CharWidths GetDefaultCharWidths() const;

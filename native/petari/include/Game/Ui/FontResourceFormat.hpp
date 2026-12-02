@@ -5,7 +5,7 @@
 #include <NebulaGpu.h>
 #include <nebula_math.h>
 
-// A font as the importer writes it (crates/nebula-import cook/native_data.rs font_write, "NFNT" version 2): host-order
+// A font as the importer writes it (crates/nebula-import cook/native_data.rs font_write, "NFNT" version 3): host-order
 // numbers, every place an offset from the file's start. A code point finds its range by a binary search (the ranges
 // are by code, apart), then its glyph in the range's run of entries; a glyph names its sheet, its cell and its widths.
 namespace Ui {
@@ -53,7 +53,7 @@ namespace Ui {
         s16 baselinePos;
         u16 maxCharWidth;
         CharWidths defaultWidth;
-        u16 sheetFormat;  // the source font's (SheetFormat)
+        u16 sheetKind;  // how the glyph writer draws the sheets (SheetKind)
         GlyphIndex alterGlyph;  // the glyph a code without one draws
         u16 sheetNum;
         u16 sheetWidth;  // source pixels (a distance sheet's record is larger; coordinates divide by these)
@@ -71,7 +71,7 @@ namespace Ui {
         u32 reserved2[3];
     };
 
-    const u32 cFontVersion = 2;
+    const u32 cFontVersion = 3;
     const GlyphIndex cNoGlyph = 0xFFFFFFFFu;
     static_assert(sizeof(CharWidths) == 6 && sizeof(FontGlyph) == 12 && sizeof(FontCodeRange) == 12, "the importer's records");
     static_assert(sizeof(FontFile) == 0x60 && offsetof(FontFile, linefeed) == 0x10 && offsetof(FontFile, defaultWidth) == 0x20 &&

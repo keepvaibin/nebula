@@ -17,13 +17,13 @@ namespace Ui {
 
         virtual ~AnimTransform();
         virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*) = 0;
-        virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*, u16) = 0;
+        virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*, u32) = 0;
         virtual void Bind(Pane*, bool) = 0;
         virtual void Bind(Material*) = 0;
         virtual void Animate(u32, Pane*) = 0;
         virtual void Animate(u32, Material*) = 0;
 
-        u16 GetFrameSize() const;
+        u32 GetFrameSize() const;
         bool IsLoopData() const;
 
         UiLink< AnimTransform > mLink;
@@ -37,24 +37,25 @@ namespace Ui {
 
         virtual ~AnimTransformBasic() override;
         virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*) override;
-        virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*, u16) override;
+        virtual void SetResource(const UiAnimationHeader*, ResourceAccessor*, u32) override;
         virtual void Bind(Pane*, bool) override;
         virtual void Bind(Material*) override;
         virtual void Animate(u32, Pane*) override;
         virtual void Animate(u32, Material*) override;
 
         template < typename T >
-        AnimationLink* Bind(T* target, AnimationLink* link, u16 idx);
+        AnimationLink* Bind(T* target, AnimationLink* link, u32 idx);
         AnimationLink* FindUnbindLink(AnimationLink* link) const;
-        void** mpFileResAry;
+        // The texture-pattern images: each a layout texture file uiCheckTextureFile passed, or null when it is missing.
+        const void** mpFileResAry;
         AnimationLink* mAnimLinkAry;
-        u16 mAnimLinkNum;
+        u32 mAnimLinkNum;
     };
 
-    // A cooked layout animation (UiData.hpp), or none when the file is not one.
+    // A cooked layout animation (UiData.hpp) of `bytes` bytes, or none when uiCheckAnimation refuses it.
     class AnimResource {
     public:
-        explicit AnimResource(const void* anmResBuf);
+        AnimResource(const void* anmResBuf, u32 bytes);
 
         const UiAnimationHeader* GetResourceBlock() const {
             return mpResBlock;

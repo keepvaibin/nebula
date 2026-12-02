@@ -1,13 +1,27 @@
 #pragma once
 
 #include <NebulaGpu.h>
+#include <nebula_cooked_texture.h>
 
 // Cooked layouts and layout animations (crates/nebula-import cook/ui_layout.rs): flat records in host order, read in
-// place. Offsets count from the file's start; 0 is none. Names are offsets into the file's string pool. Panes are in
-// tree order (a pane's descendants follow it), so a subtree is the index range [pane, mSubtreeEnd).
+// place. Offsets count from the file's start; 0 is none. Names are offsets into the file's string pool, whole. Panes are
+// in tree order (a pane's descendants follow it), so a subtree is the index range [pane, mSubtreeEnd). Indices and counts
+// are 32 bits. The cook checked every index against its list and the loader checks every offset (UiDataCheck.hpp).
 
-enum { cUiLayoutMagic = 0x54594C4E /* NLYT */, cUiAnimationMagic = 0x4E414C4E /* NLAN */, cUiDataVersion = 3 };
-enum { cUiNone16 = 0xFFFF };
+enum : u32 { cUiLayoutMagic = 0x54594C4E /* NLYT */, cUiAnimationMagic = 0x4E414C4E /* NLAN */, cUiDataVersion = 4 };
+// No pane, material or name: a link that leads nowhere.
+constexpr u32 cUiNone = 0xFFFFFFFFu;
+
+// A layout texture file (crates/nebula-import cook/formats.rs tpl, "NTPL"): this header, then each image's
+// NebulaTextureInfo, its image_at the offset from the info to the image's texture record.
+enum : u32 { cUiTextureFileMagic = 0x4C50544E /* NTPL */, cUiTextureFileVersion = 1 };
+struct UiTextureFileHeader {
+    u32 mMagic;
+    u32 mVersion;
+    u32 mCount;
+    u32 mReserved;
+};
+static_assert(sizeof(UiTextureFileHeader) == 16);
 
 enum {
     UiLayoutFlag_Centered = 1,        // the origin is the layout's centre, not its top left
@@ -43,43 +57,50 @@ struct UiLayoutHeader {
 };
 static_assert(sizeof(UiLayoutHeader) == 92);
 
+// A counted table in the file: `mCount` entries of the list's record at `mOffset` (0 when there are none).
+struct UiDataList {
+    u32 mCount;
+    u32 mOffset;
+};
+static_assert(sizeof(UiDataList) == 8);
+
 struct UiPaneData {
-    u16 mParent;       // cUiNone16 for the root
-    u16 mFirstChild;   // cUiNone16 none
-    u16 mNextSibling;  // cUiNone16 none
-    u16 mSubtreeEnd;   // one past the last descendant
-    u16 mNextSameName; // the next pane with this name, cUiNone16 none
+    u32 mParent;       // cUiNone for the root
+    u32 mFirstChild;   // cUiNone none
+    u32 mNextSibling;  // cUiNone none
+    u32 mSubtreeEnd;   // one past the last descendant
+    u32 mNextSameName; // the next pane with this name, cUiNone none
     UiPaneKind mKind;
     u8 mBasePosition;  // horizontal + 3 * vertical (left/centre/right, top/centre/bottom)
     u8 mAlpha;
     u8 mVisible;
     u8 mInfluencedAlpha;
     u8 mLocationAdjust;
+    u8 mReserved[2];
     u32 mName;
-    u8 mUserData[8];
+    UiDataList mUserData;  // its characters, any number, without a terminator
     f32 mTranslate[3];
     f32 mRotate[3];
     f32 mScale[2];
     f32 mSize[2];
     u32 mPayload;  // UiPictureData, UiTextBoxData or UiWindowData by mKind; 0 for a plain pane or a bounding
+    u32 mReserved2;
 };
-static_assert(sizeof(UiPaneData) == 72);
+static_assert(sizeof(UiPaneData) == 88);
 
 // A picture, and a window's content.
 struct UiPictureData {
     u8 mVertexColors[4][4];  // RGBA: left top, right top, left bottom, right bottom
-    u16 mMaterial;
-    u8 mCoordCount;
-    u8 mReserved;
-    u32 mCoords;  // f32[mCoordCount][4][2]: each set's corners (s, t)
+    u32 mMaterial;
+    UiDataList mCoords;  // f32[mCoords.mCount][4][2]: each set's corners (s, t)
 };
-static_assert(sizeof(UiPictureData) == 24);
+static_assert(sizeof(UiPictureData) == 28);
 
 struct UiTextBoxData {
-    u16 mBufferBytes;
-    u16 mTextBytes;
-    u16 mMaterial;
-    u16 mFont;
+    u32 mBufferBytes;
+    u32 mTextBytes;
+    u32 mMaterial;
+    u32 mFont;
     u8 mPosition;   // as mBasePosition
     u8 mAlignment;  // as the file holds it (TextBox::GetTextAlignment)
     u16 mReserved;
@@ -88,41 +109,32 @@ struct UiTextBoxData {
     f32 mFontSize[2];
     f32 mCharSpace;
     f32 mLineSpace;
-    u16 mTextUnits;
-    u16 mReserved2;
+    u32 mTextUnits;
 };
-static_assert(sizeof(UiTextBoxData) == 44);
+static_assert(sizeof(UiTextBoxData) == 52);
 
 struct UiWindowFrameData {
-    u16 mMaterial;
+    u32 mMaterial;
     u8 mFlip;
-    u8 mReserved;
+    u8 mReserved[3];
 };
+static_assert(sizeof(UiWindowFrameData) == 8);
 
 struct UiWindowData {
-    f32 mInflation[4];  // left, right, top, bottom
-    u8 mFrameCount;
-    u8 mReserved[3];
-    u32 mContent;  // UiPictureData
-    u32 mFrames;   // UiWindowFrameData[mFrameCount]
+    f32 mInflation[4];   // left, right, top, bottom
+    u32 mContent;        // UiPictureData
+    UiDataList mFrames;  // UiWindowFrameData[]: one, two, four or eight
 };
 static_assert(sizeof(UiWindowData) == 28);
 
-// A counted table in the file: `mCount` entries of the list's record at `mOffset` (0 when there are none).
-struct UiDataList {
-    u32 mCount;
-    u32 mOffset;
-};
-static_assert(sizeof(UiDataList) == 8);
-
 struct UiMapData {
-    u16 mTexture;  // into the layout's texture names
+    u32 mTexture;  // into the layout's texture names
     u8 mWrapS;
     u8 mWrapT;
     u8 mMinFilter;
     u8 mMagFilter;
 };
-static_assert(sizeof(UiMapData) == 6);
+static_assert(sizeof(UiMapData) == 8);
 
 // A texture matrix: the translation, the rotation in degrees, the scale.
 struct UiSrtData {
@@ -132,12 +144,15 @@ struct UiSrtData {
 };
 static_assert(sizeof(UiSrtData) == 20);
 
+// A texture coordinate generator as the draw uses it: whether it is a 2x4 matrix generator, and its matrix's slot among
+// the material's texture matrices (cUiNoMatrix: the identity).
+enum : u8 { cUiNoMatrix = 255 };
 struct UiGeneratorData {
-    u8 mType;
-    u8 mSource;
-    u8 mMatrix;
+    u8 mMatrix2x4;
+    u8 mSlot;
+    u8 mReserved[2];
 };
-static_assert(sizeof(UiGeneratorData) == 3);
+static_assert(sizeof(UiGeneratorData) == 4);
 
 // A material's form as the cook wrote it: its shader pair, and the rows it reads, its texture slots and its inputs.
 struct UiFormData {
@@ -162,16 +177,16 @@ enum {
 
 struct UiMaterialData {
     u32 mName;
-    u16 mNextSameName;
+    u32 mNextSameName;
     u8 mFlags;  // UiMaterialFlag_*
-    u8 mReserved;
-    s16 mRegisters[3][4];  // RGBA
+    u8 mReserved[3];
+    f32 mRegisters[3][4];  // RGBA in the renderer's terms: 1.0 is 255, -4 to 4
     u8 mConstants[4][4];   // RGBA
     u8 mChannel[2];        // colour source, alpha source
+    u8 mReserved2[2];
     u8 mMaterialColor[4];  // RGBA
-    u8 mAlphaCompare[4];   // comp0 | comp1 << 4, op, ref0, ref1
-    u8 mBlend[4];          // type, source factor, destination factor, op
-    u16 mReserved2;
+    u8 mAlphaCompare[8];   // compare 0, compare 1 (NEBULA_COMPARE_*), op, reference 0, reference 1
+    u8 mBlend[4];          // op, source factor, destination factor (NEBULA_BLEND_*, NEBULA_FACTOR_*), as the draw sets them
     UiDataList mMaps;          // UiMapData[]
     UiDataList mSrts;          // UiSrtData[]
     UiDataList mGenerators;    // UiGeneratorData[]
@@ -179,12 +194,12 @@ struct UiMaterialData {
     UiDataList mCoordMap;      // u8[]: each coordinate's map, 255 none
     UiFormData mForms[4];  // by raster stage (1) and remap (2)
 };
-static_assert(sizeof(UiMaterialData) == 296);
+static_assert(sizeof(UiMaterialData) == 328);
 
 struct UiGroupData {
     u32 mName;
     u32 mPaneCount;
-    u32 mPanes;  // u16[mPaneCount]: pane indices
+    u32 mPanes;  // u32[mPaneCount]: pane indices
 };
 static_assert(sizeof(UiGroupData) == 12);
 
@@ -227,14 +242,14 @@ struct UiAnimInfoData {
 };
 
 struct UiAnimTargetData {
-    u8 mId;
+    u32 mId;
     u8 mTarget;
     u8 mStep;  // 1: UiStepKey, 0: UiHermiteKey
-    u8 mReserved;
+    u8 mReserved[2];
     u32 mKeyCount;
     u32 mKeys;
 };
-static_assert(sizeof(UiAnimTargetData) == 12);
+static_assert(sizeof(UiAnimTargetData) == 16);
 
 struct UiHermiteKey {
     f32 mFrame;
@@ -244,8 +259,7 @@ struct UiHermiteKey {
 
 struct UiStepKey {
     f32 mFrame;
-    u16 mValue;
-    u16 mReserved;
+    u32 mValue;  // a texture-pattern key: one of the animation's images
 };
 
 // A record in a cooked file, by its offset from the file's start.
@@ -271,7 +285,7 @@ inline bool uiSameName(const char* pA, const char* pB) {
     return *pA == *pB;
 }
 
-// The first pane with this name in tree order, or cUiNone16.
+// The first pane with this name in tree order, or cUiNone.
 inline u32 uiFindPane(const UiLayoutHeader* pLayout, const char* pName) {
     const u32* const pTable = uiAt< u32 >(pLayout, pLayout->mPaneTable);
     const UiPaneData* const pPanes = uiAt< UiPaneData >(pLayout, pLayout->mPanes);
@@ -279,7 +293,7 @@ inline u32 uiFindPane(const UiLayoutHeader* pLayout, const char* pName) {
     for (u32 slot = uiNameHash(pName) & mask;; slot = (slot + 1) & mask) {
         const u32 entry = pTable[slot];
         if (entry == 0) {
-            return cUiNone16;
+            return cUiNone;
         }
         if (uiSameName(uiAt< char >(pLayout, pLayout->mStrings + pPanes[entry - 1].mName), pName)) {
             return entry - 1;

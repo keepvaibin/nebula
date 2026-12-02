@@ -295,7 +295,9 @@ namespace {
             LayoutHolder* const pHolder = MR::createAndAddLayoutHolder(pName);
             const MR::FormattedName resource("%s.brlyt", pName);
             sBalloon = new Ui::Layout();
-            sBalloon->Build(pHolder->GetResource('blyt', resource.c_str(), nullptr), pHolder);
+            u32 bytes = 0;
+            void* const pLayoutRes = pHolder->GetResource('blyt', resource.c_str(), &bytes);
+            sBalloon->Build(pLayoutRes, bytes, pHolder);
             sLayout = new LayoutRecorder();
         }
         Ui::Pane* const pText = sBalloon->FindPane("Text00");

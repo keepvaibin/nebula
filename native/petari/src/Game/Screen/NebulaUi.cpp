@@ -29,12 +29,12 @@ namespace NebulaUi {
         pText->SetTextColor(1, color(bottom));
     }
 
-    NebulaColor16 tevColor(u32 rgba, bool alpha) {
-        NebulaColor16 c;
-        c.r = static_cast< s16 >((rgba >> 24) & 0xFF);
-        c.g = static_cast< s16 >((rgba >> 16) & 0xFF);
-        c.b = static_cast< s16 >((rgba >> 8) & 0xFF);
-        c.a = alpha ? static_cast< s16 >(rgba & 0xFF) : 0;
+    Ui::StageColor stageColor(u32 rgba, bool alpha) {
+        Ui::StageColor c;
+        c.r = static_cast< f32 >((rgba >> 24) & 0xFF) / 255.0f;
+        c.g = static_cast< f32 >((rgba >> 16) & 0xFF) / 255.0f;
+        c.b = static_cast< f32 >((rgba >> 8) & 0xFF) / 255.0f;
+        c.a = alpha ? static_cast< f32 >(rgba & 0xFF) / 255.0f : 0.0f;
         return c;
     }
 
@@ -44,13 +44,13 @@ namespace NebulaUi {
             return;
         }
         if (Ui::Material* pContent = pWindow->GetContentMaterial()) {
-            pContent->SetStageColor(0, tevColor(fill, false));
-            pContent->SetStageColor(1, tevColor(fill, true));
+            pContent->SetStageColor(0, stageColor(fill, false));
+            pContent->SetStageColor(1, stageColor(fill, true));
         }
         for (u32 i = 0; i < pWindow->mFrameNum; i++) {
             if (Ui::Material* pFrame = pWindow->GetFrameMaterial(i)) {
-                pFrame->SetStageColor(0, tevColor(ring, false));
-                pFrame->SetStageColor(1, tevColor(fill, true));
+                pFrame->SetStageColor(0, stageColor(ring, false));
+                pFrame->SetStageColor(1, stageColor(fill, true));
             }
         }
     }

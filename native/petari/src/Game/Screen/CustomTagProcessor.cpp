@@ -23,12 +23,12 @@ namespace {
 
     u8 clampU8(s32 value);
 
-    NebulaColor8 toColor8(NebulaColor16 color) {
+    NebulaColor8 toColor8(const Ui::StageColor& color) {
         NebulaColor8 result;
-        result.r = clampU8(color.r);
-        result.g = clampU8(color.g);
-        result.b = clampU8(color.b);
-        result.a = clampU8(color.a);
+        result.r = clampU8(Ui::StageColorInt(color.r));
+        result.g = clampU8(Ui::StageColorInt(color.g));
+        result.b = clampU8(Ui::StageColorInt(color.b));
+        result.a = clampU8(Ui::StageColorInt(color.a));
         return result;
     }
 

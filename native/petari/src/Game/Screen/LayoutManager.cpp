@@ -505,17 +505,18 @@ void LayoutManager::initArc(const char* pArchiveName, const char* pLayoutName) {
     mLayoutHolder = MR::createAndAddLayoutHolder(pArchiveName);
 
     MR::FormattedName layoutResName("%s.brlyt", pLayoutName);
-    void* pLayoutRes = mLayoutHolder->GetResource('blyt', layoutResName.c_str(), nullptr);
+    u32 layoutBytes = 0;
+    void* pLayoutRes = mLayoutHolder->GetResource('blyt', layoutResName.c_str(), &layoutBytes);
 
     mLayout = new Ui::Layout();
-    mLayout->Build(pLayoutRes, mLayoutHolder);
+    mLayout->Build(pLayoutRes, layoutBytes, mLayoutHolder);
 
     if (mLayoutHolder->mAnimRes.mCount != 0) {
         mAnimTransList = new Ui::AnimTransform*[mLayoutHolder->mAnimRes.mCount];
 
         for (u32 i = 0; i < mLayoutHolder->mAnimRes.mCount; i++) {
-            void* pAnimRes = mLayoutHolder->mAnimRes.getRes(i);
-            mAnimTransList[i] = mLayout->CreateAnimTransform(pAnimRes, mLayoutHolder);
+            const ResFileInfo* pAnimInfo = mLayoutHolder->mAnimRes.getFileInfo(i);
+            mAnimTransList[i] = mLayout->CreateAnimTransform(pAnimInfo->mResource, pAnimInfo->mSize, mLayoutHolder);
         }
     }
 
@@ -545,18 +546,14 @@ void LayoutManager::initTextBoxRecursive(Ui::Pane* pPane, Ui::Pane* pUserDataPan
                                          bool keepLayoutText) {
     Ui::TextBox* pTextBox = Ui::PaneCast< Ui::TextBox >(pPane);
 
-    char userData[9];  // the layout file's 8-byte user data field and the terminator
-    LayoutCoreUtil::getPaneUserData(pPane, userData);
-
-    if (!MR::isEqualString("", userData)) {
+    if (!MR::isEqualString("", LayoutCoreUtil::getPaneUserData(pPane))) {
         pUserDataPane = pPane;
     }
 
     if (pTextBox != nullptr) {
         if (pUserDataPane != nullptr) {
             MR::FormattedName messageID;
-            LayoutCoreUtil::getPaneUserData(pUserDataPane, userData);
-            MR::getLayoutMessageID(messageID, pLayoutName, userData);
+            MR::getLayoutMessageID(messageID, pLayoutName, LayoutCoreUtil::getPaneUserData(pUserDataPane));
             LayoutCoreUtil::initTextBoxPane(pTextBox, messageID.c_str(), 0x100);
         } else {
             LayoutCoreUtil::initTextBoxPane(pTextBox, nullptr, textBoxBufferLength, keepLayoutText);

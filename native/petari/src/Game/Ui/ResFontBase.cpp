@@ -82,8 +82,8 @@ namespace Ui {
             return TYPE_RESOURCE;
         }
 
-        u8 ResFontBase::GetTextureFormat() const {
-            return static_cast< u8 >(mFile->sheetFormat);
+        u8 ResFontBase::GetSheetKind() const {
+            return static_cast< u8 >(mFile->sheetKind);
         }
 
         u8 ResFontBase::GetFieldRange() const {
@@ -285,7 +285,7 @@ namespace Ui {
             pGlyph->pTexture = mTables.pSheets + rGlyph.sheet * mFile->sheetSize;
             pGlyph->widths = rGlyph.widths;
             pGlyph->height = mFile->cellHeight;
-            pGlyph->texFormat = static_cast< u8 >(mFile->sheetFormat);
+            pGlyph->sheetKind = static_cast< u8 >(mFile->sheetKind);
             pGlyph->texWidth = mFile->sheetWidth;
             pGlyph->texHeight = mFile->sheetHeight;
             pGlyph->cellX = rGlyph.cellX;

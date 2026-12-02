@@ -108,11 +108,11 @@ namespace Ui {
             return GetTexMapAry()[texMapIdx];
         }
 
-        void SetStageColor(u32 idx, const NebulaColor16& color) {
+        void SetStageColor(u32 idx, const StageColor& color) {
             mRegisterColors[idx] = color;
         }
 
-        const NebulaColor16 GetStageColor(u32 idx) const {
+        const StageColor GetStageColor(u32 idx) const {
             return mRegisterColors[idx];
         }
 
@@ -131,12 +131,12 @@ namespace Ui {
         void AddAnimationLink(AnimationLink*);
 
         AnimationList mAnimList;
-        NebulaColor16 mRegisterColors[3];
+        StageColor mRegisterColors[3];
         Color8 mConstantColors[4];
         detail::StorageNums mCap;
         detail::StorageNums mNum;
         void* mpStorage;
-        NameText< 21 > mName;
+        NameText< cNameInline > mName;
         const UiLayoutHeader* mpFile;    // the cooked layout the material was read from: its forms' tables lie in it
         const UiFormData* mNativeForms;  // the cook's four forms in the layout file
         const u8* mCoordMap;  // each texture coordinate's texture, 255 none (the cook's; its size scales the coordinate)

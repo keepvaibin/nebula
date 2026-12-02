@@ -14,10 +14,8 @@ static const char16_t sDefaultMsg[] = u"XXXXXXXX";
 
 namespace LayoutCoreUtil {
 
-    const char* getPaneUserData(const Ui::Pane* pPane, char* pUserData) {
-        MR::copyMemory(pUserData, pPane->mUserData, 8);
-        pUserData[8] = '\0';
-        return pUserData;
+    const char* getPaneUserData(const Ui::Pane* pPane) {
+        return pPane->mUserData;
     }
 
     namespace {

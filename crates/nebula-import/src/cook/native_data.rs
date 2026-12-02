@@ -13,9 +13,6 @@
 //!   texture coordinates, a text box's numbers and its UTF-16 text as messages' (tags kept), a window's inflation,
 //!   content and frame table), groups, and the animation tag/share/animation blocks down to their keys. Block
 //!   kinds and names stay characters.
-//! - TPL (layout textures, after cook::formats::tpl rewrote the images): the version (2142000 reads in host order
-//!   once cooked), the image count and table, each image header's size, format, data offset, wraps, filters and
-//!   LOD bias, and a palette header where there is one.
 //! - BRFNT (fonts, after cook::formats::font made the sheets records): the flat layout "NFNT" (font_native, font_write):
 //!   header, code ranges, glyph table, sheets.
 //! - J3D animations (BCK, BCA, BTK, BRK, BPK, BPA, BTP, BVA, BLK, BLA, BXK, BXA): headers, counts, offsets and the
@@ -211,47 +208,24 @@ pub fn bti_host(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// `count` 32-bit words at `at`, as host order.
-fn host_floats(src: &[u8], out: &mut [u8], at: usize, count: usize) -> Result<()> {
-    for k in 0..count {
-        host32(src, out, at + 4 * k)?;
-    }
-    Ok(())
-}
-
-/// A layout texture file (TPL) in host byte order.
-pub fn tpl_host(bytes: &[u8]) -> Result<Vec<u8>> {
-    const VERSION: u32 = 2_142_000;
-    if bytes.len() < 12 {
-        bail!("not a texture palette file");
-    }
-    if u32::from_le_bytes(bytes[0..4].try_into().unwrap()) == VERSION {
-        return Ok(bytes.to_vec()); // cooked already
-    }
-    if be32(bytes, 0)? != VERSION {
-        bail!("not a texture palette file");
-    }
-    let mut out = bytes.to_vec();
-    host32(bytes, &mut out, 0)?;
-    let count = host32(bytes, &mut out, 4)? as usize;
-    let table = host32(bytes, &mut out, 8)? as usize;
-    for i in 0..count {
-        let image = host32(bytes, &mut out, table + 8 * i)? as usize;
-        let palette = host32(bytes, &mut out, table + 8 * i + 4)? as usize;
-        host16(bytes, &mut out, image)?; // height
-        host16(bytes, &mut out, image + 2)?; // width
-        host_floats(bytes, &mut out, image + 4, 7)?; // format, data offset, wrap s/t, min/mag filter, LOD bias
-        if palette != 0 {
-            host16(bytes, &mut out, palette)?; // entries (then two bytes)
-            host32(bytes, &mut out, palette + 4)?; // format
-            host32(bytes, &mut out, palette + 8)?; // data offset
-        }
-    }
-    Ok(out)
-}
-
 /// The font layout's version ("NFNT").
-pub const FONT_VERSION: u32 = 2;
+pub const FONT_VERSION: u32 = 3;
+
+/// How the glyph writer draws a font's sheets (FontResourceFormat.hpp SheetKind): an intensity (the value in every
+/// channel, the colours mapped over it), a coverage (alpha only) or colours of their own.
+pub const SHEET_INTENSITY: u16 = 0;
+pub const SHEET_COVERAGE: u16 = 1;
+pub const SHEET_COLOUR: u16 = 2;
+
+/// The sheet kind of a source font's sheet format (the disc's texel codes: I4 0, I8 1, IA4 2, IA8 3, RGB565 4, RGB5A3 5,
+/// RGBA8 6): intensities for I4 and I8, colours for the three colour formats, coverage otherwise.
+pub fn sheet_kind(format: u16) -> u16 {
+    match format {
+        0 | 1 => SHEET_INTENSITY,
+        4..=6 => SHEET_COLOUR,
+        _ => SHEET_COVERAGE,
+    }
+}
 const FONT_HEADER: usize = 0x60;
 /// A code's entry in a range when it has no glyph.
 pub const NO_GLYPH: u32 = u32::MAX;
@@ -288,8 +262,8 @@ pub struct FontModel {
     pub default_widths: GlyphWidths,
     /// The glyph a code without one draws.
     pub alternate: u32,
-    /// The source font's sheet format (cook::texture::Format's code).
-    pub sheet_format: u16,
+    /// How the glyph writer draws the sheets (SHEET_INTENSITY, SHEET_COVERAGE, SHEET_COLOUR).
+    pub sheet_kind: u16,
     pub sheet_width: u16,
     pub sheet_height: u16,
     /// Cells across and down a sheet, each `cell_width` x `cell_height` after a gap pixel.
@@ -368,7 +342,7 @@ pub fn font_write(font: &FontModel) -> Result<Vec<u8>> {
         w.left as u16,
         w.glyph,
         w.advance as u16,
-        font.sheet_format,
+        font.sheet_kind,
     ]
     .into_iter()
     .enumerate()
@@ -547,7 +521,7 @@ fn font_of_brfnt(bytes: &[u8]) -> Result<FontModel> {
         widest: u16::from(bytes[g + 3]),
         default_widths: default,
         alternate: u32::from(be16(bytes, f + 2)?),
-        sheet_format: format,
+        sheet_kind: sheet_kind(format),
         sheet_width: be16(bytes, g + 16)?,
         sheet_height: be16(bytes, g + 18)?,
         across,
@@ -834,7 +808,7 @@ mod font_tests {
     fn codes_and_widths_decide_as_the_chain_did() {
         let n = font_native(&sample()).unwrap();
         assert_eq!(&n[0..4], b"NFNT");
-        assert_eq!(le32(&n, 4), 2);
+        assert_eq!(le32(&n, 4), FONT_VERSION as usize);
         assert_eq!(le32(&n, 8), n.len());
         assert_eq!((n[0xC], n[0xD]), (1, 1), "font type, encoding");
         assert_eq!(n[0xE], 0, "a colour font has no distance range");

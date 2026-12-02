@@ -2,8 +2,9 @@
 #include "Game/Ui/UiCommon.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/Ui/TexMap.hpp"
+#include "Game/Ui/UiDataCheck.hpp"
 #include <NebulaGpuTypes.h>
-#include <string.h>
+#include <nebula_module.h>
 
 namespace Ui {
     void TexMap::Get(SiteTexture* pTexObj) const {
@@ -26,40 +27,29 @@ namespace Ui {
         mBits.anisotropy = texObj.mMaxAniso;
     }
 
-    namespace {
-        u32 read32(const u8* pAt) {
-            u32 value;
-            memcpy(&value, pAt, sizeof(value));
-            return value;
+    const void* TexMap::CheckFile(const void* pFile, u32 bytes, const char* pName) {
+        if (pFile == nullptr) {
+            nebula_log("UiData: no layout texture %s\n", pName);
+            return nullptr;
         }
-
-        u16 read16(const u8* pAt) {
-            u16 value;
-            memcpy(&value, pAt, sizeof(value));
-            return value;
+        UiProblem problem;
+        if (!uiCheckTextureFile(pFile, bytes, problem)) {
+            nebula_log("UiData: the layout texture %s refused: %s\n", pName, problem.mText);
+            return nullptr;
         }
-    }  // namespace
+        return pFile;
+    }
 
-    // A cooked TPL file (nebula-import): big-endian fields, offsets from the file's start. Its header holds the
-    // version, the image count and the descriptor table; a descriptor names an image header, whose data is the
-    // image's texture record (nebula_cooked_texture.h; a colour-indexed image has its palette applied). Read in
-    // place: nothing is relocated.
-    void TexMap::ReplaceImage(const void* pTplFile, u32 id) {
-        const u8* const file = static_cast< const u8* >(pTplFile);
-        const u32 cVersion = 2142000;
-        if (read32(file) != cVersion) {
-            NEBULA_PANIC("invalid version number for texture palette (the importer cooks it to host order)");
+    // The image's texture info names its record (the texture store's key for it) and its size; the map's sampler is
+    // the material's.
+    void TexMap::ReplaceImage(const void* pCheckedFile, u32 id) {
+        const UiTextureFileHeader* const pHead = static_cast< const UiTextureFileHeader* >(pCheckedFile);
+        if (id >= pHead->mCount) {
+            return;
         }
-        const u32 count = read32(file + 4);
-        const u8* const descriptor = file + read32(file + 8) + (id % count) * 8;
-
-        const u8* const header = file + read32(descriptor);
-        const u16 height = read16(header);
-        const u16 width = read16(header + 2);
-        const u32 format = read32(header + 4);
-        void* const image = const_cast< u8* >(file + read32(header + 8));
-        mImage = image;
-        SetSize(width, height);
-        mBits.textureFormat = format;
+        const NebulaTextureInfo* const pInfo = uiAt< NebulaTextureInfo >(pHead, sizeof(UiTextureFileHeader)) + id;
+        mImage = const_cast< u8* >(reinterpret_cast< const u8* >(pInfo) + pInfo->image_at);
+        SetSize(static_cast< u16 >(pInfo->width), static_cast< u16 >(pInfo->height));
+        mBits.textureFormat = pInfo->format;
     }
 }  // namespace Ui

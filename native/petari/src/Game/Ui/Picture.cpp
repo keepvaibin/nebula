@@ -14,7 +14,7 @@ namespace Ui {
 
     Picture::Picture(Layout& rLayout, const UiPaneData* pRes, const ResBlockSet& rBlockSet) : Pane(rLayout, pRes, rBlockSet) {
         const UiPictureData* const pPic = rBlockSet.At< UiPictureData >(pRes->mPayload);
-        const u8 num = pPic->mCoordCount;
+        const u32 num = pPic->mCoords.mCount;
         Init(num);
 
         for (int i = 0; i < 4; i++) {
@@ -22,19 +22,19 @@ namespace Ui {
         }
 
         if (num > 0 && !mTexCoordAry.IsEmpty()) {
-            mTexCoordAry.Copy(rBlockSet.At< u8 >(pPic->mCoords), num);
+            mTexCoordAry.Copy(rBlockSet.At< u8 >(pPic->mCoords.mOffset), num);
         }
 
         mpMaterial = rLayout.NewInArena< Material >(rBlockSet.MaterialAt(pPic->mMaterial), rBlockSet);
     }
 
-    void Picture::Init(u8 num) {
+    void Picture::Init(u32 num) {
         if (num > 0) {
             ReserveTexCoord(num);
         }
     }
 
-    void Picture::ReserveTexCoord(u8 num) {
+    void Picture::ReserveTexCoord(u32 num) {
         mTexCoordAry.Reserve(num);
     }
 
@@ -55,14 +55,14 @@ namespace Ui {
         mpMaterial->SetTexCoordGenNum(mpMaterial->GetTextureNum());
         mpMaterial->SetTexCoordGen(idx, TexCoordGen());
 
-        SetTexCoordNum(static_cast< u8 >(mpMaterial->GetTextureNum()));
+        SetTexCoordNum(mpMaterial->GetTextureNum());
 
         if (mSize == Size(0.0f, 0.0f) && mpMaterial->GetTextureNum() == 1) {
             mSize = detail::GetTextureSize(mpMaterial, 0);
         }
     }
 
-    void Picture::SetTexCoordNum(u8 num) {
+    void Picture::SetTexCoordNum(u32 num) {
         mTexCoordAry.SetSize(num);
     }
 

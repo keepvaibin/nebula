@@ -1,6 +1,7 @@
 #include "Game/Ui/Animation.hpp"
 #include "Game/Ui/Bounding.hpp"
 #include "Game/Ui/UiCommon.hpp"
+#include "Game/Ui/UiDataCheck.hpp"
 #include "Game/Ui/DrawInfo.hpp"
 #include "Game/Ui/Group.hpp"
 #include "Game/Ui/Layout.hpp"
@@ -246,15 +247,13 @@ namespace Ui {
 
     // A cooked layout (UiData.hpp): panes in tree order, so each one's parent is built before it; groups name their
     // panes by index (the first of each name, as FindPaneByName from the root found them).
-    bool Layout::Build(const void* lytResBuf, ResourceAccessor* pResAcsr) {
-        const UiLayoutHeader* const pHead = static_cast< const UiLayoutHeader* >(lytResBuf);
-        if (pHead->mMagic != cUiLayoutMagic || pHead->mVersion != cUiDataVersion) {
-            if (pHead->mMagic == cUiLayoutMagic) {
-                nebula_log("UiData: a layout of version %u; this game reads version %u (the pak needs a new cook)\n",
-                        static_cast< unsigned >(pHead->mVersion), static_cast< unsigned >(cUiDataVersion));
-            }
+    bool Layout::Build(const void* lytResBuf, u32 bytes, ResourceAccessor* pResAcsr) {
+        UiProblem problem;
+        if (!uiCheckLayout(lytResBuf, bytes, problem)) {
+            nebula_log("UiData: a layout refused: %s\n", problem.mText);
             return false;
         }
+        const UiLayoutHeader* const pHead = static_cast< const UiLayoutHeader* >(lytResBuf);
 
         mOriginType = (pHead->mFlags & UiLayoutFlag_Centered) != 0 ? ORIGINTYPE_CENTER : ORIGINTYPE_TOPLEFT;
         mLayoutSize = Size(pHead->mWidth, pHead->mHeight);
@@ -272,7 +271,7 @@ namespace Ui {
             if (mpRootPane == nullptr) {
                 mpRootPane = pPane;
             }
-            if (pRes->mParent != cUiNone16 && ppPanes[pRes->mParent] != nullptr) {
+            if (pRes->mParent != cUiNone && ppPanes[pRes->mParent] != nullptr) {
                 ppPanes[pRes->mParent]->AppendChild(pPane);
             }
         }
@@ -298,8 +297,8 @@ namespace Ui {
         return pAnimTrans;
     }
 
-    AnimTransform* Layout::CreateAnimTransform(const void* animResBuf, ResourceAccessor* pResAcsr) {
-        return CreateAnimTransform(AnimResource(animResBuf), pResAcsr);
+    AnimTransform* Layout::CreateAnimTransform(const void* animResBuf, u32 bytes, ResourceAccessor* pResAcsr) {
+        return CreateAnimTransform(AnimResource(animResBuf, bytes), pResAcsr);
     }
 
     AnimTransform* Layout::CreateAnimTransform(const AnimResource& animRes, ResourceAccessor* pResAcsr) {

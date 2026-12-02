@@ -5,7 +5,8 @@
 #include <Game/Ui/TextBox.hpp>
 
 namespace LayoutCoreUtil {
-    const char* getPaneUserData(const Ui::Pane*, char*);
+    // The pane's user data from its layout, whole; empty when it has none.
+    const char* getPaneUserData(const Ui::Pane*);
     // A message set as the game sets one: its first page with the player's name, race times and the player's picture
     // written in (ReplaceTagProcessor::ReplaceRuns). A box that takes text holds it whole, its room grown to its
     // characters; one with no room takes none.

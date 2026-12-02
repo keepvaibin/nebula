@@ -1164,10 +1164,11 @@ void NebulaAchievementBoard::init(const TableIter& /*rIter*/) {
         const NebulaAchievementIcon* pIcon = NebulaAchievements::getIconTexture(i);
         if (pIcon->mLayoutArchive) {
             LayoutHolder* pHolder = MR::createAndAddLayoutHolder(pIcon->mArchive);
-            void* pTpl = pHolder != nullptr ? pHolder->GetResource('timg', pIcon->mTexture, nullptr) : nullptr;
-            if (pTpl != nullptr) {
+            u32 bytes = 0;
+            void* pTpl = pHolder != nullptr ? pHolder->GetResource('timg', pIcon->mTexture, &bytes) : nullptr;
+            if (const void* pChecked = pTpl != nullptr ? Ui::TexMap::CheckFile(pTpl, bytes, pIcon->mTexture) : nullptr) {
                 p->mTextures[i] = new Ui::TexMap();
-                p->mTextures[i]->ReplaceImage(pTpl, 0);
+                p->mTextures[i]->ReplaceImage(pChecked, 0);
             }
         } else if (MR::isExistResourceInArc(pIcon->mArchive, pIcon->mTexture)) {
             p->mTextures[i] = MR::createLytTexMap(pIcon->mArchive, pIcon->mTexture);

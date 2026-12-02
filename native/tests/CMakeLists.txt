@@ -32,6 +32,10 @@ native_test(native_math_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/math/tests/ma
 # Text strings, UI names, formatted names and the name index.
 native_test(native_text_string_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_string_tests.cpp" "${game_src}/Util/TextString.cpp")
 native_test(native_name_text_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_text_tests.cpp")
+# The loader's checks of a cooked layout, layout animation and layout texture file (P-230): each file built to break a
+# check is refused; a layout of 70,000 panes with long names alike in their first 16 characters finds its panes (P-218).
+native_test(native_ui_data_check_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/ui_data_check_tests.cpp" "${game_src}/Ui/UiDataCheck.cpp"
+    "${game_src}/System/NebulaFormat.c")
 # Windows Setup's uninstall questions (installer/native/uninstall_choice.h, header only): run on every platform.
 native_test(native_uninstall_choice_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/uninstall_choice_tests.cpp")
 # Windows Setup's update channels (installer/native/release_channel.h, header only): run on every platform.
@@ -142,7 +146,7 @@ native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_r
 # A message file (NMSG version 3, MessageHolder.hpp MessageFile) on the file the cook writes (P-202): its runs, and the
 # files attach refuses.
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp")
-# A character past U+FFFF from the font the cook writes (NFNT version 2, P-187): the font's lookup, its reader and the
+# A character past U+FFFF from the font the cook writes (NFNT version 3, P-187): the font's lookup, its reader and the
 # picture font's widening.
 native_test(native_font_code_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/font_code_points_tests.cpp" "${game_src}/Ui/ResFont.cpp"
     "${game_src}/Ui/ResFontBase.cpp" "${game_src}/Ui/Font.cpp" "${game_src}/Ui/CharStrmReader.cpp")

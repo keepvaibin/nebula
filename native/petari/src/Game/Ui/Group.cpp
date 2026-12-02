@@ -7,7 +7,7 @@ namespace Ui {
     Group::Group(Layout& rLayout, const UiGroupData* pResGroup, const ResBlockSet& rBlockSet) {
         mName.set(rBlockSet.String(pResGroup->mName));
 
-        const u16* const pMembers = rBlockSet.At< u16 >(pResGroup->mPanes);
+        const u32* const pMembers = rBlockSet.At< u32 >(pResGroup->mPanes);
         for (u32 i = 0; i < pResGroup->mPaneCount; ++i) {
             if (Pane* pFindPane = rBlockSet.ppPanes[pMembers[i]]) {
                 detail::PaneLink* const pPaneLink = new (rLayout.ArenaAlloc(sizeof(detail::PaneLink))) detail::PaneLink;

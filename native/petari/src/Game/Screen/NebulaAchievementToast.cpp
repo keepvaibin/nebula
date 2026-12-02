@@ -179,8 +179,8 @@ void NebulaAchievementToast::init(const TableIter& /*rIter*/) {
         }
         for (u32 i = 0; i < materialNum; i++) {
             if (pMaterials[i] != nullptr) {
-                NebulaColor16 color = pMaterials[i]->GetStageColor(1);
-                color.a = 235;
+                Ui::StageColor color = pMaterials[i]->GetStageColor(1);
+                color.a = 235.0f / 255.0f;
                 pMaterials[i]->SetStageColor(1, color);
             }
         }
@@ -200,10 +200,11 @@ void NebulaAchievementToast::loadTextures() {
         const NebulaAchievementIcon* pIcon = NebulaAchievements::getIconTexture(i);
         if (pIcon->mLayoutArchive) {
             LayoutHolder* pHolder = MR::createAndAddLayoutHolder(pIcon->mArchive);
-            void* pTpl = pHolder != nullptr ? pHolder->GetResource('timg', pIcon->mTexture, nullptr) : nullptr;
-            if (pTpl != nullptr) {
+            u32 bytes = 0;
+            void* pTpl = pHolder != nullptr ? pHolder->GetResource('timg', pIcon->mTexture, &bytes) : nullptr;
+            if (const void* pChecked = pTpl != nullptr ? Ui::TexMap::CheckFile(pTpl, bytes, pIcon->mTexture) : nullptr) {
                 mTextures[i] = new Ui::TexMap();
-                mTextures[i]->ReplaceImage(pTpl, 0);
+                mTextures[i]->ReplaceImage(pChecked, 0);
             }
         } else if (MR::isExistResourceInArc(pIcon->mArchive, pIcon->mTexture)) {
             mTextures[i] = MR::createLytTexMap(pIcon->mArchive, pIcon->mTexture);

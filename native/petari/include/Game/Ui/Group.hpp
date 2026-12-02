@@ -34,7 +34,7 @@ namespace Ui {
 
         UiLink< Group > mLink;
         PaneLinkList mPaneLinkList;
-        NameText< 17 > mName;
+        NameText< cNameInline > mName;
     };
 
     typedef UiList< Group > GroupList;

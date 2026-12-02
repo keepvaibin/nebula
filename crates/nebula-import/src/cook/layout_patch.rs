@@ -10,16 +10,16 @@
 
 use super::particle_json::{as_f32, as_int, at_index, at_key, floats_of, length, list, missing, not_kind, object, only, parse_rgba, range, text};
 use super::refuse::refuse;
-use super::ui_layout::{KIND_PICTURE, KIND_TEXT_BOX, LAYOUT_MAGIC};
+use super::ui_layout::{
+    KIND_PICTURE, KIND_TEXT_BOX, LAYOUT_MAGIC, PANE, PANE_ALPHA, PANE_KIND, PANE_NAME, PANE_PAYLOAD, PANE_ROTATE, PANE_SCALE, PANE_SIZE,
+    PANE_TRANSLATE, PANE_VISIBLE, TEXT_AT, TEXT_BUFFER_BYTES, TEXT_BYTES, TEXT_COLOURS, TEXT_UNITS,
+};
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 const PARTS: [&str; 6] = ["position", "size", "scale", "rotation", "alpha", "visible"];
 const TEXT_PARTS: [&str; 3] = ["text", "colour", "colours"];
 const PICTURE_PARTS: [&str; 2] = ["colour", "corners"];
-/// The cooked layout's pane record (ui_layout::write_layout).
-const PANE: usize = 72;
-
 fn le16(b: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?)))
 }
@@ -44,10 +44,10 @@ fn panes(file: &[u8]) -> Option<Vec<(usize, u8, String)>> {
     for i in 0..count {
         let r = at.checked_add(PANE.checked_mul(i)?)?;
         let record = file.get(r..r.checked_add(PANE)?)?;
-        let name_at = pool.checked_add(le32(record, 16)?)?;
+        let name_at = pool.checked_add(le32(record, PANE_NAME)?)?;
         let name = file.get(name_at..)?;
         let end = name.iter().position(|b| *b == 0)?;
-        out.push((r, record[10], String::from_utf8_lossy(&name[..end]).into_owned()));
+        out.push((r, record[PANE_KIND], String::from_utf8_lossy(&name[..end]).into_owned()));
     }
     Some(out)
 }
@@ -71,21 +71,21 @@ pub fn as_patch(file: &[u8]) -> Option<Value> {
             continue;
         }
         let mut pane = Map::new();
-        pane.insert("position".into(), floats(r + 28, 2)?);
-        pane.insert("size".into(), floats(r + 60, 2)?);
-        pane.insert("scale".into(), floats(r + 52, 2)?);
-        pane.insert("rotation".into(), floats(r + 40, 3)?);
-        pane.insert("alpha".into(), json!(*file.get(r + 12)?));
-        pane.insert("visible".into(), json!(*file.get(r + 13)? != 0));
-        let payload = le32(file, r + 68)?;
+        pane.insert("position".into(), floats(r + PANE_TRANSLATE, 2)?);
+        pane.insert("size".into(), floats(r + PANE_SIZE, 2)?);
+        pane.insert("scale".into(), floats(r + PANE_SCALE, 2)?);
+        pane.insert("rotation".into(), floats(r + PANE_ROTATE, 3)?);
+        pane.insert("alpha".into(), json!(*file.get(r + PANE_ALPHA)?));
+        pane.insert("visible".into(), json!(*file.get(r + PANE_VISIBLE)? != 0));
+        let payload = le32(file, r + PANE_PAYLOAD)?;
         match kind {
             KIND_TEXT_BOX => {
-                // The text: `payload + 2` bytes of UTF-16 at `payload + 12`, ending at its 0.
-                let (bytes, at) = (le16(file, payload + 2)?, le32(file, payload + 12)?);
+                // The text: its bytes of UTF-16 at its offset, ending at its 0.
+                let (bytes, at) = (le32(file, payload + TEXT_BYTES)?, le32(file, payload + TEXT_AT)?);
                 let units: Vec<u16> = (0..bytes / 2).map(|i| le16(file, at + 2 * i).map(|u| u as u16)).collect::<Option<_>>()?;
                 let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
                 pane.insert("text".into(), json!(String::from_utf16_lossy(&units[..end])));
-                pane.insert("colours".into(), json!([rgba(payload + 16)?, rgba(payload + 20)?]));
+                pane.insert("colours".into(), json!([rgba(payload + TEXT_COLOURS)?, rgba(payload + TEXT_COLOURS + 4)?]));
             }
             KIND_PICTURE => {
                 pane.insert("corners".into(), json!([rgba(payload)?, rgba(payload + 4)?, rgba(payload + 8)?, rgba(payload + 12)?]));
@@ -127,31 +127,31 @@ pub fn patch(file: &[u8], source: &[u8]) -> Result<Vec<u8>> {
 fn apply(file: &mut Vec<u8>, r: usize, kind: u8, fields: &Map<String, Value>, at: &str) -> Result<()> {
     let get = |key: &str| fields.get(key).map(|v| (v, at_key(at, key)));
     if let Some((v, at)) = get("visible") {
-        file[r + 13] = u8::from(v.as_bool().ok_or_else(|| not_kind(&at, "Cook.Effect.Is.Bool"))?);
+        file[r + PANE_VISIBLE] = u8::from(v.as_bool().ok_or_else(|| not_kind(&at, "Cook.Effect.Is.Bool"))?);
     }
     if let Some((v, at)) = get("alpha") {
-        file[r + 12] = as_int(v, &at, 0, 255)? as u8;
+        file[r + PANE_ALPHA] = as_int(v, &at, 0, 255)? as u8;
     }
     if let Some((v, at)) = get("position") {
-        put_f32s(file, r + 28, &floats_of(v, 2, &at)?);
+        put_f32s(file, r + PANE_TRANSLATE, &floats_of(v, 2, &at)?);
     }
     if let Some((v, at)) = get("rotation") {
         let rotation = if v.is_number() { vec![0.0, 0.0, as_f32(v, &at)?] } else { floats_of(v, 3, &at)? };
-        put_f32s(file, r + 40, &rotation);
+        put_f32s(file, r + PANE_ROTATE, &rotation);
     }
     if let Some((v, at)) = get("scale") {
         let scale = if v.is_number() { vec![as_f32(v, &at)?; 2] } else { floats_of(v, 2, &at)? };
-        put_f32s(file, r + 52, &scale);
+        put_f32s(file, r + PANE_SCALE, &scale);
     }
     if let Some((v, at)) = get("size") {
         let size = floats_of(v, 2, &at)?;
         if size[0] < 0.0 || size[1] < 0.0 {
             return Err(range(&at, format!("{} {}", size[0], size[1]), 0, "3.4e38"));
         }
-        put_f32s(file, r + 60, &size);
+        put_f32s(file, r + PANE_SIZE, &size);
     }
     let bad = || refuse("Cook.Layout.NotLayout", &[]);
-    let payload = le32(file, r + 68).ok_or_else(bad)?;
+    let payload = le32(file, r + PANE_PAYLOAD).ok_or_else(bad)?;
     let colours = |file: &mut Vec<u8>, at_colours: usize, key: &str, count: usize| -> Result<()> {
         let (one, each) = (get("colour"), get(key));
         let values: Vec<[u8; 4]> = match (one, each) {
@@ -181,7 +181,7 @@ fn apply(file: &mut Vec<u8>, r: usize, kind: u8, fields: &Map<String, Value>, at
                 let mut units: Vec<u16> = words.encode_utf16().collect();
                 units.push(0);
                 // The game's pane holds `buffer` bytes with the terminating 0: the text cannot grow past it.
-                let buffer = le16(file, payload).ok_or_else(bad)?;
+                let buffer = le32(file, payload + TEXT_BUFFER_BYTES).ok_or_else(bad)?;
                 if 2 * units.len() > buffer {
                     return Err(refuse("Cook.Layout.TextLong", &[("where", at), ("count", (units.len() - 1).to_string()), ("max", (buffer / 2).saturating_sub(1).to_string())]));
                 }
@@ -193,11 +193,11 @@ fn apply(file: &mut Vec<u8>, r: usize, kind: u8, fields: &Map<String, Value>, at
                 for u in &units {
                     file.extend_from_slice(&u.to_le_bytes());
                 }
-                file[payload + 2..payload + 4].copy_from_slice(&((2 * units.len()) as u16).to_le_bytes());
-                file[payload + 12..payload + 16].copy_from_slice(&(text_at as u32).to_le_bytes());
-                file[payload + 40..payload + 42].copy_from_slice(&(units.len() as u16).to_le_bytes());
+                file[payload + TEXT_BYTES..payload + TEXT_BYTES + 4].copy_from_slice(&((2 * units.len()) as u32).to_le_bytes());
+                file[payload + TEXT_AT..payload + TEXT_AT + 4].copy_from_slice(&(text_at as u32).to_le_bytes());
+                file[payload + TEXT_UNITS..payload + TEXT_UNITS + 4].copy_from_slice(&(units.len() as u32).to_le_bytes());
             }
-            colours(file, payload + 16, "colours", 2)?;
+            colours(file, payload + TEXT_COLOURS, "colours", 2)?;
         }
         KIND_PICTURE => colours(file, payload, "corners", 4)?,
         _ => {}
@@ -228,7 +228,7 @@ mod tests {
 
     fn record<'a>(file: &'a [u8], name: &str) -> (&'a [u8], usize) {
         let (r, _, _) = panes(file).unwrap().into_iter().find(|p| p.2 == name).unwrap();
-        (&file[r..r + PANE], le32(file, r + 68).unwrap())
+        (&file[r..r + PANE], le32(file, r + PANE_PAYLOAD).unwrap())
     }
 
     fn f32s(b: &[u8], at: usize, n: usize) -> Vec<f32> {
@@ -257,12 +257,12 @@ mod tests {
         let one = patch(&game(), br#"{"patch": 1, "panes": {"Count": {"text": "x 99", "position": [5, 6]}}}"#).unwrap();
         let both = patch(&one, br#"{"patch": 1, "panes": {"Icon": {"visible": false, "colour": "ff0000ff"}}}"#).unwrap();
         let (count, text) = record(&both, "Count");
-        assert_eq!(f32s(count, 28, 2), vec![5.0, 6.0]);
-        let at = le32(&both, text + 12).unwrap();
+        assert_eq!(f32s(count, PANE_TRANSLATE, 2), vec![5.0, 6.0]);
+        let at = le32(&both, text + TEXT_AT).unwrap();
         let units: Vec<u16> = (0..4).map(|i| u16::from_le_bytes([both[at + 2 * i], both[at + 2 * i + 1]])).collect();
         assert_eq!(String::from_utf16_lossy(&units), "x 99");
         let (icon, picture) = record(&both, "Icon");
-        assert_eq!((icon[13], f32s(icon, 28, 2)), (0, vec![10.0, 10.0]));
+        assert_eq!((icon[PANE_VISIBLE], f32s(icon, PANE_TRANSLATE, 2)), (0, vec![10.0, 10.0]));
         assert_eq!(&both[picture..picture + 4], &[255, 0, 0, 255]);
     }
 

@@ -8,6 +8,8 @@
 #include "Game/Ui/Material.hpp"
 #include "Game/Ui/Pane.hpp"
 #include "Game/Ui/ResourceAccessor.hpp"
+#include "Game/Ui/TexMap.hpp"
+#include "Game/Ui/UiDataCheck.hpp"
 #include <nebula_module.h>
 #include <new>
 
@@ -20,7 +22,7 @@ namespace Ui {
             return (-tolerance < c && c < tolerance);
         }
 
-        u16 GetStepCurveValue(f32 frame, const UiStepKey* keyArray, u32 keySize) {
+        u32 GetStepCurveValue(f32 frame, const UiStepKey* keyArray, u32 keySize) {
             if (keySize == 1 || frame <= keyArray[0].mFrame) {
                 return keyArray[0].mValue;
             } else if (frame >= keyArray[keySize - 1].mFrame) {
@@ -101,7 +103,7 @@ namespace Ui {
             f32 Hermite(const UiAnimTargetData& rTarget, f32 frame) const {
                 return GetHermiteCurveValue(frame, uiAt< UiHermiteKey >(pFile, rTarget.mKeys), rTarget.mKeyCount);
             }
-            u16 Step(const UiAnimTargetData& rTarget, f32 frame) const {
+            u32 Step(const UiAnimTargetData& rTarget, f32 frame) const {
                 return GetStepCurveValue(frame, uiAt< UiStepKey >(pFile, rTarget.mKeys), rTarget.mKeyCount);
             }
         };
@@ -148,12 +150,13 @@ namespace Ui {
             }
         }
 
-        void AnimateTexturePattern(Material* pMaterial, const Curves& rCurves, f32 frame, void** tpls) {
+        // Each key one of the animation's images (uiCheckAnimation), each image a checked file or null when missing.
+        void AnimateTexturePattern(Material* pMaterial, const Curves& rCurves, f32 frame, const void* const* tpls, u32 fileCount) {
             for (u32 j = 0; j < rCurves.num; ++j) {
                 const UiAnimTargetData& rTarget = rCurves.pTargets[j];
                 if (rTarget.mId < pMaterial->GetTextureNum()) {
-                    const u16 fileIdx = rCurves.Step(rTarget, frame);
-                    if (tpls[fileIdx]) {
+                    const u32 fileIdx = rCurves.Step(rTarget, frame);
+                    if (fileIdx < fileCount && tpls[fileIdx] != nullptr) {
                         pMaterial->GetTexturePtr(rTarget.mId)->ReplaceImage(tpls[fileIdx]);
                     }
                 }
@@ -181,8 +184,8 @@ namespace Ui {
     AnimTransform::~AnimTransform() {
     }
 
-    u16 AnimTransform::GetFrameSize() const {
-        return static_cast< u16 >(mpRes->mFrameSize);
+    u32 AnimTransform::GetFrameSize() const {
+        return mpRes->mFrameSize;
     }
 
     bool AnimTransform::IsLoopData() const {
@@ -198,19 +201,22 @@ namespace Ui {
     }
 
     void AnimTransformBasic::SetResource(const UiAnimationHeader* pRes, ResourceAccessor* pResAccessor) {
-        SetResource(pRes, pResAccessor, static_cast< u16 >(pRes->mContentCount));
+        SetResource(pRes, pResAccessor, pRes->mContentCount);
     }
 
-    void AnimTransformBasic::SetResource(const UiAnimationHeader* pRes, ResourceAccessor* pResAccessor, u16 animNum) {
+    void AnimTransformBasic::SetResource(const UiAnimationHeader* pRes, ResourceAccessor* pResAccessor, u32 animNum) {
         mpRes = pRes;
         mpFileResAry = nullptr;
 
         if (pRes->mFileCount > 0) {
-            mpFileResAry = static_cast< void** >(Layout::AllocMemory(sizeof(void*) * pRes->mFileCount));
+            mpFileResAry = static_cast< const void** >(Layout::AllocMemory(sizeof(void*) * pRes->mFileCount));
             if (mpFileResAry != nullptr) {
                 const u32* const pNames = uiAt< u32 >(pRes, pRes->mFiles);
                 for (u32 i = 0; i < pRes->mFileCount; i++) {
-                    mpFileResAry[i] = pResAccessor->GetResource('timg', uiAt< char >(pRes, pRes->mStrings + pNames[i]), 0);
+                    const char* const pName = uiAt< char >(pRes, pRes->mStrings + pNames[i]);
+                    u32 bytes = 0;
+                    const void* const pFile = pResAccessor->GetResource('timg', pName, &bytes);
+                    mpFileResAry[i] = TexMap::CheckFile(pFile, bytes, pName);
                 }
             }
         }
@@ -220,7 +226,7 @@ namespace Ui {
             mAnimLinkNum = animNum;
             memset((void*)mAnimLinkAry, 0, animNum * sizeof(AnimationLink));
 
-            for (u16 i = 0; i < animNum; i++) {
+            for (u32 i = 0; i < animNum; i++) {
                 new (&mAnimLinkAry[i]) AnimationLink();
             }
         }
@@ -229,7 +235,7 @@ namespace Ui {
     void AnimTransformBasic::Bind(Pane* pPane, bool bRecursive) {
         AnimationLink* pCrAnimLink = 0;
 
-        for (u16 i = 0; i < mpRes->mContentCount; ++i) {
+        for (u32 i = 0; i < mpRes->mContentCount; ++i) {
             const UiAnimContentData& animCont = ContentAt(mpRes, i);
             const char* const pName = uiAt< char >(mpRes, mpRes->mStrings + animCont.mName);
             if (animCont.mMaterial == 0) {
@@ -253,7 +259,7 @@ namespace Ui {
     void AnimTransformBasic::Bind(Material* pMaterial) {
         AnimationLink* pCrAnimLink = 0;
 
-        for (u16 i = 0; i < mpRes->mContentCount; ++i) {
+        for (u32 i = 0; i < mpRes->mContentCount; ++i) {
             const UiAnimContentData& animCont = ContentAt(mpRes, i);
             if (animCont.mMaterial != 0 &&
                 detail::EqualsMaterialName(pMaterial->GetName(), uiAt< char >(mpRes, mpRes->mStrings + animCont.mName))) {
@@ -266,7 +272,7 @@ namespace Ui {
     }
 
     template < typename T >
-    AnimationLink* AnimTransformBasic::Bind(T* pTarget, AnimationLink* pAnimLink, u16 idx) {
+    AnimationLink* AnimTransformBasic::Bind(T* pTarget, AnimationLink* pAnimLink, u32 idx) {
         pAnimLink = FindUnbindLink(pAnimLink);
         if (!pAnimLink) {
             return 0;
@@ -311,7 +317,7 @@ namespace Ui {
                 break;
             case UiAnimKind_TexturePattern:
                 if (mpFileResAry) {
-                    AnimateTexturePattern(pMaterial, curves, mFrame, mpFileResAry);
+                    AnimateTexturePattern(pMaterial, curves, mFrame, mpFileResAry, mpRes->mFileCount);
                 }
                 break;
             case UiAnimKind_IndirectSrt:
@@ -337,13 +343,12 @@ namespace Ui {
         return 0;
     }
 
-    AnimResource::AnimResource(const void* anmResBuf) : mpResBlock(nullptr) {
-        const UiAnimationHeader* const pHead = static_cast< const UiAnimationHeader* >(anmResBuf);
-        if (pHead->mMagic == cUiAnimationMagic && pHead->mVersion == cUiDataVersion) {
-            mpResBlock = pHead;
-        } else if (pHead->mMagic == cUiAnimationMagic) {
-            nebula_log("UiData: a layout animation of version %u; this game reads version %u (the pak needs a new cook)\n",
-                    static_cast< unsigned >(pHead->mVersion), static_cast< unsigned >(cUiDataVersion));
+    AnimResource::AnimResource(const void* anmResBuf, u32 bytes) : mpResBlock(nullptr) {
+        UiProblem problem;
+        if (uiCheckAnimation(anmResBuf, bytes, problem)) {
+            mpResBlock = static_cast< const UiAnimationHeader* >(anmResBuf);
+        } else {
+            nebula_log("UiData: a layout animation refused: %s\n", problem.mText);
         }
     }
 

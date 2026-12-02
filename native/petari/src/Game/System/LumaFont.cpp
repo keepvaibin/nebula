@@ -81,8 +81,8 @@ namespace luma::font {
             virtual Type GetType() const override {
                 return mOwn.GetType();
             }
-            virtual u8 GetTextureFormat() const override {
-                return mOwn.GetTextureFormat();
+            virtual u8 GetSheetKind() const override {
+                return mOwn.GetSheetKind();
             }
             virtual u8 GetFieldRange() const override {
                 return mOwn.GetFieldRange();

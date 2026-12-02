@@ -139,23 +139,23 @@ namespace Ui {
             mContent.vtxColors[i] = detail::RecordColor(pResContent->mVertexColors[i]);
         }
 
-        if (pResContent->mCoordCount > 0) {
-            const u8 num = pResContent->mCoordCount;
+        if (pResContent->mCoords.mCount > 0) {
+            const u32 num = pResContent->mCoords.mCount;
             mContent.texCoordAry.Reserve(num);
 
             if (!mContent.texCoordAry.IsEmpty()) {
-                mContent.texCoordAry.Copy(rBlockSet.At< u8 >(pResContent->mCoords), num);
+                mContent.texCoordAry.Copy(rBlockSet.At< u8 >(pResContent->mCoords.mOffset), num);
             }
         }
 
         mpMaterial = rLayout.NewInArena< Material >(rBlockSet.MaterialAt(pResContent->mMaterial), rBlockSet);
 
         // The frames and their materials are the layout's, like the window.
-        mFrameNum = pWnd->mFrameCount;
+        mFrameNum = static_cast< u8 >(pWnd->mFrames.mCount);  // at most eight (uiCheckLayout)
         mFrames = NULL;
         if (mFrameNum > 0) {
             mFrames = static_cast< Frame* >(rLayout.ArenaAlloc(mFrameNum * sizeof(Frame)));
-            const UiWindowFrameData* const pResFrames = rBlockSet.At< UiWindowFrameData >(pWnd->mFrames);
+            const UiWindowFrameData* const pResFrames = rBlockSet.At< UiWindowFrameData >(pWnd->mFrames.mOffset);
             for (int i = 0; i < mFrameNum; i++) {
                 new (&mFrames[i]) Frame();
                 mFrames[i].textureFlip = pResFrames[i].mFlip;

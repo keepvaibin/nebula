@@ -76,8 +76,7 @@ public:
     void initTextBoxRecursive(Ui::Pane*, Ui::Pane*, const char*, u32, bool keepLayoutText);
     // Controls and group controls in tree order, each pane's own animations after its controls'.
     void animatePanes();
-    // The first pane in tree order whose name matches pName's first 16 characters (Ui::detail::EqualsResName); the root
-    // for null.
+    // The first pane in tree order named pName (Ui::detail::EqualsResName); the root for null.
     Ui::Pane* getPane(const char* pName) const;
     // The first pane in tree order named exactly pName.
     Ui::Pane* findPaneByName(const char*) const;

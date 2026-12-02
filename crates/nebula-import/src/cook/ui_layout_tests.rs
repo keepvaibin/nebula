@@ -9,10 +9,6 @@ fn le32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
 }
 
-fn le16(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(b[at..at + 2].try_into().unwrap())
-}
-
 fn pool_string(file: &[u8], pool: usize, at: u32) -> String {
     let s = &file[pool + at as usize..];
     String::from_utf8_lossy(&s[..s.iter().position(|&c| c == 0).unwrap()]).into_owned()
@@ -27,10 +23,14 @@ fn check_layout(name: &str, ir: &UiLayoutIr, file: &[u8]) {
     assert_eq!(le32(file, 20) as usize, ir.panes.len(), "{name}");
     for (i, p) in ir.panes.iter().enumerate() {
         let r = panes + PANE * i;
-        assert_eq!(le16(file, r), p.parent.map_or(NONE16, |q| q as u16), "{name} pane {i} parent");
-        assert_eq!(pool_string(file, pool, le32(file, r + 16)), p.name, "{name} pane {i}");
-        let end = le16(file, r + 6) as usize;
-        for (j, q) in ir.panes.iter().enumerate() {
+        assert_eq!(le32(file, r), p.parent.map_or(NONE, |q| q as u32), "{name} pane {i} parent");
+        assert_eq!(pool_string(file, pool, le32(file, r + PANE_NAME)), p.name, "{name} pane {i}");
+        let (count, at) = (le32(file, r + 32) as usize, le32(file, r + 36) as usize);
+        assert_eq!(&file[at..at + count], &p.user_data[..], "{name} pane {i} user data");
+        let end = le32(file, r + 12) as usize;
+        // Each pane's subtree against its ancestors (quadratic: a layout of the disc's size).
+        let small = if ir.panes.len() <= 4096 { ir.panes.len() } else { 0 };
+        for (j, q) in ir.panes.iter().enumerate().take(small) {
             let mut a = q.parent;
             let mut inside = j == i;
             while let Some(x) = a {
@@ -40,14 +40,18 @@ fn check_layout(name: &str, ir: &UiLayoutIr, file: &[u8]) {
             assert_eq!(inside, (i..end).contains(&j), "{name}: pane {j} in {i}'s subtree");
         }
         for (k, v) in p.translate.iter().chain(&p.rotate).chain(&p.scale).chain(&p.size).enumerate() {
-            assert_eq!(le32(file, r + 28 + 4 * k), v.to_bits(), "{name} pane {i} transform {k}");
+            assert_eq!(le32(file, r + PANE_TRANSLATE + 4 * k), v.to_bits(), "{name} pane {i} transform {k}");
         }
     }
     let lookup = |slots_at: usize, table_at: usize, names: &[&str], what: &str| {
         let slots = le32(file, slots_at) as usize;
         let table = le32(file, table_at) as usize;
+        let mut firsts = std::collections::HashMap::new();
         for (i, n) in names.iter().enumerate() {
-            let first = names.iter().position(|m| m == n).unwrap();
+            firsts.entry(*n).or_insert(i);
+        }
+        for (i, n) in names.iter().enumerate() {
+            let first = firsts[n];
             let mut s = name_hash(n) as usize & (slots - 1);
             loop {
                 let v = le32(file, table + 4 * s) as usize;
@@ -78,37 +82,43 @@ fn check_materials(name: &str, ir: &UiLayoutIr, file: &[u8], pool: usize) {
         let r = materials + MATERIAL * i;
         assert_eq!(r % 8, 0);
         assert_eq!(pool_string(file, pool, le32(file, r)), m.name, "{name} material {i}");
-        let (count, at) = list(r + 64);
+        for (a, reg) in m.registers.iter().enumerate() {
+            for (c, v) in reg.iter().enumerate() {
+                assert_eq!(le32(file, r + 12 + 16 * a + 4 * c), (f32::from(*v) / 255.0).to_bits(), "{name} material {i} register");
+            }
+        }
+        assert_eq!(&file[r + 92..r + 95], &blend_state(m.blend), "{name} material {i} blend");
+        let (count, at) = list(r + 96);
         assert_eq!(count, m.maps.len(), "{name} material {i} maps");
         for (k, map) in m.maps.iter().enumerate() {
             let b = at + MAP * k;
-            assert_eq!(le16(file, b), map.texture);
-            assert_eq!(&file[b + 2..b + 6], &[map.wrap_s, map.wrap_t, map.min_filter, map.mag_filter]);
+            assert_eq!(le32(file, b), u32::from(map.texture));
+            assert_eq!(&file[b + 4..b + 8], &[map.wrap_s, map.wrap_t, map.min_filter, map.mag_filter]);
         }
-        let (count, at) = list(r + 72);
+        let (count, at) = list(r + 104);
         assert_eq!(count, m.srts.len(), "{name} material {i} srts");
         for (k, s) in m.srts.iter().enumerate() {
             for (j, v) in s.iter().enumerate() {
                 assert_eq!(le32(file, at + 20 * k + 4 * j), v.to_bits());
             }
         }
-        let (count, at) = list(r + 80);
+        let (count, at) = list(r + 112);
         assert_eq!(count, m.generators.len(), "{name} material {i} generators");
         for (k, g) in m.generators.iter().enumerate() {
-            assert_eq!(&file[at + 3 * k..at + 3 * k + 3], g);
+            assert_eq!(file[at + GENERATOR * k..at + GENERATOR * (k + 1)], generator_record(*g));
         }
-        let (count, at) = list(r + 88);
+        let (count, at) = list(r + 120);
         assert_eq!(count, m.indirect_srts.len(), "{name} material {i} indirect srts");
         for (k, s) in m.indirect_srts.iter().enumerate() {
             for (j, v) in s.iter().enumerate() {
                 assert_eq!(le32(file, at + 20 * k + 4 * j), v.to_bits());
             }
         }
-        let (count, at) = list(r + 96);
+        let (count, at) = list(r + 128);
         assert_eq!(count, m.coord_map.len(), "{name} material {i} coordinate map");
         assert_eq!(&file[at..at + count], &m.coord_map[..]);
         for (j, f) in m.forms.iter().enumerate() {
-            let b = r + 104 + FORM * j;
+            let b = r + 136 + FORM * j;
             assert_eq!(u64::from_le_bytes(file[b..b + 8].try_into().unwrap()), f.vertex);
             assert_eq!(u64::from_le_bytes(file[b + 8..b + 16].try_into().unwrap()), f.pixel);
             let (count, at) = list(b + 16);
@@ -165,13 +175,13 @@ fn material_lists_are_counted_and_whole() {
         coord_map: vec![],
         ..material.clone()
     };
-    let ir = UiLayoutIr { materials: vec![material, bare], ..Default::default() };
+    let ir = UiLayoutIr { materials: vec![material, bare], textures: (0..12).map(|i| format!("t{i}.tpl")).collect(), ..Default::default() };
     let file = write_layout(&ir).unwrap();
     assert_eq!(le32(&file, 4), VERSION);
     check_materials("sample", &ir, &file, le32(&file, 60) as usize);
     let second = le32(&file, 32) as usize + MATERIAL;
     for list in 0..5 {
-        assert_eq!((le32(&file, second + 64 + 8 * list), le32(&file, second + 68 + 8 * list)), (0, 0), "list {list}");
+        assert_eq!((le32(&file, second + 96 + 8 * list), le32(&file, second + 100 + 8 * list)), (0, 0), "list {list}");
     }
 }
 
@@ -246,4 +256,156 @@ fn ui_layout_disc() {
         pane_kinds[0], pane_kinds[1], pane_kinds[2], pane_kinds[3], pane_kinds[4]
     );
     assert!(layouts > 0 && animations > 0);
+}
+
+fn plain_pane(name: &str, parent: Option<usize>) -> UiPane {
+    UiPane {
+        parent,
+        visible: true,
+        influenced_alpha: false,
+        location_adjust: false,
+        base_position: 4,
+        alpha: 255,
+        name: name.into(),
+        user_data: vec![],
+        translate: [0.0; 3],
+        rotate: [0.0; 3],
+        scale: [1.0; 2],
+        size: [10.0; 2],
+        payload: UiPayload::Pane,
+    }
+}
+
+/// Past the console's limits: more than 65,535 panes, names alike in their first 16 characters, user data past 8 bytes.
+/// Every pane's links, name and user data are whole, and each long name is found by itself.
+#[test]
+fn a_layout_past_the_consoles_limits_is_written_whole() {
+    let mut panes = vec![plain_pane("RootPane", None)];
+    for i in 1..70_000 {
+        panes.push(plain_pane(&format!("P{i}"), Some(if i % 2 == 0 { i - 1 } else { 0 })));
+    }
+    panes[69_998].name = "SixteenCharsLongA_first".into();
+    panes[69_999].name = "SixteenCharsLongA_second".into();
+    panes[69_999].user_data = (1..=20).collect();
+    let ir = UiLayoutIr { panes, ..Default::default() };
+    let file = write_layout(&ir).unwrap();
+    check_layout("big", &ir, &file);
+    let at = le32(&file, 24) as usize + PANE * 69_999;
+    assert_eq!(le32(&file, at), 0, "the last pane's parent");
+    assert_eq!(le32(&file, at + 32), 20);
+    // Pane 69,997 (odd) is the root's child whose child is 69,998: its subtree ends past that one.
+    let odd = le32(&file, 24) as usize + PANE * 69_997;
+    assert_eq!((le32(&file, odd + 4), le32(&file, odd + 12)), (69_998, 69_999));
+}
+
+#[test]
+fn a_layout_with_an_index_past_its_lists_is_refused() {
+    let picture = |material: u16| UiPicture { vertex_colors: [[255; 4]; 4], material, coords: vec![] };
+    let base = || {
+        let mut ir = UiLayoutIr { panes: vec![plain_pane("RootPane", None), plain_pane("Pic", Some(0))], ..Default::default() };
+        ir.panes[1].payload = UiPayload::Picture(picture(0));
+        ir
+    };
+    let refusal = |ir: &UiLayoutIr| format!("{:#}", write_layout(ir).unwrap_err());
+    assert!(refusal(&base()).contains("material 0 of 0"));
+    let mut ir = base();
+    ir.panes[1].parent = Some(1);
+    assert!(refusal(&ir).contains("not before it"));
+    let mut ir = base();
+    ir.panes[1].parent = None;
+    assert!(refusal(&ir).contains("a second root"));
+    let mut ir = base();
+    ir.panes[1].payload = UiPayload::Pane;
+    ir.groups.push(UiGroup { name: "G".into(), panes: vec![2] });
+    assert!(refusal(&ir).contains("pane 2 of 2"));
+    let mut ir = base();
+    ir.panes[1].payload = UiPayload::TextBox(UiTextBox {
+        buffer_bytes: 2,
+        text_bytes: 0,
+        material: 0,
+        font: 0,
+        position: 0,
+        alignment: 0,
+        text: vec![],
+        colors: [[0; 4]; 2],
+        font_size: [1.0; 2],
+        char_space: 0.0,
+        line_space: 0.0,
+    });
+    ir.materials.push(bare_material());
+    assert!(refusal(&ir).contains("font 0 of 0"));
+    let mut ir = base();
+    let mut m = bare_material();
+    m.maps.push(UiMap { texture: 3, ..Default::default() });
+    ir.materials.push(m);
+    assert!(refusal(&ir).contains("texture 3 of 0"));
+    let mut ir = base();
+    let mut m = bare_material();
+    m.coord_map.push(1);
+    ir.materials.push(m);
+    assert!(refusal(&ir).contains("a coordinate's map 1 of 0"));
+    // A window draws one, two, four or eight frames (Window::GetFrameSize): a ninth is refused.
+    let window = |frames: usize| {
+        let mut ir = base();
+        ir.materials.push(bare_material());
+        let content = picture(0);
+        ir.panes[1].payload = UiPayload::Window(UiWindow { inflation: [0.0; 4], content, frames: vec![(0, 0); frames] });
+        ir
+    };
+    write_layout(&window(8)).unwrap();
+    assert!(refusal(&window(9)).contains("9 window frames"));
+}
+
+fn bare_material() -> UiMaterial {
+    UiMaterial {
+        name: "M".into(),
+        registers: [[0; 4]; 3],
+        constants: [[0; 4]; 4],
+        maps: vec![],
+        srts: vec![],
+        generators: vec![],
+        channel: None,
+        material_color: None,
+        indirect_srts: vec![],
+        alpha_compare: None,
+        blend: None,
+        forms: (0..4)
+            .map(|_| material_layout::LayoutForm { vertex: 0, pixel: 0, rows: vec![], vertex_rows: 0, textures: vec![], inputs: vec![], flags: 0 })
+            .collect(),
+        coord_map: vec![],
+        has_stages: false,
+    }
+}
+
+#[test]
+fn a_texture_pattern_key_past_the_files_is_refused() {
+    let anim = |value: u16| UiAnimationIr {
+        frame_size: 10,
+        looped: false,
+        files: vec!["a.tpl".into(), "b.tpl".into()],
+        contents: vec![UiAnimContent {
+            name: "M".into(),
+            material: true,
+            infos: vec![UiAnimInfo { kind: *b"RLTP", targets: vec![UiTarget { id: 0, target: 0, keys: UiKeys::Step(vec![(0.0, 0), (5.0, value)]) }] }],
+        }],
+    };
+    let file = write_animation(&anim(1)).unwrap();
+    assert_eq!(le32(&file, 4), VERSION);
+    assert!(format!("{:#}", write_animation(&anim(2)).unwrap_err()).contains("image 2 of 2"));
+    // The game reads a target's first key: a target with none is refused.
+    let mut empty = anim(1);
+    empty.contents[0].infos[0].targets[0].keys = UiKeys::Step(vec![]);
+    assert!(format!("{:#}", write_animation(&empty).unwrap_err()).contains("a target without a key"));
+}
+
+/// The blend as Material::Setup made it at every draw before, and each generator's 2x4 flag and matrix slot.
+#[test]
+fn the_blend_and_generators_are_in_the_renderers_terms() {
+    assert_eq!(blend_state(None), [BLEND_ADD, FACTOR_SRC_ALPHA, FACTOR_INV_SRC_ALPHA]);
+    assert_eq!(blend_state(Some([1, 2, 5, 0])), [BLEND_ADD, FACTOR_DST_COLOR, 5]);
+    assert_eq!(blend_state(Some([3, 3, 1, 0])), [BLEND_SUBTRACT, FACTOR_INV_DST_COLOR, 1]);
+    assert_eq!(blend_state(Some([0, 4, 5, 0])), [BLEND_REPLACE, FACTOR_SRC_ALPHA, 5]);
+    assert_eq!(generator_record([1, 4, 60]), [1, NO_MATRIX, 0, 0]);
+    assert_eq!(generator_record([1, 4, 36]), [1, 2, 0, 0]);
+    assert_eq!(generator_record([0, 4, 30]), [0, 0, 0, 0]);
 }

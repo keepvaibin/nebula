@@ -16,16 +16,16 @@ extern "C" {
 
 namespace {
 
-    inline u8 ClampColor(s16 colVal) {
+    inline u8 ClampColor(s32 colVal) {
         return u8(colVal < 0 ? 0 : (colVal > 255 ? 255 : colVal));
     }
 
-    Color8 GetColor(const NebulaColor16& src) {
+    Color8 GetColor(const Ui::StageColor& src) {
         NebulaColor8 dst;
-        dst.r = ClampColor(src.r);
-        dst.g = ClampColor(src.g);
-        dst.b = ClampColor(src.b);
-        dst.a = ClampColor(src.a);
+        dst.r = ClampColor(Ui::StageColorInt(src.r));
+        dst.g = ClampColor(Ui::StageColorInt(src.g));
+        dst.b = ClampColor(Ui::StageColorInt(src.b));
+        dst.a = ClampColor(Ui::StageColorInt(src.a));
         return Color8(dst);
     }
 };  // namespace

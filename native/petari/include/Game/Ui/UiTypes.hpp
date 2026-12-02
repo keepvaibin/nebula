@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/Ui/UiData.hpp"
 #include "Game/Ui/UiList.hpp"
 #include <nebula_geometry.hpp>
 #include <cstddef>
@@ -14,6 +15,19 @@ namespace Ui {
     typedef const Vec2f (*ConstTexCoordQuad)[4];
 
 
+
+    // A material's colour register in the renderer's terms: 1.0 is the layout's 255, -4 to 4 (Material::mRegisterColors).
+    struct StageColor {
+        f32 r, g, b, a;
+    };
+
+    // A register value as the layout's integer: the nearest, 255 for 1.0.
+    inline s32 StageColorInt(f32 value) {
+        return static_cast< s32 >(value * 255.0f + (value < 0.0f ? -0.5f : 0.5f));
+    }
+
+    // The characters a name keeps in itself; a longer one is in a new array (NameText).
+    constexpr u32 cNameInline = 24;
 
     // A name of any length: N characters with the terminator in itself, a longer one in a new array. It reads as a
     // const char*.
@@ -46,6 +60,18 @@ namespace Ui {
                 pNew[i] = pName[i];
             }
 
+            mText = pNew;
+            delete[] pOld;
+        }
+
+        // `length` characters of pText, which needs no terminator (a layout's user data).
+        void set(const char* pText, u32 length) {
+            char* const pOld = mText != mInline ? mText : nullptr;
+            char* const pNew = length < N ? mInline : new char[length + 1];
+            for (u32 i = 0; i < length; i++) {
+                pNew[i] = pText[i];
+            }
+            pNew[length] = '\0';
             mText = pNew;
             delete[] pOld;
         }
@@ -190,100 +216,29 @@ namespace Ui {
         Vec2f scale;
     };
 
+    // A texture coordinate generator as the draw uses it (UiGeneratorData): a 2x4 matrix generator or not, and its
+    // matrix's slot among the material's texture matrices (cUiNoMatrix the identity). A new one is a 2x4 generator with
+    // the identity.
     struct TexCoordGen {
-        TexCoordGen() : reserve(0) {
-            Set(MODEL_FILE_TEXGEN_MATRIX_2x4, MODEL_FILE_TEXGEN_SOURCE_TEX0, MODEL_FILE_MATRIX_IDENTITY);
-        }
-
-        TexCoordGen(u8 aTexGenType, u8 aTexGenSrc, u32 aTexMtx)
-            : reserve(0)
-
-        {
-            Set(aTexGenType, aTexGenSrc, aTexMtx);
-        }
-
-        void Set(u8 aTexGenType, u8 aTexGenSrc, u32 aTexMtx) {
-            texGenType = aTexGenType;
-            texGenSrc = aTexGenSrc;
-            texMtx = u8(aTexMtx);
-        }
-
-        u8 GetTexGenType() const {
-            return u8(texGenType);
-        }
-
-        u32 GetTexMtx() const {
-            return texMtx;
-        }
-
-        u8 texGenType;
-        u8 texGenSrc;
-        u8 texMtx;
-        u8 reserve;
+        bool matrix2x4 = true;
+        u8 slot = cUiNoMatrix;
     };
 
+    // The alpha test's two compares (NEBULA_COMPARE_*), how they combine, and their references.
     struct AlphaCompare {
-        AlphaCompare() {
-            Set(NEBULA_COMPARE_ALWAYS, 0, MODEL_FILE_ALPHA_OP_AND, NEBULA_COMPARE_ALWAYS, 0);
-        }
-
-        AlphaCompare(u8 aComp0, u8 aRef0, u8 aOp, u8 aComp1, u8 aRef1) {
-            Set(aComp0, aRef0, aOp, aComp1, aRef1);
-        }
-
-        void Set(u8 aComp0, u8 aRef0, u8 aOp, u8 aComp1, u8 aRef1) {
-            comp = u8(aComp0 << 0 | aComp1 << 4);
-            op = aOp;
-            ref0 = aRef0;
-            ref1 = aRef1;
-        }
-
-        u8 GetRef0() const {
-            return ref0;
-        }
-
-        u8 GetRef1() const {
-            return ref1;
-        }
-
-        u8 comp;
-        u8 op;
-        u8 ref0;
-        u8 ref1;
+        u8 comp0 = NEBULA_COMPARE_ALWAYS;
+        u8 comp1 = NEBULA_COMPARE_ALWAYS;
+        u8 op = 0;
+        u8 ref0 = 0;
+        u8 ref1 = 0;
     };
 
+    // The blend as the draw sets it: op, source and destination factors (NEBULA_BLEND_*, NEBULA_FACTOR_*). A new one is
+    // source alpha over the destination.
     struct BlendMode {
-        BlendMode() {
-            Set(MODEL_FILE_BLEND_ADD, MODEL_FILE_FACTOR_SRC_ALPHA, MODEL_FILE_FACTOR_INV_SRC_ALPHA, 0);
-        }
-
-        BlendMode(u8 aType, u8 aSrcFactor, u8 aDstFactor, u8 aOp) {
-            Set(aType, aSrcFactor, aDstFactor, aOp);
-        }
-
-        void Set(u8 aType, u8 aSrcFactor, u8 aDstFactor, u8 aOp) {
-            type = aType;
-            srcFactor = aSrcFactor;
-            dstFactor = aDstFactor;
-            op = aOp;
-        }
-
-        u8 GetType() const {
-            return u8(type);
-        }
-
-        u8 GetSrcFactor() const {
-            return u8(srcFactor);
-        }
-
-        u8 GetDstFactor() const {
-            return u8(dstFactor);
-        }
-
-        u8 type;
-        u8 srcFactor;
-        u8 dstFactor;
-        u8 op;
+        u8 op = NEBULA_BLEND_ADD;
+        u8 src = NEBULA_FACTOR_SRC_ALPHA;
+        u8 dst = NEBULA_FACTOR_INV_SRC_ALPHA;
     };
 
     class AnimTransform;
@@ -298,7 +253,7 @@ namespace Ui {
             Set(nullptr, 0);
         }
 
-        void Set(AnimTransform* pTrans, u16 idx) {
+        void Set(AnimTransform* pTrans, u32 idx) {
             mAnimTrans = pTrans;
             mIdx = idx;
         }
@@ -311,7 +266,7 @@ namespace Ui {
             mbDisable = !enable;
         }
 
-        u16 GetIndex() const {
+        u32 GetIndex() const {
             return mIdx;
         }
         AnimTransform* GetAnimTransform() const {
@@ -320,7 +275,7 @@ namespace Ui {
 
         UiLink< AnimationLink > mLink;
         AnimTransform* mAnimTrans;
-        u16 mIdx;
+        u32 mIdx;
         bool mbDisable;
     };
 
