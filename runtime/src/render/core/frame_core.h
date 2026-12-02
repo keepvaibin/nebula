@@ -232,6 +232,9 @@ struct ListData {
     std::uint32_t compose_kept_row = 0u;
     std::uint64_t compose_kept_end = 0u;
     std::uint64_t compose_kept_identity = 0u;
+    // R5.7: per item, its cull bound over both steps in the world (compose_plan.h joint_bound: x, y, z, radius) where the
+    // pass makes its block's rows; a radius below 0 for none (the item is drawn).
+    std::vector<std::array<float, 4>> item_bound;
 
     // The last walk's: where the rows and vertices were, and the views' projections.
     std::vector<std::uint32_t> block_rows;

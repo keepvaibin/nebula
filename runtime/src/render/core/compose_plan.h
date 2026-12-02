@@ -10,6 +10,7 @@
 #include "render/core/compose.h"
 #include "render/core/frame_core.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -27,6 +28,18 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
 // calc-mode-2 block's base is mixed with its pair's in `before`.
 void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world);
+
+// R5.7's cull bound (FRAME-MODEL 2.13): a world sphere (x, y, z, radius) that holds the box (lo, hi) under a joint at
+// every t from 0 to 1 of its motion (affine_motion_at: the translation on a line, the turn on the sphere, the stretch on
+// a line, or every value on a line), or under the joint alone when it has none. Through a view V it holds the sphere the
+// walk tested on the CPU's rows at t (V times the joint, a billboard's turn included: compose.cpp keeps its columns'
+// lengths): centre V * centre, radius radius * view_stretch(V). A still joint's centre is the box's own; a billboard's,
+// and a moving joint's, the joint's place. The radius is negative where a value is not finite.
+[[nodiscard]] std::array<float, 4> joint_bound(const AffineMotion* motion, const float (*joint)[4], bool billboard,
+                                               const float lo[3], const float hi[3]) noexcept;
+// An upper bound of a view's largest stretch (the root of Gershgorin's bound on the largest eigenvalue of V V^T, its 3x3
+// part's): 1 for a turn, to the rounding.
+[[nodiscard]] float view_stretch(const Affine34& view) noexcept;
 
 // The rows a walk writes at its Constants::cameras_at: each camera at t, three rows, then where a world job reads them
 // (now.compose_inverses) each one's inverse, the identity for one of no inverse (the walk's compose_world_rows then

@@ -8,6 +8,8 @@
 // steps, and a walk at a step of a list packed for its motions. At a step the place rows are the CPU's to the bit but
 // for a billboard's roots; the normal rows divide on the device, so they are held to 1e-6 of their matrix's largest
 // value, and the rows between steps (the device's sines) to 1e-5. A planted wrong camera row must be caught.
+// R5.7's cull bound (compose_plan.h joint_bound) on the CPU: through any view it holds, at every t, the sphere the walk
+// tested on the CPU's rows; a bound of half the radius is caught.
 #include "galaxy/render/compose_rows_d3d12.h"
 
 #include "galaxy/render/affine.h"
@@ -572,7 +574,97 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
 
 }  // namespace
 
+// The bound against the sphere item_culled made from the CPU's rows (the draw matrix's place at t: the joint mixed as
+// joints_at mixes it, then compose_rows under the view, a billboard's turn included): still and moving joints, scaled
+// and not, the turns of the billboard model's joints (none, whole, about Y), each in a turn of a view and a scaled one.
+// It holds when that sphere lies inside the bound's, to the rounding of the two centres.
+void check_bound() {
+    std::mt19937 random(0x52357u);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    Model board;
+    billboard_model(board);
+    float worst_gap = -1e30f;
+    unsigned cases = 0u, caught = 0u;
+    for (unsigned n = 0; n < 3000u; ++n) {
+        const bool scale_free = n % 3u == 0u;
+        const Affine34 a = joint_of(random, scale_free);
+        const Affine34 b = n % 4u == 0u ? a : n % 4u == 1u ? nudge(random, a) : joint_of(random, scale_free);
+        AffineMotion motion;
+        galaxy::render::affine_motion(a, b, motion);
+        const bool still = n % 5u == 0u;
+        const std::uint32_t joint = (n / 5u) % 4u;
+        float lo[3], hi[3];
+        for (unsigned k = 0; k < 3u; ++k) {
+            const float centre = unit(random) * 60.0f, half = std::fabs(unit(random)) * (n % 7u == 0u ? 0.5f : 80.0f);
+            lo[k] = centre - half;
+            hi[k] = centre + half;
+        }
+        const std::array<float, 4> bound = core::joint_bound(still ? nullptr : &motion, reinterpret_cast<const float (*)[4]>(b.data()),
+                                                             board.joints[joint].billboard != 0u, lo, hi);
+        expect(bound[3] >= 0.0f, "a finite joint has a bound");
+        for (unsigned s = 0; s <= 8u; ++s) {
+            const float t = static_cast<float>(s) / 8.0f;
+            const Affine34 at = still ? b : galaxy::render::affine_motion_at(motion, t);
+            Affine34 view = joint_of(random, true);
+            if (s % 3u == 2u) {
+                const float scale = 0.5f + std::fabs(unit(random)) * 2.0f;
+                for (unsigned i = 0; i < 12u; ++i) view[i] *= scale;
+            }
+            std::vector<float> joints(4u * 12u, 0.0f);
+            for (std::uint32_t j = 0; j < 4u; ++j) {
+                joints[j * 12u] = joints[j * 12u + 5u] = joints[j * 12u + 10u] = 1.0f;
+            }
+            std::memcpy(joints.data() + joint * 12u, at.data(), sizeof(float) * 12u);
+            const std::uint32_t flags = 0u;
+            core::ComposeInput in;
+            in.joints = reinterpret_cast<const float (*)[4]>(joints.data());
+            in.scale_flags = &flags;
+            in.model = &board.tables;
+            in.joint_count = 4u;
+            in.view = reinterpret_cast<const float (*)[4]>(view.data());
+            float rows[4u * core::kRowsPerMatrix][4];
+            core::compose_rows(in, rows);
+            // item_culled's sphere from the CPU's rows.
+            const float (*place)[4] = rows + joint * core::kRowsPerMatrix;
+            float centre[3], radius = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                float extent = 0.0f;
+                float value = place[r][3];
+                for (unsigned c = 0; c < 3u; ++c) {
+                    value += place[r][c] * (lo[c] + hi[c]) * 0.5f;
+                    extent += std::fabs(place[r][c]) * (hi[c] - lo[c]) * 0.5f;
+                }
+                centre[r] = value;
+                radius += extent * extent;
+            }
+            radius = std::sqrt(radius);
+            // The bound through the view, as item_culled takes it.
+            float seen[3], apart = 0.0f, size = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                seen[r] = view[r * 4u + 3u] + view[r * 4u] * bound[0] + view[r * 4u + 1u] * bound[1] + view[r * 4u + 2u] * bound[2];
+                apart += (seen[r] - centre[r]) * (seen[r] - centre[r]);
+                size += seen[r] * seen[r] + centre[r] * centre[r];
+            }
+            apart = std::sqrt(apart);
+            const float reach = bound[3] * core::view_stretch(view);
+            const float rounding = 4e-6f * (std::sqrt(size) + reach);
+            const float gap = apart + radius - reach - rounding;
+            worst_gap = std::max(worst_gap, gap / (reach + 1.0f));
+            caught += apart + radius - reach * 0.5f - rounding > 0.0f ? 1u : 0u;
+            ++cases;
+            if (still) {
+                break;
+            }
+        }
+    }
+    std::cout << "[bound-test] " << cases << " cases: worst gap " << worst_gap << " of the radius; half radius caught in "
+              << caught << '\n';
+    expect(worst_gap <= 0.0f, "the bound holds the CPU rows' sphere at every t");
+    expect(caught * 4u > cases, "a bound of half the radius is caught");
+}
+
 int main() {
+    check_bound();
     Device d;
     if (!make_device(d)) {
         std::cerr << "FAILED: WARP device\n";

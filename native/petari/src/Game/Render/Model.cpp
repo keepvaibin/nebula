@@ -143,9 +143,15 @@ namespace Skeleton {
             return;
         }
         if (sStackRoom < pData->getJointCount()) {
+            // The room is raised only once the larger block is had: a failed realloc keeps the old block (P-255).
             const NebulaHostServices* pHost = nebula_host();
-            sStackRoom = pData->getJointCount() * 2u;
-            sStack = static_cast< Saved* >(pHost->heap_realloc(pHost->user, sStack, sStackRoom * sizeof(Saved)));
+            const u32 room = pData->getJointCount() * 2u;
+            Saved* pGrown = static_cast< Saved* >(pHost->heap_realloc(pHost->user, sStack, room * sizeof(Saved)));
+            if (pGrown == nullptr) {
+                NEBULA_PANIC("out of memory: the skeleton's stack of %u joints", room);
+            }
+            sStack = pGrown;
+            sStackRoom = room;
         }
         mModel = pModel;
         MtxCalc* pBasic = pData->getBasicMtxCalc();

@@ -268,6 +268,42 @@ void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving
     if (core::select_compose(now, compose_models_) != 0u) {
         core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_);
     }
+    // R5.7: the pass's items culled by one draw matrix get their bound over both steps, once a packing: a calc-mode-0
+    // block's under a camera (not a sky), a joint's draw matrix (not an envelope's). The rest are drawn.
+    now.item_bound.assign(list.item_count, std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f});
+    for (std::uint32_t i = 0; i < list.item_count; ++i) {
+        const NebulaFrameItem& item = list.items[i];
+        if (now.gpu_block[item.block] == 0u || (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u) {
+            continue;
+        }
+        const NebulaFrameBlock& block = list.blocks[item.block];
+        if (block.calc_mode != 0u || block.camera == NEBULA_NONE32 || (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u) {
+            continue;
+        }
+        const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+        if ((item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u && mesh.single_matrix == NEBULA_MODEL_NONE) {
+            continue;
+        }
+        const core::ModelTables* model = compose_models_[item.block];
+        std::uint32_t joint = item.matrix;
+        bool billboard = false;
+        if (model != nullptr) {
+            if (item.matrix >= model->draw_matrix_count || model->draw_matrices[item.matrix].weighted != 0u) {
+                continue;
+            }
+            joint = model->draw_matrices[item.matrix].index;
+            billboard = model->has_billboard && joint < model->joint_count && model->joints[joint].billboard != 0u;
+        }
+        if (joint >= block.joint_count) {
+            continue;
+        }
+        const AffineMotion* motion = nullptr;
+        if (moving && now.motion_first[item.block] != NEBULA_NONE32) {
+            const std::uint32_t at = now.joint_motion[now.motion_first[item.block] + joint];
+            motion = at != NEBULA_NONE32 ? &now.motions[at] : nullptr;
+        }
+        now.item_bound[i] = core::joint_bound(motion, block.joints + 3u * joint, billboard, mesh.min, mesh.max);
+    }
 }
 
 // The list's packed inputs in the matrix ring's kept region, placed once a packing and again in a new buffer of the ring;
@@ -333,6 +369,10 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_cameras_.resize(list.camera_count);
     for (std::uint32_t c = 0; c < list.camera_count; ++c) {
         walk_cameras_[c] = between && now.motion_ready ? camera_at(now.camera_motion[c], time.t) : affine_of(list.cameras[c].view);
+    }
+    walk_camera_stretch_.resize(list.camera_count);
+    for (std::uint32_t c = 0; c < list.camera_count; ++c) {
+        walk_camera_stretch_[c] = core::view_stretch(walk_cameras_[c]);
     }
 
     // Rows: each block's eye rows, its world rows where a program reads them, the light sets, then the instance rows
@@ -542,12 +582,9 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     ++stat_rows_walks_;
 
     // The frame's vertices for this walk: copied once a walk, positions moved at t where an item's pair has as many.
-    walk_ring_cpu_ = nullptr;
-    walk_index_cpu_ = nullptr;
     if (list.ring_vertex_bytes != 0u) {
         const UploadRing::Allocation vertices = renderer_.vertex_ring().allocate(list.ring_vertex_bytes, 16u);
         walk_.ring_vertices = vertices.gpu;
-        walk_ring_cpu_ = vertices.cpu;
         // The ring is write-combined memory: the positions moved at t are made in a copy of the vertices, which then go
         // out in one sequential copy, not patched in place after it.
         if (between && before != nullptr && !now.cut) {
@@ -596,7 +633,6 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         const UploadRing::Allocation indices = renderer_.index_ring().allocate(bytes, 4u);
         std::memcpy(indices.cpu, list.ring_indices, bytes);
         walk_.ring_indices = indices.gpu;
-        walk_index_cpu_ = reinterpret_cast<std::uint32_t*>(indices.cpu);
     }
 
     // Views: their projections at t (each value of the record between the two frames'), and where the projection was on
@@ -938,40 +974,27 @@ bool RenderCore::walk_same_material(std::uint32_t a, std::uint32_t b) {
     return std::memcmp(walk_material_rows(a), walk_material_rows(b), bytes) == 0;
 }
 
-// Ring draws after `first` join its draw while they differ from it only in their rows, vertices and indices. Each
-// joining draw's vertices name their rows by matrix number from the first draw's rows (the rows lie in block order, six
-// a matrix), and its indices count from the first draw's vertices. The patches go into this walk's copies of the ring,
-// which each draw pass reads once per walk. Pattern draws (NEBULA_ITEM_PATTERN) of one index list join the same way but
-// keep their indices: each is drawn from the list at its own first vertex (FRAME-MODEL 2.12).
-std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t matrix_at, std::uint32_t& index_count) {
+// Ring draws after `first` are drawn under its state while they differ from it only in their rows, vertices and
+// indices: each is a draw of its own, its indices as listed from its own first vertex (a base vertex from the first
+// draw's), its rows named through its own instance row (DrawRoot::first_instance: its item's), so no vertex or index is
+// rewritten in the ring (P-046; the vertices are as their site wrote them, FRAME-MODEL 2.12). Pattern draws
+// (NEBULA_ITEM_PATTERN) of one index list are drawn the same way from the list.
+std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t& index_count) {
     const NebulaFrameList& list = *walk_.now->list;
     const NebulaFrameItem& head = list.items[first];
     const std::uint32_t stride = head.mesh;
     index_count = head.count;
     const bool pattern = (head.flags & NEBULA_ITEM_PATTERN) != 0u;
-    if (walk_ring_cpu_ == nullptr || (walk_index_cpu_ == nullptr && !pattern) || stride == 0u) {
+    if (stride == 0u) {
         return 1u;
     }
-    const auto rows_of = [&](const NebulaFrameItem& item) {
-        return std::int64_t{walk_block_rows_[item.block]} + std::int64_t{item.matrix} * kRowsPerMatrix;
-    };
-    const auto world_of = [&](const NebulaFrameItem& item) {
-        return std::int64_t{walk_block_world_[item.block]} + std::int64_t{item.matrix} * kRowsPerMatrix;
-    };
-    const std::int64_t head_rows = rows_of(head), head_world = world_of(head);
     std::uint32_t count = 1u;
     while (first + count < end) {
         const NebulaFrameItem& next = list.items[first + count];
         if (next.flags != head.flags || next.pipeline != head.pipeline || next.textures != head.textures || next.view != head.view ||
             next.light_set != head.light_set || next.mesh != stride || next.line_width != head.line_width ||
-            next.point_size != head.point_size || next.first != (pattern ? head.first : head.first + index_count) ||
-            next.ring_at < head.ring_at || (next.ring_at - head.ring_at) % stride != 0u) {
-            break;
-        }
-        const std::int64_t rows = rows_of(next) - head_rows;
-        // A wide draw's second position (stride - 16) is moved at t in the same copy: its matrix field stays as listed.
-        if (rows < 0 || rows % kRowsPerMatrix != 0 || world_of(next) - head_world != rows ||
-            (rows != 0 && (matrix_at == NEBULA_NONE32 || (head.flags & NEBULA_ITEM_WIDE) != 0u))) {
+            next.point_size != head.point_size || (pattern && next.first != head.first) || next.ring_at < head.ring_at ||
+            (next.ring_at - head.ring_at) % stride != 0u) {
             break;
         }
         if (!walk_same_material(next.constants, head.constants)) {
@@ -979,27 +1002,6 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
         }
         index_count += next.count;
         ++count;
-    }
-    const auto* vertices = static_cast<const std::byte*>(list.ring_vertices);
-    for (std::uint32_t k = 1u; k < count; ++k) {
-        const NebulaFrameItem& item = list.items[first + k];
-        const auto add_matrix = static_cast<std::uint32_t>((rows_of(item) - head_rows) / kRowsPerMatrix);
-        if (add_matrix != 0u) {
-            for (std::uint32_t v = 0; v < item.ring_count; ++v) {
-                const std::size_t at = std::size_t{item.ring_at} + std::size_t{v} * stride + matrix_at;
-                std::uint32_t matrix;
-                std::memcpy(&matrix, vertices + at, sizeof(matrix));
-                matrix += add_matrix;
-                std::memcpy(walk_ring_cpu_ + at, &matrix, sizeof(matrix));
-            }
-        }
-        if (pattern) {
-            continue;
-        }
-        const std::uint32_t add_vertex = (item.ring_at - head.ring_at) / stride;
-        for (std::uint32_t n = 0; n < item.count; ++n) {
-            walk_index_cpu_[item.first + n] = list.ring_indices[item.first + n] + add_vertex;
-        }
     }
     return count;
 }
@@ -1188,27 +1190,38 @@ bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass&
     if ((item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u && mesh->single_matrix == NEBULA_MODEL_NONE) {
         return false;
     }
-    // The compose pass's rows are not the CPU's to read: such an item is drawn (R5.7 culls it by its bound over both steps).
-    if (walk_.compose_gpu && walk_.now->gpu_block[item.block] != 0u) {
-        return false;
-    }
     const NebulaFrameView& frame_view = walk_.now->list->views[item.view];
     if (frame_view.orthographic != 0u || mesh->site_stride != 0u) {
         return false;
     }
-    const float (*place)[4] = walk_rows_cpu_ + walk_block_rows_[item.block] + item.matrix * kRowsPerMatrix;
     float centre[3], radius = 0.0f;
-    for (unsigned r = 0; r < 3u; ++r) {
-        float extent = 0.0f;
-        float value = place[r][3];
-        for (unsigned c = 0; c < 3u; ++c) {
-            value += place[r][c] * (mesh->min[c] + mesh->max[c]) * 0.5f;
-            extent += std::fabs(place[r][c]) * (mesh->max[c] - mesh->min[c]) * 0.5f;
+    if (walk_.compose_gpu && walk_.now->gpu_block[item.block] != 0u) {
+        // The compose pass's rows are not the CPU's to read: the item's bound over both steps through the picture's camera
+        // (R5.7; it holds the sphere below at every t).
+        const std::array<float, 4>& bound = walk_.now->item_bound[static_cast<std::size_t>(&item - walk_.now->list->items)];
+        if (bound[3] < 0.0f) {
+            return false;
         }
-        centre[r] = value;
-        radius += extent * extent;
+        const std::uint32_t camera = walk_.now->list->blocks[item.block].camera;
+        const float* view = walk_cameras_[camera].data();
+        for (unsigned r = 0; r < 3u; ++r) {
+            centre[r] = view[r * 4u + 3u] + view[r * 4u] * bound[0] + view[r * 4u + 1u] * bound[1] + view[r * 4u + 2u] * bound[2];
+        }
+        radius = bound[3] * walk_camera_stretch_[camera];
+    } else {
+        const float (*place)[4] = walk_rows_cpu_ + walk_block_rows_[item.block] + item.matrix * kRowsPerMatrix;
+        for (unsigned r = 0; r < 3u; ++r) {
+            float extent = 0.0f;
+            float value = place[r][3];
+            for (unsigned c = 0; c < 3u; ++c) {
+                value += place[r][c] * (mesh->min[c] + mesh->max[c]) * 0.5f;
+                extent += std::fabs(place[r][c]) * (mesh->max[c] - mesh->min[c]) * 0.5f;
+            }
+            centre[r] = value;
+            radius += extent * extent;
+        }
+        radius = std::sqrt(radius);
     }
-    radius = std::sqrt(radius);
     if (!std::isfinite(radius) || !std::isfinite(centre[0] + centre[1] + centre[2])) {
         return false;
     }
@@ -1467,7 +1480,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         std::uint32_t ring_index_count = item.count;
         const bool motion_form = aux_motion_form(aux);
         if (ring && !instanced && (item.flags & (NEBULA_ITEM_INDEXED | NEBULA_ITEM_PATTERN)) != 0u && !motion_form) {
-            instances = merge_ring_run(i, end, entry.matrix_at, ring_index_count);
+            instances = merge_ring_run(i, end, ring_index_count);
         }
 
         if (count_draws_) [[unlikely]] {
@@ -1526,11 +1539,23 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 encoder.set_indices(indices.indices, indices.index_count * 4u, 4u);
                 for (std::uint32_t k = 0; k < instances; ++k) {
                     const NebulaFrameItem& run = list.items[i + k];
+                    if (k != 0u) {
+                        root.first_instance = i + k;
+                        encoder.set_root(root);
+                    }
                     encoder.draw_indexed(run.count, 1u, 0u, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
                 }
             } else if ((item.flags & NEBULA_ITEM_INDEXED) != 0u) {
+                // The run's draws each from their own indices and first vertex, their rows through their own instance row.
                 encoder.set_indices(walk_.ring_indices, list.ring_index_count * 4u, 4u);
-                encoder.draw_indexed(ring_index_count, 1u, item.first, 0);
+                for (std::uint32_t k = 0; k < instances; ++k) {
+                    const NebulaFrameItem& run = list.items[i + k];
+                    if (k != 0u) {
+                        root.first_instance = i + k;
+                        encoder.set_root(root);
+                    }
+                    encoder.draw_indexed(run.count, 1u, run.first, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
+                }
             } else {
                 encoder.draw(item.count, 1u, item.first);
             }

@@ -300,9 +300,8 @@ private:
     [[nodiscard]] const float* walk_material_rows(std::uint32_t index) const;
     // One material at this walk's t: one entry, one registered slot, or rows the same to the byte.
     [[nodiscard]] bool walk_same_material(std::uint32_t a, std::uint32_t b);
-    // The ring draws from `first` that are one draw with it; their indices in `index_count`.
-    [[nodiscard]] std::uint32_t merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t matrix_at,
-                                               std::uint32_t& index_count);
+    // The ring draws from `first` drawn under its state, each through its own instance row; their indices in `index_count`.
+    [[nodiscard]] std::uint32_t merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t& index_count);
     // The table's texture list for this walk: the buffer, its first pair (DrawRoot::table) and the first pair of the target
     // slots beside it (DrawRoot::maps). Direct3D 12, Vulkan with descriptor indexing and Metal with arrays
     // (renderer_.bindless()).
@@ -390,6 +389,7 @@ private:
     // a target, written earlier in the walk, names it again after one (a bound table).
     std::uint64_t pictures_moved_ = 0u;
     std::vector<Affine34> walk_cameras_;
+    std::vector<float> walk_camera_stretch_;  // per camera at t, core::view_stretch: an item bound's radius in its view
     std::vector<std::uint32_t> walk_block_rows_, walk_block_world_, walk_previous_;
     std::vector<std::uint32_t> walk_light_rows_;  // per light set: its header row in this walk's rows
     std::vector<float> walk_rows_, walk_joints_, walk_lerped_;
@@ -402,8 +402,6 @@ private:
     std::vector<std::uint8_t> walk_constants_known_;
     std::vector<std::uint32_t> walk_material_at_;  // per entry: its rows' place in walk_lerped_, the list's, or not yet
     std::vector<std::byte> walk_ring_stage_;        // the ring's vertices with positions moved at t, before they are copied out
-    std::byte* walk_ring_cpu_ = nullptr;            // this walk's copies of the ring's vertices and indices
-    std::uint32_t* walk_index_cpu_ = nullptr;
     std::uint64_t walk_view_stamp_ = 0u;
     gpu::Address walk_rows_ring_ = 0u, walk_vertex_ring_ = 0u, walk_ring_previous_ = 0u;
     const float (*walk_rows_cpu_)[4] = nullptr;

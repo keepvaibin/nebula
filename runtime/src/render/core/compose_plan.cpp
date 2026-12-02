@@ -3,6 +3,8 @@
 
 #include "galaxy/render/compose_rows_shape.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 
@@ -237,6 +239,70 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             }
         }
     }
+}
+
+std::array<float, 4> joint_bound(const AffineMotion* motion, const float (*joint)[4], bool billboard, const float lo[3],
+                                 const float hi[3]) noexcept {
+    // The rounding of the turn's rebuild from its quaternion and of the products, on the radius.
+    constexpr float kSlack = 1.0f + 1.0f / 4096.0f;
+    const auto length = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+    const auto frobenius = [](const float* m, unsigned stride) {
+        float sum = 0.0f;
+        for (unsigned r = 0; r < 3u; ++r) {
+            for (unsigned c = 0; c < 3u; ++c) sum += m[r * stride + c] * m[r * stride + c];
+        }
+        return std::sqrt(sum);
+    };
+    float centre[3], half[3];
+    for (unsigned k = 0; k < 3u; ++k) {
+        centre[k] = (lo[k] + hi[k]) * 0.5f;
+        half[k] = (hi[k] - lo[k]) * 0.5f;
+    }
+    // A point of the box is the centre's offset plus at most |half| more; a 3x3 part stretches it by at most its
+    // Frobenius norm, which a billboard's turn keeps (the columns' lengths) and which on a mix's line is at most the
+    // larger end's (a turn times the stretch keeps the stretch's norm).
+    const float reach = length(half), offset = length(centre);
+    std::array<float, 4> out{};
+    if (motion == nullptr) {
+        const float* m = &joint[0][0];
+        const float stretch = frobenius(m, 4u);
+        for (unsigned r = 0; r < 3u; ++r) {
+            out[r] = billboard ? m[r * 4u + 3u]
+                               : m[r * 4u + 3u] + m[r * 4u] * centre[0] + m[r * 4u + 1u] * centre[1] + m[r * 4u + 2u] * centre[2];
+        }
+        out[3] = stretch * (billboard ? offset + reach : reach) * kSlack;
+    } else {
+        const float* a = motion->a.data();
+        const float* b = motion->b.data();
+        float stretch = std::max(frobenius(a, 4u), frobenius(b, 4u));
+        if (motion->rigid) {
+            stretch = std::max({stretch, frobenius(motion->stretch_a, 3u), frobenius(motion->stretch_b, 3u)});
+        }
+        float move[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            out[r] = (a[r * 4u + 3u] + b[r * 4u + 3u]) * 0.5f;
+            move[r] = b[r * 4u + 3u] - a[r * 4u + 3u];
+        }
+        out[3] = (length(move) * 0.5f + stretch * (offset + reach)) * kSlack;
+    }
+    if (!std::isfinite(out[0] + out[1] + out[2] + out[3])) {
+        out[3] = -1.0f;
+    }
+    return out;
+}
+
+float view_stretch(const Affine34& view) noexcept {
+    float largest = 0.0f;
+    for (unsigned i = 0; i < 3u; ++i) {
+        float sum = 0.0f;
+        for (unsigned j = 0; j < 3u; ++j) {
+            const float* a = view.data() + i * 4u;
+            const float* b = view.data() + j * 4u;
+            sum += std::fabs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+        }
+        largest = std::max(largest, sum);
+    }
+    return std::sqrt(largest) * (1.0f + 1.0f / 4096.0f);
 }
 
 std::size_t compose_camera_rows(const ListData& now) noexcept {
