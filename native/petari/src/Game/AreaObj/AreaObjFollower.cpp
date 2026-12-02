@@ -2,19 +2,26 @@
 #include "Game/AreaObj/AreaObj.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
+#include <cstring>
 
 AreaObjFollower::AreaObjFollower(AreaObj* pObj, const TableIter& rIter) : BaseMatrixFollower(rIter), mObj(pObj) {
     mFollowMtx.identity();
     mObj->setFollowMtx(&mFollowMtx);
 }
 
+// The area's volume moves with its matrix: a new matrix tells the area's manager, as a change of the flag does.
 void AreaObjFollower::update() {
     if (MR::isDead(static_cast< LiveActor* >(getFollowTargetActor())) || !isValid()) {
-        mObj->mIsFollowValid = false;
+        mObj->setFollowValid(false);
     } else {
-        calcFollowMatrix(&mFollowMtx);
+        Pos3f matrix(mFollowMtx);
+        calcFollowMatrix(&matrix);
+        if (memcmp(&matrix, &mFollowMtx, sizeof(Pos3f)) != 0) {
+            mFollowMtx = matrix;
+            mObj->noteChange();
+        }
 
-        mObj->mIsFollowValid = true;
+        mObj->setFollowValid(true);
     }
 }
 

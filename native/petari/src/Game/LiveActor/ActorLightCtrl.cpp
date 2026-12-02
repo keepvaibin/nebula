@@ -82,7 +82,7 @@ void ActorLightCtrl::initActorLightInfo() {
 }
 
 void ActorLightCtrl::tryFindNewAreaLight(bool isImmediate) {
-    if (LightFunction::tryFindNewAreaLightID(mActor->mPosition, &mLightID)) {
+    if (LightFunction::tryFindNewAreaLightID(mActor->mPosition, &mLightID, &mAreaFind)) {
         if (mAreaLightInf != nullptr) {
             // From the light shown now: the old area's, or where a blend still running has got to.
             mBlendStart = *getActorLight();

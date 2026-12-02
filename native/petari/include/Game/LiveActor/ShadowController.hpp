@@ -45,6 +45,7 @@ public:
     HitInfo* mPassHits;
     s32 mPassHitRanges;
 #endif
+    u32 mPass;  // the update passes made: a drop kept from the pass before is checked against the keepers' logs since
 };
 
 // Where an actor's shadow falls: a drop point and direction, and the projection a line along them finds.
@@ -117,10 +118,22 @@ public:
     // A step's update in two parts (P-040, G3.3): prepareUpdate for every requested shadow on the worker threads (its
     // draw test, direction and projection, each into its own fields), then finishUpdate on the game thread in request
     // order (a projection whose line met more polygons than the worker's room, and the counts).
-    void prepareUpdate(CollisionCategorizedKeeper* pMap, CollisionCategorizedKeeper* pWater, HitInfo* pRoom, s32 room);
+    void prepareUpdate(CollisionCategorizedKeeper* pMap, CollisionCategorizedKeeper* pWater, HitInfo* pRoom, s32 room, u32 pass);
     void finishUpdate();
     bool projectInRoom(CollisionCategorizedKeeper* pKeeper, HitInfo* pRoom, s32 room);
+#else
+    // The step's update with the kept-steps diagnostic (P-140's proof in this module, which keeps no drop: every query is
+    // made, as a mod's hook sees it): the drop the plain module would keep is compared with the one the query finds.
+    void updateChecked(CollisionCategorizedKeeper* pMap, CollisionCategorizedKeeper* pWater, u32 pass, bool* pKept, bool* pMade);
 #endif
+    // The drop's line as both queries take it: from the drop point less the start offset, along the drop direction.
+    void getDropLine(Vec3f* pStart, Vec3f* pLine) const;
+    // Whether the pass `pass` keeps the drop the pass before found (P-140; DropMemo).
+    bool isDropKept(CollisionCategorizedKeeper* pKeeper, const Vec3f& rStart, const Vec3f& rLine, u32 pass);
+    // The projection as the fields hold it after a query: what the next pass may keep.
+    void keepDrop();
+    // Whether the fields hold another drop than the memo's.
+    bool isDropOther() const;
 
     LiveActor* mActor;
     const char* mName;
@@ -151,11 +164,35 @@ public:
     bool mIsFollowHostScale;
     bool mIsValid;
 #if defined(NEBULA_PLAIN_MODULE)
-    // What prepareUpdate did: it draws; it projected (the count to take); its line needs the game thread's query.
+    // What prepareUpdate did: it draws; it projected (the count to take); its line needs the game thread's query; it
+    // kept the drop the pass before found; with the kept-steps diagnostic, the query made again found another.
     bool mPassDraw;
     bool mPassProjected;
     bool mPassLate;
+    bool mPassKept;
+    bool mPassDiffer;
 #endif
+
+    // The last line query of an update pass (P-140): its line, keeper and filter, the pass and the keeper's count of
+    // changes then, and what it found. The next pass keeps the answer while the line, keeper and filter are the same,
+    // the filter answers by the part alone, and nothing the keeper logged since touches the line.
+    struct DropMemo {
+        DropMemo() : mKeeper(nullptr), mFilter(nullptr), mPass(0), mReshapes(0), mSensor(nullptr), mProjected(false), mHeld(false) {
+        }
+
+        Vec3f mStart;
+        Vec3f mLine;
+        CollisionCategorizedKeeper* mKeeper;
+        const CollisionPartsFilterBase* mFilter;
+        u32 mPass;
+        u32 mReshapes;
+        Vec3f mPos;
+        Vec3f mNormal;
+        HitSensor* mSensor;
+        bool mProjected;
+        bool mHeld;
+    };
+    DropMemo mDrop;
 };
 
 namespace MR {

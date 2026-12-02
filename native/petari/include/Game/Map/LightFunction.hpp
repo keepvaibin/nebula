@@ -8,6 +8,7 @@ class LightAreaHolder;
 struct PointLightInfo;
 class ResourceHolder;
 class ActorLightCtrl;
+struct AreaFindMemo;
 
 class LightFunction {
 public:
@@ -21,7 +22,7 @@ public:
     static s32 getDefaultStepInterpolate();
     static void registerPlayerLightCtrl(const ActorLightCtrl*);
     static void registerLightAreaHolder(LightAreaHolder*);
-    static bool tryFindNewAreaLightID(const Vec3f&, ZoneLightID*);
+    static bool tryFindNewAreaLightID(const Vec3f&, ZoneLightID*, AreaFindMemo* pMemo = nullptr);
     static AreaLightInfo* getAreaLightInfo(const ZoneLightID&);
     static void blendActorLightInfo(ActorLightInfo*, const ActorLightInfo&, const ActorLightInfo&, f32);
     static void loadActorLightInfo(const ActorLightInfo*);

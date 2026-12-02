@@ -16,8 +16,8 @@ namespace {
     const s32 cLeaveSteps = 8;
 }  // namespace
 
-bool LightAreaHolder::tryFindLightID(const Vec3f& rArea, ZoneLightID* pLightID) const {
-    AreaObj* pArea = find_in(rArea);
+bool LightAreaHolder::tryFindLightID(const Vec3f& rArea, ZoneLightID* pLightID, AreaFindMemo* pMemo) const {
+    AreaObj* pArea = pMemo != nullptr ? find_in(rArea, pMemo) : find_in(rArea);
     const LightArea* pLightArea = static_cast< LightArea* >(pArea);
 
     if (pArea == nullptr ? pLightID->isOutOfArea() : pLightID->isTargetArea(pLightArea)) {
@@ -64,4 +64,7 @@ void LightAreaHolder::sort() {
             mArray[selected] = pOriginal;
         }
     }
+
+    // The order is what find_in walks: a find kept before it is not the find now.
+    mChanges++;
 }

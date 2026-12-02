@@ -14,8 +14,8 @@
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/TriangleFilter.hpp"
 
-#if defined(NEBULA_PLAIN_MODULE)
 namespace {
+#if defined(NEBULA_PLAIN_MODULE)
     // The zone that lists a part makes its index again at its next query (P-129), valid or not: a part that
     // moved while left out is taken again where it is.
     void noteMoved(CollisionParts* pParts) {
@@ -23,8 +23,26 @@ namespace {
             pParts->mListZone->mChanges++;
         }
     }
-}  // namespace
 #endif
+
+    // The keeper's log for the shadows' kept drops (P-140): a move from the base matrix's place to the new matrix's.
+    void logMove(CollisionParts* pParts) {
+        if (pParts->mKeeperIndex >= 0) {
+            Vec3f from;
+            Vec3f to;
+            pParts->mBaseMatrix.getTrans(from);
+            pParts->mMatrix.getTrans(to);
+            MR::getCollisionDirector()->getCategoryKeeper(pParts->mKeeperIndex)->noteMove(from, to, pParts->mBoundingRadius);
+        }
+    }
+
+    // A change the log cannot place (a reset, whose place before is gone; a new radius).
+    void logReshape(CollisionParts* pParts) {
+        if (pParts->mKeeperIndex >= 0) {
+            MR::getCollisionDirector()->getCategoryKeeper(pParts->mKeeperIndex)->noteReshape();
+        }
+    }
+}  // namespace
 
 CollisionParts::CollisionParts()
     : mFollowMtx(), mHitSensor(), mIsValid(), mIsUpdate(true), mIsUpdateOnce(), mUseEqualScale(), mIsNotUsingScale(), mStillCount(), mBoundingRadius(-1.0f), mScale(1.0f), mKeeperIndex(-1), mZone() {
@@ -168,6 +186,7 @@ void CollisionParts::resetAllMtxPrivate(const Pos3f& rMatrix) {
     keepInverses();
     noteMoved(this);
 #endif
+    logReshape(this);
 }
 
 void CollisionParts::setMtx(const Pos3f& rMatrix) {
@@ -216,6 +235,9 @@ void CollisionParts::updateMtx() {
                 noteMoved(this);
             }
 #endif
+            if (!MR::isSameMtx(mMatrix.toMtxPtr(), mBaseMatrix.toMtxPtr())) {
+                logMove(this);
+            }
             mPrevBaseMatrix.setInline(mBaseMatrix);
             mBaseMatrix.setInline(mMatrix);
             NebulaMtxInverse(mBaseMatrix.toMtxPtr(), mInvBaseMatrix.toMtxPtr());
@@ -279,6 +301,7 @@ void CollisionParts::updateBoundingSphereRangePrivate(f32 scale) {
 #if defined(NEBULA_PLAIN_MODULE)
     noteMoved(this);
 #endif
+    logReshape(this);
 }
 
 const char* CollisionParts::getHostName() const {

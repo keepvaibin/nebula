@@ -10,6 +10,7 @@ public:
 
     virtual void initAfterPlacement() override;
 
-    bool tryFindLightID(const Vec3f& rArea, ZoneLightID* pLightID) const;
+    // pMemo: the caller's last find, kept while it holds (AreaObjMgr::find_in); null finds again.
+    bool tryFindLightID(const Vec3f& rArea, ZoneLightID* pLightID, AreaFindMemo* pMemo = nullptr) const;
     void sort();
 };

@@ -3683,6 +3683,8 @@ uint32_t svc_option(void*, uint32_t what) {
         return gRenderPathsNew;
     case NEBULA_OPTION_RUN_ALL:
         return galaxy::extensions::run_all() != 0u ? 1u : 0u;
+    case NEBULA_OPTION_CHECK_KEPT_STEPS:
+        return ::galaxy::diagnosing(::galaxy::kDiagnoseKeptSteps) ? 1u : 0u;
     case NEBULA_OPTION_TOUCH_POINTER:
 #if defined(NEBULA_HOST_RENDERER)
         return galaxy::host::touch_pointer_state();

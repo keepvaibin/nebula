@@ -9,6 +9,12 @@ public:
     }
 
     virtual bool isInvalidParts(const CollisionParts*) const = 0;
+
+    // Whether isInvalidParts answers by the part alone, the same at every step: a shadow keeps its drop only through
+    // such a filter (P-140).
+    virtual bool isFixed() const {
+        return false;
+    }
 };
 
 class CollisionPartsFilterSensor : public CollisionPartsFilterBase {
@@ -17,6 +23,10 @@ public:
     }
 
     virtual bool isInvalidParts(const CollisionParts* pParts) const override;
+
+    virtual bool isFixed() const override {
+        return true;
+    }
 
     const HitSensor* mSensor;
 };
@@ -27,6 +37,10 @@ public:
     }
 
     virtual bool isInvalidParts(const CollisionParts* pParts) const override;
+
+    virtual bool isFixed() const override {
+        return true;
+    }
 
     const LiveActor* mActor;
 };

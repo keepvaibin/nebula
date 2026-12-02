@@ -7,10 +7,13 @@
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaHost.hpp"
+#include <cstring>
+#include <nebula_module.h>
 
 AreaObj::AreaObj(int formType, const char* pName)
     : NameObj(pName), mFormType(formType), mIsValid(true), mIsFollowValid(true), mIsAwake(true), mObjArg0(-1), mObjArg1(-1), mObjArg2(-1), mObjArg3(-1),
-      mObjArg4(-1), mObjArg5(-1), mObjArg6(-1), mObjArg7(-1), mSwitchCtrl() {
+      mObjArg4(-1), mObjArg5(-1), mObjArg6(-1), mObjArg7(-1), mSwitchCtrl(), mManager(nullptr) {
     lumacore::setClass(this, lumacore::kClassId< AreaObj >);
     switch (formType) {
     case AreaForm::Type_Cube1:
@@ -98,13 +101,20 @@ bool AreaObj::isValidSwitchB() const {
 
 void AreaObj::setFollowMtx(const Pos3f* pMtx) {
     mForm->mFollowMtx = const_cast< Pos3f* >(pMtx);
+    noteChange();
+}
+
+void AreaObj::noteChange() {
+    if (mManager != nullptr) {
+        mManager->mChanges++;
+    }
 }
 
 Pos3f* AreaObj::getFollowMtx() const {
     return mForm->mFollowMtx;
 }
 
-AreaObjMgr::AreaObjMgr(s32 firstCapacity, const char* pName) : NameObj(pName), mArray(), mFirstCapacity(firstCapacity) {
+AreaObjMgr::AreaObjMgr(s32 firstCapacity, const char* pName) : NameObj(pName), mArray(), mFirstCapacity(firstCapacity), mChanges(0) {
     lumacore::setClass(this, lumacore::kClassId< AreaObjMgr >);
 }
 
@@ -114,6 +124,8 @@ void AreaObjMgr::entry(AreaObj* pAreaObj) {
     }
 
     mArray.push_back(pAreaObj);
+    pAreaObj->mManager = this;
+    mChanges++;
 }
 
 AreaObj* AreaObjMgr::find_in(const Vec3f& rVec) const {
@@ -126,4 +138,52 @@ AreaObj* AreaObjMgr::find_in(const Vec3f& rVec) const {
     }
 
     return nullptr;
+}
+
+namespace {
+    // The kept-steps diagnostic (P-152, P-140's proof): every kept find made again and compared. Read once.
+    s32 sCheckKept = -1;
+    u32 sKeptFinds = 0;
+    u32 sMadeFinds = 0;
+
+    bool checkingKept() {
+        if (sCheckKept < 0) {
+            sCheckKept = NebulaHost::option(NEBULA_OPTION_CHECK_KEPT_STEPS) != 0 ? 1 : 0;
+        }
+        return sCheckKept != 0;
+    }
+
+    void countFind(bool kept) {
+        (kept ? sKeptFinds : sMadeFinds)++;
+        if (sKeptFinds + sMadeFinds == 10000u) {
+            nebula_log("[kept-steps] area finds: %u kept, %u made\n", sKeptFinds, sMadeFinds);
+            sKeptFinds = 0;
+            sMadeFinds = 0;
+        }
+    }
+}  // namespace
+
+AreaObj* AreaObjMgr::find_in(const Vec3f& rVec, AreaFindMemo* pMemo) const {
+    const f32 pos[3] = {rVec.x, rVec.y, rVec.z};
+    if (pMemo->mKept && pMemo->mChanges == mChanges && memcmp(pMemo->mPos, pos, sizeof(pos)) == 0) {
+        if (checkingKept()) {
+            countFind(true);
+            AreaObj* const pMade = find_in(rVec);
+            if (pMade != pMemo->mFound) {
+                nebula_log("[kept-steps] differ: %s at (%g, %g, %g) kept %p, made %p\n", mName, rVec.x, rVec.y, rVec.z,
+                           static_cast< void* >(pMemo->mFound), static_cast< void* >(pMade));
+            }
+        }
+        return pMemo->mFound;
+    }
+
+    AreaObj* const pFound = find_in(rVec);
+    memcpy(pMemo->mPos, pos, sizeof(pos));
+    pMemo->mFound = pFound;
+    pMemo->mChanges = mChanges;
+    pMemo->mKept = true;
+    if (checkingKept()) {
+        countFind(false);
+    }
+    return pFound;
 }

@@ -60,6 +60,32 @@ public:
     s32 mCategory;
     bool mZonesInitialized;
     bool mUpdateZoneBounds;
+
+    // Since the shadows' last pass (P-140, ShadowControllerHolder::updateController): each move of a part, from and to,
+    // with its radius; and the count of every other change a line's answer can see (a part taken or let go, reset or
+    // resized, or a move past the log's room). A line that no noted move touches, asked again with the same count,
+    // has the answer it had.
+    struct MoveNote {
+        Vec3f mFrom;
+        Vec3f mTo;
+        f32 mRadius;
+    };
+    static const s32 cMoveNotesMost = 256;
+    MoveNote mMoveNotes[cMoveNotesMost];
+    s32 mMoveNoteCount;
+    u32 mReshapes;
+
+    void noteMove(const Vec3f& rFrom, const Vec3f& rTo, f32 radius);
+    void noteReshape() {
+        mReshapes++;
+    }
+    void clearMoveNotes() {
+        mMoveNoteCount = 0;
+    }
+    // Whether the line query (rStart, rDirection) answers as it did when mReshapes was `reshapes` and the notes were
+    // cleared: no change since but moves, and no noted part's sphere, before or after its move, meets the line by the
+    // query's own tests (collectStrikeLineInto). Reads only: worker threads ask it together.
+    bool isLineStill(const Vec3f& rStart, const Vec3f& rDirection, u32 reshapes);
 };
 
 class CollisionZone {

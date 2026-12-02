@@ -107,8 +107,8 @@ void LightFunction::registerLightAreaHolder(LightAreaHolder* pHolder) {
     MR::getSceneObj< LightDirector >(SceneObj_LightDirector)->mAreaHolder = pHolder;
 }
 
-bool LightFunction::tryFindNewAreaLightID(const Vec3f& rPos, ZoneLightID* pId) {
-    return MR::getSceneObj< LightDirector >(SceneObj_LightDirector)->mAreaHolder->tryFindLightID(rPos, pId);
+bool LightFunction::tryFindNewAreaLightID(const Vec3f& rPos, ZoneLightID* pId, AreaFindMemo* pMemo) {
+    return MR::getSceneObj< LightDirector >(SceneObj_LightDirector)->mAreaHolder->tryFindLightID(rPos, pId, pMemo);
 }
 
 AreaLightInfo* LightFunction::getAreaLightInfo(const ZoneLightID& rId) {

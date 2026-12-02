@@ -450,6 +450,10 @@ enum {
        whether a thing is seen asks one reference view volume, the same on every screen. 0: the judge as before. Read
        once a scene. */
     NEBULA_OPTION_RUN_ALL,
+    /* --diagnostics kept-steps: 1 makes every answer the step keeps from the step before (an actor's light area, P-152; a
+       shadow's drop, P-140) again and logs "[kept-steps] differ" where the two disagree, with counts of the kept and the
+       made. Read once. */
+    NEBULA_OPTION_CHECK_KEPT_STEPS,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

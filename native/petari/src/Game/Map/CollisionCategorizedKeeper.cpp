@@ -8,7 +8,7 @@
 
 CollisionCategorizedKeeper::CollisionCategorizedKeeper(s32 category)
     : NameObj("地形コリジョンカテゴリキーパー"), mHitInfoArray(), mRetiredHitInfo(), mRetiredNum(0), mNumHits(), mPartsCount(),
-      mCategory(category), mZonesInitialized(), mUpdateZoneBounds(true) {
+      mCategory(category), mZonesInitialized(), mUpdateZoneBounds(true), mMoveNoteCount(0), mReshapes(0) {
     lumacore::setClass(this, lumacore::kClassId< CollisionCategorizedKeeper >);
     mHitInfoRoom = 32;
     mHitInfoArray = new HitInfo[mHitInfoRoom];
@@ -82,21 +82,79 @@ void CollisionCategorizedKeeper::movement() {
 void CollisionCategorizedKeeper::addToZone(CollisionParts* pParts, s32 zone) {
     mZones[zone]->addParts(pParts);
     mPartsCount++;
+    noteReshape();
 }
 
 void CollisionCategorizedKeeper::removeFromZone(CollisionParts* pParts, s32 zone) {
     mZones[zone]->eraseParts(pParts);
     mPartsCount--;
+    noteReshape();
 }
 
 void CollisionCategorizedKeeper::addToGlobal(CollisionParts* pParts) {
     mZones[0]->addParts(pParts);
     mPartsCount++;
+    noteReshape();
 }
 
 void CollisionCategorizedKeeper::removeFromGlobal(CollisionParts* pParts) {
     mZones[0]->eraseParts(pParts);
     mPartsCount--;
+    noteReshape();
+}
+
+void CollisionCategorizedKeeper::noteMove(const Vec3f& rFrom, const Vec3f& rTo, f32 radius) {
+    if (mMoveNoteCount == cMoveNotesMost) {
+        noteReshape();
+        return;
+    }
+
+    MoveNote& rNote = mMoveNotes[mMoveNoteCount++];
+    rNote.mFrom = rFrom;
+    rNote.mTo = rTo;
+    rNote.mRadius = radius;
+}
+
+bool CollisionCategorizedKeeper::isLineStill(const Vec3f& rStart, const Vec3f& rDirection, u32 reshapes) {
+    if (reshapes != mReshapes) {
+        return false;
+    }
+
+    // The query's box of the line (collectStrikeLineInto).
+    Vec3f min(rStart);
+    Vec3f max(rStart);
+
+    if (rDirection.x < 0.0f) {
+        min.x += rDirection.x;
+    } else {
+        max.x += rDirection.x;
+    }
+
+    if (rDirection.y < 0.0f) {
+        min.y += rDirection.y;
+    } else {
+        max.y += rDirection.y;
+    }
+
+    if (rDirection.z < 0.0f) {
+        min.z += rDirection.z;
+    } else {
+        max.z += rDirection.z;
+    }
+
+    const Vec3f end = rStart + rDirection;
+    for (s32 i = 0; i < mMoveNoteCount; i++) {
+        const MoveNote& rNote = mMoveNotes[i];
+        const Vec3f* const centres[2] = {&rNote.mFrom, &rNote.mTo};
+        for (const Vec3f* pCentre : centres) {
+            if (isSphereOverlappingWithBox(min, max, *pCentre, rNote.mRadius) &&
+                MR::checkHitSegmentSphere(*pCentre, rStart, end, rNote.mRadius, nullptr)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 s32 CollisionCategorizedKeeper::checkStrikePoint(const Vec3f& rPosition, HitInfo* pHitInfo) {
