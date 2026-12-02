@@ -713,8 +713,7 @@ u32 MaterialDraw::tableOf(s32 formIndex, const NebulaModelFormEntry& rForm) {
             }
         }
     }
-    const NebulaHostServices* pHost = nebula_host();
-    const u32 table = pHost->texture_table(pHost->user, list, rForm.texture_count);
+    const u32 table = Frame::textureTable(list, rForm.texture_count);
     if (mImageEdits == nullptr) {
         pState->mTable = table;
         pState->mTableStamp = pMaterial->mSources.getTextureStamp();
@@ -843,8 +842,7 @@ u32 MaterialDraw::pipelineOf(s32 formIndex, const NebulaModelFormEntry& rForm, c
             pRoom[desc.input_count - 1].semantic = static_cast< u16 >(NEBULA_INPUT_COORD0 + programCoord++);
         }
     }
-    const NebulaHostServices* pHost = nebula_host();
-    pState->mPipeline = pHost->pipeline_register(pHost->user, &desc, pRoom);
+    pState->mPipeline = Frame::registerPipeline(desc, pRoom);
     pState->mPipelineState = state;
     pState->mPipelineLayout = layout;
     return pState->mPipeline;

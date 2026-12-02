@@ -214,11 +214,17 @@ namespace Frame {
     void clearFrame(u32 clearRgba, u32 channels);
     // Every pipeline the cook listed, for the host to prepare ahead of play.
     void registerPipelineList();
+    // A pipeline (pipeline_register) and a texture table (texture_table) by the host's id: the list states what each
+    // draw pass reads and writes from their state words and the targets a table names (nebula_frame_list.h keys).
+    u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
+    u32 textureTable(const NebulaFrameTexture* pList, u32 count);
     void copyFrame(const void* pKey);
     void takeFrame(const void* pKey);
     void show();
 
     void sceneBegin(const f32 (*pView)[4]);  // rows of the camera, then the player's up and 1, or zeros
+    // The scene's view is the view draws take now: its projection and viewport, named by the scene's begin (FM 1.9).
+    void sceneView();
     void opaqueEnd();  // the scene's camera (sceneBegin's) under the view draws take now
     void sceneEnd();
     void scene2D(bool begin);

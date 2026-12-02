@@ -603,6 +603,7 @@ void GameScene::draw3D() const {
     MR::loadViewMtx();
     MR::loadProjectionMtx();
     MR::setDefaultViewportAndScissor();
+    Frame::sceneView();
     Frame::setPassAlpha(true);
     luma::draw::point(LUMA_DRAW_WORLD_BEFORE);  // the mods' world.before (one load with none)
     CategoryList::drawOpa(MR::DrawBufferType_ClippedMapParts);

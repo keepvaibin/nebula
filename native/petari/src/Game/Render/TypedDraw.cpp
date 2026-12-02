@@ -254,8 +254,7 @@ void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
     if (textures != 0) {
         pTextures = Frame::alloc< NebulaFrameTexture >(textures);
         memcpy(pTextures, static_cast< const NebulaFrameTexture* >(mTextures), textures * sizeof(NebulaFrameTexture));
-        const NebulaHostServices* pHost = nebula_host();
-        mListedTable = pHost->texture_table(pHost->user, pTextures, textures);
+        mListedTable = Frame::textureTable(pTextures, textures);
     } else {
         mListedTable = 0;
     }

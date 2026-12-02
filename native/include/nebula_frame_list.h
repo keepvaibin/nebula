@@ -425,7 +425,26 @@ typedef struct NebulaFramePass {
     uint32_t over_frame_channels;
     uint32_t scene_camera;    /* the scene's camera, for occlusion, the upscaler and the sky */
     uint32_t scene_view;       /* its projection */
+    /* What the pass reads and writes (FRAME-MODEL 2.15 landing 1): keys in the list's pass_keys from first_key, its
+       read_count reads, then its write_count writes, each key once. */
+    uint32_t first_key;
+    uint16_t read_count, write_count;
 } NebulaFramePass;
+
+/* A pass's keys: the frame's colour, depth and stencil, or a target's texture id (NEBULA_TEXTURE_TARGET set: a target
+   pass's picture, a frame copy or take, a copy a target pass makes of the frame). A draw pass reads the targets its
+   items' texture tables name, the frame's depth where an item tests it and its stencil where an item's stencil is on;
+   it writes its target (the frame's colour for none), the frame's depth and stencil where an item writes them, and the
+   copies of the frame it makes over it (reading the frame). A clear writes what it clears (the frame's depth clear
+   clears its stencil); a copy reads the frame's colour and writes its target, a take also writes the frame's colour (a
+   new picture); the opaque end reads the depth; the scene's end, the bloom and draw.post read the colour and write it
+   (the scene's end and draw.post also read the depth); the show reads it; draw.native reads and writes all three. */
+#define NEBULA_TEXTURE_TARGET 0x80000000u /* set in a target's texture id (texture_target) */
+enum {
+    NEBULA_KEY_FRAME_COLOR = 1u,
+    NEBULA_KEY_FRAME_DEPTH = 2u,
+    NEBULA_KEY_FRAME_STENCIL = 3u,
+};
 
 /* Frame flags. */
 enum {
@@ -475,6 +494,9 @@ typedef struct NebulaFrameList {
     const NebulaFrameMove* moves; /* the views' moves (NebulaFrameView.move) */
     uint32_t move_count;
     uint32_t reserved_moves;
+    const uint32_t* pass_keys; /* every pass's keys (NebulaFramePass.first_key) */
+    uint32_t pass_key_count;
+    uint32_t reserved_keys;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

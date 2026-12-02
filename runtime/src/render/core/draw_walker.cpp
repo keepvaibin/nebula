@@ -118,6 +118,15 @@ void write_frame_plan(const NebulaFrameList& list, const PlanLookup& lookup, con
         return;
     }
     std::string text;
+    // The keys the list states against the ones the host derives (FRAME-MODEL 2.15 landing 1).
+    std::vector<std::uint32_t> reads, writes;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        core::derive_pass_keys(list, lookup, p, reads, writes);
+        if (!core::stated_keys_are(list, p, reads, writes)) {
+            std::fprintf(stderr, "[frame-plans] list of frame %u, pass %u (kind %u): its stated keys differ from the derived\n",
+                         list.game_frame, p, list.passes[p].kind);
+        }
+    }
     core::write_plan_shape(list, lookup, now.early_targets, now.late_depth_clears, text);
     std::ofstream file(folder / ("frame-plans-" + std::to_string(::galaxy::current_process_id()) + ".txt"),
                        std::ios::binary | std::ios::app);
@@ -1754,9 +1763,9 @@ void RenderCore::walk_scene_begin(const NebulaFramePass& pass) {
 }
 
 void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
-    // The scene's camera as its opaque end gives it (MR::sceneOpaqueEnd, with the scene's projection loaded): the scene
-    // begins before the game loads its projection (GameScene::draw3D), so its begin pass may carry the 2-D one. The
-    // passes after the scene (draw.post's depth, draw.native's matrices) and the upscaler read this one.
+    // The scene's camera as its opaque end gives it (MR::sceneOpaqueEnd): its begin names it too (Frame::sceneView, with
+    // the scene's projection loaded), and a scene that loads another view on the way ends with that one. The passes
+    // after the scene (draw.post's depth, draw.native's matrices) and the upscaler read this one.
     if (scene_phase_ && pass.scene_view != NEBULA_NONE32 && pass.scene_camera != NEBULA_NONE32) {
         const NebulaFrameList& list = *walk_.now->list;
         const NebulaFrameView& view = list.views[pass.scene_view];

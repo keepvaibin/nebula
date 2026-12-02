@@ -707,8 +707,7 @@ namespace Ui {
                 list[i] = SiteTextures::frameOf(maps[map], RenderTexture::idOf(maps[map].mImage));
             }
         }
-        const NebulaHostServices* pHost = nebula_host();
-        const u32 table = textureCount != 0 ? pHost->texture_table(pHost->user, list, textureCount) : 0;
+        const u32 table = textureCount != 0 ? Frame::textureTable(list, textureCount) : 0;
 
         detail::SetDrawForm(pForm, pFormInputs, constants, table, state.word());
 

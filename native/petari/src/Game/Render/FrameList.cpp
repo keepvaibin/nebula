@@ -268,6 +268,7 @@ namespace {
         Grown< InstanceRow > mInstanceRows;
         Grown< NebulaCall > mNativeCalls;
         Grown< NebulaFrameMove > mMoves;
+        Grown< u32 > mPassKeys;  // every pass's keys (passKeys)
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
@@ -328,6 +329,152 @@ namespace {
     u32 sCuts;
     u32 sSceneCamera = NEBULA_NONE32;
     u32 sSceneView = NEBULA_NONE32;
+    u32 sSceneBegin = NEBULA_NONE32;  // the list's SCENE_BEGIN pass
+
+    // Each pipeline's state word by its id (registerPipeline); each texture table that names a target by its id: 1 + the
+    // first of its targets in sTableTargets, which end at a 0 (textureTable). For the session, as the host's ids are.
+    Grown< u32 > sPipelineStates;
+    Grown< u32 > sTableFirst;
+    Grown< u32 > sTableTargets;
+
+    // `key` among the keys from `first` on, once.
+    void addKey(Grown< u32 >& rKeys, u32 first, u32 key) {
+        for (u32 i = first; i < rKeys.mCount; i++) {
+            if (rKeys.mData[i] == key) {
+                return;
+            }
+        }
+        rKeys.add() = key;
+    }
+
+    // State word bits (nebula_model.h NEBULA_STATE_DEPTH, NEBULA_STATE_STENCIL).
+    bool testsDepth(u32 state) {
+        return (state & (1u << 10)) != 0 && ((state >> 11) & 7u) != 7u;
+    }
+    bool writesDepth(u32 state) {
+        return (state & (1u << 14)) != 0;
+    }
+    bool usesStencil(u32 state) {
+        return ((state >> 20) & 3u) != 0;
+    }
+    bool writesStencil(u32 state) {
+        return ((state >> 22) & 3u) != 0 || (state & NEBULA_STATE_STENCIL_VOLUME) != 0;
+    }
+
+    // Each pass's reads, then its writes, into the list's keys (nebula_frame_list.h: the rule the host derives the same by,
+    // walk_plan.h derive_pass_keys).
+    void passKeys(Store* pStore) {
+        Grown< u32 >& rKeys = pStore->mPassKeys;
+        for (u32 p = 0; p < pStore->mPasses.mCount; p++) {
+            NebulaFramePass& rPass = pStore->mPasses.mData[p];
+            const bool frame = rPass.target == 0;
+            const u32 colour = frame ? static_cast< u32 >(NEBULA_KEY_FRAME_COLOR) : rPass.target;
+            const u32 first = rKeys.mCount;
+            u32 writes[6];
+            u32 writeCount = 0;
+            const auto write = [&](u32 key) {
+                for (u32 i = 0; i < writeCount; i++) {
+                    if (writes[i] == key) {
+                        return;
+                    }
+                }
+                writes[writeCount++] = key;
+            };
+            switch (rPass.kind) {
+            case NEBULA_PASS_DRAW: {
+                if (rPass.over_frame_texture != 0) {
+                    addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                }
+                if (rPass.over_frame_depth != 0) {
+                    addKey(rKeys, first, NEBULA_KEY_FRAME_DEPTH);
+                }
+                write(colour);
+                if (rPass.over_frame_texture != 0) {
+                    write(rPass.over_frame_texture);
+                }
+                if (rPass.over_frame_depth != 0) {
+                    write(rPass.over_frame_depth);
+                }
+                const u32 end = rPass.first_item + rPass.item_count;
+                for (u32 i = rPass.first_item; i < end; i++) {
+                    const NebulaFrameItem& rItem = pStore->mItems.mData[i];
+                    if (rItem.textures < sTableFirst.mCount && sTableFirst.mData[rItem.textures] != 0) {
+                        for (u32 t = sTableFirst.mData[rItem.textures] - 1; sTableTargets.mData[t] != 0; t++) {
+                            addKey(rKeys, first, sTableTargets.mData[t]);
+                        }
+                    }
+                    if (!frame) {
+                        continue;
+                    }
+                    const u32 state = rItem.pipeline < sPipelineStates.mCount ? sPipelineStates.mData[rItem.pipeline] : 0;
+                    if (testsDepth(state)) {
+                        addKey(rKeys, first, NEBULA_KEY_FRAME_DEPTH);
+                    }
+                    if (usesStencil(state)) {
+                        addKey(rKeys, first, NEBULA_KEY_FRAME_STENCIL);
+                    }
+                    if (writesDepth(state)) {
+                        write(NEBULA_KEY_FRAME_DEPTH);
+                    }
+                    if (writesStencil(state)) {
+                        write(NEBULA_KEY_FRAME_STENCIL);
+                    }
+                }
+                break;
+            }
+            case NEBULA_PASS_CLEAR:
+                if ((rPass.clear_channels & 3u) != 0) {
+                    write(colour);
+                }
+                if ((rPass.clear_channels & 4u) != 0 && frame) {
+                    write(NEBULA_KEY_FRAME_DEPTH);
+                    write(NEBULA_KEY_FRAME_STENCIL);
+                }
+                break;
+            case NEBULA_PASS_COPY_FRAME:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                write(rPass.target);
+                break;
+            case NEBULA_PASS_TAKE_FRAME:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                write(rPass.target);
+                write(NEBULA_KEY_FRAME_COLOR);
+                break;
+            case NEBULA_PASS_OPAQUE_END:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_DEPTH);
+                break;
+            case NEBULA_PASS_SCENE_END:
+            case NEBULA_PASS_POST:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                addKey(rKeys, first, NEBULA_KEY_FRAME_DEPTH);
+                write(NEBULA_KEY_FRAME_COLOR);
+                break;
+            case NEBULA_PASS_BLOOM_HOLD:
+            case NEBULA_PASS_BLOOM_NORMAL:
+            case NEBULA_PASS_BLOOM_SIMPLE:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                write(NEBULA_KEY_FRAME_COLOR);
+                break;
+            case NEBULA_PASS_SHOW:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
+                break;
+            case NEBULA_PASS_NATIVE:
+                for (u32 key = NEBULA_KEY_FRAME_COLOR; key <= NEBULA_KEY_FRAME_STENCIL; key++) {
+                    addKey(rKeys, first, key);
+                    write(key);
+                }
+                break;
+            default:
+                break;
+            }
+            rPass.first_key = first;
+            rPass.read_count = static_cast< u16 >(rKeys.mCount - first);
+            rPass.write_count = static_cast< u16 >(writeCount);
+            if (writeCount != 0) {
+                memcpy(rKeys.addRun(writeCount), writes, writeCount * sizeof(u32));
+            }
+        }
+    }
 
     void resetStore(Store* pStore) {
         pStore->mPasses.mCount = 0;
@@ -335,6 +482,7 @@ namespace {
         pStore->mViews.mCount = 0;
         pStore->mViewRecords.mCount = 0;
         pStore->mMoves.mCount = 0;
+        pStore->mPassKeys.mCount = 0;
         pStore->mCameras.mCount = 0;
         pStore->mBlocks.mCount = 0;
         pStore->mLightSets.mCount = 0;
@@ -385,6 +533,7 @@ namespace {
         sLightsDirty = true;
         sLightSet = NEBULA_NONE32;
         sAmbientPair = NEBULA_NONE32;
+        sSceneBegin = NEBULA_NONE32;
         sSceneCamera = NEBULA_NONE32;
         sSceneView = NEBULA_NONE32;
         return pFree;
@@ -510,6 +659,9 @@ namespace Frame {
         rList.source_value_count = pStore->mSourceValues.mCount;
         rList.ambients = pStore->mAmbients.mData;
         rList.ambient_count = pStore->mAmbients.mCount / 2;
+        passKeys(pStore);
+        rList.pass_keys = pStore->mPassKeys.mData;
+        rList.pass_key_count = pStore->mPassKeys.mCount;
         rList.pass_count = pStore->mPasses.mCount;
         rList.item_count = pStore->mItems.mCount;
         rList.view_count = pStore->mViews.mCount;
@@ -987,7 +1139,7 @@ namespace Frame {
                 desc.input_count = static_cast< u32 >(inputCount);
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = host()->pipeline_register(host()->user, &desc, pInputs);
+                rEntry.mPipeline = registerPipeline(desc, pInputs);
                 return rEntry.mPipeline;
         }
     }
@@ -1008,7 +1160,7 @@ namespace Frame {
         desc.position_stride = instanceBytes;
         rEntry.mKey = key;
         rEntry.mState = state;
-        rEntry.mPipeline = host()->pipeline_register(host()->user, &desc, nullptr);
+        rEntry.mPipeline = registerPipeline(desc, nullptr);
         return rEntry.mPipeline;
     }
 
@@ -1044,7 +1196,7 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = host()->pipeline_register(host()->user, &desc, pRoom);
+                rEntry.mPipeline = registerPipeline(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
@@ -1087,7 +1239,7 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = host()->pipeline_register(host()->user, &desc, pRoom);
+                rEntry.mPipeline = registerPipeline(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
@@ -1233,6 +1385,42 @@ namespace Frame {
         }
     }
 
+    u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs) {
+        const u32 id = host()->pipeline_register(host()->user, &rDesc, pInputs);
+        if (id != NEBULA_NONE32) {
+            while (sPipelineStates.mCount <= id) {
+                sPipelineStates.add() = 0;
+            }
+            sPipelineStates.mData[id] = rDesc.state;
+        }
+        return id;
+    }
+
+    u32 textureTable(const NebulaFrameTexture* pList, u32 count) {
+        const u32 id = host()->texture_table(host()->user, pList, count);
+        bool target = false;
+        for (u32 i = 0; i < count && !target; i++) {
+            target = (pList[i].texture & NEBULA_TEXTURE_TARGET) != 0;
+        }
+        if (!target || id == NEBULA_NONE32) {
+            return id;
+        }
+        while (sTableFirst.mCount <= id) {
+            sTableFirst.add() = 0;
+        }
+        if (sTableFirst.mData[id] == 0) {
+            sTableFirst.mData[id] = sTableTargets.mCount + 1;
+            const u32 first = sTableTargets.mCount;
+            for (u32 i = 0; i < count; i++) {
+                if ((pList[i].texture & NEBULA_TEXTURE_TARGET) != 0) {
+                    addKey(sTableTargets, first, pList[i].texture);
+                }
+            }
+            sTableTargets.add() = 0;
+        }
+        return id;
+    }
+
     void copyFrame(const void* pKey) {
         const u32 texture = RenderTexture::idOf(pKey);
         NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
@@ -1253,6 +1441,7 @@ namespace Frame {
         Store* pStore = store();
         pStore->mList.flags |= NEBULA_FRAME_HAS_SCENE;
         NebulaFramePass& rPass = addPass(NEBULA_PASS_SCENE_BEGIN);
+        sSceneBegin = pStore->mPasses.mCount - 1;
         sMainLayer = NEBULA_LAYER_SCENE;
         sLayer = NEBULA_LAYER_SCENE;
         sOpenDraw = -1;
@@ -1277,6 +1466,17 @@ namespace Frame {
                     pStore->mList.sky_up_known = 1;
                 }
             }
+        }
+    }
+
+    void sceneView() {
+        if (sSceneBegin == NEBULA_NONE32) {
+            return;
+        }
+        sSceneView = viewId();
+        NebulaFramePass& rPass = store()->mPasses.mData[sSceneBegin];
+        if (rPass.scene_camera != NEBULA_NONE32) {
+            rPass.scene_view = sSceneView;
         }
     }
 

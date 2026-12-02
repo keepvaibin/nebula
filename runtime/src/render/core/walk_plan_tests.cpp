@@ -307,6 +307,8 @@ void test_late_depth_clears() {
 // written again only with the change's reason in its commit (ledger P-044).
 struct Recorded {
     std::vector<NebulaFramePass> passes;
+    std::vector<std::uint32_t> keys;  // the passes' stated keys ("k" lines)
+    bool keyed = false;
     std::vector<NebulaFrameItem> items;
     std::vector<std::uint32_t> states;
     std::vector<std::vector<std::uint32_t>> reads;
@@ -368,6 +370,20 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
                 r.reads.push_back(reads);
                 r.items.push_back(item);
             }
+        } else if (head == "k") {
+            NebulaFramePass& pass = r.passes.back();
+            pass.first_key = static_cast<std::uint32_t>(r.keys.size());
+            std::string word;
+            bool writes = false;
+            while (words >> word) {
+                if (word == "-") {
+                    writes = true;
+                    continue;
+                }
+                r.keys.push_back(static_cast<std::uint32_t>(std::stoul(word)));
+                ++(writes ? pass.write_count : pass.read_count);
+            }
+            r.keyed = true;
         } else if (head == "plan") {
             wanted += line + "\n";
         } else if (head == "end") {
@@ -380,7 +396,20 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
             r.list.items = r.items.data();
             r.list.pass_count = static_cast<std::uint32_t>(r.passes.size());
             r.list.item_count = static_cast<std::uint32_t>(r.items.size());
+            r.list.pass_keys = r.keys.data();
+            r.list.pass_key_count = static_cast<std::uint32_t>(r.keys.size());
             const RecordedLookup lookup{r};
+            // The keys each pass states are the ones derived from its kind, states and tables (FRAME-MODEL 2.15 landing 1).
+            check(r.keyed, "a recorded list states its passes' keys");
+            std::vector<std::uint32_t> reads, writes;
+            for (std::uint32_t p = 0; p < r.list.pass_count && r.keyed; ++p) {
+                derive_pass_keys(r.list, lookup, p, reads, writes);
+                if (!stated_keys_are(r.list, p, reads, writes)) {
+                    std::printf("FAIL: %s, list of frame %u: pass %u states other keys than its kind, states and tables give\n",
+                                path.filename().string().c_str(), r.list.game_frame, p);
+                    ++failures;
+                }
+            }
             std::vector<EarlyTargets> targets;
             std::vector<std::uint32_t> clears;
             plan_early_targets(r.list, lookup, targets);

@@ -13,6 +13,8 @@
 #include "galaxy/render/texture_pack.h"
 #include "galaxy/render/texture_sampler.h"
 
+#include <nebula_frame_list.h>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -78,6 +80,7 @@ struct TextureHandle {
 class TextureStore {
 public:
     static constexpr std::uint32_t kTargetBit = 0x80000000u;
+    static_assert(kTargetBit == NEBULA_TEXTURE_TARGET, "a target's id as the game reads it (nebula_frame_list.h)");
     [[nodiscard]] static constexpr bool is_target(std::uint32_t id) noexcept { return (id & kTargetBit) != 0u; }
 
     struct Ops;

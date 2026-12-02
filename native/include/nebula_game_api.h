@@ -1104,7 +1104,7 @@ typedef struct NebulaHostServices {
     /* The image's bytes changed: the renderer takes a copy before this returns. */
     void (*texture_update)(void* user, uint32_t texture, const void* bytes, uint32_t size);
     void (*texture_free)(void* user, uint32_t texture);
-    /* A texture a pass draws into: empty until then. */
+    /* A texture a pass draws into: empty until then. Its id has NEBULA_TEXTURE_TARGET set. */
     uint32_t (*texture_target)(void* user);
     /* The textures a draw reads and how, by what they are. */
     uint32_t (*texture_table)(void* user, const NebulaFrameTexture* list, uint32_t count);

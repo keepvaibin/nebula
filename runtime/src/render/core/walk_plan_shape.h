@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A frame list's shape as the walk's plans read it (walk_plan.h), as text, with the plans made of it. Each pass: its
 // kind, layer, load, depth clear, target, reads of the open frame and its item count; each run of like items: how many,
-// the pipeline's state word and the target textures its table names. Nothing of the game's content (no mesh,
+// the pipeline's state word and the target textures its table names; the keys the list states it reads and writes
+// ("k", the reads, "-", the writes). Nothing of the game's content (no mesh,
 // constant, texture pixel or name). --diagnostics frame-plans writes it from a run (draw_walker.cpp); walk_plan_tests.cpp
 // reads the lists of a tour back, makes the plans again and compares them with the plans written beside each list
 // (ledger P-044, file 07 F2: the guard for E4's rewrite of the planners).
@@ -77,6 +78,19 @@ void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const s
             run_reads = reads;
         }
         flush(run, run_state);
+        out += "k";
+        const std::uint32_t stated = pass.read_count + pass.write_count;
+        for (std::uint32_t k = 0; k < stated && std::size_t{pass.first_key} + k < list.pass_key_count; ++k) {
+            if (k == pass.read_count) {
+                out += " -";
+            }
+            std::snprintf(word, sizeof(word), " %u", list.pass_keys[pass.first_key + k]);
+            out += word;
+        }
+        if (pass.write_count == 0u) {
+            out += " -";
+        }
+        out += '\n';
     }
     write_plans(targets, clears, out);
     out += "end\n";
