@@ -2,7 +2,7 @@
 // TDDraw's shapes from their numbers (Game/Util/DirectDraw.cpp; FRAME-MODEL 2.12, R4.1): each instance is a shape
 // (NebulaShapeInstance, six rows from the instance table's z) and its vertices are the shape's triangles, made here
 // from the vertex's number: a fan, a quad, a box's six faces, a cylinder's side, part of a sphere, a widened line
-// (R4.5). The corners are in
+// (R4.5), a triangle of three colours (R4.7). The corners are in
 // the draw matrix's space, where the site wrote its vertices before. The pixel stage is the site's (vertex_color.hlsl,
 // dd_texture.hlsl, dd_texture_color.hlsl, tex_vertex_alpha.hlsl: their varyings are the same).
 #define NATIVE_OWN_VERTEX 1
@@ -15,6 +15,7 @@
 #define SHAPE_CYLINDER 3u
 #define SHAPE_SPHERE 4u
 #define SHAPE_LINE 5u
+#define SHAPE_TRIANGLE 6u
 // A fan whose axes are the picture's view's (NEBULA_SHAPE_FACING_*): its normal the view's z; its first rim point the
 // view's y (FACING_Y) or the normal's own square axis (FACING_AXIS), at the length d.z.
 #define SHAPE_FACING_Y 0x100u
@@ -107,6 +108,12 @@ NativeVaryings native_vs(ShapeVertexIn input) {
             uv = float2(cs, sn) * r5.x;
             color = asuint(r2.w);
         }
+        break;
+    }
+    case SHAPE_TRIANGLE: {
+        // Each corner its own colour: color0, color1, then the count's word.
+        pos = v == 0u ? r0.xyz : (v == 1u ? r1.xyz : r2.xyz);
+        color = v == 0u ? asuint(r1.w) : (v == 1u ? asuint(r2.w) : asuint(r3.w));
         break;
     }
     case SHAPE_QUAD: {

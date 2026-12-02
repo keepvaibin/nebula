@@ -299,7 +299,9 @@ typedef struct NebulaGlyphInstance {
    - NEBULA_SHAPE_SPHERE: 6 vertices a segment of each; centre origin, side a, up b, front c; `count` azimuth segments;
      d: radius, first and last azimuth; `count2` polar segments; e[0], e[1] the first and last polar angle; color0.
    - NEBULA_SHAPE_LINE: 6 vertices; a segment from origin to a, widened by the draw's line width in pixels as a widened
-     line's corners (TypedDraw::widen's, R4.5); color0 origin's, color1 a's. */
+     line's corners (TypedDraw::widen's, R4.5); color0 origin's, color1 a's.
+   - NEBULA_SHAPE_TRIANGLE: 3 vertices; corners origin, a, b; their colours color0, color1 and `count` (R4.7: the mods'
+     triangles); coordinates 0. */
 enum {
     NEBULA_SHAPE_FAN = 0,
     NEBULA_SHAPE_QUAD = 1,
@@ -307,6 +309,7 @@ enum {
     NEBULA_SHAPE_CYLINDER = 3,
     NEBULA_SHAPE_SPHERE = 4,
     NEBULA_SHAPE_LINE = 5,
+    NEBULA_SHAPE_TRIANGLE = 6,
     NEBULA_SHAPE_FACING_Y = 1u << 8,
     NEBULA_SHAPE_FACING_AXIS = 1u << 9
 };
