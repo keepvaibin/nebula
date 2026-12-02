@@ -493,8 +493,12 @@ jobs:
     name: Android (${{ matrix.abi }})
     # Main and a start by hand, not a candidate (file 04, 8): this machine builds and tests Windows and Android itself, and a
     # landing reads only the jobs of the class must.
+    # On Linux, the NDK's own host (N-1045): a Windows runner spent the build's time starting processes. FSR 3's Vulkan shaders
+    # come from the ffx-shaders job (their compiler runs on Windows only), as the Linux job takes them.
+    needs: ffx-shaders
+    # Without a status function the condition holds only when ffx-shaders passed.
     if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
-    runs-on: windows-2022
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
       NEBULA_REQUIRE_FSR3: 'ON'
@@ -517,58 +521,67 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
-      - name: Android NDK
-        shell: pwsh
+      # Ninja, and the system libraries SDL's project looks for when it is configured for this machine (the shader tools).
+      - name: Build tools and SDL's system libraries
         run: |
-          'y' | & "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --install "ndk;$env:ANDROID_NDK" | Out-Null
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: LLVM (the row generator's libclang)
-        shell: bash
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libdrm-dev libgbm-dev
+      - name: Android NDK
+        run: |
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ANDROID_NDK" > /dev/null
+          test -f "$ANDROID_HOME/ndk/$ANDROID_NDK/build/cmake/android.toolchain.cmake"
+      # The row generator's libclang (LLVM_ROOT, native/CMakeLists.txt), and the compiler the shader tools are built with
+      # (NEBULA_LLVM, platform/linux/llvm-toolchain.cmake).
+      - name: LLVM
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.xz"
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz
-          echo "LLVM_ROOT=$(cygpath -m "$RUNNER_TEMP/llvm")" >> "$GITHUB_ENV"
+          echo "LLVM_ROOT=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
+          echo "NEBULA_LLVM=$RUNNER_TEMP/llvm" >> "$GITHUB_ENV"
       - name: Dependencies
-        shell: bash
         run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" android
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffx-vk-shaders
+          path: ${{ runner.temp }}/ffx-vk-shaders
+      # galaxy_native_spirv and galaxy_utility_spirv for this machine: SDL's project configured for Linux makes them
+      # (platform/sdl/CMakeLists.txt), and the Android builds take them from NEBULA_HOST_TOOLS.
       - name: Shader tools
-        shell: pwsh
         run: |
-          . .\tools\enter_msvc_environment.ps1 | Out-Null
-          $build = Join-Path $env:RUNNER_TEMP 'tools'
-          cmake -S . -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEBULA_VULKAN=ON
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build $build --target galaxy_native_spirv galaxy_utility_spirv
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $out = Join-Path $env:RUNNER_TEMP 'host-tools'
-          New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item (Join-Path $build 'galaxy_native_spirv.exe'), (Join-Path $build 'galaxy_utility_spirv.exe') $out
+          cmake -S platform/sdl -B "$RUNNER_TEMP/tools" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_TOOLCHAIN_FILE=$PWD/platform/linux/llvm-toolchain.cmake" "-DNEBULA_DEPS=$RUNNER_TEMP/deps" \
+            "-DNEBULA_FFX_VK_SHADERS=$RUNNER_TEMP/ffx-vk-shaders"
+          cmake --build "$RUNNER_TEMP/tools" --target galaxy_native_spirv galaxy_utility_spirv
+          mkdir -p "$RUNNER_TEMP/host-tools"
+          cp "$RUNNER_TEMP/tools/galaxy_native_spirv" "$RUNNER_TEMP/tools/galaxy_utility_spirv" "$RUNNER_TEMP/host-tools/"
       - name: Build the app
         shell: pwsh
         run: |
           $temp = $env:RUNNER_TEMP
           $shipped = Join-Path $temp 'shipped'
           New-Item -ItemType Directory -Force $shipped | Out-Null
-          Copy-Item installer\lumakit\lumakit.luma $shipped
-          .\platform\android\build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
-            -HostTools (Join-Path $temp 'host-tools') -ShippedMods $shipped -Unsigned -ReleaseKey '' -UnitTests `
-            -Abis '${{ matrix.abi }}'
+          Copy-Item installer/lumakit/lumakit.luma $shipped
+          ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
+            -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') `
+            -ShippedMods $shipped -Unsigned -ReleaseKey '' -UnitTests -Abis '${{ matrix.abi }}'
       # The test app (dev.nebula.galaxy.test, debuggable, with the test runner's Harness.java) for the start check,
       # x86_64 only: the same build folder, so the native code built above is not built again.
       - name: FSR 3 (the app's program holds it)
-        shell: bash
-        run: python -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/apk/Nebula-unsigned.apk"
+        run: python3 -X utf8 -I tools/check_fsr3_package.py "$RUNNER_TEMP/apk/Nebula-unsigned.apk"
       - name: Build the test app (x86_64)
         if: matrix.abi == 'x86_64'
         shell: pwsh
         run: |
           $temp = $env:RUNNER_TEMP
-          .\platform\android\build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
-            -HostTools (Join-Path $temp 'host-tools') -Abis x86_64 -Debuggable `
+          ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
+            -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -Abis x86_64 -Debuggable `
             -Harness (Join-Path $PWD 'tools/test_driver/android/java') `
             -ReleaseKey ''
       - name: The compiler cache's hits and misses

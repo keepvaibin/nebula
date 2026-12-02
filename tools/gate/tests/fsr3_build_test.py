@@ -233,6 +233,11 @@ for name in ("release.yml", "check.yml"):
     check("NEBULA_REQUIRE_FSR3" not in mac, "%s: the Mac job does not ask for FSR 3" % name)
     android = job_text(text, "android")
     check("NEBULA_REQUIRE_FSR3: 'ON'" in android and "tools/check_fsr3_package.py" in android, "%s: the Android job asks for FSR 3 and checks the app" % name)
+check_android = job_text((TREE / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8").replace("\r\n", "\n"), "android")
+# On Linux (N-1045) FidelityFX's shader compiler does not run: the job takes the Windows job's headers.
+check("runs-on: ubuntu-24.04" in check_android and "needs: ffx-shaders" in check_android.split("runs-on")[0]
+      and "name: ffx-vk-shaders" in check_android and check_android.count("-FfxShaders (Join-Path $temp 'ffx-vk-shaders')") == 2,
+      "check.yml: the Linux Android job takes the ffx-shaders job's headers into both of its builds")
 release = (TREE / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
 check("NEBULA_REQUIRE_FSR3: 'ON'" in job_text(release, "windows-hosts"), "release.yml: the Windows programs are built asking for FSR 3")
 check("tools/check_fsr3_package.py" in job_text(release, "windows-setup"), "release.yml: the programs the Setup packs are checked for FSR 3")

@@ -5,6 +5,8 @@
 #      libnebula_mods.so) and setup's importer (crates/nebula-import, libnebula_import.so), with the NDK;
 #   2. the license texts the app shows, and the mods that come with the game (-ShippedMods);
 #   3. Gradle: the launcher, SDL's Java half and the libraries, signed with the key -Signing names (debug key without).
+# Runs on Windows (Windows PowerShell 5.1 or PowerShell 7, with Visual Studio's CMake and Ninja) and on Linux (PowerShell 7,
+# with cmake and ninja on PATH; the check workflow's Android job), with the NDK's prebuilt for the machine it runs on.
 #
 #   build_apk.ps1 -Deps <folder of SDL3-3.4.18, glslang-src, Vulkan-Headers, volk, VMA> -Work <build folder>
 #                 [-SeedTool <vk_shader_seed.exe>] [-Signing <signing.properties>] [-Abis arm64-v8a,x86_64]
@@ -40,7 +42,7 @@ param(
     [switch]$TestTools,
     [string]$Harness = "",
     [switch]$Plain,
-    [string]$ReleaseKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml'),
+    [string]$ReleaseKey = (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.nebula-release-key/nebula-release-private.xml'),
     # The .luma files that come with the game (LumaKit, from LumaLink's `lumalink build` and `lumalink pack`): the app
     # carries them in its assets' mods folder and the game installs them at start. Empty: an app without them (a test
     # build); its mods that need LumaKit then need it installed by hand.
@@ -50,36 +52,49 @@ param(
     [switch]$UnitTests
 )
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 has no $IsWindows: it runs on Windows only.
+$onWindows = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
+$exe = if ($onWindows) { '.exe' } else { '' }
+# The NDK's compiler wrappers: .cmd files on Windows, scripts elsewhere.
+$wrapper = if ($onWindows) { '.cmd' } else { '' }
+$python = if ($onWindows) { 'python' } else { 'python3' }
+$userFolder = [Environment]::GetFolderPath('UserProfile')
 if ($env:NEBULA_MODS -eq "OFF") { $NoMods = $true }
 if ($NoMods) {
     if ($ShippedMods -ne "") { throw "-NoMods and -ShippedMods exclude each other" }
     # Every CMake project reads this (cmake/nebula_options.cmake).
     $env:NEBULA_MODS = "OFF"
 }
-$root = (Resolve-Path "$PSScriptRoot\..\..").Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # A test build is its own app (dev.nebula.galaxy.test, app/build.gradle.kts): only a debuggable build gets that id, so
 # a harness build that is not debuggable would replace the player's game.
 if ($Harness -ne "" -and -not $Debuggable) { throw "-Harness needs -Debuggable: a test build is its own app beside the game" }
-$android = Join-Path $root "platform\android"
-$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
-$ndk = Join-Path $sdk "ndk\28.2.13676358"
-$toolchain = (Join-Path $ndk "build\cmake\android.toolchain.cmake") -replace '\\', '/'
-$llvm = Join-Path $ndk "toolchains\llvm\prebuilt\windows-x86_64\bin"
+$android = Join-Path $root "platform/android"
+$sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($onWindows) { Join-Path $env:LOCALAPPDATA "Android/Sdk" } else { Join-Path $userFolder "Android/Sdk" }
+$ndk = Join-Path $sdk "ndk/28.2.13676358"
+$toolchain = (Join-Path $ndk "build/cmake/android.toolchain.cmake") -replace '\\', '/'
+$llvm = Join-Path $ndk "toolchains/llvm/prebuilt/$(if ($onWindows) { 'windows-x86_64' } else { 'linux-x86_64' })/bin"
 if (-not (Test-Path $toolchain)) { throw "NDK 28.2.13676358 not found under $sdk" }
-$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-$cmakeDir = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake"
-$env:PATH = "$cmakeDir\CMake\bin;$cmakeDir\Ninja;$env:PATH"
+if ($onWindows) {
+    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+    $cmakeDir = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake"
+    $env:PATH = "$cmakeDir\CMake\bin;$cmakeDir\Ninja;$env:PATH"
+} else {
+    foreach ($tool in 'cmake', 'ninja') {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not on PATH" }
+    }
+}
 $depsSlash = $Deps -replace '\\', '/'
 $hostToolsSlash = $HostTools -replace '\\', '/'
 # FidelityFX's source when it is here already (downloaded and checked otherwise), its shaders likewise.
 $ffxArgs = @()
-if (Test-Path "$Deps\ffx-src\FidelityFX-SDK-1.1.4\sdk") { $ffxArgs += "-DFETCHCONTENT_SOURCE_DIR_FIDELITYFX_SDK=$depsSlash/ffx-src/FidelityFX-SDK-1.1.4" }
+if (Test-Path (Join-Path $Deps "ffx-src/FidelityFX-SDK-1.1.4/sdk")) { $ffxArgs += "-DFETCHCONTENT_SOURCE_DIR_FIDELITYFX_SDK=$depsSlash/ffx-src/FidelityFX-SDK-1.1.4" }
 if ($FfxShaders) { $ffxArgs += "-DNEBULA_FFX_VK_SHADERS=$($FfxShaders -replace '\\', '/')" }
 # The players' build: ThinLTO for the game module (native/CMakeLists.txt NEBULA_LTO) and the host (NEBULA_HOST_IPO).
 $lto = if ($Plain) { "OFF" } else { "ON" }
 New-Item -ItemType Directory -Force $Work | Out-Null
 # Plan 2.9: every platform's release items (permissions, usage texts, file and link associations) are in the tree.
-& python (Join-Path $root "tools\check_platform_items.py") $root
+& $python (Join-Path $root "tools/check_platform_items.py") $root
 if ($LASTEXITCODE -ne 0) { throw "tools/check_platform_items.py: a platform item is missing" }
 
 # A step's output to a UTF-8 log; its errors shown and the build stopped when it fails. Tools write progress to
@@ -108,7 +123,7 @@ foreach ($abi in $Abis -split ",") {
     if (-not $triple) { throw "unknown ABI $abi" }
     "== $abi"
     $module = "$Work/module-$abi" -replace '\\', '/'
-    Invoke-Logged "$Work\module-$abi.log" {
+    Invoke-Logged (Join-Path $Work "module-$abi.log") {
         cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
             "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto"
         # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
@@ -116,26 +131,26 @@ foreach ($abi in $Abis -split ",") {
         if ($LASTEXITCODE -eq 0) { cmake --build $module --target @gameTargets }
     }
     $hostBuild = "$Work/host-$abi" -replace '\\', '/'
-    Invoke-Logged "$Work\host-$abi.log" {
+    Invoke-Logged (Join-Path $Work "host-$abi.log") {
         cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
             "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
         if ($LASTEXITCODE -eq 0) { cmake --build $hostBuild --target @hostTargets }
     }
     $upper = ($triple -replace '-', '_').ToUpper()
     $lower = $triple -replace '-', '_'
-    Set-Item "env:CARGO_TARGET_${upper}_LINKER" "$llvm\${triple}31-clang.cmd"
-    Set-Item "env:CC_$lower" "$llvm\${triple}31-clang.cmd"
-    Set-Item "env:CXX_$lower" "$llvm\${triple}31-clang++.cmd"
-    Set-Item "env:AR_$lower" "$llvm\llvm-ar.exe"
-    $env:CARGO_TARGET_DIR = "$Work\cargo"
+    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}31-clang$wrapper")
+    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}31-clang$wrapper")
+    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}31-clang++$wrapper")
+    Set-Item "env:AR_$lower" (Join-Path $llvm "llvm-ar$exe")
+    $env:CARGO_TARGET_DIR = Join-Path $Work "cargo"
     # Source paths the library keeps (panic messages, the C its crates build) name no build machine's folders.
-    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
-    $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $userFolder ".cargo" }
+    $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $userFolder ".rustup" }
     $remaps = @(@($cargoHome, "cargo"), @($rustupHome, "rustup"), @($root, "nebula"))
     $env:CARGO_ENCODED_RUSTFLAGS = ($remaps | ForEach-Object { "--remap-path-prefix=$($_[0])=$($_[1])" }) -join [char]0x1f
     Set-Item "env:CFLAGS_$lower" (($remaps | ForEach-Object {
         "-ffile-prefix-map=$($_[0])=$($_[1]) -ffile-prefix-map=$($_[0] -replace '\\', '/')=$($_[1])" }) -join " ")
-    Invoke-Logged "$Work\import-$abi.log" {
+    Invoke-Logged (Join-Path $Work "import-$abi.log") {
         Push-Location $root
         try { cargo build --profile dist --locked -p nebula-import --lib --target $triple } finally { Pop-Location }
     }
@@ -146,7 +161,7 @@ foreach ($abi in $Abis -split ",") {
     # Files an earlier build with mod support left in jniLibs never reach one without.
     if (-not $rowsModule) { Remove-Item -LiteralPath (Join-Path $dest "libsmg_game.so") -Force -ErrorAction SilentlyContinue }
     if ($NoMods) { Remove-Item -LiteralPath (Join-Path $dest "libnebula_mods.so") -Force -ErrorAction SilentlyContinue }
-    $built = @("$module/libsmg_game_plain.so", "$hostBuild/libmain.so", "$hostBuild/SDL3/libSDL3.so", "$Work\cargo\$triple\dist\libnebula_import.so")
+    $built = @("$module/libsmg_game_plain.so", "$hostBuild/libmain.so", "$hostBuild/SDL3/libSDL3.so", (Join-Path $Work "cargo/$triple/dist/libnebula_import.so"))
     if ($rowsModule) { $built += "$module/libsmg_game.so" }
     if (-not $NoMods) { $built += "$hostBuild/libnebula_mods.so" }
     Copy-Item $built $dest -Force
@@ -162,14 +177,14 @@ foreach ($abi in $Abis -split ",") {
         $testBin = Join-Path $Work "test-bin-$abi"
         New-Item -ItemType Directory -Force $testBin | Out-Null
         $ext = "$driver/extension"
-        Invoke-Logged "$Work\test-extension-$abi.log" {
-            & "$llvm\${triple}31-clang++.cmd" -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
+        Invoke-Logged (Join-Path $Work "test-extension-$abi.log") {
+            & (Join-Path $llvm "${triple}31-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
                 -Wall -Wextra -Werror "-I$root/runtime/include" "-I$root/native/include" "-I$root/native/petari/include" `
                 "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" `
                 "$root/runtime/src/hidden_start.cpp" -ldl -llog -o "$testBin/libnebula_test_extension.so"
         }
-        Invoke-Logged "$Work\test-half-$abi.log" {
-            & "$llvm\${triple}31-clang.cmd" -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
+        Invoke-Logged (Join-Path $Work "test-half-$abi.log") {
+            & (Join-Path $llvm "${triple}31-clang$wrapper") -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
                 -fvisibility=hidden -fno-use-init-array -fuse-ld=lld "-Wl,-T,$root/native/include/luma_ctors.ld" `
                 "-Wl,--no-undefined" "-Wl,-z,defs" -Wall -Wextra -Werror "-I$root/native/include" `
                 "$driver/luma_test/luma_test.c" -o "$testBin/luma-test.so"
@@ -180,7 +195,7 @@ foreach ($abi in $Abis -split ",") {
 }
 
 # The mods that come with the game (GameFiles.shippedMods unpacks them, the game installs them).
-$assetMods = Join-Path $Work "assets\mods"
+$assetMods = Join-Path $Work "assets/mods"
 if (Test-Path -LiteralPath $assetMods) { Remove-Item -Recurse -Force -LiteralPath $assetMods }
 if ($NoMods) {
     # No mod support: the app carries no LumaKit.
@@ -194,27 +209,27 @@ if ($NoMods) {
 }
 
 # The license texts the About screen opens (assets/licenses; the list is app/src/main/kotlin/.../Licenses.kt).
-$licenses = Join-Path $Work "assets\licenses"
+$licenses = Join-Path $Work "assets/licenses"
 New-Item -ItemType Directory -Force $licenses | Out-Null
 $texts = [ordered]@{
-    "GPL-3.0.txt" = @("$root\LICENSE")
-    "NOTICES.md" = @("$root\THIRD-PARTY-NOTICES.md")
-    "Petari.txt" = @("$root\native\petari\LICENSE")
-    "SDL.txt" = @("$Deps\SDL3-3.4.18\LICENSE.txt")
-    "glslang.txt" = @("$Deps\glslang-src\LICENSE.txt")
-    "SPIRV-Tools.txt" = @("$Deps\glslang-src\External\spirv-tools\LICENSE")
-    "SPIRV-Headers.txt" = @("$Deps\glslang-src\External\spirv-tools\external\spirv-headers\LICENSE")
-    "Vulkan-Headers.txt" = @("$Deps\Vulkan-Headers-vulkan-sdk-1.4.350.1\LICENSE.md",
-        "$Deps\Vulkan-Headers-vulkan-sdk-1.4.350.1\LICENSES\Apache-2.0.txt",
-        "$Deps\Vulkan-Headers-vulkan-sdk-1.4.350.1\LICENSES\MIT.txt")
-    "volk.txt" = @("$Deps\volk-vulkan-sdk-1.4.350.1\LICENSE.md")
-    "VulkanMemoryAllocator.txt" = @("$Deps\VulkanMemoryAllocator-v3.4.0\LICENSE.txt")
-    "libadrenotools.txt" = @("$Deps\libadrenotools-8fae8ce\LICENSE", "$Deps\libadrenotools-8fae8ce\lib\linkernsbypass\LICENSE")
-    "rust-dependencies-android.txt" = @("$root\docs\licenses\rust-dependencies-android.txt")
-    "libarchive.txt" = @("$root\third_party\archive\libarchive\COPYING")
-    "xz.txt" = @("$root\third_party\archive\xz\COPYING.0BSD")
-    "zlib.txt" = @("$root\third_party\archive\zlib\LICENSE")
-    "Apache-2.0.txt" = @("$Deps\Vulkan-Headers-vulkan-sdk-1.4.350.1\LICENSES\Apache-2.0.txt")
+    "GPL-3.0.txt" = @("$root/LICENSE")
+    "NOTICES.md" = @("$root/THIRD-PARTY-NOTICES.md")
+    "Petari.txt" = @("$root/native/petari/LICENSE")
+    "SDL.txt" = @("$Deps/SDL3-3.4.18/LICENSE.txt")
+    "glslang.txt" = @("$Deps/glslang-src/LICENSE.txt")
+    "SPIRV-Tools.txt" = @("$Deps/glslang-src/External/spirv-tools/LICENSE")
+    "SPIRV-Headers.txt" = @("$Deps/glslang-src/External/spirv-tools/external/spirv-headers/LICENSE")
+    "Vulkan-Headers.txt" = @("$Deps/Vulkan-Headers-vulkan-sdk-1.4.350.1/LICENSE.md",
+        "$Deps/Vulkan-Headers-vulkan-sdk-1.4.350.1/LICENSES/Apache-2.0.txt",
+        "$Deps/Vulkan-Headers-vulkan-sdk-1.4.350.1/LICENSES/MIT.txt")
+    "volk.txt" = @("$Deps/volk-vulkan-sdk-1.4.350.1/LICENSE.md")
+    "VulkanMemoryAllocator.txt" = @("$Deps/VulkanMemoryAllocator-v3.4.0/LICENSE.txt")
+    "libadrenotools.txt" = @("$Deps/libadrenotools-8fae8ce/LICENSE", "$Deps/libadrenotools-8fae8ce/lib/linkernsbypass/LICENSE")
+    "rust-dependencies-android.txt" = @("$root/docs/licenses/rust-dependencies-android.txt")
+    "libarchive.txt" = @("$root/third_party/archive/libarchive/COPYING")
+    "xz.txt" = @("$root/third_party/archive/xz/COPYING.0BSD")
+    "zlib.txt" = @("$root/third_party/archive/zlib/LICENSE")
+    "Apache-2.0.txt" = @("$Deps/Vulkan-Headers-vulkan-sdk-1.4.350.1/LICENSES/Apache-2.0.txt")
 }
 foreach ($name in $texts.Keys) {
     $parts = foreach ($file in $texts[$name]) {
@@ -228,7 +243,7 @@ foreach ($name in $texts.Keys) {
 # is in the built APK's GameActivity: R8 removes what Java never calls, and the native call then finds nothing.
 function Test-ActivityCalls([string]$Apk) {
     $names = [System.Collections.Generic.SortedSet[string]]::new()
-    foreach ($file in Get-ChildItem (Join-Path $root "platform\sdl") -Filter *.cpp) {
+    foreach ($file in Get-ChildItem (Join-Path $root "platform/sdl") -Filter *.cpp) {
         $text = [IO.File]::ReadAllText($file.FullName)
         foreach ($m in [regex]::Matches($text, 'call_activity\("([A-Za-z_]\w*)"\)|ActivityCall\{"([A-Za-z_]\w*)"')) {
             [void]$names.Add($(if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }))
@@ -236,7 +251,7 @@ function Test-ActivityCalls([string]$Apk) {
     }
     if ($names.Count -eq 0) { throw "No activity calls found in platform/sdl: the check would pass on nothing." }
     $buildTools = Get-ChildItem (Join-Path $sdk "build-tools") -Directory | Sort-Object { [version]($_.Name -replace '[^\d.].*$', '') } | Select-Object -Last 1
-    $dexdump = Join-Path $buildTools.FullName "dexdump.exe"
+    $dexdump = Join-Path $buildTools.FullName "dexdump$exe"
     if (-not (Test-Path $dexdump)) { throw "dexdump not found under $($buildTools.FullName)" }
     $dex = Join-Path $Work "dexcheck"
     Remove-Item $dex -Recurse -Force -ErrorAction SilentlyContinue
@@ -261,10 +276,10 @@ function Test-ActivityCalls([string]$Apk) {
     "activity calls: all $($names.Count) in the APK"
 }
 
-# Gradle, with Android Studio's JDK when no other is set.
-if (-not $env:JAVA_HOME) { $env:JAVA_HOME = "${env:ProgramFiles}\Android\Android Studio\jbr" }
+# Gradle, with Android Studio's JDK when no other is set (on Windows; elsewhere JAVA_HOME or the java on PATH).
+if (-not $env:JAVA_HOME -and $onWindows) { $env:JAVA_HOME = "${env:ProgramFiles}\Android\Android Studio\jbr" }
 $env:ANDROID_HOME = $sdk
-$properties = @("-Pnebula.sdlDir=$Deps\SDL3-3.4.18", "-Pnebula.jniDir=$jni", "-Pnebula.assetsDir=$Work\assets")
+$properties = @("-Pnebula.sdlDir=$(Join-Path $Deps 'SDL3-3.4.18')", "-Pnebula.jniDir=$jni", "-Pnebula.assetsDir=$(Join-Path $Work 'assets')")
 if ($Signing -ne "") { $properties += "-Pnebula.signing=$Signing" }
 if ($Unsigned) {
     if ($Signing -ne "") { throw "-Unsigned and -Signing exclude each other" }
@@ -278,24 +293,26 @@ Push-Location $android
 try {
     $tasks = @("assembleRelease")
     if ($UnitTests) { $tasks += "testReleaseUnitTest" }
-    Invoke-Logged "$Work\gradle.log" { & .\gradlew.bat --no-daemon @tasks "-PnebulaAbis=$Abis" @properties }
+    Invoke-Logged (Join-Path $Work "gradle.log") {
+        if ($onWindows) { & .\gradlew.bat --no-daemon @tasks "-PnebulaAbis=$Abis" @properties } else { & sh ./gradlew --no-daemon @tasks "-PnebulaAbis=$Abis" @properties }
+    }
 } finally { Pop-Location }
 if ($Unsigned) {
     # installer/sign-release.ps1 signs it and then writes its .sig: one written now would not match the signed file.
-    $apk = Join-Path $android "app\build\outputs\apk\release\app-release-unsigned.apk"
+    $apk = Join-Path $android "app/build/outputs/apk/release/app-release-unsigned.apk"
     Test-ActivityCalls $apk
     Copy-Item $apk (Join-Path $Work "Nebula-unsigned.apk") -Force
     "apk: $(Join-Path $Work 'Nebula-unsigned.apk') ($([math]::Round((Get-Item $apk).Length / 1MB, 1)) MB, not signed)"
     return
 }
-$apk = Join-Path $android "app\build\outputs\apk\release\app-release.apk"
+$apk = Join-Path $android "app/build/outputs/apk/release/app-release.apk"
 Test-ActivityCalls $apk
 Copy-Item $apk (Join-Path $Work "Nebula.apk") -Force
 "apk: $(Join-Path $Work 'Nebula.apk') ($([math]::Round((Get-Item $apk).Length / 1MB, 1)) MB)"
 # The release-key signature over the whole APK (RSA SHA-256, base64), as build-native-setup.ps1 signs the setup.
 $signed = Join-Path $Work "Nebula.apk"
 if ($ReleaseKey -and (Test-Path -LiteralPath $ReleaseKey)) {
-    $publicKey = (Get-Content -LiteralPath (Join-Path $root "installer\release-public-key.xml") -Raw).Trim()
+    $publicKey = (Get-Content -LiteralPath (Join-Path $root "installer/release-public-key.xml") -Raw).Trim()
     $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
     $rsa.PersistKeyInCsp = $false
     $rsa.FromXmlString((Get-Content -LiteralPath $ReleaseKey -Raw))
