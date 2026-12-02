@@ -214,3 +214,5 @@ native_test(native_star_pointer_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/s
 native_test(native_grow_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/grow_table_tests.cpp")
 # The main camera's cuts as draw.view counts them (Game/System/LumaMainCameraCuts.hpp, header only).
 native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main_camera_cut_tests.cpp")
+# A mod's cooked table checked cell by cell before it is read (Game/System/LumaTable.hpp, header only; M-088).
+native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_table_tests.cpp")

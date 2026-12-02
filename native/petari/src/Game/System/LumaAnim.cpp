@@ -7,6 +7,7 @@
 #include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/System/LumaTable.hpp"
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -390,11 +391,12 @@ namespace luma {
                 }
                 char file[kClipMost + 8];
                 nebula_snprintf(file, sizeof(file), "%s.events", pClip);
-                const void* const pFile = pHolder->findFile(file);
+                u32 length = 0;
+                const void* const pFile = luma::holderFile(pHolder, file, &length);
                 if (pFile == nullptr) {
                     return nullptr;
                 }
-                if (memcmp(pFile, "NTBL", 4) != 0) {
+                if (!luma::tableFits(pFile, length)) {  // every cell inside the file: read each frame after (M-088)
                     nebula_log("anim: %s's %s is not a cooked table; its events are not given\n", sKernel->mod_id(pMod), file);
                     return nullptr;
                 }

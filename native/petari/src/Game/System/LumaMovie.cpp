@@ -15,6 +15,7 @@
 #include "Game/Util/HashUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SingletonHolder.hpp"
+#include "Game/System/LumaTable.hpp"
 #include "Game/Util/Table.hpp"
 #include <luma_modlog.h>
 #include <luma_movie.h>
@@ -223,21 +224,6 @@ namespace luma {
                 return true;
             }
 
-            // The cook's table checked against its file's length before a cell is read: its columns, rows and words
-            // inside, each text cell inside the words and the words ending with a NUL.
-            bool tableFits(const TableData* pData, u32 length) {
-                if (length < sizeof(TableData) || pData->mColumns > 64u ||
-                    sizeof(TableData) + pData->mColumns * sizeof(TableColumn) > length) {
-                    return false;
-                }
-                const u64 cells = static_cast< u64 >(pData->mRows) * pData->mColumns * sizeof(u32);
-                if (pData->mRowsAt > length || cells > length - pData->mRowsAt || pData->mTextAt > length ||
-                    pData->mTextSize > length - pData->mTextAt || (pData->mRowsAt & 3u) != 0u) {
-                    return false;
-                }
-                return pData->mTextSize == 0u || pData->text()[pData->mTextSize - 1u] == '\0';
-            }
-
             // The .subs beside pMovie read into sSubs*. A file that is not the cook's table, or lacks its columns, is
             // named in the log once a movie and shows nothing.
             void readSubtitles(const MoviePlayerSimple* pPlayer, const char* pMovie) {
@@ -260,8 +246,7 @@ namespace luma {
                     return;
                 }
                 const void* const pFile = GameAssets::map(entry);
-                const TableData* const pData = static_cast< const TableData* >(pFile);
-                if (pFile == nullptr || file.mLength < 4u || std::memcmp(pFile, "NTBL", 4) != 0 || !tableFits(pData, file.mLength)) {
+                if (!luma::tableFits(pFile, file.mLength)) {  // every cell inside the file (M-088)
                     nebula_log("movie: %s is not a cooked table; the movie's subtitles are not shown\n", path);
                     return;
                 }

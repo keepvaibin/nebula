@@ -11,6 +11,7 @@
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/LumaTable.hpp"
 #include "Game/System/ResourceHolder.hpp"
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/FixedPosition.hpp"
@@ -764,8 +765,9 @@ namespace luma {
                 s32 paramPlace(const ResourceHolder* pHolder, const char* pModel, const char* pMaterial, const char* pParam) {
                     char file[300];
                     nebula_snprintf(file, sizeof(file), "%s.params", pModel);
-                    const void* const pFile = pHolder->findFile(file);
-                    if (pFile == nullptr || memcmp(pFile, "NTBL", 4) != 0) {
+                    u32 length = 0;
+                    const void* const pFile = luma::holderFile(pHolder, file, &length);
+                    if (pFile == nullptr || !luma::tableFits(pFile, length)) {  // every cell inside the file (M-088)
                         return -1;
                     }
                     ::Table table;
