@@ -114,8 +114,8 @@ order	step	package	title	package_needs	card_file	state	commit
 113	G4.2	G4	Gravity, sensors, the judge	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
 114	G4.3	G4	Arenas, pools, emitters	G3	05-NATIVE-LANE-G.md	landed	bf2aea053
 115	G4.4	G4	Small walks	G3	05-NATIVE-LANE-G.md	landed	bf2aea053
-116	G5.1	G5	Landing 1: the "seen" judge on the reference volume	G4,R4	05-NATIVE-LANE-G.md	open	
-117	G5.2	G5	Landing 2: running split from the judge	G4,R4	05-NATIVE-LANE-G.md	open	
+116	G5.1	G5	Landing 1: the "seen" judge on the reference volume	G4,R4	05-NATIVE-LANE-G.md	landed	d047f8c28
+117	G5.2	G5	Landing 2: running split from the judge	G4,R4	05-NATIVE-LANE-G.md	landed	d047f8c28
 118	G5.3	G5	Landing 3: drawing culled per picture	G4,R4	05-NATIVE-LANE-G.md	open	
 119	G5.4	G5	Landing 4: the actors' own skips	G4,R4	05-NATIVE-LANE-G.md	open	
 120	G5.5	G5	Landing 5: the measure and the choice	G4,R4	05-NATIVE-LANE-G.md	open	
