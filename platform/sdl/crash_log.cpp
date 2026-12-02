@@ -7,8 +7,12 @@
 // Windows has its own (host_main.cpp install_crash_reporter).
 //
 // The handler uses only what a signal handler may (P-280): write, open, read, close, mincore and the registers in the
-// signal's context. Text is made by hand (no printf), no symbol is looked up (dladdr takes the loader's lock), no
-// unwinder runs (it takes locks and allocates). The module list is the system's own: /proc/self/maps on Linux and
+// signal's context. Text is made by hand (no printf), no symbol is looked up (dladdr takes the loader's lock). All of
+// that is written first. Then, on Linux (not Android), where an x86-64 build keeps no frame pointers and so leaves the
+// frame records nothing to walk, the unwind tables give the stack (_Unwind_Backtrace, warmed at install so it loads
+// nothing in the handler) under a three-second alarm: a fault taken inside the loader, whose lock the unwinder takes,
+// ends the process by SIGALRM instead of hanging it. Android has debuggerd's tombstone, Apple's systems and aarch64 keep
+// frame records. The module list is the system's own: /proc/self/maps on Linux and
 // Android, read in the handler; on Apple's systems a table each image adds to when it loads (dyld's callback, outside
 // any signal), read in the handler. A reader turns "module +offset" into a line with addr2line or atos.
 
@@ -34,6 +38,9 @@
 #endif
 #if defined(__ANDROID__)
 #include <android/log.h>
+#elif defined(__linux__)
+#include <unwind.h>
+#define NEBULA_CRASH_UNWIND_TABLES 1
 #endif
 
 #include <atomic>
@@ -235,6 +242,40 @@ void put_modules() noexcept {
 }
 #endif
 
+#if defined(NEBULA_CRASH_UNWIND_TABLES)
+struct Unwound {
+    std::uintptr_t frames[48];
+    std::size_t count;
+};
+
+_Unwind_Reason_Code unwind_frame(_Unwind_Context* context, void* data) {
+    auto* walk = static_cast<Unwound*>(data);
+    if (walk == nullptr) return _URC_END_OF_STACK;  // the warm-up at install
+    walk->frames[walk->count++] = static_cast<std::uintptr_t>(_Unwind_GetIP(context));
+    return walk->count < std::size(walk->frames) ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
+// The stack from the unwind tables, from the faulting pc on: this handler's frames and the signal trampoline's come
+// first and are skipped. Written after everything the handler can write safely, under an alarm.
+void put_unwound(std::uintptr_t pc) noexcept {
+    alarm(3u);
+    Unwound walk{};
+    _Unwind_Backtrace(unwind_frame, &walk);
+    alarm(0u);
+    std::size_t first = walk.count;
+    for (std::size_t i = 0; i < walk.count; ++i) {
+        if (pc != 0u && walk.frames[i] + 1u >= pc && walk.frames[i] <= pc + 1u) {
+            first = i;
+            break;
+        }
+    }
+    Line line;
+    for (std::size_t i = first; i < walk.count; ++i) {
+        line.text("[crash]   #").number(static_cast<long long>(i - first)).text(" ").hex(walk.frames[i]).put();
+    }
+}
+#endif
+
 void report(int signal, const siginfo_t* info, const void* context) noexcept {
     Line line;
     char thread[64]{};
@@ -265,9 +306,18 @@ void report(int signal, const siginfo_t* info, const void* context) noexcept {
     frames[count++] = regs.pc;
     if (regs.lr != 0u) frames[count++] = regs.lr;
     count += walk_records(regs, frames + count, std::size(frames) - count);
+#if defined(NEBULA_CRASH_UNWIND_TABLES)
+    // The frame records, which a build without frame pointers leaves as whatever rbp held; the unwind tables' stack
+    // below is the stack.
+    for (std::size_t i = 0; i < count; ++i) {
+        line.text("[crash]   record #").number(static_cast<long long>(i)).text(" ").hex(frames[i]).put();
+    }
+    put_unwound(regs.pc);
+#else
     for (std::size_t i = 0; i < count; ++i) {
         line.text("[crash]   #").number(static_cast<long long>(i)).text(" ").hex(frames[i]).put();
     }
+#endif
 }
 
 void on_fatal(int signal, siginfo_t* info, void* context) {
@@ -306,6 +356,9 @@ void install_crash_log(int fd) noexcept {
     g_log_fd = fd;
     // The starting thread's own stack for the handler; the host's other threads take theirs as they start.
     signal_stack::enter();
+#if defined(NEBULA_CRASH_UNWIND_TABLES)
+    _Unwind_Backtrace(unwind_frame, nullptr);  // the unwinder loaded and set up now, never first in a handler
+#endif
 #if defined(__APPLE__)
     static std::atomic<bool> watching{false};
     if (!watching.exchange(true)) _dyld_register_func_for_add_image(on_image);  // every image loaded so far, then each new one

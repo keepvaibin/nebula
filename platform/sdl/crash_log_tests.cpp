@@ -101,6 +101,12 @@ int main() {
     check(text.find("[crash] pc 0x") != std::string::npos && text.find("[crash]   #0 0x") != std::string::npos &&
               text.find("[crash]   #1 0x") != std::string::npos,
           "the faulting pc and the frames above it");
+    {
+        // Frame #0 is the faulting pc itself: the stack starts where the fault was, not in the handler.
+        const std::size_t at = text.find("[crash] pc ");
+        const std::string pc = at == std::string::npos ? std::string() : text.substr(at + 11u, text.find(' ', at + 11u) - at - 11u);
+        check(!pc.empty() && text.find("[crash]   #0 " + pc + "\n") != std::string::npos, "frame #0 is the faulting pc:\n" + text);
+    }
 #if defined(__APPLE__)
     check(text.find("[crash] module 0x") != std::string::npos, "the modules, to read the addresses with");
 #else
