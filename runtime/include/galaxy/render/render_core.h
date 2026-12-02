@@ -199,6 +199,11 @@ private:
     void present_black_picture(bool in_frame);
     bool black_shown_ = false;
     PointerResponseStamp producer_pointer_response_{}, render_pointer_response_{}, last_response_{};
+    // --diagnostics pointer-latency: the stamp of the pointer drawn at a picture's moment (draw_walker.cpp) and of the
+    // step's sample a list shows (render_core.cpp), each with the position it answered.
+    PointerResponseStamp present_stamp_{};
+    float present_pointer_last_[2] = {0.0f, 0.0f};
+    std::uint64_t present_moved_pictures_ = 0u;
     // Render thread: inside GameScene::draw3D (between the scene markers).
     bool scene_phase_ = false;
     std::atomic<unsigned> bloom_route_{0u};
@@ -262,7 +267,9 @@ private:
     unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
     void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
-    void plan_compose(core::ListData& now, const core::ListData* before, bool moving);
+    // `placed`: which pointer sources placed views this picture (bit 0 the pointer, bit 1 the finger); their blocks
+    // (walk_block_placed_) are packed without motions.
+    void plan_compose(core::ListData& now, const core::ListData* before, bool moving, std::uint8_t placed);
     [[nodiscard]] bool keep_compose_inputs(core::ListData& now);
     void release_compose_inputs(core::ListData& now) noexcept;
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
@@ -396,6 +403,8 @@ private:
     std::vector<float> walk_rows_, walk_lerped_;
     std::vector<float> walk_ao_rows_;  // ao_places': a block's places for the reflection's occlusion
     std::vector<core::ViewProjection> walk_view_projections_, walk_view_previous_;
+    // G2.6: the views a move places at this picture, and the blocks their items draw with (1 each).
+    std::vector<std::uint8_t> walk_view_placed_, walk_block_placed_;
     std::vector<std::array<float, 16>> walk_view_planes_;  // item_culled's four side planes a view: normal, length
     std::vector<WalkView> walk_views_;
     std::vector<core::StaticSlot> walk_constants_;

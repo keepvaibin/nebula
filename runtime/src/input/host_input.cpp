@@ -980,6 +980,8 @@ public:
     std::uint64_t now_ms() override { return host_pointer_now_ms(); }
     std::uint64_t now_us() override { return controller_hid_now_us(); }
     bool injected(bool button) override { return native_pointer_input_injected(button); }
+    PresentCursor present_cursor() override { return &::galaxy::host::present_cursor; }
+    PresentCursor present_gyro() override { return &::galaxy::host::present_gyro; }
     PointerSample pointer(bool buttons_allowed, bool check_hover) override {
         const auto provider = g_host_pointer_provider.load(std::memory_order_acquire);
         if (provider == nullptr) return {};
@@ -1258,5 +1260,52 @@ void publish_rumble_for_mode(std::uint8_t strength, std::optional<std::uint32_t>
 
 }  // namespace
 
+// The pointer drawn at the picture's moment (G2.6, host_input.h): the cursor read now, through the same projection the
+// controls' sample takes.
+bool present_cursor(float& x, float& y) noexcept {
+    POINT position{};
+    HWND window = nullptr;
+    if (!current_process_runtime_window(window) || window == nullptr || !GetCursorPos(&position)) {
+        return false;
+    }
+    RECT client{};
+    if (!ScreenToClient(window, &position) || !GetClientRect(window, &client)) {
+        return false;
+    }
+    const int width = client.right - client.left, height = client.bottom - client.top;
+    if (width <= 1 || height <= 1 || position.x < 0 || position.y < 0 || position.x >= width || position.y >= height) {
+        return false;
+    }
+    const galaxy::input::NativeMousePointerProjection projected = project_client_mouse_pointer(
+        true, true, true, static_cast<int>(position.x), static_cast<int>(position.y), width, height);
+    if (!projected.visible) {
+        return false;
+    }
+    x = projected.x;
+    y = projected.y;
+    return true;
+}
+
+// The controllers' gyro turns since the controls last took them, read without taking them.
+bool present_gyro(float& x, float& y) noexcept {
+    thread_local std::vector<HidPadState> pads = [] {
+        std::vector<HidPadState> room;
+        room.reserve(8);
+        return room;
+    }();
+    pads.clear();
+    (void)read_hid_pads(pads, false);
+    bool any = false;
+    x = 0.0f;
+    y = 0.0f;
+    for (const HidPadState& pad : pads) {
+        if (pad.imu_live && !pad.gyro_missing) {
+            x += pad.gyro_x;
+            y += pad.gyro_y;
+            any = true;
+        }
+    }
+    return any;
+}
 
 }  // namespace galaxy::host

@@ -227,6 +227,7 @@ struct ListData {
     std::uint32_t compose_jobs = 0u;
     bool compose_packed = false;
     bool compose_moving = false;
+    std::uint8_t compose_placed = 0u;  // G2.6: plan_compose's `placed` when packed
     bool compose_inverses = false;
     bool compose_kept = false;
     std::uint32_t compose_kept_row = 0u;

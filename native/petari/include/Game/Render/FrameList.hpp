@@ -124,6 +124,10 @@ namespace Frame {
     // The view draws take now, and its id in the list (listed when asked).
     const View& view();
     u32 viewId();
+    // The draws from moveBegin to moveEnd follow the pointer or the finger at the picture's moment (NebulaFrameMove):
+    // their views are listed with the move. The game's rules keep the step's place.
+    void moveBegin(const NebulaFrameMove& rMove);
+    void moveEnd();
 
     // The lights draws take now.
     u32 currentLightSet(u32 block);

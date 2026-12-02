@@ -6,6 +6,8 @@
 #include "Game/Util/Color.hpp"
 #include <cstddef>
 
+struct NebulaFrameMove;
+
 namespace Ui {
     struct Rect;
 
@@ -180,6 +182,9 @@ namespace Ui {
         Layout* mpLayout = nullptr;
         u32 mId = cNoId;
         const PaneFollow* mpFollow = nullptr;
+        // Drawn with its branch where the pointer or the finger is at the picture's moment (G2.6, Frame::moveBegin): the
+        // record its owner keeps each step; null: where the step put it.
+        const NebulaFrameMove* mpMove = nullptr;
         // Scales the pane's own screen matrix about its origin (its children keep the unscaled world).
         f32 mScreenScale = 1.0f;
         Size mDrawSize;

@@ -102,8 +102,12 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
 }
 
 void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
-                  const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world) {
+                  const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world,
+                  const std::vector<std::uint8_t>* pinned) {
     const NebulaFrameList& list = *now.list;
+    const auto moves = [&](std::uint32_t b) {
+        return moving && (pinned == nullptr || b >= pinned->size() || (*pinned)[b] == 0u);
+    };
     // The sections' sizes: jobs; joint records (kRecordRows a joint of every block); mixes; motions; inverse binds,
     // once a model; calc-mode-2 bases (the step's, then where the block is paired and moving the step before's).
     std::uint32_t jobs = 0u, records = 0u, mixes = 0u, motions = 0u, binds = 0u, bases = 0u;
@@ -121,10 +125,10 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
         inverses = inverses || (block.calc_mode == 1u && now.block_world_wanted[b] != 0u);
         records += block.joint_count;
         if (block.calc_mode == 2u || at_camera(block)) {
-            bases += base_pair(now, before, moving, b) != nullptr ? 6u : 3u;
+            bases += base_pair(now, before, moves(b), b) != nullptr ? 6u : 3u;
         }
         for (std::uint32_t j = 0; j < block.joint_count; ++j) {
-            motions += motion_rows(joint_motion_of(now, block, b, j, moving));
+            motions += motion_rows(joint_motion_of(now, block, b, j, moves(b)));
         }
         if (model != nullptr && model->has_weighted) {
             for (std::uint32_t d = 0; d < matrices; ++d) {
@@ -171,7 +175,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             base_row = base;
             std::memcpy(out[base], block.base, 48u);
             base += 3u;
-            if (const NebulaFrameBlock* pair = base_pair(now, before, moving, b); pair != nullptr) {
+            if (const NebulaFrameBlock* pair = base_pair(now, before, moves(b), b); pair != nullptr) {
                 std::memcpy(out[base], pair->base, 48u);
                 base += 3u;
                 base_moving = true;
@@ -180,7 +184,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
         // The block's joint records: where its joint at t comes from, then the joint at the step.
         const std::uint32_t first_record = record;
         for (std::uint32_t j = 0; j < block.joint_count; ++j, record += compose::kRecordRows) {
-            const JointMotion m = joint_motion_of(now, block, b, j, moving);
+            const JointMotion m = joint_motion_of(now, block, b, j, moves(b));
             compose::Record head;
             if (m.motion != nullptr) {
                 head.motion_row = motion;

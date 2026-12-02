@@ -105,6 +105,9 @@ public:
     controls::PointerSample pointer(bool, bool) override { return finger_; }
     in::NativeMousePointerProjection cursor() override { return {}; }
     controls::LookSample look() override { return look_; }
+    PresentCursor present_cursor() override { return &::galaxy::host::present_cursor; }
+    PresentCursor present_gyro() override { return &::galaxy::host::present_gyro; }
+    PresentFinger present_finger() override { return &::galaxy::host::menu_finger; }
 
 private:
     controls::PointerSample finger_;
@@ -203,6 +206,45 @@ void note_touch_target(std::uint32_t circle) noexcept {
 bool touch_target_at(float x, float y) noexcept {
     TouchTarget target;
     return touch_target_under(sdl::input_state(), x, y, target);
+}
+
+// The pointer drawn at the picture's moment (G2.6, host_input.h): the mouse's place now, as the controls' sample maps it
+// onto the picture; none off the picture or the window.
+bool present_cursor(float& x, float& y) noexcept {
+    const sdl::InputState state = sdl::input_state();
+    if (!state.mouse_pointer || !state.mouse_inside) {
+        return false;
+    }
+    const auto content = galaxy::g_presentation_content.read();
+    if (!content || content->surface_width != state.window_width || content->surface_height != state.window_height ||
+        content->viewport.width <= 1 || content->viewport.height <= 1) {
+        return false;
+    }
+    const galaxy::input::NativeMousePointerProjection projected = galaxy::input::project_native_mouse_pointer({
+        true, true, true, static_cast<int>(state.finger_x), static_cast<int>(state.finger_y), state.window_width,
+        state.window_height, content->viewport});
+    if (!projected.visible) {
+        return false;
+    }
+    x = projected.x;
+    y = projected.y;
+    return true;
+}
+
+// The pads' gyro turns since the controls last took them (InputState::motion), read without taking them.
+bool present_gyro(float& x, float& y) noexcept {
+    const sdl::InputState state = sdl::input_state();
+    bool any = false;
+    x = 0.0f;
+    y = 0.0f;
+    for (const sdl::PadMotion& motion : state.motion) {
+        if (motion.imu_live) {
+            x += motion.gyro_x;
+            y += motion.gyro_y;
+            any = true;
+        }
+    }
+    return any;
 }
 
 // The finger mapped onto the picture as project_native_mouse_pointer maps it, but neither clamped nor dropped outside:

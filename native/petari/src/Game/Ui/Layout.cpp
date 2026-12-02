@@ -528,15 +528,31 @@ namespace Ui {
 
     void Layout::DrawRange(u32 first, u32 end, const DrawInfo& rInfo) {
         const Order order = mOrder;
+        // A pane that follows the pointer at the picture's moment (Pane::mpMove) moves its branch with it, to the branch's
+        // end; a branch inside a moved one moves with the outer one.
+        bool moving = false;
+        u32 moveEnd = 0;
         for (u32 i = first; i < end;) {
+            if (moving && i >= moveEnd) {
+                Frame::moveEnd();
+                moving = false;
+            }
             Pane* const pPane = order.mPanes[i];
             if (!pPane->IsVisible()) {
                 i = order.mEnd[i];
                 continue;
             }
+            if (!moving && pPane->mpMove != nullptr) {
+                Frame::moveBegin(*pPane->mpMove);
+                moving = true;
+                moveEnd = order.mEnd[i];
+            }
             MotionSignal::drawObject(pPane->mDrawSlot, mDrawGeneration);
             pPane->DrawSelf(rInfo);
             i++;
+        }
+        if (moving) {
+            Frame::moveEnd();
         }
     }
 

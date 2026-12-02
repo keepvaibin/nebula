@@ -255,6 +255,7 @@ namespace {
         Grown< u32 > mRingIndices;
         Grown< InstanceRow > mInstanceRows;
         Grown< NebulaCall > mNativeCalls;
+        Grown< NebulaFrameMove > mMoves;
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
@@ -280,6 +281,8 @@ namespace {
     Frame::View sView;
     bool sViewListed = false;
     u32 sViewIndex;
+    // The move views are listed with now (Frame::moveBegin): 1 + its index in the list's moves, 0 none.
+    u32 sMove = 0;
 
     // The lights now: as many as the game has set (the highest number set, plus one), and the words saying which follow the
     // camera. A light set of the list is a copy of these.
@@ -313,6 +316,7 @@ namespace {
         pStore->mItems.mCount = 0;
         pStore->mViews.mCount = 0;
         pStore->mViewRecords.mCount = 0;
+        pStore->mMoves.mCount = 0;
         pStore->mCameras.mCount = 0;
         pStore->mBlocks.mCount = 0;
         pStore->mLightSets.mCount = 0;
@@ -358,6 +362,7 @@ namespace {
         sCurrent = pFree;
         sOpenDraw = -1;
         sViewListed = false;
+        sMove = 0;
         sLightsDirty = true;
         sLightSet = NEBULA_NONE32;
         sSceneCamera = NEBULA_NONE32;
@@ -477,6 +482,8 @@ namespace Frame {
         rList.instance_row_count = pStore->mInstanceRows.mCount;
         rList.native_calls = pStore->mNativeCalls.mData;
         rList.native_call_count = pStore->mNativeCalls.mCount;
+        rList.moves = pStore->mMoves.mData;
+        rList.move_count = pStore->mMoves.mCount;
         rList.sources = pStore->mSources.mData;
         rList.source_count = pStore->mSources.mCount;
         rList.source_values = pStore->mSourceValues.mData;
@@ -699,7 +706,8 @@ namespace Frame {
         }
         sView = pStore->mViewRecords.mData[id];
         sViewIndex = id;
-        sViewListed = true;
+        // A view listed with another move (or none) is listed again with the one the draws take now.
+        sViewListed = pStore->mViews.mData[id].move == sMove;
     }
 
     const View& view() {
@@ -722,11 +730,26 @@ namespace Frame {
             rView.viewport[4] = sView.mViewport[4];
             rView.viewport[5] = sView.mViewport[5];
             rView.orthographic = sView.mOrthographic ? 1 : 0;
+            rView.move = sMove;
             pStore->mViewRecords.add() = sView;
             sViewIndex = static_cast< u32 >(pStore->mViews.mCount - 1);
             sViewListed = true;
         }
         return sViewIndex;
+    }
+
+    void moveBegin(const NebulaFrameMove& rMove) {
+        Store* pStore = store();
+        pStore->mMoves.add() = rMove;
+        sMove = pStore->mMoves.mCount;
+        sViewListed = false;
+    }
+
+    void moveEnd() {
+        if (sMove != 0) {
+            sMove = 0;
+            sViewListed = false;
+        }
     }
 
     static void growLights(u32 count) {

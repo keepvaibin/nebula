@@ -148,6 +148,11 @@ struct MenuFinger {
     float vy = 0.0f;
 };
 [[nodiscard]] bool menu_finger(MenuFinger& out) noexcept;
+// For the pointer drawn at the picture's moment (G2.6): the window's cursor now as the pointer (-1..1 across the picture),
+// false when it is off the picture or the window; and the gyro turns the controllers have reported since the controls
+// last took them, in the pointer's units as they reach it (live_controls_engine.cpp adds them as it would).
+[[nodiscard]] bool present_cursor(float& x, float& y) noexcept;
+[[nodiscard]] bool present_gyro(float& x, float& y) noexcept;
 // NEBULA_CONTEXT_CORNER_BUTTONS: the game's own buttons in the screen's top corners reach `foot` (0..4095) down the
 // picture this frame. corner_buttons_foot: their lowest edge in window pixels, -1 while there are none.
 void note_corner_buttons(std::uint32_t foot) noexcept;

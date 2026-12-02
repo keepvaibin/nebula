@@ -1,5 +1,6 @@
 #include "Game/Util/TextString.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Render/FrameList.hpp"
 #include "Game/Screen/ScreenCounts.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -1238,6 +1239,9 @@ private:
     void readHomePointer(f32 x, f32 y);
     void clickRow(const NebulaSettingsView& rView, s32 row, s32 button);
     void dragSlider(const NebulaSettingsView& rView, f32 x);
+    // A drag drawn at the picture's moment (G2.6, P-163): what the pointer or the finger drags at `at` (menu units) on
+    // `axis`, held to `lo`..`hi`. False when the menu's units do not follow the pointer's on that axis.
+    bool dragMove(NebulaFrameMove* pMove, u32 axis, f32 at, f32 lo, f32 hi) const;
     void edgeScroll(s32 list, f32 y);
     RowChip& useRowChip(s32 row, s32 button, u32 version, const char16_t* pWord);
     bool rowChipWanted(const NebulaSettingsView& rView, const RowChip& rPooled) const;
@@ -1482,6 +1486,10 @@ private:
     f32 mPressY;
     f32 mPressScroll;
     bool mScrollDrag;
+    // The drags drawn at the picture's moment (dragMove): a row's slider knob, the rows' list, the HDR slider's knob.
+    NebulaFrameMove mKnobMove;
+    NebulaFrameMove mListMove;
+    NebulaFrameMove mHdrMove;
     s32 mSwipeFrames;  // a finger's swipe just moved the list: the row under it is not chosen yet
     s32 mDraggedAt;  // the selection when the list was last let go; it stays where it was dragged until another is chosen
     s32 mPlacedSelected = -1;  // the selection the rows were last placed for: the list follows the selection only when it moves
@@ -3056,6 +3064,14 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     mHdrSliderLeft = mHdrX + left * mHdrScale;
     mHdrSliderRight = mHdrX + right * mHdrScale;
     mHdrSliderY = mHdrY + sliderY * mHdrScale;
+    // The knob being dragged follows the pointer or the finger at the picture's moment (P-163), on its track.
+    mHdrKnobEdge->mpMove = nullptr;
+    mHdrKnobFace->mpMove = nullptr;
+    if (mHdrDragging && mHeld &&
+        dragMove(&mHdrMove, NEBULA_MOVE_ACROSS, mHdrX + knob * mHdrScale, mHdrSliderLeft, mHdrSliderRight)) {
+        mHdrKnobEdge->mpMove = &mHdrMove;
+        mHdrKnobFace->mpMove = &mHdrMove;
+    }
 }
 
 // The HDR calibration's slider held by the pointer set to the place under it.
@@ -3517,6 +3533,46 @@ void NebulaSettingsScreen::toMenu(f32 pointerX, f32 pointerY, f32* pX, f32* pY) 
     MR::convertScreenPosToLayoutPos(&layout, screen);
     *pX = layout.x / mZoom;
     *pY = layout.y / mZoom - mMenu->mTranslate.y;
+}
+
+bool NebulaSettingsScreen::dragMove(NebulaFrameMove* pMove, u32 axis, f32 at, f32 lo, f32 hi) const {
+    // The menu's units are the pointer's moved and scaled on each axis (toMenu): one picture unit's worth from 0.
+    f32 x0, y0, x1, y1;
+    toMenu(0.0f, 0.0f, &x0, &y0);
+    toMenu(1.0f, 1.0f, &x1, &y1);
+    const u32 k = axis == NEBULA_MOVE_ACROSS ? 0 : 1;
+    const f32 base = k == 0 ? x0 : y0;
+    const f32 per = (k == 0 ? x1 : y1) - base;
+    if (!(__builtin_fabsf(per) > 1e-6f)) {
+        return false;
+    }
+    // The layout's units per picture unit, as toMenu's screen and layout steps give them.
+    Vec2f screen0(MR::getScreenWidth() * 0.5f, static_cast< s32 >(NebulaFrameClock::cScreenLines) * 0.5f);
+    Vec2f screen1(MR::getScreenWidth() * 1.0f, static_cast< f32 >(static_cast< s32 >(NebulaFrameClock::cScreenLines)));
+    Vec2f layout0, layout1;
+    MR::convertScreenPosToLayoutPos(&layout0, screen0);
+    MR::convertScreenPosToLayoutPos(&layout1, screen1);
+    f32 least = (lo - base) / per;
+    f32 most = (hi - base) / per;
+    if (least > most) {
+        const f32 swap = least;
+        least = most;
+        most = swap;
+    }
+    pMove->source = mTouch ? NEBULA_MOVE_FINGER : NEBULA_MOVE_POINTER;
+    pMove->axes = axis;
+    pMove->from[0] = 0.0f;
+    pMove->from[1] = 0.0f;
+    pMove->least[0] = 0.0f;
+    pMove->least[1] = 0.0f;
+    pMove->most[0] = 0.0f;
+    pMove->most[1] = 0.0f;
+    pMove->from[k] = (at - base) / per;
+    pMove->least[k] = least;
+    pMove->most[k] = most;
+    pMove->units[0] = layout1.x - layout0.x;
+    pMove->units[1] = layout1.y - layout0.y;
+    return true;
 }
 
 // The pointer's input this step, in the menu's units: false while there is none on the picture.
@@ -4600,6 +4656,7 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
     const bool asking = mQuestionShown >= 0;
     // What no row in sight shows any more is free for the rows that came into sight.
     for (s32 k = 0; k < mRowChipCount; k++) {
+        mRowChips[k].mChip.mRoot->mpMove = nullptr;
         if (!rowChipWanted(rView, mRowChips[k])) {
             mRowChips[k].mRow = -1;
             mRowChips[k].mChip.mRoot->SetVisible(false);
@@ -4633,6 +4690,12 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             const bool focused = !asking && (row == mSliderRow || (row == mHoverRow && mHoverSlider));
             placeRowBox(rPooled, rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at, y, cKnobSize, cKnobSize, cKnobSize * 0.5f,
                         focused, false);
+            // The knob being dragged follows the pointer or the finger at the picture's moment (P-163), on its track.
+            if (row == mSliderRow && mHeld &&
+                dragMove(&mKnobMove, NEBULA_MOVE_ACROSS, rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at,
+                         rRow.mSliderLeft, rRow.mSliderRight)) {
+                rPooled.mChip.mRoot->mpMove = &mKnobMove;
+            }
         }
         f32 x = mRight - 8.0f;
         for (s32 b = rRow.mButtonCount - 1; b >= 0; b--) {
@@ -4684,6 +4747,15 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
     mScrollTarget = clamp(mScrollTarget, 0.0f, maxScroll);
     // Under the pointer or gliding, the list is where it is taken to; moved by the keys or the wheel, it eases there.
     mScroll = mFrame <= 1 || mScrollDrag || mGlide != 0.0f ? mScrollTarget : mScroll + (mScrollTarget - mScroll) * 0.35f;
+    // A list the pointer or the finger drags follows it at the picture's moment (P-163): the pointer at `base` puts the
+    // list at its top, and the list is held to its ends.
+    mList->mpMove = nullptr;
+    if (mScrollDrag && mHeld) {
+        const f32 base = mPressY - mPressScroll;
+        if (dragMove(&mListMove, NEBULA_MOVE_DOWN, base + mScroll, base, base + maxScroll)) {
+            mList->mpMove = &mListMove;
+        }
+    }
     for (s32 i = 0; i < static_cast< s32 >(rView.total_rows); i++) {
         Row& rRow = mRows[i];
         const NebulaSettingsRow& rData = rView.rows[i];

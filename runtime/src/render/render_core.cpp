@@ -30,6 +30,7 @@
 #include "galaxy/render/present_clock.h"
 #include "galaxy/portable.h"
 #include "galaxy/render/render_core.h"
+#include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/host_window.h"
@@ -518,7 +519,7 @@ void RenderCore::record_pointer_response(const DisplayTexture& texture) noexcept
             age_seen+=pointer_acquisition_age_bins_[i];
             if(age_seen>=age_rank) {age_p95=i==511u?pointer_acquisition_age_max_:i;break;}
         }
-        row<<" acquisition-age-p95-upper-ms="<<age_p95<<'\n';
+        row<<" acquisition-age-p95-upper-ms="<<age_p95<<" present-moved-pictures="<<present_moved_pictures_<<'\n';
         std::cerr<<row.str();
     } catch (...) { /* observational text must not unwind rendering */ }
 }
@@ -570,6 +571,20 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
     }
     galaxy::timeline::record(galaxy::timeline::Event::SubmitBegin, 0u);
     FrameChunk chunk;
+    // --diagnostics pointer-latency: the step's pointer sample this list shows, timed from when the controls took it; its
+    // first picture answers it (record_pointer_response). Unmoved, the stamp stays and is not counted again.
+    if (::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency)) {
+        PresentPointer step;
+        if (read_present_pointer(kStepPointer, step) && step.sequence * kPointerSerialRoom != producer_pointer_response_.serial) {
+            const auto now_ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            producer_pointer_response_.serial = step.sequence * kPointerSerialRoom;
+            producer_pointer_response_.generation = 1u;
+            producer_pointer_response_.selected_ns = step.sampled_ns != 0u && step.sampled_ns <= now_ns ? step.sampled_ns : now_ns;
+            producer_pointer_response_.processed_ns = now_ns;
+            producer_pointer_response_.drawn_ns = now_ns;
+        }
+    }
     chunk.pointer_response=producer_pointer_response_;
     chunk.list = std::exchange(producer_list_, nullptr);
     if (chunk.list != nullptr) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The one path every presented frame takes through a frame list: a real frame at t = 1, a generated one at its t.
+#include "galaxy/render/present_pointer.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_core.h"
 #include "galaxy/render/render_queue.h"
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -243,13 +245,14 @@ void RenderCore::count_coverage(const ListData& now, const ListData& before) noe
 
 // The compose pass's blocks and the list's inputs for it (render/core/compose_plan.h), packed once and again when its
 // motions are first ready.
-void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving) {
+void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving, std::uint8_t placed) {
     const NebulaFrameList& list = *now.list;
-    if (now.compose_packed && (now.compose_moving || !moving)) {
+    if (now.compose_packed && (!moving || (now.compose_moving && now.compose_placed == placed))) {
         return;
     }
     now.compose_packed = true;
     now.compose_moving = moving;
+    now.compose_placed = placed;
     now.compose_jobs = 0u;
     release_compose_inputs(now);
     compose_models_.resize(list.block_count);
@@ -258,7 +261,7 @@ void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving
         compose_models_[b] = model != 0u ? &registries_.model(model).tables : nullptr;
     }
     if (core::select_compose(now, compose_models_) != 0u) {
-        core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_);
+        core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_, &walk_block_placed_);
     }
     // R5.7: the pass's items culled by one draw matrix get their bound over both steps, once a packing: a calc-mode-0
     // block's under a camera (not a sky), a joint's draw matrix (not an envelope's). The rest are drawn.
@@ -357,6 +360,43 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     }
     walk_.between = between;
 
+    // G2.6 (P-078, P-163): a view whose draws follow the pointer or the finger (NebulaFrameMove) is moved by the newest
+    // one's distance from where the step saw it, read once for the picture. Its blocks and ring vertices are drawn as the
+    // step left them, not blended from the frame before: the move alone takes them to the newest place, and a blend as
+    // well would move them twice as fast within a step and back by a step at the next.
+    PresentPointer present[2];
+    bool present_known[2] = {false, false};
+    bool present_read[2] = {false, false};
+    bool any_placed = false;
+    walk_view_placed_.assign(list.view_count, 0u);
+    if (list.move_count != 0u && list.moves != nullptr) {
+        for (std::uint32_t v = 0; v < list.view_count; ++v) {
+            const std::uint32_t m = list.views[v].move;
+            if (m == 0u || m > list.move_count) {
+                continue;
+            }
+            const NebulaFrameMove& move = list.moves[m - 1u];
+            const std::uint32_t source = move.source == NEBULA_MOVE_FINGER ? 1u : 0u;
+            if (!present_read[source]) {
+                present_read[source] = true;
+                present_known[source] = read_present_pointer(move.source, present[source]);
+            }
+            if (present_known[source]) {
+                walk_view_placed_[v] = 1u;
+                any_placed = true;
+            }
+        }
+    }
+    walk_block_placed_.assign(list.block_count, 0u);
+    if (any_placed) {
+        for (std::uint32_t i = 0; i < list.item_count; ++i) {
+            const NebulaFrameItem& item = list.items[i];
+            if (item.view < list.view_count && walk_view_placed_[item.view] != 0u && item.block < list.block_count) {
+                walk_block_placed_[item.block] = 1u;
+            }
+        }
+    }
+
     // Cameras at t.
     walk_cameras_.resize(list.camera_count);
     for (std::uint32_t c = 0; c < list.camera_count; ++c) {
@@ -400,7 +440,8 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     // The compose pass makes every block's rows (compose_rows.hlsl; the CPU makes none, R5.8). A walk whose renderer cannot
     // run it here (a pass open) draws none of them.
     const bool moving = between && now.motion_ready && before != nullptr;
-    plan_compose(now, before, moving);
+    // G2.6: a placed view's blocks are packed without their motions; the packing is made again when the placed views change.
+    plan_compose(now, before, moving, static_cast<std::uint8_t>((present_known[0] ? 1u : 0u) | (present_known[1] ? 2u : 0u)));
     walk_.compose_gpu = now.compose_jobs != 0u && renderer_.compose_ready();
     stat_compose_missed_walks_ += now.compose_jobs != 0u && !walk_.compose_gpu ? 1u : 0u;
 
@@ -541,7 +582,8 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
             for (std::uint32_t i = 0; i < list.item_count; ++i) {
                 const NebulaFrameItem& item = list.items[i];
                 const std::uint32_t pair = now.item_before[i];
-                if ((item.flags & NEBULA_ITEM_RING) == 0u || pair == NEBULA_NONE32) {
+                if ((item.flags & NEBULA_ITEM_RING) == 0u || pair == NEBULA_NONE32 ||
+                    (any_placed && item.view < list.view_count && walk_view_placed_[item.view] != 0u)) {
                     continue;
                 }
                 const NebulaFrameItem& other = before->list->items[pair];
@@ -591,6 +633,9 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
             at = from + (to - from) * time.t;
         }
     };
+    // A placed view (above) moves by the newest pointer's distance from where the step saw it, in the view's own units
+    // before its projection. The game's rules keep the step's place.
+    bool pointer_moved = false;
     for (std::uint32_t v = 0; v < list.view_count; ++v) {
         const NebulaFrameView& view = list.views[v];
         core::ViewProjection& at = walk_view_projections_[v];
@@ -611,6 +656,26 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
             lerp(at.far_z, other->far_z, view.far_z);
             lerp(at.fov_y, other->fov_y, view.fov_y);
         }
+        if (walk_view_placed_[v] != 0u) {
+            const NebulaFrameMove& move = list.moves[view.move - 1u];
+            const std::uint32_t source = move.source == NEBULA_MOVE_FINGER ? 1u : 0u;
+            {
+                const float newest[2] = {present[source].x, present[source].y};
+                float by[2] = {0.0f, 0.0f};
+                for (unsigned k = 0; k < 2u; ++k) {
+                    if ((move.axes & (1u << k)) != 0u && std::isfinite(newest[k]) && move.least[k] <= move.most[k]) {
+                        by[k] = (std::clamp(newest[k], move.least[k], move.most[k]) - move.from[k]) * move.units[k];
+                    }
+                }
+                if (std::isfinite(by[0]) && std::isfinite(by[1]) && (by[0] != 0.0f || by[1] != 0.0f)) {
+                    // The view's space moved by `by`: projection times a translation.
+                    for (unsigned r = 0; r < 4u; ++r) {
+                        at.matrix[r][3] += at.matrix[r][0] * by[0] + at.matrix[r][1] * by[1];
+                    }
+                }
+                pointer_moved = pointer_moved || source == 0u;
+            }
+        }
         core::ViewProjection& previous = walk_view_previous_[v];
         previous = at;
         if (same_list) {
@@ -620,6 +685,25 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         }
     }
     now.view_projections = walk_view_projections_;
+    // --diagnostics pointer-latency: a picture that draws the pointer at its moment answers the newest sample, timed from
+    // when the host read it; a sample once counted is not counted again.
+    if (pointer_moved && ::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency)) {
+        const std::uint64_t serial_base = present[0].sequence * kPointerSerialRoom;
+        if (present_stamp_.serial < serial_base || present[0].x != present_pointer_last_[0] || present[0].y != present_pointer_last_[1]) {
+            present_pointer_last_[0] = present[0].x;
+            present_pointer_last_[1] = present[0].y;
+            const auto now_ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+            present_stamp_.serial = present_stamp_.serial < serial_base ? serial_base : std::min(present_stamp_.serial + 1u, serial_base + kPointerSerialRoom - 1u);
+            present_stamp_.generation = 1u;
+            present_stamp_.selected_ns = present[0].sampled_ns != 0u && present[0].sampled_ns <= now_ns ? present[0].sampled_ns : now_ns;
+            present_stamp_.processed_ns = now_ns;
+            present_stamp_.drawn_ns = now_ns;
+            present_stamp_.acquisition_age_known = false;
+        }
+        render_pointer_response_ = present_stamp_;
+        ++present_moved_pictures_;
+    }
     // Each view's four side planes in eye space, from x and y against w = -z, with the jitter's room: normal and length.
     walk_view_planes_.resize(list.view_count);
     for (std::uint32_t v = 0; v < list.view_count; ++v) {

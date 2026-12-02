@@ -37,7 +37,29 @@ typedef struct NebulaFrameView {
     float scissor[4];  /* left, top, width, height */
     uint8_t orthographic;
     uint8_t reserved[3];
+    uint32_t move;     /* 1 + the index of its move in the list's moves; 0: drawn where the step put it */
 } NebulaFrameView;
+
+/* What a view's draws follow at the picture's moment, not the step's (P-078, P-163): the render thread moves them by the
+   newest pointer's (or finger's) distance from `from`, on the axes `axes` names, the newest first held to `least`..`most`.
+   Positions are the input sample's pointer terms, -1..1 across the picture, right and down; `units`: the view's own units
+   (before its projection) per one of them, across and down. The game's rules keep the step's position. */
+enum {
+    NEBULA_MOVE_POINTER = 0, /* player 1's pointer */
+    NEBULA_MOVE_FINGER = 1,  /* the finger on a touch screen, as Nebula's menus take it */
+};
+enum {
+    NEBULA_MOVE_ACROSS = 1u << 0,
+    NEBULA_MOVE_DOWN = 1u << 1,
+};
+typedef struct NebulaFrameMove {
+    uint32_t source; /* NEBULA_MOVE_POINTER, NEBULA_MOVE_FINGER */
+    uint32_t axes;   /* NEBULA_MOVE_ACROSS, NEBULA_MOVE_DOWN */
+    float from[2];
+    float least[2];
+    float most[2];
+    float units[2];
+} NebulaFrameMove;
 
 /* A light of a light set, as the shaders read it (program.hlsli light_term): colour as 0-255 floats, attenuation terms,
    position and direction in eye space. */
@@ -446,6 +468,9 @@ typedef struct NebulaFrameList {
     const float (*ambients)[4];
     uint32_t source_count, source_value_count, ambient_count;
     uint32_t reserved_sources;
+    const NebulaFrameMove* moves; /* the views' moves (NebulaFrameView.move) */
+    uint32_t move_count;
+    uint32_t reserved_moves;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

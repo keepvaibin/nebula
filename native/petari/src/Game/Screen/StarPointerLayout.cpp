@@ -18,6 +18,7 @@
 #include "Game/Util/LayoutUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
+#include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SoundUtil.hpp"
 #include "Game/Util/StarPointerUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
@@ -575,15 +576,64 @@ void StarPointerLayout::updateBlurShown() {
     }
 }
 
+// Player 1's pointer on the picture is drawn where the pointer is at the picture's moment (P-078): from where the step
+// drew it (the controller's place, held to the picture's edges as forceInsideScreenEdge holds it), its layouts in the
+// layouts' units and its trail in the screen's. The rules keep the step's place (StarPointerController).
+static bool pointerMove(const StarPointerController* pController, NebulaFrameMove* pLayout, NebulaFrameMove* pScreen) {
+    if (pController == nullptr || !pController->mInfo.mInScreen) {
+        return false;
+    }
+    const f32 halfWidth = MR::getScreenWidth() * 0.5f;
+    const f32 halfHeight = static_cast< s32 >(NebulaFrameClock::cScreenLines) * 0.5f;
+    if (halfWidth <= 0.0f || halfHeight <= 0.0f) {
+        return false;
+    }
+    NebulaFrameMove move;
+    move.source = NEBULA_MOVE_POINTER;
+    move.axes = NEBULA_MOVE_ACROSS | NEBULA_MOVE_DOWN;
+    move.from[0] = pController->mInfo.mPos.x / halfWidth - 1.0f;
+    move.from[1] = pController->mInfo.mPos.y / halfHeight - 1.0f;
+    move.least[0] = -1.0f;
+    move.least[1] = -1.0f;
+    move.most[0] = MR::getScreenWidth() / halfWidth - 1.0f;
+    move.most[1] = MR::getScreenHeight() / halfHeight - 1.0f;
+    *pScreen = move;
+    pScreen->units[0] = halfWidth;
+    pScreen->units[1] = halfHeight;
+    Vec2f origin, across, down;
+    MR::convertScreenPosToLayoutPos(&origin, Vec2f(halfWidth, halfHeight));
+    MR::convertScreenPosToLayoutPos(&across, Vec2f(halfWidth * 2.0f, halfHeight));
+    MR::convertScreenPosToLayoutPos(&down, Vec2f(halfWidth, halfHeight * 2.0f));
+    *pLayout = move;
+    pLayout->units[0] = across.x - origin.x;
+    pLayout->units[1] = down.y - origin.y;
+    return true;
+}
+
 void StarPointerLayout::draw() const {
     if (!isShown()) {
         return;
     }
 
     MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
+    NebulaFrameMove layoutMove;
+    NebulaFrameMove screenMove;
+    const bool moving =
+        mPadChannel == 0 &&
+        pointerMove(StarPointerFunction::getStarPointerDirector()->getStarPointerController(mPadChannel), &layoutMove, &screenMove);
+    if (moving) {
+        Frame::moveBegin(screenMove);
+    }
     drawDecoration();
+    if (moving) {
+        Frame::moveEnd();
+        Frame::moveBegin(layoutMove);
+    }
     LayoutActor::draw();
     mNumber->draw();
+    if (moving) {
+        Frame::moveEnd();
+    }
 }
 
 void StarPointerLayout::drawDecoration() const {

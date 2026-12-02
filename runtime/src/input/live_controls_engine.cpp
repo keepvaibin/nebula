@@ -2,10 +2,15 @@
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/luma_input_service.h"
+#include "galaxy/input/host_input.h"
+#include "galaxy/render/present_pointer.h"
+#include "nebula_frame_list.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
+#include <mutex>
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
 #error The shared live controls engine must not include Windows.h
@@ -13,6 +18,97 @@
 
 namespace galaxy::host::controls {
 namespace { constexpr std::uint64_t kMousePointerLossHoldMs = 500u; }
+
+namespace {
+// The pointer as the last sample left it, for the render thread's draws at the picture's moment (G2.6, P-078): where it
+// is, whether it is on the picture, what owns it and how a gyro turn reaches it.
+struct PresentState {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool on = false;
+    bool scripted = false;
+    galaxy::input::PointerSource owner = galaxy::input::PointerSource::None;
+    float gyro_y_sign = 1.0f;
+    float gyro_scale = 1.0f;
+    std::uint64_t sampled_ns = 0u;
+    std::uint64_t sequence = 0u;
+    // A scripted pointer's last move: when it reached (x, y), its speed there (per nanosecond) and how long the move took;
+    // the hand goes on at that speed until the next point is due.
+    std::uint64_t moved_ns = 0u;
+    std::uint64_t move_ns = 0u;
+    float speed[2] = {0.0f, 0.0f};
+    LiveControlsHost::PresentCursor cursor = nullptr;
+    LiveControlsHost::PresentCursor gyro = nullptr;
+    LiveControlsHost::PresentFinger finger = nullptr;
+};
+std::mutex g_present_mutex;
+PresentState g_present;
+
+std::uint64_t steady_ns() noexcept {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// The newest pointer or finger (galaxy/render/present_pointer.h): a live mouse's cursor now, a gyro's pointer with the
+// turns reported since the sample; a scripted, stick or keys pointer where the last sample put it.
+bool read_present(std::uint32_t source, galaxy::render::PresentPointer& out) noexcept {
+    PresentState state;
+    {
+        const std::lock_guard<std::mutex> lock(g_present_mutex);
+        state = g_present;
+    }
+    if (source == NEBULA_MOVE_FINGER) {
+        MenuFinger finger;
+        if (state.finger == nullptr || !state.finger(finger) || !finger.down) {
+            return false;
+        }
+        out.x = finger.x;
+        out.y = finger.y;
+        out.sampled_ns = steady_ns();
+        return true;
+    }
+    if (!state.on) {
+        return false;
+    }
+    out.x = state.x;
+    out.y = state.y;
+    out.sampled_ns = state.sampled_ns;
+    out.sequence = state.sequence;
+    if (source == galaxy::render::kStepPointer) {
+        return true;
+    }
+    if (state.scripted) {
+        const std::uint64_t now = steady_ns();
+        if (state.move_ns != 0u && now > state.moved_ns) {
+            const float since = static_cast<float>(std::min(now - state.moved_ns, state.move_ns));
+            out.x = state.x + state.speed[0] * since;
+            out.y = state.y + state.speed[1] * since;
+            out.sampled_ns = now;
+        }
+        return true;
+    }
+    if (state.owner == galaxy::input::PointerSource::Mouse) {
+        float x = 0.0f, y = 0.0f;
+        if (state.cursor != nullptr && state.cursor(x, y)) {
+            out.x = x;
+            out.y = y;
+            out.sampled_ns = steady_ns();
+        }
+    } else if (state.owner == galaxy::input::PointerSource::Gyro) {
+        float x = 0.0f, y = 0.0f;
+        if (state.gyro != nullptr && state.gyro(x, y)) {
+            out.x = std::clamp(state.x + x * state.gyro_scale, -galaxy::input::kGyroPointerLimit, galaxy::input::kGyroPointerLimit);
+            out.y = std::clamp(state.y - y * state.gyro_y_sign * state.gyro_scale, -galaxy::input::kGyroPointerLimit,
+                               galaxy::input::kGyroPointerLimit);
+            out.sampled_ns = steady_ns();
+            if (std::fabs(out.x) > galaxy::input::kPointerVisibleLimit || std::fabs(out.y) > galaxy::input::kPointerVisibleLimit) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+}  // namespace
 bool pad_has_input(const galaxy::input::PadSample& sample) {
     if (!sample.connected) {
         return false;
@@ -58,6 +154,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     bool motion_shake_nunchuk = false;
     float gyro_x = 0.0f;
     float gyro_y = 0.0f;
+    float present_gyro_sign = 1.0f;  // how the pointing pad's turn up reaches the pointer (G2.6's reader)
     float pad_pointer_speed = 0.0f;
     bool pad_gyro_pointing = false;
     // The touch pointer's travel this sample (pointer units, 2 = the picture's width and height; y down).
@@ -135,6 +232,7 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
                     gyro_x += pad.gyro_x;
                     gyro_y += tuning.invert_pointer_y ? -pad.gyro_y : pad.gyro_y;
                 }
+                present_gyro_sign = tuning.invert_pointer_y ? -1.0f : 1.0f;
             }
             if (touch_pointing) {
                 pad_touch_pointing = true;
@@ -521,6 +619,38 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     }
     galaxy::input::set_pointer(snapshot, s_pointer_x, s_pointer_y, pointer_active);
     result.pointer_owner = owner;
+    {
+        PresentState state;
+        state.x = s_pointer_x;
+        state.y = s_pointer_y;
+        state.on = pointer_active;
+        state.scripted = script.has_pointer && (frame.script_pointer_force || !live_mouse_recent || !pointer_active);
+        state.owner = owner;
+        state.gyro_y_sign = present_gyro_sign;
+        state.gyro_scale = chosen == galaxy::input::PointerSource::Gyro ? mod_choice.gyro_scale : 1.0f;
+        state.sampled_ns = steady_ns();
+        state.cursor = host.present_cursor();
+        state.gyro = host.present_gyro();
+        state.finger = host.present_finger();
+        const std::lock_guard<std::mutex> lock(g_present_mutex);
+        const bool moved = g_present.sequence == 0u || state.x != g_present.x || state.y != g_present.y;
+        state.sequence = g_present.sequence + (moved ? 1u : 0u);
+        state.moved_ns = moved ? state.sampled_ns : g_present.moved_ns;
+        state.move_ns = g_present.move_ns;
+        state.speed[0] = g_present.speed[0];
+        state.speed[1] = g_present.speed[1];
+        if (moved && state.scripted && g_present.scripted && g_present.on && state.sampled_ns > g_present.moved_ns) {
+            state.move_ns = state.sampled_ns - g_present.moved_ns;
+            state.speed[0] = (state.x - g_present.x) / static_cast<float>(state.move_ns);
+            state.speed[1] = (state.y - g_present.y) / static_cast<float>(state.move_ns);
+        } else if (moved || !state.scripted || state.sampled_ns - state.moved_ns > state.move_ns) {
+            // A jump, another source, or a point held past its move's length: the hand stands still.
+            state.move_ns = 0u;
+            state.speed[0] = state.speed[1] = 0.0f;
+        }
+        g_present = state;
+    }
+    galaxy::render::set_present_pointer_reader(&read_present);
 
     if (tilt_up == nullptr) {
         tilt_up = frame.device_up;
