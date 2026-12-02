@@ -19,3 +19,17 @@ engine/window-resize 3440x1440 pc * * :: R10.4: square layout units; the HUD's l
 engine/window-resize 3840x2160 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
 engine/window-resize before pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
 engine/window-wide play pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/010-CannonFleetGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/022-EggStarGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/027-FactoryGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/042-HellProminenceGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/048-HoneyBeeKingdomGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/054-IceVolcanoGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/058-KoopaBattleVs1Galaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/066-OceanPhantomCaveGalaxy-4 after pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/066-OceanPhantomCaveGalaxy-4 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/068-OceanRingGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/085-SandClockGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/095-SurfingLv1Galaxy-1 after pc * * :: not R10: the sky's clouds on main draw this way too (another branch on the same main makes the identical picture); a step of 1 on 221 pixels
+tour/095-SurfingLv1Galaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+tour/100-TeresaMario2DGalaxy-1 arrive pc * * :: R10.4: square layout units; the HUD's counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
