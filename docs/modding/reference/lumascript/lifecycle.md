@@ -14,7 +14,7 @@ option speed: f32           // declared in luma.json "options"; the compiler che
 option colour: text
 
 on start { log "ready, speed {speed}" }         // after every import is bound
-on stop { }                                     // before a reload or when the mod is turned off
+on stop { }                                     // before a reload, when the mod is turned off, or when the game ends
 on frame { }                                    // once per game frame, at the frame's start (service time)
 on option speed { }                             // an option changed on the Mods screen
 on load { gIsLuigi = true }                     // game data read at run time, before the stage that uses it loads

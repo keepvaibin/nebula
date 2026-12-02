@@ -24,6 +24,7 @@
 #include <optional>
 #include <atomic>
 #include <mutex>
+#include <thread>
 #include <string_view>
 
 #if defined(_WIN32)
@@ -819,6 +820,26 @@ bool take_out(std::string_view mod_id) {
     }
     const std::string id(mod_id);
     return request(id.c_str()) != 0;
+}
+
+bool quit_mods(std::chrono::milliseconds wait) {
+    if (g_find_symbol == nullptr || g_loaded.empty()) {
+        return true;
+    }
+    const auto request = reinterpret_cast<LumaQuitRequest>(g_find_symbol("luma_quit_request"));
+    if (request == nullptr) {
+        say("the mods were not stopped at the game's end: the game module has no luma_quit_request");
+        return false;
+    }
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (request() == 0) {
+        if (std::chrono::steady_clock::now() >= until) {
+            say("the mods were not stopped at the game's end: the game made no frame in " + std::to_string(wait.count()) + " ms");
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 std::filesystem::path reload_folder() {

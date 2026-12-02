@@ -5311,7 +5311,12 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     std::_Exit(0);
 }
 
+// How long a host thread that is not the game's waits for the game thread to stop the mods at the game's end (N-2020):
+// one frame at the slowest the game runs, with room for each mod's stop writing its data.
+constexpr std::chrono::milliseconds kQuitModsWait{2000};
+
 void svc_app_exit(void*) {
+    galaxy::mods::quit_mods(kQuitModsWait);  // the game thread: at once
 #if defined(NEBULA_HOST_RENDERER)
 #if defined(NEBULA_UPDATE_CHECK) && defined(_WIN32)
     // The notice's Update: Nebula Setup installs it once the game has left.
@@ -5525,6 +5530,7 @@ void svc_mods_start(void*) {
 }
 
 void svc_app_restart(void*) {
+    galaxy::mods::quit_mods(kQuitModsWait);  // the game thread: at once
     finish_and_exit(true);
 }
 
@@ -7196,6 +7202,8 @@ int main(int argc, char** argv) {
         }
     }
     log_line("host:", Clock::now() < end ? "the window was closed" : "time limit reached");
+    // The mods' stops run on the game thread before the process ends, so a mod writes what it keeps in memory.
+    galaxy::mods::quit_mods(kQuitModsWait);
     log_line("host:", ("3D scenes " + std::to_string(gSceneBegins.load(std::memory_order_relaxed))).c_str());
 #if defined(NEBULA_HOST_RENDERER)
     galaxy::loss::report();

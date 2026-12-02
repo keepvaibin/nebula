@@ -38,6 +38,13 @@ namespace luma {
     // At a frame's start on the game thread, before frame() and the services' deliveries: each queued mod with the
     // mods that use it, the last started first. One load when nothing is queued.
     void takeOutRequested();
+    // The game is ending (N-2020): every running mod is taken out as a take-out does (its hooks, its stop, the mods it
+    // imported from told), the last started first, and the host is not told any was taken out. Once a session: later
+    // calls do nothing. On the game thread, at once (the game's own quit) or at a frame's start (requestQuit).
+    void quitMods();
+    // Any thread: true when quitMods has run; false: it runs at the next frame's start (takeOutRequested), from a thread
+    // that is not the game's, or at once on the game thread (then true).
+    bool requestQuit();
 
     // The guard's view of a mod (LumaGuard.cpp): its id, its library's file name, its library's image (0, 0: none), and
     // its fault flag (atomic; 1 once the guard caught a fault in its code).

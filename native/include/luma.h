@@ -433,7 +433,8 @@ typedef struct LumaModInfo {
     uint32_t import_count;
     /* After every slot is filled. Non-zero: the mod could not start and is left off. May be null. */
     int32_t (*start)(const LumaCore* core, const LumaMod* mod);
-    /* When the mod is taken out, after its hooks are: other threads may still be inside its code (a hook, an override
+    /* When the mod is taken out (a reload, the player turning it off, or the game ending: its own quit or restart, or its
+       window closed, N-2020), after its hooks are: other threads may still be inside its code (a hook, an override
        of its class, a library's call_mod of a function it gave) until the game's grace ends, so it frees nothing they
        read (memory from `alloc`, its globals and its library go after the grace). From stop and
        finish (and after a start that refused), hook, define_class, alias_class, set_number, set_table and make_gravity

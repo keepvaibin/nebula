@@ -75,6 +75,13 @@ typedef int32_t (*LumaTakeOutRequest)(const char* mod_id);
 typedef void (*LumaTakenOut)(const char* mod_id);
 typedef void (*LumaSetTakenOut)(LumaTakenOut taken_out);
 
+/* luma_quit_request: the game is ending (N-2020): every running mod is taken out as luma_take_out_request takes a mod
+   out (its hooks, then its stop, which may write what it keeps in memory), the last started first; the function given
+   to luma_set_taken_out is not told. On the game thread it runs at once; from any other thread it is asked, and the
+   game thread runs it at the start of its next frame. 1: done (a call after it is done does nothing); 0: asked, not
+   done yet: call again to see. A host waits a bounded time, since the game thread may not make another frame. */
+typedef int32_t (*LumaQuitRequest)(void);
+
 /* luma_mod_gone: 1 when no load of `mod_id` is left in the game (none running, begun or waiting for its grace: its
    destructors ran, its memory and library are gone), so it may be loaded again (reload.md 4); 0 while one is. Game
    thread. */

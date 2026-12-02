@@ -1,0 +1,45 @@
+{
+  "harness": 1,
+  "name": "1134-quit-stops",
+  "about": "When the game ends every running mod is taken out as a take-out does, the last started first, and its stop runs (N-2020): lt-uses goes before lt-lib, which is told, and lt-quit's stop says it ran. Before, no stop ran at the game's end",
+  "proves": [
+    "kernel.mods.quit"
+  ],
+  "mods": [
+    "../../loader/mods/lt-lib",
+    "../../loader/mods/lt-uses",
+    "../../loader/mods/lt-quit"
+  ],
+  "steps": [
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.lt-quit.started",
+      "is": 1
+    },
+    {
+      "log": "\\[mod lt-quit\\] stopped: the game is ending",
+      "times": 1
+    },
+    {
+      "log": "\\[mod lt-uses\\] stopped: the game is ending",
+      "times": 1
+    },
+    {
+      "log": "\\[mod lt-lib\\] stopped: the game is ending",
+      "times": 1
+    },
+    {
+      "log": "\\[mod lt-lib\\] told: a mod that used it is gone",
+      "times": 1
+    },
+    {
+      "log": "\\[mod lt-quit\\] stop ran at the game's end",
+      "times": 1
+    }
+  ]
+}

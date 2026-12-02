@@ -15,6 +15,7 @@
     "stage.args": "A stage table row of jmp/ (whole, merge/ or a patch by key) gives its object's arguments by name (\"args\": {\"ShotInterval\": 120}): the names are the fields each MR::getPlacementArg call of the object's class and bases fills, from the game's luma-placement.json; they become Obj_arg0-7 (-1 where not given, true 1, false and null -1); an unknown object, an unknown name or an argument given twice is refused by name",
     "harness.self": "A check of the harness itself, or a fixture: proves nothing about LumaCore",
     "kernel.bind": "A mod's library is bound by name before its first line runs: every import or none, a missing name refused with a message naming it",
+    "kernel.mods.quit": "When the game ends (its own quit or restart, the window closed) every running mod is taken out as a take-out does, the last started first: its hooks go and its stop runs, so it can write what it keeps in memory",
     "kernel.mods.many": "As many mods with code may be on at once as memory holds: 600 start, each with its hooks, event watch, drawing, textures and font",
     "kernel.call": "A mod calls any function of the game by name and signature",
     "kernel.field": "A mod reads and writes any field of the game's types by Class.field and type",

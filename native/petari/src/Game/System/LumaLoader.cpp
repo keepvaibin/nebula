@@ -253,6 +253,11 @@ namespace luma {
         u32 sTakeOutRoom = 0;
         // The host, told each mod's id as it is taken out (luma_set_taken_out); null: nobody.
         LumaTakenOut sTakenOut = nullptr;
+        // The game's end (N-2020): asked from any thread (sQuitAsked, release), run on the game thread (sQuitDone,
+        // release, once). sQuitting while quitMods takes the mods out: unloadMod writes each one's fact.
+        u32 sQuitAsked = 0;
+        u32 sQuitDone = 0;
+        bool sQuitting = false;
 
         // What a mod's stop kept for its next load this session (keep and kept, reload.md 4): one entry a mod id, the
         // bytes copied. An entry goes when its bytes are read (after the start that read them) or kept as nothing.
@@ -2250,12 +2255,53 @@ namespace luma {
                 pMod->stopped = luma::guard::run(pMod, LUMA_GUARD_STOP, "stop", reinterpret_cast<const void*>(pInfo->stop), 0, 0, 0, 0, nullptr);
                 pMod->inStop = false;
             }
+            if (sQuitting) {
+                char key[cIdBytes + 16];
+                nebula_snprintf(key, sizeof(key), "quit.%s", pMod->name);
+                luma::modlog::fact(key, pMod->stopped ? "{\"stopped\": true}" : "{\"stopped\": false}");
+            }
             tellDependentGone(pMod);
             luma::services::modGone(pMod);
             endMod(pMod);
             frame();
             return;
         }
+    }
+
+    void quitMods() {
+        if (!onGameThread()) {
+            NEBULA_PANIC("LumaCore: the mods were stopped for the game's end off the game thread");
+        }
+        if (__atomic_load_n(&sQuitDone, __ATOMIC_ACQUIRE) != 0u) {
+            return;
+        }
+        sQuitting = true;
+        // The last started first: a mod starts after every mod it uses, so each goes before what it uses (unloadMod
+        // stops the game when one goes before a mod that uses it).
+        while (sModCount != 0) {
+            u32 last = 0;
+            for (u32 i = 1; i < sModCount; i++) {
+                if (sMods.at(i)->startedAt > sMods.at(last)->startedAt) {
+                    last = i;
+                }
+            }
+            nebula_log("[mod %s] stopped: the game is ending\n", sMods.at(last)->name);
+            unloadMod(sMods.at(last)->info);
+        }
+        sQuitting = false;
+        __atomic_store_n(&sQuitDone, 1u, __ATOMIC_RELEASE);
+    }
+
+    bool requestQuit() {
+        if (onGameThread()) {
+            quitMods();
+            return true;
+        }
+        if (__atomic_load_n(&sQuitDone, __ATOMIC_ACQUIRE) != 0u) {
+            return true;
+        }
+        __atomic_store_n(&sQuitAsked, 1u, __ATOMIC_RELEASE);
+        return false;
     }
 
     bool requestTakeOut(const char* pId) {
@@ -2315,6 +2361,10 @@ namespace luma {
     }
 
     void takeOutRequested() {
+        if (__atomic_load_n(&sQuitAsked, __ATOMIC_ACQUIRE) != 0u) {
+            quitMods();
+            return;
+        }
         if (__atomic_load_n(&sTakeCount, __ATOMIC_ACQUIRE) == 0u) {
             return;
         }
@@ -2450,6 +2500,10 @@ NEBULA_GAME_API void luma_set_service_finder(LumaServiceFinder finder) {
 
 NEBULA_GAME_API int32_t luma_take_out_request(const char* mod_id) {
     return luma::requestTakeOut(mod_id) ? 1 : 0;
+}
+
+NEBULA_GAME_API int32_t luma_quit_request(void) {
+    return luma::requestQuit() ? 1 : 0;
 }
 
 NEBULA_GAME_API void luma_set_taken_out(LumaTakenOut taken_out) {

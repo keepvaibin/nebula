@@ -5,6 +5,7 @@
 
 #include <nebula_mod_api.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -202,6 +203,11 @@ std::size_t start_plugins(const std::vector<PluginFile>& plugins, const ModRows&
 // mods that use it, then it, at the next frame's start; each one's Mods page then reads on and not running, "Taken out
 // while the game runs". False: not queued (no game module with the call, or it refused the id; said in the log).
 bool take_out(std::string_view mod_id);
+// The game is ending (N-2020): the game module takes every running LumaCore mod out (its stop may write what it keeps
+// in memory), the last started first, and the Mods page is not told. On the game thread at once; from another thread
+// the game thread does it at its next frame's start, waited for at most `wait` (it may make no other frame). True: done,
+// or no mod code was loaded; false: not done in `wait`, or the game module has no luma_quit_request (said in the log).
+bool quit_mods(std::chrono::milliseconds wait);
 
 // Dev mode (docs/modding/how-tos/reloading-a-mod-while-playing.md 4; the dev mods, mods.h dev_mods). Where requests and results are: <mods>/.reload (the scan passes folders whose name starts with a dot).
 [[nodiscard]] std::filesystem::path reload_folder();
