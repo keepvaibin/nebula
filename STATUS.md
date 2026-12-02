@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-12-02 11:21. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-02 15:24. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 148 of 173 (86%).
+Steps landed: 152 of 173 (88%).
 
 In work now: Nothing started.
 
@@ -27,7 +27,7 @@ In work now: Nothing started.
 | G3 | 5 | 7 |
 | G4 | 5 | 5 |
 | G5 | 3 | 5 |
-| R7 | 2 | 8 |
+| R7 | 6 | 8 |
 | R8 | 0 | 6 |
 | R9 | 2 | 2 |
 | R10 | 4 | 4 |
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (424)
+## Decisions (434)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -490,8 +490,18 @@ No tool was mended.
 - 2026-12-02 G5.4: P-191, P-243, P-253: with the switch on the ocean bowl moves every step (not drawn when the camera is in other water or the player is far, as before), view groups keep no hold, always-on effects keep the level's far distance, and Kuribo, PackunPetit, Poihana, TakoHei, Metbo (non-active), Karikari, KoteBug and the Begomans (no-calc wait) never sleep by the player's distance; with it off each is as before (because the card's items, each read whole; a Begoman's far wait is its no-calc wait, the same sleep)
 - 2026-12-02 G5.4: P-191: with the switch on the lens flare's step follows no screen: a light is seen when one of its samples is inside the reference volume, and the flare's place is kept from the screen's centre in screen lines at the camera's own field of view; the picture's place and the flare's strength are made from the picture (LensFlareModel::calcAndSetBaseMtx, controlFlare), and the picture's sight pass still hides a light its own picture does not hold (because the six-shape test found the flare's three actors placed in the window's screen units in the step (EggStarGalaxy 1 differed from step 0 at every shape but 16:9); the card names no flare item, and the four-screen hash needs it)
 - 2026-12-02 G5.4: the four-screen proof is tools/verify/replays_shapes.py: tour stops played with the switch on in windows of 16:9, 4:3, 21:9, 48:9, the tablet's 2800x1752 and a 9:20 phone, the step hash of every step from 0 to 600 compared with the 16:9 play's; four stops by default (ReverseKingdomGalaxy 1 refuses a window-sized wall ball from step 0), any with --stops (because the card names one test of six shapes; small windows of each shape keep the run short (the shape, not the size, is what the rules read since P-340))
+- 2026-12-02 R7.3: The multisampled colour's store, the resolve's store and opening a pass at its first draw (P-053) go to R7.6 (because they are the resolves' work; every Vulkan pass reopened today draws at once)
+- 2026-12-02 R7.3: No transient or memoryless attachments (because the scene's targets live across its passes: a pass after a break loads what the one before stored)
+- 2026-12-02 R7.3: Vulkan keeps render pass objects, one per load and store, made at first use; no dynamic rendering (because one path on every device; the pipelines stay compatible with every pass of a set)
+- 2026-12-02 R7.3: The HUD's depth clear is dropped (because nothing reads it: every list begins with the frame's clear of colour and depth)
+- 2026-12-02 R7.3: The stencil clear is a clear (NEBULA_CLEAR_STENCIL): the pass opens with it where it is closed, a clear in an open pass (because P-239's modern form; the game's full-screen quad was a console clear)
+- 2026-12-02 R7.4: Barriers come from each image's tracked use, not from records the planner writes (because each backend already knows an image's last use (Vulkan's layout, Direct3D 12's states); the planner orders the passes)
+- 2026-12-02 R7.5: A chunk whose pass differs from the held scene pass keeps the old split (because the held pass's attachments are fixed; such a chunk is rare and draws into another target)
+- 2026-12-02 R7.6: The after-scene passes are not merged into one instance here, and the phone's bloom setting waits (because both are judged by a tablet measure (P-319), which this lane does not run)
+- 2026-12-02 R7.6: P-027 stays open after its one-draw start lands (because the HDR path runs only with Windows HDR on, which no test run here switches; it is proven on an HDR display)
+- 2026-12-02 R7.6: The multisampled colour's store and opening a pass at its first draw (P-053) stay owed (because they change every MSAA pass and are proven by a tiled-GPU measure, not by pictures)
 
-## Checks changed during the run (265)
+## Checks changed during the run (268)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -758,6 +768,9 @@ No tool was mended.
 - 2026-12-01 R9.1 tests/pictures/approved.tsv: 54 approved pictures written again on Direct3D 12: the engine tests boot, device-lost, home-menu, lens-flare-hidden, luigi-stages, menu-key-icons, pictures-in-a-row, talk-balloon-edge, window-4k, window-resize, window-small, window-tall and window-wide, and the after and arrive pictures of the tour stops 010, 022, 027, 042, 048, 054, 058 (arrive), 066, 068, 085, 095 and 100 (allowed by card R9.1 in docs/plan/native/04-NATIVE-LANE-R.md (texture forms: the tours' stops equal or a difference looked at and approved))
 - 2026-12-01 R9.1 tests/pictures/approved.tsv: 62 approved pictures written again on Vulkan and Direct3D 11: the engine tests boot, device-lost, home-menu, lens-flare-hidden, luigi-stages, menu-key-icons, pictures-in-a-row, talk-balloon-edge, window-4k, window-resize, window-small, window-tall and window-wide on both (allowed by card R9.1 in docs/plan/native/04-NATIVE-LANE-R.md (texture forms: the tours' stops equal or a difference looked at and approved))
 - 2026-12-01 R5.8 tests/pictures/approved.tsv: 46 approved pictures written again on Vulkan and Direct3D 11: the after and arrive pictures of the tour stops 010, 022, 027, 042, 048, 054, 058 (arrive), 066, 068, 085, 095 and 100 (after) on both (allowed by cards R4.4 and R5.8 in docs/plan/native/04-NATIVE-LANE-R.md (the tours' stops equal or a difference looked at and approved))
+- 2026-12-02 N-1045 .github/workflows/check.yml: 27 lines of the Android job rewritten (40 added): it runs on ubuntu-24.04, not windows-2022; its NDK, LLVM, shader-tool, app and FSR 3 steps written for Linux (bash in place of PowerShell, the Linux LLVM, the shader tools built from platform/sdl), the ffx-shaders job's Vulkan shaders taken in; no job or step taken out (allowed by file 04 step 6 (the push workflow under 20 minutes); the owner's yes of 12-02)
+- 2026-12-02 N-4002 tools/lumacore/functions_fixture_test.py: fnVaList's expected row written again: its format is now marked `in` (it expected no mark); four refused cases and the fields' nullable check added (allowed by row N-4002 in docs/plan/ledger.tsv (batch D-Neb1, the mod kernel's port))
+- 2026-12-02 N-2050 tools/lumacore/needs_fixture_test.py: the docstring's list ends with a fifth step (the sets a handler proves, --guarantees) and says all five hold (before: four); no case changed or removed (allowed by rows N-2023, N-2024, N-2050 and N-2051 in docs/plan/ledger.tsv (batch D-Neb1, the mod kernel's port))
 
 ## Tool faults
 
