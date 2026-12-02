@@ -215,7 +215,12 @@ s32 StageDataHolder::getStartPosNum() const {
 }
 
 s32 StageDataHolder::getCurrentStartZoneId() const {
-    return findPlacedStageDataHolder(makeCurrentMarioTableIter())->mZoneID;
+    const StageDataHolder* pHolder = findPlacedStageDataHolder(makeCurrentMarioTableIter());
+    // The start's row is in a placed zone (P-259: a row of no holder was read through null).
+    if (pHolder == nullptr) {
+        NEBULA_PANIC("the start position's row is in no placed zone");
+    }
+    return pHolder->mZoneID;
 }
 
 s32 StageDataHolder::getCurrentStartCameraId() const {
@@ -415,6 +420,10 @@ void StageDataHolder::initPlacementMario() {
     const char* objName = "";
     MR::getObjectName(&objName, iter);
     CreationFuncPtr funcPtr = NameObjFactory::getCreator(objName);
+    // The start object is made by its name's creator (P-259: an unknown name, or one a mod made into nothing, had none).
+    if (funcPtr == nullptr) {
+        NEBULA_PANIC("the start object %s has no creator (an unknown name, or one a mod removed)", objName);
+    }
 
     NameObj* obj = funcPtr("マリオアクター");
     obj->init(iter);
@@ -423,6 +432,10 @@ void StageDataHolder::initPlacementMario() {
 
 TableIter StageDataHolder::makeMarioTableIter(const PlacementId& rInfo) const {
     const StageDataHolder* pHolder = getStageDataHolderFromZoneId(rInfo.mZoneID);
+    // The start's zone is placed in the stage (P-259: read through null when it was not).
+    if (pHolder == nullptr) {
+        NEBULA_PANIC("start %d is in zone %d, which the stage does not place", static_cast< int >(rInfo.mId), static_cast< int >(rInfo.mZoneID));
+    }
 
     for (const Table* pTable = pHolder->mStartObjs.begin(); pTable != pHolder->mStartObjs.end(); pTable++) {
         TableIter iter = pTable->findElement< s32 >("MarioNo", rInfo.mId, 0);

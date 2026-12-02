@@ -106,6 +106,10 @@ inline s32 DemoTimeKeeper::getPart(const char* pPartName) const {
 
 void DemoTimeKeeper::setCurrentPart(const char* pPartName) {
     mPartIndex = getPart(pPartName);
+    // A part the sheet does not have (P-259: the current part pointed one entry before the table).
+    if (mPartIndex < 0) {
+        NEBULA_PANIC("a cutscene's part %s is not in its time sheet", pPartName != nullptr ? pPartName : "(none)");
+    }
     mCurrentPart = &mMainPartInfos[mPartIndex];
     if (mPartIndex >= 0) {
         NebulaMods::fire(NEBULA_MOD_EVENT_CUTSCENE_PART, mPartIndex, nullptr, mCurrentPart->mPartName);

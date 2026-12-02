@@ -12,7 +12,12 @@
 
 namespace {
     MercatorTransformCube* getMercatorCube() {
-        return static_cast< MercatorTransformCube* >(MR::getAreaObjManager("MercatorCube")->getAreaObj(0));
+        // An object placed on a Mercator rail needs the stage's cube (P-266: taken with no check).
+        AreaObjMgr* pMgr = MR::getAreaObjManager("MercatorCube");
+        if (pMgr == nullptr || pMgr->getNumAreaObj() == 0) {
+            NEBULA_PANIC("an object is placed on a Mercator rail, and the stage has no MercatorCube");
+        }
+        return static_cast< MercatorTransformCube* >(pMgr->getAreaObj(0));
     }
 
     void calcRailPosForMercator(Vec3f* pPos, const LiveActor* pActor, f32 coord) {
@@ -232,15 +237,24 @@ namespace MR {
         Vec3f previous;
         ::calcRailPosForMercator(&previous, pActor, 0.0f);
         pInfo->setPosition(0, previous);
+        const bool isOpen = !isLoopRail(pActor);
         for (s32 i = 1; i < count; i++) {
             bool bracketed = false;
             u32 iteration = 0;
+            // Every pass counts (P-266): the bisection's maxIterations, and at most 64 passes to bracket the target.
+            u32 passes = 0;
             while (iteration < maxIterations) {
                 Vec3f pos;
                 ::calcRailPosForMercator(&pos, pActor, coord);
                 f32 segment = previous.distance(pos);
                 f32 remaining = targetDistance - (distance + segment);
-                if (MR::abs(remaining) < tolerance || iteration == maxIterations) {
+                passes++;
+                // An open rail clamps its coordinate: short of the target at the end, the point is the end (P-266: the
+                // walk, shorter than the 100-unit sampling measured, looped without end). The bisection's last pass
+                // places its point too (it was left unset).
+                const bool atEnd = isOpen && remaining > 0.0f && coord >= railLength;
+                const bool lastPass = (bracketed && iteration + 1 >= maxIterations) || passes >= maxIterations + 64;
+                if (MR::abs(remaining) < tolerance || atEnd || lastPass) {
                     pInfo->setPosition(i, pos);
                     previous = pos;
                     lower = coord;

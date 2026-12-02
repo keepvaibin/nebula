@@ -187,6 +187,9 @@ void XanimeCore::doFreeze() {
 
 void XanimeCore::setBck(u32 index, Clip* pAnm) {
     settleWaiting();
+    if (index >= mTrackCount) {
+        return;  // past the core's tracks (P-267)
+    }
     // A clip with more joints than the model is made for another skeleton: it does not play, the model keeps its pose
     // and the log names the mismatch. One with fewer plays on the joints it has: a model that replaces a game model
     // keeps the game's joints first and its extra joints after (models.md section 4), which keep their rest places
@@ -202,6 +205,9 @@ void XanimeCore::setBck(u32 index, Clip* pAnm) {
 
 void XanimeCore::setWeight(u8 idx, f32 weight) {
     settleWaiting();
+    if (idx >= mTrackCount) {
+        return;  // past the core's tracks (P-267)
+    }
     mTrackList[idx].mWeight = weight;
 }
 

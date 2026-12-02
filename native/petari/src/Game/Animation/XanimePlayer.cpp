@@ -119,7 +119,8 @@ void XanimePlayer::changeTrackAnimation(u8 track, const char* pName) {
 
 void XanimePlayer::changeTrackAnimation(u8 track, u32 index) {
     mCore->settleWaiting();
-    if (track > mCurrentAnimation->mBckTableVariant) {
+    // Tracks 0 to the current group's count less one, within the core's (P-267: a track equal to the count was taken).
+    if (mCurrentAnimation == nullptr || track >= mCurrentAnimation->mBckTableVariant || track >= mCore->mTrackCount) {
         return;
     }
 

@@ -106,7 +106,9 @@ public:
     bool tryStartMovieAndWaitEnd(u32 movie);
     const StorySequenceExecutorType::DemoSequenceInfo* getCurrentDemoInfo() const;
     bool tryNextDemoInfo();
-    const StorySequenceExecutorType::DemoSequenceInfo* addDynamicDemoSequenceInfo(u16, u16, const char*);
+    // A sequence made while moving (a butler's report): `count` steps, the last its end step, copied into one array.
+    const StorySequenceExecutorType::DemoSequenceInfo* addDynamicDemoSequence(const StorySequenceExecutorType::DemoSequenceInfo* pSteps,
+                                                                              u32 count);
     void setBeforeStageScenario(const GalaxyMoveArgument&, bool);
     s32 calcAproposScenarioNoOnAstroGalaxy() const;
     s32 calcAproposScenarioNoOnAstroDome() const;
@@ -117,7 +119,8 @@ public:
     const char* mStageName;  // MR::internName
     s32 mScenarioNo;
     MR::InlineVector< const StorySequenceExecutorType::DemoSequenceInfo*, 8 > mDemoSequences;
-    // The steps made while moving (a butler's report): each made by new, so its address holds while mDemoSequences points at it.
+    // The sequences made while moving (a butler's report): each an array by new[], so its address holds while mDemoSequences
+    // points at it.
     MR::InlineVector< StorySequenceExecutorType::DemoSequenceInfo*, 8 > mDynamicDemoInfos;
     bool mIsSaveStarted;
 };

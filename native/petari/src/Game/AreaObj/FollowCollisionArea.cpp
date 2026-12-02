@@ -218,6 +218,19 @@ bool FollowCollisionArea::hitCheck(const Vec3f& rPos, f32 radius, Vec3f* pPoint,
             }
         }
 
+        // The top and bottom faces push out as the sides do (P-266: the point and normal were left as the stack held them).
+        if (outside[1]) {
+            if (y >= 0.0f) {
+                pNormal->set(axisY);
+                localPoint.set(x, sizeY, z);
+                surface = 2;
+            } else {
+                pNormal->set(-axisY);
+                localPoint.set(x, -sizeY, z);
+                surface = 3;
+            }
+        }
+
         if (outside[2]) {
             if (z >= 0.0f) {
                 pNormal->set(axisZ);

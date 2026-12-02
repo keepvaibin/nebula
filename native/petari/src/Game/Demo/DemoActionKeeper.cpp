@@ -94,9 +94,16 @@ void DemoActionInfo::executeActionFirst() const {
     LiveActor* actor;
     for (s32 i = 0; i < mCastCount; i++) {
         actor = mCastList[i];
+        // Each cast of a function or nerve action has its own (P-259: one with none was called through null).
         if (mActionType == 2) {
+            if (mFunctors[i] == nullptr) {
+                NEBULA_PANIC("a cutscene's function action: its cast %s has no function", actor->mName);
+            }
             mFunctors[i]->operator()();
         } else if (mActionType == 3) {
+            if (mNerves[i] == nullptr) {
+                NEBULA_PANIC("a cutscene's nerve action: its cast %s has no nerve", actor->mName);
+            }
             actor->setNerve(mNerves[i]);
         } else if (mActionType == 0) {
             actor->appear();

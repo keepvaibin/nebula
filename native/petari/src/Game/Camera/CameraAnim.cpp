@@ -54,9 +54,17 @@ f32 CameraAnim::getTrack(u32 trackId, f32 key) const {
         return values[track.mCount - 1];
     }
 
-    // A key's slope out is its last word; the next key's slope in is its third.
+    // A key's slope out is its last word; the next key's slope in is its third. Before the first key and from the last on,
+    // the track holds that key's value, as the linear path does (P-257: a span read the key after it, past the track).
     const u32 stride = track.mStride;
-    const f32* pKey = values + searchKey(values, key, track.mCount, stride) * stride;
+    const u32 index = searchKey(values, key, track.mCount, stride);
+    if (index == ~0u) {
+        return values[1];
+    }
+    if (index >= track.mCount - 1) {
+        return values[(track.mCount - 1) * stride + 1];
+    }
+    const f32* pKey = values + index * stride;
     return hermiteInterpolation(key, pKey[0], pKey[1], pKey[stride - 1] / cKeySlopeUnit, pKey[stride], pKey[stride + 1], pKey[stride + 2] / cKeySlopeUnit);
 }
 

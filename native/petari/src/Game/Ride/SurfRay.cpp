@@ -933,7 +933,8 @@ bool SurfRay::tryInWater() {
 }
 
 bool SurfRay::tryJumpOrFall() {
-    if (MR::isSpin(PLAYER_1) && (MR::isBinded(this) || mWaterInfo.isInWater() || mAirTime < 15)) {
+    // A rider's spin jumps the ray; with none (a rush cancel took it), the player's spin is not the ray's (P-264).
+    if (mRider != nullptr && MR::isSpin(PLAYER_1) && (MR::isBinded(this) || mWaterInfo.isInWater() || mAirTime < 15)) {
         // Jumps off the surface at 15, plus 5 per 40 of speed when level, none at a 70 degree roll.
         f32 jumpSpeed = (mSurfSpeed / 40.0f) * (((70.0f - MR::abs(mRotation.z)) * 5.0f) / 70.0f) + 15.0f;
         Vec3f jumpVel(mGroundNormal);

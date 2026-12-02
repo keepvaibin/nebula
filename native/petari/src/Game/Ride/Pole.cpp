@@ -736,8 +736,11 @@ void Pole::updateTopPos(f32 top) {
     mTopPos.set(mUp);
     mTopPos.scale(topCoord);
     mTopPos.add(mBasePos);
-    MR::setMtxAxisXYZ(mTopMtx, mSide, mUp, mFront);
-    MR::setMtxTrans(mTopMtx, mTopPos);
+    // Only Pole and PoleSquare have the joint; a TreeCube or a pole with no model a demo makes appear has none (P-264).
+    if (mTopMtx != nullptr) {
+        MR::setMtxAxisXYZ(mTopMtx, mSide, mUp, mFront);
+        MR::setMtxTrans(mTopMtx, mTopPos);
+    }
 }
 
 f32 Pole::getPoleMoveStickX() const {
