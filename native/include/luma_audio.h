@@ -3,8 +3,10 @@
    sound effects (3.7's NSFX: `layers/<l>/assets/<path>.sound.json`, cooked at the game's start) and pushes sound it
    makes itself (a synthesiser, a decoded movie, a voice chat) as a stream. Both go into the game's own mixer, after
    the game's voices, on four buses that follow the game's volume settings: effects and ui (Sound effects), voice
-   (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's,
-   never blocks, and what waits is an event at a frame's start (services-registry 6). No mod code ever runs on the
+   (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's
+   and never waits for the drive or a device: what waits is an event at a frame's start (services-registry 6). A call
+   may wait for the audio thread's mix of one block, which holds the service's lock while it mixes every mod's
+   voices, streams and taps (a block is a few milliseconds of sound; mixing it takes far less). No mod code ever runs on the
    audio thread: a stream is a ring the mod fills, never a callback. A mod that stops is silent the same audio frame.
    A voice can be heard from a place in the world (play_at); the game's own sounds start by name (game_play); the
    game's music can be replaced (music); the mix can be listened to (tap_open). Capture is luma_capture.h. */
@@ -140,7 +142,7 @@ typedef struct LumaAudioService {
     /* Replaces the game's music: the cooked sound `name` (as play's) plays on the music bus, looped by its loop
        points (or whole), fading in over `fade_ms` (0: 10 ms) while the game's own music fades out as long. With no
        cooked sound of that name, the mod's cooked stream of it (sound.md 8: up to 20 minutes, read from the store
-       as it plays, its first two channels heard) plays instead, looped as it was cooked; one cooked with "loop":
+       as it plays, its next seconds asked of the drive ahead of the mix, its first two channels heard) plays instead, looped as it was cooked; one cooked with "loop":
        false plays once and the game's music comes back after it. One music
        for every mod: a later call, this mod's or another's, takes over (the one before fades out as long). Its end is
        the mod's music_restore or its stop. Answers as play does (a name no file has: the placeholder chime, once,

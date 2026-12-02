@@ -30,6 +30,12 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#else
+#include <sys/mman.h>
+#endif
+
 namespace galaxy::luma_audio {
 namespace {
 
@@ -112,6 +118,8 @@ struct Item {
     std::uint32_t loop_start = 0;
     std::uint32_t loop_end = 0;  // not played
     double place = 0.0;          // in the sound's frames
+    std::uint32_t warm_from = 0u;   // the audio thread's: a music stream's frames asked of the drive, [from, until)
+    std::uint32_t warm_until = 0u;
     std::uint32_t planar_frames = 0u;   // a stream's: its channels one after another, each this many frames; 0:
                                         // interleaved (a cooked sound)
     float sound_volume = 1.0f;  // the sound's own (voice_set's volume is times this)
@@ -2034,6 +2042,64 @@ std::span<const LumaServiceProvider* const> providers(void (*)(const char*)) noe
     return kProviders;
 }
 
+// A cooked music stream is up to 20 minutes in the store's mapping, read as it plays (M-081): the mix asks the system
+// for the next kWarmAhead seconds of each channel whenever fewer than kWarmNear are asked for, after it lets go of
+// g_lock, so the pages it reads are in memory and neither the audio thread nor a call waiting on g_lock waits for the
+// drive. (The store asked for the whole stream when it was found, which the system may let go of under memory need.)
+constexpr std::uint32_t kWarmNearSeconds = 2u;
+constexpr std::uint32_t kWarmAheadSeconds = 6u;
+struct Warm {
+    const std::uint8_t* samples = nullptr;
+    std::uint32_t planar_frames = 0u;
+    std::uint32_t channels = 0u;
+    std::uint32_t from = 0u;
+    std::uint32_t until = 0u;
+};
+
+// With g_lock, the audio thread: the stream's frames to ask for now, or none (until == from).
+Warm warm_of(Item* item) noexcept {
+    Warm warm;
+    if (!item->music || item->stream || item->planar_frames == 0u || item->samples == nullptr || item->rate == 0u) {
+        return warm;
+    }
+    const auto place = static_cast<std::uint32_t>(std::min<double>(item->place, item->frames));
+    if (place < item->warm_from || place > item->warm_until) {
+        item->warm_from = place;  // looped back, or new
+        item->warm_until = place;
+    }
+    if (item->warm_until >= item->frames ||
+        item->warm_until - place >= std::min(kWarmNearSeconds * item->rate, item->frames - place)) {
+        return warm;
+    }
+    warm.samples = item->samples;
+    warm.planar_frames = item->planar_frames;
+    warm.channels = item->channels;
+    warm.from = item->warm_until;
+    warm.until = static_cast<std::uint32_t>(std::min<std::uint64_t>(item->frames,
+                                                                     std::uint64_t{place} + kWarmAheadSeconds * item->rate));
+    item->warm_until = warm.until;
+    if (item->looping && warm.until >= item->loop_end && item->loop_end > item->loop_start) {
+        item->warm_from = item->loop_start;  // the loop's start next: asked for as it comes round
+    }
+    return warm;
+}
+
+// Any thread, no lock: the system asked to read the pages in (it does not wait for them).
+void warm_pages(const Warm& warm) noexcept {
+    for (std::uint32_t channel = 0; channel < warm.channels && warm.until > warm.from; ++channel) {
+        const std::uint8_t* const data =
+            warm.samples + (static_cast<std::size_t>(channel) * warm.planar_frames + warm.from) * 2u;
+        const std::size_t size = static_cast<std::size_t>(warm.until - warm.from) * 2u;
+#if defined(_WIN32)
+        WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
+        PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+#else
+        const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
+        (void)madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+#endif
+    }
+}
+
 bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float player[4]) noexcept {
     if (stereo == nullptr || frames == 0u || rate == 0u) {
         return false;
@@ -2052,7 +2118,8 @@ bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float play
     }
     bool any = false;
     bool music = false;
-    const std::lock_guard<std::mutex> lock(g_lock);
+    Warm warm;
+    std::unique_lock<std::mutex> lock(g_lock);
     for (Item* item : g_items) {
         if (item->owner == nullptr || item->silent) {
             continue;
@@ -2061,6 +2128,9 @@ bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float play
         any |= item->stream ? mix_stream(item, stereo, frames, rate, target)
                             : mix_voice(item, stereo, frames, rate, target);
         music |= item->music && !item->closed;
+        if (item->music && !item->closed && warm.until == warm.from) {
+            warm = warm_of(item);  // one music at a time
+        }
     }
     // A music whose mod is gone or that ended: the game's own back (its restore set the target already).
     if (!music && g_music_target.load(std::memory_order_relaxed) == 0.0f) {
@@ -2072,6 +2142,9 @@ bool mix(float* stereo, std::size_t frames, std::uint32_t rate, const float play
             feed_tap(item, stereo, frames, rate);
         }
     }
+    lock.unlock();
+    // The store's mapping lives while the store is open (the whole session): the pages stay valid after the lock.
+    warm_pages(warm);
     return any;
 }
 
