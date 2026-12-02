@@ -391,7 +391,7 @@ wstring Slashes(wstring path) {
 }
 
 // \\?\ form for every Win32 call that may pass MAX_PATH (named streams lengthen save paths).
-static wstring NativePath(const wstring& path) {
+wstring NativePath(const wstring& path) {
     if (StartsWith(path, L"\\\\?\\")) return path;
     wstring full = FullPath(path);
     return StartsWith(full, L"\\\\") ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
@@ -464,31 +464,39 @@ void DeleteFileQuietly(const wstring& path) {
     try { DeleteFileOrThrow(path); } catch (const Error&) {}
 }
 
+// A search's handle, closed however the search ends (a failure deeper in the tree throws past it).
+struct FindHandle {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    explicit FindHandle(HANDLE handle) : h(handle) {}
+    ~FindHandle() { if (h != INVALID_HANDLE_VALUE) FindClose(h); }
+    FindHandle(const FindHandle&) = delete;
+    FindHandle& operator=(const FindHandle&) = delete;
+};
+
 static void DeleteTreeOnce(const wstring& path) {
     wstring native = TrimEnd(NativePath(path), L"\\");
     WIN32_FIND_DATAW data;
-    HANDLE find = FindFirstFileW((native + L"\\*").c_str(), &data);
-    if (find != INVALID_HANDLE_VALUE) {
-        do {
-            wstring name = data.cFileName;
-            if (name == L"." || name == L"..") continue;
-            wstring child = native + L"\\" + name;
-            if (data.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
-                SetFileAttributesW(child.c_str(), data.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
-            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-                    if (!RemoveDirectoryW(child.c_str())) FailWin32(GetLastError(), L"Could not delete " + child.substr(4));
-                } else {
-                    DeleteTreeOnce(child);
+    {
+        FindHandle find(FindFirstFileW((native + L"\\*").c_str(), &data));
+        if (find.h != INVALID_HANDLE_VALUE) {
+            do {
+                wstring name = data.cFileName;
+                if (name == L"." || name == L"..") continue;
+                wstring child = native + L"\\" + name;
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+                    SetFileAttributesW(child.c_str(), data.dwFileAttributes & ~FILE_ATTRIBUTE_READONLY);
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                        if (!RemoveDirectoryW(child.c_str())) FailWin32(GetLastError(), L"Could not delete " + child.substr(4));
+                    } else {
+                        DeleteTreeOnce(child);
+                    }
+                } else if (!DeleteFileW(child.c_str())) {
+                    FailWin32(GetLastError(), L"Could not delete " + child.substr(4));
                 }
-            } else if (!DeleteFileW(child.c_str())) {
-                DWORD error = GetLastError();
-                FindClose(find);
-                FailWin32(error, L"Could not delete " + child.substr(4));
-            }
-        } while (FindNextFileW(find, &data));
-        FindClose(find);
-    }
+            } while (FindNextFileW(find.h, &data));
+        }
+    }  // the search closed before the folder itself goes
     DWORD a = GetFileAttributesW(native.c_str());
     if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY)) SetFileAttributesW(native.c_str(), a & ~FILE_ATTRIBUTE_READONLY);
     if (!RemoveDirectoryW(native.c_str())) {
@@ -739,10 +747,26 @@ Bytes ReadHandle(HANDLE handle, const wstring& what) {
 }
 }  // namespace
 
+// Whether the drive holding `path` keeps named streams (NTFS and ReFS do; exFAT and FAT do not).
+static bool KeepsNamedStreams(const wstring& path) {
+    wchar_t volume[MAX_PATH] = {};
+    DWORD flags = 0;
+    if (!GetVolumePathNameW(path.c_str(), volume, MAX_PATH) ||
+        !GetVolumeInformationW(volume, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0))
+        return true;  // unknown: tried, and a failure says why
+    return (flags & FILE_NAMED_STREAMS) != 0;
+}
+
+// A file's or folder's named streams beside it at `target`. The game writes none (its saves are plain files): a stream
+// there is the system's (a download's zone mark). A target drive without streams (exFAT) takes the file without them;
+// a source drive without them has none (P-120).
 void CopyNamedStreams(const wstring& source, const wstring& target) {
+    if (!KeepsNamedStreams(target)) return;
     StreamFind find(source);
     if (find.h == INVALID_HANDLE_VALUE) {
-        if (find.error == ERROR_HANDLE_EOF) return;
+        if (find.error == ERROR_HANDLE_EOF || find.error == ERROR_INVALID_FUNCTION || find.error == ERROR_NOT_SUPPORTED ||
+            find.error == ERROR_INVALID_PARAMETER)
+            return;
         FailWin32(find.error, source);
     }
     do {
@@ -874,11 +898,11 @@ wstring Sha256::FinishHex() {
     return HexLower(digest.data(), digest.size());
 }
 
-wstring Sha256File(const wstring& path) {
+// A file's bytes through `sha`, a megabyte at a time (a Setup carries every program: never all of it in memory).
+static void HashFile(const wstring& path, Sha256& sha) {
     FileHandle file(CreateFileW(NativePath(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                 FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (file.h == INVALID_HANDLE_VALUE) FailRead(GetLastError(), path);
-    Sha256 sha;
     std::vector<uint8_t> buffer(1 << 20);
     for (;;) {
         DWORD read = 0;
@@ -886,6 +910,11 @@ wstring Sha256File(const wstring& path) {
         if (read == 0) break;
         sha.Update(buffer.data(), read);
     }
+}
+
+wstring Sha256File(const wstring& path) {
+    Sha256 sha;
+    HashFile(path, sha);
     return sha.FinishHex();
 }
 
@@ -968,9 +997,8 @@ bool VerifyRsaSha256File(const wstring& path, const Bytes& signature, const wstr
 
     std::vector<uint8_t> digest;
     {
-        Bytes bytes = ReadAllBytes(path);
         Sha256 sha;
-        sha.Update(bytes.data(), bytes.size());
+        HashFile(path, sha);
         digest = sha.Finish();
     }
     BCRYPT_ALG_HANDLE rsa = nullptr;

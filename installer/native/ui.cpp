@@ -1,15 +1,18 @@
 #include "ui.h"
 
+#include <shellscalingapi.h>
 #include <shobjidl.h>
 #include <uxtheme.h>
 #include <windowsx.h>
 
 #include <cmath>
+#include <tuple>
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shcore.lib")
 
 namespace nebula::ui {
 
@@ -18,9 +21,51 @@ const wchar_t* const kFormClass = L"NebulaForm";
 const wchar_t* const kPageClass = L"NebulaPage";
 const UINT kPostMessage = WM_APP + 1;
 const UINT kInvokeMessage = WM_APP + 2;
-UINT g_dpi = 96;
+UINT g_dpi = 96;  // the system's: Font's, before a form knows its monitor
 int g_nextId = 1000;
 std::function<bool(MSG&)> g_filter;
+
+// A control's place in 96-DPI units, as it was made or last moved (x, y, width, height), and a list's column widths: what
+// a form scales again at each DPI.
+std::map<HWND, RECT> g_units;
+std::map<HWND, std::vector<int>> g_columns;
+
+struct FontSpec {
+    double points;
+    int weight;
+    wstring face;
+};
+std::map<HFONT, FontSpec> g_fontSpecs;                                // every font made here, by handle
+std::map<std::tuple<double, int, wstring, UINT>, HFONT> g_fontsMade;  // one handle per font and DPI, kept for the run
+
+HFONT MakeFont(const FontSpec& spec, UINT dpi) {
+    auto key = std::make_tuple(spec.points, spec.weight, spec.face, dpi);
+    auto found = g_fontsMade.find(key);
+    if (found != g_fontsMade.end()) return found->second;
+    LOGFONTW font{};
+    font.lfHeight = -LONG(std::lround(spec.points * dpi / 72.0));
+    font.lfWeight = spec.weight;
+    font.lfCharSet = DEFAULT_CHARSET;
+    font.lfQuality = CLEARTYPE_QUALITY;
+    wcscpy_s(font.lfFaceName, spec.face.c_str());
+    HFONT made = CreateFontIndirectW(&font);
+    g_fontsMade[key] = made;
+    g_fontSpecs[made] = spec;
+    return made;
+}
+
+// `font` at `dpi`: the same points, weight and face (a font not made here, as a control's own, stays).
+HFONT FontAt(HFONT font, UINT dpi) {
+    auto spec = g_fontSpecs.find(font);
+    return spec == g_fontSpecs.end() ? font : MakeFont(spec->second, dpi);
+}
+
+int Px(int value, UINT dpi) { return MulDiv(value, int(dpi), 96); }
+
+UINT DpiOf(HWND window) {
+    UINT dpi = GetDpiForWindow(window);
+    return dpi ? dpi : g_dpi;
+}
 
 LRESULT CALLBACK PageProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* form = reinterpret_cast<Form*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -68,17 +113,7 @@ void Init() {
     RegisterClassExW(&page);
 }
 
-int Px(int value) { return MulDiv(value, int(g_dpi), 96); }
-
-HFONT Font(double points, int weight, const wchar_t* face) {
-    LOGFONTW font{};
-    font.lfHeight = -LONG(std::lround(points * g_dpi / 72.0));
-    font.lfWeight = weight;
-    font.lfCharSet = DEFAULT_CHARSET;
-    font.lfQuality = CLEARTYPE_QUALITY;
-    wcscpy_s(font.lfFaceName, face);
-    return CreateFontIndirectW(&font);
-}
+HFONT Font(double points, int weight, const wchar_t* face) { return MakeFont({points, weight, face}, g_dpi); }
 
 // ---- NumberBox ---------------------------------------------------------------------------------------------------
 
@@ -111,13 +146,18 @@ void NumberBox::Enable(bool enabled) {
 Form::Form(const wstring& title, int width, int height, HFONT font, Form* owner, bool minimizeBox) : font_(font), owner_(owner) {
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (minimizeBox ? WS_MINIMIZEBOX : 0);
     DWORD exStyle = WS_EX_CONTROLPARENT | (owner ? WS_EX_DLGMODALFRAME : 0);
-    RECT rect{0, 0, Px(width), Px(height)};
-    AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, g_dpi);
-    int w = rect.right - rect.left, h = rect.bottom - rect.top;
+    // The form opens on the monitor under the cursor, at that monitor's DPI (per-monitor awareness: Windows scales nothing).
     POINT cursor;
     GetCursorPos(&cursor);
+    HMONITOR onMonitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+    UINT dpiX = 0, dpiY = 0;
+    dpi_ = SUCCEEDED(GetDpiForMonitor(onMonitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) && dpiX ? dpiX : g_dpi;
+    font_ = FontAt(font_, dpi_);
+    RECT rect{0, 0, Px(width, dpi_), Px(height, dpi_)};
+    AdjustWindowRectExForDpi(&rect, style, FALSE, exStyle, dpi_);
+    int w = rect.right - rect.left, h = rect.bottom - rect.top;
     MONITORINFO monitor{sizeof(monitor)};
-    GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &monitor);
+    GetMonitorInfoW(onMonitor, &monitor);
     int x = monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - w) / 2;
     int y = monitor.rcWork.top + (monitor.rcWork.bottom - monitor.rcWork.top - h) / 2;
     hwnd_ = CreateWindowExW(exStyle, kFormClass, title.c_str(), style, x, std::max<int>(monitor.rcWork.top, y), w, h,
@@ -135,10 +175,45 @@ int Form::NextId() { return g_nextId++; }
 
 HWND Form::Make(HWND parent, const wchar_t* cls, const wstring& text, DWORD style, int x, int y, int w, int h, DWORD exStyle) {
     int id = NextId();
-    HWND control = CreateWindowExW(exStyle, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style, Px(x), Px(y), Px(w), Px(h),
-                                   parent ? parent : hwnd_, reinterpret_cast<HMENU>(INT_PTR(id)), GetModuleHandleW(nullptr), nullptr);
+    HWND control = CreateWindowExW(exStyle, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style, Px(x, dpi_), Px(y, dpi_), Px(w, dpi_),
+                                   Px(h, dpi_), parent ? parent : hwnd_, reinterpret_cast<HMENU>(INT_PTR(id)), GetModuleHandleW(nullptr),
+                                   nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    g_units[control] = RECT{x, y, w, h};
+    made_.push_back(control);
     return control;
+}
+
+void Form::SetFont(HWND control, HFONT font) { SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(FontAt(font, dpi_)), TRUE); }
+
+void Form::PlacePages(TabSet& set) {
+    RECT area;
+    GetClientRect(set.tabs, &area);
+    TabCtrl_AdjustRect(set.tabs, FALSE, &area);
+    MapWindowPoints(set.tabs, GetParent(set.tabs), reinterpret_cast<POINT*>(&area), 2);
+    for (HWND page : set.pages) MoveWindow(page, area.left, area.top, area.right - area.left, area.bottom - area.top, FALSE);
+}
+
+void Form::ApplyDpi(UINT dpi, const RECT& suggested) {
+    dpi_ = dpi;
+    font_ = FontAt(font_, dpi);
+    SetWindowPos(hwnd_, nullptr, suggested.left, suggested.top, suggested.right - suggested.left, suggested.bottom - suggested.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    for (HWND control : made_) {
+        if (!IsWindow(control)) continue;
+        HFONT font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));
+        if (font) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(FontAt(font, dpi)), FALSE);
+        auto units = g_units.find(control);
+        if (units != g_units.end()) {
+            const RECT& u = units->second;
+            MoveWindow(control, Px(u.left, dpi), Px(u.top, dpi), Px(u.right, dpi), Px(u.bottom, dpi), FALSE);
+        }
+        auto columns = g_columns.find(control);
+        if (columns != g_columns.end())
+            for (size_t i = 0; i < columns->second.size(); i++) ListView_SetColumnWidth(control, int(i), Px(columns->second[i], dpi));
+    }
+    for (auto& set : tabSets_) PlacePages(set);
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 HWND Form::Label(HWND parent, const wstring& text, int x, int y, int w, int h, DWORD style) {
@@ -221,16 +296,12 @@ HWND Form::Page(HWND tabs, const wstring& title) {
     item.pszText = const_cast<wchar_t*>(title.c_str());
     int index = int(set->pages.size());
     TabCtrl_InsertItem(tabs, index, &item);
-    RECT area;
-    GetClientRect(tabs, &area);
-    TabCtrl_AdjustRect(tabs, FALSE, &area);
-    MapWindowPoints(tabs, GetParent(tabs), reinterpret_cast<POINT*>(&area), 2);
     HWND page = CreateWindowExW(WS_EX_CONTROLPARENT, kPageClass, L"", WS_CHILD | WS_CLIPCHILDREN | (index == 0 ? WS_VISIBLE : 0),
-                                area.left, area.top, area.right - area.left, area.bottom - area.top, GetParent(tabs), nullptr,
-                                GetModuleHandleW(nullptr), nullptr);
+                                0, 0, 0, 0, GetParent(tabs), nullptr, GetModuleHandleW(nullptr), nullptr);
     SetWindowLongPtrW(page, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     SetWindowPos(page, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     set->pages.push_back(page);
+    PlacePages(*set);
     return page;
 }
 
@@ -489,7 +560,18 @@ LRESULT Form::Handle(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
             closed_ = true;
             if (onClosed) onClosed();
             return 0;
+        case WM_DPICHANGED:
+            if (hwnd == hwnd_) {
+                ApplyDpi(LOWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
+                return 0;
+            }
+            break;
         case WM_NCDESTROY:
+            for (HWND control : made_) {
+                g_units.erase(control);
+                g_columns.erase(control);
+            }
+            made_.clear();
             hwnd_ = nullptr;
             closed_ = true;
             break;
@@ -682,8 +764,9 @@ void ListColumns(HWND list, const std::vector<std::pair<wstring, int>>& columns)
         LVCOLUMNW column{};
         column.mask = LVCF_TEXT | LVCF_WIDTH;
         column.pszText = const_cast<wchar_t*>(columns[i].first.c_str());
-        column.cx = Px(columns[i].second);
+        column.cx = Px(columns[i].second, DpiOf(list));
         ListView_InsertColumn(list, int(i), &column);
+        g_columns[list].push_back(columns[i].second);
     }
 }
 
@@ -705,13 +788,20 @@ int ListSelected(HWND list) {
     return ListView_GetNextItem(list, -1, LVNI_SELECTED);
 }
 
-void Move(HWND control, int x, int y, int w, int h) { MoveWindow(control, Px(x), Px(y), Px(w), Px(h), TRUE); }
+void Move(HWND control, int x, int y, int w, int h) {
+    UINT dpi = DpiOf(control);
+    MoveWindow(control, Px(x, dpi), Px(y, dpi), Px(w, dpi), Px(h, dpi), TRUE);
+    auto units = g_units.find(control);
+    if (units != g_units.end()) units->second = RECT{x, y, w, h};
+}
 
 int TopOf(HWND control) {
+    auto units = g_units.find(control);
+    if (units != g_units.end()) return units->second.top;
     RECT rect;
     GetWindowRect(control, &rect);
     MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&rect), 2);
-    return MulDiv(rect.top, 96, int(g_dpi));
+    return MulDiv(rect.top, 96, int(DpiOf(control)));
 }
 
 void AppendText(HWND edit, const wstring& text) {

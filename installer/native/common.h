@@ -117,6 +117,8 @@ wstring PathCombine(const wstring& a, const wstring& b, const Rest&... rest) {
 wstring DirName(const wstring& path);
 wstring FileName(const wstring& path);
 wstring FullPath(const wstring& path);
+// The \\?\ form of a path (\\?\UNC\ for a share), for every Win32 file call that may pass MAX_PATH.
+wstring NativePath(const wstring& path);
 wstring Slashes(wstring path);               // '/' to '\'
 bool IsRooted(const wstring& path);
 bool FileExists(const wstring& path);

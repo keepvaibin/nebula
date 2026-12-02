@@ -623,6 +623,31 @@ galaxy_test(galaxy_key_positions_win32_tests SOURCES ${rt}/input/key_positions_w
     ${rt}/input/key_positions_win32.cpp LIBS user32)
 galaxy_test(galaxy_windows_power_tests SOURCES ${rt}/windows_power_tests.cpp)
 galaxy_test(galaxy_windows_child_tests SOURCES ${rt}/windows_child_tests.cpp)
+# Windows Setup's file helpers (installer/native common.cpp and archive.cpp, P-121), compiled as Setup compiles them
+# (installer/build-native-setup.ps1) with a stand-in build_info.h: a tree deleted with a file held leaks no handle, an
+# archive's entry is extracted past MAX_PATH, a file's hash is streamed whole at the 1 MiB read's edges.
+set(setup_test_gen "${CMAKE_CURRENT_BINARY_DIR}/setup-tests")
+file(CONFIGURE OUTPUT "${setup_test_gen}/build_info.h" CONTENT [=[
+#pragma once
+namespace nebula::build {
+inline constexpr const wchar_t kVersion[] = L"0.0.0-test";
+inline constexpr const wchar_t kFileVersion[] = L"0.0.0.0";
+inline constexpr const wchar_t kCommit[] = L"test";
+inline constexpr const wchar_t kRepository[] = L"test/test";
+inline constexpr const wchar_t kReleasePublicKeyXml[] = L"";
+inline constexpr unsigned kStoreVersion = 0;
+}
+]=])
+add_library(nebula_setup_test_miniz STATIC third_party/miniz/miniz.c)
+target_include_directories(nebula_setup_test_miniz PUBLIC third_party/miniz)
+if(MSVC)
+    target_compile_options(nebula_setup_test_miniz PRIVATE /W0)
+endif()
+galaxy_test(galaxy_setup_helpers_tests SOURCES installer/native/setup_helpers_tests.cpp installer/native/common.cpp
+    installer/native/archive.cpp LIBS nebula_setup_test_miniz bcrypt shell32 ole32 advapi32 winhttp)
+target_include_directories(galaxy_setup_helpers_tests PRIVATE installer/native "${setup_test_gen}")
+target_compile_definitions(galaxy_setup_helpers_tests PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+target_compile_options(galaxy_setup_helpers_tests PRIVATE /utf-8 /Zc:__cplusplus)
 # The x64 host's start of a program in its place, every call it makes checked (native/host/host_entry_win32.cpp
 # nebula_run_sibling, P-273).
 if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")

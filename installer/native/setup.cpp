@@ -188,7 +188,7 @@ void SetupForm::UpdateKind() {
 void SetupForm::BuildChoosePage() {
     HWND form = Handle();
     HWND title = Add(choose_, Label(form, L"Nebula", 20, 14, 700, 34));
-    SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(ui::Font(17, FW_SEMIBOLD)), TRUE);
+    SetFont(title, ui::Font(17, FW_SEMIBOLD));
     Add(choose_, Label(form, Of(L"Unofficial PC port of Super Mario Galaxy"), 20, 50, 720, 40));
 
     int y = 98;
@@ -279,12 +279,12 @@ void SetupForm::BuildChoosePage() {
 void SetupForm::BuildWorkPage() {
     HWND form = Handle();
     step_ = Add(work_, Label(form, L"", 20, 20, 720, 24));
-    SendMessageW(step_, WM_SETFONT, reinterpret_cast<WPARAM>(ui::Font(10.5, FW_SEMIBOLD)), TRUE);
+    SetFont(step_, ui::Font(10.5, FW_SEMIBOLD));
     overall_ = Add(work_, Form::Progress(form, 20, 50, 720, 22));
     stepBar_ = Add(work_, Form::Progress(form, 20, 80, 720, 14));
     elapsed_ = Add(work_, Label(form, L"", 20, 100, 720, 22));
     log_ = Add(work_, Edit(form, L"", 20, 126, 720, 460, true, true));
-    SendMessageW(log_, WM_SETFONT, reinterpret_cast<WPARAM>(ui::Font(8.5, FW_NORMAL, L"Consolas")), TRUE);
+    SetFont(log_, ui::Font(8.5, FW_NORMAL, L"Consolas"));
     SendMessageW(log_, EM_SETLIMITTEXT, 0, 0);
     cancelButton_ = Add(work_, Button(form, Of(L"Cancel"), 640, 596, 100, 32, [this] { Close(); }));
     launch_ = Add(work_, Button(form, Of(L"Play Nebula"), 530, 596, 100, 32, [this] {
@@ -314,8 +314,12 @@ void SetupForm::OnStart() {
             return;
         }
         if (installed_ && modeRestore_ && Checked(modeRestore_)) {
-            wstring version = integration::Rollback(layout_);
-            Message(this, Of(L"Nebula {0} was restored.", {version}), Of(L"Nebula Setup"));
+            std::vector<wstring> failures;
+            wstring version = integration::Rollback(layout_, &failures);
+            // The shortcuts that could not be written, by their file names and the system's own words.
+            wstring said = Of(L"Nebula {0} was restored.", {version});
+            for (const wstring& failure : failures) said += L"\n" + failure;
+            Message(this, said, Of(L"Nebula Setup"));
             Close();
             return;
         }

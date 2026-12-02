@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Windows Setup's file helpers (installer/native/common.cpp, archive.cpp), P-121: a tree that cannot be deleted leaves no
+// search open behind it; an archive entry is written past MAX_PATH as every other Setup file is; a file is hashed whole by
+// streaming, at the 1 MiB read's edges too.
+#include "archive.h"
+#include "common.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace nebula;
+
+namespace {
+
+int failures = 0;
+void expect(bool ok, const char* what) {
+    if (!ok) {
+        std::printf("FAILED: %s\n", what);
+        ++failures;
+    }
+}
+
+DWORD Handles() {
+    DWORD count = 0;
+    GetProcessHandleCount(GetCurrentProcess(), &count);
+    return count;
+}
+
+}  // namespace
+
+int main() {
+    const wstring root = PathCombine(TempDirectory(), L"nebula-setup-helpers-" + std::to_wstring(GetCurrentProcessId()));
+    CreateDirs(root);
+
+    // A file held open deep in a tree: DeleteTree fails (after its retries) and leaves no search handle open, at any level.
+    {
+        const wstring tree = PathCombine(root, L"tree");
+        const wstring deep = PathCombine(tree, L"a", L"b");
+        CreateDirs(deep);
+        const wstring held = PathCombine(deep, L"held.txt");
+        WriteAllBytes(held, "x", 1);
+        WriteAllBytes(PathCombine(tree, L"a", L"other.txt"), "y", 1);
+        HANDLE hold = CreateFileW(held.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        expect(hold != INVALID_HANDLE_VALUE, "the file is held open");
+        bool failed = false;
+        try {
+            DeleteTree(tree);  // the first failure: the system's message tables load once
+        } catch (const Error&) {
+            failed = true;
+        }
+        expect(failed, "a tree with a file held open is not deleted");
+        const DWORD before = Handles();
+        failed = false;
+        try {
+            DeleteTree(tree);
+        } catch (const Error&) {
+            failed = true;
+        }
+        const DWORD after = Handles();
+        expect(failed, "and again");
+        if (after != before) std::printf("handles: %lu before, %lu after\n", before, after);
+        expect(after == before, "a failed delete leaves no search handle open");
+        CloseHandle(hold);
+        DeleteTree(tree);
+        expect(!DirExists(tree), "the tree is deleted once the file is let go");
+    }
+
+    // An archive entry written to a path past MAX_PATH (no long-path setting needed: the \\?\ form).
+    {
+        const wstring zip = PathCombine(root, L"entries.zip");
+        {
+            ZipWriter writer(zip);
+            const std::string text = "the entry's bytes";
+            writer.Add("deep/entry.txt", text.data(), text.size());
+            writer.Finish();
+        }
+        wstring target = PathCombine(root, L"long");
+        while (target.size() < MAX_PATH + 40) target = PathCombine(target, wstring(40, L'd'));
+        const wstring file = PathCombine(target, L"entry.txt");
+        auto reader = ZipReader::OpenFile(zip);
+        const ZipReader::Entry* entry = reader->Find("deep/entry.txt");
+        expect(entry != nullptr, "the archive has its entry");
+        bool written = false;
+        try {
+            if (entry) reader->ExtractTo(*entry, file, false);
+            written = true;
+        } catch (const Error& error) {
+            std::printf("extract: %ls\n", error.message.c_str());
+        }
+        expect(written, "an entry is written past MAX_PATH");
+        expect(written && FileExists(file) && ReadAllBytes(file).size() == 17, "with its bytes");
+    }
+
+    // The streamed hash of files that end before, at and after the 1 MiB read's edge, against the hash of their bytes.
+    for (size_t size : {size_t(0), size_t(1), size_t(1) << 20, (size_t(1) << 20) + 1, (size_t(3) << 20) - 7}) {
+        std::vector<uint8_t> bytes(size);
+        for (size_t i = 0; i < size; i++) bytes[i] = uint8_t((i * 2654435761u) >> 24);
+        const wstring file = PathCombine(root, L"hash-" + std::to_wstring(size) + L".bin");
+        WriteAllBytes(file, bytes.data(), bytes.size());
+        expect(Sha256File(file) == Sha256Bytes(bytes.data(), bytes.size()), "a file's streamed hash is its bytes' hash");
+    }
+    expect(Sha256Bytes("abc", 3) == L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of abc");
+
+    DeleteTree(root);
+    if (failures) return 1;
+    std::printf("setup_helpers_tests: pass\n");
+    return 0;
+}

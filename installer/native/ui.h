@@ -9,7 +9,7 @@
 namespace nebula::ui {
 
 void Init();                                  // DPI awareness, visual styles, common controls, COM
-int Px(int value);                            // 96-DPI units to pixels
+// A font by its points, weight and face. A form draws it at its own monitor's DPI (Form::SetFont, the form's font).
 HFONT Font(double points, int weight = FW_NORMAL, const wchar_t* face = L"Segoe UI");
 
 using Handler = std::function<void()>;
@@ -30,6 +30,8 @@ struct NumberBox {
 
 class Form {
 public:
+    struct TabSet { HWND tabs; std::vector<HWND> pages; };
+
     Form(const wstring& title, int width, int height, HFONT font, Form* owner = nullptr, bool minimizeBox = true);
     virtual ~Form();
     Form(const Form&) = delete;
@@ -37,6 +39,9 @@ public:
 
     HWND Handle() const { return hwnd_; }
     HFONT DefaultFont() const { return font_; }
+    UINT Dpi() const { return dpi_; }
+    // `font` (from Font) on `control`, at this form's DPI, and again at each DPI the form moves to.
+    void SetFont(HWND control, HFONT font);
 
     // Controls; x, y, width and height in 96-DPI units relative to `parent` (the form or a tab page).
     HWND Label(HWND parent, const wstring& text, int x, int y, int w, int h, DWORD style = 0);
@@ -91,9 +96,14 @@ public:
 private:
     HWND Make(HWND parent, const wchar_t* cls, const wstring& text, DWORD style, int x, int y, int w, int h, DWORD exStyle = 0);
     int NextId();
+    // WM_DPICHANGED: the window at `suggested`, the fonts at `dpi`, every control placed again from its 96-DPI units.
+    void ApplyDpi(UINT dpi, const RECT& suggested);
+    void PlacePages(TabSet& set);
 
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
+    UINT dpi_ = 96;
+    std::vector<HWND> made_;                         // the controls Make made, placed again at a new DPI
     Form* owner_ = nullptr;
     bool closed_ = false;
     bool shown_ = false;
@@ -105,7 +115,6 @@ private:
     std::map<HWND, COLORREF> colors_;
     std::map<HWND, bool> whiteBackground_;
     std::map<HWND, NumberBox*> numbers_;
-    struct TabSet { HWND tabs; std::vector<HWND> pages; };
     std::vector<TabSet> tabSets_;
 };
 

@@ -92,7 +92,9 @@ namespace integration {
 // returned, not thrown: Nebula runs without them.
 std::vector<wstring> Register(const InstallLayout& layout, const wstring& version, bool desktop);
 // Switches back to the kept previous version, with the game files it reads; returns it. A refusal changes nothing.
-wstring Rollback(const InstallLayout& layout);
+// The previous version back in place; the shortcuts that could not be written again, each "<file>: <error>", in
+// `failures` (the restore stands without them).
+wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures = nullptr);
 // Removes the program; saves, settings and caches stay unless asked.
 void Uninstall(const InstallLayout& layout, bool removeUserData);
 // The temporary copy's part of an uninstall: once Setup (process `setupProcess`) has ended, its copy in the install

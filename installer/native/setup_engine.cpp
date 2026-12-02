@@ -153,8 +153,10 @@ std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot
     // such instruction, not here.
     if (!IsProcessorFeaturePresent(PF_SSE4_2_INSTRUCTIONS_AVAILABLE)) problems.push_back(Of(L"Nebula requires a CPU with SSE4.2."));
     try {
+        // A drive whose files reach 4 GB and more (the game's data is one file near that size): FAT's stop short.
         wstring fs = FileSystemName(installRoot);
-        if (!IEquals(fs, L"NTFS")) problems.push_back(Of(L"The install folder must be on an NTFS drive. This drive uses {0}.", {fs}));
+        if (!IEquals(fs, L"NTFS") && !IEquals(fs, L"ReFS") && !IEquals(fs, L"exFAT"))
+            problems.push_back(Of(L"The install folder must be on an NTFS, ReFS or exFAT drive. This drive uses {0}.", {fs}));
         long long free = FreeBytes(installRoot);
         if (free < kRequiredFreeBytes) problems.push_back(Of(L"Setup needs {0} of free space. The drive has {1}.", {FormatBytes(kRequiredFreeBytes), FormatBytes(free)}));
     } catch (const std::exception& error) {
@@ -1004,7 +1006,7 @@ void SwapContent(const InstallLayout& layout, long long format, long long active
 }
 }  // namespace
 
-wstring Rollback(const InstallLayout& layout) {
+wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures) {
     RequireClosed(layout.root);
     auto current = InstalledInfo::Read(layout);
     if (!current || !current->Previous) Fail(ErrorKind::InvalidOperation, Of(L"No previous version is available."));
@@ -1027,7 +1029,9 @@ wstring Rollback(const InstallLayout& layout) {
         if (swap) SwapContent(layout, active, format);
         throw;
     }
-    Register(layout, previous, false);
+    // The restore stands; a shortcut that could not be written is handed back, not dropped (P-121).
+    std::vector<wstring> failed = Register(layout, previous, false);
+    if (failures != nullptr) *failures = std::move(failed);
     return previous;
 }
 

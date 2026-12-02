@@ -104,7 +104,8 @@ size_t WriteSink(void* opaque, mz_uint64, const void* buffer, size_t size) {
 
 void ZipReader::ExtractTo(const Entry& entry, const wstring& path, bool overwrite) const {
     CreateDirs(DirName(path));
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, overwrite ? CREATE_ALWAYS : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(NativePath(path).c_str(), GENERIC_WRITE, 0, nullptr, overwrite ? CREATE_ALWAYS : CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) FailWin32(GetLastError(), path);
     FileSink sink{h};
     bool ok = mz_zip_reader_extract_to_callback(&state_->zip, entry.index, WriteSink, &sink, 0) != 0;
