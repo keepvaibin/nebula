@@ -100,8 +100,8 @@ order	step	package	title	package_needs	card_file	state	commit
 99	R6.3	R6	The player's light	R5	04-NATIVE-LANE-R.md	landed	ba21111df
 100	R6.4	R6	The map's lights	R5	04-NATIVE-LANE-R.md	landed	ba21111df
 101	R6.5	R6	The game half, replay identical: an actor tests its own area first (P-152); a shadow keeps its drop (P-140)	R5	04-NATIVE-LANE-R.md	landed	0a4614033
-102	R6.6	R6	P-190: the normal map final at the cook, found once at load, lit per pixel from the light table	R5	04-NATIVE-LANE-R.md	open	
-103	R6.7	R6	The last landing: the numbered places and `MaterialAmbient` are deleted	R5	04-NATIVE-LANE-R.md	open	
+102	R6.6	R6	P-190: the normal map final at the cook, found once at load, lit per pixel from the light table	R5	04-NATIVE-LANE-R.md	landed	56b17d063
+103	R6.7	R6	The last landing: the numbered places and `MaterialAmbient` are deleted	R5	04-NATIVE-LANE-R.md	landed	f0fba1c17
 104	G3.1	G3	The pool and the fork-and-join call; the run lists made safe	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
 105	G3.2	G3	Visibility's judge	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
 106	G3.3	G3	Collision queries with caller buffers; shadows on workers	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
