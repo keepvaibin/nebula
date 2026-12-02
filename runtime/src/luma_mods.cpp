@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's mods services (docs/modding/reference/services/mods.md): `mods` (the session's list), `mods.ids` (numbers in the
-// game's numbered spaces, kept in the record <settings>/mod-ids.json) and `mods.install` (the import screen's request;
-// no fs yet, so LUMA_E_ABSENT after its checks).
+// game's numbered spaces, kept in the record <settings>/mod-ids.json) and `mods.install` (the import screen's request,
+// its package read through fs).
 
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/luma_mod_memory.h"
@@ -914,7 +914,7 @@ std::string option_text(const galaxy::luma::Option& entry, const galaxy::mods::M
         return chosen->text;
     }
     if (entry.kind == "key") {
-        return entry.fallback;  // input's store: its binding_name once it exists
+        return entry.fallback;  // the control it follows; the player's keys and buttons for it are input's (M-094)
     }
     if (entry.kind == "number") {
         // The Mods page keeps only values of the range (scan_mods put a kept value outside it back to the default).

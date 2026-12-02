@@ -106,8 +106,13 @@ struct Item {
     std::vector<std::uint8_t> shown;  // the game thread's
 };
 
-std::mutex g_lock;
-std::vector<std::shared_ptr<Item>> g_items;  // g_lock; an item leaves once closed and not queued
+// The device threads are detached and may still run as the process ends (a Media Foundation read has no time limit;
+// M-092): the lock and the list they meet are made once and never destroyed, so no static destructor frees them
+// under a thread. A mod's stop marks its items closed first (the game's end stops every mod, N-2020), so a thread
+// still running then posts nothing.
+std::mutex& g_lock = *new std::mutex;
+std::vector<std::shared_ptr<Item>>& g_items = *new std::vector<std::shared_ptr<Item>>;  // g_lock; an item leaves once
+                                                                                        // closed and not queued
 const Item* g_delivering = nullptr;          // g_lock
 std::atomic<const LumaServiceKernel*> g_kernel{nullptr};
 

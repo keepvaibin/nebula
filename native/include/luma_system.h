@@ -71,8 +71,9 @@ typedef struct LumaSystemService {
     /* 1.0. Any thread. Fills `out` (out->size bytes, whole fields). LUMA_OK. A null out, or a size below 1.0's (320):
        LUMA_E_ARGUMENT, reported (Service.Argument "out", Service.StructSize). */
     int32_t (*facts)(const LumaMod* mod, LumaSystemFacts* out);
-    /* 1.0. Game thread. The display now. LUMA_OK. A null out, or a size below 1.0's (56): LUMA_E_ARGUMENT, reported
-       (Service.Argument "out", Service.StructSize). */
+    /* 1.0. Game thread. The display now. LUMA_OK. `changes` 0: the host gave no snapshot yet (and every other field 0;
+       an iOS build gives none), the game counted as in front. A null out, or a size below 1.0's (56): LUMA_E_ARGUMENT,
+       reported (Service.Argument "out", Service.StructSize). */
     int32_t (*display)(const LumaMod* mod, LumaSystemDisplay* out);
 } LumaSystemService;
 

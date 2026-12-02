@@ -287,8 +287,8 @@ LumaSystemDisplay read_display() noexcept {
     return out;
 }
 
-// A window layer that never gave a snapshot (changes 0: iOS until its host window calls apple_window_changed) cannot
-// say the game is behind another; the game runs only in front there, so it counts as in front rather than every
+// A window layer that never gave a snapshot (changes 0: a host with no window layer that calls display_changed, as an
+// iOS build has none yet, M-091) cannot say the game is behind another; the game runs only in front there, so it counts as in front rather than every
 // request answering BUSY for good.
 bool window_in_front() noexcept {
     if (deterministic()) {
@@ -769,7 +769,7 @@ std::int32_t clipboard_get_image(const LumaMod* mod, LumaEventFn fn, void* user,
     } else if (const Platform* platform = g_platform.load(std::memory_order_acquire)) {
         platform->read_image([request](std::int32_t answered, Image image) {
             if (answered == LUMA_OK && image.rgba.empty()) {
-                answered = decode(image);
+                answered = decode(image);  // Apple's and SDL's encoded pictures (Windows decodes its own, M-090)
             }
             if (answered == LUMA_OK) {
                 const std::uint64_t bytes = std::uint64_t{image.width} * image.height * 4u;

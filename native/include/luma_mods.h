@@ -66,8 +66,9 @@ typedef struct LumaModsService {
          number: the number as the Mods page shows it, shortest decimal ("0.5", "12");
          toggle: "1" on, "0" off;
          text:   the player's text (the manifest's `default` until the player types one);
-         key:    the control's name as input's store has it (the manifest's `default` until the player
-                 binds another), one of the names luma.json takes (input_bindings kTargetIds).
+         key:    the game control the action follows, the manifest's `default` (one of the names luma.json
+                 takes, input_bindings kTargetIds). The player binds keys and buttons to the action in Controls,
+                 not another game control: input's `read` gives the action as bound, its `bound` 1 once bound.
        Returns the text's length in bytes without the NUL. A null buf with size 0 asks the length only (not reported).
        Mistakes, each reported and nothing written: a null key, or a key that is not one of this mod's options:
        LUMA_E_NOT_FOUND (Mods.OptionUnknown); a key naming another mod's option ("<mod id>/<key>"): LUMA_E_DENIED

@@ -9,6 +9,7 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <wincodec.h>
 
 #include <atomic>
 #include <climits>
@@ -303,6 +304,82 @@ bool mask_shift(DWORD mask, bool may_be_empty, unsigned& shift) {
 }
 
 // A device-independent bitmap (CF_DIBV5 or CF_DIB) as RGBA: 24 or 32 bits, BI_RGB or BI_BITFIELDS, either row order.
+// Another program's PNG decoded by Windows' own codec (WIC), not stb_image (M-090): what a web page or a chat copied
+// reaches the decoder the system's own programs use. The sides are checked before a pixel is made. On this worker
+// thread, COM entered and left around it.
+#pragma comment(lib, "windowscodecs.lib")
+template <class T>
+struct Com {
+    T* p = nullptr;
+    Com() = default;
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    ~Com() {
+        if (p != nullptr) {
+            p->Release();
+        }
+    }
+};
+std::int32_t decode_png(const std::uint8_t* bytes, std::size_t size, Image& out) {
+    if (size == 0u || size > kEncodedMost) {
+        return size == 0u ? LUMA_E_FORMAT : LUMA_E_TOO_LARGE;
+    }
+    const HRESULT entered = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Leave {
+        bool leave;
+        ~Leave() {
+            if (leave) {
+                CoUninitialize();
+            }
+        }
+    } leave{SUCCEEDED(entered)};
+    if (FAILED(entered) && entered != RPC_E_CHANGED_MODE) {
+        return LUMA_E_IO;
+    }
+    Com<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory.p)))) {
+        return LUMA_E_IO;
+    }
+    Com<IWICStream> stream;
+    if (FAILED(factory.p->CreateStream(&stream.p)) ||
+        FAILED(stream.p->InitializeFromMemory(const_cast<BYTE*>(bytes), static_cast<DWORD>(size)))) {
+        return LUMA_E_IO;
+    }
+    Com<IWICBitmapDecoder> decoder;
+    // The PNG codec only, whatever the bytes say they are: the clipboard named them PNG.
+    if (FAILED(factory.p->CreateDecoder(GUID_ContainerFormatPng, nullptr, &decoder.p)) ||
+        FAILED(decoder.p->Initialize(stream.p, WICDecodeMetadataCacheOnDemand))) {
+        return LUMA_E_FORMAT;
+    }
+    Com<IWICBitmapFrameDecode> frame;
+    UINT width = 0;
+    UINT height = 0;
+    if (FAILED(decoder.p->GetFrame(0, &frame.p)) || FAILED(frame.p->GetSize(&width, &height)) || width == 0u ||
+        height == 0u) {
+        return LUMA_E_FORMAT;
+    }
+    if (width > kSideMost || height > kSideMost || std::uint64_t{width} * height * 4u > kPixelsMost) {
+        return LUMA_E_TOO_LARGE;
+    }
+    Com<IWICBitmapSource> rgba;
+    if (FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, frame.p, &rgba.p))) {
+        return LUMA_E_FORMAT;
+    }
+    try {
+        out.rgba.assign(std::size_t{width} * height * 4u, 0u);
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    if (FAILED(rgba.p->CopyPixels(nullptr, width * 4u, static_cast<UINT>(out.rgba.size()), out.rgba.data()))) {
+        out.rgba.clear();
+        return LUMA_E_FORMAT;
+    }
+    out.width = width;
+    out.height = height;
+    out.encoded.clear();
+    return LUMA_OK;
+}
+
 std::int32_t read_dib(const std::uint8_t* bytes, std::size_t size, Image& out) {
     BITMAPINFOHEADER header{};
     if (size < sizeof(header)) {
@@ -421,8 +498,8 @@ void read_image(std::function<void(std::int32_t, Image)> done) {
                     done(LUMA_E_TOO_LARGE, {});
                     return;
                 }
-                image.encoded.assign(locked.bytes, locked.bytes + locked.size);
-                done(LUMA_OK, std::move(image));  // decoded by the service, on this thread
+                const std::int32_t status = decode_png(locked.bytes, locked.size, image);
+                done(status, status == LUMA_OK ? std::move(image) : Image{});
                 return;
             }
             // Windows gives CF_DIBV5 for a CF_DIB or a CF_BITMAP too.
