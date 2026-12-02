@@ -207,6 +207,20 @@ namespace luma {
                     return value == value && value - value == 0.0f;
                 }
 
+                // A program's name names one of the mod's own (M-075): a path under its post folder, so never from the
+                // store's root (another mod's programs), above it (".."), or with a '\\' or ':'.
+                bool ownName(const char* pName) {
+                    if (pName[0] == '/') {
+                        return false;
+                    }
+                    for (const char* p = pName; *p != 0; p++) {
+                        if (*p == '\\' || *p == ':' || (p[0] == '.' && p[1] == '.')) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+
                 // ---- Calls ----
 
                 int32_t svcProgram(const LumaMod* pMod, const char* pNameGiven, LumaDrawPostProgram* pOut) {
@@ -217,7 +231,7 @@ namespace luma {
                     // The mod's name (1 to 200 bytes) and out through the kernel (M-029).
                     char name[201];
                     const char* const pName = name;
-                    if (luma_text_in(sKernel, pMod, pNameGiven, name) != LUMA_OK || name[0] == 0) {
+                    if (luma_text_in(sKernel, pMod, pNameGiven, name) != LUMA_OK || name[0] == 0 || !ownName(pName)) {
                         return badArgument(pMod, pWhere, "name");
                     }
                     if (luma_out_ready(sKernel, pMod, pOut) != LUMA_OK) {
@@ -240,14 +254,9 @@ namespace luma {
                         report(pMod, pWhere, 104u, most);
                         return LUMA_E_LIMIT;
                     }
-                    // The mod's own Luma/<id>/post/<name>.post, as the cook writes it (cook/post_shader.rs); a name from the
-                    // store's root ("/Luma/<other>/post/<name>") as given.
+                    // The mod's own Luma/<id>/post/<name>.post, as the cook writes it (cook/post_shader.rs).
                     char path[288];
-                    if (pName[0] == '/') {
-                        nebula_snprintf(path, sizeof(path), "%s.post", pName);
-                    } else {
-                        nebula_snprintf(path, sizeof(path), "/Luma/%s/post/%s.post", sKernel->mod_id(pMod), pName);
-                    }
+                    nebula_snprintf(path, sizeof(path), "/Luma/%s/post/%s.post", sKernel->mod_id(pMod), pName);
                     const s32 entry = GameAssets::find(path);
                     GameAssets::File file;
                     file.mEntry = -1;

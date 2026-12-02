@@ -49,6 +49,8 @@ static int32_t trigger(LumaCall* call, void* user) {
         LumaDrawPostProgram none = 0;
         lt_fact("null_name", post->program(lt_mod, 0, &none));
         lt_fact("empty_name", post->program(lt_mod, "", &none));
+        lt_fact("root_name", post->program(lt_mod, "/Luma/fp-post/post/fp_tint", &none));
+        lt_fact("up_name", post->program(lt_mod, "../post/fp_tint", &none));
         lt_fact("null_out", post->program(lt_mod, "fp_tint", 0));
         lt_fact("missing", post->program(lt_mod, "fp_none", &none));
         lt_fact("bad", post->program(lt_mod, "fp_bad", &none));

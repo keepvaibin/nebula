@@ -1798,10 +1798,15 @@ namespace luma {
                         return badArgument(pMod, pWhere, "matrix");
                     }
                 }
+                // No scene (between two, while one ends): no model can be made, said as outside a world point (M-072).
+                if (Arenas::scene() == nullptr) {
+                    report(pMod, pWhere, cOutsideCode, nullptr, nullptr);
+                    return LUMA_E_STATE;
+                }
                 bool made = false;
                 MeshModel* const pMesh = meshOf(pModel, &made);
                 if (pMesh == nullptr) {
-                    return LUMA_E_MEMORY;  // no scene, or no memory for one more model
+                    return LUMA_E_MEMORY;  // no memory for one more model
                 }
                 if (pMesh->model == nullptr) {
                     if (made) {

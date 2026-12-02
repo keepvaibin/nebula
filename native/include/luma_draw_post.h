@@ -43,7 +43,8 @@ typedef LumaHandle LumaDrawPostProgram;
 typedef struct LumaDrawPostService {
     LumaServiceTable base;
     /* 1.0. Game thread. The mod's cooked post program `name` (<name>.post in its store), compiled by the host for this
-       device. LUMA_OK and *out. A null or empty name or out: LUMA_E_ARGUMENT, reported; no such program: LUMA_E_NOT_FOUND,
+       device. LUMA_OK and *out. A null or empty name or out, a name from the store's root ('/'), with "..", '\\' or
+       ':' (another mod's programs are not the mod's): LUMA_E_ARGUMENT, reported; no such program: LUMA_E_NOT_FOUND,
        Draw.Post.Missing (540); the device's compiler refused it: LUMA_E_ARGUMENT, Draw.Post.Compile (541) with the
        compiler's first error; it reads motion and this frame has no motion vectors (temporal upscaling off):
        LUMA_E_ABSENT, Draw.Post.NoMotion (542); LUMA_DRAW_POST_PROGRAMS_MOST held: LUMA_E_LIMIT, reported. */

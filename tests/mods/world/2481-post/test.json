@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2481-post",
-  "about": "fp-post: fp_tint in WORLD turns the 3-D picture red (f70), its params green (f110); fp_left in FRAME paints the frame's left half blue over the HUD, the right half still green (f150); both slots emptied, params on an empty slot E_STATE; fp_depth (reads depth) in WORLD: grey by distance (f190); the refusals, each reported: null and empty names, a null out, fp_none E_NOT_FOUND (540), fp_bad the compiler's error (541), fp_motion E_ABSENT with no motion vectors (542), stage 2, program 999, 17 params, null values, a NaN, program_free 999, a ninth program E_LIMIT; program_free of fp_depth empties its slot (f240 the game's picture)",
+  "about": "fp-post: fp_tint in WORLD turns the 3-D picture red (f70), its params green (f110); fp_left in FRAME paints the frame's left half blue over the HUD, the right half still green (f150); both slots emptied, params on an empty slot E_STATE; fp_depth (reads depth) in WORLD: grey by distance (f190); the refusals, each reported: null and empty names, a null out, fp_none E_NOT_FOUND (540), fp_bad the compiler's error (541), fp_motion E_ABSENT with no motion vectors (542), stage 2, program 999, 17 params, null values, a NaN, program_free 999, a ninth program E_LIMIT; program_free of fp_depth empties its slot (f240 the game's picture); a name from the store's root, even the mod's own program's, or with '..': ARGUMENT (M-075)",
   "proves": [
     "draw.post"
   ],
@@ -139,6 +139,14 @@
     },
     {
       "fact": "mod.fp-post.empty_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-post.root_name",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-post.up_name",
       "is": -1
     },
     {

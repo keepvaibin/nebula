@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* LumaCore's draw.light service (docs/modding/reference/services/draw.md): a mod's own lights in the world. A light is a
-   glowing body at a place, of a colour and an intensity in candela. It joins the game's own light set as the game's
+   point at a place, of a colour and an intensity in candela (the intensity sets how far it reaches). It joins the game's own light set as the game's
    lamps do (a Luma's glow, a fireball's): every such lamp lights the scene, fading in over half a second when it is
    added and out when it is removed. A light lives until remove or
    the mod's end; it is in whatever scene runs, and in none while the game loads one. Import:
@@ -48,7 +48,8 @@ typedef struct LumaDrawLightDesc {
     float position[3]; /* its centre in the world: each within LUMA_DRAW_LIGHT_FAR */
     float colour[3];   /* 0 to 1 each (sRGB, as the game's lights); all 0 is dark */
     float candela;     /* its intensity: above 0, at most LUMA_DRAW_LIGHT_CANDELA_MOST */
-    float radius;      /* its glowing body's radius: 0 for the default, else LEAST to MOST */
+    float radius;      /* its body's radius: 0 for the default, else LEAST to MOST. Kept for a renderer that draws a
+                          lamp's body; the game's lamps are points, so today it changes nothing (M-073) */
     uint32_t flags;    /* LUMA_DRAW_LIGHT_* */
 } LumaDrawLightDesc;
 

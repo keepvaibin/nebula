@@ -46,7 +46,8 @@ typedef struct LumaModLogEntry {
     const char* values[LUMA_MODLOG_ARGS]; /* VALIDATOR, LOADER, COOK: "T:<text>" a literal, "P:<phrase id>" a phrase
                                              (validator.md rev 2 item 1). CODE, CONTENT, GUARD: the values as given,
                                              plain UTF-8; nothing is stripped from them */
-    uint32_t count;      /* how many of names/values; at most LUMA_MODLOG_ARGS */
+    uint32_t count;      /* how many of names/values. At most LUMA_MODLOG_ARGS are read; LUMA_MODLOG_ARGS + 1 says the
+                            source cut more (names and values hold LUMA_MODLOG_ARGS; the log adds ModLog.ArgsCut) */
     const char* text;    /* the line in the played language, already rendered by the source (UTF-8); null: the log
                             renders it (lumalink/mod-log.md) */
     const char* english; /* the same line in English for the game's log (UTF-8); null: rendered as above */
