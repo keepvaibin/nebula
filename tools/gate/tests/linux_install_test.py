@@ -54,23 +54,35 @@ def read(path):
 MACHINE = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
 
 
-def plant_package(top, support=True, arch=None):
+def plant_package(top, support=True):
     write_script(top / "install.sh", (LINUX / "install.sh").read_text(encoding="utf-8"))
     (top / "README.txt").write_text("START HERE\n", encoding="utf-8")
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
-    # The importer writes the game as the real one does: <output>/game.pak, into an output that is not there (it refuses one that is,
-    # lib.rs write_content). A disc named bad.iso fails half way: the output half written, then removed, as the real one does.
+    # The importer writes the game as the real one does: <output>/game.pak.
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
-                 'mkdir -p "$4" && printf "%s" "$(basename "$2")" > "$4/game.pak"\n'
-                 'case $2 in *bad.iso) rm -rf "$4"; exit 3 ;; esac\n')
+                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
     if support:
         write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))
         write_script(top / "support" / "uninstall.sh", (LINUX / "uninstall.sh").read_text(encoding="utf-8"))
         (top / "support" / "VERSION").write_text("2.0.0-beta.1\n", encoding="utf-8")
-        (top / "support" / "ARCH").write_text(arch or MACHINE, encoding="utf-8")
+        (top / "support" / "ARCH").write_text(MACHINE, encoding="utf-8")
         (top / "support" / "dev.nebula.galaxy.desktop").write_text("[Desktop Entry]\nExec=nebula-launch\n", encoding="utf-8")
         (top / "support" / "dev.nebula.galaxy.png").write_bytes(b"png")
+
+
+def plant_strict_importer(top):
+    """The importer as the re-import cases need it: it writes the disc's name as the game, into an output that is not there (it
+    refuses one that is, lib.rs write_content); a disc named bad.iso fails half way: the output half written, then removed, as
+    the real one does."""
+    write_script(top / "files" / "nebula-import",
+                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
+                 'mkdir -p "$4" && printf "%s" "$(basename "$2")" > "$4/game.pak"\n'
+                 'case $2 in *bad.iso) rm -rf "$4"; exit 3 ;; esac\n')
+
+
+def plant_arch(top, arch):
+    """The package made for `arch`: its support/ARCH."""
+    (top / "support" / "ARCH").write_text(arch, encoding="utf-8")
 
 
 def stand_ins(folder, chosen_disc=None, names=("zenity", "kdialog", "notify-send", "xmessage"), works=("zenity",)):
@@ -200,6 +212,7 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
 
     # The game imported again over an installed one (a second --disc): the new game takes the old one's place.
     top, xdg = fresh("l")
+    plant_strict_importer(top)
     other = tmp / "other.iso"
     other.write_bytes(b"disc")
     first = run(top, "--disc", str(disc), terminal=True, xdg=xdg)
@@ -216,7 +229,8 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
           "a failed import leaves the game before: %r %r %r" % (failed.returncode, failed.stderr, read(pak)))
 
     # A package for the other processor family: said, nothing installed.
-    top, xdg = fresh("m", arch="arm64" if MACHINE == "x64" else "x64")
+    top, xdg = fresh("m")
+    plant_arch(top, "arm64" if MACHINE == "x64" else "x64")
     done = run(top, "--disc", str(disc), xdg=xdg)
     message = read(top / "nebula-message.txt")
     check(done.returncode == 1 and "this computer is %s" % MACHINE in message and not (xdg / "Nebula" / "current.json").exists(),
