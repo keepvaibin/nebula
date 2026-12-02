@@ -17,8 +17,11 @@ class GameSwapTest {
 
     private fun installed(folder: File, text: String) {
         File(folder, GameSwap.PAK).writeText(text)
-        File(folder, GameSwap.INSTALL).writeText("gameId=$text")
+        File(folder, GameSwap.INSTALL).writeText(record(text))
     }
+
+    // A record as Install.store writes it: the game and its pak's size.
+    private fun record(text: String) = "gameId=$text\nbytes=${text.length}\n"
 
     @Test
     fun roomForBothBuildsBeside() {
@@ -44,14 +47,57 @@ class GameSwapTest {
         val folder = folder()
         installed(folder, "old")
         File(folder, GameSwap.NEW).writeText("new")
-        var installSeesPak = ""
-        assertTrue(GameSwap.commit(folder) {
-            installSeesPak = File(folder, GameSwap.PAK).readText()
-            File(folder, GameSwap.INSTALL).writeText("gameId=new")
+        var recordSeesPak = ""
+        assertTrue(GameSwap.commit(folder) { file ->
+            recordSeesPak = File(folder, GameSwap.PAK).readText()
+            file.writeText(record("new"))
         })
-        assertEquals("new", installSeesPak)
+        // The record is written while the game in place and its record are still whole.
+        assertEquals("old", recordSeesPak)
         assertEquals("new", File(folder, GameSwap.PAK).readText())
-        assertEquals("gameId=new", File(folder, GameSwap.INSTALL).readText())
+        assertEquals(record("new"), File(folder, GameSwap.INSTALL).readText())
+        assertFalse(File(folder, GameSwap.NEW).exists())
+        assertFalse(File(folder, GameSwap.INSTALL_NEW).exists())
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun aPakThatCannotBeReplacedKeepsTheGameInPlaceWithItsRecord() {
+        val folder = folder()
+        // game.pak a folder with a file in it: the rename over it fails.
+        File(folder, GameSwap.PAK).mkdirs()
+        File(folder, "${GameSwap.PAK}/in-use").writeText("x")
+        File(folder, GameSwap.INSTALL).writeText(record("old"))
+        File(folder, GameSwap.NEW).writeText("new")
+        assertFalse(GameSwap.commit(folder) { file -> file.writeText(record("new")) })
+        assertEquals(record("old"), File(folder, GameSwap.INSTALL).readText())
+        assertFalse(File(folder, GameSwap.INSTALL_NEW).exists())
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun aSwapCutAfterThePaksRenameIsFinishedByTheNextSweep() {
+        val folder = folder()
+        installed(folder, "old")
+        File(folder, GameSwap.INSTALL_NEW).writeText(record("newer"))
+        File(folder, GameSwap.PAK).writeText("newer")  // game.pak.new renamed over it, then the app ended
+        assertEquals(0L, GameSwap.sweep(folder))
+        assertEquals("newer", File(folder, GameSwap.PAK).readText())
+        assertEquals(record("newer"), File(folder, GameSwap.INSTALL).readText())
+        assertFalse(File(folder, GameSwap.INSTALL_NEW).exists())
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun aSwapCutBeforeThePaksRenameKeepsTheGameInPlace() {
+        val folder = folder()
+        installed(folder, "old")
+        File(folder, GameSwap.NEW).writeText("old")  // a new pak of the same size, not yet swapped in
+        File(folder, GameSwap.INSTALL_NEW).writeText(record("old").replace("gameId=old", "gameId=other"))
+        assertEquals(3L, GameSwap.sweep(folder))
+        assertEquals("old", File(folder, GameSwap.PAK).readText())
+        assertEquals(record("old"), File(folder, GameSwap.INSTALL).readText())
+        assertFalse(File(folder, GameSwap.INSTALL_NEW).exists())
         assertFalse(File(folder, GameSwap.NEW).exists())
         folder.deleteRecursively()
     }
@@ -61,7 +107,7 @@ class GameSwapTest {
         val folder = folder()
         installed(folder, "old")
         File(folder, GameSwap.NEW).writeText("half")
-        assertEquals(3L + "gameId=old".length + 4L, GameSwap.reclaimable(folder))
+        assertEquals(3L + record("old").length + 4L, GameSwap.reclaimable(folder))
         assertEquals(4L, GameSwap.sweep(folder))
         assertEquals("old", File(folder, GameSwap.PAK).readText())
 
@@ -88,5 +134,16 @@ class GameSwapTest {
         assertTrue(GameSwap.isNoSpace("game.pak cannot be written: No space left on device (os error 28)"))
         assertTrue(GameSwap.isNoSpace("write failed: ENOSPC (No space left on device)"))
         assertFalse(GameSwap.isNoSpace("the disc image is not a Wii disc"))
+    }
+
+    /** A picked document's copy that failed (P-342): a full device is known by ENOSPC in the failure or its causes. */
+    @Test
+    fun aCopyFailedForWantOfRoomIsKnown() {
+        val write = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        assertTrue(GameSwap.isNoSpace(write))
+        assertTrue(GameSwap.isNoSpace(java.io.IOException("the copy failed", write)))
+        assertTrue(GameSwap.isNoSpace(RuntimeException(java.io.IOException(null, write))))
+        assertFalse(GameSwap.isNoSpace(java.io.FileNotFoundException("open failed: EACCES (Permission denied)")))
+        assertFalse(GameSwap.isNoSpace(java.io.IOException(null, null)))
     }
 }

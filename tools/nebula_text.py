@@ -29,7 +29,7 @@ OUTPUT = os.path.join(ROOT, 'native', 'petari', 'src', 'Game', 'System', 'Nebula
 CRASH_OUTPUT = os.path.join(ROOT, 'runtime', 'src', 'crash_text_table.inc')
 HOST_TEXT = ['runtime/src/ui/settings_*_page.cpp', 'runtime/src/ui/settings_model.cpp', 'runtime/src/render/host_window_win32.cpp',
              'runtime/src/ui/native_settings.cpp', 'runtime/src/mod_import.cpp', 'runtime/src/mods.cpp', 'runtime/src/luma.cpp',
-             'runtime/src/mod_plugins.cpp']
+             'runtime/src/mod_plugins.cpp', 'runtime/include/galaxy/picked_files.h']
 INSTALLER_TEXT = 'installer/native/*.cpp'
 # Capitals the menu does not show as text: pad names, a disc id, the home overlay and the DLSS footer the game replaces.
 HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS', 'AIS', 'OL', 'LB/RB', 'RMGE01', 'S ARE', 'SHARE+OPTIONS',
@@ -43,7 +43,9 @@ HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS
                   # the mods: unavailable buttons, hex digits, the game's id, the head of "ON (1 OF 2)"
                   '-ABOUT', '-DETAILS', '-PICK', '0123456789ABCDEF', 'RMG', 'ON (',
                   # HDR CALIBRATION's button while the picture is not HDR (the CALIBRATE row is its text)
-                  '-CALIBRATE'}
+                  '-CALIBRATE',
+                  # an environment variable's name the mods code reads, not a text
+                  'LUMA_HARNESS_PLAN'}
 
 
 def unescape(cell):

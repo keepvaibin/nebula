@@ -5,6 +5,7 @@
 // it, its display's refresh rate, the settings menu's per-present step, and (Vulkan) its surface. Implemented by
 // host_window_win32.cpp (Windows) and the SDL host's window (platform/sdl).
 
+#include "galaxy/picked_files.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/variable_refresh.h"
 #include "galaxy/render/window_owner.h"
@@ -139,8 +140,9 @@ struct SettingsMonitor {
 void resize_window_client(unsigned width, unsigned height) noexcept;
 enum class FilePick { Miis, ModArchives, ModFolders, Saves };
 // The platform's file picker; `done` runs off the window's thread with what was chosen. Android picks documents
-// (no folders: ModFolders is not offered there) and hands over copies the game can read by path. Saves picks one file.
-void pick_files(FilePick kind, std::function<void(std::vector<std::filesystem::path>)> done);
+// (no folders: ModFolders is not offered there) and hands over copies the game can read by path, with the count of
+// those it could not copy and whether the device was full. Saves picks one file.
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done);
 // The platform's save dialog for a file the game made (an export): the player chooses where it goes, under `file`'s
 // name, and it is copied there. `done` runs off the window's thread.
 enum class SaveCopy { Saved, Cancelled, Failed };

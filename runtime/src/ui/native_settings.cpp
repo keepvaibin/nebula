@@ -2174,10 +2174,13 @@ void start_mii_import_dialog() {
     if (s_mii_dialog_open.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    host_window::pick_files(host_window::FilePick::Miis, [](std::vector<std::filesystem::path> files) {
-        if (!files.empty()) {
+    host_window::pick_files(host_window::FilePick::Miis, [](galaxy::PickedFiles picked) {
+        // A file chosen that the picker could not hand over is said with what the others gave (P-342).
+        const std::string problem = galaxy::picked_files_problem(picked);
+        if (!picked.files.empty() || !problem.empty()) {
             std::string message;
-            (void)galaxy::host::import_mii_files(files, &message);
+            if (!picked.files.empty()) (void)galaxy::host::import_mii_files(picked.files, &message);
+            if (!problem.empty()) message = message.empty() ? problem : message + "; " + problem;
             std::cerr << "[settings] mii import: " << message << '\n';
             {
                 const std::lock_guard<std::mutex> lock(s_mii_mutex);
@@ -2416,12 +2419,21 @@ void start_saves_import() {
     if (!opens_on_desktop("the save picker")) return;
     ui::SavesStep idle = ui::SavesStep::Idle;
     if (!s_saves_step.compare_exchange_strong(idle, ui::SavesStep::Choosing, std::memory_order_acq_rel)) return;
-    host_window::pick_files(host_window::FilePick::Saves, [](std::vector<std::filesystem::path> files) {
-        if (files.empty()) {
+    host_window::pick_files(host_window::FilePick::Saves, [](galaxy::PickedFiles picked) {
+        if (picked.files.empty()) {
+            // A save chosen that could not be copied (P-342): its cause where the import's outcome is shown.
+            const std::string problem = galaxy::picked_files_problem(picked);
+            if (!problem.empty()) {
+                std::cerr << "[settings] save import: " << problem << '\n';
+                const std::lock_guard<std::mutex> lock(s_saves_mutex);
+                end_saves_import_locked(problem);
+                return;
+            }
             s_saves_step.store(ui::SavesStep::Idle, std::memory_order_release);
             return;
         }
-        begin_saves_import(files.front(), galaxy::save_transfer::plan_import(files.front(), galaxy::save_transfer::game_code()));
+        const std::filesystem::path& file = picked.files.front();
+        begin_saves_import(file, galaxy::save_transfer::plan_import(file, galaxy::save_transfer::game_code()));
     });
 }
 
@@ -3431,15 +3443,23 @@ bool check_import_package(const std::filesystem::path& staged, const std::string
     return !found.refused;
 }
 
-// False when it did not begin (nothing to import, or an import running).
-bool run_mod_imports(std::vector<std::filesystem::path> sources) {
-    if (sources.empty()) return false;
+// False when it did not begin (nothing to import, or an import running). `problem`: what the picker could not hand over
+// (galaxy::picked_files_problem), said with the imports' outcome, or alone when nothing came.
+bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string problem = {}) {
+    if (sources.empty()) {
+        if (!problem.empty()) {
+            const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
+            s_mod_import_value = "FAILED";
+            s_mod_import_message = std::move(problem);
+        }
+        return false;
+    }
     if (s_mod_import_busy.exchange(true, std::memory_order_acq_rel)) {
         const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
         s_mod_import_message = "AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS";
         return false;
     }
-    std::thread([sources = std::move(sources)] {
+    std::thread([sources = std::move(sources), problem = std::move(problem)] {
         const std::filesystem::path folder = galaxy::mods::mods_folder();
         std::string message;
         unsigned imported = 0;
@@ -3498,7 +3518,8 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources) {
         finish_install_ask(outcomes);
         {
             const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
-            s_mod_import_value = failed == 0u ? "DONE" : imported == 0u ? "FAILED" : "SOME FAILED";
+            if (!problem.empty()) message += "; " + problem;
+            s_mod_import_value = failed == 0u && problem.empty() ? "DONE" : imported == 0u ? "FAILED" : "SOME FAILED";
             // The restart note only when a mod was added or updated: one already there changes nothing.
             s_mod_import_message = added != 0u ? message + ". MODS APPLY WHEN NEBULA RESTARTS" : message;
             s_import_outcomes = std::move(outcomes);
@@ -3524,9 +3545,9 @@ void start_mod_import_dialog(bool folders) {
     if (s_mod_dialog_open.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    host_window::pick_files(folders ? host_window::FilePick::ModFolders : host_window::FilePick::ModArchives, [](std::vector<std::filesystem::path> picked) {
+    host_window::pick_files(folders ? host_window::FilePick::ModFolders : host_window::FilePick::ModArchives, [](galaxy::PickedFiles picked) {
         s_mod_dialog_open.store(false, std::memory_order_release);
-        run_mod_imports(std::move(picked));
+        run_mod_imports(std::move(picked.files), galaxy::picked_files_problem(picked));
     });
 }
 

@@ -132,7 +132,10 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         Thread {
             leftoversCleared.await()
-            val result = runCatching {
+            // The running game reads the mods folder and writes mods.ini: none is added under it.
+            val result = if (SaveTransfer.gameRunning(app)) {
+                ModImportResult(false, "", "", "", app.getString(R.string.CloseGameFirst), app.getString(R.string.GameRunning))
+            } else runCatching {
                 ModImport.import(app, uri) { share -> main.post { if (modProgress != null) modProgress = share } }
             }.getOrElse { ModImportResult(false, "", "", "", it.message ?: app.getString(R.string.FileUnreadable)) }
             val file = DropKind.nameAndSize(app, uri).first
@@ -487,6 +490,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
             GameSwap.Room.REPLACE_FIRST
 
     fun startImport() {
+        if (refusedWhileGameRuns()) return
         val pick = disc ?: return
         val identity = pick.identity ?: return
         // A store the game no longer reads only takes room the new one needs.
@@ -513,17 +517,23 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeGame() {
+        if (refusedWhileGameRuns()) return
         Storage.removeGame(app)
         install = null
         freeBytes = Storage.freeBytes(app)
         screen = Screen.Welcome
     }
 
+    // The running game reads game.pak: a launcher opened beside it (Open with, Share) neither deletes nor replaces it.
+    private fun refusedWhileGameRuns(): Boolean {
+        if (!SaveTransfer.gameRunning(app)) return false
+        transferResult = TransferResult(false, app.getString(R.string.GameRunning), app.getString(R.string.CloseGameToChange))
+        return true
+    }
+
     /** From the launcher's activity, so the game joins its task and ends back here. */
     fun launchGame(activity: Context) {
-        GameFiles.launcher(app).edit().putLong(LAUNCHED_AT, System.currentTimeMillis()).commit()
-        activity.startActivity(Intent(activity, GameActivity::class.java)
-            .putStringArrayListExtra(GpuDrivers.EXTRA, ArrayList(GpuDrivers.launchArguments(app))))
+        activity.startActivity(GameLaunch.intent(activity))
     }
 
     private fun checkLastRun() {
@@ -531,14 +541,14 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         GpuDrivers.failedStart(app)?.let { name ->
             gpuDrivers = GpuDrivers.list(app)
             gpuDriver = GpuDrivers.selected(app)
-            GameFiles.launcher(app).edit().remove(LAUNCHED_AT).apply()
+            GameFiles.launcher(app).edit().remove(GameLaunch.LAUNCHED_AT).apply()
             gameExit = GameExit(app.getString(R.string.DriverFailed), app.getString(R.string.DriverFailedText, name), GameFiles.log(app).isFile)
             return
         }
         val prefs = GameFiles.launcher(app)
-        val launchedAt = prefs.getLong(LAUNCHED_AT, 0L)
+        val launchedAt = prefs.getLong(GameLaunch.LAUNCHED_AT, 0L)
         if (launchedAt == 0L) return
-        prefs.edit().remove(LAUNCHED_AT).apply()
+        prefs.edit().remove(GameLaunch.LAUNCHED_AT).apply()
         val hasLog = GameFiles.log(app).isFile
         val error = GameFiles.lastError(app)
         if (error.isFile) {
@@ -558,7 +568,4 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         gameExit = GameExit(app.getString(R.string.GameClosed), message, hasLog)
     }
 
-    companion object {
-        private const val LAUNCHED_AT = "launchedAt"
-    }
 }

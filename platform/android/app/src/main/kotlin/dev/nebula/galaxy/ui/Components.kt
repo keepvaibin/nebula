@@ -35,6 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -238,6 +243,13 @@ fun ChoiceRow(title: String, detail: String?, selected: Boolean, onClick: () -> 
 /** A ring that fills clockwise from the top, with whatever goes in its middle. */
 @Composable
 fun ProgressRing(progress: Float, size: Dp, indeterminate: Boolean, content: @Composable () -> Unit) {
+    // Not yet measurable: a short arc turning once every 1.2 s.
+    val turn = if (indeterminate) {
+        val turning = rememberInfiniteTransition(label = "ring")
+        turning.animateFloat(0f, 360f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "turn").value
+    } else {
+        0f
+    }
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val width = 10.dp.toPx()
@@ -248,7 +260,7 @@ fun ProgressRing(progress: Float, size: Dp, indeterminate: Boolean, content: @Co
             if (sweep > 0f) {
                 drawArc(
                     Brush.sweepGradient(listOf(Night.Blue, Night.Lavender, Night.Gold, Night.Blue)),
-                    -90f, sweep, false, Offset(inset, inset), arcSize, style = Stroke(width, cap = StrokeCap.Round),
+                    -90f + turn, sweep, false, Offset(inset, inset), arcSize, style = Stroke(width, cap = StrokeCap.Round),
                 )
             }
         }

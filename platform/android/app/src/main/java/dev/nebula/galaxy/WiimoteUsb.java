@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -47,7 +48,8 @@ final class WiimoteUsb {
     private static Context context;
     // Bars asked for permission in this run (Android asks the player; one question per bar).
     private static final Set<Integer> asked = new HashSet<>();
-    private static Slot open;
+    // The open slot: set and cleared under the class lock, read without it by write (a report's thread never waits on it).
+    private static volatile Slot open;
 
     private WiimoteUsb() {}
 
@@ -162,78 +164,111 @@ final class WiimoteUsb {
     }
 
     /** Called from native code: the slot opened (any other closed first); its reports go to nativeReport. */
-    static synchronized boolean open(int key) {
-        closeOpen();
-        UsbDevice device = usb != null ? device(key) : null;
-        if (device == null || (key & 15) >= device.getInterfaceCount()) {
-            return false;
+    static boolean open(int key) {
+        finish(take(-1));
+        synchronized (WiimoteUsb.class) {
+            UsbDevice device = usb != null ? device(key) : null;
+            if (device == null || (key & 15) >= device.getInterfaceCount()) {
+                return false;
+            }
+            UsbInterface iface = device.getInterface(key & 15);
+            UsbEndpoint in = inEndpoint(iface);
+            if (in == null) {
+                return false;
+            }
+            UsbDeviceConnection connection = usb.openDevice(device);
+            if (connection == null) {
+                return false;
+            }
+            // Taken from the system's own driver, which otherwise reads it as a plain controller.
+            if (!connection.claimInterface(iface, true)) {
+                connection.close();
+                return false;
+            }
+            Slot slot = new Slot(key, device, iface, in, connection);
+            slot.start();
+            open = slot;
+            return true;
         }
-        UsbInterface iface = device.getInterface(key & 15);
-        UsbEndpoint in = inEndpoint(iface);
-        if (in == null) {
-            return false;
-        }
-        UsbDeviceConnection connection = usb.openDevice(device);
-        if (connection == null) {
-            return false;
-        }
-        // Taken from the system's own driver, which otherwise reads it as a plain controller.
-        if (!connection.claimInterface(iface, true)) {
-            connection.close();
-            return false;
-        }
-        open = new Slot(key, device, iface, in, connection);
-        open.start();
-        return true;
     }
 
-    /** Called from native code: one output report (report id first) to the open slot. */
+    /** Called from native code: one output report (report id first) for the open slot, sent in order by its own thread. */
     static boolean write(int key, byte[] report, int length) {
-        Slot slot;
-        synchronized (WiimoteUsb.class) {
-            slot = open;
-        }
-        if (slot == null || slot.key != key || length < 1) {
+        Slot slot = open;
+        if (slot == null || slot.key != key || length < 1 || length > report.length) {
             return false;
         }
-        int sent = slot.connection.controlTransfer(UsbConstants.USB_TYPE_CLASS | 0x01 /* interface */ | UsbConstants.USB_DIR_OUT,
-                0x09 /* SET_REPORT */, 0x0200 /* output */ | (report[0] & 0xff), slot.iface.getId(), report, 0, length,
-                WRITE_TIMEOUT_MS);
-        return sent >= 0;
+        return slot.send(report, length);
     }
 
     /** Called from native code. */
-    static synchronized void close(int key) {
-        if (open != null && open.key == key) {
-            closeOpen();
+    static void close(int key) {
+        finish(take(key));
+    }
+
+    // The open slot, no longer open: whichever is open (key -1) or only `key`'s; null when none.
+    private static synchronized Slot take(int key) {
+        Slot slot = open;
+        if (slot == null || (key != -1 && slot.key != key)) {
+            return null;
+        }
+        open = null;
+        return slot;
+    }
+
+    // Outside the class lock: the slot's threads end and it closes its connection.
+    private static void finish(Slot slot) {
+        if (slot != null) {
+            slot.finish();
         }
     }
 
-    private static void closeOpen() {
-        if (open != null) {
-            open.finish();
-            open = null;
+    private static void detached(UsbDevice device) {
+        Slot gone = null;
+        synchronized (WiimoteUsb.class) {
+            if (open != null && open.device.getDeviceId() == device.getDeviceId()) {
+                nativeGone(open.key);
+                gone = take(-1);
+            }
+            asked.remove(device.getDeviceId());
+        }
+        finish(gone);
+    }
+
+    private static void joinQuietly(Thread thread) {
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
-    private static synchronized void detached(UsbDevice device) {
-        if (open != null && open.device.getDeviceId() == device.getDeviceId()) {
-            nativeGone(open.key);
-            closeOpen();
-        }
-        asked.remove(device.getDeviceId());
-    }
+    /**
+     * One open slot. Its reader owns the connection: it reads the input reports, and when its loop ends it stops the
+     * writer (which sends the output reports in order from a queue), then releases and closes the connection, so no
+     * transfer runs on a closed connection. finish only signals and waits: the reader leaves its wait within READ_WAIT_MS
+     * and the writer drops what is still queued.
+     */
+    private static final class Slot {
+        private static final byte[] END = new byte[0];
 
-    private static final class Slot extends Thread {
         final int key;
         final UsbDevice device;
         final UsbInterface iface;
         final UsbEndpoint in;
         final UsbDeviceConnection connection;
+        private final LinkedBlockingQueue<byte[]> out = new LinkedBlockingQueue<>();
+        private final Thread reader = new Thread(this::read, "Nebula Wiimote USB");
+        private final Thread writer = new Thread(this::sendAll, "Nebula Wiimote USB out");
         private volatile boolean running = true;
 
         Slot(int key, UsbDevice device, UsbInterface iface, UsbEndpoint in, UsbDeviceConnection connection) {
-            super("Nebula Wiimote USB");
             this.key = key;
             this.device = device;
             this.iface = iface;
@@ -241,58 +276,91 @@ final class WiimoteUsb {
             this.connection = connection;
         }
 
-        @Override
-        public void run() {
-            UsbRequest request = new UsbRequest();
-            if (!request.initialize(connection, in)) {
-                nativeGone(key);
-                return;
-            }
-            ByteBuffer buffer = ByteBuffer.allocate(Math.max(in.getMaxPacketSize(), 32));
-            boolean queued = false;
-            while (running) {
-                if (!queued) {
-                    buffer.clear();
-                    if (!request.queue(buffer)) {
-                        break;
-                    }
-                    queued = true;
-                }
-                UsbRequest done;
-                try {
-                    done = connection.requestWait(READ_WAIT_MS);
-                } catch (TimeoutException e) {
-                    continue;
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "slot read failed", e);
-                    break;
-                }
-                if (done == null) {
-                    break;
-                }
-                if (done == request) {
-                    queued = false;
-                    if (buffer.position() > 0) {
-                        nativeReport(key, buffer.array(), buffer.position());
-                    }
-                }
-            }
-            if (running) {
-                nativeGone(key);
-            }
-            request.cancel();
-            request.close();
+        void start() {
+            writer.start();
+            reader.start();
+        }
+
+        boolean send(byte[] report, int length) {
+            return running && out.offer(java.util.Arrays.copyOf(report, length));
         }
 
         void finish() {
             running = false;
-            try {
-                join(READ_WAIT_MS * 4L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            joinQuietly(reader);
+        }
+
+        // The writer: the reports in order until END; once the slot is ending, what is still queued is dropped.
+        private void sendAll() {
+            while (true) {
+                byte[] report;
+                try {
+                    report = out.take();
+                } catch (InterruptedException e) {
+                    continue;
+                }
+                if (report == END) {
+                    return;
+                }
+                if (!running) {
+                    continue;
+                }
+                int sent = connection.controlTransfer(UsbConstants.USB_TYPE_CLASS | 0x01 /* interface */ | UsbConstants.USB_DIR_OUT,
+                        0x09 /* SET_REPORT */, 0x0200 /* output */ | (report[0] & 0xff), iface.getId(), report, 0, report.length,
+                        WRITE_TIMEOUT_MS);
+                if (sent < 0) {
+                    Log.w(TAG, "slot write failed, report 0x" + Integer.toHexString(report[0] & 0xff));
+                }
             }
-            connection.releaseInterface(iface);
-            connection.close();
+        }
+
+        private void read() {
+            UsbRequest request = new UsbRequest();
+            try {
+                if (!request.initialize(connection, in)) {
+                    nativeGone(key);
+                    return;
+                }
+                ByteBuffer buffer = ByteBuffer.allocate(Math.max(in.getMaxPacketSize(), 32));
+                boolean queued = false;
+                while (running) {
+                    if (!queued) {
+                        buffer.clear();
+                        if (!request.queue(buffer)) {
+                            break;
+                        }
+                        queued = true;
+                    }
+                    UsbRequest done;
+                    try {
+                        done = connection.requestWait(READ_WAIT_MS);
+                    } catch (TimeoutException e) {
+                        continue;
+                    } catch (RuntimeException e) {
+                        Log.w(TAG, "slot read failed", e);
+                        break;
+                    }
+                    if (done == null) {
+                        break;
+                    }
+                    if (done == request) {
+                        queued = false;
+                        if (buffer.position() > 0) {
+                            nativeReport(key, buffer.array(), buffer.position());
+                        }
+                    }
+                }
+                if (running) {
+                    nativeGone(key);
+                }
+                request.cancel();
+            } finally {
+                request.close();
+                out.offer(END);
+                joinQuietly(writer);
+                connection.releaseInterface(iface);
+                connection.close();
+            }
         }
     }
 

@@ -146,6 +146,15 @@
             android:preferMinimalPostProcessing="true"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection|density|colorMode|grammaticalGender|fontWeightAdjustment" />
 
+        <!-- The game's restart, in the launcher's process: it waits for the game's process to end, then starts the game
+             again in this task (RestartActivity). It handles every configuration change, as the game does. -->
+        <activity
+            android:name=".RestartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Nebula.Game"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection|density|colorMode|grammaticalGender|fontWeightAdjustment" />
+
         <!-- Android's installer's answer to an update (Updates.install): its confirmation screen. -->
         <receiver
             android:name=".UpdateInstallReceiver"

@@ -58,7 +58,8 @@ data class Install(
         fun outdated(context: Context): Boolean = GameFiles.installed(context) && !isCurrentStore(GameFiles.pak(context))
     }
 
-    fun write(context: Context) {
+    /** The record into [file] (GameSwap.commit's install.properties.new). */
+    fun store(file: File) {
         val properties = Properties()
         properties["gameId"] = gameId
         properties["title"] = title
@@ -66,10 +67,7 @@ data class Install(
         properties["source"] = source
         properties["bytes"] = bytes.toString()
         properties["installedAt"] = installedAt.toString()
-        val file = GameFiles.install(context)
-        val temporary = File(file.parentFile, ".${file.name}.writing")
-        temporary.outputStream().use { properties.store(it, "Nebula setup") }
-        replaceFile(temporary, file)
+        file.outputStream().use { properties.store(it, "Nebula setup") }
     }
 }
 

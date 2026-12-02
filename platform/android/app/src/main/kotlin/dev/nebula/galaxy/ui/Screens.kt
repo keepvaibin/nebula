@@ -169,7 +169,9 @@ fun NebulaApp(model: LauncherModel, onShareLog: () -> Unit) {
         }
     }
     Box(Modifier.fillMaxSize().dragAndDropTarget(shouldStartDragAndDrop = { model.screen != Screen.Import }, target = dropTarget)) {
-        Starfield()
+        // Still on setup's screen (its ring moves) and under the launcher's own dialogs.
+        val dialog = model.modResult != null || model.transferResult != null || model.gameExit != null || model.update != null
+        Starfield(moving = model.screen != Screen.Import && !dialog)
         AnimatedContent(
             targetState = model.screen,
             transitionSpec = { (fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.98f)) togetherWith fadeOut(tween(160)) },

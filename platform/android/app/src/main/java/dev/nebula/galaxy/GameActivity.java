@@ -94,7 +94,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativePadSensorDevice(int id, String name, String descriptor, int vendor, int product, boolean gyro, boolean accel);
     static native void nativePadSensorRemoved(int id);
     static native void nativePadSensor(int id, int type, long timeNs, float x, float y, float z);
-    static native void nativeFilesPicked(byte[][] paths);
+    // The copies of the chosen documents; how many could not be copied, and whether one failed for want of room.
+    static native void nativeFilesPicked(byte[][] paths, int failed, boolean storageLow);
     static native byte[] nativeSaveCopyFile();
     static native void nativeCopySaved(int result);
     static native void nativeTouchOverlay(java.nio.ByteBuffer sheet, int width, int height, int stride, int[] pieces, int count,
@@ -109,7 +110,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     private TouchControlsView controls;
     private boolean menuOpen;
-    private String controlsMode = "auto";
     private boolean realWiimote;  // a real Wii Remote (WiimoteUsb) is in the player's hand
     private boolean controlsWanted = true;   // the player's choice in the HOME Menu
     // The game draws into the window's own surface (G10.12: one layer for SurfaceFlinger, the touch controls drawn into the
@@ -284,8 +284,17 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         return new GameSurface(context);
     }
 
+    // SDL's main runs once in a process. GameActivity made again in this one (a change it does not handle, the system
+    // ending only the activity) would end the game at SDL's start (SDLActivity.onCreate exits the process): it starts
+    // again through the launcher's process instead (P-098).
+    private static boolean created;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (created) {
+            restartThroughLauncher();
+        }
+        created = true;
         GameFiles.lastError(this).delete();
         // The last run's picked copies were imported then.
         deleteTree(pickedFolder());
@@ -368,28 +377,30 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
         reportInputDevices();
         applyInputMode();
-        final InputManager input = getSystemService(InputManager.class);
-        input.registerInputDeviceListener(new InputManager.InputDeviceListener() {
-            @Override
-            public void onInputDeviceAdded(int deviceId) {
-                reportInputDevices();
-                if (nativeInputMode() == INPUT_AUTO && isController(InputDevice.getDevice(deviceId))) {
-                    hideControlsForController();
-                }
-            }
-
-            @Override
-            public void onInputDeviceRemoved(int deviceId) {
-                reportInputDevices();
-                if (nativeInputMode() == INPUT_AUTO && !controllerConnected()) {
-                    revealControls();
-                }
-            }
-
-            @Override
-            public void onInputDeviceChanged(int deviceId) {}
-        }, null);
+        getSystemService(InputManager.class).registerInputDeviceListener(inputDeviceListener, null);
     }
+
+    // Controllers, keyboards and mice coming and going; unregistered with the activity (onDestroy).
+    private final InputManager.InputDeviceListener inputDeviceListener = new InputManager.InputDeviceListener() {
+        @Override
+        public void onInputDeviceAdded(int deviceId) {
+            reportInputDevices();
+            if (nativeInputMode() == INPUT_AUTO && isController(InputDevice.getDevice(deviceId))) {
+                hideControlsForController();
+            }
+        }
+
+        @Override
+        public void onInputDeviceRemoved(int deviceId) {
+            reportInputDevices();
+            if (nativeInputMode() == INPUT_AUTO && !controllerConnected()) {
+                revealControls();
+            }
+        }
+
+        @Override
+        public void onInputDeviceChanged(int deviceId) {}
+    };
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -488,6 +499,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     protected void onDestroy() {
         if (!mBrokenLibraries) {
             getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
+            getSystemService(InputManager.class).unregisterInputDeviceListener(inputDeviceListener);
         }
         super.onDestroy();
         // One game per process: the native game cannot start twice in it.
@@ -605,8 +617,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     // Called by libmain.so: the settings' Import, Miis (kind 0), mods and texture packs (1) or a save (2), on SDL's
-    // thread. The chosen documents are copied where the game reads them by path, then handed over (nativeFilesPicked);
-    // none when the picker is cancelled or cannot open.
+    // thread. The chosen documents are copied where the game reads them by path, then handed over (nativeFilesPicked)
+    // with the count of those that could not be copied; none when the picker is cancelled or cannot open.
     public void pickFiles(int kind) {
         runOnUiThread(() -> {
             pickKind = kind;
@@ -618,7 +630,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
                 startActivityForResult(intent, PICK_FILES_REQUEST);
             } catch (android.content.ActivityNotFoundException e) {
                 Log.e(TAG, "no document picker", e);
-                nativeFilesPicked(new byte[0][]);
+                nativeFilesPicked(new byte[0][], 0, false);
             }
         });
     }
@@ -704,13 +716,17 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         new Thread(() -> {
             deleteTree(folder);
             final java.util.ArrayList<byte[]> paths = new java.util.ArrayList<>();
+            final boolean[] noRoom = {false};
+            int failed = 0;
             for (int i = 0; i < uris.size(); ++i) {
-                final File copy = copyDocument(uris.get(i), new File(folder, Integer.toString(i)));
+                final File copy = copyDocument(uris.get(i), new File(folder, Integer.toString(i)), noRoom);
                 if (copy != null) {
                     paths.add(copy.getPath().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } else {
+                    failed++;
                 }
             }
-            nativeFilesPicked(paths.toArray(new byte[0][]));
+            nativeFilesPicked(paths.toArray(new byte[0][]), failed, noRoom[0]);
         }, "Nebula Picked Files").start();
     }
 
@@ -719,7 +735,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     // A document into `folder` under its own name; null when it cannot be read or written.
-    private File copyDocument(android.net.Uri uri, File folder) {
+    // A chosen document copied into `folder`, or null when it cannot be; noRoom[0] set when the device was full.
+    private File copyDocument(android.net.Uri uri, File folder, boolean[] noRoom) {
         String name = null;
         try (android.database.Cursor cursor = getContentResolver().query(uri,
                 new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -748,6 +765,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             }
         } catch (Exception e) {
             Log.e(TAG, "a picked file could not be copied", e);
+            if (GameSwap.isNoSpace(e)) {
+                noRoom[0] = true;
+            }
             copy.delete();
             return null;
         }
@@ -765,19 +785,25 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     // Called by libmain.so (host_window.h Restart, on SDL's thread): the game starts again, straight back into the game, as
-    // `kind` asks: 1 a normal start, 2 one that records diagnostics. One game per process, so a new process takes over
-    // this one's task.
+    // `kind` asks: 1 a normal start, 2 one that records diagnostics.
     public void restartGame(int kind) {
         runOnUiThread(() -> {
-            final Intent intent = new Intent(getIntent());
             if (kind == 2) {
                 GameFiles.setRecordNextRun(this, true);
             }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-            startActivity(intent);
-            overridePendingTransition(0, 0);
-            Process.killProcess(Process.myPid());
+            restartThroughLauncher();
         });
+    }
+
+    // One game per process: the launcher's process (RestartActivity) starts the new game in this task once this process
+    // has ended, as Play does, so the launcher stays under it and watches the new run (P-020, P-099). Does not return.
+    private void restartThroughLauncher() {
+        startActivity(new Intent(this, RestartActivity.class)
+            .putExtra(RestartActivity.EXTRA_PID, Process.myPid())
+            .putExtra(RestartActivity.EXTRA_GAME, new Intent(getIntent())));
+        overridePendingTransition(0, 0);
+        finish();
+        Process.killProcess(Process.myPid());
     }
 
     // Called by libmain.so (host_window_sdl.cpp, on SDL's thread).
@@ -850,7 +876,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             }
             return true;
         }
-        if (fromController(event.getSource()) && "auto".equals(controlsMode)) {
+        if (fromController(event.getSource()) && nativeInputMode() == INPUT_AUTO) {
             hideControlsForController();
         }
         return super.dispatchKeyEvent(event);
@@ -858,11 +884,13 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     // One layer: SDL's SurfaceView is not shown, so it can hold no focus; the content view takes its place for the input that
     // goes to the focused view: keys, controller motion and captured pointer motion go to SDL's own handlers as the
-    // SurfaceView sent them (SDL captures the pointer on the content view already).
+    // SurfaceView sent them (SDL captures the pointer on the content view already), and so do a mouse's presses, which the
+    // touch controls pass on.
     private void takeSurfaceInput() {
         mLayout.setFocusable(true);
         mLayout.setFocusableInTouchMode(true);
         mLayout.setOnKeyListener(mSurface);
+        mLayout.setOnTouchListener(mSurface);
         mLayout.setOnGenericMotionListener(SDLActivity.getMotionListener());
         mLayout.setOnCapturedPointerListener((view, event) -> mSurface.onCapturedPointerEvent(event));
         mLayout.requestFocus();
@@ -870,7 +898,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (fromController(event.getSource()) && "auto".equals(controlsMode)) {
+        if (fromController(event.getSource()) && nativeInputMode() == INPUT_AUTO) {
             hideControlsForController();
         }
         return super.dispatchGenericMotionEvent(event);

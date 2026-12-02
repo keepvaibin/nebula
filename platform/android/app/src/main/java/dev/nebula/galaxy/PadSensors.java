@@ -27,7 +27,7 @@ import android.view.InputDevice;
  * IMU: a Switch controller over Bluetooth has no motion for any app there. Over a cable SDL reads the controller's own
  * reports (HIDAPI), motion included.
  */
-public final class PadSensors implements InputManager.InputDeviceListener {
+public final class PadSensors {
     /** What the sensors report, on the sensor thread. */
     public interface Sink {
         /** A controller as Android lists it, when it is first seen and whenever its sensors change. */
@@ -72,10 +72,7 @@ public final class PadSensors implements InputManager.InputDeviceListener {
 
     private final Context context;
     private final Sink sink;
-    private final SparseArray<Listening> listening = new SparseArray<>();
-    private HandlerThread thread;
-    private Handler handler;
-    private InputManager input;
+    private Session session;  // the running start's, null when stopped
 
     /** `context` is read at start(), not here: an activity's own field is made before the activity has its context. */
     public PadSensors(Context context, Sink sink) {
@@ -104,96 +101,119 @@ public final class PadSensors implements InputManager.InputDeviceListener {
     }
 
     public synchronized void start() {
-        if (thread != null) {
+        if (session != null) {
             return;
         }
-        thread = new HandlerThread("pad-sensors", Process.THREAD_PRIORITY_URGENT_DISPLAY);
-        thread.start();
-        handler = new Handler(thread.getLooper());
-        input = context.getApplicationContext().getSystemService(InputManager.class);
-        if (input != null) {
-            input.registerInputDeviceListener(this, handler);
-        }
-        handler.post(() -> {
-            for (final int id : InputDevice.getDeviceIds()) {
-                refresh(id);
-            }
-        });
+        session = new Session(sink, context.getApplicationContext().getSystemService(InputManager.class));
+        session.begin();
     }
 
+    /** The running session ends on its own thread, after anything it had posted; a start right after makes a new one. */
     public synchronized void stop() {
-        if (thread == null) {
+        if (session == null) {
             return;
         }
-        if (input != null) {
-            input.unregisterInputDeviceListener(this);
+        session.end();
+        session = null;
+    }
+
+    /**
+     * One start's listening: its own thread, handler and controllers, touched only on that thread, so a session that is
+     * ending never reaches the next one's.
+     */
+    private static final class Session implements InputManager.InputDeviceListener {
+        private final Sink sink;
+        private final InputManager input;
+        private final HandlerThread thread = new HandlerThread("pad-sensors", Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        private final SparseArray<Listening> listening = new SparseArray<>();
+        private Handler handler;
+
+        Session(Sink sink, InputManager input) {
+            this.sink = sink;
+            this.input = input;
         }
-        final HandlerThread ending = thread;
-        handler.post(() -> {
-            for (int i = 0; i < listening.size(); ++i) {
-                listening.valueAt(i).stop();
+
+        void begin() {
+            thread.start();
+            handler = new Handler(thread.getLooper());
+            if (input != null) {
+                input.registerInputDeviceListener(this, handler);
             }
-            listening.clear();
-            ending.quitSafely();
-        });
-        thread = null;
-        handler = null;
-    }
+            handler.post(() -> {
+                for (final int id : InputDevice.getDeviceIds()) {
+                    refresh(id);
+                }
+            });
+        }
 
-    // On the sensor thread.
-    private void refresh(int deviceId) {
-        final InputDevice device = InputDevice.getDevice(deviceId);
-        if (!isController(device) && !isMotionNode(device)) {
+        void end() {
+            if (input != null) {
+                input.unregisterInputDeviceListener(this);
+            }
+            handler.post(() -> {
+                for (int i = 0; i < listening.size(); ++i) {
+                    listening.valueAt(i).stop();
+                }
+                listening.clear();
+                thread.quitSafely();
+            });
+        }
+
+        // On the session's thread.
+        private void refresh(int deviceId) {
+            final InputDevice device = InputDevice.getDevice(deviceId);
+            if (!isController(device) && !isMotionNode(device)) {
+                drop(deviceId);
+                return;
+            }
+            final SensorManager manager = device.getSensorManager();
+            final Sensor gyroscope = manager != null ? manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
+            final Sensor accelerometer = manager != null ? manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+            Listening entry = listening.get(deviceId);
+            if (entry != null && entry.gyroscope == gyroscope && entry.accelerometer == accelerometer) {
+                return;
+            }
+            if (entry != null) {
+                entry.stop();
+            } else {
+                entry = new Listening(deviceId, sink);
+                listening.put(deviceId, entry);
+            }
+            entry.manager = manager;
+            entry.gyroscope = gyroscope;
+            entry.accelerometer = accelerometer;
+            // The accelerometer first, so gravity is known by the first turn.
+            if (accelerometer != null) {
+                manager.registerListener(entry, accelerometer, SensorManager.SENSOR_DELAY_FASTEST, handler);
+            }
+            if (gyroscope != null) {
+                manager.registerListener(entry, gyroscope, SensorManager.SENSOR_DELAY_FASTEST, handler);
+            }
+            sink.device(device, gyroscope, accelerometer);
+        }
+
+        private void drop(int deviceId) {
+            final Listening entry = listening.get(deviceId);
+            if (entry != null) {
+                entry.stop();
+                listening.remove(deviceId);
+                sink.removed(deviceId);
+            }
+        }
+
+        @Override
+        public void onInputDeviceAdded(int deviceId) {
+            refresh(deviceId);
+        }
+
+        @Override
+        public void onInputDeviceChanged(int deviceId) {
+            refresh(deviceId);
+        }
+
+        @Override
+        public void onInputDeviceRemoved(int deviceId) {
             drop(deviceId);
-            return;
         }
-        final SensorManager manager = device.getSensorManager();
-        final Sensor gyroscope = manager != null ? manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
-        final Sensor accelerometer = manager != null ? manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
-        Listening entry = listening.get(deviceId);
-        if (entry != null && entry.gyroscope == gyroscope && entry.accelerometer == accelerometer) {
-            return;
-        }
-        if (entry != null) {
-            entry.stop();
-        } else {
-            entry = new Listening(deviceId, sink);
-            listening.put(deviceId, entry);
-        }
-        entry.manager = manager;
-        entry.gyroscope = gyroscope;
-        entry.accelerometer = accelerometer;
-        // The accelerometer first, so gravity is known by the first turn.
-        if (accelerometer != null) {
-            manager.registerListener(entry, accelerometer, SensorManager.SENSOR_DELAY_FASTEST, handler);
-        }
-        if (gyroscope != null) {
-            manager.registerListener(entry, gyroscope, SensorManager.SENSOR_DELAY_FASTEST, handler);
-        }
-        sink.device(device, gyroscope, accelerometer);
-    }
-
-    private void drop(int deviceId) {
-        final Listening entry = listening.get(deviceId);
-        if (entry != null) {
-            entry.stop();
-            listening.remove(deviceId);
-            sink.removed(deviceId);
-        }
-    }
-
-    @Override
-    public void onInputDeviceAdded(int deviceId) {
-        refresh(deviceId);
-    }
-
-    @Override
-    public void onInputDeviceChanged(int deviceId) {
-        refresh(deviceId);
-    }
-
-    @Override
-    public void onInputDeviceRemoved(int deviceId) {
-        drop(deviceId);
     }
 }

@@ -133,8 +133,8 @@ class ImportService : Service() {
             }
             val bytes = output.length()
             when {
-                error == null && GameSwap.commit(folder) {
-                    Install(gameId, title, format, source, bytes, System.currentTimeMillis()).write(this)
+                error == null && GameSwap.commit(folder) { record ->
+                    Install(gameId, title, format, source, bytes, System.currentTimeMillis()).store(record)
                 } -> Imports.publish(ImportState.Finished)
                 error == null -> Imports.publish(ImportState.Failed(getString(R.string.SetupSwapFailed)))
                 Imports.cancelRequested -> Imports.publish(ImportState.Cancelled)

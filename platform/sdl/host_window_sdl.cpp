@@ -2449,14 +2449,15 @@ void resize_window_client(unsigned width, unsigned height) noexcept {
 }
 
 #if defined(__ANDROID__)
-// The document picker (GameActivity.pickFiles): Android hands back copies of the chosen files the game reads by path
-// (nativeFilesPicked). One picker at a time; a second ask while one is open answers nothing.
+// The document picker (GameActivity.pickFiles): Android hands back copies of the chosen files the game reads by path,
+// and how many it could not copy (nativeFilesPicked). One picker at a time; a second ask while one is open answers
+// nothing.
 namespace {
 std::mutex g_pick_mutex;
-std::function<void(std::vector<std::filesystem::path>)> g_pick_done;
+std::function<void(galaxy::PickedFiles)> g_pick_done;
 }  // namespace
 
-void pick_files(FilePick kind, std::function<void(std::vector<std::filesystem::path>)> done) {
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     if (kind == FilePick::ModFolders) {
         done({});
         return;
@@ -2525,9 +2526,11 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeCopy
     if (done) done(result == 0 ? SaveCopy::Saved : result == 1 ? SaveCopy::Cancelled : SaveCopy::Failed);
 }
 
-// The picker's answer: the copies' paths as UTF-8 bytes (JNI's own strings are modified UTF-8), none when cancelled.
+// The picker's answer: the copies' paths as UTF-8 bytes (JNI's own strings are modified UTF-8), none when cancelled;
+// the documents chosen that could not be copied, and whether one failed for want of room (P-342).
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeFilesPicked(JNIEnv* env, jclass,
-                                                                                       jobjectArray paths) {
+                                                                                       jobjectArray paths, jint failed,
+                                                                                       jboolean storage_low) {
     std::vector<std::filesystem::path> files;
     const jsize count = paths != nullptr ? env->GetArrayLength(paths) : 0;
     for (jsize i = 0; i < count; ++i) {
@@ -2539,13 +2542,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeFile
         env->DeleteLocalRef(bytes);
         files.emplace_back(std::move(text));
     }
-    std::function<void(std::vector<std::filesystem::path>)> done;
+    galaxy::PickedFiles picked(std::move(files));
+    picked.failed = failed > 0 ? static_cast<unsigned>(failed) : 0u;
+    picked.storage_low = picked.failed != 0u && storage_low == JNI_TRUE;
+    std::function<void(galaxy::PickedFiles)> done;
     {
         const std::lock_guard<std::mutex> lock(g_pick_mutex);
         done = std::move(g_pick_done);
         g_pick_done = nullptr;
     }
-    if (done) done(std::move(files));
+    if (done) done(std::move(picked));
 }
 
 void open_folder(const std::filesystem::path&) {}
@@ -2558,7 +2564,7 @@ bool folders_open() noexcept {
 // SDL's or of the window's.
 namespace {
 struct PickRequest {
-    std::function<void(std::vector<std::filesystem::path>)> done;
+    std::function<void(galaxy::PickedFiles)> done;
 };
 
 void SDLCALL picked(void* userdata, const char* const* files, int) {
@@ -2571,7 +2577,7 @@ void SDLCALL picked(void* userdata, const char* const* files, int) {
 }
 }  // namespace
 
-void pick_files(FilePick kind, std::function<void(std::vector<std::filesystem::path>)> done) {
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     auto* request = new PickRequest{std::move(done)};
     if (kind == FilePick::ModFolders) {
         SDL_ShowOpenFolderDialog(picked, request, galaxy::sdl::g_window, nullptr, true);

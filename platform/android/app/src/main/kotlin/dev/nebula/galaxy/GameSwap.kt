@@ -2,17 +2,19 @@
 package dev.nebula.galaxy
 
 import java.io.File
+import java.util.Properties
 
 /**
- * Setup's files in the game folder (files/game): the game in place (game.pak, then install.properties, written last),
- * and the new game built beside it (game.pak.new). The game in place goes only once the new one is whole, so a failed,
- * cancelled or cut-off setup leaves the game that was there. Also the room and leftovers of the launcher's mod imports
- * (ModImport).
+ * Setup's files in the game folder (files/game): the game in place (game.pak and its record, install.properties), the
+ * new game built beside it (game.pak.new) and its record written just before the swap (install.properties.new). The
+ * game in place goes only once the new one is whole, so a failed, cancelled or cut-off setup leaves the game that was
+ * there with its record. Also the room and leftovers of the launcher's mod imports (ModImport).
  */
 object GameSwap {
     const val PAK = "game.pak"
     const val INSTALL = "install.properties"
     const val NEW = "game.pak.new"
+    const val INSTALL_NEW = "install.properties.new"
 
     /** How a setup makes room. */
     enum class Room {
@@ -33,21 +35,27 @@ object GameSwap {
 
     /** The bytes setup may take back: the game in place and any leftover of a setup that was cut off. */
     fun reclaimable(folder: File): Long =
-        listOf(PAK, NEW, INSTALL).sumOf { name -> File(folder, name).let { if (it.isFile) it.length() else 0L } }
+        listOf(PAK, NEW, INSTALL, INSTALL_NEW).sumOf { name -> File(folder, name).let { if (it.isFile) it.length() else 0L } }
 
     /**
-     * Leftovers of a setup that was cut off (the app ended, the device turned off): a new game never swapped in, and a
-     * game.pak with no install.properties (a first setup that never finished, or a swap cut off between its two
-     * steps). Not while a setup runs. Returns the bytes freed.
+     * What a setup that was cut off (the app ended, the device turned off) left. A swap cut after the pak's rename (no
+     * game.pak.new, and a new record naming game.pak's size) is finished: the record takes its place. A new game never
+     * swapped in goes, with its record; so does a game.pak with no record (a first setup that never finished). Not while a
+     * setup runs. Returns the bytes freed.
      */
     fun sweep(folder: File): Long {
         var freed = 0L
         val new = File(folder, NEW)
+        val pak = File(folder, PAK)
+        val record = File(folder, INSTALL_NEW)
+        if (record.isFile) {
+            val swapped = !new.exists() && pak.isFile && recordBytes(record) == pak.length()
+            if (!swapped || !replaceFile(record, File(folder, INSTALL))) record.delete()
+        }
         if (new.isFile) {
             val bytes = new.length()
             if (new.delete()) freed += bytes
         }
-        val pak = File(folder, PAK)
         if (pak.isFile && !File(folder, INSTALL).isFile) {
             val bytes = pak.length()
             if (pak.delete()) freed += bytes
@@ -62,16 +70,26 @@ object GameSwap {
     }
 
     /**
-     * The new game, whole, takes the place of the old: install.properties goes, game.pak.new is renamed over game.pak
-     * (one rename: the old file goes with it), then [writeInstall] writes the new install.properties. False when the
-     * rename failed; the game in place is then without its install file and the next start sweeps it.
+     * The new game, whole, takes the place of the old. [writeRecord] writes its record to install.properties.new (naming
+     * the new pak's size, as Install.store does), then game.pak.new is renamed over game.pak (one rename: the old file
+     * goes with it), then the record over install.properties. A failed pak rename leaves the game in place with its own
+     * record; a failed record rename, or a cut between the two, leaves the new record beside a pak of its size, which
+     * the next sweep puts in place. False when a rename failed.
      */
-    fun commit(folder: File, writeInstall: () -> Unit): Boolean {
-        File(folder, INSTALL).delete()
-        if (!replaceFile(File(folder, NEW), File(folder, PAK))) return false
-        writeInstall()
-        return true
+    fun commit(folder: File, writeRecord: (File) -> Unit): Boolean {
+        val record = File(folder, INSTALL_NEW)
+        writeRecord(record)
+        if (!replaceFile(File(folder, NEW), File(folder, PAK))) {
+            record.delete()
+            return false
+        }
+        return replaceFile(record, File(folder, INSTALL))
     }
+
+    /** The pak's size a record names (its "bytes"); -1 when it names none or cannot be read. */
+    fun recordBytes(record: File): Long = runCatching {
+        Properties().apply { record.inputStream().use { load(it) } }.getProperty("bytes")?.toLong() ?: -1L
+    }.getOrDefault(-1L)
 
     /** A setup that failed or was cancelled: its new game goes, the game in place stays. */
     fun abandon(folder: File) {
@@ -91,4 +109,8 @@ object GameSwap {
     /** A build's error from a full device (ENOSPC: "No space left on device (os error 28)" from the importer). */
     fun isNoSpace(error: String): Boolean =
         error.contains("os error 28") || error.contains("ENOSPC") || error.contains("No space left", ignoreCase = true)
+
+    /** A copy's failure from a full device: ENOSPC in its message or any cause's (the write's ErrnoException). */
+    @JvmStatic
+    fun isNoSpace(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any { isNoSpace(it.message.orEmpty()) }
 }

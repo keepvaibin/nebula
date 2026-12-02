@@ -753,6 +753,10 @@ final class TouchControlsView extends View {
             arrangeEvent(event);
             return true;
         }
+        // A mouse is the game's mouse (its buttons, the keyboard-and-mouse bindings), not a finger: SDL's surface takes it.
+        if (event.getToolType(event.getActionIndex()) == MotionEvent.TOOL_TYPE_MOUSE) {
+            return false;
+        }
         final int action = event.getActionMasked();
         switch (action) {
         case MotionEvent.ACTION_DOWN:

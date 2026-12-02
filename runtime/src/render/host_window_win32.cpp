@@ -1544,7 +1544,7 @@ void resize_window_client(unsigned width, unsigned height) noexcept {
 }
 
 // The file picker on its own thread, a COM apartment of its own.
-void pick_files(FilePick kind, std::function<void(std::vector<std::filesystem::path>)> done) {
+void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     const HWND owner = reinterpret_cast<HWND>(settings_window.load(std::memory_order_acquire));
     std::thread([owner, kind, done = std::move(done)] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
