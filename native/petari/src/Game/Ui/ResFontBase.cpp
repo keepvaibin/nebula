@@ -1,9 +1,11 @@
 #include "Game/Ui/ResFontBase.hpp"
 #include <nebula_module.h>
+#include <nebula_cooked_texture.h>
+#include <string.h>
 
 namespace Ui {
     namespace detail {
-        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr), mMissingBeyondNum(0) {
+        ResFontBase::ResFontBase() : mResource(nullptr), mFile(nullptr), mSheets(nullptr), mMissingBeyondNum(0) {
             mTables.pSheets = nullptr;
             mTables.sheetNum = 0;
             mTables.pGlyphs = nullptr;
@@ -17,6 +19,7 @@ namespace Ui {
         }
 
         ResFontBase::~ResFontBase() {
+            delete[] mSheets;
         }
 
         void ResFontBase::SetResourceBuffer(void* pBuffer, FontFile* pFile) {
@@ -30,6 +33,24 @@ namespace Ui {
             mTables.pRanges = reinterpret_cast< FontCodeRange* >(pBase + pFile->ranges);
             mTables.rangeNum = pFile->rangeNum;
             mTables.pCodeGlyphs = reinterpret_cast< GlyphIndex* >(pBase + pFile->codeGlyphs);
+            // Each sheet's sampler, decided here once: clamped, linear at both sizes, its one level.
+            delete[] mSheets;
+            mSheets = new GlyphSheet[mTables.sheetNum != 0 ? mTables.sheetNum : 1];
+            for (u32 i = 0; i < mTables.sheetNum; i++) {
+                GlyphSheet& rSheet = mSheets[i];
+                memset(&rSheet, 0, sizeof(rSheet));
+                SiteTexture& rSite = rSheet.site;
+                rSite.mImage = mTables.pSheets + i * pFile->sheetSize;
+                rSite.mWidth = pFile->sheetWidth;
+                rSite.mHeight = pFile->sheetHeight;
+                rSite.mWrapS = NEBULA_WRAP_CLAMP;
+                rSite.mWrapT = NEBULA_WRAP_CLAMP;
+                rSite.mMinFilter = NEBULA_FILTER_LINEAR;
+                rSite.mMagFilter = NEBULA_FILTER_LINEAR;
+                rSite.mSampler = nebula_sampler_from_codes(rSite.mWrapS, rSite.mWrapT, rSite.mMinFilter, rSite.mMagFilter,
+                                                           rSite.mMaxAniso, rSite.mMinLod, rSite.mMaxLod, rSite.mLodBias);
+                rSheet.generation = 0xFFFFFFFFu;
+            }
         }
 
         void* ResFontBase::RemoveResourceBuffer() {
@@ -43,6 +64,8 @@ namespace Ui {
             mTables.pRanges = nullptr;
             mTables.rangeNum = 0;
             mTables.pCodeGlyphs = nullptr;
+            delete[] mSheets;
+            mSheets = nullptr;
             return pUserData;
         }
 
@@ -282,7 +305,9 @@ namespace Ui {
         void ResFontBase::GetGlyphFromIndex(Glyph* pGlyph, GlyphIndex index) const {
             // A glyph past the table (an alternate the font lacks) draws the first.
             const FontGlyph& rGlyph = mTables.pGlyphs[index < mTables.glyphNum ? index : 0];
-            pGlyph->pTexture = mTables.pSheets + rGlyph.sheet * mFile->sheetSize;
+            const u32 sheet = rGlyph.sheet < mTables.sheetNum ? rGlyph.sheet : 0;
+            pGlyph->pTexture = mTables.pSheets + sheet * mFile->sheetSize;
+            pGlyph->pSheet = mSheets + sheet;
             pGlyph->widths = rGlyph.widths;
             pGlyph->height = mFile->cellHeight;
             pGlyph->sheetKind = static_cast< u8 >(mFile->sheetKind);

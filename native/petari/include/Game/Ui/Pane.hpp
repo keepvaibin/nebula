@@ -50,6 +50,20 @@ namespace Ui {
         virtual void AnimateSelf(u32);
         virtual const Color8 GetVtxColor(u32) const;
         virtual void SetVtxColor(u32, Color8);
+        f32 GetAlpha() const {
+            return mOpacity;
+        }
+        void SetAlpha(f32 opacity) {
+            mOpacity = AlphaClamp(opacity);
+        }
+        void SetAlphaByte(u8 value) {
+            mOpacity = AlphaOfByte(value);
+        }
+        // The alpha as the draw takes it (AlphaByte).
+        u8 GetAlphaByte() const {
+            return AlphaByte(mOpacity);
+        }
+
         virtual u8 GetColorElement(u32) const;
         virtual void SetColorElement(u32, u8);
         virtual u8 GetVtxColorElement(u32) const;
@@ -146,7 +160,9 @@ namespace Ui {
         Mtx34f mGlbMtx;
         // The parent's world times the local matrix, then the follow: what the children inherit.
         Mtx34f mWorldMtx;
-        u8 mAlpha;
+        // The pane's own alpha, 0 to 1, as set (a float setter keeps its value whole; P-218). The draw takes one
+        // 8-bit value from it (GetAlphaByte), as the vertex colours it multiplies are 8-bit.
+        f32 mOpacity;
         u8 mGlbAlpha;
         u8 mBasePosition;
         u8 mFlag;

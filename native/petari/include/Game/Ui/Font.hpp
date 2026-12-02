@@ -3,6 +3,7 @@
 #include "Game/Ui/CharStrmReader.hpp"
 #include "Game/Ui/FontResourceFormat.hpp"
 #include <NebulaGpu.h>
+#include <NebulaGpuTypes.h>
 #include <nebula_math.h>
 
 namespace Ui {
@@ -19,8 +20,18 @@ namespace Ui {
     // in every channel, the colours mapped over it), a coverage (alpha only) or colours of their own.
     enum SheetKind { SHEET_INTENSITY = 0, SHEET_COVERAGE = 1, SHEET_COLOUR = 2 };
 
+    // A font's sheet as the glyph writer draws it, set up when the font is loaded (P-155): its image, clamped and
+    // filtered linearly, with the sampler decided then; the renderer's id is found once and kept while RenderTexture's
+    // generation stays (CharWriter::LoadTexture).
+    struct GlyphSheet {
+        SiteTexture site;
+        mutable u32 id;
+        mutable u32 generation;
+    };
+
     struct Glyph {
-        void* pTexture;
+        void* pTexture;  // the sheet's image (read as pixels by NebulaUi's glyph pictures)
+        const GlyphSheet* pSheet = nullptr;
         CharWidths widths;
         u16 height;
         u8 sheetKind;  // SheetKind

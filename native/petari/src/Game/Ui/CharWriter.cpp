@@ -104,7 +104,6 @@ namespace Ui {
         SetTextColor(0xFFFFFFFFu);
         SetScale(1, 1);
         SetCursor(0, 0, 0);
-        EnableLinearFilter(true, true);
     }
 
     void CharWriter::LoadTexture(const Glyph& glyph, u8 slot) {
@@ -112,16 +111,19 @@ namespace Ui {
 
         loadInfo.slot = slot;
         loadInfo.texture = glyph.pTexture;
-        loadInfo.filter = mFilter;
 
         if (loadInfo != mLoadingTexture) {
-            SiteTexture tobj;
-
             SendRun();
             NebulaIcons::noteDrawn(glyph.pTexture);
-            SiteTextures::init(&tobj, const_cast< void* >(glyph.pTexture), glyph.texWidth, glyph.texHeight, NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
-            SiteTextures::setFilter(&tobj, mFilter.atSmall, mFilter.atLarge, 0, 0, 0, false, 0);
-            sMaterial.setTexture(slot - 0, tobj);
+            // The sheet as its font set it up: the sampler decided at load, the id found again only when the
+            // renderer's textures moved (P-155).
+            const GlyphSheet& rSheet = *glyph.pSheet;
+            const u32 generation = RenderTexture::generation();
+            if (rSheet.generation != generation) {
+                rSheet.id = RenderTexture::idOf(rSheet.site.mImage);
+                rSheet.generation = generation;
+            }
+            sMaterial.setTextureId(slot, rSheet.id, rSheet.site);
 
             mLoadingTexture = loadInfo;
         }
@@ -195,11 +197,6 @@ namespace Ui {
 
     f32 CharWriter::GetFontAscent() const {
         return mFont->GetAscent() * mScale.y;
-    }
-
-    void CharWriter::EnableLinearFilter(bool atSmall, bool atLarge) {
-        mFilter.atSmall = atSmall ? NEBULA_FILTER_LINEAR : NEBULA_FILTER_NEAREST;
-        mFilter.atLarge = atLarge ? NEBULA_FILTER_LINEAR : NEBULA_FILTER_NEAREST;
     }
 
     f32 CharWriter::Print(CharCode code) {

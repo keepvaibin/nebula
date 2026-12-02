@@ -38,8 +38,8 @@ namespace Ui {
         mRotate = Vec3f(0.0f, 0.0f, 0.0f);
         mScale = Vec2f(1.0f, 1.0f);
         mSize = Size(0.0f, 0.0f);
-        mAlpha = 255;
-        mGlbAlpha = mAlpha;
+        mOpacity = 1.0f;
+        mGlbAlpha = 255;
         mFlag = 0;
         SetVisible(true);
     }
@@ -59,8 +59,8 @@ namespace Ui {
         mScale = Vec2f(pRes->mScale[0], pRes->mScale[1]);
         mSize = Size(pRes->mSize[0], pRes->mSize[1]);
 
-        mAlpha = pRes->mAlpha;
-        mGlbAlpha = mAlpha;
+        SetAlphaByte(pRes->mAlpha);
+        mGlbAlpha = pRes->mAlpha;
         mFlag = 0;
         SetVisible(pRes->mVisible != 0);
         SetInfluencedAlpha(pRes->mInfluencedAlpha != 0);
@@ -115,7 +115,7 @@ namespace Ui {
     u8 Pane::GetColorElement(u32 idx) const {
         switch (idx) {
         case 0x10: {
-            return mAlpha;
+            return GetAlphaByte();
         }
 
         default: {
@@ -127,7 +127,7 @@ namespace Ui {
     void Pane::SetColorElement(u32 idx, u8 value) {
         switch (idx) {
         case 0x10: {
-            mAlpha = value;
+            SetAlphaByte(value);
             break;
         }
 
@@ -246,14 +246,15 @@ namespace Ui {
         }
 
         // The alpha context comes in as the parent's children got it and leaves as this pane's children get it.
+        const u8 alpha = GetAlphaByte();
         if (rContextInfluenced && mpParent != NULL) {
-            mGlbAlpha = static_cast< u8 >((s32)(mAlpha * rContextAlpha));
+            mGlbAlpha = static_cast< u8 >((s32)(alpha * rContextAlpha));
         } else {
-            mGlbAlpha = mAlpha;
+            mGlbAlpha = alpha;
         }
 
-        if (IsInfluencedAlpha() && mAlpha != 255) {
-            rContextAlpha = rContextAlpha * mAlpha * (1.0f / 255.0f);
+        if (IsInfluencedAlpha() && alpha != 255) {
+            rContextAlpha = rContextAlpha * alpha * (1.0f / 255.0f);
             rContextInfluenced = true;
         }
     }

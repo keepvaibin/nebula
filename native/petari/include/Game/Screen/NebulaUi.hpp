@@ -120,7 +120,6 @@ namespace NebulaUi {
                       f32* pRight, f32* pBottom, f32* pEnd);
     f32 clamp(f32 v, f32 lo, f32 hi);
     f32 easeOut(f32 t);
-    u8 toAlpha(f32 a);
     char16_t* append(char16_t* pDst, char16_t* pEnd, const char16_t* pSrc);
     // NebulaText's text for `pId` whole, in room that grows to hold it; its length.
     s32 getText(MR::Text16& rText, const char* pId);

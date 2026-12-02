@@ -501,7 +501,7 @@ namespace luma {
             void clearMenu(Menu& rMenu) {
                 for (u32 i = 0; i < rMenu.count; i++) {
                     rMenu.panes[i]->mScale = rMenu.scale[i];
-                    rMenu.panes[i]->mAlpha = rMenu.alpha[i];
+                    rMenu.panes[i]->SetAlphaByte(rMenu.alpha[i]);
                 }
                 rMenu.count = 0;
                 rMenu.focus = -1;
@@ -513,7 +513,7 @@ namespace luma {
                 for (u32 i = 0; i < rMenu.count; i++) {
                     const f32 grow = static_cast< s32 >(i) == rMenu.focus ? 1.1f : 1.0f;
                     rMenu.panes[i]->mScale = Vec2f(rMenu.scale[i].x * grow, rMenu.scale[i].y * grow);
-                    rMenu.panes[i]->mAlpha = rMenu.on[i] ? rMenu.alpha[i] : static_cast< u8 >(rMenu.alpha[i] / 2u);
+                    rMenu.panes[i]->SetAlphaByte(rMenu.on[i] ? rMenu.alpha[i] : static_cast< u8 >(rMenu.alpha[i] / 2u));
                 }
             }
 
@@ -1068,7 +1068,7 @@ namespace luma {
                     rMenu.panes[i] = found[i];
                     rMenu.on[i] = pRows[i].enabled;
                     rMenu.scale[i] = found[i]->mScale;
-                    rMenu.alpha[i] = found[i]->mAlpha;
+                    rMenu.alpha[i] = found[i]->GetAlphaByte();
                 }
                 // The focus stays on its row while that row is still on (rule 4), else the first row that is on.
                 rMenu.focus = kept >= 0 && kept < static_cast< s32 >(count) && rMenu.on[kept] ? kept

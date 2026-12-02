@@ -283,12 +283,12 @@ void SysInfoWindow::decideNo() {
 // The BG pane's alpha as the layout would draw it: its own times its influencing parents', and for the question
 // window shaped as its drop shadow is (shapeFade).
 f32 SysInfoWindow::getOwnDim() const {
-    f32 level = mDimPane->IsVisible() ? mDimPane->mAlpha / 255.0f : 0.0f;
+    f32 level = mDimPane->IsVisible() ? mDimPane->GetAlpha() : 0.0f;
     for (const Ui::Pane* pPane = mDimPane->GetParent(); pPane != nullptr && level > 0.0f; pPane = pPane->GetParent()) {
         if (!pPane->IsVisible()) {
             level = 0.0f;
         } else if (pPane->IsInfluencedAlpha()) {
-            level *= pPane->mAlpha / 255.0f;
+            level *= pPane->GetAlpha();
         }
     }
     return mFadePane != nullptr ? level * level * level : level;
@@ -306,8 +306,8 @@ void SysInfoWindow::shapeFade() {
     const f32 fade = mFadePane->mGlbAlpha / 255.0f;
     const f32 panel = fade * 1.6f < 1.0f ? fade * 1.6f : 1.0f;
     const f32 shadow = fade * fade * fade;
-    mPanelPane->mGlbAlpha = static_cast< u8 >(panel * (mPanelPane->mAlpha / 255.0f) * 255.0f + 0.5f);
-    mShadowPane->mGlbAlpha = static_cast< u8 >(shadow * (mShadowPane->mAlpha / 255.0f) * 255.0f + 0.5f);
+    mPanelPane->mGlbAlpha = static_cast< u8 >(panel * mPanelPane->GetAlpha() * 255.0f + 0.5f);
+    mShadowPane->mGlbAlpha = static_cast< u8 >(shadow * mShadowPane->GetAlpha() * 255.0f + 0.5f);
 }
 
 void SysInfoWindow::setDimHandOver(u8 when) {

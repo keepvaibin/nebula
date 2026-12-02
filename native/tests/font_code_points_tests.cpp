@@ -6,6 +6,7 @@
 // surrogate pair) and from UTF-8 (four bytes); a code the font lacks draws the alternate; the picture font's widening
 // (ResFontBase::WidenCodes, NebulaIcons) keeps every code's glyph and gives its spans entries.
 #include "Game/Ui/ResFont.hpp"
+#include <nebula_cooked_texture.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -49,6 +50,13 @@ namespace {
         expect(glyph.cellX == 2 * (rFile.cellWidth + 1) + 1 && glyph.cellY == 1 && glyph.widths.charWidth == 7, "U+1F600's cell",
                glyph.cellX);
         expect(glyph.pTexture == rFont.GetTables().pSheets, "on the first sheet", 0);
+        // The sheet as its font set it up at load (P-155): its image, size and a clamped linear sampler, decided once.
+        expect(glyph.pSheet != nullptr && glyph.pSheet->site.mImage == glyph.pTexture && glyph.pSheet->site.mWidth == rFile.sheetWidth &&
+                   glyph.pSheet->site.mHeight == rFile.sheetHeight,
+               "the glyph names its sheet", 0);
+        const NebulaModelSampler want = nebula_sampler_from_codes(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR,
+                                                                  NEBULA_FILTER_LINEAR, 0, 0.0f, 0.0f, 0.0f);
+        expect(glyph.pSheet != nullptr && memcmp(&glyph.pSheet->site.mSampler, &want, sizeof(want)) == 0, "the sheet's sampler, decided at load", 0);
         expect(rFont.GetGlyphIndex(cSmile + 1) == rFile.alterGlyph, "a code it lacks draws the alternate", rFile.alterGlyph);
     }
 

@@ -453,7 +453,7 @@ private:
             if (out > 0.0f) {
                 alpha *= 1.0f - clamp01(out / cOutMs);
             }
-            mLine[i]->mAlpha = toAlpha(alpha);
+            mLine[i]->SetAlpha(alpha);
             mLine[i]->SetVisible(true);
         }
     }

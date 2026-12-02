@@ -146,7 +146,7 @@ bool MR::isExistPaneCtrl(LayoutActor* pActor, const char* pPaneName) {
 u8 MR::getPaneAlpha(const LayoutActor* pActor, const char* pPaneName) {
     // A pane the layout lacks (a mod's layout) is fully transparent; the pane setters below leave it alone.
     const Ui::Pane* pPane = getPane(pActor, pPaneName);
-    return pPane != nullptr ? pPane->mAlpha : 0;
+    return pPane != nullptr ? pPane->GetAlphaByte() : 0;
 }
 
 void MR::setInfluencedAlphaToChild(const LayoutActor* pActor) {
@@ -154,26 +154,25 @@ void MR::setInfluencedAlphaToChild(const LayoutActor* pActor) {
 }
 
 void MR::setLayoutAlpha(const LayoutActor* pActor, u8 alpha) {
-    getRootPane(pActor)->mAlpha = alpha;
+    getRootPane(pActor)->SetAlphaByte(alpha);
 }
 
 void MR::setLayoutAlphaFloat(const LayoutActor* pActor, f32 alpha) {
-    f32 alphaFloat = clamp(alpha, 0.0f, 1.0f);
-
-    setLayoutAlpha(pActor, (s32)(alphaFloat * 255.0f));
+    getRootPane(pActor)->SetAlpha(alpha);
 }
 
 void MR::setPaneAlpha(const LayoutActor* pActor, const char* pPaneName, u8 alpha) {
     Ui::Pane* pPane = getPane(pActor, pPaneName);
     if (pPane != nullptr) {
-        pPane->mAlpha = alpha;
+        pPane->SetAlphaByte(alpha);
     }
 }
 
 void MR::setPaneAlphaFloat(const LayoutActor* pActor, const char* pPaneName, f32 alpha) {
-    f32 alphaFloat = MR::clamp(alpha, 0.0f, 1.0f);
-
-    setPaneAlpha(pActor, pPaneName, (s32)(alphaFloat * 255.0f));
+    Ui::Pane* pPane = getPane(pActor, pPaneName);
+    if (pPane != nullptr) {
+        pPane->SetAlpha(alpha);
+    }
 }
 
 void MR::executeTextBoxRecursive(LayoutActor* pActor, const char* pPaneName, const TextBoxRecursiveOperation& rOperation) {

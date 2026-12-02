@@ -163,7 +163,7 @@ void TitleSequenceProduct::initVersion() {
     NebulaUi::setTextStyle(mVersionText, cVersionSize, cVersionColor, cVersionColor, 5);
     NebulaUi::setText(mVersionText, text);
     NebulaUi::setInfluencedAlphaRecursive(mVersionRoot, 0);
-    mVersionRoot->mAlpha = 0;
+    mVersionRoot->SetAlphaByte(0);
     mVersionLayout->kill();
 }
 
@@ -192,7 +192,7 @@ void TitleSequenceProduct::stepVersion(f32 target) {
     mVersionRoot->mScale = Vec2f(scaleX, 1.0f);
     const f32 capsMiddle = -screenHeight * 0.5f + cVersionBottom + cVersionSize * NebulaUi::cCapHeight * 0.5f;
     mVersionText->mTranslate = Vec3f(screenWidth * 0.5f - cVersionRight, NebulaUi::textCentre(capsMiddle, cVersionSize), 0.0f);
-    mVersionRoot->mAlpha = NebulaUi::toAlpha(mVersionAlpha * cVersionOpacity);
+    mVersionRoot->SetAlpha(mVersionAlpha * cVersionOpacity);
 }
 
 void TitleSequenceProduct::exeBgmPrepare() {

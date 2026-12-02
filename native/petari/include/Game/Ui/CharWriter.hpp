@@ -47,21 +47,10 @@ namespace Ui {
             Color8 rd;
         };
 
-        class TextureFilter {
-        public:
-            bool operator!=(const TextureFilter& rhs) const {
-                return (atSmall != rhs.atSmall) || (atLarge != rhs.atLarge);
-            }
-
-            u8 atSmall;
-            u8 atLarge;
-        };
-
         class LoadingTexture {
         public:
             u8 slot;
             const void* texture;
-            TextureFilter filter;
 
             void Reset() {
                 slot = 0xFF;
@@ -69,7 +58,7 @@ namespace Ui {
             }
 
             bool operator!=(const LoadingTexture& rhs) const {
-                return (slot != rhs.slot) || (texture != rhs.texture) || (filter != rhs.filter);
+                return (slot != rhs.slot) || (texture != rhs.texture);
             }
         };
 
@@ -111,7 +100,6 @@ namespace Ui {
             mLoadingTexture.Reset();
         }
 
-        void EnableLinearFilter(bool, bool);
 
         void SetTextColor(Color8 start, Color8 end) {
             mTextColor.start = start;
@@ -218,7 +206,6 @@ namespace Ui {
         TextColor mTextColor;
         CharScale mScale;
         CursorPos mCursorPos;
-        TextureFilter mFilter;
         u8 mAlpha;
         bool mIsWidthFixed;
         f32 mFixedWidth;

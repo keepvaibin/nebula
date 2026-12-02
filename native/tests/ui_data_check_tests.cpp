@@ -324,12 +324,27 @@ namespace {
         old.At< u32 >(0) = 2142000;
         check(!uiCheckTextureFile(old.bytes.data(), bytes, problem), "the disc's TPL is refused");
     }
+
+    // A pane's alpha (P-218): a byte comes back unchanged, a float setter keeps its value and rounds at the draw as
+    // the Nebula screens' former toAlpha did, and the clamp holds a value past either end.
+    void TestPaneAlpha() {
+        bool bytes = true;
+        for (u32 v = 0; v < 256; v++) {
+            bytes = bytes && Ui::AlphaByte(Ui::AlphaOfByte(static_cast< u8 >(v))) == v;
+        }
+        check(bytes, "every alpha byte comes back unchanged");
+        check(Ui::AlphaClamp(0.3f) == 0.3f, "an alpha set as a float is kept whole");
+        check(Ui::AlphaByte(0.62f) == 158 && Ui::AlphaByte(0.999f) == 255 && Ui::AlphaByte(0.001f) == 0,
+              "the draw's byte is the float rounded");
+        check(Ui::AlphaClamp(-0.5f) == 0.0f && Ui::AlphaClamp(1.5f) == 1.0f, "an alpha past either end is clamped");
+    }
 }  // namespace
 
 int main() {
     TestLayouts();
     TestAnimations();
     TestTextureFiles();
+    TestPaneAlpha();
     if (sFailures != 0) {
         printf("%d failures\n", sFailures);
         return 1;

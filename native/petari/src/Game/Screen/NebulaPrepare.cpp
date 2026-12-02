@@ -195,7 +195,7 @@ private:
             scale *= 1.0f - (1.0f - cOutroScale) * eased;
         }
         mRoot->mScale = Vec2f(scaleX, 1.0f);
-        mRoot->mAlpha = toAlpha(alpha);
+        mRoot->SetAlpha(alpha);
         mWindow->mScale = Vec2f(scale, scale);
         const f32 fill = mBarWidth * mShown;
         const f32 shown = fill > cBarHeight ? fill : cBarHeight;

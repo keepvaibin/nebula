@@ -383,6 +383,6 @@ void NebulaAchievementToast::place(f32 rise, f32 alpha, f32 iconScale) {
     const f32 bottom = -pRoot->mSize.height * 0.5f;
     mToast->mTranslate.x = pRoot->mSize.width * 0.5f - cMargin * adjust - width * 0.5f;
     mToast->mTranslate.y = bottom - height * 0.5f + rise * (height + cMargin);
-    mToast->mAlpha = static_cast< u8 >(255.0f * clamp01(alpha) + 0.5f);
+    mToast->SetAlpha(clamp01(alpha));
     mIcon->mScale = Vec2f(iconScale, iconScale);
 }

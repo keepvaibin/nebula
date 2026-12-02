@@ -403,10 +403,6 @@ namespace NebulaUi {
         return 1.0f - u * u * u;
     }
 
-    u8 toAlpha(f32 a) {
-        return static_cast< u8 >(clamp(a, 0.0f, 1.0f) * 255.0f + 0.5f);
-    }
-
     char16_t* append(char16_t* pDst, char16_t* pEnd, const char16_t* pSrc) {
         while (pSrc != nullptr && *pSrc != 0 && pDst + 1 < pEnd) {
             *pDst++ = *pSrc++;
@@ -521,7 +517,7 @@ namespace NebulaUi {
             pChip->mLayers[layer] = pLayer;
             if (layer == LayerShadow) {
                 pLayer->mScale = Vec2f(1.07f, 1.1f);
-                pLayer->mAlpha = 128;
+                pLayer->SetAlphaByte(128);
             } else {
                 pLayer->mScale = Vec2f(cButtonGroup, cButtonGroup);
             }

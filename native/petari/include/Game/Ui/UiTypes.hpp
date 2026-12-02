@@ -26,6 +26,18 @@ namespace Ui {
         return static_cast< s32 >(value * 255.0f + (value < 0.0f ? -0.5f : 0.5f));
     }
 
+    // A pane's alpha is kept as a float, 0 to 1 (P-218); the draw takes one 8-bit value from it, rounded, so a value
+    // set as a byte comes back unchanged.
+    inline f32 AlphaClamp(f32 opacity) {
+        return opacity > 0.0f ? (opacity < 1.0f ? opacity : 1.0f) : 0.0f;
+    }
+    inline f32 AlphaOfByte(u8 value) {
+        return value / 255.0f;
+    }
+    inline u8 AlphaByte(f32 opacity) {
+        return static_cast< u8 >(opacity * 255.0f + 0.5f);
+    }
+
     // The characters a name keeps in itself; a longer one is in a new array (NameText).
     constexpr u32 cNameInline = 24;
 

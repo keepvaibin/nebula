@@ -86,6 +86,8 @@ namespace Ui {
 
             void* mResource;
             FontFile* mFile;
+            // Each sheet as the writer draws it (GlyphSheet), made when the font is set.
+            GlyphSheet* mSheets;
             Tables mTables;
             // The codes text asked this font for without a glyph, below U+10000 a bit each, past it the first
             // cMissingBeyond (every code once in the log; past those, none).

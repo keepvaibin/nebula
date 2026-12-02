@@ -666,15 +666,15 @@ namespace {
         rChip.mRoot->mTranslate = Vec3f(x, y, 0.0f);
         rChip.mRoot->mScale = Vec2f(grow, grow);
         shapeChip(rChip, rChip.mWidth, rChip.mHeight);
-        rChip.mArt->mAlpha = toAlpha(active ? 1.0f : 0.62f);
-        rChip.mLayers[LayerShine]->mAlpha = toAlpha(rChip.mFocusLevel * pulse);
+        rChip.mArt->SetAlpha(active ? 1.0f : 0.62f);
+        rChip.mLayers[LayerShine]->SetAlpha(rChip.mFocusLevel * pulse);
     }
 
     // One frame of placement: the open and tab animations, the scroll, the highlight.
     void place(NebulaBoardParts* p, f32 open, s32 frame) {
         const f32 pulse = 0.7f + 0.3f * __builtin_sinf(frame * 0.12f);
         p->mBoard->mScale = Vec2f(p->mScaleX, 1.0f);
-        p->mBoard->mAlpha = toAlpha(open);
+        p->mBoard->SetAlpha(open);
         p->mBoard->mTranslate = Vec3f(0.0f, (1.0f - easeOut(open)) * -16.0f, 0.0f);
 
         // The panel and the header: the crown and title on the header's middle, the count, bar and percentage too.
@@ -720,7 +720,7 @@ namespace {
             rChip.mRoot->SetVisible(tab ? k < p->mTabNum : filters);
             placeChip(rChip, rChip.mX, tab ? p->mTabY : p->mFilterY, chosen, focused, pulse);
             rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, tab ? cTabSize : cFilterSize), 0.0f);
-            rChip.mText->mAlpha = toAlpha(chosen ? 1.0f : 0.8f);
+            rChip.mText->SetAlpha(chosen ? 1.0f : 0.8f);
         }
         p->mTabCount->mTranslate = Vec3f(right, textCentre(p->mFilterY, cFilterSize + 1.0f), 0.0f);
         p->mTabCount->SetVisible(filters);
@@ -728,7 +728,7 @@ namespace {
         // The list: a tab's change slides it in; the scissor cuts what reaches past the edges.
         const f32 switched = easeOut(static_cast< f32 >(p->mSwitchFrame) / cSwitchFrames);
         p->mList->mTranslate = Vec3f((1.0f - switched) * 26.0f * p->mSwitchDirection, 0.0f, 0.0f);
-        p->mList->mAlpha = toAlpha(static_cast< f32 >(p->mSwitchFrame) / cSwitchFrames * 1.4f);
+        p->mList->SetAlpha(static_cast< f32 >(p->mSwitchFrame) / cSwitchFrames * 1.4f);
         const f32 cw = p->mCardWidth;
         const f32 ch = p->mCardHeight;
         for (s32 i = 0; i < p->mCardNum; i++) {
@@ -751,7 +751,7 @@ namespace {
                 continue;
             }
             rCard.mRoot->SetVisible(true);
-            rCard.mRoot->mAlpha = toAlpha(alpha);
+            rCard.mRoot->SetAlpha(alpha);
 
             const bool focused = p->mZone == ZoneList && p->mCardFocus == rCard.mOrder && (!p->mPointerMode || p->mPointerIn);
             rCard.mFocusLevel += ((focused ? 1.0f : 0.0f) - rCard.mFocusLevel) * 0.3f;
@@ -760,7 +760,7 @@ namespace {
             rCard.mRoot->mScale = Vec2f(grow, grow);
 
             shape(rCard.mFocus, 0.0f, 0.0f, cw + 7.0f, ch + 7.0f, 15.5f);
-            rCard.mFocus->mAlpha = toAlpha(rCard.mFocusLevel * pulse);
+            rCard.mFocus->SetAlpha(rCard.mFocusLevel * pulse);
             shape(rCard.mShadow, 0.0f, -3.5f, cw, ch, 12.0f);
             shape(rCard.mBody, 0.0f, 0.0f, cw, ch, 12.0f);
             const f32 badgeX = -cw * 0.5f + cCardPad + cBadge * 0.5f;
@@ -813,7 +813,7 @@ namespace {
             pTitle->mTranslate = Vec3f(p->mListLeft + 2.0f, titleY, 0.0f);
             const f32 titleAlpha = listAlpha(p, titleY, titleY - cSectionSize);
             pTitle->SetVisible(stats && titleAlpha > 0.0f);
-            pTitle->mAlpha = toAlpha(titleAlpha);
+            pTitle->SetAlpha(titleAlpha);
             y -= cSectionHeight;
             const s32 first = section == 0 ? 0 : StatFirstAllTime;
             const s32 last = section == 0 ? StatFirstAllTime : StatNum;
@@ -829,7 +829,7 @@ namespace {
                 if (!stats || alpha <= 0.0f) {
                     continue;
                 }
-                rTile.mRoot->mAlpha = toAlpha(alpha);
+                rTile.mRoot->SetAlpha(alpha);
                 rTile.mRoot->mTranslate = Vec3f(tx, ty + (1.0f - cascade) * -10.0f, 0.0f);
                 shape(rTile.mBody, 0.0f, 0.0f, tw, cTileHeight, 12.0f);
                 placeIcon(rTile.mGlyph, rTile.mPicture, -tw * 0.5f + cCardPad + 19.0f, 0.0f, 36.0f);
@@ -1711,7 +1711,7 @@ void NebulaAchievementBoard::exeAppear() {
     p->mShown = true;
     p->mSwitchFrame = 0;
     mBackground->appear();
-    mBackground->getLayoutManager()->mLayout->mpRootPane->mAlpha = 255;
+    mBackground->getLayoutManager()->mLayout->mpRootPane->SetAlphaByte(255);
     MR::openSystemWipeFade(cFadeFrames);
     setNerve(&NrvNebulaAchievementBoard::NebulaAchievementBoardNrvWait::sInstance);
 }

@@ -3000,7 +3000,7 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
         mHdrBlack->mSize = Ui::Size(mWidth * 3.0f / mHdrScale, mHeight * 3.0f / mHdrScale);
         mHdrBlack->mTranslate = Vec3f(-mHdrX / mHdrScale, -mHdrY / mHdrScale, 0.0f);
     } else {
-        mDim->mAlpha = 0;
+        mDim->SetAlphaByte(0);
     }
     // The shade covers the screen as the black does (only black is around the window then); the test box is drawn
     // after the menu, by the last write, so it is never shaded.
@@ -3009,7 +3009,7 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     if (shade) {
         mHdrShade->mSize = mHdrBlack->mSize;
         mHdrShade->mTranslate = mHdrBlack->mTranslate;
-        mHdrShade->mAlpha = toAlpha(1.0f - cHdrBlackShade);
+        mHdrShade->SetAlpha(1.0f - cHdrBlackShade);
     }
 
     const f32 top = height * 0.5f - cQuestionMargin;
@@ -4221,7 +4221,7 @@ void NebulaSettingsScreen::placeChip(Chip& rChip, f32 x, f32 y, f32 width, f32 h
     rChip.mRoot->mTranslate = Vec3f(x, y, 0.0f);
     rChip.mRoot->mScale = Vec2f(grow, grow);
     rChip.mLayers[LayerShine]->SetVisible(rChip.mFocusLevel > 0.02f);
-    rChip.mLayers[LayerShine]->mAlpha = toAlpha(rChip.mFocusLevel * 0.7f);
+    rChip.mLayers[LayerShine]->SetAlpha(rChip.mFocusLevel * 0.7f);
 }
 
 // A row's own button `width` x `height` centred on (x, y): a box with the rows' corners over its darker edge (a knob:
@@ -4780,11 +4780,11 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
 // Where each piece is this frame: the drop, the pages' buttons, the rows or the MODS page's lists, the footer, the
 // question.
 void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
-    mDim->mAlpha = toAlpha(clamp(mOpen * 1.5f, 0.0f, 1.0f));
+    mDim->SetAlpha(clamp(mOpen * 1.5f, 0.0f, 1.0f));
     const f32 dropHeight = mHome ? mQuestionPanel->mSize.height : mPanelHeight;
     const f32 rise = mFading ? 0.0f : (1.0f - easeOut(mOpen)) * (mHeight * 0.5f + dropHeight * 0.5f + 16.0f);
     mMenu->mTranslate = Vec3f(0.0f, rise, 0.0f);
-    mMenu->mAlpha = mFading ? toAlpha(mOpen) : 255;
+    mMenu->SetAlpha(mFading ? mOpen : 1.0f);
     if (mHome) {
         placeHome();
         return;
@@ -4810,7 +4810,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         rTab.mRoot->mTranslate = Vec3f(rTab.mX, mTabY, 0.0f);
         rTab.mRoot->mScale = Vec2f(grow, grow);
         rTab.mLayers[LayerShine]->SetVisible(rTab.mFocusLevel > 0.02f);
-        rTab.mLayers[LayerShine]->mAlpha = toAlpha(rTab.mFocusLevel * 0.7f);
+        rTab.mLayers[LayerShine]->SetAlpha(rTab.mFocusLevel * 0.7f);
         const f32 room = tabWidth - 22.0f;
         const f32 word = mTabWordWidths[i];
         rTab.mText->mScale = Vec2f(word > room && word > 0.0f ? room / word : 1.0f, 1.0f);
@@ -4880,7 +4880,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     // The question, centred on the window, its answers along its foot; Pair Joy-Con's picture over its text.
     if (asking) {
         const bool hdr = rView.status == NEBULA_SETTINGS_STATUS_HDR_CALIBRATION;
-        mQuestionDim->mAlpha = arranging || hdr ? 0 : 96;
+        mQuestionDim->SetAlphaByte(arranging || hdr ? 0 : 96);
         // Pair Joy-Con: from the top, the letters, the halves, the text and the answer, each as far from the next as
         // the answer is from the window's ring (the text by its capitals' tops and its baseline).
         const bool joycon = rView.status == NEBULA_SETTINGS_STATUS_JOYCON;
@@ -4912,8 +4912,8 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const f32 shownHeight = turning ? mTurnFromHeight + (height - mTurnFromHeight) * turn : height;
         mQuestionPanel->mSize = Ui::Size(shownWidth, shownHeight);
         mQuestionShadow->mSize = Ui::Size(shownWidth, shownHeight);
-        mQuestion->mAlpha = toAlpha(easeOut(mQuestionIn));
-        mQuestionBody->mAlpha = toAlpha(turn);
+        mQuestion->SetAlpha(easeOut(mQuestionIn));
+        mQuestionBody->SetAlpha(turn);
         mQuestionBody->mTranslate = Vec3f(0.0f, mTurnDrops ? (1.0f - turn) * cTurnDrop : 0.0f, 0.0f);
         const f32 answersY = -height * 0.5f + cQuestionMargin + cButtonHeight * 0.5f;
         const f32 top = height * 0.5f - cQuestionMargin;
@@ -5146,9 +5146,9 @@ void NebulaSettingsScreen::paintJoyCon(u32 budgetMicros, f32* pPixelsX, f32* pPi
 
 // The HOME Menu's window centred on the screen: the title over the rows, or the question over its answers.
 void NebulaSettingsScreen::placeHome() {
-    mQuestionDim->mAlpha = 0;
-    mQuestion->mAlpha = 255;
-    mQuestionBody->mAlpha = 255;
+    mQuestionDim->SetAlphaByte(0);
+    mQuestion->SetAlphaByte(255);
+    mQuestionBody->SetAlphaByte(255);
     mQuestionBody->mTranslate = Vec3f(0.0f, 0.0f, 0.0f);
     const f32 top = mQuestionPanel->mSize.height * 0.5f;
     if ((mHomeView >> 8 & 0xFF) == 0) {
@@ -5605,7 +5605,7 @@ public:
         shape(mFill, -mBarWidth * 0.5f + drawn * 0.5f, mBarY, drawn, cRunBarHeight, cRunBarHeight * 0.5f);
         mFill->SetVisible(fill > 0.5f);
         mRoot->mScale = Vec2f(scaleX, 1.0f);
-        mRoot->mAlpha = toAlpha(clamp(static_cast< f32 >(mFrame) / cRunAppearFrames, 0.0f, 1.0f));
+        mRoot->SetAlpha(clamp(static_cast< f32 >(mFrame) / cRunAppearFrames, 0.0f, 1.0f));
         calcAnim();
     }
 
