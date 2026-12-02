@@ -220,6 +220,10 @@ void OtaRock::throwCocoNut() {
 
 void OtaRock::throwFireBall() {
     FireBall* fireBall = getDisappearedFireBall();
+    // Every fireball out: the throw goes as on the console (its animation and sound), with no ball to send (P-245).
+    if (fireBall == nullptr) {
+        return;
+    }
     Vec3f fixedTrans;
     mFixedPosition->calc();
     mFixedPosition->copyTrans(&fixedTrans);

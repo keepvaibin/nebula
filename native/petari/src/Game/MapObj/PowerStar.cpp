@@ -493,7 +493,8 @@ PowerStarAppearPoint* PowerStar::getNearestAppearPoint(const Vec3f& rPos) const 
     for (int i = 0; i < pGroup->getObjNum(); i++) {
         LiveActor* pActor = pGroup->getActor(i);
 
-        if (pActor == this) {
+        // The group holds the stars and their appear points; only a point is one (P-246: another star was read as one).
+        if (pActor == this || !lumacore::isA(lumacore::classOf(pActor), lumacore::kClassId< PowerStarAppearPoint >)) {
             continue;
         }
 

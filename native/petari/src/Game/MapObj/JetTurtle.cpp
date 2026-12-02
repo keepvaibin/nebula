@@ -38,6 +38,8 @@ namespace NrvJetTurtle {
 
 JetTurtle::JetTurtle(const char* pName) : LiveActor(pName), mIsResetRequested(false) {
     lumacore::setClass(this, lumacore::kClassId< JetTurtle >);
+    // Read before the first throw writes it (P-246): zero, so the first throw blends toward gravity.
+    mLastGravity = Vec3f(0.0f, 0.0f, 0.0f);
 }
 
 void JetTurtle::init(const TableIter& rIter) {

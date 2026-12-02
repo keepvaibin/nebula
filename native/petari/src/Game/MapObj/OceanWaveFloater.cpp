@@ -51,7 +51,12 @@ OceanWaveFloater::OceanWaveFloater(const char* pName) : MapObjActor(pName), mSpr
 void OceanWaveFloater::init(const TableIter& rIter) {
     MapObjActor::init(rIter);
 
-    mForce = new WaveFloatingForce(this, ::getParam(mObjectName)->mStepCount, ::getParam(mObjectName)->mAmplitude);
+    // The floater's motion is set by its object name (P-246: a name not in the table read through null).
+    const Param* pParam = ::getParam(mObjectName);
+    if (pParam == nullptr) {
+        NEBULA_PANIC("OceanWaveFloater %s: an object of this class is named OceanRingFloater or OceanHexagonFloater", mObjectName);
+    }
+    mForce = new WaveFloatingForce(this, pParam->mStepCount, pParam->mAmplitude);
 
     MapObjActorInitInfo info = MapObjActorInitInfo();
     info.setupDefaultPos();

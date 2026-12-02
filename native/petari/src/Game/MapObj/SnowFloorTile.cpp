@@ -69,7 +69,7 @@ void SnowFloorTile::init(const TableIter& rIter) {
 
     for (u32 y = 0; y < mTextureSize; y++) {
         for (u32 x = 0; x < mTextureSize; x++) {
-            mSnowDepth[(y << mTextureShift) + x] = 32.0f + 120.0f * MR::getRandom();
+            mSnowDepth[y * mTextureSize + x] = 32.0f + 120.0f * MR::getRandom();  // one index form, read and write (P-246)
         }
     }
 
@@ -350,7 +350,7 @@ f32 SnowFloorTile::doMove(Vec2f from, Vec2f to, f32 radius, f32 amount) {
     removed /= weightTotal;
 
     for (u32 i = 0; i < count; i++) {
-        mSnowDepth[(ys[i] << mTextureShift) + xs[i]] += removed * weights[i];
+        mSnowDepth[ys[i] * mTextureSize + xs[i]] += removed * weights[i];
     }
 
     return depthTotal;

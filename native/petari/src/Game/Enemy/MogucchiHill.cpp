@@ -314,6 +314,9 @@ void MogucchiHill::endNaturally() {
 }
 
 void MogucchiHill::killPieces(MogucchiHillPiece* pIter) {
+    if (mPieceNum <= 0) {
+        return;
+    }
     s32 index = pIter - mPieces - 2;
 
     for (s32 i = 0; i < 3; i++) {
@@ -395,6 +398,10 @@ void MogucchiHill::createPieces() {
 }
 
 void MogucchiHill::appearPiece() {
+    // A rail too short for one piece makes none: nothing to show or take back (P-245).
+    if (mPieceNum <= 0) {
+        return;
+    }
     killPieceOverAppear();
     killPieceIfAlive();
 

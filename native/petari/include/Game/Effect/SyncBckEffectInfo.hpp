@@ -25,6 +25,7 @@ public:
     f32 mStartFrame;
     f32 mEndFrame;
     bool mContinueAnimEnd;
+    s32 mCapacity;  // mBckResources' room: it grows past the count the emitter gave (P-258)
 };
 
 namespace MR {

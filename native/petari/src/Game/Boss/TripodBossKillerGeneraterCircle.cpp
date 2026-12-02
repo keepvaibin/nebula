@@ -49,6 +49,11 @@ void TripodBossKillerGeneraterCircle::init(const TableIter& rIter) {
     MR::getObjectName(&objName, rIter);
 
     const SetUpData* dataPtr = ::getSetUpData(objName);
+    // The ring's cannons are set up by the object's name: a name the table lacks (a mod's placement) has none (P-252).
+    if (dataPtr == nullptr) {
+        NEBULA_PANIC("TripodBossKillerGeneraterCircle %s: an object of this class is named TripodBossUpperKillerCannon, "
+                     "TripodBossUnderKillerCannon or TripodBossBottomKillerCannon", objName);
+    }
 
     MR::getPlacementTrans(rIter, &mPosition);
     MR::getPlacementRotate(rIter, &mRotation);

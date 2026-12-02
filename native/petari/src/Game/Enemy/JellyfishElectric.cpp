@@ -62,8 +62,7 @@ void JellyfishElectric::init(const TableIter& rIter) {
     MR::addHitSensorEnemy(this, "body", 8, 350.0f, sensorOffs);
     initBinder(400.0f, 0.0f, 0);
     MR::offBind(this);
-    mController = new AnimScaleController(nullptr);
-    mController->setParamTight();
+    // One scale controller, the one the star pointer's bind uses (a first one was made and lost, P-245).
     initEffectKeeper(2, nullptr);
     MR::addEffectHitNormal(this, nullptr);
     initSound(4, false);

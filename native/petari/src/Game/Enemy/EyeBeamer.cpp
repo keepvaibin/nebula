@@ -70,7 +70,12 @@ void EyeBeamer::init(const TableIter& rIter) {
     MR::initCollisionParts(this, "EyeBeamer", getSensor("body"), 0);
     initRailMoveFunction(rIter);
     mGotoStartPos.set(mBasePos);
-    MR::calcRailStartPos(&mRailStartPos, this);
+    // A beamer without a rail (its rail is optional) starts, and stays, where it is placed (P-245).
+    if (MR::isExistRail(this)) {
+        MR::calcRailStartPos(&mRailStartPos, this);
+    } else {
+        mRailStartPos.set(mBasePos);
+    }
     initEffectKeeper(0, 0);
     MR::setEffectHostMtx(this, "BeamSurface", mWaterSurfaceMtx);
     initStartNerve(rIter);

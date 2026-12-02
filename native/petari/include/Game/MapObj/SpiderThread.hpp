@@ -59,6 +59,7 @@ public:
     SpiderThreadMainPoint* mMainPoint;
     SpiderThreadHangInfo** mHangInfos;
     s32 mNumHangInfos;
+    s32 mHangInfoRoom;  // mHangInfos' count: it grows past the 64 made with the web (P-246)
     SpiderThreadHangInfo* mShootHangInfo;
     s32 mNumRadialLines;
     SpiderThreadRadialLine** mRadialLines;

@@ -7,17 +7,29 @@ SyncBckEffectInfo::BckResourceInfo::BckResourceInfo(const XanimePlayer* pPlayer,
     mResource = static_cast< Clip* >(pPlayer->mResourceTable->findResMotion(pName));
 }
 
+// A clip the model lacks (a name a mod's effect table gives) is not a looping one (P-258).
 bool SyncBckEffectInfo::BckResourceInfo::isLoop() const {
-    return mResource->getAttribute() == FrameCtrl::EMode_LOOP || mResource->getAttribute() == FrameCtrl::EMode_LOOP_REVERSE;
+    return mResource != nullptr &&
+           (mResource->getAttribute() == FrameCtrl::EMode_LOOP || mResource->getAttribute() == FrameCtrl::EMode_LOOP_REVERSE);
 }
 
 SyncBckEffectInfo::SyncBckEffectInfo(const XanimePlayer* pPlayer, const char* pName, s32 capacity, f32 startFrame, f32 endFrame, bool continueAnimEnd)
-    : mBckResources(), mCount(), mStartFrame(startFrame), mEndFrame(endFrame), mContinueAnimEnd(continueAnimEnd) {
-    mBckResources = new BckResourceInfo*[capacity];
+    : mBckResources(), mCount(), mStartFrame(startFrame), mEndFrame(endFrame), mContinueAnimEnd(continueAnimEnd),
+      mCapacity(capacity > 0 ? capacity : 1) {
+    mBckResources = new BckResourceInfo*[mCapacity];
     addBck(pPlayer, pName);
 }
 
 void SyncBckEffectInfo::addBck(const XanimePlayer* pPlayer, const char* pName) {
+    if (mCount == mCapacity) {
+        BckResourceInfo** pGrown = new BckResourceInfo*[mCapacity * 2];
+        for (s32 i = 0; i < mCount; i++) {
+            pGrown[i] = mBckResources[i];
+        }
+        delete[] mBckResources;
+        mBckResources = pGrown;
+        mCapacity *= 2;
+    }
     BckResourceInfo* pInfo = new BckResourceInfo(pPlayer, pName);
     const s32 index = mCount++;
     mBckResources[index] = pInfo;

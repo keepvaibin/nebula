@@ -216,6 +216,10 @@ ElectricRail::ElectricRail(const char* pName)
 void ElectricRail::init(const TableIter& rIter) {
     s32 railType = 0;
     MR::getPlacementArg3NoInit(rIter, &railType);
+    // Arg 3 names one of the holder's four rail models (P-246: it indexed them unchecked).
+    if (railType < 0 || railType > 3) {
+        NEBULA_PANIC("ElectricRail %s: rail type %d (arg 3 is 0 to 3)", mName, static_cast< int >(railType));
+    }
     ElectricRailFunction::registerRail(this, static_cast< ElectricRailType >(railType));
 
     MR::connectToSceneMapObjMovement(this);
