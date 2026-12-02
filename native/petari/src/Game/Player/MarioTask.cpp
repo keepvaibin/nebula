@@ -52,9 +52,11 @@ void Mario::delTask(MarioModuleTask* pTask) {
             return;
         }
 
-        if (headNext == head) {
+        // On round the ring (P-250: the cursor stayed, and a task third or later spun for ever); once round, it is not in it.
+        if (headNext == head || headNext == mTaskHead) {
             return;
         }
+        head = headNext;
     }
 }
 
@@ -137,6 +139,10 @@ bool Mario::pushTask(Task task, u32 flags) {
         if (mExtraTasks[index] == nullptr) {
             break;
         }
+    }
+    // The game runs at most a few at once; a twelfth is a fault in the code that pushes it (P-250).
+    if (index == ARRAY_SIZE(mExtraTasks)) {
+        NEBULA_PANIC("Mario: an extra task pushed with all %u slots taken", static_cast< unsigned >(ARRAY_SIZE(mExtraTasks)));
     }
 
     mExtraTasks[index] = task;

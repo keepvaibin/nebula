@@ -71,7 +71,15 @@ void EventSequence::clearFlag() {
     mNextPhase = false;
 }
 
+// A sequence's events fit the room it was made with: every miss sequence fits; one more is a fault in its code (P-250).
+void EventSequence::checkRoom(const char* pName) const {
+    if (mEventNum >= mEventNumMax) {
+        NEBULA_PANIC("a miss sequence's event %s is past its room of %u", pName, static_cast< unsigned >(mEventNumMax));
+    }
+}
+
 void EventSequence::addEventOnTime(const char* pName, EventFunc1 eventFn, u16 frame) {
+    checkRoom(pName);
     mEventFuncs[mEventNum] = eventFn;
     mStartFrameOrModes[mEventNum] = frame;
     mStopFrameOrPhases[mEventNum] = frame;
@@ -79,6 +87,7 @@ void EventSequence::addEventOnTime(const char* pName, EventFunc1 eventFn, u16 fr
 }
 
 void EventSequence::addEventInTime(const char* pName, EventFunc1 eventFn, u16 startFrame, u16 stopFrame) {
+    checkRoom(pName);
     mEventFuncs[mEventNum] = eventFn;
     mStartFrameOrModes[mEventNum] = startFrame;
     mStopFrameOrPhases[mEventNum] = stopFrame;
@@ -86,6 +95,7 @@ void EventSequence::addEventInTime(const char* pName, EventFunc1 eventFn, u16 st
 }
 
 void EventSequence::addEventInStatus(const char* pName, EventFunc1 eventFn, EventFunc2 eventCheckFn) {
+    checkRoom(pName);
     mEventFuncs[mEventNum] = eventFn;
     mStartFrameOrModes[mEventNum] = 0xFFFF;
     mStopFrameOrPhases[mEventNum] = 0xFFFF;
@@ -94,6 +104,7 @@ void EventSequence::addEventInStatus(const char* pName, EventFunc1 eventFn, Even
 }
 
 void EventSequence::addEventInPhase(const char* pName, EventFunc1 eventFn, u16 phase) {
+    checkRoom(pName);
     mEventFuncs[mEventNum] = eventFn;
     mStartFrameOrModes[mEventNum] = 0xFFFE;
     mStopFrameOrPhases[mEventNum] = phase;

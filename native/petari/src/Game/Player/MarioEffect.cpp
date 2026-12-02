@@ -62,7 +62,17 @@ struct SmokeEffectEntry {
     u32 mHash;
     MultiEmitter* mEmitter;
     u8 mMaterial;
+    const char* mKeys[7];  // the entry's effect for each floor material, keyed in Mario's keeper (materialKey)
 };
+
+namespace {
+    // An effect's key in Mario's keeper: its entry's name and the floor material it is for, one stored copy per key
+    // (P-250: the key was the name from its material'th byte, inside a character of a UTF-8 name, distinct by chance).
+    const char* materialKey(const char* pName, u32 material) {
+        MR::FormattedName key("%s#%u", pName, static_cast< unsigned >(material));
+        return MR::internName(key.c_str());
+    }
+}  // namespace
 
 MaterialEffectEntry cMaterialEffectTable[] = {
     {"属性尻ドロップ",
@@ -448,6 +458,8 @@ void MarioActor::initCommonEffect() {
                 continue;
             }
 
+            const char* const key = materialKey(name, materialIndex);
+            entry->mKeys[materialIndex] = key;
             const char* const* effectList = smokeEffects;
             switch (materialIndex) {
             case 0:
@@ -475,13 +487,13 @@ void MarioActor::initCommonEffect() {
 
             if (flag2 != 0) {
                 const char* effectName = effectList[variant];
-                mEffectKeeper->registerEffectWithoutSRT(effectName, name + materialIndex);
+                mEffectKeeper->registerEffectWithoutSRT(effectName, key);
             } else {
                 const u8 flag0 = entry->mFlags.byte0();
                 switch (flag0) {
                 case 0: {
                     const char* effectName = effectList[variant];
-                    const char* hostName = name + materialIndex;
+                    const char* hostName = key;
                     mEffectKeeper->registerEffectWithoutSRT(effectName, hostName);
                     const Vec3f* rot = &mRotation;
                     const Vec3f* pos = &mPosition;
@@ -490,13 +502,13 @@ void MarioActor::initCommonEffect() {
                 }
 
                 case 1:
-                    ::addMarioEffectAtJoint(this, effectList[variant], "FootR", name + materialIndex);
+                    ::addMarioEffectAtJoint(this, effectList[variant], "FootR", key);
                     break;
                 case 2:
-                    ::addMarioEffectAtJoint(this, effectList[variant], "HandR", name + materialIndex);
+                    ::addMarioEffectAtJoint(this, effectList[variant], "HandR", key);
                     break;
                 case 3:
-                    ::addMarioEffectAtJoint(this, effectList[variant], "Spine1", name + materialIndex);
+                    ::addMarioEffectAtJoint(this, effectList[variant], "Spine1", key);
                     break;
                 default:
                     break;
@@ -504,11 +516,11 @@ void MarioActor::initCommonEffect() {
             }
 
             if ((entry->mFlags.byte1() & 0x1) != 0) {
-                MR::getEffect(this, name + materialIndex)->forceFollowOn();
+                MR::getEffect(this, key)->forceFollowOn();
             }
 
             if ((entry->mFlags.byte1() & 0x2) != 0) {
-                MR::getEffect(this, name + materialIndex)->forceScaleOn();
+                MR::getEffect(this, key)->forceScaleOn();
             }
         }
 
@@ -598,7 +610,7 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
 
                 if (needsFollow) {
                     const Triangle* tri = mMario->getGroundPolygon();
-                    EmitterCore* baseEmitter = mMarioEffect->addRequest(pName + materialIndex, tri->getBaseMtx()->toMtxPtr());
+                    EmitterCore* baseEmitter = mMarioEffect->addRequest(entry->mKeys[materialIndex], tri->getBaseMtx()->toMtxPtr());
 
                     if (baseEmitter != nullptr) {
                         baseEmitter->setGlobalScale(Vec3f(entry->mScale, entry->mScale, entry->mScale));
@@ -622,10 +634,10 @@ MultiEmitter* MarioActor::playCommonEffect(const char* pName) {
                             hostScale = &mScale;
                         }
 
-                        MR::setEffectHostSRT(this, pName + materialIndex, hostPos, hostRot, hostScale);
+                        MR::setEffectHostSRT(this, entry->mKeys[materialIndex], hostPos, hostRot, hostScale);
                     }
 
-                    emitter = MR::emitEffect(this, pName + materialIndex);
+                    emitter = MR::emitEffect(this, entry->mKeys[materialIndex]);
                 }
             }
 

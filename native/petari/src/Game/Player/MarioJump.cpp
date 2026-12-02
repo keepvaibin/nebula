@@ -1675,6 +1675,11 @@ void Mario::procHipDrop() {
         return;
     }
 
+    // Outside every gravity field the drop is a digital jump, so procJump keeps the connect gravity off (the console's rule, P-167).
+    if (MR::isNearZero(mActor->mGravityVec)) {
+        mMovementStates.digitalJump = true;
+    }
+
     if (mActor->mGravityJumpTimer != 0) {
         mHipDropJumpVec.x *= 0.5f;
         mHipDropJumpVec.y *= 0.5f;

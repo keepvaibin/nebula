@@ -589,56 +589,33 @@ static u32 findEyeLidTexture(ModelData* pModelData, u32 textureNum, u32 texNo) {
     return texNo;
 }
 
+// Each model's four eyelid pictures, read from that model's own textures (P-250: the bee's and the hopper's were written
+// into a table sized for Mario's model). A model without its eyelid texture uses the index the one before found.
 void MarioActor::swapTextureInit() {
-    ModelData* actorData = MR::getModelData(this);
-    const u32 textureCount = actorData->getTextureCount();
-    mSwapTextures = new const ModelTexture*[textureCount];
     mEyeLidFrame = 0;
-
-    for (u32 i = 0; i < textureCount; i++) {
-        mSwapTextures[i] = MR::getModelTexture(this, i);
-    }
-
     mSwapImages = new const void*[12]();
 
-    u32 texNo = findEyeLidTexture(actorData, textureCount, 0);
-
+    ModelData* actorData = MR::getModelData(this);
+    u32 texNo = findEyeLidTexture(actorData, actorData->getTextureCount(), 0);
     mEyeLidTexBase = texNo;
-    mSwapImages[0] = mSwapTextures[texNo]->mImage;
-    mSwapImages[1] = mSwapTextures[texNo + 1]->mImage;
-    mSwapImages[2] = mSwapTextures[texNo + 2]->mImage;
-    mSwapImages[3] = mSwapTextures[texNo + 3]->mImage;
+    for (u32 k = 0; k < 4; k++) {
+        mSwapImages[k] = MR::getModelTexture(this, texNo + k)->mImage;
+    }
 
     if (mBeeModel != nullptr) {
         ModelData* beeData = MR::getModelData(mBeeModel);
-        const u32 textureNum = beeData->getTextureCount();
-
-        texNo = findEyeLidTexture(beeData, textureNum, texNo);
-
-        for (u32 i = 0; i < textureNum; i++) {
-            mSwapTextures[i] = MR::getModelTexture(mBeeModel, i);
+        texNo = findEyeLidTexture(beeData, beeData->getTextureCount(), texNo);
+        for (u32 k = 0; k < 4; k++) {
+            mSwapImages[4 + k] = MR::getModelTexture(mBeeModel, texNo + k)->mImage;
         }
-
-        mSwapImages[4] = mSwapTextures[texNo]->mImage;
-        mSwapImages[5] = mSwapTextures[texNo + 1]->mImage;
-        mSwapImages[6] = mSwapTextures[texNo + 2]->mImage;
-        mSwapImages[7] = mSwapTextures[texNo + 3]->mImage;
     }
 
     if (mHopperModel != nullptr) {
         ModelData* hopperData = MR::getModelData(mHopperModel);
-        const u32 textureNum = hopperData->getTextureCount();
-
-        texNo = findEyeLidTexture(hopperData, textureNum, texNo);
-
-        for (u32 i = 0; i < textureNum; i++) {
-            mSwapTextures[i] = MR::getModelTexture(mHopperModel, i);
+        texNo = findEyeLidTexture(hopperData, hopperData->getTextureCount(), texNo);
+        for (u32 k = 0; k < 4; k++) {
+            mSwapImages[8 + k] = MR::getModelTexture(mHopperModel, texNo + k)->mImage;
         }
-
-        mSwapImages[8] = mSwapTextures[texNo]->mImage;
-        mSwapImages[9] = mSwapTextures[texNo + 1]->mImage;
-        mSwapImages[10] = mSwapTextures[texNo + 2]->mImage;
-        mSwapImages[11] = mSwapTextures[texNo + 3]->mImage;
     }
 
     initBlink();

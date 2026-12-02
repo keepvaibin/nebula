@@ -383,8 +383,6 @@ void CollisionShadow::calcView(PlayerModel* pModel, u32 view, PlayerModel* pRefe
     mUpdate = 0;
     mViewDone = 1;
     if (mMode == 3) {
-        Mtx matrix;
-        NebulaMtxCopy(pReference->getBaseTRMtx(), matrix);
         if (pReference != nullptr) {
             pModel->viewCalcRefPos(view, pReference, mReferencePos, mDirection);
         }

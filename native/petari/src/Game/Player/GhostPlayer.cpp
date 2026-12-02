@@ -248,9 +248,11 @@ void GhostPlayer::control() {
     } else if (mFrame != nullptr) {
         u32 packetDelayTimer = 0;
         while (true) {
-            mFrame += receiveGhostFrame();
+            const u32 advanced = receiveGhostFrame();
+            mFrame += advanced;
             if (mSkippingLeadIn) {
-                if (mXanimePlayer->mWeights[3] > 0.9f) {
+                // The lead-in is skipped while the recording lasts (P-250: at its end nothing moves, and the skip spun).
+                if (advanced != 0 && mXanimePlayer->mWeights[3] > 0.9f) {
                     continue;
                 }
                 mSkippingLeadIn = false;

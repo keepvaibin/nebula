@@ -53,6 +53,7 @@ public:
 
     /// @brief Adds an event to the sequence that runs during a phase.
     void addEventInPhase(const char* pName, EventFunc1 eventFn, u16 phase);
+    void checkRoom(const char* pName) const;
 
     bool checkAndRun(u32 sequenceFrame);
     void playSound(const char* pName);
