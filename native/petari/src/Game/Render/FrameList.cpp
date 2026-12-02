@@ -269,6 +269,8 @@ namespace {
         Grown< NebulaCall > mNativeCalls;
         Grown< NebulaFrameMove > mMoves;
         Grown< u32 > mPassKeys;  // every pass's keys (passKeys)
+        Grown< NebulaFrameSortEntry > mSortEntries;
+        Grown< NebulaFrameSortRun > mSortRuns;
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
@@ -284,6 +286,7 @@ namespace {
     Store* sCurrent;
     u32 sNumber;
     s32 sOpenDraw = -1;
+    u32 sSortRun = NEBULA_NONE32;  // the sort run being written (sortBegin to sortEnd)
 
     bool sPixelLit;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
@@ -483,6 +486,8 @@ namespace {
         pStore->mViewRecords.mCount = 0;
         pStore->mMoves.mCount = 0;
         pStore->mPassKeys.mCount = 0;
+        pStore->mSortEntries.mCount = 0;
+        pStore->mSortRuns.mCount = 0;
         pStore->mCameras.mCount = 0;
         pStore->mBlocks.mCount = 0;
         pStore->mLightSets.mCount = 0;
@@ -528,6 +533,7 @@ namespace {
         resetStore(pFree);
         sCurrent = pFree;
         sOpenDraw = -1;
+        sSortRun = NEBULA_NONE32;
         sViewListed = false;
         sMove = 0;
         sLightsDirty = true;
@@ -662,6 +668,10 @@ namespace Frame {
         passKeys(pStore);
         rList.pass_keys = pStore->mPassKeys.mData;
         rList.pass_key_count = pStore->mPassKeys.mCount;
+        rList.sort_entries = pStore->mSortEntries.mData;
+        rList.sort_entry_count = pStore->mSortEntries.mCount;
+        rList.sort_runs = pStore->mSortRuns.mData;
+        rList.sort_run_count = pStore->mSortRuns.mCount;
         rList.pass_count = pStore->mPasses.mCount;
         rList.item_count = pStore->mItems.mCount;
         rList.view_count = pStore->mViews.mCount;
@@ -1478,6 +1488,62 @@ namespace Frame {
         if (rPass.scene_camera != NEBULA_NONE32) {
             rPass.scene_view = sSceneView;
         }
+    }
+
+    // The open sort run's last entry ends at the items so far.
+    void sortClose(Store* pStore) {
+        const NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[sSortRun];
+        if (rRun.entry_count != 0) {
+            NebulaFrameSortEntry& rEntry = pStore->mSortEntries.mData[rRun.first_entry + rRun.entry_count - 1];
+            rEntry.item_count = pStore->mItems.mCount - rEntry.first_item;
+        }
+    }
+
+    void sortBegin(u32 camera) {
+        Store* pStore = store();
+        sSortRun = pStore->mSortRuns.mCount;
+        NebulaFrameSortRun& rRun = pStore->mSortRuns.add();
+        rRun.pass = NEBULA_NONE32;
+        rRun.camera = camera;
+        rRun.first_entry = pStore->mSortEntries.mCount;
+        rRun.entry_count = 0;
+    }
+
+    void sortEntry(const f32* pPoint, f32 bias, u32 rank) {
+        if (sSortRun == NEBULA_NONE32) {
+            return;
+        }
+        Store* pStore = store();
+        sortClose(pStore);
+        NebulaFrameSortEntry& rEntry = pStore->mSortEntries.add();
+        rEntry.first_item = pStore->mItems.mCount;
+        rEntry.item_count = 0;
+        rEntry.rank = rank;
+        rEntry.point[0] = pPoint[0];
+        rEntry.point[1] = pPoint[1];
+        rEntry.point[2] = pPoint[2];
+        rEntry.bias = bias;
+        pStore->mSortRuns.mData[sSortRun].entry_count++;
+    }
+
+    void sortEnd() {
+        if (sSortRun == NEBULA_NONE32) {
+            return;
+        }
+        Store* pStore = store();
+        sortClose(pStore);
+        NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[sSortRun];
+        // The run is the draw pass open at its end's when every entry's draws are in it; else, or with no draw, it is
+        // drawn in the game's order and not listed.
+        const u32 first = rRun.entry_count != 0 ? pStore->mSortEntries.mData[rRun.first_entry].first_item : 0;
+        if (sOpenDraw >= 0 && rRun.entry_count != 0 && first < pStore->mItems.mCount &&
+            pStore->mPasses.mData[sOpenDraw].first_item <= first) {
+            rRun.pass = static_cast< u32 >(sOpenDraw);
+        } else {
+            pStore->mSortEntries.mCount = rRun.first_entry;
+            pStore->mSortRuns.mCount = sSortRun;
+        }
+        sSortRun = NEBULA_NONE32;
     }
 
     void opaqueEnd() {

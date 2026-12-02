@@ -1777,6 +1777,16 @@ both paths' pictures in one run:
 - After the last landing: `git grep -n -E "plan_early_targets|plan_late_depth_clears|swap_target_set|discard_color_passes" runtime`: 0.
 - The game step's and the walk's time on the PC and the tablet, before and after (file 08 7.4: never slower).
 
+**Landed (R7.1-R7.2).** No path was switched: each part moved whole with its pictures. Each pass states its keys
+(`NebulaFramePass.first_key`), written by `Frame::end` from the pipelines' state words and the texture tables; the host
+derives its own and `--diagnostics frame-plans` names a pass whose stated keys differ. The planner (`frame_plan.h`)
+makes the runs, their versions, the runs dropped and the order, and the walker draws its runs; the late depth clears
+and the depth plan stay until landing 3, where a clear is a load action. The mirror draws into the capture's target
+when the capture would take the frame at its place, and is not drawn otherwise; the frame is not filled after it.
+Draws ordered at a camera are a list record (`NebulaFrameSortRun`): the bubbles' far-to-near order is the one there
+is (no model buffer was ever set to the depth order, which is deleted), ordered again at each in-between picture's
+camera; a real frame draws the game's order.
+
 ### 2.16 E6b: how a picture reaches the display, and what it costs
 
 Read at 241395b49 and, for the schedule, at I-016's commit on `rows/i016` (697535a86, built, not landed), on 11-19.

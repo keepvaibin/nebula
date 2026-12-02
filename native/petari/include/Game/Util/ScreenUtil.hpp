@@ -31,6 +31,9 @@ namespace MR {
     void startToCaptureScreen(const char*);
     void endToCaptureScreen(const char*);
     void captureScreenIfAllow(const char*);
+    // The capture's target opened for a view drawn into it, when the capture at `pName`'s place would take the frame.
+    bool beginCaptureScreenTargetIfAllow(const char* pName);
+    void endCaptureScreenTarget();
     const ResTIMG* getScreenResTIMG();
     // The copy of the screen as its target (R4.0): what a draw names, by id.
     const GameTexture& getScreenTexture();

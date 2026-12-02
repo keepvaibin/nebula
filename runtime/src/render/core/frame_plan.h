@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// The frame's planner (FRAME-MODEL 2.15 landing 2): the order the walk draws a list's passes in and the passes it drops,
+// from the keys each pass states it reads and writes (NebulaFramePass.first_key, nebula_frame_list.h), nothing else.
+// Pure: a test plans a list with no GPU (frame_plan_tests.cpp), and draw_walker.cpp walks the plan.
+//
+//   Runs. A target pass that clears (load) and the passes after it into the same target, up to the next pass outside it
+//   or the next target's start, are one run: the walk opens the target once for them. Every other pass is a run alone.
+//   Versions. Each write of a key makes a new version of it; each read names the version current at its place in the
+//   list. A write that may leave part of what was there (a draw, a colour clear that keeps the alpha) reads the version
+//   before it too. A run depends on the runs whose versions it reads, on the runs that read a version it replaces, and
+//   on the run that wrote that version.
+//   Order. The list's order, except that a run that touches no key of the frame moves to just after the last run it
+//   depends on (the list's start when none): the Mii faces, the added content's views, the shadow capture and every
+//   other target drawn before the frame's passes need it, so none breaks the scene's pass. Every read still sees the
+//   version the list's order gives it.
+//   Dropping. A run whose every write makes a version nothing reads is dropped, unless it calls native code, shows, or
+//   begins or ends the scene. The last version of each key stays: the next list may read the frame's depth, and a
+//   target's last picture of a frame is read by the frames after it.
+//   Draws ordered at a camera (NebulaFrameSortRun). A real frame draws a pass's items in the list's order; an in-between
+//   picture orders each sort run's entries again at its own view of the run's camera (ordered_ranges).
+
+#include <nebula_frame_list.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace galaxy::render::core {
+
+// One run of passes [first, end) in the plan; `scene` is the SCENE_BEGIN of the scene it sat in when it moved (its views
+// take that scene's sky), or none; `moved` it is drawn somewhere else than its place in the list.
+struct PlannedRun {
+    std::uint32_t first = 0u, end = 0u;
+    std::uint32_t scene = NEBULA_NONE32;
+    bool moved = false;
+};
+
+// Pass `pass` writes `key` whole: nothing of the version before it is left (a clear of every channel, a target's start,
+// a copy or a take of the frame).
+inline bool writes_whole(const NebulaFramePass& pass, std::uint32_t key) noexcept {
+    switch (pass.kind) {
+    case NEBULA_PASS_CLEAR:
+        if (key == NEBULA_KEY_FRAME_DEPTH || key == NEBULA_KEY_FRAME_STENCIL) {
+            return true;  // the frame's depth clear clears both
+        }
+        return (pass.clear_channels & 3u) == 3u;
+    case NEBULA_PASS_DRAW:
+        // A target's start clears it; the copies of the frame it makes over it are made whole.
+        return (pass.load != 0u && key == pass.target) ||
+               (key != 0u && (key == pass.over_frame_texture || key == pass.over_frame_depth));
+    case NEBULA_PASS_COPY_FRAME:
+        return key == pass.target;
+    case NEBULA_PASS_TAKE_FRAME:
+        return key == pass.target || key == NEBULA_KEY_FRAME_COLOR;
+    default:
+        return false;
+    }
+}
+
+inline bool is_frame_key(std::uint32_t key) noexcept {
+    return key == NEBULA_KEY_FRAME_COLOR || key == NEBULA_KEY_FRAME_DEPTH || key == NEBULA_KEY_FRAME_STENCIL;
+}
+
+// A run of passes the planner may drop when nothing reads what it writes.
+inline bool droppable(const NebulaFramePass& pass) noexcept {
+    return pass.kind == NEBULA_PASS_DRAW || pass.kind == NEBULA_PASS_CLEAR || pass.kind == NEBULA_PASS_COPY_FRAME ||
+           pass.kind == NEBULA_PASS_TAKE_FRAME;
+}
+
+// The keys a run reads of the versions before it (its own passes' reads of keys it has not written yet, and its partial
+// writes' keys) and the keys it writes (each with whether its first write of it is whole).
+struct RunKeys {
+    std::vector<std::uint32_t> reads;
+    std::vector<std::uint32_t> writes;
+    std::vector<std::uint8_t> whole;  // per write
+};
+
+inline void run_keys(const NebulaFrameList& list, std::uint32_t first, std::uint32_t end, RunKeys& out) {
+    out.reads.clear();
+    out.writes.clear();
+    out.whole.clear();
+    const auto has = [](const std::vector<std::uint32_t>& keys, std::uint32_t key) {
+        return std::find(keys.begin(), keys.end(), key) != keys.end();
+    };
+    for (std::uint32_t p = first; p < end; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const std::uint32_t* keys = list.pass_keys + pass.first_key;
+        for (std::uint32_t k = 0; k < pass.read_count; ++k) {
+            if (!has(out.writes, keys[k]) && !has(out.reads, keys[k])) {
+                out.reads.push_back(keys[k]);
+            }
+        }
+        for (std::uint32_t k = 0; k < pass.write_count; ++k) {
+            const std::uint32_t key = keys[pass.read_count + k];
+            if (has(out.writes, key)) {
+                continue;
+            }
+            const bool whole = writes_whole(pass, key);
+            if (!whole && !has(out.reads, key)) {
+                out.reads.push_back(key);
+            }
+            out.writes.push_back(key);
+            out.whole.push_back(whole ? 1u : 0u);
+        }
+    }
+}
+
+// The list's runs in its order.
+inline void list_runs(const NebulaFrameList& list, std::vector<PlannedRun>& out) {
+    out.clear();
+    for (std::uint32_t p = 0; p < list.pass_count;) {
+        const NebulaFramePass& pass = list.passes[p];
+        std::uint32_t end = p + 1u;
+        if (pass.kind == NEBULA_PASS_DRAW && pass.layer == NEBULA_LAYER_TARGET && pass.load != 0u) {
+            while (end < list.pass_count && list.passes[end].layer == NEBULA_LAYER_TARGET &&
+                   list.passes[end].target == pass.target &&
+                   !(list.passes[end].kind == NEBULA_PASS_DRAW && list.passes[end].load != 0u)) {
+                ++end;
+            }
+        }
+        out.push_back(PlannedRun{p, end, NEBULA_NONE32, false});
+        p = end;
+    }
+}
+
+// The runs drawn, in the order drawn, into `out`; the count of passes dropped.
+inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<PlannedRun>& out) {
+    out.clear();
+    std::uint32_t dropped = 0u;
+    std::vector<PlannedRun> runs;
+    list_runs(list, runs);
+    const std::size_t n = runs.size();
+    std::vector<RunKeys> keys(n);
+    for (std::size_t r = 0; r < n; ++r) {
+        run_keys(list, runs[r].first, runs[r].end, keys[r]);
+    }
+
+    // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last.
+    std::vector<std::uint8_t> kept(n, 1u);
+    {
+        std::vector<std::uint32_t> unneeded;  // keys whose version at this point nothing after reads
+        const auto needed = [&](std::uint32_t key) {
+            return std::find(unneeded.begin(), unneeded.end(), key) == unneeded.end();
+        };
+        for (std::size_t r = n; r-- > 0u;) {
+            const RunKeys& k = keys[r];
+            bool can_drop = !k.writes.empty();
+            for (std::uint32_t p = runs[r].first; p < runs[r].end && can_drop; ++p) {
+                can_drop = droppable(list.passes[p]);
+            }
+            for (const std::uint32_t key : k.writes) {
+                can_drop = can_drop && !needed(key);
+            }
+            if (can_drop) {
+                kept[r] = 0u;
+                dropped += runs[r].end - runs[r].first;
+                continue;
+            }
+            for (std::size_t w = 0; w < k.writes.size(); ++w) {
+                if (k.whole[w] != 0u && needed(k.writes[w])) {
+                    unneeded.push_back(k.writes[w]);
+                }
+            }
+            for (const std::uint32_t key : k.reads) {
+                unneeded.erase(std::remove(unneeded.begin(), unneeded.end(), key), unneeded.end());
+            }
+        }
+    }
+
+    // Each kept run's dependencies, by versions, in the list's order.
+    struct KeyState {
+        std::uint32_t key;
+        std::uint32_t writer;                // the run that wrote the version now, or none
+        std::vector<std::uint32_t> readers;  // the runs that read it
+    };
+    std::vector<KeyState> states;
+    const auto state_of = [&](std::uint32_t key) -> KeyState& {
+        for (KeyState& s : states) {
+            if (s.key == key) {
+                return s;
+            }
+        }
+        states.push_back(KeyState{key, NEBULA_NONE32, {}});
+        return states.back();
+    };
+    std::vector<std::vector<std::uint32_t>> needs(n);
+    for (std::size_t r = 0; r < n; ++r) {
+        if (kept[r] == 0u) {
+            continue;
+        }
+        std::vector<std::uint32_t>& on = needs[r];
+        for (const std::uint32_t key : keys[r].reads) {
+            KeyState& s = state_of(key);
+            if (s.writer != NEBULA_NONE32) {
+                on.push_back(s.writer);
+            }
+            s.readers.push_back(static_cast<std::uint32_t>(r));
+        }
+        for (const std::uint32_t key : keys[r].writes) {
+            KeyState& s = state_of(key);
+            if (s.writer != NEBULA_NONE32) {
+                on.push_back(s.writer);
+            }
+            for (const std::uint32_t reader : s.readers) {
+                if (reader != r) {
+                    on.push_back(reader);
+                }
+            }
+            s.writer = static_cast<std::uint32_t>(r);
+            s.readers.clear();
+        }
+    }
+
+    // Order: each kept run in the list's order, a run touching no key of the frame placed just after the last run it
+    // depends on.
+    std::vector<std::uint32_t> order;  // runs, in the order drawn
+    std::uint32_t scene = NEBULA_NONE32;
+    std::vector<std::uint32_t> scene_of(n, NEBULA_NONE32);
+    for (std::size_t r = 0; r < n; ++r) {
+        const NebulaFramePass& head = list.passes[runs[r].first];
+        if (head.kind == NEBULA_PASS_SCENE_BEGIN) {
+            scene = runs[r].first;
+        } else if (head.kind == NEBULA_PASS_SCENE_END) {
+            scene = NEBULA_NONE32;
+        }
+        scene_of[r] = scene;
+        if (kept[r] == 0u) {
+            continue;
+        }
+        bool frame = false;
+        for (const std::uint32_t key : keys[r].reads) {
+            frame = frame || is_frame_key(key);
+        }
+        for (const std::uint32_t key : keys[r].writes) {
+            frame = frame || is_frame_key(key);
+        }
+        const bool movable = !frame && head.layer == NEBULA_LAYER_TARGET;
+        if (!movable) {
+            order.push_back(static_cast<std::uint32_t>(r));
+            continue;
+        }
+        std::size_t at = 0u;  // just after the last run it depends on
+        for (std::size_t o = 0; o < order.size(); ++o) {
+            if (std::find(needs[r].begin(), needs[r].end(), order[o]) != needs[r].end()) {
+                at = o + 1u;
+            }
+        }
+        order.insert(order.begin() + static_cast<std::ptrdiff_t>(at), static_cast<std::uint32_t>(r));
+    }
+    out.reserve(order.size());
+    for (std::size_t o = 0; o < order.size(); ++o) {
+        PlannedRun run = runs[order[o]];
+        // Moved: drawn before a run that sits before it in the list.
+        run.moved = o + 1u < order.size() && order[o + 1u] < order[o];
+        for (std::size_t q = o + 1u; q < order.size() && !run.moved; ++q) {
+            run.moved = order[q] < order[o];
+        }
+        run.scene = run.moved ? scene_of[order[o]] : NEBULA_NONE32;
+        out.push_back(run);
+    }
+    return dropped;
+}
+
+// Items [first, end) of the list, drawn in order.
+struct ItemRange {
+    std::uint32_t first = 0u, end = 0u;
+};
+
+struct OrderScratch {
+    std::vector<std::uint32_t> order;
+    std::vector<float> depth;
+};
+
+// A draw pass's items as the ranges drawn, in order: the list's, except that each sort run of the pass is ordered at
+// `view_of(camera)` (the 12 floats of the run's camera's view at the picture, or null for the game's order): by rank,
+// then far first by the depth of the entry's point along the view plus its bias, then in the game's order. A run whose
+// entries are not one after another inside the pass keeps the game's order.
+template <class ViewOf>
+inline void ordered_ranges(const NebulaFrameList& list, std::uint32_t pass_index, ViewOf&& view_of, std::vector<ItemRange>& out,
+                           OrderScratch& scratch) {
+    out.clear();
+    if (pass_index >= list.pass_count) {
+        return;
+    }
+    const NebulaFramePass& pass = list.passes[pass_index];
+    const std::uint64_t end = std::uint64_t{pass.first_item} + pass.item_count;
+    std::uint32_t at = pass.first_item;
+    const auto push = [&](std::uint32_t first, std::uint32_t last) {
+        if (first >= last) {
+            return;
+        }
+        if (!out.empty() && out.back().end == first) {
+            out.back().end = last;
+            return;
+        }
+        out.push_back(ItemRange{first, last});
+    };
+    for (std::uint32_t r = 0; r < list.sort_run_count; ++r) {
+        const NebulaFrameSortRun& run = list.sort_runs[r];
+        if (run.pass != pass_index || run.entry_count == 0u ||
+            std::uint64_t{run.first_entry} + run.entry_count > list.sort_entry_count) {
+            continue;
+        }
+        const NebulaFrameSortEntry* entries = list.sort_entries + run.first_entry;
+        std::uint64_t next = entries[0].first_item;
+        bool whole = entries[0].first_item >= at;
+        for (std::uint32_t k = 0; k < run.entry_count && whole; ++k) {
+            whole = entries[k].first_item == next;
+            next += entries[k].item_count;
+        }
+        if (!whole || next > end) {
+            continue;
+        }
+        push(at, entries[0].first_item);
+        std::vector<std::uint32_t>& order = scratch.order;
+        order.resize(run.entry_count);
+        for (std::uint32_t k = 0; k < run.entry_count; ++k) {
+            order[k] = k;
+        }
+        const float* view = run.camera < list.camera_count ? view_of(run.camera) : nullptr;
+        if (view != nullptr) {
+            std::vector<float>& depths = scratch.depth;
+            depths.resize(run.entry_count);
+            for (std::uint32_t k = 0; k < run.entry_count; ++k) {
+                const NebulaFrameSortEntry& e = entries[k];
+                const float depth = -(view[8] * e.point[0] + view[9] * e.point[1] + view[10] * e.point[2] + view[11]) + e.bias;
+                depths[k] = depth == depth ? depth : -std::numeric_limits<float>::infinity();  // a NaN orders as nearest
+            }
+            std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+                if (entries[a].rank != entries[b].rank) {
+                    return entries[a].rank < entries[b].rank;
+                }
+                return depths[a] > depths[b];
+            });
+        }
+        for (const std::uint32_t k : order) {
+            push(entries[k].first_item, entries[k].first_item + entries[k].item_count);
+        }
+        at = static_cast<std::uint32_t>(next);
+    }
+    push(at, static_cast<std::uint32_t>(end));
+}
+
+}  // namespace galaxy::render::core

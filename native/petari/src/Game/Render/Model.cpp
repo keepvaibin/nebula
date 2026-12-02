@@ -231,8 +231,6 @@ bool MaterialEntry::isSame(const MaterialEntry* pOther) const {
 
 int MaterialEntry::entry(ItemBuffer* pBuffer) {
     switch (pBuffer->mSortMode) {
-    case ItemBuffer::SortMode_Z:
-        return pBuffer->entryZSort(this);
     case ItemBuffer::SortMode_Non:
         return pBuffer->entryNonSort(this);
     case ItemBuffer::SortMode_Mat:
@@ -256,7 +254,6 @@ void MaterialEntry::draw() {
 ItemBuffer::ItemBuffer() {
     mDrawMode = DrawMode_Head;
     mSortMode = SortMode_Mat;
-    mZMtx = nullptr;
     mEntries = nullptr;
     mScratch = nullptr;
     mEntryCount = 0;
@@ -371,22 +368,6 @@ int ItemBuffer::entryMatSort(MaterialEntry* pEntry) {
         return 1;
     }
     add(static_cast< u64 >(image) << 32, pEntry);
-    return 1;
-}
-
-int ItemBuffer::entryZSort(MaterialEntry* pEntry) {
-    pEntry->drawClear();
-    pEntry->getFirstMeshEntry()->drawClear();
-
-    const f32 x = mZMtx[0][3];
-    const f32 y = mZMtx[1][3];
-    const f32 z = mZMtx[2][3];
-
-    // Far first: the key is the distance's bits turned round, in front of the place in the list.
-    const f32 (*pView)[4] = ModelSys::mViewMtx;
-    const f32 distance = -((z * pView[2][2] + x * pView[2][0]) + (pView[2][3] + y * pView[2][1]));
-    const f32 far = distance > 0.0f ? distance : 0.0f;
-    add(static_cast< u64 >(0xFFFFFFFFu - __builtin_bit_cast(u32, far)) << 32, pEntry);
     return 1;
 }
 
@@ -734,9 +715,6 @@ void Model::entry() {
         if (pJoint->getMesh() == nullptr) {
             continue;
         }
-        MtxPtr anmMtx = mAnmMtx[i];
-        ModelSys::mDrawBuffer[0]->setZMtx(anmMtx);
-        ModelSys::mDrawBuffer[1]->setZMtx(anmMtx);
         for (Material* pMaterial = pJoint->getMesh(); pMaterial != nullptr; pMaterial = pMaterial->getNext()) {
             if (pMaterial->getMesh()->isHidden()) {
                 continue;

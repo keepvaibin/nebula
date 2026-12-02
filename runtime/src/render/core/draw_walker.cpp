@@ -15,6 +15,7 @@
 #include "galaxy/render/scene_camera_shape.h"
 #include "render/core/compose_plan.h"
 #include "render/core/walk_plan.h"
+#include "render/core/frame_plan.h"
 #include "render/core/walk_plan_shape.h"
 
 #include <algorithm>
@@ -127,7 +128,7 @@ void write_frame_plan(const NebulaFrameList& list, const PlanLookup& lookup, con
                          list.game_frame, p, list.passes[p].kind);
         }
     }
-    core::write_plan_shape(list, lookup, now.early_targets, now.late_depth_clears, text);
+    core::write_plan_shape(list, lookup, now.plan_runs, now.plan_dropped, now.late_depth_clears, text);
     std::ofstream file(folder / ("frame-plans-" + std::to_string(::galaxy::current_process_id()) + ".txt"),
                        std::ios::binary | std::ios::app);
     file << text;
@@ -1477,191 +1478,201 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     const bool scene_layer = pass.layer == NEBULA_LAYER_SCENE;
     const bool layer_window = renderer_.layer_window();
     const bool one_pass = renderer_.motion_pass_only();
-    const std::uint32_t end = pass.first_item + pass.item_count;
     const bool collect_ao = collect_ao_objects_ && scene_layer;
-    for (std::uint32_t i = pass.first_item; i < end;) {
-        const NebulaFrameItem& item = list.items[i];
-        const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
-        const bool instanced = (item.flags & NEBULA_ITEM_INSTANCES) != 0u;
-        const core::GpuMesh* mesh = ring || instanced ? nullptr : &registries_.mesh(item.mesh);
-        const core::PipelineEntry& entry = registries_.pipeline(item.pipeline);
-        const std::uint32_t state = entry.desc.state;
-        if (collect_ao && (item.flags & NEBULA_ITEM_REFLECT_AO) != 0u && mesh != nullptr && ao_places(item.block)) {
-            const float* places = walk_ao_rows_.data();
-            ao_objects_.add(item.block, registries_.object_slots(*mesh),
-                            [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
-        }
-        const WalkView& view = walk_view(item.view, pass);
-        if (view.empty || (mesh != nullptr && mesh->positions == 0u) || item_culled(item, pass, state, mesh)) {
-            ++stat_items_culled_;
+    // The planner's order of the pass's items (frame_plan.h): the list's, or a sort run's at this picture's camera.
+    const auto pass_index = static_cast<std::uint32_t>(&pass - list.passes);
+    core::ordered_ranges(
+        list, pass_index,
+        [this](std::uint32_t camera) -> const float* {
+            return walk_.between && camera < walk_cameras_.size() ? walk_cameras_[camera].data() : nullptr;
+        },
+        walk_ranges_, walk_order_);
+    for (const core::ItemRange& range : walk_ranges_) {
+        const std::uint32_t end = range.end;
+        for (std::uint32_t i = range.first; i < end;) {
+            const NebulaFrameItem& item = list.items[i];
+            const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
+            const bool instanced = (item.flags & NEBULA_ITEM_INSTANCES) != 0u;
+            const core::GpuMesh* mesh = ring || instanced ? nullptr : &registries_.mesh(item.mesh);
+            const core::PipelineEntry& entry = registries_.pipeline(item.pipeline);
+            const std::uint32_t state = entry.desc.state;
+            if (collect_ao && (item.flags & NEBULA_ITEM_REFLECT_AO) != 0u && mesh != nullptr && ao_places(item.block)) {
+                const float* places = walk_ao_rows_.data();
+                ao_objects_.add(item.block, registries_.object_slots(*mesh),
+                                [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
+            }
+            const WalkView& view = walk_view(item.view, pass);
+            if (view.empty || (mesh != nullptr && mesh->positions == 0u) || item_culled(item, pass, state, mesh)) {
+                ++stat_items_culled_;
+                if (count_draws_) [[unlikely]] {
+                    ++draw_counts_.culled;
+                }
+                ++i;
+                continue;
+            }
+            // With one pass for the scene, a draw that writes no motion stays in the motion draws' pass (aux 4).
+            std::uint8_t aux = scene_layer && motion_scene_ ? core::scene_aux(state, layer_window) : 0u;
+            if (scene_layer && motion_scene_ && one_pass && aux != 1u) {
+                aux = 4u;
+            }
+            if (::galaxy::diagnosing(::galaxy::kDiagnoseProgramsDrawn)) [[unlikely]] {
+                note_program_drawn(entry.desc.vertex, entry.desc.pixel);
+            }
+            gpu::Pipeline* pipeline = pipelines_.get(item.pipeline, entry, target_variant, aux);
+            if (pipeline == nullptr) {  // refused, or not made yet (Pipelines::missing): this picture lacks the draw
+                galaxy::loss::note(galaxy::loss::Kind::DrawNoPipeline);
+                ++stat_draws_no_pipeline_;
+                ++i;
+                continue;
+            }
+
+            // Consecutive draws of one mesh under one material are one instanced draw.
+            std::uint32_t instances = 1u;
+            if (mesh != nullptr) {
+                while (i + instances < end) {
+                    const NebulaFrameItem& next = list.items[i + instances];
+                    if (next.mesh != item.mesh || next.pipeline != item.pipeline || !walk_same_material(next.constants, item.constants) ||
+                        next.textures != item.textures || next.view != item.view || next.flags != item.flags ||
+                        next.first != item.first || next.count != item.count ||
+                        next.line_width != item.line_width || next.point_size != item.point_size) {
+                        break;
+                    }
+                    if (collect_ao && (next.flags & NEBULA_ITEM_REFLECT_AO) != 0u && ao_places(next.block)) {
+                        const float* places = walk_ao_rows_.data();
+                        ao_objects_.add(next.block, registries_.object_slots(*mesh),
+                                        [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
+                    }
+                    if (item_culled(next, pass, state, mesh)) {
+                        break;
+                    }
+                    ++instances;
+                }
+            }
+            // Consecutive ring draws of one material are one draw.
+            std::uint32_t ring_index_count = item.count;
+            const bool motion_form = aux_motion_form(aux);
+            if (ring && !instanced && (item.flags & (NEBULA_ITEM_INDEXED | NEBULA_ITEM_PATTERN)) != 0u && !motion_form) {
+                instances = merge_ring_run(i, end, ring_index_count);
+            }
+
             if (count_draws_) [[unlikely]] {
-                ++draw_counts_.culled;
+                count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u);
             }
-            ++i;
-            continue;
-        }
-        // With one pass for the scene, a draw that writes no motion stays in the motion draws' pass (aux 4).
-        std::uint8_t aux = scene_layer && motion_scene_ ? core::scene_aux(state, layer_window) : 0u;
-        if (scene_layer && motion_scene_ && one_pass && aux != 1u) {
-            aux = 4u;
-        }
-        if (::galaxy::diagnosing(::galaxy::kDiagnoseProgramsDrawn)) [[unlikely]] {
-            note_program_drawn(entry.desc.vertex, entry.desc.pixel);
-        }
-        gpu::Pipeline* pipeline = pipelines_.get(item.pipeline, entry, target_variant, aux);
-        if (pipeline == nullptr) {  // refused, or not made yet (Pipelines::missing): this picture lacks the draw
-            galaxy::loss::note(galaxy::loss::Kind::DrawNoPipeline);
-            ++stat_draws_no_pipeline_;
-            ++i;
-            continue;
-        }
+            encoder.set_draw_aux(aux);
+            renderer_.note_scene_draw(state);
+            encoder.set_pipeline(pipeline);
+            encoder.set_view(view.address);
+            const core::StaticSlot& material = walk_material(item.constants);
+            encoder.set_material(material.vertex_rows, material.pixel_rows);
+            gpu::DrawRoot root;
+    #if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
+            if (!renderer_.bindless()) {
+                gpu::Table textures{}, samplers{};
+                walk_bound_tables(item.textures, textures, samplers, root.maps);
+                encoder.set_tables(textures, samplers);
+            } else
+    #endif
+            {
+                gpu::Address lists = 0u;
+                walk_tables(item.textures, lists, root.table, root.maps);
+                encoder.bind_textures(lists);
+            }
+            root.first_instance = i;
+            root.flags = ((item.flags & NEBULA_ITEM_SPREAD_LINES) != 0u ? 1u : 0u) |
+                         ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u) |
+                         ((item.flags & NEBULA_ITEM_BAND) != 0u ? 4u : 0u);
+            root.half_line = item.line_width * view.frame_height;
+            root.half_point = item.point_size * view.frame_height;
+            encoder.set_root(root);
+            encoder.set_scissor(view.scissor);
+            encoder.set_viewport(view.viewport);
 
-        // Consecutive draws of one mesh under one material are one instanced draw.
-        std::uint32_t instances = 1u;
-        if (mesh != nullptr) {
-            while (i + instances < end) {
-                const NebulaFrameItem& next = list.items[i + instances];
-                if (next.mesh != item.mesh || next.pipeline != item.pipeline || !walk_same_material(next.constants, item.constants) ||
-                    next.textures != item.textures || next.view != item.view || next.flags != item.flags ||
-                    next.first != item.first || next.count != item.count ||
-                    next.line_width != item.line_width || next.point_size != item.point_size) {
-                    break;
+            if (instanced) {
+                // The vertex stage reads its instances from the rows: every stream the layout names reads zero.
+                const gpu::StreamView zero{renderer_.zero_stream(16u), 16u, 0u};
+                encoder.set_stream(gpu::kStreamPosition, zero);
+                if (motion_form) {
+                    encoder.set_stream(gpu::kStreamBefore, zero);
                 }
-                if (collect_ao && (next.flags & NEBULA_ITEM_REFLECT_AO) != 0u && ao_places(next.block)) {
-                    const float* places = walk_ao_rows_.data();
-                    ao_objects_.add(next.block, registries_.object_slots(*mesh),
-                                    [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
+                encoder.set_stream(gpu::kStreamZero, zero);
+                encoder.draw(item.count, item.ring_count, 0u);
+            } else if (ring) {
+                const std::uint32_t stride = item.mesh;
+                const auto bytes = static_cast<std::uint32_t>(list.ring_vertex_bytes - item.ring_at);
+                const gpu::Address at = walk_.ring_vertices + item.ring_at;
+                encoder.set_stream(gpu::kStreamPosition, {at, bytes, stride});
+                if (motion_form) {
+                    encoder.set_stream(gpu::kStreamBefore, {ring_item_before(i, at), bytes, stride});
                 }
-                if (item_culled(next, pass, state, mesh)) {
-                    break;
-                }
-                ++instances;
-            }
-        }
-        // Consecutive ring draws of one material are one draw.
-        std::uint32_t ring_index_count = item.count;
-        const bool motion_form = aux_motion_form(aux);
-        if (ring && !instanced && (item.flags & (NEBULA_ITEM_INDEXED | NEBULA_ITEM_PATTERN)) != 0u && !motion_form) {
-            instances = merge_ring_run(i, end, ring_index_count);
-        }
-
-        if (count_draws_) [[unlikely]] {
-            count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u);
-        }
-        encoder.set_draw_aux(aux);
-        renderer_.note_scene_draw(state);
-        encoder.set_pipeline(pipeline);
-        encoder.set_view(view.address);
-        const core::StaticSlot& material = walk_material(item.constants);
-        encoder.set_material(material.vertex_rows, material.pixel_rows);
-        gpu::DrawRoot root;
-#if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
-        if (!renderer_.bindless()) {
-            gpu::Table textures{}, samplers{};
-            walk_bound_tables(item.textures, textures, samplers, root.maps);
-            encoder.set_tables(textures, samplers);
-        } else
-#endif
-        {
-            gpu::Address lists = 0u;
-            walk_tables(item.textures, lists, root.table, root.maps);
-            encoder.bind_textures(lists);
-        }
-        root.first_instance = i;
-        root.flags = ((item.flags & NEBULA_ITEM_SPREAD_LINES) != 0u ? 1u : 0u) |
-                     ((item.flags & NEBULA_ITEM_SPREAD_POINTS) != 0u ? 2u : 0u) |
-                     ((item.flags & NEBULA_ITEM_BAND) != 0u ? 4u : 0u);
-        root.half_line = item.line_width * view.frame_height;
-        root.half_point = item.point_size * view.frame_height;
-        encoder.set_root(root);
-        encoder.set_scissor(view.scissor);
-        encoder.set_viewport(view.viewport);
-
-        if (instanced) {
-            // The vertex stage reads its instances from the rows: every stream the layout names reads zero.
-            const gpu::StreamView zero{renderer_.zero_stream(16u), 16u, 0u};
-            encoder.set_stream(gpu::kStreamPosition, zero);
-            if (motion_form) {
-                encoder.set_stream(gpu::kStreamBefore, zero);
-            }
-            encoder.set_stream(gpu::kStreamZero, zero);
-            encoder.draw(item.count, item.ring_count, 0u);
-        } else if (ring) {
-            const std::uint32_t stride = item.mesh;
-            const auto bytes = static_cast<std::uint32_t>(list.ring_vertex_bytes - item.ring_at);
-            const gpu::Address at = walk_.ring_vertices + item.ring_at;
-            encoder.set_stream(gpu::kStreamPosition, {at, bytes, stride});
-            if (motion_form) {
-                encoder.set_stream(gpu::kStreamBefore, {ring_item_before(i, at), bytes, stride});
-            }
-            encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
-            if ((item.flags & NEBULA_ITEM_PATTERN) != 0u) {
-                // The pattern's registered list; the run's draws each from their own first vertex, in the order listed.
-                const core::GpuMesh& indices = registries_.mesh(item.first);
-                encoder.set_indices(indices.indices, indices.index_count * 4u, 4u);
-                for (std::uint32_t k = 0; k < instances; ++k) {
-                    const NebulaFrameItem& run = list.items[i + k];
-                    if (k != 0u) {
-                        root.first_instance = i + k;
-                        encoder.set_root(root);
+                encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
+                if ((item.flags & NEBULA_ITEM_PATTERN) != 0u) {
+                    // The pattern's registered list; the run's draws each from their own first vertex, in the order listed.
+                    const core::GpuMesh& indices = registries_.mesh(item.first);
+                    encoder.set_indices(indices.indices, indices.index_count * 4u, 4u);
+                    for (std::uint32_t k = 0; k < instances; ++k) {
+                        const NebulaFrameItem& run = list.items[i + k];
+                        if (k != 0u) {
+                            root.first_instance = i + k;
+                            encoder.set_root(root);
+                        }
+                        encoder.draw_indexed(run.count, 1u, 0u, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
                     }
-                    encoder.draw_indexed(run.count, 1u, 0u, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
-                }
-            } else if ((item.flags & NEBULA_ITEM_INDEXED) != 0u) {
-                // The run's draws each from their own indices and first vertex, their rows through their own instance row.
-                encoder.set_indices(walk_.ring_indices, list.ring_index_count * 4u, 4u);
-                for (std::uint32_t k = 0; k < instances; ++k) {
-                    const NebulaFrameItem& run = list.items[i + k];
-                    if (k != 0u) {
-                        root.first_instance = i + k;
-                        encoder.set_root(root);
+                } else if ((item.flags & NEBULA_ITEM_INDEXED) != 0u) {
+                    // The run's draws each from their own indices and first vertex, their rows through their own instance row.
+                    encoder.set_indices(walk_.ring_indices, list.ring_index_count * 4u, 4u);
+                    for (std::uint32_t k = 0; k < instances; ++k) {
+                        const NebulaFrameItem& run = list.items[i + k];
+                        if (k != 0u) {
+                            root.first_instance = i + k;
+                            encoder.set_root(root);
+                        }
+                        encoder.draw_indexed(run.count, 1u, run.first, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
                     }
-                    encoder.draw_indexed(run.count, 1u, run.first, static_cast<std::int32_t>((run.ring_at - item.ring_at) / stride));
+                } else {
+                    encoder.draw(item.count, 1u, item.first);
+                }
+            } else if (mesh->site_stride != 0u) {
+                const std::uint32_t bytes = mesh->vertex_count * mesh->site_stride;
+                encoder.set_stream(gpu::kStreamPosition, {mesh->positions, bytes, mesh->site_stride});
+                if (motion_form) {
+                    // A state mesh's shape a list before, when it has the same vertices (NEBULA_ITEM_BEFORE_MESH).
+                    gpu::Address before = mesh->positions;
+                    if ((item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u) {
+                        const core::GpuMesh& previous = registries_.mesh(item.ring_count);
+                        if (previous.positions != 0u && previous.site_stride == mesh->site_stride && previous.vertex_count == mesh->vertex_count) {
+                            before = previous.positions;
+                        }
+                    }
+                    encoder.set_stream(gpu::kStreamBefore, {before, bytes, mesh->site_stride});
+                }
+                encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
+                if (mesh->index_count != 0u) {
+                    // The item's run of the list: from index `first`, `count` of them (all of it at most).
+                    const std::uint32_t first = std::min(item.first, mesh->index_count);
+                    const std::uint32_t count = std::min(item.count, mesh->index_count - first);
+                    encoder.set_indices(mesh->indices, mesh->index_count * 4u, 4u);
+                    encoder.draw_indexed(count, instances, first, 0);
+                } else {
+                    encoder.draw(mesh->vertex_count, instances, 0u);
                 }
             } else {
-                encoder.draw(item.count, 1u, item.first);
-            }
-        } else if (mesh->site_stride != 0u) {
-            const std::uint32_t bytes = mesh->vertex_count * mesh->site_stride;
-            encoder.set_stream(gpu::kStreamPosition, {mesh->positions, bytes, mesh->site_stride});
-            if (motion_form) {
-                // A state mesh's shape a list before, when it has the same vertices (NEBULA_ITEM_BEFORE_MESH).
-                gpu::Address before = mesh->positions;
-                if ((item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u) {
-                    const core::GpuMesh& previous = registries_.mesh(item.ring_count);
-                    if (previous.positions != 0u && previous.site_stride == mesh->site_stride && previous.vertex_count == mesh->vertex_count) {
-                        before = previous.positions;
-                    }
+                const bool refined = curved_refine_ && mesh->refined_index_count != 0u && (item.flags & NEBULA_ITEM_PLAIN_MESH) == 0u;
+                const std::uint32_t vertices = refined ? mesh->refined_vertex_count : mesh->vertex_count;
+                encoder.set_stream(gpu::kStreamPosition, {mesh->positions, vertices * 12u, 12u});
+                encoder.set_stream(gpu::kStreamAttributes, {mesh->attributes, vertices * 24u, 24u});
+                const bool own_matrix = mesh->matrices != 0u && (item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u;
+                encoder.set_stream(gpu::kStreamMatrix, own_matrix ? gpu::StreamView{mesh->matrices, vertices * 4u, 4u}
+                                                                  : gpu::StreamView{renderer_.zero_stream(vertices * 4u), vertices * 4u, 4u});
+                if (mesh->further != 0u) {
+                    encoder.set_stream(gpu::kStreamFurther, {mesh->further, vertices * mesh->further_stride, mesh->further_stride});
                 }
-                encoder.set_stream(gpu::kStreamBefore, {before, bytes, mesh->site_stride});
+                encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
+                const std::uint32_t index_count = refined ? mesh->refined_index_count : mesh->index_count;
+                encoder.set_indices(refined ? mesh->refined_indices : mesh->indices, index_count * mesh->index_bytes, mesh->index_bytes);
+                encoder.draw_indexed(index_count, instances, 0u, 0);
             }
-            encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
-            if (mesh->index_count != 0u) {
-                // The item's run of the list: from index `first`, `count` of them (all of it at most).
-                const std::uint32_t first = std::min(item.first, mesh->index_count);
-                const std::uint32_t count = std::min(item.count, mesh->index_count - first);
-                encoder.set_indices(mesh->indices, mesh->index_count * 4u, 4u);
-                encoder.draw_indexed(count, instances, first, 0);
-            } else {
-                encoder.draw(mesh->vertex_count, instances, 0u);
-            }
-        } else {
-            const bool refined = curved_refine_ && mesh->refined_index_count != 0u && (item.flags & NEBULA_ITEM_PLAIN_MESH) == 0u;
-            const std::uint32_t vertices = refined ? mesh->refined_vertex_count : mesh->vertex_count;
-            encoder.set_stream(gpu::kStreamPosition, {mesh->positions, vertices * 12u, 12u});
-            encoder.set_stream(gpu::kStreamAttributes, {mesh->attributes, vertices * 24u, 24u});
-            const bool own_matrix = mesh->matrices != 0u && (item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u;
-            encoder.set_stream(gpu::kStreamMatrix, own_matrix ? gpu::StreamView{mesh->matrices, vertices * 4u, 4u}
-                                                              : gpu::StreamView{renderer_.zero_stream(vertices * 4u), vertices * 4u, 4u});
-            if (mesh->further != 0u) {
-                encoder.set_stream(gpu::kStreamFurther, {mesh->further, vertices * mesh->further_stride, mesh->further_stride});
-            }
-            encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
-            const std::uint32_t index_count = refined ? mesh->refined_index_count : mesh->index_count;
-            encoder.set_indices(refined ? mesh->refined_indices : mesh->indices, index_count * mesh->index_bytes, mesh->index_bytes);
-            encoder.draw_indexed(index_count, instances, 0u, 0);
+            i += instances;
         }
-        i += instances;
     }
 }
 
@@ -1872,8 +1883,8 @@ void RenderCore::walk_target_end(std::uint32_t channels) {
 }
 
 // A target pass breaks the frame's pass where it stands: on a tiled GPU the frame target's colour, depth and stencil are
-// stored and loaded again around it (about 100 MB at 2960x1848). One that reads nothing the list makes before it, whose
-// picture nothing before it reads, and that reads no frame, is drawn first: its picture is the same, the frame unbroken.
+// stored and loaded again around it (about 100 MB at 2960x1848). The planner (frame_plan.h) draws a target run that
+// touches no key of the frame just after the runs it depends on: its picture is the same, the frame unbroken.
 void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time) {
     prepare_walk(now, before, time);
     const NebulaFrameList& list = *now.list;
@@ -1901,7 +1912,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     if (!now.targets_planned) {
         now.targets_planned = true;
         const PlanLookup lookup{registries_};
-        core::plan_early_targets(list, lookup, now.early_targets);
+        now.plan_dropped = core::plan_frame(list, now.plan_runs);
         core::plan_late_depth_clears(list, lookup, now.late_depth_clears);
         // The scene's end is taken to read the depth: whether it does follows settings that change within a list's walks.
         core::plan_scene_depth(list, lookup, now.late_depth_clears, renderer_.defers_late_depth_clears(), true,
@@ -1913,34 +1924,43 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     // Until the list's first pass the depth may hold what the list before left for it.
     scene_depth_planned_ = true;
     renderer_.set_scene_depth_needed(true, false);
-    for (const core::ListData::EarlyTargets& run : now.early_targets) {
-        if (run.scene != NEBULA_NONE32) {
-            set_scene_sky(list.passes[run.scene]);  // as its views had it in place
-        }
-        for (std::uint32_t p = run.first; p < run.end; ++p) {
-            walk_pass(now, p, target_channels);
-        }
-        if (target_open_) {
-            walk_target_end(target_channels);
-        }
-    }
-    std::size_t next_early = 0u;
-    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
-        if (next_early < now.early_targets.size() && p == now.early_targets[next_early].first) {
+    // The planner's runs (frame_plan.h). A run drawn away from its place touches no key of the frame: it is drawn with
+    // its target opened and closed around it, under the sky of the scene it sat in.
+    std::uint32_t open_scene = NEBULA_NONE32;
+    for (const core::PlannedRun& run : now.plan_runs) {
+        if (run.moved) {
             if (target_open_) {
                 walk_target_end(target_channels);
             }
-            p = now.early_targets[next_early++].end - 1u;  // drawn first
+            if (run.scene != NEBULA_NONE32) {
+                set_scene_sky(list.passes[run.scene]);  // as its views had it in place
+            }
+            for (std::uint32_t p = run.first; p < run.end; ++p) {
+                walk_pass(now, p, target_channels);
+            }
+            if (target_open_) {
+                walk_target_end(target_channels);
+            }
+            if (open_scene != NEBULA_NONE32 && run.scene != open_scene) {
+                set_scene_sky(list.passes[open_scene]);
+            }
             continue;
         }
-        // What the renderer may drop of the frame's depth (plan_scene_depth), while the plan holds.
-        const std::uint8_t depth = p < now.scene_depth.size() ? now.scene_depth[p] : core::kDepthNeeded;
-        renderer_.set_scene_depth_needed(!scene_depth_planned_ || (depth & core::kDepthNeeded) != 0u,
-                                         scene_depth_planned_ && (depth & core::kDepthDies) != 0u);
-        if ((depth & core::kDepthUsed) != 0u) {
-            renderer_.settle_scene_depth();  // a clear the renderer held back is made before the depth is read
+        for (std::uint32_t p = run.first; p < run.end; ++p) {
+            // What the renderer may drop of the frame's depth (plan_scene_depth), while the plan holds.
+            const std::uint8_t depth = p < now.scene_depth.size() ? now.scene_depth[p] : core::kDepthNeeded;
+            renderer_.set_scene_depth_needed(!scene_depth_planned_ || (depth & core::kDepthNeeded) != 0u,
+                                             scene_depth_planned_ && (depth & core::kDepthDies) != 0u);
+            if ((depth & core::kDepthUsed) != 0u) {
+                renderer_.settle_scene_depth();  // a clear the renderer held back is made before the depth is read
+            }
+            walk_pass(now, p, target_channels);
+            if (list.passes[p].kind == NEBULA_PASS_SCENE_BEGIN) {
+                open_scene = p;
+            } else if (list.passes[p].kind == NEBULA_PASS_SCENE_END) {
+                open_scene = NEBULA_NONE32;
+            }
         }
-        walk_pass(now, p, target_channels);
     }
     if (target_open_) {
         walk_target_end(target_channels);

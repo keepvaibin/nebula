@@ -8,6 +8,7 @@
 // (ledger P-044, file 07 F2: the guard for E4's rewrite of the planners).
 #pragma once
 
+#include "render/core/frame_plan.h"
 #include "render/core/walk_plan.h"
 
 #include <cstdint>
@@ -17,16 +18,18 @@
 
 namespace galaxy::render::core {
 
-// The plans as one line each: "plan targets" with first, end and scene of each run; "plan clears" with each clear's
-// pass.
-inline void write_plans(const std::vector<EarlyTargets>& targets, const std::vector<std::uint32_t>& clears,
+// The plans as one line each: "plan runs" with first, end, scene and moved of each run drawn, in the order drawn (frame_plan.h);
+// "plan dropped" with the passes dropped; "plan clears" with each clear's pass.
+inline void write_plans(const std::vector<PlannedRun>& runs, std::uint32_t dropped, const std::vector<std::uint32_t>& clears,
                         std::string& out) {
-    char word[48];
-    out += "plan targets";
-    for (const EarlyTargets& run : targets) {
-        std::snprintf(word, sizeof(word), " %u %u %u", run.first, run.end, run.scene);
+    char word[64];
+    out += "plan runs";
+    for (const PlannedRun& run : runs) {
+        std::snprintf(word, sizeof(word), " %u %u %u %u", run.first, run.end, run.scene, run.moved ? 1u : 0u);
         out += word;
     }
+    std::snprintf(word, sizeof(word), "\nplan dropped %u", dropped);
+    out += word;
     out += "\nplan clears";
     for (const std::uint32_t clear : clears) {
         std::snprintf(word, sizeof(word), " %u", clear);
@@ -36,8 +39,8 @@ inline void write_plans(const std::vector<EarlyTargets>& targets, const std::vec
 }
 
 template <class Lookup>
-void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const std::vector<EarlyTargets>& targets,
-                      const std::vector<std::uint32_t>& clears, std::string& out) {
+void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const std::vector<PlannedRun>& runs,
+                      std::uint32_t dropped, const std::vector<std::uint32_t>& clears, std::string& out) {
     char word[160];
     std::snprintf(word, sizeof(word), "list %u %u\n", list.game_frame, list.pass_count);
     out += word;
@@ -92,7 +95,7 @@ void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const s
         }
         out += '\n';
     }
-    write_plans(targets, clears, out);
+    write_plans(runs, dropped, clears, out);
     out += "end\n";
 }
 

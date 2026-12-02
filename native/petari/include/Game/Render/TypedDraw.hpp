@@ -507,6 +507,8 @@ public:
     static constexpr GameCamera cGameCamera = {};
     TypedDraw(const SiteMaterial& rMaterial, const f32 (*pWorld)[4], GameCamera);
     TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], GameCamera);
+    // The list's camera those draws take.
+    static u32 gameCamera();
 
     // `pEye` in eye space already (a view the site made): moves as a whole from frame to frame.
     static TypedDraw eyeSpace(const SiteMaterial& rMaterial, const f32 (*pEye)[4]);

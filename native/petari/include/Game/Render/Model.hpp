@@ -170,7 +170,6 @@ public:
     enum SortMode {
         SortMode_Mat,
         SortMode_MatAnm,
-        SortMode_Z,
         SortMode_Non,
     };
 
@@ -178,14 +177,10 @@ public:
     ~ItemBuffer();
     void frameInit();
     int entryMatSort(MaterialEntry* pEntry);
-    int entryZSort(MaterialEntry* pEntry);
     int entryNonSort(MaterialEntry* pEntry);
     void draw();
     void setNonSort() {
         mSortMode = SortMode_Non;
-    }
-    void setZMtx(MtxPtr pMtx) {
-        mZMtx = pMtx;
     }
 
     u32 mDrawMode;
@@ -207,7 +202,6 @@ private:
     MaterialEntry* findSame(u64 key) const;
     void keepSame(u64 key, MaterialEntry* pEntry);
 
-    MtxPtr mZMtx;
     Entry* mEntries;
     Entry* mScratch;
     u32 mEntryCount;

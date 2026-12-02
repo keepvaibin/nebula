@@ -163,14 +163,12 @@ TypedDraw::TypedDraw(MaterialDraw& rMaterial, const f32 (*pWorld)[4], const f32 
     setWorld(pWorld);
 }
 
-namespace {
-    // The game's camera by role: the scene's view sets the scene's role with the game's camera (MR::loadViewMtx); under
-    // any other role the game's camera is another camera of the list.
-    u32 gameCamera() {
-        return ModelSys::mViewRole == NEBULA_CAMERA_SCENE ? ModelSys::currentCamera()
-                                                           : Frame::camera(MR::getCameraViewMtx(), NEBULA_CAMERA_OTHER);
-    }
-}  // namespace
+// The game's camera by role: the scene's view sets the scene's role with the game's camera (MR::loadViewMtx); under any
+// other role the game's camera is another camera of the list.
+u32 TypedDraw::gameCamera() {
+    return ModelSys::mViewRole == NEBULA_CAMERA_SCENE ? ModelSys::currentCamera()
+                                                       : Frame::camera(MR::getCameraViewMtx(), NEBULA_CAMERA_OTHER);
+}
 
 TypedDraw::TypedDraw(const SiteMaterial& rMaterial, const f32 (*pWorld)[4], GameCamera) {
     clearFields();

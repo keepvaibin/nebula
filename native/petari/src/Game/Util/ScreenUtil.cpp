@@ -123,6 +123,19 @@ namespace MR {
         ::getCaptureScreenDirector()->captureIfAllow(pParam1);
     }
 
+    bool beginCaptureScreenTargetIfAllow(const char* pName) {
+        CaptureScreenDirector* pDirector = ::getCaptureScreenDirector();
+        if (!pDirector->isAllow(pName)) {
+            return false;
+        }
+        pDirector->beginTarget();
+        return true;
+    }
+
+    void endCaptureScreenTarget() {
+        ::getCaptureScreenDirector()->endTarget();
+    }
+
     const ResTIMG* getScreenResTIMG() {
         return ::getCaptureScreenDirector()->getResTIMG();
     }

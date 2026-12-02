@@ -16,8 +16,13 @@ public:
     /// @brief Creates a new `CaptureScreenDirector`.
     CaptureScreenDirector();
 
+    bool isAllow(const char* pName) const;
     void captureIfAllow(const char* pName);
     void capture();
+    // A view drawn into the capture's target in place of the frame's copy (the mirror, FRAME-MODEL 2.15): the capture is
+    // made by the draws between the two.
+    void beginTarget();
+    void endTarget();
     void requestCaptureTiming(const char* pName);
     void invalidateCaptureTiming(const char* pName);
     const ResTIMG* getResTIMG() const;

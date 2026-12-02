@@ -452,6 +452,24 @@ enum {
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
 };
 
+/* Draws the game orders far to near at a camera (FRAME-MODEL 2.15, R7.2): a run of `entry_count` entries from
+   `first_entry` in the list's sort_entries, all in draw pass `pass`, each the items [first_item, first_item + item_count),
+   one after another in the order the game drew them at the step's camera. An in-between picture draws the entries in its
+   own order at `camera` as that picture has it: by `rank`, smaller first; then far first, by the depth of `point` (world
+   space) along the camera's view plus `bias`; then in the game's order. */
+typedef struct NebulaFrameSortEntry {
+    uint32_t first_item, item_count;
+    uint32_t rank;
+    float point[3];
+    float bias;
+} NebulaFrameSortEntry;
+
+typedef struct NebulaFrameSortRun {
+    uint32_t pass;
+    uint32_t camera;
+    uint32_t first_entry, entry_count;
+} NebulaFrameSortRun;
+
 /* The list. */
 typedef struct NebulaFrameList {
     const NebulaFramePass* passes;
@@ -497,6 +515,9 @@ typedef struct NebulaFrameList {
     const uint32_t* pass_keys; /* every pass's keys (NebulaFramePass.first_key) */
     uint32_t pass_key_count;
     uint32_t reserved_keys;
+    const NebulaFrameSortEntry* sort_entries; /* the sort runs' entries */
+    const NebulaFrameSortRun* sort_runs;      /* draws ordered at a camera, in list order */
+    uint32_t sort_entry_count, sort_run_count;
 } NebulaFrameList;
 
 /* A pipeline: two programs named by their texts' hashes, or for a written shader NEBULA_PROGRAM_SITE | shader number << 1

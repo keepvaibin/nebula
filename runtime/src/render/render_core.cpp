@@ -1898,7 +1898,8 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         emptied(entry->data.view_before, kept.view_before);
         emptied(entry->data.light_set_before, kept.light_set_before);
         emptied(entry->data.eye_motions, kept.eye_motions);
-        emptied(entry->data.early_targets, kept.early_targets);
+        emptied(entry->data.plan_runs, kept.plan_runs);
+        entry->data.plan_dropped = 0u;
         emptied(entry->data.late_depth_clears, kept.late_depth_clears);
         emptied(entry->data.scene_depth, kept.scene_depth);
         emptied(entry->data.block_camera, kept.block_camera);

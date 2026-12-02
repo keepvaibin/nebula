@@ -397,6 +397,8 @@ private:
     // a target, written earlier in the walk, names it again after one (a bound table).
     std::uint64_t pictures_moved_ = 0u;
     std::vector<Affine34> walk_cameras_;
+    std::vector<core::ItemRange> walk_ranges_;  // a draw pass's items in the order drawn (core::ordered_ranges)
+    core::OrderScratch walk_order_;
     std::vector<float> walk_camera_stretch_;  // per camera at t, core::view_stretch: an item bound's radius in its view
     std::vector<std::uint32_t> walk_block_rows_, walk_block_world_, walk_previous_;
     std::vector<std::uint32_t> walk_light_rows_;  // per light set: its header row in this walk's rows

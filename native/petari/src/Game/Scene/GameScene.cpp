@@ -560,9 +560,16 @@ void GameScene::initEffect() {
     SceneFunction::initEffectSystem(512);
 }
 
+// The mirror's view drawn into the capture's own target, the picture the mirror materials read (IndDummy), when the
+// capture at the mirror's place would take it (FRAME-MODEL 2.15): the frame is neither drawn, copied nor cleared for it.
+// At another capture timing nothing takes the mirror's view, so it is not drawn.
 void GameScene::drawMirror() const {
-    if (isDrawMirror()) {
-        Frame::mirror(true);
+    if (!isDrawMirror()) {
+        return;
+    }
+    Frame::mirror(true);
+    const bool drawn = MR::beginCaptureScreenTargetIfAllow("Indirect");
+    if (drawn) {
         ModelSys::mViewRole = NEBULA_CAMERA_MIRROR;
         NebulaMtxCopy(MR::getMirrorCameraViewMtx(), ModelSys::mViewMtx);
         MR::loadProjectionMtx();
@@ -570,13 +577,12 @@ void GameScene::drawMirror() const {
         Frame::setPassAlpha(false);
         CategoryList::drawOpa(MR::DrawBufferType_MirrorMapObj);
         CategoryList::drawXlu(MR::DrawBufferType_MirrorMapObj);
-        CategoryList::execute(MR::DrawType_CaptureScreenIndirect);
-        Frame::mirror(false);
+        MR::endCaptureScreenTarget();
+    }
+    Frame::mirror(false);
+    if (drawn) {
         // The scene's view, not the mirror's under the scene's role: a draw before draw3D's own load is in the scene.
         MR::loadViewMtx();
-        MR::clearZBuffer();
-        NebulaColor8 c = {0, 0, 255, 0};
-        MR::fillScreen(c, true);
     }
 }
 

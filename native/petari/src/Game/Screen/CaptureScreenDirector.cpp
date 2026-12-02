@@ -24,10 +24,13 @@ CaptureScreenDirector::CaptureScreenDirector() : NameObj("画面キャプチャ"
     mTimingInfo = findFromName(mTimingType);
 }
 
-void CaptureScreenDirector::captureIfAllow(const char* pName) {
+bool CaptureScreenDirector::isAllow(const char* pName) const {
     const TimingInfo* pInfo = findFromName(pName);
+    return getUsingTiming() == pInfo && (getUsingTiming()->mRequestOnly == 0 || mIsCaptureRequested);
+}
 
-    if (getUsingTiming() == pInfo && (getUsingTiming()->mRequestOnly == 0 || mIsCaptureRequested)) {
+void CaptureScreenDirector::captureIfAllow(const char* pName) {
+    if (isAllow(pName)) {
         capture();
 
         mIsCaptureRequested = false;
@@ -36,6 +39,15 @@ void CaptureScreenDirector::captureIfAllow(const char* pName) {
 
 void CaptureScreenDirector::capture() {
     mTexture->copyFrame();
+}
+
+void CaptureScreenDirector::beginTarget() {
+    mIsCaptureRequested = false;
+    Frame::targetBegin(mTexture->image(), mTexture->shareAcross(), mTexture->shareDown(), 0);
+}
+
+void CaptureScreenDirector::endTarget() {
+    Frame::targetEnd(mTexture->image(), NEBULA_TARGET_RGBA);
 }
 
 void CaptureScreenDirector::requestCaptureTiming(const char* pName) {

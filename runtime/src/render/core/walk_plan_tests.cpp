@@ -2,6 +2,7 @@
 // The draw walker's plans (render/core/walk_plan.h) over made-up lists: which target runs are drawn first and which scene
 // depth clears wait for the next pass. No GPU: a lookup gives each pipeline's state word and
 // each texture table's textures.
+#include "render/core/frame_plan.h"
 #include "render/core/walk_plan.h"
 #include "render/core/walk_plan_shape.h"
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -99,89 +101,337 @@ struct List {
     }
 };
 
-std::vector<EarlyTargets> targets_of(List& l) {
-    std::vector<EarlyTargets> out{EarlyTargets{9u, 9u, 9u}};  // a plan replaces what was there
-    plan_early_targets(l.done(), Lookup{}, out);
-    return out;
-}
-
 std::vector<std::uint32_t> late_clears_of(List& l) {
     std::vector<std::uint32_t> out{9u};
     plan_late_depth_clears(l.done(), Lookup{}, out);
     return out;
 }
 
-void test_early_targets() {
+// The list's keys as its passes' kinds, states and tables give them (derive_pass_keys): what a list the game made states.
+std::vector<std::uint32_t> keyed_keys;
+
+const NebulaFrameList& keyed(List& l) {
+    l.done();
+    keyed_keys.clear();
+    std::vector<std::uint32_t> reads, writes;
+    for (std::uint32_t p = 0; p < l.list.pass_count; ++p) {
+        derive_pass_keys(l.list, Lookup{}, p, reads, writes);
+        NebulaFramePass& pass = l.passes[p];
+        pass.first_key = static_cast<std::uint32_t>(keyed_keys.size());
+        pass.read_count = static_cast<std::uint16_t>(reads.size());
+        pass.write_count = static_cast<std::uint16_t>(writes.size());
+        keyed_keys.insert(keyed_keys.end(), reads.begin(), reads.end());
+        keyed_keys.insert(keyed_keys.end(), writes.begin(), writes.end());
+    }
+    l.list.pass_keys = keyed_keys.data();
+    l.list.pass_key_count = static_cast<std::uint32_t>(keyed_keys.size());
+    return l.list;
+}
+
+struct Planned {
+    std::vector<PlannedRun> runs{PlannedRun{9u, 9u, 9u, true}};  // a plan replaces what was there
+    std::uint32_t dropped = 0u;
+    // The first pass of each run drawn, in the order drawn.
+    [[nodiscard]] std::vector<std::uint32_t> firsts() const {
+        std::vector<std::uint32_t> out;
+        for (const PlannedRun& run : runs) {
+            out.push_back(run.first);
+        }
+        return out;
+    }
+    [[nodiscard]] bool none_moved() const {
+        return std::none_of(runs.begin(), runs.end(), [](const PlannedRun& run) { return run.moved; });
+    }
+};
+
+Planned plan_of(List& l) {
+    Planned out;
+    out.dropped = plan_frame(keyed(l), out.runs);
+    return out;
+}
+
+using Firsts = std::vector<std::uint32_t>;
+
+void test_frame_plan() {
     {
         List l;
         l.draw({{0u, 0u}});
         l.pass(NEBULA_PASS_SHOW);
-        check(targets_of(l).empty(), "no target pass: nothing first");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u} && plan.none_moved() && plan.dropped == 0u, "no target pass: the list's order");
     }
     {
-        // A clean target run, drawn first; its run goes through the target's clear to the first screen pass.
+        // A clean target run moves before the scene: its run goes through the target's clear.
         List l;
         l.pass(NEBULA_PASS_SCENE_BEGIN);
         l.target(kTargetA, {{0u, 0u}});
-        l.clear(1u, NEBULA_LAYER_TARGET);
+        l.clear(1u, NEBULA_LAYER_TARGET).target = kTargetA;
         l.draw({{0u, 1u}});  // the screen reads the target
         l.pass(NEBULA_PASS_SCENE_END);
-        const auto plan = targets_of(l);
-        check(plan.size() == 1u && plan[0].first == 1u && plan[0].end == 3u, "a clean target run is drawn first");
-        check(plan.size() == 1u && plan[0].scene == 0u, "and knows the scene it sits in");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{1u, 0u, 3u, 4u}, "a clean target run is drawn before the scene it sat in");
+        check(plan.runs[0].end == 3u && plan.runs[0].moved && plan.runs[0].scene == 0u, "whole, moved, with its scene's sky");
+        check(!plan.runs[1].moved && !plan.runs[2].moved, "the scene's passes stay");
     }
     {
-        // Two runs, the second reading the first's target: both first, in list order.
+        // Two runs, the second reading the first's target, then a draw reading the second: the list's order.
         List l;
         l.target(kTargetA, {{0u, 0u}});
         l.target(kTargetB, {{0u, 1u}});
         l.draw({{0u, 2u}});
-        const auto plan = targets_of(l);
-        check(plan.size() == 2u && plan[0].first == 0u && plan[1].first == 1u && plan[1].end == 2u,
-              "a run reading an earlier first run is first too, after it");
-        check(plan.size() == 2u && plan[0].scene == NEBULA_NONE32, "outside a scene");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.none_moved(), "a run after the run whose target it reads");
     }
     {
         // A target a screen draw read before the run: drawn first, the read would see the new picture.
         List l;
         l.draw({{0u, 1u}});
         l.target(kTargetA, {{0u, 0u}});
-        check(targets_of(l).empty(), "a target read before its run stays in place");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u} && plan.none_moved(), "a target read before its run stays after the read");
     }
     {
         // A run reading a picture copied from the frame before it.
         List l;
+        l.draw({{0u, 0u}});
         l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
-        l.target(kTargetA, {{0u, 2u}});
-        check(targets_of(l).empty(), "a run reading a frame copy made before it stays in place");
+        l.draw({{0u, 2u}}, NEBULA_LAYER_SCREEN);
+        l.target(kTargetA, {{0u, 2u}});  // reads B
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 3u, 2u} && plan.runs[2].moved, "a run reading a frame copy goes just after the copy");
     }
     {
-        // A target written by a run that stays in place, then cleared and drawn again.
+        // A run with a native call inside it reads and writes the frame: it stays.
         List l;
-        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
-        l.target(kTargetA, {{0u, 2u}});  // in place: reads B
-        l.target(kTargetA, {{0u, 0u}});  // A again
-        check(targets_of(l).empty(), "a target written in place before stays in place");
-    }
-    {
-        // A run with a pass other than draws and clears (a native call inside it).
-        List l;
+        l.draw({{0u, 0u}});
         l.target(kTargetA, {{0u, 0u}});
-        l.pass(NEBULA_PASS_NATIVE, NEBULA_LAYER_TARGET);
-        check(targets_of(l).empty(), "a run with a native call stays in place");
+        l.pass(NEBULA_PASS_NATIVE, NEBULA_LAYER_TARGET).target = kTargetA;
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u} && plan.none_moved(), "a run with a native call stays in place");
     }
     {
         // A target pass reading the open frame.
         List l;
+        l.draw({{0u, 0u}});
         l.target(kTargetA, {{0u, 0u}}).over_frame_texture = kTargetC;
-        check(targets_of(l).empty(), "a run over the open frame stays in place");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u} && plan.none_moved(), "a run over the open frame stays in place");
     }
     {
         // A run reading a texture that is no target (an image): free to go first.
         List l;
+        l.draw({{0u, 0u}});
         l.target(kTargetA, {{0u, 4u}});
-        check(targets_of(l).size() == 1u, "images do not hold a run in place");
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{1u, 0u} && plan.runs[0].moved && plan.runs[0].scene == NEBULA_NONE32,
+              "images do not hold a run in place");
     }
+    {
+        // A run reading the target of a run that moved before the scene goes just after it, still before the scene.
+        List l;
+        l.pass(NEBULA_PASS_SCENE_BEGIN);   // 0
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 1
+        l.target(kTargetA, {{0u, 0u}});    // 2
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 3
+        l.target(kTargetB, {{0u, 1u}});    // 4: reads A
+        l.pass(NEBULA_PASS_SCENE_END);     // 5
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{2u, 4u, 0u, 1u, 3u, 5u}, "every pass kind's rule: a run after its own dependency");
+    }
+    {
+        // A frame copy replaced before anything read it is not made; the second is.
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 2u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 2u, 3u} && plan.dropped == 1u, "a copy nothing reads is dropped");
+    }
+    {
+        // A target's last picture of the list is kept: the frames after it read it.
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.target(kTargetA, {{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.dropped == 0u && plan.runs.size() == 3u, "a target's last version stays");
+    }
+    {
+        // A run whose target is drawn again from its start before anything read it.
+        List l;
+        l.target(kTargetA, {{0u, 0u}});
+        l.target(kTargetA, {{0u, 0u}});
+        l.draw({{0u, 1u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{1u, 2u} && plan.dropped == 1u, "a target run drawn over whole before a read is dropped");
+    }
+    {
+        // A draw's colour is part of what is there: a later partial write keeps the draw.
+        List l;
+        l.draw({{0u, 0u}});
+        l.clear(1u);  // the colour, not the alpha
+        l.pass(NEBULA_PASS_SHOW);
+        const Planned plan = plan_of(l);
+        check(plan.dropped == 0u, "a clear keeping the alpha leaves the draws before it");
+        List w;
+        w.draw({{2u, 0u}});
+        w.clear(3u);  // colour and alpha
+        w.pass(NEBULA_PASS_SHOW);
+        const Planned whole = plan_of(w);
+        check(whole.dropped == 0u, "the draw's depth write is the list's last: kept");
+    }
+}
+
+// Lists of any passes, keys and reads: in the plan's order every pass reads the version the list's order gives it, every
+// key ends at the list's last version, the runs are the list's runs each once, and a moved run touches no key of the
+// frame.
+void test_random_plans() {
+    std::uint32_t seed = 0x2015u;
+    const auto next = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 8u;
+    };
+    const std::uint32_t targets[] = {kTargetA, kTargetB, kTargetC};
+    std::uint32_t failed = 0u, moved = 0u, dropped = 0u;
+    for (std::uint32_t round = 0; round < 4000u; ++round) {
+        List l;
+        std::uint32_t open = 0u;  // the target the target layer draws into, 0 none
+        const std::uint32_t count = 1u + next() % 16u;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uint32_t pipeline = next() % 4u, table = next() % 5u;
+            switch (next() % 12u) {
+            case 0:
+            case 1:
+                open = targets[next() % 3u];
+                l.target(open, {{0u, table}});
+                if (next() % 4u == 0u) {
+                    l.passes.back().over_frame_texture = targets[next() % 3u];
+                }
+                break;
+            case 2:
+                if (open != 0u) {
+                    l.draw({{pipeline, table}}, NEBULA_LAYER_TARGET).target = open;
+                    break;
+                }
+                [[fallthrough]];
+            case 3:
+            case 4:
+                open = 0u;
+                l.draw({{pipeline, table}, {next() % 4u, next() % 5u}},
+                       static_cast<std::uint8_t>(next() % 2u != 0u ? NEBULA_LAYER_SCENE : NEBULA_LAYER_SCREEN));
+                break;
+            case 5:
+                if (open != 0u && next() % 2u != 0u) {
+                    l.clear(1u + next() % 3u, NEBULA_LAYER_TARGET).target = open;
+                } else {
+                    open = 0u;
+                    l.clear(1u + next() % 7u);
+                }
+                break;
+            case 6:
+                open = 0u;
+                l.pass(NEBULA_PASS_COPY_FRAME).target = targets[next() % 3u];
+                break;
+            case 7:
+                open = 0u;
+                l.pass(NEBULA_PASS_TAKE_FRAME).target = targets[next() % 3u];
+                break;
+            case 8:
+                open = 0u;
+                l.pass(static_cast<std::uint8_t>(next() % 2u != 0u ? NEBULA_PASS_SCENE_BEGIN : NEBULA_PASS_SCENE_END));
+                break;
+            case 9:
+                open = 0u;
+                l.pass(static_cast<std::uint8_t>(next() % 2u != 0u ? NEBULA_PASS_SHOW : NEBULA_PASS_OPAQUE_END));
+                break;
+            case 10:
+                open = 0u;
+                l.pass(static_cast<std::uint8_t>(next() % 2u != 0u ? NEBULA_PASS_POST : NEBULA_PASS_BLOOM_NORMAL));
+                break;
+            default:
+                if (open != 0u && next() % 2u != 0u) {
+                    l.pass(NEBULA_PASS_NATIVE, NEBULA_LAYER_TARGET).target = open;
+                } else {
+                    open = 0u;
+                    l.pass(NEBULA_PASS_NATIVE);
+                }
+                break;
+            }
+        }
+        const NebulaFrameList& list = keyed(l);
+        std::vector<PlannedRun> runs;
+        dropped += plan_frame(list, runs);
+        // Versions in the list's order: (writer + 1) per key; each pass's reads (and its partial writes' reads) as seen.
+        struct Seen {
+            std::uint32_t pass, key, version;
+        };
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> now;  // key, version
+        const auto version = [&](std::uint32_t key) -> std::uint32_t& {
+            for (auto& kv : now) {
+                if (kv.first == key) {
+                    return kv.second;
+                }
+            }
+            now.emplace_back(key, 0u);
+            return now.back().second;
+        };
+        std::vector<Seen> seen;
+        const auto walk = [&](std::uint32_t p, bool record, bool& ok) {
+            const NebulaFramePass& pass = list.passes[p];
+            const std::uint32_t* keys = list.pass_keys + pass.first_key;
+            for (std::uint32_t k = 0; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+                const bool write = k >= pass.read_count;
+                if (!write || !writes_whole(pass, keys[k])) {
+                    if (record) {
+                        seen.push_back(Seen{p, keys[k], version(keys[k])});
+                    } else {
+                        const auto it = std::find_if(seen.begin(), seen.end(), [&](const Seen& s) {
+                            return s.pass == p && s.key == keys[k];
+                        });
+                        ok = ok && it != seen.end() && it->version == version(keys[k]);
+                    }
+                }
+            }
+            for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+                version(keys[k]) = p + 1u;
+            }
+        };
+        bool ok = true;
+        for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+            walk(p, true, ok);
+        }
+        const auto final_list = now;
+        now.clear();
+        std::vector<std::uint8_t> drawn(list.pass_count, 0u);
+        std::vector<PlannedRun> list_order;
+        list_runs(list, list_order);
+        for (const PlannedRun& run : runs) {
+            ok = ok && std::any_of(list_order.begin(), list_order.end(),
+                                   [&](const PlannedRun& r) { return r.first == run.first && r.end == run.end; });
+            for (std::uint32_t p = run.first; p < run.end; ++p) {
+                ok = ok && drawn[p] == 0u;
+                drawn[p] = 1u;
+                walk(p, false, ok);
+                if (run.moved) {
+                    const NebulaFramePass& pass = list.passes[p];
+                    for (std::uint32_t k = 0; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+                        ok = ok && !is_frame_key(list.pass_keys[pass.first_key + k]);
+                    }
+                }
+            }
+            moved += run.moved ? 1u : 0u;
+        }
+        for (const auto& kv : final_list) {
+            ok = ok && version(kv.first) == kv.second;
+        }
+        if (!ok) {
+            ++failed;
+        }
+    }
+    check(failed == 0u, "random lists: every read sees its version in the plan's order, every key ends as the list ends");
+    check(moved > 100u && dropped > 100u, "random lists: runs moved and passes dropped, so the checks above were met");
+    std::printf("frame plan tests: 4000 random lists, %u runs moved, %u passes dropped, %u failed\n", moved, dropped, failed);
 }
 
 std::vector<std::uint8_t> depth_of(List& l, bool deferred, bool scene_end_reads = true) {
@@ -410,12 +660,12 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
                     ++failures;
                 }
             }
-            std::vector<EarlyTargets> targets;
+            std::vector<PlannedRun> runs;
             std::vector<std::uint32_t> clears;
-            plan_early_targets(r.list, lookup, targets);
+            const std::uint32_t dropped = plan_frame(r.list, runs);
             plan_late_depth_clears(r.list, lookup, clears);
             std::string made;
-            write_plans(targets, clears, made);
+            write_plans(runs, dropped, clears, made);
             if (made != wanted) {
                 std::printf("FAIL: %s, list of frame %u: plans made\n%swritten\n%s", path.filename().string().c_str(),
                             r.list.game_frame, made.c_str(), wanted.c_str());
@@ -445,8 +695,85 @@ void test_recorded_lists() {
 
 }  // namespace
 
+// Draws ordered at a camera (R7.2, P-254): a sort run's entries in the game's order with no view; at a picture's view by
+// rank, then far first, then the game's order; a run not whole in its pass keeps the game's order.
+using Ranges = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+
+Ranges ranges_of(const NebulaFrameList& list, std::uint32_t pass, const float* view) {
+    std::vector<ItemRange> out{ItemRange{9u, 9u}};  // replaced
+    OrderScratch scratch;
+    ordered_ranges(list, pass, [view](std::uint32_t) { return view; }, out, scratch);
+    Ranges ranges;
+    for (const ItemRange& range : out) {
+        ranges.emplace_back(range.first, range.end);
+    }
+    return ranges;
+}
+
+void test_sort_order() {
+    List l;
+    l.draw({{1u, 0u}, {1u, 0u}});                                             // pass 0: items 0-1
+    l.draw({{1u, 0u}, {1u, 0u}, {1u, 0u}, {1u, 0u}, {1u, 0u}, {1u, 0u}});  // pass 1: items 2-7
+    const NebulaFrameList& list = l.done();
+    std::vector<NebulaFrameSortEntry> entries = {
+        {3u, 1u, 0u, {0.0f, 0.0f, -10.0f}, 0.0f},
+        {4u, 2u, 0u, {0.0f, 0.0f, -30.0f}, 0.0f},
+        {6u, 1u, 0u, {0.0f, 0.0f, -20.0f}, 0.0f},
+    };
+    std::vector<NebulaFrameSortRun> runs = {{1u, 0u, 0u, 3u}};
+    NebulaFrameCamera camera{};
+    l.list.cameras = &camera;
+    l.list.camera_count = 1u;
+    const auto set = [&] {
+        l.list.sort_entries = entries.data();
+        l.list.sort_entry_count = static_cast<std::uint32_t>(entries.size());
+        l.list.sort_runs = runs.data();
+        l.list.sort_run_count = static_cast<std::uint32_t>(runs.size());
+    };
+    set();
+    const float ahead[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};    // looks down -z
+    const float behind[12] = {-1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f};  // turned round
+    check(ranges_of(list, 1u, nullptr) == Ranges{{2u, 8u}}, "a real frame draws a sort run in the game's order, one range");
+    check(ranges_of(list, 0u, ahead) == Ranges{{0u, 2u}}, "a pass with no sort run is drawn as listed");
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 3u}, {4u, 7u}, {3u, 4u}, {7u, 8u}},
+          "a picture's view orders a run's entries far first, the items around it in place");
+    check(ranges_of(list, 1u, behind) == Ranges{{2u, 4u}, {6u, 7u}, {4u, 6u}, {7u, 8u}},
+          "a camera turned round orders the entries the other way");
+    entries[1].rank = 1u;
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 3u}, {6u, 7u}, {3u, 6u}, {7u, 8u}}, "a higher rank is drawn after, whatever its depth");
+    entries[1].rank = 0u;
+    entries[0].bias = 20.0f;  // 10 + 20 = 30, as far as entry 1
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 8u}}, "a bias adds to the depth; equal depths keep the game's order");
+    entries[0].bias = 0.0f;
+    entries[0].point[2] = std::numeric_limits<float>::quiet_NaN();
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 3u}, {4u, 7u}, {3u, 4u}, {7u, 8u}}, "a point that is no number is drawn nearest");
+    entries[0].point[2] = -10.0f;
+    entries[1].first_item = 5u;  // a gap: not one entry after another
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 8u}}, "a run whose entries are not one after another keeps the game's order");
+    entries[1].first_item = 4u;
+    entries[2].item_count = 3u;  // past the pass's end
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 8u}}, "a run past its pass's end keeps the game's order");
+    entries[2].item_count = 1u;
+    runs[0].camera = 1u;  // no such camera
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 8u}}, "a run under a camera the list lacks keeps the game's order");
+    runs[0].camera = 0u;
+    runs[0].pass = 0u;
+    set();
+    check(ranges_of(list, 1u, ahead) == Ranges{{2u, 8u}} && ranges_of(list, 0u, ahead) == Ranges{{0u, 2u}},
+          "a run named for another pass orders nothing");
+    check(ranges_of(list, 2u, ahead).empty(), "a pass the list lacks draws nothing");
+}
+
 int main() {
-    test_early_targets();
+    test_frame_plan();
+    test_random_plans();
+    test_sort_order();
     test_late_depth_clears();
     test_scene_depth();
     test_recorded_lists();
