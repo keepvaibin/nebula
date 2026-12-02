@@ -102,6 +102,14 @@ void set_game_languages(std::span<const std::string> folders);
 // known, the release's own name.
 [[nodiscard]] std::string game_language_folder(std::string_view game_id, std::string_view language);
 
+// The column of NebulaText.tsv (a language folder's spelling) that `language` reads in for a system of `region` (two
+// letters, "CA"): French is Canada's in Canada, Spanish Spain's in Spain, Chinese Traditional in Taiwan, Hong Kong and
+// Macau. Empty for a language the table has no column for.
+[[nodiscard]] std::string_view host_text_column(std::string_view language, std::string_view region) noexcept;
+// The column the host's own texts (its windows, menus, dialogs, setup) use: the language the game runs in once it has
+// asked, else the setting; Auto, or a language with no column, the system's; else English (P-106).
+[[nodiscard]] std::string host_text_language();
+
 // The language the game runs in this session: the setting when the game first asks (at boot), then
 // fixed, so a change made while playing never mixes two languages.
 [[nodiscard]] GameLanguage game_language_for_boot();

@@ -11,6 +11,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cstdlib>
 #include <clocale>
 #include <filesystem>
@@ -740,6 +741,30 @@ int main() {
     passed &= expect(galaxy::game_language_folder("RMGE01", "English") == "UsEnglish" &&
                          galaxy::game_language_folder("RMGE01", "Spanish") == "UsSpanish",
                      "North America's release reads its own folders");
+
+    // P-106: the host's own texts read the column of the language, in the system's region where the table has two.
+    passed &= expect(galaxy::host_text_column("English", "GB") == "UsEnglish" && galaxy::host_text_column("german", "AT") == "EuGerman" &&
+                         galaxy::host_text_column("Japanese", "") == "JpJapanese",
+                     "a language the host table has: its column");
+    passed &= expect(galaxy::host_text_column("French", "CA") == "UsFrench" && galaxy::host_text_column("French", "FR") == "EuFrench" &&
+                         galaxy::host_text_column("Spanish", "ES") == "EuSpanish" &&
+                         galaxy::host_text_column("Spanish", "MX") == "UsSpanish",
+                     "French and Spanish in the system's region");
+    passed &= expect(galaxy::host_text_column("Chinese", "TW") == "TwTradChinese" &&
+                         galaxy::host_text_column("Chinese", "HK") == "TwTradChinese" &&
+                         galaxy::host_text_column("Chinese", "CN") == "CnSimpChinese" &&
+                         galaxy::host_text_column("TradChinese", "CN") == "TwTradChinese",
+                     "Chinese: Traditional where it is written so, or chosen so");
+    passed &= expect(galaxy::host_text_column("Russian", "RU").empty() && galaxy::host_text_column("", "US").empty(),
+                     "no column: none (the system's language, then English)");
+    {
+        const std::string column = galaxy::host_text_language();
+        static constexpr std::string_view kColumns[] = {"UsEnglish", "UsFrench", "EuFrench", "UsSpanish", "EuSpanish",
+                                                        "EuGerman", "EuItalian", "EuDutch", "UsPortuguese", "JpJapanese",
+                                                        "KrKorean", "CnSimpChinese", "TwTradChinese"};
+        passed &= expect(std::find(std::begin(kColumns), std::end(kColumns), column) != std::end(kColumns),
+                         "the host's language is always one of the table's columns");
+    }
 
     // P-234: a language a pack or mod adds is one more name in the list, read from its own folder; a release's own
     // folder of a language goes before another release's.

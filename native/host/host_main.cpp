@@ -472,22 +472,6 @@ private:
     Clock::time_point began_;
 };
 
-#if !defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
-// The language folder of the host's own messages outside Windows (the table's column): the player's setting; Auto is
-// English (the host's own messages are English until the system's language is read there, ledger P-106).
-const char* start_message_language() {
-    // The table's columns are the game's own languages; any other is English here.
-    static constexpr std::pair<std::string_view, const char*> kColumns[] = {
-        {"Japanese", "JpJapanese"}, {"German", "EuGerman"},   {"French", "EuFrench"}, {"Spanish", "UsSpanish"},
-        {"Italian", "EuItalian"},   {"Dutch", "EuDutch"}};
-    const galaxy::GameLanguage language = galaxy::get_runtime_settings().language;
-    for (const auto& [name, column] : kColumns) {
-        if (language == name) return column;
-    }
-    return "UsEnglish";
-}
-#endif
-
 [[noreturn]] void die(const char* format, ...) {
     char text[1024];
     va_list args;
@@ -1964,39 +1948,13 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
 // Nebula --crash-report <file>: the report of an instance that stopped (report_crash_facts), shown by this new
 // process. The technical details stay in the file, which the dialog offers to show.
 // The language folder whose words the crash dialog uses: the player's setting, for Auto (or settings that do not load,
-// the reason for some reports) the system's.
-const char* crash_dialog_language() {
-    galaxy::GameLanguage language;
+// the reason for some reports) the system's (galaxy::host_text_language).
+std::string crash_dialog_language() {
     try {
         galaxy::load_runtime_settings_from_file();
-        language = galaxy::get_runtime_settings().language;
     } catch (const std::exception&) {
     }
-    const LANGID system = GetUserDefaultUILanguage();
-    const auto region = [system](WORD sublanguage) { return SUBLANGID(system) == sublanguage; };
-    const bool spain = PRIMARYLANGID(system) == LANG_SPANISH && region(SUBLANG_SPANISH_MODERN);
-    const bool canada = PRIMARYLANGID(system) == LANG_FRENCH && region(SUBLANG_FRENCH_CANADIAN);
-    // The table's columns are the game's own languages; another (one content adds) or Auto takes the system's.
-    if (language == "Japanese") return "JpJapanese";
-    if (language == "English") return "UsEnglish";
-    if (language == "German") return "EuGerman";
-    if (language == "French") return canada ? "UsFrench" : "EuFrench";
-    if (language == "Spanish") return spain ? "EuSpanish" : "UsSpanish";
-    if (language == "Italian") return "EuItalian";
-    if (language == "Dutch") return "EuDutch";
-    switch (PRIMARYLANGID(system)) {
-    case LANG_JAPANESE: return "JpJapanese";
-    case LANG_GERMAN: return "EuGerman";
-    case LANG_FRENCH: return canada ? "UsFrench" : "EuFrench";
-    case LANG_SPANISH: return spain ? "EuSpanish" : "UsSpanish";
-    case LANG_ITALIAN: return "EuItalian";
-    case LANG_DUTCH: return "EuDutch";
-    case LANG_PORTUGUESE: return "UsPortuguese";
-    case LANG_KOREAN: return "KrKorean";
-    case LANG_CHINESE:
-        return region(SUBLANG_CHINESE_SIMPLIFIED) || region(SUBLANG_CHINESE_SINGAPORE) ? "CnSimpChinese" : "TwTradChinese";
-    default: return "UsEnglish";
-    }
+    return galaxy::host_text_language();
 }
 
 std::wstring wide_of(std::string_view text) {
@@ -2026,7 +1984,7 @@ int show_crash_report_dialog() {
         text.resize(technical);
     }
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-    const char* language = crash_dialog_language();
+    const std::string language = crash_dialog_language();
     text = galaxy::crash::translated_report(text, language);
     text += "\n\n";
     text += galaxy::crash::translated("Open the folder with the report?", language);
@@ -5086,7 +5044,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
         return ExitAnswer::kCannotAsk;
     }
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
-    const char* const language = crash_dialog_language();
+    const std::string language = crash_dialog_language();
     const std::wstring title = wide_of(galaxy::crash::translated("A save is still being written", language));
     const std::wstring text = wide_of(galaxy::crash::translated("Wait for it to finish? If the game quits now, the save before it is kept.", language));
     switch (MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST)) {
@@ -5095,7 +5053,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     default: return ExitAnswer::kCannotAsk;
     }
 #elif defined(NEBULA_HOST_SDL)
-    const char* const language = start_message_language();
+    const std::string language = galaxy::host_text_language();
     switch (galaxy::sdl::ask(std::string(galaxy::crash::translated("A save is still being written", language)).c_str(),
                              std::string(galaxy::crash::translated("Wait for it to finish? If the game quits now, the save before it is kept.", language)).c_str(),
                              std::string(galaxy::crash::translated("Wait", language)).c_str(),
@@ -7160,7 +7118,7 @@ int main(int argc, char** argv) {
                               galaxy::StartWatch::kNoPictureS, frames, inside != nullptr ? inside : "the game's own code, or a wait not named here");
                 log_line("host:", text);
 #if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
-                const char* const language = start_message_language();
+                const std::string language = galaxy::host_text_language();
                 const std::string body =
                     std::string(galaxy::crash::translated("The start is taking longer than it should, or has stopped. You can wait, or close the window and start Nebula again. The log says where it stopped.", language)) +
                     "\n\n" + text;

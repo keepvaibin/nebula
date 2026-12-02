@@ -34,11 +34,14 @@
 #include "galaxy/render_api.h"
 #include "galaxy/runtime_settings.h"
 #include "galaxy/steam_controller.h"
+#include "galaxy/host_text.h"
 #include "galaxy/switch_controller.h"
 #include "galaxy/ui/launcher.h"
 #include "galaxy/virtual_keys.h"
 #include "apple_host.h"
 #include "sdl_host.h"
+
+#import <ColorSync/ColorSync.h>
 
 #include <algorithm>
 #include <atomic>
@@ -54,6 +57,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -107,6 +111,19 @@ unsigned g_applied_mode = ~0u;
 // The system refused the last change to full screen (the main thread's).
 bool g_full_screen_owed = false;
 double g_wheel_carry = 0.0;  // the wheel's turn short of a 120th of a notch (pump_events, the main thread)
+// A GCMouse gives the look its motion in the device's own counts, unaccelerated, as Windows' raw input does (P-076).
+// While one is connected the window's accelerated motion (NSEvent deltaX) is not the look's.
+std::atomic<bool> g_raw_mouse{false};
+
+// The screens as the main thread last read them (P-108: NSScreen is the main thread's): at start and at each change of
+// the screens (NSApplicationDidChangeScreenParametersNotification). settings_monitors copies them from any thread.
+struct ScreenFacts {
+    std::string id;    // the display's UUID, the same across starts, two screens of one model apart (P-107)
+    std::string name;  // shown: the screen's name, numbered when two screens share it
+    unsigned width = 0, height = 0, refresh_hz = 0;
+};
+std::mutex g_screens_mutex;
+std::vector<ScreenFacts> g_screens;  // guarded by g_screens_mutex
 
 // Keys the settings menu takes from other threads and from the pads, in order, on the main thread.
 std::mutex g_menu_keys_mutex;
@@ -146,6 +163,9 @@ std::atomic<std::uint32_t> g_rumble_pad{0};
 std::atomic<std::uint32_t> g_rumble_level{0};
 std::uint32_t g_rumble_sent_pad = 0;
 std::uint32_t g_rumble_sent_level = 0;
+// A pad's haptic engine the system reset (sleep and wake, an audio route change), by slot (P-109). Its reset handler,
+// on a system queue, only marks it; the main thread starts the engine again and sends the rumble anew (run_requests).
+std::array<std::atomic<bool>, kMaxPads> g_haptics_reset{};
 
 // A Mac keyboard's key codes (the hardware's, whatever the layout: NSEvent.keyCode) to the runtime's key numbering
 // (virtual_keys.h): letters, digits, function keys and the keys the default keyboard layout binds.
@@ -235,9 +255,12 @@ void mouse_at(NSEvent* event) {
     const bool inside = NSPointInRect([view convertPoint:event.locationInWindow fromView:nil], view.bounds);
     const std::lock_guard<std::mutex> lock(g_input_mutex);
     if (g_mouse_look_held) {
-        // Held for a first-person look: the cursor stays where it is; its motion is the look's (points, y down).
-        g_input.mouse_dx += static_cast<float>(event.deltaX);
-        g_input.mouse_dy += static_cast<float>(event.deltaY);
+        // Held for a first-person look: the cursor stays where it is; its motion is the look's (y down). A GCMouse gives
+        // it unaccelerated (open_mouse); without one, the window's motion in points.
+        if (!g_raw_mouse.load(std::memory_order_acquire)) {
+            g_input.mouse_dx += static_cast<float>(event.deltaX);
+            g_input.mouse_dy += static_cast<float>(event.deltaY);
+        }
         g_input.mouse_pointer = true;
         g_input.mouse_inside = true;
         return;
@@ -590,11 +613,9 @@ void set_rumble(Pad& pad, std::uint32_t level) {
                 pad.engine = nil;
                 return;
             }
-            Pad* const stopped = &pad;
+            const std::size_t slot = static_cast<std::size_t>(&pad - g_pads.data());
             pad.engine.resetHandler = ^{
-                [stopped->engine startAndReturnError:nil];
-                stopped->player = nil;
-                stopped->rumbling = false;
+                g_haptics_reset[slot].store(true, std::memory_order_release);
             };
         }
         if (pad.player == nil) {
@@ -640,6 +661,22 @@ void run_requests() {
             (void)galaxy::render::native_settings_pad_key(key);
         }
     }
+    // A haptic engine the system reset: started again, its player made anew, and the level sent again, as no level the
+    // game sends is ~0 (P-109).
+    for (std::size_t slot = 0; slot < g_pads.size(); ++slot) {
+        if (!g_haptics_reset[slot].exchange(false, std::memory_order_acq_rel)) {
+            continue;
+        }
+        if (@available(macOS 11.0, *)) {
+            Pad& pad = g_pads[slot];
+            if (pad.engine != nil && ![pad.engine startAndReturnError:nil]) {
+                pad.engine = nil;  // made again at the next rumble
+            }
+            pad.player = nil;
+            pad.rumbling = false;
+        }
+        g_rumble_sent_level = ~0u;
+    }
     const std::uint32_t pad_id = g_rumble_pad.load(std::memory_order_relaxed);
     const std::uint32_t level = g_rumble_level.load(std::memory_order_relaxed);
     if (pad_id != g_rumble_sent_pad || level != g_rumble_sent_level) {
@@ -666,6 +703,96 @@ void run_requests() {
         }
     }
     update_cursor();
+}
+
+// A screen's id for the settings: its display's UUID, which stays the same across starts and tells two screens of one
+// model apart (P-107); its name where the system gives no UUID.
+std::string screen_id(NSScreen* screen) {
+    NSNumber* const number = screen.deviceDescription[@"NSScreenNumber"];
+    if (number != nil) {
+        const CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(static_cast<CGDirectDisplayID>(number.unsignedIntValue));
+        if (uuid != nullptr) {
+            NSString* const text = (__bridge_transfer NSString*)CFUUIDCreateString(kCFAllocatorDefault, uuid);
+            CFRelease(uuid);
+            if (text != nil && text.UTF8String != nullptr) {
+                return text.UTF8String;
+            }
+        }
+    }
+    return screen.localizedName.UTF8String ?: "display";
+}
+
+// The screens read again (P-108). Main thread.
+void read_screens() {
+    std::vector<ScreenFacts> screens;
+    @autoreleasepool {
+        for (NSScreen* screen in NSScreen.screens) {
+            const NSSize pixels = [screen convertRectToBacking:screen.frame].size;
+            ScreenFacts facts;
+            facts.id = screen_id(screen);
+            facts.name = screen.localizedName.UTF8String ?: "Display";
+            facts.width = static_cast<unsigned>(std::lround(pixels.width));
+            facts.height = static_cast<unsigned>(std::lround(pixels.height));
+            facts.refresh_hz = static_cast<unsigned>(screen.maximumFramesPerSecond);
+            screens.push_back(std::move(facts));
+        }
+    }
+    // Two screens of one model have one name: numbered, so the DISPLAY page tells them apart.
+    std::vector<std::string> names;
+    names.reserve(screens.size());
+    for (const ScreenFacts& facts : screens) names.push_back(facts.name);
+    for (std::size_t i = 0; i < screens.size(); ++i) {
+        unsigned same = 0u;
+        unsigned number = 0u;
+        for (std::size_t j = 0; j < names.size(); ++j) {
+            if (names[j] != names[i]) continue;
+            ++same;
+            if (j <= i) ++number;
+        }
+        if (same > 1u) screens[i].name += " " + std::to_string(number);
+    }
+    const std::lock_guard<std::mutex> lock(g_screens_mutex);
+    g_screens = std::move(screens);
+}
+
+// A mouse the system names (GameController): its motion, unaccelerated, is the look's while the look holds the mouse
+// (P-076). Its handler runs on the main queue, with the window's events.
+void open_mouse(GCMouse* mouse) API_AVAILABLE(macos(11.0)) {
+    GCMouseInput* const input = mouse.mouseInput;
+    if (input == nil) {
+        return;
+    }
+    mouse.handlerQueue = dispatch_get_main_queue();
+    input.mouseMovedHandler = ^(GCMouseInput* moved, float delta_x, float delta_y) {
+        (void)moved;
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        if (!g_mouse_look_held) {
+            return;
+        }
+        // The device's counts, as Windows' raw input gives them; GameController's y is up, the look's down.
+        g_input.mouse_dx += delta_x;
+        g_input.mouse_dy -= delta_y;
+        g_input.mouse_pointer = true;
+        g_input.mouse_inside = true;
+    };
+    g_raw_mouse.store(true, std::memory_order_release);
+}
+
+void mice_changed() {
+    if (@available(macOS 11.0, *)) {
+        g_raw_mouse.store(GCMouse.mice.count != 0u, std::memory_order_release);
+    }
+}
+
+// The window entered or left full screen: the DISPLAY setting follows when the system did it (the green button, the
+// Window menu, Cmd+Ctrl+F, Escape), so the page shows what runs and the next start opens so (P-105).
+void note_display_mode(bool full) {
+    const unsigned chosen = galaxy::render::get_render_config().display_mode;
+    if ((chosen != galaxy::render::kDisplayWindowed) != full) {
+        galaxy::render::native_settings_display_mode_changed(full ? galaxy::render::kDisplayBorderless
+                                                                  : galaxy::render::kDisplayWindowed);
+    }
+    g_applied_mode = galaxy::render::get_render_config().display_mode;
 }
 
 // What `block` does to the window, on the main thread: now when this is it, else queued for its next pump.
@@ -814,12 +941,14 @@ void files_opened(NSArray<NSURL*>* urls) {
 - (void)windowDidEnterFullScreen:(NSNotification*)notification {
     galaxy::render::host_window::borderless_active.store(true, std::memory_order_relaxed);
     std::fprintf(stderr, "[window] full screen\n");
+    galaxy::sdl::note_display_mode(true);
     galaxy::render::g_display_recheck.store(true, std::memory_order_release);  // G2.3.5 point 5 (a)
     [self sizeChanged];
 }
 - (void)windowDidExitFullScreen:(NSNotification*)notification {
     galaxy::render::host_window::borderless_active.store(false, std::memory_order_relaxed);
     std::fprintf(stderr, "[window] left full screen\n");
+    galaxy::sdl::note_display_mode(false);
     galaxy::render::g_display_recheck.store(true, std::memory_order_release);  // G2.3.5 point 5 (a)
     [self sizeChanged];
 }
@@ -886,31 +1015,48 @@ void files_opened(NSArray<NSURL*>* urls) {
 - (void)controllerDisconnected:(NSNotification*)notification {
     galaxy::sdl::close_gamepad((GCController*)notification.object);
 }
+- (void)screensChanged:(NSNotification*)notification {
+    galaxy::sdl::read_screens();
+}
+- (void)mouseConnected:(NSNotification*)notification {
+    if (@available(macOS 11.0, *)) {
+        galaxy::sdl::open_mouse((GCMouse*)notification.object);
+    }
+}
+- (void)mouseDisconnected:(NSNotification*)notification {
+    galaxy::sdl::mice_changed();
+}
 @end
 
 namespace galaxy::sdl {
 
 namespace {
 
+// A host text in the player's language (galaxy/host_text.h), for AppKit.
+NSString* said(std::string_view english) {
+    const std::string_view text = galaxy::host_text(english);
+    return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
+}
+
 // The app's menus: its own (About, Hide, Quit) and Window (Minimise, Zoom, Enter Full Screen).
 void make_menus() {
     NSMenu* const bar = [NSMenu new];
     NSMenuItem* const app_item = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
     NSMenu* const app_menu = [NSMenu new];
-    [app_menu addItemWithTitle:@"About Nebula" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app_menu addItemWithTitle:said("About Nebula") action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     [app_menu addItem:[NSMenuItem separatorItem]];
-    [app_menu addItemWithTitle:@"Hide Nebula" action:@selector(hide:) keyEquivalent:@"h"];
-    NSMenuItem* const others = [app_menu addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
+    [app_menu addItemWithTitle:said("Hide Nebula") action:@selector(hide:) keyEquivalent:@"h"];
+    NSMenuItem* const others = [app_menu addItemWithTitle:said("Hide Others") action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
     others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-    [app_menu addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+    [app_menu addItemWithTitle:said("Show All") action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [app_menu addItem:[NSMenuItem separatorItem]];
-    [app_menu addItemWithTitle:@"Quit Nebula" action:@selector(terminate:) keyEquivalent:@"q"];
+    [app_menu addItemWithTitle:said("Quit Nebula") action:@selector(terminate:) keyEquivalent:@"q"];
     app_item.submenu = app_menu;
-    NSMenuItem* const window_item = [bar addItemWithTitle:@"Window" action:nil keyEquivalent:@""];
-    NSMenu* const window_menu = [[NSMenu alloc] initWithTitle:@"Window"];
-    [window_menu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
-    [window_menu addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
-    NSMenuItem* const full = [window_menu addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    NSMenuItem* const window_item = [bar addItemWithTitle:said("Window") action:nil keyEquivalent:@""];
+    NSMenu* const window_menu = [[NSMenu alloc] initWithTitle:said("Window")];
+    [window_menu addItemWithTitle:said("Minimize") action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window_menu addItemWithTitle:said("Zoom") action:@selector(performZoom:) keyEquivalent:@""];
+    NSMenuItem* const full = [window_menu addItemWithTitle:said("Enter Full Screen") action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
     full.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
     window_item.submenu = window_menu;
     NSApp.mainMenu = bar;
@@ -990,6 +1136,18 @@ bool start() noexcept {
                      object:nil];
         for (GCController* controller in GCController.controllers) {
             open_gamepad(controller);
+        }
+        [center addObserver:g_delegate
+                   selector:@selector(screensChanged:)
+                       name:NSApplicationDidChangeScreenParametersNotification
+                     object:nil];
+        read_screens();
+        if (@available(macOS 11.0, *)) {
+            [center addObserver:g_delegate selector:@selector(mouseConnected:) name:GCMouseDidConnectNotification object:nil];
+            [center addObserver:g_delegate selector:@selector(mouseDisconnected:) name:GCMouseDidDisconnectNotification object:nil];
+            for (GCMouse* mouse in GCMouse.mice) {
+                open_mouse(mouse);
+            }
         }
     }
     // The system's memory pressure, as Android's onTrimMemory: the host lets go of what comes back by itself
@@ -1318,10 +1476,22 @@ void make_window(int width, int height) {
     using namespace galaxy::sdl;
     NSScreen* screen = NSScreen.mainScreen;
     const std::string wanted = get_render_config().monitor.data();
+    NSScreen* named = nil;
     for (NSScreen* candidate in NSScreen.screens) {
-        if (!wanted.empty() && wanted == candidate.localizedName.UTF8String) {
-            screen = candidate;
+        if (wanted.empty()) {
+            break;
         }
+        if (wanted == screen_id(candidate)) {
+            named = candidate;
+            break;
+        }
+        // A setting written before screens had ids names the screen.
+        if (named == nil && candidate.localizedName.UTF8String != nullptr && wanted == candidate.localizedName.UTF8String) {
+            named = candidate;
+        }
+    }
+    if (named != nil) {
+        screen = named;
     }
     const NSRect visible = screen.visibleFrame;
     const NSRect content = NSMakeRect(0, 0, std::min<double>(std::max(width, 320), visible.size.width),
@@ -1453,32 +1623,30 @@ bool present_grid(std::int64_t& slot_ns, std::int64_t& period_ns, std::int64_t& 
 
 // The screens, for the settings menu's DISPLAY page: each one's pixels and fastest rate.
 std::vector<SettingsMonitor> settings_monitors() {
-    __block std::vector<SettingsMonitor> monitors;
-    const auto list = ^{
-        @autoreleasepool {
-            bool first = true;
-            for (NSScreen* screen in NSScreen.screens) {
-                const NSSize pixels = [screen convertRectToBacking:screen.frame].size;
-                SettingsMonitor monitor;
-                monitor.id = screen.localizedName.UTF8String ?: "display";
-                monitor.name = monitor.id;
-                monitor.width = static_cast<unsigned>(std::lround(pixels.width));
-                monitor.height = static_cast<unsigned>(std::lround(pixels.height));
-                monitor.refresh_hz = static_cast<unsigned>(screen.maximumFramesPerSecond);
-                monitor.max_client_width = static_cast<int>(monitor.width);
-                monitor.max_client_height = static_cast<int>(monitor.height);
-                monitor.primary = first;
-                monitor.resolutions.emplace_back(monitor.width, monitor.height);
-                monitors.push_back(std::move(monitor));
-                first = false;
-            }
-        }
-    };
+    // The main thread's list (P-108); read afresh when the main thread asks.
     if (std::this_thread::get_id() == galaxy::sdl::g_main_thread) {
-        list();
-    } else {
-        // Screens are read-only facts: any thread may ask, with no wait on the main one.
-        list();
+        galaxy::sdl::read_screens();
+    }
+    std::vector<galaxy::sdl::ScreenFacts> screens;
+    {
+        const std::lock_guard<std::mutex> lock(galaxy::sdl::g_screens_mutex);
+        screens = galaxy::sdl::g_screens;
+    }
+    std::vector<SettingsMonitor> monitors;
+    bool first = true;
+    for (const galaxy::sdl::ScreenFacts& screen : screens) {
+        SettingsMonitor monitor;
+        monitor.id = screen.id;
+        monitor.name = screen.name;
+        monitor.width = screen.width;
+        monitor.height = screen.height;
+        monitor.refresh_hz = screen.refresh_hz;
+        monitor.max_client_width = static_cast<int>(monitor.width);
+        monitor.max_client_height = static_cast<int>(monitor.height);
+        monitor.primary = first;
+        monitor.resolutions.emplace_back(monitor.width, monitor.height);
+        monitors.push_back(std::move(monitor));
+        first = false;
     }
     if (monitors.empty()) {
         const galaxy::sdl::InputState state = galaxy::sdl::input_state();
@@ -1519,10 +1687,10 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
             panel.canChooseDirectories = kind == FilePick::ModFolders;
             panel.canChooseFiles = kind != FilePick::ModFolders;
             panel.allowsMultipleSelection = kind != FilePick::Saves;
-            panel.message = kind == FilePick::Miis         ? @"Choose Mii files"
-                            : kind == FilePick::ModFolders ? @"Choose mod folders"
-                            : kind == FilePick::Saves      ? @"Choose a save to import"
-                                                           : @"Choose mods or texture packs";
+            panel.message = kind == FilePick::Miis         ? said("Choose Mii files")
+                            : kind == FilePick::ModFolders ? said("Choose mod folders")
+                            : kind == FilePick::Saves      ? said("Choose a save to import")
+                                                           : said("Choose mods or texture packs");
             g_panels.fetch_add(1, std::memory_order_relaxed);
             update_cursor();
             const auto finished = ^(NSModalResponse result) {
@@ -1556,7 +1724,7 @@ void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> 
         @autoreleasepool {
             NSSavePanel* const panel = [NSSavePanel savePanel];
             panel.nameFieldStringValue = @(name.c_str());
-            panel.message = @"Export saves";
+            panel.message = said("Export saves");
             g_panels.fetch_add(1, std::memory_order_relaxed);
             update_cursor();
             const auto finished = ^(NSModalResponse result) {
@@ -1735,9 +1903,11 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
             info.scheme = state.pads[i].scheme;
             info.slot = static_cast<std::uint8_t>(i);
             info.icons = state.pad_icons[i];
-            info.model = state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
-                         : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"
-                                                                                    : "Controller";
+            // The kind's name in the player's language (a view of a static string ended by a 0).
+            info.model = galaxy::host_text(state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
+                                           : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"
+                                                                                                      : "Game controller")
+                             .data();
             info.gyro = state.motion[i].has_gyro;
             info.sensors = state.motion[i].has_gyro || state.motion[i].has_accel;
             info.touch = state.motion[i].has_touch;

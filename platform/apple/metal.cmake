@@ -110,6 +110,11 @@ target_link_libraries(galaxy_render_mtl PUBLIC "-framework Metal" "-framework Qu
     "-framework CoreGraphics" "-framework IOSurface")
 # MetalFX is asked for at run time (macOS 13, iOS 16): the program starts without it.
 target_link_libraries(galaxy_render_mtl PUBLIC "-weak_framework MetalFX")
+# AV1 movies (a mod's movie, NMOV codec 1), as the other renderers decode them (P-116): the SDL folder's dav1d.
+if(NEBULA_AV1 AND TARGET nebula_dav1d)
+    target_link_libraries(galaxy_render_mtl PRIVATE nebula_dav1d)
+    target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_AV1=1)
+endif()
 set_source_files_properties(${nebula_apple_mtl_backend} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 # The programs' file in this library is Metal's (core/program_table.cpp includes it): the texts, or with Apple's
 # compiler on the build machine the names of the functions in the app's Metal libraries (CMakeLists.txt).
@@ -178,7 +183,7 @@ foreach(program IN ITEMS main nebula_metal nebula_native)
 endforeach()
 target_link_libraries(nebula_native PRIVATE galaxy_render_mtl
     "-framework AppKit" "-framework GameController" "-framework CoreHaptics" "-framework AudioToolbox"
-    "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit")
+    "-framework CoreAudio" "-framework CoreVideo" "-framework IOKit" "-framework ColorSync")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # The update check and install of the home screen (runtime/include/galaxy/update.h); iOS updates through its store.
     set(nebula_apple_update_objc "${nebula_root}/runtime/src/update/update_transport_apple.mm"

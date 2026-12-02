@@ -30,6 +30,7 @@
 #include "galaxy/mods.h"
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/game_paths.h"
+#include "galaxy/host_text.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/runtime_settings.h"
@@ -1630,6 +1631,15 @@ void resize_window_client(unsigned width, unsigned height) noexcept {
 }
 
 // The file picker on its own thread, a COM apartment of its own.
+// A host text in the player's language (galaxy/host_text.h), for a Windows dialog.
+std::wstring said(std::string_view english) {
+    const std::string_view text = galaxy::host_text(english);
+    std::wstring wide(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0)),
+                      L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), static_cast<int>(wide.size()));
+    return wide;
+}
+
 void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
     const HWND owner = reinterpret_cast<HWND>(settings_window.load(std::memory_order_acquire));
     std::thread([owner, kind, done = std::move(done)] {
@@ -1642,32 +1652,35 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
             options |= FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM;
             if (kind == FilePick::Miis) {
                 // Every kind of Mii file (galaxy::host::read_mii_file); the Mii Studio code as text.
+                const std::wstring kind_name = said("Mii files (Wii, DS, 3DS, Wii U, Switch, Mii Studio, Mii Creator)");
+                const std::wstring all = said("All files");
                 const COMDLG_FILTERSPEC filters[] = {
-                    {L"Mii files (Wii, DS, 3DS, Wii U, Switch, Mii Studio, Mii Creator)",
+                    {kind_name.c_str(),
                      L"*.mii;*.rcd;*.rsd;*.mae;*.miigx;*.ncd;*.nsd;*.cfcd;*.cfsd;*.ffcd;*.ffsd;*.charinfo;*.nfsd;*.nfcd;"
                      L"*.mnms;*.emnms;*.miic;*.dat;*.bin;*.txt"},
-                    {L"All files", L"*.*"}};
+                    {all.c_str(), L"*.*"}};
                 dialog->SetFileTypes(2u, filters);
-                dialog->SetTitle(L"Import Miis");
+                dialog->SetTitle(said("Import Miis").c_str());
                 options |= FOS_FILEMUSTEXIST;
             } else if (kind == FilePick::ModFolders) {
                 options |= FOS_PICKFOLDERS | FOS_PATHMUSTEXIST;
-                dialog->SetTitle(L"Import mod folders");
+                dialog->SetTitle(said("Import mod folders").c_str());
             } else if (kind == FilePick::Saves) {
-                const COMDLG_FILTERSPEC filters[] = {
-                    {L"Saves (zip, Nebula.sav, GameData.bin, Wii SD data.bin)", L"*.zip;*.sav;*.bin"},
-                    {L"All files", L"*.*"}};
+                const std::wstring kind_name = said("Saves (zip, Nebula.sav, GameData.bin, Wii SD data.bin)");
+                const std::wstring all = said("All files");
+                const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), L"*.zip;*.sav;*.bin"}, {all.c_str(), L"*.*"}};
                 dialog->SetFileTypes(2u, filters);
-                dialog->SetTitle(L"Import saves");
+                dialog->SetTitle(said("Import saves").c_str());
                 options &= ~static_cast<DWORD>(FOS_ALLOWMULTISELECT);
                 options |= FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
             } else {
+                const std::wstring kind_name = said("Mods and texture packs (luma, zip, 7z, rar, tar)");
+                const std::wstring all = said("All files");
                 const COMDLG_FILTERSPEC filters[] = {
-                    {L"Mods and texture packs (luma, zip, 7z, rar, tar)",
-                     L"*.luma;*.zip;*.7z;*.rar;*.tar;*.tgz;*.gz;*.txz;*.xz;*.tbz2;*.bz2;*.tzst;*.zst"},
-                    {L"All files", L"*.*"}};
+                    {kind_name.c_str(), L"*.luma;*.zip;*.7z;*.rar;*.tar;*.tgz;*.gz;*.txz;*.xz;*.tbz2;*.bz2;*.tzst;*.zst"},
+                    {all.c_str(), L"*.*"}};
                 dialog->SetFileTypes(2u, filters);
-                dialog->SetTitle(L"Import mods");
+                dialog->SetTitle(said("Import mods").c_str());
                 options |= FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
             }
             dialog->SetOptions(options);
@@ -1705,11 +1718,12 @@ void save_copy(const std::filesystem::path& file, std::function<void(SaveCopy)> 
         SaveCopy result = SaveCopy::Failed;
         IFileSaveDialog* dialog = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-            const COMDLG_FILTERSPEC filters[] = {{L"Zip archive", L"*.zip"}};
+            const std::wstring kind_name = said("Zip archive");
+            const COMDLG_FILTERSPEC filters[] = {{kind_name.c_str(), L"*.zip"}};
             dialog->SetFileTypes(1u, filters);
             dialog->SetDefaultExtension(L"zip");
             dialog->SetFileName(file.filename().c_str());
-            dialog->SetTitle(L"Export saves");
+            dialog->SetTitle(said("Export saves").c_str());
             DWORD options = 0u;
             dialog->GetOptions(&options);
             dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST);

@@ -4,6 +4,7 @@ DISC is a disc image or an emulator's extraction, as `nebula-import import` take
 (`nebula-import programs`), compiles each once in its base form and groups them by
 compiled instructions and stage signature: each group is one program. --write puts one text per group in
 runtime/src/render/programs/ and table.tsv there, which maps every text's hash to its program. Fails if two programs in that folder compile the same, so the set can't grow a duplicate."""
+import hashlib
 import os
 import re
 import subprocess
@@ -17,10 +18,45 @@ INCLUDE = os.path.join(ROOT, "runtime", "src", "render", "materials")
 OUT = os.path.join(ROOT, "runtime", "src", "render", "programs")
 
 
+INCLUDE_LINE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.M)
+
+
+def source_key(src):
+    """The text and every header it includes, at any depth (from the including file's folder, then INCLUDE, as dxc
+    looks), as one hash. A header that is not found counts by its name."""
+    parts = {}
+    todo = [os.path.normpath(src)]
+    while todo:
+        path = todo.pop()
+        if path in parts:
+            continue
+        with open(path, "rb") as f:
+            data = f.read()
+        parts[path] = hashlib.sha256(data).hexdigest()
+        for name in INCLUDE_LINE.findall(data.decode("utf-8", "replace")):
+            found = [p for p in (os.path.join(os.path.dirname(path), name), os.path.join(INCLUDE, name)) if os.path.isfile(p)]
+            if found:
+                todo.append(os.path.normpath(found[0]))
+            else:
+                parts["missing:" + name] = ""
+    # The text first, then its headers by name: the same files give the same key wherever the work folder is.
+    first = parts.pop(os.path.normpath(src))
+    rest = sorted((os.path.basename(p), h) for p, h in parts.items())
+    return hashlib.sha256(repr((first, rest)).encode()).hexdigest()
+
+
 def compile_one(job):
+    """One text compiled to its listing, unless the listing there was compiled from this text and these headers
+    (`source_key`, kept beside it as .key): a changed header compiles again (P-308)."""
     src, out, stage = job
-    if os.path.exists(out) and os.path.getsize(out) and os.path.getmtime(out) >= os.path.getmtime(src):
-        return None
+    key = source_key(src)
+    stamp = out + ".key"
+    if os.path.exists(out) and os.path.getsize(out) and os.path.exists(stamp):
+        with open(stamp, encoding="ascii") as f:
+            if f.read() == key:
+                return None
+    if os.path.exists(stamp):
+        os.remove(stamp)
     profile, entry = ("vs_6_0", "program_vs") if stage == "v" else ("ps_6_0", "program_ps")
     r = subprocess.run([DXC, "-nologo", "-T", profile, "-E", entry, "-O3", "-Qstrip_debug", "-I", INCLUDE, "-Fc", out, "-Fo", out + ".o", src],
                        capture_output=True, text=True)
@@ -28,6 +64,8 @@ def compile_one(job):
         os.remove(out + ".o")
     if r.returncode:
         return src + "\n" + r.stderr[:1500]
+    with open(stamp, "w", encoding="ascii") as f:
+        f.write(key)
     return None
 
 

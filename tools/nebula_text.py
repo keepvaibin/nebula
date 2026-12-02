@@ -29,7 +29,9 @@ OUTPUT = os.path.join(ROOT, 'native', 'petari', 'src', 'Game', 'System', 'Nebula
 CRASH_OUTPUT = os.path.join(ROOT, 'runtime', 'src', 'crash_text_table.inc')
 HOST_TEXT = ['runtime/src/ui/settings_*_page.cpp', 'runtime/src/ui/settings_model.cpp', 'runtime/src/render/host_window_win32.cpp',
              'runtime/src/ui/native_settings.cpp', 'runtime/src/mod_import.cpp', 'runtime/src/mods.cpp', 'runtime/src/luma.cpp',
-             'runtime/src/mod_plugins.cpp', 'runtime/include/galaxy/picked_files.h']
+             'runtime/src/mod_plugins.cpp', 'runtime/include/galaxy/picked_files.h', 'runtime/src/mii_formats.cpp',
+             'runtime/src/mii_import.cpp', 'runtime/src/ui/benchmark_menu.cpp', 'platform/sdl/host_window_sdl.cpp',
+             'platform/apple/host_window_apple.mm']
 INSTALLER_TEXT = 'installer/native/*.cpp'
 # Capitals the menu does not show as text: pad names, a disc id, the home overlay and the DLSS footer the game replaces.
 HOST_NOT_SHOWN = {'SSAO', 'GTAO', 'SB4', 'SB5', '(BLUETOOTH)', '(BT)', '-OPTIONS', 'AIS', 'OL', 'LB/RB', 'RMGE01', 'S ARE', 'SHARE+OPTIONS',
@@ -196,11 +198,15 @@ def host_missing(text, ids):
 # A name handed to an environment call is a variable's name, never a text the menu shows (P-369: LUMA_HARNESS_PLAN).
 ENVIRONMENT_CALL = re.compile(r'\b((?:std::)?(?:getenv|_wgetenv|secure_getenv|setenv|unsetenv|_putenv|_wputenv|_dupenv_s|'
                               r'GetEnvironmentVariable[AW]?|SetEnvironmentVariable[AW]?)\s*\()\s*L?"(?:[^"\\\n]|\\.)*"')
+# A line written to the log (stderr) is the team's, in English: its words and arguments are no text the menu shows.
+LOG_LINE = re.compile(r'\b(?:std::)?fprintf\s*\(\s*stderr\s*,(?:[^;"]|"(?:[^"\\\n]|\\.)*")*;')
+# A text a string is searched for or compared with is the data's, never shown (host_window_sdl.cpp: "/SDL(").
+COMPARED = re.compile(r'\b((?:std::)?(?:strstr|strcmp|strncmp)\s*\([^;"]*?,\s*)"(?:[^"\\\n]|\\.)*"')
 
 
 def host_literals(root=ROOT, patterns=None):
     """The capitals the host hands the menu, as the sources spell them. Pieces joined at run time (a space at an end) and
-    %s cannot be checked, and a name inside an environment call is no text."""
+    %s cannot be checked, and a name inside an environment call, a log line or a comparison is no text."""
     for pattern in HOST_TEXT if patterns is None else patterns:
         for path in glob.glob(os.path.join(root, pattern)):
             if path.endswith('_tests.cpp'):
@@ -209,6 +215,8 @@ def host_literals(root=ROOT, patterns=None):
                 source = re.sub(r'//.*', '', f.read())
             source = re.sub(r'"\s*\n\s*"', '', source)  # adjacent literals are one text
             source = ENVIRONMENT_CALL.sub(r'\1', source)
+            source = LOG_LINE.sub('', source)
+            source = COMPARED.sub(r'\1', source)
             for match in re.finditer(r'"((?:[^"\\\n]|\\.)*)"', source):
                 text = match.group(1)
                 if text.startswith(' (') and text.endswith(')'):

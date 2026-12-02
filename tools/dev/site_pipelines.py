@@ -10,6 +10,7 @@ the ones this file does not hold. A run list is Pipelines.bin's format (nebula_f
 16-byte header, then records of 28 bytes and 12 bytes for each of the input count at offset 20. A file of the fixed-size records
 before the list was counted (320 bytes each, no header) reads too; the lines written are counted records.
 """
+import importlib.util
 import os
 import struct
 import sys
@@ -23,7 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "crates", "nebula-import", "data", "site_pipelines.txt")
 TABLE = os.path.join(HERE, "..", "..", "runtime", "src", "render", "programs", "table.tsv")
 SITE = 1 << 63
-WRITTEN_LIMIT = 256  # the written shaders' ids are SITE | number << 1 (compile_programs.py WRITTEN), a vertex form also | 1
+PROGRAMS = os.path.join(HERE, "compile_programs.py")
 
 
 def shipped():
@@ -37,10 +38,28 @@ def shipped():
     return found
 
 
+def written():
+    """The (stage, id) pairs of the written shaders the pack holds (compile_programs.py WRITTEN, from 1): the pixel stage
+    SITE | number << 1, the vertex stage that and its widened form | 1. A vertex-only shader has no pixel stage and no
+    widened form; a retired number (`-`) has neither stage."""
+    spec = importlib.util.spec_from_file_location("compile_programs", PROGRAMS)
+    programs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(programs)
+    found = set()
+    for number, name in enumerate(programs.WRITTEN, 1):
+        if name == "-":
+            continue
+        row = SITE | number << 1
+        found.add(("v", row))
+        if name not in programs.VERTEX_ONLY:
+            found |= {("v", row | 1), ("p", row)}
+    return found
+
+
 def has_programs(record, table):
-    """Both programs of a record are written shaders or in the table."""
+    """Both programs of a record are ones the pack holds: in the table, or written shaders (`written`)."""
     vertex, pixel = struct.unpack_from("<QQ", record, 0)
-    return all(i & SITE and i & ~SITE < WRITTEN_LIMIT or (stage, i) in table for stage, i in (("v", vertex), ("p", pixel)))
+    return ("v", vertex) in table and ("p", pixel) in table
 
 
 def from_fixed(old):
@@ -83,7 +102,7 @@ def main():
     cooked = records(sys.argv[1]) - kept
     for path in sys.argv[2:]:
         kept |= records(path) - cooked
-    table = shipped()
+    table = shipped() | written()
     stale = {r for r in kept if not has_programs(r, table)}
     kept -= stale
     with open(OUT, "w", encoding="ascii", newline="\n") as f:

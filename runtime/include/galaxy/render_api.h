@@ -211,6 +211,9 @@ void native_settings_files_dropped(std::vector<std::filesystem::path> files);
 // The player dragged the window to `width` x `height` on `monitor` (the device name the settings keep; empty: unknown):
 // the windowed size and the monitor, saved.
 void native_settings_window_resized(unsigned width, unsigned height, const char* monitor);
+// The system took the window into or out of full screen (macOS's green button, Window menu, Escape): DISPLAY MODE is
+// `mode` (kDisplayWindowed or kDisplayBorderless), saved (P-105).
+void native_settings_display_mode_changed(unsigned mode);
 // The graphics device lost at the renderer's next frame, as a driver reset loses it (an extension's lose_gpu_device).
 void lose_gpu_device() noexcept;
 // True while the renderer makes a new graphics device after a loss (a test run's stall watchdog leaves that time out).

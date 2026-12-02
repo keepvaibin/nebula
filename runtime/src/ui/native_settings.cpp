@@ -6779,6 +6779,23 @@ void native_settings_window_resized(unsigned width, unsigned height, const char*
     }
 }
 
+void native_settings_display_mode_changed(unsigned mode) {
+    RenderConfig render = get_render_config_chosen();
+    if (render.display_mode == mode) {
+        return;
+    }
+    render.display_mode = mode;
+    set_render_config(render);
+    {
+        const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+        s_settings_draft.display_mode = mode;  // an open page shows it, its other changes kept
+    }
+    s_settings_save.dirty.store(true, std::memory_order_release);
+    if (!s_native_settings_visible.load(std::memory_order_relaxed)) {
+        flush_native_settings_if_dirty();
+    }
+}
+
 NativeSettingsView native_settings_view() {
     s_settings_drawn_by_game.store(true, std::memory_order_release);
     return host_window::build_native_settings_view();

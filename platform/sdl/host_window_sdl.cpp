@@ -68,6 +68,7 @@ namespace galaxy::render::vk {
 #endif
 
 #if defined(__ANDROID__)
+#include "galaxy/host_text.h"
 #include "galaxy/perf_hint.h"
 #include "galaxy/render/touch_overlay.h"
 
@@ -2956,9 +2957,11 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
             info.scheme = state.pads[i].scheme;
             info.slot = static_cast<std::uint8_t>(i);
             info.icons = state.pad_icons[i];
-            info.model = state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
-                         : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"
-                                                                                    : "Controller";
+            // The kind's name in the player's language (a view of a static string ended by a 0).
+            info.model = galaxy::host_text(state.pads[i].scheme == input::ControlScheme::PlayStation ? "PlayStation controller"
+                                           : state.pads[i].scheme == input::ControlScheme::SwitchPro  ? "Switch controller"
+                                                                                                      : "Game controller")
+                             .data();
             info.gyro = state.motion[i].has_gyro;
             info.sensors = state.motion[i].has_gyro || state.motion[i].has_accel;
             info.touch = state.motion[i].has_touch;

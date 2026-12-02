@@ -610,6 +610,12 @@ message(STATUS "Host Release IPO: ${nebula_host_ipo_effective}")
 # The unit tests every desktop system runs (cmake/unit_tests.cmake); the tests of Windows code and of the renderers
 # follow.
 include(cmake/unit_tests.cmake)
+# The tools' own checks: the program tools (tools/dev/dev_tools_test.py, P-308), and the text table holding every text
+# the host hands the menu, in every language (tools/nebula_text.py --check, P-160).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME galaxy_dev_tools_tests
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/dev_tools_test.py")
+add_test(NAME galaxy_text_check COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/nebula_text.py" --check)
 
 set(rt runtime/src)
 set(render_src runtime/src/render)

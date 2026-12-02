@@ -388,7 +388,72 @@ GameLanguage system_language() {
     return {};
 #endif
 }
+
+// The system's region as two capitals ("CA" of fr-CA, fr_CA.UTF-8); empty when it names none.
+std::string system_region() {
+    std::string locale;
+#if defined(_WIN32)
+    // The first of the user's display languages, by name ("fr-CA").
+    ULONG count = 0;
+    ULONG size = 0;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size) && size > 0) {
+        std::wstring names(size, L'\0');
+        if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, names.data(), &size)) {
+            for (const wchar_t* c = names.c_str(); *c != L'\0'; ++c) locale.push_back(*c < 0x80 ? static_cast<char>(*c) : '?');
+        }
+    }
+#else
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const char* value = std::getenv(name);
+        if (value != nullptr && value[0] != '\0') {
+            locale = value;
+            break;
+        }
+    }
+#endif
+    locale = locale.substr(0, locale.find_first_of(".@"));
+    // The last part of two letters: zh-Hant-TW, fr_CA.
+    std::size_t end = locale.size();
+    while (end > 0u) {
+        const std::size_t start = locale.find_last_of("-_", end - 1u);
+        const std::size_t begin = start == std::string::npos ? 0u : start + 1u;
+        if (start != std::string::npos && end - begin == 2u && std::isalpha(static_cast<unsigned char>(locale[begin])) &&
+            std::isalpha(static_cast<unsigned char>(locale[begin + 1u]))) {
+            return {static_cast<char>(std::toupper(static_cast<unsigned char>(locale[begin]))),
+                    static_cast<char>(std::toupper(static_cast<unsigned char>(locale[begin + 1u])))};
+        }
+        if (start == std::string::npos) break;
+        end = start;
+    }
+    return {};
+}
 }  // namespace
+
+std::string_view host_text_column(std::string_view language, std::string_view region) noexcept {
+    const auto is = [language](std::string_view name) { return same_name(language, name); };
+    if (is("English")) return "UsEnglish";
+    if (is("Japanese")) return "JpJapanese";
+    if (is("German")) return "EuGerman";
+    if (is("French")) return region == "CA" ? "UsFrench" : "EuFrench";
+    if (is("Spanish")) return region == "ES" ? "EuSpanish" : "UsSpanish";
+    if (is("Italian")) return "EuItalian";
+    if (is("Dutch")) return "EuDutch";
+    if (is("Portuguese")) return "UsPortuguese";
+    if (is("Korean")) return "KrKorean";
+    if (is("SimpChinese")) return "CnSimpChinese";
+    if (is("TradChinese")) return "TwTradChinese";
+    if (is("Chinese")) return region == "TW" || region == "HK" || region == "MO" ? "TwTradChinese" : "CnSimpChinese";
+    return {};
+}
+
+std::string host_text_language() {
+    GameLanguage language;
+    if (!running_game_language(language)) language = get_runtime_settings().language;
+    const std::string region = system_region();
+    std::string_view column = host_text_column(language, region);
+    if (column.empty()) column = host_text_column(system_language(), region);
+    return std::string(column.empty() ? std::string_view("UsEnglish") : column);
+}
 
 GameLanguage folder_language(std::string_view folder) {
     if (folder.size() < 3u || !std::isupper(static_cast<unsigned char>(folder[0])) ||
