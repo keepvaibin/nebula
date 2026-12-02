@@ -1,26 +1,12 @@
 #pragma once
 
 #include "Game/Ui/Animation.hpp"
+#include "Game/Ui/MaterialStorage.hpp"
 #include "Game/Ui/TexMap.hpp"
 #include "Game/Ui/UiTypes.hpp"
 #include "Game/Util/Color.hpp"
 
 namespace Ui {
-    class TexMap;
-
-    namespace detail {
-        // How many of each a material holds (or has room for): the lists are counted, the single records 0 or 1.
-        struct StorageNums {
-            u32 texMap;
-            u32 texSRT;
-            u32 texCoordGen;
-            u32 indSRT;
-            u32 chanCtrl;
-            u32 matCol;
-            u32 alpComp;
-            u32 blendMode;
-        };
-    };  // namespace detail
     class Material {
     public:
         Material();

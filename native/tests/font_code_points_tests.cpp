@@ -96,6 +96,34 @@ namespace {
         *rFont.GlyphSlot(0xE003) = 1;
         expect(rFont.FindGlyphIndex(0xE003) == 1 && rFont.FindGlyphIndex(0xE004) == Ui::cNoGlyph, "an entry set is the code's glyph", 0);
     }
+
+    // NebulaIcons hands the picture font a block of more sheets (its own first, copied) and glyphs on them: each glyph
+    // names the record of its sheet in the new block, so the writer draws what was painted there.
+    void testMoreSheetsHandedOver(Ui::ResFont& rFont) {
+        const Ui::FontFile& rFile = *rFont.GetFile();
+        const Ui::ResFont::Tables old = rFont.GetTables();
+        const u32 sheets = old.sheetNum + 2u;
+        std::vector< u8 > block(static_cast< size_t >(sheets) * rFile.sheetSize);
+        memcpy(block.data(), old.pSheets, static_cast< size_t >(old.sheetNum) * rFile.sheetSize);
+        std::vector< Ui::FontGlyph > glyphs(old.pGlyphs, old.pGlyphs + old.glyphNum);
+        Ui::FontGlyph added = glyphs[0];
+        added.sheet = static_cast< u16 >(sheets - 1u);
+        glyphs.push_back(added);
+        Ui::ResFont::Tables tables = old;
+        tables.pSheets = block.data();
+        tables.sheetNum = static_cast< u16 >(sheets);
+        tables.pGlyphs = glyphs.data();
+        tables.glyphNum = static_cast< u32 >(glyphs.size());
+        rFont.SetTables(tables);
+        Ui::Glyph glyph;
+        rFont.GetGlyphFromIndex(&glyph, static_cast< Ui::GlyphIndex >(glyphs.size() - 1u));
+        const u8* const pLast = block.data() + static_cast< size_t >(sheets - 1u) * rFile.sheetSize;
+        expect(glyph.pTexture == pLast && glyph.pSheet != nullptr && glyph.pSheet->site.mImage == pLast,
+               "a glyph on an added sheet names that sheet's record", 0);
+        rFont.GetGlyphFromIndex(&glyph, 0);
+        expect(glyph.pSheet != nullptr && glyph.pSheet->site.mImage == block.data(), "the first sheet's record is the new block's", 0);
+        rFont.SetTables(old);
+    }
 }  // namespace
 
 int main() {
@@ -109,6 +137,7 @@ int main() {
     testTheFontFindsCodePoints(font);
     testTheReaderGivesCodePoints(font);
     testWideningKeepsTheCodes(font);
+    testMoreSheetsHandedOver(font);
     if (sFailures == 0) {
         printf("Font code point tests passed\n");
     }

@@ -1,6 +1,8 @@
 // The loader's checks of a cooked layout, layout animation and layout texture file (UiDataCheck.hpp, P-230): a whole file
 // passes, and a file built to break each check is refused. A layout past the console's limits (70,000 panes, two names
-// alike in their first 16 characters, 20 bytes of user data) passes and finds the right panes (P-218).
+// alike in their first 16 characters, 20 bytes of user data) passes and finds the right panes (P-218). A material's
+// storage block holds every part whole, each in its own place, for every count of parts (an alpha compare of five bytes).
+#include "Game/Ui/MaterialStorage.hpp"
 #include "Game/Ui/UiDataCheck.hpp"
 #include "Game/Ui/UiTypes.hpp"
 
@@ -338,6 +340,35 @@ namespace {
               "the draw's byte is the float rounded");
         check(Ui::AlphaClamp(-0.5f) == 0.0f && Ui::AlphaClamp(1.5f) == 1.0f, "an alpha past either end is clamped");
     }
+
+    // Each part of a material's block, at its offset, holds its count of whole entries (their own sizes) before the next
+    // part starts, 4-aligned, and the block's bytes reach past the last: no part is written past the block or over another.
+    void TestMaterialStorage() {
+        using namespace Ui::detail;
+        const u32 cSizes[StoragePart_End] = {sizeof(Ui::TexMap),       sizeof(Ui::TexSRT),    sizeof(Ui::TexCoordGen),
+                                             sizeof(Ui::ChanCtrl),     sizeof(Color8),        sizeof(Ui::AlphaCompare),
+                                             sizeof(Ui::BlendMode),    sizeof(Ui::TexSRT)};
+        bool whole = true;
+        for (u32 lists = 0; lists < 4 * 4 * 4 * 3; lists++) {
+            for (u32 singles = 0; singles < 16; singles++) {
+                const StorageNums nums = {lists % 4, lists / 4 % 4, lists / 16 % 4, lists / 64,
+                                          singles & 1, singles >> 1 & 1, singles >> 2 & 1, singles >> 3 & 1};
+                for (u32 part = 0; part < StoragePart_End; part++) {
+                    const StoragePart p = static_cast< StoragePart >(part);
+                    const u32 at = StorageOffset(nums, p);
+                    const u32 end = at + StorageCount(nums, p) * cSizes[part];
+                    whole = whole && at % 4 == 0 && end <= StorageOffset(nums, static_cast< StoragePart >(part + 1)) &&
+                            end <= StorageBytes(nums);
+                }
+            }
+        }
+        check(whole, "every part of a material's block whole, in its own place, inside the block");
+        // The title logo's star fill: an alpha compare and a blend after it; the blend inside the block.
+        const StorageNums logo = {2, 2, 2, 0, 1, 1, 1, 1};
+        check(StorageOffset(logo, StoragePart_BlendMode) >= StorageOffset(logo, StoragePart_AlphaCompare) + sizeof(Ui::AlphaCompare) &&
+                  StorageOffset(logo, StoragePart_BlendMode) + sizeof(Ui::BlendMode) <= StorageBytes(logo),
+              "a blend after an alpha compare lies inside the block");
+    }
 }  // namespace
 
 int main() {
@@ -345,6 +376,7 @@ int main() {
     TestAnimations();
     TestTextureFiles();
     TestPaneAlpha();
+    TestMaterialStorage();
     if (sFailures != 0) {
         printf("%d failures\n", sFailures);
         return 1;

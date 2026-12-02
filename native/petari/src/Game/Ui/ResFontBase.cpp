@@ -33,16 +33,25 @@ namespace Ui {
             mTables.pRanges = reinterpret_cast< FontCodeRange* >(pBase + pFile->ranges);
             mTables.rangeNum = pFile->rangeNum;
             mTables.pCodeGlyphs = reinterpret_cast< GlyphIndex* >(pBase + pFile->codeGlyphs);
-            // Each sheet's sampler, decided here once: clamped, linear at both sizes, its one level.
+            MakeSheets();
+        }
+
+        void ResFontBase::SetTables(const Tables& rTables) {
+            mTables = rTables;
+            MakeSheets();
+        }
+
+        // Each sheet's sampler, decided here once: clamped, linear at both sizes, its one level.
+        void ResFontBase::MakeSheets() {
             delete[] mSheets;
             mSheets = new GlyphSheet[mTables.sheetNum != 0 ? mTables.sheetNum : 1];
             for (u32 i = 0; i < mTables.sheetNum; i++) {
                 GlyphSheet& rSheet = mSheets[i];
                 memset(&rSheet, 0, sizeof(rSheet));
                 SiteTexture& rSite = rSheet.site;
-                rSite.mImage = mTables.pSheets + i * pFile->sheetSize;
-                rSite.mWidth = pFile->sheetWidth;
-                rSite.mHeight = pFile->sheetHeight;
+                rSite.mImage = mTables.pSheets + i * mFile->sheetSize;
+                rSite.mWidth = mFile->sheetWidth;
+                rSite.mHeight = mFile->sheetHeight;
                 rSite.mWrapS = NEBULA_WRAP_CLAMP;
                 rSite.mWrapT = NEBULA_WRAP_CLAMP;
                 rSite.mMinFilter = NEBULA_FILTER_LINEAR;

@@ -167,34 +167,6 @@ namespace Ui {
             }
         }
 
-        u32 CalcOffsetTexSRTAry(const detail::StorageNums& rNums) {
-            return rNums.texMap * ROUND_UP(sizeof(TexMap), 4);
-        }
-
-        u32 CalcOffsetTexCoordGenAry(const detail::StorageNums& rNums) {
-            return rNums.texSRT * ROUND_UP(sizeof(TexSRT), 4) + CalcOffsetTexSRTAry(rNums);
-        }
-
-        u32 CalcOffsetChanCtrlAry(const detail::StorageNums& rNums) {
-            return rNums.texCoordGen * ROUND_UP(sizeof(TexCoordGen), 4) + CalcOffsetTexCoordGenAry(rNums);
-        }
-
-        u32 CalcOffsetMatColAry(const detail::StorageNums& rNums) {
-            return rNums.chanCtrl * ROUND_UP(sizeof(ChanCtrl), 4) + CalcOffsetChanCtrlAry(rNums);
-        }
-
-        u32 CalcOffsetGetAlphaCompare(const detail::StorageNums& rNums) {
-            return rNums.matCol * ROUND_UP(sizeof(Color8), 4) + CalcOffsetMatColAry(rNums);
-        }
-
-        u32 CalcOffsetBlendMode(const detail::StorageNums& rNums) {
-            return rNums.alpComp * ROUND_UP(sizeof(AlphaCompare), 4) + CalcOffsetGetAlphaCompare(rNums);
-        }
-
-        u32 CalcOffsetIndTexSRTAry(const detail::StorageNums& rNums) {
-            return rNums.blendMode * ROUND_UP(sizeof(BlendMode), 4) + CalcOffsetBlendMode(rNums);
-        }
-
         void InitTexSRT(TexSRT* texSRTs, u32 num) {
             for (u32 i = 0; i < num; ++i) {
                 texSRTs[i].translate = Vec2f(0.f, 0.f);
@@ -364,9 +336,11 @@ namespace Ui {
                 InitStorageNums(&mNum);
             }
 
-            mpStorage = Layout::AllocMemory(sizeof(TexMap) * texMapNum + sizeof(TexSRT) * texSRTNum +
-                                          4 * (texCoordGenNum + chanCtrlNum + matColNum + alpCompNum + blendModeNum) +
-                                          sizeof(TexSRT) * indSRTNum);
+            // The block as its getters read it (MaterialStorage.hpp): each entry aligned, an alpha compare of five bytes
+            // taking eight.
+            const detail::StorageNums nums = {texMapNum, texSRTNum, texCoordGenNum, indSRTNum,
+                                              chanCtrlNum, matColNum, alpCompNum, blendModeNum};
+            mpStorage = Layout::AllocMemory(detail::StorageBytes(nums));
             if (mpStorage) {
                 mCap.texMap = texMapNum;
                 mCap.texSRT = texSRTNum;
@@ -414,31 +388,31 @@ namespace Ui {
     }
 
     TexSRT* Material::GetTexSRTAry() {
-        return detail::ConvertOffsToPtr< TexSRT >(mpStorage, CalcOffsetTexSRTAry(mCap));
+        return detail::ConvertOffsToPtr< TexSRT >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_TexSRT));
     }
 
     TexCoordGen* Material::GetTexCoordGenAry() {
-        return detail::ConvertOffsToPtr< TexCoordGen >(mpStorage, CalcOffsetTexCoordGenAry(mCap));
+        return detail::ConvertOffsToPtr< TexCoordGen >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_TexCoordGen));
     }
 
     ChanCtrl* Material::GetChanCtrlAry() {
-        return detail::ConvertOffsToPtr< ChanCtrl >(mpStorage, CalcOffsetChanCtrlAry(mCap));
+        return detail::ConvertOffsToPtr< ChanCtrl >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_ChanCtrl));
     }
 
     Color8* Material::GetMatColAry() {
-        return detail::ConvertOffsToPtr< Color8 >(mpStorage, CalcOffsetMatColAry(mCap));
+        return detail::ConvertOffsToPtr< Color8 >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_MatCol));
     }
 
     AlphaCompare* Material::GetAlphaComparePtr() {
-        return detail::ConvertOffsToPtr< AlphaCompare >(mpStorage, CalcOffsetGetAlphaCompare(mCap));
+        return detail::ConvertOffsToPtr< AlphaCompare >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_AlphaCompare));
     }
 
     BlendMode* Material::GetBlendModePtr() {
-        return detail::ConvertOffsToPtr< BlendMode >(mpStorage, CalcOffsetBlendMode(mCap));
+        return detail::ConvertOffsToPtr< BlendMode >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_BlendMode));
     }
 
     TexSRT* Material::GetIndTexSRTAry() {
-        return detail::ConvertOffsToPtr< TexSRT >(mpStorage, CalcOffsetIndTexSRTAry(mCap));
+        return detail::ConvertOffsToPtr< TexSRT >(mpStorage, detail::StorageOffset(mCap, detail::StoragePart_IndTexSRT));
     }
 
     void Material::SetName(const char* pName) {

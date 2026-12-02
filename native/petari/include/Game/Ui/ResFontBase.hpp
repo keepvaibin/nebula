@@ -76,9 +76,9 @@ namespace Ui {
                 return mTables;
             }
 
-            void SetTables(const Tables& rTables) {
-                mTables = rTables;
-            }
+            // The tables handed over whole (NebulaIcons gives the picture font more sheets): each sheet's record is made
+            // again from them.
+            void SetTables(const Tables& rTables);
 
             bool IsManaging(const void* pBuffer) const {
                 return mResource == pBuffer;
@@ -86,7 +86,8 @@ namespace Ui {
 
             void* mResource;
             FontFile* mFile;
-            // Each sheet as the writer draws it (GlyphSheet), made when the font is set.
+            // Each sheet of mTables as the writer draws it (GlyphSheet): made from the tables whenever they are set
+            // (SetResourceBuffer, SetTables), so a glyph's sheet always has its record.
             GlyphSheet* mSheets;
             Tables mTables;
             // The codes text asked this font for without a glyph, below U+10000 a bit each, past it the first
@@ -97,6 +98,8 @@ namespace Ui {
             mutable u32 mMissingBeyondNum;
 
         private:
+            // mSheets for mTables' sheets (mFile's sheet size and bytes): clamped, linear at both sizes, one level.
+            void MakeSheets();
             // The ranges that hold the lookup's ranges and the spans, joined where they meet or touch, written to
             // pRanges (with their entries counted from 0) unless null; their count, and their entries' in *pEntryNum.
             u32 JoinCodes(const CodeSpan* pSpans, u32 spanNum, FontCodeRange* pRanges, u32* pEntryNum) const;
