@@ -1243,7 +1243,8 @@ private:
     // `axis`, held to `lo`..`hi`. False when the menu's units do not follow the pointer's on that axis.
     bool dragMove(NebulaFrameMove* pMove, u32 axis, f32 at, f32 lo, f32 hi) const;
     void edgeScroll(s32 list, f32 y);
-    RowChip& useRowChip(s32 row, s32 button, u32 version, const char16_t* pWord);
+    // The pool's button for (row, button), made when none is free; null when no more can be made (the row goes without it).
+    RowChip* useRowChip(s32 row, s32 button, u32 version, const char16_t* pWord);
     bool rowChipWanted(const NebulaSettingsView& rView, const RowChip& rPooled) const;
     void placeChip(Chip& rChip, f32 x, f32 y, f32 width, f32 height, bool focused);
     void placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width, f32 height, f32 radius, bool focused, bool off);
@@ -4605,7 +4606,7 @@ bool NebulaSettingsScreen::rowChipWanted(const NebulaSettingsView& rView, const 
 // The pool's button for row `row`'s `button` (ChipLess... for a setting's own): the one that showed it the frame before,
 // so it moves with its row; else a free one, new to the frame interpolation (it is never drawn moving from the row or
 // the button it showed before). Its word set when it was another's or its words changed.
-RowChip& NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, const char16_t* pWord) {
+RowChip* NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, const char16_t* pWord) {
     s32 index = -1;
     s32 free = -1;
     for (s32 i = 0; i < mRowChipCount; i++) {
@@ -4622,8 +4623,11 @@ RowChip& NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, cons
         if (free < 0 && addRowChip()) {
             free = mRowChipCount - 1;
         }
-        // None left to make: the last serves.
-        index = free >= 0 ? free : mRowChipCount - 1;
+        // None free and none more to make (P-217): no button, never one another button shows.
+        if (free < 0) {
+            return nullptr;
+        }
+        index = free;
         mRowChips[index].mChip.mRoot->RenewDrawIdentity();
         mRowChips[index].mRow = -1;
     }
@@ -4646,7 +4650,7 @@ RowChip& NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, cons
         }
     }
     rChip.mRoot->SetVisible(true);
-    return rPooled;
+    return &rPooled;
 }
 
 // The rows' own buttons on the rows in sight, each kept by the pool's button that showed it before: a row of buttons
@@ -4674,7 +4678,11 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             // The ▲ turned to point back or on, its ink centred on the button whatever the glyph's own margins: turned
             // a quarter (90 back, -90 on), its ink's offset turns with it.
             const s32 button = a == 0 ? ChipLess : ChipMore;
-            RowChip& rPooled = useRowChip(i, button, 0, u"\u25B2");
+            RowChip* pPooled = useRowChip(i, button, 0, u"\u25B2");
+            if (pPooled == nullptr) {
+                continue;
+            }
+            RowChip& rPooled = *pPooled;
             const s32 direction = a == 0 ? -1 : 1;
             const bool focused = !asking && ((row == mHoverRow && mHoverArrow == direction) ||
                                              (row == static_cast< s32 >(rView.selected) && mHeldArrow == direction));
@@ -4684,8 +4692,9 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             const f32 turn = a == 0 ? 1.0f : -1.0f;
             rPooled.mChip.mText->mTranslate = Vec3f(turn * dy, -turn * dx, 0.0f);
         }
-        if (rRow.mSliderRight > rRow.mSliderLeft) {
-            RowChip& rPooled = useRowChip(i, ChipKnob, 0, u"");
+        RowChip* pKnob = rRow.mSliderRight > rRow.mSliderLeft ? useRowChip(i, ChipKnob, 0, u"") : nullptr;
+        if (pKnob != nullptr) {
+            RowChip& rPooled = *pKnob;
             const f32 at = static_cast< f32 >(rData.slider_at) / static_cast< f32 >(rData.slider_steps > 0 ? rData.slider_steps : 1);
             const bool focused = !asking && (row == mSliderRow || (row == mHoverRow && mHoverSlider));
             placeRowBox(rPooled, rRow.mSliderLeft + (rRow.mSliderRight - rRow.mSliderLeft) * at, y, cKnobSize, cKnobSize, cKnobSize * 0.5f,
@@ -4699,7 +4708,12 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
         }
         f32 x = mRight - 8.0f;
         for (s32 b = rRow.mButtonCount - 1; b >= 0; b--) {
-            RowChip& rPooled = useRowChip(i, b, rRow.mButtonsVersion, rRow.mButtons[b].mWord.mItems);
+            RowChip* pButton = useRowChip(i, b, rRow.mButtonsVersion, rRow.mButtons[b].mWord.mItems);
+            if (pButton == nullptr) {
+                rRow.mButtons[b].mWidth = 0.0f;  // not shown, not under the pointer
+                continue;
+            }
+            RowChip& rPooled = *pButton;
             Chip& rChip = rPooled.mChip;
             const f32 word = rChip.mText->mSize.width;
             const f32 width = word + 40.0f > cRowButtonMin ? word + 40.0f : cRowButtonMin;

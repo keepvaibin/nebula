@@ -382,7 +382,8 @@ public:
         y *= scalar;
     }
 
-    inline Vec2& scaleInline(f32 scalar) {
+    // A scaled copy, by value as Vec3's (P-270: a reference to the local was read after it was gone).
+    Vec2 scaleInline(f32 scalar) const {
         Vec2 ret(*this);
         ret.scale(scalar);
         return ret;
