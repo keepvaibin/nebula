@@ -84,6 +84,10 @@ void CategoryList::execute(MR::CalcAnimType type) {
 
 void CategoryList::execute(MR::DrawType type) {
     NameObjListExecutor* pListExecutor = SingletonHolder< GameSystem >::get()->mSceneController->getNameObjListExecutor();
+    // An empty pass (most of them in a galaxy) is skipped before its marks (P-128).
+    if (pListExecutor->mDrawList->isEmpty(type)) {
+        return;
+    }
 
     // What these draws are, for a renderer that needs to know (nebula_frame_list.h NEBULA_CATEGORY_*).
     const s32 number = static_cast< s32 >(type);
@@ -113,6 +117,9 @@ void CategoryList::entryDrawBufferMirror() {
 
 void CategoryList::drawOpa(MR::DrawBufferType type) {
     NameObjListExecutor* pListExecutor = SingletonHolder< GameSystem >::get()->mSceneController->getNameObjListExecutor();
+    if (pListExecutor->mBufferHolder->isBufferGroupEmpty(type)) {
+        return;
+    }
 
     Frame::category(static_cast< u8 >(type + 1));
     pListExecutor->drawOpa(type);
@@ -121,6 +128,9 @@ void CategoryList::drawOpa(MR::DrawBufferType type) {
 
 void CategoryList::drawXlu(MR::DrawBufferType type) {
     NameObjListExecutor* pListExecutor = SingletonHolder< GameSystem >::get()->mSceneController->getNameObjListExecutor();
+    if (pListExecutor->mBufferHolder->isBufferGroupEmpty(type)) {
+        return;
+    }
 
     Frame::category(static_cast< u8 >(type + 1));
     pListExecutor->drawXlu(type);

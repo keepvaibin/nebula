@@ -260,15 +260,71 @@ ItemBuffer::ItemBuffer() {
     mScratch = nullptr;
     mEntryCount = 0;
     mEntryRoom = 0;
+    mSame = nullptr;
+    mSameMask = 0;
+    mSameCount = 0;
+    mStamp = 1;
 }
 
 ItemBuffer::~ItemBuffer() {
     delete[] mEntries;
     delete[] mScratch;
+    delete[] mSame;
 }
 
 void ItemBuffer::frameInit() {
     mEntryCount = 0;
+    mSameCount = 0;
+    if (++mStamp == 0) {
+        for (u32 i = 0; mSame != nullptr && i <= mSameMask; i++) {
+            mSame[i].mStamp = 0;
+        }
+        mStamp = 1;
+    }
+}
+
+static u32 sameSlot(u64 key, u32 mask) {
+    return static_cast< u32 >((key * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+}
+
+MaterialEntry* ItemBuffer::findSame(u64 key) const {
+    if (mSame == nullptr) {
+        return nullptr;
+    }
+    for (u32 i = sameSlot(key, mSameMask); mSame[i].mStamp == mStamp; i = (i + 1) & mSameMask) {
+        if (mSame[i].mKey == key) {
+            return mSame[i].mEntry;
+        }
+    }
+    return nullptr;
+}
+
+void ItemBuffer::keepSame(u64 key, MaterialEntry* pEntry) {
+    // At most half full, so a probe ends at a free slot.
+    if ((mSameCount + 1) * 2 > mSameMask + 1 || mSame == nullptr) {
+        const u32 room = mSame != nullptr ? (mSameMask + 1) * 2 : 128;
+        Same* pSame = new Same[room]();
+        for (u32 i = 0; mSame != nullptr && i <= mSameMask; i++) {
+            if (mSame[i].mStamp == mStamp) {
+                u32 at = sameSlot(mSame[i].mKey, room - 1);
+                while (pSame[at].mStamp == mStamp) {
+                    at = (at + 1) & (room - 1);
+                }
+                pSame[at] = mSame[i];
+            }
+        }
+        delete[] mSame;
+        mSame = pSame;
+        mSameMask = room - 1;
+    }
+    u32 at = sameSlot(key, mSameMask);
+    while (mSame[at].mStamp == mStamp) {
+        at = (at + 1) & mSameMask;
+    }
+    mSame[at].mKey = key;
+    mSame[at].mEntry = pEntry;
+    mSame[at].mStamp = mStamp;
+    mSameCount++;
 }
 
 void ItemBuffer::add(u64 key, MaterialEntry* pEntry) {
@@ -302,12 +358,16 @@ int ItemBuffer::entryMatSort(MaterialEntry* pEntry) {
             const NebulaTexture* pRecord = nebula_texture_record(pMaterial->getModelData()->getTexture(texNo)->mImage);
             image = pRecord != nullptr ? static_cast< u32 >(pRecord->image_id) : 0;
         }
-        for (u32 i = 0; i < mEntryCount; i++) {
-            if (static_cast< u32 >(mEntries[i].mKey >> 32) == image && mEntries[i].mEntry->isSame(pEntry)) {
-                mEntries[i].mEntry->addMeshEntry(pEntry->getFirstMeshEntry());
-                return 0;
-            }
+        // The entry of the same image and material this frame, through the map (P-145): a material not alone has an id
+        // below its top bit, so the key is the pair.
+        const u64 key = (static_cast< u64 >(image) << 32) | pEntry->mMaterialID;
+        if (MaterialEntry* pSame = findSame(key)) {
+            pSame->addMeshEntry(pEntry->getFirstMeshEntry());
+            return 0;
         }
+        add(static_cast< u64 >(image) << 32, pEntry);
+        keepSame(key, pEntry);
+        return 1;
     }
     add(static_cast< u64 >(image) << 32, pEntry);
     return 1;

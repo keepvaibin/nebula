@@ -6,6 +6,7 @@ class GameStageClearSequence;
 class GamePauseSequence;
 class GameSceneScenarioOpeningCameraState;
 class GameScenePauseControl;
+class AreaObjMgr;
 
 class GameScene : public Scene {
 public:
@@ -75,4 +76,7 @@ public:
     bool mDraw3D;
     unsigned mInitializePhase = 0;
     unsigned mReservePiecesLeft = 70;
+    // The mirror areas' manager, found by name the first time the scene has a mirror camera (P-127).
+    mutable AreaObjMgr* mMirrorAreas = nullptr;
+    mutable bool mMirrorAreasFound = false;
 };

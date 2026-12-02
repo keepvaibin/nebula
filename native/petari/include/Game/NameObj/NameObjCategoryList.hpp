@@ -30,6 +30,10 @@ public:
     // Runs a category: each object's method in list order. An add or remove made during the run (MR::connectNow from
     // a call of it) waits for the run's end and is then made, in the order made: the run sees the list it started with.
     void execute(int);
+    // Nothing to run in the category (its waiting adds are made at a run's end, so a run of it would do nothing).
+    bool isEmpty(int idx) const {
+        return mCategoryInfo[idx].mNameObjArr.size() == 0;
+    }
     void incrementCheck(NameObj*, int);
     // Sizes each category to the objects counted into it.
     void allocateBuffer();

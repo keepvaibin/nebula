@@ -39,6 +39,7 @@
 #include "Game/Map/WaterPoint.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Player/MarioAccess.hpp"
+#include "Game/Util/AreaObjUtil.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
@@ -781,7 +782,12 @@ bool GameScene::isDrawMirror() const {
         return false;
     }
 
-    return MR::isPlayerInAreaObj("MirrorArea");
+    if (!mMirrorAreasFound) {
+        mMirrorAreas = MR::getAreaObjManager("MirrorArea");
+        mMirrorAreasFound = true;
+    }
+    const MarioActor* pPlayer = MarioAccess::getPlayerActor();
+    return mMirrorAreas != nullptr && pPlayer != nullptr && mMirrorAreas->find_in(pPlayer->mPosition) != nullptr;
 }
 
 void GameScene::stageClear() {

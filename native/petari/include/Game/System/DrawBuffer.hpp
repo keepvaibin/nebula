@@ -10,10 +10,16 @@ class MeshEntry;
 // class LiveActor;
 class ActorLightCtrl;
 
+// A mesh of one actor in a drawer. Packets of one light run together and the run's first (its head) loads the light for
+// all; the order is a list and the heads their own list, so adding, removing and moving one moves no other (P-038).
 struct PacketInfo {
-    MeshEntry* mShapePacket;
-    ActorLightCtrl* mLightLoader;
+    MeshEntry* mShapePacket;  // null while unused
+    ActorLightCtrl* mLightLoader;  // a head's light; null inside a run
     ActorLightCtrl* mLightCtrl;
+    s32 mPrev;  // the packets before and after in draw order, -1 at the ends; mNext also links the unused ones
+    s32 mNext;
+    s32 mHeadPrev;  // a head's neighbours among the heads, in draw order
+    s32 mHeadNext;
 };
 
 class DrawBufferShapeDrawer {
@@ -26,23 +32,29 @@ public:
     void draw() const;
     void add(const MeshEntry*, const ActorLightCtrl*);
     void remove(const MeshEntry*);
-    void resetLightSort(const ActorLightCtrl*);
-    s32 findLightSortIndex(const ActorLightCtrl*, bool*) const;
-
-    MeshEntry* getMeshEntry(int index) const {
-        return mPackets[index].mShapePacket;
-    }
-
-    ActorLightCtrl* getLightLoader(int index) const {
-        return mPackets[index].mLightLoader;
-    }
+    // The light's packets out and in again; pHint is one of them (its actor's mesh of this drawer's first material).
+    void resetLightSort(const ActorLightCtrl*, const MeshEntry* pHint);
 
     Material* mMaterial;
     MaterialEntry* mMatPacket;
     s32 mNumShapes;
     s32 mMaxPackets;
     s32 mNumPackets;
-    PacketInfo* mPackets;  // mNumPackets in draw order: same light runs together, the first of a run loads it
+    PacketInfo* mPackets;  // mMaxPackets: in use from mFirst in draw order, unused from mFree
+
+private:
+    s32 find(const MeshEntry*) const;
+    void link(s32 at, s32 before);
+    void unlink(s32 at);
+    void unlinkHead(s32 at);
+    void freeFrom(s32 first, s32 end);
+
+    s32 mFirst;
+    s32 mLast;
+    s32 mFirstHead;
+    s32 mLastHead;
+    s32 mFree;
+    bool mTwice;  // a mesh was added twice: found by the walk, the first in draw order, from then on
 };
 
 class DrawBuffer {
@@ -77,4 +89,5 @@ public:
     s32 mNumShapeDrawers;
     s32 mNumOpaShapeDrawers;
     DrawBufferShapeDrawer** mShapeDrawers;
+    s32* mDrawerMaterials;  // each drawer's first material
 };

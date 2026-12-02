@@ -104,6 +104,7 @@ public:
     Model* mModel;
     Material* mMaterial;  // what it draws: the model file's material, or the model's own copy
     u32 mFlags;
+    u32 mDrawSlot;  // its packet in its draw buffer's drawer, plus one; 0 in none (DrawBufferShapeDrawer)
 };
 
 // A material of a model entered in a buffer: its meshes draw together.
@@ -175,14 +176,26 @@ private:
         u64 mKey;
         MaterialEntry* mEntry;
     };
+    // A merged material by (image << 32 | material id), live while its stamp is the frame's (P-145).
+    struct Same {
+        u64 mKey;
+        MaterialEntry* mEntry;
+        u32 mStamp;
+    };
     void add(u64 key, MaterialEntry* pEntry);
     void sort();
+    MaterialEntry* findSame(u64 key) const;
+    void keepSame(u64 key, MaterialEntry* pEntry);
 
     MtxPtr mZMtx;
     Entry* mEntries;
     Entry* mScratch;
     u32 mEntryCount;
     u32 mEntryRoom;
+    Same* mSame;
+    u32 mSameMask;  // slots - 1; 0 before the first
+    u32 mSameCount;
+    u32 mStamp;
 };
 
 // The buffers joint entries go into now, and the view drawing happens under.
