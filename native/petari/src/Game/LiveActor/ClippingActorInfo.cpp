@@ -102,7 +102,9 @@ bool ClippingActorInfo::isSeen() {
     const ClippingJudge* const pJudge = MR::getClippingJudge();
     if (mSeenStep != pJudge->getStep() + 1) {
         mSeenStep = pJudge->getStep() + 1;
-        mSeen = !pJudge->isJudgedUnseen(*mCenter, mRadius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
+        // An actor made after the view groups were set has none (the holder judged only targets, which have one).
+        const bool inside = mViewGroup != nullptr && mViewGroup->mIsPlayerInside;
+        mSeen = !pJudge->isJudgedUnseen(*mCenter, mRadius, inside ? 0 : mFarClipLevel);
     }
     return mSeen;
 }
