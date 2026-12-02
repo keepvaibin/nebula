@@ -2,6 +2,7 @@
 #include "galaxy/fused_multiply_add.h"
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <iostream>
 #include <random>
 #include <vector>
@@ -36,6 +37,44 @@ int main() {
     if (galaxy::movie::decode_video(input, 32, 16, y, u, v) == 0 ||
         galaxy::movie::decode_video(input, 16, 16, std::span(y).first(255), u, v) == 0 ||
         galaxy::movie::decode_video(input, 16, 16, y, u, std::span(v).first(63)) == 0) return 3;
+    // Widths of 8k + 1 to 8k + 7 (and heights not a multiple of 8): a block that starts past the plane's edge writes
+    // nothing, the rest only their part inside; nothing past a plane is written (the guard bytes after each stay).
+    for (const std::uint16_t height : {std::uint16_t{16}, std::uint16_t{9}}) {
+        for (std::uint16_t width = 1; width < 40; ++width) {
+            if (width % 8 == 0) continue;
+            std::vector<std::uint8_t> image{0xFF, 0xD8};
+            const auto put = [&image](std::uint8_t marker, std::vector<std::uint8_t> bytes) {
+                const auto length = bytes.size() + 2;
+                image.insert(image.end(), {0xFF, marker, static_cast<std::uint8_t>(length >> 8), static_cast<std::uint8_t>(length)});
+                image.insert(image.end(), bytes.begin(), bytes.end());
+            };
+            put(0xDB, quant);
+            put(0xC0, {8, static_cast<std::uint8_t>(height >> 8), static_cast<std::uint8_t>(height), static_cast<std::uint8_t>(width >> 8),
+                       static_cast<std::uint8_t>(width), 3, 1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0});
+            for (const auto descriptor : {0, 0x10}) {
+                std::vector<std::uint8_t> huffman(18, 0);
+                huffman[0] = static_cast<std::uint8_t>(descriptor); huffman[1] = 1;
+                put(0xC4, huffman);
+            }
+            put(0xDA, {3, 1, 0, 2, 0, 3, 0, 0, 63, 0});
+            // Each MCU: six blocks of a 1-bit DC code and a 1-bit end of block.
+            const std::size_t mcus = std::size_t{(width + 15u) / 16u} * ((height + 15u) / 16u);
+            image.insert(image.end(), (mcus * 12u + 7u) / 8u + 1u, 0);
+            const std::size_t chroma = std::size_t{(width + 1u) / 2u} * ((height + 1u) / 2u);
+            constexpr std::size_t kGuard = 64;
+            std::vector<std::uint8_t> py(std::size_t{width} * height + kGuard, 0xA5), pu(chroma + kGuard, 0xA5), pv(chroma + kGuard, 0xA5);
+            const auto whole = [](const std::vector<std::uint8_t>& plane, std::size_t texels) {
+                return std::all_of(plane.begin(), plane.begin() + static_cast<std::ptrdiff_t>(texels), [](auto p) { return p == 128; }) &&
+                       std::all_of(plane.begin() + static_cast<std::ptrdiff_t>(texels), plane.end(), [](auto p) { return p == 0xA5; });
+            };
+            if (galaxy::movie::decode_video(image, width, height, std::span(py).first(py.size() - kGuard),
+                                            std::span(pu).first(chroma), std::span(pv).first(chroma)) != 0 ||
+                !whole(py, py.size() - kGuard) || !whole(pu, chroma) || !whole(pv, chroma)) {
+                std::cerr << "a " << width << " x " << height << " frame wrote past its planes or left texels unwritten\n";
+                return 4;
+            }
+        }
+    }
     std::cout << "THP bounds, EOF, constant image and dimension checks passed\n";
 
     // Every coefficient set, random quantizers: the exact SSE2 and FMA3 kernels give identical planes. DC code "0"

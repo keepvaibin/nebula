@@ -533,12 +533,14 @@ bool decode_block(BitReader& reader, DecodeContext& context, size_t componentInd
   return reader.valid();
 }
 
-// The part of an 8x8 block inside a plane (`width` x `height` texels, rows from the top `pitch` bytes apart).
+// The part of an 8x8 block inside a plane (`width` x `height` texels, rows from the top `pitch` bytes apart): none for a
+// block that starts past the plane's edge (a plane whose width or height is not a multiple of the MCU's).
 void write_block(u8* output, size_t pitch, u16 width, u16 height, u16 blockX, u16 blockY,
                  const std::array<u8, 64>& pixels) noexcept {
-  const u16 columns = static_cast<u16>(std::min<int>(8, width - blockX));
-  for (u16 row = 0; row < 8 && blockY + row < height; ++row) {
-    std::memcpy(output + static_cast<size_t>(blockY + row) * pitch + blockX, &pixels[row * 8], columns);
+  if (blockX >= width || blockY >= height) return;
+  const size_t columns = static_cast<size_t>(std::min(8, int{width} - int{blockX}));
+  for (int row = 0; row < 8 && int{blockY} + row < int{height}; ++row) {
+    std::memcpy(output + static_cast<size_t>(blockY + row) * pitch + blockX, &pixels[static_cast<size_t>(row) * 8u], columns);
   }
 }
 
