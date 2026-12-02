@@ -94,6 +94,15 @@ unsigned long kernel_resume(void* thread) {
 unsigned long kernel_wait(void* handle, unsigned long ms) {
     return WaitForSingleObject(handle, ms);
 }
+// A wait of at most ten seconds: a child left suspended (a refused resume not acted on) is ended and the wait fails with
+// WAIT_TIMEOUT, so that fault fails the test instead of hanging it.
+unsigned long bounded_wait(void* handle, unsigned long) {
+    const DWORD result = WaitForSingleObject(handle, 10000u);
+    if (result != WAIT_TIMEOUT) return result;
+    TerminateProcess(handle, 1u);
+    SetLastError(WAIT_TIMEOUT);
+    return WAIT_FAILED;
+}
 int kernel_exit_code(void* process, unsigned long* code) {
     return GetExitCodeProcess(process, code);
 }
@@ -136,7 +145,7 @@ int main() {
           "a child that cannot be put in the job: false with the error");
     check(!started(), "a child that cannot be put in the job never runs");
 
-    const NebulaSiblingCalls resume = {kernel_assign, refuse_resume, kernel_wait, kernel_exit_code};
+    const NebulaSiblingCalls resume = {kernel_assign, refuse_resume, bounded_wait, kernel_exit_code};
     const Run suspended = run(self, &resume, false);
     check(suspended.result == FALSE && suspended.error == ERROR_INVALID_HANDLE, "a child that cannot be resumed: false with the error");
     check(!started(), "a child that cannot be resumed is ended, not left suspended");
