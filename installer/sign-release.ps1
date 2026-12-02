@@ -13,8 +13,9 @@ The keys stay on this PC, so this script finishes the draft:
    platform/android/app/build.gradle.kts reads: storeFile, storePassword, keyAlias, keyPassword), checked with
    apksigner, and uploaded as Nebula-Android.apk. The unsigned file is removed from the release.
 2. The release-key signatures the updates check (RSA PKCS#1 v1.5, SHA-256, base64) are added: Nebula-Setup.exe.sig
-   and Nebula-Android.apk.sig over the files, and <package>.manifest.sig over the Linux and macOS packages' manifests
-   (tools/release_manifest.py).
+   and Nebula-Android.apk.sig over the files (Setup's own update and the Android launcher's check those), and
+   <package>.manifest.sig over the Windows Setup's, the Linux and the macOS packages' manifests (tools/release_manifest.py;
+   the game's update check, runtime/src/update, takes a package only with its signed manifest).
 3. SHA256SUMS lists the SHA-256 of every package.
 
 What the release already has signed is left as it is, and the script names what the release does not have yet: run it
@@ -109,7 +110,7 @@ try {
     $setup = "$prefix-Setup.exe"
     $apk = "$prefix-Android.apk"
     $unsignedApk = "$prefix-Android-unsigned.apk"
-    $manifests = @("$prefix-Linux-x64.tar.gz.manifest", "$prefix-macOS.zip.manifest")
+    $manifests = @("$prefix-Setup.exe.manifest", "$prefix-Linux-x64.tar.gz.manifest", "$prefix-macOS.zip.manifest")
     $packages = @($setup, $apk, "$prefix-Linux-x64.tar.gz", "$prefix-macOS.zip")
     $assets = @(Invoke-Checked gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'assets', '--jq', '.assets[].name'))
     $upload = @()

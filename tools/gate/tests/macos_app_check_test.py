@@ -135,10 +135,17 @@ def clean(mods=False):
         "Contents/MacOS/Nebula": program(),
         "Contents/Frameworks/libsmg_game_plain.dylib": module(),
         "Contents/Resources/programs.metallib": b"not a Mach-O",
+        "Contents/Resources/LICENSE": "GNU GENERAL PUBLIC LICENSE",
+        "Contents/Resources/THIRD-PARTY-NOTICES.md": NOTICES,
     }
     if mods:
         files["Contents/Frameworks/libsmg_game.dylib"] = module()
     return files
+
+
+# As tools/package_notices.py writes it, with the two texts check_macos_app.py asks for.
+NOTICES = ("# Third-party notices\n\n## License texts\n\n### third_party/boringssl/LICENSE\n\n```text\nApache\n```\n\n"
+           "### third_party/fidelityfx-fsr1/LICENSE.txt\n\n```text\nMIT\n```\n")
 
 
 def run(path, *options):
@@ -227,6 +234,13 @@ del no_plain["Contents/Frameworks/libsmg_game_plain.dylib"]
 refused(no_plain, ["no Contents/Frameworks/libsmg_game_plain.dylib"], "no plain module", "--no-mods")
 refused(clean(True), ["libsmg_game.dylib"], "a rows module in an app with no mod support", "--no-mods")
 refused(clean(False), ["no Contents/Frameworks/libsmg_game.dylib"], "no rows module in an app with mods", "--mods")
+for gone in ("Contents/Resources/LICENSE", "Contents/Resources/THIRD-PARTY-NOTICES.md"):
+    without = clean()
+    del without[gone]
+    refused(without, ["no " + gone], "an app without " + gone, "--no-mods")
+short = clean()
+short["Contents/Resources/THIRD-PARTY-NOTICES.md"] = NOTICES.replace("### third_party/boringssl/LICENSE", "BoringSSL: see its file")
+refused(short, ["no text of third_party/boringssl/LICENSE"], "notices that only name BoringSSL's license", "--no-mods")
 with tempfile.TemporaryDirectory() as folder:
     target = pathlib.Path(folder) / "Nebula-macOS.zip"
     target.write_bytes(zipped(clean(), extra=("Nebula-macOS/Nebula.app/Contents/MacOS/._Nebula",)))

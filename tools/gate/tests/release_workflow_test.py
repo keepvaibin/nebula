@@ -10,6 +10,9 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
   the jobs that need it go on when it is skipped; a pre-release is created as a pre-release with its notes file.
 - cmake/nebula_options.cmake, configured by cmake alone: NEBULA_MODS=OFF (as a variable or in the environment, the variable
   first) defines NEBULA_NO_MODS for every program, the version's label is -beta.<n> or nothing.
+- Every package the game's update check asks for (runtime/src/update: Nebula-Setup.exe, the Linux tar.gz, the Mac zip) gets its
+  <package>.manifest in its job (the Windows job's "The update manifest" step is run by bash on a planted Setup), the job
+  uploads it, and installer/sign-release.ps1 signs it.
 Exit 0 when every case holds.
 """
 import os
@@ -177,6 +180,33 @@ with tempfile.TemporaryDirectory(prefix="release-workflow-") as folder:
         check(code == 0 and got and got[1] == "-beta.12", "so is the variable's: %s" % (got,))
         code, got, said = configure("-DNEBULA_VERSION_SUFFIX=-rc.1")
         check(code != 0 and "-beta.<n>" in said, "a label that is not -beta.<n> stops the configure: %s" % said[-200:])
+
+# The update manifests: the game on Windows takes a Setup only with Nebula-Setup.exe.manifest and its signature.
+with tempfile.TemporaryDirectory(prefix="release-manifest-") as folder:
+    dist = pathlib.Path(folder) / "dist"
+    dist.mkdir()
+    (dist / "Nebula-Setup.exe").write_bytes(b"MZ setup")
+    python = pathlib.Path(sys.executable).as_posix()
+    script = 'python() { "%s" "$@"; }\n' % python + step_script("The update manifest")
+    env = dict(os.environ, RUNNER_TEMP=pathlib.Path(folder).as_posix(), VERSION="2.0.0")
+    done = subprocess.run([bash(), "-c", script], cwd=TREE, env=env, capture_output=True, text=True)
+    manifest = dist / "Nebula-Setup.exe.manifest"
+    text = manifest.read_text(encoding="ascii") if manifest.is_file() else ""
+    check(done.returncode == 0 and "version=2.0.0\nasset=Nebula-Setup.exe\nsize=8\n" in text,
+          "the Windows job writes Nebula-Setup.exe.manifest: %d %r %s" % (done.returncode, text, done.stderr[-300:]))
+windows = job_text("windows-setup")
+check(re.search(r"gh release upload [^\n]*dist/\*Setup\.exe\.manifest", windows) is not None, "the Windows job uploads the Setup's manifest")
+check("dist/*Setup.exe.manifest" in windows.split("Keep it (dry run)")[-1].split("- name:")[0],
+      "a dry run keeps the Setup's manifest")
+for job, pattern in (("linux", "*.tar.gz"), ("macos", "macOS.zip")):
+    check("tools/release_manifest.py" in job_text(job), "the %s job writes its package's manifest" % job)
+signing = (TREE / "installer" / "sign-release.ps1").read_text(encoding="utf-8")
+listed = re.search(r"\$manifests = @\(([^)]*)\)", signing)
+names = re.findall(r'"\$prefix-([^"]+)\.manifest"', listed.group(1)) if listed else []
+check(sorted(names) == ["Linux-x64.tar.gz", "Setup.exe", "macOS.zip"], "sign-release.ps1 signs the three manifests: %s" % names)
+windows_asset = (TREE / "runtime" / "src" / "update" / "update_install_windows.cpp").read_text(encoding="utf-8")
+check('"Nebula-Setup.exe"' in windows_asset and '"Nebula-Beta-Setup.exe"' in windows_asset,
+      "the Windows update check asks for Nebula-Setup.exe (and the beta's)")
 
 if failures:
     print("release_workflow_test.py: FAILED:\n  " + "\n  ".join(failures))

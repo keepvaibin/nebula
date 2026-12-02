@@ -419,12 +419,24 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*Setup.exe; do
             python -X utf8 -I tools/check_mod_support_package.py "$package" $mode
           done
+      # The game's own update check (runtime/src/update) takes a Setup only with its signed manifest, as it takes the Linux
+      # and Mac packages: installer/sign-release.ps1 signs it.
+      - name: The update manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          for package in "$RUNNER_TEMP"/dist/*Setup.exe; do
+            python -X utf8 -I tools/release_manifest.py "$package" "$VERSION"
+          done
       - name: Keep it (dry run)
         if: needs.release.outputs.publish != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: windows-setup
-          path: ${{ runner.temp }}/dist/*Setup.exe
+          path: |
+            ${{ runner.temp }}/dist/*Setup.exe
+            ${{ runner.temp }}/dist/*Setup.exe.manifest
           if-no-files-found: error
       - name: Add it to the release
         if: needs.release.outputs.publish == 'true'
@@ -432,7 +444,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe "$RUNNER_TEMP"/dist/*Setup.exe.manifest --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
     name: Linux package
