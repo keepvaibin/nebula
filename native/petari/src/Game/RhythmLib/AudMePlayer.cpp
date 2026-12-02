@@ -34,7 +34,7 @@ void AudMe::requestStart(u32 trackBound, u32 stackBound, u32 place) {
 }
 
 void AudMe::start() {
-    mLink.start(mTrackBound, mStackBound, AudMeMgr::getInstance()->programData(), mPlace, sound());
+    mLink.start(mTrackBound, mStackBound, AudMeMgr::getInstance()->program(), mPlace, sound());
 }
 
 void AudMe::stop(s32 time) {
@@ -316,8 +316,8 @@ const MeEntry* AudMeMgr::getEntry(u32 meId) {
     return reinterpret_cast< const MeEntry* >(mMeSeq + 1) + meId;
 }
 
-const u8* AudMeMgr::programData() const {
-    return reinterpret_cast< const u8* >(reinterpret_cast< const MeEntry* >(mMeSeq + 1) + mMeSeq->mEntryCount);
+const MeProgramFile* AudMeMgr::program() const {
+    return mMeSeq;
 }
 
 bool AudMeMgr::isRequestedMe(u32 place) {

@@ -274,7 +274,7 @@ void RhythmSystem::apply(const SoundCommand& rCommand) {
     case SOUND_ME_START: {
         const MeStartCommand& rStart = rCommand.payload< MeStartCommand >();
         MeTrack* const root = player->mRoot;
-        root->setSeqData(rStart.mData, rStart.mStart);
+        root->setSeqData(rStart.mFile, rStart.mStart);
         root->setSound(rStart.mSound);
         // The registers start at 60 with the first phrase ever played.
         if (!mMeStarted) {

@@ -11,6 +11,7 @@
 
 class StreamPlayer;
 struct StreamRing;
+struct MeProgramFile;
 class SoundEngine;
 
 // One sound's sequence on the audio thread: its root track and the memory its tracks come from. The game thread makes it in memory
@@ -189,7 +190,7 @@ struct StreamMixCommand {
 };
 
 struct MeStartCommand {
-    const u8* mData;
+    const MeProgramFile* mFile;
     u32 mStart;
     SoundParams mSound;
 };

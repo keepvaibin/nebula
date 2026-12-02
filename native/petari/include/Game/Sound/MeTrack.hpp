@@ -10,19 +10,22 @@ class MeTrack;
 class MePlayer;
 
 // A cooked Me program file (crates/nebula-import/src/cook/sound.rs me_program): the phrases' authored bytecode with every
-// operand wider than a byte in host order, read in place, and per entry its start, the tracks it can have alive at once and the
-// call and loop entries a track holds at once.
+// operand wider than a byte in host order, read in place, each level operand (a volume, a pitch bend, an effect send, an ADSR's
+// sustain level) the index of its float in the levels; per entry its start, the tracks it can have alive at once and the call
+// and loop entries a track holds at once.
 struct MeProgramFile {
     static const u32 cMagic = 0x53454d4e;  // "NMES"
-    static const u32 cVersion = 3;
+    static const u32 cVersion = 4;
 
     u32 mMagic;
     u32 mVersion;
     u32 mEntryCount;
     u32 mDataBytes;
-    // Then: MeEntry entries[mEntryCount], u8 data[mDataBytes] (the program's addresses are offsets into it).
+    u32 mLevelCount;
+    // Then: MeEntry entries[mEntryCount], f32 levels[mLevelCount], u8 data[mDataBytes] (the program's addresses are offsets
+    // into it).
 };
-static_assert(sizeof(MeProgramFile) == 16, "NMES header");
+static_assert(sizeof(MeProgramFile) == 20, "NMES header");
 
 struct MeEntry {
     u32 mStart;
@@ -30,6 +33,14 @@ struct MeEntry {
     u32 mStackBound;  // call and loop entries a track holds at once
 };
 static_assert(sizeof(MeEntry) == 12, "NMES entry");
+
+inline const f32* meLevels(const MeProgramFile* pFile) {
+    return reinterpret_cast< const f32* >(reinterpret_cast< const MeEntry* >(pFile + 1) + pFile->mEntryCount);
+}
+
+inline const u8* meData(const MeProgramFile* pFile) {
+    return reinterpret_cast< const u8* >(meLevels(pFile) + pFile->mLevelCount);
+}
 
 // A Me track's mix values and its note. A Me track plays one note at a time: its start's slot 1,
 // the only slot it plays; its timer is never set, so no note ends by it.
@@ -70,7 +81,7 @@ class MeTrack {
 public:
     enum Status : s32 { STATUS_FREE, STATUS_READY, STATUS_RUN, STATUS_START };
     void construct(RhythmSystem* pSystem, MePlayer* pPlayer, MeArena* pArena, u32* pStack, u16* pLoopCounts, u32 stackRoom);
-    void setSeqData(const u8* pData, u32 start);
+    void setSeqData(const MeProgramFile* pFile, u32 start);
     void setStatus(s32 status);
     void stopSeq();
     void suspendSeq();
@@ -118,7 +129,7 @@ private:
     bool noteOn(u32 key, u32 velocity);
     void startNote();
     void overwriteOsc(SoundNote* pNote);
-    void setOscAdsr(s16 attack, s16 decay, s16 sustainTime, s16 sustainLevel, u16 release);
+    void setOscAdsr(s16 attack, s16 decay, s16 sustainTime, f32 sustainLevel, u16 release);
     void updateChannelParams();
     // numNotes is the phrase's count byte, so a list of cNoteListRoom always holds it.
     static const s32 cNoteListRoom = 0x100;
@@ -154,7 +165,9 @@ private:
     RhythmSystem* mSystem = nullptr;
     MeArena* mArena = nullptr;
 
+    const MeProgramFile* mFile = nullptr;
     const u8* mData = nullptr;
+    const f32* mLevels = nullptr;
     u32 mCursor = 0;
     u32 mStackDepth = 0;
     // Call and loop entries, in the track's record: room for the phrase's mStackBound.

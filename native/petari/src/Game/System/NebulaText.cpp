@@ -259,9 +259,13 @@ namespace {
         }
     }
 
+    // The fit test's column (checkLanguage), -1 for the played language.
+    s32 sCheckColumn = -1;
+
     const char16_t* find(const char* pId) {
         const s32 idLength = lengthOf(pId);
-        for (s32 i = sOverrideNum - 1; i >= 0; i--) {
+        const s32 column = sCheckColumn >= 0 ? sCheckColumn : sColumn;
+        for (s32 i = sCheckColumn >= 0 ? -1 : sOverrideNum - 1; i >= 0; i--) {
             if (same(sOverrides[i].mId, sOverrides[i].mIdLength, pId, idLength)) {
                 return &sText[sOverrides[i].mText];
             }
@@ -270,10 +274,10 @@ namespace {
         if (pRow == nullptr) {
             return nullptr;
         }
-        if (pRow->mText[sColumn] != nullptr) {
-            return pRow->mText[sColumn];
+        if (pRow->mText[column] != nullptr) {
+            return pRow->mText[column];
         }
-        const s32 sister = getSister(sColumn);
+        const s32 sister = getSister(column);
         if (sister >= 0 && pRow->mText[sister] != nullptr) {
             return pRow->mText[sister];
         }
@@ -620,3 +624,8 @@ namespace NebulaText {
         *pText = sTalkRuns->view();
     }
 };  // namespace NebulaText
+
+const char* NebulaText::checkLanguage(s32 column) {
+    sCheckColumn = column >= 0 && column < cNebulaTextLanguageNum ? column : -1;
+    return sCheckColumn >= 0 ? cNebulaTextLanguages[sCheckColumn] : nullptr;
+}

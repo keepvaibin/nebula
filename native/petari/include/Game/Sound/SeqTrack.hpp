@@ -211,7 +211,7 @@ private:
     void updateChannel(SoundNote* pNote, NebulaVoice* pVoice);
     void setChannelPauseFlag(bool pause);
     void setOscTable(u32 osc, const u8* pPoints);
-    void setOscAdsr(s16 attack, s16 decay, s16 sustain, s16 release, u16 directRelease);
+    void setOscAdsr(s16 attack, s16 decay, s16 sustainTime, f32 sustainLevel, u16 directRelease);
     bool connectChild(u32 index, SeqTrack* pChild);
     void freeTrack();
 

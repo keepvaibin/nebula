@@ -131,10 +131,18 @@ void test_find() {
     std::ofstream(root / "a" / "PrologueA.mp4") << "x";
     std::ofstream(root / "b" / "prologuea.MKV") << "x";
     std::ofstream(root / "b" / "EndingA.txt") << "x";
+    std::ofstream(root / "a" / "StaffRoll.mp4") << "x";
+    std::ofstream(root / "a" / "staffroll.NMOV") << "x";
     MoviePlayback movies;
     movies.configure({root / "a", root / "b"}, nullptr);
+    expect(movies.find("/MovieData/StaffRoll.thp").filename() == std::filesystem::path("staffroll.NMOV"),
+           "a cooked movie on every system, before a video of its name");
+#if defined(_WIN32)
     const std::filesystem::path found = movies.find("/MovieData/PrologueA.thp");
     expect(found.parent_path() == root / "b", "a later folder wins, names and extensions in any case");
+#else
+    expect(movies.find("/MovieData/PrologueA.thp").empty(), "a video file is Windows' only");
+#endif
     expect(movies.find("/MovieData/EndingA.thp").empty(), "other extensions are not videos");
     expect(movies.find("/MovieData/PrologueB.thp").empty(), "no file: none");
     // Without a stager no decoder starts.
@@ -195,7 +203,7 @@ std::vector<std::uint8_t> cooked_movie(std::uint32_t frames) {
 void test_index() {
     const std::vector<std::uint8_t> movie = cooked_movie(3);
     const CookedMovieIndex index = index_cooked_movie(movie.data(), movie.size());
-    expect(index.width == 16u && index.height == 16u && index.frames == 3u, "a cooked movie's frame table");
+    expect(index.width == 16u && index.height == 16u && index.frames == 3u && index.frame_rate == 30.0f, "a cooked movie's frame table");
     expect(index.frames == 3u && index.frame(0).at == 0x80u && index.frame(2).at - index.frame(1).at == index.frame(1).at - index.frame(0).at &&
                index.frame(0).video == index.frame(2).video,
            "each frame where its entry says");
@@ -252,7 +260,7 @@ void test_index() {
     std::condition_variable buffers_open;
     bool held = true;
     MoviePlayback playback;
-    playback.configure({}, [&](std::uint64_t size) {
+    const std::function<TextureBackend::UploadChunk(std::uint64_t)> playback_stager = [&](std::uint64_t size) {
         std::unique_lock<std::mutex> lock(buffers_mutex);
         buffers_open.wait(lock, [&] { return !held; });
         buffers.push_back(std::make_unique<std::vector<std::uint8_t>>(size));
@@ -260,7 +268,8 @@ void test_index() {
         chunk.cpu_base = buffers.back()->data();
         chunk.size = size;
         return chunk;
-    });
+    };
+    playback.configure({}, playback_stager);
     MovieFrameMark mark{};
     const char name[] = "/MovieData/Test.thp";
     std::memcpy(mark.name.data(), name, sizeof(name));
@@ -301,7 +310,32 @@ void test_index() {
     expect(stats.cooked_failed == 0u && stats.cooked_shown >= 6u && stats.cooked_late >= 1u, "no frame failed; the held-back take counted late");
     mark.frame = MovieFrameMark::kNone;
     expect(playback.frame(mark) == nullptr, "closed: no frame");
-    playback.shutdown();
+    // A cooked replacement beside the game (30 frames a second) in place of the disc's, at the game movie's time (60).
+    {
+        const std::filesystem::path root = galaxy::test_temp_path("nebula-movie-loose");
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root);
+        const std::vector<std::uint8_t> loose = cooked_movie(3);
+        std::ofstream(root / "Test.nmov", std::ios::binary).write(reinterpret_cast<const char*>(loose.data()), static_cast<std::streamsize>(loose.size()));
+        playback.configure({root}, playback_stager);
+        mark.frame_rate = 60.0f;
+        bool timed = true;
+        for (const std::int32_t game : {0, 2, 3, 4, 7}) {
+            mark.frame = game;
+            const MovieFrame* shown = nullptr;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline) {
+                shown = playback.frame(mark);
+                if (shown != nullptr && shown->frame == (game / 2) % 3) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            timed &= shown != nullptr && shown->frame == (game / 2) % 3;
+        }
+        expect(timed, "a .nmov beside the game: its frames at the game movie's time");
+        expect(playback.stats().opened == 1u, "the .nmov counted as a replacement opened");
+        playback.shutdown();
+        std::filesystem::remove_all(root);
+    }
 #endif
 }
 
@@ -310,9 +344,7 @@ void test_index() {
 int main() {
     test_colours();
     test_nv12();
-#if defined(_WIN32)
     test_find();
-#endif
     test_index();
     if (failures == 0) std::cout << "movie playback tests passed\n";
     return failures == 0 ? 0 : 1;

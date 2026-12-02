@@ -285,3 +285,21 @@ fn the_sequence_header_reads_as_written() {
     let s = sequence_header(&sequence_payload(8, 8, false, None, true)).unwrap();
     assert_eq!((s.matrix, s.full_range), (2, true));
 }
+
+
+/// `nebula-import movie`'s cook: a loose video (and sound) as the same NMOV a mod's movie makes; another codec refused.
+#[test]
+fn a_loose_movie_cooks_to_the_same_nmov() {
+    let s = seq(64, 48);
+    let source = vec![tu(Some(&s), true, 1), tu(None, false, 2)];
+    let bytes = ivf(64, 48, 24, &source);
+    let (made, _) = cook_with(r#"{"file":"m.ivf"}"#, &[("m.ivf", bytes.clone())]).unwrap();
+    let (nmov, facts) = cook_file("m.ivf", bytes, None).unwrap();
+    assert_eq!(nmov, made[0].1);
+    assert_eq!((facts.frames, f32::from_bits(word(&nmov, 8))), (2, 24.0));
+    let sound: Vec<i16> = vec![0; 800];
+    let (nmov, facts) = cook_file("m.ivf", ivf(64, 48, 24, &source), Some(("m.wav", mono_wav(16000, &sound)))).unwrap();
+    assert_eq!(word(&nmov, crate::cook::thp::AUDIO_RATE_AT), 32_000);
+    assert!((facts.audio_seconds - 0.05).abs() < 0.001, "{facts:?}");
+    assert!(cook_file("m.mp4", b"\0\0\0\x18ftypisom".to_vec(), None).is_err());
+}

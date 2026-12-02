@@ -20,6 +20,15 @@ namespace NebulaSettingsMenu {
     s32 translateHost(char16_t* pDst, s32 capacity, const char* pText);
 };  // namespace NebulaSettingsMenu
 
+namespace MR {
+    // The settings fit test (tests/engine/settings-fit, P-162): with the menu open, each of its pages in each language of
+    // Nebula's text table laid out in the menu's narrowest window (cMinWindowWidth in its units: a smaller screen or a
+    // larger text size scales the whole menu). One log line a page and language with the lines cut short with an
+    // ellipsis and those still wider than their room, then the whole; the menu is left as it was. Returns the lines over
+    // their room (0 when every one fits), or 0xffffffff when the menu is not open.
+    u32 checkSettingsFit();
+}  // namespace MR
+
 // The benchmark's run panel at the screen's top left while a run measures (NebulaHostServices::benchmark_state): the
 // stage, the frame rate, the step, the run's progress and how to stop it.
 namespace NebulaBenchmarkPanel {

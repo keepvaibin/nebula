@@ -239,9 +239,10 @@ fn a_me_bound_counts_children_once_each() {
     assert_eq!(&file[..4], b"NMES");
     let word = |i: usize| u32::from_le_bytes(file[4 * i..4 * i + 4].try_into().unwrap());
     assert_eq!(word(2), 1);
-    assert_eq!(word(4), 8); // start
-    assert_eq!(word(5), 4); // itself, child 0 (A and its child), child 1
-    assert_eq!(word(6), 0); // stack: no call or loop
+    assert_eq!(word(4), 0); // no level
+    assert_eq!(word(5), 8); // start
+    assert_eq!(word(6), 4); // itself, child 0 (A and its child), child 1
+    assert_eq!(word(7), 0); // stack: no call or loop
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn a_me_stack_bound_counts_calls_loops_and_children() {
     ];
     let file = me_program(&bytes).unwrap();
     let word = |i: usize| u32::from_le_bytes(file[4 * i..4 * i + 4].try_into().unwrap());
-    assert_eq!(word(6), 2); // the entry's loop and call; D's one call
+    assert_eq!(word(7), 2); // the entry's loop and call; D's one call
     // A call to itself nests without end.
     let bytes = [0, 0, 0, 1, 0, 0, 0, 8, 0x31, 0x00, 0x00, 0x08, 0x24];
     assert!(me_program(&bytes).is_err());
@@ -369,24 +370,59 @@ fn host(data: &[u8], at: usize, width: usize) -> u32 {
     data[at..at + width].iter().rev().fold(0, |v, b| v << 8 | u32::from(*b))
 }
 
+/// A cooked envelope point (SeqPoint) against its authored 6 bytes as the game read them before: the same mode and time,
+/// and the level the game made of the Q15 value (over 32768 where the oscillator reached it), or a loop's point index.
+fn same_point(cooked: &[u8], authored: &[u8]) {
+    let mode = be(authored, 0, 2).unwrap();
+    assert_eq!(host(cooked, 0, 2), mode);
+    assert_eq!(host(cooked, 2, 2), be(authored, 2, 2).unwrap());
+    let value = be(authored, 4, 2).unwrap() as u16 as i16;
+    let level = f32::from_bits(host(cooked, 4, 4));
+    if mode as u16 as i16 == 0xd {
+        assert_eq!(level, f32::from(value));
+    } else {
+        assert_eq!(level.to_bits(), (f32::from(value) / 32768.0).to_bits());
+    }
+}
+
 /// Every value a program's table operations read, in the cooked file against the authored bytes as the game read them
 /// before (big-endian): each envelope point, each branch table's targets and each register table's values.
-fn same_table_values(authored: &[u8], groups: &[Vec<usize>]) -> [usize; 3] {
+fn same_table_values(authored: &[u8], groups: &[Vec<usize>]) -> [usize; 4] {
     let roots: Vec<usize> = groups.iter().flatten().copied().collect();
     let before = decode_program(authored, &roots).unwrap();
     let file = program_file(authored, groups).unwrap();
     let (ops, data) = cooked_ops(&file);
     assert_eq!(&data[..authored.len()], authored);
-    let mut seen = [0; 3];
+    let mut seen = [0; 4];
     for (i, op) in before.ops.iter().enumerate() {
+        // A level against the float the game made of the authored operand when the operation ran.
+        let level = |k: usize, value: f32| {
+            assert_eq!(ops[i][k], value.to_bits(), "{:?} at {:#x}", op.code, op.at);
+        };
+        match op.code {
+            Code::ParamRaw if op.registers & 2 != 0 => assert_eq!(ops[i][1], op.args[1]),
+            Code::ParamRaw => level(1, f32::from(op.args[1] as u16 as i16) / 32767.0),
+            Code::ParamByte => {
+                let a = op.args[1];
+                let mut value = (a << 8) as i16;
+                if a & 0x80 == 0 {
+                    value |= (a << 1) as i16;
+                }
+                level(1, f32::from(value) / 32767.0);
+            }
+            Code::EnvScale => level(1, op.args[1] as f32 / 16383.0),
+            Code::SimpleAdsr => level(3, f32::from(op.args[3] as u16 as i16) / 32768.0),
+            _ => {}
+        }
+        if matches!(op.code, Code::ParamRaw | Code::ParamByte | Code::EnvScale | Code::SimpleAdsr) {
+            seen[3] += 1;
+        }
         match op.code {
             Code::EnvSet => {
                 let (from, to) = (op.args[1] as usize, ops[i][1] as usize);
-                assert_eq!(to % 2, 0);
+                assert_eq!(to % 4, 0);
                 for p in 0..envelope_points(authored, op).unwrap() as usize {
-                    for k in 0..3 {
-                        assert_eq!(host(data, to + 6 * p + 2 * k, 2), be(authored, from + 6 * p + 2 * k, 2).unwrap(), "{:#x}", op.at);
-                    }
+                    same_point(&data[to + 8 * p..], &authored[from + 6 * p..]);
                 }
                 seen[0] += 1;
             }
@@ -440,7 +476,7 @@ fn a_programs_tables_are_cooked_in_host_order() {
         0x00, 0x0F, 0x01, 0x02, 0x03, 0x04,
         0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC,                   // 0x30
     ];
-    assert_eq!(same_table_values(&b, &[vec![0]]), [1, 1, 3]);
+    assert_eq!(same_table_values(&b, &[vec![0]]), [1, 1, 3, 0]);
     let file = program_file(&b, &[vec![0]]).unwrap();
     let (ops, data) = cooked_ops(&file);
     assert_eq!(ops[1][4], 3); // three 16-bit values to the data's end
@@ -483,10 +519,11 @@ fn an_interrupt_turned_on_is_refused() {
 /// the cooked file (little-endian) against the authored bytes as it read them before (big-endian); how many there were.
 fn same_me_values(bytes: &[u8]) -> usize {
     let file = me_program(bytes).unwrap();
-    let entries = word(&file, 2) as usize;
-    let data = &file[16 + 12 * entries..];
+    let (entries, levels) = (word(&file, 2) as usize, word(&file, 4) as usize);
+    let level_at = 20 + 12 * entries;
+    let data = &file[level_at + 4 * levels..];
     assert_eq!(data.len(), bytes.len());
-    let mut work: Vec<usize> = (0..entries).map(|i| word(&file, 4 + 3 * i) as usize).collect();
+    let mut work: Vec<usize> = (0..entries).map(|i| word(&file, 5 + 3 * i) as usize).collect();
     let mut seen = HashSet::new();
     let mut checked = 0;
     let mut wide_bytes = HashSet::new();
@@ -496,8 +533,22 @@ fn same_me_values(bytes: &[u8]) -> usize {
         }
         let op = me_op(bytes, at).unwrap();
         assert_eq!(data[at], bytes[at]);
+        // A level operand names its float: the one the game made of the authored 16 bits when the operation ran.
+        let level = match op.code {
+            0x5A | 0x5D => Some((1, f32::from(be(bytes, at + 1, 2).unwrap() as u16) / 32767.0)),
+            0x5B => Some((1, f32::from(be(bytes, at + 1, 2).unwrap() as u16 as i16) / 32767.0)),
+            0x04 => Some((7, f32::from(be(bytes, at + 7, 2).unwrap() as u16 as i16) / 32768.0)),
+            _ => None,
+        };
         for &(offset, width) in me_wide(op.code) {
-            assert_eq!(host(data, at + offset, width), be(bytes, at + offset, width).unwrap(), "{:#x} at {at:#x}", op.code);
+            match level {
+                Some((o, value)) if o == offset => {
+                    let index = host(data, at + offset, 2) as usize;
+                    assert!(index < levels, "{:#x} at {at:#x}", op.code);
+                    assert_eq!(host(&file, level_at + 4 * index, 4), value.to_bits(), "{:#x} at {at:#x}", op.code);
+                }
+                _ => assert_eq!(host(data, at + offset, width), be(bytes, at + offset, width).unwrap(), "{:#x} at {at:#x}", op.code),
+            }
             wide_bytes.extend(at + offset..at + offset + width);
             checked += 1;
         }
@@ -535,6 +586,89 @@ fn a_me_programs_operands_are_in_host_order() {
         0x01, 0x00, 0x3C,                                                 // 0x39: one note
     ];
     assert_eq!(same_me_values(&bytes), 5 + 3 + 2 + 1 + 1 + 1 + 1 + 1);
+    // The ADSR's sustain level, the volume, the pitch bend and the effect send: four levels, each once.
+    let file = me_program(&bytes).unwrap();
+    assert_eq!(word(&file, 4), 4);
+    let twice = [&bytes[..0x21], &[0x5A, 0x12, 0x34, 0x5A, 0x12, 0x34, 0x5D, 0x00, 0x7F], &bytes[0x2A..]].concat();
+    assert_eq!(word(&me_program(&twice).unwrap(), 4), 3);
+}
+
+#[test]
+fn a_programs_levels_are_floats() {
+    #[rustfmt::skip]
+    let b = [
+        0xB9, 0x05, 0x12, 0x34,                                     // 0x00: parameter 5 to 0x1234
+        0x91, 0x40, 0xB9, 0x05, 0x02,                               // 0x04: parameter 5 from register 2
+        0xB8, 0x06, 0x80,                                           // 0x09: a byte level, top bit set
+        0xB8, 0x06, 0x7F,                                           // 0x0C: a byte level, its bits again below
+        0xE7, 0x00, 0x40, 0x00,                                     // 0x0F: envelope 0 scaled by 0x4000
+        0xE9, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x80, 0x00, 0x00, 0x05, // 0x13: ADSR, sustain level -32768
+        0xFF,
+    ];
+    assert_eq!(same_table_values(&b, &[vec![0]]), [0, 0, 0, 6]);
+    let file = program_file(&b, &[vec![0]]).unwrap();
+    let (ops, _) = cooked_ops(&file);
+    assert_eq!(f32::from_bits(ops[0][1]), 4660.0 / 32767.0);
+    assert_eq!(ops[1][1], 2); // the register's number: its value is scaled when read
+    assert_eq!(f32::from_bits(ops[2][1]), -32768.0 / 32767.0);
+    assert_eq!(f32::from_bits(ops[3][1]), 32766.0 / 32767.0);
+    assert_eq!(f32::from_bits(ops[4][1]), 16384.0 / 16383.0);
+    assert_eq!(f32::from_bits(ops[5][3]), -1.0);
+    // A byte level, an envelope's scale and an ADSR's sustain level read from a register are refused.
+    assert!(sequence(&[0x91, 0x40, 0xB8, 0x06, 0x02, 0xFF]).is_err());
+    assert!(sequence(&[0x91, 0x40, 0xE7, 0x00, 0x02, 0xFF]).is_err());
+    assert!(sequence(&[0x94, 0x10, 0xE9, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x05, 0x00, 0x05, 0xFF]).is_err());
+}
+
+#[test]
+fn a_banks_envelopes_are_points_with_float_levels() {
+    let mut b = Vec::new();
+    b.extend_from_slice(b"IBNK");
+    b.extend_from_slice(&[0; 4]); // the size, below
+    b.extend_from_slice(&7u32.to_be_bytes());
+    b.extend_from_slice(&1u32.to_be_bytes());
+    b.resize(0x20, 0);
+    let chunk = |b: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        b.extend_from_slice(kind);
+        b.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        b.extend_from_slice(data);
+        b.resize(b.len().div_ceil(4) * 4, 0);
+    };
+    #[rustfmt::skip]
+    let points = [
+        0x00, 0x00, 0x00, 0x10, 0x7F, 0xFF, // 0x00: to 0x7FFF
+        0x00, 0x01, 0x00, 0x20, 0x40, 0x00, // 0x06: to 0x4000
+        0x00, 0x0D, 0x00, 0x00, 0x00, 0x01, // 0x0C: back to point 1
+        0x00, 0x00, 0x00, 0x05, 0xF0, 0x00, // 0x12: to -0x1000
+        0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, // 0x18: the end
+    ];
+    chunk(&mut b, b"ENVT", &points);
+    let mut oscs = 2u32.to_be_bytes().to_vec();
+    for (table, release) in [(0u32, 0x12u32), (0x12, 0x12)] {
+        let mut record = [0u8; 0x1C];
+        record[0xC..0x10].copy_from_slice(&table.to_be_bytes());
+        record[0x10..0x14].copy_from_slice(&release.to_be_bytes());
+        oscs.extend_from_slice(&record);
+    }
+    chunk(&mut b, b"OSCT", &oscs);
+    chunk(&mut b, b"LIST", &[0; 4]);
+    let size = b.len() as u32;
+    b[4..8].copy_from_slice(&size.to_be_bytes());
+    let file = bank_file(&b, 0, 3).unwrap();
+    // Two oscillators of 24 bytes after the header, then five points of 8 bytes: each envelope once.
+    assert_eq!(word(&file, 10), 40);
+    let osc = |i: usize, k: usize| word(&file, 12 + 6 * i + k);
+    assert_eq!([osc(0, 2), osc(0, 3), osc(1, 2), osc(1, 3)], [0, 24, 24, 24]);
+    let cooked = &file[96..];
+    for (p, from) in [0, 6, 12, 18, 24].into_iter().enumerate() {
+        same_point(&cooked[8 * p..], &points[from..]);
+    }
+    assert_eq!(f32::from_bits(host(cooked, 4, 4)), 32767.0 / 32768.0);
+    assert_eq!(f32::from_bits(host(cooked, 20, 4)), 1.0); // the loop's point index
+    // An envelope with no end in the bank's points is refused.
+    let mut open = b.clone();
+    open[0x20 + 8 + 0x19] = 0x01;
+    assert!(bank_file(&open, 0, 3).is_err());
 }
 
 /// What the game's look ahead from a note to its note off did: nothing it keeps, or the track moved (to the operation at
@@ -776,7 +910,7 @@ fn the_discs_sound_values_are_the_authored_ones() {
         if archive::is_compressed(&bytes) { archive::expand(&bytes).unwrap() } else { bytes }
     };
     let files = std::env::var("NEBULA_DISC_FILES").expect("NEBULA_DISC_FILES");
-    let mut tables = [0usize; 3];
+    let mut tables = [0usize; 4];
     let (mut notes, mut moved, mut programs) = (0, 0, 0);
     let mut check = |authored: &[u8], groups: &[Vec<usize>]| {
         for (t, n) in tables.iter_mut().zip(same_table_values(authored, groups)) {
@@ -808,10 +942,10 @@ fn the_discs_sound_values_are_the_authored_ones() {
         }
     }
     println!(
-        "{programs} programs: {} envelope, {} branch table and {} register table operations; {notes} notes looked ahead from, {moved} moving the track; {me} Me operands",
-        tables[0], tables[1], tables[2]
+        "{programs} programs: {} envelope, {} branch table, {} register table and {} level operations; {notes} notes looked ahead from, {moved} moving the track; {me} Me operands",
+        tables[0], tables[1], tables[2], tables[3]
     );
-    assert!(programs > 100 && notes > 1000 && me > 100);
+    assert!(programs > 100 && notes > 1000 && me > 100 && tables[3] > 1000);
 }
 
 /// Each disc format code's playable flag and category: the game's old rule (the low three bits; below 4 plays; 3 music).

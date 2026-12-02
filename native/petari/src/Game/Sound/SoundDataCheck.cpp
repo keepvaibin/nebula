@@ -47,8 +47,8 @@ namespace {
 }  // namespace
 
 const char* SoundDataCheck::envelope(const u8* pPoints, u64 bytes, u64 offset, u32 room) {
-    if (offset % 2 != 0) {
-        return "an envelope off its 2-byte boundary";
+    if (offset % 4 != 0) {
+        return "an envelope off its 4-byte boundary";
     }
     for (u32 i = 0;; i++) {
         if (i == room) {
@@ -68,7 +68,8 @@ const char* SoundDataCheck::envelope(const u8* pPoints, u64 bytes, u64 offset, u
         if (i == 0) {
             return "an envelope that ends at its first point";
         }
-        if (point.mMode == 0xd && (point.mValue < 0 || static_cast< u32 >(point.mValue) >= i)) {
+        if (point.mMode == 0xd && !(point.mValue >= 0.0f && point.mValue < static_cast< f32 >(i) &&
+                                    point.mValue == static_cast< f32 >(static_cast< u32 >(point.mValue)))) {
             return "an envelope that loops to no point before its end";
         }
         return nullptr;
@@ -353,7 +354,8 @@ const char* SoundDataCheck::meProgram(const MeProgramFile* pFile, u64 bytes) {
     if (bytes < sizeof(MeProgramFile) || pFile->mMagic != MeProgramFile::cMagic || pFile->mVersion != MeProgramFile::cVersion) {
         return "a Me program not cooked by this version of the importer";
     }
-    if (u64(pFile->mEntryCount) * sizeof(MeEntry) + pFile->mDataBytes > bytes - sizeof(MeProgramFile)) {
+    if (u64(pFile->mEntryCount) * sizeof(MeEntry) + u64(pFile->mLevelCount) * sizeof(f32) + pFile->mDataBytes >
+        bytes - sizeof(MeProgramFile)) {
         return "a Me program shorter than its tables";
     }
     const MeEntry* entries = reinterpret_cast< const MeEntry* >(pFile + 1);

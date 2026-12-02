@@ -134,7 +134,7 @@ public:
     bool isRequestedMe(u32);
     void setOuterPlayingParam(s32, AudMe*);
     // The program bytes every phrase reads.
-    const u8* programData() const;
+    const MeProgramFile* program() const;
 
     u8 getPriority(int index) {
         return mParams.mParams[index].mPriority;

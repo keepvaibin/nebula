@@ -202,7 +202,7 @@ void Oscillator::initStart(const OscData* pData) {
         mValue = 1.0f;
         return;
     }
-    mTo = mData->mTable[0].mValue / 32768.0f;
+    mTo = mData->mTable[0].mValue;
     mCurve = mData->mTable[0].mMode;
     mState = RUN;
 }
@@ -233,7 +233,7 @@ void Oscillator::release() {
     if (mData->mTable != mData->mRelease) {
         mTime = 0.0f;
         mFrom = mValue;
-        mTo = mData->mRelease[0].mValue / 32768.0f;
+        mTo = mData->mRelease[0].mValue;
         mPoint = 0;
         mCurve = mData->mRelease[0].mMode;
     }
@@ -274,11 +274,11 @@ void Oscillator::update() {
             mState = HOLD;
             return;
         case 0xd:
-            mPoint = rNext.mValue;
+            mPoint = static_cast< u32 >(rNext.mValue);
             break;
         default:
             mCurve = rNext.mMode;
-            mTo = rNext.mValue / 32768.0f;
+            mTo = rNext.mValue;
             break;
         }
     }

@@ -73,7 +73,7 @@ namespace {
         }
     };
 
-    void point(Bytes& rOut, s16 mode, s16 time, s16 value) {
+    void point(Bytes& rOut, s16 mode, s16 time, f32 value) {
         const SeqPoint p = {mode, time, value};
         rOut.put(&p, sizeof(p));
     }
@@ -93,9 +93,9 @@ namespace {
     // ---- NSEQ: a program of every operation that indexes something, then its data (an envelope, a FIR set, a table).
     const u32 cOps = 12;
     const u32 cEnvelope = 0;   // 2 points
-    const u32 cFir = 12;       // 8 floats
-    const u32 cTable = 44;     // 1 operation index
-    const u32 cDataBytes = 48;
+    const u32 cFir = 16;       // 8 floats
+    const u32 cTable = 48;     // 1 operation index
+    const u32 cDataBytes = 52;
 
     Bytes program(const SeqOp* pOps = nullptr) {
         SeqOp ops[cOps] = {
@@ -108,7 +108,7 @@ namespace {
             op(SEQ_ENV_SET, 0, cEnvelope),
             op(SEQ_FIR_SET, cFir),
             op(SEQ_REG_TABLE, 0xd, 0, cTable, 0, 1, 8),
-            op(SEQ_REG_TABLE, 0xc, 0, 40, 0, 0, 8),
+            op(SEQ_REG_TABLE, 0xc, 0, 44, 0, 0, 8),
             op(SEQ_JUMP_TABLE, 0, cTable, 1, 0, 0, 1),
             op(SEQ_FINISH),
         };
@@ -131,8 +131,8 @@ namespace {
         out.u32_(1);
         out.u32_(0);  // entries
         out.put(ops, sizeof(ops));
-        point(out, 0, 10, 0x7fff);
-        point(out, 0xf, 0, 0);
+        point(out, 0, 10, 1.0f);
+        point(out, 0xf, 0, 0.0f);
         for (u32 i = 0; i < 8; i++) {
             const f32 tap = 0.125f;
             out.put(&tap, 4);
@@ -224,20 +224,25 @@ namespace {
 
     void envelopes() {
         Bytes points;
-        point(points, 1, 4, 100);
-        point(points, 0, 4, 200);
-        point(points, 0xd, 0, 1);  // loops to the second point
+        point(points, 1, 4, 0.25f);
+        point(points, 0, 4, 0.5f);
+        point(points, 0xd, 0, 1.0f);  // loops to the second point
         whole(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope that loops back");
-        refused(SoundDataCheck::envelope(points.data(), points.mSize, 6, ~0u), "an envelope that loops to its own end");
+        refused(SoundDataCheck::envelope(points.data(), points.mSize, 8, ~0u), "an envelope that loops to its own end");
         refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, 2), "an envelope past its room");
         refused(SoundDataCheck::envelope(points.data(), points.mSize - 1, 0, ~0u), "an envelope past its points");
-        refused(SoundDataCheck::envelope(points.data(), points.mSize, 12, ~0u), "an envelope that ends at its first point");
-        points.at< SeqPoint >(12)->mValue = 2;
+        refused(SoundDataCheck::envelope(points.data(), points.mSize, 2, ~0u), "an envelope off its 4-byte boundary");
+        refused(SoundDataCheck::envelope(points.data(), points.mSize, 16, ~0u), "an envelope that ends at its first point");
+        points.at< SeqPoint >(16)->mValue = 2.0f;
         refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope that loops to its end");
-        points.at< SeqPoint >(12)->mValue = 1;
-        points.at< SeqPoint >(6)->mMode = 4;
+        points.at< SeqPoint >(16)->mValue = 0.5f;
+        refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope that loops between points");
+        points.at< SeqPoint >(16)->mValue = -1.0f;
+        refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope that loops to point -1");
+        points.at< SeqPoint >(16)->mValue = 1.0f;
+        points.at< SeqPoint >(8)->mMode = 4;
         refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope point of curve 4");
-        points.at< SeqPoint >(6)->mMode = -1;
+        points.at< SeqPoint >(8)->mMode = -1;
         refused(SoundDataCheck::envelope(points.data(), points.mSize, 0, ~0u), "an envelope point of curve -1");
     }
 
@@ -251,7 +256,7 @@ namespace {
         header.mKeyCount = 1;
         header.mVeloCount = 1;
         header.mOscCount = 1;
-        header.mPointBytes = 12;
+        header.mPointBytes = 16;
         out.put(&header, sizeof(header));
         const BankProgram program = {BankProgram::INSTRUMENT, 1.0f, 1.0f, {0, -1}, 0, 0, 0, 1};
         out.put(&program, sizeof(program));
@@ -261,8 +266,8 @@ namespace {
         out.put(&velo, sizeof(velo));
         const BankOsc osc = {0, 1.0f, 0, -1, 1.0f, 0.0f};
         out.put(&osc, sizeof(osc));
-        point(out, 0, 10, 0x7fff);
-        point(out, 0xe, 0, 0);
+        point(out, 0, 10, 1.0f);
+        point(out, 0xe, 0, 0.0f);
         return out;
     }
 
@@ -294,7 +299,7 @@ namespace {
         }
         {
             Bytes file = bank();
-            file.at< BankOsc >(oscAt)->mRelease = 10;
+            file.at< BankOsc >(oscAt)->mRelease = 16;
             refused(SoundDataCheck::bank(file.at< BankFile >(0), file.mSize), "an oscillator's envelope past the points");
         }
         {
@@ -462,10 +467,12 @@ namespace {
     // ---- NMES: two phrases.
     void mePrograms() {
         Bytes file;
-        const MeProgramFile header = {MeProgramFile::cMagic, MeProgramFile::cVersion, 2, 8};
+        const MeProgramFile header = {MeProgramFile::cMagic, MeProgramFile::cVersion, 2, 8, 1};
         file.put(&header, sizeof(header));
         const MeEntry entries[2] = {{0, 1, 1}, {7, 1, 1}};
         file.put(entries, sizeof(entries));
+        const f32 level = 0.5f;
+        file.put(&level, sizeof(level));
         file.u32_(0);
         file.u32_(0);
         whole(SoundDataCheck::meProgram(file.at< MeProgramFile >(0), file.mSize), "a whole Me program");
@@ -628,7 +635,7 @@ namespace {
                    !EffectManager::hasCategoryOf(300, addedCategories),
                "300 effect groups in the data make 300 categories (P-224)");
 
-        const MeProgramFile me = {MeProgramFile::cMagic, MeProgramFile::cVersion, 3, 0};
+        const MeProgramFile me = {MeProgramFile::cMagic, MeProgramFile::cVersion, 3, 0, 0};
         expect(AudMeMgr::knows(&me, 2, 1), "Me phrase 1 is known");
         expect(!AudMeMgr::knows(&me, 2, 2), "a Me phrase past the parameter table is refused");
         expect(!AudMeMgr::knows(&me, 5, 3), "a Me phrase past the program is refused");

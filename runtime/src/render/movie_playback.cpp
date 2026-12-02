@@ -14,7 +14,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <system_error>
 #include <thread>
 
@@ -771,6 +773,7 @@ CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size
     index.height = height;
     index.codec = static_cast<CookedMovieCodec>(codec);
     index.bt709_limited = codec == 1u && colour == 1u;
+    std::memcpy(&index.frame_rate, data + 8, sizeof(index.frame_rate));
     index.data = data;
     index.table_at = table_at;
     index.frames = frames;
@@ -1184,6 +1187,8 @@ void MoviePlayback::close() noexcept {
     decoder_.reset();
     cooked_.reset();
     cooked_data_ = nullptr;
+    loose_ = {};
+    loose_rate_ = 0.0f;
     shown_ = {};
     cooked_shown_ = {};
     current_name_.clear();
@@ -1191,7 +1196,6 @@ void MoviePlayback::close() noexcept {
 }
 
 std::filesystem::path MoviePlayback::find(const char* disc_path) const {
-#if defined(_WIN32)
     if (disc_path == nullptr) return {};
     const std::string path(disc_path);
     const std::size_t slash = path.find_last_of('/');
@@ -1200,19 +1204,21 @@ std::filesystem::path MoviePlayback::find(const char* disc_path) const {
     if (stem.empty()) return {};
     for (auto folder = folders_.rbegin(); folder != folders_.rend(); ++folder) {
         std::error_code error;
+        std::filesystem::path video;
         for (std::filesystem::directory_iterator it(*folder, error), end; !error && it != end; it.increment(error)) {
             if (!it->is_regular_file(error)) continue;
             const std::string name = ascii_lower(galaxy::path_text(it->path().stem()));
             const std::string extension = ascii_lower(galaxy::path_text(it->path().extension()));
             if (name != stem) continue;
+            if (extension == ".nmov") return it->path();
+#if defined(_WIN32)
             for (const char* known : kExtensions) {
-                if (extension == known) return it->path();
+                if (extension == known && video.empty()) video = it->path();
             }
-        }
-    }
-#else
-    (void)disc_path;
 #endif
+        }
+        if (!video.empty()) return video;
+    }
     return {};
 }
 
@@ -1227,13 +1233,29 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
         current_name_ = name;
         const std::filesystem::path file = find(name.c_str());
         current_missing_ = file.empty() || !stager_;
-        if (!current_missing_) {
+        if (!current_missing_ && ascii_lower(galaxy::path_text(file.extension())) == ".nmov") {
+            // A cooked replacement: the cooked decoder, on every system, in the disc movie's place.
+            current_missing_ = true;
+            std::ifstream in(file, std::ios::binary);
+            loose_.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            CookedMovieIndex index = index_cooked_movie(loose_.data(), loose_.size());
+            if (index.empty()) {
+                std::cerr << "[movie] " << name << " -> " << galaxy::path_text(file) << ": not a movie this build plays\n";
+                loose_ = {};
+            } else {
+                loose_rate_ = index.frame_rate;
+                cooked_data_ = loose_.data();
+                cooked_ = std::make_unique<CookedDecoder>(name, std::move(index), loose_.data(), stager_);
+                ++opened_;
+                std::cerr << "[movie] " << name << " -> " << galaxy::path_text(file) << "\n";
+            }
+        } else if (!current_missing_) {
             decoder_ = std::make_unique<Decoder>(file, mark.frame_rate, stager_);
             ++opened_;
             std::cerr << "[movie] " << name << " -> " << galaxy::path_text(file) << "\n";
         }
     }
-    if (mark.data != nullptr && mark.data != cooked_data_ && stager_) {
+    if (mark.data != nullptr && mark.data != cooked_data_ && stager_ && loose_.empty()) {
         if (cooked_) cooked_->add_stats(retired_);
         cooked_.reset();
         cooked_shown_ = {};
@@ -1270,7 +1292,11 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
     if (cooked_ == nullptr) {
         return nullptr;
     }
-    const std::int32_t frame = cooked_->wrap(mark.frame);
+    // A replacement's frame at the game movie's time.
+    const std::int32_t at = !loose_.empty() && mark.frame_rate > 0.0f && loose_rate_ > 0.0f
+                                ? static_cast<std::int32_t>(std::floor(static_cast<double>(mark.frame) * loose_rate_ / mark.frame_rate + 1e-6))
+                                : mark.frame;
+    const std::int32_t frame = cooked_->wrap(at);
     if (!cooked_shown_.staging || cooked_shown_.frame != frame) {
         MovieFrame next{};
         if (cooked_->take(frame, next)) {

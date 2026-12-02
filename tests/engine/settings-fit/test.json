@@ -1,0 +1,38 @@
+{
+  "harness": 1,
+  "name": "settings-fit",
+  "about": "Every page of the settings menu in each of the 14 languages of Nebula's text table, laid out in the menu's narrowest window (MR::checkSettingsFit, P-162): every line fits its room narrowed to at most 0.6 of its width, the longest cut short with an ellipsis; none is wider than its room.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "settings": "display"
+    },
+    {
+      "at": 120,
+      "call": "MR::checkSettingsFit",
+      "signature": "u32()",
+      "args": [],
+      "fact": "settings.over"
+    },
+    {
+      "at": 150,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "settings.over",
+      "is": 0
+    },
+    {
+      "log": "settings fit: 7 pages in 14 languages,",
+      "times": 1
+    }
+  ]
+}

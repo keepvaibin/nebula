@@ -6,7 +6,14 @@
 #include <nebula_geometry.hpp>
 
 namespace {
-    const SeqPoint cDefaultAdsr[4] = {{0, 0, 0x7fff}, {0, 0, 0x7fff}, {0, 0, 0}, {0xe, 0, 0}};
+    const SeqPoint cDefaultAdsr[4] = {{0, 0, 32767.0f / 32768.0f}, {0, 0, 32767.0f / 32768.0f}, {0, 0, 0.0f}, {0xe, 0, 0.0f}};
+
+    // A level operand: the cook writes it as a float's bits.
+    f32 level(u32 bits) {
+        f32 value;
+        memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
     const OscData cEnvOsc = {Oscillator::TARGET_VOLUME, 1.0f, nullptr, nullptr, 1.0f, 0.0f};
     const OscData cPitchEnvOsc = {Oscillator::TARGET_PITCH, 1.0f, nullptr, nullptr, 1.0f, 0.0f};
 
@@ -704,13 +711,13 @@ void SeqTrack::setOscTable(u32 osc, const u8* pPoints) {
     mOscParam[osc].mRelease = nullptr;
 }
 
-void SeqTrack::setOscAdsr(s16 attack, s16 decay, s16 sustain, s16 release, u16 directRelease) {
+void SeqTrack::setOscAdsr(s16 attack, s16 decay, s16 sustainTime, f32 sustainLevel, u16 directRelease) {
     mOscParam[0] = cEnvOsc;
     mOscPoint[0].mTime = attack;
     mOscParam[0].mTable = mOscPoint;
     mOscPoint[1].mTime = decay;
-    mOscPoint[2].mTime = sustain;
-    mOscPoint[2].mValue = release;
+    mOscPoint[2].mTime = sustainTime;
+    mOscPoint[2].mValue = sustainLevel;
     mDirectRelease = directRelease;
 }
 
@@ -1258,16 +1265,12 @@ s32 SeqTrack::step() {
         }
         break;
     case SEQ_PARAM_RAW:
-        setParam(a[0], static_cast< s16 >(a[1]) / 32767.0f, a[2]);
+        // A level from a register is the register's value, a Q15 fraction of 32767.
+        setParam(a[0], (rOp.mRegisters & 2) != 0 ? static_cast< s16 >(a[1]) / 32767.0f : level(a[1]), a[2]);
         break;
-    case SEQ_PARAM_BYTE: {
-        s16 value = static_cast< s16 >(a[1] << 8);
-        if ((a[1] & 0x80) == 0) {
-            value |= static_cast< s16 >(a[1] << 1);
-        }
-        setParam(a[0], value / 32767.0f, a[2]);
+    case SEQ_PARAM_BYTE:
+        setParam(a[0], level(a[1]), a[2]);
         break;
-    }
     case SEQ_OPEN_TRACK: {
         SeqTrack* child = openChild(a[0]);
         if (child != nullptr) {
@@ -1462,13 +1465,13 @@ s32 SeqTrack::step() {
         mProgNumber = loByte(a[0]);
         break;
     case SEQ_ENV_SCALE:
-        mOscParam[a[0] & 1].mScale = a[1] / 16383.0f;
+        mOscParam[a[0] & 1].mScale = level(a[1]);
         break;
     case SEQ_ENV_SET:
         setOscTable(a[0] & 1, mData + a[1]);
         break;
     case SEQ_SIMPLE_ADSR:
-        setOscAdsr(static_cast< s16 >(a[0]), static_cast< s16 >(a[1]), static_cast< s16 >(a[2]), static_cast< s16 >(a[3]), static_cast< u16 >(a[4]));
+        setOscAdsr(static_cast< s16 >(a[0]), static_cast< s16 >(a[1]), static_cast< s16 >(a[2]), level(a[3]), static_cast< u16 >(a[4]));
         break;
     case SEQ_BUS_CONNECT:
         if (a[0] < 6) {

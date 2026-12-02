@@ -5,10 +5,11 @@
 //!   the effect programs (BSC) as one NSEQ, the instrument banks (IBNK) as NBNK, the wave systems (WSYS) as NWBK.
 //! - NSEQ, a sequence program (the BSC, and each BMS of AudioRes/Seqs/JaiSeq.arc): its operations decoded along every
 //!   path from its entries, immediate branch targets as operation indices, a send's mix word as its bus, curves and
-//!   panner flag, filter coefficients as floats. The program's bytes stay for the tables and envelopes the operations
-//!   name; the FIR sets follow them as floats.
-//! - NMES, the Me phrases (AudioRes/Info/JaiMe.arc's BME): the program's bytes, and per entry its start and the tracks
-//!   it can have alive at once.
+//!   panner flag, filter coefficients and levels as floats. The program's bytes stay for the byte tables the operations
+//!   name; the FIR sets and the envelopes (their levels as floats) follow them.
+//! - NMES, the Me phrases (AudioRes/Info/JaiMe.arc's BME): per entry its start and the tracks it can have alive at once,
+//!   the levels the operations set as floats, and the program's bytes, each level operand the index of its float.
+//! - NBNK, an instrument bank: its records, and each oscillator's envelopes with their levels as floats.
 //!
 //! What the console read past its own arrays is refused here, so the game never has to check it.
 
@@ -17,15 +18,15 @@ use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const SEQ_MAGIC: &[u8; 4] = b"NSEQ";
-const SEQ_VERSION: u32 = 4;
+const SEQ_VERSION: u32 = 5;
 const BANK_MAGIC: &[u8; 4] = b"NBNK";
-const BANK_VERSION: u32 = 1;
+const BANK_VERSION: u32 = 2;
 const WAVE_BANK_MAGIC: &[u8; 4] = b"NWBK";
 const WAVE_BANK_VERSION: u32 = 3;
 const ARCHIVE_MAGIC: &[u8; 4] = b"NSND";
 const ARCHIVE_VERSION: u32 = 3;
 const ME_MAGIC: &[u8; 4] = b"NMES";
-const ME_VERSION: u32 = 3;
+const ME_VERSION: u32 = 4;
 
 /// Where the game finds a wave system's AW files.
 const WAVE_FOLDER: &str = "/AudioRes/Waves/";
@@ -615,21 +616,50 @@ fn stack_bound(program: &Program, entry: u32) -> Result<u32> {
     Ok(most)
 }
 
-/// The points of the envelope an envelope operation names (6 bytes each), through the first whose mode (0xD, 0xE, 0xF) ends it.
+/// The authored points of the envelope at `start` (6 bytes each, big-endian: mode, time, Q15 value), through the first
+/// whose mode (0xD, 0xE, 0xF) ends it.
+fn envelope_at(data: &[u8], start: usize) -> Result<Vec<[u16; 3]>> {
+    let mut points = Vec::new();
+    loop {
+        let at = start + 6 * points.len();
+        let point = [be16(data, at)? as u16, be16(data, at + 2)? as u16, be16(data, at + 4)? as u16];
+        points.push(point);
+        if point[0] as i16 >= 0xd {
+            return Ok(points);
+        }
+    }
+}
+
+/// Envelope points as the game reads them (SeqPoint, 8 bytes each at a 4-byte boundary): mode, time, and the level as a
+/// float (the authored value over 32768, exactly), or for a loop (mode 0xD) the index of the point it goes back to.
+fn put_envelope(out: &mut Vec<u8>, points: &[[u16; 3]]) {
+    align(out, 4);
+    for &[mode, time, value] in points {
+        put16(out, mode);
+        put16(out, time);
+        let value = f32::from(value as i16);
+        putf32(out, if mode as i16 == 0xd { value } else { value / 32768.0 });
+    }
+}
+
+/// The points of the envelope an envelope operation names, through the first whose mode ends it.
 fn envelope_points(data: &[u8], op: &Op) -> Result<u32> {
     if op.registers & 2 != 0 {
         bail!("an envelope at an address in a register at {:#x}", op.at);
     }
     let start = op.args[1] as usize;
-    let mut points = 0u32;
-    loop {
-        let mode = be16(data, start + 6 * points as usize).with_context(|| format!("the envelope of {:#x} at {start:#x}", op.at))? as i16;
-        be16(data, start + 6 * points as usize + 4).with_context(|| format!("the envelope of {:#x} at {start:#x}", op.at))?;
-        points += 1;
-        if mode >= 0xd {
-            return Ok(points);
-        }
+    let points = envelope_at(data, start).with_context(|| format!("the envelope of {:#x} at {start:#x}", op.at))?;
+    size32(points.len(), "envelope points")
+}
+
+/// A byte parameter's value as the level it stands for: the byte as the high byte of a Q15 value, its low byte the byte's
+/// seven bits again below a set top bit, over 32767.
+fn byte_level(byte: u32) -> f32 {
+    let mut value = (byte << 8) as u16 as i16;
+    if byte & 0x80 == 0 {
+        value |= (byte << 1) as u16 as i16;
     }
+    f32::from(value) / 32767.0
 }
 
 /// A program as NSEQ: its bytes `data`, entered at the byte offsets of `groups`.
@@ -687,8 +717,9 @@ fn type_table(program: &Program, data: &mut Vec<u8>, authored: usize, i: usize, 
 }
 
 /// Every table and setting of `program` in the forms the game reads, host order: each send as send_record, an IIR set's
-/// four coefficients as float bits; appended to `data` (the authored bytes stay for the byte tables), once per source:
-/// each FIR set as eight floats (4-byte boundary), each envelope as its points' 16-bit values (2-byte boundary), each
+/// four coefficients, a parameter's level, an envelope's scale and an ADSR's sustain level as float bits; appended to
+/// `data` (the authored bytes stay for the byte tables), once per source: each FIR set as eight floats and each envelope
+/// as SeqPoint records (put_envelope; 4-byte boundary), each
 /// branch table as its operation indices and each register table of values wider than a byte as 32-bit values (4-byte
 /// boundary), its operation naming the byte offset (and a table's operation its count: JumpTable and CallTable in
 /// argument 2, RegTable in argument 4). A value read from a register where the cook must know it is refused (none of the
@@ -737,25 +768,37 @@ fn type_settings(program: &mut Program, data: &mut Vec<u8>) -> Result<()> {
                     op.args[1] = *at;
                     continue;
                 }
-                align(data, 2);
+                let points = envelope_at(&data[..authored], from as usize).with_context(|| format!("the envelope of {:#x}", op.at))?;
+                align(data, 4);
                 let at = size32(data.len(), "a program")?;
-                let mut point = from as usize;
-                loop {
-                    let mut values = [0u32; 3];
-                    for (k, v) in values.iter_mut().enumerate() {
-                        *v = be16(&data[..authored], point + 2 * k).with_context(|| format!("the envelope of {:#x}", op.at))?;
-                    }
-                    for v in values {
-                        put16(data, v as u16);
-                    }
-                    point += 6;
-                    // Modes 0xD, 0xE and 0xF end it.
-                    if values[0] as u16 as i16 >= 0xd {
-                        break;
-                    }
-                }
+                put_envelope(data, &points);
                 envelopes.insert(from, at);
                 op.args[1] = at;
+            }
+            // A parameter's level from a register is the register's value, scaled when it is read (the game's programs
+            // have 46); the other levels are refused there (they have none).
+            Code::ParamRaw => {
+                if op.registers & 2 == 0 {
+                    op.args[1] = (f32::from(op.args[1] as u16 as i16) / 32767.0).to_bits();
+                }
+            }
+            Code::ParamByte => {
+                if op.registers & 2 != 0 {
+                    bail!("a byte parameter's level read from a register at {:#x}", op.at);
+                }
+                op.args[1] = byte_level(op.args[1]).to_bits();
+            }
+            Code::EnvScale => {
+                if op.registers & 2 != 0 {
+                    bail!("an envelope's scale read from a register at {:#x}", op.at);
+                }
+                op.args[1] = (op.args[1] as f32 / 16383.0).to_bits();
+            }
+            Code::SimpleAdsr => {
+                if op.registers & 8 != 0 {
+                    bail!("an ADSR's sustain level read from a register at {:#x}", op.at);
+                }
+                op.args[3] = (f32::from(op.args[3] as u16 as i16) / 32768.0).to_bits();
             }
             Code::BusConnect => {
                 if op.registers & 2 != 0 {
@@ -1055,9 +1098,22 @@ fn me_wide(code: u32) -> &'static [(usize, usize)] {
     }
 }
 
+/// The operand of Me operation `code` that is a level: its offset from the operation's start, and the float its authored
+/// 16 bits stand for (the volume and the effect send over 32767, the pitch bend signed over 32767, an ADSR's sustain
+/// level as an envelope point's, signed over 32768).
+fn me_level(code: u32) -> Option<(usize, fn(u16) -> f32)> {
+    match code {
+        0x5A | 0x5D => Some((1, |v| f32::from(v) / 32767.0)),
+        0x5B => Some((1, |v| f32::from(v as i16) / 32767.0)),
+        0x04 => Some((7, |v| f32::from(v as i16) / 32768.0)),
+        _ => None,
+    }
+}
+
 /// The Me program with every operand wider than a byte of each operation reachable from `starts` in host (little-endian)
-/// order. Operations that overlap, and a note list over an operation's bytes, are refused (the game's program has neither).
-fn me_host_order(bytes: &[u8], starts: &[usize]) -> Result<Vec<u8>> {
+/// order, each level operand (me_level) the index of its float in the levels, and the levels, each once. Operations that
+/// overlap, and a note list over an operation's bytes, are refused (the game's program has neither).
+fn me_host_order(bytes: &[u8], starts: &[usize]) -> Result<(Vec<u8>, Vec<f32>)> {
     let mut found: BTreeMap<usize, MeOp> = BTreeMap::new();
     let mut work = starts.to_vec();
     while let Some(at) = work.pop() {
@@ -1082,6 +1138,7 @@ fn me_host_order(bytes: &[u8], starts: &[usize]) -> Result<Vec<u8>> {
         end = op.end;
     }
     let mut out = bytes.to_vec();
+    let mut levels = Vec::new();
     for (&at, op) in &found {
         if matches!(op.code, 0x81..=0x83) {
             let list = be(bytes, at + 1, 3)? as usize;
@@ -1093,11 +1150,24 @@ fn me_host_order(bytes: &[u8], starts: &[usize]) -> Result<Vec<u8>> {
         for &(offset, width) in me_wide(op.code) {
             out[at + offset..at + offset + width].reverse();
         }
+        if let Some((offset, level)) = me_level(op.code) {
+            let value = level(be16(bytes, at + offset)? as u16);
+            let index = match levels.iter().position(|l: &f32| l.to_bits() == value.to_bits()) {
+                Some(index) => index,
+                None => {
+                    levels.push(value);
+                    levels.len() - 1
+                }
+            };
+            let index = u16::try_from(index).context("more than 65536 Me levels")?;
+            out[at + offset..at + offset + 2].copy_from_slice(&index.to_le_bytes());
+        }
     }
-    Ok(out)
+    Ok((out, levels))
 }
 
-/// A BME (count, start offsets, the program; its addresses from the file's start) as NMES, its operands in host order.
+/// A BME (count, start offsets, the program; its addresses from the file's start) as NMES, its operands in host order and
+/// its levels as floats (me_host_order).
 pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
     if cooked(bytes, ME_MAGIC, ME_VERSION)? {
         return Ok(bytes.to_vec());
@@ -1114,16 +1184,20 @@ pub fn me_program(bytes: &[u8]) -> Result<Vec<u8>> {
         entries.push((size32(start, "a Me program")?, bound, stack));
     }
     let starts: Vec<usize> = entries.iter().map(|e| e.0 as usize).collect();
-    let host = me_host_order(bytes, &starts)?;
+    let (host, levels) = me_host_order(bytes, &starts)?;
     let mut out = Vec::new();
     out.extend_from_slice(ME_MAGIC);
     put32(&mut out, ME_VERSION);
     put32(&mut out, size32(count, "Me entries")?);
     put32(&mut out, size32(bytes.len(), "a Me program")?);
+    put32(&mut out, size32(levels.len(), "Me levels")?);
     for (start, bound, stack) in entries {
         put32(&mut out, start);
         put32(&mut out, bound);
         put32(&mut out, stack);
+    }
+    for level in levels {
+        putf32(&mut out, level);
     }
     out.extend_from_slice(&host);
     Ok(out)
@@ -1219,24 +1293,30 @@ fn bank_file(b: &[u8], base: usize, wave_bank: u32) -> Result<Vec<u8>> {
     let (oscillators, _) = chunk(b"OSCT")?;
     let (list, _) = chunk(b"LIST")?;
 
-    let mut points = Vec::with_capacity(envelope_bytes);
-    for p in (envelopes..envelopes + (envelope_bytes & !1)).step_by(2) {
-        put16(&mut points, be16(b, p)? as u16);
-    }
-    align(&mut points, 4);
+    // Each envelope an oscillator names, once per authored offset, as SeqPoint records (put_envelope).
+    let authored_points = b.get(envelopes..envelopes + envelope_bytes).context("the bank's envelopes past the archive")?;
+    let mut points = Vec::new();
+    let mut placed: HashMap<usize, i32> = HashMap::new();
     let osc_count = be32(b, oscillators)? as usize;
     let mut oscs = Vec::new();
     for i in 0..osc_count {
         let r = oscillators + 4 + 0x1C * i;
-        let table = be32(b, r + 0xC)? as usize;
-        let release = be32(b, r + 0x10)? as usize;
-        if table >= envelope_bytes || release >= envelope_bytes {
-            bail!("oscillator {i}'s envelopes past the bank's points");
-        }
+        let mut place = |from: usize| -> Result<i32> {
+            if let Some(at) = placed.get(&from) {
+                return Ok(*at);
+            }
+            let envelope = envelope_at(authored_points, from).with_context(|| format!("oscillator {i}'s envelope at {from:#x}"))?;
+            put_envelope(&mut points, &envelope);
+            let at = i32::try_from(points.len() - envelope.len() * 8).context("the bank's envelopes past 31 bits")?;
+            placed.insert(from, at);
+            Ok(at)
+        };
+        let table = place(be32(b, r + 0xC)? as usize)?;
+        let release = place(be32(b, r + 0x10)? as usize)?;
         put32(&mut oscs, be8(b, r + 4)?);
         putf32(&mut oscs, bef32(b, r + 8)?);
-        puti32(&mut oscs, table as i32);
-        puti32(&mut oscs, release as i32);
+        puti32(&mut oscs, table);
+        puti32(&mut oscs, release);
         putf32(&mut oscs, bef32(b, r + 0x14)?);
         putf32(&mut oscs, bef32(b, r + 0x18)?);
     }

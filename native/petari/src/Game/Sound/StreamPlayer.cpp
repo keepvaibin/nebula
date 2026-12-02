@@ -3,8 +3,8 @@
 
 namespace {
     const SeqPoint cReleaseTable[2] = {
-        {0x0000, 0x0002, 0x0000},
-        {0x000F, 0x0000, 0x0000},
+        {0x0000, 0x0002, 0.0f},
+        {0x000F, 0x0000, 0.0f},
     };
     const OscData cStreamEnv = {Oscillator::TARGET_VOLUME, 1.0f, nullptr, cReleaseTable, 1.0f, 0.0f};
     // The play ring stays while a voice plays it (a ring is given back only once its voices have ended).

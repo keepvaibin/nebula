@@ -11,7 +11,7 @@
 // (a sound effect collection: groups of entries).
 struct SeqFile {
     static const u32 cMagic = 0x5145534e;  // "NSEQ"
-    static const u32 cVersion = 4;
+    static const u32 cVersion = 5;
 
     u32 mMagic;
     u32 mVersion;
@@ -27,17 +27,19 @@ struct SeqFile {
     u32 mEnvelopePoints;
     u32 mReserved[2];
     // Then: u32 groupFirst[mGroupCount + 1] (into the entries), u32 entries[mEntryCount] (operation indices), SeqOp
-    // ops[mOpCount], u8 data[mDataBytes] (the authored bytes, then the FIR sets and tables at 4-byte boundaries and the
-    // envelope points at 2-byte boundaries).
+    // ops[mOpCount], u8 data[mDataBytes] (the authored bytes, then the FIR sets, the tables and the envelope points at
+    // 4-byte boundaries).
 };
 static_assert(sizeof(SeqFile) == 48, "NSEQ header");
 
+// An envelope point: its curve (0 to 3) to mValue over mTime, or the end (0xE hold, 0xF stop) or a loop (0xD) back to
+// point mValue.
 struct SeqPoint {
     s16 mMode;
     s16 mTime;
-    s16 mValue;
+    f32 mValue;
 };
-static_assert(sizeof(SeqPoint) == 6, "NSEQ point");
+static_assert(sizeof(SeqPoint) == 8, "NSEQ point");
 
 // Bit i of mRegisters: argument i names a register to read when the operation runs. A branch target is an operation index (the
 // cook refuses one read from a register).
@@ -55,8 +57,8 @@ enum SeqCode : u16 {
     SEQ_NOTE_GATE,      // flags (0x40 hold for the next, 0x80 sweep), key, velocity, length (0: until the note ends)
     SEQ_NOTE_OFF,       // slot
     SEQ_LAST_NOTE,      // key
-    SEQ_PARAM_RAW,      // param, s16 value over 32767, time
-    SEQ_PARAM_BYTE,     // param, byte value, time
+    SEQ_PARAM_RAW,      // param, level (a float's bits; from a register, its s16 value over 32767), time
+    SEQ_PARAM_BYTE,     // param, level (a float's bits), time
     SEQ_OPEN_TRACK,     // child, target
     SEQ_CLOSE_TRACK,    // child
     SEQ_CALL,           // target
@@ -85,9 +87,9 @@ enum SeqCode : u16 {
     SEQ_BANK_PROGRAM,   // bank << 8 | program
     SEQ_BANK,           // bank
     SEQ_PROGRAM,        // program
-    SEQ_ENV_SCALE,      // oscillator, scale (over 16383)
+    SEQ_ENV_SCALE,      // oscillator, scale (a float's bits)
     SEQ_ENV_SET,        // oscillator, points (byte offset of SeqPoint records)
-    SEQ_SIMPLE_ADSR,    // attack, decay, sustain, release time, direct release
+    SEQ_SIMPLE_ADSR,    // attack, decay and sustain times, sustain level (a float's bits), direct release
     SEQ_BUS_CONNECT,    // send, bus, first curve, second curve, panner (SoundSend)
     SEQ_IIR_CUTOFF,     // cutoff
     SEQ_IIR_SET,        // four coefficients (each a float's bits)
@@ -117,7 +119,7 @@ enum SeqRegister : s32 {
 // An instrument bank: instruments by program, each with key and velocity regions naming waves of its wave bank.
 struct BankFile {
     static const u32 cMagic = 0x4b4e424e;  // "NBNK"
-    static const u32 cVersion = 1;
+    static const u32 cVersion = 2;
 
     u32 mMagic;
     u32 mVersion;

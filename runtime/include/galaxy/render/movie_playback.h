@@ -102,6 +102,7 @@ struct CookedMovieIndex {
     std::uint32_t height = 0;
     CookedMovieCodec codec = CookedMovieCodec::Jpeg;
     bool bt709_limited = false;
+    float frame_rate = 0.0f;  // frames a second, as its header says
     const std::uint8_t* data = nullptr;  // the file (the mapped store, which outlives the index)
     std::uint32_t table_at = 0;
     std::uint32_t frames = 0;  // 0: no table
@@ -134,7 +135,9 @@ public:
     // call.
     [[nodiscard]] const MovieFrame* frame(const MovieFrameMark& mark);
 
-    // The replacement file for a disc movie path (none: empty).
+    // The replacement file for a disc movie path (none: empty): `<name>.nmov`, a cooked movie (`nebula-import movie`)
+    // played on every system; on Windows also a video file Media Foundation reads (kExtensions). In a folder a .nmov
+    // comes before a video of its name.
     [[nodiscard]] std::filesystem::path find(const char* disc_path) const;
 
     struct Stats {
@@ -163,6 +166,8 @@ private:
     std::unique_ptr<Decoder> decoder_;
     std::unique_ptr<CookedDecoder> cooked_;
     const std::uint8_t* cooked_data_ = nullptr;
+    std::vector<std::uint8_t> loose_;  // a .nmov replacement, read whole (cooked_ plays it in place of the disc's)
+    float loose_rate_ = 0.0f;
     std::string current_name_;
     bool current_missing_ = false;  // no file for current_name_ (looked up once per opening)
     MovieFrame shown_;

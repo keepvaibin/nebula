@@ -36,4 +36,7 @@ namespace NebulaText {
     // TalkTextFormer, as a talk shows in pBox: a talk of getTalk's has its lines broken where they would run past the
     // box, as the box measures them (font, size, spacing), and *pText is the talk then. Other text is left alone.
     void fitTalk(TextRuns* pText, Ui::TextBox* pBox);
+    // The settings fit test (MR::checkSettingsFit): the table's column `column` in place of the played language's, no
+    // override file read; that column's language, or null past the last. -1: the played language again (null).
+    const char* checkLanguage(s32 column);
 };  // namespace NebulaText

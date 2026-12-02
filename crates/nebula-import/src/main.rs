@@ -9,6 +9,8 @@
 //!       (bytes) while it copies. The game's files are cooked (nebula_import::cook) as they are packed.
 //!   nebula-import cook <content folder> --output <content folder>
 //!       Cooks a content folder packed before cooking (an update's migration, D-07), with the same output lines.
+//!   nebula-import movie <AV1 WebM or IVF> [<WAV, FLAC or Ogg Vorbis>] <name>.nmov
+//!       A replacement movie for the movies folder, played on every system in place of the game's movie <name>.
 //!
 //! A failure prints `Error: <reason>` on stderr and exits with code 1.
 
@@ -82,6 +84,8 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("collision models proved: {models}, octree leaves agreeing: {leaves}");
             Ok(ExitCode::SUCCESS)
         }
+        [command, input, output] if command == "movie" => movie(input, None, output),
+        [command, input, audio, output] if command == "movie" => movie(input, Some(audio), output),
         [command, input, output] if command == "programs" => {
             cook::programs::write_set(Path::new(input), Path::new(output))?;
             Ok(ExitCode::SUCCESS)
@@ -107,7 +111,35 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
         }
         _ => bail!(
             "usage: nebula-import identify <image> | nebula-import import <image> --output <content folder> | \
-             nebula-import cook <content folder> --output <content folder>"
+             nebula-import cook <content folder> --output <content folder> | \
+             nebula-import movie <AV1 WebM or IVF> [<sound>] <name>.nmov"
         ),
     }
+}
+
+/// `nebula-import movie`: the cooked movie written to `output`, and what it is.
+fn movie(input: &OsString, audio: Option<&OsString>, output: &OsString) -> Result<ExitCode> {
+    let name = |path: &OsString| Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let sound = match audio {
+        Some(path) => Some((name(path), std::fs::read(path)?)),
+        None => None,
+    };
+    let video = name(input);
+    let cooked = cook::movie_cook::cook_file(&video, std::fs::read(input)?, sound.as_ref().map(|(n, b)| (n.as_str(), b.clone())));
+    let (nmov, facts) = cooked.map_err(|error| match cook::refuse::refusal_of(&error) {
+        Some(finding) => anyhow::anyhow!(luma_validate::reason(finding, "UsEnglish")),
+        None => error,
+    })?;
+    std::fs::write(output, &nmov)?;
+    println!(
+        "{}: {} x {}, {} frames at {:.3} a second ({:.1} s), sound {:.1} s",
+        name(output),
+        facts.width,
+        facts.height,
+        facts.frames,
+        facts.rate,
+        facts.seconds,
+        facts.audio_seconds
+    );
+    Ok(ExitCode::SUCCESS)
 }

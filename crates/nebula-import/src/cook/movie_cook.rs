@@ -679,6 +679,31 @@ pub fn cook(json: &[u8], around: &Around) -> Result<(Vec<(Made, Vec<u8>)>, Movie
     Ok((files, facts))
 }
 
+/// A replacement movie for the game's movies folder (`nebula-import movie`): an AV1 WebM or IVF file and, if it has
+/// sound, a WAV, FLAC or Ogg Vorbis file, cooked as a mod's movie is (the same checks) into the `.nmov` every
+/// system plays in place of the disc movie of its name.
+pub fn cook_file(video: &str, video_bytes: Vec<u8>, audio: Option<(&str, Vec<u8>)>) -> Result<(Vec<u8>, MovieFacts)> {
+    let mut json = serde_json::json!({"file": video});
+    if let Some((name, _)) = &audio {
+        json["audio"] = Value::from(*name);
+    }
+    let video_bytes = std::cell::RefCell::new(Some(video_bytes));
+    let audio_bytes = std::cell::RefCell::new(audio);
+    let file = |name: &str| -> Option<Vec<u8>> {
+        if name == video {
+            return video_bytes.borrow_mut().take();
+        }
+        let mut audio = audio_bytes.borrow_mut();
+        if audio.as_ref().is_some_and(|(a, _)| *a == name) {
+            return audio.take().map(|(_, b)| b);
+        }
+        None
+    };
+    let (made, facts) = cook(json.to_string().as_bytes(), &Around { file: &file, game_movie: &|_| None })?;
+    let nmov = made.into_iter().find(|(m, _)| *m == Made::Own(".nmov")).map(|(_, b)| b).ok_or_else(|| bad(video, "no movie made"))?;
+    Ok((nmov, facts))
+}
+
 /// Whether a path is a movie's source (`.movie.json`).
 pub fn is_movie_source(lower: &str) -> bool {
     lower.ends_with(".movie.json")
