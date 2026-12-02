@@ -114,6 +114,9 @@ enum Diagnostic : std::uint64_t {
     kDiagnoseKeptSteps = std::uint64_t{1} << 46u,  // kept-steps: the game makes again each answer it keeps from the step
                                                    // before (light areas, P-152; shadow drops, P-140) and logs where they
                                                    // differ (R6.5's proof; not a setting)
+    // store-check (Vulkan; R7.3's proof, not a setting): the depth and stencil a scene pass leaves unstored are cleared to
+    // values no frame has as it ends, so a later pass that read them would draw wrong
+    kDiagnoseStoreCheck = std::uint64_t{1} << 47u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -174,6 +177,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"vote-fixed", kDiagnoseVoteFixed},
     {"overlay-probe", kDiagnoseOverlayProbe},
     {"kept-steps", kDiagnoseKeptSteps},
+    {"store-check", kDiagnoseStoreCheck},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

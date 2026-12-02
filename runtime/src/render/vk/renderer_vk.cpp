@@ -210,7 +210,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
 }
 
 bool RendererVk::initialize(int window_width, int window_height, const FrameMap& frame) {
-    store_check_ = std::getenv("NEBULA_TEST_STORE_CHECK") != nullptr;
+    store_check_ = ::galaxy::diagnosing(::galaxy::kDiagnoseStoreCheck);
     *live_map_ = frame;
     *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;

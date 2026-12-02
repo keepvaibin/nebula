@@ -648,7 +648,7 @@ private:
     // The scene pass of `variant` (scene_variant()) with `ops`, made at its first use and kept.
     [[nodiscard]] VkRenderPass scene_render_pass(unsigned variant, unsigned ops);
     std::unordered_map<unsigned, VkRenderPass> scene_render_passes_;
-    // NEBULA_TEST_STORE_CHECK: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
+    // --diagnostics store-check: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
     // ends, so a read of them the plan did not foresee changes the pictures.
     bool store_check_ = false;
     void spoil_unstored_depth(VkFramebuffer framebuffer, unsigned variant, const VkRect2D& area);
