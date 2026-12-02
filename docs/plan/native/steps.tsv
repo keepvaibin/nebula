@@ -57,8 +57,8 @@ order	step	package	title	package_needs	card_file	state	commit
 56	G1.3	G1	Sticks: one radial dead zone, the Nunchuk's centre	S0.2	05-NATIVE-LANE-G.md	landed	ea54907a6
 57	G1.4	G1	Presses latched between reads	S0.2	05-NATIVE-LANE-G.md	landed	ea54907a6
 58	G1.5	G1	Windows: the controller worker and the pointer buttons; the parts of P-244 left	S0.2	05-NATIVE-LANE-G.md	landed	c536da614
-59	G2.6	G2	Landing 6: the pointer and the menu cursor at the picture's moment	S0.2,G1	05-NATIVE-LANE-G.md	landed	604659bd1
-60	G2.7	G2	Landing 7: every camera cut and warp stated; `camera_epoch` read by the host	S0.2,G1	05-NATIVE-LANE-G.md	landed	604659bd1
+59	G2.6	G2	Landing 6: the pointer and the menu cursor at the picture's moment	S0.2,G1	05-NATIVE-LANE-G.md	landed	faf850f0d
+60	G2.7	G2	Landing 7: every camera cut and warp stated; `camera_epoch` read by the host	S0.2,G1	05-NATIVE-LANE-G.md	landed	faf850f0d
 61	R3.1	R3	The cook writes `CBLK` and `CROW`; a load-time check proves them	R2,S0.3	04-NATIVE-LANE-R.md	landed	08bf224fe
 62	R3.2a	R3	The switch and `paths new`: both paths of a group in two runs of one build	R2,S0.3	04-NATIVE-LANE-R.md	landed	13f5be4bc
 63	R3.2b	R3	`FORM`'s kind written at the cook	R2,S0.3	04-NATIVE-LANE-R.md	landed	4ada045a1
@@ -105,7 +105,7 @@ order	step	package	title	package_needs	card_file	state	commit
 104	G3.1	G3	The pool and the fork-and-join call; the run lists made safe	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
 105	G3.2	G3	Visibility's judge	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
 106	G3.3	G3	Collision queries with caller buffers; shadows on workers	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
-107	G3.4	G3	Animation without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	open	
+107	G3.4	G3	Animation without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	e8ed6e91f
 108	G3.5	G3	Particles without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	058f50b5d
 109	G3.6	G3	The frame list's recorders	S0.2,R6	05-NATIVE-LANE-G.md	open	
 110	G3.7	G3	First-call stores; the shared state closed	S0.2,R6	05-NATIVE-LANE-G.md	open	
