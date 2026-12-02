@@ -60,6 +60,10 @@ struct EmitterWork {
     u32 mPrjType;
     s16 mClrKeyFrame;
     u8 mDrawCount;
+    // A worker's calc (G3.5): its emitters' new chunks come from this cache, refilled from the manager's list under its
+    // lock. Off a worker both stay null and false, and a chunk comes from the list itself.
+    bool mOnWorker;
+    ParticleChunk* mpChunkCache;
 };
 
 enum {
@@ -82,8 +86,9 @@ public:
     bool processTermination();
     void calcEmitterGlobalPosition(Vec3f*) const;
     void deleteAllParticle();
-    ParticleCore* createChild(ParticleCore*);
-    ParticleCore* createParticle();
+    // A new particle of the calc whose work record is given (the manager's, or a worker's).
+    ParticleCore* createChild(EmitterWork*, ParticleCore*);
+    ParticleCore* createParticle(EmitterWork*);
 
     void initStatus(u32 status) {
         mStatus = status;
@@ -282,6 +287,11 @@ public:
     u32 mResMgrID;
     u32 mDrawSlot;  // names its draws from frame to frame
     u32 mMotionEpoch;  // counts the pooled emitter's effects (MotionSignal)
+    // The workers' pass (G3.5): the calc it was handed to (the manager's count), the next emitter of its resource's
+    // bucket, and its calc's answer.
+    u32 mWorkerStamp;
+    EmitterCore* mpNextJob;
+    bool mWorkerDone;
 };
 
 enum {

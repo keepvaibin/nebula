@@ -251,7 +251,7 @@ bool ParticleCore::calc_p(EmitterWork* pWork) {
 
     if (pWork->mpRes->getCsp() != nullptr && canCreateChild(pWork)) {
         for (int i = pWork->mpRes->getCsp()->getRate(); i > 0; i--) {
-            pWork->mpEmtr->createChild(this);
+            pWork->mpEmtr->createChild(pWork, this);
         }
     }
 
@@ -310,15 +310,17 @@ bool ParticleCore::canCreateChild(EmitterWork* pWork) {
     return sinceStart >= 0 && sinceStart % (csp->getStep() + 1) == 0;
 }
 
-/* NEW IN SMG1 */
+// The particle's place after this step's move, in its emitter's public scale: its emitter's global scale, which
+// calcWorkData_c copies to the work record before any particle's calc (a particle callback asks it there), so it is read
+// from the emitter, not from the record the last calc left.
 f32 ParticleCore::getCalcCurrentPositionX(const EmitterCore* pEmitter) const {
-    return (mOffsetPosition.x + (pEmitter->mpEmtrMgr->pWd->mPublicScale.x) * (mLocalPosition.x + mVelocity.x));
+    return (mOffsetPosition.x + (pEmitter->mGlobalScl.x) * (mLocalPosition.x + mVelocity.x));
 }
 
 f32 ParticleCore::getCalcCurrentPositionY(const EmitterCore* pEmitter) const {
-    return (mOffsetPosition.y + (pEmitter->mpEmtrMgr->pWd->mPublicScale.y) * (mLocalPosition.y + mVelocity.y));
+    return (mOffsetPosition.y + (pEmitter->mGlobalScl.y) * (mLocalPosition.y + mVelocity.y));
 }
 
 f32 ParticleCore::getCalcCurrentPositionZ(const EmitterCore* pEmitter) const {
-    return (mOffsetPosition.z + (pEmitter->mpEmtrMgr->pWd->mPublicScale.z) * (mLocalPosition.z + mVelocity.z));
+    return (mOffsetPosition.z + (pEmitter->mGlobalScl.z) * (mLocalPosition.z + mVelocity.z));
 }

@@ -17,6 +17,8 @@
 #include "Game/System/NebulaFrameClock.hpp"
 
 ParticleResource::ParticleResource() {
+    mBucketStamp = 0;
+    mBucket = 0;
     mpBaseShape = NULL;
     mpExtraShape = NULL;
     mpChildShape = NULL;

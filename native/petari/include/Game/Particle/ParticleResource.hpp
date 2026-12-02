@@ -140,4 +140,8 @@ public:
     // fixed values (its stage modes, alpha test, indirect matrix and coordinate animation).
     SiteMaterial mMaterials[2];
     bool mMaterialMade[2];
+    // The workers' pass (G3.5): its emitters go to one bucket, calculated in list order on one thread, as their calcs
+    // share the resource's field and key blocks. The pass it was last bucketed in (the manager's count) and its bucket.
+    u32 mBucketStamp;
+    u32 mBucket;
 };

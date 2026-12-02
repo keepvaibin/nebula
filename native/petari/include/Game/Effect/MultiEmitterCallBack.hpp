@@ -35,6 +35,10 @@ public:
 
     void execute(EmitterCore*) override;
     void init(EmitterCore*) override;
+    // Its calc reads its host's placement and its effect's settings and writes only the emitter (follow, setColor).
+    bool isOwnEmitterOnly() const override {
+        return true;
+    }
     void setHostSRT(const Vec3f* pTranslation, const Vec3f* pRotation, const Vec3f* pScale);
     void setHostMtx(MtxPtr);
     void setBaseScale(f32);

@@ -7,6 +7,7 @@
 #include "Game/Particle/ParticleResources.hpp"
 #include "Game/Particle/ParticleDraw.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/System/NebulaHost.hpp"
 
 void EmitterManager::addEmitters(u32 num) {
     EmitterCore* p_emtr_link = new (mHeap, 0) EmitterCore[num];
@@ -39,6 +40,28 @@ void EmitterManager::giveChunks(ParticleChunk* pFirst, ParticleChunk* pLast) {
     mpFreeChunks = pFirst;
 }
 
+namespace {
+    // Chunks a worker's cache takes from the list at once.
+    const u32 cChunkRefill = 4;
+}  // namespace
+
+ParticleChunk* EmitterManager::takeChunkOnWorker(EmitterWork* pWork) {
+    if (pWork->mpChunkCache == NULL) {
+        while (__atomic_test_and_set(&mChunkLock, __ATOMIC_ACQUIRE)) {
+        }
+        for (u32 i = 0; i < cChunkRefill; i++) {
+            ParticleChunk* const pChunk = takeChunk();
+            pChunk->mpNext = pWork->mpChunkCache;
+            pWork->mpChunkCache = pChunk;
+        }
+        __atomic_clear(&mChunkLock, __ATOMIC_RELEASE);
+    }
+    ParticleChunk* const pChunk = pWork->mpChunkCache;
+    pWork->mpChunkCache = pChunk->mpNext;
+    pChunk->mpNext = NULL;
+    return pChunk;
+}
+
 EmitterManager::EmitterManager(u32 i_emtrNum, NebulaArena* pHeap, u32 i_gidMax, u32 i_ridMax) {
     emtrNum = i_emtrNum;
     mpFreeChunks = NULL;
@@ -63,6 +86,10 @@ EmitterManager::EmitterManager(u32 i_emtrNum, NebulaArena* pHeap, u32 i_gidMax, 
     mSceneSeed = 0;
 
     pWd = new (pHeap, 0) EmitterWork();
+    mpBuckets = NULL;
+    mBucketRoom = 0;
+    mCalcStamp = 0;
+    mChunkLock = false;
 }
 
 namespace {
@@ -105,6 +132,7 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, 
         const u64 resource = (u64(mSceneSeed) << 32) | (u64(res_mgr_id) << 16) | resID;
         emtr->init(this, pRes, mixSeed(resource, mpMadeCounts[res_mgr_id][resID]++));
         emtr->mpEmtrCallBack = emtrCB;
+        emtr->mWorkerStamp = 0;  // a freed emitter made again in the walk is calculated there
         emtr->mpPtclCallBack = ptclCB;
         emtr->mGroupID = group_id;
         emtr->mResMgrID = res_mgr_id;
@@ -115,15 +143,104 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, 
     return NULL;
 }
 
+#if defined(NEBULA_PLAIN_MODULE)
+namespace {
+    // Fewer emitters without callbacks than this in a group: the pass is not worth its start.
+    const u32 cWorkerEmitters = 16;
+
+    // An emitter whose callbacks, if any, touch only it (EmitterCallBack::isOwnEmitterOnly): the game's follow of its
+    // host and its colours do; game code that asks more of the game stays on the game thread.
+    bool isOnWorker(const EmitterCore* pEmitter) {
+        return (pEmitter->mpEmtrCallBack == NULL || pEmitter->mpEmtrCallBack->isOwnEmitterOnly()) &&
+               (pEmitter->mpPtclCallBack == NULL || pEmitter->mpPtclCallBack->isOwnEmitterOnly());
+    }
+
+    struct CalcPass {
+        EmitterManager* mpManager;
+        EmitterManager::CalcBucket* mpBuckets;
+    };
+
+    // A worker's buckets: each its resource's emitters in list order, with a work record of the worker's own (the
+    // manager's, as the camera left it) and its chunk cache.
+    void calcBuckets(void* pContext, u32 first, u32 last) {
+        const CalcPass* const pPass = static_cast< const CalcPass* >(pContext);
+        EmitterWork work = *pPass->mpManager->pWd;
+        work.mOnWorker = true;
+        work.mpChunkCache = NULL;
+        for (u32 b = first; b < last; b++) {
+            for (EmitterCore* pEmitter = pPass->mpBuckets[b].mpFirst; pEmitter != NULL; pEmitter = pEmitter->mpNextJob) {
+                pEmitter->mWorkerDone = pEmitter->mpRes->calc(&work, pEmitter);
+            }
+        }
+        pPass->mpBuckets[first].mpCache = work.mpChunkCache;
+    }
+}  // namespace
+#endif
+
 void EmitterManager::calc(u32 group_id) {
     if (group_id >= gidMax) {
         NEBULA_PANIC("particle group %u calculated, of %u", group_id, gidMax);
     }
+    mCalcStamp++;
+#if defined(NEBULA_PLAIN_MODULE)
+    // G3.5: the emitters whose calc reads and writes only the emitter, its particles, its resource and the work record
+    // (no callback, or callbacks that touch only it) first, on the workers, a resource's emitters on one thread in list
+    // order. Then the walk below in list order on this thread: it calculates the rest (a callback that calls game code)
+    // and frees every finished emitter, so the frees, and any emitter a callback makes, go as they did.
+    u32 buckets = 0;
+    u32 jobs = 0;
+    for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = emtr->mpNextEmtr) {
+        if (::isOnWorker(emtr)) {
+            jobs++;
+        }
+    }
+    if (jobs >= cWorkerEmitters) {
+        if (mBucketRoom < jobs) {
+            // As many again, for as long as the scene lasts (as the emitters grow).
+            mBucketRoom = jobs * 2;
+            mpBuckets = new (mHeap, 0) CalcBucket[mBucketRoom];
+        }
+        for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = emtr->mpNextEmtr) {
+            if (!::isOnWorker(emtr)) {
+                continue;
+            }
+            ParticleResource* const pRes = emtr->mpRes;
+            if (pRes->mBucketStamp != mCalcStamp) {
+                pRes->mBucketStamp = mCalcStamp;
+                pRes->mBucket = buckets++;
+                mpBuckets[pRes->mBucket].mpFirst = NULL;
+                mpBuckets[pRes->mBucket].mpCache = NULL;
+            }
+            CalcBucket& bucket = mpBuckets[pRes->mBucket];
+            if (bucket.mpFirst == NULL) {
+                bucket.mpFirst = emtr;
+            } else {
+                bucket.mpLast->mpNextJob = emtr;
+            }
+            bucket.mpLast = emtr;
+            emtr->mpNextJob = NULL;
+            emtr->mWorkerStamp = mCalcStamp;
+        }
+        const CalcPass pass = {this, mpBuckets};
+        NebulaHost::parallelFor(buckets, 1, &calcBuckets, const_cast< CalcPass* >(&pass));
+        for (u32 b = 0; b < buckets; b++) {
+            ParticleChunk* const pFirst = mpBuckets[b].mpCache;
+            if (pFirst != NULL) {
+                ParticleChunk* pLast = pFirst;
+                while (pLast->mpNext != NULL) {
+                    pLast = pLast->mpNext;
+                }
+                giveChunks(pFirst, pLast);
+            }
+        }
+    }
+#endif
     EmitterCore* pNext = NULL;
     for (EmitterCore* emtr = pEmtrUseList[group_id].mpFirst; emtr != NULL; emtr = pNext) {
         pNext = emtr->mpNextEmtr;
 
-        if (emtr->mpRes->calc(pWd, emtr) && !emtr->checkStatus(0x200))
+        const bool done = emtr->mWorkerStamp == mCalcStamp ? emtr->mWorkerDone : emtr->mpRes->calc(pWd, emtr);
+        if (done && !emtr->checkStatus(0x200))
             forceDeleteEmitter(emtr);
     }
 }

@@ -186,7 +186,7 @@ void EmitterDynamics::create(EmitterWork* work) {
 
         createCount = emitCount;
         while (createCount > 0) {
-            ParticleCore* ptcl = work->mpEmtr->createParticle();
+            ParticleCore* ptcl = work->mpEmtr->createParticle(work);
             if (ptcl == NULL)
                 break;
             createCount--;

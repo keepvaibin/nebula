@@ -41,6 +41,15 @@ public:
     // A chunk of free particle slots for an emitter (a new one when none is free), and an emitter's chunks back.
     ParticleChunk* takeChunk();
     void giveChunks(ParticleChunk* pFirst, ParticleChunk* pLast);
+    // A worker's chunk: from its work record's cache, which takes a few at a time from the list under the lock.
+    ParticleChunk* takeChunkOnWorker(EmitterWork* pWork);
+
+    // A resource's emitters in the workers' pass (G3.5).
+    struct CalcBucket {
+        EmitterCore* mpFirst;
+        EmitterCore* mpLast;
+        ParticleChunk* mpCache;  // what a worker's cache had left when it finished, for the list
+    };
 
 public:
     // Live emitters by group, and the free ones (a stack through mpNextEmtr).
@@ -52,6 +61,12 @@ public:
     u32** mpMadeCounts;
     u32 mSceneSeed;
     EmitterWork* pWd;
+    // The workers' pass: the buckets' room, how many a calc made, the calcs counted (a bucket's stamp), and the lock of
+    // the chunk list while workers take from it.
+    CalcBucket* mpBuckets;
+    u32 mBucketRoom;
+    u32 mCalcStamp;
+    bool mChunkLock;  // taken with __atomic_test_and_set, given back with __atomic_clear
     u32 emtrNum;
     u32 gidMax;
     u32 ridMax;

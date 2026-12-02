@@ -10,6 +10,10 @@ public:
     SpinPullParticleCallBack();
 
     virtual void execute(EmitterCore*, ParticleCore*) override;
+    // It asks the player's spin (game code): its emitters calculate on the game thread.
+    virtual bool isOwnEmitterOnly() const override {
+        return false;
+    }
 };
 
 // Pulled by the spin velocity alone.
