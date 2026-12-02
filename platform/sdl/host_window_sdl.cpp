@@ -75,6 +75,9 @@ namespace galaxy::render::vk {
 #include <android/native_window.h>
 #include <jni.h>
 #include <unistd.h>
+#elif !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>
@@ -470,6 +473,40 @@ void sync_display_rate() {
     call_activity("displayRateChanged");
     std::fprintf(stderr, "[display] frame rate setting %.0f (0: the display's own); panel's fastest %.0f Hz\n",
                  static_cast<double>(max_fps), static_cast<double>(g_panel_fastest_hz.load(std::memory_order_relaxed)));
+}
+#else
+// A start from the app menu, a desktop file, the Finder or the home screen has nowhere to print (P-016, P-015): stdout
+// and stderr go to <data>/logs/game.log, the last start's to game.previous.log, as on Android and as Windows keeps
+// logs/latest.log; a crash's report goes there with them (the diagnostics report reads it). A shell or a test that
+// captures the output to a pipe or a file keeps it, and so does --console-log 1.
+void keep_log_in_file() {
+#if defined(_WIN32)
+    install_crash_log(-1);  // nothing: Windows' host keeps its log itself (host_main.cpp)
+#else
+    struct stat out {};
+    const bool captured = fstat(STDOUT_FILENO, &out) == 0 && (S_ISFIFO(out.st_mode) || S_ISREG(out.st_mode));
+    const std::filesystem::path data = captured || galaxy::launch_args().console_log ? std::filesystem::path()
+                                                                                    : galaxy::nebula_data_directory();
+    std::FILE* file = nullptr;
+    if (!data.empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(data / "logs", error);
+        std::filesystem::rename(data / "logs" / "game.log", data / "logs" / "game.previous.log", error);
+        file = galaxy::open_path(data / "logs" / "game.log", "w");
+    }
+    if (file == nullptr) {
+        install_crash_log(-1);
+        return;
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+    dup2(fileno(file), STDOUT_FILENO);
+    dup2(fileno(file), STDERR_FILENO);
+    std::fclose(file);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    install_crash_log(STDERR_FILENO);
+#endif
 }
 #endif
 
@@ -1410,7 +1447,7 @@ bool start() noexcept {
 #if defined(__ANDROID__)
     forward_output_to_logcat();
 #else
-    install_crash_log(-1);
+    keep_log_in_file();
 #endif
     // Landscape either way up: the game lays out for shapes from 4:3 wide; taller ones come with Vert+ framing.
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");

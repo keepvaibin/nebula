@@ -9,12 +9,12 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/system_properties.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
-#include <unwind.h>
 
 #include <algorithm>
 #include <atomic>
@@ -36,57 +36,69 @@ namespace galaxy::sdl {
 namespace {
 
 constexpr std::size_t kMaxSamples = 8192;
-// Each sample's instruction pointer and the first caller outside libc on its stack (unwound from the signal frame),
-// so a sample inside memcpy names who copies.
+constexpr std::size_t kChain = 8;
+// Each sample's instruction pointer and the return addresses above it (the link register, then the frame records),
+// read from the signal's context: the handler runs no unwinder (it takes locks and allocates, P-280). The sampling
+// thread takes the first of them outside libc as the caller, so a sample inside memcpy names who copies.
 std::atomic<std::uintptr_t> g_samples[kMaxSamples];
-std::atomic<std::uintptr_t> g_callers[kMaxSamples];
+std::atomic<std::uintptr_t> g_chains[kMaxSamples][kChain];
 std::atomic<std::uint32_t> g_sample_count{0};
 
 std::uintptr_t g_libc_begin = 0;
 std::uintptr_t g_libc_end = 0;
 
-struct Walk {
-    std::uintptr_t frames[8];
-    int count;
-};
+std::uintptr_t g_page = 4096;
 
-_Unwind_Reason_Code walk_frame(_Unwind_Context* context, void* data) {
-    auto* walk = static_cast<Walk*>(data);
-    walk->frames[walk->count++] = static_cast<std::uintptr_t>(_Unwind_GetIP(context));
-    return walk->count < 8 ? _URC_NO_REASON : _URC_END_OF_STACK;
+// Whether the 16 bytes at `at` are mapped (a frame record read past the stack would fault in the handler).
+bool readable(std::uintptr_t at) noexcept {
+    const std::uintptr_t first = at & ~(g_page - 1u);
+    const std::uintptr_t last = (at + 15u) & ~(g_page - 1u);
+    unsigned char resident[2];
+    return mincore(reinterpret_cast<void*>(first), last + g_page - first, resident) == 0;
 }
 
 void on_sample(int, siginfo_t*, void* context) {
     const auto* uc = static_cast<const ucontext_t*>(context);
 #if defined(__aarch64__)
     const std::uintptr_t pc = uc->uc_mcontext.pc;
+    const std::uintptr_t sp = uc->uc_mcontext.sp;
+    const std::uintptr_t lr = uc->uc_mcontext.regs[30];
+    std::uintptr_t record = uc->uc_mcontext.regs[29];
 #elif defined(__x86_64__)
     const std::uintptr_t pc = static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
+    const std::uintptr_t sp = static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
+    const std::uintptr_t lr = 0;
+    std::uintptr_t record = static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RBP]);
 #else
-    const std::uintptr_t pc = 0;
+    const std::uintptr_t pc = 0, sp = 0, lr = 0;
+    std::uintptr_t record = 0;
 #endif
-    // The handler's own frames come first; the interrupted code's start after the signal trampoline. The first frame
-    // past the sampled PC that lies outside libc is the caller.
-    Walk walk{};
-    _Unwind_Backtrace(walk_frame, &walk);
-    std::uintptr_t caller = 0;
-    bool past_pc = false;
-    for (int i = 0; i < walk.count; ++i) {
-        const std::uintptr_t frame = walk.frames[i];
-        if (!past_pc) {
-            past_pc = frame >= pc - 1 && frame <= pc + 1;
-            continue;
-        }
-        if (frame < g_libc_begin || frame >= g_libc_end) {
-            caller = frame;
-            break;
-        }
-    }
     const std::uint32_t at = g_sample_count.fetch_add(1u, std::memory_order_relaxed);
-    if (at < kMaxSamples) {
-        g_samples[at].store(pc, std::memory_order_relaxed);
-        g_callers[at].store(caller, std::memory_order_relaxed);
+    if (at >= kMaxSamples) return;
+    g_samples[at].store(pc, std::memory_order_relaxed);
+    std::size_t count = 0;
+    if (lr != 0u) g_chains[at][count++].store(lr, std::memory_order_relaxed);
+    // The records above: each the caller's record and the return address; one outside the next megabyte of the
+    // stack, one that does not move up it, or one that cannot be read ends the chain.
+    while (count < kChain && record >= sp && record + 16u <= sp + (1u << 20u) && (record & 7u) == 0u && readable(record)) {
+        const std::uintptr_t ret = reinterpret_cast<const std::uintptr_t*>(record)[1];
+        if (ret == 0u) break;
+        g_chains[at][count++].store(ret, std::memory_order_relaxed);
+        const std::uintptr_t next = reinterpret_cast<const std::uintptr_t*>(record)[0];
+        if (next <= record) break;
+        record = next;
     }
+    while (count < kChain) g_chains[at][count++].store(0u, std::memory_order_relaxed);
+}
+
+// The sample's first return address outside libc (0: none).
+std::uintptr_t caller_of(std::uint32_t at) {
+    for (std::size_t i = 0; i < kChain; ++i) {
+        const std::uintptr_t frame = g_chains[at][i].load(std::memory_order_relaxed);
+        if (frame == 0u) break;
+        if (frame < g_libc_begin || frame >= g_libc_end) return frame;
+    }
+    return 0u;
 }
 
 // "library symbol" and the address's offset in its library, for addr2line.
@@ -149,7 +161,7 @@ void sample(pid_t tid, const std::string& name) {
         std::uintptr_t offset = 0;
         std::uintptr_t caller_offset = 0;
         const std::string place = place_of(g_samples[i].load(std::memory_order_relaxed), offset);
-        const std::string caller = place_of(g_callers[i].load(std::memory_order_relaxed), caller_offset);
+        const std::string caller = place_of(caller_of(i), caller_offset);
         char text[640];
         std::snprintf(text, sizeof(text), "%s +0x%zx <- %s +0x%zx", place.c_str(), static_cast<std::size_t>(offset),
                       caller.c_str(), static_cast<std::size_t>(caller_offset));
@@ -175,6 +187,7 @@ void start_thread_sampler() noexcept {
         return;
     }
     const int delay = std::max(1, std::atoi(value));
+    g_page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
     // libc's loaded extent, so the walk can step over it (memcpy and friends).
     dl_iterate_phdr(
         [](dl_phdr_info* object, std::size_t, void*) -> int {

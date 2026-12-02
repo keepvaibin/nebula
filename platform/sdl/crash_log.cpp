@@ -1,36 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A fatal signal's report in the log (sdl_host.h, install_crash_log): the signal, the address it names, the thread, the
-// registers that locate the fault and the stack as library + offset (for addr2line), written straight to the log file
-// before the system's own handler runs (Android's debuggerd, which writes its tombstone; elsewhere the default action).
-// The log's reader thread is not relied on: a crash dump stops it. Windows has its own (host_main.cpp
-// install_crash_reporter).
+// A fatal signal's report in the log (sdl_host.h, install_crash_log) on Linux, Android, macOS and iOS: the signal, the
+// address it names, the thread, the registers that locate the fault, the stack as raw addresses (the faulting pc, the
+// link register, then the frame records' return addresses), and the modules those addresses fall in, written straight
+// to the log file before the system's own handler runs (Android's debuggerd, which writes its tombstone and resolves
+// the symbols; elsewhere the default action). The log's reader thread is not relied on: a crash dump stops it.
+// Windows has its own (host_main.cpp install_crash_reporter).
+//
+// The handler uses only what a signal handler may (P-280): write, open, read, close, mincore and the registers in the
+// signal's context. Text is made by hand (no printf), no symbol is looked up (dladdr takes the loader's lock), no
+// unwinder runs (it takes locks and allocates). The module list is the system's own: /proc/self/maps on Linux and
+// Android, read in the handler; on Apple's systems a table each image adds to when it loads (dyld's callback, outside
+// any signal), read in the handler. A reader turns "module +offset" into a line with addr2line or atos.
 
 #include "sdl_host.h"
 
 #include "galaxy/mod_crash.h"
+#include "galaxy/signal_stack.h"
 
-#if defined(__linux__)
-#include <dlfcn.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <sys/ucontext.h>
+#else
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
-#include <unistd.h>
-#include <unwind.h>
+#endif
 #if defined(__ANDROID__)
 #include <android/log.h>
 #endif
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <iterator>
 #endif
 
 namespace galaxy::sdl {
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 namespace {
 
@@ -39,19 +54,59 @@ struct sigaction g_previous[std::size(kSignals)];
 int g_log_fd = -1;
 std::atomic<bool> g_reporting{false};
 
-// One line to the log file (or stderr without one) and, on Android, to logcat.
-void put(const char* line) {
-    const int fd = g_log_fd >= 0 ? g_log_fd : STDERR_FILENO;
-    const std::size_t length = std::strlen(line);
-    if (write(fd, line, length) < 0 || write(fd, "\n", 1u) < 0) {
-        // Nothing left to tell it to.
+// One line of the report, made in place: text, decimal and hexadecimal numbers. Never past its end.
+class Line {
+public:
+    Line& text(const char* part) noexcept {
+        while (part != nullptr && *part != '\0' && at_ < sizeof(bytes_) - 1u) bytes_[at_++] = *part++;
+        return *this;
     }
+    Line& hex(std::uintptr_t value) noexcept {
+        char digits[2 * sizeof(value)];
+        std::size_t count = 0;
+        do {
+            digits[count++] = "0123456789abcdef"[value & 0xFu];
+            value >>= 4u;
+        } while (value != 0u && count < sizeof(digits));
+        text("0x");
+        while (count != 0u && at_ < sizeof(bytes_) - 1u) bytes_[at_++] = digits[--count];
+        return *this;
+    }
+    Line& number(long long value) noexcept {
+        if (value < 0) {
+            text("-");
+            value = -value;
+        }
+        char digits[24];
+        std::size_t count = 0;
+        do {
+            digits[count++] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0 && count < sizeof(digits));
+        while (count != 0u && at_ < sizeof(bytes_) - 1u) bytes_[at_++] = digits[--count];
+        return *this;
+    }
+    // To the log file (or stderr without one) and, on Android, to logcat.
+    void put() noexcept {
+        bytes_[at_] = '\0';
+        const int fd = g_log_fd >= 0 ? g_log_fd : STDERR_FILENO;
+        bytes_[at_] = '\n';
+        if (::write(fd, bytes_, at_ + 1u) < 0) {
+            // Nothing left to tell it to.
+        }
+        bytes_[at_] = '\0';
 #if defined(__ANDROID__)
-    __android_log_write(ANDROID_LOG_FATAL, "Nebula", line);
+        __android_log_write(ANDROID_LOG_FATAL, "Nebula", bytes_);
 #endif
-}
+        at_ = 0;
+    }
 
-const char* signal_name(int signal) {
+private:
+    char bytes_[512];
+    std::size_t at_ = 0;
+};
+
+const char* signal_name(int signal) noexcept {
     switch (signal) {
     case SIGSEGV: return "SIGSEGV (a bad memory access)";
     case SIGBUS: return "SIGBUS (a misaligned or unmapped access)";
@@ -63,91 +118,162 @@ const char* signal_name(int signal) {
     }
 }
 
-// "library +0xoffset (symbol)" for `pc`.
-void describe(std::uintptr_t pc, char* text, std::size_t size) {
-    Dl_info info{};
-    if (pc == 0u || dladdr(reinterpret_cast<void*>(pc), &info) == 0 || info.dli_fname == nullptr) {
-        std::snprintf(text, size, "0x%zx (no library)", static_cast<std::size_t>(pc));
-        return;
-    }
-    const char* file = std::strrchr(info.dli_fname, '/');
-    std::snprintf(text, size, "%s +0x%zx (%s)", file != nullptr ? file + 1 : info.dli_fname,
-                  static_cast<std::size_t>(pc - reinterpret_cast<std::uintptr_t>(info.dli_fbase)),
-                  info.dli_sname != nullptr ? info.dli_sname : "?");
-}
-
-struct Walk {
-    std::uintptr_t frames[48];
-    int count;
+struct Registers {
+    std::uintptr_t pc = 0, sp = 0, lr = 0, fp = 0;
 };
 
-_Unwind_Reason_Code walk_frame(_Unwind_Context* context, void* data) {
-    auto* walk = static_cast<Walk*>(data);
-    walk->frames[walk->count++] = static_cast<std::uintptr_t>(_Unwind_GetIP(context));
-    return walk->count < static_cast<int>(std::size(walk->frames)) ? _URC_NO_REASON : _URC_END_OF_STACK;
+Registers registers_of(const void* context) noexcept {
+    if (context == nullptr) return {};
+    const auto* uc = static_cast<const ucontext_t*>(context);
+#if defined(__APPLE__) && defined(__x86_64__)
+    return {uc->uc_mcontext->__ss.__rip, uc->uc_mcontext->__ss.__rsp, 0, uc->uc_mcontext->__ss.__rbp};
+#elif defined(__APPLE__) && defined(__aarch64__)
+    return {static_cast<std::uintptr_t>(uc->uc_mcontext->__ss.__pc), static_cast<std::uintptr_t>(uc->uc_mcontext->__ss.__sp),
+            static_cast<std::uintptr_t>(uc->uc_mcontext->__ss.__lr), static_cast<std::uintptr_t>(uc->uc_mcontext->__ss.__fp)};
+#elif defined(__x86_64__)
+    return {static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]), static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]),
+            0, static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RBP])};
+#elif defined(__aarch64__)
+    return {static_cast<std::uintptr_t>(uc->uc_mcontext.pc), static_cast<std::uintptr_t>(uc->uc_mcontext.sp),
+            static_cast<std::uintptr_t>(uc->uc_mcontext.regs[30]), static_cast<std::uintptr_t>(uc->uc_mcontext.regs[29])};
+#else
+    return {};
+#endif
 }
 
-void report(int signal, const siginfo_t* info, const void* context) {
-    char line[512];
-    char place[320];
-    char thread[17]{};
-    prctl(PR_GET_NAME, thread, 0, 0, 0);
-    std::snprintf(line, sizeof(line), "[crash] %s, code %d, address 0x%zx, thread \"%s\" (tid %ld)", signal_name(signal),
-                  info != nullptr ? info->si_code : 0,
-                  info != nullptr ? reinterpret_cast<std::size_t>(info->si_addr) : std::size_t{0}, thread,
-                  static_cast<long>(syscall(SYS_gettid)));
-    put(line);
-    std::uintptr_t pc = 0u;
-    if (context != nullptr) {
-        const auto* uc = static_cast<const ucontext_t*>(context);
-#if defined(__aarch64__)
-        pc = static_cast<std::uintptr_t>(uc->uc_mcontext.pc);
-        describe(pc, place, sizeof(place));
-        std::snprintf(line, sizeof(line), "[crash] pc %s", place);
-        put(line);
-        describe(static_cast<std::uintptr_t>(uc->uc_mcontext.regs[30]), place, sizeof(place));
-        std::snprintf(line, sizeof(line), "[crash] lr %s", place);
-        put(line);
-        std::snprintf(line, sizeof(line), "[crash] sp 0x%zx x0 0x%zx x1 0x%zx x2 0x%zx x8 0x%zx x19 0x%zx x20 0x%zx",
-                      static_cast<std::size_t>(uc->uc_mcontext.sp), static_cast<std::size_t>(uc->uc_mcontext.regs[0]),
-                      static_cast<std::size_t>(uc->uc_mcontext.regs[1]), static_cast<std::size_t>(uc->uc_mcontext.regs[2]),
-                      static_cast<std::size_t>(uc->uc_mcontext.regs[8]), static_cast<std::size_t>(uc->uc_mcontext.regs[19]),
-                      static_cast<std::size_t>(uc->uc_mcontext.regs[20]));
-        put(line);
-#elif defined(__x86_64__)
-        pc = static_cast<std::uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
-        describe(pc, place, sizeof(place));
-        std::snprintf(line, sizeof(line), "[crash] pc %s", place);
-        put(line);
-        std::snprintf(line, sizeof(line), "[crash] rsp 0x%zx rdi 0x%zx rsi 0x%zx rax 0x%zx",
-                      static_cast<std::size_t>(uc->uc_mcontext.gregs[REG_RSP]),
-                      static_cast<std::size_t>(uc->uc_mcontext.gregs[REG_RDI]),
-                      static_cast<std::size_t>(uc->uc_mcontext.gregs[REG_RSI]),
-                      static_cast<std::size_t>(uc->uc_mcontext.gregs[REG_RAX]));
-        put(line);
+// Whether the 16 bytes at `at` are mapped: a frame record read past the stack would fault again inside the handler.
+bool readable(std::uintptr_t at) noexcept {
+    const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    if (page == 0u || at == 0u) return false;
+    const std::uintptr_t first = at & ~(page - 1u);
+    const std::uintptr_t last = (at + 15u) & ~(page - 1u);
+#if defined(__APPLE__)
+    char resident[2];
+#else
+    unsigned char resident[2];
 #endif
+    return mincore(reinterpret_cast<void*>(first), last + page - first, resident) == 0;
+}
+
+// The return addresses of the frame records from `regs` up, at most `most`: each record is the caller's record and the
+// return address (aarch64: x29 and x30 as stp stores them; x86-64: rbp and the address the call pushed). A record
+// outside the thread's stack, one that does not move up it, or one that cannot be read ends the walk.
+std::size_t walk_records(const Registers& regs, std::uintptr_t* out, std::size_t most) noexcept {
+    const signal_stack::Bounds bounds = signal_stack::bounds();
+    const std::uintptr_t high = bounds.high != 0u && regs.sp >= bounds.low && regs.sp < bounds.high ? bounds.high
+                                                                                                  : regs.sp + (1u << 20u);
+    std::uintptr_t record = regs.fp;
+    std::size_t count = 0;
+    while (count < most) {
+        if (record < regs.sp || record + 16u > high || (record & 7u) != 0u || !readable(record)) break;
+        const std::uintptr_t ret = reinterpret_cast<const std::uintptr_t*>(record)[1];
+        if (ret == 0u) break;
+        out[count++] = ret;
+        const std::uintptr_t next = reinterpret_cast<const std::uintptr_t*>(record)[0];
+        if (next <= record) break;
+        record = next;
     }
-    // The stack: this handler's frames, the signal trampoline, then the interrupted code's from the faulting pc on.
-    Walk walk{};
-    _Unwind_Backtrace(walk_frame, &walk);
-    int first = 0;
-    for (int i = 0; i < walk.count; ++i) {
-        if (pc != 0u && walk.frames[i] >= pc - 1u && walk.frames[i] <= pc + 1u) {
-            first = i;
-            break;
+    return count;
+}
+
+#if defined(__APPLE__)
+// The images loaded (dyld's callback, on the thread that loads each: never in a signal), for the report's module list.
+struct Image {
+    std::atomic<std::uintptr_t> base{0};
+    char name[120]{};
+};
+constexpr std::size_t kImages = 512;
+Image g_images[kImages];
+std::atomic<std::size_t> g_image_count{0};
+
+void on_image(const mach_header* header, intptr_t) {
+    const std::size_t at = g_image_count.load(std::memory_order_relaxed);
+    if (at >= kImages) return;
+    Dl_info info{};
+    const char* path = dladdr(header, &info) != 0 && info.dli_fname != nullptr ? info.dli_fname : "?";
+    const char* file = std::strrchr(path, '/');
+    std::strncpy(g_images[at].name, file != nullptr ? file + 1 : path, sizeof(g_images[at].name) - 1u);
+    g_images[at].base.store(reinterpret_cast<std::uintptr_t>(header), std::memory_order_release);
+    g_image_count.store(at + 1u, std::memory_order_release);
+}
+
+// Each image's load address and name: "module +offset" for atos -l.
+void put_modules() noexcept {
+    Line line;
+    const std::size_t count = g_image_count.load(std::memory_order_acquire);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uintptr_t base = g_images[i].base.load(std::memory_order_acquire);
+        if (base != 0u) line.text("[crash] module ").hex(base).text(" ").text(g_images[i].name).put();
+    }
+}
+#else
+// /proc/self/maps' executable lines: each module's mapping, for "module +offset" (addr2line) or the tombstone's list.
+void put_modules() noexcept {
+    const int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (maps < 0) return;
+    char buffer[4096];
+    char row[512];
+    std::size_t used = 0;
+    Line line;
+    for (;;) {
+        const ssize_t got = read(maps, buffer, sizeof(buffer));
+        if (got <= 0) break;
+        for (ssize_t i = 0; i < got; ++i) {
+            const char c = buffer[i];
+            if (c != '\n') {
+                if (used < sizeof(row) - 1u) row[used++] = c;
+                continue;
+            }
+            row[used] = '\0';
+            // "start-end perms offset dev inode path": the executable mappings that name a file.
+            const char* perms = std::strchr(row, ' ');
+            if (perms != nullptr && perms[3] == 'x' && std::strchr(row, '/') != nullptr) line.text("[crash] map ").text(row).put();
+            used = 0;
         }
     }
-    for (int i = first, n = 0; i < walk.count; ++i, ++n) {
-        describe(walk.frames[i], place, sizeof(place));
-        std::snprintf(line, sizeof(line), "[crash]   #%02d %s", n, place);
-        put(line);
+    close(maps);
+}
+#endif
+
+void report(int signal, const siginfo_t* info, const void* context) noexcept {
+    Line line;
+    char thread[64]{};
+#if defined(__APPLE__)
+    (void)pthread_getname_np(pthread_self(), thread, sizeof(thread));
+    std::uint64_t tid = 0;
+    (void)pthread_threadid_np(nullptr, &tid);
+#else
+    prctl(PR_GET_NAME, thread, 0, 0, 0);
+    const long long tid = static_cast<long long>(syscall(SYS_gettid));
+#endif
+    line.text("[crash] ").text(signal_name(signal)).text(", code ").number(info != nullptr ? info->si_code : 0);
+    line.text(", address ").hex(info != nullptr ? reinterpret_cast<std::uintptr_t>(info->si_addr) : 0u);
+    line.text(", thread \"").text(thread).text("\" (tid ").number(static_cast<long long>(tid)).text(")").put();
+    const Registers regs = registers_of(context);
+    line.text("[crash] pc ").hex(regs.pc).text(" lr ").hex(regs.lr).text(" sp ").hex(regs.sp).text(" fp ").hex(regs.fp);
+    const signal_stack::Bounds bounds = signal_stack::bounds();
+    if (bounds.high != 0u) line.text(" stack ").hex(bounds.low).text("-").hex(bounds.high);
+    line.put();
+    if (bounds.high != 0u && regs.sp >= bounds.low && regs.sp < bounds.low + 4096u * 4u) {
+        line.text("[crash] the stack is used up (a stack overflow)").put();
+    }
+    // The modules before the walk: a record that faults on its read (one the checks let through) ends the report but
+    // leaves what is needed to read the addresses above.
+    put_modules();
+    std::uintptr_t frames[48];
+    std::size_t count = 0;
+    frames[count++] = regs.pc;
+    if (regs.lr != 0u) frames[count++] = regs.lr;
+    count += walk_records(regs, frames + count, std::size(frames) - count);
+    for (std::size_t i = 0; i < count; ++i) {
+        line.text("[crash]   #").number(static_cast<long long>(i)).text(" ").hex(frames[i]).put();
     }
 }
 
 void on_fatal(int signal, siginfo_t* info, void* context) {
     if (!g_reporting.exchange(true)) {
-        // While mods change the game, the record for the next start (mod_crash.h); the guard's handler, before this
-        // one, named the mod when it was a mod's fault.
+        // While mods change the game, the record for the next start (mod_crash.h: open, write and close only); the
+        // guard's handler, before this one, named the mod when it was a mod's fault.
         galaxy::mod_crash::write(nullptr);
         report(signal, info, context);
     }
@@ -178,6 +304,12 @@ void on_fatal(int signal, siginfo_t* info, void* context) {
 
 void install_crash_log(int fd) noexcept {
     g_log_fd = fd;
+    // The starting thread's own stack for the handler; the host's other threads take theirs as they start.
+    signal_stack::enter();
+#if defined(__APPLE__)
+    static std::atomic<bool> watching{false};
+    if (!watching.exchange(true)) _dyld_register_func_for_add_image(on_image);  // every image loaded so far, then each new one
+#endif
     struct sigaction action {};
     action.sa_sigaction = on_fatal;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;

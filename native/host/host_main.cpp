@@ -18,6 +18,7 @@
 #endif
 #include "galaxy/frame_phase.h"
 #include "galaxy/profiled_threads.h"
+#include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
 #include "galaxy/render/present_clock.h"
 #include <nebula_cooked_texture.h>
@@ -918,8 +919,10 @@ bool open_pak(const fs::path& path) {
     return true;
 }
 
-// The calling thread's name, as profilers, debuggers and the CPU report show it.
+// The calling thread's name, as profilers, debuggers and the CPU report show it; on POSIX systems its own stack for a
+// fatal signal's report (galaxy/signal_stack.h, P-017).
 void name_thread(const wchar_t* name) {
+    galaxy::signal_stack::enter();
 #if defined(_WIN32)
     SetThreadDescription(GetCurrentThread(), name);
 #else

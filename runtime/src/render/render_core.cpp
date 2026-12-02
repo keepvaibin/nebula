@@ -19,6 +19,7 @@
 #include "galaxy/benchmark.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/profiled_threads.h"
+#include "galaxy/signal_stack.h"
 #include "galaxy/loss_report.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/host_extension.h"
@@ -1319,6 +1320,7 @@ void RenderCore::present_cached_display(
 void RenderCore::render_thread_main() {
     galaxy::host::name_current_thread(L"Nebula Render");
     galaxy::profiled_threads::add_current("render");
+    galaxy::signal_stack::enter();  // a fatal signal's report has room on this thread too (P-017)
     galaxy::host::perf_hint_add_current_thread("render");
 #if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
