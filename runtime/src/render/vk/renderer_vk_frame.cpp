@@ -1896,6 +1896,15 @@ void RendererVk::record_scene_aa() {
     reset_draw_bindings();
 }
 
+// The compose blocks' rows of the walk (draw_walker.cpp), outside a render pass (compose_ready), before its draws.
+void RendererVk::compose_rows(const compose::Constants& constants) {
+    const GpuPassScope pass{*this, GpuPass::Poses};
+    const vk::Context::BufferOffset ring = vk::Context::get().resolve(matrix_ring_.gpu_base());
+    compose_.record(commands_, ring.buffer, constants,
+                    [this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); });
+    reset_draw_bindings();
+}
+
 // The occlusion of the opaque scene: the scene target pass ends for its compute passes and the multiplier's pass, which
 // read the depth, and the multiply draws in it again.
 void RendererVk::record_scene_ao() {

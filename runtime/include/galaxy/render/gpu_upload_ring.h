@@ -10,6 +10,7 @@
 #include <limits>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <future>
 #include <span>
 #include <vector>
@@ -26,6 +27,8 @@ public:
     void set_place(gpu::UploadPlace place) noexcept { place_ = place; }
     // The ring's buffer is in video memory (a GpuLocal ring on a device that offered it).
     [[nodiscard]] bool local() const noexcept { return local_; }
+    // The GPU may write the ring's buffer (a GpuWritable ring whose memory the device made so).
+    [[nodiscard]] bool writable() const noexcept { return writable_; }
     struct Allocation {
         std::byte* cpu = nullptr;
         gpu::Address gpu = 0;
@@ -152,7 +155,7 @@ public:
     // Whether the frame about to begin may shrink the ring (it draws no 3D scene). Set before each frame boundary.
     void set_shrink_moment(bool moment) noexcept { shrink_moment_ = moment; }
     // A new size is wanted, or a buffer for one is being made, at the next frame boundary (remake_upload_rings).
-    [[nodiscard]] bool wants_new_size() const { return making() || wants_growth() || wants_shrink(); }
+    [[nodiscard]] bool wants_new_size() const { return making() || wants_growth() || wants_shrink() || kept_short(); }
     [[nodiscard]] std::size_t shrunk_capacity(unsigned segments) const {
         std::size_t capacity = capacity_;
         while (capacity / 2u >= floor_capacity_ && budget(capacity / 2u, segments) >= shrink_peak_ * 2u &&
@@ -175,6 +178,27 @@ public:
     // starts over when it changes.
     [[nodiscard]] std::uint64_t epoch() const { return epoch_; }
 
+    // The kept region: memory past the segments and the spill that a caller keeps over many frames (a frame list's
+    // compose inputs, read by every picture of the list), in the ring's buffer so a pass that binds the ring reads it.
+    // Blocks are placed first in, first out and given back in that order: release_kept marks one (by its end) released
+    // in this frame, and the region's oldest blocks return once each is released and the GPU is past that frame
+    // (frames_in_flight frames later); a block released early waits for those before it. A block that does not fit asks for a region at least
+    // eight times its size, made with the ring's next buffer (wants_new_size); until then keep() returns none. A new
+    // buffer empties the region and gives it a new kept_identity(), so its users place their blocks again.
+    struct Kept {
+        Allocation at;          // cpu null: no room
+        std::uint64_t end = 0;  // the position release_kept takes
+    };
+    [[nodiscard]] Kept keep(std::size_t size, std::size_t alignment) noexcept;
+    void release_kept(std::uint64_t end);
+    [[nodiscard]] std::uint64_t kept_identity() const noexcept { return kept_identity_; }
+    [[nodiscard]] bool kept_short() const noexcept { return kept_bytes_ > kept_size_; }
+    // No kept region from the next buffer on (one the device could not make): keep() then always returns none.
+    void forgo_kept() noexcept {
+        kept_bytes_ = 0u;
+        kept_forgone_ = true;
+    }
+
     [[nodiscard]] gpu::Resource* resource() const { return gpu::raw(buffer_); }
     [[nodiscard]] gpu::Address gpu_base() const { return gpu_base_; }
     [[nodiscard]] const std::byte* cpu_base() const { return mapped_; }
@@ -185,7 +209,7 @@ private:
     [[nodiscard]] std::size_t spill_base() const { return bytes_per_frame_ * frames_in_flight_; }
     // The ring on `memory` (`total` bytes), as initialize makes it.
     void adopt(gpu::UploadMemory memory, gpu::Device* device, const char* name, std::size_t bytes_per_frame,
-               unsigned frames_in_flight, std::size_t total, bool chunks);
+               unsigned frames_in_flight, std::size_t total, bool chunks, std::size_t kept);
 
     struct Chunk {
         gpu::UploadMemory memory;
@@ -201,6 +225,7 @@ private:
     gpu::Device* device_ = nullptr;
     gpu::UploadPlace place_ = gpu::UploadPlace::Host;
     bool local_ = false;
+    bool writable_ = false;
     bool chunks_ = false;
     std::vector<std::vector<Chunk>> chunk_slots_;  // by frame slot; released when the slot begins again
     std::size_t chunk_bytes_made_ = 0;
@@ -239,6 +264,23 @@ private:
     // The buffer a worker makes (make_in_background) and its bytes; reset waits for it and drops it.
     std::future<gpu::UploadMemory> making_;
     std::size_t making_capacity_ = 0;
+    std::size_t making_kept_ = 0;
+    // The kept region: the bytes wanted (kept across reset) and those of this buffer, at kept_base_; the positions of its
+    // first held byte and its end (they only grow); its blocks, oldest first: each one's end and the frame (frame_count_)
+    // it was released in, or none.
+    std::size_t kept_bytes_ = 0;
+    bool kept_forgone_ = false;  // forgo_kept: kept across reset
+    std::size_t kept_size_ = 0;
+    std::size_t kept_base_ = 0;
+    std::uint64_t kept_head_ = 0;
+    std::uint64_t kept_tail_ = 0;
+    std::uint64_t kept_identity_ = 0;
+    std::uint64_t frame_count_ = 0;
+    struct KeptBlock {
+        std::uint64_t end = 0;
+        std::uint64_t released = std::numeric_limits<std::uint64_t>::max();
+    };
+    std::deque<KeptBlock> kept_blocks_;
 };
 
 // A mapped upload buffer that lives until it is released (RenderCore's resident decoded vertices).

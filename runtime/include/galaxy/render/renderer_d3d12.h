@@ -32,6 +32,7 @@
 #include "galaxy/render/dxgi_memory.h"
 #include "galaxy/render/os_hdr.h"
 #include "galaxy/render/ambient_occlusion.h"
+#include "galaxy/render/compose_rows_d3d12.h"
 #include "galaxy/render/scene_camera.h"
 #include "galaxy/render/game_bloom.h"
 #include "galaxy/render/scene_view.h"
@@ -676,6 +677,9 @@ public:
     [[nodiscard]] UploadRing& index_ring() { return index_ring_; }
     [[nodiscard]] UploadRing& constant_ring() { return constant_ring_; }
     [[nodiscard]] UploadRing& matrix_ring() { return matrix_ring_; }
+    // The compose pass (compose_rows.hlsl) can write the matrix ring's rows, and its dispatch into this walk's rows.
+    [[nodiscard]] bool compose_ready() const noexcept { return compose_.ready() && matrix_ring_.writable(); }
+    void compose_rows(const compose::Constants& constants);
     [[nodiscard]] unsigned frame_slot() const { return frame_slot_; }
     // The draw heaps, every texture and sampler, and the texture lists in `lists`.
     void bind_draw_textures(gpu::Address lists);
@@ -1135,6 +1139,7 @@ private:
     void record_hdr_begin();
     void record_hdr_end();
     SceneCamera camera_pass_;
+    ComposeRowsD3D12 compose_;
     std::chrono::steady_clock::time_point camera_metered_{};
     // persistent_views: the conversion-source views live in the descriptor
     // ring's persistent prefix (else the caller writes them per use).

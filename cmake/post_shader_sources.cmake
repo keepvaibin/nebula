@@ -8,6 +8,7 @@ function(galaxy_embed_post_sources output root)
             "game_bloom_hlsl=runtime/src/render/game_bloom.hlsl"
             "ambient_occlusion_hlsl=runtime/src/render/ambient_occlusion.hlsl"
             "scene_camera_hlsl=runtime/src/render/scene_camera.hlsl"
+            "compose_rows_hlsl=runtime/src/render/compose_rows.hlsl"
             "sgsr2_hlsl=runtime/src/render/sgsr2.hlsl"
             "smaa_hlsl=third_party/smaa/SMAA.hlsl"
             "ffx_a_h=third_party/fidelityfx-fsr1/ffx_a.h"

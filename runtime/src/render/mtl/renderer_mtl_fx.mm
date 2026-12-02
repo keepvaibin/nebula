@@ -224,6 +224,13 @@ void RendererMtl::end_wide_scene() {
     record_wide_end();
 }
 
+// The compose blocks' rows of the walk (draw_walker.cpp), with no encoder open (compose_ready), before its draws.
+void RendererMtl::compose_rows(const compose::Constants& constants) {
+    const GpuPassScope scope{*this, GpuPass::Poses};
+    const mtl::Context::BufferOffset ring = mtl::Context::get().resolve(matrix_ring_.gpu_base());
+    compose_.record(commands_, ring.buffer, constants);
+}
+
 void RendererMtl::record_wide_end() {
     if (!scene_.wide) {
         return;

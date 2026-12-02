@@ -419,6 +419,64 @@ int main() {
                              "a frame that would fit neither its segment nor the spill: the ring grows at once");
             room.reset();
         }
+        {
+            // The kept region (a frame list's compose inputs): none until a block asks for it, then made with the ring's
+            // next buffer; blocks given back first in, first out, each once the frames in flight that read it are done.
+            UploadRing kept;
+            passed &= expect(kept.initialize(device.Get(), "preflight-kept", UploadRing::budget(initial, 2u), 2u, initial),
+                             "upload ring setup for the kept region");
+            const UploadRingSlot slots[] = {{&kept, "preflight-kept", 2u, true}};
+            std::vector<gpu::BufferRef> old;
+            bool failed = false;
+            constexpr std::size_t block = 256u << 10u;
+            const std::uint64_t first_identity = kept.kept_identity();
+            passed &= expect(kept.keep(block / 8u, 16u).at.cpu == nullptr && kept.kept_short() && kept.wants_new_size(),
+                             "a ring with no kept region refuses a block and asks for one");
+            bool taken = false;
+            for (int i = 0; i < 2000 && !taken; ++i) {
+                taken = remake_upload_rings(device.Get(), slots, false, failed, old);
+                if (!taken) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+            passed &= expect(taken && !failed && !kept.kept_short() && kept.kept_identity() != first_identity,
+                             "the next buffer has the kept region, under a new identity");
+            unsigned frame_slot = 0u;
+            const auto next_frame = [&] {
+                frame_slot = (frame_slot + 1u) % 2u;
+                kept.begin_frame(frame_slot);
+            };
+            next_frame();
+            const UploadRing::Kept kept_a = kept.keep(block, 16u);
+            const UploadRing::Kept kept_b = kept.keep(block, 16u);
+            const UploadRing::Kept kept_c = kept.keep(block, 16u);
+            const UploadRing::Kept kept_d = kept.keep(block, 16u);
+            const bool placed = kept_a.at.cpu != nullptr && kept_b.at.cpu != nullptr && kept_c.at.cpu != nullptr &&
+                                kept_d.at.cpu != nullptr;
+            passed &= expect(placed && kept_a.at.offset >= kept.capacity() && kept_b.at.offset == kept_a.at.offset + block &&
+                                 kept_a.at.gpu == kept.gpu_base() + kept_a.at.offset && kept_a.at.resource == nullptr,
+                             "kept blocks lie past the segments and the spill, in the ring's own buffer");
+            if (placed) {
+                std::memset(kept_a.at.cpu, 0xA5, block);
+                std::memset(kept_d.at.cpu, 0x5A, block);
+                passed &= expect(static_cast<unsigned char>(kept_a.at.cpu[block - 1u]) == 0xA5u, "a kept block is writable whole");
+            }
+            kept.release_kept(kept_b.end);
+            next_frame();
+            next_frame();
+            next_frame();
+            passed &= expect(kept.keep(block, 16u).at.cpu == nullptr,
+                             "a block released before an older one still held is not placed over (first in, first out)");
+            kept.release_kept(kept_a.end);
+            next_frame();
+            passed &= expect(kept.keep(block, 16u).at.cpu == nullptr,
+                             "a released block stays until the frames in flight that read it are done");
+            next_frame();
+            const UploadRing::Kept kept_e = kept.keep(block, 16u);
+            passed &= expect(kept_e.at.cpu != nullptr && kept_a.at.cpu != nullptr && kept_e.at.offset == kept_a.at.offset,
+                             "once they are done, the next block takes the oldest's place");
+            kept.reset();
+        }
     }
     {
         // What a frame's fence has passed goes to the release worker (release_worker.h): released in the order handed

@@ -696,6 +696,12 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     block.slot = pWriter->mSlot;
     block.generation = pWriter->mMotionEpoch;
     block.flags = NEBULA_BLOCK_WORLD_ROWS;
+    // Step 5 (RenderPath): the block's group on the new path has its rows made by the compose pass.
+    const ModelData* pData = pWriter->mModelData;
+    const RenderPath::Group group = RenderPath::poseGroup(jointNum, pData->mWeighted, pData->hasBillboard(), pPose->mCalcMode);
+    if (group != RenderPath::Group_Count && Frame::paths().of(group) == RenderPath::Path_New) {
+        block.flags |= NEBULA_BLOCK_GPU_ROWS;
+    }
     block.camera = ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR &&
                            pPose->mRole != NEBULA_CAMERA_SHADOW
                        ? Frame::camera(ModelSys::mViewOverride, NEBULA_CAMERA_OTHER)

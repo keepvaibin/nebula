@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The compose pass (compose_rows_shape.h, FRAME-MODEL 2.13): the rows the vertex stage reads for a picture, made on the
+// graphics card from the list's joints and the picture's cameras, as runtime/src/render/core/compose.cpp makes them on
+// the CPU. One thread a draw matrix (a job): its joint at the picture's time (pairing's joints_at: a world joint's
+// motion between the two steps, affine_motion_at; an eye joint's, eye_at), or an envelope's sum of its joints over their
+// inverse binds (weighted_sum); the camera times it; the normal rows (the place's own when no joint has scale, else its
+// inverse transpose); a billboard joint turned to the camera; the bump model's normal scale. Six rows a job, written
+// where the CPU's would be, so everything that reads rows reads them unchanged. The sums keep compose.cpp's order and
+// nothing fuses (precise), so a step's rows are compose_rows' to the bit but for the device's divisions and roots;
+// between steps the slerp's sines are the device's.
+
+cbuffer ComposeConstants : register(b0) {
+    uint g_job_count;
+    uint g_inputs_at;  // the inputs' first row (the jobs first)
+    uint g_rows_at;    // the walk's first row
+    uint g_moving;     // 1: a job's motion stands for its joint (the picture is between two steps)
+    float g_t;         // the picture's time between the steps
+    uint g_cameras_at; // the walk's cameras' first row
+};
+
+// The rows ring from its base: the walk's rows, written, and its inputs, read (the list's jobs, joint records, mixes,
+// motions and inverse binds, and the walk's cameras, compose_rows_shape.h). One view of one buffer: a read-only view of it beside the written
+// one is refused where the buffer is held for writing (a Direct3D 12 or 11 buffer in the unordered-access state).
+RWStructuredBuffer<float4> u_ring : register(u0);
+
+static const uint kNone = 0xFFFFFFFFu;
+
+struct Rows34 {
+    float4 r[3];
+};
+
+float4 input_row(uint at) {
+    return u_ring[g_inputs_at + at];
+}
+
+Rows34 load34(uint at) {
+    Rows34 m;
+    m.r[0] = input_row(at);
+    m.r[1] = input_row(at + 1u);
+    m.r[2] = input_row(at + 2u);
+    return m;
+}
+
+Rows34 camera34(uint at) {
+    Rows34 m;
+    m.r[0] = u_ring[g_cameras_at + at];
+    m.r[1] = u_ring[g_cameras_at + at + 1u];
+    m.r[2] = u_ring[g_cameras_at + at + 2u];
+    return m;
+}
+
+// compose.cpp concat_row: the three products summed left to right, the translation last.
+float4 concat_row(float4 a, Rows34 b) {
+    precise float4 sum = a.x * b.r[0] + a.y * b.r[1];
+    sum = sum + a.z * b.r[2];
+    sum.w = sum.w + a.w;
+    return sum;
+}
+
+// affine.cpp affine_motion_at: a rigid pair turns on the sphere and stretches on a line, else every value on a line;
+// the translation always on a line.
+Rows34 motion_at(uint at, float t) {
+    const Rows34 a = load34(at);
+    const Rows34 b = load34(at + 3u);
+    const float4 qa = input_row(at + 6u);
+    const float4 qb = input_row(at + 7u);
+    const float4 tail = input_row(at + 14u);  // theta, 1 / sin theta, rigid
+    Rows34 m;
+    if (tail.z == 0.0f) {
+        [unroll] for (uint i = 0u; i < 3u; ++i) {
+            precise float4 v = a.r[i] + (b.r[i] - a.r[i]) * t;
+            m.r[i] = v;
+        }
+    } else {
+        precise float wa = 1.0f - t;
+        precise float wb = t;
+        if (tail.x != 0.0f) {
+            wa = sin((1.0f - t) * tail.x) * tail.y;
+            wb = sin(t * tail.x) * tail.y;
+        }
+        precise float4 q = qa * wa + qb * wb;
+        precise float norm = q.x * q.x + q.y * q.y;
+        norm = norm + q.z * q.z;
+        norm = norm + q.w * q.w;
+        if (!(norm > 1e-12f)) {
+            q = qa;
+            norm = 1.0f;
+        }
+        norm = 1.0f / sqrt(norm);
+        q = q * norm;
+        const float x = q.x, y = q.y, z = q.z, w = q.w;
+        precise float3x3 rot = float3x3(1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y - z * w), 2.0f * (x * z + y * w),
+                                        2.0f * (x * y + z * w), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z - x * w),
+                                        2.0f * (x * z - y * w), 2.0f * (y * z + x * w), 1.0f - 2.0f * (x * x + y * y));
+        const float4 sa0 = input_row(at + 8u), sa1 = input_row(at + 9u), sa2 = input_row(at + 10u);
+        const float4 sb0 = input_row(at + 11u), sb1 = input_row(at + 12u), sb2 = input_row(at + 13u);
+        const float sa[9] = {sa0.x, sa0.y, sa0.z, sa0.w, sa1.x, sa1.y, sa1.z, sa1.w, sa2.x};
+        const float sb[9] = {sb0.x, sb0.y, sb0.z, sb0.w, sb1.x, sb1.y, sb1.z, sb1.w, sb2.x};
+        float s[9];
+        [unroll] for (uint k = 0u; k < 9u; ++k) {
+            precise float v = sa[k] + (sb[k] - sa[k]) * t;
+            s[k] = v;
+        }
+        [unroll] for (uint r = 0u; r < 3u; ++r) {
+            [unroll] for (uint c = 0u; c < 3u; ++c) {
+                precise float v = rot[r][0] * s[c] + rot[r][1] * s[3u + c];
+                v = v + rot[r][2] * s[6u + c];
+                m.r[r][c] = v;
+            }
+            precise float move = a.r[r].w + (b.r[r].w - a.r[r].w) * t;
+            m.r[r].w = move;
+        }
+    }
+    return m;
+}
+
+// compose.cpp inverse_transpose: the cofactors over the determinant; a matrix of no volume leaves the rows as given.
+void inverse_transpose(Rows34 m, inout Rows34 n) {
+    precise float c00 = m.r[1].y * m.r[2].z - m.r[2].y * m.r[1].z;
+    precise float c01 = m.r[1].z * m.r[2].x - m.r[2].z * m.r[1].x;
+    precise float c02 = m.r[1].x * m.r[2].y - m.r[1].y * m.r[2].x;
+    precise float c10 = m.r[2].y * m.r[0].z - m.r[0].y * m.r[2].z;
+    precise float c11 = m.r[2].z * m.r[0].x - m.r[0].z * m.r[2].x;
+    precise float c12 = m.r[0].y * m.r[2].x - m.r[0].x * m.r[2].y;
+    precise float c20 = m.r[0].y * m.r[1].z - m.r[1].y * m.r[0].z;
+    precise float c21 = m.r[0].z * m.r[1].x - m.r[1].z * m.r[0].x;
+    precise float c22 = m.r[0].x * m.r[1].y - m.r[0].y * m.r[1].x;
+    precise float det = m.r[0].x * c00 + m.r[1].x * c10;
+    det = det + m.r[2].x * c20;
+    if (det == 0.0f) {
+        return;
+    }
+    precise float inv = 1.0f / det;
+    n.r[0] = float4(c00 * inv, c01 * inv, c02 * inv, 0.0f);
+    n.r[1] = float4(c10 * inv, c11 * inv, c12 * inv, 0.0f);
+    n.r[2] = float4(c20 * inv, c21 * inv, c22 * inv, 0.0f);
+}
+
+Rows34 times(Rows34 a, Rows34 b) {
+    Rows34 m;
+    m.r[0] = concat_row(a.r[0], b);
+    m.r[1] = concat_row(a.r[1], b);
+    m.r[2] = concat_row(a.r[2], b);
+    return m;
+}
+
+// A joint record's joint at the picture's time (compose_rows_shape.h Record; pairing.cpp joints_at, eye_at).
+Rows34 joint_at(uint at) {
+    const uint4 head = asuint(input_row(at));
+    Rows34 m;
+    if (g_moving == 0u || head.x == kNone) {
+        m = load34(at + 1u);
+    } else if (head.z != 0u) {
+        m = load34(head.x);
+    } else {
+        m = motion_at(head.x, g_t);
+    }
+    if (g_moving != 0u && head.y != kNone) {
+        m = times(camera34(head.y), m);
+    }
+    return m;
+}
+
+// compose.cpp weighted_sum: each joint times its inverse bind, weighted, summed in the envelope's order.
+Rows34 weighted_sum(uint first, uint count) {
+    Rows34 sum;
+    sum.r[0] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    sum.r[1] = sum.r[0];
+    sum.r[2] = sum.r[0];
+    [loop] for (uint i = 0u; i < count; ++i) {
+        const uint4 mix = asuint(input_row(first + i));
+        const Rows34 world = joint_at(mix.x);
+        const Rows34 inverse = load34(mix.y);
+        const float weight = asfloat(mix.z);
+        [unroll] for (uint r = 0u; r < 3u; ++r) {
+            const float4 product = concat_row(world.r[r], inverse);
+            precise float4 v = sum.r[r] + product * weight;
+            sum.r[r] = v;
+        }
+    }
+    return sum;
+}
+
+// compose.cpp billboard: each column's length on the diagonal, the translation kept.
+void billboard(inout Rows34 m) {
+    precise float x = m.r[0].x * m.r[0].x + m.r[1].x * m.r[1].x;
+    x = x + m.r[2].x * m.r[2].x;
+    precise float y = m.r[0].y * m.r[0].y + m.r[1].y * m.r[1].y;
+    y = y + m.r[2].y * m.r[2].y;
+    precise float z = m.r[0].z * m.r[0].z + m.r[1].z * m.r[1].z;
+    z = z + m.r[2].z * m.r[2].z;
+    if (x > 0.0f) x = sqrt(x);
+    if (y > 0.0f) y = sqrt(y);
+    if (z > 0.0f) z = sqrt(z);
+    m.r[0].xyz = float3(x, 0.0f, 0.0f);
+    m.r[1].xyz = float3(0.0f, y, 0.0f);
+    m.r[2].xyz = float3(0.0f, 0.0f, z);
+}
+
+// compose.cpp billboard_y: the X and Z columns' lengths, the Y column kept, Z turned in the Y-Z plane.
+void billboard_y(inout Rows34 m) {
+    precise float x = m.r[0].x * m.r[0].x + m.r[1].x * m.r[1].x;
+    x = x + m.r[2].x * m.r[2].x;
+    precise float z = m.r[0].z * m.r[0].z + m.r[1].z * m.r[1].z;
+    z = z + m.r[2].z * m.r[2].z;
+    if (x > 0.0f) x = sqrt(x);
+    if (z > 0.0f) z = sqrt(z);
+    float vy = -m.r[2].y;
+    float vz = m.r[1].y;
+    precise float span = 0.0f * 0.0f + vz * vz;
+    span = span + vy * vy;
+    precise float r = 1.0f / sqrt(span);
+    if (!isfinite(r)) {
+        // A Y column along X has no direction in the Y-Z plane: the Z axis stands in.
+        r = 1.0f;
+        vy = 0.0f;
+        vz = 1.0f;
+    }
+    precise float yz = (vy * r) * z;
+    precise float zz = (vz * r) * z;
+    m.r[0].x = x;
+    m.r[0].z = 0.0f;
+    m.r[1].x = 0.0f;
+    m.r[1].z = yz;
+    m.r[2].x = 0.0f;
+    m.r[2].z = zz;
+}
+
+[numthreads(64, 1, 1)]
+void ComposeCS(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= g_job_count) {
+        return;
+    }
+    const uint at = id.x * 3u;
+    // The place's row from the walk's first; the joint record's or the first mix's; the camera's; the mixes.
+    const uint4 job = asuint(input_row(at));
+    const uint flags = asuint(input_row(at + 1u).x);
+    const float3 normal_scale = input_row(at + 2u).xyz;
+
+    Rows34 place;
+    if (job.w != 0u) {
+        place = weighted_sum(job.y, job.w);
+    } else {
+        place = joint_at(job.y);
+    }
+    if (job.z != kNone) {
+        place = times(camera34(job.z), place);
+    }
+    Rows34 normal;
+    normal.r[0] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    normal.r[1] = normal.r[0];
+    normal.r[2] = normal.r[0];
+    if ((flags & 1u) != 0u) {
+        [unroll] for (uint i = 0u; i < 3u; ++i) {
+            normal.r[i] = float4(place.r[i].xyz, 0.0f);
+        }
+    } else {
+        inverse_transpose(place, normal);
+    }
+    if ((flags & 2u) != 0u) {
+        billboard(place);
+        precise float nx = 1.0f / place.r[0].x;
+        precise float ny = 1.0f / place.r[1].y;
+        precise float nz = 1.0f / place.r[2].z;
+        normal.r[0] = float4(nx, 0.0f, 0.0f, 0.0f);
+        normal.r[1] = float4(0.0f, ny, 0.0f, 0.0f);
+        normal.r[2] = float4(0.0f, 0.0f, nz, 0.0f);
+    } else if ((flags & 4u) != 0u) {
+        billboard_y(place);
+        inverse_transpose(place, normal);
+    }
+    if (any(normal_scale != 0.0f)) {
+        [unroll] for (uint i = 0u; i < 3u; ++i) {
+            precise float3 scaled = normal.r[i].xyz * normal_scale;
+            normal.r[i].xyz = scaled;
+        }
+    }
+    const uint out_row = g_rows_at + job.x;
+    [unroll] for (uint r = 0u; r < 3u; ++r) {
+        u_ring[out_row + r] = place.r[r];
+        u_ring[out_row + 3u + r] = normal.r[r];
+    }
+}

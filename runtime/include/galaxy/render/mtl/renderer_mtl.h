@@ -26,6 +26,7 @@
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/unseen_window.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/render/mtl/compose_rows_mtl.h"
 #include "galaxy/render/mtl/draw_types.h"
 #include "galaxy/render/mtl/fx_mtl.h"
 #include "galaxy/render/mtl/mtl_context.h"
@@ -329,6 +330,12 @@ public:
     [[nodiscard]] UploadRing& index_ring() noexcept { return index_ring_; }
     [[nodiscard]] UploadRing& constant_ring() noexcept { return constant_ring_; }
     [[nodiscard]] UploadRing& matrix_ring() noexcept { return matrix_ring_; }
+    // The compose pass (compose_rows.hlsl) can run here: with no render encoder open (a walk that begins inside a pass
+    // has the CPU make its rows), and its dispatch into this walk's rows.
+    [[nodiscard]] bool compose_ready() const noexcept {
+        return compose_.ready() && matrix_ring_.writable() && !scene_pass_open_ && !target_pass_active_ && pass_ == nullptr;
+    }
+    void compose_rows(const compose::Constants& constants);
     [[nodiscard]] unsigned frame_slot() const noexcept { return frame_slot_; }
     void bind_draw_tables(gpu::Table, gpu::Table) noexcept {}
     [[nodiscard]] gpu::TextureArrays draw_texture_arrays(gpu::Address lists);
@@ -651,6 +658,7 @@ private:
     mtl::GameBloom bloom_;
     mtl::AmbientOcclusion ao_;
     mtl::SceneCamera scene_camera_;
+    mtl::ComposeRows compose_;
     SceneView scene_ao_view_{};
     std::vector<ao::ObjectOccluder> scene_ao_objects_;
     bool hdr_read_ = false;

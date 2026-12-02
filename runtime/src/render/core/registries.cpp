@@ -385,6 +385,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     }
     model.tables.draw_matrix_count = view.draw_matrix_count;
     model.tables.joint_count = view.joint_count;
+    model.tables.inverse_bind_count = static_cast<std::uint32_t>(model.inverse_binds.size() / 12u);
     model.tables.has_billboard = (header.flags & NEBULA_MODEL_HAS_BILLBOARD) != 0u;
     model.tables.has_weighted = std::any_of(model.draw_matrices.begin(), model.draw_matrices.end(),
                                             [](const NebulaModelDrawMatrix& matrix) { return matrix.weighted != 0u; });

@@ -306,15 +306,19 @@ namespace galaxy::render::gpu {
 // Where upload memory lies: Host (system memory the GPU reads across the bus; the CPU writes it write-combined) or GpuLocal
 // (video memory the CPU writes through a resizable BAR, for data the GPU reads every frame: the vertex and constant rings and the resident geometry pages),
 // on a device that maps its video memory for the CPU in bulk (Direct3D 12: the GPU upload heap; Vulkan: device-local
-// host-visible memory in a heap of its own larger than the 256 MB window); Host elsewhere.
-enum class UploadPlace : std::uint8_t { Host, GpuLocal };
+// host-visible memory in a heap of its own larger than the 256 MB window); Host elsewhere. GpuWritable: memory the GPU
+// also writes (the compose pass's rows, compose_rows.hlsl): on Direct3D 12 a buffer that takes unordered access, in video
+// memory the CPU maps where the adapter has it, else in write-combined system memory, created in the common state; Host
+// on the other APIs, whose upload memory a compute pass already writes.
+enum class UploadPlace : std::uint8_t { Host, GpuLocal, GpuWritable };
 
 // A persistently mapped buffer the CPU writes and the GPU reads: the upload rings and RenderCore's resident vertices.
 struct UploadMemory {
     BufferRef buffer;
     std::byte* cpu = nullptr;
     Address gpu = 0;
-    bool local = false;  // in video memory (UploadPlace::GpuLocal was given)
+    bool local = false;     // in video memory (UploadPlace::GpuLocal or GpuWritable was given)
+    bool writable = false;  // the GPU writes it too (UploadPlace::GpuWritable was given and the API made it so)
     explicit operator bool() const noexcept { return cpu != nullptr; }
 };
 

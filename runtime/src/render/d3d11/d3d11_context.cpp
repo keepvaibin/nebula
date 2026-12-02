@@ -488,10 +488,16 @@ ID3D11Buffer* Buffer::bound(BufferUse use, bool late) {
         if (use == BufferUse::Rows) {
             desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
             desc.StructureByteStride = 16u;
+            desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;  // the compose pass writes rows (rows_storage)
         }
         D3D11_SUBRESOURCE_DATA data{shadow, 0u, 0u};
         if (FAILED(Context::get().device()->CreateBuffer(&desc, &data, &made))) {
             made.Reset();
+            // A device that refuses the writable buffer (below feature level 11) has the read-only one.
+            desc.BindFlags &= ~static_cast<UINT>(D3D11_BIND_UNORDERED_ACCESS);
+            if (use != BufferUse::Rows || FAILED(Context::get().device()->CreateBuffer(&desc, &data, &made))) {
+                made.Reset();
+            }
         }
     }
     return made.Get();
@@ -521,6 +527,30 @@ ID3D11ShaderResourceView* Buffer::rows_view(std::uint64_t offset) {
     }
     row_views.emplace_back(offset, view);
     return view.Get();
+}
+
+ID3D11UnorderedAccessView* Buffer::rows_storage() {
+    if (rows_uav != nullptr) {
+        return rows_uav.Get();
+    }
+    ID3D11Buffer* rows = bound(BufferUse::Rows);
+    if (rows == nullptr) {
+        return nullptr;
+    }
+    D3D11_BUFFER_DESC made{};
+    rows->GetDesc(&made);
+    if ((made.BindFlags & D3D11_BIND_UNORDERED_ACCESS) == 0u) {
+        return nullptr;
+    }
+    D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    desc.Buffer.FirstElement = 0u;
+    desc.Buffer.NumElements = static_cast<UINT>(size / 16u);
+    if (FAILED(Context::get().device()->CreateUnorderedAccessView(rows, &desc, &rows_uav))) {
+        rows_uav.Reset();
+    }
+    return rows_uav.Get();
 }
 
 Buffer::~Buffer() {

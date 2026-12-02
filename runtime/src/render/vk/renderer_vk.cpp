@@ -219,6 +219,9 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
             shutdown();
             return false;
         }
+        if (!compose_.initialize()) {
+            std::cerr << "[compose] unavailable: the CPU makes every block's rows\n";
+        }
         gpu::Encoder::Layout encoding{};
         encoding.layout = draw_layout_.layout;
         encoding.constants_set = [](void* renderer, const VkBuffer* buffers, gpu::Address rows, gpu::Address instances,
@@ -1737,6 +1740,7 @@ void RendererVk::shutdown() {
         motion_ = MotionTargets{};
         ao_.shutdown();
         scene_camera_.shutdown();
+        compose_.shutdown();
         for (SceneSet* set : {&scene_, &wide_scene_, &alt_scene_, &target_scene_, &layer2d_set_}) destroy_scene_set(*set);
         retire(std::move(layer2d_base_));
         for (VkPipeline& pipeline : layer2d_merge_pipelines_) {

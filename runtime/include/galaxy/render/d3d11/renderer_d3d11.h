@@ -18,6 +18,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
+#include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/d3d11/constants_watch_d3d11.h"
 #include "galaxy/render/d3d11/d3d11_context.h"
 #include "galaxy/render/d3d11/fx_d3d11.h"
@@ -325,6 +326,10 @@ public:
     [[nodiscard]] UploadRing& index_ring() noexcept { return index_ring_; }
     [[nodiscard]] UploadRing& constant_ring() noexcept { return constant_ring_; }
     [[nodiscard]] UploadRing& matrix_ring() noexcept { return matrix_ring_; }
+    // The compose pass (compose_rows.hlsl) can write the matrix ring's rows (its video-memory buffer takes unordered
+    // access), and its dispatch into this walk's rows.
+    [[nodiscard]] bool compose_ready();
+    void compose_rows(const compose::Constants& constants);
     [[nodiscard]] unsigned frame_slot() const noexcept { return frame_slot_; }
     void bind_draw_tables(gpu::Table, gpu::Table) noexcept {}
     [[nodiscard]] gpu::TextureArrays draw_texture_arrays(gpu::Address) { return {}; }
@@ -591,6 +596,7 @@ private:
     d3d11::GameBloom bloom_;
     d3d11::AmbientOcclusion ao_;
     d3d11::SceneCamera scene_camera_;
+    d3d11::ComPtr<ID3D11ComputeShader> compose_cs_;  // compose_rows.hlsl
     SceneView scene_ao_view_{};
     std::vector<ao::ObjectOccluder> scene_ao_objects_;
     PostOutput hdr_output_{};

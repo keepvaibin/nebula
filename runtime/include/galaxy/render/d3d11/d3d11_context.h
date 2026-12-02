@@ -82,6 +82,10 @@ struct Buffer {
     // A structured view of 16-byte elements from `offset` to the end (render thread; kept until the buffer goes, the
     // oldest dropped past kRowViews).
     [[nodiscard]] ID3D11ShaderResourceView* rows_view(std::uint64_t offset);
+    // The rows buffer's whole as one unordered-access view of 16-byte elements (the compose pass's, compose_rows.hlsl);
+    // null on a device whose rows buffer takes none.
+    [[nodiscard]] ID3D11UnorderedAccessView* rows_storage();
+    ComPtr<ID3D11UnorderedAccessView> rows_uav;
     static constexpr std::size_t kRowViews = 64u;
     std::vector<std::pair<std::uint64_t, ComPtr<ID3D11ShaderResourceView>>> row_views;
 

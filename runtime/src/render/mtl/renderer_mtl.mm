@@ -111,6 +111,9 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
             shutdown();
             return false;
         }
+        if (!compose_.initialize()) {
+            std::cerr << "[compose] unavailable: the CPU makes every block's rows\n";
+        }
         gpu::Encoder::Layout encoding{};
         encoding.texture_arrays = bindless_;
         encoder_.configure(encoding);
@@ -416,6 +419,7 @@ void RendererMtl::shutdown() {
         bloom_.shutdown();
         ao_.shutdown();
         scene_camera_.shutdown();
+        compose_.shutdown();
         motion_ = MotionTargets{};
         scene_ = wide_scene_ = alt_scene_ = target_scene_ = SceneSet{};
         target_slots_.clear();

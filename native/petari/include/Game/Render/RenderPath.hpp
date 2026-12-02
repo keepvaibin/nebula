@@ -4,9 +4,10 @@
 // records is drawn by one of them. One table, made by R3.2a for step 3 (the material constants) and kept for R4, R5 and
 // R6, which add their steps and groups: main's default per group, and what a run sets (a test run's plan line `paths`,
 // tools/lumacore/luma_test.py; a player's run is main's defaults, the settings screen has no such choice). The writer of a
-// record reads its group's path here and marks the record with its step's bit (NebulaFrameConstants.flags), so the walk
-// serves both paths without a table of its own. The last landing of a step deletes its old path, its bit and its groups
-// here: step 3's went at R3.13 and step 4's (the draw sites) at R4.9, so the table holds no group until R5's first.
+// record reads its group's path here and marks the record with its step's bit (NebulaFrameConstants.flags; step 5's is
+// NEBULA_BLOCK_GPU_ROWS on the block), so the walk serves both paths without a table of its own. The last landing of a
+// step deletes its old path, its bit and its groups here: step 3's went at R3.13 and step 4's (the draw sites) at R4.9.
+// Step 5 (R5, the poses and matrices on the graphics card) holds its groups until R5.8.
 // Header only: native/tests/render_path_tests.cpp.
 
 #include <stdint.h>
@@ -14,11 +15,16 @@
 
 namespace RenderPath {
     enum Step : uint8_t {
-        Step_Count  // no step is switched
+        Step_Poses,  // step 5: a block's rows made by the compose pass (R5)
+        Step_Count
     };
 
     enum Group : uint8_t {
-        Group_Count  // no group is switched
+        Group_OneJoint,     // R5.1: a block of one joint
+        Group_RigidJoints,  // R5.2: a block of many joints, each draw taking one
+        Group_Weighted,     // R5.3: a block whose draws mix joints (envelopes)
+        Group_Billboard,    // R5.4: a model with billboard joints, or a block in calc mode 1 (the view in its joints)
+        Group_Count
     };
 
     enum Path : uint8_t {
@@ -35,6 +41,10 @@ namespace RenderPath {
     // Every group of every step, by Group. A landing changes one group's default. The one entry past the groups (a name
     // of no characters) is the table's end: an array of no entries is not C++, and the loops below stop at it.
     static const GroupInfo cGroups[Group_Count + 1] = {
+        {Step_Poses, "one-joint", Path_Old},
+        {Step_Poses, "rigid-joints", Path_Old},
+        {Step_Poses, "weighted", Path_Old},
+        {Step_Poses, "billboard", Path_Old},
         {Step_Count, "", Path_Old},
     };
 
@@ -85,6 +95,20 @@ namespace RenderPath {
             }
         }
         return out;
+    }
+
+    // A pose block's group of step 5, by its model's kind and its calc mode; Group_Count for calc mode 2 (R5.5's).
+    inline Group poseGroup(uint32_t jointCount, bool weighted, bool billboard, uint32_t calcMode) {
+        if (calcMode == 2) {
+            return Group_Count;
+        }
+        if (billboard || calcMode == 1) {
+            return Group_Billboard;
+        }
+        if (weighted) {
+            return Group_Weighted;
+        }
+        return jointCount == 1 ? Group_OneJoint : Group_RigidJoints;
     }
 
     // What a list is written with: the groups on the new path. A run's list is main's defaults, or what its plan line

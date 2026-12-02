@@ -1122,6 +1122,10 @@ void RenderCore::report_interp_stats() {
     if (now - interp_stats_qpc_ < 2 * frequency) {
         return;
     }
+    const double rows_us = stat_rows_walks_ != 0u ? static_cast<double>(std::exchange(stat_rows_qpc_, 0u)) * 1e6 /
+                                                        static_cast<double>(frequency) /
+                                                        static_cast<double>(std::exchange(stat_rows_walks_, 0u))
+                                                  : 0.0;
     double gpu_ms = 0.0;
     std::uint64_t gpu_samples = 0u;
     renderer_.take_generated_gpu_ms(gpu_ms, gpu_samples);
@@ -1162,6 +1166,9 @@ void RenderCore::report_interp_stats() {
             << " capped-sequences=" << counts.gpu_capped
             << " generated-gpu-ema-ms=" << renderer_.generated_gpu_ema_ms()
             << " scene-gpu-ema-ms=" << renderer_.interpolation_gpu_cost_ms()
+            << " rows-us-per-walk=" << rows_us
+            << " pose-jobs(gpu/cpu-walks)=" << std::exchange(stat_compose_jobs_, 0u) << '/'
+            << std::exchange(stat_compose_cpu_walks_, 0u)
             << " items-culled=" << std::exchange(stat_items_culled_, 0u)
             << " draws-no-pipeline=" << std::exchange(stat_draws_no_pipeline_, 0u)
             << " pipelines(made/pending/missed/failed)=" << pipelines_.created() << '/' << pipelines_.pending() << '/'
@@ -1366,6 +1373,7 @@ void RenderCore::drop_device_state() {
     }
     for (const std::unique_ptr<ListEntry>& entry : lists_) {
         nebula_frame_list_release(entry->data.list);
+        release_compose_inputs(entry->data);
     }
     lists_.clear();
     free_lists_.clear();
@@ -1882,6 +1890,8 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         emptied(entry->data.light_camera, kept.light_camera);
         emptied(entry->data.block_world_wanted, kept.block_world_wanted);
         emptied(entry->data.view_projections, kept.view_projections);
+        emptied(entry->data.gpu_block, kept.gpu_block);
+        emptied(entry->data.compose_inputs, kept.compose_inputs);
     } else {
         entry = std::make_unique<ListEntry>();
     }
@@ -1929,6 +1939,7 @@ void RenderCore::release_lists_before(const ListEntry& entry) noexcept {
         // The game writes the list's memory again once it sees the flag: every read of it comes first, on every CPU.
         std::atomic_thread_fence(std::memory_order_release);
         nebula_frame_list_release(lists_.front()->data.list);
+        release_compose_inputs(lists_.front()->data);
         lists_[1]->before = nullptr;
         free_lists_.push_back(std::move(lists_.front()));
         lists_.pop_front();

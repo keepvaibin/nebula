@@ -2766,11 +2766,16 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
         // where the adapter has it (gpu_upload_ring.cpp); the others stay in upload heaps.
         vertex_ring_.set_place(gpu::UploadPlace::GpuLocal);
         constant_ring_.set_place(gpu::UploadPlace::GpuLocal);
+        // The matrix ring's rows are also the compose pass's to write (compose_rows.hlsl).
+        matrix_ring_.set_place(gpu::UploadPlace::GpuWritable);
         if (!ring(vertex_ring_, "vertex", kVertexRingBytes, kRingSegments, true) ||
             !ring(index_ring_, "index", kIndexRingBytes, kFramesInFlight, true) ||
             !ring(constant_ring_, "constant", kConstantRingBytes, kFramesInFlight, true) ||
             !ring(matrix_ring_, "matrix", kMatrixRingBytes, kRingSegments, false)) {
             return false;
+        }
+        if (!compose_.initialize(device_.Get())) {
+            std::cerr << "[compose] unavailable: the CPU makes every block's rows\n";
         }
         // The shader-visible heap's limit from the device: resource binding tiers 1 and 2 hold one million descriptors, tier 3
         // names no limit (D3D12_FEATURE_DATA_D3D12_OPTIONS::ResourceBindingTier).
@@ -3158,6 +3163,7 @@ void RendererD3D12::shutdown() {
     post_process_.shutdown();
     ambient_occlusion_.shutdown();
     camera_pass_.shutdown();
+    compose_.shutdown();
     game_bloom_.shutdown();
     {
         const PlacedTextureAllocator::Stats heap = frame_pass_heap_.stats();
@@ -3506,6 +3512,15 @@ bool RendererD3D12::quit_requested() const noexcept {
 
 void RendererD3D12::invalidate_draw_bindings() {
     encoder_.reset();
+}
+
+// The compose blocks' rows of the walk (draw_walker.cpp), in the frame's list before its draws; the draws' pipeline is
+// set again (the compute root signature and its arguments are the pass's own).
+void RendererD3D12::compose_rows(const compose::Constants& constants) {
+    const GpuPassScope pass{*this, GpuPass::Poses};
+    compose_.record(command_list_.Get(), static_cast<ID3D12Resource*>(matrix_ring_.resource()), matrix_ring_.gpu_base(),
+                    constants);
+    invalidate_draw_bindings();
 }
 
 void RendererD3D12::set_render_targets(ID3D12GraphicsCommandList* list, unsigned aux) const {
@@ -3907,6 +3922,11 @@ void RendererD3D12::begin_frame() {
     if (FAILED(command_reset_hr)) {
         dump_device_removal(device_.Get());
         d3d_check(command_reset_hr, "CommandList Reset");
+    }
+    // The submission's first list: the matrix ring, decayed to the common state at the last one's end, goes to the
+    // state the draws read it in, which the compose pass leaves it in (compose_rows_d3d12.cpp).
+    if (matrix_ring_.writable()) {
+        ComposeRowsD3D12::begin_submission(command_list_.Get(), static_cast<ID3D12Resource*>(matrix_ring_.resource()));
     }
     if (timestamp_query_heap_) {
         command_list_->EndQuery(

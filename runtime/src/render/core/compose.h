@@ -21,6 +21,7 @@ struct ModelTables {
     const float (*inverse_binds)[4] = nullptr;  // three rows per joint
     std::uint32_t draw_matrix_count = 0u;
     std::uint32_t joint_count = 0u;
+    std::uint32_t inverse_bind_count = 0u;
     bool has_billboard = false;
     bool has_weighted = false;  // a draw matrix mixes joints (an envelope)
 };

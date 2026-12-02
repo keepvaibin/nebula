@@ -233,6 +233,7 @@ private:
         std::uint32_t rows_base = 0u;
         gpu::Address rows_address = 0u, instances = 0u, ring_vertices = 0u, ring_indices = 0u;
         bool between = false, same_list_ring = false;
+        bool compose_gpu = false;  // the list's compose blocks (ListData::gpu_block) take their rows from the pass this walk
         float mip_lines = 0.0f;  // log2 of the frame's lines over the authored lines, taken once per walk (every draw's table reads it)
     };
     struct WalkView {
@@ -261,6 +262,9 @@ private:
     unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
     void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
+    void plan_compose(core::ListData& now, bool moving);
+    [[nodiscard]] bool keep_compose_inputs(core::ListData& now);
+    void release_compose_inputs(core::ListData& now) noexcept;
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     void walk_pass(core::ListData& now, std::uint32_t index, std::uint32_t& target_channels);
     void set_scene_sky(const NebulaFramePass& scene_begin);
@@ -410,6 +414,10 @@ private:
     std::uint32_t view_flags_ = 0u;  // ViewRows::view_flags
     bool target_open_ = false;
     std::uint64_t stat_items_culled_ = 0u, stat_draws_no_pipeline_ = 0u;
+    // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
+    std::uint64_t stat_compose_jobs_ = 0u, stat_compose_cpu_walks_ = 0u;
+    std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
+    std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
     // ([draw-counts], G10.11). Triangles are indices / 3 (vertices / 3 without indices), lines and points as the same.
     struct DrawCounts {

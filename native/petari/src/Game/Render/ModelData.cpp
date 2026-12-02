@@ -152,6 +152,11 @@ static ModelData* loadFile(void* pFile) {
         }
     }
 
+    for (u32 i = 0; i < pData->mView.draw_matrix_count; i++) {
+        pData->mWeighted = pData->mWeighted ||
+                           pData->entry< NebulaModelDrawMatrix >(pData->mView.draw_matrices_at, pData->mView.draw_matrix_stride, i).weighted != 0;
+    }
+
     switch (pHeader->flags & 15) {
     case NEBULA_SCALE_SOFTIMAGE:
         pData->mBasicMtxCalc = &sSoftimageCalc;
@@ -243,7 +248,7 @@ static ModelData* loadFile(void* pFile) {
 
 ModelData::ModelData()
     : mFile(nullptr), mView{}, mJoints(nullptr), mMaterials(nullptr), mMeshes(nullptr), mTextures(nullptr), mTextureOwner(nullptr),
-      mBasicMtxCalc(nullptr), mGpuModel(0), mTextureStamp(0), mResourceHash(0) {
+      mBasicMtxCalc(nullptr), mGpuModel(0), mTextureStamp(0), mResourceHash(0), mWeighted(false) {
 }
 
 ModelData::~ModelData() {

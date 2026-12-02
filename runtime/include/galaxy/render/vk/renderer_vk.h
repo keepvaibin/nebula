@@ -31,6 +31,7 @@
 #include "galaxy/render/vk/ambient_occlusion_vk.h"
 #include "galaxy/render/vk/temporal_upscaler_vk.h"
 #include "galaxy/render/vk/fsr_frame_generation_vk.h"
+#include "galaxy/render/vk/compose_rows_vk.h"
 #include "galaxy/render/vk/scene_camera_vk.h"
 #include "galaxy/render/vk/game_bloom_vk.h"
 #include "galaxy/render/vk/post_process_vk.h"
@@ -461,6 +462,12 @@ public:
     [[nodiscard]] UploadRing& index_ring() noexcept { return index_ring_; }
     [[nodiscard]] UploadRing& constant_ring() noexcept { return constant_ring_; }
     [[nodiscard]] UploadRing& matrix_ring() noexcept { return matrix_ring_; }
+    // The compose pass (compose_rows.hlsl) can run here: outside every render pass (a walk that begins inside one
+    // has the CPU make its rows), and its dispatch into this walk's rows.
+    [[nodiscard]] bool compose_ready() const noexcept {
+        return compose_.ready() && matrix_ring_.writable() && !scene_pass_open_ && !target_pass_active_ && !held_pass_.open;
+    }
+    void compose_rows(const compose::Constants& constants);
     [[nodiscard]] unsigned frame_slot() const noexcept { return frame_slot_; }
     void bind_draw_tables(gpu::Table, gpu::Table) noexcept {}
     // What bind_draw_textures would bind, as plain values (the recorder keeps them for a chunk's command buffer).
@@ -875,6 +882,7 @@ private:
     void record_wide_begin(const SceneClearValues* initial_clear);
     void record_wide_end();
     vk::SceneCameraVk scene_camera_;
+    vk::ComposeRowsVk compose_;
     std::chrono::steady_clock::time_point camera_metered_{};
     std::uint64_t scene_depth_serial_ = 0;
     VkDescriptorSet turn_source_ = VK_NULL_HANDLE;

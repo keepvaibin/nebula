@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The compose pass (compose_rows.hlsl, R5.1 to R5.4) against the walk's CPU rows (draw_walker.cpp: joints_at, then
+// compose_rows and compose_world_rows) on the WARP device, through ComposeRowsD3D12, the matrix ring's memory
+// (gpu::UploadPlace::GpuWritable) and the walk's own packing (render/core/compose_plan.h). Every kind the pass makes,
+// as the tours' models have them: blocks of one joint; many rigid joints; weighted (envelopes over inverse binds);
+// billboard joints (turned whole and about Y); calc mode 1 (the view in the joints), whose motions are eye motions taken
+// apart in the world, still or not. Scaled and scale-free joints, world rows, normal scales. At a step, between two
+// steps, and a walk at a step of a list packed for its motions. At a step the place rows are the CPU's to the bit but
+// for a billboard's roots; the normal rows divide on the device, so they are held to 1e-6 of their matrix's largest
+// value, and the rows between steps (the device's sines) to 1e-5. A planted wrong camera row must be caught.
+#include "galaxy/render/compose_rows_d3d12.h"
+
+#include "galaxy/render/affine.h"
+#include "galaxy/render/compose_rows_shape.h"
+#include "galaxy/render/frame_interpolation.h"
+#include "galaxy/render/gpu_types.h"
+#include "render/core/compose.h"
+#include "render/core/compose_plan.h"
+#include "barriers_d3d12.h"
+
+#include <dxgi1_4.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <random>
+#include <vector>
+
+namespace {
+
+using galaxy::render::Affine34;
+using galaxy::render::AffineMotion;
+using galaxy::render::CameraMotion;
+using galaxy::render::EyeMotion;
+using Microsoft::WRL::ComPtr;
+namespace compose = galaxy::render::compose;
+namespace core = galaxy::render::core;
+
+int failures = 0;
+
+void expect(bool ok, const char* what) {
+    if (!ok) {
+        std::cerr << "FAILED: " << what << '\n';
+        ++failures;
+    }
+}
+
+// A turn about a random axis by up to `turn` radians, a stretch (1 on every axis for a scale-free one), a translation
+// of up to `move`.
+Affine34 joint_of(std::mt19937& random, bool scale_free, float turn = 3.1f, float move = 500.0f) {
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    std::uniform_real_distribution<float> stretch(0.4f, 2.5f);
+    float axis[3] = {unit(random), unit(random), unit(random)};
+    const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) + 1e-3f;
+    for (float& v : axis) v /= length;
+    const float angle = unit(random) * turn;
+    const float c = std::cos(angle), s = std::sin(angle), k = 1.0f - c;
+    const float x = axis[0], y = axis[1], z = axis[2];
+    const float r[3][3] = {{c + x * x * k, x * y * k - z * s, x * z * k + y * s},
+                           {y * x * k + z * s, c + y * y * k, y * z * k - x * s},
+                           {z * x * k - y * s, z * y * k + x * s, c + z * z * k}};
+    const float sc[3] = {scale_free ? 1.0f : stretch(random), scale_free ? 1.0f : stretch(random),
+                         scale_free ? 1.0f : stretch(random)};
+    Affine34 m{};
+    for (unsigned row = 0; row < 3u; ++row) {
+        for (unsigned col = 0; col < 3u; ++col) m[row * 4u + col] = r[row][col] * sc[col];
+        m[row * 4u + 3u] = unit(random) * move;
+    }
+    return m;
+}
+
+// One step of plausible motion after `m`: a small turn and move.
+Affine34 nudge(std::mt19937& random, const Affine34& m) {
+    return galaxy::render::affine_multiply(m, joint_of(random, true, 0.15f, 4.0f));
+}
+
+enum Kind : unsigned { kOneJoint, kRigid, kWeighted, kBillboard, kEyeRigid, kEyeWeighted, kEyeBillboard, kKinds };
+const char* const kKindNames[kKinds] = {"one joint", "rigid joints", "weighted", "billboard", "calc 1 rigid",
+                                        "calc 1 weighted", "calc 1 billboard"};
+
+// A model's tables, as registries.cpp makes them.
+struct Model {
+    std::vector<NebulaModelJoint> joints;
+    std::vector<NebulaModelDrawMatrix> draw_matrices;
+    std::vector<NebulaModelEnvelope> envelopes;
+    std::vector<NebulaModelMix> mixes;
+    std::vector<float> inverse_binds;
+    core::ModelTables tables;
+
+    void table() {
+        tables.joints = joints.data();
+        tables.draw_matrices = draw_matrices.data();
+        tables.envelopes = envelopes.data();
+        tables.mixes = mixes.data();
+        tables.inverse_binds = inverse_binds.empty() ? nullptr : reinterpret_cast<const float (*)[4]>(inverse_binds.data());
+        tables.draw_matrix_count = static_cast<std::uint32_t>(draw_matrices.size());
+        tables.joint_count = static_cast<std::uint32_t>(joints.size());
+        tables.inverse_bind_count = static_cast<std::uint32_t>(inverse_binds.size() / 12u);
+        tables.has_billboard = std::any_of(joints.begin(), joints.end(), [](const NebulaModelJoint& j) { return j.billboard != 0u; });
+        tables.has_weighted = !envelopes.empty();
+    }
+};
+
+// Many rigid joints: 6 joints, 8 draw matrices.
+void rigid_model(Model& m) {
+    m.joints.assign(6u, NebulaModelJoint{});
+    for (std::uint32_t d = 0; d < 8u; ++d) m.draw_matrices.push_back({0u, d % 6u});
+    m.table();
+}
+
+// Weighted: 5 joints; 3 rigid draw matrices and 3 envelopes of 2, 3 and 5 joints.
+void weighted_model(Model& m, std::mt19937& random) {
+    m.joints.assign(5u, NebulaModelJoint{});
+    for (std::uint32_t j = 0; j < 5u; ++j) {
+        const Affine34 bind = joint_of(random, j % 2u == 0u, 3.1f, 40.0f);
+        m.inverse_binds.insert(m.inverse_binds.end(), bind.begin(), bind.end());
+    }
+    const std::uint32_t sizes[3] = {2u, 3u, 5u};
+    for (std::uint32_t e = 0; e < 3u; ++e) {
+        m.envelopes.push_back({static_cast<std::uint32_t>(m.mixes.size()), sizes[e]});
+        float left = 1.0f;
+        for (std::uint32_t i = 0; i < sizes[e]; ++i) {
+            const float weight = i + 1u == sizes[e] ? left : left * 0.6f;
+            left -= weight;
+            m.mixes.push_back({(e + i * 2u) % 5u, weight});
+        }
+    }
+    for (std::uint32_t d = 0; d < 6u; ++d) m.draw_matrices.push_back(d % 2u == 0u ? NebulaModelDrawMatrix{0u, d % 5u} : NebulaModelDrawMatrix{1u, d / 2u});
+    m.table();
+}
+
+// Billboards: 4 joints, none, whole, about Y, whole.
+void billboard_model(Model& m) {
+    m.joints.assign(4u, NebulaModelJoint{});
+    const std::uint8_t kinds[4] = {0u, 1u, 2u, 1u};
+    for (std::uint32_t j = 0; j < 4u; ++j) {
+        m.joints[j].billboard = kinds[j];
+        m.draw_matrices.push_back({0u, j});
+    }
+    m.table();
+}
+
+// The list: its blocks and what the walk reads of it, the cameras at both steps.
+struct Scene {
+    std::vector<Affine34> camera_a, camera_b;
+    std::vector<CameraMotion> camera_motion;
+    std::vector<NebulaFrameBlock> blocks;
+    std::vector<Kind> kinds;
+    std::vector<std::vector<float>> joints;           // each block's at the step
+    std::vector<std::vector<std::uint32_t>> flags;    // each block's scale flags
+    std::vector<const core::ModelTables*> models;
+    NebulaFrameList list{};
+    core::ListData now;
+};
+
+void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model& weighted, const Model& billboard) {
+    for (unsigned c = 0; c < 3u; ++c) {
+        s.camera_a.push_back(joint_of(random, true));
+        s.camera_b.push_back(nudge(random, s.camera_a.back()));
+        CameraMotion m;
+        galaxy::render::camera_motion(&s.camera_a.back(), &s.camera_b.back(), 0.0f, galaxy::render::CameraCutLimits{}, m);
+        s.camera_motion.push_back(m);
+    }
+    // The third camera's motion is not known: its eye joints mix directly, not taken apart in the world.
+    s.camera_motion[2].known = false;
+    const std::uint32_t count = 140u;
+    s.blocks.resize(count);
+    s.kinds.resize(count);
+    s.joints.resize(count);
+    s.flags.resize(count);
+    s.models.resize(count);
+    core::ListData& now = s.now;
+    now.block_camera.resize(count);
+    now.block_world_wanted.resize(count);
+    now.motion_first.assign(count, NEBULA_NONE32);
+    now.camera_motion = s.camera_motion;
+    for (std::uint32_t b = 0; b < count; ++b) {
+        const Kind kind = static_cast<Kind>(b % kKinds);
+        const Model* model = kind == kRigid || kind == kEyeRigid             ? &rigid
+                             : kind == kWeighted || kind == kEyeWeighted     ? &weighted
+                             : kind == kBillboard || kind == kEyeBillboard   ? &billboard
+                                                                             : nullptr;
+        const bool eye = kind >= kEyeRigid;
+        const std::uint32_t joint_count = model != nullptr ? model->tables.joint_count : 1u;
+        NebulaFrameBlock& block = s.blocks[b];
+        block = NebulaFrameBlock{};
+        block.flags = NEBULA_BLOCK_GPU_ROWS;
+        block.camera = b % 3u;
+        block.calc_mode = eye ? 1u : 0u;
+        block.joint_count = joint_count;
+        block.normals_from = NEBULA_NONE32;
+        if (b % 7u == 3u || b % 11u == 5u) {
+            block.normal_scale[0] = 0.5f;
+            block.normal_scale[1] = 2.0f;
+            block.normal_scale[2] = 1.25f;
+        }
+        s.kinds[b] = kind;
+        s.models[b] = model != nullptr ? &model->tables : nullptr;
+        s.flags[b].assign(joint_count / 32u + 1u, 0u);
+        now.block_camera[b] = block.camera;
+        now.block_world_wanted[b] = b % 5u == 2u || b % 9u == 4u ? 1u : 0u;
+        // The joints at both steps and their motions as pairing.cpp makes them.
+        const bool moves = b % 6u != 1u;
+        now.motion_first[b] = moves ? static_cast<std::uint32_t>(now.joint_motion.size()) : NEBULA_NONE32;
+        for (std::uint32_t j = 0; j < joint_count; ++j) {
+            const bool scale_free = (b + j) % 3u == 0u;
+            if (scale_free) s.flags[b][j >> 5u] |= 1u << (j & 31u);
+            Affine34 at_b, at_a;
+            if (eye) {
+                const Affine34 world_a = joint_of(random, scale_free);
+                at_a = galaxy::render::affine_multiply(s.camera_a[block.camera], world_a);
+                at_b = galaxy::render::affine_multiply(s.camera_b[block.camera], nudge(random, world_a));
+                if ((b + j) % 4u == 1u) {
+                    at_a = at_b;  // held to the camera: the eye matrix did not change
+                }
+            } else {
+                at_b = joint_of(random, scale_free);
+                at_a = joint_of(random, scale_free);
+            }
+            s.joints[b].insert(s.joints[b].end(), at_b.begin(), at_b.end());
+            if (!moves) continue;
+            if (eye) {
+                EyeMotion motion;
+                // A joint of no match before (every fourth) is still in the world.
+                galaxy::render::eye_motion((b + j) % 4u == 3u ? nullptr : &at_a, at_b, s.camera_motion[block.camera], false,
+                                           motion);
+                now.joint_motion.push_back(static_cast<std::uint32_t>(now.eye_motions.size()));
+                now.eye_motions.push_back(motion);
+            } else if ((b + j) % 5u == 2u) {
+                now.joint_motion.push_back(NEBULA_NONE32);  // this joint did not move
+            } else {
+                AffineMotion motion;
+                galaxy::render::affine_motion(at_a, at_b, motion);
+                now.joint_motion.push_back(static_cast<std::uint32_t>(now.motions.size()));
+                now.motions.push_back(motion);
+            }
+        }
+        block.joints = reinterpret_cast<const float (*)[4]>(s.joints[b].data());
+        block.scale_flags = s.flags[b].data();
+    }
+    s.list.blocks = s.blocks.data();
+    s.list.block_count = count;
+    s.list.camera_count = static_cast<std::uint32_t>(s.camera_a.size());
+    now.list = &s.list;
+}
+
+struct Device {
+    ComPtr<ID3D12Device> device;
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+    std::uint64_t fenced = 0u;
+};
+
+bool make_device(Device& d) {
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    return SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))) &&
+           SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d.device))) &&
+           SUCCEEDED(d.device->CreateCommandQueue(&qd, IID_PPV_ARGS(&d.queue))) &&
+           SUCCEEDED(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&d.allocator))) &&
+           SUCCEEDED(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, d.allocator.Get(), nullptr,
+                                                 IID_PPV_ARGS(&d.list))) &&
+           SUCCEEDED(d.list->Close()) && SUCCEEDED(d.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&d.fence)));
+}
+
+// The worst difference of `gpu` from `cpu` over a matrix's `count` floats: exact (0), or relative to the matrix's largest
+// value (at least 1). A value that the sum makes small from large terms (an envelope's translations) is held to the
+// size of its matrix, not to its own.
+float worst(const float* gpu, const float* cpu, std::size_t count) {
+    float scale = 1.0f, out = 0.0f;
+    for (std::size_t i = 0; i < count; ++i) {
+        scale = std::max(scale, std::fabs(cpu[i]));
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        out = std::max(out, std::fabs(gpu[i] - cpu[i]) / scale);
+    }
+    return out;
+}
+
+struct Result {
+    float place[kKinds]{};   // each kind's place rows' worst difference
+    float normal[kKinds]{};  // its normal rows'
+    std::uint32_t jobs = 0u;
+    bool ran = false;
+
+    [[nodiscard]] float worst_place(bool billboards) const {
+        float out = 0.0f;
+        for (unsigned k = 0; k < kKinds; ++k) {
+            if (billboards == (k == kBillboard || k == kEyeBillboard)) out = std::max(out, place[k]);
+        }
+        return out;
+    }
+    [[nodiscard]] float worst_normal() const { return *std::max_element(normal, normal + kKinds); }
+};
+
+// The scene's list through the pass at `t`, packed with its motions when `packed_moving`, the walk between two steps
+// when `moving`; against the walk's CPU rows. `plant`: one camera row the pass reads is moved, which the compare must
+// catch.
+Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool packed_moving, bool moving, float t, bool plant) {
+    Result result;
+    core::ListData& now = s.now;
+    const NebulaFrameList& list = s.list;
+    // The walk's rows, as prepare_walk places them.
+    std::vector<std::uint32_t> rows(list.block_count), world(list.block_count);
+    std::uint32_t total = 0u;
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const std::uint32_t matrices = s.models[b] != nullptr ? s.models[b]->draw_matrix_count : s.blocks[b].joint_count;
+        rows[b] = total;
+        total += matrices * core::kRowsPerMatrix;
+        world[b] = now.block_world_wanted[b] != 0u ? total : rows[b];
+        total += now.block_world_wanted[b] != 0u ? matrices * core::kRowsPerMatrix : 0u;
+    }
+    expect(core::select_compose(now, s.models) == list.block_count, "every block of the scene is the pass's");
+    core::pack_compose(now, packed_moving, s.models, rows, world);
+    result.jobs = now.compose_jobs;
+
+    std::vector<Affine34> cameras(list.camera_count);
+    for (std::uint32_t c = 0; c < list.camera_count; ++c) {
+        cameras[c] = moving ? galaxy::render::camera_at(s.camera_motion[c], t) : s.camera_b[c];
+    }
+    const std::size_t ring_bytes = std::size_t{16} << 20u;
+    galaxy::render::gpu::UploadMemory ring = galaxy::render::gpu::create_upload_memory(
+        d.device.Get(), ring_bytes, "compose test ring", galaxy::render::gpu::UploadPlace::GpuWritable);
+    expect(ring && ring.writable, "the ring's memory takes the pass's writes");
+    if (!ring || !ring.writable) {
+        return result;
+    }
+    std::memset(ring.cpu, 0, ring_bytes);
+    // The walk's rows at row 7 (not 0: the pass adds rows_at), its cameras after them; the list's inputs at 8 MB (the
+    // ring's kept region past its segments), as the walk places them.
+    const std::uint32_t rows_at = 7u;
+    const std::uint32_t cameras_at = rows_at + total + 3u;
+    const std::uint32_t inputs_at = static_cast<std::uint32_t>((ring_bytes / 2u) / 16u);
+    auto* ring_rows = reinterpret_cast<float (*)[4]>(ring.cpu);
+    const std::size_t packed_rows = now.compose_inputs.size() / 4u;
+    expect((cameras_at + core::compose_camera_rows(now)) <= inputs_at && (inputs_at + packed_rows) * 16u <= ring_bytes,
+           "the test's ring holds the inputs");
+    std::memcpy(ring_rows[inputs_at], now.compose_inputs.data(), now.compose_inputs.size() * sizeof(float));
+    core::write_compose_cameras(now, cameras, ring_rows + cameras_at);
+    if (plant) {
+        ring_rows[cameras_at][3] += 25.0f;  // the first camera 5 % of the scene's size to the side
+    }
+    compose::Constants constants;
+    constants.job_count = now.compose_jobs;
+    constants.inputs_at = inputs_at;
+    constants.cameras_at = cameras_at;
+    constants.rows_at = rows_at;
+    constants.moving = moving ? 1u : 0u;
+    constants.t = moving ? t : 1.0f;
+
+    auto* resource = static_cast<ID3D12Resource*>(galaxy::render::gpu::raw(ring.buffer));
+    d.allocator->Reset();
+    d.list->Reset(d.allocator.Get(), nullptr);
+    galaxy::render::ComposeRowsD3D12::begin_submission(d.list.Get(), resource);
+    pass.record(d.list.Get(), resource, ring.gpu, constants);
+    expect(SUCCEEDED(d.list->Close()), "the pass's list closes");
+    ID3D12CommandList* lists[] = {d.list.Get()};
+    d.queue->ExecuteCommandLists(1u, lists);
+    d.queue->Signal(d.fence.Get(), ++d.fenced);
+    while (d.fence->GetCompletedValue() < d.fenced) {
+        if (d.device->GetDeviceRemovedReason() != S_OK) {
+            expect(false, "the device stays alive");
+            return result;
+        }
+        SwitchToThread();
+    }
+
+    // The CPU's rows, as the walk makes them (draw_walker.cpp prepare_walk).
+    std::vector<float> joints_t;
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const NebulaFrameBlock& block = s.blocks[b];
+        const Kind kind = s.kinds[b];
+        core::ComposeInput in;
+        in.joints = block.joints;
+        in.scale_flags = block.scale_flags;
+        in.model = s.models[b];
+        in.joint_count = block.joint_count;
+        in.normal_scale = block.normal_scale;
+        const std::uint32_t camera = now.block_camera[b];
+        if (block.calc_mode != 1u) {
+            in.view = reinterpret_cast<const float (*)[4]>(cameras[block.camera].data());
+        }
+        if (moving && now.motion_first[b] != NEBULA_NONE32) {
+            joints_t.resize(std::size_t{block.joint_count} * 12u);
+            auto* at = reinterpret_cast<float (*)[4]>(joints_t.data());
+            core::joints_at(now, block, b, t, camera != NEBULA_NONE32 ? &cameras[camera] : nullptr, at);
+            in.joints = at;
+        }
+        const std::uint32_t matrices = core::draw_matrices_of(in);
+        std::vector<float> cpu(std::size_t{matrices} * core::kRowsPerMatrix * 4u);
+        core::compose_rows(in, reinterpret_cast<float (*)[4]>(cpu.data()));
+        const auto compare = [&](std::uint32_t at, const std::vector<float>& want) {
+            for (std::uint32_t m = 0; m < matrices; ++m) {
+                const float* gpu = ring_rows[rows_at + at + m * core::kRowsPerMatrix];
+                const float* expected = want.data() + m * core::kRowsPerMatrix * 4u;
+                result.place[kind] = std::max(result.place[kind], worst(gpu, expected, 12u));
+                result.normal[kind] = std::max(result.normal[kind], worst(gpu + 12u, expected + 12u, 12u));
+            }
+        };
+        compare(rows[b], cpu);
+        if (now.block_world_wanted[b] != 0u) {
+            core::ComposeInput world_in = in;
+            Affine34 eye_to_world{};
+            if (block.calc_mode == 1u && camera != NEBULA_NONE32 && galaxy::render::affine_inverse(cameras[camera], eye_to_world)) {
+                world_in.world_view = reinterpret_cast<const float (*)[4]>(eye_to_world.data());
+            }
+            std::vector<float> world_rows(cpu.size());
+            core::compose_world_rows(world_in, reinterpret_cast<float (*)[4]>(world_rows.data()));
+            compare(world[b], world_rows);
+        }
+    }
+    result.ran = true;
+    return result;
+}
+
+void report(const char* what, const Result& r) {
+    std::cerr << "[compose-test] " << what << " (" << r.jobs << " jobs):";
+    for (unsigned k = 0; k < kKinds; ++k) {
+        std::cerr << ' ' << kKindNames[k] << ' ' << r.place[k] << '/' << r.normal[k] << ';';
+    }
+    std::cerr << '\n';
+}
+
+void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barriers) {
+    std::mt19937 random(20261201u);
+    Model rigid, weighted, billboard;
+    rigid_model(rigid);
+    weighted_model(weighted, random);
+    billboard_model(billboard);
+    Scene scene;
+    make_scene(scene, random, rigid, weighted, billboard);
+    std::uint32_t still = 0u, still_split = 0u, split = 0u, mixed = 0u;
+    for (const EyeMotion& m : scene.now.eye_motions) {
+        still += m.still && !m.split ? 1u : 0u;
+        still_split += m.still && m.split ? 1u : 0u;
+        split += m.split && !m.still ? 1u : 0u;
+        mixed += !m.split && !m.still ? 1u : 0u;
+    }
+    expect(still != 0u && still_split != 0u && split != 0u && mixed != 0u,
+           "the scene's eye motions are still (in the eye and in the world), taken apart, and mixed directly");
+
+    std::cerr << "[compose-test] " << barriers << " barriers (place/normal worst by kind)\n";
+    const Result step = run(d, pass, scene, false, false, 1.0f, false);
+    report("step", step);
+    expect(step.ran && step.worst_place(false) == 0.0f, "at a step the pass's place rows are the CPU's to the bit");
+    expect(step.ran && step.worst_place(true) <= 1e-6f, "at a step a billboard's place rows are the CPU's (device roots)");
+    expect(step.ran && step.worst_normal() <= 1e-6f, "at a step the pass's normal rows are the CPU's (device division)");
+    const Result after = run(d, pass, scene, true, false, 1.0f, false);
+    report("step, packed moving", after);
+    expect(after.ran && after.worst_place(false) == 0.0f && after.worst_place(true) <= 1e-6f && after.worst_normal() <= 1e-6f,
+           "a walk at a step of a list packed for its motions takes the joints at the step");
+    const Result between = run(d, pass, scene, true, true, 0.37f, false);
+    report("between", between);
+    expect(between.ran && between.worst_place(false) <= 1e-5f && between.worst_place(true) <= 1e-5f &&
+               between.worst_normal() <= 1e-5f,
+           "between two steps the pass's rows are the CPU's at joints_at (device sines)");
+    const Result planted = run(d, pass, scene, false, false, 1.0f, true);
+    expect(planted.ran && planted.worst_place(false) > 1e-3f, "a planted wrong camera row is caught");
+    std::cerr << "[compose-test] planted " << planted.worst_place(false) << '\n';
+}
+
+}  // namespace
+
+int main() {
+    Device d;
+    if (!make_device(d)) {
+        std::cerr << "FAILED: WARP device\n";
+        return 1;
+    }
+    galaxy::render::ComposeRowsD3D12 pass;
+    expect(pass.initialize(d.device.Get()), "the pass's pipeline is made");
+    if (pass.ready()) {
+        check(d, pass, "legacy");
+        // The enhanced barriers' path, where the device has them (renderer_d3d12.cpp chooses it so).
+        ComPtr<ID3D12Device10> device10;
+        D3D12_FEATURE_DATA_D3D12_OPTIONS12 options{};
+        if (SUCCEEDED(d.device.As(&device10)) &&
+            SUCCEEDED(d.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options, sizeof(options))) &&
+            options.EnhancedBarriersSupported) {
+            galaxy::render::BarrierPath::device = device10.Get();
+            check(d, pass, "enhanced");
+            galaxy::render::BarrierPath::device = nullptr;
+        }
+    }
+    expect(d.device->GetDeviceRemovedReason() == S_OK, "the device stays alive");
+    if (failures != 0) {
+        std::cerr << "compose_rows_tests: " << failures << " failed\n";
+        return 1;
+    }
+    std::cout << "compose_rows_tests: pass\n";
+    return 0;
+}

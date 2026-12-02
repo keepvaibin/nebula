@@ -141,6 +141,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/gpu_pass_times.cpp
     ${rt}/render/affine.cpp
     ${rt}/render/core/compose.cpp
+    ${rt}/render/core/compose_plan.cpp
     ${rt}/render/core/draw_walker.cpp
     ${rt}/render/core/pairing.cpp
     ${rt}/render/core/pipelines.cpp
@@ -181,6 +182,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/vk/ffx_vk_forward.cpp
     ${rt}/render/vk/fsr_frame_generation_vk.cpp
     ${rt}/render/vk/scene_camera_vk.cpp
+    ${rt}/render/vk/compose_rows_vk.cpp
     ${rt}/render/vk/renderer_vk_frame.cpp
     ${rt}/render/vk/post_process_vk.cpp
     ${rt}/render/vk/game_bloom_vk.cpp

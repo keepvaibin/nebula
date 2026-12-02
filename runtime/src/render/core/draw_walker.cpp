@@ -8,8 +8,11 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/loss_report.h"
+#include "galaxy/platform_time.h"
+#include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/scene_camera_shape.h"
+#include "render/core/compose_plan.h"
 #include "render/core/walk_plan.h"
 #include "render/core/walk_plan_shape.h"
 
@@ -238,7 +241,70 @@ void RenderCore::count_coverage(const ListData& now, const ListData& before) noe
     }
 }
 
+// The compose pass's blocks and the list's inputs for it (render/core/compose_plan.h), packed once and again when its
+// motions are first ready.
+void RenderCore::plan_compose(ListData& now, bool moving) {
+    const NebulaFrameList& list = *now.list;
+    if (now.compose_packed && (now.compose_moving || !moving)) {
+        return;
+    }
+    now.compose_packed = true;
+    now.compose_moving = moving;
+    now.compose_jobs = 0u;
+    release_compose_inputs(now);
+    bool any = false;
+    for (std::uint32_t b = 0; b < list.block_count && !any; ++b) {
+        any = (list.blocks[b].flags & NEBULA_BLOCK_GPU_ROWS) != 0u;
+    }
+    if (!any) {
+        now.gpu_block.assign(list.block_count, 0u);
+        return;
+    }
+    compose_models_.resize(list.block_count);
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const std::uint32_t model = list.blocks[b].model;
+        compose_models_[b] = model != 0u ? &registries_.model(model).tables : nullptr;
+    }
+    if (core::select_compose(now, compose_models_) != 0u) {
+        core::pack_compose(now, moving, compose_models_, walk_block_rows_, walk_block_world_);
+    }
+}
+
+// The list's packed inputs in the matrix ring's kept region, placed once a packing and again in a new buffer of the ring;
+// false while the region has no room (it grows with the ring's next buffer), and the CPU makes the walk's rows.
+bool RenderCore::keep_compose_inputs(ListData& now) {
+    UploadRing& ring = renderer_.matrix_ring();
+    if (now.compose_kept && now.compose_kept_identity == ring.kept_identity()) {
+        return true;
+    }
+    now.compose_kept = false;
+    const std::size_t bytes = now.compose_inputs.size() * sizeof(float);
+    const UploadRing::Kept kept = ring.keep(bytes, 16u);
+    if (kept.at.cpu == nullptr) {
+        return false;
+    }
+    std::memcpy(kept.at.cpu, now.compose_inputs.data(), bytes);
+    now.compose_kept = true;
+    now.compose_kept_row = static_cast<std::uint32_t>((kept.at.gpu - ring.gpu_base()) / 16u);
+    now.compose_kept_end = kept.end;
+    now.compose_kept_identity = ring.kept_identity();
+    return true;
+}
+
+// The list's kept inputs given back (the ring holds them until the frames in flight that read them are done); none from
+// an earlier buffer of the ring, which took its region with it.
+void RenderCore::release_compose_inputs(ListData& now) noexcept {
+    if (now.compose_kept) {
+        UploadRing& ring = renderer_.matrix_ring();
+        if (now.compose_kept_identity == ring.kept_identity()) {
+            ring.release_kept(now.compose_kept_end);
+        }
+        now.compose_kept = false;
+    }
+}
+
 void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& time) {
+    const std::int64_t rows_start = galaxy::qpc_now();
     const NebulaFrameList& list = *now.list;
     if (!now.scanned) {
         scan_list(now);
@@ -299,8 +365,17 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     const UploadRing::Allocation rows_at = matrix_ring.allocate(std::size_t{total} * 16u + 16u, 16u);
     const auto base = static_cast<std::uint32_t>((rows_at.gpu - matrix_ring.gpu_base()) / 16u);
 
+    // The compose pass makes its blocks' rows where the renderer can run it here (a renderer whose passes are objects
+    // runs it only between them); else the CPU makes them, the old path's way.
+    const bool moving = between && now.motion_ready && before != nullptr;
+    plan_compose(now, moving);
+    walk_.compose_gpu = now.compose_jobs != 0u && renderer_.compose_ready() && keep_compose_inputs(now);
+    stat_compose_cpu_walks_ += now.compose_jobs != 0u && !walk_.compose_gpu ? 1u : 0u;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const NebulaFrameBlock& block = list.blocks[b];
+        if (walk_.compose_gpu && now.gpu_block[b] != 0u) {
+            continue;  // the compose pass's (compose_rows.hlsl)
+        }
         core::ComposeInput in;
         in.joints = block.joints;
         in.scale_flags = block.scale_flags;
@@ -442,6 +517,29 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
             out += 4u;
         }
     }
+
+    if (walk_.compose_gpu) {
+        // The pass writes its blocks' rows into this walk's rows, after the walk's last write of the ring and before any
+        // draw reads them, from the list's kept inputs and the walk's cameras at t (and their inverses), in the ring past
+        // the instance table.
+        const UploadRing::Allocation cameras = matrix_ring.allocate(core::compose_camera_rows(now) * 16u, 16u);
+        core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu));
+        compose::Constants constants;
+        constants.job_count = now.compose_jobs;
+        constants.inputs_at = now.compose_kept_row;
+        constants.cameras_at = static_cast<std::uint32_t>((cameras.gpu - matrix_ring.gpu_base()) / 16u);
+        constants.rows_at = base;
+        constants.moving = moving ? 1u : 0u;
+        constants.t = moving ? time.t : 1.0f;
+        renderer_.compose_rows(constants);
+        stat_compose_jobs_ += now.compose_jobs;
+        // The ring's next write starts on a page of its own: a renderer that copies its upload memory to the GPU by the
+        // page (Direct3D 11's write-watched shadow) would copy a page holding these rows over the pass's.
+        static_cast<void>(matrix_ring.allocate(16u, compose::kPageBytes));
+    }
+    // The walk's CPU time to its rows (P-156's measure: from the walk's start to the end of the row fill).
+    stat_rows_qpc_ += static_cast<std::uint64_t>(galaxy::qpc_now() - rows_start);
+    ++stat_rows_walks_;
 
     // The frame's vertices for this walk: copied once a walk, positions moved at t where an item's pair has as many.
     walk_ring_cpu_ = nullptr;
@@ -1071,6 +1169,10 @@ bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass&
         return false;
     }
     if ((item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u && mesh->single_matrix == NEBULA_MODEL_NONE) {
+        return false;
+    }
+    // The compose pass's rows are not the CPU's to read: such an item is drawn (R5.7 culls it by its bound over both steps).
+    if (walk_.compose_gpu && walk_.now->gpu_block[item.block] != 0u) {
         return false;
     }
     const NebulaFrameView& frame_view = walk_.now->list->views[item.view];

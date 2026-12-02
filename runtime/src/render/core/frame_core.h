@@ -218,6 +218,21 @@ struct ListData {
     std::vector<std::uint32_t> light_camera;
     std::vector<std::uint8_t> block_world_wanted;
 
+    // The compose pass's inputs (compose_rows_shape.h, render/core/compose_plan.h), packed once a list and again when its
+    // motions are first ready, in 16-byte rows, and placed once each time in the matrix ring's kept region (compose_kept:
+    // at its row from the ring's base, the block's end and the region's identity then); each walk writes its cameras at t,
+    // and their inverses where a world job reads them (compose_inverses). gpu_block: per block, its rows are the pass's.
+    std::vector<std::uint8_t> gpu_block;
+    std::vector<float> compose_inputs;
+    std::uint32_t compose_jobs = 0u;
+    bool compose_packed = false;
+    bool compose_moving = false;
+    bool compose_inverses = false;
+    bool compose_kept = false;
+    std::uint32_t compose_kept_row = 0u;
+    std::uint64_t compose_kept_end = 0u;
+    std::uint64_t compose_kept_identity = 0u;
+
     // The last walk's: where the rows and vertices were, and the views' projections.
     std::vector<std::uint32_t> block_rows;
     std::vector<ViewProjection> view_projections;

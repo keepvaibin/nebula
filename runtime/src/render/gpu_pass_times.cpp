@@ -12,10 +12,10 @@ namespace galaxy::render {
 
 const char* const kGpuPassPageNames[kGpuPassCount] = {
     "scene", "resolve", "frame read", "display copy", "bloom", "scene aa", "scene ao", "upscale", "present", "camera",
-    "ao distance", "ao occlusion", "ao denoise", "ao upsample", "ao apply", "uploads"};
+    "ao distance", "ao occlusion", "ao denoise", "ao upsample", "ao apply", "uploads", "poses"};
 const char* const kGpuPassLogNames[kGpuPassCount] = {
     "scene", "resolve", "frame-read", "display-copy", "bloom", "scene-aa", "scene-ao", "upscale", "present", "camera",
-    "ao-distance", "ao-occlusion", "ao-denoise", "ao-upsample", "ao-apply", "uploads"};
+    "ao-distance", "ao-occlusion", "ao-denoise", "ao-upsample", "ao-apply", "uploads", "poses"};
 
 GpuPassMs gpu_pass_ms(const std::uint64_t* ticks, const GpuPass* marks, unsigned interval_count, double ms_per_tick) noexcept {
     GpuPassMs ms{};

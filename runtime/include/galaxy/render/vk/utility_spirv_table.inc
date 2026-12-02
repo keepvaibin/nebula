@@ -38,3 +38,4 @@ X(BloomCompositePs, bloom_source(), Fragment, "CompositePS", {"BLOOM_STORAGE_FOR
 X(SgsrVs, sgsr2_source(), Vertex, "SgsrVS", {})
 X(SgsrConvertPs, sgsr2_source(), Fragment, "ConvertPS", {"SGSR_CONVERT=1"})
 X(SgsrUpscalePs, sgsr2_source(), Fragment, "UpscalePS", {"SGSR_UPSCALE=1"})
+X(ComposeRowsCs, compose_source(), Compute, "ComposeCS", {})

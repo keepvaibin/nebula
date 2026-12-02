@@ -163,6 +163,10 @@ public:
     u8 getScaleMode() const {
         return static_cast< u8 >(mFile->flags & 15);
     }
+    // A joint of the model turns to face the camera.
+    bool hasBillboard() const {
+        return (mFile->flags & NEBULA_MODEL_HAS_BILLBOARD) != 0;
+    }
 
     Joint* getJointAt(u32 index) const {
         return &mJoints[index];
@@ -238,6 +242,7 @@ public:
     u32 mGpuModel;
     u32 mTextureStamp;
     u32 mResourceHash;
+    bool mWeighted;  // a draw matrix mixes joints (an envelope)
 
     const u8* at(u32 offset) const {
         return reinterpret_cast< const u8* >(mFile) + offset;

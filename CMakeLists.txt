@@ -380,6 +380,15 @@ foreach(galaxy_camera_pass meter_cs:MeterCS:cs_5_0:CAMERA_METER vs:CameraVS:vs_5
     list(APPEND galaxy_camera_headers "${galaxy_camera_header}")
 endforeach()
 
+# The compose pass (runtime/src/render/compose_rows.hlsl): a picture's rows from the list's joints and its cameras.
+set(galaxy_compose_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/compose_rows.hlsl")
+set(galaxy_compose_headers "${galaxy_post_dir}/compose_cs.h")
+add_custom_command(OUTPUT "${galaxy_post_dir}/compose_cs.h"
+    COMMAND "${GALAXY_FXC}" /nologo /T cs_5_0 /E ComposeCS /O3 /Ges /Vn g_compose_cs /Fh "${galaxy_post_dir}/compose_cs.h"
+        "${galaxy_compose_hlsl}"
+    DEPENDS "${galaxy_compose_hlsl}"
+    VERBATIM)
+
 # The game's bloom (runtime/src/render/game_bloom.hlsl), compiled by fxc like the post passes.
 set(galaxy_bloom_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/game_bloom.hlsl")
 set(galaxy_bloom_headers "")
@@ -474,6 +483,8 @@ runtime/src/render/host_window_win32.cpp
     ${galaxy_ao_headers}
     runtime/src/render/scene_camera.cpp
     ${galaxy_camera_headers}
+    runtime/src/render/compose_rows_d3d12.cpp
+    ${galaxy_compose_headers}
     runtime/src/render/game_bloom.cpp
     ${galaxy_bloom_headers}
     runtime/src/render/temporal_upscaler.cpp
@@ -490,6 +501,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/gpu_pass_times.cpp
     runtime/src/render/affine.cpp
     runtime/src/render/core/compose.cpp
+    runtime/src/render/core/compose_plan.cpp
     runtime/src/render/core/draw_walker.cpp
     runtime/src/render/core/pairing.cpp
     runtime/src/render/core/pipelines.cpp
@@ -640,7 +652,7 @@ foreach(extra IN LISTS NEBULA_EXTRA_CMAKE)
 endforeach()
 
 # Tests of the renderer library.
-foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host)
+foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
 # The pictures the mod check reads with the same answers (crates/nebula-import cook/pack_texture.rs).
@@ -731,6 +743,7 @@ runtime/src/render/host_window_win32.cpp
             runtime/src/render/gpu_pass_times.cpp
         runtime/src/render/affine.cpp
         runtime/src/render/core/compose.cpp
+        runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
         runtime/src/render/core/pairing.cpp
         runtime/src/render/core/pipelines.cpp
@@ -777,6 +790,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/vk/fsr_frame_generation_vk.cpp
         runtime/src/render/xess_library.cpp
         runtime/src/render/vk/scene_camera_vk.cpp
+        runtime/src/render/vk/compose_rows_vk.cpp
         runtime/src/render/vk/surface_win32.cpp)
     target_include_directories(galaxy_render_vk PUBLIC runtime/include)
     target_include_directories(galaxy_render_vk PUBLIC runtime/src)
@@ -878,6 +892,7 @@ if(NEBULA_D3D11)
         runtime/src/render/gpu_pass_times.cpp
         runtime/src/render/affine.cpp
         runtime/src/render/core/compose.cpp
+        runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
         runtime/src/render/core/pairing.cpp
         runtime/src/render/core/pipelines.cpp
@@ -905,6 +920,7 @@ if(NEBULA_D3D11)
         ${galaxy_post_headers}
         ${galaxy_ao_headers}
         ${galaxy_camera_headers}
+        ${galaxy_compose_headers}
         ${galaxy_bloom_headers})
     target_include_directories(galaxy_render_d3d11 PUBLIC runtime/include runtime/src)
     target_include_directories(galaxy_render_d3d11 PRIVATE "${galaxy_utility_shader_dir}" runtime/src/render "${galaxy_post_dir}"

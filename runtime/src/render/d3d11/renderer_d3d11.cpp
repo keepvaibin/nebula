@@ -20,6 +20,7 @@
 #include "galaxy/render/texture_store.h"
 
 #include "sm50/utility_shaders_dxbc.h"
+#include "compose_cs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -129,6 +130,10 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
         ID3D11Device1* const d3d = d3d11::Context::get().device();
         if (!bloom_.initialize(d3d)) {
             std::cerr << "[game-bloom] off on this device; the game's own chain draws it\n";
+        }
+        if (FAILED(d3d->CreateComputeShader(g_compose_cs, sizeof(g_compose_cs), nullptr, &compose_cs_))) {
+            compose_cs_.Reset();
+            std::cerr << "[compose] off on this device: the CPU makes every block's rows\n";
         }
         if (const RenderConfig cfg = get_render_config(); cfg.post_process) {
             if (!post_.initialize(d3d, context(), post_process_settings_from(cfg))) {
@@ -393,6 +398,7 @@ void RendererD3D11::shutdown() {
         bloom_.shutdown();
         ao_.shutdown();
         scene_camera_.shutdown();
+        compose_cs_.Reset();
         scene_ = wide_scene_ = alt_scene_ = target_scene_ = SceneSet{};
         target_slots_.clear();
         pictures_.clear();
@@ -960,6 +966,50 @@ void RendererD3D11::bind_constants(unsigned slot, gpu::Address address, bool ver
     }
     if (pixel) {
         ctx->PSSetConstantBuffers1(slot, 1u, &buffer, &first, &count);
+    }
+}
+
+bool RendererD3D11::compose_ready() {
+    if (compose_cs_ == nullptr) {
+        return false;
+    }
+    const d3d11::Context::BufferOffset at = d3d11::Context::get().resolve(matrix_ring_.gpu_base());
+    return at.buffer != nullptr && at.buffer->rows_storage() != nullptr;
+}
+
+// The compose blocks' rows of the walk (draw_walker.cpp), on the immediate context before the draws that read them: the
+// upload memory written so far goes to the GPU first (the walk's rows, inputs and instance table: the pass writes over
+// the rows the CPU left), so no later copy of those pages lands over the pass's (the walk ends on a page of its own).
+// Binding the rows buffer for writing unbinds its row views from the draw stages, which are bound again after.
+void RendererD3D11::compose_rows(const compose::Constants& constants) {
+    d3d11::Context& device = d3d11::Context::get();
+    const d3d11::Context::BufferOffset at = device.resolve(matrix_ring_.gpu_base());
+    ID3D11UnorderedAccessView* const ring = at.buffer != nullptr ? at.buffer->rows_storage() : nullptr;
+    const d3d11::Context::ConstantPlace place = device.put_constants(&constants, sizeof(constants));
+    if (compose_cs_ == nullptr || ring == nullptr || place.buffer == nullptr || constants.job_count == 0u) {
+        return;
+    }
+    const GpuPassScope scope{*this, GpuPass::Poses};
+    device.upload_written();
+    ID3D11DeviceContext1* const ctx = context();
+    std::array<ID3D11ShaderResourceView*, 2> vs_rows{}, ps_rows{};
+    ctx->VSGetShaderResources(16u, 2u, vs_rows.data());
+    ctx->PSGetShaderResources(16u, 2u, ps_rows.data());
+    ctx->CSSetShader(compose_cs_.Get(), nullptr, 0u);
+    ctx->CSSetUnorderedAccessViews(0u, 1u, &ring, nullptr);
+    {
+        const d3d11::ComputeConstants bound(ctx, place);
+        ctx->Dispatch((constants.job_count + compose::kGroupThreads - 1u) / compose::kGroupThreads, 1u, 1u);
+    }
+    ID3D11UnorderedAccessView* const no_ring = nullptr;
+    ctx->CSSetUnorderedAccessViews(0u, 1u, &no_ring, nullptr);
+    ctx->VSSetShaderResources(16u, 2u, vs_rows.data());
+    ctx->PSSetShaderResources(16u, 2u, ps_rows.data());
+    for (ID3D11ShaderResourceView* view : vs_rows) {
+        if (view != nullptr) view->Release();
+    }
+    for (ID3D11ShaderResourceView* view : ps_rows) {
+        if (view != nullptr) view->Release();
     }
 }
 

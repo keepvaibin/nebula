@@ -18,6 +18,7 @@ extern const unsigned char galaxy_post_ffx_fsr1_h[];
 extern const unsigned char galaxy_post_game_bloom_hlsl[];
 extern const unsigned char galaxy_post_ambient_occlusion_hlsl[];
 extern const unsigned char galaxy_post_scene_camera_hlsl[];
+extern const unsigned char galaxy_post_compose_rows_hlsl[];
 extern const unsigned char galaxy_post_sgsr2_hlsl[];
 }  // namespace galaxy::render
 
@@ -134,6 +135,13 @@ constexpr RegisterBinding kCameraBindings[] = {{"b0", 0, 0, true}, {"t0", 0, 0},
 
 inline std::string camera_source() {
     return "#define CAMERA_STORAGE_FORMAT 1\n" + annotate(reinterpret_cast<const char*>(galaxy_post_scene_camera_hlsl), kCameraBindings);
+}
+
+// compose_rows.hlsl's registers: u0, the rows ring, a storage buffer in set 0; the constants pushed.
+constexpr RegisterBinding kComposeBindings[] = {{"b0", 0, 0, true}, {"u0", 0, 0}};
+
+inline std::string compose_source() {
+    return annotate(reinterpret_cast<const char*>(galaxy_post_compose_rows_hlsl), kComposeBindings);
 }
 
 inline std::string bloom_source() {

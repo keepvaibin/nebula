@@ -19,6 +19,7 @@ enum class GpuPass : std::uint8_t {
     Scene, Resolve, FramePass, DisplayCopy, Bloom, SceneAa, SceneAo, Upscale, Present, Camera,
     AoDistance, AoOcclusion, AoDenoise, AoUpsample, AoApply,
     Uploads,  // texture uploads ahead of the frame (Metal times them in a command buffer of their own)
+    Poses,    // the compose pass (compose_rows.hlsl): the rows of the blocks it makes
     Count
 };
 inline constexpr std::size_t kGpuPassCount = static_cast<std::size_t>(GpuPass::Count);

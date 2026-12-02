@@ -2260,6 +2260,7 @@ UploadMemory create_upload_memory(Device*, std::size_t bytes, const char* name, 
     }
     UploadMemory out;
     out.local = local;
+    out.writable = true;  // a storage buffer: a compute pass writes it (the compose pass's rows)
     out.cpu = buffer->mapped;
     out.gpu = buffer->address;
     out.buffer = std::move(buffer);
