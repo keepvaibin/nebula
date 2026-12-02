@@ -124,6 +124,15 @@ int main() {
     ach::set_path_for_tests(path);
     expect(ach::unlocked("gateway"), "and kept in the file");
 
+    // Loaded at start (P-283): the game's later reads find memory, not the file, which is not read again.
+    ach::set_path_for_tests(path);
+    ach::load();
+    {
+        std::ofstream out(path, std::ios::trunc);
+        out << "luigi_play=2026-06-06T00:00:00Z\n";
+    }
+    expect(ach::unlocked("gateway") && !ach::unlocked("luigi_play"), "after load the unlocks are read from memory");
+
     std::filesystem::remove(path);
     if (s_failures == 0) std::printf("achievements: all passed\n");
     return s_failures == 0 ? 0 : 1;

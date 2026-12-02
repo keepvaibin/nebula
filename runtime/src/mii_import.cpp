@@ -418,6 +418,12 @@ void set_mii_library(const std::filesystem::path& file, const std::filesystem::p
     lib.loaded = false;
 }
 
+void load_mii_library() {
+    Library& lib = library();
+    const std::lock_guard<std::mutex> lock(lib.mutex);
+    load(lib);
+}
+
 std::filesystem::path mii_import_folder() {
     Library& lib = library();
     const std::lock_guard<std::mutex> lock(lib.mutex);

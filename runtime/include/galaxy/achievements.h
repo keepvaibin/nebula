@@ -32,6 +32,9 @@ bool unlock_mod(std::string_view key);
 
 // Writes what is not written yet, now (before the process ends).
 void flush();
+// Reads the file (and merges a handed-over import) now, if not read yet: the host calls it at start off the game's
+// thread, so an unlock or a read from the game's step finds the unlocks in memory (P-283).
+void load();
 
 // Save export and import (save_transfer): the unlocks as the file holds them ("<id>=<when>" lines), and another
 // install's merged in: each unlock this one lacks is added, and one both hold keeps the earlier time. Lines that are not

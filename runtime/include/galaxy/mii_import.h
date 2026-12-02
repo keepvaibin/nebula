@@ -84,6 +84,9 @@ MiiMergeResult merge_miis(MiiCollection& library, std::span<const MiiRecord> mii
 void set_mii_library(const std::filesystem::path& file, const std::filesystem::path& console_database,
                      const std::filesystem::path& import_folder, MiiPreparer prepare);
 [[nodiscard]] std::filesystem::path mii_import_folder();
+// Reads the library's file (or seeds it from the console database) now, if not read since set_mii_library: the host
+// calls it at start, so the game's counts and reads find the Miis in memory (P-283).
+void load_mii_library();
 // Imports files into the library (its file written atomically); the Miis written go to the running game too
 // (take_mii_installs). `message`: what happened, for the settings.
 MiiMergeResult import_mii_files(std::span<const std::filesystem::path> files, std::string* message);

@@ -84,6 +84,15 @@ int main() {
     expect(st::get("coins") == 41u && st::get("new_one") == 7u, "a handed-over import is merged at the first read");
     expect(!std::filesystem::exists(path.parent_path() / std::string(st::kImportFileName)), "and its file removed");
 
+    // Loaded at start (P-283): the game's later reads find memory, not the file, which is not read again.
+    st::set_path_for_tests(path);
+    st::load();
+    {
+        std::ofstream out(path, std::ios::trunc);
+        out << "coins=5\nloaded_late=3\n";
+    }
+    expect(st::get("coins") == 41u && st::get("loaded_late") == 0u, "after load the counters are read from memory");
+
     st::set_path_for_tests(path);
     std::filesystem::remove(path);
     if (s_failures == 0) std::printf("stats: all passed\n");

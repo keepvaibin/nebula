@@ -42,7 +42,12 @@ void Halo::init(const TableIter& rIter) {
     info.setupDefaultPos();
     info.setupConnectToScene();
     info.setupNerve(GET_NERVE(Halo, HostTypeAppear));
-    info.setupClippingRadius(::getParam(mObjectName)->mClippingRadius * 100.0f);
+    // P-241: a halo of a name the table lacks (a mod's placement) has no clipping radius: refused at load, with its name.
+    const HaloParam* pParam = ::getParam(mObjectName);
+    if (pParam == nullptr) {
+        NEBULA_PANIC("Halo %s: %s is not a halo the game knows (ZoneHalo, PowerStarHalo)", mName, mObjectName);
+    }
+    info.setupClippingRadius(pParam->mClippingRadius * 100.0f);
     info.setupFarClipping(-1.0f);
     info.setupAffectedScale();
     initialize(rIter, info);

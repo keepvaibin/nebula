@@ -6588,6 +6588,13 @@ int main(int argc, char** argv) {
     load_module(module);
     boot_mark("game module loaded");
 #if defined(NEBULA_HOST_RENDERER)
+    // P-283: the achievement and stat stores read now, off the game's thread; the game's unlocks, counts and reads
+    // find them in memory (the Mii library is read below, before the game starts). A call that comes before the read
+    // ends waits for it on the store's lock and reads no file of its own.
+    std::thread([] {
+        galaxy::achievements::load();
+        galaxy::stats::load();
+    }).detach();
     galaxy::render::set_texture_pack_game_id(gPak.id);  // packs' and dumps' game folders: the disc's release
     if (!galaxy::bench::running()) {  // a benchmark's game has no Miis: their library is in the save folder
         // Mii import: the files in the import folder (next to the settings: any Mii files, mii_formats.h)
@@ -6603,6 +6610,7 @@ int main(int argc, char** argv) {
                                           const NebulaMii fields = nebula_mii(galaxy::host::decode_wii_mii(mii));
                                           return gModule.mii_valid(&fields) != 0u;
                                       });
+        galaxy::host::load_mii_library();  // P-283: read before the game runs, which reads memory only
         std::string message;
         (void)galaxy::host::import_mii_folder(&message);
         std::fprintf(stderr, "[mii] import folder %s: %s (%u in the library)\n", utf8_of(import_folder.filename()).c_str(),

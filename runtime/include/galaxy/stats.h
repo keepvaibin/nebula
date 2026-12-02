@@ -16,6 +16,9 @@ void add(std::string_view name, std::uint64_t delta);
 [[nodiscard]] std::uint64_t get(std::string_view name);
 // Writes what is waiting now (the host's exit).
 void flush();
+// Reads the file (and merges a handed-over import) now, if not read yet: the host calls it at start off the game's
+// thread, so a count or a read from the game's step finds the counters in memory (P-283).
+void load();
 
 // Save export and import (save_transfer): the counters as the file holds them ("<name>=<count>" lines), and another
 // install's merged in: each counter takes the larger of the two (an import of the same install's counts again adds

@@ -171,6 +171,12 @@ std::uint64_t get(std::string_view name) {
     return it == s.counters.end() ? 0u : it->second;
 }
 
+void load() {
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    load_locked(s);
+}
+
 std::string text() {
     State& s = state();
     const std::lock_guard<std::mutex> lock(s.mutex);

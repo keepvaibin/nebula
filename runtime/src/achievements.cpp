@@ -270,6 +270,12 @@ void flush() {
     (void)write_waiting();
 }
 
+void load() {
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    load_locked(s);
+}
+
 std::string text() {
     State& s = state();
     const std::lock_guard<std::mutex> lock(s.mutex);
