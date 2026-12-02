@@ -1,3 +1,21 @@
-tour/068-OceanRingGalaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on a few pixels
-tour/085-SandClockGalaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on one pixel
-tour/095-SurfingLv1Galaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on a few pixels
+engine/device-lost after pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/device-lost before pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/home-menu after pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/home-menu before pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/home-menu closed pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/home-menu open pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/lens-flare-hidden behind-house pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/luigi-stages first pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/menu-key-icons menu pc * * :: R10.4: Nebula's screens in square units; a few text edges of the Settings menu round differently, a step of 1 on 65 pixels
+engine/pictures-in-a-row row-1 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/pictures-in-a-row row-2 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/pictures-in-a-row row-3 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/talk-balloon-edge arrive pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-4k play pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize 1280x720 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize 1920x1080 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize 2560x1080 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize 3440x1440 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize 3840x2160 pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-resize before pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
+engine/window-wide play pc * * :: R10.4: square layout units; the HUD's life meter and counters at the screen's edges round differently, a step of at most 2 on a few hundred pixels
