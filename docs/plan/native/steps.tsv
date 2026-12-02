@@ -75,22 +75,22 @@ order	step	package	title	package_needs	card_file	state	commit
 74	R3.11	R3	Sources take the clips' floats as given	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 75	R3.12	R3	Direct3D 11: P-060 and P-064 measured again; P-297's first part	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
 76	R3.13	R3	The last landing: the old path is deleted	R2,S0.3	04-NATIVE-LANE-R.md	landed	45a619f00
-77	R4.0	R4	The frame	R3	04-NATIVE-LANE-R.md	landed	ff9dc65d1
+77	R4.0	R4	The frame	R3	04-NATIVE-LANE-R.md	landed	93911ea83
 78	R4.1	R4	Quads, then fans	R3	04-NATIVE-LANE-R.md	landed	b04120a55
 79	R4.2	R4	Strips	R3	04-NATIVE-LANE-R.md	landed	b04120a55
 80	R4.3	R4	Shadows	R3	04-NATIVE-LANE-R.md	landed	8feb862ce
 81	R4.4	R4	Particles	R3	04-NATIVE-LANE-R.md	landed	fc0b68e8b
 82	R4.5	R4	Widened lines and points	R3	04-NATIVE-LANE-R.md	landed	b04120a55
-83	R4.6	R4	2-D gauges and glows	R3	04-NATIVE-LANE-R.md	landed	900ade332
-84	R4.7	R4	The seven mod draw-service sites	R3	04-NATIVE-LANE-R.md	landed	0a175420c
-85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	landed	30c4b2ca4
-86	R4.9	R4	The last landing	R3	04-NATIVE-LANE-R.md	landed	6a045509e
-87	R4v.1	R4v	A view is one record	R4	04-NATIVE-LANE-R.md	landed	f2bcde762
+83	R4.6	R4	2-D gauges and glows	R3	04-NATIVE-LANE-R.md	landed	34c7eaea1
+84	R4.7	R4	The seven mod draw-service sites	R3	04-NATIVE-LANE-R.md	landed	0a7df9fda
+85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	landed	2c2425832
+86	R4.9	R4	The last landing	R3	04-NATIVE-LANE-R.md	landed	05f92a82a
+87	R4v.1	R4v	A view is one record	R4	04-NATIVE-LANE-R.md	landed	86d269b7a
 88	R4v.2	R4v	Translucent draws are ordered per view at the picture's camera (done in R7.2)	R4	04-NATIVE-LANE-R.md	open	
-89	R5.1	R5	The game writes a block's joints once a step; the list's joints uploaded once; the shared compute pass; group "one joint"	R4v	04-NATIVE-LANE-R.md	open	
-90	R5.2	R5	Many rigid joints	R4v	04-NATIVE-LANE-R.md	open	
-91	R5.3	R5	Weighted (skinned) blocks	R4v	04-NATIVE-LANE-R.md	open	
-92	R5.4	R5	Billboard and calc mode 1	R4v	04-NATIVE-LANE-R.md	open	
+89	R5.1	R5	The game writes a block's joints once a step; the list's joints uploaded once; the shared compute pass; group "one joint"	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
+90	R5.2	R5	Many rigid joints	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
+91	R5.3	R5	Weighted (skinned) blocks	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
+92	R5.4	R5	Billboard and calc mode 1	R4v	04-NATIVE-LANE-R.md	landed	dbc770585
 93	R5.5	R5	Calc mode 2	R4v	04-NATIVE-LANE-R.md	open	
 94	R5.6	R5	Eye-space blocks; fog per view (P-239's fog part); the sky follows each view (P-156's sky line)	R4v	04-NATIVE-LANE-R.md	open	
 95	R5.7	R5	Culling by a bound over both steps; ring runs through an instance row (P-046); P-255's skeleton part	R4v	04-NATIVE-LANE-R.md	open	
