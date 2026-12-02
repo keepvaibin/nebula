@@ -37,7 +37,7 @@ val licenses = listOf(
     license("libarchive 3.8.1", "BSD-2-Clause", "libarchive.txt"),
     license("xz 5.8.1 (liblzma)", "0BSD", "xz.txt"),
     license("zlib 1.3.1", "Zlib", "zlib.txt"),
-    License(Words.row(R.string.LicenseRust, 61), Words.of("MIT, Apache-2.0, BSD, Zlib, Unlicense"), "rust-dependencies-android.txt"),
+    License(Words.row(R.string.LicenseRust, 63), Words.of("MIT, Apache-2.0, BSD, Zlib, Unlicense"), "rust-dependencies-android.txt"),
     License(Words.row(R.string.LicensePair, "AndroidX", "Jetpack Compose"), Words.of("Apache-2.0"), "Apache-2.0.txt"),
     License(Words.row(R.string.LicensePair, "Kotlin", "kotlinx.coroutines"), Words.of("Apache-2.0"), "Apache-2.0.txt"),
 )
