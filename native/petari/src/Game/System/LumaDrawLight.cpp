@@ -17,9 +17,9 @@
 // The draw.light service (docs/modding/reference/services/draw.md). Game thread throughout: the calls, the provider, and the
 // frame (GameScene::draw3D's begin).
 //
-// A light is a slot of one table across mods. Each frame drawn in a scene, each live light asks for the game's one point
-// light (LightPointCtrl::requestPointLightBy, keyed by its slot): lit when it is the nearest asking to the player, blended
-// to over the game's half second, as an actor's lamp.
+// A light is a slot of one table across mods. Each frame drawn in a scene, each live light asks for a point light
+// (LightPointCtrl::requestPointLightBy, keyed by its slot), as an actor's lamp: lit, faded in over the game's half second
+// when it first asks and out when it stops.
 // Intensity: the game's lamp falloff halves its light at h = 15 sqrt(b / (1 - b)) (reference distance 15); a light of
 // candela c halves at h = 100 sqrt(c / 37.5) (a surface at h well lit), so b = h^2 / (h^2 + 225), which LightPointCtrl
 // clamps to 0.95..0.999999 as it does the game's own (h 65 to 15000).
@@ -358,8 +358,8 @@ namespace luma {
                         pPoint->requestPointLightBy(&rLight, distance, at, colour, h2 / (h2 + cReference * cReference), -1);
                     }
                     if (facts && rLight.facts < 120u) {
-                        // Whether the game's point light is this one now (what it lights).
-                        const bool chosen = pPoint != nullptr && pPoint->mCurrentActor == &rLight;
+                        // Whether its point light is lit now.
+                        const bool chosen = pPoint != nullptr && pPoint->isLit(&rLight);
                         lightFact("", rLight, chosen ? ",\"chosen\":true" : ",\"chosen\":false");
                         rLight.facts++;
                     }

@@ -17,7 +17,7 @@ The header is `native/include/luma_draw_light.h`. In LumaScript, a service is ca
 
 ### Details from the header
 
-LumaCore's draw.light service: a mod's own lights in the world. A light is a glowing body at a place, of a color and an intensity in candela. Traced (ray tracing on), it is an emitter like the game's lamps: it lights what it sees, casts shadows where `casts` says, and is seen in reflections. Not traced, it joins the game's own light set as the game's lamps do (a Luma's glow, a fireball's): the game lights with one such lamp at a time, the one nearest the player, blending to it over half a second. A light lives until remove or the mod's end; it is in whatever scene runs, and in none while the game loads one. Import: `LUMA_SERVICE(slot, "draw.light", "1.0")`. Units: the game's world units (centimetres) and axes; color 0 to 1 as the game's own lights give it (sRGB).
+LumaCore's draw.light service: a mod's own lights in the world. A light is a glowing body at a place, of a color and an intensity in candela. Traced (ray tracing on), it is an emitter like the game's lamps: it lights what it sees, casts shadows where `casts` says, and is seen in reflections. Not traced, it joins the game's own light set as the game's lamps do (a Luma's glow, a fireball's): every such lamp lights the scene, fading in over half a second when it is added and out when it is removed. A light lives until remove or the mod's end; it is in whatever scene runs, and in none while the game loads one. Import: `LUMA_SERVICE(slot, "draw.light", "1.0")`. Units: the game's world units (centimetres) and axes; color 0 to 1 as the game's own lights give it (sRGB).
 
 ## Limits and constants
 

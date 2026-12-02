@@ -10,87 +10,27 @@
 namespace {
     const s32 sDefaultBlendTime = NebulaFrameClock::stepsOfMilliseconds(500);
     const f32 sDefaultDistRef = 15.0f;
+    const u32 sFirstFadeRoom = 8;
 };  // namespace
 
-LightPointCtrl::LightPointCtrl()
-    : mStep(-1), mBlendTime(::sDefaultBlendTime), mCurrentActor(), mPreviousActor(), mCandidateActor(), mCandidateDistance(0.0f),
-      mCurrentInfo(), mTargetInfo(), mPreviousInfo() {
-    mCurrentInfo = new PointLightInfo();
-    mTargetInfo = new PointLightInfo();
-    mPreviousInfo = new PointLightInfo();
-
-    clearPointLight(mCurrentInfo);
-    clearPointLight(mTargetInfo);
-    clearPointLight(mPreviousInfo);
+PointLightFade::PointLightFade() {
+    reset();
 }
 
-void LightPointCtrl::loadPointLight() {
-    LightFunction::loadPointLightInfo(mCurrentInfo);
+void PointLightFade::reset() {
+    mKey = nullptr;
+    mAsked = false;
+    mAskedDistance = 0.0f;
+    mOn = false;
+    mWasOn = false;
+    mStep = -1;
+    mBlendTime = ::sDefaultBlendTime;
+    clear(&mCurrent);
+    clear(&mTarget);
+    clear(&mPrevious);
 }
 
-void LightPointCtrl::update() {
-    if (mStep == -1) {
-        mCurrentActor = mCandidateActor;
-        tryBlendStart();
-    }
-
-    updatePointLight();
-
-    if (mStep == -1) {
-        mPreviousActor = mCurrentActor;
-        *mPreviousInfo = *mTargetInfo;
-        mCandidateActor = nullptr;
-    }
-}
-
-void LightPointCtrl::requestPointLight(const LiveActor* pActor, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
-    {
-        requestPointLightBy(pActor, MR::calcDistanceToPlayer(pActor), pos, color, intensity, duration);
-    }
-}
-
-// The nearest to the player of those asking since the last choice (the distance each had when it asked: an actor's
-// from its place, a mod's light's from its centre).
-void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
-    if (mStep == -1 && (mCandidateActor == nullptr || distance < mCandidateDistance)) {
-        mCandidateActor = pKey;
-        mCandidateDistance = distance;
-        mTargetInfo->mPos = pos;
-        mTargetInfo->mColor = color.mRGBA;
-        mTargetInfo->mRefBrightness = MR::clamp(intensity, 0.95f, 0.999999f);
-        mTargetInfo->mRefDistance = ::sDefaultDistRef;
-        mTargetInfo->mDistAttnFn = LIGHT_FALLOFF_STEEP;
-        mBlendTime = duration >= 0 ? duration : ::sDefaultBlendTime;
-    }
-}
-
-void LightPointCtrl::updatePointLight() {
-    if (mCurrentActor == nullptr && mPreviousActor != nullptr) {
-        clearPointLight(mTargetInfo);
-    }
-
-    if (mCurrentActor == nullptr && mStep == -1) {
-        clearPointLight(mCurrentInfo);
-        return;
-    }
-
-    if (getStep() == -1) {
-        *mCurrentInfo = *mTargetInfo;
-        return;
-    }
-
-    // A blend of no time is at its target at once (0 / 0 would load a NaN light for a frame).
-    f32 t = mBlendTime > 0 ? MR::getEaseInOutValue(static_cast< f32 >(mStep) / mBlendTime, 0.0f, 1.0f, 1.0f) : 1.0f;
-    blendPointLight(mCurrentInfo, *mPreviousInfo, *mTargetInfo, t);
-
-    if (mStep < mBlendTime) {
-        mStep++;
-    } else {
-        mStep = -1;
-    }
-}
-
-void LightPointCtrl::clearPointLight(PointLightInfo* pInfo) {
+void PointLightFade::clear(PointLightInfo* pInfo) {
     Vec pos;
     pos.x = 0.0f;
     pos.y = 0.0f;
@@ -110,28 +50,148 @@ void LightPointCtrl::clearPointLight(PointLightInfo* pInfo) {
     mBlendTime = ::sDefaultBlendTime;
 }
 
-void LightPointCtrl::blendPointLight(PointLightInfo* pDst, const PointLightInfo& rStart, const PointLightInfo& rEnd, f32 t) {
-    if (mCurrentActor == nullptr) {
-        pDst->mPos = rStart.mPos;
-    } else if (mPreviousActor == nullptr) {
-        pDst->mPos = rEnd.mPos;
+// A choice is made when no blend is in progress: lit if the owner asked since the last. A change starts a blend from the
+// light before to the one asked (or to dark); while it lasts the requests wait.
+void PointLightFade::update() {
+    if (mStep == -1) {
+        mOn = mAsked;
+        if (mWasOn != mOn) {
+            mStep = 0;
+        }
+    }
+
+    if (!mOn && mWasOn) {
+        clear(&mTarget);
+    }
+    if (!mOn && mStep == -1) {
+        clear(&mCurrent);
+    } else if (mStep == -1) {
+        mCurrent = mTarget;
     } else {
-        MR::blendVec(&pDst->mPos, rStart.mPos, rEnd.mPos, t);
+        // A blend of no time is at its target at once (0 / 0 would load a NaN light for a frame).
+        f32 t = mBlendTime > 0 ? MR::getEaseInOutValue(static_cast< f32 >(mStep) / mBlendTime, 0.0f, 1.0f, 1.0f) : 1.0f;
+        blend(t);
+        if (mStep < mBlendTime) {
+            mStep++;
+        } else {
+            mStep = -1;
+        }
     }
 
-    f32 start = mPreviousActor == nullptr ? 0.95f : rStart.mRefBrightness;
-    f32 end = mCurrentActor == nullptr ? 0.95f : rEnd.mRefBrightness;
-    pDst->mRefBrightness = MR::getLinerValue(t, start, end, 1.0f);
-    MR::blendColor(&pDst->mColor, rStart.mColor, rEnd.mColor, t);
-    pDst->mRefDistance = MR::getLinerValue(t, rStart.mRefDistance, rEnd.mRefDistance, 1.0f);
+    if (mStep == -1) {
+        mWasOn = mOn;
+        mPrevious = mTarget;
+        mAsked = false;
+    }
 }
 
-bool LightPointCtrl::tryBlendStart() {
-    if (mPreviousActor == mCurrentActor) {
-        return false;
+void PointLightFade::blend(f32 t) {
+    if (!mOn) {
+        mCurrent.mPos = mPrevious.mPos;
+    } else if (!mWasOn) {
+        mCurrent.mPos = mTarget.mPos;
+    } else {
+        MR::blendVec(&mCurrent.mPos, mPrevious.mPos, mTarget.mPos, t);
     }
 
-    mStep = 0;
-    return true;
+    f32 start = !mWasOn ? 0.95f : mPrevious.mRefBrightness;
+    f32 end = !mOn ? 0.95f : mTarget.mRefBrightness;
+    mCurrent.mRefBrightness = MR::getLinerValue(t, start, end, 1.0f);
+    MR::blendColor(&mCurrent.mColor, mPrevious.mColor, mTarget.mColor, t);
+    mCurrent.mRefDistance = MR::getLinerValue(t, mPrevious.mRefDistance, mTarget.mRefDistance, 1.0f);
 }
 
+LightPointCtrl::LightPointCtrl() : mFades(), mLoaded(), mFadeCount(1), mFadeRoom(::sFirstFadeRoom) {
+    mFades = new PointLightFade[mFadeRoom];
+    mLoaded = new const Frame::LightRecord*[mFadeRoom];
+    // No light: no colour (each term 0), the falloff's constant 1 (no division by 0).
+    NebulaLight none = {};
+    LightValues::attn(&none, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    Frame::setLightRecord(&mFreeRecord, none, false);
+}
+
+void LightPointCtrl::loadPointLight() {
+    for (u32 i = 0; i < mFadeCount; i++) {
+        PointLightFade& rFade = mFades[i];
+        if (i == 0 || rFade.mKey != nullptr) {
+            LightFunction::recordPointLight(&rFade.mRecord, rFade.mCurrent);
+            mLoaded[i] = &rFade.mRecord;
+        } else {
+            mLoaded[i] = &mFreeRecord;
+        }
+    }
+    Frame::usePointLights(mLoaded, mFadeCount);
+}
+
+void LightPointCtrl::update() {
+    for (u32 i = 0; i < mFadeCount; i++) {
+        PointLightFade& rFade = mFades[i];
+        if (rFade.mKey == nullptr) {
+            continue;
+        }
+        rFade.update();
+        // Dark and unasked with no blend: as before any request, the slot free.
+        if (!rFade.mOn && !rFade.mWasOn && rFade.mStep == -1) {
+            rFade.reset();
+        }
+    }
+    while (mFadeCount > 1 && mFades[mFadeCount - 1].mKey == nullptr) {
+        mFadeCount--;
+    }
+}
+
+void LightPointCtrl::requestPointLight(const LiveActor* pActor, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
+    requestPointLightBy(pActor, MR::calcDistanceToPlayer(pActor), pos, color, intensity, duration);
+}
+
+void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
+    if (pKey == nullptr) {
+        return;  // no owner: nothing to fade out when it stops asking
+    }
+    PointLightFade* pFade = find(pKey);
+    if (pFade == nullptr) {
+        // The first free slot, or a new one.
+        for (u32 i = 0; i < mFadeCount && pFade == nullptr; i++) {
+            pFade = mFades[i].mKey == nullptr ? &mFades[i] : nullptr;
+        }
+        if (pFade == nullptr) {
+            if (mFadeCount == mFadeRoom) {
+                PointLightFade* pFades = new PointLightFade[mFadeRoom * 2];
+                for (u32 i = 0; i < mFadeCount; i++) {
+                    pFades[i] = mFades[i];
+                }
+                delete[] mFades;
+                delete[] mLoaded;
+                mFades = pFades;
+                mFadeRoom *= 2;
+                mLoaded = new const Frame::LightRecord*[mFadeRoom];
+            }
+            pFade = &mFades[mFadeCount++];
+        }
+        pFade->mKey = pKey;
+    }
+    if (pFade->mStep == -1 && (!pFade->mAsked || distance < pFade->mAskedDistance)) {
+        pFade->mAsked = true;
+        pFade->mAskedDistance = distance;
+        pFade->mTarget.mPos = pos;
+        pFade->mTarget.mColor = color.mRGBA;
+        pFade->mTarget.mRefBrightness = MR::clamp(intensity, 0.95f, 0.999999f);
+        pFade->mTarget.mRefDistance = ::sDefaultDistRef;
+        pFade->mTarget.mDistAttnFn = LIGHT_FALLOFF_STEEP;
+        pFade->mBlendTime = duration >= 0 ? duration : ::sDefaultBlendTime;
+    }
+}
+
+bool LightPointCtrl::isLit(const void* pKey) const {
+    const PointLightFade* pFade = find(pKey);
+    return pFade != nullptr && pFade->mOn;
+}
+
+PointLightFade* LightPointCtrl::find(const void* pKey) const {
+    for (u32 i = 0; i < mFadeCount; i++) {
+        if (mFades[i].mKey == pKey) {
+            return &mFades[i];
+        }
+    }
+    return nullptr;
+}

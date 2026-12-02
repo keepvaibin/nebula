@@ -39,7 +39,7 @@ void pbr_begin(float3 amb) {
 
 // Light n of the material's channel, summed as enh_add_light sums it; the first one
 // with a facing is the key whose highlight the material takes.
-void pbr_add_light(uint base, uint n, bool spot, uint diffuse, bool first, float3 eye, float3 amb) {
+void pbr_add_one_light(uint base, uint n, bool spot, uint diffuse, bool first, float3 eye, float3 amb) {
     float3 ldir;
     float attn;
     float3 lcol;
@@ -55,6 +55,16 @@ void pbr_add_light(uint base, uint n, bool spot, uint diffuse, bool first, float
         g_pbr.key = enh_lin(lcol) * attn;
         g_pbr.key_dir = ldir;
         g_pbr.has_key = true;
+    }
+}
+
+// Light n; light 4 with the more point lights (light_term).
+void pbr_add_light(uint base, uint n, bool spot, uint diffuse, bool first, float3 eye, float3 amb) {
+    pbr_add_one_light(base, n, spot, diffuse, first, eye, amb);
+    if (n == kPointLight) {
+        for (uint m = kMorePointLights; m < light_count(base); ++m) {
+            pbr_add_one_light(base, m, spot, diffuse, false, eye, amb);
+        }
     }
 }
 

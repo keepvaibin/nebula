@@ -169,11 +169,16 @@ float3 world_normal_skinned(Place p, float3 nrm) { return row_times_direction(p.
 uint light_count(uint base) { return uint(rows[base].x); }
 uint light_row(uint base, uint n) { return base + 1u + 4u * n; }
 
+// Light 4 is the point light. More point lights asked at the same time are the set's lights from number 8 on, which no
+// other light takes (nebula_frame_list.h): a channel names lights among the first eight, and light 4 stands for them all.
+static const uint kPointLight = 4u;
+static const uint kMorePointLights = 8u;
+
 // Light n's contribution to a lit channel, in 0-255 units (rgb, and a for an alpha channel): its colour by its attenuation
 // (1 specular, 2 directional, 3 spot) and diffuse function (0 none, 1 signed, 2 clamped), at the eye-space position and
 // normal. Four rows: colour; cosine attenuation, distance attenuation x; distance y and z, position x and y; position z,
 // direction.
-float4 light_term(uint base, uint n, uint atten, uint diffuse, float3 pos, float3 nrm) {
+float4 one_light_term(uint base, uint n, uint atten, uint diffuse, float3 pos, float3 nrm) {
     if (n >= light_count(base)) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
@@ -206,6 +211,17 @@ float4 light_term(uint base, uint n, uint atten, uint diffuse, float3 pos, float
     }
     const float facing = diffuse == 1u ? dot(ldir, nrm) : diffuse == 2u ? max(0.0, dot(ldir, nrm)) : 1.0;
     return attn * facing * lcol;
+}
+
+// Light n's term; light 4's with the more point lights'.
+float4 light_term(uint base, uint n, uint atten, uint diffuse, float3 pos, float3 nrm) {
+    float4 term = one_light_term(base, n, atten, diffuse, pos, nrm);
+    if (n == kPointLight) {
+        for (uint m = kMorePointLights; m < light_count(base); ++m) {
+            term += one_light_term(base, m, atten, diffuse, pos, nrm);
+        }
+    }
+    return term;
 }
 
 // A stage takes a register as an operand a, b or c through its low 8 bits: a value an unclamped stage left past 1 or below

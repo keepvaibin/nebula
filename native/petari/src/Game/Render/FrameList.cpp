@@ -857,7 +857,20 @@ namespace Frame {
         pRecord->mStamp = sLightRecordStamp;
     }
 
-    void useLight(u32 index, const LightRecord& rRecord) {
+    // The set holds no light from number `count` on.
+    static void trimLights(u32 count) {
+        if (sLights.mCount <= count) {
+            return;
+        }
+        sLights.mCount = count;
+        sLightStamps.mCount = count;
+        for (u32 n = count; n < sLightFollow.mCount * 32u; n++) {
+            sLightFollow.mData[n / 32u] &= ~(1u << (n % 32u));
+        }
+        sLightsDirty = true;
+    }
+
+    static void takeLight(u32 index, const LightRecord& rRecord) {
         sLightsSet = true;
         growLights(index + 1);
         if (sLightStamps.mData[index] == rRecord.mStamp) {
@@ -869,6 +882,25 @@ namespace Frame {
         u32& rWord = sLightFollow.mData[index / 32u];
         rWord = rRecord.mFollows ? (rWord | 1u << (index % 32u)) : (rWord & ~(1u << (index % 32u)));
         sLightsDirty = true;
+    }
+
+    void useLight(u32 index, const LightRecord& rRecord) {
+        if (index == cPointLight) {
+            trimLights(cMorePointLights);
+        }
+        takeLight(index, rRecord);
+    }
+
+    void usePointLights(const LightRecord* const* ppRecords, u32 count) {
+        if (count == 0) {
+            trimLights(cMorePointLights);
+            return;
+        }
+        takeLight(cPointLight, *ppRecords[0]);
+        for (u32 i = 1; i < count; i++) {
+            takeLight(cMorePointLights + i - 1, *ppRecords[i]);
+        }
+        trimLights(cMorePointLights + count - 1);
     }
 
     u32 finishState(u32 state) {

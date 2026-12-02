@@ -146,6 +146,13 @@ namespace Frame {
     // The lights draws take now: light `index` of the set is the record as it stands. A material names a light by its
     // number (0 and 1 the actor's lights, 2 the alpha light, 3 the shine, 4 the point light).
     void useLight(u32 index, const LightRecord& rRecord);
+    // The point lights (LightPointCtrl): the first at number 4, the others from number 8 on, which no other light takes;
+    // light 4's term sums them (program.hlsli light_term). A light taken at 4 by useLight ends those past the eight.
+    enum {
+        cPointLight = 4,
+        cMorePointLights = 8,
+    };
+    void usePointLights(const LightRecord* const* ppRecords, u32 count);
     // The list's set of the lights now, under the block's camera (whose view the world lights take); each set once a list.
     u32 currentLightSet(u32 block);
 

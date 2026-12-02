@@ -152,8 +152,8 @@ float enh_sky_reflection(inout EnhShade e, float3 sky) {
 }
 
 // One light of the lit channel; the first one's highlight.
-void enh_add_light(uint base, uint n, bool spot, uint diffuse, bool first, bool metal, float3 eye, float3 amb, float3 amb_lin,
-                   inout float3 acc) {
+void enh_add_one_light(uint base, uint n, bool spot, uint diffuse, bool first, bool metal, float3 eye, float3 amb,
+                       float3 amb_lin, inout float3 acc) {
     float3 ldir;
     float attn;
     float3 lcol;
@@ -164,6 +164,17 @@ void enh_add_light(uint base, uint n, bool spot, uint diffuse, bool first, bool 
     acc += added;
     if (first && diffuse != 0u && g_enh.valid) {
         enh_highlight(g_enh, ldir, enh_lin(lcol) * attn, metal);
+    }
+}
+
+// Light n of the lit channel; light 4 with the more point lights (light_term), the highlight its own.
+void enh_add_light(uint base, uint n, bool spot, uint diffuse, bool first, bool metal, float3 eye, float3 amb, float3 amb_lin,
+                   inout float3 acc) {
+    enh_add_one_light(base, n, spot, diffuse, first, metal, eye, amb, amb_lin, acc);
+    if (n == kPointLight) {
+        for (uint m = kMorePointLights; m < light_count(base); ++m) {
+            enh_add_one_light(base, m, spot, diffuse, false, metal, eye, amb, amb_lin, acc);
+        }
     }
 }
 

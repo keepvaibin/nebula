@@ -192,15 +192,13 @@ void LightFunction::loadLightInfoCoin(const LightInfoCoin* pInfo) {
     Frame::useLight(3, pInfo->mRecords[1]);
 }
 
-void LightFunction::loadPointLightInfo(const PointLightInfo* pInfo) {
-    // A point in the world.
+void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo) {
     NebulaLight obj = {};
-    LightValues::pos(&obj, pInfo->mPos.x, pInfo->mPos.y, pInfo->mPos.z);
-    LightValues::distAttn(&obj, pInfo->mRefDistance, pInfo->mRefBrightness, pInfo->mDistAttnFn);
+    LightValues::pos(&obj, rInfo.mPos.x, rInfo.mPos.y, rInfo.mPos.z);
+    LightValues::distAttn(&obj, rInfo.mRefDistance, rInfo.mRefBrightness, rInfo.mDistAttnFn);
     LightValues::noSpot(&obj);
-    LightValues::color(&obj, pInfo->mColor);
-    Frame::setLightRecord(&pInfo->mRecord, obj, false);
-    Frame::useLight(4, pInfo->mRecord);
+    LightValues::color(&obj, rInfo.mColor);
+    Frame::setLightRecord(pRecord, obj, false);
 }
 
 void LightFunction::loadAllLightWhite() {

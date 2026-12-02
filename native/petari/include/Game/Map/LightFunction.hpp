@@ -27,7 +27,8 @@ public:
     static void blendActorLightInfo(ActorLightInfo*, const ActorLightInfo&, const ActorLightInfo&, f32);
     static void loadActorLightInfo(const ActorLightInfo*);
     static void loadLightInfoCoin(const LightInfoCoin*);
-    static void loadPointLightInfo(const PointLightInfo*);
+    // The record holds the point light `rInfo` (in the world).
+    static void recordPointLight(Frame::LightRecord* pRecord, const PointLightInfo& rInfo);
     static void loadAllLightWhite();
     static void calcLightWorldPos(Vec3f*, const LightInfo&);
 };

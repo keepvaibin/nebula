@@ -82,6 +82,8 @@ typedef struct NebulaFrameLightSet {
     uint32_t follow_first;
     uint32_t camera_plus_one; /* camera whose view the world lights take; 0: none (they are left as they are) */
 } NebulaFrameLightSet;
+/* A set's light 4 is the point light; the lights from number 8 on are more point lights, asked at the same time, and
+   nothing else (program.hlsli light_term sums them into light 4's term). */
 
 /* Block flags. */
 enum {
