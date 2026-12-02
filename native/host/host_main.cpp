@@ -2177,10 +2177,10 @@ int run_start_check(unsigned frames) {
         return 3;
     }
     galaxy::render::set_frame_end_presents(true);
-    // The frame: its whole picture cleared (colour, alpha and depth), then shown.
+    // The frame: its whole picture cleared (colour and depth), then shown.
     NebulaFramePass passes[2]{};
     passes[0].kind = NEBULA_PASS_CLEAR;
-    passes[0].clear_channels = 7u;
+    passes[0].clear_channels = NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH;
     passes[0].clear_rgba = 0x204060FFu;
     passes[0].phase = 0xFFu;
     passes[1].kind = NEBULA_PASS_SHOW;

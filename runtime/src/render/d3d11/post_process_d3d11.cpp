@@ -413,7 +413,9 @@ AaRun PostProcessor::record_scene_aa(ID3D11DeviceContext1* context, const Textur
     // The passes read the scene's own image, traded out, and write every pixel and channel of the image that took its
     // place; or they read a copy of the scene and write its colour back into the scene target.
     const bool traded = static_cast<bool>(trade);
-    if (pass != AaRun::kNone && !traded && !ensure_target(antialiased_, width, height, color.format)) {
+    // Over MSAA the last pass writes the multisampled target: the resolved picture is read where it lies (P-025).
+    const bool in_place = !traded && color.target.Get() != target;
+    if (pass != AaRun::kNone && !traded && !in_place && !ensure_target(antialiased_, width, height, color.format)) {
         pass = AaRun::kNone;
     }
     note_aa_run(plan, pass);
@@ -433,6 +435,8 @@ AaRun PostProcessor::record_scene_aa(ID3D11DeviceContext1* context, const Textur
         out = swapped.target;
         // Every pixel and channel is written next: a tiled GPU neither loads nor keeps the old contents.
         context->DiscardView(out);
+    } else if (in_place) {
+        source = color.view.Get();
     } else {
         const D3D11_BOX box{0u, 0u, 0u, part_width, part_height, 1u};  // the picture's part (no pass reads further)
         context->CopySubresourceRegion(antialiased_.texture->texture.Get(), 0, 0, 0, 0, color.texture.Get(), 0, &box);

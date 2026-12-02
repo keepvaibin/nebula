@@ -476,14 +476,9 @@ public:
         (void)clear_rgba;
         return false;
     }
-    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t clear_rgba) noexcept {
-        (void)clear_rgba;
-        return false;
-    }
-    // plan_scene_depth's flags: an immediate-mode GPU writes no tile out as a pass ends, so nothing is dropped here.
-    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return false; }
+    // The depth needs (frame_plan.h plan_depth_needs): an immediate-mode GPU writes no tile out as a pass ends, so
+    // nothing is dropped here.
     void set_scene_depth_needed(bool, bool) noexcept {}
-    void settle_scene_depth() noexcept {}
     // The game's effects begin (the scene's ShadowSurface draw type, after its translucent lists) in a scene whose
     // blended draws write the reactive mask: the effects layer opens (cleared: nothing added, everything let through)
     // and its draws record what they blend over the scene target until the water's composite (kRenderStateLayerTarget).
@@ -542,17 +537,10 @@ public:
             scene_view_ = *view;
         }
     }
-    // Colour from the caller, depth to far, within the rect in target pixels (w == 0: the whole target).
-    void clear_scene(
-        std::uint32_t clear_rgba,
-        bool color_enable,
-        bool alpha_enable,
-        bool depth_enable,
-        unsigned rect_x = 0,
-        unsigned rect_y = 0,
-        unsigned rect_w = 0,
-        unsigned rect_h = 0,
-        std::uint8_t pixel_format = 0);
+    // The open set's colour (every channel, the rgba as given) and/or its depth to far with the stencil to 0.
+    void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);
+    // The scene's stencil alone to 0 (NEBULA_CLEAR_STENCIL).
+    void clear_scene_stencil();
 
 // What the walker draws through. Aux targets beside the scene target: 0 none, 1 motion, 2 reactive, 3 reactive and layer.
     [[nodiscard]] gpu::Encoder& encoder() noexcept { return encoder_; }
@@ -778,7 +766,6 @@ private:
     void replace_sampler_heap(core::RetireRing& ring, unsigned slot, const RenderConfig& cfg);
     [[nodiscard]] Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> make_sampler_heap(const RenderConfig& cfg);
     bool create_conversion_pipeline();  // the capture pipelines
-    bool create_clear_pipeline();
     // Every variant of the renderer's own passes' pipelines the device can draw (the clear's per scene variant, the 2D
     // layer's per sample count, the depth resolve and copy) while the renderer starts (P-052): a frame never makes one.
     void prepare_utility_pipelines();
@@ -945,9 +932,7 @@ private:
     bool create_scene_msaa(SceneMsaa& msaa, ID3D12Resource* color, ID3D12Resource* depth, unsigned samples,
                          D3D12_CPU_DESCRIPTOR_HANDLE& rtv, D3D12_CPU_DESCRIPTOR_HANDLE& dsv);
     void write_msaa_depth_view(SceneMsaa& msaa);
-    [[nodiscard]] ID3D12PipelineState* clear_pipeline(bool color) { return clear_pipeline(color, scene_variant()); }
     // The clear's pipeline for a scene variant (scene_variant()'s bits).
-    [[nodiscard]] ID3D12PipelineState* clear_pipeline(bool color, std::uint8_t variant);
     SceneMsaa scene_msaa_;
     mutable unsigned msaa_max_samples_ = 0u;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> depth_resolve_pso_;
@@ -1373,12 +1358,6 @@ private:
     std::optional<DescriptorRing::Persistent> conv_scene_source_table_;
     std::uint32_t conv_scene_color_index_ = DescriptorRing::kNoPersistent;
     std::uint32_t conv_scene_depth_index_ = DescriptorRing::kNoPersistent;
-    // The masked scene target clears (color / alpha only): shaders and pipelines, made at first use.
-    UtilityShaderBytes clear_vs_;
-    UtilityShaderBytes clear_ps_;
-    // Per scene target variant (scene_variant: samples, then HDR).
-    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kSceneVariantCount> clear_rgb_pipelines_;
-    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, kSceneVariantCount> clear_alpha_pipelines_;
 
     static const std::uint8_t* pin_readback_mapping(ID3D12Resource* readback);
 

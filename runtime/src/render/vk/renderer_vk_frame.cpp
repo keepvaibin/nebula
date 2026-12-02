@@ -461,7 +461,7 @@ void RendererVk::begin_scene_pass(const SceneClearValues* clear, const char* cal
 }
 
 void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* clear, bool discard_color, const char* caller,
-                                       unsigned clear_depth, bool secondary) {
+                                       unsigned clears, bool secondary) {
     if (scene_pass_open_) {
         if (scene_pass_aux_ == aux) {
             return;
@@ -470,36 +470,27 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
     const VkCommandBuffer commands = commands_;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = aux != 0u ? draw_layout_.aux_pass_for(scene_variant(), aux, clear != nullptr)
-                                 : draw_layout_.pass_for(scene_variant(), clear != nullptr);
-    // The scene target's own variants (a texture target's colour has another format).
-    if (discard_color && aux == 0u && !target_pass_active_) {
-        begin.renderPass = draw_layout_.discard_color_passes[scene_.wide ? 1u : 0u][scene_samples_log2()];
-    }
-    if (clear_depth != 0u && clear != nullptr && aux == 0u && !target_pass_active_) {
-        const auto& passes = discard_color ? draw_layout_.discard_depth_clear_passes : draw_layout_.depth_clear_passes;
-        begin.renderPass = passes[clear_depth - 1u][scene_.wide ? 1u : 0u][scene_samples_log2()];
+    // The frame's own depth (not a target's, not a motion pass's attachments).
+    const bool frame_depth = aux == 0u && !target_pass_active_;
+    unsigned ops = 0u;
+    if (aux != 0u) {
+        begin.renderPass = draw_layout_.aux_pass_for(scene_variant(), aux, clear != nullptr);
+    } else if (!frame_depth) {
+        begin.renderPass = draw_layout_.pass_for(scene_variant(), clear != nullptr);
+    } else {
+        // The scene target's: everything cleared (a whole clear), or the depth and stencil as `clears` says, the colour
+        // not loaded where the pass replaces it whole, the depth and stencil neither loaded nor stored where nothing needs
+        // them (P-006).
+        ops = clear != nullptr && clears == 0u ? kColorClear | kDepthClear | kStencilClear
+                                               : (discard_color ? kColorDiscard : 0u) | (clear != nullptr ? clears : 0u);
+        if (!scene_depth_needed_ && !secondary) {
+            ops |= kDepthDropped | kDepthUnstored;
+        }
+        begin.renderPass = scene_render_pass(scene_variant(), ops);
     }
     begin.framebuffer = aux != 0u ? motion_framebuffer(aux) : scene_framebuffer();
     scene_pass_aux_ = aux;
     VkClearValue values[3]{};  // an aux target clears to zero
-    // The frame's own depth (not a target's, not a motion pass's attachments).
-    const bool frame_depth = aux == 0u && !target_pass_active_;
-    pass_took_held_depth_ = false;
-    if (frame_depth && depth_clear_held_ && depth_clear_held_image_ == static_cast<const void*>(scene_.depth.get())) {
-        // The held late clear: a pass clearing the depth itself replaces it; one that loads the depth clears it instead.
-        depth_clear_held_ = false;
-        pass_took_held_depth_ = true;
-        if (clear == nullptr && clear_depth == 0u) {
-            const SceneClearValues held = make_scene_clear_values(depth_clear_held_rgba_, 0u);
-            const auto& passes = discard_color ? draw_layout_.discard_depth_clear_passes : draw_layout_.depth_clear_passes;
-            begin.renderPass = passes[depth_clear_held_kind_ - 1u][scene_.wide ? 1u : 0u][scene_samples_log2()];
-            values[1].depthStencil = {held.reversed_depth, 0u};
-            begin.clearValueCount = 2u;
-            begin.pClearValues = values;
-            scene_.depth_dirty |= scene_.samples > 1u;
-        }
-    }
     // Loading a pass, tone mapping and AO compositing do not modify depth.
     // Native depth-writing draws and explicit clears invalidate the resolved image.
     scene_.depth_dirty |= clear != nullptr && scene_.samples > 1u;
@@ -512,16 +503,15 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
         begin.clearValueCount = aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
-    // The depth no pass after this one reads: the pass leaves it unstored. One whose depth dies later in the list is held
-    // (recorded in a secondary command buffer, begun as it ends with the depth's store as the walk then has it). Not
-    // while the frame's statistics query runs without inherited queries.
+    // A pass whose depth dies later in the list is held (recorded in a secondary command buffer, begun as it ends with
+    // the depth's store as the walk then has it). Not while the frame's statistics query runs without inherited queries.
     const bool stats_open = profile_frame_ && stats_queries_ != VK_NULL_HANDLE;
-    pass_depth_unstored_ = false;
-    if (frame_depth && !secondary && !scene_depth_needed_) {
-        begin.renderPass = depth_unstored(begin.renderPass);
-        pass_depth_unstored_ = true;
-    } else if (frame_depth && !secondary && scene_depth_dies_ && depth_unstored(begin.renderPass) != begin.renderPass &&
-               (!stats_open || vk::Context::get().inherited_queries())) {
+    pass_depth_unstored_ = (ops & kDepthUnstored) != 0u;
+    pass_framebuffer_ = begin.framebuffer;
+    pass_variant_ = scene_variant();
+    pass_area_ = begin.renderArea;
+    if (frame_depth && !secondary && !pass_depth_unstored_ && scene_depth_dies_ &&
+        (!stats_open || vk::Context::get().inherited_queries())) {
         const VkCommandBuffer held = take_record_commands();
         if (held != VK_NULL_HANDLE) {
             VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
@@ -544,6 +534,8 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
             std::memcpy(held_pass_.values.data(), values, sizeof(values));
             held_pass_.caller = caller;
             held_pass_.mark = current_pass_;
+            held_pass_.variant = pass_variant_;
+            held_pass_.ops = ops;
             commands_ = held;
             encoder_.attach(held);
         }
@@ -586,9 +578,7 @@ void RendererVk::end_scene_pass(const char* caller) {
     if (!scene_pass_open_) {
         return;
     }
-    // An unstored depth that began cleared by the held clear stays that clear for the next opening.
-    depth_clear_held_ |= pass_took_held_depth_ && (held_pass_.open ? !scene_depth_needed_ : pass_depth_unstored_);
-    pass_took_held_depth_ = false;
+    const bool unstored = pass_depth_unstored_;
     pass_depth_unstored_ = false;
     if (held_pass_.open) {
         scene_pass_closed_by_ = caller;
@@ -599,7 +589,23 @@ void RendererVk::end_scene_pass(const char* caller) {
     scene_pass_open_ = false;
     open_pass_mark_ = kNoPassMark;
     scene_pass_closed_by_ = caller;
+    if (unstored && store_check_) [[unlikely]] {
+        spoil_unstored_depth(pass_framebuffer_, pass_variant_, pass_area_);
+    }
     gpu_pass(current_pass_);
+}
+
+void RendererVk::spoil_unstored_depth(VkFramebuffer framebuffer, unsigned variant, const VkRect2D& area) {
+    VkClearValue values[3]{};
+    values[1].depthStencil = {0.37f, 0x5Au};
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass = scene_render_pass(variant, kDepthClear | kStencilClear);
+    begin.framebuffer = framebuffer;
+    begin.renderArea = area;
+    begin.clearValueCount = 2u;
+    begin.pClearValues = values;
+    vkCmdBeginRenderPass(commands_, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdEndRenderPass(commands_);
 }
 
 // The held pass ends: begun in the frame's command buffer with its depth stored only if the walk still needs it, its
@@ -616,7 +622,7 @@ void RendererVk::end_held_pass() {
     (void)gpu_pass_mark(held_pass_.mark, true);
     next_mark_label_ = nullptr;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = scene_depth_needed_ ? held_pass_.pass : depth_unstored(held_pass_.pass);
+    begin.renderPass = scene_render_pass(held_pass_.variant, held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored));
     begin.framebuffer = held_pass_.framebuffer;
     begin.renderArea = held_pass_.area;
     begin.clearValueCount = held_pass_.value_count;
@@ -624,6 +630,9 @@ void RendererVk::end_held_pass() {
     vkCmdBeginRenderPass(frame, &begin, VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
     vkCmdExecuteCommands(frame, 1u, &held_pass_.commands);
     vkCmdEndRenderPass(frame);
+    if (!scene_depth_needed_ && store_check_) [[unlikely]] {
+        spoil_unstored_depth(held_pass_.framebuffer, held_pass_.variant, held_pass_.area);
+    }
     held_pass_.commands = VK_NULL_HANDLE;
     open_pass_mark_ = kNoPassMark;
     current_pass_ = at_end;
@@ -665,29 +674,27 @@ void RendererVk::set_scene_depth_needed(bool needed, bool dies) {
     scene_depth_dies_ = dies;
 }
 
-bool RendererVk::defer_scene_depth_clear(std::uint32_t clear_rgba) {
-    // The plain scene set only: the output, wide and 2D-layer sets trade places with it before the next list reads it.
-    if (target_pass_active_ || output_scene_active_ || wide_live_ || layer2d_live_ || !scene_.depth) {
-        return false;
+void RendererVk::clear_scene_stencil() {
+    if ((depth_aspects(depth_format_) & VK_IMAGE_ASPECT_STENCIL_BIT) == 0u) {
+        return;
     }
-    depth_clear_held_ = true;
-    depth_clear_held_rgba_ = clear_rgba;
-    // As clear_scene would make it: the depth-clearing draw keeps the stencil, vkCmdClearAttachments clears it.
-    depth_clear_held_kind_ = scene_utility_pipeline(SceneUtility::ClearDepth) != VK_NULL_HANDLE ? 1u : 2u;
-    depth_clear_held_image_ = scene_.depth.get();
-    return true;
-}
-
-void RendererVk::settle_scene_depth() {
-    if (!depth_clear_held_ || target_pass_active_ || depth_clear_held_image_ != static_cast<const void*>(scene_.depth.get())) {
+    scene_.depth_dirty |= scene_.samples > 1u;
+    if (!target_pass_active_ && (!scene_pass_open_ || vk::Context::get().quirks().clear_with_draw)) {
+        // The pass opens with the stencil cleared (P-239); open on a device whose attachment clears race with draws
+        // (DeviceQuirks::clear_with_draw), it ends and opens again.
+        end_scene_pass("clear_scene(stencil)");
+        const SceneClearValues clear = make_scene_clear_values(0u);
+        begin_scene_pass_with(0u, &clear, false, "clear_scene(stencil)", kStencilClear);
         return;
     }
     if (!scene_pass_open_) {
-        begin_scene_pass_with(0u, nullptr, false, "settle_scene_depth");  // opens with the held clear
-        return;
+        begin_scene_pass_with(0u, nullptr, false, "clear_scene(stencil)");
     }
-    depth_clear_held_ = false;
-    clear_scene(depth_clear_held_rgba_, false, false, true, 0u, 0u, 0u, 0u, 0u);
+    VkClearAttachment attachment{};
+    attachment.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+    attachment.clearValue.depthStencil = {0.0f, 0u};
+    const VkClearRect rect{{{0, 0}, scene_part()}, 0, 1};
+    vkCmdClearAttachments(commands_, 1, &attachment, 1, &rect);
 }
 
 void RendererVk::reset_draw_bindings() noexcept {
@@ -711,64 +718,32 @@ void RendererVk::bind_scene() {
     }
 }
 
-void RendererVk::clear_scene(std::uint32_t clear_rgba,
-                           bool color_enable, bool alpha_enable, bool depth_enable, unsigned rect_x, unsigned rect_y,
-                           unsigned rect_w, unsigned rect_h, std::uint8_t pixel_format) {
-    // The drawn part (the render area of the scene pass, which no clear passes).
-    const VkExtent2D part = scene_part();
-    const std::int32_t scene_w = static_cast<std::int32_t>(part.width);
-    const std::int32_t scene_h = static_cast<std::int32_t>(part.height);
-    VkRect2D rect{{0, 0}, {static_cast<std::uint32_t>(scene_w), static_cast<std::uint32_t>(scene_h)}};
-    if (rect_w != 0u && rect_h != 0u) {
-        const ScaledSceneRect scaled = rect_pixels(
-            static_cast<std::int32_t>(rect_x), static_cast<std::int32_t>(rect_y),
-            static_cast<std::int32_t>(rect_x + rect_w), static_cast<std::int32_t>(rect_y + rect_h), scene_map_);
-        if (scaled.right <= scaled.left || scaled.bottom <= scaled.top) {
-            return;
-        }
-        rect = VkRect2D{{scaled.left, scaled.top},
-                        {static_cast<std::uint32_t>(scaled.right - scaled.left),
-                         static_cast<std::uint32_t>(scaled.bottom - scaled.top)}};
-    }
-    const SceneClearValues clear = make_scene_clear_values(clear_rgba, pixel_format);
-    scene_.depth_dirty |= depth_enable && scene_.samples > 1u;
-    // The whole scene target, every channel, while the pass is closed (a copy-clear): the pass begins cleared.
-    const bool has_alpha = pixel_format == 1u;
-    const bool whole = rect.offset.x == 0 && rect.offset.y == 0 && rect.extent.width == static_cast<std::uint32_t>(scene_w) &&
-                       rect.extent.height == static_cast<std::uint32_t>(scene_h);
-    const bool every_channel = color_enable && (alpha_enable || !has_alpha);
-    // A depth clear held back for this depth (defer_scene_depth_clear) is made by the same opening: the pass begins with
-    // both cleared, which a tiled GPU does for nothing, where the colour alone would be a drawn clear.
-    const bool held_depth = !scene_pass_open_ && !target_pass_active_ && depth_clear_held_ &&
-                            depth_clear_held_image_ == static_cast<const void*>(scene_.depth.get());
-    if (!scene_pass_open_ && every_channel && (depth_enable || held_depth) && whole) {
+void RendererVk::clear_scene(std::uint32_t clear_rgba, bool color, bool depth) {
+    // The drawn part (the render area of the scene pass).
+    const VkRect2D rect{{0, 0}, scene_part()};
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
+    scene_.depth_dirty |= depth && scene_.samples > 1u;
+    // The colour and depth while the pass is closed: the pass begins cleared.
+    if (!scene_pass_open_ && color && depth) {
         begin_scene_pass(&clear);
         return;
     }
-    // The whole colour without depth while the pass is closed (the bloom's fresh target over the scene's depth): the pass
-    // opens without reading the colour the clear replaces, which a tiled GPU would load from memory.
-    // The opening's name in the [vk-gpu] report says what the clear was.
-    const char* kind = !whole ? "clear_scene(part)"
-                       : every_channel ? (depth_enable ? "clear_scene(colour+depth)" : "clear_scene(colour)")
-                       : color_enable || alpha_enable ? (depth_enable ? "clear_scene(channels+depth)" : "clear_scene(channels)")
-                       : "clear_scene(depth)";
-    const VkPipeline depth_clear = depth_enable ? scene_utility_pipeline(SceneUtility::ClearDepth) : VK_NULL_HANDLE;
-    // The whole depth while the pass is closed: the pass opens with the depth cleared instead of loading what the clear
-    // replaces, and the stencil as the clear below leaves it (the draw keeps it, vkCmdClearAttachments clears it).
-    const bool open_cleared_depth = !scene_pass_open_ && whole && depth_enable && !target_pass_active_;
-    begin_scene_pass_with(0u, open_cleared_depth ? &clear : nullptr, !scene_pass_open_ && every_channel && whole, kind,
-                          open_cleared_depth ? (depth_clear != VK_NULL_HANDLE ? 1u : 2u) : 0u);
+    // The colour alone while the pass is closed (the bloom's fresh target over the scene's depth): the pass opens without
+    // reading the colour the clear replaces, which a tiled GPU would load from memory. The opening's name in the [vk-gpu]
+    // report says what the clear was.
+    const char* kind = color ? (depth ? "clear_scene(colour+depth)" : "clear_scene(colour)") : "clear_scene(depth)";
+    // The depth while the pass is closed: the pass opens with the depth and stencil cleared instead of loading what the
+    // clear replaces.
+    const bool open_cleared_depth = !scene_pass_open_ && depth && !target_pass_active_;
+    begin_scene_pass_with(0u, open_cleared_depth ? &clear : nullptr, !scene_pass_open_ && color, kind,
+                          open_cleared_depth ? kDepthClear | kStencilClear : 0u);
     const VkCommandBuffer commands = commands_;
-    const VkClearRect clear_rect{rect, 0, 1};
-    if (color_enable || alpha_enable) {
-        if (!has_alpha) {
-            alpha_enable = true;
-        }
+    if (color) {
         const VkPipeline rgba = scene_utility_pipeline(SceneUtility::ClearRgba);
-        if (color_enable && alpha_enable && rgba != VK_NULL_HANDLE) {
+        if (rgba != VK_NULL_HANDLE) {
             // Drawn: vkCmdClearAttachments races with draws on this driver (DeviceQuirks::clear_with_draw).
-            const VkViewport viewport{0.0f, static_cast<float>(scene_h), static_cast<float>(scene_w),
-                                      -static_cast<float>(scene_h), 0.0f, 1.0f};
+            const VkViewport viewport{0.0f, static_cast<float>(rect.extent.height), static_cast<float>(rect.extent.width),
+                                      -static_cast<float>(rect.extent.height), 0.0f, 1.0f};
             vkCmdSetViewport(commands, 0, 1, &viewport);
             vkCmdSetScissor(commands, 0, 1, &rect);
             vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, rgba);
@@ -776,27 +751,16 @@ void RendererVk::clear_scene(std::uint32_t clear_rgba,
             vkCmdDraw(commands, 3, 1, 0, 0);
             reset_draw_bindings();
             bind_scene();
-        } else if (color_enable && alpha_enable) {
+        } else {
             VkClearAttachment attachment{};
             attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             attachment.colorAttachment = 0;
             std::memcpy(attachment.clearValue.color.float32, clear.color.data(), sizeof(float) * 4u);
+            const VkClearRect clear_rect{rect, 0, 1};
             vkCmdClearAttachments(commands, 1, &attachment, 1, &clear_rect);
-        } else {
-            // One channel group only: a full-target quad with that write mask, clipped to the rectangle.
-            const VkViewport viewport{0.0f, static_cast<float>(scene_h), static_cast<float>(scene_w),
-                                      -static_cast<float>(scene_h), 0.0f, 1.0f};
-            vkCmdSetViewport(commands, 0, 1, &viewport);
-            vkCmdSetScissor(commands, 0, 1, &rect);
-            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                              scene_utility_pipeline(color_enable ? SceneUtility::ClearRgb : SceneUtility::ClearAlpha));
-            vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(float) * 4u, clear.color.data());
-            vkCmdDraw(commands, 3, 1, 0, 0);
-            reset_draw_bindings();
-            bind_scene();
         }
     }
-    if (depth_enable && !open_cleared_depth) {
+    if (depth && !open_cleared_depth) {
         clear_depth_in_pass(clear.reversed_depth, rect);
     }
 }
@@ -1036,7 +1000,8 @@ bool RendererVk::publish_picture(std::uint64_t key, std::uint32_t width, std::ui
 
 bool RendererVk::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {
     const FrameExtent size = frame_pass_extent(frame_extent_);
-    return publish_picture(params.key, size.width, size.height, std::move(texture), 0u, textures);
+    return publish_picture(params.key, size.width, size.height, std::move(texture), frame_copy_channels(params.channels),
+                           textures);
 }
 
 bool RendererVk::temporal_mode() const {
@@ -1398,7 +1363,7 @@ bool RendererVk::begin_cleared_motion_scene(std::uint32_t clear_rgba) {
     if (!motion_pass_only()) {
         clear_motion_targets(false);  // the reactive mask, while no pass is open
     }
-    const SceneClearValues clear = make_scene_clear_values(clear_rgba, 0u);
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     begin_scene_pass_with(1u, &clear, false, "begin_cleared_motion_scene");
     motion_cleared_ = true;
     return true;
@@ -1682,7 +1647,7 @@ bool RendererVk::begin_output_scene(bool resolve_msaa_only) {
             swap_scene_sets();
             take_fg_hudless_scene();
             bind_scene();
-            clear_scene(0u, false, false, true);
+            clear_scene(0u, false, true);
             return true;
         }
         temporal_history_valid_ = false;
@@ -1730,7 +1695,7 @@ bool RendererVk::enter_output_scene(const FrameMap& output) {
                   VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     scene_.color->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     bind_scene();
-    const SceneClearValues clear = make_scene_clear_values(0u, 0u);
+    const SceneClearValues clear = make_scene_clear_values(0x000000FFu);
     begin_scene_pass(&clear, "enter_output_scene");
     const VkCommandBuffer commands = commands_;
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -2151,7 +2116,7 @@ void RendererVk::record_wide_end() {
         // All 3D samples remain available to the tone mapper; its averaged result goes straight to the
         // single-sample picture used by post-AA and 2D. Do not expand it back into an MSAA attachment.
         swap_scene_sets();
-        clear_scene(0u, false, false, true);
+        clear_scene(0u, false, true);
     }
     begin_scene_pass_with(0u, nullptr, true);
     scene_camera_.draw(commands_, draw_layout_.pass_for(scene_variant(), false), scene_samples_log2(),
@@ -2189,7 +2154,7 @@ void RendererVk::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b
             // handed-over images take framebuffers of the wide pass, scene_framebuffer). The game draws the bloom's
             // objects on black into the new target, over the same depth.
             bloom_.keep_picture(swap_scene_color(bloom_.take_kept_image()));
-            clear_scene(0u, true, true, false);
+            clear_scene(0x000000FFu, true, false);
             return;
         }
         static_cast<void>(bloom_.keep(commands_, in));
@@ -3302,17 +3267,17 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     if (w == 0u || h == 0u) {
         return false;
     }
-    // Keyed by the texture and its channels.
-    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) |
-        (static_cast<std::uint64_t>(params.channels) << 48u);
+    // Keyed by the texture, the frame shown apart.
+    const std::uint8_t layout = frame_copy_layout(params.channels);
+    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(layout) << 48u);
     FramePassTarget& dest = frame_pass_targets_[dest_key];
-    // Every channel of a single-sample scene target of the capture's size and format: the copy would write each pixel as
+    // A single-sample scene target of the capture's size and format: the copy would write each pixel as
     // it is (one target pixel to one picture pixel, sampled at its centre). The capture takes the scene target's image
     // instead, and the scene goes on in the capture's last image with the frame drawn back into it as the pass opens
     // (the bloom composite's kind 0 loads each pixel and its alpha). On a tiled GPU the frame is stored once and read once,
     // where the copy stored it, read it, wrote the capture and loaded the scene target again. Not in a scene drawn with a
     // motion or reactive target (its draws open a pass of their own, which would load the frame again).
-    if (params.channels == 0u && can_take_scene() && scene_pass_aux_ == 0u && scene_.color->width == w &&
+    if (layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && scene_.color->width == w &&
         scene_.color->height == h && scene_.color->format == vk::kSceneColorFormat) {
         end_scene_pass();
         const VkRenderPass scene_pass = draw_layout_.pass_for(scene_variant(), false);
@@ -3365,7 +3330,7 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     FramePassTarget& current = dest;
     vk::Texture& texture = *current.texture;
     const FramePassGeometry sampling = frame_pass_geometry(w, h, scene_map_);
-    record_conversion_blit(texture, w, h, params.channels, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
     return publish_frame_pass(params, current.texture, textures);
 }
 

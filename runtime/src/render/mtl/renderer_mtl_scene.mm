@@ -140,10 +140,8 @@ void RendererMtl::prepare_utility_pipelines() {
             key.samples = static_cast<std::uint8_t>(samples);
             key.depth = true;
             key.fragment = mtl::UtilityShader::ClearPs;
-            for (const NSUInteger mask : {kWriteAll, kWriteRgb, NSUInteger{MTLColorWriteMaskAlpha}}) {
-                key.write_mask = static_cast<std::uint8_t>(mask);
-                make(key);
-            }
+            key.write_mask = static_cast<std::uint8_t>(kWriteAll);
+            make(key);
             key.fragment = mtl::UtilityShader::ClearDepthPs;
             key.write_mask = 0u;
             make(key);
@@ -434,14 +432,23 @@ void RendererMtl::apply_window_size() {
 // ---- the scene pass ----
 
 mtl::Object RendererMtl::scene_pass_descriptor(unsigned aux, const SceneClearValues* clear, bool discard_color,
-                                               unsigned clear_depth) {
+                                               unsigned clears, bool store_later) {
     MTLRenderPassDescriptor* const descriptor = [MTLRenderPassDescriptor renderPassDescriptor];
     const bool multisampled = scene_.samples > 1u && aux == 0u;
-    // Which of the pass's targets begin cleared: everything (a whole clear), the depth alone (`clear_depth`: the
-    // colour loads, the stencil is kept), or nothing. A colour that is about to be replaced whole is not loaded.
-    const bool depth_only = clear != nullptr && clear_depth != 0u && aux == 0u && !target_pass_active_;
-    const bool drop_color = discard_color && aux == 0u && !target_pass_active_;
-    const bool clear_all = clear != nullptr && !depth_only && !drop_color;
+    // Which of the pass's targets begin cleared: everything (a whole clear), the depth or the stencil (`clears`: the
+    // colour loads), or nothing. A colour that is about to be replaced whole is not loaded; the frame's depth and
+    // stencil are not loaded where nothing needs them (set_scene_depth_needed).
+    const bool frame_depth = aux == 0u && !target_pass_active_;
+    const bool depth_cleared = clear != nullptr && (clears & kOpenDepthCleared) != 0u && frame_depth;
+    const bool stencil_cleared = clear != nullptr && (clears & kOpenStencilCleared) != 0u && frame_depth;
+    const bool drop_color = discard_color && frame_depth;
+    const bool clear_all = clear != nullptr && !depth_cleared && !stencil_cleared && !drop_color;
+    const bool drop_depth = frame_depth && !scene_depth_needed_;
+    const MTLLoadAction kept = drop_depth ? MTLLoadActionDontCare : MTLLoadActionLoad;
+    const MTLStoreAction stored = !frame_depth ? MTLStoreActionStore
+                                  : store_later ? MTLStoreActionUnknown
+                                  : drop_depth  ? MTLStoreActionDontCare
+                                                : MTLStoreActionStore;
     MTLRenderPassColorAttachmentDescriptor* const color = descriptor.colorAttachments[0];
     color.texture = texture_of(multisampled ? scene_.ms_color : scene_.color);
     if (multisampled) {
@@ -456,13 +463,13 @@ mtl::Object RendererMtl::scene_pass_descriptor(unsigned aux, const SceneClearVal
     }
     id<MTLTexture> const depth = texture_of(multisampled ? scene_.ms_depth : scene_.depth);
     descriptor.depthAttachment.texture = depth;
-    descriptor.depthAttachment.loadAction = clear_all || depth_only ? MTLLoadActionClear : MTLLoadActionLoad;
+    descriptor.depthAttachment.loadAction = clear_all || depth_cleared ? MTLLoadActionClear : kept;
     descriptor.depthAttachment.clearDepth = clear != nullptr ? clear->reversed_depth : 0.0;  // reversed: the far plane is 0
-    descriptor.depthAttachment.storeAction = MTLStoreActionStore;
+    descriptor.depthAttachment.storeAction = stored;
     descriptor.stencilAttachment.texture = depth;
-    descriptor.stencilAttachment.loadAction = clear_all ? MTLLoadActionClear : MTLLoadActionLoad;
+    descriptor.stencilAttachment.loadAction = clear_all || stencil_cleared ? MTLLoadActionClear : kept;
     descriptor.stencilAttachment.clearStencil = 0u;
-    descriptor.stencilAttachment.storeAction = MTLStoreActionStore;
+    descriptor.stencilAttachment.storeAction = stored;
     if (aux != 0u) {
         // A temporal scene's second target clears to zero with the scene; the layer's two keep what
         // begin_layer_window cleared them to.
@@ -489,7 +496,7 @@ void RendererMtl::begin_scene_pass(const SceneClearValues* clear, const char* ca
 }
 
 void RendererMtl::begin_scene_pass_with(unsigned aux, const SceneClearValues* clear, bool discard_color, const char* caller,
-                                        unsigned clear_depth) {
+                                        unsigned clears) {
     if (scene_pass_open_) {
         if (scene_pass_aux_ == aux) {
             return;
@@ -507,8 +514,11 @@ void RendererMtl::begin_scene_pass_with(unsigned aux, const SceneClearValues* cl
     pass_width_ = scene_.color->width;
     pass_height_ = scene_.color->height;
     @autoreleasepool {
+        const bool frame_depth = aux == 0u && !target_pass_active_;
+        pass_store_later_ = frame_depth;
+        pass_depth_dropped_ = frame_depth && !scene_depth_needed_;
         MTLRenderPassDescriptor* const descriptor = (__bridge_transfer MTLRenderPassDescriptor*)scene_pass_descriptor(
-            aux, clear, discard_color, clear_depth);
+            aux, clear, discard_color, clears, pass_store_later_);
         id<MTLRenderCommandEncoder> pass = nil;
         if (parallel_scene_pass_) {
             id<MTLParallelRenderCommandEncoder> const parallel =
@@ -586,6 +596,20 @@ void RendererMtl::end_scene_pass(const char* caller) {
     if (mirrored_store_ != nullptr) {
         mirrored_store_->backend().set_open_pass(nullptr);
     }
+    if (pass_store_later_) {
+        // The frame's depth and stencil stored only when the walk still needs them (P-006).
+        const MTLStoreAction store = scene_depth_needed_ ? MTLStoreActionStore : MTLStoreActionDontCare;
+        if (scene_parallel_ != nullptr) {
+            id<MTLParallelRenderCommandEncoder> const parallel = (__bridge id<MTLParallelRenderCommandEncoder>)scene_parallel_;
+            [parallel setDepthStoreAction:store];
+            [parallel setStencilStoreAction:store];
+        } else {
+            [pass_of(pass_) setDepthStoreAction:store];
+            [pass_of(pass_) setStencilStoreAction:store];
+        }
+    }
+    pass_store_later_ = false;
+    pass_depth_dropped_ = false;
     [pass_of(pass_) endEncoding];
     drop(pass_);
     if (scene_parallel_ != nullptr) {
@@ -619,56 +643,60 @@ void RendererMtl::bind_scene() {
     }
 }
 
-void RendererMtl::clear_scene(std::uint32_t clear_rgba, bool color_enable, bool alpha_enable, bool depth_enable,
-                              unsigned rect_x, unsigned rect_y, unsigned rect_w, unsigned rect_h, std::uint8_t pixel_format) {
+void RendererMtl::clear_scene(std::uint32_t clear_rgba, bool color, bool depth) {
     // The drawn part (dynamic resolution's rectangle; the whole target without it): nothing is read past it.
     const FrameMap part = scene_part();
-    const auto scene_w = static_cast<std::int32_t>(part.width);
-    const auto scene_h = static_cast<std::int32_t>(part.height);
-    gpu::Rect rect = gpu::rect(0, 0, scene_w, scene_h);
-    if (rect_w != 0u && rect_h != 0u) {
-        const ScaledSceneRect scaled = rect_pixels(
-            static_cast<std::int32_t>(rect_x), static_cast<std::int32_t>(rect_y), static_cast<std::int32_t>(rect_x + rect_w),
-            static_cast<std::int32_t>(rect_y + rect_h), scene_map_);
-        if (scaled.right <= scaled.left || scaled.bottom <= scaled.top) {
-            return;
-        }
-        rect = gpu::rect(scaled.left, scaled.top, scaled.right, scaled.bottom);
-    }
-    const bool whole = rect.left == 0 && rect.top == 0 && rect.right == scene_w && rect.bottom == scene_h;
-    const SceneClearValues clear = make_scene_clear_values(clear_rgba, pixel_format);
-    scene_.depth_dirty |= depth_enable && scene_.samples > 1u;
-    // The whole scene target, every channel, while the pass is closed (a copy-clear): the pass begins cleared.
-    const bool has_alpha = pixel_format == 1u;
-    const bool every_channel = color_enable && (alpha_enable || !has_alpha);
-    if (!scene_pass_open_ && every_channel && depth_enable && whole) {
+    const gpu::Rect rect = gpu::rect(0, 0, static_cast<std::int32_t>(part.width), static_cast<std::int32_t>(part.height));
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
+    scene_.depth_dirty |= depth && scene_.samples > 1u;
+    // The colour and depth while the pass is closed: the pass begins cleared.
+    if (!scene_pass_open_ && color && depth) {
         begin_scene_pass(&clear);
         return;
     }
-    const char* kind = !whole ? "clear_scene(part)"
-                       : every_channel ? (depth_enable ? "clear_scene(colour+depth)" : "clear_scene(colour)")
-                       : color_enable || alpha_enable ? (depth_enable ? "clear_scene(channels+depth)" : "clear_scene(channels)")
-                       : "clear_scene(depth)";
-    // The whole depth while the pass is closed: the pass opens with the depth cleared instead of loading what the
-    // clear replaces (the stencil is kept, as the depth clear's draw keeps it); the whole colour is not loaded when
-    // the clear replaces it.
-    const bool open_cleared_depth = !scene_pass_open_ && whole && depth_enable && !target_pass_active_;
-    begin_scene_pass_with(0u, open_cleared_depth ? &clear : nullptr, !scene_pass_open_ && every_channel && whole, kind,
-                          open_cleared_depth ? 1u : 0u);
-    if (color_enable || alpha_enable) {
-        if (!has_alpha) {
-            alpha_enable = true;
-        }
-        // A full-target triangle with the channels' write mask, cut to the rectangle.
-        const NSUInteger mask = color_enable && alpha_enable ? kWriteAll : color_enable ? kWriteRgb : NSUInteger{MTLColorWriteMaskAlpha};
-        utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::ClearPs, static_cast<std::uint8_t>(mask)), DepthUse::None,
-                     pass_width_, pass_height_, rect, clear.color.data(), sizeof(float) * 4u, nullptr);
+    const char* kind = color ? (depth ? "clear_scene(colour+depth)" : "clear_scene(colour)") : "clear_scene(depth)";
+    // The depth while the pass is closed: the pass opens with the depth and stencil cleared instead of loading what the
+    // clear replaces; the colour is not loaded when the clear replaces it.
+    const bool open_cleared_depth = !scene_pass_open_ && depth && !target_pass_active_;
+    begin_scene_pass_with(0u, open_cleared_depth ? &clear : nullptr, !scene_pass_open_ && color, kind,
+                          open_cleared_depth ? kOpenDepthCleared | kOpenStencilCleared : 0u);
+    if (color) {
+        // A full-target triangle cut to the drawn part.
+        utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::ClearPs, static_cast<std::uint8_t>(kWriteAll)),
+                     DepthUse::None, pass_width_, pass_height_, rect, clear.color.data(), sizeof(float) * 4u, nullptr);
         reset_draw_bindings();
         bind_scene();
     }
-    if (depth_enable && !open_cleared_depth) {
+    if (depth && !open_cleared_depth) {
         clear_depth_in_pass(clear.reversed_depth, rect);
     }
+}
+
+void RendererMtl::clear_scene_stencil() {
+    scene_.depth_dirty |= scene_.samples > 1u;
+    if (!target_pass_active_ && (!scene_pass_open_ || scene_pass_aux_ != 0u)) {
+        // The pass opens with the stencil cleared (P-239); one with a temporal scene's second target opens again.
+        end_scene_pass("clear_scene(stencil)");
+        const SceneClearValues clear = make_scene_clear_values(0u);
+        begin_scene_pass_with(0u, &clear, false, "clear_scene(stencil)", kOpenStencilCleared);
+        return;
+    }
+    begin_scene_pass_with(0u, nullptr, false, "clear_scene(stencil)");
+    // In the open pass: a draw over the drawn part writing the stencil 0, nothing else.
+    const FrameMap part = scene_part();
+    const gpu::Rect rect = gpu::rect(0, 0, static_cast<std::int32_t>(part.width), static_cast<std::int32_t>(part.height));
+    const float value[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::ClearDepthPs, 0u), DepthUse::StencilZero, pass_width_,
+                 pass_height_, rect, value, sizeof(value), nullptr);
+    reset_draw_bindings();
+    bind_scene();
+}
+
+void RendererMtl::set_scene_depth_needed(bool needed, bool) {
+    if (needed && scene_pass_open_ && pass_depth_dropped_) {
+        end_scene_pass("depth needed again");
+    }
+    scene_depth_needed_ = needed;
 }
 
 // In the open scene pass (aux 0): the depth clear's draw, which keeps the stencil.
@@ -853,7 +881,8 @@ bool RendererMtl::publish_picture(std::uint64_t key, std::uint32_t width, std::u
 
 bool RendererMtl::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {
     const FrameExtent size = frame_pass_extent(frame_extent_);
-    return publish_picture(params.key, size.width, size.height, std::move(texture), 0u, textures);
+    return publish_picture(params.key, size.width, size.height, std::move(texture), frame_copy_channels(params.channels),
+                           textures);
 }
 
 void RendererMtl::free_target(std::uint32_t id, TextureStore& textures) {
@@ -1190,14 +1219,15 @@ bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& 
     if (w == 0u || h == 0u) {
         return false;
     }
-    // Keyed by the texture and its channels.
-    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(params.channels) << 48u);
+    // Keyed by the texture, the frame shown apart.
+    const std::uint8_t layout = frame_copy_layout(params.channels);
+    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(layout) << 48u);
     FramePassTarget& dest = frame_pass_targets_[dest_key];
-    // As RendererVk::draw_frame_pass: every channel of a single-sample scene target of the capture's size and format is
+    // As RendererVk::draw_frame_pass: a single-sample scene target of the capture's size and format is
     // taken with the scene target's texture, and the scene goes on in the capture's last texture with the frame drawn back
     // into it as the pass opens (the bloom composite's kind 0). On Apple's tiled GPUs the frame is stored once and read
     // once, where the copy stored it, read it, wrote the capture and loaded the scene target again.
-    if (params.channels == 0u && can_take_scene() && scene_pass_aux_ == 0u && scene_.color->width == w &&
+    if (layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && scene_.color->width == w &&
         scene_.color->height == h && scene_.color->format == draw_layout_.scene_color) {
         end_scene_pass();
         if (bloom_.prepare_draw_back(draw_layout_.scene_color, scene_.samples)) {
@@ -1232,8 +1262,7 @@ bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& 
         dest.height = h;
     }
     const FramePassGeometry sampling = frame_pass_geometry(w, h, scene_map_);
-    record_conversion_blit(*dest.texture, w, h, params.channels, sampling.src_x, sampling.src_y, sampling.step_x,
-                           sampling.step_y);
+    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
     return publish_frame_pass(params, dest.texture, textures);
 }
 

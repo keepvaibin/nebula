@@ -192,8 +192,10 @@ public:
 
     void bind_scene();
     [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh);
-    void clear_scene(std::uint32_t clear_rgba, bool color_enable, bool alpha_enable, bool depth_enable, unsigned rect_x = 0,
-                     unsigned rect_y = 0, unsigned rect_w = 0, unsigned rect_h = 0, std::uint8_t pixel_format = 0);
+    // The open set's colour (every channel, the rgba as given) and/or its depth to far, over the drawn part.
+    void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);
+    // The scene's stencil alone to 0 (NEBULA_CLEAR_STENCIL): as the pass opens where it is closed.
+    void clear_scene_stencil();
     // What the walker draws through. Aux targets beside the scene target: 0 none, 1 motion, 2 reactive, 3 reactive and
     // the effects layer, 4 the motion pass for a draw that writes no motion.
     [[nodiscard]] gpu::Encoder& encoder() noexcept { return encoder_; }
@@ -243,14 +245,11 @@ public:
     [[nodiscard]] bool scene_temporal_begin(float& jitter_x, float& jitter_y);
     [[nodiscard]] bool begin_motion_scene();
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t clear_rgba);
-    // The walk's late depth clear (plan_late_depth_clears) is cleared where it stands: nothing holds the scene pass open
-    // past it (the held depth probes went with S0.2.6).
-    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t) noexcept { return false; }
-    // plan_scene_depth's flags: not followed yet (Metal can choose a store action as its encoder ends:
-    // MTLStoreActionUnknown, then setDepthStoreAction).
-    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return false; }
-    void set_scene_depth_needed(bool, bool) noexcept {}
-    void settle_scene_depth() noexcept {}
+    // The depth needs (frame_plan.h plan_depth_needs) for the pass being walked: whether the frame's depth and stencil
+    // are needed after it. A scene pass opens without loading them when they are not, and stores them as its encoder
+    // ends (MTLStoreActionUnknown, then setDepthStoreAction) only when they still are. A pass opened without them ends
+    // where they are needed again (a whole clear opens the next one cleared).
+    void set_scene_depth_needed(bool needed, bool dies);
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.
@@ -436,7 +435,8 @@ private:
     struct UtilityKeyHasher {
         std::size_t operator()(const UtilityKey& key) const noexcept;
     };
-    enum class DepthUse : std::uint8_t { None, Write, TestNearer, Count };
+    // StencilZero: the stencil written 0 wherever drawn, the depth left.
+    enum class DepthUse : std::uint8_t { None, Write, TestNearer, StencilZero, Count };
 
     bool create_device();
     bool create_layouts();
@@ -476,15 +476,18 @@ private:
     // Frame recording.
     void begin_scene_pass(const SceneClearValues* clear = nullptr, const char* caller = __builtin_FUNCTION());
     // With parallel_scene_pass_ the pass is a parallel encoder and pass_ its encoder for the draws in order.
+    // `clears` (with `clear`): kOpenDepthCleared, kOpenStencilCleared: those alone begin cleared, the colour loads.
     void begin_scene_pass_with(unsigned aux, const SceneClearValues* clear = nullptr, bool discard_color = false,
-                               const char* caller = __builtin_FUNCTION(), unsigned clear_depth = 0u);
+                               const char* caller = __builtin_FUNCTION(), unsigned clears = 0u);
+    static constexpr unsigned kOpenDepthCleared = 1u, kOpenStencilCleared = 2u;
     // pass_, new in the open scene pass: the textures its draws read, the walker's encoder, the scene's rectangles.
     void attach_scene_encoder();
     // The chunks as encoders of the open parallel scene pass, between the draws before them and those after.
     [[nodiscard]] bool parallel_record_in_pass(const std::uint8_t* chunk_aux, unsigned chunk_count);
-    // The scene pass's descriptor (an MTLRenderPassDescriptor*, the caller's to release) for the live set.
+    // The scene pass's descriptor (an MTLRenderPassDescriptor*, the caller's to release) for the live set. `store_later`:
+    // the frame's depth and stencil store actions are set as the encoder ends (end_scene_pass).
     [[nodiscard]] mtl::Object scene_pass_descriptor(unsigned aux, const SceneClearValues* clear, bool discard_color,
-                                                    unsigned clear_depth);
+                                                    unsigned clears, bool store_later = false);
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
         return aux == 4u ? 1u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
     }
@@ -598,6 +601,9 @@ private:
     void swap_target_set();
     bool scene_pass_open_ = false;
     unsigned scene_pass_aux_ = 0u;
+    bool scene_depth_needed_ = true;   // set_scene_depth_needed
+    bool pass_depth_dropped_ = false;  // the open scene pass began without loading the frame's depth and stencil
+    bool pass_store_later_ = false;    // its depth and stencil store actions are set as it ends
     std::uint32_t pass_width_ = 0u, pass_height_ = 0u;  // the open scene pass's targets
     // The temporal scene.
     MotionTargets motion_;

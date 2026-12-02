@@ -105,7 +105,6 @@ constexpr std::uint32_t kFenceWaitTimeoutMs = 30'000u;
 static ComPtr<ID3D12RootSignature> s_blit_root_sig;
 // scene target-copy conversion blit root signature.
 static ComPtr<ID3D12RootSignature> s_conv_root_sig;
-static ComPtr<ID3D12RootSignature> s_clear_root_sig;
 static bool s_listing_live_objects = false;
 
 #ifndef GALAXY_WITH_STREAMLINE_BRIDGE
@@ -2017,59 +2016,6 @@ bool RendererD3D12::video_memory(std::uint64_t& usage, std::uint64_t& budget) co
     return memory_.read(usage, budget);
 }
 
-bool RendererD3D12::create_clear_pipeline() {
-    D3D12_ROOT_PARAMETER param{};
-    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    param.Constants.ShaderRegister = 0;
-    param.Constants.Num32BitValues = 4;
-    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-
-    D3D12_ROOT_SIGNATURE_DESC rsd{};
-    rsd.NumParameters = 1;
-    rsd.pParameters = &param;
-
-    ComPtr<ID3DBlob> blob, err;
-    d3d_check(D3D12SerializeRootSignature(
-        &rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err),
-        "SerializeClearRS");
-    d3d_check(device_->CreateRootSignature(
-        0, blob->GetBufferPointer(), blob->GetBufferSize(),
-        IID_PPV_ARGS(&s_clear_root_sig)), "CreateClearRS");
-
-    clear_vs_ = utility_shader(UtilityShader::BlitVs);
-    clear_ps_ =
-        utility_shader(UtilityShader::ClearPs);
-    return clear_pipeline(true) != nullptr && clear_pipeline(false) != nullptr;
-}
-
-ID3D12PipelineState* RendererD3D12::clear_pipeline(bool color, std::uint8_t variant) {
-    ComPtr<ID3D12PipelineState>& pipeline =
-        (color ? clear_rgb_pipelines_ : clear_alpha_pipelines_)[variant];
-    if (pipeline) {
-        return pipeline.Get();
-    }
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
-    pd.pRootSignature = s_clear_root_sig.Get();
-    pd.VS = {clear_vs_->GetBufferPointer(), clear_vs_->GetBufferSize()};
-    pd.PS = {clear_ps_->GetBufferPointer(), clear_ps_->GetBufferSize()};
-    pd.SampleMask = UINT_MAX;
-    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    pd.RasterizerState.DepthClipEnable = TRUE;
-    pd.DepthStencilState.DepthEnable = FALSE;
-    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    pd.NumRenderTargets = 1;
-    pd.RTVFormats[0] = (variant & kSceneVariantTarget) != 0u ? kTargetColorFormat
-                       : (variant & kSceneVariantHdr) != 0u ? kSceneHdrColorFormat : kSceneColorFormat;
-    pd.SampleDesc.Count = 1u << (variant & kSceneVariantSamplesMask);
-    pd.BlendState.RenderTarget[0].RenderTargetWriteMask = color
-        ? D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE
-        : D3D12_COLOR_WRITE_ENABLE_ALPHA;
-    d3d_check(core::utility_pipeline(device_.Get(), pd, &pipeline),
-              color ? "CreateClearRgbPSO" : "CreateClearAlphaPSO");
-    return pipeline.Get();
-}
-
 void RendererD3D12::make_depth_resolve_pipeline() {
     if (depth_resolve_pso_) {
         return;
@@ -2131,8 +2077,6 @@ void RendererD3D12::prepare_utility_pipelines() {
         if (samples > max_samples || ((variant & kSceneVariantTarget) != 0u && !target_takes(samples))) {
             continue;
         }
-        (void)clear_pipeline(true, variant);
-        (void)clear_pipeline(false, variant);
     }
     for (unsigned samples = 1u; samples <= max_samples; samples *= 2u) {
         (void)layer_pipeline(false, samples);
@@ -2806,7 +2750,6 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
 
         // Conversion sources occupy the descriptor ring's immutable prefix.
         if (!create_conversion_pipeline()) return false;
-        if (!create_clear_pipeline()) return false;
         prepare_utility_pipelines();
         for (std::future<void>& prepared : preparing) {
             prepared.get();
@@ -3203,11 +3146,6 @@ void RendererD3D12::shutdown() {
     for (auto& entry : target_slots_) {
         entry.second.set.conv_ring = ~std::size_t{0};
     }
-    s_clear_root_sig.Reset();
-    clear_rgb_pipelines_ = {};
-    clear_alpha_pipelines_ = {};
-    clear_vs_ = {};
-    clear_ps_ = {};
     timestamp_query_heap_.Reset();
     timestamp_readback_.Reset();
     timestamp_pending_.fill(false);
@@ -5600,7 +5538,8 @@ bool RendererD3D12::publish_picture(std::uint64_t key, std::uint32_t width, std:
 
 bool RendererD3D12::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {
     const FrameExtent size = frame_pass_extent(frame_extent_);
-    return publish_picture(params.key, size.width, size.height, std::move(texture), 0u, textures);
+    return publish_picture(params.key, size.width, size.height, std::move(texture), frame_copy_channels(params.channels),
+                           textures);
 }
 
 // DLSS Frame Generation's HUD-less picture (fg_hudless_*): the output scene target right after the
@@ -5926,7 +5865,7 @@ void RendererD3D12::record_hdr_end() {
                                 ensure_output_scene(frame_);
     if (resolve_output) {
         swap_scene_sets();
-        const auto far_values = make_scene_clear_values(0u, 0u);
+        const auto far_values = make_scene_clear_values(0x000000FFu);
         command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              far_values.reversed_depth, 0u, 0u, nullptr);
     }
@@ -6182,7 +6121,12 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
         return;
     }
     const GpuPassScope pass{*this, GpuPass::Bloom};
-    resolve_scene(false, true);
+    // The bloom's hold over MSAA resolves the scene straight into its kept scene (P-025); every other use reads the
+    // resolved scene.
+    const bool hold_samples = kind == NEBULA_PASS_BLOOM_HOLD && scene_msaa_.samples > 1u && scene_msaa_.color;
+    if (!hold_samples) {
+        resolve_scene(false, true);
+    }
     const D3D12_RESOURCE_DESC desc = scene_color_->GetDesc();
     GameBloom::Inputs in{};
     in.scene_target = scene_color_.Get();
@@ -6203,10 +6147,13 @@ void RendererD3D12::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
             gpu::TextureRef picture =
                 swap_scene_color(game_bloom_.take_kept_image(command_list_.Get(), in, frame_index_, kFramesInFlight));
             game_bloom_.keep_picture(std::move(picture), in);
-            clear_scene(0u, true, true, false);
+            clear_scene(0x000000FFu, true, false);
             return;
         }
-        static_cast<void>(game_bloom_.keep(command_list_.Get(), in, frame_index_, kFramesInFlight));
+        if (!game_bloom_.keep_resolved(command_list_.Get(), in, scene_msaa_.color.Get(), frame_index_, kFramesInFlight)) {
+            resolve_scene(false, true);
+            static_cast<void>(game_bloom_.keep(command_list_.Get(), in, frame_index_, kFramesInFlight));
+        }
         return;
     }
     {
@@ -6293,7 +6240,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     scene_temporal_ = false;
     if (upscaled) {
         swap_scene_sets();
-        const auto far_values = make_scene_clear_values(0u, 0u);
+        const auto far_values = make_scene_clear_values(0x000000FFu);
         command_list_->ClearDepthStencilView(
             scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
             far_values.reversed_depth, 0u, 0u, nullptr);
@@ -6307,7 +6254,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     const FramePassGeometry sampling = frame_pass_geometry(w, h, frame_);
     record_conversion_blit(alt_scene_.color.Get(), w, h, {}, kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
     swap_scene_sets();
-    const auto far_values = make_scene_clear_values(0u, 0u);
+    const auto far_values = make_scene_clear_values(0x000000FFu);
     command_list_->ClearDepthStencilView(
         scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
         far_values.reversed_depth, 0u, 0u, nullptr);
@@ -6331,72 +6278,28 @@ void RendererD3D12::bind_scene() {
     encoder_.forget_rects();
 }
 
-void RendererD3D12::clear_scene(
-    std::uint32_t clear_rgba,
-    bool color_enable, bool alpha_enable, bool depth_enable,
-    unsigned rect_x, unsigned rect_y, unsigned rect_w, unsigned rect_h,
-    std::uint8_t pixel_format) {
+void RendererD3D12::clear_scene(std::uint32_t clear_rgba, bool color, bool depth) {
     if (scene_msaa_.samples > 1u) {
-        scene_msaa_.color_dirty |= color_enable || alpha_enable;
-        scene_msaa_.depth_dirty |= depth_enable;
+        scene_msaa_.color_dirty |= color;
+        scene_msaa_.depth_dirty |= depth;
     }
-    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = scene_rtv_;
-    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = scene_dsv_;
-
-    // Scope the clear to the copy's src rect (scaled), per hardware.
-    const LONG scene_w = static_cast<LONG>(frame_.width);
-    const LONG scene_h = static_cast<LONG>(frame_.height);
-    D3D12_RECT rect{0, 0, scene_w, scene_h};
-    UINT num_rects = 0;
-    const D3D12_RECT* rects = nullptr;
-    if (rect_w != 0 && rect_h != 0) {
-        const ScaledSceneRect scaled = rect_pixels(
-            static_cast<std::int32_t>(rect_x),
-            static_cast<std::int32_t>(rect_y),
-            static_cast<std::int32_t>(rect_x + rect_w),
-            static_cast<std::int32_t>(rect_y + rect_h),
-            frame_);
-        rect = D3D12_RECT{
-            scaled.left, scaled.top, scaled.right, scaled.bottom};
-        if (rect.right <= rect.left || rect.bottom <= rect.top) {
-            return;
-        }
-        num_rects = 1;
-        rects = &rect;
+    // The whole set: nothing past the drawn part is read, and a whole clear is the fast one.
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
+    if (color) {
+        command_list_->ClearRenderTargetView(scene_rtv_, clear.color.data(), 0u, nullptr);
     }
-
-    const auto clear = make_scene_clear_values(clear_rgba, pixel_format);
-    if (color_enable || alpha_enable) {
-        if (pixel_format != 1u) alpha_enable = true;
-        const float* col = clear.color.data();
-        if (color_enable && alpha_enable) {
-            command_list_->ClearRenderTargetView(rtv, col, num_rects, rects);
-        } else {
-            command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-            bound_rt_aux_ = 0u;
-            const D3D12_VIEWPORT vp{
-                0.0f, 0.0f,
-                static_cast<float>(scene_w), static_cast<float>(scene_h),
-                0.0f, 1.0f};
-            command_list_->RSSetViewports(1, &vp);
-            command_list_->RSSetScissorRects(1, &rect);
-            command_list_->SetGraphicsRootSignature(s_clear_root_sig.Get());
-            command_list_->SetPipelineState(clear_pipeline(color_enable));
-            command_list_->SetGraphicsRoot32BitConstants(0, 4, col, 0);
-            command_list_->IASetPrimitiveTopology(
-                D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            command_list_->DrawInstanced(3, 1, 0, 0);
-
-            command_list_->SetGraphicsRootSignature(root_signature_.Get());
-            invalidate_draw_bindings();
-            bind_scene();
-        }
-    }
-    if (depth_enable) {
+    if (depth) {
         // Reversed depth: far is 0, which the flipped compares pass.
-        command_list_->ClearDepthStencilView(
-            dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, clear.reversed_depth, 0, num_rects, rects);
+        command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                             clear.reversed_depth, 0, 0u, nullptr);
     }
+}
+
+void RendererD3D12::clear_scene_stencil() {
+    if (scene_msaa_.samples > 1u) {
+        scene_msaa_.depth_dirty = true;
+    }
+    command_list_->ClearDepthStencilView(scene_dsv_, D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0, 0u, nullptr);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE RendererD3D12::allocate_conversion_rtv(
@@ -6497,10 +6400,9 @@ bool RendererD3D12::draw_frame_pass(
     }
     ++frame_pass_requests_;
 
-    // Keyed by the texture and its channels.
-    const std::uint64_t dest_key =
-        static_cast<std::uint64_t>(params.key) |
-        (static_cast<std::uint64_t>(params.channels) << 48);
+    // Keyed by the texture, the frame shown apart.
+    const std::uint8_t layout = frame_copy_layout(params.channels);
+    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(layout) << 48);
 
     FramePassTarget& dest = frame_pass_targets_[dest_key];
     // The frame shown keeps the scene's light past white with HDR output (float_scene_); a texture the game reads is
@@ -6572,7 +6474,7 @@ bool RendererD3D12::draw_frame_pass(
     const FramePassGeometry sampling =
         frame_pass_geometry(w, h, frame_);
 
-    record_conversion_blit(dest.texture.Get(), w, h, dest.rtv, params.channels, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(dest.texture.Get(), w, h, dest.rtv, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
 
     uses.undo();
 

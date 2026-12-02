@@ -37,7 +37,6 @@ inline void drop(mtl::Object& object) noexcept {
 }
 
 inline constexpr NSUInteger kWriteAll = MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue | MTLColorWriteMaskAlpha;
-inline constexpr NSUInteger kWriteRgb = MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue;
 
 // Sampler slots a frame may add: the sampler array starts again between frames when fewer than this are free.
 [[nodiscard]] inline unsigned sampler_frame_room(unsigned slots) noexcept { return slots >= 2048u ? 512u : slots / 4u; }

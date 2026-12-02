@@ -80,6 +80,10 @@ public:
     // BloomEffect::preDraw, and BloomEffectSimple::draw with the game's own chain: the scene before the bloom's work
     // over it.
     bool keep(ID3D12GraphicsCommandList* list, const Inputs& in, std::uint64_t frame_index, unsigned frames_in_flight);
+    // keep over MSAA: `samples_color` (the multisampled scene colour, RENDER_TARGET) resolved straight into the kept scene
+    // when it is the kept scene's size; else as keep, from the resolved scene (the caller resolves it first: false).
+    bool keep_resolved(ID3D12GraphicsCommandList* list, const Inputs& in, ID3D12Resource* samples_color,
+                       std::uint64_t frame_index, unsigned frames_in_flight);
     // Keeping without a copy: the scene target continues on the image this returns (null: it makes one), and its
     // picture is the kept scene (keep_picture). The composite writes the kept scene's alpha back with its colour.
     [[nodiscard]] Microsoft::WRL::ComPtr<ID3D12Resource> take_kept_image(ID3D12GraphicsCommandList* list, const Inputs& in,

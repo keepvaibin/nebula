@@ -369,10 +369,18 @@ typedef struct NebulaFrameItem {
     float line_width, point_size; /* NATIVE_WIDE programs, in pixels */
 } NebulaFrameItem;
 
+/* What a clear writes (NEBULA_PASS_CLEAR): the colour, every channel the target has, to the clear's rgba as given;
+   the depth to far, with the stencil to 0; the stencil alone to 0. */
+typedef enum NebulaClearChannels {
+    NEBULA_CLEAR_COLOR = 1u,
+    NEBULA_CLEAR_DEPTH = 4u,
+    NEBULA_CLEAR_STENCIL = 8u
+} NebulaClearChannels;
+
 /* What a pass does, in list order. */
 typedef enum NebulaPassKind {
     NEBULA_PASS_DRAW = 0,    /* the items, into `target` */
-    NEBULA_PASS_CLEAR,       /* `clear_channels` of `rect` to `clear_rgba` and far, in the open target */
+    NEBULA_PASS_CLEAR,       /* `clear_channels` of the open target's drawn part to `clear_rgba` and far */
     NEBULA_PASS_COPY_FRAME,  /* the frame so far becomes `target`'s picture, carrying `channels`; the frame goes on */
     NEBULA_PASS_TAKE_FRAME,  /* the frame so far is `target` now; the frame goes on in a new picture, the next draw fills it */
     NEBULA_PASS_OPAQUE_END,  /* the scene's opaque surfaces are drawn: occlusion goes here */
@@ -411,7 +419,7 @@ typedef struct NebulaFramePass {
     uint8_t kind;              /* NebulaPassKind */
     uint8_t layer;             /* NEBULA_LAYER_* */
     uint8_t phase;             /* ScenePhase of the game's draw3D, 0xFF none */
-    uint8_t clear_channels;    /* 1 colour, 2 alpha, 4 depth */
+    uint8_t clear_channels;    /* NebulaClearChannels: 1 colour (every channel), 4 depth and stencil, 8 stencil */
     uint32_t target;           /* a target's texture id; 0 the frame */
     uint32_t first_item, item_count;
     uint32_t clear_rgba;       /* R << 24 | G << 16 | B << 8 | A */

@@ -20,7 +20,7 @@ namespace galaxy::render::core {
 
 // The plans as one line each: "plan runs" with first, end, scene and moved of each run drawn, in the order drawn (frame_plan.h);
 // "plan dropped" with the passes dropped; "plan clears" with each clear's pass.
-inline void write_plans(const std::vector<PlannedRun>& runs, std::uint32_t dropped, const std::vector<std::uint32_t>& clears,
+inline void write_plans(const std::vector<PlannedRun>& runs, std::uint32_t dropped, const std::vector<std::uint8_t>& depth,
                         std::string& out) {
     char word[64];
     out += "plan runs";
@@ -30,17 +30,16 @@ inline void write_plans(const std::vector<PlannedRun>& runs, std::uint32_t dropp
     }
     std::snprintf(word, sizeof(word), "\nplan dropped %u", dropped);
     out += word;
-    out += "\nplan clears";
-    for (const std::uint32_t clear : clears) {
-        std::snprintf(word, sizeof(word), " %u", clear);
-        out += word;
+    out += "\nplan depth ";
+    for (const std::uint8_t bits : depth) {
+        out += static_cast<char>('0' + bits);
     }
     out += '\n';
 }
 
 template <class Lookup>
 void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const std::vector<PlannedRun>& runs,
-                      std::uint32_t dropped, const std::vector<std::uint32_t>& clears, std::string& out) {
+                      std::uint32_t dropped, const std::vector<std::uint8_t>& depth, std::string& out) {
     char word[160];
     std::snprintf(word, sizeof(word), "list %u %u\n", list.game_frame, list.pass_count);
     out += word;
@@ -95,7 +94,7 @@ void write_plan_shape(const NebulaFrameList& list, const Lookup& lookup, const s
         }
         out += '\n';
     }
-    write_plans(runs, dropped, clears, out);
+    write_plans(runs, dropped, depth, out);
     out += "end\n";
 }
 

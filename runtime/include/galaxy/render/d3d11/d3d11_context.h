@@ -53,9 +53,6 @@ struct Texture : std::enable_shared_from_this<Texture> {
     std::uint32_t levels = 1u;
     std::uint32_t samples = 1u;
     std::uint64_t allocation_bytes = 0u;
-    // A store texture staged as one or two channels (1: R8, 2: Rg8) and kept as RGBA8, widened when written: Direct3D 11
-    // views cannot repeat a channel as the other renderers' do (R8 read as rrrr, Rg8 as rrrg).
-    std::uint8_t widened = 0u;
 
     Texture() = default;
     Texture(const Texture&) = delete;
@@ -115,6 +112,9 @@ inline constexpr std::uint32_t kBoundTableSlots = 16u;
 struct BoundTable {
     std::array<void*, kBoundTableSlots> items{};  // ID3D11ShaderResourceView* or ID3D11SamplerState*
     std::uint32_t count = 0u;                     // slots bound (the highest named plus one)
+    // A texture table's views' channel forms (TextureBackend::form_at), four bits a map from map 0: the programs read
+    // them (program.hlsli NEBULA_VIEW_FORMS), since Direct3D 11 views cannot repeat a channel.
+    std::uint64_t forms = 0u;
 };
 
 // The pipeline formats and what the programs were compiled for (Pipelines::RootLayout on Direct3D 11).

@@ -233,6 +233,17 @@ bool RendererMtl::create_layouts() {
         depth.depthCompareFunction = MTLCompareFunctionGreaterEqual;
         depth.depthWriteEnabled = NO;
         depth_uses_[static_cast<std::size_t>(DepthUse::TestNearer)] = own([metal newDepthStencilStateWithDescriptor:depth]);
+        MTLStencilDescriptor* const zero = [MTLStencilDescriptor new];
+        zero.stencilCompareFunction = MTLCompareFunctionAlways;
+        zero.stencilFailureOperation = MTLStencilOperationZero;
+        zero.depthFailureOperation = MTLStencilOperationZero;
+        zero.depthStencilPassOperation = MTLStencilOperationZero;
+        zero.readMask = 0xFFu;
+        zero.writeMask = 0xFFu;
+        depth.depthCompareFunction = MTLCompareFunctionAlways;
+        depth.frontFaceStencil = zero;
+        depth.backFaceStencil = zero;
+        depth_uses_[static_cast<std::size_t>(DepthUse::StencilZero)] = own([metal newDepthStencilStateWithDescriptor:depth]);
     }
     if (bindless_) {
         sampler_array_slots_ = std::min<std::uint32_t>(kSamplerHeapSlots, caps.sampler_array_max);

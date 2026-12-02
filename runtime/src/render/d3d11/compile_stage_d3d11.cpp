@@ -233,6 +233,7 @@ std::vector<std::uint8_t> compile_mod_shader_stage(const std::string& source, co
     std::vector<std::string> all(defines.begin(), defines.end());
     all.emplace_back("NEBULA_BOUND_TABLES=1");  // as Vulkan defines it (shader_compile_vk.cpp)
     all.emplace_back("NEBULA_TABLE_SLOTS=16");
+    all.emplace_back("NEBULA_VIEW_FORMS=1");  // as compile_programs.py's DXBC_TABLE
     return compile_stage(source, includes, pixel, all, problem);
 }
 

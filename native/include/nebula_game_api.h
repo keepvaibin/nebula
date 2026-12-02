@@ -888,13 +888,6 @@ typedef enum NebulaTargetChannels {
     NEBULA_TARGET_RGB = 3    /* colour, alpha read as one */
 } NebulaTargetChannels;
 
-/* The channels a clear writes (NEBULA_PASS_CLEAR). */
-typedef enum NebulaClearChannels {
-    NEBULA_CLEAR_COLOR = 1u,
-    NEBULA_CLEAR_ALPHA = 2u,
-    NEBULA_CLEAR_DEPTH = 4u
-} NebulaClearChannels;
-
 /* What the calling thread has spent so far on a load's file and registration work (load_cost; --diagnostics
    scene-loads reads the difference over each measured phase). */
 typedef struct NebulaLoadCost {

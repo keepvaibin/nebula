@@ -111,13 +111,11 @@ struct SceneClearValues {
     std::array<float, 4> color{};
     float reversed_depth = 0.0f;
 };
-// A clear's values as given; on a frame without alpha (frame_format 0, 1 with alpha) alpha 255.
-[[nodiscard]] SceneClearValues make_scene_clear_values(
-    std::uint32_t rgba,
-    std::uint8_t frame_format) noexcept;
+// A clear's values: the rgba as given, the far depth.
+[[nodiscard]] SceneClearValues make_scene_clear_values(std::uint32_t rgba) noexcept;
 
 // The capture shader's constants (b0, seven 32-bit values): the rectangle's origin in frame pixels, frame pixels per
-// picture pixel, the picture's channels (NebulaTargetChannels; kCopyLayoutDisplay the frame shown), and the part of the
+// picture pixel, kCopyLayoutDisplay for the frame shown (else 0: every channel, frame_copy_layout), and the part of the
 // source that holds the picture, in its pixels from the top left (dynamic resolution draws the scene in a part of its
 // targets): no sample reaches past it. Two scalars, not a vector, so every shading language lays them out alike.
 struct SceneConversionShaderConstants {

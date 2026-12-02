@@ -96,6 +96,15 @@ struct FramePassGeometry {
 
 // A capture's channels: the game's NebulaTargetChannels (RGBA, ALPHA, RED, RGB), then the frame shown (opaque colour).
 inline constexpr std::uint8_t kCopyLayoutDisplay = 4u;
+// A copy of the frame holds every channel the frame has; the channels the game asked for are read through the picture's
+// view (target_channel_swizzle), as a target pass's are. What the copy itself writes: the frame shown, or every channel.
+[[nodiscard]] constexpr std::uint8_t frame_copy_layout(std::uint8_t channels) noexcept {
+    return channels == kCopyLayoutDisplay ? kCopyLayoutDisplay : 0u;
+}
+// The channels the copy's picture is read with.
+[[nodiscard]] constexpr std::uint8_t frame_copy_channels(std::uint8_t channels) noexcept {
+    return channels < kCopyLayoutDisplay ? channels : 0u;
+}
 
 struct ScaledSceneRect {
     std::int32_t left = 0;

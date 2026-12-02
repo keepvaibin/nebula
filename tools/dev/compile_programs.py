@@ -44,7 +44,7 @@ VERTEX_FORMS = ("base", "motion")
 # these are compiled; and its pixel programs are the bound-table form only (shader model 5.0 has no
 # unbounded arrays), stored at the variant + BOUND_OFFSET with 16 maps to a table (d3d11::kBoundTableSlots).
 DXBC_FORMS = ("base", "sample")
-DXBC_TABLE = ["NEBULA_BOUND_TABLES", "NEBULA_TABLE_SLOTS=16"]
+DXBC_TABLE = ["NEBULA_BOUND_TABLES", "NEBULA_TABLE_SLOTS=16", "NEBULA_VIEW_FORMS"]
 # A Vulkan device without descriptor indexing reads each pixel program's bound-table form (program.hlsli
 # NEBULA_BOUND_TABLES): stored at the variant + BOUND_OFFSET, STORED variants to a row (core/program_table.h).
 BOUND_OFFSET = 5

@@ -39,6 +39,11 @@ cbuffer Draw : register(b3) {
     // NEBULA_BOUND_TABLES: each map's frame bias kind, two bits a map from map 0; else the first entry of the target
     // slots in draw_tables (MAP_AT).
     uint draw_maps;
+#if NEBULA_VIEW_FORMS
+    // Direct3D 11, whose views cannot repeat a channel: each map's channel form, four bits a map from map 0 (x maps 0-7,
+    // y 8-15): 0 rgba, 1 aaaa, 2 rrrr, 3 rgb with alpha one, 4 rrrg (d3d11 TextureBackend::write_view).
+    uint2 draw_forms;
+#endif
 };
 
 StructuredBuffer<float4> rows : register(t16);
@@ -74,15 +79,25 @@ uint map_slot(uint x) { return x >= 0x80000000u ? draw_tables[draw_maps + (x & 0
 #define BIAS_KIND(n) (draw_tables[draw_table + (n)].y >> 30u)
 #endif
 #define BIAS(n) (BIAS_KIND(n) == 1u ? view_map_bias.x : BIAS_KIND(n) == 2u ? view_map_bias.y : 0.0)
-#define SAMPLE_MAP(n, uv) MAP_AT(n).SampleBias(SAMP(n), uv, BIAS(n))
+// FORM(n, c): what map n read as c gives through its view's channels (the view's own swizzle elsewhere).
+#if NEBULA_VIEW_FORMS
+float4 nebula_form(uint n, float4 c) {
+    const uint form = ((n < 8u ? draw_forms.x : draw_forms.y) >> (4u * (n & 7u))) & 15u;
+    return form == 1u ? c.aaaa : form == 2u ? c.rrrr : form == 3u ? float4(c.rgb, 1.0) : form == 4u ? c.rrrg : c;
+}
+#define FORM(n, c) nebula_form(n, c)
+#else
+#define FORM(n, c) (c)
+#endif
+#define SAMPLE_MAP(n, uv) FORM(n, MAP_AT(n).SampleBias(SAMP(n), uv, BIAS(n)))
 
 // TEX(n): a named map per number, whose methods are Texture2D's (a struct holding the number, not the texture: glslang
 // and shader model 5.0 take no texture in a struct, and glslang no method of a temporary).
 struct NebulaMap {
     uint n;
-    float4 Sample(SamplerState s, float2 uv) { return MAP_AT(n).SampleBias(s, uv, BIAS(n)); }
-    float4 SampleLevel(SamplerState s, float2 uv, float level) { return MAP_AT(n).SampleLevel(s, uv, level); }
-    float4 Load(int3 texel) { return MAP_AT(n).Load(texel); }
+    float4 Sample(SamplerState s, float2 uv) { return FORM(n, MAP_AT(n).SampleBias(s, uv, BIAS(n))); }
+    float4 SampleLevel(SamplerState s, float2 uv, float level) { return FORM(n, MAP_AT(n).SampleLevel(s, uv, level)); }
+    float4 Load(int3 texel) { return FORM(n, MAP_AT(n).Load(texel)); }
     void GetDimensions(out uint width, out uint height) { MAP_AT(n).GetDimensions(width, height); }
     void GetDimensions(out float width, out float height) { MAP_AT(n).GetDimensions(width, height); }
 };

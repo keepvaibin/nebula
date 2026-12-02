@@ -41,7 +41,7 @@ struct DrawOp {
         Pipeline,    // a[0] the pipeline
         View,        // a[0] the view rows
         Material,    // a[0] vertex rows, a[1] pixel rows
-        Root,        // w: a DrawRoot
+        Root,        // w: a DrawRoot; a[0] (Direct3D 11) its texture table's channel forms
         Arrays,      // a[0] textures, a[1] samplers, a[2] lists, a[3] heap
         Tables,      // a[0] textures, a[1] samplers (Vulkan without descriptor indexing)
         Rows,        // a[0] rows, a[1] instances

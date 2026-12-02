@@ -205,14 +205,12 @@ struct ListData {
     bool coverage_counted = false;  // --diagnostics present-stats: its items counted in RenderCore::coverage_
     std::vector<EyeMotion> eye_motions;        // an eye-space block's joints, in `joint_motion`'s place
 
-    // The walk's plans, made at the list's first walk: the runs of passes drawn, in the order drawn, and the passes
-    // dropped (render/core/frame_plan.h); clears of the scene's depth that nothing after them in the list reads or writes
-    // (render/core/walk_plan.h).
+    // The walk's plans, made at the list's first walk (render/core/frame_plan.h): the runs of passes drawn, in the order
+    // drawn, the passes dropped, and what the frame's depth and stencil are to each pass.
     bool targets_planned = false;
     std::vector<core::PlannedRun> plan_runs;
     std::uint32_t plan_dropped = 0u;
-    std::vector<std::uint32_t> late_depth_clears;
-    std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_scene_depth)
+    std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_depth_needs)
 
     // Read once from the list.
     bool scanned = false;

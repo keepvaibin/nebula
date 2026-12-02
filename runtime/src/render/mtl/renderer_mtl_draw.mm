@@ -756,7 +756,7 @@ bool RendererMtl::begin_cleared_motion_scene(std::uint32_t clear_rgba) {
     if (!motion_pass_only()) {
         clear_motion_targets(false);  // the reactive mask, while no pass is open
     }
-    const SceneClearValues clear = make_scene_clear_values(clear_rgba, 0u);
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     begin_scene_pass_with(1u, &clear, false, "begin_cleared_motion_scene");
     motion_cleared_ = true;
     return true;
@@ -861,7 +861,7 @@ bool RendererMtl::begin_output_scene(bool resolve_msaa_only) {
             ensure_output_set(upscaled_map, temporal_ && temporal_->writes_output()) && record_temporal_upscale(upscaled_map)) {
             swap_scene_sets();
             bind_scene();
-            clear_scene(0u, false, false, true);
+            clear_scene(0u, false, true);
             return true;
         }
         temporal_history_valid_ = false;
@@ -896,7 +896,7 @@ bool RendererMtl::enter_output_scene(const FrameMap& output) {
                                         static_cast<float>(part.width), static_cast<float>(part.height));
     swap_scene_sets();
     bind_scene();
-    const SceneClearValues clear = make_scene_clear_values(0u, 0u);
+    const SceneClearValues clear = make_scene_clear_values(0x000000FFu);
     begin_scene_pass(&clear, "enter_output_scene");
     utility_draw(pass_,
                  scene_pass_pipeline(display_filter ? mtl::UtilityShader::DisplayFilterPs : mtl::UtilityShader::SceneConversionPs,

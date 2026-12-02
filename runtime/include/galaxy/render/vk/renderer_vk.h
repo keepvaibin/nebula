@@ -97,13 +97,7 @@ struct RenderLayout {
     // The same passes over the wide scene's colour format (kSceneVariantHdr), by samples.
     std::array<VkRenderPass, 4> wide_passes{};
     std::array<VkRenderPass, 4> wide_passes_clear{};
-    // Full-screen colour replacements preserve depth but never load old colour.
-    std::array<std::array<VkRenderPass, 4>, 2> discard_color_passes{};
-    // A whole-target depth clear opening the pass: the colour loaded, the depth cleared, the stencil loaded ([0]: as the
-    // depth-clearing draw keeps it) or cleared ([1]: as vkCmdClearAttachments clears it).
-    std::array<std::array<std::array<VkRenderPass, 4>, 2>, 2> depth_clear_passes{};
-    // The same depth clears where the opening replaces the whole colour (discard_color_passes' colour, never loaded).
-    std::array<std::array<std::array<VkRenderPass, 4>, 2>, 2> discard_depth_clear_passes{};
+    // Each variant's passes with other loads and stores: RendererVk::scene_render_pass.
     // A texture target's pass (kSceneVariantTarget): RGBA8, one sample.
     VkRenderPass target_pass = VK_NULL_HANDLE;
     VkRenderPass target_pass_clear = VK_NULL_HANDLE;
@@ -280,9 +274,11 @@ public:
 
     void bind_scene();
     [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh);
-    void clear_scene(std::uint32_t clear_rgba, bool color_enable,
-                   bool alpha_enable, bool depth_enable, unsigned rect_x = 0, unsigned rect_y = 0, unsigned rect_w = 0,
-                   unsigned rect_h = 0, std::uint8_t pixel_format = 0);
+    // The open set's colour (every channel, the rgba as given) and/or its depth to far with the stencil, over the drawn
+    // part.
+    void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);
+    // The scene's stencil alone to 0 (NEBULA_CLEAR_STENCIL): as the pass opens where it is closed (P-239).
+    void clear_scene_stencil();
     // What the walker draws through. Aux targets beside the scene target: 0 none, 1 motion, 2 reactive, 3 reactive and the
     // effects layer, 4 the motion pass for a draw that writes no motion.
     [[nodiscard]] gpu::Encoder& encoder() noexcept { return encoder_; }
@@ -346,17 +342,12 @@ public:
     // would end at begin_motion_scene for a transfer clear of the motion targets and the motion pass load them all again.
     // False when the scene will not run temporal here (clear_scene clears).
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t clear_rgba);
-    // The walk's late depth clear (plan_late_depth_clears) is held back: the next scene pass that keeps the depth opens with
-    // it (its load a clear, which a tiled GPU makes in tile memory), or settle_scene_depth makes it before a read.
-    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t clear_rgba);
-    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return true; }
-    // plan_scene_depth's flags for the pass being walked: whether the frame's depth and stencil are needed after it, and
-    // whether they stop being needed later in the list. A scene pass open then is recorded in a secondary command buffer
-    // and begun as it ends, its depth stored only when still needed (the frame's last pass, after the HUD's late clear).
-    // A pass opened with its depth unstored ends where the depth is needed again (a whole clear made in place opens the
-    // next one).
+    // The depth needs (frame_plan.h plan_depth_needs) for the pass being walked: whether the frame's depth and stencil are
+    // needed after it, and whether they stop being needed later in the list. A scene pass opened where they are not
+    // needed neither loads nor stores them, and ends where they are needed again (the whole clear there opens the next
+    // one cleared). One opened where they die later is recorded in a secondary command buffer and begun as it ends, its
+    // depth and stencil stored only when still needed (P-006).
     void set_scene_depth_needed(bool needed, bool dies);
-    void settle_scene_depth();
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
@@ -508,25 +499,16 @@ private:
         std::uint32_t value_count = 0u;
         const char* caller = nullptr;
         GpuPass mark = GpuPass::Count;  // the pass its opening timestamp names
+        unsigned variant = 0u, ops = 0u;  // scene_render_pass's: its stores are chosen as it ends
     } held_pass_;
     void end_held_pass();
     bool scene_depth_needed_ = true;
     bool scene_depth_dies_ = false;
-    bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth unstored
-    // The open scene pass began with the held depth clear (or cleared the depth while one was held): left unstored, the
-    // clear is held again as it ends, so whatever opens next still finds the depth cleared.
-    bool pass_took_held_depth_ = false;
-    // A late depth clear held back (defer_scene_depth_clear) for the scene set's depth image it was asked of.
-    bool depth_clear_held_ = false;
-    std::uint32_t depth_clear_held_rgba_ = 0u;
-    unsigned depth_clear_held_kind_ = 1u;  // depth_clear_passes' index + 1: 1 the stencil kept, 2 the stencil cleared too
-    const void* depth_clear_held_image_ = nullptr;
-    // Each scene pass's twin that leaves the depth unstored (its stencil stored): compatible, the same loads.
-    std::unordered_map<VkRenderPass, VkRenderPass> depth_unstored_;
-    [[nodiscard]] VkRenderPass depth_unstored(VkRenderPass pass) const noexcept {
-        const auto found = depth_unstored_.find(pass);
-        return found != depth_unstored_.end() ? found->second : pass;
-    }
+    bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth and stencil unstored
+    // The open scene pass's framebuffer, variant and area (spoil_unstored_depth).
+    VkFramebuffer pass_framebuffer_ = VK_NULL_HANDLE;
+    unsigned pass_variant_ = 0u;
+    VkRect2D pass_area_{};
     unsigned record_base_ = 0u;
     std::vector<std::uint8_t> record_aux_;
     std::uint8_t record_variant_ = 0u;
@@ -654,9 +636,22 @@ private:
     void begin_scene_pass(const SceneClearValues* clear = nullptr, const char* caller = __builtin_FUNCTION());
     // The same with a temporal scene's second target (`aux`: 1 the motion target, 2 the reactive mask, 3 the reactive mask and the effects layer); a pass open with another one ends.
     // `secondary`: the pass runs secondary command buffers only (parallel recording): no viewport or scissor is set inline.
+    // `clears` (with `clear`): kDepthClear, kStencilClear: those alone begin cleared, the colour loads.
     void begin_scene_pass_with(unsigned aux, const SceneClearValues* clear = nullptr, bool discard_color = false,
                                const char* caller = __builtin_FUNCTION(),
-                               unsigned clear_depth = 0u, bool secondary = false);
+                               unsigned clears = 0u, bool secondary = false);
+    // A scene pass's loads and stores (scene_render_pass), beside its variant: the colour cleared or not loaded; the
+    // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored). None: all loaded and
+    // stored.
+    static constexpr unsigned kColorClear = 1u, kColorDiscard = 2u, kDepthClear = 4u, kStencilClear = 8u,
+                              kDepthDropped = 16u, kDepthUnstored = 32u;
+    // The scene pass of `variant` (scene_variant()) with `ops`, made at its first use and kept.
+    [[nodiscard]] VkRenderPass scene_render_pass(unsigned variant, unsigned ops);
+    std::unordered_map<unsigned, VkRenderPass> scene_render_passes_;
+    // NEBULA_TEST_STORE_CHECK: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
+    // ends, so a read of them the plan did not foresee changes the pictures.
+    bool store_check_ = false;
+    void spoil_unstored_depth(VkFramebuffer framebuffer, unsigned variant, const VkRect2D& area);
     // The draw targets a walker's aux names (set_draw_aux): aux 4 draws in the motion pass, aux 3 in the effects layer's only
     // while its window is open.
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
@@ -1045,7 +1040,7 @@ private:
     // The renderer's own draws into the scene target pass, per scene target sample count (log2), made at first use: masked clears,
     // and whole-colour and depth clears as draws (DeviceQuirks::clear_with_draw only; null otherwise), and the output scene's
     // first draw, the scene resampled as conversion_pipeline_ and display_filter_pipeline_ do (enter_output_scene).
-    enum class SceneUtility : unsigned { ClearRgb, ClearAlpha, ClearRgba, ClearDepth, Conversion, DisplayFilter, Count };
+    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Count };
     std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample

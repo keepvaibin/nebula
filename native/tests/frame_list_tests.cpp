@@ -189,7 +189,7 @@ int main() {
     // Frame 1: a clear, a draw pass of three items in two categories, a show; cameras, world lights, a cut.
     const u32 number = Frame::number();
     Frame::begin();
-    Frame::clear(0x204060FF, 7);
+    Frame::clear(0x204060FF, NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH);
     Frame::category(2);
     Frame::addItem().mesh = 11;
     Frame::addItem().mesh = 12;
@@ -210,7 +210,7 @@ int main() {
     expect(pFirst->pass_count == 3, "clear, draw, show");
     if (pFirst->pass_count == 3) {
         expect(pFirst->passes[0].kind == NEBULA_PASS_CLEAR && pFirst->passes[0].clear_rgba == 0x204060FF &&
-                   pFirst->passes[0].clear_channels == 7,
+                   pFirst->passes[0].clear_channels == 5,
                "the clear pass as asked");
         expect(pFirst->passes[1].kind == NEBULA_PASS_DRAW && pFirst->passes[1].first_item == 0 &&
                    pFirst->passes[1].item_count == 3,

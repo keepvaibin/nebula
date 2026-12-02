@@ -128,7 +128,7 @@ void write_frame_plan(const NebulaFrameList& list, const PlanLookup& lookup, con
                          list.game_frame, p, list.passes[p].kind);
         }
     }
-    core::write_plan_shape(list, lookup, now.plan_runs, now.plan_dropped, now.late_depth_clears, text);
+    core::write_plan_shape(list, lookup, now.plan_runs, now.plan_dropped, now.scene_depth, text);
     std::ofstream file(folder / ("frame-plans-" + std::to_string(::galaxy::current_process_id()) + ".txt"),
                        std::ios::binary | std::ios::app);
     file << text;
@@ -1873,7 +1873,7 @@ void RenderCore::walk_target_begin(const NebulaFramePass& pass) {
     if (count_draws_) [[unlikely]] {
         ++draw_counts_.target_passes;
     }
-    renderer_.clear_scene(pass.clear_rgba, true, true, true, 0u, 0u, kFrameUnits, kFrameUnits, 1u);
+    renderer_.clear_scene(pass.clear_rgba, true, true);
 }
 
 void RenderCore::walk_target_end(std::uint32_t channels) {
@@ -1913,16 +1913,12 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         now.targets_planned = true;
         const PlanLookup lookup{registries_};
         now.plan_dropped = core::plan_frame(list, now.plan_runs);
-        core::plan_late_depth_clears(list, lookup, now.late_depth_clears);
-        // The scene's end is taken to read the depth: whether it does follows settings that change within a list's walks.
-        core::plan_scene_depth(list, lookup, now.late_depth_clears, renderer_.defers_late_depth_clears(), true,
-                               now.scene_depth);
+        core::plan_depth_needs(list, now.plan_runs, now.scene_depth);
         if (::galaxy::diagnosing(::galaxy::kDiagnoseFramePlans) && list.game_frame % kFramePlanEvery == 0u) [[unlikely]] {
             write_frame_plan(list, lookup, now);
         }
     }
     // Until the list's first pass the depth may hold what the list before left for it.
-    scene_depth_planned_ = true;
     renderer_.set_scene_depth_needed(true, false);
     // The planner's runs (frame_plan.h). A run drawn away from its place touches no key of the frame: it is drawn with
     // its target opened and closed around it, under the sky of the scene it sat in.
@@ -1947,13 +1943,9 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             continue;
         }
         for (std::uint32_t p = run.first; p < run.end; ++p) {
-            // What the renderer may drop of the frame's depth (plan_scene_depth), while the plan holds.
+            // What the renderer may drop of the frame's depth and stencil (plan_depth_needs).
             const std::uint8_t depth = p < now.scene_depth.size() ? now.scene_depth[p] : core::kDepthNeeded;
-            renderer_.set_scene_depth_needed(!scene_depth_planned_ || (depth & core::kDepthNeeded) != 0u,
-                                             scene_depth_planned_ && (depth & core::kDepthDies) != 0u);
-            if ((depth & core::kDepthUsed) != 0u) {
-                renderer_.settle_scene_depth();  // a clear the renderer held back is made before the depth is read
-            }
+            renderer_.set_scene_depth_needed((depth & core::kDepthNeeded) != 0u, (depth & core::kDepthDies) != 0u);
             walk_pass(now, p, target_channels);
             if (list.passes[p].kind == NEBULA_PASS_SCENE_BEGIN) {
                 open_scene = p;
@@ -2035,7 +2027,7 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
                 // The scene's pass opens with this clear: in dynamic resolution's rectangle.
                 renderer_.begin_scene_rectangle();
             }
-            SceneClearValues clear = make_scene_clear_values(pass.clear_rgba, 0u);
+            SceneClearValues clear = make_scene_clear_values(pass.clear_rgba);
             if (starts_hdr) {
                 // The skipped SDR attachment would have rounded the clear before widening it to FP16.
                 // Preserve that RGB10A2 conversion for non-black clears as well.
@@ -2044,22 +2036,14 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
                     clear.color[c] = std::round(clear.color[c] * levels) / levels;
                 }
             }
-            bool depth = (pass.clear_channels & 4u) != 0u;
-            if (depth && !target_open_ &&
-                std::find(now.late_depth_clears.begin(), now.late_depth_clears.end(), p) != now.late_depth_clears.end()) {
-                if (renderer_.defer_scene_depth_clear(pass.clear_rgba)) {
-                    depth = false;
-                } else if (renderer_.defers_late_depth_clears()) {
-                    // The plan took this clear as held back: the rest of the list keeps the depth.
-                    scene_depth_planned_ = false;
-                    renderer_.set_scene_depth_needed(true, false);
-                }
+            const bool depth = (pass.clear_channels & NEBULA_CLEAR_DEPTH) != 0u;
+            if (!depth && (pass.clear_channels & NEBULA_CLEAR_STENCIL) != 0u && !target_open_) {
+                renderer_.clear_scene_stencil();  // the stencil alone (P-239)
             }
             if ((!starts_hdr || !renderer_.begin_wide_scene(true, &clear)) &&
                 (!starts_scene || starts_hdr || !renderer_.begin_cleared_motion_scene(pass.clear_rgba)) &&
-                (depth || (pass.clear_channels & 3u) != 0u)) {
-                renderer_.clear_scene(pass.clear_rgba, (pass.clear_channels & 1u) != 0u, (pass.clear_channels & 2u) != 0u,
-                                      depth, 0u, 0u, kFrameUnits, kFrameUnits, target_open_ ? 1u : 0u);
+                (depth || (pass.clear_channels & NEBULA_CLEAR_COLOR) != 0u)) {
+                renderer_.clear_scene(pass.clear_rgba, (pass.clear_channels & NEBULA_CLEAR_COLOR) != 0u, depth);
             }
             if (pass.layer == NEBULA_LAYER_TARGET) {
                 target_channels = pass.channels;

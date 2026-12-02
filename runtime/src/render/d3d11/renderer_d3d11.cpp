@@ -202,8 +202,6 @@ bool RendererD3D11::create_states() {
         std::size_t size;
     } pixel[] = {
         {Utility::Blit, g_utility_BlitPs, sizeof(g_utility_BlitPs)},
-        {Utility::Clear, g_utility_ClearPs, sizeof(g_utility_ClearPs)},
-        {Utility::ClearDepth, g_utility_ClearDepthPs, sizeof(g_utility_ClearDepthPs)},
         {Utility::DepthResolve, g_utility_DepthResolvePs, sizeof(g_utility_DepthResolvePs)},
         {Utility::Convert, g_utility_SceneConversionPs, sizeof(g_utility_SceneConversionPs)},
         {Utility::DisplayFilter, g_utility_DisplayFilterPs, sizeof(g_utility_DisplayFilterPs)},
@@ -246,10 +244,6 @@ bool RendererD3D11::create_states() {
     depth.DepthEnable = TRUE;
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     check(device->CreateDepthStencilState(&depth, &depth_uses_[static_cast<std::size_t>(DepthUse::Resolve)]), "depth state");
-    depth.StencilEnable = TRUE;
-    depth.FrontFace = depth.BackFace = {D3D11_STENCIL_OP_REPLACE, D3D11_STENCIL_OP_REPLACE, D3D11_STENCIL_OP_REPLACE,
-                                        D3D11_COMPARISON_ALWAYS};
-    check(device->CreateDepthStencilState(&depth, &depth_uses_[static_cast<std::size_t>(DepthUse::Clear)]), "depth state");
     return true;
 }
 
@@ -1171,12 +1165,14 @@ std::size_t RendererD3D11::write_roots(std::size_t from, bool carried) {
     }
     root_buffer_ = place.buffer;
     std::size_t put_count = 0u;
-    const auto put = [&](const void* words) {
+    // The root, then its texture table's channel forms (program.hlsli draw_forms).
+    const auto put = [&](const void* words, std::uint64_t forms) {
         std::memcpy(base + put_count * 256u, words, sizeof(gpu::DrawRoot));
+        std::memcpy(base + put_count * 256u + sizeof(gpu::DrawRoot), &forms, sizeof(forms));
         return place.first + static_cast<UINT>(put_count++) * 16u;
     };
     if (carried) {
-        root_carried_first_ = put(&root_carried_);
+        root_carried_first_ = put(&root_carried_, forms_carried_);
     }
     std::size_t i = from;
     for (; i < pass_ops_.size(); ++i) {
@@ -1186,8 +1182,9 @@ std::size_t RendererD3D11::write_roots(std::size_t from, bool carried) {
         if (put_count == roots) {
             break;
         }
-        root_first_[i] = put(pass_ops_[i].w);
+        root_first_[i] = put(pass_ops_[i].w, pass_ops_[i].a[0]);
         std::memcpy(&root_carried_, pass_ops_[i].w, sizeof(gpu::DrawRoot));
+        forms_carried_ = pass_ops_[i].a[0];
     }
     device.end_constants();
     return i;
@@ -1279,9 +1276,13 @@ ID3D11SamplerState* RendererD3D11::sampler_for(const SamplerKey& key, const Rend
 // A draw's table, as many maps as d3d11::kBoundTableSlots, the rest the null texture.
 void RendererD3D11::write_table(d3d11::BoundTable& table, const TextureHandle* handles, unsigned count, const TextureStore& cache) {
     const TextureBackend& backend = cache.backend();
+    table.forms = 0u;
     for (unsigned m = 0; m < d3d11::kBoundTableSlots; ++m) {
         const bool bound = m < count && handles[m].resource != nullptr;
         table.items[m] = bound ? backend.view_at(handles[m].srv_index) : backend.null_view();
+        if (bound) {
+            table.forms |= static_cast<std::uint64_t>(backend.form_at(handles[m].srv_index)) << (4u * m);
+        }
     }
     table.count = d3d11::kBoundTableSlots;
 }

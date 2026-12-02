@@ -137,27 +137,9 @@ namespace MR {
         Frame::clearFrame(0, NEBULA_CLEAR_DEPTH);
     }
 
-    // The stencil zero over the whole screen.
+    // The frame's stencil to zero: a clear (P-239), which the renderer makes as its pass opens where it can.
     void clearStencil() {
-        const f32 width = MR::getScreenWidth();
-        const f32 height = NebulaFrameClock::cScreenLines;
-        Mtx44 projection;
-        NebulaMtxOrtho(projection, 0.0f, ::getScreenHeightInline(), 0.0f, getScreenWidth(), -1.0f, 1.0f);
-        MR::useOrthographic(projection);
-        Mtx matrix;
-        NebulaMtxIdentity(matrix);
-        SiteMaterial material;
-        material.init(NEBULA_SHADER_FLAT_COLOR, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false,
-                           NEBULA_CULL_NONE);
-        material.mState.color_write = 0;
-        material.mState.alpha_write = 0;
-        material.setColor(0, 0, 0, 0, 0);
-        material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
-        TypedDraw site = TypedDraw::eyeSpace(material, matrix);
-        // The kept square over the screen (R4.3, R4.6): flat_color's own vertex stage.
-        Mtx place;
-        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
-        ScreenQuads::drawP(site, place);
+        Frame::clearFrame(0, NEBULA_CLEAR_STENCIL);
     }
 
     SiteMaterial fillScreenSetup(const NebulaColor8& rColor, bool opaque) {

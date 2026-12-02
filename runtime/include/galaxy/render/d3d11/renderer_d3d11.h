@@ -184,8 +184,10 @@ public:
 
     void bind_scene();
     [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh);
-    void clear_scene(std::uint32_t clear_rgba, bool color_enable, bool alpha_enable, bool depth_enable, unsigned rect_x = 0,
-                     unsigned rect_y = 0, unsigned rect_w = 0, unsigned rect_h = 0, std::uint8_t pixel_format = 0);
+    // The open set's colour (every channel, the rgba as given) and/or its depth to far with the stencil to 0.
+    void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);
+    // The scene's stencil alone to 0 (NEBULA_CLEAR_STENCIL).
+    void clear_scene_stencil();
     // What the walker draws through. Aux targets beside the scene target: none on Direct3D 11 (no temporal upscaler).
     [[nodiscard]] gpu::Encoder& encoder() noexcept { return encoder_; }
     // Opens the scene pass when no pass is open (aux is always 0 here).
@@ -237,11 +239,9 @@ public:
     }
     [[nodiscard]] bool begin_motion_scene() { return false; }
     [[nodiscard]] bool begin_cleared_motion_scene(std::uint32_t) { return false; }
-    [[nodiscard]] bool defer_scene_depth_clear(std::uint32_t) { return false; }
-    // plan_scene_depth's flags: an immediate-mode GPU writes no tile out as a pass ends, so nothing is dropped here.
-    [[nodiscard]] bool defers_late_depth_clears() const noexcept { return false; }
+    // The depth needs (frame_plan.h plan_depth_needs): an immediate-mode GPU writes no tile out as a pass ends, so
+    // nothing is dropped here.
     void set_scene_depth_needed(bool, bool) noexcept {}
-    void settle_scene_depth() noexcept {}
     void reset_temporal_history() noexcept {}
     void set_present_game_frame(bool game_frame) noexcept { present_game_frame_ = game_frame; }
     // A present rate above 60: pictures between game steps.
@@ -403,15 +403,12 @@ private:
         std::uint32_t view = ~0u;
         gpu::TextureRef viewed;
         std::uint32_t width = 0, height = 0;  // frame units, the size draws sample it at
-        std::uint8_t channels = 0;
-        // The picture with its channels as the other renderers' views give them (a copy: Direct3D 11 views cannot
-        // repeat a channel); null when the texture's own channels are the picture's.
-        gpu::TextureRef sampled;
+        std::uint8_t channels = 0;  // its view's channel form (TextureBackend::write_view)
     };
     // The renderer's own full-screen draws (utility_shader_table.inc compiled for shader model 5.0, and the depth clear).
-    enum class Utility : std::uint8_t { Blit, Clear, ClearDepth, DepthResolve, Convert, DisplayFilter, DepthCopy, Count };
+    enum class Utility : std::uint8_t { Blit, DepthResolve, Convert, DisplayFilter, DepthCopy, Count };
     // How one of them treats depth and stencil.
-    enum class DepthUse : std::uint8_t { None, Clear, Resolve, Count };
+    enum class DepthUse : std::uint8_t { None, Resolve, Count };
     class GpuPassScope {
     public:
         GpuPassScope(RendererD3D11& renderer, GpuPass pass) : renderer_(renderer), outer_(renderer.current_pass_) {
@@ -531,6 +528,7 @@ private:
     d3d11::ComPtr<ID3D11Buffer> root_buffer_;  // the ring the last run went to
     std::vector<UINT> root_first_;             // per pass op: where its Root was written (in 16-byte constants)
     gpu::DrawRoot root_carried_{};             // the last root written: the next pass starts with it bound
+    std::uint64_t forms_carried_ = 0u;         // and its table's channel forms
     UINT root_carried_first_ = 0u;             // where this pass's copy of it lies
     std::array<d3d11::ComPtr<ID3D11PixelShader>, static_cast<std::size_t>(Utility::Count)> utility_ps_{};
     d3d11::ComPtr<ID3D11VertexShader> full_screen_vs_;

@@ -93,7 +93,7 @@ void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t 
             // pass takes its target's format from the texture). The game draws the bloom's objects on black into the new
             // target, over the same depth.
             bloom_.keep_picture(swap_scene_color(bloom_.take_kept_image()));
-            clear_scene(0u, true, true, false);
+            clear_scene(0x000000FFu, true, false);
             return;
         }
         static_cast<void>(bloom_.keep(commands_, in));
@@ -257,7 +257,7 @@ void RendererMtl::record_wide_end() {
         // All 3D samples remain available to the tone mapper; its averaged result goes straight to the single-sample
         // picture used by post-AA and 2D, not back into a multisampled target.
         swap_scene_sets();
-        clear_scene(0u, false, false, true);
+        clear_scene(0u, false, true);
     }
     begin_scene_pass_with(0u, nullptr, true);
     scene_camera_.draw(pass_, draw_layout_.scene_color, scene_.samples, resolve_output || per_sample ? *wide_ms : *wide,

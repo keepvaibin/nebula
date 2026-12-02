@@ -295,72 +295,33 @@ void RendererD3D11::bind_scene() {
     }
 }
 
-// As renderer_d3d12.cpp clear_scene: every channel of the whole target by the clear calls, a rectangle of every channel
-// by ClearView, some channels by the clear's draw with a write mask; the whole depth by ClearDepthStencilView (stencil
-// 0), a rectangle of it by the depth clear's draw (stencil 0 too). Into the multisampled targets with MSAA.
-void RendererD3D11::clear_scene(std::uint32_t clear_rgba, bool color_enable, bool alpha_enable, bool depth_enable,
-                                unsigned rect_x, unsigned rect_y, unsigned rect_w, unsigned rect_h, std::uint8_t pixel_format) {
+// As renderer_d3d12.cpp clear_scene: the whole set by the clear calls (nothing past the drawn part is read). Into the
+// multisampled targets with MSAA.
+void RendererD3D11::clear_scene(std::uint32_t clear_rgba, bool color, bool depth) {
     if (!scene_.color) {
         return;
     }
-    // The drawn part: a clear of all of it may clear the whole target (nothing past the part is read).
-    const FrameMap part = scene_part();
-    const auto scene_w = static_cast<std::int32_t>(part.width);
-    const auto scene_h = static_cast<std::int32_t>(part.height);
-    gpu::Rect rect = gpu::rect(0, 0, scene_w, scene_h);
-    if (rect_w != 0u && rect_h != 0u) {
-        const ScaledSceneRect scaled = rect_pixels(
-            static_cast<std::int32_t>(rect_x), static_cast<std::int32_t>(rect_y), static_cast<std::int32_t>(rect_x + rect_w),
-            static_cast<std::int32_t>(rect_y + rect_h), scene_map_);
-        if (scaled.right <= scaled.left || scaled.bottom <= scaled.top) {
-            return;
-        }
-        rect = gpu::rect(scaled.left, scaled.top, scaled.right, scaled.bottom);
-    }
-    const bool whole = rect.left == 0 && rect.top == 0 && rect.right == scene_w && rect.bottom == scene_h;
-    const SceneClearValues clear = make_scene_clear_values(clear_rgba, pixel_format);
-    const bool has_alpha = pixel_format == 1u;
-    const bool every_channel = color_enable && (alpha_enable || !has_alpha);
+    const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     // The draws before the clear run first.
     flush_draws();
     ID3D11DeviceContext1* const ctx = context();
-    ID3D11RenderTargetView* const rtv = scene_.rtv();
-    ID3D11DepthStencilView* const dsv = scene_.dsv();
-    const D3D11_RECT box{rect.left, rect.top, rect.right, rect.bottom};
-    bool drew = false;
-    if (color_enable || alpha_enable) {
+    if (color) {
         scene_.color_dirty |= scene_.samples > 1u;
-        if (every_channel && whole) {
-            ctx->ClearRenderTargetView(rtv, clear.color.data());
-        } else if (every_channel) {
-            ctx->ClearView(rtv, clear.color.data(), &box, 1u);
-        } else {
-            const std::uint8_t mask = color_enable ? D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
-                                                         D3D11_COLOR_WRITE_ENABLE_BLUE
-                                                   : D3D11_COLOR_WRITE_ENABLE_ALPHA;
-            ctx->OMSetRenderTargets(1u, &rtv, nullptr);
-            utility_draw(Utility::Clear, nullptr, clear.color.data(), sizeof(float) * 4u, whole_viewport(scene_w, scene_h), rect, mask);
-            drew = true;
-        }
+        ctx->ClearRenderTargetView(scene_.rtv(), clear.color.data());
     }
-    if (depth_enable) {
+    if (depth) {
         scene_.depth_dirty |= scene_.samples > 1u;
-        if (whole) {
-            ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, clear.reversed_depth, 0u);
-        } else {
-            const float value[4] = {clear.reversed_depth, 0.0f, 0.0f, 0.0f};
-            ctx->OMSetRenderTargets(0u, nullptr, dsv);
-            utility_draw(Utility::ClearDepth, nullptr, value, sizeof(value), whole_viewport(scene_w, scene_h), rect, 0u, DepthUse::Clear);
-            drew = true;
-        }
+        ctx->ClearDepthStencilView(scene_.dsv(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, clear.reversed_depth, 0u);
     }
-    if (drew) {
-        if (scene_pass_open_) {
-            bind_pass_targets();
-        } else {
-            ctx->OMSetRenderTargets(0u, nullptr, nullptr);
-        }
+}
+
+void RendererD3D11::clear_scene_stencil() {
+    if (!scene_.color) {
+        return;
     }
+    flush_draws();
+    scene_.depth_dirty |= scene_.samples > 1u;
+    context()->ClearDepthStencilView(scene_.dsv(), D3D11_CLEAR_STENCIL, 0.0f, 0u);
 }
 
 void RendererD3D11::set_draw_aux(unsigned) {
@@ -436,7 +397,7 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
                            sampling.step_x, sampling.step_y);
     swap_scene_sets();
     bind_scene();
-    clear_scene(0u, false, false, true);
+    clear_scene(0u, false, true);
     return true;
 }
 
@@ -542,61 +503,30 @@ bool RendererD3D11::target_picture(std::uint64_t key, TextureHandle& out) const 
 
 void RendererD3D11::drop_picture(Picture& picture, TextureStore& textures) {
     textures.retire_view(picture.view, std::move(picture.viewed));
-    retire(std::move(picture.sampled));
     picture.view = ~0u;
 }
 
-// A picture's view slot names the texture, or with channels the other renderers' views repeat (ALPHA, RED, RGB) a copy
-// of it with those channels (target_channel_swizzle): Direct3D 11 views cannot repeat a channel. The copy is the
-// conversion shader's at one pixel a pixel, which writes exactly the channels a swizzled view reads.
+// A picture's view slot names the texture, read in its channels' form (target_channel_swizzle's, which the programs
+// apply: Direct3D 11 views cannot repeat a channel).
 bool RendererD3D11::publish_picture(std::uint64_t key, std::uint32_t width, std::uint32_t height, gpu::TextureRef texture,
                                     std::uint8_t channels, TextureStore& textures) {
     if (!texture) {
         return false;
     }
     Picture& picture = pictures_[key];
-    const bool same = picture.view != ~0u && picture.viewed == texture && picture.channels == channels && picture.width == width &&
-                      picture.height == height;
-    if (same && !picture.sampled) {
+    if (picture.view != ~0u && picture.viewed == texture && picture.channels == channels && picture.width == width &&
+        picture.height == height) {
         return false;
     }
-    if (!same) {
-        if (picture.view != ~0u) {
-            drop_picture(picture, textures);
-        }
-        picture.view = textures.allocate_view();
-        picture.viewed = std::move(texture);
-        picture.width = width;
-        picture.height = height;
-        picture.channels = channels;
+    if (picture.view != ~0u) {
+        drop_picture(picture, textures);
     }
-    const std::array<std::uint8_t, 4> swizzle = target_channel_swizzle(channels);
-    if (swizzle != std::array<std::uint8_t, 4>{0, 1, 2, 3}) {
-        // Made again each time: the texture's contents are this pass's.
-        const d3d11::Texture& whole = *picture.viewed;
-        if (!picture.sampled) {
-            picture.sampled =
-                d3d11::Context::get().create_texture(whole.width, whole.height, 1u, whole.format, kTargetBinds, "picture channels");
-            if (!picture.sampled) {
-                // Not published this time (P-062): the next publish tries again; a removed device is a device loss.
-                if (gpu::device_removed(d3d11::Context::get().device())) {
-                    allocation_failed("a picture's channel copy");
-                }
-                drop_picture(picture, textures);
-                pictures_.erase(key);
-                static std::atomic<unsigned> reported{0u};
-                if (reported.fetch_add(1u, std::memory_order_relaxed) < 8u) {
-                    std::cerr << "[picture] a channel copy " << width << 'x' << height << " could not be made; not published\n";
-                }
-                return false;
-            }
-        }
-        conversion_draw(whole.view.Get(), *picture.sampled, whole.width, whole.height, channels, 0.0f, 0.0f, 1.0f, 1.0f);
-    }
-    if (same) {
-        return false;
-    }
-    textures.backend().write_view(picture.view, picture.sampled ? picture.sampled.get() : picture.viewed.get(), 1u);
+    picture.view = textures.allocate_view();
+    picture.viewed = std::move(texture);
+    picture.width = width;
+    picture.height = height;
+    picture.channels = channels;
+    textures.backend().write_view(picture.view, picture.viewed.get(), 1u, channels);
     return true;
 }
 
@@ -854,8 +784,9 @@ bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore
     if (w == 0u || h == 0u || !scene_.color) {
         return false;
     }
-    // Keyed by the texture and its channels.
-    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(params.channels) << 48u);
+    // Keyed by the texture, the frame shown apart.
+    const std::uint8_t layout = frame_copy_layout(params.channels);
+    const std::uint64_t dest_key = static_cast<std::uint64_t>(params.key) | (static_cast<std::uint64_t>(layout) << 48u);
     FramePassTarget& dest = frame_pass_targets_[dest_key];
     if (!dest.texture || dest.width != w || dest.height != h) {
         retire(std::move(dest.texture));
@@ -872,8 +803,8 @@ bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore
         dest.height = h;
     }
     const FramePassGeometry sampling = frame_pass_geometry(w, h, scene_map_);
-    record_conversion_blit(*dest.texture, w, h, params.channels, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
-    return publish_picture(params.key, w, h, dest.texture, 0u, textures);
+    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    return publish_picture(params.key, w, h, dest.texture, frame_copy_channels(params.channels), textures);
 }
 
 bool RendererD3D11::draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures) {
@@ -917,9 +848,19 @@ void RendererD3D11::record_scene_aa() {
     resolve_scene_color();
     // The picture the display copy takes, against its size on screen, decides AUTO.
     const FrameMap shown = output_frame_for_window();
+    // A scene target whose image may change hands trades it to the passes instead of copying it (P-063).
+    d3d11::PostProcessor::SceneTrade trade;
+    if (can_take_scene()) {
+        trade = [this](gpu::TextureRef spare) {
+            d3d11::PostProcessor::Traded traded;
+            traded.image = swap_scene_color(std::move(spare));
+            traded.target = scene_.rtv();
+            return traded;
+        };
+    }
     const d3d11::Texture& color = *scene_.color;
     (void)post_.record_scene_aa(context(), color, scene_.rtv(), color.width, color.height, scene_map_.width, scene_map_.height,
-                                std::max(shown.width, 1u), std::max(shown.height, 1u));
+                                std::max(shown.width, 1u), std::max(shown.height, 1u), trade);
     scene_.color_dirty |= scene_.samples > 1u;
     reset_draw_bindings();
 }
@@ -985,7 +926,7 @@ void RendererD3D11::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
             // objects on black into the new target, over the same depth.
             gpu::TextureRef picture = swap_scene_color(bloom_.take_kept_image(ctx, in));
             bloom_.keep_picture(std::move(picture), in);
-            clear_scene(0u, true, true, false);
+            clear_scene(0x000000FFu, true, false);
             return;
         }
         (void)bloom_.keep(ctx, in);
@@ -1112,7 +1053,7 @@ void RendererD3D11::end_wide_scene() {
     if (resolve_output) {
         // All 3D samples reach the tone map, whose averaged result goes straight to the single-sample output scene target.
         swap_scene_sets();
-        const SceneClearValues far_values = make_scene_clear_values(0u, 0u);
+        const SceneClearValues far_values = make_scene_clear_values(0x000000FFu);
         context()->ClearDepthStencilView(scene_.dsv(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, far_values.reversed_depth, 0u);
     }
     const std::int64_t now = galaxy::qpc_now();

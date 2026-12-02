@@ -222,14 +222,17 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         (normal && (!kept || !keep_.texture)) || (given && !source_.texture)) {
         return false;
     }
+    // The simple bloom's source over MSAA: the resolved frame where it lies, since the composite writes the
+    // multisampled target (P-025).
+    const bool in_place = !normal && !given && in.samples > 1u;
     if (bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
         // The scene alone (kind 0), no level made: the kept scene, the given source, or (multisampled, where the
-        // composite writes every sample from the resolved frame) a copy of the frame. A single-sample simple bloom
+        // composite writes every sample from the resolved frame) the frame where it lies. A single-sample simple bloom
         // leaves the frame as it is.
-        if (!normal && !given && (in.samples <= 1u || !copy_frame(context, in, source_, "bloom source"))) {
+        if (!normal && !given && !in_place) {
             return false;
         }
-        const Texture& scene = normal ? *keep_.texture : *source_.texture;
+        const Texture& scene = normal ? *keep_.texture : in_place ? *in.scene_target : *source_.texture;
         draw_composite(context, in, scene, scene, scene, Constants{});
         return true;
     }
@@ -252,7 +255,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
             made = ensure_target(blur2_h_[i], kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 blur");
         }
     }
-    if (!made || (!normal && !given && !copy_frame(context, in, source_, "bloom source"))) {
+    if (!made || (!normal && !given && !in_place && !copy_frame(context, in, source_, "bloom source"))) {
         if (given) {
             // The scene target is the source's last texture: the frame comes back from its picture (kind 0).
             draw_composite(context, in, *source_.texture, *source_.texture, *source_.texture, Constants{});
@@ -281,7 +284,8 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         c.size[2] = s.f;
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
-        dispatch(context, down_.Get(), c, {normal ? in.scene_target : source_.texture.get(), nullptr, nullptr},
+        dispatch(context, down_.Get(), c,
+                 {normal || in_place ? in.scene_target : source_.texture.get(), nullptr, nullptr},
                  {work, nullptr, nullptr}, s.w1, s.h1);
     }
     // The game's 4 x 4 pixel footprint (across, then down with the selection).
@@ -361,7 +365,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(context, in, normal ? *keep_.texture : *source_.texture, *level1,
+    draw_composite(context, in, normal ? *keep_.texture : in_place ? *in.scene_target : *source_.texture, *level1,
                    normal ? *level2_.texture : *level1, c);
     return true;
 }

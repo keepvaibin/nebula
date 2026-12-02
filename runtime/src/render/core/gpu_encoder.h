@@ -262,9 +262,11 @@ public:
             emit_root(root);
         }
     }
-    // A draw's own tables: d3d11::BoundTable behind the tables' ptr.
+    // A draw's own tables: d3d11::BoundTable behind the tables' ptr. The root is written again with other textures: it
+    // carries their channel forms.
     void set_tables(Table textures, Table samplers) noexcept {
         if (textures.ptr != textures_ || samplers.ptr != samplers_) {
+            root_valid_ = root_valid_ && textures.ptr == textures_;
             textures_ = textures.ptr;
             samplers_ = samplers.ptr;
             emit_tables(textures, samplers);

@@ -7,7 +7,7 @@
 #include <nebula_math.h>
 
 namespace {
-    // The frame cleared to black and the far depth, with the view and pixel state its first draws start from.
+    // The frame cleared to opaque black and the far depth, with the view and pixel state its first draws start from.
     void clearFrame() {
         const f32 frameWidth = MR::getScreenWidth();
         const f32 frameHeight = NebulaFrameClock::cScreenLines;
@@ -16,8 +16,7 @@ namespace {
         Frame::View view = Frame::View::whole();
         view.orthographic(proj);
         Frame::useView(view);
-        Frame::clearFrame(0,
-                                    NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH);
+        Frame::clearFrame(0x000000FFu, NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH);
     }
 }  // namespace
 

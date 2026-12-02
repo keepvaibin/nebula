@@ -426,11 +426,13 @@ namespace {
                 break;
             }
             case NEBULA_PASS_CLEAR:
-                if ((rPass.clear_channels & 3u) != 0) {
+                if ((rPass.clear_channels & NEBULA_CLEAR_COLOR) != 0) {
                     write(colour);
                 }
-                if ((rPass.clear_channels & 4u) != 0 && frame) {
+                if ((rPass.clear_channels & NEBULA_CLEAR_DEPTH) != 0 && frame) {
                     write(NEBULA_KEY_FRAME_DEPTH);
+                }
+                if ((rPass.clear_channels & (NEBULA_CLEAR_DEPTH | NEBULA_CLEAR_STENCIL)) != 0 && frame) {
                     write(NEBULA_KEY_FRAME_STENCIL);
                 }
                 break;

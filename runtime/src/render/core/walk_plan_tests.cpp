@@ -101,12 +101,6 @@ struct List {
     }
 };
 
-std::vector<std::uint32_t> late_clears_of(List& l) {
-    std::vector<std::uint32_t> out{9u};
-    plan_late_depth_clears(l.done(), Lookup{}, out);
-    return out;
-}
-
 // The list's keys as its passes' kinds, states and tables give them (derive_pass_keys): what a list the game made states.
 std::vector<std::uint32_t> keyed_keys;
 
@@ -267,16 +261,17 @@ void test_frame_plan() {
         check(plan.firsts() == Firsts{1u, 2u} && plan.dropped == 1u, "a target run drawn over whole before a read is dropped");
     }
     {
-        // A draw's colour is part of what is there: a later partial write keeps the draw.
+        // A draw's colour is part of what is there: a later write of another key keeps the draw.
         List l;
         l.draw({{0u, 0u}});
-        l.clear(1u);  // the colour, not the alpha
+        l.clear(4u);  // the depth, not the colour
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);  // reads the clear
         l.pass(NEBULA_PASS_SHOW);
         const Planned plan = plan_of(l);
-        check(plan.dropped == 0u, "a clear keeping the alpha leaves the draws before it");
+        check(plan.dropped == 0u, "a depth clear leaves the colour draws before it");
         List w;
         w.draw({{2u, 0u}});
-        w.clear(3u);  // colour and alpha
+        w.clear(1u);  // the colour
         w.pass(NEBULA_PASS_SHOW);
         const Planned whole = plan_of(w);
         check(whole.dropped == 0u, "the draw's depth write is the list's last: kept");
@@ -323,10 +318,11 @@ void test_random_plans() {
                 break;
             case 5:
                 if (open != 0u && next() % 2u != 0u) {
-                    l.clear(1u + next() % 3u, NEBULA_LAYER_TARGET).target = open;
+                    l.clear(1u, NEBULA_LAYER_TARGET).target = open;  // a target's clear is its colour
                 } else {
                     open = 0u;
-                    l.clear(1u + next() % 7u);
+                    const std::uint32_t kinds[4] = {1u, 4u, 5u, 8u};  // colour, depth, both, stencil
+                    l.clear(kinds[next() % 4u]);
                 }
                 break;
             case 6:
@@ -423,7 +419,7 @@ void test_random_plans() {
             moved += run.moved ? 1u : 0u;
         }
         for (const auto& kv : final_list) {
-            ok = ok && version(kv.first) == kv.second;
+            ok = ok && (version(kv.first) == kv.second || !carried(list, kv.first));
         }
         if (!ok) {
             ++failed;
@@ -434,18 +430,23 @@ void test_random_plans() {
     std::printf("frame plan tests: 4000 random lists, %u runs moved, %u passes dropped, %u failed\n", moved, dropped, failed);
 }
 
-std::vector<std::uint8_t> depth_of(List& l, bool deferred, bool scene_end_reads = true) {
-    std::vector<std::uint32_t> clears;
-    plan_late_depth_clears(l.done(), Lookup{}, clears);
-    std::vector<std::uint8_t> out{7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u, 7u};  // a plan replaces what was there
-    plan_scene_depth(l.done(), Lookup{}, clears, deferred, scene_end_reads, out);
+// The plan of a list keyed as the game keys it, and its depth needs; `dropped` the passes the plan drops.
+std::vector<std::uint8_t> depth_of(List& l, std::uint32_t* dropped = nullptr) {
+    const NebulaFrameList& list = keyed(l);
+    std::vector<PlannedRun> runs;
+    const std::uint32_t d = plan_frame(list, runs);
+    if (dropped != nullptr) {
+        *dropped = d;
+    }
+    std::vector<std::uint8_t> out{7u, 7u, 7u};  // a plan replaces what was there
+    plan_depth_needs(list, runs, out);
     return out;
 }
 
-void test_scene_depth() {
+void test_depth_needs() {
     {
         // A frame as the game makes it (HoneyBeeKingdomGalaxy): the scene, a copy for the refraction and its draws, the
-        // scene's end, the HUD's late clear and its 2D draws.
+        // scene's end, the HUD's depth clear and its 2D draws.
         List l;
         l.clear(5u);                          // 0
         l.pass(NEBULA_PASS_SCENE_BEGIN);      // 1
@@ -453,104 +454,96 @@ void test_scene_depth() {
         l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetA;  // 3
         l.draw({{1u, 1u}}, NEBULA_LAYER_SCENE);  // 4
         l.pass(NEBULA_PASS_SCENE_END);        // 5
-        l.clear(4u);                          // 6: late
+        l.clear(4u);                          // 6: nothing reads it
         l.draw({{0u, 0u}});                   // 7
         l.pass(NEBULA_PASS_SHOW);             // 8
-        const auto held = depth_of(l, true);
-        check(held.size() == 9u, "one entry a pass");
-        const auto needed = [&](std::uint32_t p) { return (held[p] & kDepthNeeded) != 0u; };
-        const auto dies = [&](std::uint32_t p) { return (held[p] & kDepthDies) != 0u; };
+        std::uint32_t dropped = 0u;
+        const auto d = depth_of(l, &dropped);
+        check(d.size() == 9u, "one entry a pass");
+        check(dropped == 1u && d[6] == 0u, "the HUD's depth clear nothing reads is dropped, and has no needs");
+        const auto needed = [&](std::uint32_t p) { return (d[p] & kDepthNeeded) != 0u; };
+        const auto dies = [&](std::uint32_t p) { return (d[p] & kDepthDies) != 0u; };
         check(needed(0) && needed(2) && needed(3) && needed(4) && needed(5), "the depth is needed through the scene's end");
-        check(!needed(6) && !needed(7) && !needed(8), "after a held late clear nothing needs it, the next list neither");
+        check(!needed(7) && !needed(8), "after the scene's end nothing needs it, the next list neither (it clears first)");
         check(dies(0) && dies(4), "and it dies later in the list");
-        check((held[2] & kDepthUsed) != 0u && (held[3] & kDepthUsed) == 0u && (held[7] & kDepthUsed) == 0u,
-              "draws testing it use it; a colour copy and 2D draws do not");
-        const auto in_place = depth_of(l, false);
-        bool all = true;
-        for (const std::uint8_t bits : in_place) {
-            all = all && (bits & kDepthNeeded) != 0u && (bits & kDepthDies) == 0u;
-        }
-        check(all, "a late clear made where it stands leaves the depth for the next list: needed throughout");
-        const auto no_end_read = depth_of(l, true, false);
-        check((no_end_read[5] & kDepthUsed) == 0u && (no_end_read[5] & kDepthNeeded) == 0u,
-              "a scene end that reads no depth does not need it");
-        check((no_end_read[4] & kDepthNeeded) != 0u, "the last draw testing it needs it");
+        check((d[2] & kDepthUsed) != 0u && (d[3] & kDepthUsed) == 0u && (d[7] & kDepthUsed) == 0u &&
+              (d[5] & kDepthUsed) != 0u && (d[0] & kDepthUsed) == 0u,
+              "draws testing it and the scene's end use it; a colour copy, 2D draws and a whole clear do not");
     }
     {
-        // A whole clear ends what came before it; draws after it need its depth again.
+        // A list whose first touch of the depth is a draw: it reads what the list before left, so each list leaves it.
         List l;
         l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);  // 0
         l.draw({{0u, 0u}});                      // 1: 2D
-        l.clear(5u);                             // 2
+        l.clear(4u);                             // 2: the depth alone, the colour drawn before it kept
         l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 3
-        const auto d = depth_of(l, true);
+        l.clear(4u);                             // 4: the last version, carried
+        std::uint32_t dropped = 0u;
+        const auto d = depth_of(l, &dropped);
+        check(dropped == 0u, "a carried depth's last clear stays");
         check((d[0] & kDepthNeeded) != 0u, "a depth write is needed by itself");
         check((d[1] & kDepthNeeded) == 0u && (d[1] & kDepthDies) != 0u, "between the last use and a whole clear it is dead");
-        check((d[2] & kDepthNeeded) != 0u && (d[3] & kDepthNeeded) != 0u, "a clear made in place and its readers need it");
-        check((d[3] & kDepthDies) == 0u, "no late clear: the next list may read it");
+        check((d[2] & kDepthNeeded) != 0u && (d[3] & kDepthNeeded) != 0u && (d[4] & kDepthNeeded) != 0u,
+              "a clear and its readers need it");
+        check((d[4] & kDepthDies) == 0u, "carried: the next list may read it");
     }
     {
-        // A target pass reading the frame's depth, the bloom, a post program, a native call: each uses it.
+        // A target pass reading the frame's depth, a post program, a native call, the opaque end: each uses it; the bloom
+        // does not.
         List l;
-        l.target(kTargetA, {{0u, 0u}}).over_frame_depth = kTargetB;
-        l.pass(NEBULA_PASS_BLOOM_NORMAL);
-        l.pass(NEBULA_PASS_POST);
-        l.pass(NEBULA_PASS_NATIVE);
-        l.pass(NEBULA_PASS_OPAQUE_END);
-        const auto d = depth_of(l, true);
-        bool used = true;
-        for (const std::uint8_t bits : d) {
-            used = used && (bits & kDepthUsed) != 0u;
-        }
-        check(used, "over-frame depth, bloom, post, native and the opaque end read the depth");
-    }
-}
-
-void test_late_depth_clears() {
-    {
-        // The HUD's clear before 2D draws that leave depth alone.
-        List l;
-        l.clear(4u | 1u);
-        l.draw({{0u, 0u}, {0u, 4u}});
-        l.pass(NEBULA_PASS_SHOW);
-        const auto plan = late_clears_of(l);
-        check(plan.size() == 1u && plan[0] == 0u, "a depth clear nothing after reads is late");
+        l.target(kTargetA, {{0u, 0u}}).over_frame_depth = kTargetB;  // 0
+        l.pass(NEBULA_PASS_POST);                                     // 1
+        l.pass(NEBULA_PASS_NATIVE);                                   // 2
+        l.pass(NEBULA_PASS_OPAQUE_END);                               // 3
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);                             // 4
+        const auto d = depth_of(l);
+        check((d[0] & d[1] & d[2] & d[3] & kDepthUsed) != 0u, "over-frame depth, post, native and the opaque end read it");
+        check((d[4] & kDepthUsed) == 0u, "the bloom does not");
     }
     {
+        // The stencil's clear (P-239): a use of the store (the depth stays); a depth test after it keeps the clear.
         List l;
-        l.clear(4u);
-        l.draw({{1u, 0u}});  // a depth test
-        check(late_clears_of(l).empty(), "a later depth test reads it");
+        l.clear(5u);                             // 0
+        l.draw({{3u, 0u}}, NEBULA_LAYER_SCENE);  // 1: stencil
+        l.clear(8u);                             // 2
+        l.draw({{3u, 0u}}, NEBULA_LAYER_SCENE);  // 3: stencil
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 4: depth test
+        l.pass(NEBULA_PASS_SHOW);                // 5
+        std::uint32_t dropped = 0u;
+        const auto d = depth_of(l, &dropped);
+        check(dropped == 0u, "a stencil clear a later stencil use reads stays");
+        check((d[2] & kDepthUsed) != 0u && (d[2] & kDepthNeeded) != 0u, "a stencil clear uses the store: the depth stays");
+        check((d[5] & kDepthNeeded) == 0u, "nothing after the last test needs it");
+        const NebulaFramePass& clear = l.passes[2];
+        check(clear.write_count == 1u && l.list.pass_keys[clear.first_key] == NEBULA_KEY_FRAME_STENCIL &&
+              writes_whole(clear, NEBULA_KEY_FRAME_STENCIL) && !writes_whole(clear, NEBULA_KEY_FRAME_DEPTH),
+              "a stencil clear writes the stencil whole and nothing else");
     }
     {
+        // A stencil clear nothing reads is dropped; so is a depth clear cleared again before use.
         List l;
-        l.clear(4u);
-        l.draw({{3u, 0u}});  // stencil
-        check(late_clears_of(l).empty(), "a later stencil use keeps it in place");
-    }
-    {
-        List l;
-        l.clear(4u);
-        l.target(kTargetA, {{0u, 0u}});
-        check(late_clears_of(l).empty(), "a target pass after keeps it in place");
-    }
-    {
-        // Cleared again whole before anything reads it: both clears are late.
-        List l;
-        l.clear(4u);
-        l.clear(4u);
-        l.draw({{0u, 0u}});
-        const auto plan = late_clears_of(l);
-        check(plan.size() == 2u && plan[0] == 0u && plan[1] == 1u, "a clear cleared again before use is late");
+        l.clear(5u);                             // 0
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 1
+        l.clear(4u);                             // 2: cleared again before use
+        l.clear(4u);                             // 3
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);  // 4
+        l.clear(8u);                             // 5: nothing reads it
+        l.draw({{0u, 0u}});                      // 6
+        std::uint32_t dropped = 0u;
+        const auto d = depth_of(l, &dropped);
+        check(dropped == 2u && d[2] == 0u && d[5] == 0u, "dead depth and stencil clears are dropped");
+        check((d[3] & kDepthNeeded) != 0u, "the clear read after stays");
     }
     {
         List l;
         l.clear(1u);
-        l.clear(4u, NEBULA_LAYER_TARGET);
-        check(late_clears_of(l).empty(), "colour clears and target clears are not scene depth clears");
+        l.clear(4u, NEBULA_LAYER_TARGET).target = kTargetA;
+        l.pass(NEBULA_PASS_SHOW);
+        const NebulaFrameList& list = keyed(l);
+        check(l.passes[1].write_count == 0u && carried(list, NEBULA_KEY_FRAME_DEPTH),
+              "a target's depth clear is not the frame's; a list that never touches the depth carries it");
     }
 }
-
 
 // Lists recorded from tours (--diagnostics frame-plans, walk_plan_shape.h): each list's plans made again equal the plans
 // written beside it. E4 rewrites the planners; a plan that changes on a real list is seen here, and the fixture is
@@ -661,11 +654,11 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
                 }
             }
             std::vector<PlannedRun> runs;
-            std::vector<std::uint32_t> clears;
+            std::vector<std::uint8_t> depth;
             const std::uint32_t dropped = plan_frame(r.list, runs);
-            plan_late_depth_clears(r.list, lookup, clears);
+            plan_depth_needs(r.list, runs, depth);
             std::string made;
-            write_plans(runs, dropped, clears, made);
+            write_plans(runs, dropped, depth, made);
             if (made != wanted) {
                 std::printf("FAIL: %s, list of frame %u: plans made\n%swritten\n%s", path.filename().string().c_str(),
                             r.list.game_frame, made.c_str(), wanted.c_str());
@@ -774,8 +767,7 @@ int main() {
     test_frame_plan();
     test_random_plans();
     test_sort_order();
-    test_late_depth_clears();
-    test_scene_depth();
+    test_depth_needs();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");

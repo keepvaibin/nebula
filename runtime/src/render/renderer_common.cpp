@@ -27,13 +27,13 @@
 
 namespace galaxy::render {
 
-// The capture shader (captures and the frame shown): samples the frame inside the capture's rectangle and writes the
-// channels the picture carries (SceneConversionShaderConstants). Colour stays in floating point; the target's format
-// rounds it once.
+// The capture shader (captures and the frame shown): samples the frame inside the capture's rectangle and writes every
+// channel (the picture's view reads the ones the game asked for, frame_copy_channels). Colour stays in floating point;
+// the target's format rounds it once.
 static constexpr char kConvPs[] = R"HLSL(
 cbuffer C : register(b0) {
     float4 src_xform;  // the rectangle's origin in frame pixels, then frame pixels per picture pixel
-    uint channels;     // NebulaTargetChannels; 4 the frame shown (not named `layout`: glslang's HLSL reserves it)
+    uint channels;     // 4 the frame shown, else 0 (not named `layout`: glslang's HLSL reserves it)
     float src_limit_x; // the source's pixels holding the picture (0: all of them)
     float src_limit_y;
 };
@@ -63,15 +63,7 @@ float4 main(V v) : SV_Target {
     }
     // A texture's channels are levels; the frame shown keeps light past white for a float picture (HDR output; an 8- or
     // 10-bit one clamps it as it writes).
-    c = channels == 4u ? max(c, 0.0) : saturate(c);
-    if (channels == 1u) {          // alpha in every channel
-        c = c.aaaa;
-    } else if (channels == 2u) {   // red in every channel
-        c = c.rrrr;
-    } else if (channels >= 3u) {   // colour, opaque
-        c.a = 1.0;
-    }
-    return c;
+    return channels == 4u ? max(c, 0.0) : saturate(c);
 }
 )HLSL";
 
@@ -218,10 +210,10 @@ std::string_view constants_watch_shader_source() noexcept {
     return std::string_view{kConstantsWatchCs, sizeof(kConstantsWatchCs) - 1u};
 }
 
-SceneClearValues make_scene_clear_values(std::uint32_t rgba, std::uint8_t frame_format) noexcept {
+SceneClearValues make_scene_clear_values(std::uint32_t rgba) noexcept {
     const std::uint32_t r = rgba >> 24u, g = (rgba >> 16u) & 255u;
     const std::uint32_t b = (rgba >> 8u) & 255u;
-    const std::uint32_t a = (frame_format & 1u) != 0u ? rgba & 255u : 255u;
+    const std::uint32_t a = rgba & 255u;
     return {{{static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f,
               static_cast<float>(b) / 255.0f, static_cast<float>(a) / 255.0f}},
             0.0f};

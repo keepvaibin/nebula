@@ -350,6 +350,34 @@ bool GameBloom::keep(ID3D12GraphicsCommandList* list, const Inputs& in, std::uin
     return kept_;
 }
 
+bool GameBloom::keep_resolved(ID3D12GraphicsCommandList* list, const Inputs& in, ID3D12Resource* samples_color,
+                              std::uint64_t frame_index, unsigned frames_in_flight) {
+    retire(frame_index);
+    kept_ = false;
+    if (!ready_ || samples_color == nullptr || in.frame_width == 0u || in.frame_height == 0u) {
+        return false;
+    }
+    const D3D12_RESOURCE_DESC samples = samples_color->GetDesc();
+    if (samples.Width != in.whole_width() || samples.Height != in.whole_height() ||
+        samples.Format != (in.hdr ? kSceneHdrColorFormat : kSceneColorFormat) ||
+        !ensure_target(keep_, samples.Format, in.whole_width(), in.whole_height(), false, frame_index, frames_in_flight,
+                       L"bloom kept scene")) {
+        return false;
+    }
+    BarriersD3D12 uses{list};
+    uses.texture(samples_color, gpu::Use::ColorWrite, gpu::Use::ResolveSource);
+    uses.texture(keep_.resource.Get(), keep_.use, gpu::Use::ResolveDest);
+    uses.issue();
+    list->ResolveSubresource(keep_.resource.Get(), 0u, samples_color, 0u, samples.Format);
+    BarriersD3D12 back{list};
+    back.texture(samples_color, gpu::Use::ResolveSource, gpu::Use::ColorWrite);
+    back.texture(keep_.resource.Get(), gpu::Use::ResolveDest, kRead);
+    back.issue();
+    keep_.use = kRead;
+    kept_ = true;
+    return true;
+}
+
 bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, const Inputs& in, const Params& p,
                       std::uint64_t frame_index, unsigned frames_in_flight) {
     retire(frame_index);
@@ -360,16 +388,32 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         return false;
     }
     ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr);
+    // The simple bloom's source over MSAA: the resolved frame where it lies, since the composite writes the
+    // multisampled target (P-025); handed back to the scene as it was at the end.
+    const bool in_place = !normal && !given && in.samples > 1u;
+    Target lent;
+    if (in_place) {
+        lent.resource = in.scene_target;
+        lent.width = in.whole_width();
+        lent.height = in.whole_height();
+        lent.format = in.hdr ? kSceneHdrColorFormat : kSceneColorFormat;
+        lent.use = gpu::Use::ColorWrite;
+    }
+    Target& source = in_place ? lent : source_;
     if (bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
         // The scene alone (kind 0), no level made: the kept scene, the given source, or (multisampled, where the
-        // composite writes every sample from the resolved frame) a copy of the frame.
-        if (composite == nullptr || (!normal && !given && (in.samples <= 1u ||
-                                                           !copy_frame(list, in, source_, L"bloom source", frame_index,
-                                                                       frames_in_flight)))) {
+        // composite writes every sample from the resolved frame) the frame where it lies.
+        if (composite == nullptr || (!normal && !given && !in_place)) {
             return false;
         }
-        const Target& scene = normal ? keep_ : source_;
+        if (in_place) {
+            transition(list, lent, kRead);
+        }
+        const Target& scene = normal ? keep_ : source;
         draw_composite(list, ring, in, composite, scene, scene, scene, Constants{});
+        if (in_place) {
+            transition(list, lent, gpu::Use::ColorWrite);
+        }
         return true;
     }
     const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
@@ -401,7 +445,8 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     if (given) {
         transition(list, source_, kRead);  // the selection reads it in a compute pass
     }
-    if (!made || (!normal && !given && !copy_frame(list, in, source_, L"bloom source", frame_index, frames_in_flight))) {
+    if (!made || (!normal && !given && !in_place &&
+                  !copy_frame(list, in, source_, L"bloom source", frame_index, frames_in_flight))) {
         if (given && composite != nullptr) {
             // The scene target is the source's last image: the frame comes back from its picture (kind 0).
             draw_composite(list, ring, in, composite, source_, source_, source_, Constants{});
@@ -434,6 +479,9 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     };
     list->SetComputeRootSignature(root_signature_.Get());
 
+    if (in_place) {
+        transition(list, lent, kRead);
+    }
     // The selection's source: the glowing models drawn over black (normal), the scene (simple).
     BarriersD3D12 scene_use{list};
     if (normal) {
@@ -449,7 +497,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);
         dispatch(down_.Get(), c,
-                 table({normal ? in.scene_target : source_.resource.Get(), nullptr, nullptr}, {scene_format, {}, {}},
+                 table({normal ? in.scene_target : source.resource.Get(), nullptr, nullptr}, {scene_format, {}, {}},
                        {work_.resource.Get(), nullptr, nullptr}),
                  s.w1, s.h1);
         transition(list, work_, kRead);
@@ -557,7 +605,10 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(list, ring, in, composite, normal ? keep_ : source_, level1_, normal ? level2_ : level1_, c);
+    draw_composite(list, ring, in, composite, normal ? keep_ : source, level1_, normal ? level2_ : level1_, c);
+    if (in_place) {
+        transition(list, lent, gpu::Use::ColorWrite);
+    }
     return true;
 }
 

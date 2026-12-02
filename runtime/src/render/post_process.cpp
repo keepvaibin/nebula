@@ -681,9 +681,11 @@ AaRun PostProcessor::record_scene_aa(ID3D12GraphicsCommandList* list, Descriptor
     // into the scene target. The targets are the scene target's whole size, the passes work in the picture's part
     // (dynamic resolution's rectangle), so a step change makes none again.
     const bool traded = static_cast<bool>(trade);
+    // Over MSAA the last pass writes the multisampled target: the resolved picture is read where it lies (P-025).
+    const bool in_place = !traded && samples > 1u;
     const unsigned part_width = std::min(picture_width != 0u ? picture_width : width, width);
     const unsigned part_height = std::min(picture_height != 0u ? picture_height : height, height);
-    if (pass != AaRun::kNone && !traded &&
+    if (pass != AaRun::kNone && !traded && !in_place &&
         !ensure_target(antialiased_, width, height, color_format_, 2u, frame_index, frames_in_flight)) {
         pass = AaRun::kNone;
     }
@@ -698,9 +700,13 @@ AaRun PostProcessor::record_scene_aa(ID3D12GraphicsCommandList* list, Descriptor
     if (pass == AaRun::kNone) {
         return pass;
     }
+    BarriersD3D12 read_in_place{list};
     if (traded) {
         traded_ = trade(std::move(traded_));
         traded_step_ = idle_clock();
+    } else if (in_place) {
+        read_in_place.texture(color, gpu::Use::ColorWrite, gpu::Use::PixelRead);
+        read_in_place.issue();
     } else {
         // The scene and the copy change in one call each way.
         BarriersD3D12 to_copy{list};
@@ -725,7 +731,7 @@ AaRun PostProcessor::record_scene_aa(ID3D12GraphicsCommandList* list, Descriptor
         antialiased_.use = gpu::Use::PixelRead;
     }
 
-    ID3D12Resource* source = traded ? traded_.Get() : antialiased_.resource.Get();
+    ID3D12Resource* source = traded ? traded_.Get() : in_place ? color : antialiased_.resource.Get();
     list->SetGraphicsRootSignature(root_signature_.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const D3D12_VIEWPORT viewport{
@@ -736,6 +742,7 @@ AaRun PostProcessor::record_scene_aa(ID3D12GraphicsCommandList* list, Descriptor
     if (pass == AaRun::kFxaa) {
         list->OMSetRenderTargets(1, &color_rtv, FALSE, nullptr);
         draw(list, srv_ring, last_pass, {source}, viewport, c);
+        read_in_place.undo();
         return pass;
     }
     constexpr float kZero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -756,6 +763,7 @@ AaRun PostProcessor::record_scene_aa(ID3D12GraphicsCommandList* list, Descriptor
     transition(list, weights_, gpu::Use::PixelRead);
     list->OMSetRenderTargets(1, &color_rtv, FALSE, nullptr);
     draw(list, srv_ring, last_pass, {source, weights_.resource.Get()}, viewport, c);
+    read_in_place.undo();
     return pass;
 }
 

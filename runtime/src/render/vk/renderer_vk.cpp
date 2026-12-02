@@ -138,7 +138,79 @@ std::FILE* present_records();  // below, with the present's records
 
 }  // namespace
 
+// The scene target pass keeps both targets in their attachment layouts; whoever samples them transitions and returns them.
+// With MSAA its targets are multisampled and a third attachment, the single-sample colour, takes their resolve. Passes of
+// one variant differ in their load and store operations only, so each is compatible with its pass_for pass.
+VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
+    const unsigned key = variant << 8u | ops;
+    if (const auto found = scene_render_passes_.find(key); found != scene_render_passes_.end()) {
+        return found->second;
+    }
+    const unsigned samples_log2 = variant & kSceneVariantSamplesMask;
+    const bool wide = (variant & kSceneVariantHdr) != 0u;
+    const bool target = (variant & kSceneVariantTarget) != 0u;
+    VkAttachmentDescription attachments[3]{};
+    attachments[0].format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : target ? vk::kTargetColorFormat : vk::kSceneColorFormat;
+    attachments[0].samples = static_cast<VkSampleCountFlagBits>(1u << samples_log2);
+    attachments[0].loadOp = (ops & kColorClear) != 0u     ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                            : (ops & kColorDiscard) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
+                                                          : VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[1] = attachments[0];
+    attachments[1].format = depth_format_;
+    const VkAttachmentLoadOp kept = (ops & kDepthDropped) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[1].loadOp = (ops & kDepthClear) != 0u ? VK_ATTACHMENT_LOAD_OP_CLEAR : kept;
+    attachments[1].stencilLoadOp = (ops & kStencilClear) != 0u ? VK_ATTACHMENT_LOAD_OP_CLEAR : kept;
+    attachments[1].storeOp = attachments[1].stencilStoreOp =
+        (ops & kDepthUnstored) != 0u ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[2] = attachments[0];
+    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &color;
+    subpass.pResolveAttachments = samples_log2 != 0u ? &resolve : nullptr;
+    subpass.pDepthStencilAttachment = &depth;
+    // The pass against the passes before and after it: attachment writes complete before the next pass's attachment
+    // accesses. Whoever copies from or samples the scene target, or writes it outside a pass, changes its layout with a
+    // barrier of its own (it ends in the attachment layout), so no pass dependency names those stages.
+    VkSubpassDependency dependencies[2]{};
+    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[0].dstSubpass = 0;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                   VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependencies[0].dstStageMask = dependencies[0].srcStageMask;
+    dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[1] = dependencies[0];
+    dependencies[1].srcSubpass = 0;
+    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.attachmentCount = samples_log2 != 0u ? 3u : 2u;
+    info.pAttachments = attachments;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 2;
+    info.pDependencies = dependencies;
+    VkRenderPass pass = VK_NULL_HANDLE;
+    vk::check(vkCreateRenderPass(vk::Context::get().device(), &info, nullptr, &pass), "scene target render pass");
+    scene_render_passes_.emplace(key, pass);
+    return pass;
+}
+
 bool RendererVk::initialize(int window_width, int window_height, const FrameMap& frame) {
+    store_check_ = std::getenv("NEBULA_TEST_STORE_CHECK") != nullptr;
     scene_map_ = frame;
     frame_extent_ = scene_extent_ = scene_rectangle_ = frame;
     frame_slot_ = 0;
@@ -587,8 +659,7 @@ bool RendererVk::create_layouts() {
             msaa_max_samples_ = samples;
         }
     }
-    // The scene target pass keeps both targets in their attachment layouts; whoever samples them transitions and returns them.
-    // With MSAA its targets are multisampled and a third attachment, the single-sample colour, takes their resolve.
+    // The scene target pass of each variant, loading everything and clearing everything (scene_render_pass).
     for (const unsigned kind : {0u, 1u, 2u})
     for (unsigned samples_log2 = 0u; (1u << samples_log2) <= msaa_max_samples_; ++samples_log2) {
         const bool wide = kind == 1u;
@@ -596,98 +667,15 @@ bool RendererVk::create_layouts() {
         if (target && samples_log2 != 0u) {
             continue;
         }
-        VkAttachmentDescription attachments[3]{};
-        attachments[0].format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT
-                                : target ? vk::kTargetColorFormat : vk::kSceneColorFormat;
-        attachments[0].samples = static_cast<VkSampleCountFlagBits>(1u << samples_log2);
-        attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[1] = attachments[0];
-        attachments[1].format = depth_format_;
-        attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
-        attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-        attachments[2] = attachments[0];
-        attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
-        attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-        const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        VkSubpassDescription subpass{};
-        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpass.colorAttachmentCount = 1;
-        subpass.pColorAttachments = &color;
-        subpass.pResolveAttachments = samples_log2 != 0u ? &resolve : nullptr;
-        subpass.pDepthStencilAttachment = &depth;
-        // The pass against the passes before and after it: attachment writes complete before the next pass's attachment
-        // accesses. Whoever copies from or samples the scene target, or writes it outside a pass, changes its layout
-        // with a barrier of its own (it ends in the attachment layout), so no pass dependency names those stages.
-        VkSubpassDependency dependencies[2]{};
-        dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-        dependencies[0].dstSubpass = 0;
-        dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-        dependencies[0].dstStageMask = dependencies[0].srcStageMask;
-        dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        dependencies[1] = dependencies[0];
-        dependencies[1].srcSubpass = 0;
-        dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-        VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        info.attachmentCount = samples_log2 != 0u ? 3u : 2u;
-        info.pAttachments = attachments;
-        info.subpassCount = 1;
-        info.pSubpasses = &subpass;
-        info.dependencyCount = 2;
-        info.pDependencies = dependencies;
-        // Each scene pass and its twin that leaves the depth unstored (set_scene_depth_needed); a target's pass has none.
-        const auto make = [&](VkRenderPass* out, const char* what) {
-            vk::check(vkCreateRenderPass(device, &info, nullptr, out), what);
-            if (target) {
-                return;
-            }
-            const VkAttachmentStoreOp stored = attachments[1].storeOp;
-            attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            VkRenderPass twin = VK_NULL_HANDLE;
-            vk::check(vkCreateRenderPass(device, &info, nullptr, &twin), "scene pass, depth unstored");
-            attachments[1].storeOp = stored;
-            depth_unstored_[*out] = twin;
-        };
-        make(wide                 ? &draw_layout_.wide_passes[samples_log2]
-             : target             ? &draw_layout_.target_pass
-             : samples_log2 != 0u ? &draw_layout_.ms_passes[samples_log2]
-                                  : &draw_layout_.scene_pass,
-             "scene target render pass");
-        if (!target) {
-            attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            make(&draw_layout_.discard_color_passes[wide ? 1u : 0u][samples_log2], "colour replacement render pass");
-            attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            make(&draw_layout_.depth_clear_passes[0][wide ? 1u : 0u][samples_log2], "depth clearing render pass");
-            attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            make(&draw_layout_.depth_clear_passes[1][wide ? 1u : 0u][samples_log2], "depth and stencil clearing render pass");
-            attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            make(&draw_layout_.discard_depth_clear_passes[1][wide ? 1u : 0u][samples_log2],
-                "colour replacement, depth and stencil clearing render pass");
-            attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-            make(&draw_layout_.discard_depth_clear_passes[0][wide ? 1u : 0u][samples_log2],
-                "colour replacement and depth clearing render pass");
-        }
-        attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        make(wide                 ? &draw_layout_.wide_passes_clear[samples_log2]
-             : target             ? &draw_layout_.target_pass_clear
-             : samples_log2 != 0u ? &draw_layout_.ms_passes_clear[samples_log2]
-                                  : &draw_layout_.scene_pass_clear,
-             "scene target clearing render pass");
+        const unsigned variant = samples_log2 | (wide ? kSceneVariantHdr : 0u) | (target ? kSceneVariantTarget : 0u);
+        (wide     ? draw_layout_.wide_passes[samples_log2]
+         : target ? draw_layout_.target_pass
+         : samples_log2 != 0u ? draw_layout_.ms_passes[samples_log2]
+                              : draw_layout_.scene_pass) = scene_render_pass(variant, 0u);
+        (wide     ? draw_layout_.wide_passes_clear[samples_log2]
+         : target ? draw_layout_.target_pass_clear
+         : samples_log2 != 0u ? draw_layout_.ms_passes_clear[samples_log2]
+                              : draw_layout_.scene_pass_clear) = scene_render_pass(variant, kColorClear | kDepthClear | kStencilClear);
     }
     // The single-sample depth target alone (resolve_scene_depth): the colour is neither loaded nor stored.
     {
@@ -1692,14 +1680,9 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     constexpr VkColorComponentFlags kRgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT;
     switch (kind) {
-    case SceneUtility::ClearRgb:
-    case SceneUtility::ClearAlpha:
     case SceneUtility::ClearRgba:
-        pipeline = create_utility_pipeline(
-            pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::ClearPs,
-            kind == SceneUtility::ClearRgb ? kRgb
-                : kind == SceneUtility::ClearAlpha ? VK_COLOR_COMPONENT_A_BIT : kRgb | VK_COLOR_COMPONENT_A_BIT,
-            false, false, false, samples);
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::ClearPs,
+                                           kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples);
         break;
     case SceneUtility::ClearDepth:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs,
@@ -1848,27 +1831,15 @@ void RendererVk::shutdown() {
         stats_sum_.fill(0.0);
         profile_frame_ = pass_recording_ = false;
         destroy_swapchain();
-        for (VkRenderPass pass :
-             {present_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_, draw_layout_.scene_pass,
-              draw_layout_.scene_pass_clear,
-              draw_layout_.target_pass, draw_layout_.target_pass_clear}) {
+        for (VkRenderPass pass : {present_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
             if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
         }
-        for (const auto& [pass, twin] : depth_unstored_) {
-            vkDestroyRenderPass(device, twin, nullptr);
+        // The scene passes (draw_layout_'s among them).
+        for (const auto& [key, pass] : scene_render_passes_) {
+            vkDestroyRenderPass(device, pass, nullptr);
         }
-        depth_unstored_.clear();
+        scene_render_passes_.clear();
         wide_base_sampled_ = false;
-        for (auto* group : {&draw_layout_.discard_color_passes, &draw_layout_.depth_clear_passes[0],
-                            &draw_layout_.depth_clear_passes[1], &draw_layout_.discard_depth_clear_passes[0],
-                            &draw_layout_.discard_depth_clear_passes[1]}) {
-            for (auto& passes : *group) {
-                for (VkRenderPass& pass : passes) {
-                    if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
-                    pass = VK_NULL_HANDLE;
-                }
-            }
-        }
         for (auto* group : {&draw_layout_.aux_passes, &draw_layout_.aux_passes_clear})
         for (auto& passes : *group) {
             for (VkRenderPass& pass : passes) {
@@ -1881,10 +1852,7 @@ void RendererVk::shutdown() {
         destroy_motion_framebuffers();
         motion_ = MotionTargets{};
         for (auto* passes : {&draw_layout_.ms_passes, &draw_layout_.ms_passes_clear, &draw_layout_.wide_passes, &draw_layout_.wide_passes_clear}) {
-            for (VkRenderPass& pass : *passes) {
-                if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
-                pass = VK_NULL_HANDLE;
-            }
+            passes->fill(VK_NULL_HANDLE);
         }
         present_pass_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ = depth_alone_pass_ = draw_layout_.target_pass =
             draw_layout_.target_pass_clear =
@@ -2139,7 +2107,6 @@ void RendererVk::begin_frame() {
     scene_pass_open_ = false;
     held_pass_ = HeldPass{};
     pass_depth_unstored_ = false;
-    pass_took_held_depth_ = false;
     swap_image_ = UINT32_MAX;
     scene_drawn_ = false;
 }

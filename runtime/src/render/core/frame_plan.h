@@ -16,8 +16,13 @@
 //   other target drawn before the frame's passes need it, so none breaks the scene's pass. Every read still sees the
 //   version the list's order gives it.
 //   Dropping. A run whose every write makes a version nothing reads is dropped, unless it calls native code, shows, or
-//   begins or ends the scene. The last version of each key stays: the next list may read the frame's depth, and a
-//   target's last picture of a frame is read by the frames after it.
+//   begins or ends the scene. The last version of each key stays (a target's last picture of a frame is read by the
+//   frames after it, the frame's colour is shown), but the frame's depth and stencil's when the list's first touch of
+//   them writes them whole: every list begins with the frame's clear, so nothing reads what a list leaves of them (the
+//   HUD's depth clear before 2D draws that leave the depth alone is dropped).
+//   Depth needs (plan_depth_needs). What the frame's depth and stencil are to each pass in the order drawn: used, their
+//   contents needed later, dead from there on. A renderer whose pass ends write its attachments out stores them only
+//   while needed (P-006).
 //   Draws ordered at a camera (NebulaFrameSortRun). A real frame draws a pass's items in the list's order; an in-between
 //   picture orders each sort run's entries again at its own view of the run's camera (ordered_ranges).
 
@@ -43,10 +48,13 @@ struct PlannedRun {
 inline bool writes_whole(const NebulaFramePass& pass, std::uint32_t key) noexcept {
     switch (pass.kind) {
     case NEBULA_PASS_CLEAR:
-        if (key == NEBULA_KEY_FRAME_DEPTH || key == NEBULA_KEY_FRAME_STENCIL) {
-            return true;  // the frame's depth clear clears both
+        if (key == NEBULA_KEY_FRAME_DEPTH) {
+            return (pass.clear_channels & NEBULA_CLEAR_DEPTH) != 0u;
         }
-        return (pass.clear_channels & 3u) == 3u;
+        if (key == NEBULA_KEY_FRAME_STENCIL) {
+            return (pass.clear_channels & (NEBULA_CLEAR_DEPTH | NEBULA_CLEAR_STENCIL)) != 0u;
+        }
+        return (pass.clear_channels & NEBULA_CLEAR_COLOR) != 0u;
     case NEBULA_PASS_DRAW:
         // A target's start clears it; the copies of the frame it makes over it are made whole.
         return (pass.load != 0u && key == pass.target) ||
@@ -62,6 +70,29 @@ inline bool writes_whole(const NebulaFramePass& pass, std::uint32_t key) noexcep
 
 inline bool is_frame_key(std::uint32_t key) noexcept {
     return key == NEBULA_KEY_FRAME_COLOR || key == NEBULA_KEY_FRAME_DEPTH || key == NEBULA_KEY_FRAME_STENCIL;
+}
+
+// The list's last version of `key` may be read after it: always, but for the frame's depth and stencil when the list's
+// first touch of them writes them whole (each list then does the same, so none reads what the one before left).
+inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
+    if (key != NEBULA_KEY_FRAME_DEPTH && key != NEBULA_KEY_FRAME_STENCIL) {
+        return true;
+    }
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const std::uint32_t* keys = list.pass_keys + pass.first_key;
+        for (std::uint32_t k = 0; k < pass.read_count; ++k) {
+            if (keys[k] == key) {
+                return true;
+            }
+        }
+        for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+            if (keys[k] == key) {
+                return !writes_whole(pass, key);
+            }
+        }
+    }
+    return true;
 }
 
 // A run of passes the planner may drop when nothing reads what it writes.
@@ -138,10 +169,16 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
         run_keys(list, runs[r].first, runs[r].end, keys[r]);
     }
 
-    // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last.
+    // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last
+    // and carried.
     std::vector<std::uint8_t> kept(n, 1u);
     {
         std::vector<std::uint32_t> unneeded;  // keys whose version at this point nothing after reads
+        for (const std::uint32_t key : {std::uint32_t{NEBULA_KEY_FRAME_DEPTH}, std::uint32_t{NEBULA_KEY_FRAME_STENCIL}}) {
+            if (!carried(list, key)) {
+                unneeded.push_back(key);
+            }
+        }
         const auto needed = [&](std::uint32_t key) {
             return std::find(unneeded.begin(), unneeded.end(), key) == unneeded.end();
         };
@@ -262,6 +299,56 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
         out.push_back(run);
     }
     return dropped;
+}
+
+// What the frame's depth and stencil are to a pass (plan_depth_needs): one store, kept or dropped together.
+enum : std::uint8_t {
+    kDepthUsed = 1u,    // the pass reads them, or writes part of them (a draw's test or write, a stencil use, a stencil clear)
+    kDepthNeeded = 2u,  // their contents during the pass are read later: by this pass, a later one, or the list after
+    kDepthDies = 4u,    // at this pass or a later one they are no longer needed
+};
+
+// Each pass's kDepth* bits, in the plan's order (`runs`, plan_frame); a dropped pass has none. A whole clear of both ends
+// what came before it.
+inline void plan_depth_needs(const NebulaFrameList& list, const std::vector<PlannedRun>& runs, std::vector<std::uint8_t>& out) {
+    out.assign(list.pass_count, 0u);
+    std::vector<std::uint32_t> order;
+    std::vector<std::uint8_t> kill;
+    for (const PlannedRun& run : runs) {
+        for (std::uint32_t p = run.first; p < run.end; ++p) {
+            const NebulaFramePass& pass = list.passes[p];
+            const std::uint32_t* keys = list.pass_keys + pass.first_key;
+            bool used = false;
+            unsigned whole = 0u;
+            for (std::uint32_t k = 0; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+                const std::uint32_t key = keys[k];
+                if (key != NEBULA_KEY_FRAME_DEPTH && key != NEBULA_KEY_FRAME_STENCIL) {
+                    continue;
+                }
+                if (k >= pass.read_count && writes_whole(pass, key)) {
+                    ++whole;
+                } else {
+                    used = true;
+                }
+            }
+            // Writing one of the two whole leaves the other: a part of the store.
+            used = used || whole == 1u;
+            out[p] = used ? kDepthUsed : 0u;
+            order.push_back(p);
+            kill.push_back(!used && whole == 2u ? 1u : 0u);
+        }
+    }
+    const bool carry = carried(list, NEBULA_KEY_FRAME_DEPTH) || carried(list, NEBULA_KEY_FRAME_STENCIL);
+    bool needed_at = carry;  // the contents as the next pass drawn begins are needed
+    bool dies = !carry;
+    for (std::size_t o = order.size(); o-- != 0u;) {
+        const std::uint32_t p = order[o];
+        const bool used = (out[p] & kDepthUsed) != 0u;
+        const bool needed = used || needed_at;
+        dies = dies || !needed;
+        out[p] = static_cast<std::uint8_t>(out[p] | (needed ? kDepthNeeded : 0u) | (dies ? kDepthDies : 0u));
+        needed_at = used || (kill[o] == 0u && needed_at);
+    }
 }
 
 // Items [first, end) of the list, drawn in order.

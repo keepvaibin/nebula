@@ -4,6 +4,7 @@
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Util/DrawUtil.hpp"
 #include <ModelFileNumbers.h>
 
 namespace {
@@ -199,6 +200,16 @@ namespace {
         drawQuad(rFace.eyeL, eyeInk, rPass);
         drawQuad(rFace.mole, moleInk, rPass);
     }
+
+    // The picture's alpha set to none, its colour kept: a fill over the whole layout writing alpha alone.
+    void clearAlpha(u32 size) {
+        SiteMaterial material;
+        material.init(NEBULA_SHADER_FLAT_COLOR, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+        material.takeState(PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 0, NEBULA_COMPARE_ALWAYS, 0, NEBULA_CULL_NONE, 0, 1));
+        material.setColor(0, 0, 0, 0, 0);
+        TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
+        MR::fillScreenArea(site, Vec2f(0.0f, 0.0f), Vec2f(static_cast< f32 >(size), static_cast< f32 >(size)));
+    }
 }  // namespace
 
 namespace Mii {
@@ -219,9 +230,9 @@ namespace Mii {
         layoutView.orthographic(proj);
         Frame::useView(layoutView);
 
-        // The parts' colours over each other, then their alpha again on a cleared alpha channel.
+        // The parts' colours over each other, then their alpha again on an alpha channel set to none.
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_DST_ALPHA, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 1, 1));
-        Frame::clear(0x00000000u, NEBULA_CLEAR_ALPHA | NEBULA_CLEAR_DEPTH);
+        clearAlpha(size);
         drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_ONE, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 0, 1));
 
         Frame::targetEnd(pKey);
