@@ -34,7 +34,7 @@ JointMotion joint_motion_of(const ListData& now, const NebulaFrameBlock& block, 
     }
     const std::uint32_t first = now.motion_first[b];
     const std::uint32_t at = now.joint_motion[first + j];
-    if (block.calc_mode == 1u) {
+    if (block.camera == NEBULA_NONE32 || block.calc_mode == 1u) {
         const EyeMotion& eye = now.eye_motions[at];
         out.motion = &eye.world;
         out.still = eye.still;
@@ -43,6 +43,20 @@ JointMotion joint_motion_of(const ListData& now, const NebulaFrameBlock& block, 
         out.motion = &now.motions[at];
     }
     return out;
+}
+
+// A sky centred on each picture's camera (calc mode 0 under a camera; its world rows stay the game's).
+bool at_camera(const NebulaFrameBlock& block) noexcept {
+    return (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u && block.calc_mode == 0u && block.camera != NEBULA_NONE32;
+}
+
+// The paired block of the step before whose base a moving calc-mode-2 block mixes at t, or null.
+const NebulaFrameBlock* base_pair(const ListData& now, const ListData* before, bool moving, std::uint32_t b) noexcept {
+    if (!moving || before == nullptr) {
+        return nullptr;
+    }
+    const std::uint32_t pair = now.block_before[b];
+    return pair != NEBULA_NONE32 ? &before->list->blocks[pair] : nullptr;
 }
 
 std::uint32_t motion_rows(const JointMotion& m) noexcept {
@@ -57,8 +71,8 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
     std::uint32_t count = 0u;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const NebulaFrameBlock& block = list.blocks[b];
-        if ((block.flags & NEBULA_BLOCK_GPU_ROWS) == 0u || block.camera == NEBULA_NONE32 || block.calc_mode > 1u ||
-            block.normals_from != NEBULA_NONE32 || block.joint_count == 0u) {
+        if ((block.flags & NEBULA_BLOCK_GPU_ROWS) == 0u || block.calc_mode > 2u || block.normals_from != NEBULA_NONE32 ||
+            block.joint_count == 0u) {
             continue;
         }
         const ModelTables* model = models[b];
@@ -86,12 +100,12 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
     return count;
 }
 
-void pack_compose(ListData& now, bool moving, const std::vector<const ModelTables*>& models,
+void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world) {
     const NebulaFrameList& list = *now.list;
     // The sections' sizes: jobs; joint records (kRecordRows a joint of every block); mixes; motions; inverse binds,
-    // once a model.
-    std::uint32_t jobs = 0u, records = 0u, mixes = 0u, motions = 0u, binds = 0u;
+    // once a model; calc-mode-2 bases (the step's, then where the block is paired and moving the step before's).
+    std::uint32_t jobs = 0u, records = 0u, mixes = 0u, motions = 0u, binds = 0u, bases = 0u;
     std::unordered_map<const ModelTables*, std::uint32_t> bind_at;
     bool inverses = false;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
@@ -102,6 +116,9 @@ void pack_compose(ListData& now, bool moving, const std::vector<const ModelTable
         jobs += matrices * (now.block_world_wanted[b] != 0u ? 2u : 1u);
         inverses = inverses || (block.calc_mode == 1u && now.block_world_wanted[b] != 0u);
         records += block.joint_count;
+        if (block.calc_mode == 2u || at_camera(block)) {
+            bases += base_pair(now, before, moving, b) != nullptr ? 6u : 3u;
+        }
         for (std::uint32_t j = 0; j < block.joint_count; ++j) {
             motions += motion_rows(joint_motion_of(now, block, b, j, moving));
         }
@@ -120,7 +137,8 @@ void pack_compose(ListData& now, bool moving, const std::vector<const ModelTable
     const std::uint32_t mixes_at = records_at + records * compose::kRecordRows;
     const std::uint32_t motions_at = mixes_at + mixes;
     const std::uint32_t binds_at = motions_at + motions;
-    const std::uint32_t inputs_end = binds_at + binds;
+    const std::uint32_t bases_at = binds_at + binds;
+    const std::uint32_t inputs_end = bases_at + bases;
     // The camera rows, from the walk's cameras (write_compose_cameras): each camera, then each one's inverse.
     const std::uint32_t inverses_at = list.camera_count * 3u;
     now.compose_jobs = jobs;
@@ -128,7 +146,7 @@ void pack_compose(ListData& now, bool moving, const std::vector<const ModelTable
     now.compose_inputs.assign(std::size_t{inputs_end} * 4u, 0.0f);
     auto* out = reinterpret_cast<float (*)[4]>(now.compose_inputs.data());
     auto* job_out = reinterpret_cast<compose::Job*>(now.compose_inputs.data());
-    std::uint32_t record = records_at, mix = mixes_at, motion = motions_at;
+    std::uint32_t record = records_at, mix = mixes_at, motion = motions_at, base = bases_at;
     for (const auto& [model, at] : bind_at) {
         std::memcpy(out[binds_at + at], model->inverse_binds, std::size_t{model->inverse_bind_count} * 48u);
     }
@@ -137,6 +155,20 @@ void pack_compose(ListData& now, bool moving, const std::vector<const ModelTable
         const NebulaFrameBlock& block = list.blocks[b];
         const ModelTables* model = models[b];
         const std::uint32_t camera = now.block_camera[b];
+        // A calc-mode-2 block's base at the step, then the paired step's (draw_walker.cpp's base mix); a sky's centre the
+        // same way.
+        std::uint32_t base_row = compose::kNone;
+        bool base_moving = false;
+        if (block.calc_mode == 2u || at_camera(block)) {
+            base_row = base;
+            std::memcpy(out[base], block.base, 48u);
+            base += 3u;
+            if (const NebulaFrameBlock* pair = base_pair(now, before, moving, b); pair != nullptr) {
+                std::memcpy(out[base], pair->base, 48u);
+                base += 3u;
+                base_moving = true;
+            }
+        }
         // The block's joint records: where its joint at t comes from, then the joint at the step.
         const std::uint32_t first_record = record;
         for (std::uint32_t j = 0; j < block.joint_count; ++j, record += compose::kRecordRows) {
@@ -179,12 +211,18 @@ void pack_compose(ListData& now, bool moving, const std::vector<const ModelTable
                 job.source_row = first_record + index * compose::kRecordRows;
                 flag = scale_free(block.scale_flags, index);
             }
-            job.flags = flag ? compose::kJobScaleFree : 0u;
+            job.flags = (flag ? compose::kJobScaleFree : 0u) | (base_moving ? compose::kJobBaseMoving : 0u);
+            job.base_row = block.calc_mode == 2u ? base_row : compose::kNone;
             std::memcpy(job.normal_scale, block.normal_scale, sizeof(block.normal_scale));
-            // The eye rows: calc mode 0 takes the camera at t; calc mode 1's joints hold their view.
+            // The eye rows: calc modes 0 and 2 take the camera at t; calc mode 1's joints hold their view, and an
+            // eye-space block's joints are in the eye already.
             compose::Job eye = job;
             eye.out_row = rows[b] + d * kRowsPerMatrix;
-            eye.camera_row = block.calc_mode == 0u ? block.camera * 3u : compose::kNone;
+            eye.camera_row = block.calc_mode != 1u && block.camera != NEBULA_NONE32 ? block.camera * 3u : compose::kNone;
+            if (at_camera(block)) {
+                eye.base_row = base_row;
+                eye.flags |= compose::kJobAtCamera;
+            }
             if (!weighted && model != nullptr && model->has_billboard) {
                 const std::uint8_t kind = model->joints[index].billboard;
                 eye.flags |= kind == 1u ? compose::kJobBillboard : kind == 2u ? compose::kJobBillboardY : 0u;

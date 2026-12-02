@@ -13,6 +13,7 @@ public:
     virtual void init(const TableIter& rIter) override;
     virtual void appear() override;
     virtual void control() override;
+    virtual void calcAndSetBaseMtx() override;
 
 private:
     f32 mHazeDistance;  // distance in front of the camera

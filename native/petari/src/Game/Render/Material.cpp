@@ -489,6 +489,14 @@ void MaterialDraw::setFog(f32 start, f32 end, f32 nearZ, f32 farZ, NebulaColor8 
     mForm = -1;
 }
 
+void MaterialDraw::setFogAnchor(f32 x, f32 y, f32 z, f32 strength) {
+    mFogAnchor[0] = x;
+    mFogAnchor[1] = y;
+    mFogAnchor[2] = z;
+    mFogAnchor[3] = strength;
+    mEdits |= Edit_FogAnchor;
+}
+
 void MaterialDraw::setState(u32 state) {
     mState = state;
     mHasState = true;
@@ -593,6 +601,9 @@ const NebulaFrameSource* MaterialDraw::ownSources(u32* pCount) const {
         add(NEBULA_SOURCE_FOG, 0, 1, mFogValues[0]);
         add(NEBULA_SOURCE_FOG_COLOR, 0, 1, mFogValues[1]);
     }
+    if ((mEdits & Edit_FogAnchor) != 0) {
+        add(NEBULA_SOURCE_FOG_ANCHOR, 0, 1, mFogAnchor);
+    }
     if ((mEdits & Edit_Scale0) != 0) {
         add(NEBULA_SOURCE_MAP_SIZE, 0, 1, mScale0);
     }
@@ -665,7 +676,8 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 instance = pMaterial->instanceOf();
     const u32 ambient = pState->mReadsAmbient ? Frame::ambient(MaterialAmbient::generation(), MaterialAmbient::get(0), MaterialAmbient::get(1))
                                               : NEBULA_NONE32;
-    const u32 camera = pState->mEyeRows ? ModelSys::currentCamera() : NEBULA_NONE32;
+    // The camera whose view each picture takes for the record: a billboard's eye rows, an anchored fog's range.
+    const u32 camera = pState->mEyeRows || (mEdits & Edit_FogAnchor) != 0 ? ModelSys::currentCamera() : NEBULA_NONE32;
     const bool own = mEdits != 0 || mHasOverride;
     // Draws of one form in a frame with nothing of their own share one record.
     if (!own && pState->mNewFrame == Frame::number() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&

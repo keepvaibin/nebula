@@ -255,6 +255,10 @@ void MarioActor::updateLightList(const Color8& rAmbient, const Color8& rMaterial
         mLightTint.fogFar = MR::getFarZ();
         mLightTint.fogColor = rFog.mRGBA;
         MR::calcFogStartEnd(mPosition, strength, &mLightTint.fogStart, &mLightTint.fogEnd);
+        mLightTint.fogAnchor[0] = mPosition.x;
+        mLightTint.fogAnchor[1] = mPosition.y;
+        mLightTint.fogAnchor[2] = mPosition.z;
+        mLightTint.fogStrength = strength;
     }
 }
 

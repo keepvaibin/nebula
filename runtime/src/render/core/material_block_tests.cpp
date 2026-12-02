@@ -440,6 +440,60 @@ void eye_rows_turn_as_the_game() {
     check(std::memcmp(rows[2], expected, sizeof(expected)) == 0, "another coordinate still turns");
 }
 
+// R5.6: an anchored fog's range per picture is MR::calcFogStartEnd's (ModelUtil.cpp) for that picture's view: the game's
+// rule as it reads, in its order of operations (NebulaMtxMultVec's depth), against resolve_fog_rows, to the bit.
+void game_fog(const float (*view)[4], const float pos[3], float strength, float& start, float& end) {
+    const float x = pos[0], y = pos[1], z = pos[2];
+    const float rz = (view[2][0] * x + view[2][2] * z) + (view[2][1] * y + view[2][3]);
+    const float depth = -rz;
+    if (strength == 0.0f) {
+        start = depth;
+        end = 100000.0f;
+        return;
+    }
+    start = 100.0f;
+    end = 100.0f + ((depth - 100.0f) / strength);
+    if (end > 100000.0f) {
+        end = 100000.0f;
+        start = depth - (100000.0f - depth) * (strength / (1.0f - strength));
+    }
+}
+
+void fog_range_as_the_game() {
+    const float view[3][4] = {{0.8f, 0.0f, -0.6f, 120.0f}, {0.0f, 1.0f, 0.0f, -35.5f}, {0.6f, 0.0f, 0.8f, -2400.25f}};
+    const NebulaModelRowSource sources[3] = {row_source(NEBULA_SOURCE_FOG, 0u), row_source(NEBULA_SOURCE_FOG_COLOR, 0u),
+                                             row_source(NEBULA_SOURCE_REGISTER, 1u)};
+    // A near anchor, a far one whose end passes 100000 (the second branch), and strength 0.
+    const float anchors[3][4] = {{310.0f, 12.0f, -95.0f, 0.35f}, {-4000.0f, 0.0f, -90000.0f, 0.97f}, {55.0f, 5.0f, 70.0f, 0.0f}};
+    for (const auto& anchor : anchors) {
+        float rows[3][4] = {{1.0f, 2.0f, 0.5f, 9000.0f}, {0.2f, 0.3f, 0.4f, 2.0f}, {7.0f, 7.0f, 7.0f, 7.0f}};
+        resolve_fog_rows(sources, 3u, view, anchor, rows);
+        float start = 0.0f, end = 0.0f;
+        game_fog(view, anchor, anchor[3], start, end);
+        check(rows[0][0] == start && rows[0][1] == end, "the fog row's start and end are the game's for the view");
+        check(rows[0][2] == 0.5f && rows[0][3] == 9000.0f, "the fog row's near and far stay");
+        check(rows[1][0] == 0.2f && rows[2][0] == 7.0f, "rows of other sources stay");
+    }
+    float moved[3][4] = {};
+    const float other_view[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, -800.0f}};
+    resolve_fog_rows(sources, 3u, other_view, anchors[0], moved);
+    float start = 0.0f, end = 0.0f;
+    game_fog(view, anchors[0], anchors[0][3], start, end);
+    check(moved[0][1] != end, "another view gives the fog another range");
+    // The anchor among a record's own sources.
+    NebulaFrameSource own[2]{};
+    own[0].source = NEBULA_SOURCE_FOG;
+    own[0].rows = 1u;
+    own[0].value = 0u;
+    own[1].source = NEBULA_SOURCE_FOG_ANCHOR;
+    own[1].rows = 1u;
+    own[1].value = 1u;
+    const float values[2][4] = {{1.0f, 2.0f, 3.0f, 4.0f}, {5.0f, 6.0f, 7.0f, 0.5f}};
+    check(fog_anchor(own, 2u, values, 2u) == values[1], "the record's anchor is found among its sources");
+    check(fog_anchor(own, 1u, values, 2u) == nullptr, "a record with no anchor has none");
+    check(fog_anchor(own, 2u, values, 1u) == nullptr, "an anchor past the list's values is none");
+}
+
 }  // namespace
 
 int main() {
@@ -447,6 +501,7 @@ int main() {
     mix_equals_todays();
     versions_and_forgetting();
     eye_rows_turn_as_the_game();
+    fog_range_as_the_game();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

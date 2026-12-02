@@ -229,6 +229,9 @@ public:
     void setMaterialColor(u32 channel, NebulaColor8 color);
     void setAmbient(u32 channel, NebulaColor8 color);
     void setFog(f32 start, f32 end, f32 nearZ, f32 farZ, NebulaColor8 color);
+    // The fog's start and end made from the place (x, y, z) at `strength` in each picture's view (MR::calcFogStartEnd's
+    // rule), not the step's main camera: a mirror's view and a picture between two steps have their own.
+    void setFogAnchor(f32 x, f32 y, f32 z, f32 strength);
     // The draw's pipeline state in place of the material's.
     void setState(u32 state);
     u32 getState() const;
@@ -254,6 +257,7 @@ private:
         Edit_Fog = 1u << 7,
         Edit_Coord = 1u << 8,  // mCoordEdits
         Edit_Scale0 = 1u << 9,
+        Edit_FogAnchor = 1u << 10,
     };
 
     // A coordinate's rows and a map's image this set-up changes, in the frame's memory.
@@ -295,6 +299,7 @@ private:
     f32 mMaterialColors[2][4];
     f32 mAmbient[2][4];
     f32 mFogValues[2][4];
+    f32 mFogAnchor[4];
     f32 mScale0[4];
     f32 mFlatColor[4];
     s32 mForm;

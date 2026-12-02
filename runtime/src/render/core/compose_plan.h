@@ -16,15 +16,16 @@
 
 namespace galaxy::render::core {
 
-// The blocks the pass makes (now.gpu_block): NEBULA_BLOCK_GPU_ROWS, under a camera in calc mode 0 or 1 (R5.5 and R5.6
-// move calc mode 2 and eye-space blocks), and no block whose rows the CPU reads (one whose normal rows another block
+// The blocks the pass makes (now.gpu_block): NEBULA_BLOCK_GPU_ROWS, in calc mode 0, 1 or 2, under a camera or in the
+// eye's space, and no block whose rows the CPU reads (one whose normal rows another block
 // copies, one with an item the reflection's occlusion reads), nor one that takes another's normal rows. `models`: each
 // block's tables, or null. Returns how many.
 std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*>& models);
 
 // now.gpu_block's inputs into now.compose_inputs, now.compose_jobs and now.compose_inverses. `rows` and `world`: each
-// block's rows and world rows from the walk's first. `moving`: a joint's motion stands for it (joints_at's rule).
-void pack_compose(ListData& now, bool moving, const std::vector<const ModelTables*>& models,
+// block's rows and world rows from the walk's first. `moving`: a joint's motion stands for it (joints_at's rule), and a
+// calc-mode-2 block's base is mixed with its pair's in `before`.
+void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world);
 
 // The rows a walk writes at its Constants::cameras_at: each camera at t, three rows, then where a world job reads them

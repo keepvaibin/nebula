@@ -262,7 +262,7 @@ private:
     unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
     void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
-    void plan_compose(core::ListData& now, bool moving);
+    void plan_compose(core::ListData& now, const core::ListData* before, bool moving);
     [[nodiscard]] bool keep_compose_inputs(core::ListData& now);
     void release_compose_inputs(core::ListData& now) noexcept;
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);

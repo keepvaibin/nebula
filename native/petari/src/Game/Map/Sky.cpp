@@ -3,6 +3,8 @@
 #include "Game/LiveActor/MirrorReflectionModel.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Map/SpaceInner.hpp"
+#include "Game/Render/Model.hpp"
+#include "Game/Util/ModelUtil.hpp"
 #include "Game/Util/ActorSwitchUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
@@ -53,6 +55,7 @@ void Sky::init(const TableIter& rIter) {
     if (mirrorType == 0) {
         mReflectionModel = new MirrorReflectionModel(this, "鏡内モデル", objName, getBaseMtx());
         mReflectionModel->initWithoutIter();
+        MR::getModel(mReflectionModel)->onFlag(ModelFlag_AtCamera);
     }
 
     MR::tryStartAllAnim(this, objName);
@@ -80,6 +83,7 @@ void Sky::calcAnim() {
 
 void Sky::initModel(const char* pModelName) {
     initModelManagerWithAnm(pModelName, nullptr, false);
+    MR::getModel(this)->onFlag(ModelFlag_AtCamera);
 }
 
 void Sky::control() {

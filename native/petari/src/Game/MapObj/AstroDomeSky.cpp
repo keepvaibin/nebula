@@ -2,6 +2,7 @@
 #include "Game/LiveActor/MaterialCtrl.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Map/SphereSelector.hpp"
+#include "Game/Render/Model.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DrawUtil.hpp"
@@ -49,6 +50,7 @@ void AstroDomeSky::init(const TableIter& rIter) {
     const s32 skyCount = static_cast< s32 >(ARRAY_SIZE(::cAstroDomeSkyTable));
     const char* pSkyName = ::cAstroDomeSkyTable[domeId >= 1 ? (domeId - 1) % skyCount : 0];
     initModelManagerWithAnm(pSkyName, nullptr, true);
+    MR::getModel(this)->onFlag(ModelFlag_AtCamera);
 
     mProjmap = MR::initMaterialProjmapEffectMtxSetter(this);
     MR::prepareMaterials(this);

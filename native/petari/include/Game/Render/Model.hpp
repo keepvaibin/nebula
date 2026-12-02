@@ -216,6 +216,7 @@ enum ModelFlag {
     ModelFlag_None = 0x0,
     ModelFlag_NoView = 0x1,          // draw matrices are its joints' as they are
     ModelFlag_UseDefaultBase = 0x2,  // joints from no base: the view is made with the base at draw
+    ModelFlag_AtCamera = 0x4,        // its base is centred on the camera each step: each picture centres it on its own
 };
 
 typedef void (*ModelCalcCallBack)(Model*, u32);

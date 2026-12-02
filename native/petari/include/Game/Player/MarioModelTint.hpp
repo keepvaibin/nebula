@@ -15,7 +15,9 @@ struct MarioModelTint {
         Kind_Ghost,         // the ghost's colour in colour 0
     };
 
-    MarioModelTint() : kind(Kind_None), alpha(0), hasFog(false), fogStart(0.0f), fogEnd(0.0f), fogNear(0.0f), fogFar(0.0f) {
+    MarioModelTint()
+        : kind(Kind_None), alpha(0), hasFog(false), fogStart(0.0f), fogEnd(0.0f), fogNear(0.0f), fogFar(0.0f), fogStrength(0.0f) {
+        fogAnchor[0] = fogAnchor[1] = fogAnchor[2] = 0.0f;
         color0.r = color0.g = color0.b = color0.a = 0;
         color1 = color0;
         fogColor = color0;
@@ -33,4 +35,6 @@ struct MarioModelTint {
     f32 fogEnd;
     f32 fogNear;
     f32 fogFar;
+    f32 fogAnchor[3];  // the place the fog's range is made from in each picture's view, at `fogStrength`
+    f32 fogStrength;
 };

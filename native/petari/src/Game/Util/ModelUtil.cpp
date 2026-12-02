@@ -159,7 +159,9 @@ namespace MR {
     }
 
     // Linear fog whose fraction at pos's depth is `strength`: from 100, or later when the end would pass 100000.
-    // Strength 0 starts the fog at pos's depth and ends it at 100000.
+    // Strength 0 starts the fog at pos's depth and ends it at 100000. The step's main view; a draw that also gives its
+    // anchor (MaterialDraw::setFogAnchor) has the renderer make it per picture by the same rule (material_block.h
+    // resolve_fog_rows).
     void calcFogStartEnd(Vec3f pos, f32 strength, f32* pFogStart, f32* pFogEnd) {
         Vec viewPos;
         NebulaMtxMultVec(ModelSys::mViewMtx, pos, &viewPos);

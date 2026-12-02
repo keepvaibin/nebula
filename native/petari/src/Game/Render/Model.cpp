@@ -696,18 +696,27 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     block.slot = pWriter->mSlot;
     block.generation = pWriter->mMotionEpoch;
     block.flags = NEBULA_BLOCK_WORLD_ROWS;
-    // Step 5 (RenderPath): the block's group on the new path has its rows made by the compose pass.
-    const ModelData* pData = pWriter->mModelData;
-    const RenderPath::Group group = RenderPath::poseGroup(jointNum, pData->mWeighted, pData->hasBillboard(), pPose->mCalcMode);
-    if (group != RenderPath::Group_Count && Frame::paths().of(group) == RenderPath::Path_New) {
-        block.flags |= NEBULA_BLOCK_GPU_ROWS;
-    }
     block.camera = ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR &&
                            pPose->mRole != NEBULA_CAMERA_SHADOW
                        ? Frame::camera(ModelSys::mViewOverride, NEBULA_CAMERA_OTHER)
                        : Frame::camera(pPose->mView, pPose->mRole);
+    // Step 5 (RenderPath): the block's group on the new path has its rows made by the compose pass.
+    const ModelData* pData = pWriter->mModelData;
+    const RenderPath::Group group = RenderPath::poseGroup(jointNum, pData->mWeighted, pData->hasBillboard(), pPose->mCalcMode,
+                                                          block.camera == NEBULA_NONE32);
+    if (Frame::paths().of(group) == RenderPath::Path_New) {
+        block.flags |= NEBULA_BLOCK_GPU_ROWS;
+    }
     block.calc_mode = pPose->mCalcMode;
     block.normals_from = pPose->mNormalFrom != nullptr ? poseBlock(pPose->mNormalFrom) : NEBULA_NONE32;
+    if (pWriter->checkFlag(ModelFlag_AtCamera) && pPose->mCalcMode == 0) {
+        // A sky: centred on the camera of the step; each picture centres it on its own camera, a mirror's included.
+        block.flags |= NEBULA_BLOCK_AT_CAMERA;
+        for (u32 r = 0; r < 3; r++) {
+            block.base[r][0] = block.base[r][1] = block.base[r][2] = 0.0f;
+            block.base[r][3] = pPose->mBase[r][3];
+        }
+    }
     if (pPose->mCalcMode == 2) {
         // The camera's matrix takes the base with its scale in its columns; the translation stays.
         for (u32 r = 0; r < 3; r++) {

@@ -127,6 +127,45 @@ inline void turn_eye_rows(const NebulaModelRowSource* sources, std::uint32_t cou
     }
 }
 
+// A record's anchored fog (NEBULA_SOURCE_FOG_ANCHOR: x, y, z, strength), or null.
+[[nodiscard]] inline const float* fog_anchor(const NebulaFrameSource* own, std::uint32_t own_count, const float (*values)[4],
+                                             std::uint32_t value_count) noexcept {
+    for (std::uint32_t i = 0; i < own_count; ++i) {
+        if (own[i].source == NEBULA_SOURCE_FOG_ANCHOR && own[i].rows != 0u && own[i].value < value_count) {
+            return values[own[i].value];
+        }
+    }
+    return nullptr;
+}
+
+// R5.6 (P-239's fog part): the start and end of each NEBULA_SOURCE_FOG row from the anchor's depth in `view` (eye from
+// world, three rows of four), by MR::calcFogStartEnd's rule (ModelUtil.cpp) in the same order of operations, so a picture
+// of the step's view has the step's values to the bit.
+inline void resolve_fog_rows(const NebulaModelRowSource* sources, std::uint32_t count, const float (*view)[4],
+                             const float anchor[4], float (*rows)[4]) noexcept {
+    if (sources == nullptr) {
+        return;
+    }
+    const float x = anchor[0], y = anchor[1], z = anchor[2], strength = anchor[3];
+    const float depth = -((view[2][0] * x + view[2][2] * z) + (view[2][1] * y + view[2][3]));
+    float start = 100.0f, end = 100000.0f;
+    if (strength == 0.0f) {
+        start = depth;
+    } else {
+        end = 100.0f + ((depth - 100.0f) / strength);
+        if (end > 100000.0f) {
+            end = 100000.0f;
+            start = depth - (100000.0f - depth) * (strength / (1.0f - strength));
+        }
+    }
+    for (std::uint32_t k = 0; k < count; ++k) {
+        if (sources[k].source == NEBULA_SOURCE_FOG) {
+            rows[k][0] = start;
+            rows[k][1] = end;
+        }
+    }
+}
+
 inline void build_block(const float (*base)[4], const NebulaModelRowSource* sources, std::uint32_t count, const BlockValues& v,
                         float (*out)[4]) noexcept {
     for (std::uint32_t r = 0; r < count; ++r) {

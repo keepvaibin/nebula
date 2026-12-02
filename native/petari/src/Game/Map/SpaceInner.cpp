@@ -1,5 +1,7 @@
 #include "Game/Map/SpaceInner.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/Render/Model.hpp"
+#include "Game/Util/ModelUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -18,6 +20,7 @@ SpaceInner::SpaceInner(const char* pName) : LiveActor(pName) {
 void SpaceInner::init(const TableIter& rIter) {
     MR::initDefaultPos(this, rIter);
     initModelManagerWithAnm("SpaceInner", nullptr, false);
+    MR::getModel(this)->onFlag(ModelFlag_AtCamera);
     MR::connectToSceneSky(this);
     initNerve(GET_NERVE(SpaceInner, HostTypeAppear));
     MR::invalidateClipping(this);

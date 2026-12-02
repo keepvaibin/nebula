@@ -1,4 +1,6 @@
 #include "Game/Screen/HeatHazeEffect.hpp"
+#include "Game/LiveActor/ModelManager.hpp"
+#include "Game/Render/Model.hpp"
 #include "Game/AreaObj/HazeCube.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
@@ -14,6 +16,16 @@ HeatHazeEffect::HeatHazeEffect(const char* pName) : LiveActor(pName), mHazeDista
 void HeatHazeEffect::appear() {
     LiveActor::appear();
     MR::startBtk(this, "ShimmerBoard");
+}
+
+// The board in the eye's space, mHazeDistance in front of the camera, facing it: its model takes no view
+// (ModelFlag_NoView), so each picture draws it at that picture's camera, a mirror's or one between two steps included.
+// mPosition stays the board's place in the world, for the game's reads.
+void HeatHazeEffect::calcAndSetBaseMtx() {
+    Mtx base;
+    NebulaMtxIdentity(base);
+    base[2][3] = -mHazeDistance;
+    MR::setBaseTRMtx(this, base);
 }
 
 void HeatHazeEffect::control() {
@@ -35,6 +47,7 @@ HeatHazeDirector::HeatHazeDirector(const char* pName) : NameObj(pName) {
 
 void HeatHazeEffect::init(const TableIter& /*rIter*/) {
     initModelManagerWithAnm("ShimmerBoard", nullptr, false);
+    mModelManager->getModel()->onFlag(ModelFlag_NoView);
     MR::connectToSceneIndirectMapObj(this);
     MR::invalidateClipping(this);
     makeActorDead();

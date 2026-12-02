@@ -285,6 +285,7 @@ void MarioModelTint::send(MaterialDraw& rDraw) const {
         rDraw.setMaterialColor(0, color1);
         if (hasFog) {
             rDraw.setFog(fogStart, fogEnd, fogNear, fogFar, fogColor);
+            rDraw.setFogAnchor(fogAnchor[0], fogAnchor[1], fogAnchor[2], fogStrength);
         }
         rDraw.applyPass(NEBULA_FORM_PASS_PLAYER_LIGHT);
         break;

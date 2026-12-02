@@ -24,6 +24,8 @@ namespace RenderPath {
         Group_RigidJoints,  // R5.2: a block of many joints, each draw taking one
         Group_Weighted,     // R5.3: a block whose draws mix joints (envelopes)
         Group_Billboard,    // R5.4: a model with billboard joints, or a block in calc mode 1 (the view in its joints)
+        Group_CalcMode2,    // R5.5: a block in calc mode 2 (a camera's base under its joints)
+        Group_EyeSpace,     // R5.6: a block whose joints are in the eye's space (no camera)
         Group_Count
     };
 
@@ -45,6 +47,8 @@ namespace RenderPath {
         {Step_Poses, "rigid-joints", Path_Old},
         {Step_Poses, "weighted", Path_Old},
         {Step_Poses, "billboard", Path_Old},
+        {Step_Poses, "calc-mode-2", Path_Old},
+        {Step_Poses, "eye-space", Path_Old},
         {Step_Count, "", Path_Old},
     };
 
@@ -97,10 +101,13 @@ namespace RenderPath {
         return out;
     }
 
-    // A pose block's group of step 5, by its model's kind and its calc mode; Group_Count for calc mode 2 (R5.5's).
-    inline Group poseGroup(uint32_t jointCount, bool weighted, bool billboard, uint32_t calcMode) {
+    // A pose block's group of step 5, by where its joints are (the eye's space, a calc mode), then its model's kind.
+    inline Group poseGroup(uint32_t jointCount, bool weighted, bool billboard, uint32_t calcMode, bool eyeSpace) {
+        if (eyeSpace) {
+            return Group_EyeSpace;
+        }
         if (calcMode == 2) {
-            return Group_Count;
+            return Group_CalcMode2;
         }
         if (billboard || calcMode == 1) {
             return Group_Billboard;

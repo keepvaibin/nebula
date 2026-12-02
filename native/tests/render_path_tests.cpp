@@ -19,9 +19,10 @@ namespace {
 int main() {
     using namespace RenderPath;
 
-    expect(Step_Count == 1 && Group_Count == 4, "step 5 alone is switched, with its groups");
+    expect(Step_Count == 1 && Group_Count == 6, "step 5 alone is switched, with its groups");
     expect(groupNamed("one-joint") == Group_OneJoint && groupNamed("rigid-joints") == Group_RigidJoints &&
-               groupNamed("weighted") == Group_Weighted && groupNamed("billboard") == Group_Billboard,
+               groupNamed("weighted") == Group_Weighted && groupNamed("billboard") == Group_Billboard &&
+               groupNamed("calc-mode-2") == Group_CalcMode2 && groupNamed("eye-space") == Group_EyeSpace,
            "a plan line names step 5's groups");
     for (uint32_t g = 0; g < Group_Count; g++) {
         expect(cGroups[g].mStep == Step_Poses, "every group is step 5's");
@@ -29,14 +30,16 @@ int main() {
     expect(groupNamed("plain-unlit") == Group_Count && groupNamed("site-quads") == Group_Count && groupNamed("") == Group_Count &&
                groupNamed(nullptr) == Group_Count,
            "step 3's and step 4's names went with their groups");
-    expect(groupsOf(Step_Poses) == everyGroup() && everyGroup() == 15u, "every group is step 5's");
-    expect(poseGroup(1, false, false, 0) == Group_OneJoint && poseGroup(7, false, false, 0) == Group_RigidJoints,
+    expect(groupsOf(Step_Poses) == everyGroup() && everyGroup() == 63u, "every group is step 5's");
+    expect(poseGroup(1, false, false, 0, false) == Group_OneJoint && poseGroup(7, false, false, 0, false) == Group_RigidJoints,
            "a block of plain joints is one-joint or rigid-joints by its count");
-    expect(poseGroup(7, true, false, 0) == Group_Weighted, "a model with envelopes is weighted");
-    expect(poseGroup(1, false, true, 0) == Group_Billboard && poseGroup(7, true, false, 1) == Group_Billboard,
+    expect(poseGroup(7, true, false, 0, false) == Group_Weighted, "a model with envelopes is weighted");
+    expect(poseGroup(1, false, true, 0, false) == Group_Billboard && poseGroup(7, true, false, 1, false) == Group_Billboard,
            "a billboard model and a calc-mode-1 block are billboard");
-    expect(poseGroup(1, false, false, 2) == Group_Count && poseGroup(7, true, true, 2) == Group_Count,
-           "calc mode 2 is no group yet (R5.5)");
+    expect(poseGroup(1, false, false, 2, false) == Group_CalcMode2 && poseGroup(7, true, true, 2, false) == Group_CalcMode2,
+           "a calc-mode-2 block is calc-mode-2 whatever its model");
+    expect(poseGroup(1, false, false, 0, true) == Group_EyeSpace && poseGroup(7, true, true, 2, true) == Group_EyeSpace,
+           "a block in the eye's space is eye-space whatever its model and calc mode");
     expect(defaultNew() == 0u, "main's defaults keep every group on the old path");
 
     Setting setting = {defaultNew()};

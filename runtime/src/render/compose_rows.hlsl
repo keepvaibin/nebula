@@ -235,6 +235,7 @@ void ComposeCS(uint3 id : SV_DispatchThreadID) {
     // The place's row from the walk's first; the joint record's or the first mix's; the camera's; the mixes.
     const uint4 job = asuint(input_row(at));
     const uint flags = asuint(input_row(at + 1u).x);
+    const uint base_row = asuint(input_row(at + 1u).y);
     const float3 normal_scale = input_row(at + 2u).xyz;
 
     Rows34 place;
@@ -243,7 +244,36 @@ void ComposeCS(uint3 id : SV_DispatchThreadID) {
     } else {
         place = joint_at(job.y);
     }
-    if (job.z != kNone) {
+    // The view over the joints: the camera's, a calc-mode-2 block's base (mixed at t), or the camera times the base.
+    if (base_row != kNone) {
+        Rows34 base = load34(base_row);
+        if (g_moving != 0u && (flags & 8u) != 0u) {
+            const Rows34 before = load34(base_row + 3u);
+            [unroll] for (uint i = 0u; i < 3u; ++i) {
+                precise float4 mixed = before.r[i] + (base.r[i] - before.r[i]) * g_t;
+                base.r[i] = mixed;
+            }
+        }
+        if ((flags & 16u) != 0u) {
+            // A sky: its place about the centre the game put it on, turned by the picture's camera alone.
+            [unroll] for (uint i = 0u; i < 3u; ++i) {
+                precise float about = place.r[i].w - base.r[i].w;
+                place.r[i].w = about;
+            }
+            if (job.z != kNone) {
+                Rows34 turn = camera34(job.z);
+                [unroll] for (uint k = 0u; k < 3u; ++k) {
+                    turn.r[k].w = 0.0f;
+                }
+                place = times(turn, place);
+            }
+        } else {
+            if (job.z != kNone) {
+                base = times(camera34(job.z), base);
+            }
+            place = times(base, place);
+        }
+    } else if (job.z != kNone) {
         place = times(camera34(job.z), place);
     }
     Rows34 normal;

@@ -76,9 +76,14 @@ Affine34 nudge(std::mt19937& random, const Affine34& m) {
     return galaxy::render::affine_multiply(m, joint_of(random, true, 0.15f, 4.0f));
 }
 
-enum Kind : unsigned { kOneJoint, kRigid, kWeighted, kBillboard, kEyeRigid, kEyeWeighted, kEyeBillboard, kKinds };
-const char* const kKindNames[kKinds] = {"one joint", "rigid joints", "weighted", "billboard", "calc 1 rigid",
-                                        "calc 1 weighted", "calc 1 billboard"};
+enum Kind : unsigned {
+    kOneJoint, kRigid, kWeighted, kBillboard, kEyeRigid, kEyeWeighted, kEyeBillboard, kBaseRigid, kBaseWeighted, kEyeSpace,
+    kSky, kKinds
+};
+const char* const kKindNames[kKinds] = {"one joint",       "rigid joints",     "weighted",     "billboard",
+                                        "calc 1 rigid",    "calc 1 weighted",  "calc 1 billboard",
+                                        "calc 2 rigid",    "calc 2 weighted",  "eye space",
+                                        "sky"};
 
 // A model's tables, as registries.cpp makes them.
 struct Model {
@@ -153,6 +158,10 @@ struct Scene {
     std::vector<const core::ModelTables*> models;
     NebulaFrameList list{};
     core::ListData now;
+    // The list of the step before, for the calc-mode-2 blocks' bases (each one's pair has the same index).
+    std::vector<NebulaFrameBlock> blocks_before;
+    NebulaFrameList list_before{};
+    core::ListData before;
 };
 
 void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model& weighted, const Model& billboard) {
@@ -171,24 +180,46 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
     s.joints.resize(count);
     s.flags.resize(count);
     s.models.resize(count);
+    s.blocks_before.assign(count, NebulaFrameBlock{});
     core::ListData& now = s.now;
+    now.block_before.assign(count, NEBULA_NONE32);
     now.block_camera.resize(count);
     now.block_world_wanted.resize(count);
     now.motion_first.assign(count, NEBULA_NONE32);
     now.camera_motion = s.camera_motion;
     for (std::uint32_t b = 0; b < count; ++b) {
         const Kind kind = static_cast<Kind>(b % kKinds);
-        const Model* model = kind == kRigid || kind == kEyeRigid             ? &rigid
-                             : kind == kWeighted || kind == kEyeWeighted     ? &weighted
-                             : kind == kBillboard || kind == kEyeBillboard   ? &billboard
-                                                                             : nullptr;
-        const bool eye = kind >= kEyeRigid;
+        const Model* model = kind == kRigid || kind == kEyeRigid || kind == kBaseRigid || kind == kSky ? &rigid
+                             : kind == kWeighted || kind == kEyeWeighted || kind == kBaseWeighted ? &weighted
+                             : kind == kBillboard || kind == kEyeBillboard || kind == kEyeSpace   ? &billboard
+                                                                                                   : nullptr;
+        // Calc mode 1's joints hold their camera's view; an eye-space block's are in the eye under no camera of its own,
+        // held still under its pass's camera (every other one) or under none.
+        const bool calc1 = kind >= kEyeRigid && kind <= kEyeBillboard;
+        const bool eye_space = kind == kEyeSpace;
+        const bool eye = calc1 || eye_space;
         const std::uint32_t joint_count = model != nullptr ? model->tables.joint_count : 1u;
         NebulaFrameBlock& block = s.blocks[b];
         block = NebulaFrameBlock{};
         block.flags = NEBULA_BLOCK_GPU_ROWS;
-        block.camera = b % 3u;
-        block.calc_mode = eye ? 1u : 0u;
+        block.camera = eye_space ? NEBULA_NONE32 : b % 3u;
+        block.calc_mode = calc1 ? 1u : kind == kBaseRigid || kind == kBaseWeighted ? 2u : 0u;
+        if (kind == kSky) {
+            block.flags |= NEBULA_BLOCK_AT_CAMERA;  // its centre in base's column 3, as Model.cpp writes it
+        }
+        if (block.calc_mode == 2u || kind == kSky) {
+            // The base at the step and, but for every third block, a paired base of the step before.
+            Affine34 base_b = joint_of(random, false, 2.0f, 30.0f);
+            Affine34 base_a = nudge(random, base_b);
+            if (kind == kSky) {
+                for (unsigned r = 0; r < 3u; ++r) {
+                    for (unsigned c = 0; c < 3u; ++c) base_b[r * 4u + c] = base_a[r * 4u + c] = 0.0f;
+                }
+            }
+            std::memcpy(block.base, base_b.data(), sizeof(block.base));
+            std::memcpy(s.blocks_before[b].base, base_a.data(), sizeof(block.base));
+            now.block_before[b] = (b / kKinds) % 3u != 2u ? b : NEBULA_NONE32;
+        }
         block.joint_count = joint_count;
         block.normals_from = NEBULA_NONE32;
         if (b % 7u == 3u || b % 11u == 5u) {
@@ -199,7 +230,8 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
         s.kinds[b] = kind;
         s.models[b] = model != nullptr ? &model->tables : nullptr;
         s.flags[b].assign(joint_count / 32u + 1u, 0u);
-        now.block_camera[b] = block.camera;
+        now.block_camera[b] = eye_space ? ((b / kKinds) % 2u == 0u ? b % 3u : NEBULA_NONE32) : block.camera;
+        const std::uint32_t held = now.block_camera[b];
         now.block_world_wanted[b] = b % 5u == 2u || b % 9u == 4u ? 1u : 0u;
         // The joints at both steps and their motions as pairing.cpp makes them.
         const bool moves = b % 6u != 1u;
@@ -208,10 +240,13 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
             const bool scale_free = (b + j) % 3u == 0u;
             if (scale_free) s.flags[b][j >> 5u] |= 1u << (j & 31u);
             Affine34 at_b, at_a;
-            if (eye) {
+            if (eye && held == NEBULA_NONE32) {
+                at_a = joint_of(random, scale_free);
+                at_b = nudge(random, at_a);
+            } else if (eye) {
                 const Affine34 world_a = joint_of(random, scale_free);
-                at_a = galaxy::render::affine_multiply(s.camera_a[block.camera], world_a);
-                at_b = galaxy::render::affine_multiply(s.camera_b[block.camera], nudge(random, world_a));
+                at_a = galaxy::render::affine_multiply(s.camera_a[held], world_a);
+                at_b = galaxy::render::affine_multiply(s.camera_b[held], nudge(random, world_a));
                 if ((b + j) % 4u == 1u) {
                     at_a = at_b;  // held to the camera: the eye matrix did not change
                 }
@@ -224,7 +259,9 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
             if (eye) {
                 EyeMotion motion;
                 // A joint of no match before (every fourth) is still in the world.
-                galaxy::render::eye_motion((b + j) % 4u == 3u ? nullptr : &at_a, at_b, s.camera_motion[block.camera], false,
+                static const CameraMotion kNoCamera{};
+                galaxy::render::eye_motion((b + j) % 4u == 3u ? nullptr : &at_a, at_b,
+                                           held != NEBULA_NONE32 ? s.camera_motion[held] : kNoCamera, held == NEBULA_NONE32,
                                            motion);
                 now.joint_motion.push_back(static_cast<std::uint32_t>(now.eye_motions.size()));
                 now.eye_motions.push_back(motion);
@@ -244,6 +281,9 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
     s.list.block_count = count;
     s.list.camera_count = static_cast<std::uint32_t>(s.camera_a.size());
     now.list = &s.list;
+    s.list_before.blocks = s.blocks_before.data();
+    s.list_before.block_count = count;
+    s.before.list = &s.list_before;
 }
 
 struct Device {
@@ -282,6 +322,32 @@ float worst(const float* gpu, const float* cpu, std::size_t count) {
     return out;
 }
 
+// The condition number of a place's 3 x 3 part (infinity norm, at least 1): an inverse transpose's relative error is the
+// place's times it, so a normal's difference is held to its place's precision, not to how well its matrix is made.
+float condition(const float* place) {
+    double a[3][3];
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) a[r][c] = place[r * 4 + c];
+    const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                       a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    if (det == 0.0) {
+        return 1.0f;
+    }
+    double inv[3][3];
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const int r1 = (c + 1) % 3, r2 = (c + 2) % 3, c1 = (r + 1) % 3, c2 = (r + 2) % 3;
+            inv[r][c] = (a[r1][c1] * a[r2][c2] - a[r1][c2] * a[r2][c1]) / det;
+        }
+    }
+    double norm = 0.0, inverse = 0.0;
+    for (int r = 0; r < 3; ++r) {
+        norm = std::max(norm, std::fabs(a[r][0]) + std::fabs(a[r][1]) + std::fabs(a[r][2]));
+        inverse = std::max(inverse, std::fabs(inv[r][0]) + std::fabs(inv[r][1]) + std::fabs(inv[r][2]));
+    }
+    return static_cast<float>(std::max(1.0, norm * inverse));
+}
+
 struct Result {
     float place[kKinds]{};   // each kind's place rows' worst difference
     float normal[kKinds]{};  // its normal rows'
@@ -291,7 +357,7 @@ struct Result {
     [[nodiscard]] float worst_place(bool billboards) const {
         float out = 0.0f;
         for (unsigned k = 0; k < kKinds; ++k) {
-            if (billboards == (k == kBillboard || k == kEyeBillboard)) out = std::max(out, place[k]);
+            if (billboards == (k == kBillboard || k == kEyeBillboard || k == kEyeSpace)) out = std::max(out, place[k]);
         }
         return out;
     }
@@ -299,9 +365,10 @@ struct Result {
 };
 
 // The scene's list through the pass at `t`, packed with its motions when `packed_moving`, the walk between two steps
-// when `moving`; against the walk's CPU rows. `plant`: one camera row the pass reads is moved, which the compare must
-// catch.
-Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool packed_moving, bool moving, float t, bool plant) {
+// when `moving`; against the walk's CPU rows. `plant`: one row the pass reads is moved, which the compare must catch: a
+// camera row (kPlantCamera) or a calc-mode-2 block's base (kPlantBase).
+enum Plant : unsigned { kPlantNone, kPlantCamera, kPlantBase };
+Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool packed_moving, bool moving, float t, Plant plant) {
     Result result;
     core::ListData& now = s.now;
     const NebulaFrameList& list = s.list;
@@ -316,7 +383,7 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         total += now.block_world_wanted[b] != 0u ? matrices * core::kRowsPerMatrix : 0u;
     }
     expect(core::select_compose(now, s.models) == list.block_count, "every block of the scene is the pass's");
-    core::pack_compose(now, packed_moving, s.models, rows, world);
+    core::pack_compose(now, &s.before, packed_moving, s.models, rows, world);
     result.jobs = now.compose_jobs;
 
     std::vector<Affine34> cameras(list.camera_count);
@@ -342,8 +409,17 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
            "the test's ring holds the inputs");
     std::memcpy(ring_rows[inputs_at], now.compose_inputs.data(), now.compose_inputs.size() * sizeof(float));
     core::write_compose_cameras(now, cameras, ring_rows + cameras_at);
-    if (plant) {
+    if (plant == kPlantCamera) {
         ring_rows[cameras_at][3] += 25.0f;  // the first camera 5 % of the scene's size to the side
+    } else if (plant == kPlantBase) {
+        // The first job's base with a calc-mode-2 block's, moved as far.
+        const auto* jobs = reinterpret_cast<const compose::Job*>(now.compose_inputs.data());
+        for (std::uint32_t j = 0; j < now.compose_jobs; ++j) {
+            if (jobs[j].base_row != compose::kNone) {
+                ring_rows[inputs_at + jobs[j].base_row][3] += 25.0f;
+                break;
+            }
+        }
     }
     compose::Constants constants;
     constants.job_count = now.compose_jobs;
@@ -382,9 +458,24 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         in.joint_count = block.joint_count;
         in.normal_scale = block.normal_scale;
         const std::uint32_t camera = now.block_camera[b];
-        if (block.calc_mode != 1u) {
+        if (block.calc_mode != 1u && block.camera != NEBULA_NONE32) {
             in.view = reinterpret_cast<const float (*)[4]>(cameras[block.camera].data());
         }
+        float base_at[3][4];
+        if (block.calc_mode == 2u || kind == kSky) {
+            std::memcpy(base_at, block.base, sizeof(base_at));
+            if (moving && now.block_before[b] != NEBULA_NONE32) {
+                const float* a = &s.blocks_before[now.block_before[b]].base[0][0];
+                const float* c = &block.base[0][0];
+                for (unsigned i = 0; i < 12u; ++i) (&base_at[0][0])[i] = a[i] + (c[i] - a[i]) * t;
+            }
+            if (block.calc_mode == 2u) {
+                in.base = base_at;
+            }
+        }
+        // A sky's eye rows: its joints less its centre at t, under the camera's turn alone (NEBULA_BLOCK_AT_CAMERA).
+        std::vector<float> sky_joints;
+        Affine34 turn{};
         if (moving && now.motion_first[b] != NEBULA_NONE32) {
             joints_t.resize(std::size_t{block.joint_count} * 12u);
             auto* at = reinterpret_cast<float (*)[4]>(joints_t.data());
@@ -393,13 +484,25 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         }
         const std::uint32_t matrices = core::draw_matrices_of(in);
         std::vector<float> cpu(std::size_t{matrices} * core::kRowsPerMatrix * 4u);
-        core::compose_rows(in, reinterpret_cast<float (*)[4]>(cpu.data()));
+        core::ComposeInput eye_in = in;
+        if (kind == kSky) {
+            sky_joints.assign(&in.joints[0][0], &in.joints[0][0] + std::size_t{block.joint_count} * 12u);
+            for (std::uint32_t j = 0; j < block.joint_count; ++j) {
+                for (unsigned r = 0; r < 3u; ++r) sky_joints[j * 12u + r * 4u + 3u] -= base_at[r][3];
+            }
+            turn = cameras[block.camera];
+            turn[3] = turn[7] = turn[11] = 0.0f;
+            eye_in.joints = reinterpret_cast<const float (*)[4]>(sky_joints.data());
+            eye_in.view = reinterpret_cast<const float (*)[4]>(turn.data());
+        }
+        core::compose_rows(eye_in, reinterpret_cast<float (*)[4]>(cpu.data()));
         const auto compare = [&](std::uint32_t at, const std::vector<float>& want) {
             for (std::uint32_t m = 0; m < matrices; ++m) {
                 const float* gpu = ring_rows[rows_at + at + m * core::kRowsPerMatrix];
                 const float* expected = want.data() + m * core::kRowsPerMatrix * 4u;
                 result.place[kind] = std::max(result.place[kind], worst(gpu, expected, 12u));
-                result.normal[kind] = std::max(result.normal[kind], worst(gpu + 12u, expected + 12u, 12u));
+                result.normal[kind] =
+                    std::max(result.normal[kind], worst(gpu + 12u, expected + 12u, 12u) / condition(expected));
             }
         };
         compare(rows[b], cpu);
@@ -445,23 +548,26 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
            "the scene's eye motions are still (in the eye and in the world), taken apart, and mixed directly");
 
     std::cerr << "[compose-test] " << barriers << " barriers (place/normal worst by kind)\n";
-    const Result step = run(d, pass, scene, false, false, 1.0f, false);
+    const Result step = run(d, pass, scene, false, false, 1.0f, kPlantNone);
     report("step", step);
     expect(step.ran && step.worst_place(false) == 0.0f, "at a step the pass's place rows are the CPU's to the bit");
     expect(step.ran && step.worst_place(true) <= 1e-6f, "at a step a billboard's place rows are the CPU's (device roots)");
     expect(step.ran && step.worst_normal() <= 1e-6f, "at a step the pass's normal rows are the CPU's (device division)");
-    const Result after = run(d, pass, scene, true, false, 1.0f, false);
+    const Result after = run(d, pass, scene, true, false, 1.0f, kPlantNone);
     report("step, packed moving", after);
     expect(after.ran && after.worst_place(false) == 0.0f && after.worst_place(true) <= 1e-6f && after.worst_normal() <= 1e-6f,
            "a walk at a step of a list packed for its motions takes the joints at the step");
-    const Result between = run(d, pass, scene, true, true, 0.37f, false);
+    const Result between = run(d, pass, scene, true, true, 0.37f, kPlantNone);
     report("between", between);
     expect(between.ran && between.worst_place(false) <= 1e-5f && between.worst_place(true) <= 1e-5f &&
                between.worst_normal() <= 1e-5f,
            "between two steps the pass's rows are the CPU's at joints_at (device sines)");
-    const Result planted = run(d, pass, scene, false, false, 1.0f, true);
+    const Result planted = run(d, pass, scene, false, false, 1.0f, kPlantCamera);
     expect(planted.ran && planted.worst_place(false) > 1e-3f, "a planted wrong camera row is caught");
-    std::cerr << "[compose-test] planted " << planted.worst_place(false) << '\n';
+    const Result planted_base = run(d, pass, scene, true, true, 0.37f, kPlantBase);
+    const float base_worst = std::max(planted_base.place[kBaseRigid], planted_base.place[kBaseWeighted]);
+    expect(planted_base.ran && base_worst > 1e-3f, "a planted wrong calc-mode-2 base is caught");
+    std::cerr << "[compose-test] planted camera " << planted.worst_place(false) << ", base " << base_worst << '\n';
 }
 
 }  // namespace

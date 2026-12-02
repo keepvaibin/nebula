@@ -243,7 +243,7 @@ void RenderCore::count_coverage(const ListData& now, const ListData& before) noe
 
 // The compose pass's blocks and the list's inputs for it (render/core/compose_plan.h), packed once and again when its
 // motions are first ready.
-void RenderCore::plan_compose(ListData& now, bool moving) {
+void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving) {
     const NebulaFrameList& list = *now.list;
     if (now.compose_packed && (now.compose_moving || !moving)) {
         return;
@@ -266,7 +266,7 @@ void RenderCore::plan_compose(ListData& now, bool moving) {
         compose_models_[b] = model != 0u ? &registries_.model(model).tables : nullptr;
     }
     if (core::select_compose(now, compose_models_) != 0u) {
-        core::pack_compose(now, moving, compose_models_, walk_block_rows_, walk_block_world_);
+        core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_);
     }
 }
 
@@ -368,7 +368,7 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     // The compose pass makes its blocks' rows where the renderer can run it here (a renderer whose passes are objects
     // runs it only between them); else the CPU makes them, the old path's way.
     const bool moving = between && now.motion_ready && before != nullptr;
-    plan_compose(now, moving);
+    plan_compose(now, before, moving);
     walk_.compose_gpu = now.compose_jobs != 0u && renderer_.compose_ready() && keep_compose_inputs(now);
     stat_compose_cpu_walks_ += now.compose_jobs != 0u && !walk_.compose_gpu ? 1u : 0u;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
@@ -863,6 +863,23 @@ void RenderCore::walk_material_settle(std::uint32_t index) {
             core::turn_eye_rows(registries_.slot(constants.slot).sources, static_cast<std::uint32_t>(count),
                                 reinterpret_cast<const float (*)[4]>(walk_cameras_[constants.camera].data()), out, constants.sources,
                                 constants.source_count);
+            // An anchored fog's range from the anchor (at t, between its two steps) in this picture's view (R5.6).
+            const NebulaFrameList& frame = *walk_.now->list;
+            if (const float* anchor = core::fog_anchor(constants.sources, constants.source_count, frame.source_values,
+                                                       frame.source_value_count)) {
+                float place[4];
+                std::memcpy(place, anchor, sizeof(place));
+                const float* was = other != nullptr ? core::fog_anchor(other->sources, other->source_count,
+                                                                         walk_.before->list->source_values,
+                                                                         walk_.before->list->source_value_count)
+                                                    : nullptr;
+                const float t = walk_.time.t;
+                if (was != nullptr && t < 1.0f) {
+                    for (unsigned i = 0; i < 4u; ++i) place[i] = was[i] + (anchor[i] - was[i]) * t;
+                }
+                core::resolve_fog_rows(registries_.slot(constants.slot).sources, static_cast<std::uint32_t>(count),
+                                       reinterpret_cast<const float (*)[4]>(walk_cameras_[constants.camera].data()), place, out);
+            }
         }
         at = static_cast<std::uint32_t>(first);
         return;

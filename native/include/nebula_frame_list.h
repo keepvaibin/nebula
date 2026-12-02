@@ -65,6 +65,9 @@ enum {
     NEBULA_BLOCK_EYE_SPACE = 1u << 1,  /* its matrices are already in eye space: the view's matrix is not applied */
     NEBULA_BLOCK_NO_MOTION = 1u << 2,  /* drawn at its real position on every frame */
     NEBULA_BLOCK_GPU_ROWS = 1u << 3,   /* its rows are the compose pass's (FRAME-MODEL 2.13; the switch's step 5, R5) */
+    NEBULA_BLOCK_AT_CAMERA = 1u << 4,  /* calc mode 0, centred on each picture's camera (a sky): base's column 3 is the
+                                          place the game centred it on, which its joints' places less turn with the
+                                          picture's camera alone; its world rows stay the game's */
 };
 
 /* One model's or one draw site's world matrices for this frame, under a camera. Identity is `slot` and `generation`.
@@ -83,7 +86,7 @@ typedef struct NebulaFrameBlock {
     uint32_t flags;
     uint32_t camera;
     uint32_t calc_mode;        /* 0 camera * joint, 1 the joint as it is, 2 camera * base * joint */
-    float base[3][4];          /* calc_mode 2 */
+    float base[3][4];          /* calc_mode 2; NEBULA_BLOCK_AT_CAMERA: column 3 the centre */
     float normal_scale[3];     /* a bump model's normal rows, 0 none */
     uint32_t normals_from;     /* the earlier block whose normal rows it reads, or NEBULA_NONE32 */
 } NebulaFrameBlock;

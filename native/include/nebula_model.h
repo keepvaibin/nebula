@@ -362,6 +362,9 @@ enum {
     NEBULA_SOURCE_MAP_SIZE = 8,       /* index: map n (a scale row: map n's size and its scale map's, SLOT) */
     NEBULA_SOURCE_WARP = 9,           /* index: warp matrix n; part: its row, 0 or 1 */
     NEBULA_SOURCE_COORD = 10,         /* index: coordinate n; part: its matrix's row, 0 to 2 */
+    NEBULA_SOURCE_FOG_ANCHOR = 11,    /* a frame record's own alone (no CROW names it): x, y, z and strength of a fog
+                                         anchored on a place; each picture makes the record's NEBULA_SOURCE_FOG start and
+                                         end from that place's depth in its own view (R5.6) */
 };
 enum {
     NEBULA_SOURCE_AT_LOAD = 1u << 0,         /* CBLK holds the row's value at load */
