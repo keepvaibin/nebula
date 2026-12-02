@@ -67,7 +67,9 @@ public:
     virtual PresentCursor present_cursor() { return nullptr; }
     virtual PresentCursor present_gyro() { return nullptr; }
     virtual PresentFinger present_finger() { return nullptr; }
-    // Taken at every sample (so motion from before a look never arrives late); none by default.
+    // A mod's look's motion since the last call, asked at each sample while a look is on and never otherwise (M-069). A
+    // host counts motion only while its window holds the mouse for the look, so none from before a look arrives late.
+    // None by default.
     virtual LookSample look() { return {}; }
     virtual std::uint64_t now_ms() = 0;
     virtual std::uint64_t now_us() = 0;
