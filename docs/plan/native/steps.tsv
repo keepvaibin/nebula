@@ -81,11 +81,11 @@ order	step	package	title	package_needs	card_file	state	commit
 80	R4.3	R4	Shadows	R3	04-NATIVE-LANE-R.md	landed	8feb862ce
 81	R4.4	R4	Particles	R3	04-NATIVE-LANE-R.md	landed	fc0b68e8b
 82	R4.5	R4	Widened lines and points	R3	04-NATIVE-LANE-R.md	landed	b04120a55
-83	R4.6	R4	2-D gauges and glows	R3	04-NATIVE-LANE-R.md	open	
-84	R4.7	R4	The seven mod draw-service sites	R3	04-NATIVE-LANE-R.md	open	
-85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	open	
-86	R4.9	R4	The last landing	R3	04-NATIVE-LANE-R.md	open	
-87	R4v.1	R4v	A view is one record	R4	04-NATIVE-LANE-R.md	open	
+83	R4.6	R4	2-D gauges and glows	R3	04-NATIVE-LANE-R.md	landed	900ade332
+84	R4.7	R4	The seven mod draw-service sites	R3	04-NATIVE-LANE-R.md	landed	0a175420c
+85	R4.8	R4	Draw lists	R3	04-NATIVE-LANE-R.md	landed	30c4b2ca4
+86	R4.9	R4	The last landing	R3	04-NATIVE-LANE-R.md	landed	6a045509e
+87	R4v.1	R4v	A view is one record	R4	04-NATIVE-LANE-R.md	landed	f2bcde762
 88	R4v.2	R4v	Translucent draws are ordered per view at the picture's camera (done in R7.2)	R4	04-NATIVE-LANE-R.md	open	
 89	R5.1	R5	The game writes a block's joints once a step; the list's joints uploaded once; the shared compute pass; group "one joint"	R4v	04-NATIVE-LANE-R.md	open	
 90	R5.2	R5	Many rigid joints	R4v	04-NATIVE-LANE-R.md	open	
