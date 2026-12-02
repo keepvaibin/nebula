@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/LiveActor/SeenEdge.hpp"
 #include <nebula_geometry.hpp>
 
 class CocoNut : public LiveActor {
@@ -10,6 +11,10 @@ public:
     virtual void init(const TableIter& rIter) override;
     virtual void initAfterPlacement() override;
     virtual void startClipped() override;
+    virtual void control() override;
+    // What leaving sight does: in ReplaceReady it stands again where it waits; a respawning one goes to its spawn.
+    void leaveSight();
+    SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void calcAndSetBaseMtx() override;
     virtual void attackSensor(HitSensor* pSender, HitSensor* pReceiver) override;
     virtual bool receiveMsgPush(HitSensor* pSender, HitSensor* pReceiver) override;

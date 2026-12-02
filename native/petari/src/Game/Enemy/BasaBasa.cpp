@@ -661,7 +661,7 @@ bool BasaBasa::tryClippingAndResetPos() {
     }
 
     f32 radius = getSensor("body")->mRadius;
-    if (!MR::isJudgedToClipFrustum(mPosition, radius) || MR::isNearPlayer(this, cClipNearPlayerDistance)) {
+    if (!MR::isJudgedUnseen(mPosition, radius) || MR::isNearPlayer(this, cClipNearPlayerDistance)) {
         mClipStep = 0;
         return false;
     }

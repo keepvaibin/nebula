@@ -223,7 +223,7 @@ void BegomanSpring::control() {
     // A hide type out of view, with its hiding place also out of view, goes back into hiding.
     if (mIsHideType) {
         const f32 radius = getSensor("body")->mRadius;
-        if (MR::isJudgedToClipFrustum(mPosition, radius) && MR::isJudgedToClipFrustum(mHidePos, radius)) {
+        if (MR::isJudgedUnseen(mPosition, radius) && MR::isJudgedUnseen(mHidePos, radius)) {
             mPosition.set(mHidePos);
             setNerve(GET_NERVE(BegomanSpring, HostTypeNrvHide));
             return;

@@ -93,9 +93,9 @@ bool SpaceShipStep::receiveMsgEnemyAttack(u32 msg, HitSensor* /*pSender*/, HitSe
 
 void SpaceShipStep::updateResetToInitPosCheck() {
     if (!mHasBeenSeen) {
-        mHasBeenSeen = !MR::isJudgedToClipFrustum(mPosition, 700.0f);
+        mHasBeenSeen = !MR::isJudgedUnseen(mPosition, 700.0f);
     } else {
-        if (isNerve(GET_NERVE(SpaceShipStep, SpaceShipStepNrvWait)) || !MR::isJudgedToClipFrustum(mPosition, 700.0f)) {
+        if (isNerve(GET_NERVE(SpaceShipStep, SpaceShipStepNrvWait)) || !MR::isJudgedUnseen(mPosition, 700.0f)) {
             mHiddenStep = 0;
         } else {
             if (mHiddenStep < NebulaFrameClock::stepsOfSeconds(4)) {
@@ -103,7 +103,7 @@ void SpaceShipStep::updateResetToInitPosCheck() {
             } else {
                 MapObjActorUtil::resetRailMoverToInitPos(this);
 
-                if (!MR::isJudgedToClipFrustum(mPosition, 700.0f) && MR::isNearPlayer(this, 3000.0f)) {
+                if (!MR::isJudgedUnseen(mPosition, 700.0f) && MR::isNearPlayer(this, 3000.0f)) {
                     MR::emitEffect(this, "Appear");
                     MR::startSound(this, "SE_OJ_SPACE_SHIP_STEP_RESET");
                 }

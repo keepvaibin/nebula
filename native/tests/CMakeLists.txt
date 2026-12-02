@@ -84,6 +84,8 @@ native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravit
     "${game_src}/Util/MathUtil.cpp" "${game_src}/Util/MtxUtil.cpp" "${game_src}/System/NebulaArena.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
+# The reference volume the rules' "seen" asks holds every offered shape's picture (G5.1, header only).
+native_test(native_reference_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/reference_volume_tests.cpp")
 # The step's small searches against the walks they replace: a pool's first dead member (P-137), a joint's subtree (P-238)
 # and the ocean ring's nearest center point (P-240), header only.
 native_test(native_small_walk_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/small_walk_tests.cpp"

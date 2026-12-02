@@ -27,6 +27,13 @@ namespace MR {
     bool isJudgedToClipFrustum(const Vec3f&, f32);
     bool isJudgedToClipFrustum100m(const Vec3f&, f32);
     bool isJudgedToClipFrustum300m(const Vec3f&, f32);
+    // The rules' "unseen" (G5): the ball outside the reference volume with the switch on, the picture's as before with it
+    // off. The 100m form ends at level 6's distance, as isJudgedToClipFrustum100m.
+    bool isJudgedUnseen(const Vec3f&, f32);
+    bool isJudgedUnseen100m(const Vec3f&, f32);
+    // The rules' "on the screen" (G5): with the switch on, the point in the reference volume; with it off, as
+    // calcScreenPosition says.
+    bool isSeenOnScreen(const Vec3f&);
     bool isJudgedToNearClip(const Vec3f&, f32);
     bool isInWater(const Vec3f&);
     bool isInWater(const LiveActor*, const Vec3f&);

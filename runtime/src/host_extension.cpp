@@ -41,6 +41,7 @@ std::uint32_t g_read_ahead_delay_steps = 0u;
 std::uint32_t g_save_write_delay_us = 0u;
 std::uint32_t g_worker_threads = 0u;
 std::uint32_t g_device_rebuild_delay_ms = 0u;
+std::uint32_t g_run_all = 0u;
 
 void* load_library(const std::filesystem::path& file, std::string& error) {
 #if defined(_WIN32)
@@ -131,6 +132,7 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
             g_worker_threads = kept.worker_threads;
         }
         g_device_rebuild_delay_ms = std::max(g_device_rebuild_delay_ms, kept.device_rebuild_delay_ms);
+        g_run_all = g_run_all != 0u || kept.run_all != 0u ? 1u : 0u;
     }
     return true;
 }
@@ -161,6 +163,10 @@ std::uint32_t save_write_delay_us() noexcept {
 
 std::uint32_t worker_threads() noexcept {
     return g_worker_threads;
+}
+
+std::uint32_t run_all() noexcept {
+    return g_run_all;
 }
 
 std::uint32_t device_rebuild_delay_ms() noexcept {

@@ -415,7 +415,7 @@ void Gesso::knockOut(HitSensor* pSender, HitSensor* pReceiver) {
 }
 
 bool Gesso::clipAndInitPos() {
-    if (!MR::isNearPlayer(this, 10000.0f) || MR::isJudgedToClipFrustum(mPosition, getSensor(nullptr)->getRadius())) {
+    if (!MR::isNearPlayer(this, 10000.0f) || MR::isJudgedUnseen(mPosition, getSensor(nullptr)->getRadius())) {
         if (mClipStep >= NebulaFrameClock::stepsOfSeconds(5)) {
             mPosition.set(mInitPos);
             setNerve(GET_NERVE(Gesso, GessoNrvWait));

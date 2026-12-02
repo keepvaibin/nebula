@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Util/Color.hpp"
+#include "Game/LiveActor/SeenEdge.hpp"
 
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/Util/Table.hpp"
@@ -48,6 +49,7 @@ public:
     virtual void kill() override;
     virtual void makeActorDead() override;
     virtual void startClipped() override;
+    SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void control() override;
     virtual void calcAndSetBaseMtx() override;
     virtual void attackSensor(HitSensor* pSender, HitSensor* pReceiver) override;

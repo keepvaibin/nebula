@@ -456,8 +456,7 @@ void Petari::initStarPiece(const TableIter& rIter) {
 }
 
 bool Petari::tryShiftJumpOut() {
-    Vec3f screenPosition;
-    if (MR::calcDistanceToPlayer(mPosition) < sJumpOutDistance && MR::calcScreenPosition(&screenPosition, mPosition)) {
+    if (MR::calcDistanceToPlayer(mPosition) < sJumpOutDistance && MR::isSeenOnScreen(mPosition)) {
         setNerve(GET_NERVE_ANON(PetariNrvJumpOut));
         return true;
     }

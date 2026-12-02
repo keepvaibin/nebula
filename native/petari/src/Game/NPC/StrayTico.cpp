@@ -280,7 +280,7 @@ void StrayTico::updateWarp() {
         mWarpPos.set(*MR::getPlayerCenterPos());
     }
 
-    if (MR::isJudgedToClipFrustum(mPosition, 200.0f) && MR::isJudgedToClipFrustum(mWarpPos, 200.0f)) {
+    if (MR::isJudgedUnseen(mPosition, 200.0f) && MR::isJudgedUnseen(mWarpPos, 200.0f)) {
         MR::resetPosition(this, mWarpPos);
     }
 }

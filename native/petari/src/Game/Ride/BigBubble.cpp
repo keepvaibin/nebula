@@ -167,7 +167,7 @@ void BigBubble::makeActorDead() {
 }
 
 void BigBubble::control() {
-    mIsHidden = MR::isJudgedToClipFrustum(mPosition, getSize() * 1.2f);
+    mIsHidden = MR::isJudgedUnseen(mPosition, getSize() * 1.2f);
 
     if (!isNerve(GET_NERVE(BigBubble, BigBubbleNrvMerged))) {
         doMoveLimit();

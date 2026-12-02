@@ -199,6 +199,9 @@ typedef struct NebulaHostExtension {
     /* Nonzero: the process's worker threads (the game step's passes) are this count less one, whatever the processor
        (1: none, every pass on its caller); the fewest of the extensions'. A test run's GALAXY_TEST_WORKERS. */
     uint32_t worker_threads;
+    /* Nonzero: every actor runs and the game's rules ask whether a thing is seen of one reference view volume, the same
+       on every screen (G5's switch, FRAME-MODEL 2.18); any extension's. A test run's GALAXY_TEST_RUN_ALL. */
+    uint32_t run_all;
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

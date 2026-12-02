@@ -564,8 +564,7 @@ void TicoFat::updateGuidance() {
         MR::requestCounterLayoutAppearanceForTicoEat(false);
     }
 
-    Vec3f screenPos;
-    if (MR::calcScreenPosition(&screenPos, mPosition)) {
+    if (MR::isSeenOnScreen(mPosition)) {
         bool req = MR::requestTicoSeedGuidance(mGuidanceId);
         isNear = (isNear | req) != 0;
         if (req) {

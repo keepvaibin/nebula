@@ -127,7 +127,7 @@ void MogucchiHillPiece::crumble() {
         return;
     }
 
-    if (MR::isClipped(this)) {
+    if (!MR::isSeen(this)) {
         kill();
         return;
     }

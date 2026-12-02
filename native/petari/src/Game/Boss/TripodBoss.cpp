@@ -984,7 +984,7 @@ void TripodBoss::calcClippingSphere() {
 }
 
 void TripodBoss::clippingModel() {
-    if (MR::isJudgedToClipFrustum(mClipCenter, mClipRadius)) {
+    if (MR::isJudgedUnseen(mClipCenter, mClipRadius)) {
         if (!mIsPartsHidden) {
             MR::hideTripodBossParts();
             mIsPartsHidden = true;

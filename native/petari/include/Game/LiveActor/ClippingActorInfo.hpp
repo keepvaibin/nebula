@@ -36,6 +36,9 @@ public:
     void endClipped();
     void updateDrawnClipped();
     bool isGroupClipping() const;
+    // The rules' "seen" with G5's switch on: the clipping sphere in the reference volume at the level isJudgedToClip
+    // uses, judged once a step and kept for it.
+    bool isSeen();
     void setTypeToSphere(f32, const Vec3f*);
     void setGroupClippingNo(const TableIter&);
 
@@ -54,6 +57,8 @@ public:
     bool mGroundFound;
     ClippingActorInfoList* mList;  // the holder's list it is in, at mIndex
     s32 mIndex;
+    u32 mSeenStep;  // the judge's step mSeen was judged in, plus one (0: never)
+    bool mSeen;
 #if defined(NEBULA_PLAIN_MODULE)
     // testFrustum's results and the state each was made for: isJudgedToClip's for isClipped == mTestClipped, and, when
     // that one clips, isDrawnWhileClipped's frustum part for mIsDrawnClipped == mTestDrawn (mTestedOut: it was made).

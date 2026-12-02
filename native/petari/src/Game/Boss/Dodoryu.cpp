@@ -322,6 +322,14 @@ void Dodoryu::initAfterPlacement() {
 }
 
 void Dodoryu::control() {
+    // With G5's switch on, its state's catch of leaving and coming into sight (startClipped and endClipped's; the
+    // rabbit's clipping, which they also switch, is nobody's then).
+    const s32 edge = mSeenEdge.update(this);
+    if (edge < 0) {
+        mState[mStateIndex]->catchStartClipped();
+    } else if (edge > 0) {
+        mState[mStateIndex]->catchEndClipped();
+    }
     mMoveStateHolder->execute();
     checkHipDrop();
     mState[mStateIndex]->movement();

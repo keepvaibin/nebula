@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/ModelObj.hpp"
+#include "Game/LiveActor/SeenEdge.hpp"
 #include "Game/Util/Array.hpp"
 #include <nebula_geometry.hpp>
 
@@ -29,6 +30,7 @@ public:
     virtual void init(const TableIter& rIter) override;
     virtual void initAfterPlacement() override;
     virtual void startClipped() override;
+    SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void endClipped() override;
     virtual void control() override;
     virtual void calcAndSetBaseMtx() override;

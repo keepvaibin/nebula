@@ -187,7 +187,7 @@ void CrystalCage::forceBreak() {
         return;
     }
 
-    if (!mBreakOnlyIfShown || !MR::isClipped(this)) {
+    if (!mBreakOnlyIfShown || MR::isSeen(this)) {
         MR::tryRumblePadStrong(this, PLAYER_1);
         startBreak();
     } else {

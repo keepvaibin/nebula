@@ -344,7 +344,7 @@ void BreakableCage::exeBreak() {
     } else if (MR::isNearPlayer(this, 1500.0f)) {
         f32 radius = getSensor("body")->mRadius;
 
-        if (!MR::isJudgedToClipFrustum(mPosition, radius)) {
+        if (!MR::isJudgedUnseen(mPosition, radius)) {
             MR::stopSceneAtStep(this, 2, 6);
         }
     }

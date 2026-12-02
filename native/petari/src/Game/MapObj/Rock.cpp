@@ -517,6 +517,12 @@ void Rock::calcBaseMtx(Pos3f* pMtx) const {
     pMtx->concat(*pMtx, mtx);
 }
 
+// The break's rule: out of the reference volume (G5) or nearer the camera than the rock hides at.
+bool Rock::isUnseen() const {
+    return MR::isJudgedUnseen(mPosition, (300.0f + (250.0f * getRadius()))) ||
+           MR::isJudgedToNearClip(mPosition, (::cNearClipDistance * getRadius()));
+}
+
 bool Rock::isInClippingRange() const {
     if (MR::isJudgedToClipFrustum(mPosition, (300.0f + (250.0f * getRadius())))) {
         return true;
@@ -854,7 +860,7 @@ void Rock::exeMoveInvalidBind() {
 
 void Rock::exeBreak() {
     if (MR::isFirstStep(this)) {
-        bool clipped = isInClippingRange();
+        bool clipped = isUnseen();
 
         if (clipped || mBreakModel == nullptr) {
             makeActorDead();

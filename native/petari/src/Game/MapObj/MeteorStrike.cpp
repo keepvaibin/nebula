@@ -303,7 +303,7 @@ bool MeteorStrike::isInScreen() const {
     Vec3f step(mRailDir * mStepSize);
     nextPos.add(mPosition, step);
 
-    return !MR::isJudgedToClipFrustum(nextPos, 200.0f);
+    return !MR::isJudgedUnseen(nextPos, 200.0f);
 }
 
 void MeteorStrike::exeMove() {

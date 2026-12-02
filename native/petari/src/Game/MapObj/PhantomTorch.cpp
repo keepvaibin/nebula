@@ -72,7 +72,7 @@ void PhantomTorch::init(const TableIter& rIter) {
 
 void PhantomTorch::makeActorAppeared() {
     LiveActor::makeActorAppeared();
-    if (!MR::isClipped(this)) {
+    if (MR::isSeen(this)) {
         MR::emitEffect(this, mParticle);
     }
 }

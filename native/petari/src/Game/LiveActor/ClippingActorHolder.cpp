@@ -60,6 +60,11 @@ ClippingActorHolder::ClippingActorHolder()
 void ClippingActorHolder::movement() {
     mViewGroupCtrl->update();
 
+    // G5's switch on: no actor is clipped; a rule's "seen" is judged when it asks (ClippingActorInfo::isSeen).
+    if (MR::getClippingJudge()->isRunAll()) {
+        return;
+    }
+
 #if defined(NEBULA_PLAIN_MODULE)
     // Every target's frustum tests first, on the worker threads; then the judgements in list order on this one, each
     // taking its test while the state it was made for holds.

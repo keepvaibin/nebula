@@ -158,6 +158,10 @@ void Kameck::kill() {
 }
 
 void Kameck::control() {
+    // With G5's switch on, what startClipped does: leaving sight ends its activity.
+    if (mSeenEdge.update(this) < 0) {
+        tryNonActive();
+    }
     mAnimScaleController->updateNerve();
     MR::blendQuatUpFront(&mRotateQuat, -mGravity, mFrontVec, ::sUpVecBlendRate, ::sFrontVecBlendRate);
     mActiveActorList->removeDeadActor();

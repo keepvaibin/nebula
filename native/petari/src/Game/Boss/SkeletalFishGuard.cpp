@@ -546,8 +546,7 @@ void SkeletalFishGuard::calcTarget(Vec3f* pRailPos, Vec3f* pPos, Vec3f* pRailDir
 }
 
 bool SkeletalFishGuard::isInScreen() const {
-    Vec2f screen;
-    return MR::calcScreenPosition(&screen, mPosition);
+    return MR::isSeenOnScreen(mPosition);
 }
 
 // Within 5000, in any direction (the cone is 180 degrees).

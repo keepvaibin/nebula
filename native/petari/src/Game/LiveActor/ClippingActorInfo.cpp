@@ -45,7 +45,7 @@ void ClippingActorInfo::testFrustum(const ClippingJudge* pJudge, u32 stamp) {
 
 ClippingActorInfo::ClippingActorInfo(LiveActor* pActor)
     : mActor(pActor), mCenter(), mRadius(0.0f), mInfo(), mFarClipLevel(6), mViewGroupId(-1), mViewGroup(), mGround(), mGroundFound(false), mList(),
-      mIndex(-1)
+      mIndex(-1), mSeenStep(0), mSeen(false)
 #if defined(NEBULA_PLAIN_MODULE)
       ,
       mTestStamp(0), mTestClipped(false), mTestClip(false), mTestDrawn(false), mTestedOut(false), mTestOut(false)
@@ -96,6 +96,15 @@ bool ClippingActorInfo::isDrawnWhileClipped() const {
     const f32 radius = (mActor->mFlag.mIsDrawnClipped ? mRadius + ::sClipLeaveMargin : mRadius);
     return !mViewGroup->mIsHidden && !MR::isNoEntryDrawBuffer(mActor) && MR::isDrawnFarWhenClipped(mActor, mActor->mFlag.mHasPose) &&
            !::getJudge()->isJudgedToClipFrustum(*mCenter, radius, 0) && const_cast< ClippingActorInfo* >(this)->isGroundShown();
+}
+
+bool ClippingActorInfo::isSeen() {
+    const ClippingJudge* const pJudge = MR::getClippingJudge();
+    if (mSeenStep != pJudge->getStep() + 1) {
+        mSeenStep = pJudge->getStep() + 1;
+        mSeen = !pJudge->isJudgedUnseen(*mCenter, mRadius, mViewGroup->mIsPlayerInside ? 0 : mFarClipLevel);
+    }
+    return mSeen;
 }
 
 bool ClippingActorInfo::isGroundShown() {

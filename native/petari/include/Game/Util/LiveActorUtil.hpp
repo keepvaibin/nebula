@@ -100,6 +100,13 @@ namespace MR {
     bool changeShowModelFlagSyncNearClipping(LiveActor*, f32);
 
     bool isClipped(const LiveActor*);
+    // Whether a rule takes the actor as seen (G5, FRAME-MODEL 2.18): with the switch off, not clipped, as before; with it
+    // on, its clipping sphere in the reference volume, the same on every screen.
+    bool isSeen(const LiveActor*);
+    // A hold of an actor's own (G5.2): what startClipped stops (its step, sensors, effects and drawing) and endClipped
+    // starts again, without the clipped state.
+    void startHold(LiveActor*);
+    void endHold(LiveActor*);
     bool isInvalidClipping(const LiveActor*);
 
     void setBaseTRMtx(LiveActor*, LUMA_IN MtxPtr);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/LiveActor/SeenEdge.hpp"
 #include "Game/Util/Array.hpp"
 
 class AnimScaleController;
@@ -23,6 +24,7 @@ public:
     virtual void init(const TableIter&) override;
     virtual void makeActorDead() override;
     virtual void startClipped() override;
+    SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void control() override;
     virtual void calcAndSetBaseMtx() override;
     virtual void attackSensor(HitSensor*, HitSensor*) override;

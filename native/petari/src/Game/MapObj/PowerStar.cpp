@@ -573,7 +573,7 @@ void PowerStar::processWait(f32 rotateSpeed) {
         // Shown at the clip distance, hidden only a margin past it: one test for both deleted and made the light again
         // at every crossing of the edge.
         const f32 clipDistance = MR::isHiddenModel(this) ? cCometClipDistance : cCometClipDistance + cCometClipLeaveMargin;
-        if (MR::isJudgedToClipFrustum100m(mPosition, clipDistance)) {
+        if (MR::isJudgedUnseen100m(mPosition, clipDistance)) {
             MR::hideModelAndOnCalcAnimIfShown(this);
             MR::forceDeleteEffect(this, "Light");
         } else {

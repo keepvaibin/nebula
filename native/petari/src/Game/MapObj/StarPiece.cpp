@@ -321,6 +321,14 @@ void StarPiece::changeScale(f32 scale) {
 }
 
 void StarPiece::control() {
+    // With G5's switch on, what startClipped does: one that is not floating or on a rail dies when it leaves sight.
+    if (mSeenEdge.update(this) < 0 && !isNerve(GET_NERVE(StarPiece, HostTypeNrvFloating)) &&
+        !isNerve(GET_NERVE(StarPiece, HostTypeNrvRailMove))) {
+        makeActorDead();
+        mGettableEffectStep = -1;
+        return;
+    }
+
     if (MR::isFirstStep(this)) {
         if (!isNerve(GET_NERVE(StarPiece, HostTypeNrvToTarget)) || mFlags.isGoToPlayer) {
             MR::setBtkFrameAndStop(this, cGiftBtkFrame);

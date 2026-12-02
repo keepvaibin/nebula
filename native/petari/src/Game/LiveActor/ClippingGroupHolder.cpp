@@ -1,6 +1,7 @@
 #include "Game/LiveActor/ClippingGroupHolder.hpp"
 #include "Game/Util/Array.hpp"
 #include "Game/LiveActor/ClippingActorInfo.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/Util/PlacementId.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -64,6 +65,11 @@ void ClippingInfoGroup::updateDrawnClippedAll() {
 }
 
 void ClippingGroupHolder::movement() {
+    // G5's switch on: no group is clipped.
+    if (MR::getClippingJudge()->isRunAll()) {
+        return;
+    }
+
     for (s32 i = 0; i < mNumGroups; i++) {
         ClippingInfoGroup* group = mInfoGroups[i];
 

@@ -1,4 +1,5 @@
 #include "Game/Boss/SkeletalFishBossBattleDirector.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/Boss/SkeletalFishBoss.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/LiveActorGroup.hpp"
@@ -121,14 +122,26 @@ void SkeletalFishBossBattleDirector::killGuard() {
     }
 }
 
+// The lice are held between their appearances. With G5's switch on (nothing clipped) by a hold of their own: the same
+// stops as startClipped's, without the clipped state the rules read.
 void SkeletalFishBossBattleDirector::appearBirdLouse() {
+    const bool runAll = MR::getClippingJudge()->isRunAll();
     for (s32 i = 0; i < mClipActorNum; i++) {
-        mClipActors[i]->endClipped();
+        if (runAll) {
+            MR::endHold(mClipActors[i]);
+        } else {
+            mClipActors[i]->endClipped();
+        }
     }
 }
 
 void SkeletalFishBossBattleDirector::killBirdLouse() {
+    const bool runAll = MR::getClippingJudge()->isRunAll();
     for (s32 i = 0; i < mClipActorNum; i++) {
-        mClipActors[i]->startClipped();
+        if (runAll) {
+            MR::startHold(mClipActors[i]);
+        } else {
+            mClipActors[i]->startClipped();
+        }
     }
 }

@@ -35,6 +35,7 @@ public:
     bool move(f32);
     void calcBaseMtx(Pos3f*) const;
     bool isInClippingRange() const;
+    bool isUnseen() const;
     void startSoundWanwanVoice();
     void startRollLevelSound(bool);
     bool tryFreeze(const Nerve*);

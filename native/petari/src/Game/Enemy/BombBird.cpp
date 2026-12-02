@@ -132,6 +132,11 @@ void BombBird::startClipped() {
 }
 
 void BombBird::control() {
+    // With G5's switch on, what startClipped does: an escaping bird that leaves sight is gone.
+    if (mSeenEdge.update(this) < 0 && isNerve(GET_NERVE(BombBird, HostTypeNrvEscape))) {
+        kill();
+        return;
+    }
     mScaleController->updateNerve();
     if (isNerve(GET_NERVE(BombBird, HostTypeNrvFlyOnRail)) || isNerve(GET_NERVE(BombBird, HostTypeNrvFlyOnRailSearch)) ||
         isNerve(GET_NERVE(BombBird, HostTypeNrvFlyWithAttack))) {

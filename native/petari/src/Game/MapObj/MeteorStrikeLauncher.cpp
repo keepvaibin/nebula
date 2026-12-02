@@ -127,7 +127,7 @@ bool MeteorStrikeLauncher::create() {
         Vec3f movedPos;
         pUnusedStrike->getMovedPos(&movedPos, 0);
 
-        if (MR::isJudgedToClipFrustum(movedPos, ::sClipRadius)) {
+        if (MR::isJudgedUnseen(movedPos, ::sClipRadius)) {
             pUnusedStrike->appear();
         }
 
@@ -145,7 +145,7 @@ bool MeteorStrikeLauncher::create() {
             continue;
         }
 
-        if (!MR::isJudgedToClipFrustum(movedPos, ::sClipRadius)) {
+        if (!MR::isJudgedUnseen(movedPos, ::sClipRadius)) {
             continue;
         }
 

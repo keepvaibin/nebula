@@ -91,7 +91,7 @@ void Candlestand::init(const TableIter& rIter) {
 void Candlestand::makeActorAppeared() {
     LiveActor::makeActorAppeared();
 
-    if (!::getParam(mObjectName)->mCanUseSwitch && !MR::isClipped(this)) {
+    if (!::getParam(mObjectName)->mCanUseSwitch && MR::isSeen(this)) {
         emitEffectFire();
     }
 }

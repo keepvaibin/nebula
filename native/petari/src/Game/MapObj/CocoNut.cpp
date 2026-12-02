@@ -94,6 +94,18 @@ void CocoNut::initAfterPlacement() {
 }
 
 void CocoNut::startClipped() {
+    leaveSight();
+    LiveActor::startClipped();
+}
+
+// With G5's switch on, its startClipped rule from its own step.
+void CocoNut::control() {
+    if (mSeenEdge.update(this) < 0) {
+        leaveSight();
+    }
+}
+
+void CocoNut::leaveSight() {
     if (isNerve(GET_NERVE(CocoNut, CocoNutNrvReplaceReady))) {
         if (!MR::isDemoActive()) {
             mFallSpeed = 0.0f;
@@ -117,8 +129,6 @@ void CocoNut::startClipped() {
         mPosition.set(mSpawnPosition);
         setNerve(GET_NERVE(CocoNut, CocoNutNrvReplaceReady));
     }
-
-    LiveActor::startClipped();
 }
 
 void CocoNut::hit(const Vec3f& rFront, f32 speed) {

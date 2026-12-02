@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Enemy/KameckBeam.hpp"
+#include "Game/LiveActor/SeenEdge.hpp"
 
 class ActiveActorList;
 class AnimScaleController;
@@ -18,6 +19,7 @@ public:
     virtual void kill() override;
     virtual void control() override;
     virtual void startClipped() override;
+    SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void calcAndSetBaseMtx() override;
     virtual void attackSensor(HitSensor* pSender, HitSensor* pReceiver) override;
     virtual bool receiveMsgPlayerAttack(u32 msg, HitSensor* pSender, HitSensor* pReceiver) override;

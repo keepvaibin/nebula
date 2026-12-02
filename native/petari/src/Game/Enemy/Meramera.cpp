@@ -729,7 +729,7 @@ bool Meramera::tryRecovery() {
     f32 scale = mScale.x;
 
     if (!MR::isNearPlayer(this, ::sRecoveryDistance) && !MR::isNearPlayer(mHomePosition, ::sRecoveryDistance) &&
-        MR::isJudgedToClipFrustum(mPosition, scale * ::sRecoveryClipRadius) && MR::isJudgedToClipFrustum(mHomePosition, scale * ::sRecoveryClipRadius)) {
+        MR::isJudgedUnseen(mPosition, scale * ::sRecoveryClipRadius) && MR::isJudgedUnseen(mHomePosition, scale * ::sRecoveryClipRadius)) {
         resetAppear();
         return true;
     }

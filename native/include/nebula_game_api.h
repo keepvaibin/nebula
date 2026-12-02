@@ -446,6 +446,10 @@ enum {
        new too. */
     NEBULA_OPTION_RENDER_PATHS,
     NEBULA_OPTION_RENDER_PATHS_NEW,   /* after NEBULA_OPTION_RENDER_PATHS: its groups, bits of RenderPath.hpp's Group */
+    /* 1: G5's switch on (FRAME-MODEL 2.18, a test run's GALAXY_TEST_RUN_ALL): every actor runs, and a rule that asks
+       whether a thing is seen asks one reference view volume, the same on every screen. 0: the judge as before. Read
+       once a scene. */
+    NEBULA_OPTION_RUN_ALL,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

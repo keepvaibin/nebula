@@ -55,6 +55,8 @@ void ending(bool again) noexcept;
 [[nodiscard]] std::uint32_t save_write_delay_us() noexcept;
 // Nonzero: the worker threads an extension asks for, plus one (NebulaHostExtension.worker_threads).
 [[nodiscard]] std::uint32_t worker_threads() noexcept;
+// Nonzero: an extension asks for G5's switch on, every actor running (NebulaHostExtension.run_all).
+[[nodiscard]] std::uint32_t run_all() noexcept;
 // The extensions' added time to make a new graphics device after a loss, in milliseconds.
 [[nodiscard]] std::uint32_t device_rebuild_delay_ms() noexcept;
 // Each line the host logs, to every extension that listens ("<tag> <text>").
