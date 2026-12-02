@@ -22,6 +22,7 @@ LumaKit is one library mod with the id `lumakit`. A mod that uses a module adds 
 | [`kit.item`](item.md) | things picked up, placed in stages by name or made by code, in containers, carried in an inventory. |
 | [`kit.menu`](menu.md) | entries in the game's pause menu. (A mod's settings are its `luma.json` options on the **Mods** page, read with `option` and `on option`: a setting is an option, not a menu entry.) |
 | [`kit.net.kit`](net-kit.md) | reliable ordered messages and rooms over the `net` service's datagrams; a clock shared between peers; a small HTTP and WebSocket server for a page (a phone as a controller). |
+| [`kit.owned`](owned.md) | who holds a value that several mods ask for at once: claims kept oldest first, the newest holding; ids for handles that a reused slot does not answer. |
 | [`kit.player.character`](player-character.md) | a playable character (name, icon, model, animations, voice, constants), switching mid-level, a second player. |
 | [`kit.player.form`](player-form.md) | a power-up: its look, aura, timer, music, what the player's actions do while it lasts, its own physics and scale, and the game's own forms by name to give from code. |
 | [`kit.player.state`](player-state.md) | a new move (its trigger, animation, physics each frame, how it ends, whether it attacks) and the player's constants changed by name. |
@@ -59,6 +60,7 @@ The kit needs no other library mod. A LumaKit call is cut only when LumaKit's ow
 | `kit.item` | an item's `Call` |
 | `kit.menu` | a pause entry's `on_choose` |
 | `kit.net.kit` | the link's and page's receivers |
+| `kit.owned` | none |
 | `kit.player.character` | none |
 | `kit.player.form` | `on_spin`, `on_act`, `on_jump`, `on_start`, `on_end` |
 | `kit.player.state` | `motion`, `on_start`, `on_end` |

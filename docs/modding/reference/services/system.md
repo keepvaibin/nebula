@@ -174,14 +174,11 @@ Asks for the clipboard's picture.
 int32_t (*get_image)(const LumaMod* mod, LumaEventFn fn, void* user, LumaHandle* out);
 ```
 
-```lumascript
-clipboard.get_image(fn(e: clipboard.ImageEvent)) -> clipboard.Request?
-wait clipboard.get_image() -> bytes?
-```
+Not callable from LumaScript yet: LumaLink refuses both the closure form and `wait` with S0800, because it cannot yet size the bytes the event takes.
 
 Game thread. Returns `LUMA_PENDING` with the request. An `IMAGE` event follows, whose `value` is `width << 32 | height`. Where `clipboard_images` is 0, it returns `LUMA_E_ABSENT`, an answer. A null `fn` or `out` is `LUMA_E_ARGUMENT`. A fifth open request is `LUMA_E_LIMIT`. Both are reported.
 
-The pixels come with the event as `data`. To know the picture's size, call it with a closure and read `e.value`: the width is `e.value >> 32` and the height is `e.value & 0xFFFFFFFF`.
+The pixels come with the event as `data`. To know the picture's size, read the event's `value`: the width is `value >> 32` and the height is `value & 0xFFFFFFFF`.
 
 The clipboard's picture is read from PNG. Windows also reads its own bitmap formats, and Linux and Apple systems also read BMP, JPEG or TIFF as the platform offers them. A picture the game cannot decode gives `LUMA_E_FORMAT`.
 
@@ -263,6 +260,8 @@ Returns `LUMA_OK`. A handle that is not your mod's open request is `LUMA_E_HANDL
 
 `handle` is the request's. None carries `data` of its own; the text and pictures come through the take functions.
 
+The kinds are the header's `LumaSystemClipboardEvent`:
+
 | Kind | Value | LumaScript record | `value` on `LUMA_OK` |
 |---|---|---|---|
 | `LUMA_SYSTEM_CLIPBOARD_EVENT_TEXT` | 1 | `clipboard.TextEvent`, with `data: text` | The text's length in bytes, with no NUL. |
@@ -321,6 +320,8 @@ links.cancel(request: links.Request)
 Returns `LUMA_OK`. A handle that is not your mod's open request is `LUMA_E_HANDLE`, reported.
 
 ## system.links events
+
+The kinds are the header's `LumaSystemLinksEvent`:
 
 | Kind | Value | LumaScript record | Description |
 |---|---|---|---|

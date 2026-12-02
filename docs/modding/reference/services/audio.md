@@ -17,11 +17,11 @@ Capture from a microphone or camera is in the [capture services](capture.md).
 |---|---|---|---|---|
 | `audio` | 1.1 | None | `LUMA_SERVICE(slot, "audio", "1.1")` | `use svc.audio` |
 
-The header is `native/include/luma_audio.h`. In LumaScript, a service is called by the last part of its name, such as `audio.` for `audio`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md).
+The header is `native/include/luma_audio.h`. In LumaScript, a service is called by the last part of its name, such as `audio.` for `audio`. Each function below shows its LumaScript form first and its C form second. For how the forms are made, see [Calling services](calling-services.md). A C mod may import an earlier minor version when it calls only what that version has: each function says the version it needs when it is not 1.0.
 
 ### Details from the header
 
-LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sound effects (3.7's NSFX: `layers/<l>/assets/<path>.sound.json`, cooked at the game's start) and pushes sound it makes itself (a synthesiser, a decoded movie, a voice chat) as a stream. Both go into the game's own mixer, after the game's voices, on four buses that follow the game's volume settings: effects and ui (Sound effects), voice (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's, never blocks, and what waits is an event at a frame's start. No mod code ever runs on the audio thread: a stream is a ring the mod fills, never a callback. A mod that stops is silent the same audio frame. A voice can be heard from a place in the world (play_at); the game's own sounds start by name (game_play); the game's music can be replaced (music); the mix can be listened to (tap_open). Capture is luma_capture.h.
+LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sound effects (3.7's NSFX: `layers/<l>/assets/<path>.sound.json`, cooked at the game's start) and pushes sound it makes itself (a synthesiser, a decoded movie, a voice chat) as a stream. Both go into the game's own mixer, after the game's voices, on four buses that follow the game's volume settings: effects and ui (Sound effects), voice (Voices), music (Music); the master volume and the output device are the game's. Every call is the game thread's and never waits for the drive or a device: what waits is an event at a frame's start. A call may wait for the audio thread's mix of one block, which holds the service's lock while it mixes every mod's voices, streams and taps (a block is a few milliseconds of sound; mixing it takes far less). No mod code ever runs on the audio thread: a stream is a ring the mod fills, never a callback. A mod that stops is silent the same audio frame. A voice can be heard from a place in the world (play_at); the game's own sounds start by name (game_play); the game's music can be replaced (music); the mix can be listened to (tap_open). Capture is luma_capture.h.
 
 ## Limits and constants
 
@@ -31,7 +31,7 @@ LumaCore's audio service. `audio` 1.0, no permission: a mod plays its cooked sou
 | `LUMA_AUDIO_STREAMS_MOST` | `4` | Streams a mod holds at once. |
 | `LUMA_AUDIO_NAME_MOST` | `255` | Bytes of a sound's name. |
 | `LUMA_AUDIO_RATE_LEAST` | `8000` | A stream's rate, Hz. |
-| `LUMA_AUDIO_RATE_MOST` | `192000` |  |
+| `LUMA_AUDIO_RATE_MOST` | `192000` | A stream's rate, Hz: at most this. |
 | `LUMA_AUDIO_RING_MS` | `500` | What a stream holds pushed and not yet played. |
 | `LUMA_AUDIO_NEED_MS` | `100` | Under this much, a stream asks for more (NEED). |
 | `LUMA_AUDIO_VOLUME_MOST` | `4.0f` | A voice's own volume (linear; 1: as cooked). |
@@ -92,7 +92,7 @@ Where a sound is heard from: the camera hears it (distance and side), as the gam
 
 | Name | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaAudioPlace`). |
+| `uint32_t size` | `sizeof(LumaAudioPlace)`. |
 | `uint32_t follow` | `LumaAudioFollow`. |
 | `float pos[3]` | Game units, each within `LUMA_AUDIO_PLACE_MOST`. |
 | `uint32_t reserved` |  |
@@ -103,7 +103,7 @@ How play plays a sound (null: as cooked).
 
 | Name | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaAudioPlay`). |
+| `uint32_t size` | `sizeof(LumaAudioPlay)`. |
 | `float volume` | Times the sound's own (0 to `LUMA_AUDIO_VOLUME_MOST`). |
 | `float pitch` | Times the sound's own pick in its pitch range (0.25 to 4). |
 | `uint32_t bus` | `LumaAudioBus`; `LUMA_AUDIO_BUS_SOUND`: the sound's. |
@@ -116,7 +116,7 @@ What stream_open makes.
 
 | Name | Description |
 |---|---|
-| `uint32_t size` | Sizeof(`LumaAudioStreamDesc`). |
+| `uint32_t size` | `sizeof(LumaAudioStreamDesc)`. |
 | `uint32_t rate` | Frames a second, `LUMA_AUDIO_RATE_LEAST` to `LUMA_AUDIO_RATE_MOST` (resampled to the output's). |
 | `uint32_t channels` | 1 or 2 (interleaved: left, right). |
 | `uint32_t bus` | `LumaAudioBus`, not `LUMA_AUDIO_BUS_SOUND`. |
@@ -130,7 +130,7 @@ In C, each function takes your mod (`const LumaMod* mod`) first. LumaScript pass
 ### `play`
 
 ```lumascript
-audio.play(name: text, how: audio.Play?, fn: fn(e: audio.Event)?) -> audio.Request?
+audio.play(name: text, how: audio.Play?, fn(e: audio.Event)?) -> audio.Request?
 ```
 
 ```c
@@ -225,7 +225,7 @@ audio.music(name: text, fade_ms: u32)
 int32_t music(const LumaMod* mod, const char* name, uint32_t fade_ms);
 ```
 
-Replaces the game's music: the cooked sound `name` (as play's) plays on the music bus, looped by its loop points (or whole), fading in over `fade_ms` (0: 10 ms) while the game's own music fades out as long. With no cooked sound of that name, the mod's cooked stream of it (sound.md 8: up to 20 minutes, read from the store as it plays, its first two channels heard) plays instead, looped as it was cooked; one cooked with "loop": false plays once and the game's music comes back after it. One music for every mod: a later call, this mod's or another's, takes over (the one before fades out as long). Its end is the mod's music_restore or its stop. Answers as play does (a name no file has: the placeholder chime, once, `LUMA_OK`, `Content.MissingSound`; FORMAT; fade_ms past `LUMA_AUDIO_FADE_MOST_MS`: `LUMA_E_ARGUMENT`).
+Replaces the game's music: the cooked sound `name` (as play's) plays on the music bus, looped by its loop points (or whole), fading in over `fade_ms` (0: 10 ms) while the game's own music fades out as long. With no cooked sound of that name, the mod's cooked stream of it (sound.md 8: up to 20 minutes, read from the store as it plays, its next seconds asked of the drive ahead of the mix, its first two channels heard) plays instead, looped as it was cooked; one cooked with "loop": false plays once and the game's music comes back after it. One music for every mod: a later call, this mod's or another's, takes over (the one before fades out as long). Its end is the mod's music_restore or its stop. Answers as play does (a name no file has: the placeholder chime, once, `LUMA_OK`, `Content.MissingSound`; FORMAT; fade_ms past `LUMA_AUDIO_FADE_MOST_MS`: `LUMA_E_ARGUMENT`).
 
 ### `music_restore`
 
@@ -268,7 +268,7 @@ Ends a tap; no event after. A handle not the mod's tap: `LUMA_E_HANDLE` (reporte
 ### `play_at`
 
 ```lumascript
-audio.play_at(name: text, how: audio.Play?, at: audio.Place?, fn: fn(e: audio.Event)?) -> audio.Request?
+audio.play_at(name: text, how: audio.Play?, at: audio.Place?, fn(e: audio.Event)?) -> audio.Request?
 ```
 
 ```c

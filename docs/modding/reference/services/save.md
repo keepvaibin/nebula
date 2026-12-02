@@ -262,6 +262,8 @@ Returns `LUMA_OK`. A handle that is not your mod's open request is `LUMA_E_HANDL
 
 `save.game` events. `handle` is the request's. Neither carries `data` of its own.
 
+The kinds are the header's `LumaSaveGameEvent`:
+
 | Kind | Value | LumaScript record | `value` | Statuses |
 |---|---|---|---|---|
 | `LUMA_SAVE_GAME_EVENT_EXPORT` | 1 | `game.ExportEvent`, with `data: bytes` | The file's length. | `LUMA_OK`; `LUMA_E_NOT_FOUND` the user file is empty; `LUMA_E_MEMORY`. |

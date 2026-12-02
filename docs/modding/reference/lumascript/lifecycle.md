@@ -36,6 +36,9 @@ on layers -> list<text> { return [] }           // which `when.code` layers are 
   off, as one in `on start` does. It is not run again when the mod is reloaded while the game runs. A mod without
   `on layers` has none of these layers on.
 
+  LumaLink cannot build `on layers` yet: it refuses the handler with S0800 (see [Build codes](build-codes.md)).
+  Until it can, a mod chooses these layers in C, with the `layers` function of its `luma_mod` table (`luma.h`).
+
 - What of the game exists when each event runs:
 
   | Event | Runs | What exists |

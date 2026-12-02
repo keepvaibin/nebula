@@ -22,7 +22,7 @@ Header: `native/include/luma.h`.
 | `LUMA_API` | `1` | The layout version. A struct with a `size` field grows only at its end, and each side reads only what both sizes cover. A struct without one (`LumaFunction`, `LumaCall`, `LumaImport`, `LumaExport`, `LumaOverride`, `LumaTable`) keeps its layout for every mod whose `LumaModInfo`.api is 1; a game that changes one reads and writes the old layout for such a mod. Enum values and LumaCore's order never change. |
 | `LUMA_OPTIONAL` | `1` |  |
 | `LUMA_MAKE_DEAD` | `1` | Made, then dead (makeActorDead) until something makes it appear; actors only. |
-| `LUMA_REPORT_OUT_OF_MEMORY` | `1` | `Hook.OutOfMemory`: args[0] the size; luma.h's `new` then stops the game. |
+| `LUMA_REPORT_OUT_OF_MEMORY` | `1` | `Hook.OutOfMemory`: args[0] the size; luma.h's `new` then traps, a fault the guard turns the mod off for (the game goes on). |
 | `LUMA_EXPORT` | `__declspec(dllexport)` |  |
 | `LUMA_EXPORT` | `__attribute__((visibility("default")))` |  |
 | `LUMA_C_EXTERN` | `extern "C"` |  |

@@ -17,7 +17,7 @@ use kit.area
 
 ### How the module works
 
-New kinds of area, placed like the game's, with what happens inside. A kind is defined once by a mod (define, or its kit/area/<name>.json, read for every mod needing LumaKit at its start). Its areas are placed as the game's are, the shape by the name's end as the game names its own: "<name>Cube" (a box from its base), "<name>Sphere", "<name>Cylinder" (in other mods' stages "<mod id>/<name>Cube" ...): the kernel's run-time alias rows make each an object of the kit's class for that shape (KitAreaCube, KitAreaSphere, KitAreaCylinder, made by the factory rows LumaAreaCube, LumaAreaSphere, LumaAreaCylinder), whose first argument is the kind. The objects are the game's AreaObj: the placement's own form, switches and following; each joins the manager its row names, "LumaArea" (no game code reads it, so no game query sees them). The player is player 1, the game's own; extra players (svc.player) are not counted. Once a frame, before the player moves (MarioActor::movement), each kind finds whether the player is inside one of its areas: enter, then inside each frame, then leave, each once in that order. Inside, the player's walking speed is the game's own resist (MR::setPlayerWalkingResist, as SnowFloor; the player's movement clears it each frame), the force moves the player through the game's own push (Mario::addTrans, its collision after; a box turns it to its own axes), and the camera is taken through kit.camera (the area entered last holds; leaving gives the one before). Overlapping kinds all act: speeds multiply, forces add. Every kind is recorded under caller(); `on mods.stopped` ends a stopped mod's (the player leaves it without its callback, its camera given back; its alias rows go with the mod, the kernel's). KindId's functions are also module functions (`area.contains(id, at)`, `area.player_inside(id)`). `camera` is a view.Camera; data cameras are rigs on the player made when the player enters (a view is never kept).
+New kinds of area, placed like the game's, with what happens inside. A kind is defined once by a mod (define, or its kit/area/<name>.json, read on the first frame the mod runs, so its stages can place it; again after a restart). Its areas are placed as the game's are, the shape by the name's end as the game names its own: "<mod id>/<name>Cube" (a box from its base), "<mod id>/<name>Sphere", "<mod id>/<name>Cylinder" (alias names are one space for every mod, so two mods' "Wind" are "a/WindCube" and "b/WindCube"; a mod that runs again takes its kinds' places from before, so its stages make its new definition): the kernel's run-time alias rows make each an object of the kit's class for that shape (KitAreaCube, KitAreaSphere, KitAreaCylinder, made by the factory rows LumaAreaCube, LumaAreaSphere, LumaAreaCylinder), whose first argument is the kind. The objects are the game's AreaObj: the placement's own form, switches and following; each joins the manager its row names, "LumaArea" (no game code reads it, so no game query sees them). The player is player 1, the game's own; extra players (svc.player) are not counted. Once a frame, before the player moves (MarioActor::movement), each kind finds whether the player is inside one of its areas: enter, then inside each frame, then leave, each once in that order. Inside, the player's walking speed is the game's own resist (MR::setPlayerWalkingResist, as SnowFloor; the player's movement clears it each frame), the force moves the player through the game's own push (Mario::addTrans, its collision after; a box turns it to its own axes), and the camera is taken through kit.camera (the area entered last holds; leaving gives the one before). Overlapping kinds all act: speeds multiply, forces add. Every kind is recorded under caller(); `on mods.stopped` ends a stopped mod's (the player leaves it without its callback, its camera given back; its alias rows go with the mod, the kernel's). KindId's functions are also module functions (`area.contains(id, at)`, `area.player_inside(id)`). `camera` is a view.Camera; data cameras are rigs on the player made when the player enters (a view is never kept).
 
 The module's source is `lumakit/source/area.lum`.
 
@@ -27,8 +27,8 @@ The module's source is `lumakit/source/area.lum`.
 |---|---|---|
 | [`Kind`](#kind) | Struct |  |
 | [`KindId`](#kindid) | Struct | A kind's handle: its number, 0 for none. |
-| [`define`](#define) | Function | A new kind of area for the calling mod: its areas placed as "<name>Cube", "<name>Sphere", "<name>Cylinder". |
-| [`find`](#find) | Function | The calling mod's kind `name`: one it defined (or its data defined at LumaKit's start), else the one of its kit/area/<name>.json, defined now; none when there is neither or the file does not read as a kind. |
+| [`define`](#define) | Function | A new kind of area for the calling mod: its areas placed as "<mod id>/<name>Cube", "<mod id>/<name>Sphere", "<mod id>/<name>Cylinder". |
+| [`find`](#find) | Function | The calling mod's kind `name`: one it defined (or its data defined), else the one of its kit/area/<name>.json, defined now; none when there is neither or the file does not read as a kind. |
 | [`contains`](#contains) | Function | Whether `at` is inside one of the stage's areas of the kind. |
 | [`player_inside`](#player_inside) | Function | Whether the player was inside one of the kind's areas at this frame's step. |
 
@@ -65,7 +65,7 @@ A kind's handle: its number, 0 for none.
 pub fn define(k: Kind) -> KindId
 ```
 
-A new kind of area for the calling mod: its areas placed as "<name>Cube", "<name>Sphere", "<name>Cylinder".
+A new kind of area for the calling mod: its areas placed as "<mod id>/<name>Cube", "<mod id>/<name>Sphere", "<mod id>/<name>Cylinder".
 
 ### `find`
 
@@ -73,7 +73,7 @@ A new kind of area for the calling mod: its areas placed as "<name>Cube", "<name
 pub fn find(name: text) -> KindId?
 ```
 
-The calling mod's kind `name`: one it defined (or its data defined at LumaKit's start), else the one of its kit/area/<name>.json, defined now; none when there is neither or the file does not read as a kind.
+The calling mod's kind `name`: one it defined (or its data defined), else the one of its kit/area/<name>.json, defined now; none when there is neither or the file does not read as a kind.
 
 ### `contains`
 

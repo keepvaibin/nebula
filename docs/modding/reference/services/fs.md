@@ -52,6 +52,7 @@ A path outside these rules, or the empty path `""` where the function does not a
 |---|---|---|---|
 | `LUMA_FS_REQUESTS_MOST` | `fs.REQUESTS_MOST` | 32 | Requests one mod has open in `fs` and `fs.exchange` together. |
 | `LUMA_FS_FILE_MOST` | `fs.FILE_MOST` | 67108864 | The largest file read or written, in bytes (64 MiB). |
+| `LUMA_FS_WRITES_HELD_MOST` | `fs.WRITES_HELD_MOST` | 268435456 | Bytes of one mod's writes that wait to be written (each copied at its call); every mod's together wait at most four times this. |
 
 | Limit | Value | Status |
 |---|---|---|
@@ -246,8 +247,7 @@ typedef struct LumaFsExchangeService {
     int32_t (*write)(const LumaMod* mod, const char* path, const void* data, uint64_t bytes, LumaEventFn fn,
                      void* user, LumaHandle* out);
     int32_t (*remove)(const LumaMod* mod, const char* path, LumaEventFn fn, void* user, LumaHandle* out);
-    int32_t (*move)(const LumaMod* mod, const char* from, const char* to, LumaEventFn fn, void* user,
-                    LumaHandle* out);
+    int32_t (*move)(const LumaMod* mod, const char* from, const char* to, LumaEventFn fn, void* user, LumaHandle* out);
     int32_t (*list)(const LumaMod* mod, const char* path, uint32_t recursive, LumaEventFn fn, void* user,
                     LumaHandle* out);
     int64_t (*take_list)(const LumaMod* mod, LumaHandle request, char* buf, uint64_t size);
@@ -258,7 +258,7 @@ typedef struct LumaFsExchangeService {
 ```lumascript
 use svc.fs.exchange
 
-task export(data: bytes) {
+task save_out(data: bytes) {
     if wait exchange.write("my-mod/save.bin", data) == none {
         log "could not write to the Exchange folder"
     }
@@ -270,6 +270,8 @@ The 32 open requests are counted over both services together.
 ## Events
 
 `handle` is the request's. Every request is closed after its event. None of the events has `data` of its own; the read and list data come through the take functions.
+
+The kinds are the header's `LumaFsEvent`:
 
 | Kind | Value | LumaScript record | `value` on `LUMA_OK` |
 |---|---|---|---|

@@ -120,9 +120,7 @@ Gets an `OPTION` event each time the player changes one of your options while yo
 int32_t (*watch_options)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-```lumascript
-mods.watch_options(fn: fn(e: mods.Event)?)
-```
+Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
 
 Game thread. Returns `LUMA_OK`. One event arrives for each option changed, in `luma.json` order, at the start of a frame after the **Mods** page applied the change. `option` called in the event gives the new value. A later call replaces `fn`. A null `fn`, or `none`, stops the events.
 
@@ -138,9 +136,7 @@ Gets a `STOPPED` event each time another mod stops while yours runs, and a `FORG
 int32_t (*watch_mods)(const LumaMod* mod, LumaEventFn fn, void* user);
 ```
 
-```lumascript
-mods.watch_mods(fn: fn(e: mods.Event)?)
-```
+Not callable from LumaScript yet: LumaLink refuses the call with S0800, because it does not write this stream's events yet.
 
 Game thread. Returns `LUMA_OK`.
 
@@ -156,8 +152,7 @@ In a library mod written in LumaScript, `on mods.stopped(gone) { }` runs when a 
 The names of the `kit/<module>/<name>.json` files in another mod.
 
 ```c
-int32_t (*kit_names)(const LumaMod* mod, uint64_t of, const char* module, char* buf, uint64_t size,
-                     uint64_t* length);
+int32_t (*kit_names)(const LumaMod* mod, uint64_t of, const char* module, char* buf, uint64_t size, uint64_t* length);
 ```
 
 ```lumascript
@@ -185,8 +180,8 @@ Game thread. In C, the names are written into `buf` sorted byte for byte, each f
 The bytes of `kit/<module>/<name>.json` in another mod.
 
 ```c
-int32_t (*kit_read)(const LumaMod* mod, uint64_t of, const char* module, const char* name, void* buf,
-                    uint64_t size, uint64_t* length);
+int32_t (*kit_read)(const LumaMod* mod, uint64_t of, const char* module, const char* name, void* buf, uint64_t size,
+                    uint64_t* length);
 ```
 
 ```lumascript
@@ -247,6 +242,8 @@ Game thread. A library uses it to put what it holds for each mod in the **Mods**
 ## mods events
 
 `handle` is 0.
+
+The kinds are the header's `LumaModsEvent`:
 
 | Kind | Value | LumaScript case | Description |
 |---|---|---|---|
@@ -399,6 +396,8 @@ install.cancel(handle: install.Request)
 Returns `LUMA_OK`. A handle that is not your mod's open request is `LUMA_E_HANDLE`, reported.
 
 ### Events
+
+The kinds are the header's `LumaModsInstallEvent`:
 
 | Kind | Value | LumaScript record | Statuses |
 |---|---|---|---|

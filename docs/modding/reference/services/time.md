@@ -179,8 +179,8 @@ Game thread.
 Starts a timer on one of three clocks.
 
 ```c
-int32_t (*timer)(const LumaMod* mod, LumaTimeClock clock, uint64_t after, uint64_t every, LumaEventFn fn,
-                 void* user, LumaTimeTimer* out);
+int32_t (*timer)(const LumaMod* mod, LumaTimeClock clock, uint64_t after, uint64_t every, LumaEventFn fn, void* user,
+                 LumaTimeTimer* out);
 ```
 
 ```lumascript
@@ -245,6 +245,8 @@ In LumaScript, write `on step { }` or `on step(now: time.Now) { }` instead. Call
 `LumaTimeFn` is `typedef void (*LumaTimeFn)(void* user, const LumaTimeNow* now);`. `now` is valid during the call only.
 
 ## Events
+
+The kinds are the header's `LumaTimeEvent`:
 
 | Kind | Value | LumaScript | Description |
 |---|---|---|---|

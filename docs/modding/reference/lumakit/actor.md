@@ -17,7 +17,7 @@ use kit.actor
 
 ### How the module works
 
-New kinds of object in a few lines, and the helpers a mod's own `class` uses for the usual parts of the game's enemies. A kind is defined once by a mod (define, or its kit/actor/<name>.json) and is an object of the kit's class KitActor wherever it stands: made by code (spawn: std make) or placed in a stage under "<mod id>/<name>" (the kernel's run-time alias row; alias names are one space for every mod, so two mods' "walker" are "a/walker" and "b/walker"). A mod's data kinds are defined on the first frame it runs, before any stage it is in loads, so its stage patches can place them. KitActor shows the kind's model, starts its idle action, has its sensors, stands on the ground under gravity with a shadow, runs the kind's callbacks, and is defeated by the kind's attacks: its "Down" action, then its drops, then gone. Everything belongs to the mod that defined it: when it stops, its objects are killed with the game's own kill and its attached models taken away; its kinds stay in their places, off, so other mods' numbers hold.
+New kinds of object in a few lines, and the helpers a mod's own `class` uses for the usual parts of the game's enemies. A kind is defined once by a mod (define, or its kit/actor/<name>.json) and is an object of the kit's class KitActor wherever it stands: made by code (spawn: std make) or placed in a stage under "<mod id>/<name>" (the kernel's run-time alias row; alias names are one space for every mod, so two mods' "walker" are "a/walker" and "b/walker"; a mod that runs again takes its kinds' places from before, so its stages make its new definition). A mod's data kinds are defined on the first frame it runs, before any stage it is in loads, so its stage patches can place them; a data file whose base is not LiveActor is reported for that mod and left out, its other files read. KitActor shows the kind's model, starts its idle action, has its sensors, stands on the ground under gravity with a shadow, runs the kind's callbacks, and is defeated by the kind's attacks: its "Down" action, then its drops, then gone. Everything belongs to the mod that defined it: when it stops, its objects are killed with the game's own kill and its attached models taken away; its kinds stay in their places, off, so other mods' numbers hold. The lists of objects and attached models forget what went with its stage, so they do not grow for the session; an attached model's handle names its place and that place's use, so an old handle never reaches a newer model.
 
 The module's source is `lumakit/source/actor.lum`.
 
@@ -48,7 +48,7 @@ The module's source is `lumakit/source/actor.lum`.
 | [`fall`](#fall) | Function | Pulls the object toward the ground (`strength` a frame) while it is in the air, and keeps `keep` (0 to 1) of its speed. On the ground the speed it has into the ground is taken away, as the ground stops it: left there, the binder would turn it into a slide along a curved or sloped floor every frame. |
 | [`shockwave`](#shockwave) | Function | A ring that spreads from the object along the ground: `effect` played on it, and the player hurt as by an enemy's attack when on the ground within `radius` and below `height` above its feet once the ring has reached it (`speed` units a frame). |
 | [`drop`](#drop) | Function | What a defeated object leaves: coins pop out of it as from the game's own enemies; anything else is given to the player. |
-| [`attach`](#attach) | Function | The model `look` riding on joint `joint` of `to` (offset from the joint, none for none), each frame after `to` moved, until removed, `to` is gone or the mod stops. Its handle. |
+| [`attach`](#attach) | Function | The model `look` riding on joint `joint` of `to` (offset from the joint, none for none), each frame after `to` moved, until removed, `to` is gone or the mod stops. Its handle. An empty handle (0) when no model could be made (the model is not in the game's files, or no stage can make one). |
 | [`remove`](#remove) | Function | Takes the attached model away (nothing for one already gone or not the calling mod's). |
 | [`alive`](#alive) | Function | Whether the attached model still rides. |
 | [`placement`](#placement) | Function | Where the placed object stands in its stage's data: stage, zone and layer by name, its index in that layer's list. none for an object made by code (spawn, make) or not placed by a stage. |
@@ -270,7 +270,7 @@ What a defeated object leaves: coins pop out of it as from the game's own enemie
 pub fn attach(to: LiveActor, look: model, joint: text, offset: mat34? = none) -> Attached
 ```
 
-The model `look` riding on joint `joint` of `to` (offset from the joint, none for none), each frame after `to` moved, until removed, `to` is gone or the mod stops. Its handle.
+The model `look` riding on joint `joint` of `to` (offset from the joint, none for none), each frame after `to` moved, until removed, `to` is gone or the mod stops. Its handle. An empty handle (0) when no model could be made (the model is not in the game's files, or no stage can make one).
 
 ### `remove`
 

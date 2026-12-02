@@ -205,7 +205,7 @@ A layer is on when every condition in its `when` holds:
 | `platform` | A list of platforms. |
 | `code` | `true`: the layer is on only when the mod's code chooses it. |
 
-A `code` layer is chosen in the mod's `on layers` block (or `luma.h`'s `layers`), which the game asks once at each start, before any mod starts. The game prepares its files with the answer. If a later answer differs from the one the files were prepared with, the game starts again once, before it reads them. A mod with no such block has none of its `code` layers on. A `code` layer on a platform the mod has no code for is an error.
+A `code` layer is chosen by the mod's C code, `luma.h`'s `layers` (LumaScript's `on layers` block is refused with S0800 until LumaLink can build it), which the game asks once at each start, before any mod starts. The game prepares its files with the answer. If a later answer differs from the one the files were prepared with, the game starts again once, before it reads them. A mod with no such block has none of its `code` layers on. A `code` layer on a platform the mod has no code for is an error.
 
 A folder under `layers/` that is not listed, and a listed layer without a folder, are both errors.
 

@@ -31,7 +31,7 @@ int32_t (*watch)(const LumaMod* mod, uint32_t kinds, LumaEventFn fn, void* user)
 ```
 
 ```lumascript
-events.watch(kinds: u32, fn: fn(e: events.Event)?)
+events.watch(kinds: u32, fn(e: events.Event)?) -> bool
 ```
 
 Game thread. Returns `LUMA_OK`.
@@ -54,6 +54,8 @@ An event nothing watches costs the game one load and one branch. While a mod wat
 ## events events
 
 Each event's `data` is a `LumaEventsGame`, valid during the call. `value` is the same number as the record's `value`. `handle` is 0. `status` is `LUMA_OK`, or `LUMA_E_MEMORY` when events between the previous one and this one were lost because there was no memory to keep them.
+
+The kinds are the header's `LumaEventsEvent`:
 
 | Kind | Value | LumaScript case | What happened |
 |---|---|---|---|

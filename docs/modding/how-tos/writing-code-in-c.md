@@ -66,12 +66,53 @@ The LumaScript declaration must match the C one. These types cross between the t
 | `i8` to `i64`, `u8` to `u64` | `int8_t` to `int64_t`, `uint8_t` to `uint64_t` |
 | `f32`, `f64` | `float`, `double` |
 | `bool` | `bool` |
-| `vec2`, `vec3`, `vec4`, `mat34`, `color` | Structs of floats, in that order |
-| A struct marked `c struct` | The same struct, in C layout |
+| `vec2`, `vec3`, `vec4`, `quat` | `lm_vec2`, `lm_vec3`, `lm_vec4`, `lm_quat`: `float x, y` (and `z`, `w`) |
+| `mat34` | `lm_mat34`: `float m[3][4]` |
+| `color` | `lm_color`: `float r, g, b, a` |
+| A struct marked `c struct` | The C struct of the same name |
+| `ref<C>` | `lumart_ref`, a handle C may keep: `lm_ref_get_C(r)` gives the object, or null once it is gone |
 | `text`, `bytes` | A pointer and a length, valid until the call returns |
-| `ref<C>` | A handle. Get the object with `lumart_ref_get`, on the game thread. |
+| `list<T>`, `T` any type above but `text` and `bytes` | A pointer to the first item and a count (`const int32_t* xs, uint64_t n`), valid until the call returns |
 
-Lists, maps and other containers don't cross. Pass them one item at a time, or as `bytes`.
+A result can be any of these but `text`, `bytes` and lists. Maps, sets and lists of texts or lists don't cross: LumaLink refuses them with S0800.
+
+A `var` parameter of a number, vector, `bool`, `c struct` or `ref` crosses as a pointer to the variable:
+
+<!-- sample file: source/grow.c -->
+```c
+#include "lm_exports.h"
+
+void grow(int32_t* n, lm_vec3* at) {
+    *n += 1;
+    at->y += 100.0f;
+}
+```
+
+```lumascript
+extern c fn grow(var n: i32, var at: vec3)     // void grow(int32_t* n, lm_vec3* at);
+
+on start {
+    var n = 4
+    var at = vec3()
+    grow(var n, var at)                         // your C changes n and at
+}
+```
+
+In an `export c fn`, a `var` parameter writes your C's variable. A null pointer runs nothing, and the call gives back zero.
+
+Mark a struct `c struct` to share it with C. Its fields must be types from the table, but not `text` or `bytes`. LumaLink writes it into `lm_exports.h` under its own name, laid out as C lays it out:
+
+```lumascript
+c struct Spot { at: vec3, radius: f32, lit: bool }
+```
+
+```c
+typedef struct Spot {
+    lm_vec3 at;
+    float radius;
+    bool lit;
+} Spot;
+```
 
 ## Calling LumaScript from C
 
@@ -85,7 +126,7 @@ export c fn bits_times() -> i32 {
 }
 ```
 
-LumaLink writes a header with every exported function, `lm_exports.h`. Include it in your C:
+LumaLink writes a header, `lm_exports.h`, with every exported function, every `c struct`, the types that cross and the handles' getters. Include it in your C or C++:
 
 ```c
 #include "lm_exports.h"
