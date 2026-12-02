@@ -1,0 +1,3 @@
+tour/068-OceanRingGalaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on a few pixels
+tour/085-SandClockGalaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on one pixel
+tour/095-SurfingLv1Galaxy-1 * * * * :: R5.8: every block's rows from the compose pass on the graphics card, not the CPU; a step of 1 on a few pixels
