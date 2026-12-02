@@ -9,6 +9,7 @@
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/atomic_file.h"
+#include "galaxy/host_extension.h"
 #include "galaxy/mods.h"
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
@@ -24,6 +25,8 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -47,6 +50,10 @@ constexpr std::uint64_t kExchangeSpace = 1ull << 30u; // the Exchange folder
 constexpr std::uint64_t kListBytesMost = 1ull << 20u;
 constexpr std::size_t kListEntriesMost = 65536u;
 constexpr std::uint32_t kRequestsMost = LUMA_FS_REQUESTS_MOST;
+// Bytes of writes waiting for the worker (each a copy made at the call): one mod's, and every mod's (M-084). Past
+// them a write answers LUMA_E_BUSY until the worker has written what waits.
+constexpr std::uint64_t kHeldMost = LUMA_FS_WRITES_HELD_MOST;
+constexpr std::uint64_t kHeldAllMost = 4u * LUMA_FS_WRITES_HELD_MOST;
 
 const char* const kFsName = LUMA_FS_NAME;
 const char* const kExchangeName = LUMA_FS_EXCHANGE_NAME;
@@ -464,6 +471,8 @@ struct Request {
     // In: write's bytes. Out: read's bytes, list's text. Written by the worker before it posts, read on the game
     // thread after.
     std::string bytes;
+    std::uint64_t held = 0;  // g_lock: a write's bytes counted in ModState::held and g_held until written
+    std::uint64_t seq = 0;   // the worker's lock: its place in the order made (1 the first)
     std::int32_t status = LUMA_OK;
     std::uint64_t value = 0;
 };
@@ -474,33 +483,98 @@ struct ModState {
     stdfs::path package;        // game thread: the mod's folder in the Mods folder, found at its first package request
     bool package_looked = false; // game thread
     std::uint32_t open = 0;     // g_lock: requests counted against kRequestsMost
+    std::uint64_t held = 0;     // g_lock: bytes of its writes waiting for the worker (kHeldMost)
     bool limit_said = false;    // game thread: LUMA_E_LIMIT of the data folder said on the Mods page
     bool exchange_said = false; // likewise, the Exchange folder
     Request* first = nullptr;   // g_lock
 };
 
-std::mutex g_lock;
+// The worker is detached and may still run as the process ends: its lock is made once and never destroyed (M-098).
+std::mutex& g_lock = *new std::mutex;
+std::uint64_t g_held = 0;  // g_lock: every mod's write bytes waiting (kHeldAllMost)
 std::vector<std::unique_ptr<ModState>> g_mods;  // game thread
 std::atomic<LumaHandle> g_next_handle{1};
 Request* g_in_call = nullptr;  // game thread: the request whose event's call runs
 
-// The worker: one thread, its queue taken in order. Made at the first request and never freed, so a
-// request still queued at the process's end meets no destroyed lock.
+// The worker (M-085): kWorkerThreads threads and a lane per folder. A folder's requests (a mod's data folder, its
+// package, the Exchange folder) run one at a time in the order made, so a read after a write gives its bytes; other
+// folders' run beside them, so one mod's slow write delays no other mod's data folder. The harness's fixed steps run
+// one request at a time in the order made, every mod's events posted in that order each run. Made at the first
+// request and never freed, so a request still queued at the process's end meets no destroyed lock.
+constexpr std::size_t kWorkerThreads = 4;
 struct Worker {
     std::mutex lock;
     std::condition_variable ready;
-    std::condition_variable progress;  // a job done (finish waits on it)
-    std::deque<Request*> jobs;
-    bool busy = false;          // a job taken and not yet done
-    std::uint64_t queued = 0;   // jobs queued
-    std::uint64_t done = 0;     // jobs done (in the order queued, each answered before it counts)
-    bool started = false;
+    std::condition_variable progress;  // a job done (finish and frame_start wait on it)
+    std::deque<Request*> jobs;         // waiting, in the order made (seq rising)
+    struct Running {
+        stdfs::path::string_type lane;  // its folder
+        std::uint64_t seq;
+    };
+    std::vector<Running> running;  // taken and not yet done
+    std::uint64_t queued = 0;      // jobs queued (the last seq given)
+    std::uint64_t done = 0;        // jobs done
+    bool started = false;          // a thread runs
 };
 Worker* g_worker = nullptr;      // game thread makes it; its fields under its lock
 std::mutex g_worker_make;        // forget_data may come from any thread
 
 void answer(Request* request);
 void work(Request* request);
+
+bool fixed_steps() noexcept {
+    return (galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
+}
+
+// With the worker's lock: the first waiting job whose folder has none running (the first of its lane, as every
+// earlier one of that lane runs or is done), taken; null with none.
+Request* take_locked(Worker& w) {
+    if (fixed_steps() && !w.running.empty()) {
+        return nullptr;
+    }
+    for (auto it = w.jobs.begin(); it != w.jobs.end(); ++it) {
+        Request* const request = *it;
+        const stdfs::path::string_type& lane = request->folder.native();
+        const bool busy = std::any_of(w.running.begin(), w.running.end(),
+                                      [&lane](const Worker::Running& r) { return r.lane == lane; });
+        if (!busy) {
+            w.running.push_back(Worker::Running{lane, request->seq});
+            w.jobs.erase(it);
+            return request;
+        }
+    }
+    return nullptr;
+}
+
+// With the worker's lock: the oldest seq not yet done (the largest u64 with none).
+std::uint64_t oldest_open_locked(const Worker& w) {
+    std::uint64_t oldest = w.jobs.empty() ? std::numeric_limits<std::uint64_t>::max() : w.jobs.front()->seq;
+    for (const Worker::Running& r : w.running) {
+        oldest = std::min(oldest, r.seq);
+    }
+    return oldest;
+}
+
+void worker_loop(Worker* w) {
+    for (;;) {
+        Request* request = nullptr;
+        std::uint64_t seq = 0;
+        {
+            std::unique_lock<std::mutex> jobs_lock(w->lock);
+            w->ready.wait(jobs_lock, [w, &request] { return (request = take_locked(*w)) != nullptr; });
+            seq = request->seq;
+        }
+        work(request);  // it answers (and may free) the request: only seq is read after
+        {
+            const std::lock_guard<std::mutex> jobs_lock(w->lock);
+            w->running.erase(std::find_if(w->running.begin(), w->running.end(),
+                                          [seq](const Worker::Running& r) { return r.seq == seq; }));
+            w->done++;
+        }
+        w->progress.notify_all();
+        w->ready.notify_all();  // its lane is free (and, in fixed steps, the next job may go)
+    }
+}
 
 Worker* worker() {
     const std::lock_guard<std::mutex> lock(g_worker_make);
@@ -509,35 +583,32 @@ Worker* worker() {
         if (g_worker == nullptr) {
             return nullptr;
         }
-        try {
-            std::thread([w = g_worker] {
-                for (;;) {
-                    Request* request = nullptr;
-                    {
-                        std::unique_lock<std::mutex> jobs_lock(w->lock);
-                        w->ready.wait(jobs_lock, [w] { return !w->jobs.empty(); });
-                        request = w->jobs.front();
-                        w->jobs.pop_front();
-                        w->busy = true;
-                    }
-                    work(request);
-                    {
-                        const std::lock_guard<std::mutex> jobs_lock(w->lock);
-                        w->busy = false;
-                        w->done++;
-                    }
-                    w->progress.notify_all();
-                }
-            }).detach();
-            g_worker->started = true;
-        } catch (...) {
-            if (g_log != nullptr) {
-                g_log("LumaCore fs: the worker thread could not start; every request answers LUMA_E_IO");
+        for (std::size_t i = 0; i < kWorkerThreads; i++) {
+            try {
+                std::thread(worker_loop, g_worker).detach();
+                g_worker->started = true;
+            } catch (...) {
+                break;  // the threads that started serve every lane
             }
+        }
+        if (!g_worker->started && g_log != nullptr) {
+            g_log("LumaCore fs: the worker thread could not start; every request answers LUMA_E_IO");
         }
     }
     return g_worker;
 }
+
+// Requests the worker queued and the walks it saved: a folder's bytes measured once and kept up to date by the writes,
+// removes and moves done there (one lane each, so only that lane's thread changes its entry), measured again after
+// kMeasureAgain (the player may change the folder) and before a write is refused on them (M-085: each write walked the
+// whole folder before).
+constexpr auto kMeasureAgain = std::chrono::seconds(5);
+struct Measured {
+    std::uint64_t bytes = 0;
+    std::chrono::steady_clock::time_point at{};
+};
+std::mutex& g_measured_lock = *new std::mutex;
+std::map<stdfs::path::string_type, Measured>& g_measured = *new std::map<stdfs::path::string_type, Measured>;
 
 // Queues `request` for the worker; without one it is answered LUMA_E_IO at once.
 void queue(Request* request) {
@@ -550,13 +621,13 @@ void queue(Request* request) {
     try {
         const std::lock_guard<std::mutex> lock(w->lock);
         w->jobs.push_back(request);
-        w->queued++;
+        request->seq = ++w->queued;
     } catch (...) {
         request->status = LUMA_E_MEMORY;  // linked and counted already: answered, so its event closes it
         answer(request);
         return;
     }
-    w->ready.notify_one();
+    w->ready.notify_all();  // a thread that can take it (another may wait on a busy lane)
 }
 
 void report(const LumaMod* mod, const char* where, std::uint32_t code, const char* a = nullptr, const char* b = nullptr) noexcept {
@@ -706,18 +777,55 @@ std::int32_t do_read(Request& request) {
     return status;
 }
 
+// The folder's bytes: kept (g_measured), or walked when older than kMeasureAgain or `again`.
+std::uint64_t measured_bytes(const stdfs::path& folder, bool again) {
+    const auto now = std::chrono::steady_clock::now();
+    {
+        const std::lock_guard<std::mutex> lock(g_measured_lock);
+        const auto it = g_measured.find(folder.native());
+        if (!again && it != g_measured.end() && now - it->second.at < kMeasureAgain) {
+            return it->second.bytes;
+        }
+    }
+    const std::uint64_t bytes = root_kind_of(folder) == Kind::Folder ? folder_bytes(folder) : 0u;
+    const std::lock_guard<std::mutex> lock(g_measured_lock);
+    g_measured[folder.native()] = Measured{bytes, now};
+    return bytes;
+}
+
+// The folder changed by `grown` bytes (a write's new less its old); kept only if measured.
+void measured_add(const stdfs::path& folder, std::int64_t grown) {
+    const std::lock_guard<std::mutex> lock(g_measured_lock);
+    const auto it = g_measured.find(folder.native());
+    if (it != g_measured.end()) {
+        const std::uint64_t less = grown < 0 ? static_cast<std::uint64_t>(-grown) : 0u;
+        it->second.bytes = grown >= 0 ? it->second.bytes + static_cast<std::uint64_t>(grown)
+                                      : it->second.bytes - std::min(it->second.bytes, less);
+    }
+}
+
+// The folder changed in a way not counted (a remove, a move, a forget): measured again at its next write.
+void measured_forget(const stdfs::path& folder) {
+    const std::lock_guard<std::mutex> lock(g_measured_lock);
+    g_measured.erase(folder.native());
+}
+
 std::int32_t do_write(Request& request) {
     const std::uint64_t space = request.root == Root::Exchange ? kExchangeSpace : kDataSpace;
-    // The folder's bytes now, the file's own old bytes not counted (it is replaced): the player may change the
-    // folder between two writes, so it is measured each time.
+    // The folder's bytes, the file's own old bytes not counted (it is replaced). Kept between writes and measured
+    // again every kMeasureAgain, and before a refusal: the player may change the folder between two writes.
     Place place = resolve(request.folder, request.parts, false);
-    std::uint64_t used = root_kind_of(request.folder) == Kind::Folder ? folder_bytes(request.folder) : 0u;
+    std::uint64_t old = 0;
     if (place.status == LUMA_OK && place.kind == Kind::File) {
         std::error_code error;
-        const std::uint64_t old = stdfs::file_size(place.path, error);
-        used -= error ? 0u : std::min(used, old);
+        const std::uint64_t size = stdfs::file_size(place.path, error);
+        old = error ? 0u : size;
     }
-    if (used + request.bytes.size() > space) {
+    const auto fits = [&](bool again) {
+        const std::uint64_t used = measured_bytes(request.folder, again);
+        return used - std::min(used, old) + request.bytes.size() <= space;
+    };
+    if (!fits(false) && !fits(true)) {
         return LUMA_E_LIMIT;
     }
     place = resolve(request.folder, request.parts, true);
@@ -728,8 +836,10 @@ std::int32_t do_write(Request& request) {
         return LUMA_E_EXISTS;
     }
     if (!galaxy::io::write_file_atomically(place.path, request.bytes)) {
+        measured_forget(request.folder);  // what stayed is not known
         return LUMA_E_IO;
     }
+    measured_add(request.folder, static_cast<std::int64_t>(request.bytes.size()) - static_cast<std::int64_t>(old));
     request.value = request.bytes.size();
     request.bytes.clear();
     request.bytes.shrink_to_fit();
@@ -737,6 +847,7 @@ std::int32_t do_write(Request& request) {
 }
 
 std::int32_t do_remove(Request& request) {
+    measured_forget(request.folder);
     const Place place = resolve(request.folder, request.parts, false);
     if (place.status != LUMA_OK) {
         // An empty data folder never made: nothing to remove ("" is the folder itself).
@@ -766,6 +877,7 @@ std::int32_t do_remove(Request& request) {
 }
 
 std::int32_t do_move(Request& request) {
+    measured_forget(request.folder);
     const Place from = resolve(request.folder, request.parts, false);
     if (from.status != LUMA_OK) {
         return from.status;
@@ -849,6 +961,7 @@ void work(Request* request) {
     if (request->op == Op::Forget) {
         // The player's FORGET (no mod, no event): the folder goes after every request queued before.
         remove_root(request->folder);
+        measured_forget(request->folder);
         delete request;
         return;
     }
@@ -886,10 +999,20 @@ void work(Request* request) {
         }
     }
     request->status = status;
-    if (status != LUMA_OK) {
-        request->bytes.clear();
+    if (status != LUMA_OK || request->held != 0u) {
+        request->bytes.clear();  // a write's copy, written (or not): nothing reads it after
         request->bytes.shrink_to_fit();
-        request->value = 0;
+        if (status != LUMA_OK) {
+            request->value = 0;
+        }
+    }
+    if (request->held != 0u) {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        g_held -= std::min(g_held, request->held);
+        if (request->owner != nullptr) {
+            request->owner->held -= std::min(request->owner->held, request->held);
+        }
+        request->held = 0;
     }
     answer(request);
 }
@@ -963,6 +1086,11 @@ std::int32_t start(ModState& state, const LumaMod* mod, Request* request, LumaEv
         request->next = state.first;
         state.first = request;
         state.open++;
+        if (request->op == Op::Write) {
+            request->held = request->bytes.size();
+            state.held += request->held;
+            g_held += request->held;
+        }
     }
     (void)luma_value_out(mod_kernel(), mod, out, request->handle);
     queue(request);
@@ -1030,6 +1158,12 @@ std::int32_t ask_checked(const LumaMod* mod, const char* where, Root root, Op op
             std::snprintf(most, sizeof(most), "%llu", static_cast<unsigned long long>(kFileMost));
             report(mod, where, 104u, most);  // Service.Limit: the file's bytes
             return LUMA_E_TOO_LARGE;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(g_lock);
+            if (state->held + bytes > kHeldMost || g_held + bytes > kHeldAllMost) {
+                return LUMA_E_BUSY;  // an answer (the header): the writes before it are written first (M-084)
+            }
         }
         try {
             if (bytes > 0u) {  // a null data with 0 bytes is an empty file
@@ -1244,6 +1378,7 @@ void mod_gone(void*, const LumaMod* mod) {
         unlink(state->first);
     }
     state->open = 0;
+    state->held = 0;  // its writes still go (and leave g_held as they are written)
 }
 
 void mod_end(void*, const LumaMod* mod) {
@@ -1275,7 +1410,7 @@ void frame_start(void*) {
     }
     std::unique_lock<std::mutex> lock(w->lock);
     const std::uint64_t asked = w->queued;
-    if (w->progress.wait_for(lock, kFrameWaitMost, [w, asked] { return w->done >= asked; })) {
+    if (w->progress.wait_for(lock, kFrameWaitMost, [w, asked] { return oldest_open_locked(*w) > asked; })) {
         return;
     }
     lock.unlock();
@@ -1428,9 +1563,9 @@ void forget_data(std::string_view id) {
         {
             const std::lock_guard<std::mutex> lock(w->lock);
             w->jobs.push_back(request);
-            w->queued++;
+            request->seq = ++w->queued;
         }
-        w->ready.notify_one();
+        w->ready.notify_all();
     } catch (...) {
     }
 }
@@ -1446,11 +1581,11 @@ std::size_t finish(unsigned stall_ms) noexcept {
             return 0;
         }
         std::unique_lock<std::mutex> lock(w->lock);
-        const auto idle = [w] { return w->jobs.empty() && !w->busy; };
+        const auto idle = [w] { return w->jobs.empty() && w->running.empty(); };
         while (!idle()) {
             const std::uint64_t seen = w->done;
             if (!w->progress.wait_for(lock, std::chrono::milliseconds(stall_ms), [&] { return idle() || w->done != seen; })) {
-                const std::size_t left = w->jobs.size() + (w->busy ? 1u : 0u);
+                const std::size_t left = w->jobs.size() + w->running.size();
                 lock.unlock();
                 if (g_log != nullptr) {
                     g_log("LumaCore fs: the disk did no request for a while at the end; the mods' requests still queued "

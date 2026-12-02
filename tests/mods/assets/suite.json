@@ -8,6 +8,8 @@
     "2805-assets-provide-mistakes",
     "2806-assets-provide-two",
     "2807-assets-cook",
-    "2808-bad-pointers"
+    "2808-bad-pointers",
+    "2809-assets-provide-session",
+    "2810-assets-cook-held"
   ]
 }

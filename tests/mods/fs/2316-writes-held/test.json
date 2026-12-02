@@ -1,0 +1,73 @@
+{
+  "harness": 1,
+  "name": "2316-writes-held",
+  "about": "fs.write's waiting bytes (M-084): 32 writes of 64 MiB in one frame (2 GiB). The worker writes some meanwhile, but no more than 256 MiB of the mod's wait at once: some answer LUMA_E_BUSY (before, all 32 were taken and held 2 GiB). Once the frame's writes are done, a one-byte write is taken.",
+  "proves": [
+    "services.fs"
+  ],
+  "mods": [
+    "../mods/fs-held"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4301
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.fs-held.e1_status",
+        "exists": true
+      },
+      "timeout": 6000,
+      "wait": true
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4302
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.fs-held.e40_status",
+        "exists": true
+      },
+      "timeout": 6000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fs-held.made",
+      "at_least": 4
+    },
+    {
+      "fact": "mod.fs-held.busy",
+      "at_least": 1
+    },
+    {
+      "fact": "mod.fs-held.other",
+      "is": 0
+    },
+    {
+      "fact": "mod.fs-held.e1_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.fs-held.small_after",
+      "is": 1
+    },
+    {
+      "fact": "mod.fs-held.e40_status",
+      "is": 0
+    }
+  ]
+}

@@ -20,6 +20,10 @@
                       2314: k 2 reads them, in the start after.
    fs-badptr     (12) 2315 (M-029): at k 1 every pointer fs reads, writes or calls given wrong (lt_bad.h), then a
                       good write and read; the read's event takes into a wrong buf first. At k 2 the events counted.
+   fs-held       (13) 2316 (M-084): at k 1 thirty-two writes of 64 MiB to one file in one frame (2 GiB): the worker
+                      writes some meanwhile, but past 256 MiB waiting a write answers LUMA_E_BUSY (made, busy).
+   fs-lanes      (14) 2317 (M-085): at k 1 four writes of 64 MiB to its data folder, then read_package luma.json (its
+                      package, another folder); each event's place in the order they came (e<tag>_order).
    Run steps call MR::getRandom(0, 4300 + k) and the hook gives 1. */
 #include "../loader/lt.h"
 #include "../loader/lt_bad.h"
@@ -66,6 +70,9 @@ __attribute__((unused)) static void on_event(void* user, const LumaEvent* event)
 #if CASE == 4
     lt_fact("events_now", events); /* the test waits for the 31st before it asks (the worker's pace, not a frame count) */
 #endif
+#if CASE == 14
+    tag_fact(tag, "order", events);
+#endif
     tag_fact(tag, "kind", event->kind);
     tag_fact(tag, "status", event->status);
     tag_fact(tag, "value", (long long)event->value);
@@ -105,7 +112,7 @@ __attribute__((unused)) static void on_event(void* user, const LumaEvent* event)
 
 #define T(n) on_event, (void*)(intptr_t)(n), &handle
 
-#if CASE == 10 || CASE == 11
+#if CASE == 10 || CASE == 11 || CASE == 13 || CASE == 14
 static uint8_t big[64u << 20u];
 #endif
 
@@ -282,6 +289,29 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("r2", ex->read(lt_mod, "pass/note.txt", T(2)));
         lt_fact("d3", ex->remove(lt_mod, "pass", T(3)));
     }
+#elif CASE == 14
+    if (k == 1) {
+        for (int i = 1; i <= 4; i++) {
+            char name[] = "laneN.bin";
+            name[4] = (char)('0' + i);
+            tag_fact(i, "made", fs->write(lt_mod, name, big, 64ull << 20u, T(i)));
+        }
+        lt_fact("package_read", fs->read_package(lt_mod, "luma.json", T(5)));
+    }
+#elif CASE == 13
+    if (k == 1) {
+        int32_t made = 0, busy = 0, other = 0;
+        for (int i = 1; i <= 32; i++) {
+            const int32_t status = fs->write(lt_mod, "held.bin", big, 64ull << 20u, T(i));
+            if (status == LUMA_PENDING) made++;
+            else if (status == LUMA_E_BUSY) busy++;
+            else other++;
+        }
+        lt_fact("made", made);
+        lt_fact("busy", busy);
+        lt_fact("other", other);
+    }
+    if (k == 2) lt_fact("small_after", fs->write(lt_mod, "small.txt", "x", 1, T(40)));
 #elif CASE == 10
     if (k >= 1 && k <= 4) {
         char name[] = "bigN.bin";

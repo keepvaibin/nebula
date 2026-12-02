@@ -155,7 +155,8 @@ std::int32_t begin(const LumaMod* mod, const char* where, const char* text, std:
 // off the table's lock, then committed under it. The table only grows: an entry once given keeps its index, its name and
 // its bytes until the process ends, because the game may hold what it was told (an index, a name pointer, a view) on
 // any thread; a withdraw only takes the path's key away. One mod's provides are capped (LUMA_ASSETS_PROVIDE_MOST over
-// its run), so what stays is bounded.
+// the session, counted by its id, so a reload or a take-out and a start again adds nothing to it: M-086), so what stays
+// is bounded.
 
 constexpr std::uint64_t kStep = 32u;  // the cooker's file step (cook/mod.rs ALIGN)
 constexpr std::align_val_t kBlockAlign{64};
@@ -188,12 +189,14 @@ struct Table {
     std::deque<Node> nodes;  // index kProvidedFirst + i
     std::deque<Block> blocks;
     std::unordered_map<std::string, Top> tops;  // by key_of_normal
-    std::unordered_map<const LumaMod*, std::uint64_t> spent;
+    std::unordered_map<std::string, std::uint64_t> spent;  // by mod id, for the session
 };
 Table& table() {
     static Table* const t = new Table;
     return *t;
 }
+
+std::string spent_key(const LumaMod* mod);
 std::atomic<bool> g_any{false};
 
 char lower(char c) noexcept {
@@ -510,7 +513,7 @@ std::int32_t commit(Table& t, const LumaMod* mod, const std::string& key, Built&
     if (same != t.tops.end() && same->second.mod != mod) {
         return LUMA_E_EXISTS;
     }
-    std::uint64_t& spent = t.spent[mod];
+    std::uint64_t& spent = t.spent[spent_key(mod)];
     if (spent + built.size > LUMA_ASSETS_PROVIDE_MOST ||
         t.nodes.size() + built.nodes.size() > static_cast<std::size_t>(INT32_MAX - kProvidedFirst)) {
         return LUMA_E_LIMIT;
@@ -547,9 +550,16 @@ std::int32_t provide_pieces(const LumaMod* mod, const std::string& normal, const
     const std::unique_lock lock(t.lock);
     const std::int32_t status = commit(t, mod, key, built);
     if (status == LUMA_OK && held != nullptr) {
-        *held = t.spent[mod];
+        *held = t.spent[spent_key(mod)];
     }
     return status;
+}
+
+// The key a mod's provided bytes are counted under: its id (the same across its reloads).
+std::string spent_key(const LumaMod* mod) {
+    const LumaServiceKernel* const kernel = g_kernel.load(std::memory_order_acquire);
+    const char* const id = kernel != nullptr ? kernel->mod_id(mod) : nullptr;
+    return id != nullptr ? std::string(id) : std::string();
 }
 
 void withdraw_all(const LumaMod* mod) {
@@ -1112,6 +1122,21 @@ std::int32_t assets_cook(const LumaMod* mod, const char* text, const void* data,
         report(mod, where, 104u, "268435456");  // Service.Limit
         return LUMA_E_TOO_LARGE;
     }
+    {
+        // A waiting cook holds its copy (M-084): the mod's at most LUMA_ASSETS_PROVIDE_MOST bytes, every mod's four
+        // times that, checked before the copy is made. Only this thread adds; the cooking thread only lets go.
+        Cooks& c = cooks();
+        const std::lock_guard lock(c.lock);
+        std::uint64_t mine = 0u;
+        std::uint64_t all = 0u;
+        for (const std::unique_ptr<CookJob>& job : c.jobs) {
+            all += job->source.size();
+            mine += job->mod == mod && !job->cancelled ? job->source.size() : 0u;
+        }
+        if (mine + bytes > LUMA_ASSETS_PROVIDE_MOST || all + bytes > 4u * LUMA_ASSETS_PROVIDE_MOST) {
+            return LUMA_E_BUSY;
+        }
+    }
     try {
         // The mod's data through the kernel (M-029), before the cooks' lock: a large one takes a while.
         std::vector<std::uint8_t> source(static_cast<std::size_t>(bytes));
@@ -1164,10 +1189,8 @@ void assets_mod_gone(void*, const LumaMod* mod) {
     cancel_cooks(mod);
 }
 
-void assets_mod_end(void*, const LumaMod* mod) {
-    Table& t = table();
-    const std::unique_lock lock(t.lock);
-    t.spent.erase(mod);  // its bytes stay (the game may hold them); a later mod at this address starts at 0
+void assets_mod_end(void*, const LumaMod*) {
+    // Nothing: its bytes stay (the game may hold them), and so does their count under its id (M-086).
 }
 
 void registered(void*, const LumaServiceKernel* kernel) {

@@ -1,0 +1,61 @@
+{
+  "harness": 1,
+  "name": "2809-assets-provide-session",
+  "about": "assets.provide over a session (M-086): 160 MiB provided, the mod reloaded, then 160 MiB more is past the 256 MiB a mod provides over the session: LUMA_E_LIMIT (a reload started the count again before, so every reload kept another 256 MiB for the process)",
+  "proves": [
+    "services.assets.provide"
+  ],
+  "mods": [
+    "../mods/assets-session"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 12,
+      "reload": "assets-session"
+    },
+    {
+      "at": 20,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4802
+      ]
+    },
+    {
+      "at": 24,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.assets-session.first_alloc",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-session.first_provide",
+      "is": 0
+    },
+    {
+      "fact": "reload.assets-session",
+      "exists": true
+    },
+    {
+      "fact": "mod.assets-session.second_alloc",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-session.second_provide",
+      "is": -4
+    }
+  ]
+}

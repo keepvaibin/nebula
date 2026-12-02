@@ -1,0 +1,65 @@
+{
+  "harness": 1,
+  "name": "2317-folders-beside",
+  "about": "fs's lanes (M-085), in real time: four 64 MiB writes to the mod's data folder, then a read of its package's luma.json (another folder); the read is answered before the fourth write (its place in the events at most 4), not behind all four as one worker for every folder did before (5)",
+  "proves": [
+    "services.fs"
+  ],
+  "time": "real",
+  "mods": [
+    "../mods/fs-lanes"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4301
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.fs-lanes.e4_status",
+        "exists": true
+      },
+      "timeout": 6000,
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "mod.fs-lanes.e5_status",
+        "exists": true
+      },
+      "timeout": 6000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fs-lanes.e1_made",
+      "is": 1
+    },
+    {
+      "fact": "mod.fs-lanes.e4_made",
+      "is": 1
+    },
+    {
+      "fact": "mod.fs-lanes.package_read",
+      "is": 1
+    },
+    {
+      "fact": "mod.fs-lanes.e4_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.fs-lanes.e5_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.fs-lanes.e5_order",
+      "at_most": 4
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "assets-held",
+  "name": "assets-held",
+  "summary": "assets-held (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

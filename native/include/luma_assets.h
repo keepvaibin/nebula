@@ -66,7 +66,8 @@ typedef struct LumaAssetFile {
 } LumaAssetFile;
 
 /* 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what
-   it provided and withdrew included: the game may still hold them, so they stay until the game ends). */
+   it provided and withdrew included: the game may still hold them, so they stay until the game ends; counted by the
+   mod's id, so its reloads and starts again in the session share them). */
 #define LUMA_ASSETS_PROVIDE_FILES_MOST 4096u
 #define LUMA_ASSETS_PROVIDE_MOST (256ull * 1024ull * 1024ull)
 /* 1.1. Cooks one mod may have waiting or running at once. */
@@ -122,7 +123,8 @@ typedef struct LumaAssetsService {
        decides how it is read, as at install) cooked by the game's cooker on its own thread, then provided at `path` as
        provide does. The bytes are copied. LUMA_PENDING and *request (not null): a COOKED event follows, to
        fn(user, event) on a later frame, with handle *request; the request is closed after its event. Answers: LUMA_E_ABSENT this
-       game's cooker cannot cook at run time; LUMA_E_BUSY LUMA_ASSETS_COOKS_MOST cooks wait or run. Reported:
+       game's cooker cannot cook at run time; LUMA_E_BUSY LUMA_ASSETS_COOKS_MOST cooks wait or run, or the bytes of the
+       mod's waiting cooks and these pass LUMA_ASSETS_PROVIDE_MOST (every mod's: four times it). Reported:
        LUMA_E_ARGUMENT a null or too long path, null fn or request, null data or 0 bytes; LUMA_E_TOO_LARGE over
        LUMA_ASSETS_PROVIDE_MOST bytes. A mod's stop cancels its cooks (no event). */
     int32_t (*cook)(const LumaMod* mod, const char* path, const void* data, uint64_t bytes, LumaEventFn fn, void* user,

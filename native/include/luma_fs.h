@@ -45,6 +45,9 @@ typedef enum LumaFsEvent {
 #define LUMA_FS_REQUESTS_MOST 32u
 /* The largest file read or written, in bytes (64 MiB). */
 #define LUMA_FS_FILE_MOST 67108864ull
+/* Bytes of one mod's writes that wait to be written (each copied at its call); every mod's together wait at most four
+   times this. */
+#define LUMA_FS_WRITES_HELD_MOST 268435456ull
 
 typedef struct LumaFsService {
     LumaServiceTable base;
@@ -61,10 +64,12 @@ typedef struct LumaFsService {
        was called. */
     int64_t (*take_read)(const LumaMod* mod, LumaHandle request, void* buf, uint64_t size);
     /* 1.0. Game thread. Writes `bytes` bytes (copied before this returns) as the whole file at `path` in the mod's
-       data folder, making its folders; the file is replaced whole or not at all, and requests run in the order made,
-       so a read after it gives these bytes. LUMA_PENDING; a WRITE event follows, closed after its event. A path
+       data folder, making its folders; the file is replaced whole or not at all, and one folder's requests run in the
+       order made, so a read after it gives these bytes (other folders', another mod's, run beside them). LUMA_PENDING; a WRITE event follows, closed after its event. A path
        outside the rule (or ""), a null path, fn or out, null data with bytes above 0: LUMA_E_ARGUMENT; over 64 MiB:
-       LUMA_E_TOO_LARGE; a 33rd open request: LUMA_E_LIMIT; all reported. */
+       LUMA_E_TOO_LARGE; a 33rd open request: LUMA_E_LIMIT; all reported. The mod's writes waiting and these bytes over
+       LUMA_FS_WRITES_HELD_MOST, or every mod's over four times it: LUMA_E_BUSY, an answer (not reported): try again
+       after a WRITE event. */
     int32_t (*write)(const LumaMod* mod, const char* path, const void* data, uint64_t bytes, LumaEventFn fn,
                      void* user, LumaHandle* out);
     /* 1.0. Game thread. Removes the file at `path` in the mod's data folder, or the folder with everything in it; ""

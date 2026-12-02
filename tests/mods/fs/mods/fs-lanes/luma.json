@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fs-lanes",
+  "name": "fs-lanes",
+  "summary": "fs-lanes (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

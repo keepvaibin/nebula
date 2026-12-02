@@ -366,6 +366,43 @@ static void cook_case(void) {
     lt_fact("big_cook", assets->cook(lt_mod, "ModData/Big.txt", big, BIG_BYTES, cooked, 0, &big_request));
     lt_core->free(lt_mod, big);
 }
+#elif CASE == 9
+/* A session's provided bytes (M-086): 160 MiB at k 1, the mod reloaded, then 160 MiB more at k 2 is past the 256 MiB a
+   mod provides over a session, its reload included: LUMA_E_LIMIT (before, a reload started the count again). */
+#define SESSION_BYTES (160ull << 20u)
+static void session_case(int32_t k) {
+    unsigned char* data = (unsigned char*)lt_core->alloc(lt_mod, SESSION_BYTES, 16);
+    lt_fact(k == 1 ? "first_alloc" : "second_alloc", data != 0);
+    if (data == 0) return;
+    data[0] = 'S';
+    const LumaAssetFile one = {0, data, SESSION_BYTES};
+    lt_fact(k == 1 ? "first_provide" : "second_provide",
+            assets->provide(lt_mod, k == 1 ? "ModData/Session1.bin" : "ModData/Session2.bin", &one, 1u));
+    lt_core->free(lt_mod, data);
+}
+#elif CASE == 10
+/* M-084: a 200 MiB cook waits (its copy held), then 100 MiB more passes the 256 MiB of the mod's waiting cooks:
+   LUMA_E_BUSY, before any copy. Both buffers are made first, so the second call follows the first at once. */
+#define HELD_FIRST (200ull << 20u)
+#define HELD_SECOND (100ull << 20u)
+static void held_event(void* user, const LumaEvent* event) {
+    (void)user;
+    if (event->kind == LUMA_ASSETS_EVENT_COOKED) lt_fact("first_answered", 1);
+}
+static void held_case(void) {
+    unsigned char* first = (unsigned char*)lt_core->alloc(lt_mod, HELD_FIRST, 16);
+    unsigned char* second = (unsigned char*)lt_core->alloc(lt_mod, HELD_SECOND, 16);
+    lt_fact("allocs", first != 0 && second != 0);
+    if (first == 0 || second == 0) return;
+    first[0] = 'f';
+    second[0] = 's';
+    LumaHandle a = 0, b = 0;
+    lt_fact("first_cook", assets->cook(lt_mod, "ModData/HeldFirst.txt", first, HELD_FIRST, held_event, 0, &a));
+    lt_fact("second_cook", assets->cook(lt_mod, "ModData/HeldSecond.txt", second, HELD_SECOND, held_event, 0, &b));
+    lt_fact("second_request", b == 0);
+    lt_core->free(lt_mod, first);
+    lt_core->free(lt_mod, second);
+}
 #endif
 
 static int32_t trigger(LumaCall* call, void* user) {
@@ -373,6 +410,12 @@ static int32_t trigger(LumaCall* call, void* user) {
     const int32_t k = LUMA_ARG(call, 2, int32_t) - 4800;
 #if CASE == 6 || CASE == 7
     if (k >= 1 && k <= 4) two_case(k);
+    return 0;
+#elif CASE == 9
+    if (k == 1 || k == 2) session_case(k);
+    return 0;
+#elif CASE == 10
+    if (k == 1) held_case();
     return 0;
 #else
     if (k != 1) return 0;

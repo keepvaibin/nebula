@@ -1,0 +1,52 @@
+{
+  "harness": 1,
+  "name": "2810-assets-cook-held",
+  "about": "assets.cook's waiting bytes (M-084): a 200 MiB cook waits, then 100 MiB more passes the 256 MiB of the mod's waiting cooks: LUMA_E_BUSY and no request. Before, eight cooks of 256 MiB held 2 GiB a mod",
+  "proves": [
+    "services.assets.cook"
+  ],
+  "mods": [
+    "../mods/assets-held"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.assets-held.first_answered",
+        "exists": true
+      },
+      "timeout": 3600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.assets-held.allocs",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-held.first_cook",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-held.second_cook",
+      "is": -14
+    },
+    {
+      "fact": "mod.assets-held.second_request",
+      "is": 1
+    },
+    {
+      "fact": "mod.assets-held.first_answered",
+      "is": 1
+    }
+  ]
+}
