@@ -587,9 +587,12 @@ void RendererD3D11::conversion_draw(ID3D11ShaderResourceView* source, d3d11::Tex
 // frame shown, else every channel), the source rectangle from (src_x, src_y) in steps of (step_x, step_y) frame pixels a
 // picture pixel.
 void RendererD3D11::record_conversion_blit(d3d11::Texture& dest, unsigned dest_w, unsigned dest_h, std::uint8_t copy_format,
-                                           float src_x, float src_y, float step_x, float step_y) {
-    resolve_scene_color();
-    conversion_draw(live_->color->view.Get(), dest, dest_w, dest_h, copy_format, src_x, src_y, step_x, step_y);
+                                           float src_x, float src_y, float step_x, float step_y, d3d11::Texture* source) {
+    if (source == nullptr) {
+        resolve_scene_color();
+    }
+    conversion_draw(source != nullptr ? source->view.Get() : live_->color->view.Get(), dest, dest_w, dest_h, copy_format,
+                    src_x, src_y, step_x, step_y);
 }
 
 // The game is given the picture whole: only where the frame is all of the scene target.
@@ -779,7 +782,7 @@ gpu::TextureRef RendererD3D11::take_frame_picture(gpu::TextureRef fresh) {
     return swap_scene_color(std::move(fresh));
 }
 
-bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore& textures) {
+bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore& textures, d3d11::Texture* source) {
     const GpuPassScope scope{*this, GpuPass::FramePass};
     // The picture is the bound target's allocated size whatever part of it the frame is drawn in (dynamic resolution's
     // rectangle, resampled into it below): its texture is not made again at each step.
@@ -808,7 +811,8 @@ bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore
         dest.height = h;
     }
     const FramePassGeometry sampling = frame_pass_geometry(w, h, *live_map_);
-    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
+                           source);
     return publish_picture(params.key, w, h, dest.texture, frame_copy_channels(params.channels), textures);
 }
 
@@ -816,7 +820,7 @@ bool RendererD3D11::draw_shown_frame_pass(const FramePassRequest& params, const 
     if (!shown.texture || output_scene_active_ || target_pass_active_ || live_->wide || live_->color_dirty) {
         return draw_frame_pass(params, textures);
     }
-    const d3d11::Texture& picture = *shown.texture;
+    d3d11::Texture& picture = *shown.texture;
     const auto fits = [&](const gpu::TextureRef& color) {
         return color && color != shown.texture && color->width == picture.width && color->height == picture.height &&
                color->format == picture.format;
@@ -829,12 +833,7 @@ bool RendererD3D11::draw_shown_frame_pass(const FramePassRequest& params, const 
     if (output) {
         swap_scene_sets();
     }
-    {
-        const GpuPassScope scope{*this, GpuPass::FramePass};
-        end_scene_pass();
-        context()->CopyResource(live_->color->texture.Get(), picture.texture.Get());
-    }
-    const bool made = draw_frame_pass(params, textures);
+    const bool made = draw_frame_pass(params, textures, &picture);
     if (output) {
         swap_scene_sets();
     }

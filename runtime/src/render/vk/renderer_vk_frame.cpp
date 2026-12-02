@@ -2932,11 +2932,13 @@ void RendererVk::transition_scene_to_attachment(VkCommandBuffer commands, bool d
 
 // The conversion blit (scene_conversion_shader_source): a full-screen triangle into `dest`, sampling the scene target colour
 // or depth. The scene target leaves its attachment layout for the read and returns; `dest` ends shader-readable.
-void RendererVk::record_conversion_blit(vk::Texture& dest, unsigned dest_w, unsigned dest_h,
-                                        std::uint8_t copy_format, float src_x, float src_y, float step_x, float step_y) {
+void RendererVk::record_conversion_blit(vk::Texture& dest, unsigned dest_w, unsigned dest_h, std::uint8_t copy_format,
+                                        float src_x, float src_y, float step_x, float step_y, vk::Texture* source) {
     end_scene_pass();
     const VkCommandBuffer commands = commands_;
-    transition_scene_for_sampling(commands, false);
+    if (source == nullptr) {
+        transition_scene_for_sampling(commands, false);
+    }
     // The frame shown keeps the scene's light past white in an RGBA16F picture (float_scene_).
     const bool wide = dest.format == VK_FORMAT_R16G16B16A16_SFLOAT;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -2956,8 +2958,14 @@ void RendererVk::record_conversion_blit(vk::Texture& dest, unsigned dest_w, unsi
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
                       display_filter ? (wide ? display_filter_pipeline_wide_ : display_filter_pipeline_)
                                      : (wide ? conversion_pipeline_wide_ : conversion_pipeline_));
-    const VkDescriptorSet source = scene_color_source();
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
+    VkDescriptorSet input = VK_NULL_HANDLE;
+    if (source != nullptr) {
+        input = allocate_frame_set(utility_set_layout_);
+        write_conversion_input(input, source->view);
+    } else {
+        input = scene_color_source();
+    }
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &input, 0, nullptr);
     // The source is the bound target: its drawn part (dynamic resolution's rectangle) bounds every sample.
     const VkExtent2D part = scene_part();
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
@@ -2966,7 +2974,9 @@ void RendererVk::record_conversion_blit(vk::Texture& dest, unsigned dest_w, unsi
     vkCmdDraw(commands, 3, 1, 0, 0);
     vkCmdEndRenderPass(commands);
     dest.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    transition_scene_to_attachment(commands, false);
+    if (source == nullptr) {
+        transition_scene_to_attachment(commands, false);
+    }
     reset_draw_bindings();
     bind_scene();
 }
@@ -3283,7 +3293,7 @@ VkDescriptorSet RendererVk::scene_color_source() {
     return turn_source_;
 }
 
-bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& textures) {
+bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& textures, vk::Texture* source) {
     if (params.channels == kCopyLayoutDisplay) {
         end_layer_2d();  // the frame shown: the 2D layer's pixels in the float scene first
     }
@@ -3307,7 +3317,7 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     // (the bloom composite's kind 0 loads each pixel and its alpha). On a tiled GPU the frame is stored once and read once,
     // where the copy stored it, read it, wrote the capture and loaded the scene target again. Not in a scene drawn with a
     // motion or reactive target (its draws open a pass of their own, which would load the frame again).
-    if (layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && live_->color->width == w &&
+    if (source == nullptr && layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && live_->color->width == w &&
         live_->color->height == h && live_->color->format == vk::kSceneColorFormat) {
         end_scene_pass();
         const VkRenderPass scene_pass = draw_layout_.pass_for(scene_variant(), false);
@@ -3360,7 +3370,7 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     FramePassTarget& current = dest;
     vk::Texture& texture = *current.texture;
     const FramePassGeometry sampling = frame_pass_geometry(w, h, *live_map_);
-    record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y, source);
     return publish_frame_pass(params, current.texture, textures);
 }
 
@@ -3369,49 +3379,20 @@ bool RendererVk::draw_shown_frame_pass(const FramePassRequest& params, const Dis
         return draw_frame_pass(params, textures);
     }
     vk::Texture& picture = *shown.texture;
-    constexpr VkImageUsageFlags kCopy = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const auto fits = [&](const gpu::TextureRef& color) {
         return color && color != shown.texture && color->width == picture.width && color->height == picture.height &&
-               color->format == picture.format && (color->usage & kCopy) == kCopy;
+               color->format == picture.format;
     };
     // An upscaler's frame is the scene's alone at the render size here: the picture is the output scene target's size.
     const bool output = !fits(live_->color);
-    if ((picture.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0u || picture.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
-        (output && !fits(alt_scene_.color))) {
+    if (picture.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || (output && !fits(alt_scene_.color))) {
         return draw_frame_pass(params, textures);
     }
     if (output) {
         swap_scene_sets();
     }
-    {
-        const GpuPassScope pass{*this, GpuPass::FramePass};
-        end_scene_pass();
-        vk::Texture& frame = *live_->color;
-        const VkCommandBuffer commands = commands_;
-        // The picture stays the display's (shader-readable, as presentation reads it); the frame's target its attachment.
-        image_barrier(commands, picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
-                      VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-        image_barrier(commands, frame.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkImageCopy region{};
-        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.extent = {picture.width, picture.height, 1};
-        vkCmdCopyImage(commands, picture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.image,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-        image_barrier(commands, picture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_NONE,
-                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
-                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
-        image_barrier(commands, frame.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
-                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    }
-    const bool made = draw_frame_pass(params, textures);
+    // The picture stays the display's (shader-readable, as presentation reads it): the copy reads it where it is.
+    const bool made = draw_frame_pass(params, textures, &picture);
     if (output) {
         swap_scene_sets();
     }

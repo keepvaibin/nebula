@@ -933,7 +933,7 @@ void RendererMtl::retire_object(mtl::Object object) {
 // (frame_copy_layout: kCopyLayoutDisplay for the frame shown, else every channel), the source rectangle from
 // (src_x, src_y) in steps of (step_x, step_y) frame pixels a picture pixel.
 void RendererMtl::record_conversion_blit(mtl::Texture& dest, unsigned dest_w, unsigned dest_h, std::uint8_t copy_format,
-                                         float src_x, float src_y, float step_x, float step_y) {
+                                         float src_x, float src_y, float step_x, float step_y, mtl::Texture* source) {
     end_scene_pass();
     // A display copy one scene target pixel to one picture pixel without gamma: its filter alone.
     const bool display_filter = copy_format == kCopyLayoutDisplay && step_x == 1.0f && step_y == 1.0f;
@@ -950,7 +950,7 @@ void RendererMtl::record_conversion_blit(mtl::Texture& dest, unsigned dest_w, un
     const mtl::Object pass = begin_color_pass(dest.texture, false, "scene copy");
     utility_draw(pass, pipeline, DepthUse::None, dest_w, dest_h,
                  gpu::rect(0, 0, static_cast<std::int32_t>(dest_w), static_cast<std::int32_t>(dest_h)), &constants,
-                 sizeof(constants), live_->color->texture);
+                 sizeof(constants), source != nullptr ? source->texture : live_->color->texture);
     end_own_pass(pass);
     reset_draw_bindings();
     bind_scene();
@@ -1175,7 +1175,7 @@ bool RendererMtl::draw_shown_frame_pass(const FramePassRequest& params, const Di
     if (!shown.texture || output_scene_active_ || target_pass_active_ || live_->wide) {
         return draw_frame_pass(params, textures);
     }
-    const mtl::Texture& picture = *shown.texture;
+    mtl::Texture& picture = *shown.texture;
     const auto fits = [&](const gpu::TextureRef& color) {
         return color && color != shown.texture && color->width == picture.width && color->height == picture.height &&
                color->format == picture.format && color->samples == 1u;
@@ -1188,32 +1188,14 @@ bool RendererMtl::draw_shown_frame_pass(const FramePassRequest& params, const Di
     if (output) {
         swap_scene_sets();
     }
-    {
-        const GpuPassScope scope{*this, GpuPass::FramePass};
-        end_scene_pass();
-        @autoreleasepool {
-            id<MTLBlitCommandEncoder> const blit = [commands_of(commands_) blitCommandEncoder];
-            blit.label = @"shown picture";
-            [blit copyFromTexture:texture_of(shown.texture)
-                      sourceSlice:0
-                      sourceLevel:0
-                     sourceOrigin:MTLOriginMake(0, 0, 0)
-                       sourceSize:MTLSizeMake(picture.width, picture.height, 1)
-                        toTexture:texture_of(live_->color)
-                 destinationSlice:0
-                 destinationLevel:0
-                destinationOrigin:MTLOriginMake(0, 0, 0)];
-            [blit endEncoding];
-        }
-    }
-    const bool made = draw_frame_pass(params, textures);
+    const bool made = draw_frame_pass(params, textures, &picture);
     if (output) {
         swap_scene_sets();
     }
     return made;
 }
 
-bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& textures) {
+bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& textures, mtl::Texture* source) {
     const GpuPassScope scope{*this, GpuPass::FramePass};
     ++gpu_window_.copies;
     // The picture is the bound target's allocated size whatever part of it the frame is drawn in (dynamic resolution's
@@ -1232,7 +1214,7 @@ bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& 
     // taken with the scene target's texture, and the scene goes on in the capture's last texture with the frame drawn back
     // into it as the pass opens (the bloom composite's kind 0). On Apple's tiled GPUs the frame is stored once and read
     // once, where the copy stored it, read it, wrote the capture and loaded the scene target again.
-    if (layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && live_->color->width == w &&
+    if (source == nullptr && layout == 0u && can_take_scene() && scene_pass_aux_ == 0u && live_->color->width == w &&
         live_->color->height == h && live_->color->format == draw_layout_.scene_color) {
         end_scene_pass();
         if (bloom_.prepare_draw_back(draw_layout_.scene_color, live_->samples)) {
@@ -1267,7 +1249,8 @@ bool RendererMtl::draw_frame_pass(const FramePassRequest& params, TextureStore& 
         dest.height = h;
     }
     const FramePassGeometry sampling = frame_pass_geometry(w, h, *live_map_);
-    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(*dest.texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
+                           source);
     return publish_frame_pass(params, dest.texture, textures);
 }
 

@@ -223,11 +223,14 @@ public:
     bool take_scene(std::uint64_t key, gpu::TextureRef fresh, TextureStore& textures, gpu::TextureRef& released);
     void open_frame_for_pass(std::uint64_t color_key, std::uint8_t channels, std::uint64_t depth_key, TextureStore& textures);
     void close_frame_for_pass(TextureStore& textures);
-    [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures);
+    // `source`: a picture of the bound target's size and format read in its place (draw_shown_frame_pass).
+    [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
+                                       mtl::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a
-    // console's frame buffer still holds it, never what the display copy left in the frame's target. Copied into the
-    // frame's target, or the output scene target's when it is the picture's size, for this copy; a picture that fits
-    // neither (a size or format changed since it was shown) leaves the frame as it is (draw_frame_pass).
+    // console's frame buffer still holds it, never what the display copy left in the frame's target. The copy is drawn
+    // from the picture itself in the place of the frame's target (or the output scene target's when that is the
+    // picture's size): one draw. A picture that fits neither (a size or format changed since it was shown) leaves the
+    // frame as it is (draw_frame_pass).
     [[nodiscard]] bool draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures);
     // `black`: the frame is presented black (the pass clears; the display picture is not drawn).
     bool present(const DisplayTexture* source, bool capture_backbuffer = false, bool black = false);
@@ -511,8 +514,9 @@ private:
     void fill_sampler_array(mtl::Object sampler);
     [[nodiscard]] mtl::Object sampler_for(const SamplerKey& key, const RenderConfig& cfg);  // id<MTLSamplerState>
     void write_table(mtl::BoundTextures& table, const TextureHandle* handles, unsigned count, const TextureStore& cache);
+    // `source` (one sample) is read in the scene target's place.
     void record_conversion_blit(mtl::Texture& dest, unsigned dest_w, unsigned dest_h, std::uint8_t copy_format, float src_x,
-                                float src_y, float step_x, float step_y);
+                                float src_y, float step_x, float step_y, mtl::Texture* source = nullptr);
     void refresh_display_rate(bool ask);
     void follow_window_and_resize();
     void report_present_stats();

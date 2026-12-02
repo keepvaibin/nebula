@@ -577,13 +577,16 @@ public:
     // them back, or close_frame_for_pass when the pass could not begin.
     void open_frame_for_pass(std::uint64_t color_key, std::uint8_t channels, std::uint64_t depth_key, TextureStore& textures);
     void close_frame_for_pass(TextureStore& textures);
+    // `source`: a picture of the bound target's size and format read in its place (draw_shown_frame_pass).
     [[nodiscard]] bool draw_frame_pass(
         const FramePassRequest& params,
-        TextureStore& textures);
+        TextureStore& textures,
+        ID3D12Resource* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a
-    // console's frame buffer still holds it, never what the display copy left in the frame's target. Copied into the
-    // frame's target, or the output scene target's when it is the picture's size, for this copy; a picture that fits
-    // neither (a size or format changed since it was shown) leaves the frame as it is (draw_frame_pass).
+    // console's frame buffer still holds it, never what the display copy left in the frame's target. The copy is drawn
+    // from the picture itself in the place of the frame's target (or the output scene target's when that is the
+    // picture's size): one draw. A picture that fits neither (a size or format changed since it was shown) leaves the
+    // frame as it is (draw_frame_pass).
     [[nodiscard]] bool draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures);
 
     // Stretch-blit `source` to the backbuffer. A null/invalid source is a
@@ -792,7 +795,8 @@ private:
         float src_x,
         float src_y,
         float step_x,
-        float step_y);
+        float step_y,
+        ID3D12Resource* source = nullptr);  // read in the scene target's place (one sample, readable by pixel shaders)
     [[nodiscard]] D3D12_CPU_DESCRIPTOR_HANDLE allocate_conversion_rtv(
         ID3D12Resource* resource);
 
@@ -1090,6 +1094,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> layer2d_merge_root_;
     std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 4> layer2d_start_pipelines_;  // by log2 samples
     std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 4> layer2d_merge_pipelines_;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> layer2d_start_pair_;  // without MSAA: the layer and its start, one draw
     bool layer2d_live_ = false;
     bool layer2d_failed_ = false;  // a pipeline could not be made: the 2D layer is drawn in the float scene
     std::uint64_t layer2d_used_step_ = 0u;  // idle_clock() when a frame last drew a 2D layer
@@ -1109,9 +1114,12 @@ private:
     // The 2D layer's pipelines: its start from the float scene (`merge` false, the 10-bit format) and its pixels back into
     // the float scene (`merge`), at a sample count; null when one cannot be made.
     ID3D12PipelineState* layer_pipeline(bool merge, unsigned samples);
-    // A fullscreen draw of `pipeline` into `rtv` (`width` x `height`) reading descriptor table `table`.
-    void record_layer_draw(ID3D12PipelineState* pipeline, ID3D12RootSignature* root, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
-                           unsigned width, unsigned height, D3D12_GPU_DESCRIPTOR_HANDLE table, bool constants);
+    // The start without MSAA: the layer and its kept start written by one draw (layer_start_shader_source).
+    ID3D12PipelineState* layer_start_pair_pipeline();
+    // A fullscreen draw of `pipeline` into `rtvs` (`count` targets, `width` x `height`) reading descriptor table `table`.
+    void record_layer_draw(ID3D12PipelineState* pipeline, ID3D12RootSignature* root, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
+                           unsigned count, unsigned width, unsigned height, D3D12_GPU_DESCRIPTOR_HANDLE table,
+                           bool constants);
     void record_hdr_begin();
     void record_hdr_end();
     SceneCamera camera_pass_;

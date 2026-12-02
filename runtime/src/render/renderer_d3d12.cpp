@@ -2078,8 +2078,12 @@ void RendererD3D12::prepare_utility_pipelines() {
             continue;
         }
     }
+    (void)layer_start_pair_pipeline();
     for (unsigned samples = 1u; samples <= max_samples; samples *= 2u) {
-        (void)layer_pipeline(false, samples);
+        if (samples > 1u) {
+            (void)layer_pipeline(false, samples);
+            (void)layer_pipeline(false, 1u);
+        }
         (void)layer_pipeline(true, samples);
     }
     make_depth_resolve_pipeline();
@@ -3142,6 +3146,7 @@ void RendererD3D12::shutdown() {
     layer2d_merge_root_.Reset();
     layer2d_start_pipelines_ = {};
     layer2d_merge_pipelines_ = {};
+    layer2d_start_pair_.Reset();
     layer2d_live_ = layer2d_failed_ = false;
     for (auto& entry : target_slots_) {
         entry.second.set.conv_ring = ~std::size_t{0};
@@ -5913,9 +5918,38 @@ ID3D12PipelineState* RendererD3D12::layer_pipeline(bool merge, unsigned samples)
     return slot.Get();
 }
 
-void RendererD3D12::record_layer_draw(ID3D12PipelineState* pipeline, ID3D12RootSignature* root, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
-                                      unsigned width, unsigned height, D3D12_GPU_DESCRIPTOR_HANDLE table, bool constants) {
-    command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+ID3D12PipelineState* RendererD3D12::layer_start_pair_pipeline() {
+    if (layer2d_start_pair_) {
+        return layer2d_start_pair_.Get();
+    }
+    const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
+    const UtilityShaderBytes ps = utility_shader(UtilityShader::LayerStartPs);
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = s_conv_root_sig.Get();
+    pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+    pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+    pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;  // both targets: no independent blend
+    pd.SampleMask = UINT_MAX;
+    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pd.RasterizerState.DepthClipEnable = TRUE;
+    pd.DepthStencilState.DepthEnable = FALSE;
+    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pd.NumRenderTargets = 2;
+    pd.RTVFormats[0] = kSceneColorFormat;
+    pd.RTVFormats[1] = kSceneColorFormat;
+    pd.SampleDesc.Count = 1;
+    if (FAILED(core::utility_pipeline(device_.Get(), pd, &layer2d_start_pair_))) {
+        layer2d_start_pair_.Reset();
+        return nullptr;
+    }
+    return layer2d_start_pair_.Get();
+}
+
+void RendererD3D12::record_layer_draw(ID3D12PipelineState* pipeline, ID3D12RootSignature* root,
+                                      const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs, unsigned count, unsigned width,
+                                      unsigned height, D3D12_GPU_DESCRIPTOR_HANDLE table, bool constants) {
+    command_list_->OMSetRenderTargets(count, rtvs, FALSE, nullptr);
     bound_rt_aux_ = 0u;
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
     const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
@@ -5943,8 +5977,10 @@ void RendererD3D12::begin_layer_2d() {
     }
     layer2d_used_step_ = idle_clock();
     const unsigned samples = live_->msaa.samples;
-    ID3D12PipelineState* const start = layer_pipeline(false, samples);
-    ID3D12PipelineState* const start_base = layer_pipeline(false, 1u);
+    // Without MSAA the layer and its kept start have the same samples and format: one draw writes both. With MSAA the
+    // layer takes every sample and the start one: two draws.
+    ID3D12PipelineState* const start = samples > 1u ? layer_pipeline(false, samples) : layer_start_pair_pipeline();
+    ID3D12PipelineState* const start_base = samples > 1u ? layer_pipeline(false, 1u) : start;
     if (start == nullptr || start_base == nullptr || layer_pipeline(true, samples) == nullptr) {
         layer2d_failed_ = true;
         std::cerr << "[hdr] 2D layer pipelines failed: the HUD is drawn in the float scene\n";
@@ -5994,9 +6030,14 @@ void RendererD3D12::begin_layer_2d() {
     const D3D12_GPU_DESCRIPTOR_HANDLE source = srv_ring_.gpu_at(live_->conv_color_index);
     const unsigned width = static_cast<unsigned>(desc.Width);
     const unsigned height = desc.Height;
-    record_layer_draw(start, s_conv_root_sig.Get(), layer2d_set_.rtv, width, height, source, true);
-    record_layer_draw(start_base, s_conv_root_sig.Get(), layer2d_base_rtv_heap_->GetCPUDescriptorHandleForHeapStart(),
-                      width, height, source, true);
+    const D3D12_CPU_DESCRIPTOR_HANDLE targets[2] = {layer2d_set_.rtv,
+                                                    layer2d_base_rtv_heap_->GetCPUDescriptorHandleForHeapStart()};
+    if (samples > 1u) {
+        record_layer_draw(start, s_conv_root_sig.Get(), &targets[0], 1u, width, height, source, true);
+        record_layer_draw(start_base, s_conv_root_sig.Get(), &targets[1], 1u, width, height, source, true);
+    } else {
+        record_layer_draw(start, s_conv_root_sig.Get(), targets, 2u, width, height, source, true);
+    }
     uses.undo();
     layer2d_set_.msaa.color_dirty = samples > 1u;
     swap_scene_with(layer2d_set_);
@@ -6033,7 +6074,7 @@ void RendererD3D12::end_layer_2d() {
     second.ptr += device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     srv_ring_.write_view(second, layer2d_base_.Get(), view);
     // Into the float set's target (each sample with MSAA, resolved again when next read).
-    record_layer_draw(layer_pipeline(true, live_->msaa.samples), layer2d_merge_root_.Get(), live_->rtv,
+    record_layer_draw(layer_pipeline(true, live_->msaa.samples), layer2d_merge_root_.Get(), &live_->rtv, 1u,
                       static_cast<unsigned>(desc.Width), desc.Height, table.gpu, false);
     uses.undo();
     if (live_->msaa.samples > 1u) {
@@ -6297,16 +6338,26 @@ void RendererD3D12::record_conversion_blit(
     float src_x,
     float src_y,
     float step_x,
-    float step_y) {
-    resolve_scene(false);
-    ID3D12Resource* src = live_->color.Get();
-
-    // scene target -> shader resource.
+    float step_y,
+    ID3D12Resource* source) {
     BarriersD3D12 uses{command_list_.Get()};
-    uses.texture(src, gpu::Use::ColorWrite, gpu::Use::PixelRead);
-    uses.issue();
-
-    const D3D12_GPU_DESCRIPTOR_HANDLE src_srv = srv_ring_.gpu_at(live_->conv_color_index);
+    D3D12_GPU_DESCRIPTOR_HANDLE src_srv{};
+    if (source != nullptr) {
+        const DescriptorRing::Table table = srv_ring_.allocate(1);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = 1;
+        view.Format = source->GetDesc().Format;
+        srv_ring_.write_view(table.cpu, source, view);
+        src_srv = table.gpu;
+    } else {
+        resolve_scene(false);
+        // scene target -> shader resource.
+        uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::PixelRead);
+        uses.issue();
+        src_srv = srv_ring_.gpu_at(live_->conv_color_index);
+    }
 
     // CPU RTVs are consumed at recording time. Empty-handle callers use the
     // same shared slot writer, keeping its cached resource identity coherent.
@@ -6355,7 +6406,7 @@ void RendererD3D12::record_conversion_blit(
 }
 
 bool RendererD3D12::draw_frame_pass(
-    const FramePassRequest& params, TextureStore& textures) {
+    const FramePassRequest& params, TextureStore& textures, ID3D12Resource* source) {
     if (params.channels == kCopyLayoutDisplay) {
         end_layer_2d();  // the frame shown: the 2D layer's pixels in the float scene first
     }
@@ -6444,7 +6495,8 @@ bool RendererD3D12::draw_frame_pass(
     const FramePassGeometry sampling =
         frame_pass_geometry(w, h, live_->map);
 
-    record_conversion_blit(dest.texture.Get(), w, h, dest.rtv, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y);
+    record_conversion_blit(dest.texture.Get(), w, h, dest.rtv, layout, sampling.src_x, sampling.src_y, sampling.step_x,
+                           sampling.step_y, source);
 
     uses.undo();
 
@@ -6472,16 +6524,8 @@ bool RendererD3D12::draw_shown_frame_pass(const FramePassRequest& params, const 
     if (output) {
         swap_scene_sets();
     }
-    {
-        const GpuPassScope pass{*this, GpuPass::FramePass};
-        BarriersD3D12 uses{command_list_.Get()};
-        uses.texture(shown.texture.Get(), gpu::Use::PixelRead, gpu::Use::CopySource);
-        uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::CopyDest);
-        uses.issue();
-        command_list_->CopyResource(live_->color.Get(), shown.texture.Get());
-        uses.undo();
-    }
-    const bool made = draw_frame_pass(params, textures);
+    // The picture stays readable (its display use): the copy reads it where it is.
+    const bool made = draw_frame_pass(params, textures, shown.texture.Get());
     if (output) {
         swap_scene_sets();
     }

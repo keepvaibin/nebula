@@ -133,6 +133,9 @@ inline constexpr unsigned kSceneConversionConstantCount = 7u;
 // HDR output's 2D layer written back into the float scene: t0 the layer as drawn, t1 the layer as it started; a pixel the
 // layer left as it started is discarded (the float scene keeps its light past white there), any other takes the layer's.
 [[nodiscard]] std::string_view layer_merge_shader_source() noexcept;
+// The 2D layer's start without MSAA: the float scene ended at white into SV_Target0 (the layer) and SV_Target1 (its kept
+// start), one draw (SceneConversionShaderConstants, one pixel to one).
+[[nodiscard]] std::string_view layer_start_shader_source() noexcept;
 
 // Direct3D 11's constants watch (d3d11::ConstantsWatch): b0's first three words, as one dispatch reads them, into u0.
 [[nodiscard]] std::string_view constants_watch_shader_source() noexcept;

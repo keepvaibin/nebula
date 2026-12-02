@@ -96,6 +96,31 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 }
 )HLSL";
 
+// HDR output's 2D layer start without MSAA (layer_start_shader_source): the float scene into the layer and its kept start
+// in one draw, scene_conversion_shader_source's one tap a pixel with every channel ended at white.
+static constexpr char kLayerStartPs[] = R"HLSL(
+cbuffer C : register(b0) {
+    float4 src_xform;
+    uint channels;
+    float src_limit_x;
+    float src_limit_y;
+};
+Texture2D srctex : register(t0);
+SamplerState s_lin : register(s0);
+struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+struct Out { float4 layer : SV_Target0; float4 start : SV_Target1; };
+Out main(V v) {
+    float2 dims;
+    srctex.GetDimensions(dims.x, dims.y);
+    const float2 limit = src_limit_x > 0.0 ? float2(src_limit_x, src_limit_y) : dims;
+    const float2 centre = src_xform.xy + v.pos.xy * src_xform.zw;
+    Out o;
+    o.layer = saturate(srctex.SampleLevel(s_lin, clamp(centre, 0.5, limit - 0.5) / dims, 0));
+    o.start = o.layer;
+    return o;
+}
+)HLSL";
+
 // The constants watch (d3d11::ConstantsWatch, P-332): the three words of the piece bound at b0, as this dispatch reads
 // them, into u0.
 static constexpr char kConstantsWatchCs[] = R"HLSL(
@@ -198,6 +223,10 @@ std::string_view display_filter_shader_source() noexcept {
 
 std::string_view layer_merge_shader_source() noexcept {
     return std::string_view{kLayerMergePs, sizeof(kLayerMergePs) - 1u};
+}
+
+std::string_view layer_start_shader_source() noexcept {
+    return std::string_view{kLayerStartPs, sizeof(kLayerStartPs) - 1u};
 }
 
 SceneConversionShaderConstants make_scene_conversion_constants(std::uint8_t channels, float src_x, float src_y,
