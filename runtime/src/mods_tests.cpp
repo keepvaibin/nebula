@@ -1187,13 +1187,50 @@ bool module_names() {
     return ok;
 }
 
-int main() {
+// The stored corpus's archives (tests/hostile, N-2044; M-143), as a player adds them: each refused with its reason and
+// nothing left of it in the mods folder. `corpus`: the folder, ctest's argument.
+bool hostile_archives(const fs::path& corpus) {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_hostile");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "mods");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    const auto refused = [&](const char* file, const std::string& words) {
+        const galaxy::mods::ImportResult r = galaxy::mods::import_mod(corpus / file, root / "mods");
+        const std::string what = std::string(file) + ": refused with \"" + words + "\" (said \"" + r.message + "\")";
+        ok &= expect(!r.ok && r.message.rfind(words, 0) == 0, what.c_str());
+    };
+    ok &= expect(fs::is_regular_file(corpus / "cases.tsv"), "the corpus is there (ctest gives its folder)");
+    refused("m143-zip-ratio/Ratio.zip", "THE ARCHIVE UNPACKS TO TOO MUCH DATA");
+    refused("m143-zip-twice/Twice.zip", "TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM");
+    // File.arc and file.arc are one file where the disk folds case: asked of the disk itself, as the importer does.
+    write(root / "Probe", "p");
+    if (fs::exists(root / "probe", ec)) {
+        refused("m143-zip-case/Case.zip", "TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM");
+    } else {
+        const galaxy::mods::ImportResult r = galaxy::mods::import_mod(corpus / "m143-zip-case/Case.zip", root / "mods");
+        ok &= expect(r.ok, "two names one only by case are two files on a disk that keeps case");
+        ok &= expect(galaxy::mods::remove_mod(root / "mods", r.id, nullptr), "the two-case mod removed");
+    }
+    std::vector<std::string> left;
+    for (const auto& entry : fs::directory_iterator(root / "mods", ec)) left.push_back(entry.path().filename().string());
+    ok &= expect(left.empty(), "nothing of a refused archive is left in the mods folder");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
+        return 1;
+    }
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names()};
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1])};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

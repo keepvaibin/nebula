@@ -3849,8 +3849,8 @@ def tablet_after(g, stops):
 # the second kind (documents, tools, builds) asks nothing of the machine. A test pins that every check of every level is in one.
 GAME_CHECKS = ("start/", "engine/", "tour", "mods", "soak", "coverage", "android/", "tablet/", "measure/", "speed/", "validate/", "stress/",
                "pace/")
-NO_GAME_CHECKS = ("repo/", "build/", "data/", "unit/", "rust", "lumalink", "import/", "harness/", "description/", "pictures/",
-                  "replays/", "github", "part/", "lane/", "gate/")
+NO_GAME_CHECKS = ("repo/", "build/", "data/", "unit/", "rust", "fuzz/", "lumalink", "import/", "harness/", "description/",
+                  "pictures/", "replays/", "github", "part/", "lane/", "gate/")
 # The locks a held gate, long run or measure keeps: a game process that one of them may own is never ended as a leftover.
 MACHINE_LOCKS = ("gate.lock", "long.lock", "measure.lock", "move.lock")
 
@@ -5203,7 +5203,7 @@ def long_run(g, tours):
     track.start()
     try:
         for part in (lambda: pc_tour_pieces(g, tours), lambda: validate_pieces(g, tours), lambda: sanitizer_pieces(g),
-                     lambda: coverage_pieces(g), lambda: locked_part(g, "stress", lambda: stress_part(g))):
+                     lambda: coverage_pieces(g), lambda: locked_part(g, "stress", lambda: stress_part(g)), lambda: fuzz_part(g)):
             part()
             track.pc_pieces(block=False)
         track.pc_pieces(block=True)
@@ -5274,6 +5274,40 @@ def replays_rates_check(g):
     return fn
 
 
+# Each fuzz target's time in a long run: a piece of its own, within the seven minutes a piece holds the machine (long_parts.PIECE_SECONDS)
+# with its build; the importer's instrumented build, the first time in a run's folder, is the run's own.
+FUZZ_SECONDS = 300
+
+
+def fuzz_targets():
+    """The fuzz targets: tools/fuzz/<name>.cpp, each a libFuzzer program (tools/fuzz/fuzz.py)."""
+    return sorted(p.stem for p in (TREE / "tools" / "fuzz").glob("*_fuzz.cpp"))
+
+
+def fuzz_part(g):
+    """The fuzz targets (N-2046; file 04 section 3.3), one piece each under the gate lock: built and run for FUZZ_SECONDS from their stored
+    corpus (tests/fuzz/<name>, and tests/hostile for the cook's). A check `fuzz/<name>` each; an input that fails is kept in the tree's
+    tests/fuzz/<name>, so the corpus has it."""
+    for name in fuzz_targets():
+        check = "fuzz/%s" % name
+        if not g.wanted(check) or g.dry:
+            continue
+        locked_part(g, check, lambda check=check, name=name: g.check(check, fuzz_check(g, name)))
+
+
+def fuzz_check(g, name):
+    def fn(log):
+        code = run([sys.executable, "-X", "utf8", "-I", TREE / "tools" / "fuzz" / "fuzz.py", "run", "--work", g.work / "fuzz",
+                    "--seconds", str(FUZZ_SECONDS), "--only", name], log, cwd=TREE)
+        text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+        said = re.findall(r"^TARGET %s (pass|fail) (.*)$" % re.escape(name), text, re.M)
+        if not said:
+            return False, "it said nothing of %s: %s" % (name, last_line(text)), None, "tool"
+        state, detail = said[-1]
+        return code == 0 and state == "pass", detail
+    return fn
+
+
 class AlsoPart:
     def __init__(self, run, checks):
         self.run, self.checks = run, checks
@@ -5288,6 +5322,7 @@ ALSO_PARTS = {
     "replays/rates": AlsoPart(lambda g: replays_rates_part(g), ("replays/rates",)),
     "speed/anchor": AlsoPart(lambda g: anchor_part(g), ("speed/anchor",)),
     "pace/tablet": AlsoPart(lambda g: pace_tablet_part(g), ("pace/tablet",)),
+    "fuzz": AlsoPart(lambda g: fuzz_part(g), ("fuzz/*",)),
 }
 # Two lengths of one soak: they share a work folder and a log, so a landing asks for one.
 ALSO_ONE_OF = ("soak", "soak/long")
@@ -5400,6 +5435,7 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             g.lanes(lanes)
         if level == "final":
             stress_part(g)       # the final check is the main and long levels on one commit: the stress lane follows the others
+            fuzz_part(g)         # and the long run's fuzz targets after it
     if level == "long" and not g.dry and g.layer_seen:
         try:
             validate_gone(g, validate.read_known())

@@ -2,8 +2,6 @@
 # a check removes its line; a listed check that runs fails. Every line has an open ledger row or plan step.
 check	level	plan step or ledger row	owner
 mods/tablet-quick	main	N-2043	Agent 2
-hostile-files	main	N-2044	Agent 2
 two-mods	main	N-2045	Agent 2
 mods/tablet	long	N-2043	Agent 2
-fuzz	long	N-2046	Agent 2
 measure/full	final	N-1043	Agent 1

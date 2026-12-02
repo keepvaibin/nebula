@@ -65,8 +65,11 @@ foreach ($RelativePath in $TrackedFiles) {
     # The mod validator's test inputs (crates/luma-validate/tests/data): programs built from lib.c by build.sh and
     # synthetic saves written by saves/make.py, none of them game content.
     $ValidatorInput = $RelativePath -like 'crates/luma-validate/tests/data/*'
+    # The hostile files (tests/hostile, N-2044): small files in the game's forms, each written by its maker in
+    # crates/nebula-import/tests/hostile.rs, which holds every stored file equal to what its maker makes.
+    $HostileInput = $RelativePath -like 'tests/hostile/*'
     if ($File.Extension.ToLowerInvariant() -in $ForbiddenExtensions -and
-        $RelativePath -notin $AllowedBinaries -and -not $ValidatorInput) {
+        $RelativePath -notin $AllowedBinaries -and -not $ValidatorInput -and -not $HostileInput) {
         $Failures.Add("Forbidden game-content extension: $($File.FullName)")
     }
     if ($File.Extension.ToLowerInvariant() -in $ForbiddenBuildExtensions -and -not $ValidatorInput) {

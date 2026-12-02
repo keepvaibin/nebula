@@ -1,0 +1,235 @@
+"""fuzz.py: every fuzz target of tools/fuzz built and run for a fixed time from its stored corpus (N-2046; docs/plan/04-GATE-AND-MAIN.md
+section 3.3, "Fuzzing"). The long run's part `fuzz` (tools/gate/gate.py fuzz_part) runs it.
+
+  python -X utf8 -I tools/fuzz/fuzz.py run --work DIR [--seconds 300] [--llvm DIR] [--only NAME,...]
+
+A target is a libFuzzer program, tools/fuzz/<name>.cpp. Each C++ target's second line is its build (`// clang++ ...`), run from the
+tree's root; cook_fuzz links the importer (crates/nebula-import) as a static library built with coverage counters, so libFuzzer is
+guided through the Rust cook too. A target starts from tests/fuzz/<name>/ (the inputs that once failed: they must pass now) and, for
+cook_fuzz, every file of tests/hostile with its kind's byte first. An input that crashes, hangs (-timeout) or takes more memory than
+-rss_limit_mb is a failure: it is copied into tests/fuzz/<name>/ of the tree, so the corpus keeps it, and the run fails naming it.
+
+Each target ends with one line `TARGET <name> pass|fail <detail>`; the run ends with `VERDICT pass|fail`.
+"""
+import argparse
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+TREE = pathlib.Path(__file__).resolve().parents[2]
+FUZZ = TREE / "tools" / "fuzz"
+STORED = TREE / "tests" / "fuzz"
+HOSTILE = TREE / "tests" / "hostile"
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+
+# cook_fuzz.cpp's kNames, in its order: a seed's first byte is the index of its kind (the file's ending, lower case).
+COOK_KINDS = ("arc", "brlan", "brlyt", "tbl", "kcl", "gst", "bti", "baa", "ast", "bcsv", "bmd", "bck", "post")
+# Seeds by the ending of a hostile file: those a kind of cook_fuzz reads.
+SEED_KINDS = {"arc": "arc", "brlan": "brlan", "tbl": "tbl", "kcl": "kcl", "gst": "gst", "bti": "bti", "baa": "baa", "hlsl": "post"}
+# Coverage counters for the Rust code, as cargo-fuzz asks for them (stable Rust); overflow checks on, so an overflow is a crash.
+SANCOV = ["-Cpasses=sancov-module", "-Cllvm-args=-sanitizer-coverage-level=4", "-Cllvm-args=-sanitizer-coverage-inline-8bit-counters",
+          "-Cllvm-args=-sanitizer-coverage-pc-table", "-Cllvm-args=-sanitizer-coverage-trace-compares", "-Coverflow-checks=on",
+          "-Cdebug-assertions=on"]
+# One cook may use the budget's 2 GiB (luma_validate::budget::MOD_FILE); past that and a little more is a fault.
+RSS_LIMIT_MB = 3072
+INPUT_SECONDS = 60
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def targets(only):
+    names = sorted(p.stem for p in FUZZ.glob("*_fuzz.cpp"))
+    if only:
+        wanted = [n.strip() for n in only.split(",") if n.strip()]
+        unknown = [n for n in wanted if n not in names]
+        if unknown:
+            raise SystemExit("no such fuzz target: %s (there are %s)" % (", ".join(unknown), ", ".join(names)))
+        names = [n for n in names if n in wanted]
+    return names
+
+
+def find_llvm(given):
+    """The folder of clang++: --llvm, else $NEBULA_LLVM/bin, else LLVM's Windows install, else PATH's."""
+    for folder in (given, os.environ.get("NEBULA_LLVM") and pathlib.Path(os.environ["NEBULA_LLVM"]) / "bin",
+                   pathlib.Path("C:/Program Files/LLVM/bin") if WINDOWS else None):
+        if folder and (pathlib.Path(folder) / ("clang++" + EXE)).is_file():
+            return pathlib.Path(folder)
+    found = shutil.which("clang++")
+    if found:
+        return pathlib.Path(found).parent
+    raise SystemExit("no clang++: give --llvm or set NEBULA_LLVM")
+
+
+def run(cmd, log, cwd=TREE, env=None, timeout=None):
+    """cmd's output appended to log; its exit code (124 on a timeout)."""
+    with open(log, "ab") as f:
+        f.write(("$ %s\n" % " ".join(str(c) for c in cmd)).encode())
+        f.flush()
+        try:
+            return subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            f.write(b"timed out\n")
+            return 124
+
+
+def written_build(name):
+    """The build line a C++ target gives in its head (its first `// clang++ ...` line among the first five), as arguments
+    after clang++ (its own -o dropped)."""
+    lines = (FUZZ / ("%s.cpp" % name)).read_text(encoding="utf-8").splitlines()
+    line = next((l for l in lines[:5] if l.startswith("// clang++ ")), "")
+    if not line:
+        raise SystemExit("tools/fuzz/%s.cpp: no build line (// clang++ ...) in its first five lines" % name)
+    words = line[len("// clang++ "):].split()
+    if "-o" in words:
+        at = words.index("-o")
+        del words[at:at + 2]
+    return words
+
+
+def host_triple():
+    """rustc's host, given as --target so that RUSTFLAGS reach the crates and not the build scripts (as cargo-fuzz does):
+    a build script built with coverage counters would not link."""
+    text = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    found = re.search(r"^host: (\S+)", text, re.M)
+    if not found:
+        raise RuntimeError("rustc -vV names no host")
+    return found.group(1)
+
+
+def rust_library(work, log):
+    """The importer as a static library with coverage counters: (library, the system libraries it needs)."""
+    target = work / "cargo"
+    triple = host_triple()
+    # The C library as the C++ targets have it (on Windows the DLL one, which AddressSanitizer's runtime needs).
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTFLAGS=" ".join(SANCOV))
+    out = work / "cargo.log"
+    code = run(["cargo", "rustc", "--release", "--locked", "--offline", "--target", triple, "-p", "nebula-import", "--lib", "--crate-type",
+                "staticlib", "--", "--print", "native-static-libs"], out, env=env)
+    text = out.read_text(encoding="utf-8", errors="replace")
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(text)
+    if code != 0:
+        raise RuntimeError("the importer did not build as a static library (%s)" % out)
+    library = target / triple / "release" / ("nebula_import.lib" if WINDOWS else "libnebula_import.a")
+    found = re.findall(r"native-static-libs: (.*)", text)
+    if not library.is_file() or not found:
+        raise RuntimeError("no static library, or cargo named no system libraries (%s)" % out)
+    # MSVC names libraries as files (ws2_32.lib) and linker options (/defaultlib:libcmt); clang++'s driver takes them as
+    # -l flags and -Wl, options. The GNU linkers' -l flags pass as they are.
+    system = []
+    for word in found[-1].split():
+        if WINDOWS and word.lower().endswith(".lib"):
+            system.append("-l" + word[:-4])
+        elif WINDOWS and word.startswith("/"):
+            system.append("-Wl," + word)
+        else:
+            system.append(word)
+    # The C code cargo builds (zstd) imports the C library's DLL (qsort_s, clock): its import library, which the driver
+    # leaves out when it links AddressSanitizer's runtime.
+    if WINDOWS:
+        system.append("-lucrt")
+    return library, system
+
+
+def build(name, llvm, work, log):
+    """The target's program in work/bin."""
+    exe = work / "bin" / (name + EXE)
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    clang = llvm / ("clang++" + EXE)
+    if name == "cook_fuzz":
+        library, system = rust_library(work, log)
+        cmd = [clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address", FUZZ / "cook_fuzz.cpp", library] + system + ["-o", exe]
+    else:
+        # On Windows, libFuzzer's runtime is built without the C++ library's AddressSanitizer annotations, and the linker
+        # refuses objects that differ (/failifmismatch annotate_string): the targets are built without them too.
+        annotations = ["-D_DISABLE_STRING_ANNOTATION", "-D_DISABLE_VECTOR_ANNOTATION"] if WINDOWS else []
+        cmd = [clang] + annotations + written_build(name) + ["-o", exe]
+    if run(cmd, log) != 0 or not exe.is_file():
+        raise RuntimeError("%s did not build (see %s)" % (name, log))
+    if WINDOWS:
+        # AddressSanitizer's runtime on Windows is a library of LLVM's, found beside the program.
+        for dll in (llvm.parent / "lib" / "clang").glob("*/lib/windows/clang_rt.asan_dynamic-x86_64.dll"):
+            shutil.copy2(dll, exe.parent / dll.name)
+    return exe
+
+
+def seeds(name, folder):
+    """The target's corpus to start from: its stored inputs, and for cook_fuzz the hostile files with their kind's byte first."""
+    folder.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for f in sorted((STORED / name).glob("*")) if (STORED / name).is_dir() else []:
+        if f.is_file():
+            shutil.copy2(f, folder / f.name)
+            count += 1
+    if name == "cook_fuzz":
+        for f in sorted(HOSTILE.glob("*/*")):
+            kind = SEED_KINDS.get(f.suffix.lower().lstrip("."))
+            if kind is None or f.stat().st_size > (1 << 20):
+                continue
+            (folder / ("hostile-%s-%s" % (f.parent.name, f.name))).write_bytes(bytes([COOK_KINDS.index(kind)]) + f.read_bytes())
+            count += 1
+    return count
+
+
+def fuzz(name, exe, work, seconds, log):
+    """Runs the target for `seconds`: (passed, detail). Its failing inputs go into tests/fuzz/<name>/."""
+    corpus = work / "corpus" / name
+    shutil.rmtree(corpus, ignore_errors=True)
+    started_with = seeds(name, corpus)
+    found = work / "found" / name
+    shutil.rmtree(found, ignore_errors=True)
+    found.mkdir(parents=True)
+    cmd = [exe, corpus, "-max_total_time=%d" % seconds, "-timeout=%d" % INPUT_SECONDS, "-rss_limit_mb=%d" % RSS_LIMIT_MB,
+           "-artifact_prefix=%s%s" % (found, os.sep), "-print_final_stats=1"]
+    began = time.time()
+    code = run(cmd, log, cwd=work, timeout=seconds + 10 * INPUT_SECONDS)
+    took = time.time() - began
+    failing = sorted(found.glob("*"))
+    for f in failing:
+        (STORED / name).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, STORED / name / f.name)
+    text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+    runs = re.findall(r"stat::number_of_executed_units:\s*(\d+)", text)
+    detail = "%s inputs in %.0f s from %d seeds" % (runs[-1] if runs else "?", took, started_with)
+    if failing:
+        return False, "%s; failing inputs kept in tests/fuzz/%s: %s" % (detail, name, ", ".join(f.name for f in failing))
+    if code != 0:
+        return False, "%s; it ended with %d and kept no input (see %s)" % (detail, code, log)
+    return True, detail
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--work", required=True, type=pathlib.Path)
+    r.add_argument("--seconds", type=int, default=300, help="each target's time")
+    r.add_argument("--llvm", type=pathlib.Path)
+    r.add_argument("--only", default="")
+    args = parser.parse_args(argv)
+    args.work.mkdir(parents=True, exist_ok=True)
+    llvm = find_llvm(args.llvm)
+    passed = True
+    for name in targets(args.only):
+        log = args.work / ("%s.log" % name)
+        log.write_bytes(b"")
+        try:
+            exe = build(name, llvm, args.work, log)
+            ok, detail = fuzz(name, exe, args.work, args.seconds, log)
+        except RuntimeError as e:
+            ok, detail = False, str(e)
+        passed &= ok
+        say("TARGET %s %s %s" % (name, "pass" if ok else "fail", detail))
+    say("VERDICT %s" % ("pass" if passed else "fail"))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

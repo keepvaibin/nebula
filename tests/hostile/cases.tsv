@@ -1,0 +1,18 @@
+# The stored corpus of hostile files (N-2044): crates/nebula-import/tests/hostile.rs cooks each case's file as the mod check does and
+# expects its refusal (a why phrase; "Cook.Failed: <words>" for a fault said in words). The files are made by its makers.
+case	row	path	file	refusal
+m143-zip-ratio	M-143	import	Ratio.zip	THE ARCHIVE UNPACKS TO TOO MUCH DATA
+m143-zip-twice	M-143	import	Twice.zip	TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM
+m143-zip-case	M-143	import	Case.zip	TWO FILES IN THE ARCHIVE HAVE THE SAME NAME ON THIS SYSTEM (where the disk folds case)
+m145-gltf-accessor	M-145	StageData/Hostile/Hostile.kcl.gltf	Hostile.kcl.gltf	Cook.Budget
+m146-brstm-blocks	M-146	AudioRes/Stream/Hostile.brstm	Hostile.brstm	Cook.Failed: blocks are 0 bytes
+m151-flac-long	M-151	Luma/hostile/sounds/Long.sound.json	Long.sound.json	Cook.Sound.TooLong
+m156-baa-wave-bank	M-156	AudioRes/Hostile.baa	Hostile.baa	Cook.Budget
+m157-brlan-shared	M-157	LayoutData/Hostile.brlan	Hostile.brlan	Cook.Budget
+m158-nested-archive	M-158	ObjectData/Hostile.arc	Hostile.arc	Cook.Budget
+m168-ncol-octree	M-168	StageData/Hostile.kcl	Hostile.kcl	Cook.Failed
+m168-ngst-name	M-168	ReplayData/Hostile.gst	Hostile.gst	Cook.Failed: past the pool
+m168-bti-record	M-168	ObjectData/Hostile.bti	Hostile.bti	Cook.Failed: a texture record of 2147483647 bytes
+m169-ntbl-rows	M-169	SystemData/Hostile.tbl	Hostile.tbl	Cook.Failed: rows past the table's end
+m152-post-while	M-152	Luma/hostile/post/Loop.json	Loop.json	Cook.Shader.Loop
+m162-post-turns	M-162	Luma/hostile/post/Turns.json	Turns.json	Cook.Shader.Turns
