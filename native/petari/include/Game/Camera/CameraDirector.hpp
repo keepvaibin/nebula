@@ -169,4 +169,8 @@ public:
     Pos3f mViewMtx;
     bool mIsSubjectiveCalced;
     bool mIsCameraNG;
+    // G2.7: the camera taken without blending by its own word (CameraMan::isInterpolationOff) last step, and what said
+    // it (the camera man, its camera and its chunk): a step that starts such a view states a cut.
+    bool mWasOwnInterpolationOff;
+    const void* mOwnInterpolationOff[3];
 };

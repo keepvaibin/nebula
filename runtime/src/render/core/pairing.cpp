@@ -51,7 +51,8 @@ void Pairing::pair(ListData& now, const ListData* before) {
         return;
     }
     const NebulaFrameList& last = *before->list;
-    now.cut = (list.flags & NEBULA_FRAME_CAMERA_CUT) != 0u;
+    // A cut in any list since the one before (one never shown too) parts the pair (G2.7).
+    now.cut = list.camera_epoch != last.camera_epoch;
 
     // Cameras pair by what they are for. The game's own (scene, mirror, shadow) pair in order. The OTHER ones are views a
     // draw named (2D model views, capture views, a world site drawn in a 2D phase), listed in the order a frame first used

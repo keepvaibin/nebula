@@ -223,7 +223,7 @@ int main() {
     const u32 cat2 = (pFirst->items[2].flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
     expect(cat0 == 2 && cat1 == 2 && cat2 == 3, "each item's category by its run");
     expect(pFirst->camera_count == 3, "three cameras");
-    expect((pFirst->flags & NEBULA_FRAME_CAMERA_CUT) != 0 && pFirst->camera_epoch == 7, "the cut on its list");
+    expect(pFirst->camera_epoch == 7, "the cuts so far on the list");
 
     // Frame memory: aligned as asked; a block past a page gets one of its own.
     Frame::begin();
@@ -254,7 +254,7 @@ int main() {
     expect(pSecond != pFirst, "a held list is not written again");
     expect(pFirst->item_count == 3 && pFirst->items[0].mesh == 11, "the held list is as it was");
     expect(pFirst->pass_count == 3 && pFirst->camera_count == 3, "the held list's passes and cameras stay");
-    expect((pSecond->flags & NEBULA_FRAME_CAMERA_CUT) == 0, "a cut is on one list only");
+    expect(pSecond->camera_epoch == 7, "a list with no cut since keeps the count");
     expect(pSecond->ring_vertex_bytes == at2 + (3u << 20) && (at2 & 15) == 0, "ring vertices 16-byte aligned, counted");
     expect(static_cast< const u8* >(pSecond->ring_vertices)[at] == 0x5A, "earlier ring bytes survive the ring's growth");
     expect(pSecond->ring_index_count == first + 100000 && pSecond->ring_indices[first + 99999] == 7, "ring indices kept");

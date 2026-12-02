@@ -1218,7 +1218,8 @@ bool RenderCore::render_generated_frame(float t) {
 }
 
 core::WalkTime RenderCore::interp_walk_time(const ListEntry& entry, float t, bool count) {
-    const bool cut = (entry.data.list->flags & NEBULA_FRAME_CAMERA_CUT) != 0u;
+    // The game's cuts between the pair's lists (G2.7: a cut in a list never shown parts it too).
+    const bool cut = entry.before != nullptr && entry.before->data.list->camera_epoch != entry.data.list->camera_epoch;
     const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count);
     core::WalkTime time;
     time.t = walk.t;

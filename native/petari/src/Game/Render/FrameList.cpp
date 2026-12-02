@@ -305,7 +305,6 @@ namespace {
     u32 sPart;
     u32 sNextSlot = 1;
     u32 sCuts;
-    bool sCutPending;
     u32 sSceneCamera = NEBULA_NONE32;
     u32 sSceneView = NEBULA_NONE32;
 
@@ -496,10 +495,6 @@ namespace Frame {
         rList.ring_vertex_bytes = pStore->mRingBytes;
         rList.ring_index_count = pStore->mRingIndices.mCount;
         rList.camera_epoch = sCuts;
-        if (sCutPending) {
-            rList.flags |= NEBULA_FRAME_CAMERA_CUT;
-            sCutPending = false;
-        }
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
         sCurrent = nullptr;
@@ -1235,7 +1230,6 @@ namespace Frame {
 
     void cameraCut(u32 cuts) {
         sCuts = cuts;
-        sCutPending = true;
     }
 
 }  // namespace Frame

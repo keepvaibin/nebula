@@ -7,6 +7,7 @@
 #include "Game/Camera/CameraMan.hpp"
 #include "Game/Camera/CameraManEvent.hpp"
 #include "Game/Camera/CameraManGame.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Camera/CameraManSubjective.hpp"
 #include "Game/Camera/CameraParamChunk.hpp"
 #include "Game/Camera/CameraParamChunkHolder.hpp"
@@ -79,6 +80,8 @@ CameraDirector::CameraDirector(const char* pName) : NameObj(pName) {
     mIsSubjectiveCamera = false;
     mIsStartSubjectiveCamera = false;
     mSubjectiveFrame = 0;
+    mWasOwnInterpolationOff = false;
+    mOwnInterpolationOff[0] = mOwnInterpolationOff[1] = mOwnInterpolationOff[2] = nullptr;
     mNearZ = -100.0f;
     mIsSubjectiveCalced = false;
     mIsCameraNG = false;
@@ -281,6 +284,26 @@ bool CameraDirector::isInterpolationOff() {
 }
 
 void CameraDirector::switchAntiOscillation() {
+    // A camera man, its camera or its chunk that takes its view without blending (an event camera that snaps, a chunk
+    // with its anti-blur off): the step it starts doing so is a cut, as the view jumps from the blended one (G2.7). A
+    // forced change states its own in CameraViewInterpolator::reduceOscillation.
+    CameraMan* const pMan = getCurrentCameraMan();
+    const bool ownOff = pMan->isInterpolationOff();
+    const void* const pCamera = pMan == mCameraManEvent ? static_cast< const void* >(mCameraManEvent->mCamera)
+                                : pMan == mCameraManGame ? static_cast< const void* >(mCameraManGame->mCamera)
+                                                         : nullptr;
+    const void* const pChunk = pMan == mCameraManEvent ? static_cast< const void* >(mCameraManEvent->mChunk)
+                               : pMan == mCameraManGame ? static_cast< const void* >(mCameraManGame->mChunk)
+                                                        : nullptr;
+    if (ownOff && (!mWasOwnInterpolationOff || mOwnInterpolationOff[0] != pMan || mOwnInterpolationOff[1] != pCamera ||
+                   mOwnInterpolationOff[2] != pChunk)) {
+        MotionSignal::cameraCut();
+    }
+    mWasOwnInterpolationOff = ownOff;
+    mOwnInterpolationOff[0] = pMan;
+    mOwnInterpolationOff[1] = pCamera;
+    mOwnInterpolationOff[2] = pChunk;
+
     if (isInterpolationOff()) {
         mViewInterpolator->mIsAntiOscillation = false;
     } else {

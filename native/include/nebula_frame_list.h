@@ -403,7 +403,6 @@ typedef struct NebulaFramePass {
 
 /* Frame flags. */
 enum {
-    NEBULA_FRAME_CAMERA_CUT = 1u << 0, /* the view jumped since the last list: nothing blends across it */
     NEBULA_FRAME_HAS_SCENE = 1u << 1,  /* draws a 3D scene */
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
 };
@@ -429,7 +428,7 @@ typedef struct NebulaFrameList {
     uint32_t ring_index_count;
     uint32_t instance_row_count;
     uint32_t flags;
-    uint32_t camera_epoch;
+    uint32_t camera_epoch;     /* the game's camera cuts so far: two lists with different ones blend nothing between them */
     float sky_up[3];           /* the player's up, unit length, in eye space of the scene's view */
     uint32_t sky_up_known;
     uint32_t game_frame;       /* set by the host: the game frame that made the list */

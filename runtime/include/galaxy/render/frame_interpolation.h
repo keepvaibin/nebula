@@ -33,7 +33,8 @@ struct CameraMotion {
 };
 
 // Thresholds of a camera cut the camera did not say (a teleport of the view between two frames). A turn is never one:
-// the game says its own cuts (a forced camera change, a camera animation's cut frames: NEBULA_FRAME_CAMERA_CUT) and
+// the game says its own cuts (a forced camera change, a camera that starts taking its view unblended, a camera
+// animation's cut frames: the list's camera_epoch) and
 // blends every other change of camera over frames, and a mod's camera says its own; a fast look (a mouse flick) is
 // motion, shown turning between the steps (M-068).
 struct CameraCutLimits {

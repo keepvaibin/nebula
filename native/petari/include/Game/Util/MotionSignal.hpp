@@ -50,7 +50,9 @@ namespace MotionSignal {
     u32 playerLife();
     // EmitterCore::init: a pooled emitter starts a new effect.
     void emitterInit(EmitterCore* pEmitter);
-    // A camera cut: CameraViewInterpolator::reduceOscillation took its target without blending, or a camera animation
-    // played across one of its own cuts.
+    // A camera cut: CameraViewInterpolator::reduceOscillation took its target without blending (a forced change: a
+    // restart, a warp, a scene start), a camera animation played across one of its own cuts, or the director's camera
+    // man started taking its view without blending (CameraDirector::switchAntiOscillation). The list carries the count
+    // (camera_epoch); two lists with different counts blend nothing between them.
     void cameraCut();
 };  // namespace MotionSignal

@@ -165,7 +165,7 @@ bool still_cases() {
     moves([](List& l) { l.coord_rows = 1u; }, "a coordinate row changed");
     moves([](List& l) { l.item.textures = 3u; }, "an item changed");
     moves([](List& l) { l.pass.clear_rgba = 0xFFFFFFFFu; }, "a pass changed");
-    moves([](List& l) { l.list.flags = NEBULA_FRAME_CAMERA_CUT; }, "the list's flags changed");
+    moves([](List& l) { l.list.flags = NEBULA_FRAME_HAS_SCENE; }, "the list's flags changed");
     moves([](List& l) { l.list.native_calls = &l.call; l.list.native_call_count = 1; }, "a native call draws by itself");
     {
         galaxy::render::ListStill still;
