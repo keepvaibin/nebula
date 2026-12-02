@@ -280,7 +280,10 @@ void RunawayRabbitCollect::exeActive() {
     }
 
     if (caughtAll) {
-        MR::isValidSwitchA(this);
+        // Every rabbit caught turns switch A on, as the console's game was written to (owner 11-19, P-251).
+        if (MR::isValidSwitchA(this)) {
+            MR::onSwitchA(this);
+        }
         MR::setStageBGMState(::sEndRunAwayBgmState, ::sEndRunAwayBgmChangeFrames);
         kill();
     }

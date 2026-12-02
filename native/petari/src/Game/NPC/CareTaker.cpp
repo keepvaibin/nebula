@@ -37,6 +37,7 @@ namespace NrvCaretaker {
 
 Caretaker::Caretaker(const char* pName) : NPCActor(pName), mBombTimerLayout(), mTidyTimeLimit(::sTidyTimeLimit) {
     lumacore::setClass(this, lumacore::kClassId< Caretaker >);
+    mTakeOutStar = nullptr;  // made only in star mode (init)
 }
 
 void Caretaker::init(const TableIter& rIter) {
@@ -196,6 +197,10 @@ bool Caretaker::branchFuncComet(u32 msg) {
 
 bool Caretaker::eventFuncComet(u32 msg) {
     if (msg == 0) {
+        // A talk's take-out-star event with no star (not in star mode): nothing to take out, the talk goes on (P-251).
+        if (mTakeOutStar == nullptr) {
+            return true;
+        }
         return mTakeOutStar->takeOut();
     }
 

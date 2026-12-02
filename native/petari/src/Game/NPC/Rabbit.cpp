@@ -124,6 +124,9 @@ void Rabbit::init(const TableIter& rIter) {
             mBehavior = Behavior_LongJump;
             initNerve(GET_NERVE(Rabbit, RabbitNrvTalk));
             break;
+        default:
+            // A behaviour the rabbit does not have: no nerve, nothing it could do (P-251).
+            NEBULA_PANIC("Rabbit %s: placement arg 1 is %d (a behaviour from 0 to 3)", mName, static_cast< int >(behaviorArg));
         }
     }
 

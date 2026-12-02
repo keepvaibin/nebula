@@ -74,6 +74,9 @@ namespace MR {
         }
 
         Ui::Pane* pPane = getPane(pActor, pPaneName);
+        if (pPane == nullptr) {
+            return;  // a balloon's layout without the pane (P-251)
+        }
         for (Ui::Pane* pChild : pPane->GetChildList()) {
             initTagProcessorRecursive(pActor, pChild->mName, mode);
         }
@@ -96,6 +99,9 @@ namespace MR {
         }
 
         Ui::Pane* pPane = getPane(pActor, pPaneName);
+        if (pPane == nullptr) {
+            return;  // a balloon's layout without the pane (P-251)
+        }
         for (Ui::Pane* pChild : pPane->GetChildList()) {
             nextStepTagProcessorRecursive(pActor, pChild->mName);
         }
@@ -110,6 +116,9 @@ namespace MR {
         }
 
         Ui::Pane* pPane = getPane(pActor, pPaneName);
+        if (pPane == nullptr) {
+            return isEnd;  // a balloon's layout without the pane (P-251)
+        }
         for (Ui::Pane* pChild : pPane->GetChildList()) {
             isEnd &= isEndStepTagProcessorRecursive(pActor, pChild->mName, true);
         }

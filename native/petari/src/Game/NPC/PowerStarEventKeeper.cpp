@@ -167,7 +167,8 @@ bool PowerStarEventKeeper::isExistPowerStarAtScenario(int scenarioNo) const {
 
 // A star this galaxy's current scenario has (ids from 1).
 bool PowerStarEventKeeper::isActiveStarId(s32 starId) const {
-    if (starId <= 0) {
+    // Ids index the table sized to the galaxy's stars (P-251).
+    if (starId <= 0 || starId > mPowerStarNum) {
         return false;
     }
 

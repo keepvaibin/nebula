@@ -658,6 +658,10 @@ bool Kinopio::tryCancelEvent() {
 }
 
 bool Kinopio::eventFunc(u32) {
+    // A talk's take-out-star event with no star (not in star mode): nothing to take out, the talk goes on (P-251).
+    if (mTakeOutStar == nullptr) {
+        return true;
+    }
     if (mTakeOutStar->takeOut()) {
         if (!MR::isEqualStageName("FishTunnelGalaxy")) {
             MR::startLastStageBGM();

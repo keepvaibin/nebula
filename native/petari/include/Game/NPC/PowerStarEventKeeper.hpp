@@ -29,8 +29,9 @@ public:
         return &mInfoTbl[idx];
     }
 
+    // A scenario's bit in the 32-bit star mask; none for a number outside 1 to 32 (P-251).
     inline s32 calcStarID(u32 scenarioNo) const {
-        return (1 << (scenarioNo - 1));
+        return scenarioNo >= 1 && scenarioNo <= 32 ? static_cast< s32 >(1u << (scenarioNo - 1)) : 0;
     }
 
     u32 mStartScenario;

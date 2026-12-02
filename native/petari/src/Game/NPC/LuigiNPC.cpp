@@ -54,6 +54,10 @@ bool LuigiNPC::branchFunc(u32 /*msg*/) {
 
 bool LuigiNPC::eventFunc(u32 msg) {
     if (msg == 0) {
+        // A talk's take-out-star event with no star (not in star mode): nothing to take out, the talk goes on (P-251).
+        if (mTakeOutStar == nullptr) {
+            return true;
+        }
         return mTakeOutStar->takeOut();
     }
 

@@ -159,7 +159,8 @@ void DemoRabbit::updateRun(const Vec3f& targetDir, bool /*unused*/) {
 
     f32 accel = MR::calcNerveValue(this, ::sRunawayDeccelTime, ::sRunawayAccel, ::sRunawayEndAccel);
 
-    while (MR::isExistMapCollision(mPosition, mFrontVec * 200.0f)) {
+    // Bent toward up while collision lies ahead, at most 32 halvings: collision straight up never clears (P-251).
+    for (s32 bend = 0; bend < 32 && MR::isExistMapCollision(mPosition, mFrontVec * 200.0f); bend++) {
         f32 oldLength = mFrontVec.length();
         mFrontVec = (mFrontVec + -mGravity) / 2.0f;
         mFrontVec.setLength(oldLength);

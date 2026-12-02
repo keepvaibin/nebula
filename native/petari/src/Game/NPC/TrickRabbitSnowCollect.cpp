@@ -61,6 +61,10 @@ void TrickRabbitSnowCollect::init(const TableIter& rIter) {
 
 void TrickRabbitSnowCollect::initRabbits(const TableIter& rIter) {
     mRabbitNum = MR::getChildObjNum(rIter);
+    // The star comes out of the third rabbit (P-251: used with no check that there is one).
+    if (mRabbitNum < 3) {
+        NEBULA_PANIC("TrickRabbitSnowCollect %s: %d child rabbits; the star comes from the third", mName, static_cast< int >(mRabbitNum));
+    }
     mRabbit = new TrickRabbitSnow*[mRabbitNum];
 
     TrickRabbitCollectListener* const pListener = new TrickRabbitCollectListener(this);
