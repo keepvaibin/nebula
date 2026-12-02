@@ -129,11 +129,25 @@ namespace Frame {
     void moveBegin(const NebulaFrameMove& rMove);
     void moveEnd();
 
-    // The lights draws take now.
+    // A light as a record (FRAME-MODEL 2.14): its values in the world, or in the eye for one that follows the camera, and
+    // a stamp that moves only when they do (no two contents share a stamp). Its owner keeps it, with the source it is made
+    // from; the frame list copies it only when a draw takes it under a stamp it has not seen at that number.
+    struct LightRecord {
+        constexpr LightRecord() : mLight(), mStamp(0), mFollows(false) {
+        }
+
+        NebulaFrameLight mLight;
+        u32 mStamp;  // 0: never set
+        bool mFollows;
+    };
+    // The record holds `rLight` (in the world, or in the eye when `follows`) from now on.
+    void setLightRecord(LightRecord* pRecord, const NebulaLight& rLight, bool follows);
+
+    // The lights draws take now: light `index` of the set is the record as it stands. A material names a light by its
+    // number (0 and 1 the actor's lights, 2 the alpha light, 3 the shine, 4 the point light).
+    void useLight(u32 index, const LightRecord& rRecord);
+    // The list's set of the lights now, under the block's camera (whose view the world lights take); each set once a list.
     u32 currentLightSet(u32 block);
-    void setLight(u32 index, const NebulaLight& rLight);
-    void setLightFollowsCamera(u32 mask);
-    void setLightFollows(u32 index, bool follows);
 
     // A state word with what the pass decides: its alpha and its stencil.
     u32 finishState(u32 state);

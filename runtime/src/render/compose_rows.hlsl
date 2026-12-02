@@ -235,6 +235,31 @@ void ComposeCS(uint3 id : SV_DispatchThreadID) {
     // The place's row from the walk's first; the joint record's or the first mix's; the camera's; the mixes.
     const uint4 job = asuint(input_row(at));
     const uint flags = asuint(input_row(at + 1u).x);
+    if ((flags & 128u) != 0u) {
+        // A world light (FRAME-MODEL 2.14): its place and direction in the picture's view, in the rows the walk wrote
+        // (colour; the cosine terms and distance x; distance y and z, place x and y; place z, direction). A value that is
+        // not finite leaves the light as it is.
+        const uint light = g_rows_at + job.x;
+        float4 r2 = u_ring[light + 2u];
+        float4 r3 = u_ring[light + 3u];
+        const float3 p = float3(r2.z, r2.w, r3.x);
+        const float3 d = r3.yzw;
+        if (all(isfinite(p)) && all(isfinite(d))) {
+            const Rows34 v = camera34(job.z);
+            precise float3 e;
+            precise float3 n;
+            [unroll] for (uint i = 0u; i < 3u; ++i) {
+                e[i] = v.r[i].x * p.x + v.r[i].y * p.y + v.r[i].z * p.z + v.r[i].w;
+                n[i] = v.r[i].x * d.x + v.r[i].y * d.y + v.r[i].z * d.z;
+            }
+            r2.z = e.x;
+            r2.w = e.y;
+            r3 = float4(e.z, n);
+            u_ring[light + 2u] = r2;
+            u_ring[light + 3u] = r3;
+        }
+        return;
+    }
     const uint base_row = asuint(input_row(at + 1u).y);
     const float3 normal_scale = input_row(at + 2u).xyz;
 

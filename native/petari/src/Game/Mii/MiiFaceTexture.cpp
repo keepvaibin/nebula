@@ -7,6 +7,10 @@
 #include <ModelFileNumbers.h>
 
 namespace {
+    Frame::LightRecord sIconLight;  // the icon's light, in the face camera's eye
+}  // namespace
+
+namespace {
     // The layout's units: a 64-unit face, its parts' sizes and offsets in those units.
     const f32 cScaleX = 0.88961464f;
     const f32 cScaleY = 0.9276675f;
@@ -257,9 +261,9 @@ namespace Mii {
         Vec lightPos = {1600.0f, 1500.0f, 6000.0f};
         NebulaMtxMultVec(view, &lightPos, &lightPos);
         LightValues::pos(&light, lightPos.x, lightPos.y, lightPos.z);
-        Frame::setLight(0, light);
-        // Fixed to the face's own camera, which never moves.
-        Frame::setLightFollows(0, true);
+        // Fixed to the face's own camera, which never moves: a light in its eye.
+        Frame::setLightRecord(&::sIconLight, light, true);
+        Frame::useLight(0, ::sIconLight);
         head.setMatrix(view);
 
         Style style = {};

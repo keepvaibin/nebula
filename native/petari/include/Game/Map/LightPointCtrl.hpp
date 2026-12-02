@@ -14,6 +14,7 @@ struct PointLightInfo {
     f32 mRefDistance;
     f32 mRefBrightness;
     LightFalloff mDistAttnFn;
+    mutable Frame::LightRecord mRecord;  // made from the values above at each load (LightFunction::loadPointLightInfo)
 };
 
 class LightPointCtrl {

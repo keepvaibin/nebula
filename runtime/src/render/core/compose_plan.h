@@ -23,11 +23,15 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
 
 // now.gpu_block's inputs into now.compose_inputs, now.compose_jobs and now.compose_inverses. `rows` and `world`: each
 // block's rows and world rows from the walk's first. `moving`: a joint's motion stands for it (the reference's joints_at), and a
-// calc-mode-2 block's base is mixed with its pair's in `before`. `pinned` (G2.6): blocks (1 each) packed as not moving,
-// drawn at the step's pose, whose views a pointer move places.
+// calc-mode-2 block's base is mixed with its pair's in `before`. `lights`: each light set's first row (its header) from
+// the walk's first; each world light of a set under a camera gets a light job (compose::kJobLight). `pinned` (G2.6):
+// blocks (1 each) packed as not moving, drawn at the step's pose, whose views a pointer move places.
 void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world,
-                  const std::vector<std::uint8_t>* pinned = nullptr);
+                  const std::vector<std::uint32_t>& lights, const std::vector<std::uint8_t>* pinned = nullptr);
+
+// The world lights of the list's sets under a camera: the light jobs pack_compose makes.
+[[nodiscard]] std::uint32_t world_lights(const NebulaFrameList& list) noexcept;
 
 // R5.7's cull bound (FRAME-MODEL 2.13): a world sphere (x, y, z, radius) that holds the box (lo, hi) under a joint at
 // every t from 0 to 1 of its motion (affine_motion_at: the translation on a line, the turn on the sphere, the stretch on

@@ -83,9 +83,10 @@ enum class Plausibility : std::uint8_t { motion, flip, teleport };
 // The motion keeps b's rotation: scale and translation still interpolate.
 void take_rotation_of_b(AffineMotion& m) noexcept;
 
-// One light (16 floats, NebulaFrameLight) at t: colour and attenuation lerped; position and direction interpolated in world
-// space when `split` (else in eye space). A null `a` is b's light held still in the world.
-void light_at(const float* a, const float* b, const CameraMotion& camera, const Affine34& camera_t, float t, bool split,
+// One light (16 floats, NebulaFrameLight) at t, in its own space (the world, or the eye for one that follows the camera):
+// colour and attenuation lerped, position and direction on a line (the direction at the lerped length). A null `a`, or a
+// cut of the light's camera, is b. No view is applied here: the compose pass takes a world light into the picture's.
+void light_at(const float* a, const float* b, const CameraMotion& camera, float t,
               float* out) noexcept;
 
 // A unit eye-space direction (three floats) expressed under another view, unit again (sky/ground lighting on generated

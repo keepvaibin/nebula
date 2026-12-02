@@ -79,7 +79,23 @@ std::uint32_t motion_rows(const JointMotion& m) noexcept {
     return m.motion == nullptr ? 0u : m.still ? 3u : compose::kMotionRows;
 }
 
+// Light l of set s is in the world (its follow bit clear) and the set names one of the list's cameras.
+bool world_light(const NebulaFrameList& list, const NebulaFrameLightSet& set, std::uint32_t l) noexcept {
+    return set.camera_plus_one != 0u && set.camera_plus_one <= list.camera_count &&
+           (list.light_follow[set.follow_first + l / 32u] >> (l % 32u) & 1u) == 0u;
+}
+
 }  // namespace
+
+std::uint32_t world_lights(const NebulaFrameList& list) noexcept {
+    std::uint32_t count = 0u;
+    for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+        for (std::uint32_t l = 0; l < list.light_sets[s].count; ++l) {
+            count += world_light(list, list.light_sets[s], l) ? 1u : 0u;
+        }
+    }
+    return count;
+}
 
 std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*>& models) {
     const NebulaFrameList& list = *now.list;
@@ -103,7 +119,7 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
 
 void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world,
-                  const std::vector<std::uint8_t>* pinned) {
+                  const std::vector<std::uint32_t>& lights, const std::vector<std::uint8_t>* pinned) {
     const NebulaFrameList& list = *now.list;
     const auto moves = [&](std::uint32_t b) {
         return moving && (pinned == nullptr || b >= pinned->size() || (*pinned)[b] == 0u);
@@ -141,6 +157,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             }
         }
     }
+    jobs += world_lights(list);
     const std::uint32_t records_at = jobs * compose::kJobRows;
     const std::uint32_t mixes_at = records_at + records * compose::kRecordRows;
     const std::uint32_t motions_at = mixes_at + mixes;
@@ -266,6 +283,20 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             normal.out_row = rows[b] + d * kRowsPerMatrix;
             normal.flags |= compose::kJobNormalOnly;
             *job_out++ = normal;
+        }
+    }
+    // The world lights: each set's under its camera, in the rows the walk writes after its header.
+    for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+        const NebulaFrameLightSet& set = list.light_sets[s];
+        for (std::uint32_t l = 0; l < set.count; ++l) {
+            if (!world_light(list, set, l)) {
+                continue;
+            }
+            compose::Job light;
+            light.out_row = lights[s] + kLightSetHeaderRows + kRowsPerLight * l;
+            light.camera_row = (set.camera_plus_one - 1u) * 3u;
+            light.flags = compose::kJobLight;
+            *job_out++ = light;
         }
     }
 }

@@ -238,6 +238,15 @@ namespace {
 
     // A frame's list and everything it points to. The renderer holds on to two or three at a time; a list it let go is
     // written again, and when none is free there is one more.
+    // A set the list holds, by what it holds (Frame::currentLightSet).
+    struct ListedLightSet {
+        u32 mHash;
+        u32 mCamera;  // camera_plus_one
+        u32 mCount;
+        u32 mStampsFirst;
+        u32 mSet;
+    };
+
     struct Store {
         NebulaFrameList mList;
         Store* mNext;
@@ -250,6 +259,9 @@ namespace {
         Grown< NebulaFrameLightSet > mLightSets;
         Grown< NebulaFrameLight > mLights;
         Grown< u32 > mLightFollow;
+        // Each set by what it holds: its camera and its lights' stamps (a run of mSetStamps), found by their hash.
+        Grown< ListedLightSet > mListedSets;
+        Grown< u32 > mSetStamps;
         Grown< u32 > mCategories;  // pairs: the first item of a run of draws, and the category they are drawn as
         Grown< NebulaFrameConstants > mConstants;
         Grown< u32 > mRingIndices;
@@ -284,14 +296,16 @@ namespace {
     // The move views are listed with now (Frame::moveBegin): 1 + its index in the list's moves, 0 none.
     u32 sMove = 0;
 
-    // The lights now: as many as the game has set (the highest number set, plus one), and the words saying which follow the
-    // camera. A light set of the list is a copy of these.
+    // The lights now: each number's record as a draw last took it, and its stamp (0: none), as many as the game has used
+    // (the highest number, plus one); the words saying which follow the camera. A light set of the list holds these.
     Grown< NebulaFrameLight > sLights;
+    Grown< u32 > sLightStamps;
     Grown< u32 > sLightFollow;
     u32 sLightsCamera = 0;
     bool sLightsDirty = true;
     bool sLightsSet = false;
     u32 sLightSet = NEBULA_NONE32;
+    u32 sLightRecordStamp = 0;  // the last stamp given
 
     // The pass's own decisions.
     bool sPassAlpha = false;
@@ -322,6 +336,8 @@ namespace {
         pStore->mLightSets.mCount = 0;
         pStore->mLights.mCount = 0;
         pStore->mLightFollow.mCount = 0;
+        pStore->mListedSets.mCount = 0;
+        pStore->mSetStamps.mCount = 0;
         pStore->mCategories.mCount = 0;
         pStore->mConstants.mCount = 0;
         pStore->mRingIndices.mCount = 0;
@@ -755,6 +771,7 @@ namespace Frame {
     static void growLights(u32 count) {
         while (sLights.mCount < count) {
             memset(&sLights.add(), 0, sizeof(NebulaFrameLight));
+            sLightStamps.add() = 0;
         }
     }
 
@@ -775,60 +792,83 @@ namespace Frame {
             sLightsCamera = cameraPlusOne;
             sLightsDirty = true;
         }
-        if (sLightsDirty || sLightSet == NEBULA_NONE32) {
-            // The list's set is a copy of the lights now: their run, and the words for as many lights.
-            const u32 count = sLights.mCount;
-            const u32 words = (count + 31u) / 32u;
-            growLightFollow(words);
-            NebulaFrameLightSet& rSet = pStore->mLightSets.add();
-            rSet.first = pStore->mLights.mCount;
-            rSet.count = count;
-            rSet.follow_first = pStore->mLightFollow.mCount;
-            rSet.camera_plus_one = cameraPlusOne;
-            if (count != 0) {
-                memcpy(pStore->mLights.addRun(count), sLights.mData, count * sizeof(NebulaFrameLight));
+        if (!sLightsDirty && sLightSet != NEBULA_NONE32) {
+            return sLightSet;
+        }
+        sLightsDirty = false;
+        // The set the list holds already with these lights under this camera, by their stamps.
+        const u32 count = sLights.mCount;
+        u32 hash = 2166136261u ^ cameraPlusOne;
+        for (u32 i = 0; i < count; i++) {
+            hash = (hash ^ sLightStamps.mData[i]) * 16777619u;
+        }
+        for (u32 i = 0; i < pStore->mListedSets.mCount; i++) {
+            const ListedLightSet& rListed = pStore->mListedSets.mData[i];
+            if (rListed.mHash == hash && rListed.mCamera == cameraPlusOne && rListed.mCount == count &&
+                memcmp(pStore->mSetStamps.mData + rListed.mStampsFirst, sLightStamps.mData, count * sizeof(u32)) == 0) {
+                sLightSet = rListed.mSet;
+                return sLightSet;
             }
-            if (words != 0) {
-                memcpy(pStore->mLightFollow.addRun(words), sLightFollow.mData, words * sizeof(u32));
-            }
-            sLightSet = static_cast< u32 >(pStore->mLightSets.mCount - 1);
-            sLightsDirty = false;
+        }
+        // A new set: the lights' run, and the words for as many lights.
+        const u32 words = (count + 31u) / 32u;
+        growLightFollow(words);
+        NebulaFrameLightSet& rSet = pStore->mLightSets.add();
+        rSet.first = pStore->mLights.mCount;
+        rSet.count = count;
+        rSet.follow_first = pStore->mLightFollow.mCount;
+        rSet.camera_plus_one = cameraPlusOne;
+        if (count != 0) {
+            memcpy(pStore->mLights.addRun(count), sLights.mData, count * sizeof(NebulaFrameLight));
+        }
+        if (words != 0) {
+            memcpy(pStore->mLightFollow.addRun(words), sLightFollow.mData, words * sizeof(u32));
+        }
+        sLightSet = static_cast< u32 >(pStore->mLightSets.mCount - 1);
+        ListedLightSet& rListed = pStore->mListedSets.add();
+        rListed.mHash = hash;
+        rListed.mCamera = cameraPlusOne;
+        rListed.mCount = count;
+        rListed.mStampsFirst = pStore->mSetStamps.mCount;
+        rListed.mSet = sLightSet;
+        if (count != 0) {
+            memcpy(pStore->mSetStamps.addRun(count), sLightStamps.mData, count * sizeof(u32));
         }
         return sLightSet;
     }
 
-    void setLight(u32 index, const NebulaLight& rLight) {
-        growLights(index + 1);
-        NebulaFrameLight& rOut = sLights.mData[index];
+    void setLightRecord(LightRecord* pRecord, const NebulaLight& rLight, bool follows) {
+        NebulaFrameLight light;
         for (u32 c = 0; c < 4; c++) {
-            rOut.color[c] = rLight.color[c];
+            light.color[c] = rLight.color[c];
         }
-        memcpy(rOut.angle, rLight.angle, sizeof(rOut.angle));
-        memcpy(rOut.distance, rLight.distance, sizeof(rOut.distance));
-        memcpy(rOut.position, rLight.position, sizeof(rOut.position));
-        memcpy(rOut.direction, rLight.direction, sizeof(rOut.direction));
-        sLightsDirty = true;
+        memcpy(light.angle, rLight.angle, sizeof(light.angle));
+        memcpy(light.distance, rLight.distance, sizeof(light.distance));
+        memcpy(light.position, rLight.position, sizeof(light.position));
+        memcpy(light.direction, rLight.direction, sizeof(light.direction));
+        if (pRecord->mStamp != 0 && pRecord->mFollows == follows && memcmp(&pRecord->mLight, &light, sizeof(light)) == 0) {
+            return;
+        }
+        pRecord->mLight = light;
+        pRecord->mFollows = follows;
+        if (++sLightRecordStamp == 0) {
+            sLightRecordStamp = 1;  // a stamp of 0 is a record never set
+        }
+        pRecord->mStamp = sLightRecordStamp;
+    }
+
+    void useLight(u32 index, const LightRecord& rRecord) {
         sLightsSet = true;
-    }
-
-    // Lights 0-31 at once.
-    void setLightFollowsCamera(u32 mask) {
-        growLightFollow(1);
-        if (sLightFollow.mData[0] != mask) {
-            sLightFollow.mData[0] = mask;
-            sLightsDirty = true;
+        growLights(index + 1);
+        if (sLightStamps.mData[index] == rRecord.mStamp) {
+            return;
         }
-    }
-
-    // Light `index`, whatever its number.
-    void setLightFollows(u32 index, bool follows) {
+        sLights.mData[index] = rRecord.mLight;
+        sLightStamps.mData[index] = rRecord.mStamp;
         growLightFollow(index / 32u + 1u);
         u32& rWord = sLightFollow.mData[index / 32u];
-        const u32 next = follows ? (rWord | 1u << (index % 32u)) : (rWord & ~(1u << (index % 32u)));
-        if (rWord != next) {
-            rWord = next;
-            sLightsDirty = true;
-        }
+        rWord = rRecord.mFollows ? (rWord | 1u << (index % 32u)) : (rWord & ~(1u << (index % 32u)));
+        sLightsDirty = true;
     }
 
     u32 finishState(u32 state) {

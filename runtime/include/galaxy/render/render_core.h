@@ -431,6 +431,7 @@ private:
         std::uint64_t tris_asked = 0u, tris_drawn = 0u, refined_draws = 0u, refined_extra = 0u;
         std::uint64_t pipeline_changes = 0u, material_changes = 0u, texture_changes = 0u;
         std::uint64_t asked_scene = 0u, drawn_scene = 0u, asked_target = 0u, drawn_target = 0u;
+        std::uint64_t light_sets = 0u, lights = 0u, world_lights = 0u;  // the list's, each walk (FRAME-MODEL 2.14)
     };
     DrawCounts draw_counts_{};
     bool count_draws_ = false;  // sampled at each walk's start

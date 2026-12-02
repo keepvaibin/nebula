@@ -76,12 +76,6 @@ void quaternion_matrix(const float q[4], Affine34& m) noexcept {
     m[10] = 1.0f - 2.0f * (x * x + y * y);
 }
 
-Affine34 rotation_only(const Affine34& m) noexcept {
-    Affine34 r = m;
-    r[3] = r[7] = r[11] = 0.0f;
-    return r;
-}
-
 bool equal_words(const Affine34& a, const Affine34& b) noexcept {
     return std::memcmp(a.data(), b.data(), sizeof(Affine34)) == 0;
 }
@@ -299,21 +293,12 @@ void tex_matrix_at(const float* a, const float* b, bool spatial, float t, float*
     for (unsigned i = 0; i < 12u; ++i) out[i] = a[i] * (1.0f - t) + to[i] * t;
 }
 
-void light_at(const float* a, const float* b, const CameraMotion& camera, const Affine34& camera_t, float t, bool split,
-              float* out) noexcept {
+void light_at(const float* a, const float* b, const CameraMotion& camera, float t, float* out) noexcept {
     constexpr unsigned kColor = 0u, kAngle = 4u, kPosition = 10u, kDirection = 13u;
     for (unsigned i = 0; i < 16u; ++i) out[i] = b[i];
-    if (camera.known && camera.cut) {
+    // No light before, or a cut: b's.
+    if (a == nullptr || (camera.known && camera.cut)) {
         return;
-    }
-    split = split && camera.known;
-    // No previous snapshot: b's light, still in the world (eye space of b).
-    const bool held = a == nullptr;
-    if (held) {
-        if (!split) {
-            return;
-        }
-        a = b;
     }
     for (unsigned i = kColor; i < kColor + 4u; ++i) {
         out[i] = std::clamp(a[i] + (b[i] - a[i]) * t, 0.0f, 255.0f);
@@ -327,33 +312,14 @@ void light_at(const float* a, const float* b, const CameraMotion& camera, const 
     const float* da = a + kDirection;
     const float* db = b + kDirection;
     for (unsigned i = 0; i < 3u; ++i) {
-        if (!std::isfinite(pa[i]) || !std::isfinite(pb[i]) || !std::isfinite(da[i]) ||
-            !std::isfinite(db[i])) {
+        if (!std::isfinite(pa[i]) || !std::isfinite(pb[i]) || !std::isfinite(da[i]) || !std::isfinite(db[i])) {
             return;
         }
     }
-    float p[3], d[3];
-    if (split) {
-        const Affine34& to_world_a = held ? camera.b_inverse : camera.a_inverse;
-        float wa[3], wb[3];
-        affine_transform_point(to_world_a, pa, wa);
-        affine_transform_point(camera.b_inverse, pb, wb);
-        float w[3];
-        for (unsigned i = 0; i < 3u; ++i) w[i] = wa[i] + (wb[i] - wa[i]) * t;
-        affine_transform_point(camera_t, w, p);
-        const Affine34 ra = rotation_only(to_world_a);
-        const Affine34 rb = rotation_only(camera.b_inverse);
-        const Affine34 rt = rotation_only(camera_t);
-        float va[3], vb[3], v[3];
-        affine_transform_point(ra, da, va);
-        affine_transform_point(rb, db, vb);
-        for (unsigned i = 0; i < 3u; ++i) v[i] = va[i] + (vb[i] - va[i]) * t;
-        affine_transform_point(rt, v, d);
-    } else {
-        for (unsigned i = 0; i < 3u; ++i) {
-            p[i] = pa[i] + (pb[i] - pa[i]) * t;
-            d[i] = da[i] + (db[i] - da[i]) * t;
-        }
+    float d[3];
+    for (unsigned i = 0; i < 3u; ++i) {
+        out[kPosition + i] = pa[i] + (pb[i] - pa[i]) * t;
+        d[i] = da[i] + (db[i] - da[i]) * t;
     }
     // Keep the interpolated direction at the interpolated length (spot
     // directions are unit vectors; specular half-angle vectors are not).
@@ -365,7 +331,6 @@ void light_at(const float* a, const float* b, const CameraMotion& camera, const 
         for (float& v : d) v *= scale;
     }
     for (unsigned i = 0; i < 3u; ++i) {
-        out[kPosition + i] = p[i];
         out[kDirection + i] = d[i];
     }
 }

@@ -62,7 +62,8 @@ typedef struct NebulaFrameMove {
 } NebulaFrameMove;
 
 /* A light of a light set, as the shaders read it (program.hlsli light_term): colour as 0-255 floats, attenuation terms,
-   position and direction in eye space. */
+   position and direction in the world, or in eye space for a light that follows the camera (its follow bit). The walk's
+   compose pass takes a world light into each picture's view (FRAME-MODEL 2.14); the shaders read eye space. */
 typedef struct NebulaFrameLight {
     float color[4];
     float angle[3];
@@ -72,13 +73,14 @@ typedef struct NebulaFrameLight {
 } NebulaFrameLight;
 
 /* A light set: `count` lights, list->lights[first ...), as many as the game lit. A material names a light by its number in
-   the set; a number past `count` lights nothing. Bit n % 32 of list->light_follow[follow_first + n / 32] says light n's
-   position moves with the camera (ceil(count / 32) words). */
+   the set; a number past `count` lights nothing. Bit n % 32 of list->light_follow[follow_first + n / 32] says light n
+   follows the camera, given in eye space (ceil(count / 32) words); the others are in the world. The list holds each set
+   once. */
 typedef struct NebulaFrameLightSet {
     uint32_t first;
     uint32_t count;
     uint32_t follow_first;
-    uint32_t camera_plus_one; /* camera whose eye space holds these lights; 0 when unknown */
+    uint32_t camera_plus_one; /* camera whose view the world lights take; 0: none (they are left as they are) */
 } NebulaFrameLightSet;
 
 /* Block flags. */

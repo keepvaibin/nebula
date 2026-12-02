@@ -130,11 +130,12 @@ inline Affine34 affine_of(const float (*rows)[4]) noexcept {
     return out;
 }
 
-// One presented frame's picture of a light, at t.
-void light_rows_at(const NebulaFrameLight* a, const NebulaFrameLight& b, const CameraMotion& camera, const Affine34& camera_t,
-                   float t, bool split, float (*out)[4]) noexcept {
+// One presented frame's light at t, in its own space (the world, or the eye for one that follows the camera): the compose
+// pass takes a world one into the picture's view.
+void light_rows_at(const NebulaFrameLight* a, const NebulaFrameLight& b, const CameraMotion& camera, float t,
+                   float (*out)[4]) noexcept {
     float words[16];
-    light_at(reinterpret_cast<const float*>(a), reinterpret_cast<const float*>(&b), camera, camera_t, t, split, words);
+    light_at(reinterpret_cast<const float*>(a), reinterpret_cast<const float*>(&b), camera, t, words);
     std::memcpy(out, words, sizeof(words));
 }
 
@@ -260,8 +261,9 @@ void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving
         const std::uint32_t model = list.blocks[b].model;
         compose_models_[b] = model != 0u ? &registries_.model(model).tables : nullptr;
     }
-    if (core::select_compose(now, compose_models_) != 0u) {
-        core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_, &walk_block_placed_);
+    if (core::select_compose(now, compose_models_) != 0u || core::world_lights(list) != 0u) {
+        core::pack_compose(now, before, moving, compose_models_, walk_block_rows_, walk_block_world_, walk_light_rows_,
+                           &walk_block_placed_);
     }
     // R5.7: the pass's items culled by one draw matrix get their bound over both steps, once a packing: a calc-mode-0
     // block's under a camera (not a sky), a joint's draw matrix (not an envelope's). The rest are drawn.
@@ -464,13 +466,12 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         const std::uint32_t camera = now.light_camera[s];
         static const CameraMotion kNoCamera{};
         const CameraMotion& motion = camera != NEBULA_NONE32 ? now.camera_motion[camera] : kNoCamera;
-        const Affine34 camera_t = camera != NEBULA_NONE32 ? walk_cameras_[camera] : Affine34{};
-        // The set the light was in before: its lights of the same number (a paired set holds the same follow words).
+        // The set the light was in before: its lights of the same number (a paired set holds the same follow words), each
+        // mixed in its own space.
         const NebulaFrameLightSet* paired = pair != NEBULA_NONE32 ? &before->list->light_sets[pair] : nullptr;
         for (std::uint32_t l = 0; l < set.count; ++l) {
             const NebulaFrameLight* a = paired != nullptr && l < paired->count ? before->list->lights + paired->first + l : nullptr;
-            const bool split = (list.light_follow[set.follow_first + l / 32u] >> (l % 32u) & 1u) == 0u;
-            light_rows_at(a, lights[l], motion, camera_t, time.t, split, out + std::size_t{kRowsPerLight} * l);
+            light_rows_at(a, lights[l], motion, time.t, out + std::size_t{kRowsPerLight} * l);
         }
     }
 
@@ -1870,6 +1871,11 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses);
     if (count_draws_) [[unlikely]] {
         ++draw_counts_.walks;
+        draw_counts_.light_sets += list.light_set_count;
+        for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+            draw_counts_.lights += list.light_sets[s].count;
+        }
+        draw_counts_.world_lights += core::world_lights(list);
         count_last_pipeline_ = nullptr;
         count_last_material_ = count_last_textures_ = NEBULA_NONE32;
     }
@@ -1953,7 +1959,7 @@ void RenderCore::report_draw_counts() {
                  "instances=%.1f tris-asked=%.0f tris-drawn=%.0f (asked/drawn: frame layers %.0f/%.0f, targets %.0f/%.0f) refined-draws=%.1f "
                  "refined-extra-tris=%.0f pipeline-changes=%.1f material-changes=%.1f texture-changes=%.1f material-list-bytes=%.0f "
                  "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu ring-vertex-bytes=%.0f "
-                 "ring-index-bytes=%.0f\n",
+                 "ring-index-bytes=%.0f light-sets=%.1f lights=%.1f world-lights=%.1f\n",
                  static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
@@ -1962,7 +1968,8 @@ void RenderCore::report_draw_counts() {
                  static_cast<double>(material_ring_blocks_ - reported_ring_blocks_) / w,
                  static_cast<unsigned long long>(instance_blocks_.writes() - reported_instance_writes_), material_instances_.count(),
                  static_cast<double>(ring_vertex_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
-                 static_cast<double>(ring_index_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)));
+                 static_cast<double>(ring_index_list_bytes_) / static_cast<double>(std::max<std::uint64_t>(material_lists_, 1u)),
+                 c.light_sets / w, c.lights / w, c.world_lights / w);
     report_uploads(renderer_, c.walks);  // Direct3D 11's uploads (R3.12)
     draw_counts_ = DrawCounts{};
     material_list_bytes_ = 0u;

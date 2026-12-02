@@ -30,6 +30,8 @@ inline constexpr std::uint32_t kJobAtCamera = 16u;   // base_row's column 3 is a
                                                      // camera alone (NEBULA_BLOCK_AT_CAMERA)
 inline constexpr std::uint32_t kJobPlaceOnly = 32u;  // writes its place rows alone: another job writes its normal rows
 inline constexpr std::uint32_t kJobNormalOnly = 64u; // writes its normal rows alone (a block's normals from another's)
+inline constexpr std::uint32_t kJobLight = 128u;     // out_row is a world light's four rows (NebulaFrameLight), which the
+                                                     // walk wrote: its place and direction taken into camera_row's view
 // The ring's writes after a composing walk start past this boundary (draw_walker.cpp): no page holds both the pass's
 // rows and a later write.
 inline constexpr std::size_t kPageBytes = 4096u;

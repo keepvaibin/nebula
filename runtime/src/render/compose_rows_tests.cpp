@@ -11,6 +11,9 @@
 // Blocks that take another block's normal rows (the player's second view) have them from that block's jobs (R5.8).
 // R5.7's cull bound (compose_plan.h joint_bound) on the CPU: through any view it holds, at every t, the sphere the walk
 // tested on the CPU's rows; a bound of half the radius is caught.
+// R6.1's light jobs: a set's world lights under its camera at t, as the walk took them into the view until R6.1 (the
+// camera times the place, its turn times the direction); lights that follow the camera, and a set under no camera, are
+// left as the walk wrote them.
 #include "galaxy/render/compose_rows_d3d12.h"
 
 #include "galaxy/render/affine.h"
@@ -167,6 +170,10 @@ struct Scene {
     std::vector<NebulaFrameBlock> blocks_before;
     NebulaFrameList list_before{};
     core::ListData before;
+    // The light sets: one under each camera and one under none, lights in the world but for every third.
+    std::vector<NebulaFrameLightSet> light_sets;
+    std::vector<NebulaFrameLight> lights;
+    std::vector<std::uint32_t> light_follow;
 };
 
 void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model& weighted, const Model& billboard) {
@@ -286,6 +293,32 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
         block.joints = reinterpret_cast<const float (*)[4]>(s.joints[b].data());
         block.scale_flags = s.flags[b].data();
     }
+    std::uniform_real_distribution<float> place(-900.0f, 900.0f);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    for (std::uint32_t c = 0; c <= s.camera_a.size(); ++c) {
+        NebulaFrameLightSet set{};
+        set.first = static_cast<std::uint32_t>(s.lights.size());
+        set.count = 5u;
+        set.follow_first = static_cast<std::uint32_t>(s.light_follow.size());
+        set.camera_plus_one = c < s.camera_a.size() ? c + 1u : 0u;
+        std::uint32_t follow = 0u;
+        for (std::uint32_t l = 0; l < set.count; ++l) {
+            NebulaFrameLight light{};
+            for (float& v : light.color) v = 255.0f * (unit(random) * 0.5f + 0.5f);
+            light.angle[0] = 1.0f;
+            light.distance[0] = 1.0f;
+            for (float& v : light.position) v = place(random);
+            for (float& v : light.direction) v = unit(random);
+            s.lights.push_back(light);
+            follow |= l % 3u == 1u ? 1u << l : 0u;
+        }
+        s.light_follow.push_back(follow);
+        s.light_sets.push_back(set);
+    }
+    s.list.light_sets = s.light_sets.data();
+    s.list.lights = s.lights.data();
+    s.list.light_follow = s.light_follow.data();
+    s.list.light_set_count = static_cast<std::uint32_t>(s.light_sets.size());
     s.list.blocks = s.blocks.data();
     s.list.block_count = count;
     s.list.camera_count = static_cast<std::uint32_t>(s.camera_a.size());
@@ -360,6 +393,9 @@ float condition(const float* place) {
 struct Result {
     float place[kKinds]{};   // each kind's place rows' worst difference
     float normal[kKinds]{};  // its normal rows'
+    float light = 0.0f;      // the world lights' rows' worst difference
+    float held_light = 0.0f; // the lights that follow the camera, or under no camera: any change
+    std::uint32_t light_jobs = 0u;
     std::uint32_t jobs = 0u;
     std::uint32_t shared_normals = 0u;  // blocks whose normal rows are another's
     bool ran = false;
@@ -392,9 +428,16 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         world[b] = now.block_world_wanted[b] != 0u ? total : rows[b];
         total += now.block_world_wanted[b] != 0u ? matrices * core::kRowsPerMatrix : 0u;
     }
+    // The light sets' rows after the blocks', as the walk places them: a header, then four rows a light.
+    std::vector<std::uint32_t> light_rows(list.light_set_count);
+    for (std::uint32_t l = 0; l < list.light_set_count; ++l) {
+        light_rows[l] = total;
+        total += core::light_set_rows(list.light_sets[l].count);
+    }
     expect(core::select_compose(now, s.models) == list.block_count, "every block of the scene is the pass's");
-    core::pack_compose(now, &s.before, packed_moving, s.models, rows, world);
+    core::pack_compose(now, &s.before, packed_moving, s.models, rows, world, light_rows);
     result.jobs = now.compose_jobs;
+    result.light_jobs = core::world_lights(list);
 
     std::vector<Affine34> cameras(list.camera_count);
     for (std::uint32_t c = 0; c < list.camera_count; ++c) {
@@ -419,6 +462,12 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
            "the test's ring holds the inputs");
     std::memcpy(ring_rows[inputs_at], now.compose_inputs.data(), now.compose_inputs.size() * sizeof(float));
     core::write_compose_cameras(now, cameras, ring_rows + cameras_at);
+    // The walk's light rows (each light at the step, in its own space).
+    for (std::uint32_t l = 0; l < list.light_set_count; ++l) {
+        const NebulaFrameLightSet& set = list.light_sets[l];
+        std::memcpy(ring_rows[rows_at + light_rows[l] + core::kLightSetHeaderRows], list.lights + set.first,
+                    std::size_t{set.count} * sizeof(NebulaFrameLight));
+    }
     if (plant == kPlantCamera) {
         ring_rows[cameras_at][3] += 25.0f;  // the first camera 5 % of the scene's size to the side
     } else if (plant == kPlantBase) {
@@ -538,6 +587,30 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
             compare(world[b], world_rows);
         }
     }
+    // The lights: a world light's place and direction under its set's camera (affine_transform_point, and the camera's
+    // turn alone for the direction), the rest as the walk wrote them.
+    for (std::uint32_t l = 0; l < list.light_set_count; ++l) {
+        const NebulaFrameLightSet& set = list.light_sets[l];
+        for (std::uint32_t n = 0; n < set.count; ++n) {
+            NebulaFrameLight want = list.lights[set.first + n];
+            const bool follows = (list.light_follow[set.follow_first] >> n & 1u) != 0u;
+            if (set.camera_plus_one != 0u && !follows) {
+                const Affine34& view = cameras[set.camera_plus_one - 1u];
+                Affine34 turn = view;
+                turn[3] = turn[7] = turn[11] = 0.0f;
+                const NebulaFrameLight at = want;
+                galaxy::render::affine_transform_point(view, at.position, want.position);
+                galaxy::render::affine_transform_point(turn, at.direction, want.direction);
+            }
+            const float* gpu = ring_rows[rows_at + light_rows[l] + core::kLightSetHeaderRows + core::kRowsPerLight * n];
+            const float off = worst(gpu, reinterpret_cast<const float*>(&want), 16u);
+            if (set.camera_plus_one != 0u && !follows) {
+                result.light = std::max(result.light, off);
+            } else {
+                result.held_light = std::max(result.held_light, off);
+            }
+        }
+    }
     result.ran = true;
     return result;
 }
@@ -571,6 +644,11 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
     std::cerr << "[compose-test] " << barriers << " barriers (place/normal worst by kind)\n";
     const Result step = run(d, pass, scene, false, false, 1.0f, kPlantNone);
     report("step", step);
+    std::cerr << "[compose-test] lights: " << step.light_jobs << " world lights, worst " << step.light << ", held "
+              << step.held_light << '\n';
+    expect(step.light_jobs == 9u, "each set under a camera has a light job a world light (3 cameras, 3 world lights)");
+    expect(step.ran && step.light <= 1e-6f, "a world light's place and direction are the camera's times the light's");
+    expect(step.ran && step.held_light == 0.0f, "a light that follows the camera, or under no camera, is left as written");
     expect(step.ran && step.worst_place(false) == 0.0f, "at a step the pass's place rows are the CPU's to the bit");
     expect(step.ran && step.worst_place(true) <= 1e-6f, "at a step a billboard's place rows are the CPU's (device roots)");
     expect(step.ran && step.worst_normal() <= 1e-6f, "at a step the pass's normal rows are the CPU's (device division)");
@@ -586,6 +664,7 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
            "between two steps the pass's rows are the CPU's at joints_at (device sines)");
     const Result planted = run(d, pass, scene, false, false, 1.0f, kPlantCamera);
     expect(planted.ran && planted.worst_place(false) > 1e-3f, "a planted wrong camera row is caught");
+    expect(planted.ran && planted.light > 1e-3f, "a planted wrong camera row is caught in the lights");
     const Result planted_base = run(d, pass, scene, true, true, 0.37f, kPlantBase);
     const float base_worst = std::max(planted_base.place[kBaseRigid], planted_base.place[kBaseWeighted]);
     expect(planted_base.ran && base_worst > 1e-3f, "a planted wrong calc-mode-2 base is caught");

@@ -165,32 +165,37 @@ void test_light() {
     const Affine34 vb = camera(0.3f, 100.0f, 0.0f, 0.0f);
     CameraMotion cam;
     camera_motion(&va, &vb, 0.0f, CameraCutLimits{}, cam);
-    const float light_world[3]{500.0f, 200.0f, -800.0f};
+    // A light is mixed in its own space (the world, or the eye for one that follows the camera); no view is applied.
     float a[16]{}, b[16]{}, out[16]{};
-    affine_transform_point(va, light_world, a + 10);
-    affine_transform_point(vb, light_world, b + 10);
+    a[10] = 500.0f, a[11] = 200.0f, a[12] = -800.0f;
+    b[10] = 520.0f, b[11] = 180.0f, b[12] = -800.0f;
+    a[13] = 0.0f, a[14] = -1.0f, a[15] = 0.0f;
+    b[13] = 1.0f, b[14] = 0.0f, b[15] = 0.0f;
     a[0] = 0.0f;
     b[0] = 200.0f;
-    const float t = 0.5f;
-    const Affine34 vt = camera_at(cam, t);
-    light_at(a, b, cam, vt, t, true, out);
-    float expect[3];
-    affine_transform_point(vt, light_world, expect);
-    check(near(out[10], expect[0], 1e-3f) && near(out[11], expect[1], 1e-3f) && near(out[12], expect[2], 1e-3f),
-          "a static light stays at its world position");
+    light_at(a, b, cam, 0.5f, out);
+    check(near(out[10], 510.0f) && near(out[11], 190.0f) && near(out[12], -800.0f), "a light's place is mixed on a line");
     check(near(out[0], 100.0f), "a light's colour interpolates");
-    // Without a previous frame the light keeps b's world position at every t.
+    const float length = std::sqrt(out[13] * out[13] + out[14] * out[14] + out[15] * out[15]);
+    check(near(length, 1.0f, 1e-5f), "a light's direction keeps its mixed length");
+    // The same pair under a still camera mixes the same: the camera's motion takes no part.
+    CameraMotion still;
+    camera_motion(&va, &va, 0.0f, CameraCutLimits{}, still);
+    float other[16]{};
+    light_at(a, b, still, 0.5f, other);
+    check(std::memcmp(out, other, sizeof(out)) == 0, "no light is mixed through the camera's motion");
+    // Without a previous frame, at t = 1, or across a cut, the light is b's.
     for (float tt : {0.0f, 0.4f, 1.0f}) {
-        const Affine34 v_tt = camera_at(cam, tt);
-        light_at(nullptr, b, cam, v_tt, tt, true, out);
-        affine_transform_point(v_tt, light_world, expect);
-        check(near(out[10], expect[0], 1e-3f) && near(out[11], expect[1], 1e-3f) && near(out[12], expect[2], 1e-3f),
-              "a light without history stays at its world position");
+        light_at(nullptr, b, cam, tt, out);
+        check(std::memcmp(out, b, sizeof(out)) == 0, "a light without history is b's");
     }
-    // Lights that aren't split stay in eye space.
-    light_at(a, b, cam, vt, 1.0f, false, out);
-    check(near(out[10], b[10], 1e-4f) && near(out[11], b[11], 1e-4f) && near(out[12], b[12], 1e-4f),
-          "an unsplit light at t=1 is b");
+    light_at(a, b, cam, 1.0f, out);
+    check(near(out[10], b[10], 1e-4f) && near(out[11], b[11], 1e-4f) && near(out[12], b[12], 1e-4f), "a light at t=1 is b");
+    CameraMotion cut = cam;
+    cut.known = true;
+    cut.cut = true;
+    light_at(a, b, cut, 0.5f, out);
+    check(std::memcmp(out, b, sizeof(out)) == 0, "a light across a cut is b's");
 }
 
 void test_occlusion_budget_and_sky_direction() {

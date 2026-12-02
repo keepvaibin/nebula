@@ -3,6 +3,7 @@
 #include <nebula_geometry.hpp>
 #include <NebulaGpu.h>
 #include <nebula_math.h>
+#include "Game/Render/FrameList.hpp"
 #include "Game/Util/NameIndex.hpp"
 
 struct LightInfo {
@@ -15,6 +16,9 @@ struct LightInfoCoin {
     LightInfo base;
     NebulaColor8 mSpecularColor;
     f32 mShininess;
+    // The light records made from the values above at each load (a record moves only when they do): the base light, the
+    // shine (LightFunction::loadLightInfoCoin).
+    mutable Frame::LightRecord mRecords[2];
 };
 
 struct ActorLightInfo {
@@ -22,6 +26,9 @@ struct ActorLightInfo {
     LightInfo mInfo1;
     u8 mAlpha2;
     NebulaColor8 mColor;
+    // The light records made from the values above at each load (a record moves only when they do): lights 0 and 1, the
+    // alpha light (LightFunction::loadActorLightInfo).
+    mutable Frame::LightRecord mRecords[3];
 };
 
 struct AreaLightInfo {
