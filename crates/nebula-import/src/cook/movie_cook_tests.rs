@@ -170,19 +170,22 @@ fn word(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
 }
 
-/// Each frame of an NMOV: (video, audio record).
+/// Each frame of an NMOV, as its frame table names it: (video, audio record). Each frame starts aligned, after the one
+/// before, and the file ends with the last.
 fn frames_of(b: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
-    let (mut at, mut size) = (HEADER, word(b, 16) as usize);
-    for _ in 0..word(b, 4) {
-        let (video, audio) = (word(b, at + 4) as usize, word(b, at + 8) as usize);
-        let v = b[at + FRAME_HEADER..at + FRAME_HEADER + video].to_vec();
-        let a = b[at + FRAME_HEADER + video..at + FRAME_HEADER + video + audio].to_vec();
-        out.push((v, a));
-        let next = word(b, at) as usize;
-        at += size;
-        size = next;
+    let table = word(b, 16) as usize;
+    let frames = word(b, 4) as usize;
+    let mut next = crate::cook::thp::align32(table + frames * crate::cook::thp::TABLE_ENTRY);
+    for f in 0..frames {
+        let entry = table + f * crate::cook::thp::TABLE_ENTRY;
+        let (at, size, video, audio) = (word(b, entry) as usize, word(b, entry + 4) as usize, word(b, entry + 8) as usize, word(b, entry + 12) as usize);
+        assert_eq!(at, next, "frame {f} follows the one before");
+        assert!(video + audio <= size && size % crate::cook::thp::FRAME_ALIGN == 0, "frame {f}'s sizes");
+        out.push((b[at..at + video].to_vec(), b[at + video..at + video + audio].to_vec()));
+        next = at + size;
     }
+    assert_eq!(next, b.len(), "the file ends with the last frame");
     out
 }
 

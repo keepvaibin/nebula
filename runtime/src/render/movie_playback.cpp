@@ -735,12 +735,9 @@ private:
 };
 
 CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size) {
-    // The header (0x40 bytes: "NMOV", frames, rate, largest, first size, width, height, tracks) and each frame's
-    // (0x10: next size, video size, audio size, 0), host order.
-    constexpr std::uint64_t kHeader = 0x40;
-    constexpr std::uint64_t kFrameHeader = 0x10;
+    // The header (MovieStream.hpp MovieFileHeader), then the frame table it names (nebula_movie.h), host order.
     CookedMovieIndex index;
-    if (data == nullptr || size < kHeader || std::memcmp(data, "NMOV", 4) != 0) {
+    if (data == nullptr || size < NEBULA_MOVIE_HEADER || std::memcmp(data, "NMOV", 4) != 0) {
         return index;
     }
     const auto word = [data](std::uint64_t at) {
@@ -749,41 +746,34 @@ CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size
         return value;
     };
     const std::uint32_t frames = word(4);
+    const std::uint32_t table_at = word(0x10);
     const std::uint32_t width = word(20);
     const std::uint32_t height = word(24);
+    const std::uint32_t tracks = word(28);
     const std::uint32_t codec = word(0x24);
     const std::uint32_t colour = word(0x28);
-    // Each frame takes at least its header, so a count the file cannot hold is refused before anything is reserved.
-    if (frames == 0u || width == 0u || height == 0u || width > 4096u || height > 4096u ||
-        frames > (size - kHeader) / kFrameHeader) {
+    if (frames == 0u || width == 0u || height == 0u || width > 4096u || height > 4096u) {
         return index;
     }
     // A codec this build has no decoder for: no frames (the caller names it).
     if (codec > 1u || (codec == 1u && (!movie_av1_supported() || colour > 1u))) {
         return index;
     }
-    index.video_at.reserve(frames);
-    index.video_size.reserve(frames);
-    std::uint64_t at = kHeader;
-    std::uint32_t frame_size = word(16);
+    // Every entry inside the file and naming a frame inside it (the table's own bounds are checked first, so a count the
+    // file cannot hold is refused at once).
     for (std::uint32_t f = 0; f < frames; ++f) {
-        if (at > size || size - at < kFrameHeader) {
-            return {};
+        NebulaMovieFrame entry;
+        if (nebula_movie_frame(data, size, table_at, frames, tracks, f, &entry) == 0) {
+            return index;
         }
-        const std::uint32_t video = word(at + 4);
-        if (video > size - at - kFrameHeader) {
-            return {};
-        }
-        index.video_at.push_back(at + kFrameHeader);
-        index.video_size.push_back(video);
-        const std::uint32_t next = word(at);
-        at += frame_size;
-        frame_size = next;
     }
     index.width = width;
     index.height = height;
     index.codec = static_cast<CookedMovieCodec>(codec);
     index.bt709_limited = codec == 1u && colour == 1u;
+    index.data = data;
+    index.table_at = table_at;
+    index.frames = frames;
     return index;
 }
 
@@ -800,10 +790,8 @@ namespace {
 // Cooked frames decoded past the one the render thread took last: the next one and one more. A frame takes about half a
 // millisecond, so this covers a slow decode or a frame the game passes over.
 constexpr std::size_t kCookedAhead = 2;
-// A frame up to this many past the decoder's place is waited for; farther, or behind, the decoder starts again there.
+// A frame up to this many past the decoder's place comes in turn; farther, or behind, the decoder starts again there.
 constexpr std::int32_t kCookedReach = 4;
-// The longest the render thread waits for one frame before the last one shows again.
-constexpr std::chrono::milliseconds kCookedWaitLimit{250};
 
 #if defined(NEBULA_AV1)
 // A cooked movie's AV1 frames (NMOV codec 1) through dav1d, in order: each frame's video is one temporal unit with one
@@ -908,57 +896,47 @@ public:
             stop_ = true;
         }
         wake_.notify_all();
-        ready_signal_.notify_all();
         if (thread_.joinable()) thread_.join();
     }
 
     // `frame` (0 or more) within the movie's frames.
     [[nodiscard]] std::int32_t wrap(std::int32_t frame) const noexcept {
-        return frame % static_cast<std::int32_t>(index_.video_at.size());
+        return frame % static_cast<std::int32_t>(index_.frames);
     }
 
-    // Render thread: frame `frame` (wrapped), waiting while the decoder is behind; false when it did not decode or did
-    // not come within kCookedWaitLimit.
+    // Render thread, never waiting (the movie's place is its sound's, which goes on): frame `frame` (wrapped) when it is
+    // decoded, else the newest decoded frame before it; false when neither is (the last frame taken shows on). A frame
+    // the decoder has not reached, or one far from its place, starts it there.
     bool take(std::int32_t frame, MovieFrame& out) {
-        const auto started = std::chrono::steady_clock::now();
-        std::unique_lock<std::mutex> lock(mutex_);
-        bool waited = false;
-        for (;;) {
-            // Frames before this one are passed over.
-            while (!ready_.empty() && ready_.front().frame != frame &&
-                   distance(ready_.front().frame, frame) <= kCookedReach) {
-                ready_.pop_front();
-                wake_.notify_all();
+        std::lock_guard<std::mutex> lock(mutex_);
+        // Frames before this one are passed over; the newest of them that decoded shows if this one has not.
+        Entry earlier;
+        while (!ready_.empty() && ready_.front().frame != frame && distance(ready_.front().frame, frame) <= kCookedReach) {
+            if (ready_.front().picture.staging) {
+                earlier = std::move(ready_.front());
             }
-            if (!ready_.empty() && ready_.front().frame == frame) {
-                break;
-            }
-            if (stop_ || broken_) {
-                return false;
-            }
+            ready_.pop_front();
+            wake_.notify_all();
+        }
+        Entry entry;
+        if (!ready_.empty() && ready_.front().frame == frame) {
+            entry = std::move(ready_.front());
+            ready_.pop_front();
+            wake_.notify_all();
+        } else {
             // Queued frames after this one, or this one far from the decoder's place: start again at it.
-            if (!ready_.empty() || distance(place(), frame) > kCookedReach) {
+            if (!stop_ && !broken_ && (!ready_.empty() || distance(place(), frame) > kCookedReach)) {
                 ready_.clear();
                 next_ = frame;
                 ++generation_;
                 ++seeks_;
                 wake_.notify_all();
             }
-            waited = true;
-            if (ready_signal_.wait_until(lock, started + kCookedWaitLimit) == std::cv_status::timeout) {
-                ++timeouts_;
-                return false;
-            }
-        }
-        Entry entry = std::move(ready_.front());
-        ready_.pop_front();
-        wake_.notify_all();
-        if (waited) {
-            ++waits_;
-            wait_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            ++late_;
+            entry = std::move(earlier);
         }
         if (!entry.picture.staging) {
-            return false;  // its data did not decode
+            return false;  // nothing decoded yet, or its data did not decode
         }
         out = std::move(entry.picture);
         ++shown_;
@@ -969,11 +947,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         stats.cooked_decoded += decoded_;
         stats.cooked_shown += shown_;
-        stats.cooked_waits += waits_ + timeouts_;
+        stats.cooked_late += late_;
         stats.cooked_seeks += seeks_;
-        stats.cooked_failed += failed_ + timeouts_;
+        stats.cooked_failed += failed_;
         stats.cooked_decode_ms += decode_ms_;
-        stats.cooked_wait_ms += wait_ms_;
     }
 
 private:
@@ -984,7 +961,7 @@ private:
 
     // Frames from `from` forward to `to`, wrapping.
     [[nodiscard]] std::int32_t distance(std::int32_t from, std::int32_t to) const noexcept {
-        const auto count = static_cast<std::int32_t>(index_.video_at.size());
+        const auto count = static_cast<std::int32_t>(index_.frames);
         return (to - from + count) % count;
     }
     // The first frame the decoder will hand over next (mutex_ held, ready_ empty).
@@ -1011,7 +988,7 @@ private:
     void run() {
         // A crash while this movie decodes names it.
         const galaxy::crash::ScopedActivity activity(galaxy::crash::Activity::Movie, std::filesystem::path(name_));
-        const auto count = static_cast<std::int32_t>(index_.video_at.size());
+        const auto count = static_cast<std::int32_t>(index_.frames);
         const std::uint32_t width = index_.width;
         const std::uint32_t height = index_.height;
         std::array<std::uint64_t, 3> offsets{};
@@ -1026,7 +1003,6 @@ private:
                 std::cerr << "[movie] " << name_ << ": the AV1 decoder could not start\n";
                 std::lock_guard<std::mutex> lock(mutex_);
                 broken_ = true;
-                ready_signal_.notify_all();
                 return;
             }
         }
@@ -1055,7 +1031,6 @@ private:
                 std::cerr << "[movie] " << name_ << ": upload buffer: " << error.what() << "\n";
                 std::lock_guard<std::mutex> lock(mutex_);
                 broken_ = true;
-                ready_signal_.notify_all();
                 return;
             }
             const auto start = std::chrono::steady_clock::now();
@@ -1068,9 +1043,9 @@ private:
             } else
 #endif
             {
+                const NebulaMovieFrame entry = index_.frame(static_cast<std::uint32_t>(frame));
                 result = galaxy::movie::decode_video(
-                    {data_ + index_.video_at[static_cast<std::size_t>(frame)],
-                     index_.video_size[static_cast<std::size_t>(frame)]},
+                    {data_ + entry.at, entry.video},
                     static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height),
                     {base + offsets[0], static_cast<std::size_t>(pitches[0]) * height},
                     {base + offsets[1], static_cast<std::size_t>(pitches[1]) * chroma_rows},
@@ -1103,7 +1078,6 @@ private:
                 }
                 ready_.push_back(std::move(entry));
             }
-            ready_signal_.notify_all();
         }
     }
 
@@ -1120,8 +1094,8 @@ private:
         for (;;) {
             const std::int32_t at = av1.next();
             Dav1dPicture picture{};
-            const int result = av1.decode(data_ + index_.video_at[static_cast<std::size_t>(at)],
-                                          index_.video_size[static_cast<std::size_t>(at)], picture);
+            const NebulaMovieFrame entry = index_.frame(static_cast<std::uint32_t>(at));
+            const int result = av1.decode(data_ + entry.at, entry.video, picture);
             if (result < 0) {
                 av1.restart();  // the next frame asked for starts clean at 0
                 return result;
@@ -1165,7 +1139,6 @@ private:
     std::vector<std::shared_ptr<TextureBackend::UploadChunk>> pool_;  // decoder thread only
     mutable std::mutex mutex_;
     std::condition_variable wake_;          // the decoder: room in ready_, a jump, or stop
-    std::condition_variable ready_signal_;  // the render thread: a frame came
     std::deque<Entry> ready_;               // consecutive frames from the next one the render thread takes
     std::int32_t next_ = 0;                 // the frame the decoder takes next
     std::int32_t decoding_ = -1;            // the frame being decoded, of decoding_generation_
@@ -1175,12 +1148,10 @@ private:
     bool broken_ = false;  // the decoder thread has ended
     std::uint64_t decoded_ = 0;
     std::uint64_t shown_ = 0;
-    std::uint64_t waits_ = 0;
-    std::uint64_t timeouts_ = 0;
+    std::uint64_t late_ = 0;  // takes whose frame was not decoded yet
     std::uint64_t seeks_ = 0;
     std::uint64_t failed_ = 0;
     double decode_ms_ = 0.0;
-    double wait_ms_ = 0.0;
     std::thread thread_;
 };
 
@@ -1268,7 +1239,7 @@ const MovieFrame* MoviePlayback::frame(const MovieFrameMark& mark) {
         cooked_shown_ = {};
         cooked_data_ = mark.data;
         CookedMovieIndex index = index_cooked_movie(mark.data, mark.size);
-        if (index.video_at.empty()) {
+        if (index.empty()) {
             std::cerr << "[movie] " << name
                       << (mark.size >= 0x2Cu && std::memcmp(mark.data, "NMOV", 4) == 0 && mark.data[0x24] == 1u &&
                                   !movie_av1_supported()

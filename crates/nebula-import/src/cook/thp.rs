@@ -1,11 +1,13 @@
 //! Movies: a THP file rewritten for the native game, in host order. The video stays JPEG (the decoder's input);
 //! the sound becomes PCM16; the frame sizes and the file header become plain numbers.
 //!
-//! The file: `NMOV`, the frame count, frame rate, largest frame, first frame's size, width, height, audio tracks, the
-//! picture's shape (f32, width / height as shown), codec 0 (JPEG) at 0x24, colour 0 at 0x28, flags 0 at 0x2C, the sound's
-//! rate in Hz at `AUDIO_RATE_AT` (0 with no sound), then zeros to `HEADER` bytes; then the frames, each `next frame's size, video size, one track's audio size, 0`, the
-//! video, each track's audio record, padded to 32 bytes. An audio record: its stereo sample count (u32), then the samples,
-//! left and right in turn, PCM16 (movie_audio.h).
+//! The file (native/include/nebula_movie.h): `NMOV`, the frame count, frame rate, largest frame, the frame table's offset
+//! (`TABLE_AT`), width, height, audio tracks, the picture's shape (f32, width / height as shown), codec 0 (JPEG) at 0x24,
+//! colour 0 at 0x28, flags 0 at 0x2C, the sound's rate in Hz at `AUDIO_RATE_AT` (0 with no sound), then zeros to `HEADER`
+//! bytes; then the frame table, each frame's `offset, size, video size, one track's audio size`; then the frames, each the
+//! video, then each track's audio record, padded to 32 bytes. An audio record: its stereo sample count (u32), then the
+//! samples, left and right in turn, PCM16 (movie_audio.h). The THP's chain of frame headers (each naming the next one's
+//! size) is not kept: the game and the host read a frame where the table says.
 
 use anyhow::{bail, Context, Result};
 
@@ -16,7 +18,12 @@ pub const AUDIO_RATE_AT: usize = 0x30;
 /// The rates a movie's sound may have: the mixer's (audio_mixer.h AudioMixer).
 pub const LOWEST_AUDIO_RATE: u32 = 8_000;
 pub const HIGHEST_AUDIO_RATE: u32 = 192_000;
-const FRAME_HEADER: usize = 0x10;
+/// The frame table's place: right after the header.
+pub const TABLE_AT: usize = HEADER;
+/// A frame table entry's bytes (nebula_movie.h NebulaMovieFrame).
+pub const TABLE_ENTRY: usize = 16;
+/// Where each frame starts: a multiple of this.
+pub const FRAME_ALIGN: usize = 32;
 /// A disc audio record's header: the second channel's offset, the samples, each channel's eight predictor pairs and its two
 /// history samples.
 const AUDIO_HEADER: usize = 0x50;
@@ -33,8 +40,88 @@ fn be32(bytes: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_be_bytes(bytes.get(at..at + 4).context("a field past the movie's end")?.try_into().unwrap()))
 }
 
-fn align32(n: usize) -> usize {
-    (n + 31) & !31
+pub fn align32(n: usize) -> usize {
+    (n + FRAME_ALIGN - 1) & !(FRAME_ALIGN - 1)
+}
+
+/// The words of an NMOV header besides the frame count, the largest frame and the table's offset (the writer's).
+pub struct Header {
+    pub frame_rate: f32,
+    pub width: u32,
+    pub height: u32,
+    pub tracks: u32,
+    pub aspect: f32,
+    pub codec: u32,
+    pub colour: u32,
+    pub flags: u32,
+    pub audio_rate: u32,
+}
+
+/// An NMOV made frame by frame: the header and the table first (their size follows from the frame count), each frame
+/// appended where its table entry names it.
+pub struct Writer {
+    out: Vec<u8>,
+    frames: usize,
+    written: usize,
+    largest: usize,
+}
+
+impl Writer {
+    pub fn new(frames: usize, capacity: usize) -> Self {
+        let mut out = vec![0u8; align32(TABLE_AT + frames * TABLE_ENTRY)];
+        out.reserve(capacity);
+        Writer { out, frames, written: 0, largest: 0 }
+    }
+
+    /// The next frame: its video, and room for `tracks` audio records of `audio` bytes each, which the caller fills.
+    pub fn frame(&mut self, video: &[u8], audio: usize, tracks: usize) -> Result<&mut [u8]> {
+        if self.written == self.frames {
+            bail!("more frames than the header counts");
+        }
+        let start = self.out.len();
+        let records = audio.checked_mul(tracks).context("a frame's audio size")?;
+        let size = align32(video.len() + records);
+        let entry = TABLE_AT + self.written * TABLE_ENTRY;
+        for (i, w) in [start, size, video.len(), audio].into_iter().enumerate() {
+            let w = u32::try_from(w).context("a movie past 4 GiB")?;
+            self.out[entry + i * 4..entry + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        self.out.resize(start + size, 0);
+        self.out[start..start + video.len()].copy_from_slice(video);
+        self.written += 1;
+        self.largest = self.largest.max(size);
+        Ok(&mut self.out[start + video.len()..start + video.len() + records])
+    }
+
+    /// The bytes written so far.
+    pub fn bytes_written(&self) -> usize {
+        self.out.len()
+    }
+
+    pub fn finish(mut self, header: &Header) -> Result<Vec<u8>> {
+        if self.written != self.frames {
+            bail!("{} frames written of {}", self.written, self.frames);
+        }
+        let words: [u32; 13] = [
+            u32::from_le_bytes(*MAGIC),
+            self.frames as u32,
+            header.frame_rate.to_bits(),
+            self.largest as u32,
+            TABLE_AT as u32,
+            header.width,
+            header.height,
+            header.tracks,
+            header.aspect.to_bits(),
+            header.codec,
+            header.colour,
+            header.flags,
+            header.audio_rate,
+        ];
+        for (i, w) in words.iter().enumerate() {
+            self.out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        Ok(self.out)
+    }
 }
 
 fn be16(bytes: &[u8], at: usize) -> Result<i64> {
@@ -141,9 +228,7 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
         bail!("{frames} frames of {tracks} tracks in a movie of {} bytes", bytes.len());
     }
 
-    let mut out = vec![0u8; HEADER];
-    out.reserve(bytes.len());
-    let mut sizes = Vec::with_capacity(frames);
+    let mut out = Writer::new(frames, bytes.len());
     for frame in 0..frames {
         let body = bytes.get(at..at + size).with_context(|| format!("frame {frame} past the movie's end"))?;
         let header = 8 + components * 4;
@@ -156,45 +241,30 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
             samples = samples.max(record_samples(record).with_context(|| format!("frame {frame}"))?);
         }
         let cooked_audio = if tracks != 0 { 4 + samples * 4 } else { 0 };
-        let total = FRAME_HEADER + video + cooked_audio * tracks;
-        let start = out.len();
         // A mono record's 8 bytes give 56; past that its header's sample counts are wrong.
-        if start + align32(total) > bytes.len().saturating_mul(16) + (1 << 20) {
+        if out.bytes_written() + align32(video + cooked_audio * tracks) > bytes.len().saturating_mul(16) + (1 << 20) {
             bail!("frame {frame}: audio sample counts past what the movie holds");
         }
-        out.resize(start + align32(total), 0);
-        sizes.push(align32(total));
-        out[start + 4..start + 8].copy_from_slice(&(video as u32).to_le_bytes());
-        out[start + 8..start + 12].copy_from_slice(&(cooked_audio as u32).to_le_bytes());
-        out[start + FRAME_HEADER..start + FRAME_HEADER + video].copy_from_slice(&payload[..video]);
+        let room = out.frame(&payload[..video], cooked_audio, tracks)?;
         for (track, record) in records.iter().enumerate() {
-            let at = start + FRAME_HEADER + video + cooked_audio * track;
-            audio_record(record, samples, &mut out[at..at + cooked_audio]).with_context(|| format!("frame {frame}"))?;
+            let at = cooked_audio * track;
+            audio_record(record, samples, &mut room[at..at + cooked_audio]).with_context(|| format!("frame {frame}"))?;
         }
         at += size;
         size = be32(body, 0)? as usize;
     }
 
-    // Each frame names the next one's size; the last, the first's (a loop starts over).
-    let first = sizes.first().copied().unwrap_or(0);
-    let mut start = HEADER;
-    for i in 0..frames {
-        let next = if i + 1 < frames { sizes[i + 1] } else { first };
-        out[start..start + 4].copy_from_slice(&(next as u32).to_le_bytes());
-        start += sizes[i];
-    }
-    let largest = sizes.iter().copied().max().unwrap_or(0);
-    out[0..4].copy_from_slice(MAGIC);
-    out[4..8].copy_from_slice(&(frames as u32).to_le_bytes());
-    out[8..12].copy_from_slice(&frame_rate.to_le_bytes());
-    out[12..16].copy_from_slice(&(largest as u32).to_le_bytes());
-    out[16..20].copy_from_slice(&(first as u32).to_le_bytes());
-    out[20..24].copy_from_slice(&width.to_le_bytes());
-    out[24..28].copy_from_slice(&height.to_le_bytes());
-    out[28..32].copy_from_slice(&(tracks as u32).to_le_bytes());
-    out[32..36].copy_from_slice(&display_aspect(height).to_le_bytes());
-    out[AUDIO_RATE_AT..AUDIO_RATE_AT + 4].copy_from_slice(&audio_rate.to_le_bytes());
-    Ok(out)
+    out.finish(&Header {
+        frame_rate: f32::from_bits(frame_rate),
+        width,
+        height,
+        tracks: tracks as u32,
+        aspect: display_aspect(height),
+        codec: 0,
+        colour: 0,
+        flags: 0,
+        audio_rate,
+    })
 }
 
 #[cfg(test)]
@@ -241,15 +311,33 @@ mod tests {
         let aspect = f32::from_le_bytes(cooked[32..36].try_into().unwrap());
         assert!((aspect - 16.0 / 9.0 * 456.0 / 368.0).abs() < 1e-5);
         assert_eq!(u32::from_le_bytes(cooked[AUDIO_RATE_AT..AUDIO_RATE_AT + 4].try_into().unwrap()), 44_100, "the sound's rate");
-        let frame = &cooked[HEADER..];
-        assert_eq!(u32::from_le_bytes(frame[4..8].try_into().unwrap()), 8);
-        assert_eq!(frame[FRAME_HEADER], 0xFF);
+        let word = |at: usize| u32::from_le_bytes(cooked[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!(word(0x10), TABLE_AT, "the table's offset");
+        // The table: each frame after the one before, 32-byte aligned; video 8 bytes, one record of 8 (a stereo sample).
+        let first = align32(TABLE_AT + 2 * TABLE_ENTRY);
+        for f in 0..2 {
+            let entry = TABLE_AT + f * TABLE_ENTRY;
+            assert_eq!([word(entry), word(entry + 4), word(entry + 8), word(entry + 12)], [first + f * 32, 32, 8, 8], "frame {f}'s entry");
+        }
+        assert_eq!(word(12), 32, "the largest frame");
+        assert_eq!(cooked.len(), first + 64, "the file ends with the last frame");
+        let frame = &cooked[first..];
+        assert_eq!(frame[0], 0xFF);
         // The audio record: one stereo sample, the mono channel on both sides.
-        let audio = &frame[FRAME_HEADER + 8..];
-        assert_eq!(u32::from_le_bytes(frame[8..12].try_into().unwrap()), 8);
+        let audio = &frame[8..];
         assert_eq!(u32::from_le_bytes(audio[..4].try_into().unwrap()), 1);
         assert_eq!(i16::from_le_bytes([audio[4], audio[5]]), 1);
         assert_eq!(i16::from_le_bytes([audio[6], audio[7]]), 1);
+    }
+
+    #[test]
+    fn the_writer_holds_the_frames_the_header_counts() {
+        let header = Header { frame_rate: 30.0, width: 16, height: 16, tracks: 0, aspect: 1.0, codec: 0, colour: 0, flags: 0, audio_rate: 0 };
+        assert!(Writer::new(2, 0).finish(&header).is_err(), "too few frames");
+        let mut w = Writer::new(1, 0);
+        w.frame(&[1], 0, 0).unwrap();
+        assert!(w.frame(&[1], 0, 0).is_err(), "too many frames");
+        assert!(w.finish(&header).is_ok());
     }
 
     fn header_only(frames: u32, tracks: u32) -> Vec<u8> {

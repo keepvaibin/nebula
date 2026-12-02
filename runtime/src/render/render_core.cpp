@@ -2229,14 +2229,13 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             }
             if (stats.cooked_decoded != 0u) {
                 std::fprintf(stderr,
-                             "[movie] cooked decoded=%llu shown=%llu waits=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame "
-                             "wait-ms=%.3f\n",
+                             "[movie] cooked decoded=%llu shown=%llu late=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame\n",
                              static_cast<unsigned long long>(stats.cooked_decoded),
                              static_cast<unsigned long long>(stats.cooked_shown),
-                             static_cast<unsigned long long>(stats.cooked_waits),
+                             static_cast<unsigned long long>(stats.cooked_late),
                              static_cast<unsigned long long>(stats.cooked_seeks),
                              static_cast<unsigned long long>(stats.cooked_failed),
-                             stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded), stats.cooked_wait_ms);
+                             stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
             }
         }
         texture_store_.set_movie_override(render_movie_frame_, movie_playback_.frame(render_movie_frame_));

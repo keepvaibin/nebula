@@ -28,7 +28,7 @@ namespace {
 }  // namespace
 
 MovieStream::MovieStream()
-    : mOpen(false), mPlaying(false), mLoop(false), mData(nullptr), mFrame(0), mSoundOffset(0), mSoundFrameSize(0), mSoundFrame(0),
+    : mOpen(false), mPlaying(false), mLoop(false), mData(nullptr), mFrame(0), mSoundFrame(0),
       mSoundFed(0), mPicturesTaken(0), mSilentPosition(0.0), mShownFrame(-1) {
     mFile.mEntry = -1;
     mFile.mLength = 0;
@@ -60,6 +60,13 @@ bool MovieStream::open(const char* pName) {
     }
     if (!(mHeader.mDisplayAspect > 0.0f) || mHeader.mWidth == 0 || mHeader.mHeight == 0) {
         NEBULA_PANIC("%s: a movie with no picture shape", pMovieName);
+    }
+    // Every frame's entry inside the file, naming a frame inside it that holds its video and sound.
+    for (u32 i = 0; i < mHeader.mFrames; i++) {
+        NebulaMovieFrame frame;
+        if (nebula_movie_frame(mData, mFile.mLength, mHeader.mFrameTable, mHeader.mFrames, mHeader.mAudioTracks, i, &frame) == 0) {
+            NEBULA_PANIC("%s: frame %u of %u not inside the movie (its frame table)", pMovieName, i, mHeader.mFrames);
+        }
     }
     if (mHeader.mAudioTracks != 0 &&
         (mHeader.mAudioRate < NEBULA_MOVIE_AUDIO_LOWEST_RATE || mHeader.mAudioRate > NEBULA_MOVIE_AUDIO_HIGHEST_RATE)) {
@@ -94,8 +101,6 @@ bool MovieStream::open(const char* pName) {
 }
 
 void MovieStream::rewindSound() {
-    mSoundOffset = sizeof(MovieFileHeader);
-    mSoundFrameSize = mHeader.mFirstFrameSize;
     mSoundFrame = 0;
 }
 
@@ -156,16 +161,13 @@ void MovieStream::feedSound(s32 track) {
             rewindSound();
         }
 
-        MovieFrameHeader frame[1];
-        memcpy(frame, mData + mSoundOffset, sizeof(frame));
-        const u8* const video = mData + mSoundOffset + sizeof(MovieFrameHeader);
-
-        if (host->movie_audio(host->user, video + frame->mVideoSize + frame->mAudioSize * track, frame->mAudioSize) == 0) {
+        // Checked when the movie opened.
+        NebulaMovieFrame frame;
+        memcpy(&frame, mData + mHeader.mFrameTable + static_cast< u32 >(mSoundFrame) * sizeof(frame), sizeof(frame));
+        if (host->movie_audio(host->user, mData + frame.at + frame.video + frame.audio * track, frame.audio) == 0) {
             return;
         }
 
-        mSoundOffset += mSoundFrameSize;
-        mSoundFrameSize = frame->mNextFrameSize;
         mSoundFrame++;
         mSoundFed++;
     }

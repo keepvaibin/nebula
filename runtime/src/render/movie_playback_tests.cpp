@@ -4,6 +4,10 @@
 #include "galaxy/render/movie_playback.h"
 #include "galaxy/test_temp.h"
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -165,23 +169,25 @@ std::vector<std::uint8_t> cooked_movie(std::uint32_t frames) {
     }
     segment(0xDA, {3, 1, 0, 2, 0, 3, 0, 0, 63, 0});
     jpeg.insert(jpeg.end(), {0, 0});
-    const auto padded = static_cast<std::uint32_t>((16 + jpeg.size() + 31) / 32 * 32);
-    std::vector<std::uint8_t> out(0x40, 0);
+    const auto padded = static_cast<std::uint32_t>((jpeg.size() + 31) / 32 * 32);
+    const std::uint32_t first = (0x40u + frames * 16u + 31u) / 32u * 32u;
+    std::vector<std::uint8_t> out(first, 0);
     const auto put = [&out](std::size_t at, std::uint32_t value) { std::memcpy(out.data() + at, &value, 4); };
     std::memcpy(out.data(), "NMOV", 4);
     put(4, frames);
     const float rate = 30.0f;
     std::memcpy(out.data() + 8, &rate, 4);
     put(12, padded);
-    put(16, padded);
+    put(16, 0x40u);
     put(20, 16);
     put(24, 16);
     for (std::uint32_t f = 0; f < frames; ++f) {
         const std::size_t at = out.size();
         out.resize(at + padded, 0);
-        put(at, f + 1 < frames ? padded : 0u);
-        put(at + 4, static_cast<std::uint32_t>(jpeg.size()));
-        std::memcpy(out.data() + at + 16, jpeg.data(), jpeg.size());
+        put(0x40u + f * 16u, static_cast<std::uint32_t>(at));
+        put(0x40u + f * 16u + 4u, padded);
+        put(0x40u + f * 16u + 8u, static_cast<std::uint32_t>(jpeg.size()));
+        std::memcpy(out.data() + at, jpeg.data(), jpeg.size());
     }
     return out;
 }
@@ -189,32 +195,42 @@ std::vector<std::uint8_t> cooked_movie(std::uint32_t frames) {
 void test_index() {
     const std::vector<std::uint8_t> movie = cooked_movie(3);
     const CookedMovieIndex index = index_cooked_movie(movie.data(), movie.size());
-    expect(index.width == 16u && index.height == 16u && index.video_at.size() == 3u, "a cooked movie's frame table");
-    expect(index.video_at.size() == 3u && index.video_at[0] == 0x50u &&
-               index.video_at[2] - index.video_at[1] == index.video_at[1] - index.video_at[0] &&
-               index.video_size[0] == index.video_size[2],
-           "frames follow the next-size chain");
-    // Frames are padded to 32 bytes: a cut into the padding leaves every picture whole; a cut into the last one doesn't.
-    expect(index_cooked_movie(movie.data(), movie.size() - 1).video_at.size() == 3u, "a movie cut in its padding keeps its table");
-    expect(index_cooked_movie(movie.data(), index.video_at[2] + index.video_size[2] - 1u).video_at.empty(), "a cut-off movie has no table");
+    expect(index.width == 16u && index.height == 16u && index.frames == 3u, "a cooked movie's frame table");
+    expect(index.frames == 3u && index.frame(0).at == 0x80u && index.frame(2).at - index.frame(1).at == index.frame(1).at - index.frame(0).at &&
+               index.frame(0).video == index.frame(2).video,
+           "each frame where its entry says");
+    // A file cut short: the last frame's entry names bytes past its end.
+    expect(index_cooked_movie(movie.data(), movie.size() - 1).empty(), "a cut-off movie has no table");
     std::vector<std::uint8_t> bad = movie;
     bad[0] = 'X';
-    expect(index_cooked_movie(bad.data(), bad.size()).video_at.empty(), "not NMOV: no table");
+    expect(index_cooked_movie(bad.data(), bad.size()).empty(), "not NMOV: no table");
+    // A table past the file, a frame over the table, a frame not aligned, a frame whose video passes its size.
+    const auto broken = [&movie](std::size_t at, std::uint32_t value) {
+        std::vector<std::uint8_t> copy = movie;
+        std::memcpy(copy.data() + at, &value, 4);
+        return index_cooked_movie(copy.data(), copy.size()).empty();
+    };
+    expect(broken(4, 0x10000000u), "a frame count past the file: no table");
+    expect(broken(16, static_cast<std::uint32_t>(movie.size())), "a table past the file: no table");
+    expect(broken(16, 0x20u), "a table over the header: no table");
+    expect(broken(0x40, 0x60u), "a frame over the table: no table");
+    expect(broken(0x50, index.frame(1).at + 1u), "a frame not aligned: no table");
+    expect(broken(0x48, index.frame(0).size + 1u), "a video past its frame: no table");
     // The codec word (0x24) and an AV1 movie's colour word (0x28).
     expect(index.codec == CookedMovieCodec::Jpeg && !index.bt709_limited, "a JPEG movie's codec word is 0");
     std::vector<std::uint8_t> other = movie;
     other[0x24] = 2;
-    expect(index_cooked_movie(other.data(), other.size()).video_at.empty(), "codec 2: no table");
+    expect(index_cooked_movie(other.data(), other.size()).empty(), "codec 2: no table");
     std::vector<std::uint8_t> av1 = movie;
     av1[0x24] = 1;
     av1[0x28] = 1;
     const CookedMovieIndex av1_index = index_cooked_movie(av1.data(), av1.size());
     expect(movie_av1_supported() ? av1_index.codec == CookedMovieCodec::Av1 && av1_index.bt709_limited &&
-                                       av1_index.video_at.size() == 3u
-                                 : av1_index.video_at.empty(),
+                                       av1_index.frames == 3u
+                                 : av1_index.empty(),
            "an AV1 movie: a table only where the build decodes AV1");
     av1[0x28] = 2;
-    expect(index_cooked_movie(av1.data(), av1.size()).video_at.empty(), "an AV1 movie's colour word past 1: no table");
+    expect(index_cooked_movie(av1.data(), av1.size()).empty(), "an AV1 movie's colour word past 1: no table");
     // I420 in JPEG's own YCbCr: the planes are its bytes.
     {
         std::uint8_t y[4 * 2] = {10, 20, 30, 40, 50, 60, 70, 80};
@@ -229,12 +245,16 @@ void test_index() {
     }
 
 #if defined(_WIN32)
-    // The cooked decoder through the playback: frames in turn, a repeat, a loop, a wrap past the end, a jump back.
+    // The cooked decoder through the playback: frames in turn, a repeat, a loop, a wrap past the end, a jump back. The
+    // decoder is held back at first (its upload buffers wait on `held`): the render thread's call returns at once.
     std::vector<std::unique_ptr<std::vector<std::uint8_t>>> buffers;
     std::mutex buffers_mutex;
+    std::condition_variable buffers_open;
+    bool held = true;
     MoviePlayback playback;
     playback.configure({}, [&](std::uint64_t size) {
-        std::lock_guard<std::mutex> lock(buffers_mutex);
+        std::unique_lock<std::mutex> lock(buffers_mutex);
+        buffers_open.wait(lock, [&] { return !held; });
         buffers.push_back(std::make_unique<std::vector<std::uint8_t>>(size));
         TextureBackend::UploadChunk chunk{};
         chunk.cpu_base = buffers.back()->data();
@@ -251,17 +271,34 @@ void test_index() {
     mark.height = 16;
     mark.frame = -2;
     expect(playback.frame(mark) == nullptr, "opening: no frame yet");
+    mark.frame = 0;
+    const auto asked = std::chrono::steady_clock::now();
+    const MovieFrame* const before = playback.frame(mark);
+    expect(before == nullptr && std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(100),
+           "the decoder held back: the render thread's call returns at once, with no frame");
+    {
+        std::lock_guard<std::mutex> lock(buffers_mutex);
+        held = false;
+    }
+    buffers_open.notify_all();
+    // Each frame asked for until it shows: a frame shown meanwhile is the asked one or one before it, never after.
     bool right = true;
     for (const std::int32_t wanted : {0, 1, 1, 2, 3, 5, 0, 2, 1}) {
         mark.frame = wanted;
-        const MovieFrame* shown = playback.frame(mark);
+        const MovieFrame* shown = nullptr;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            shown = playback.frame(mark);
+            if (shown != nullptr && shown->frame == wanted % 3) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         right &= shown != nullptr && shown->frame == wanted % 3 && shown->staging &&
                  shown->staging->cpu_base[shown->offsets[0]] == 128 && shown->staging->cpu_base[shown->offsets[1]] == 128 &&
                  shown->staging->cpu_base[shown->offsets[2] + shown->pitches[2] * 7 + 7] == 128;
     }
     expect(right, "every frame the mark names, decoded");
     const MoviePlayback::Stats stats = playback.stats();
-    expect(stats.cooked_failed == 0u && stats.cooked_shown >= 8u, "no frame failed");
+    expect(stats.cooked_failed == 0u && stats.cooked_shown >= 6u && stats.cooked_late >= 1u, "no frame failed; the held-back take counted late");
     mark.frame = MovieFrameMark::kNone;
     expect(playback.frame(mark) == nullptr, "closed: no frame");
     playback.shutdown();

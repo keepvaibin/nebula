@@ -3,14 +3,15 @@
 
 #include "Game/System/GameAssets.hpp"
 #include <cstddef>
+#include <nebula_movie.h>
 
-// A movie file as the importer cooks it (crates/nebula-import/src/cook/thp.rs), host order.
+// A movie file as the importer cooks it (crates/nebula-import/src/cook/thp.rs, native/include/nebula_movie.h), host order.
 struct MovieFileHeader {
     char mMagic[4];  // "NMOV"
     u32 mFrames;
     f32 mFrameRate;
     u32 mLargestFrame;
-    u32 mFirstFrameSize;
+    u32 mFrameTable;  // the frame table's offset (NebulaMovieFrame per frame)
     u32 mWidth;
     u32 mHeight;
     u32 mAudioTracks;
@@ -25,13 +26,6 @@ struct MovieFileHeader {
 };
 
 static_assert(sizeof(MovieFileHeader) == 0x40 && offsetof(MovieFileHeader, mAudioRate) == 0x30, "NMOV's header (thp.rs)");
-
-struct MovieFrameHeader {
-    u32 mNextFrameSize;
-    u32 mVideoSize;
-    u32 mAudioSize;  // one track's
-    u32 mReserved;
-};
 
 struct MovieVideoInfo {
     u32 mWidth;
@@ -87,9 +81,7 @@ private:
     MovieFileHeader mHeader;
     MovieVideoInfo mVideoInfo;
     s32 mFrame;  // the picture's place
-    u32 mSoundOffset;
-    u32 mSoundFrameSize;
-    s32 mSoundFrame;
+    s32 mSoundFrame;  // the next frame whose sound goes to the mixer
     s32 mSoundFed;
     s32 mPicturesTaken;
     f64 mSilentPosition;

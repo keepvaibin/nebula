@@ -9,8 +9,8 @@
 //! Nothing is transcoded: the cook carries no video encoder. VP9, H.264 and the rest are refused by name
 //! (Cook.Movie.Codec) with what to give instead; a WebM's own sound track (Opus or Vorbis) is not read (a Note).
 //!
-//! NMOV's header as the game reads it (little-endian): 0 `NMOV`, 4 frames, 8 frame rate (f32), 12 largest frame,
-//! 16 first frame's size, 20 width, 24 height, 28 audio tracks, 32 shape (f32, width / height), 0x24 codec (1 AV1),
+//! NMOV's header as the game reads it (little-endian, thp.rs): 0 `NMOV`, 4 frames, 8 frame rate (f32), 12 largest frame,
+//! 16 the frame table's offset, 20 width, 24 height, 28 audio tracks, 32 shape (f32, width / height), 0x24 codec (1 AV1),
 //! 0x28 colour (0 BT.601 full range, 1 BT.709 limited), 0x2C flags (1 loops, 2 may be skipped), 0x30 the sound's rate
 //! (Hz, 0 with no sound), zeros to 0x40.
 
@@ -25,8 +25,6 @@ pub const MOST_RATE: f64 = 60.0;
 /// A movie's longest: an hour.
 pub const MOST_SECONDS: f64 = 3600.0;
 const AUDIO_RATE: u32 = 32_000;
-const HEADER: usize = 0x40;
-const FRAME_HEADER: usize = 0x10;
 const PARTS: [&str; 6] = ["file", "audio", "replace", "loop", "skip", "subtitles"];
 
 /// What `cook.movie` says of a movie.
@@ -514,63 +512,33 @@ fn sound(bytes: &[u8], file: &str) -> Result<Vec<i16>> {
 }
 
 /// The NMOV file: each frame's video and its share of the sound.
-fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32, audio: Option<&[i16]>) -> Vec<u8> {
-    let align = |n: usize| (n + 31) & !31;
-    let mut out = vec![0u8; HEADER];
-    let mut sizes = Vec::with_capacity(frames.len());
+fn nmov(frames: &[Vec<u8>], rate: f64, size: (u32, u32), colour: u32, flags: u32, audio: Option<&[i16]>) -> Result<Vec<u8>> {
+    let mut out = super::thp::Writer::new(frames.len(), frames.iter().map(|f| f.len() + super::thp::FRAME_ALIGN).sum());
     for (i, video) in frames.iter().enumerate() {
         // Frame i's sound: from its start to the next one's, in stereo samples; past the sound, silence.
-        let share = audio.map(|a| {
-            let at = |k: usize| ((k as f64) * f64::from(AUDIO_RATE) / rate).round() as usize;
-            let (from, to) = (at(i), at(i + 1));
-            let mut s = vec![0i16; (to - from) * 2];
-            for (j, v) in s.iter_mut().enumerate() {
-                *v = a.get(from * 2 + j).copied().unwrap_or(0);
-            }
-            s
-        });
-        let record = share.as_ref().map_or(0, |s| 4 + s.len() * 2);
-        let total = align(FRAME_HEADER + video.len() + record);
-        let start = out.len();
-        out.resize(start + total, 0);
-        out[start + 4..start + 8].copy_from_slice(&(video.len() as u32).to_le_bytes());
-        out[start + 8..start + 12].copy_from_slice(&(record as u32).to_le_bytes());
-        out[start + FRAME_HEADER..start + FRAME_HEADER + video.len()].copy_from_slice(video);
-        if let Some(s) = share {
-            let at = start + FRAME_HEADER + video.len();
-            out[at..at + 4].copy_from_slice(&((s.len() / 2) as u32).to_le_bytes());
-            for (j, v) in s.iter().enumerate() {
-                out[at + 4 + j * 2..at + 6 + j * 2].copy_from_slice(&v.to_le_bytes());
-            }
+        let Some(a) = audio else {
+            out.frame(video, 0, 0)?;
+            continue;
+        };
+        let at = |k: usize| ((k as f64) * f64::from(AUDIO_RATE) / rate).round() as usize;
+        let (from, to) = (at(i), at(i + 1));
+        let room = out.frame(video, 4 + (to - from) * 4, 1)?;
+        room[..4].copy_from_slice(&((to - from) as u32).to_le_bytes());
+        for (j, target) in room[4..].chunks_exact_mut(2).enumerate() {
+            target.copy_from_slice(&a.get(from * 2 + j).copied().unwrap_or(0).to_le_bytes());
         }
-        sizes.push(total);
     }
-    let first = sizes.first().copied().unwrap_or(0);
-    let mut start = HEADER;
-    for i in 0..sizes.len() {
-        let next = sizes.get(i + 1).copied().unwrap_or(first);
-        out[start..start + 4].copy_from_slice(&(next as u32).to_le_bytes());
-        start += sizes[i];
-    }
-    let words: [u32; 13] = [
-        u32::from_le_bytes(*super::thp::MAGIC),
-        frames.len() as u32,
-        (rate as f32).to_bits(),
-        sizes.iter().copied().max().unwrap_or(0) as u32,
-        first as u32,
-        size.0,
-        size.1,
-        u32::from(audio.is_some()),
-        (size.0 as f32 / size.1 as f32).to_bits(),
-        1,
+    out.finish(&super::thp::Header {
+        frame_rate: rate as f32,
+        width: size.0,
+        height: size.1,
+        tracks: u32::from(audio.is_some()),
+        aspect: size.0 as f32 / size.1 as f32,
+        codec: 1,
         colour,
         flags,
-        if audio.is_some() { AUDIO_RATE } else { 0 },
-    ];
-    for (i, w) in words.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
-    }
-    out
+        audio_rate: if audio.is_some() { AUDIO_RATE } else { 0 },
+    })
 }
 
 // ---- the source
@@ -683,7 +651,7 @@ pub fn cook(json: &[u8], around: &Around) -> Result<(Vec<(Made, Vec<u8>)>, Movie
             subtitle_rows.push(serde_json::json!({"text": key, "from": from, "to": to}));
         }
     }
-    let out = nmov(&video.frames, video.rate, (width, height), colour, flags, sound_samples.as_deref());
+    let out = nmov(&video.frames, video.rate, (width, height), colour, flags, sound_samples.as_deref())?;
     let facts = MovieFacts {
         frames: video.frames.len() as u32,
         width,

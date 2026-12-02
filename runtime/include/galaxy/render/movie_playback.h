@@ -8,16 +8,19 @@
 //
 // The frame comes from one of two decoders, each on its own thread, ahead of the game, into upload buffers (the
 // render thread only records copies):
-// - the cooked movie (NMOV in the asset store, galaxy/movie_video.h's JPEG frames): every frame exactly the one the
-//   game names, the render thread waiting for it when the decoder is behind;
+// - the cooked movie (NMOV in the asset store, galaxy/movie_video.h's JPEG frames): the frame the game names once it
+//   is decoded, else the newest one before it; the render thread never waits for the decoder;
 // - an HD replacement video (MP4 and what else the platform decodes): <folder>/<name>.<ext> for the disc's
 //   /MovieData/<name>.thp, from the folders configure() gives (a later folder wins), the frame of the same time at the
 //   replacement's resolution, in place of the cooked one once its first frame is decoded.
 
 #include "galaxy/render/gpu_texture_backend.h"
 
+#include <nebula_movie.h>
+
 #include <array>
 #include <atomic>
+#include <cstring>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -87,8 +90,9 @@ void convert_nv12_to_movie_planes(const std::uint8_t* y, std::int32_t y_pitch, c
 std::uint64_t movie_plane_layout(std::uint32_t width, std::uint32_t height, std::array<std::uint64_t, 3>& offsets,
                                  std::array<std::uint32_t, 3>& pitches) noexcept;
 
-// One cooked movie's frame table: each frame's video in the NMOV (crates/nebula-import/src/cook/thp.rs). Empty when the
-// bytes are not a whole NMOV, or hold video this build cannot decode.
+// One cooked movie's frame table (native/include/nebula_movie.h), read where the file holds it: each entry is checked
+// once when the index is made, then a frame's video is found by its entry. Empty when the bytes are not a whole NMOV, or
+// hold video this build cannot decode.
 // The header's word at 0x24 is the codec: 0 the game's JPEG frames, 1 AV1 (a mod's movie; each frame one
 // temporal unit of OBUs, frame 0 a key frame, 4:2:0 8-bit; only where the build has dav1d, NEBULA_AV1). The word at
 // 0x28 is an AV1 movie's colour: 0 BT.601 full range (JPEG's), 1 BT.709 limited range.
@@ -98,8 +102,17 @@ struct CookedMovieIndex {
     std::uint32_t height = 0;
     CookedMovieCodec codec = CookedMovieCodec::Jpeg;
     bool bt709_limited = false;
-    std::vector<std::uint64_t> video_at;   // per frame: its video's offset in the file
-    std::vector<std::uint32_t> video_size;
+    const std::uint8_t* data = nullptr;  // the file (the mapped store, which outlives the index)
+    std::uint32_t table_at = 0;
+    std::uint32_t frames = 0;  // 0: no table
+
+    [[nodiscard]] bool empty() const noexcept { return frames == 0u; }
+    // Frame `f`'s entry (f below frames): its video is `video` bytes at `at`.
+    [[nodiscard]] NebulaMovieFrame frame(std::uint32_t f) const noexcept {
+        NebulaMovieFrame entry;
+        std::memcpy(&entry, data + table_at + std::uint64_t{f} * sizeof(entry), sizeof(entry));
+        return entry;
+    }
 };
 // Whether this build decodes AV1 movies (built with dav1d).
 [[nodiscard]] bool movie_av1_supported() noexcept;
@@ -133,11 +146,10 @@ public:
         double convert_ms = 0.0;
         std::uint64_t cooked_decoded = 0;  // the cooked movie's frames
         std::uint64_t cooked_shown = 0;
-        std::uint64_t cooked_waits = 0;  // submissions whose frame the render thread waited for
+        std::uint64_t cooked_late = 0;  // submissions whose frame was not decoded yet (an earlier one, or the last, showed)
         std::uint64_t cooked_seeks = 0;
         std::uint64_t cooked_failed = 0;  // frames whose data did not decode
         double cooked_decode_ms = 0.0;
-        double cooked_wait_ms = 0.0;
     };
     [[nodiscard]] Stats stats() const;
 
