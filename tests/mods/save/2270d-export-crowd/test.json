@@ -1,0 +1,63 @@
+{
+  "harness": 1,
+  "name": "2270d-export-crowd",
+  "about": "Ten copies of save-g each open four export_file requests in one frame (40, past the 32 all mods held together before, M-079): the tenth copy's four are taken and its fifth is its own limit, LUMA_E_LIMIT",
+  "proves": [
+    "services.save.game"
+  ],
+  "mods": [
+    {
+      "path": "../mods/save-g",
+      "copies": 10
+    }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4267
+      ]
+    },
+    {
+      "at": 40,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.save-g-1.export1",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-9.export1",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-10.export1",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-10.export2",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-10.export3",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-10.export4",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-g-10.export5",
+      "is": -4
+    }
+  ]
+}

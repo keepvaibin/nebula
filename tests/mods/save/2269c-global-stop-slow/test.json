@@ -1,0 +1,81 @@
+{
+  "harness": 1,
+  "name": "2269c-global-stop-slow",
+  "about": "save.global on a drive whose writes take 3 s: save-a sets a value (its write starts), sets it again while that write runs, and is taken out; the game goes on without waiting for the drive (the longest gap between two frames under half a second, M-078: the take-out waited for the 3 s write before) (at the title: save.global needs no stage, and a stage loaded in real time can draw before its pipelines are made)",
+  "proves": [
+    "services.save.global"
+  ],
+  "time": "real",
+  "settings": [
+    "GALAXY_TEST_SAVE_DELAY_US=3000000"
+  ],
+  "mods": [
+    "../mods/save-a",
+    "../mods/save-gap"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4258
+      ]
+    },
+    {
+      "at": 14,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4290
+      ]
+    },
+    {
+      "at": 16,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4258
+      ]
+    },
+    {
+      "at": 18,
+      "take_out": "save-a"
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4291
+      ]
+    },
+    {
+      "at": 400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.save-gap.frame_set",
+      "is": 0
+    },
+    {
+      "fact": "mod.save-gap.armed",
+      "is": 1
+    },
+    {
+      "fact": "mod.save-a.gset",
+      "is": 0,
+      "when": "any"
+    },
+    {
+      "fact": "mod.save-gap.most_gap_ms",
+      "less": 500
+    }
+  ]
+}

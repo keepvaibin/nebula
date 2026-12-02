@@ -1,5 +1,6 @@
 #include "Game/System/LumaSave.hpp"
 #include "Game/System/LumaGrowTable.hpp"
+#include "Game/System/NebulaHost.hpp"
 
 #include "Game/System/GameDataFunction.hpp"
 #include "Game/System/GameDataHolder.hpp"
@@ -273,7 +274,7 @@ namespace luma {
             struct GlobalStore {
                 GlobalStore() :
                     mNext(nullptr), mMod(nullptr), mValues(nullptr, LUMA_SAVE_GLOBAL_MOST, LUMA_SAVE_GLOBAL_MOST),
-                    mBuffer(nullptr), mCapacity(0), mLength(0), mLoaded(0), mWriting(false), mDirty(false),
+                    mBuffer(nullptr), mCapacity(0), mLength(0), mLoaded(0), mWaited(false), mWriting(false), mDirty(false),
                     mSettingAside(false), mBackoff(0), mWaitUntil(0) {
                     mId[0] = '\0';
                     mName[0] = '\0';
@@ -292,6 +293,7 @@ namespace luma {
                 u32 mCapacity;
                 u32 mLength;            // the read's file length (the host's)
                 s32 mLoaded;            // 0 reading, 1 the values are here, < 0 the status every call answers
+                bool mWaited;           // a call waited its cWaitNs for the read or the broken file's copy (M-078)
                 bool mWriting;
                 bool mDirty;            // changed since the last write began
                 bool mSettingAside;     // the running write is the broken file's copy (setAside)
@@ -338,15 +340,40 @@ namespace luma {
                 return true;
             }
 
-            // The host stores the status from its own thread (an acquire load each time round).
-            void waitFor(const GlobalStore* pStore) {
+            // The longest the game thread waits for the host's file thread (M-078): a drive that does not answer (asleep,
+            // a network share, a write the system holds) never stops a frame for longer. A local drive answers well
+            // inside it, so a mod's first call still finds its values.
+            const u64 cWaitNs = 50ull * 1000ull * 1000ull;
+
+            // True when the store's request is done, waited for at most cWaitNs. The host stores the status from its own
+            // thread (an acquire load each time round).
+            bool waitFor(const GlobalStore* pStore) {
+                if (pStore->mRequest.isDone()) {
+                    return true;
+                }
+                const NebulaHostServices* const pHost = nebula_host();
+                const u64 until = pHost->clock_ns(pHost->user) + cWaitNs;
                 while (!pStore->mRequest.isDone()) {
+                    if (pHost->clock_ns(pHost->user) >= until) {
+                        return false;
+                    }
 #if defined(__x86_64__) || defined(__i386__)
                     __builtin_ia32_pause();
 #elif defined(__aarch64__) || defined(__arm__)
                     __asm__ volatile("yield");
 #endif
                 }
+                return true;
+            }
+
+            // A call's wait: the first one waits up to cWaitNs, later ones only look (a drive that did not answer then
+            // stops no later frame). True when the request is done.
+            bool waitOnce(GlobalStore* pStore) {
+                if (pStore->mWaited) {
+                    return pStore->mRequest.isDone();
+                }
+                pStore->mWaited = true;
+                return waitFor(pStore);
             }
 
             // A file that does not parse: its bytes are written to luma/<id>.bin.broken first (said, naming it; an older
@@ -362,16 +389,18 @@ namespace luma {
                 luma::services::setSaveHook(saveFrame);
             }
 
-            // Game thread: the read begun at the mod's begin, finished (waited for when still running) and kept.
-            void finishRead(GlobalStore* pStore) {
+            // Game thread: the read begun at the mod's begin, finished and kept. False: still running (waitOnce).
+            bool finishRead(GlobalStore* pStore) {
                 for (;;) {
-                    waitFor(pStore);
+                    if (!waitOnce(pStore)) {
+                        return false;
+                    }
                     const SaveRequest::Result result = pStore->mRequest.getResult();
                     if (result == SaveRequest::Result_Done) {
                         const LumaSaveChunk::Result parsed = pStore->mValues.parse(pStore->mBuffer, pStore->mLength);
                         if (parsed == LumaSaveChunk::Result_NotFound) {
                             setAside(pStore);
-                            return;
+                            return true;  // read; the buffer is the copy's now
                         }
                         pStore->mLoaded = parsed == LumaSaveChunk::Result_Memory ? LUMA_E_MEMORY : 1;
                     } else if (result == SaveRequest::Result_NoFile) {
@@ -380,6 +409,7 @@ namespace luma {
                         // Longer than the buffer: read again at the length the host gave, up to the 1 MiB a file holds.
                         if (pStore->mLength > pStore->mCapacity && pStore->mLength <= LUMA_SAVE_GLOBAL_MOST) {
                             if (startRead(pStore, pStore->mLength)) {
+                                pStore->mWaited = false;  // a new read: its own wait
                                 continue;
                             }
                             pStore->mLoaded = LUMA_E_MEMORY;
@@ -398,6 +428,7 @@ namespace luma {
                 delete[] pStore->mBuffer;
                 pStore->mBuffer = nullptr;
                 pStore->mCapacity = 0;
+                return true;
             }
 
             void writeDone(GlobalStore* pStore);
@@ -408,13 +439,15 @@ namespace luma {
                 if (pStore == nullptr) {
                     return LUMA_E_MEMORY;  // no memory for it at the mod's begin
                 }
-                if (pStore->mLoaded == 0) {
-                    finishRead(pStore);
+                if (pStore->mLoaded == 0 && !finishRead(pStore)) {
+                    return LUMA_E_BUSY;  // the file is still being read (an answer: the header)
                 }
                 if (pStore->mSettingAside) {
                     // The broken file's copy is still being written: a value set now would be answered OK and then
-                    // dropped if the copy were refused, so the copy is waited for here, once.
-                    waitFor(pStore);
+                    // dropped if the copy were refused, so the copy is waited for here (as the read is).
+                    if (!waitOnce(pStore)) {
+                        return LUMA_E_BUSY;
+                    }
                     writeDone(pStore);
                 }
                 *ppStore = pStore;
@@ -652,7 +685,13 @@ namespace luma {
                     return;
                 }
                 if (pStore->mWriting) {
-                    waitFor(pStore);
+                    if (!waitFor(pStore)) {
+                        // The last change is written when this write is done (globalsWork), not waited for here
+                        // (M-078): the store stays until then, as an ended mod's does.
+                        pStore->mWaitUntil = sFrame;
+                        luma::services::setSaveHook(saveFrame);
+                        return;
+                    }
                     writeDone(pStore);
                 }
                 if (pStore->mDirty) {
@@ -869,8 +908,7 @@ namespace luma {
 
         // ---- save.game (item 8): the game's own file out (export_file, take) and in (offer) ----
         namespace {
-            const u32 cExportsOpen = 4;   // one mod's open export requests
-            const u32 cExportSlots = 32;  // all mods'
+            const u32 cExportsOpen = 4;   // one mod's open export requests (all mods': as many as memory holds, M-079)
             const u32 cUserFiles = 6;
             const u32 cCodeExported = 181;  // Save.Exported
 
@@ -885,7 +923,10 @@ namespace luma {
                 bool mTaken;
                 bool mCancelled;  // no event: freed at its delivery or drop (the kernel may still hold the node)
             };
-            ExportRequest sExports[cExportSlots] = {};
+            // Every mod's requests, a slot each, reused once freed. The kernel holds a posted request's node by its
+            // address, so a slot never moves as the table grows (luma::GrowTable). Game thread only.
+            GrowTable<ExportRequest> sExports;
+            u32 sExportCount = 0;  // slots made
             LumaHandle sLastExport = 0;
 
             void sayExported(const LumaMod* pMod, u32 file) {
@@ -984,7 +1025,8 @@ namespace luma {
                 if (handle == 0) {
                     return nullptr;
                 }
-                for (ExportRequest& rRequest : sExports) {
+                for (u32 i = 0; i < sExportCount; i++) {
+                    ExportRequest& rRequest = sExports.at(i);
                     if (rRequest.mHandle == handle && rRequest.mNode.mod == pMod && !rRequest.mCancelled) {
                         return &rRequest;
                     }
@@ -1012,7 +1054,8 @@ namespace luma {
                 }
                 u32 open = 0;
                 ExportRequest* pFree = nullptr;
-                for (ExportRequest& rRequest : sExports) {
+                for (u32 i = 0; i < sExportCount; i++) {
+                    ExportRequest& rRequest = sExports.at(i);
                     if (rRequest.mHandle == 0) {
                         if (pFree == nullptr) {
                             pFree = &rRequest;
@@ -1021,9 +1064,16 @@ namespace luma {
                         open++;
                     }
                 }
-                if (open >= cExportsOpen || pFree == nullptr) {
-                    reportLimit(pMod, pWhere, open >= cExportsOpen ? cExportsOpen : cExportSlots);
+                if (open >= cExportsOpen) {
+                    reportLimit(pMod, pWhere, cExportsOpen);
                     return LUMA_E_LIMIT;
+                }
+                if (pFree == nullptr) {
+                    pFree = sExports.reserve(sExportCount);
+                    if (pFree == nullptr) {
+                        return LUMA_E_MEMORY;  // an answer (the header)
+                    }
+                    sExportCount++;
                 }
                 if (++sLastExport == 0) {
                     ++sLastExport;
@@ -1512,7 +1562,8 @@ namespace luma {
             // After the mod's stop: nothing more for it (a queued request is dropped by the kernel, or freed at delivery).
             void gameGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
-                for (ExportRequest& rRequest : sExports) {
+                for (u32 i = 0; i < sExportCount; i++) {
+                    ExportRequest& rRequest = sExports.at(i);
                     if (rRequest.mHandle != 0 && rRequest.mNode.mod == pMod) {
                         rRequest.mCancelled = true;
                     }

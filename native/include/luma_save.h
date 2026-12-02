@@ -41,16 +41,17 @@ typedef struct LumaSaveService {
     /* 1.0. Game thread. The value of `key` for this mod in the file the game has loaded now: copies min(length, size)
        bytes into buf and returns the value's whole length (0 or more), also when it is over size, so a caller can ask
        again with room; buf may be null with size 0. LUMA_E_NOT_FOUND when not set and LUMA_E_ABSENT when no file is
-       loaded (title, file select): answers, not reported. A key outside the rule, a null buf with size above 0:
+       loaded (title, file select) or the file's mods' values are a later version's (kept whole, unread): answers, not
+       reported. A key outside the rule, a null buf with size above 0:
        LUMA_E_ARGUMENT, reported. size: 0 to 65536 used. */
     int64_t (*get)(const LumaMod* mod, const char* key, void* buf, uint64_t size);
     /* 1.0. Game thread. Sets the value, written by the game's next save of the file (never by this call). LUMA_OK;
-       LUMA_E_ABSENT when no file is loaded, not reported; past 64 KiB a value, 256 KiB the mod's entries or 1 MiB all
+       LUMA_E_ABSENT when no file is loaded or its values are a later version's (as get), not reported; past 64 KiB a value, 256 KiB the mod's entries or 1 MiB all
        mods' in the file: LUMA_E_LIMIT, reported; a key outside the rule, a null value with bytes above 0:
        LUMA_E_ARGUMENT, reported. bytes: 0 to 65536. */
     int32_t (*set)(const LumaMod* mod, const char* key, const void* value, uint64_t bytes);
-    /* 1.0. Game thread. Removes the value. LUMA_OK; LUMA_E_NOT_FOUND when not set and LUMA_E_ABSENT when no file is
-       loaded: answers, not reported; a key outside the rule: LUMA_E_ARGUMENT, reported. */
+    /* 1.0. Game thread. Removes the value. LUMA_OK; LUMA_E_NOT_FOUND when not set and LUMA_E_ABSENT as get: answers,
+       not reported; a key outside the rule: LUMA_E_ARGUMENT, reported. */
     int32_t (*remove)(const LumaMod* mod, const char* key);
     /* 1.0. Game thread. The loaded file: 1 to 6 into *number and its character into *character. LUMA_OK;
        LUMA_E_ABSENT when none, not reported; a null out: LUMA_E_ARGUMENT, reported. */
@@ -60,17 +61,20 @@ typedef struct LumaSaveService {
 typedef struct LumaSaveGlobalService {
     LumaServiceTable base;
     /* 1.0. Game thread. As save's get, for this mod's values across files (its global file's read starts as the mod
-       begins; a first call before it ends waits for it). LUMA_E_NOT_FOUND when not set, not reported; LUMA_E_ARGUMENT
+       begins; a first call before it ends waits for it, at most 50 ms: a drive that has not answered by then gives
+       LUMA_E_BUSY from every call until it has, an answer, not reported, and no later call waits). LUMA_E_NOT_FOUND when not set, not reported; LUMA_E_ARGUMENT
        as save's get. The file could not be read: LUMA_E_IO from every call, and nothing is written over it; no memory
        for the values: LUMA_E_MEMORY, the same. A file that does not parse: one Error Save.GlobalBroken, the values
-       start empty. size: 0 to 65536 used. */
+       start empty. A file past LUMA_SAVE_GLOBAL_MOST or of a later version's form: LUMA_E_ABSENT from every call (one
+       Error Save.GlobalBroken for the larger one), and nothing is written over it. size: 0 to 65536 used. */
     int64_t (*get)(const LumaMod* mod, const char* key, void* buf, uint64_t size);
     /* 1.0. Game thread. Sets the value; the mod's global file is written whole on the file thread at the end of the
        frame. LUMA_OK; past 64 KiB a value or 1 MiB the mod's file: LUMA_E_LIMIT, reported; LUMA_E_ARGUMENT as save's
-       set; LUMA_E_IO, LUMA_E_MEMORY as get. bytes: 0 to 65536. */
+       set; LUMA_E_BUSY, LUMA_E_IO, LUMA_E_MEMORY as get. bytes: 0 to 65536. A change still unwritten at the mod's stop
+       is written then, or once the write still running is done; the game does not wait for the drive. */
     int32_t (*set)(const LumaMod* mod, const char* key, const void* value, uint64_t bytes);
     /* 1.0. Game thread. Removes the value, written as set writes. LUMA_OK; LUMA_E_NOT_FOUND when not set, not
-       reported; a key outside the rule: LUMA_E_ARGUMENT, reported; LUMA_E_IO, LUMA_E_MEMORY as get. */
+       reported; a key outside the rule: LUMA_E_ARGUMENT, reported; LUMA_E_BUSY, LUMA_E_IO, LUMA_E_MEMORY as get. */
     int32_t (*remove)(const LumaMod* mod, const char* key);
 } LumaSaveGlobalService;
 
@@ -90,7 +94,8 @@ typedef struct LumaSaveGameService {
        last played, then its config). LUMA_PENDING with the request in *out; an EXPORT event follows at the next
        frame's start (in the boot, the first one after the game has read its user files), closed after its event; a
        Note Save.Exported in the mod log. file: 1 to 6, else LUMA_E_ARGUMENT; a null fn or out: LUMA_E_ARGUMENT; a 5th
-       open request: LUMA_E_LIMIT; all reported. */
+       open request of the mod's: LUMA_E_LIMIT; all reported (the mods together hold as many as memory does; no memory
+       for one more: LUMA_E_MEMORY). */
     int32_t (*export_file)(const LumaMod* mod, uint32_t file, LumaEventFn fn, void* user, LumaHandle* out);
     /* 1.0. Game thread, inside the EXPORT event's call for that handle, once. Copies min(value, size) bytes into buf
        and returns value (the file's whole length). Outside the call, another handle or a second time: LUMA_E_HANDLE,

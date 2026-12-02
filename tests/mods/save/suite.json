@@ -11,9 +11,11 @@
     "2268b-limits-next",
     "2269a-global",
     "2269b-global-next",
+    "2269c-global-stop-slow",
     "2270a-export",
     "2270b-export-declined",
     "2270c-export-undeclared",
+    "2270d-export-crowd",
     "2271-offer",
     "2272-export-at-boot"
   ]
