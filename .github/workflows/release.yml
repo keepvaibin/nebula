@@ -434,9 +434,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-setup
-          path: |
-            ${{ runner.temp }}/dist/*Setup.exe
-            ${{ runner.temp }}/dist/*Setup.exe.manifest
+          path: ${{ runner.temp }}/dist/*Setup.exe
+          if-no-files-found: error
+      - name: Keep its manifest (dry run)
+        if: needs.release.outputs.publish != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-setup-manifest
+          path: ${{ runner.temp }}/dist/*Setup.exe.manifest
           if-no-files-found: error
       - name: Add it to the release
         if: needs.release.outputs.publish == 'true'
@@ -444,7 +449,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe "$RUNNER_TEMP"/dist/*Setup.exe.manifest --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Add its manifest to the release
+        if: needs.release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe.manifest --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
     name: Linux package

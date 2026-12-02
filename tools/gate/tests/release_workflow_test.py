@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix="release-manifest-") as folder:
           "the Windows job writes Nebula-Setup.exe.manifest: %d %r %s" % (done.returncode, text, done.stderr[-300:]))
 windows = job_text("windows-setup")
 check(re.search(r"gh release upload [^\n]*dist/\*Setup\.exe\.manifest", windows) is not None, "the Windows job uploads the Setup's manifest")
-check("dist/*Setup.exe.manifest" in windows.split("Keep it (dry run)")[-1].split("- name:")[0],
+check("dist/*Setup.exe.manifest" in windows.split("Keep its manifest (dry run)")[-1].split("- name:")[0],
       "a dry run keeps the Setup's manifest")
 for job, pattern in (("linux", "*.tar.gz"), ("macos", "macOS.zip")):
     check("tools/release_manifest.py" in job_text(job), "the %s job writes its package's manifest" % job)
