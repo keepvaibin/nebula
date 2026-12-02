@@ -233,7 +233,7 @@ private:
         std::uint32_t rows_base = 0u;
         gpu::Address rows_address = 0u, instances = 0u, ring_vertices = 0u, ring_indices = 0u;
         bool between = false, same_list_ring = false;
-        bool compose_gpu = false;  // the list's compose blocks (ListData::gpu_block) take their rows from the pass this walk
+        bool compose_gpu = false;  // the compose pass makes the blocks' rows this walk (ListData::gpu_block: the blocks it makes)
         float mip_lines = 0.0f;  // log2 of the frame's lines over the authored lines, taken once per walk (every draw's table reads it)
     };
     struct WalkView {
@@ -322,6 +322,7 @@ private:
     void walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::Table& samplers, std::uint32_t& map_bias);
     std::vector<SamplerKey> walk_keys_;
 #endif
+    [[nodiscard]] bool ao_places(std::uint32_t block);
     [[nodiscard]] bool item_culled(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                    const core::GpuMesh* mesh) noexcept;
     [[nodiscard]] gpu::Address ring_item_before(std::uint32_t index, gpu::Address own) const noexcept;
@@ -392,9 +393,8 @@ private:
     std::vector<float> walk_camera_stretch_;  // per camera at t, core::view_stretch: an item bound's radius in its view
     std::vector<std::uint32_t> walk_block_rows_, walk_block_world_, walk_previous_;
     std::vector<std::uint32_t> walk_light_rows_;  // per light set: its header row in this walk's rows
-    std::vector<float> walk_rows_, walk_joints_, walk_lerped_;
-    std::vector<float> walk_skin_;            // a weighted block's joint products (core::ComposeInput::skin)
-    std::vector<std::uint8_t> walk_skin_made_;
+    std::vector<float> walk_rows_, walk_lerped_;
+    std::vector<float> walk_ao_rows_;  // ao_places': a block's places for the reflection's occlusion
     std::vector<core::ViewProjection> walk_view_projections_, walk_view_previous_;
     std::vector<std::array<float, 16>> walk_view_planes_;  // item_culled's four side planes a view: normal, length
     std::vector<WalkView> walk_views_;
@@ -404,7 +404,6 @@ private:
     std::vector<std::byte> walk_ring_stage_;        // the ring's vertices with positions moved at t, before they are copied out
     std::uint64_t walk_view_stamp_ = 0u;
     gpu::Address walk_rows_ring_ = 0u, walk_vertex_ring_ = 0u, walk_ring_previous_ = 0u;
-    const float (*walk_rows_cpu_)[4] = nullptr;
     std::byte* walk_rows_upload_ = nullptr;  // the same rows in the frame's upload memory
     std::unordered_map<std::uint32_t, std::uint64_t> generated_written_;
     std::uint64_t generated_notes_ = 0u;  // note_generated_written's calls: a target read after one reads the copy
@@ -413,7 +412,7 @@ private:
     bool target_open_ = false;
     std::uint64_t stat_items_culled_ = 0u, stat_draws_no_pipeline_ = 0u;
     // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
-    std::uint64_t stat_compose_jobs_ = 0u, stat_compose_cpu_walks_ = 0u;
+    std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
     std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks

@@ -488,8 +488,4 @@ private:
     float camera_move_ = 0.0f;
 };
 
-// A block's joints at t through its motions, `out` three rows each. An eye-space block's are eye matrices under `camera_t`.
-void joints_at(const ListData& now, const NebulaFrameBlock& block, std::uint32_t block_index, float t, const Affine34* camera_t,
-               float (*out)[4]) noexcept;
-
 }  // namespace galaxy::render::core

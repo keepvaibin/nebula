@@ -140,7 +140,6 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/frame_schedule.cpp
     ${rt}/render/gpu_pass_times.cpp
     ${rt}/render/affine.cpp
-    ${rt}/render/core/compose.cpp
     ${rt}/render/core/compose_plan.cpp
     ${rt}/render/core/draw_walker.cpp
     ${rt}/render/core/pairing.cpp

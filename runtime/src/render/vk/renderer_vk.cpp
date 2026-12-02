@@ -219,8 +219,10 @@ bool RendererVk::initialize(int window_width, int window_height, const FrameMap&
             shutdown();
             return false;
         }
-        if (!compose_.initialize()) {
-            std::cerr << "[compose] unavailable: the CPU makes every block's rows\n";
+        if (!compose_.initialize() || !matrix_ring_.writable()) {
+            std::cerr << "[Renderer] the compose pass cannot run on this device: it makes every model's matrices\n";
+            shutdown();
+            return false;
         }
         gpu::Encoder::Layout encoding{};
         encoding.layout = draw_layout_.layout;

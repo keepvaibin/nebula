@@ -500,7 +500,6 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/present_slots.cpp
     runtime/src/render/gpu_pass_times.cpp
     runtime/src/render/affine.cpp
-    runtime/src/render/core/compose.cpp
     runtime/src/render/core/compose_plan.cpp
     runtime/src/render/core/draw_walker.cpp
     runtime/src/render/core/pairing.cpp
@@ -639,6 +638,7 @@ set_tests_properties(galaxy_window_owner_tests PROPERTIES TIMEOUT 20)
 galaxy_test(galaxy_frame_telemetry_tests SOURCES ${rt}/frame_telemetry_tests.cpp ${rt}/frame_telemetry.cpp)
 # Renderer core code that reads the GPU types (galaxy/render/gpu_types.h: Direct3D 12's here, with no backend chosen).
 galaxy_test(galaxy_core_pairing_tests SOURCES ${render_src}/core/pairing_tests.cpp ${render_src}/core/pairing.cpp
+    ${render_src}/core/compose_reference.cpp
     ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
 target_include_directories(galaxy_core_pairing_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src" "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
@@ -655,6 +655,9 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
+target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
+target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 # The pictures the mod check reads with the same answers (crates/nebula-import cook/pack_texture.rs).
 target_compile_definitions(galaxy_texture_pack_tests PRIVATE
     NEBULA_PACK_PICTURES="${CMAKE_CURRENT_SOURCE_DIR}/crates/nebula-import/data/pack-pictures")
@@ -742,7 +745,6 @@ runtime/src/render/host_window_win32.cpp
             runtime/src/render/frame_schedule.cpp
             runtime/src/render/gpu_pass_times.cpp
         runtime/src/render/affine.cpp
-        runtime/src/render/core/compose.cpp
         runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
         runtime/src/render/core/pairing.cpp
@@ -891,7 +893,6 @@ if(NEBULA_D3D11)
         runtime/src/render/present_slots.cpp
         runtime/src/render/gpu_pass_times.cpp
         runtime/src/render/affine.cpp
-        runtime/src/render/core/compose.cpp
         runtime/src/render/core/compose_plan.cpp
         runtime/src/render/core/draw_walker.cpp
         runtime/src/render/core/pairing.cpp

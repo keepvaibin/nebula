@@ -17,14 +17,12 @@
 
 namespace galaxy::render::core {
 
-// The blocks the pass makes (now.gpu_block): NEBULA_BLOCK_GPU_ROWS, in calc mode 0, 1 or 2, under a camera or in the
-// eye's space, and no block whose rows the CPU reads (one whose normal rows another block
-// copies, one with an item the reflection's occlusion reads), nor one that takes another's normal rows. `models`: each
-// block's tables, or null. Returns how many.
+// The blocks the pass makes (now.gpu_block): every block of joints in calc mode 0, 1 or 2, under a camera or in the eye's
+// space, whose model (if any) has its joints. `models`: each block's tables, or null. Returns how many.
 std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*>& models);
 
 // now.gpu_block's inputs into now.compose_inputs, now.compose_jobs and now.compose_inverses. `rows` and `world`: each
-// block's rows and world rows from the walk's first. `moving`: a joint's motion stands for it (joints_at's rule), and a
+// block's rows and world rows from the walk's first. `moving`: a joint's motion stands for it (the reference's joints_at), and a
 // calc-mode-2 block's base is mixed with its pair's in `before`.
 void pack_compose(ListData& now, const ListData* before, bool moving, const std::vector<const ModelTables*>& models,
                   const std::vector<std::uint32_t>& rows, const std::vector<std::uint32_t>& world);
@@ -32,7 +30,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
 // R5.7's cull bound (FRAME-MODEL 2.13): a world sphere (x, y, z, radius) that holds the box (lo, hi) under a joint at
 // every t from 0 to 1 of its motion (affine_motion_at: the translation on a line, the turn on the sphere, the stretch on
 // a line, or every value on a line), or under the joint alone when it has none. Through a view V it holds the sphere the
-// walk tested on the CPU's rows at t (V times the joint, a billboard's turn included: compose.cpp keeps its columns'
+// pass's rows hold at t (V times the joint, a billboard's turn included: the pass keeps its columns'
 // lengths): centre V * centre, radius radius * view_stretch(V). A still joint's centre is the box's own; a billboard's,
 // and a moving joint's, the joint's place. The radius is negative where a value is not finite.
 [[nodiscard]] std::array<float, 4> joint_bound(const AffineMotion* motion, const float (*joint)[4], bool billboard,
@@ -42,8 +40,8 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
 [[nodiscard]] float view_stretch(const Affine34& view) noexcept;
 
 // The rows a walk writes at its Constants::cameras_at: each camera at t, three rows, then where a world job reads them
-// (now.compose_inverses) each one's inverse, the identity for one of no inverse (the walk's compose_world_rows then
-// takes the joint as it is).
+// (now.compose_inverses) each one's inverse, the identity for one of no inverse (the pass's world job then takes the
+// joint as it is).
 [[nodiscard]] std::size_t compose_camera_rows(const ListData& now) noexcept;
 void write_compose_cameras(const ListData& now, const std::vector<Affine34>& cameras, float (*out)[4]) noexcept;
 

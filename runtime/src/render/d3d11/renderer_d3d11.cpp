@@ -132,8 +132,9 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             std::cerr << "[game-bloom] off on this device; the game's own chain draws it\n";
         }
         if (FAILED(d3d->CreateComputeShader(g_compose_cs, sizeof(g_compose_cs), nullptr, &compose_cs_))) {
-            compose_cs_.Reset();
-            std::cerr << "[compose] off on this device: the CPU makes every block's rows\n";
+            std::cerr << "[Renderer] the compose pass cannot run on this device: it makes every model's matrices\n";
+            shutdown();
+            return false;
         }
         if (const RenderConfig cfg = get_render_config(); cfg.post_process) {
             if (!post_.initialize(d3d, context(), post_process_settings_from(cfg))) {

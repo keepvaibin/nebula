@@ -28,6 +28,8 @@ inline constexpr std::uint32_t kJobBillboardY = 4u;  // the joint turns about it
 inline constexpr std::uint32_t kJobBaseMoving = 8u;  // base_row's three rows follow the base of the step before
 inline constexpr std::uint32_t kJobAtCamera = 16u;   // base_row's column 3 is a centre: the place less it, turned by the
                                                      // camera alone (NEBULA_BLOCK_AT_CAMERA)
+inline constexpr std::uint32_t kJobPlaceOnly = 32u;  // writes its place rows alone: another job writes its normal rows
+inline constexpr std::uint32_t kJobNormalOnly = 64u; // writes its normal rows alone (a block's normals from another's)
 // The ring's writes after a composing walk start past this boundary (draw_walker.cpp): no page holds both the pass's
 // rows and a later write.
 inline constexpr std::size_t kPageBytes = 4096u;

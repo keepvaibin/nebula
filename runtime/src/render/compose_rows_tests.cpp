@@ -8,6 +8,7 @@
 // steps, and a walk at a step of a list packed for its motions. At a step the place rows are the CPU's to the bit but
 // for a billboard's roots; the normal rows divide on the device, so they are held to 1e-6 of their matrix's largest
 // value, and the rows between steps (the device's sines) to 1e-5. A planted wrong camera row must be caught.
+// Blocks that take another block's normal rows (the player's second view) have them from that block's jobs (R5.8).
 // R5.7's cull bound (compose_plan.h joint_bound) on the CPU: through any view it holds, at every t, the sphere the walk
 // tested on the CPU's rows; a bound of half the radius is caught.
 #include "galaxy/render/compose_rows_d3d12.h"
@@ -18,6 +19,7 @@
 #include "galaxy/render/gpu_types.h"
 #include "render/core/compose.h"
 #include "render/core/compose_plan.h"
+#include "render/core/compose_reference.h"
 #include "barriers_d3d12.h"
 
 #include <dxgi1_4.h>
@@ -39,6 +41,7 @@ using galaxy::render::EyeMotion;
 using Microsoft::WRL::ComPtr;
 namespace compose = galaxy::render::compose;
 namespace core = galaxy::render::core;
+namespace ref = galaxy::render::core::reference;
 
 int failures = 0;
 
@@ -203,7 +206,7 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
         const std::uint32_t joint_count = model != nullptr ? model->tables.joint_count : 1u;
         NebulaFrameBlock& block = s.blocks[b];
         block = NebulaFrameBlock{};
-        block.flags = NEBULA_BLOCK_GPU_ROWS;
+        block.flags = 0u;
         block.camera = eye_space ? NEBULA_NONE32 : b % 3u;
         block.calc_mode = calc1 ? 1u : kind == kBaseRigid || kind == kBaseWeighted ? 2u : 0u;
         if (kind == kSky) {
@@ -224,6 +227,10 @@ void make_scene(Scene& s, std::mt19937& random, const Model& rigid, const Model&
         }
         block.joint_count = joint_count;
         block.normals_from = NEBULA_NONE32;
+        if (b >= kKinds && b % 13u == 4u) {
+            // Its normal rows from the block of its kind a round before (Model.cpp normals_from): the same model's matrices.
+            block.normals_from = b - kKinds;
+        }
         if (b % 7u == 3u || b % 11u == 5u) {
             block.normal_scale[0] = 0.5f;
             block.normal_scale[1] = 2.0f;
@@ -354,6 +361,7 @@ struct Result {
     float place[kKinds]{};   // each kind's place rows' worst difference
     float normal[kKinds]{};  // its normal rows'
     std::uint32_t jobs = 0u;
+    std::uint32_t shared_normals = 0u;  // blocks whose normal rows are another's
     bool ran = false;
 
     [[nodiscard]] float worst_place(bool billboards) const {
@@ -448,12 +456,13 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         SwitchToThread();
     }
 
-    // The CPU's rows, as the walk makes them (draw_walker.cpp prepare_walk).
+    // The CPU's rows, as the walk made them until R5.8 (compose_reference.h).
     std::vector<float> joints_t;
+    std::vector<std::vector<float>> eye_rows(list.block_count);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const NebulaFrameBlock& block = s.blocks[b];
         const Kind kind = s.kinds[b];
-        core::ComposeInput in;
+        ref::ComposeInput in;
         in.joints = block.joints;
         in.scale_flags = block.scale_flags;
         in.model = s.models[b];
@@ -481,12 +490,12 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
         if (moving && now.motion_first[b] != NEBULA_NONE32) {
             joints_t.resize(std::size_t{block.joint_count} * 12u);
             auto* at = reinterpret_cast<float (*)[4]>(joints_t.data());
-            core::joints_at(now, block, b, t, camera != NEBULA_NONE32 ? &cameras[camera] : nullptr, at);
+            ref::joints_at(now, block, b, t, camera != NEBULA_NONE32 ? &cameras[camera] : nullptr, at);
             in.joints = at;
         }
-        const std::uint32_t matrices = core::draw_matrices_of(in);
+        const std::uint32_t matrices = ref::draw_matrices_of(in);
         std::vector<float> cpu(std::size_t{matrices} * core::kRowsPerMatrix * 4u);
-        core::ComposeInput eye_in = in;
+        ref::ComposeInput eye_in = in;
         if (kind == kSky) {
             sky_joints.assign(&in.joints[0][0], &in.joints[0][0] + std::size_t{block.joint_count} * 12u);
             for (std::uint32_t j = 0; j < block.joint_count; ++j) {
@@ -497,7 +506,7 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
             eye_in.joints = reinterpret_cast<const float (*)[4]>(sky_joints.data());
             eye_in.view = reinterpret_cast<const float (*)[4]>(turn.data());
         }
-        core::compose_rows(eye_in, reinterpret_cast<float (*)[4]>(cpu.data()));
+        ref::compose_rows(eye_in, reinterpret_cast<float (*)[4]>(cpu.data()));
         const auto compare = [&](std::uint32_t at, const std::vector<float>& want) {
             for (std::uint32_t m = 0; m < matrices; ++m) {
                 const float* gpu = ring_rows[rows_at + at + m * core::kRowsPerMatrix];
@@ -507,15 +516,25 @@ Result run(Device& d, galaxy::render::ComposeRowsD3D12& pass, Scene& s, bool pac
                     std::max(result.normal[kind], worst(gpu + 12u, expected + 12u, 12u) / condition(expected));
             }
         };
+        if (block.normals_from != NEBULA_NONE32) {
+            // The source block's normal rows over its own, as the walk copied them.
+            const std::vector<float>& from = eye_rows[block.normals_from];
+            for (std::uint32_t m = 0; m < matrices && (m + 1u) * core::kRowsPerMatrix * 4u <= from.size(); ++m) {
+                std::memcpy(cpu.data() + (m * core::kRowsPerMatrix + 3u) * 4u, from.data() + (m * core::kRowsPerMatrix + 3u) * 4u,
+                            12u * sizeof(float));
+            }
+            ++result.shared_normals;
+        }
         compare(rows[b], cpu);
+        eye_rows[b] = cpu;
         if (now.block_world_wanted[b] != 0u) {
-            core::ComposeInput world_in = in;
+            ref::ComposeInput world_in = in;
             Affine34 eye_to_world{};
             if (block.calc_mode == 1u && camera != NEBULA_NONE32 && galaxy::render::affine_inverse(cameras[camera], eye_to_world)) {
                 world_in.world_view = reinterpret_cast<const float (*)[4]>(eye_to_world.data());
             }
             std::vector<float> world_rows(cpu.size());
-            core::compose_world_rows(world_in, reinterpret_cast<float (*)[4]>(world_rows.data()));
+            ref::compose_world_rows(world_in, reinterpret_cast<float (*)[4]>(world_rows.data()));
             compare(world[b], world_rows);
         }
     }
@@ -555,6 +574,7 @@ void check(Device& d, galaxy::render::ComposeRowsD3D12& pass, const char* barrie
     expect(step.ran && step.worst_place(false) == 0.0f, "at a step the pass's place rows are the CPU's to the bit");
     expect(step.ran && step.worst_place(true) <= 1e-6f, "at a step a billboard's place rows are the CPU's (device roots)");
     expect(step.ran && step.worst_normal() <= 1e-6f, "at a step the pass's normal rows are the CPU's (device division)");
+    expect(step.shared_normals != 0u, "blocks take another block's normal rows");
     const Result after = run(d, pass, scene, true, false, 1.0f, kPlantNone);
     report("step, packed moving", after);
     expect(after.ran && after.worst_place(false) == 0.0f && after.worst_place(true) <= 1e-6f && after.worst_normal() <= 1e-6f,
@@ -616,14 +636,14 @@ void check_bound() {
             }
             std::memcpy(joints.data() + joint * 12u, at.data(), sizeof(float) * 12u);
             const std::uint32_t flags = 0u;
-            core::ComposeInput in;
+            ref::ComposeInput in;
             in.joints = reinterpret_cast<const float (*)[4]>(joints.data());
             in.scale_flags = &flags;
             in.model = &board.tables;
             in.joint_count = 4u;
             in.view = reinterpret_cast<const float (*)[4]>(view.data());
             float rows[4u * core::kRowsPerMatrix][4];
-            core::compose_rows(in, rows);
+            ref::compose_rows(in, rows);
             // item_culled's sphere from the CPU's rows.
             const float (*place)[4] = rows + joint * core::kRowsPerMatrix;
             float centre[3], radius = 0.0f;

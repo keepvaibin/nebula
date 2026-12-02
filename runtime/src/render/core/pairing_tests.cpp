@@ -1,10 +1,12 @@
 // Camera-space model blocks must stay fixed in the world under camera rotation.
+#include "render/core/compose_reference.h"
 #include "render/core/frame_core.h"
 #include <cstdio>
 #include <cmath>
 #include <cstring>
 using namespace galaxy::render;
 using namespace galaxy::render::core;
+using namespace galaxy::render::core::reference;
 Affine34 view(float yaw) { float c=std::cos(yaw),s=std::sin(yaw); return {c,0,s,0,0,1,0,0,-s,0,c,0}; }
 int main() {
  auto a=view(0), b=view(.1f); Affine34 world={1,0,0,500,0,1,0,200,0,0,1,-10000};

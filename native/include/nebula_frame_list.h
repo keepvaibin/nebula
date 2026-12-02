@@ -64,7 +64,6 @@ enum {
     NEBULA_BLOCK_WORLD_ROWS = 1u << 0, /* a material reads world position or normal: keep its world rows for the vertex stage */
     NEBULA_BLOCK_EYE_SPACE = 1u << 1,  /* its matrices are already in eye space: the view's matrix is not applied */
     NEBULA_BLOCK_NO_MOTION = 1u << 2,  /* drawn at its real position on every frame */
-    NEBULA_BLOCK_GPU_ROWS = 1u << 3,   /* its rows are the compose pass's (FRAME-MODEL 2.13; the switch's step 5, R5) */
     NEBULA_BLOCK_AT_CAMERA = 1u << 4,  /* calc mode 0, centred on each picture's camera (a sky): base's column 3 is the
                                           place the game centred it on, which its joints' places less turn with the
                                           picture's camera alone; its world rows stay the game's */

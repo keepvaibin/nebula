@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The compose pass (compose_rows_shape.h, FRAME-MODEL 2.13): the rows the vertex stage reads for a picture, made on the
-// graphics card from the list's joints and the picture's cameras, as runtime/src/render/core/compose.cpp makes them on
-// the CPU. One thread a draw matrix (a job): its joint at the picture's time (pairing's joints_at: a world joint's
+// graphics card from the list's joints and the picture's cameras, as the tests' CPU reference makes them
+// (core/compose_reference.cpp). One thread a draw matrix (a job): its joint at the picture's time (joints_at: a world joint's
 // motion between the two steps, affine_motion_at; an eye joint's, eye_at), or an envelope's sum of its joints over their
 // inverse binds (weighted_sum); the camera times it; the normal rows (the place's own when no joint has scale, else its
 // inverse transpose); a billboard joint turned to the camera; the bump model's normal scale. Six rows a job, written
-// where the CPU's would be, so everything that reads rows reads them unchanged. The sums keep compose.cpp's order and
+// where the CPU's were, so everything that reads rows reads them unchanged. The sums keep the reference's order and
 // nothing fuses (precise), so a step's rows are compose_rows' to the bit but for the device's divisions and roots;
 // between steps the slerp's sines are the device's.
 
@@ -144,7 +144,7 @@ Rows34 times(Rows34 a, Rows34 b) {
     return m;
 }
 
-// A joint record's joint at the picture's time (compose_rows_shape.h Record; pairing.cpp joints_at, eye_at).
+// A joint record's joint at the picture's time (compose_rows_shape.h Record; compose_reference.cpp joints_at, eye_at).
 Rows34 joint_at(uint at) {
     const uint4 head = asuint(input_row(at));
     Rows34 m;
@@ -305,9 +305,14 @@ void ComposeCS(uint3 id : SV_DispatchThreadID) {
             normal.r[i].xyz = scaled;
         }
     }
+    // A block that takes another's normal rows: its own job writes the place, its source's the normal (flags 32 and 64).
     const uint out_row = g_rows_at + job.x;
     [unroll] for (uint r = 0u; r < 3u; ++r) {
-        u_ring[out_row + r] = place.r[r];
-        u_ring[out_row + 3u + r] = normal.r[r];
+        if ((flags & 64u) == 0u) {
+            u_ring[out_row + r] = place.r[r];
+        }
+        if ((flags & 32u) == 0u) {
+            u_ring[out_row + 3u + r] = normal.r[r];
+        }
     }
 }

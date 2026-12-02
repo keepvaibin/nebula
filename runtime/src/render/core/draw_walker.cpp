@@ -252,14 +252,6 @@ void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving
     now.compose_moving = moving;
     now.compose_jobs = 0u;
     release_compose_inputs(now);
-    bool any = false;
-    for (std::uint32_t b = 0; b < list.block_count && !any; ++b) {
-        any = (list.blocks[b].flags & NEBULA_BLOCK_GPU_ROWS) != 0u;
-    }
-    if (!any) {
-        now.gpu_block.assign(list.block_count, 0u);
-        return;
-    }
     compose_models_.resize(list.block_count);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const std::uint32_t model = list.blocks[b].model;
@@ -307,7 +299,7 @@ void RenderCore::plan_compose(ListData& now, const ListData* before, bool moving
 }
 
 // The list's packed inputs in the matrix ring's kept region, placed once a packing and again in a new buffer of the ring;
-// false while the region has no room (it grows with the ring's next buffer), and the CPU makes the walk's rows.
+// false while the region has no room (it grows with the ring's next buffer), and the walk copies them.
 bool RenderCore::keep_compose_inputs(ListData& now) {
     UploadRing& ring = renderer_.matrix_ring();
     if (now.compose_kept && now.compose_kept_identity == ring.kept_identity()) {
@@ -405,76 +397,12 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     const UploadRing::Allocation rows_at = matrix_ring.allocate(std::size_t{total} * 16u + 16u, 16u);
     const auto base = static_cast<std::uint32_t>((rows_at.gpu - matrix_ring.gpu_base()) / 16u);
 
-    // The compose pass makes its blocks' rows where the renderer can run it here (a renderer whose passes are objects
-    // runs it only between them); else the CPU makes them, the old path's way.
+    // The compose pass makes every block's rows (compose_rows.hlsl; the CPU makes none, R5.8). A walk whose renderer cannot
+    // run it here (a pass open) draws none of them.
     const bool moving = between && now.motion_ready && before != nullptr;
     plan_compose(now, before, moving);
-    walk_.compose_gpu = now.compose_jobs != 0u && renderer_.compose_ready() && keep_compose_inputs(now);
-    stat_compose_cpu_walks_ += now.compose_jobs != 0u && !walk_.compose_gpu ? 1u : 0u;
-    for (std::uint32_t b = 0; b < list.block_count; ++b) {
-        const NebulaFrameBlock& block = list.blocks[b];
-        if (walk_.compose_gpu && now.gpu_block[b] != 0u) {
-            continue;  // the compose pass's (compose_rows.hlsl)
-        }
-        core::ComposeInput in;
-        in.joints = block.joints;
-        in.scale_flags = block.scale_flags;
-        in.model = block.model != 0u ? &registries_.model(block.model).tables : nullptr;
-        in.joint_count = block.joint_count;
-        if (in.model != nullptr && in.model->has_weighted) {
-            // Each joint's product made once for the block's eye and world rows (the envelopes' joints are the model's).
-            const std::size_t joints = in.model->joint_count;
-            if (walk_skin_made_.size() < joints) {
-                walk_skin_.resize(joints * 12u);
-                walk_skin_made_.resize(joints);
-            }
-            std::memset(walk_skin_made_.data(), 0, joints);
-            in.skin = reinterpret_cast<float (*)[4]>(walk_skin_.data());
-            in.skin_made = walk_skin_made_.data();
-        }
-        in.normal_scale = block.normal_scale;
-        const std::uint32_t camera = now.block_camera[b];
-        const bool eye_block = block.camera == NEBULA_NONE32;
-        if (!eye_block && block.calc_mode != 1u) {
-            in.view = reinterpret_cast<const float (*)[4]>(walk_cameras_[block.camera].data());
-        }
-        float base_at[3][4];
-        if (block.calc_mode == 2u) {
-            in.base = block.base;
-        }
-        if (between && now.motion_ready && before != nullptr) {
-            const std::uint32_t pair = now.block_before[b];
-            if (block.calc_mode == 2u && pair != NEBULA_NONE32) {
-                const float* a = &before->list->blocks[pair].base[0][0];
-                const float* c = &block.base[0][0];
-                for (unsigned i = 0; i < 12u; ++i) (&base_at[0][0])[i] = a[i] + (c[i] - a[i]) * time.t;
-                in.base = base_at;
-            }
-            if (now.motion_first[b] != NEBULA_NONE32) {
-                walk_joints_.resize(std::size_t{block.joint_count} * 12u);
-                auto* joints = reinterpret_cast<float (*)[4]>(walk_joints_.data());
-                core::joints_at(now, block, b, time.t, camera != NEBULA_NONE32 ? &walk_cameras_[camera] : nullptr, joints);
-                in.joints = joints;
-            }
-        }
-        core::compose_rows(in, rows + walk_block_rows_[b]);
-        if (block.normals_from != NEBULA_NONE32) {
-            const std::uint32_t matrices = core::draw_matrices_of(in);
-            for (std::uint32_t m = 0; m < matrices; ++m) {
-                std::memcpy(rows + walk_block_rows_[b] + m * kRowsPerMatrix + 3u,
-                            rows + walk_block_rows_[block.normals_from] + m * kRowsPerMatrix + 3u, 3u * 16u);
-            }
-        }
-        if (now.block_world_wanted[b] != 0u) {
-            core::ComposeInput world_in = in;
-            Affine34 eye_to_world{};
-            if (block.calc_mode == 1u && camera != NEBULA_NONE32 && affine_inverse(walk_cameras_[camera], eye_to_world)) {
-                // These joints already include the view. World-generated texture coordinates must remove that view.
-                world_in.world_view = reinterpret_cast<const float (*)[4]>(eye_to_world.data());
-            }
-            core::compose_world_rows(world_in, rows + walk_block_world_[b]);
-        }
-    }
+    walk_.compose_gpu = now.compose_jobs != 0u && renderer_.compose_ready();
+    stat_compose_missed_walks_ += now.compose_jobs != 0u && !walk_.compose_gpu ? 1u : 0u;
 
     // Each set's header row holds its light count as a float; its lights follow, four rows each.
     std::memset(rows + lights_first, 0, core::kLightSetHeaderRows * sizeof(float[4]));
@@ -505,7 +433,16 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         }
     }
 
-    std::memcpy(rows_at.cpu, rows, std::size_t{instances_first} * 16u);
+    // The light sets from the CPU. The blocks' rows are the compose pass's; a block it does not make (no joints, a calc mode
+    // past 2, a model of other joints), and every block of a walk that cannot run it, has rows of zeros: none of it draws.
+    std::memcpy(rows_at.cpu + std::size_t{lights_first} * 16u, rows + lights_first,
+                std::size_t{instances_first - lights_first} * 16u);
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        if (!walk_.compose_gpu || now.gpu_block[b] == 0u) {
+            const std::uint32_t end = b + 1u < list.block_count ? walk_block_rows_[b + 1u] : lights_first;
+            std::memset(rows_at.cpu + std::size_t{walk_block_rows_[b]} * 16u, 0, std::size_t{end - walk_block_rows_[b]} * 16u);
+        }
+    }
     walk_rows_upload_ = rows_at.cpu;
     if (list.instance_row_count != 0u) {
         std::memcpy(rows_at.cpu + std::size_t{instances_first} * 16u, list.instance_rows, std::size_t{list.instance_row_count} * 16u);
@@ -564,9 +501,19 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         // the instance table.
         const UploadRing::Allocation cameras = matrix_ring.allocate(core::compose_camera_rows(now) * 16u, 16u);
         core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu));
+        // The list's inputs where they are kept, or this walk's copy of them while the kept region has no room.
+        std::uint32_t inputs_at = 0u;
+        if (keep_compose_inputs(now)) {
+            inputs_at = now.compose_kept_row;
+        } else {
+            const std::size_t bytes = now.compose_inputs.size() * sizeof(float);
+            const UploadRing::Allocation inputs = matrix_ring.allocate(bytes, 16u);
+            std::memcpy(inputs.cpu, now.compose_inputs.data(), bytes);
+            inputs_at = static_cast<std::uint32_t>((inputs.gpu - matrix_ring.gpu_base()) / 16u);
+        }
         compose::Constants constants;
         constants.job_count = now.compose_jobs;
-        constants.inputs_at = now.compose_kept_row;
+        constants.inputs_at = inputs_at;
         constants.cameras_at = static_cast<std::uint32_t>((cameras.gpu - matrix_ring.gpu_base()) / 16u);
         constants.rows_at = base;
         constants.moving = moving ? 1u : 0u;
@@ -696,7 +643,6 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_material_at_.assign(list.constants_count, NEBULA_NONE32);
     walk_lerped_.clear();
     ++walk_view_stamp_;
-    walk_rows_cpu_ = rows;
 }
 
 const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const NebulaFramePass& pass) {
@@ -1181,6 +1127,40 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
 }
 #endif
 
+// The places the reflection's occlusion reads of block `b` (ao_objects_), in walk_ao_rows_ as rows of six a draw matrix
+// like the walk's: the camera at t times the joint at t for each rigid draw matrix of a calc-mode-0 block under a camera;
+// false for any other block, whose items give no object (the compose pass makes the rows the draws read, R5.8).
+bool RenderCore::ao_places(std::uint32_t b) {
+    const core::ListData& now = *walk_.now;
+    const NebulaFrameBlock& block = now.list->blocks[b];
+    if (block.calc_mode != 0u || block.camera == NEBULA_NONE32 || (block.flags & NEBULA_BLOCK_AT_CAMERA) != 0u) {
+        return false;
+    }
+    const core::ModelTables* model = block.model != 0u ? &registries_.model(block.model).tables : nullptr;
+    if (model != nullptr && (model->has_weighted || model->has_billboard)) {
+        return false;
+    }
+    const std::uint32_t matrices = model != nullptr ? model->draw_matrix_count : block.joint_count;
+    walk_ao_rows_.assign(std::size_t{matrices} * kRowsPerMatrix * 4u, 0.0f);
+    const bool moving = walk_.between && now.motion_ready && walk_.before != nullptr && now.motion_first[b] != NEBULA_NONE32;
+    const Affine34& view = walk_cameras_[block.camera];
+    for (std::uint32_t d = 0; d < matrices; ++d) {
+        const std::uint32_t joint = model != nullptr ? model->draw_matrices[d].index : d;
+        if (joint >= block.joint_count) {
+            continue;
+        }
+        Affine34 at{};
+        std::memcpy(at.data(), block.joints + 3u * joint, sizeof(float) * 12u);
+        const std::uint32_t motion = moving ? now.joint_motion[now.motion_first[b] + joint] : NEBULA_NONE32;
+        if (motion != NEBULA_NONE32) {
+            at = affine_motion_at(now.motions[motion], walk_.time.t);
+        }
+        const Affine34 place = affine_multiply(view, at);
+        std::memcpy(walk_ao_rows_.data() + std::size_t{d} * kRowsPerMatrix * 4u, place.data(), sizeof(float) * 12u);
+    }
+    return true;
+}
+
 bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                              const core::GpuMesh* mesh) noexcept {
     if (mesh == nullptr || (item.flags & NEBULA_ITEM_NO_CULL) != 0u || pass.layer != NEBULA_LAYER_SCENE || !state_color_write(state) ||
@@ -1194,34 +1174,22 @@ bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass&
     if (frame_view.orthographic != 0u || mesh->site_stride != 0u) {
         return false;
     }
-    float centre[3], radius = 0.0f;
-    if (walk_.compose_gpu && walk_.now->gpu_block[item.block] != 0u) {
-        // The compose pass's rows are not the CPU's to read: the item's bound over both steps through the picture's camera
-        // (R5.7; it holds the sphere below at every t).
-        const std::array<float, 4>& bound = walk_.now->item_bound[static_cast<std::size_t>(&item - walk_.now->list->items)];
-        if (bound[3] < 0.0f) {
-            return false;
-        }
-        const std::uint32_t camera = walk_.now->list->blocks[item.block].camera;
-        const float* view = walk_cameras_[camera].data();
-        for (unsigned r = 0; r < 3u; ++r) {
-            centre[r] = view[r * 4u + 3u] + view[r * 4u] * bound[0] + view[r * 4u + 1u] * bound[1] + view[r * 4u + 2u] * bound[2];
-        }
-        radius = bound[3] * walk_camera_stretch_[camera];
-    } else {
-        const float (*place)[4] = walk_rows_cpu_ + walk_block_rows_[item.block] + item.matrix * kRowsPerMatrix;
-        for (unsigned r = 0; r < 3u; ++r) {
-            float extent = 0.0f;
-            float value = place[r][3];
-            for (unsigned c = 0; c < 3u; ++c) {
-                value += place[r][c] * (mesh->min[c] + mesh->max[c]) * 0.5f;
-                extent += std::fabs(place[r][c]) * (mesh->max[c] - mesh->min[c]) * 0.5f;
-            }
-            centre[r] = value;
-            radius += extent * extent;
-        }
-        radius = std::sqrt(radius);
+    // The item's bound over both steps (R5.7) through the picture's camera: the rows are the compose pass's, none the CPU's
+    // to read. An item of no bound is drawn.
+    if (!walk_.compose_gpu || walk_.now->gpu_block[item.block] == 0u) {
+        return false;
     }
+    const std::array<float, 4>& bound = walk_.now->item_bound[static_cast<std::size_t>(&item - walk_.now->list->items)];
+    if (bound[3] < 0.0f) {
+        return false;
+    }
+    const std::uint32_t camera = walk_.now->list->blocks[item.block].camera;
+    const float* view = walk_cameras_[camera].data();
+    float centre[3];
+    for (unsigned r = 0; r < 3u; ++r) {
+        centre[r] = view[r * 4u + 3u] + view[r * 4u] * bound[0] + view[r * 4u + 1u] * bound[1] + view[r * 4u + 2u] * bound[2];
+    }
+    const float radius = bound[3] * walk_camera_stretch_[camera];
     if (!std::isfinite(radius) || !std::isfinite(centre[0] + centre[1] + centre[2])) {
         return false;
     }
@@ -1424,10 +1392,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const core::GpuMesh* mesh = ring || instanced ? nullptr : &registries_.mesh(item.mesh);
         const core::PipelineEntry& entry = registries_.pipeline(item.pipeline);
         const std::uint32_t state = entry.desc.state;
-        if (collect_ao && (item.flags & NEBULA_ITEM_REFLECT_AO) != 0u && mesh != nullptr) {
-            const float (*block_rows)[4] = walk_rows_cpu_ + walk_block_rows_[item.block];
+        if (collect_ao && (item.flags & NEBULA_ITEM_REFLECT_AO) != 0u && mesh != nullptr && ao_places(item.block)) {
+            const float* places = walk_ao_rows_.data();
             ao_objects_.add(item.block, registries_.object_slots(*mesh),
-                            [block_rows](std::uint32_t row, unsigned col) { return block_rows[row][col]; });
+                            [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
         }
         const WalkView& view = walk_view(item.view, pass);
         if (view.empty || (mesh != nullptr && mesh->positions == 0u) || item_culled(item, pass, state, mesh)) {
@@ -1465,10 +1433,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     next.line_width != item.line_width || next.point_size != item.point_size) {
                     break;
                 }
-                if (collect_ao && (next.flags & NEBULA_ITEM_REFLECT_AO) != 0u) {
-                    const float (*block_rows)[4] = walk_rows_cpu_ + walk_block_rows_[next.block];
+                if (collect_ao && (next.flags & NEBULA_ITEM_REFLECT_AO) != 0u && ao_places(next.block)) {
+                    const float* places = walk_ao_rows_.data();
                     ao_objects_.add(next.block, registries_.object_slots(*mesh),
-                                    [block_rows](std::uint32_t row, unsigned col) { return block_rows[row][col]; });
+                                    [places](std::uint32_t row, unsigned col) { return places[row * 4u + col]; });
                 }
                 if (item_culled(next, pass, state, mesh)) {
                     break;

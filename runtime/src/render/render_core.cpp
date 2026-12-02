@@ -1167,8 +1167,8 @@ void RenderCore::report_interp_stats() {
             << " generated-gpu-ema-ms=" << renderer_.generated_gpu_ema_ms()
             << " scene-gpu-ema-ms=" << renderer_.interpolation_gpu_cost_ms()
             << " rows-us-per-walk=" << rows_us
-            << " pose-jobs(gpu/cpu-walks)=" << std::exchange(stat_compose_jobs_, 0u) << '/'
-            << std::exchange(stat_compose_cpu_walks_, 0u)
+            << " pose-jobs(jobs/missed-walks)=" << std::exchange(stat_compose_jobs_, 0u) << '/'
+            << std::exchange(stat_compose_missed_walks_, 0u)
             << " items-culled=" << std::exchange(stat_items_culled_, 0u)
             << " draws-no-pipeline=" << std::exchange(stat_draws_no_pipeline_, 0u)
             << " pipelines(made/pending/missed/failed)=" << pipelines_.created() << '/' << pipelines_.pending() << '/'
@@ -1388,7 +1388,6 @@ void RenderCore::drop_device_state() {
 
     walk_ = {};
     walk_rows_ring_ = walk_vertex_ring_ = walk_ring_previous_ = 0u;
-    walk_rows_cpu_ = nullptr;
     walk_views_.clear();
     walk_constants_known_.clear();
     walk_material_at_.clear();

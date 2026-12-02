@@ -20,7 +20,7 @@ std::uint32_t draw_matrices(const NebulaFrameBlock& block, const ModelTables* mo
     return model != nullptr ? model->draw_matrix_count : block.joint_count;
 }
 
-// A block's joint j at the picture's time, as joints_at takes it: none (the joint at the step), a world motion (15
+// A block's joint j at the picture's time, as the reference's joints_at takes it: none (the joint at the step), a world motion (15
 // rows), or an eye motion: still (its last rows, 3), else moving (15), and split (the camera at t times it).
 struct JointMotion {
     const AffineMotion* motion = nullptr;
@@ -45,6 +45,20 @@ JointMotion joint_motion_of(const ListData& now, const NebulaFrameBlock& block, 
         out.motion = &now.motions[at];
     }
     return out;
+}
+
+// The block whose normal rows block b's eye rows take (NEBULA_FRAME_BLOCK normals_from: the player's second view), and how
+// many of its draw matrices: none (0) where either is not the pass's.
+std::uint32_t normal_source(const ListData& now, const std::vector<const ModelTables*>& models, std::uint32_t b,
+                            std::uint32_t& count) noexcept {
+    const NebulaFrameList& list = *now.list;
+    const std::uint32_t from = list.blocks[b].normals_from;
+    count = 0u;
+    if (from == NEBULA_NONE32 || from >= list.block_count || from == b || now.gpu_block[from] == 0u) {
+        return NEBULA_NONE32;
+    }
+    count = std::min(draw_matrices(list.blocks[b], models[b]), draw_matrices(list.blocks[from], models[from]));
+    return from;
 }
 
 // A sky centred on each picture's camera (calc mode 0 under a camera; its world rows stay the game's).
@@ -73,8 +87,7 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
     std::uint32_t count = 0u;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const NebulaFrameBlock& block = list.blocks[b];
-        if ((block.flags & NEBULA_BLOCK_GPU_ROWS) == 0u || block.calc_mode > 2u || block.normals_from != NEBULA_NONE32 ||
-            block.joint_count == 0u) {
+        if (block.calc_mode > 2u || block.joint_count == 0u) {
             continue;
         }
         const ModelTables* model = models[b];
@@ -84,20 +97,6 @@ std::uint32_t select_compose(ListData& now, const std::vector<const ModelTables*
         }
         now.gpu_block[b] = 1u;
         ++count;
-    }
-    for (std::uint32_t i = 0; i < list.item_count && count != 0u; ++i) {
-        const std::uint32_t b = list.items[i].block;
-        if ((list.items[i].flags & NEBULA_ITEM_REFLECT_AO) != 0u && b < list.block_count && now.gpu_block[b] != 0u) {
-            now.gpu_block[b] = 0u;
-            --count;
-        }
-    }
-    for (std::uint32_t b = 0; b < list.block_count && count != 0u; ++b) {
-        const std::uint32_t from = list.blocks[b].normals_from;
-        if (from != NEBULA_NONE32 && from < list.block_count && now.gpu_block[from] != 0u) {
-            now.gpu_block[from] = 0u;
-            --count;
-        }
     }
     return count;
 }
@@ -116,6 +115,9 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
         const ModelTables* model = models[b];
         const std::uint32_t matrices = draw_matrices(block, model);
         jobs += matrices * (now.block_world_wanted[b] != 0u ? 2u : 1u);
+        std::uint32_t shared = 0u;
+        static_cast<void>(normal_source(now, models, b, shared));
+        jobs += shared;
         inverses = inverses || (block.calc_mode == 1u && now.block_world_wanted[b] != 0u);
         records += block.joint_count;
         if (block.calc_mode == 2u || at_camera(block)) {
@@ -152,6 +154,10 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
     for (const auto& [model, at] : bind_at) {
         std::memcpy(out[binds_at + at], model->inverse_binds, std::size_t{model->inverse_bind_count} * 48u);
     }
+    // Each block's first eye job and how many jobs a draw matrix takes (one, two with world rows): a block that takes
+    // another's normal rows copies that block's eye jobs.
+    std::vector<std::uint32_t> eye_first(list.block_count, compose::kNone);
+    compose::Job* const jobs_begin = job_out;
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         if (now.gpu_block[b] == 0u) continue;
         const NebulaFrameBlock& block = list.blocks[b];
@@ -191,6 +197,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             std::memcpy(out[record + 1u], block.joints + 3u * j, 48u);
         }
         const std::uint32_t matrices = draw_matrices(block, model);
+        eye_first[b] = static_cast<std::uint32_t>(job_out - jobs_begin);
         for (std::uint32_t d = 0; d < matrices; ++d) {
             const bool weighted = model != nullptr && model->draw_matrices[d].weighted != 0u;
             const std::uint32_t index = model != nullptr ? model->draw_matrices[d].index : d;
@@ -237,6 +244,24 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
                 job.camera_row = inverse ? inverses_at + camera * 3u : compose::kNone;
                 *job_out++ = job;
             }
+        }
+    }
+    // A block that takes another's normal rows (the CPU's copy until R5.8): its eye jobs write their place alone, and its
+    // source's eye job for each draw matrix writes its normal into the block's rows, the same job but for its row.
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        std::uint32_t shared = 0u;
+        const std::uint32_t from = now.gpu_block[b] != 0u ? normal_source(now, models, b, shared) : NEBULA_NONE32;
+        if (from == NEBULA_NONE32) {
+            continue;
+        }
+        const std::uint32_t stride = now.block_world_wanted[b] != 0u ? 2u : 1u;
+        const std::uint32_t from_stride = now.block_world_wanted[from] != 0u ? 2u : 1u;
+        for (std::uint32_t d = 0; d < shared; ++d) {
+            jobs_begin[eye_first[b] + d * stride].flags |= compose::kJobPlaceOnly;
+            compose::Job normal = jobs_begin[eye_first[from] + d * from_stride];
+            normal.out_row = rows[b] + d * kRowsPerMatrix;
+            normal.flags |= compose::kJobNormalOnly;
+            *job_out++ = normal;
         }
     }
 }

@@ -2774,8 +2774,9 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             !ring(matrix_ring_, "matrix", kMatrixRingBytes, kRingSegments, false)) {
             return false;
         }
-        if (!compose_.initialize(device_.Get())) {
-            std::cerr << "[compose] unavailable: the CPU makes every block's rows\n";
+        if (!compose_.initialize(device_.Get()) || !matrix_ring_.writable()) {
+            std::cerr << "[Renderer] the compose pass cannot run on this device: it makes every model's matrices\n";
+            return false;
         }
         // The shader-visible heap's limit from the device: resource binding tiers 1 and 2 hold one million descriptors, tier 3
         // names no limit (D3D12_FEATURE_DATA_D3D12_OPTIONS::ResourceBindingTier).

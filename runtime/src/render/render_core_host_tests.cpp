@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's frame core over synthetic frames: compose's rows, pairing by identity, joints between two frames. No GPU.
 #include "render/core/compose.h"
+#include "render/core/compose_reference.h"
 #include "render/core/frame_core.h"
 
 #include <nebula_frame_list.h>
@@ -15,6 +16,7 @@
 
 using namespace galaxy::render;
 using namespace galaxy::render::core;
+using namespace galaxy::render::core::reference;
 
 namespace {
 

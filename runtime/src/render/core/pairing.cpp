@@ -351,29 +351,4 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
     }
 }
 
-void joints_at(const ListData& now, const NebulaFrameBlock& block, std::uint32_t block_index, float t, const Affine34* camera_t,
-               float (*out)[4]) noexcept {
-    const std::uint32_t first = now.motion_first[block_index];
-    if (block.camera == NEBULA_NONE32 || block.calc_mode == 1u) {
-        static const CameraMotion kNoCamera{};
-        const std::uint32_t camera = now.block_camera[block_index];
-        const CameraMotion& motion = camera != NEBULA_NONE32 ? now.camera_motion[camera] : kNoCamera;
-        const Affine34 at_camera = camera_t != nullptr ? *camera_t : Affine34{};
-        for (std::uint32_t j = 0; j < block.joint_count; ++j) {
-            const Affine34 at = eye_at(now.eye_motions[now.joint_motion[first + j]], motion, at_camera, t);
-            std::memcpy(out + 3u * j, at.data(), 12u * sizeof(float));
-        }
-        return;
-    }
-    for (std::uint32_t j = 0; j < block.joint_count; ++j) {
-        const std::uint32_t motion = now.joint_motion[first + j];
-        if (motion == NEBULA_NONE32) {
-            std::memcpy(out + 3u * j, block.joints + 3u * j, 12u * sizeof(float));
-        } else {
-            const Affine34 at = affine_motion_at(now.motions[motion], t);
-            std::memcpy(out + 3u * j, at.data(), 12u * sizeof(float));
-        }
-    }
-}
-
 }  // namespace galaxy::render::core
