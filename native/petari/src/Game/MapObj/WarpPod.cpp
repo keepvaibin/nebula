@@ -55,45 +55,6 @@ namespace {
         MR::startBck(pPod, "Wait");
         MR::startBrk(pPod, "Wait");
     }
-
-    // The tube's cross for a path heading `rDirection`: a side and an up offset of the tube radius, square to the
-    // view. False when the path runs along the view.
-    bool calcTubeCross(Vec3f* pSide, Vec3f* pUp, const Vec3f& rDirection) {
-        Vec3f onScreen;
-        MR::vecKillElement(rDirection, MR::getCamZdir(), &onScreen);
-
-        if (MR::normalizeOrZero(&onScreen)) {
-            return false;
-        }
-
-        pSide->cross(onScreen, MR::getCamZdir());
-        MR::normalizeOrZero(pSide);
-
-        pUp->cross(*pSide, onScreen);
-        MR::normalizeOrZero(pUp);
-
-        pSide->setLength(cPathTubeRadius);
-        pUp->setLength(cPathTubeRadius);
-        return true;
-    }
-
-    struct TubeCross {
-        Vec3f mSidePlus;
-        Vec3f mSideMinus;
-        Vec3f mUpPlus;
-        Vec3f mUpMinus;
-
-        void set(const Vec3f& rPoint, const Vec3f& rSide, const Vec3f& rUp) {
-            mSidePlus = rPoint + rSide;
-            mSideMinus = rPoint - rSide;
-            mUpPlus = rPoint + rUp;
-            mUpMinus = rPoint - rUp;
-        }
-    };
-
-    void sendVertex(VertexPT*& rVtx, const Vec3f& rPosition, const Vec2f& rCoord) {
-        *rVtx++ = {rPosition.x, rPosition.y, rPosition.z, rCoord.x, rCoord.y};
-    }
 };  // namespace
 
 namespace MR {
@@ -581,85 +542,14 @@ void WarpPod::drawCylinder(u32 firstPart) const {
         pointCount *= 1 - static_cast< f32 >(openStep) / openTime;
     }
 
-    if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
-        // The first pointCount points' segments, turned to the view in the vertex stage (R4.1, P-154).
-        if (pointCount < 2 || mTube == nullptr) {
-            return;
-        }
-        material.setShader(NEBULA_SHADER_WARP_TUBE);
-        material.constants[8] = static_cast< f32 >(pointCount);
-        material.constants[11] = cPathTubeRadius;
-        TypedDraw tube(material, nullptr, TypedDraw::cGameCamera);
-        tube.setPart(firstPart);
-        mTube->drawFirst(tube, (pointCount - 1) * 12);
+    // The first pointCount points' segments, turned to the view in the vertex stage (R4.1, P-154).
+    if (pointCount < 2 || mTube == nullptr) {
         return;
     }
-
-    TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-    TubeCross prev;
-    TubeCross cur;
-    Vec3f prevPoint;
-    Vec2f curTexCoords[2];
-    Vec2f prevTexCoords[2];
-
-    for (u32 i = 0; i < pointCount; i++) {
-        if (i == 0) {
-            u32 j;
-
-            for (j = 1; j < pointCount; j++) {
-                Vec3f side;
-                Vec3f up;
-                if (!calcTubeCross(&side, &up, mPathPoints[j] - mPathPoints[i])) {
-                    continue;
-                }
-
-                prev.set(mPathPoints[i], side, up);
-                break;
-            }
-
-            if (j >= pointCount) {
-                break;
-            }
-
-            prevPoint = mPathPoints[0];
-            prevTexCoords[0].set(0.0f, 1.0f);
-            prevTexCoords[1].set(1.0f, 1.0f);
-            continue;
-        }
-
-        f32 v = 2.0f * (static_cast< f32 >(i + 1) / pointCount) - 1.0f;
-
-        if (v < 0.0f) {
-            v = -v;
-        }
-
-        curTexCoords[0].set(0.0f, v);
-        curTexCoords[1].set(1.0f, v);
-
-        Vec3f side;
-        Vec3f up;
-        if (!calcTubeCross(&side, &up, mPathPoints[i] - prevPoint)) {
-            continue;
-        }
-
-        cur.set(mPathPoints[i], side, up);
-
-        // A segment skipped for a degenerate cross keeps the numbers of the ones after it.
-        site.setPart(firstPart + i);
-        VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 8);
-
-        sendVertex(vtx, prev.mSidePlus, prevTexCoords[0]);
-        sendVertex(vtx, cur.mSidePlus, curTexCoords[0]);
-        sendVertex(vtx, cur.mSideMinus, curTexCoords[1]);
-        sendVertex(vtx, prev.mSideMinus, prevTexCoords[1]);
-        sendVertex(vtx, prev.mUpPlus, prevTexCoords[0]);
-        sendVertex(vtx, cur.mUpPlus, curTexCoords[0]);
-        sendVertex(vtx, cur.mUpMinus, curTexCoords[1]);
-        sendVertex(vtx, prev.mUpMinus, prevTexCoords[1]);
-
-        prev = cur;
-        prevTexCoords[0] = curTexCoords[0];
-        prevTexCoords[1] = curTexCoords[1];
-        prevPoint = mPathPoints[i];
-    }
+    material.setShader(NEBULA_SHADER_WARP_TUBE);
+    material.constants[8] = static_cast< f32 >(pointCount);
+    material.constants[11] = cPathTubeRadius;
+    TypedDraw tube(material, nullptr, TypedDraw::cGameCamera);
+    tube.setPart(firstPart);
+    mTube->drawFirst(tube, (pointCount - 1) * 12);
 }

@@ -31,8 +31,6 @@ ParticleResource::ParticleResource() {
     mPlan = Plan();
     mMaterialMade[0] = false;
     mMaterialMade[1] = false;
-    mMaterialFlags[0] = 0;
-    mMaterialFlags[1] = 0;
 }
 
 namespace {
@@ -321,7 +319,6 @@ void ParticleResource::init() {
     } else {
         p.mTexCrd = TexCrd_Identity;
     }
-    p.mPosMtxCam = base_type_0_1;
     if (base_type_0_1 && !is_enable_scale_anm) {
         p.mSize = base_type == 0 ? Size_Point : Size_Line;
     }
@@ -359,7 +356,6 @@ void ParticleResource::init() {
     if (is_draw_child && child_type_5_6) {
         p.mChildStripe = mpChildShape->getType() == 5 ? Stripe_Plain : Stripe_Cross;
     }
-    p.mChildPosMtxCam = child_type_0_1;
     p.mChildPrmEnv = mpChildShape != NULL && !mpChildShape->isAlphaOutOn() && !mpChildShape->isAlphaInherited() &&
                      !mpChildShape->isColorInherited();
     if (is_draw_child && mpChildShape != NULL && !child_type_5_6) {
@@ -543,9 +539,6 @@ void ParticleResource::drawP(EmitterWork* work) {
     } else if (mPlan.mSize == Size_Line) {
         ParticleSetLineWidth(work);
     }
-    if (mPlan.mPosMtxCam) {
-        ParticleLoadPosMtxCam(work);
-    }
     switch (mPlan.mTexCrd) {
     case TexCrd_Identity:
         ParticleGenTexCrdMtxIdt(work);
@@ -568,10 +561,8 @@ void ParticleResource::drawP(EmitterWork* work) {
     if (mPlan.mExTex) {
         ParticleLoadExTex(work);
     }
-    if (ParticleDraw::shapes()) {
-        // The emitter's projection, once (R4.4: the shapes take the corner's place in the view from the vertex stage).
-        ParticleDraw::projection(work);
-    }
+    // The emitter's projection, once (the shapes take the corner's place in the view from the vertex stage).
+    ParticleDraw::projection(work);
     ParticleDrawEmitterCallBackB(work);
     stripe(mPlan.mStripe, work);
 
@@ -633,9 +624,6 @@ void ParticleResource::drawC(EmitterWork* work) {
     ParticleRegistPrmEnv(work);
     if (mPlan.mChildPrmEnv) {
         ParticleRegistChildPrmEnv(work);
-    }
-    if (mPlan.mChildPosMtxCam) {
-        ParticleLoadPosMtxCam(work);
     }
     ParticleDrawEmitterCallBackB(work);
     stripe(mPlan.mChildStripe, work);
@@ -732,8 +720,8 @@ namespace {
     }
 
     // The emitter's draw takes its record and the textures the emitter's functions load (the drawing state's maps).
-    void useParticleMaterial(const SiteMaterial& rRecord, u32 flags) {
-        ParticleDraw::begin((flags & 7) != 0);
+    void useParticleMaterial(const SiteMaterial& rRecord) {
+        ParticleDraw::begin();
         sParticle = rRecord;
         for (u32 slot = 0; slot < 4; slot++) {
             if (sParticleTextures[slot] != nullptr) {
@@ -767,21 +755,13 @@ namespace ParticleMaterial {
 
     void lineWidth(f32 pixels) {
         sParticle.mState.spread_lines = true;
-        if (ParticleDraw::shapes()) {
-            // Each line's own (the shape's), the run kept.
-            ParticleDraw::size(pixels);
-            return;
-        }
-        sParticle.mState.line_width = pixels;
+        // Each line's own (the shape's), the run kept.
+        ParticleDraw::size(pixels);
     }
 
     void pointSize(f32 pixels) {
         sParticle.mState.spread_points = true;
-        if (ParticleDraw::shapes()) {
-            ParticleDraw::size(pixels);
-            return;
-        }
-        sParticle.mState.point_size = pixels;
+        ParticleDraw::size(pixels);
     }
 
     void texture(u32 slot, const SiteTexture* pTexture) {
@@ -851,10 +831,9 @@ void ParticleResource::setPTev() {
             flags |= 4;
         }
         makeParticleMaterial(mMaterials[0], mpBaseShape, flags, place, coord, true);
-        mMaterialFlags[0] = flags;
         mMaterialMade[0] = true;
     }
-    useParticleMaterial(mMaterials[0], mMaterialFlags[0]);
+    useParticleMaterial(mMaterials[0]);
 }
 
 void ParticleResource::setCTev(EmitterWork* work) {
@@ -863,10 +842,9 @@ void ParticleResource::setCTev(EmitterWork* work) {
     work->mpResMgr->use(work->mpRes->getTexIdx(mpChildShape->getTexIdx()), 1);
     if (!mMaterialMade[1]) {
         makeParticleMaterial(mMaterials[1], mpBaseShape, 8, place, 0, false);
-        mMaterialFlags[1] = 8;
         mMaterialMade[1] = true;
     }
-    useParticleMaterial(mMaterials[1], mMaterialFlags[1]);
+    useParticleMaterial(mMaterials[1]);
 }
 
 // Each particle frame, last chosen first: scale, colour, alpha, texture index.

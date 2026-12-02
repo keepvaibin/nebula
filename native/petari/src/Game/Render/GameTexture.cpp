@@ -48,7 +48,7 @@ void GameTexture::set(const ResTIMG* pInfo) {
 }
 
 void GameTexture::decide() {
-    SiteTextures::toFrame(mSite, &mFrame, false);
+    mFrame = SiteTextures::frameOf(mSite, 0);
     mFrameGeneration = 0xFFFFFFFFu;
 }
 

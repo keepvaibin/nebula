@@ -78,17 +78,9 @@ namespace MR {
         const u32 color = static_cast< u32 >(rColor.r) << 24 | static_cast< u32 >(rColor.g) << 16 |
                           static_cast< u32 >(rColor.b) << 8 | rColor.a;
         TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The shape program's quad over the screen (R4.6, kind 2) in the colour.
-            const Vec3f corners[4] = {Vec3f(0.0f, 0.0f, 0.0f), Vec3f(width, 0.0f, 0.0f), Vec3f(width, height, 0.0f), Vec3f(0.0f, height, 0.0f)};
-            TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, color);
-            return;
-        }
-    VertexPC* vtx = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-        *vtx++ = {0.0f, 0.0f, 0.0f, Rgba8(color)};
-        *vtx++ = {width, 0.0f, 0.0f, Rgba8(color)};
-        *vtx++ = {width, height, 0.0f, Rgba8(color)};
-        *vtx++ = {0.0f, height, 0.0f, Rgba8(color)};
+        // The shape program's quad over the screen (R4.6, kind 2) in the colour.
+        const Vec3f corners[4] = {Vec3f(0.0f, 0.0f, 0.0f), Vec3f(width, 0.0f, 0.0f), Vec3f(width, height, 0.0f), Vec3f(0.0f, height, 0.0f)};
+        TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 1.0f, 1.0f, color);
     }
 
     // runtime/src/render/materials/j2d_picture.hlsl: the texture over the screen.
@@ -103,18 +95,10 @@ namespace MR {
         const f32 width = getScreenWidth();
         const f32 height = ::getScreenHeightInline();
         TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The kept white square over the screen (R4.6, kind 1).
-            Mtx place;
-            ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
-            ScreenQuads::drawPCT(site, 0xFFFFFFFFu, false, place);
-            return;
-        }
-    VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
-        *vtx++ = {0.0f, 0.0f, 0.0f, Rgba8(0xFFFFFFFFu), 0.0f, 0.0f};
-        *vtx++ = {width, 0.0f, 0.0f, Rgba8(0xFFFFFFFFu), 1.0f, 0.0f};
-        *vtx++ = {width, height, 0.0f, Rgba8(0xFFFFFFFFu), 1.0f, 1.0f};
-        *vtx++ = {0.0f, height, 0.0f, Rgba8(0xFFFFFFFFu), 0.0f, 1.0f};
+        // The kept white square over the screen (R4.6, kind 1).
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
+        ScreenQuads::drawPCT(site, 0xFFFFFFFFu, false, place);
     }
 
     // Across the game's screen units, wider than the canvas: the star pointer's trail and the cursor it follows.
@@ -168,19 +152,10 @@ namespace MR {
         material.setColor(0, 0, 0, 0, 0);
         material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
         TypedDraw site = TypedDraw::eyeSpace(material, matrix);
-        if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
-            // The kept square over the screen (R4.3, R4.6): flat_color's own vertex stage.
-            Mtx place;
-            ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
-            ScreenQuads::drawP(site, place);
-            return;
-        }
-
-        VertexP* vtx = site.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        *vtx++ = {0.0f, 0.0f, 0.0f};
-        *vtx++ = {width, 0.0f, 0.0f};
-        *vtx++ = {0.0f, height, 0.0f};
-        *vtx++ = {width, height, 0.0f};
+        // The kept square over the screen (R4.3, R4.6): flat_color's own vertex stage.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
+        ScreenQuads::drawP(site, place);
     }
 
     SiteMaterial fillScreenSetup(const NebulaColor8& rColor, bool opaque) {
@@ -197,18 +172,10 @@ namespace MR {
     }
 
     void fillScreenArea(TypedDraw& rDraw, const Vec2f& rMin, const Vec2f& rMax) {
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The kept square (R4.6, kind 2) placed over the area, under the draw's own matrix.
-            Mtx place;
-            ScreenQuads::place(place, nullptr, rMin.x, rMin.y, rMax.x, rMax.y);
-            ScreenQuads::drawP(rDraw, place);
-            return;
-        }
-        VertexP* vtx = rDraw.vertices< VertexP >(NEBULA_PRIMITIVE_QUADS, 4);
-        *vtx++ = {rMin.x, rMin.y, 0.0f};
-        *vtx++ = {rMax.x, rMin.y, 0.0f};
-        *vtx++ = {rMax.x, rMax.y, 0.0f};
-        *vtx++ = {rMin.x, rMax.y, 0.0f};
+        // The kept square (R4.6, kind 2) placed over the area, under the draw's own matrix.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, rMin.x, rMin.y, rMax.x, rMax.y);
+        ScreenQuads::drawP(rDraw, place);
     }
 
     void fillScreen(const NebulaColor8& color, bool opaque) {
@@ -245,20 +212,11 @@ namespace MR {
 
         const f32 width = MR::getScreenWidth();
         const f32 height = MR::getScreenHeight();
-        if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
-            // The kept square over the screen (R4.3, R4.6): flat_color's own vertex stage, so its half black (the shape
-            // program's colour is a vertex's).
-            Mtx place;
-            ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
-            ScreenQuads::drawP(site, place);
-            return;
-        }
-        VertexP* vtx = site.vertices< VertexP >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        *vtx++ = {0.0f, 0.0f, 0.0f};
-        *vtx++ = {width, 0.0f, 0.0f};
-        *vtx++ = {0.0f, height, 0.0f};
-        *vtx++ = {width, height, 0.0f};
-
+        // The kept square over the screen (R4.3, R4.6): flat_color's own vertex stage, so its half black (the shape
+        // program's colour is a vertex's).
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, width, height);
+        ScreenQuads::drawP(site, place);
     }
 
     const GameTexture* getMarioShadowTex() {

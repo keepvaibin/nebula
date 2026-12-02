@@ -112,20 +112,13 @@ impl Pipelines {
         }
     }
 
-    /// Every pipeline a particle file's draws can take, with the pass's alpha written and not: each base shape's draw
-    /// (corners with the extra coordinates under an indirect or second texture or a projection, as setPTev's flags)
-    /// and the child's (setCTev: none).
+    /// Every pipeline a particle file's draws can take, with the pass's alpha written and not: every shape, the base
+    /// shape's and the child's, a draw of the shapes program at its resource's state.
     pub fn add_particles(&mut self, ir: &super::particles::ParticleIr) {
         for r in &ir.resources {
-            let shape = &r.shape.record;
-            let state = particle_state(shape);
-            let extras = shape[SHAPE_PROJECTED] != 0
-                || r.extex.as_ref().is_some_and(|e| e[EXTEX_USE_INDIRECT] != 0 || e[EXTEX_USE_SECOND] != 0);
+            let state = particle_state(&r.shape.record);
             for alpha in [0, STATE_ALPHA_WRITE] {
-                particle_draw(&mut self.0, state | alpha, shape[SHAPE_TYPE], extras);
-                if let Some(child) = &r.child {
-                    particle_draw(&mut self.0, state | alpha, child[0], false);
-                }
+                particle_draw(&mut self.0, state | alpha);
             }
         }
     }
@@ -169,29 +162,14 @@ impl Pipelines {
 const SITE: u64 = 1 << 63;
 /// The particle shaders' NebulaShaderId values (nebula_game_api.h; tests/shader_ids.rs holds them to it).
 pub const SHADER_PARTICLE: u64 = 30;
-pub const SHADER_PARTICLE_INSTANCES: u64 = 42;
 pub const SHADER_PARTICLE_SHAPES: u64 = 49;
-const PARTICLE_INSTANCE_BYTES: u32 = 160;
 /// NebulaParticleShape (nebula_frame_list.h): five rows of four.
 const PARTICLE_SHAPE_BYTES: u32 = 80;
 const STATE_COLOR_WRITE: u32 = 1 << 17;
 const STATE_PIXEL_SHADING: u32 = 1 << 25;
-const INPUT_NORMAL: u8 = 0;
-const INPUT_COLOR0: u8 = 1;
-const INPUT_COLOR1: u8 = 2;
-const INPUT_TANGENT: u8 = 3;
-const INPUT_WIDEN: u8 = 5;
-const FORMAT_FLOAT3: u8 = 0;
-const FORMAT_FLOAT2: u8 = 1;
-const FORMAT_RGBA8: u8 = 2;
-const FORMAT_UINT: u8 = 3;
-// ParticleShapeData and ExTexShapeData (ParticleData.hpp) as particles.rs writes them.
-const SHAPE_TYPE: usize = 48;
+// ParticleShapeData (ParticleData.hpp) as particles.rs writes it.
 const SHAPE_BLEND_OP: usize = 56;
 const SHAPE_ALPHA_COMPARE0: usize = 62;
-const SHAPE_PROJECTED: usize = 69;
-const EXTEX_USE_INDIRECT: usize = 27;
-const EXTEX_USE_SECOND: usize = 28;
 
 /// A site record: programs, state, the position stride and the inputs (semantic, format, offset) of one stream.
 fn site_record(vertex: u64, pixel: u64, state: u32, stride: u32, inputs: &[(u8, u8, u32)]) -> Vec<u8> {
@@ -241,29 +219,9 @@ fn particle_state(shape: &[u8]) -> u32 {
     state
 }
 
-/// One draw of a particle shape type: quads as instances (Frame::particlePipeline), points and lines as widened
-/// corners (TypedDraw::widen), stripes as corners (ParticleDraw::flush's VertexCorner, or VertexCornerExtras).
-fn particle_draw(list: &mut BTreeSet<Vec<u8>>, state: u32, shape_type: u8, extras: bool) {
-    let pixel = SITE | SHADER_PARTICLE << 1;
-    // R4.4's path: every kind a shape the vertex stage builds; the corners below are RenderPath's old path.
-    list.insert(site_record(SITE | SHADER_PARTICLE_SHAPES << 1, pixel, state, PARTICLE_SHAPE_BYTES, &[]));
-    if !matches!(shape_type, 0 | 1 | 5 | 6) {
-        list.insert(site_record(SITE | SHADER_PARTICLE_INSTANCES << 1, pixel, state, PARTICLE_INSTANCE_BYTES, &[]));
-        return;
-    }
-    let mut inputs = vec![(INPUT_NORMAL, FORMAT_FLOAT3, 12), (INPUT_COLOR0, FORMAT_RGBA8, 24), (INPUT_COLOR1, FORMAT_RGBA8, 28),
-                          (INPUT_COORD0, FORMAT_FLOAT2, 32)];
-    let mut stride = 40;
-    if extras {
-        inputs.extend([(INPUT_COORD0 + 1, FORMAT_FLOAT2, 40), (INPUT_COORD0 + 2, FORMAT_FLOAT2, 48)]);
-        stride = 56;
-    }
-    let wide = shape_type <= 1;
-    if wide {
-        inputs.extend([(INPUT_TANGENT, FORMAT_FLOAT3, stride), (INPUT_WIDEN, FORMAT_UINT, stride + 12)]);
-        stride += 16;
-    }
-    list.insert(site_record(SITE | SHADER_PARTICLE << 1 | u64::from(wide), pixel, state, stride, &inputs));
+/// One particle draw: a shape the vertex stage builds from the picture's camera (Frame::particleShapePipeline).
+fn particle_draw(list: &mut BTreeSet<Vec<u8>>, state: u32) {
+    list.insert(site_record(SITE | SHADER_PARTICLE_SHAPES << 1, SITE | SHADER_PARTICLE << 1, state, PARTICLE_SHAPE_BYTES, &[]));
 }
 
 /// One line of data/site_pipelines.txt as a record: in this format, or in the fixed-size one of before the list was counted.
@@ -347,8 +305,8 @@ mod tests {
         assert_eq!(&file[16..], &counted[..]);
     }
 
-    /// The records a game run registered (additive blend by source and inverse source colour, depth tested less or
-    /// equal, alpha test greater or equal and always): instances, corners, corners with extras, widened corners.
+    /// The record a game run registered (additive blend by source and inverse source colour, depth tested less or
+    /// equal, alpha test greater or equal and always): the shapes program over the particle material.
     #[test]
     fn particle_records_are_the_ones_the_game_registers() {
         let mut shape = vec![0u8; 120];
@@ -356,20 +314,9 @@ mod tests {
         let state = particle_state(&shape);
         assert_eq!(state, 0x21D51);
         let mut list = BTreeSet::new();
-        particle_draw(&mut list, state, 2, false);
-        particle_draw(&mut list, state, 5, false);
-        particle_draw(&mut list, state, 5, true);
-        particle_draw(&mut list, state, 0, false);
-        let expected: BTreeSet<Vec<u8>> = [
-            "62000000000000803c00000000000080511d02000000000050",
-            "54000000000000803c00000000000080511d020000000000a0",
-            "3c000000000000803c00000000000080511d02000400000028000000000000000c00000028000000010002001800000028000000020002001c00000028000000100001002000000028",
-            "3c000000000000803c00000000000080511d02000600000038000000000000000c00000038000000010002001800000038000000020002001c00000038000000100001002000000038000000110001002800000038000000120001003000000038",
-            "3d000000000000803c00000000000080511d02000600000038000000000000000c00000038000000010002001800000038000000020002001c00000038000000100001002000000038000000030000002800000038000000050003003400000038",
-        ]
-        .iter()
-        .map(|h| recorded(h))
-        .collect();
+        particle_draw(&mut list, state);
+        let expected: BTreeSet<Vec<u8>> =
+            ["62000000000000803c00000000000080511d02000000000050"].iter().map(|h| recorded(h)).collect();
         assert_eq!(list, expected);
     }
 

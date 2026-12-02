@@ -16,7 +16,7 @@ public:
 
     void initMesh(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2);
     void draw(TypedDraw& rDraw) const;
-    void drawGD(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2);
+    void writeMesh(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2);
     void drawDynamic(TypedDraw& rDraw) const;
     void drawDynamicBloom(TypedDraw& rDraw) const;
 
@@ -44,7 +44,7 @@ public:
     void drawBloom() const;
     void initParts();
     void initMesh();
-    void drawGD();
+    void writeMesh();
     SiteMaterial loadMaterial() const;
     SiteMaterial loadMaterialBloom() const;
 

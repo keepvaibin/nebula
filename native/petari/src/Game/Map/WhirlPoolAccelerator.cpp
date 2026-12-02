@@ -134,28 +134,16 @@ void writeWhirlBand(SiteStateMesh< VertexBand >& rBand, WhirlPoolPoint* const* p
 
 void WhirlPoolAccelerator::draw() const {
     SiteMaterial material = loadMaterial();
-    if (Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New) {
-        // The points never move: their records are handed once; the scroll and the spiral's turn are values.
-        material.constants[8] = mTexOffsetU0;
-        material.constants[9] = mTexOffsetV0;
-        material.constants[10] = mRotation;
-        material.constants[11] = 30.0f;
-        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        if (!mBand.held()) {
-            writeWhirlBand(mBand, mPoints, mPointCount, 0.02f);
-        }
-        mBand.drawBand(site);
-        return;
-    }
+    // The points never move: their records are handed once; the scroll and the spiral's turn are values.
+    material.constants[8] = mTexOffsetU0;
+    material.constants[9] = mTexOffsetV0;
+    material.constants[10] = mRotation;
+    material.constants[11] = 30.0f;
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-    f32 u0 = mTexOffsetU0;
-    f32 nextU0 = 1.0f / 6.0f + u0;
-
-    for (s32 i = 0; i < 6; i++) {
-        drawPlane(site, cWhirlPoolOutline[i][0], cWhirlPoolOutline[i][1], cWhirlPoolOutline[i + 1][0], cWhirlPoolOutline[i + 1][1], u0, nextU0);
-        u0 = nextU0;
-        nextU0 += 1.0f / 6.0f;
+    if (!mBand.held()) {
+        writeWhirlBand(mBand, mPoints, mPointCount, 0.02f);
     }
+    mBand.drawBand(site);
 }
 
 void WhirlPoolAccelerator::drawPlane(TypedDraw& rDraw, f32 side0, f32 normal0, f32 side1, f32 normal1, f32 u0, f32 u1) const {

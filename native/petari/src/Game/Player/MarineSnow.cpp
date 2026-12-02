@@ -12,11 +12,6 @@
 #include "Game/Render/GameTexture.hpp"
 
 namespace {
-    // The cell's opacity is the draw's constant (flakes.constants[1]), not a vertex colour.
-    void sendFlake(VertexPCT*& rVtx, const Vec3f& rPoint, f32 s, f32 t) {
-        *rVtx++ = {rPoint.x, rPoint.y, rPoint.z, Rgba8(255), s, t};
-    }
-
     // The draw object of the cell at world cell (x, y, z): the same cell is the same object from step to step, whichever
     // cells around the player are drawn and wherever the player's own cell is.
     u32 cellObject(s32 x, s32 y, s32 z) {
@@ -74,27 +69,6 @@ void MarineSnow::draw(const Vec3f& rPosition, const Vec3f& rUp, f32 surfaceDista
     TDDraw::setupNative(&material, 0, 1, 0);
     material.setDepth(true, NEBULA_COMPARE_LEQUAL, false);
     material.mState.point_size = 4.5f;
-
-    static u8 phase = 0;
-    phase = (phase + 1) & 3;
-    u32 pointCount;
-    u32 start = (mParticleCount / 2) * phase;
-    u32 end = start + mParticleCount / 2;
-    pointCount = mParticleCount;
-
-    Vec3f cameraForward = -MR::getCamZdir();
-    Vec3f cameraUp = MR::getCamYdir();
-
-    Vec3f billboardRight;
-    billboardRight.cross(cameraForward, cameraUp);
-    MR::normalizeOrZero(&billboardRight);
-
-    Vec3f billboardUp;
-    billboardUp.cross(billboardRight, cameraForward);
-    MR::normalizeOrZero(&billboardUp);
-
-    Vec3f diagonalUp = (billboardRight + billboardUp) * 10.0f;
-    Vec3f diagonalDown = (billboardRight - billboardUp) * 10.0f;
 
     // Each cell draws as an object of its own (the caller's slot, a generation from the cell's place in the world), and
     // the caller's object and numbers are back when the snow is done: a cell left out, or the player crossing into
@@ -156,54 +130,25 @@ void MarineSnow::draw(const Vec3f& rPosition, const Vec3f& rUp, f32 surfaceDista
                 Frame::setObject(callerSlot, ::cellObject(cellX + i, cellY + j, cellZ + k));
                 flakes.constants[1] = static_cast< f32 >(alpha) / 255.0f;
                 TypedDraw site(flakes, MR::tmpMtxTrans(cellOrigin), TypedDraw::cGameCamera);
-                if (Frame::paths().of(RenderPath::Group_SiteWide) == RenderPath::Path_New) {
-                    // The cell's flakes at its stride, one draw: band quads whose corners face the picture's view
-                    // (binormal z 3: the view's right and up by +-10), made once (R4.5).
-                    const u32 which = particleStride == 1 ? 0u : particleStride == 2 ? 1u : particleStride == 4 ? 2u : 3u;
-                    SiteStateMesh< VertexBand >& rFlakes = mFlakes[which];
-                    if (!rFlakes.held()) {
-                        rFlakes.begin();
-                        for (s32 point = 0; point < mParticleCount; point += particleStride) {
-                            const Vec3f& rAt = mParticlePositions[point];
-                            VertexBand* pOut = rFlakes.quads(4);
-                            const f32 corners[4][4] = {{-10.0f, 10.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 1.0f, 0.0f}, {10.0f, -10.0f, 1.0f, 1.0f},
-                                                       {-10.0f, -10.0f, 0.0f, 1.0f}};
-                            for (u32 c = 0; c < 4; c++) {
-                                *pOut++ = {rAt.x, rAt.y, rAt.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, corners[c][0], corners[c][1], 3.0f, Rgba8(255u),
-                                           corners[c][2], corners[c][3]};
-                            }
+                // The cell's flakes at its stride, one draw: band quads whose corners face the picture's view
+                // (binormal z 3: the view's right and up by +-10), made once (R4.5).
+                const u32 which = particleStride == 1 ? 0u : particleStride == 2 ? 1u : particleStride == 4 ? 2u : 3u;
+                SiteStateMesh< VertexBand >& rFlakes = mFlakes[which];
+                if (!rFlakes.held()) {
+                    rFlakes.begin();
+                    for (s32 point = 0; point < mParticleCount; point += particleStride) {
+                        const Vec3f& rAt = mParticlePositions[point];
+                        VertexBand* pOut = rFlakes.quads(4);
+                        const f32 corners[4][4] = {{-10.0f, 10.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 1.0f, 0.0f}, {10.0f, -10.0f, 1.0f, 1.0f},
+                                                   {-10.0f, -10.0f, 0.0f, 1.0f}};
+                        for (u32 c = 0; c < 4; c++) {
+                            *pOut++ = {rAt.x, rAt.y, rAt.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, corners[c][0], corners[c][1], 3.0f, Rgba8(255u),
+                                       corners[c][2], corners[c][3]};
                         }
-                        rFlakes.send();
                     }
-                    rFlakes.drawBand(site);
-                    continue;
+                    rFlakes.send();
                 }
-
-                u16 lastParticle;
-                u16 firstParticle;
-
-                if (opacity > 3.0f) {
-                    firstParticle = start;
-                    lastParticle = end;
-                } else {
-                    firstParticle = 0;
-                    lastParticle = pointCount;
-                }
-
-                for (u16 point = firstParticle; point < lastParticle; point += particleStride) {
-                    // A flake keeps its number when the cell's stride (its distance from the player) changes.
-                    site.setPart(point);
-                    VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
-                    {
-                        sendFlake(vtx, mParticlePositions[point] - diagonalDown, 0.0f, 0.0f);
-
-                        sendFlake(vtx, mParticlePositions[point] + diagonalUp, 1.0f, 0.0f);
-
-                        sendFlake(vtx, mParticlePositions[point] + diagonalDown, 1.0f, 1.0f);
-
-                        sendFlake(vtx, mParticlePositions[point] - diagonalUp, 0.0f, 1.0f);
-                    }
-                }
+                rFlakes.drawBand(site);
             }
         }
     }

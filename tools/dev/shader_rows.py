@@ -48,7 +48,7 @@ table = {}
 for name, value in ids:
     path = os.path.join(MATERIALS, name.lower() + ".hlsl")
     if not os.path.exists(path):
-        if name == "NONE":
+        if name == "NONE" or name.startswith("RETIRED_"):
             table[int(value)] = (name, 0)
         continue
     table[int(value)] = (name, rows_of(open(path, encoding="utf-8").read(), name))

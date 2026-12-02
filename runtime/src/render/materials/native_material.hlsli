@@ -4,7 +4,7 @@
 // coordinates) and `float4 material_color(NativeVaryings i)` (its colour, alpha tested by the material itself; native_ps clamps the result to 0-1). Bindings
 // and output variants are every program's (program.hlsli); b1 holds the material in both stages. NATIVE_WIDE: the vertices
 // are corners a site's line or point became. NATIVE_PARTICLE: the corners place themselves by the presented frame's time.
-// NATIVE_OWN_VERTEX: the includer writes its own vertex stage (particle_instances.hlsl).
+// NATIVE_OWN_VERTEX: the includer writes its own vertex stage (particle_shapes.hlsl).
 // NATIVE_COORDS (set by the includer before this header): how many texture coordinates the material reads and its
 // varyings carry. Any number: the device's own interpolator count is the limit.
 //

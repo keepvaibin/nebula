@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The particle programs' quad tables and colours (particle_instances.hlsl, particle_shapes.hlsl).
+// The particle shapes program's quad tables and colours (particle_shapes.hlsl).
 #ifndef PARTICLE_QUADS_HLSLI
 #define PARTICLE_QUADS_HLSLI
 

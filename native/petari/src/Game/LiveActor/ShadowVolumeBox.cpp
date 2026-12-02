@@ -134,14 +134,8 @@ void ShadowVolumeBox::makeVertexBuffer() const {
 
 void ShadowVolumeBox::drawShape(TypedDraw& rDraw) const {
     // On the shadows' new path the shape is a kept mesh, written when it changed (R4.3).
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New;
-    if (kept) {
-        mShape.begin();
-    }
+    mShape.begin();
     const auto run = [&](NebulaPrimitive primitive, u32 count) -> VertexP* {
-        if (!kept) {
-            return rDraw.vertices< VertexP >(primitive, count);
-        }
         return primitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP ? mShape.strip(count)
                : primitive == NEBULA_PRIMITIVE_TRIANGLE_FAN ? mShape.fan(count)
                                                              : mShape.quads(count);
@@ -187,8 +181,6 @@ void ShadowVolumeBox::drawShape(TypedDraw& rDraw) const {
         *vtx++ = {mPoints[3].x, mPoints[3].y, mPoints[3].z};
         *vtx++ = {mPoints[1].x, mPoints[1].y, mPoints[1].z};
     }
-    if (kept) {
-        mShape.send();
-        mShape.draw(rDraw, 0, 0xFFFFFFFFu);
-    }
+    mShape.send();
+    mShape.draw(rDraw, 0, 0xFFFFFFFFu);
 }

@@ -45,7 +45,7 @@ static const unsigned char nebula_shader_rows[] = {
     4, /* WATER_CAMERA */
     2, /* FRAME_RIPPLE */
     1, /* FRAME_DEPTH */
-    0, /* PARTICLE_INSTANCES */
+    0, /* RETIRED_42 */
     0, /* GLYPH_INSTANCES */
     18, /* FLARE_SIGHT */
     1, /* FLARE_BLEND */

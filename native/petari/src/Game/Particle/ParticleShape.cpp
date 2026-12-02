@@ -9,30 +9,18 @@
 static const f32 cParticleSizePixels = 25.0f / 6.0f;
 
 void ParticleSetPointSize(EmitterWork* work) {
-    if (!ParticleDraw::shapes()) {
-        ParticleDraw::flush();
-    }
     ParticleMaterial::pointSize(cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetLineWidth(EmitterWork* work) {
-    if (!ParticleDraw::shapes()) {
-        ParticleDraw::flush();
-    }
     ParticleMaterial::lineWidth(cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetPointSize(EmitterWork* work, ParticleCore* ptcl) {
-    if (!ParticleDraw::shapes()) {
-        ParticleDraw::flush();
-    }
     ParticleMaterial::pointSize(ptcl->mParticleScaleX * cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
 void ParticleSetLineWidth(EmitterWork* work, ParticleCore* ptcl) {
-    if (!ParticleDraw::shapes()) {
-        ParticleDraw::flush();
-    }
     ParticleMaterial::lineWidth(ptcl->mParticleScaleX * cParticleSizePixels * work->mGlobalPtclScl.x);
 }
 
@@ -241,32 +229,10 @@ void ParticleGenTexCrdMtxPrj(EmitterWork*) {
 }
 
 namespace {
-    // The shape's texture-coordinate animation at `frame`: scale and rotation about the tile centre, then translation.
-    void setTexCoordAnimation(const ParticleShape* pShape, f32 frame) {
-        f32 centerS = 0.5f * (1.0f + pShape->getTilingS());
-        f32 centerT = 0.5f * (1.0f + pShape->getTilingT());
-        f32 transS = (frame * pShape->getIncTransX()) + pShape->getInitTransX();
-        f32 transT = (frame * pShape->getIncTransY()) + pShape->getInitTransY();
-        f32 scaleS = (frame * pShape->getIncScaleX()) + pShape->getInitScaleX();
-        f32 scaleT = (frame * pShape->getIncScaleY()) + pShape->getInitScaleY();
-        s32 angle = (frame * pShape->getIncRot()) + pShape->getInitRot();
-        f32 sine = Angle::sinShort(angle);
-        f32 cosine = Angle::cosShort(angle);
-        Mtx mtx;
-        mtx[0][0] = scaleS * cosine;
-        mtx[0][1] = -scaleS * sine;
-        mtx[0][2] = 0.0f;
-        mtx[0][3] = (centerS + (scaleS * ((sine * (centerT + transT)) - (cosine * (centerS + transS)))));
-        mtx[1][0] = scaleT * sine;
-        mtx[1][1] = scaleT * cosine;
-        mtx[1][2] = 0.0f;
-        mtx[1][3] = (centerT + (-scaleT * ((sine * (centerS + transS)) + (cosine * (centerT + transT)))));
-        mtx[2][0] = 0.0f;
-        mtx[2][1] = 0.0f;
-        mtx[2][2] = 1.0f;
-        mtx[2][3] = 0.0f;
+    // The shape's texture-coordinate animation at `frame` (the vertex stage makes its rows from the material's numbers).
+    void setTexCoordAnimation(const ParticleShape* /*pShape*/, f32 frame) {
         ParticleDraw::setCoordFrame(frame);
-        ParticleDraw::setCoordRows(mtx);
+        ParticleDraw::coordRows();
     }
 }  // namespace
 
@@ -354,10 +320,6 @@ void ParticleCalcTexIdxRandom(EmitterWork* work, ParticleCore* ptcl) {
     const int frame = shape->getTexLoopOfst(ptcl->mAnmRandom);
     const u32 texIdx = shape->getTexAnmKeyNum() != 0 ? frame % (int)shape->getTexAnmKeyNum() : frame;
     ptcl->mTexAnmIdx = shape->getTexIdx(texIdx);
-}
-
-void ParticleLoadPosMtxCam(EmitterWork* work) {
-    ParticleDraw::setMatrix(work->mPosCamMtx);
 }
 
 void ParticleDrawEmitterCallBackB(EmitterWork* work) {

@@ -70,26 +70,5 @@ void ShadowSurfaceBox::draw() const {
     // its own (three quads), so a flip shows the new faces at once and never blends the old corners into them.
     const u32 arrangement = (sideDot > 0.0f ? 1u : 0u) | (upDot > 0.0f ? 2u : 0u) | (frontDot > 0.0f ? 4u : 0u);
     rDraw.setPart(arrangement * 3u);
-    if (Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New) {
-        ShadowSurfaceDrawInit::box(arrangement).draw(rDraw);  // the arrangement's three faces made once (P-181)
-        return;
-    }
-
-    VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-    *vtx++ = {sideDot, -sideDot, -1.0f, Rgba8(0x80)};
-    *vtx++ = {sideDot, -sideDot, 1.0f, Rgba8(0x80)};
-    *vtx++ = {sideDot, sideDot, 1.0f, Rgba8(0x80)};
-    *vtx++ = {sideDot, sideDot, -1.0f, Rgba8(0x80)};
-
-    vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-    *vtx++ = {-1.0f, upDot, -upDot, Rgba8(0x80)};
-    *vtx++ = {1.0f, upDot, -upDot, Rgba8(0x80)};
-    *vtx++ = {1.0f, upDot, upDot, Rgba8(0x80)};
-    *vtx++ = {-1.0f, upDot, upDot, Rgba8(0x80)};
-
-    vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-    *vtx++ = {-frontDot, -1.0f, frontDot, Rgba8(0x80)};
-    *vtx++ = {-frontDot, 1.0f, frontDot, Rgba8(0x80)};
-    *vtx++ = {frontDot, 1.0f, frontDot, Rgba8(0x80)};
-    *vtx++ = {frontDot, -1.0f, frontDot, Rgba8(0x80)};
+    ShadowSurfaceDrawInit::box(arrangement).draw(rDraw);  // the arrangement's three faces made once (P-181)
 }

@@ -14,6 +14,13 @@
 extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace SiteTextures {
+    namespace {
+        void decide(SiteTexture* pTexture) {
+            pTexture->mSampler = nebula_sampler_from_codes(pTexture->mWrapS, pTexture->mWrapT, pTexture->mMinFilter, pTexture->mMagFilter,
+                                                           pTexture->mMaxAniso, pTexture->mMinLod, pTexture->mMaxLod, pTexture->mLodBias);
+        }
+    }  // namespace
+
     void init(SiteTexture* pTexture, const void* pImage, u32 width, u32 height, u8 wrapS, u8 wrapT) {
         memset(pTexture, 0, sizeof(*pTexture));
         pTexture->mImage = pImage;
@@ -23,6 +30,7 @@ namespace SiteTextures {
         pTexture->mWrapT = wrapT;
         pTexture->mMinFilter = NEBULA_FILTER_LINEAR;
         pTexture->mMagFilter = NEBULA_FILTER_LINEAR;
+        decide(pTexture);
     }
 
     void setFilter(SiteTexture* pTexture, u8 minFilter, u8 magFilter, f32 minLod, f32 maxLod, f32 lodBias, bool, u8 maxAniso) {
@@ -32,6 +40,7 @@ namespace SiteTextures {
         pTexture->mMaxLod = maxLod;
         pTexture->mLodBias = lodBias;
         pTexture->mMaxAniso = maxAniso;
+        decide(pTexture);
     }
 
     void setSampler(SiteTexture* pTexture, const NebulaModelSampler& rSampler) {
@@ -44,6 +53,15 @@ namespace SiteTextures {
         pTexture->mMinLod = rSampler.min_lod;
         pTexture->mMaxLod = rSampler.max_lod;
         pTexture->mLodBias = rSampler.lod_bias;
+        pTexture->mSampler = rSampler;
+    }
+
+    NebulaFrameTexture frameOf(const SiteTexture& rTexture, u32 id) {
+        NebulaFrameTexture out;
+        memset(&out, 0, sizeof(out));
+        out.texture = id;
+        setFrameSampler(out, rTexture.mSampler);
+        return out;
     }
 }  // namespace SiteTextures
 
@@ -90,25 +108,16 @@ void SiteMaterial::setTexture(u32 slot, const GameTexture* pTexture) {
     }
 }
 
-void SiteTextures::toFrame(const SiteTexture& rTexture, NebulaFrameTexture* pOut, bool withId) {
-    NebulaFrameTexture& rOut = *pOut;
-    memset(&rOut, 0, sizeof(rOut));
-    rOut.texture = withId ? RenderTexture::idOf(rTexture.mImage) : 0;
-    // A disc picture's sampler from the console's codes until E3 step 4 cooks them (P-155).
-    setFrameSampler(rOut, nebula_sampler_from_codes(rTexture.mWrapS, rTexture.mWrapT, rTexture.mMinFilter, rTexture.mMagFilter,
-                                                    rTexture.mMaxAniso, rTexture.mMinLod, rTexture.mMaxLod, rTexture.mLodBias));
-}
-
 void SiteMaterial::setTexture(u32 slot, const SiteTexture& rTexture) {
-    SiteTextures::toFrame(rTexture, &mTextures[slot]);
+    // Its id by its image at the draw (a picture written again takes its new pixels), its sampler as decided.
+    mTextures[slot] = SiteTextures::frameOf(rTexture, RenderTexture::idOf(rTexture.mImage));
     if (mTextureCount <= slot) {
         mTextureCount = slot + 1;
     }
 }
 
 void SiteMaterial::setTextureId(u32 slot, u32 id, const SiteTexture& rSampling) {
-    SiteTextures::toFrame(rSampling, &mTextures[slot]);
-    mTextures[slot].texture = id;
+    mTextures[slot] = SiteTextures::frameOf(rSampling, id);
     if (mTextureCount <= slot) {
         mTextureCount = slot + 1;
     }
@@ -122,7 +131,6 @@ void SiteMaterial::setColor(u32 at, u8 r, u8 g, u8 b, u8 a) {
 }
 
 void TypedDraw::clearFields() {
-    mOpen = false;
     mNormalsScaled = false;
     mJointsOf = nullptr;
     mJoints = nullptr;
@@ -203,12 +211,7 @@ TypedDraw TypedDraw::eyeSpace(const f32 (*pEye)[4]) {
     return TypedDraw(pEye, EyeTag());
 }
 
-TypedDraw::~TypedDraw() {
-    finish();
-}
-
 void TypedDraw::setForm(u64 vertex, u64 pixel, const u8* pInputs, u32 inputCount, u32 constants, u32 table, u32 stateWord) {
-    finish();
     mFormVertex = vertex;
     mFormPixel = pixel;
     mFormInputs = pInputs;
@@ -218,12 +221,12 @@ void TypedDraw::setForm(u64 vertex, u64 pixel, const u8* pInputs, u32 inputCount
     mState = PassStates::fromWord(stateWord);
 }
 
-u32 TypedDraw::pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride, bool wide) const {
+u32 TypedDraw::pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) const {
     const u32 state = Frame::finishState(mState.word());
     if (mFormVertex != 0) {
         return Frame::formPipeline(mFormVertex, mFormPixel, mFormInputs, mFormInputCount, state, pInputs, inputCount, stride);
     }
-    return Frame::sitePipeline(mShader, state, pInputs, inputCount, stride, wide);
+    return Frame::sitePipeline(mShader, state, pInputs, inputCount, stride);
 }
 
 void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
@@ -268,7 +271,6 @@ void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
 }
 
 void TypedDraw::setMaterial(const SiteMaterial& rMaterial) {
-    finish();
     mFormVertex = 0;
     mShader = rMaterial.mShader;
     mState = rMaterial.mState;
@@ -276,7 +278,6 @@ void TypedDraw::setMaterial(const SiteMaterial& rMaterial) {
 }
 
 void TypedDraw::setWorld(const f32 (*pWorld)[4]) {
-    finish();
     if (pWorld != nullptr) {
         memcpy(mMtx, pWorld, sizeof(mMtx));
     } else {
@@ -288,7 +289,6 @@ void TypedDraw::setWorld(const f32 (*pWorld)[4]) {
 }
 
 void TypedDraw::setEye(const f32 (*pEye)[4]) {
-    finish();
     memcpy(mMtx, pEye, sizeof(mMtx));
     mEye = true;
     mBlockKnown = false;
@@ -296,7 +296,6 @@ void TypedDraw::setEye(const f32 (*pEye)[4]) {
 }
 
 void TypedDraw::setModelJoints(const ModelData* pData, const f32 (*pJoints)[4]) {
-    finish();
     mJointsOf = pData;
     mJoints = pJoints;
     mEye = false;
@@ -304,7 +303,6 @@ void TypedDraw::setModelJoints(const ModelData* pData, const f32 (*pJoints)[4]) 
 }
 
 void TypedDraw::drawMesh(Mesh* pMesh) {
-    finish();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = pMesh->mGpuMesh;
     rItem.pipeline = Frame::sitePipeline(mShader, Frame::finishState(mState.word()), pMesh->mFile);
@@ -330,10 +328,9 @@ void TypedDraw::drawMesh(Mesh* pMesh) {
 
 void TypedDraw::drawSiteMesh(u32 mesh, u32 indexCount, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount, u32 flags,
                              u32 firstIndex, u32 beforeMesh) {
-    finish();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = mesh;
-    rItem.pipeline = pipelineOf(pInputs, inputCount, stride, false);
+    rItem.pipeline = pipelineOf(pInputs, inputCount, stride);
     rItem.constants = mConstants;
     rItem.textures = mTable;
     rItem.block = block();
@@ -389,7 +386,6 @@ u32 TypedDraw::block() {
 }
 
 void TypedDraw::beginPlace(const f32 (*pPlace)[4]) {
-    finish();
     memcpy(mUnplaced, mMtx, sizeof(Mtx));
     mUnplacedBlock = mBlock;
     mUnplacedKnown = mBlockKnown;
@@ -398,7 +394,6 @@ void TypedDraw::beginPlace(const f32 (*pPlace)[4]) {
 }
 
 void TypedDraw::endPlace() {
-    finish();
     memcpy(mMtx, mUnplaced, sizeof(Mtx));
     mBlock = mUnplacedBlock;
     mBlockKnown = mUnplacedKnown;
@@ -481,11 +476,6 @@ namespace ScreenQuads {
     }
 }  // namespace ScreenQuads
 
-void TypedDraw::drawParticles(u32 firstRow, u32 count, u32 vertices) {
-    drawInstances(Frame::particlePipeline(Frame::finishState(mState.word())), firstRow, count,
-                  sizeof(NebulaParticleInstance) / 16, vertices);
-}
-
 void TypedDraw::drawParticleShapes(u32 firstRow, u32 count, u32 vertices) {
     drawInstances(Frame::particleShapePipeline(Frame::finishState(mState.word())), firstRow, count, sizeof(NebulaParticleShape) / 16,
                   vertices);
@@ -521,7 +511,6 @@ void TypedDraw::drawGlyphs(u32 firstRow, u32 count) {
 }
 
 void TypedDraw::drawInstances(u32 pipeline, u32 firstRow, u32 count, u32 rows, u32 vertices) {
-    finish();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.mesh = rows;
     rItem.pipeline = pipeline;
@@ -558,53 +547,13 @@ namespace {
         }
     }
 
-    void writeIndices(NebulaPrimitive primitive, u32 count, u32* pOut) {
-        switch (primitive) {
-        case NEBULA_PRIMITIVE_QUADS:
-            for (u32 q = 0; q < count / 4; q++) {
-                const u32 at = q * 4;
-                *pOut++ = at;
-                *pOut++ = at + 1;
-                *pOut++ = at + 2;
-                *pOut++ = at;
-                *pOut++ = at + 2;
-                *pOut++ = at + 3;
-            }
-            break;
-        case NEBULA_PRIMITIVE_TRIANGLE_STRIP:
-            for (u32 t = 0; t + 2 < count; t++) {
-                const bool odd = (t & 1) != 0;
-                *pOut++ = odd ? t + 1 : t;
-                *pOut++ = odd ? t : t + 1;
-                *pOut++ = t + 2;
-            }
-            break;
-        case NEBULA_PRIMITIVE_TRIANGLE_FAN:
-            for (u32 t = 0; t + 2 < count; t++) {
-                *pOut++ = 0;
-                *pOut++ = t + 1;
-                *pOut++ = t + 2;
-            }
-            break;
-        default:
-            break;
-        }
-    }
-
-    // What a widened corner carries after the site's vertex.
-    struct WideTail {
-        f32 ox, oy, oz;
-        u32 widen;  // 1 point, 2 line; 4 its right edge, 8 its bottom edge
-    };
-    enum { Widen_Point = 1, Widen_Line = 2, Widen_Right = 4, Widen_Bottom = 8 };
-
-    // Step 4's new path (FRAME-MODEL 2.12, R4.0): each fixed pattern's registered index list and the run it holds. A list
-    // made again for a longer run leaves the one before registered: lists in flight still name it, and it is a few
-    // kilobytes, made a few times in a run of the game.
+    // Step 4's path (FRAME-MODEL 2.12, R4.0): each fixed pattern's registered index list and the run it holds. A list made
+    // again for a longer run leaves the one before registered: lists in flight still name it, and it is a few kilobytes,
+    // made a few times in a run of the game.
     u32 sPatternMesh[IndexPatterns::Kind_Count];
     u32 sPatternRoom[IndexPatterns::Kind_Count];
 
-    // The registered list that draws a run of `count` vertices as `kind`, or 0 when the host made none.
+    // The registered list that draws a run of `count` vertices as `kind`.
     u32 patternList(IndexPatterns::Kind kind, u32 count) {
         if (sPatternRoom[kind] < count) {
             const u32 room = IndexPatterns::grownRoom(sPatternRoom[kind], count);
@@ -621,7 +570,7 @@ namespace {
             const u32 id = pHost->mesh_register(pHost->user, &mesh);
             delete[] pIndices;
             if (id == 0) {
-                return 0;
+                NEBULA_PANIC("the host made no index list for a site's pattern");
             }
             sPatternMesh[kind] = id;
             sPatternRoom[kind] = room;
@@ -629,33 +578,21 @@ namespace {
         return sPatternMesh[kind];
     }
 
-    // A primitive's pattern, and the switch's group its pattern follows (RenderPath.hpp).
-    bool patternOf(NebulaPrimitive primitive, IndexPatterns::Kind* pKind, RenderPath::Group* pGroup) {
+    IndexPatterns::Kind patternOf(NebulaPrimitive primitive) {
         switch (primitive) {
         case NEBULA_PRIMITIVE_QUADS:
-            *pKind = IndexPatterns::Kind_Quads;
-            *pGroup = RenderPath::Group_SiteQuads;
-            return true;
+            return IndexPatterns::Kind_Quads;
         case NEBULA_PRIMITIVE_TRIANGLE_FAN:
-            *pKind = IndexPatterns::Kind_Fan;
-            *pGroup = RenderPath::Group_SiteQuads;
-            return true;
+            return IndexPatterns::Kind_Fan;
         case NEBULA_PRIMITIVE_TRIANGLE_STRIP:
-            *pKind = IndexPatterns::Kind_Strip;
-            *pGroup = RenderPath::Group_SiteStrips;
-            return true;
+            return IndexPatterns::Kind_Strip;
         default:
-            return false;
+            NEBULA_PANIC("a site's vertices as lines or points (a site's lines and points are shapes)");
         }
     }
 }  // namespace
 
 void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount) {
-    mPrimitive = primitive;
-    mCount = count;
-    mStride = stride;
-    mLayout = pInputs;
-    mLayoutCount = inputCount;
     void* pVertices = FrameRing::vertices(count * stride, &mRingAt);
     if (count == 0) {
         // Nothing to draw, but the number stays used: the draws after it keep theirs from frame to frame.
@@ -663,8 +600,6 @@ void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const N
         return pVertices;
     }
     // In the frame's order from here on, whatever else draws before the vertices are written.
-    const bool wide = primitive == NEBULA_PRIMITIVE_LINES || primitive == NEBULA_PRIMITIVE_LINE_STRIP || primitive == NEBULA_PRIMITIVE_POINTS;
-    mItem = Frame::itemCount();
     NebulaFrameItem& rItem = Frame::addItem();
     rItem.constants = mConstants;
     rItem.textures = mTable;
@@ -675,103 +610,21 @@ void* TypedDraw::begin(NebulaPrimitive primitive, u32 count, u32 stride, const N
     rItem.part = Frame::nextPart();
     rItem.view = Frame::currentView();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    if (wide) {
-        mOpen = true;
-        return pVertices;
-    }
     rItem.mesh = stride;
-    rItem.pipeline = pipelineOf(pInputs, inputCount, stride, false);
+    rItem.pipeline = pipelineOf(pInputs, inputCount, stride);
     rItem.ring_at = mRingAt;
     rItem.ring_count = count;
-    const u32 indices = indexCount(primitive, count);
-    IndexPatterns::Kind kind;
-    RenderPath::Group group;
-    const u32 pattern = indices != 0 && patternOf(primitive, &kind, &group) && Frame::paths().of(group) == RenderPath::Path_New
-                            ? patternList(kind, count)
-                            : 0u;
-    if (pattern != 0) {
-        // The pattern's list from this draw's first vertex: no index is written.
-        rItem.first = pattern;
-        rItem.count = indices;
-        rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING | NEBULA_ITEM_PATTERN);
-        return pVertices;
-    }
-    if (indices != 0) {
-        u32 first;
-        writeIndices(primitive, count, FrameRing::indices(indices, &first));
-        rItem.first = first;
-        rItem.count = indices;
-    } else {
+    if (primitive == NEBULA_PRIMITIVE_TRIANGLES) {
         rItem.first = 0;
         rItem.count = count;
+        rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING);
+        return pVertices;
     }
-    rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING | (indices != 0 ? NEBULA_ITEM_INDEXED : 0));
+    // The pattern's list from this draw's first vertex: no index is written.
+    rItem.first = patternList(patternOf(primitive), count);
+    rItem.count = indexCount(primitive, count);
+    rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING | NEBULA_ITEM_PATTERN);
     return pVertices;
-}
-
-void TypedDraw::widen() {
-    // Each line or point becomes a quad of corners: the site's vertex, the line's other end, which corner it is.
-    const bool points = mPrimitive == NEBULA_PRIMITIVE_POINTS;
-    const u32 segments = points ? mCount : mPrimitive == NEBULA_PRIMITIVE_LINES ? mCount / 2 : (mCount >= 2 ? mCount - 1 : 0);
-    const u32 stride = mStride + sizeof(WideTail);
-    u32 at;
-    u8* pOut = static_cast< u8* >(FrameRing::vertices(segments * 4 * stride, &at));
-    // The ring may have moved: find the site's vertices by their place.
-    u8* pSource = pOut - at + mRingAt;
-    const auto corner = [&](u32 vertex, u32 other, u32 widen) {
-        memcpy(pOut, pSource + vertex * mStride, mStride);
-        WideTail tail;
-        memcpy(&tail.ox, pSource + other * mStride, sizeof(f32) * 3);
-        tail.widen = widen;
-        memcpy(pOut + mStride, &tail, sizeof(tail));
-        pOut += stride;
-    };
-    for (u32 i = 0; i < segments; i++) {
-        if (points) {
-            corner(i, i, Widen_Point);
-            corner(i, i, Widen_Point | Widen_Right);
-            corner(i, i, Widen_Point | Widen_Right | Widen_Bottom);
-            corner(i, i, Widen_Point | Widen_Bottom);
-        } else {
-            const u32 a = mPrimitive == NEBULA_PRIMITIVE_LINES ? i * 2 : i;
-            const u32 b = a + 1;
-            corner(a, b, Widen_Line);
-            corner(a, b, Widen_Line | Widen_Right);
-            corner(b, a, Widen_Line | Widen_Right);
-            corner(b, a, Widen_Line);
-        }
-    }
-    u32 first;
-    u32* pIndices = FrameRing::indices(segments * 6, &first);
-    writeIndices(NEBULA_PRIMITIVE_QUADS, segments * 4, pIndices);
-
-    NebulaLayoutInput* inputs = Frame::layoutRoom(Frame::cLayoutRoomWiden, mLayoutCount + 2);
-    for (u32 i = 0; i < mLayoutCount; i++) {
-        inputs[i] = mLayout[i];
-        inputs[i].stride = static_cast< u32 >(stride);
-    }
-    inputs[mLayoutCount] = {NEBULA_INPUT_TANGENT, 0, 0, static_cast< u32 >(mStride), static_cast< u32 >(stride)};
-    inputs[mLayoutCount + 1] = {NEBULA_INPUT_WIDEN, 0, 3, static_cast< u32 >(mStride + 12), static_cast< u32 >(stride)};
-
-    NebulaFrameItem& rItem = Frame::itemAt(mItem);
-    rItem.mesh = stride;
-    rItem.pipeline = pipelineOf(inputs, mLayoutCount + 2, stride, true);
-    rItem.ring_at = at;
-    rItem.ring_count = segments * 4;
-    rItem.first = first;
-    rItem.count = segments * 6;
-    rItem.flags = static_cast< u32 >(mFlags | NEBULA_ITEM_RING | NEBULA_ITEM_INDEXED | NEBULA_ITEM_WIDE |
-                                     (mState.spread_lines ? NEBULA_ITEM_SPREAD_LINES : 0) |
-                                     (mState.spread_points ? NEBULA_ITEM_SPREAD_POINTS : 0));
-    rItem.line_width = mState.line_width * (1.0f / NebulaFrameClock::cScreenHeight);
-    rItem.point_size = mState.point_size * (1.0f / NebulaFrameClock::cScreenHeight);
-}
-
-void TypedDraw::finish() {
-    if (mOpen) {
-        mOpen = false;
-        widen();
-    }
 }
 
 SiteMeshData::SiteMeshData()

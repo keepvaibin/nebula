@@ -78,14 +78,8 @@ void ShadowVolumeLine::drawShape(TypedDraw& rDraw) const {
 
     f32 fromLength = mFromWidth + calcBaseDropLength(mFromShadowController);
     // On the shadows' new path the shape is a kept mesh, written when it changed (R4.3).
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteShadows) == RenderPath::Path_New;
-    if (kept) {
-        mShape.begin();
-    }
+    mShape.begin();
     const auto run = [&](NebulaPrimitive primitive, u32 count) -> VertexP* {
-        if (!kept) {
-            return rDraw.vertices< VertexP >(primitive, count);
-        }
         return primitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP ? mShape.strip(count)
                : primitive == NEBULA_PRIMITIVE_TRIANGLE_FAN ? mShape.fan(count)
                                                              : mShape.quads(count);
@@ -123,10 +117,8 @@ void ShadowVolumeLine::drawShape(TypedDraw& rDraw) const {
     *vtx++ = {points[5].x, points[5].y, points[5].z};
     *vtx++ = {points[0].x, points[0].y, points[0].z};
     *vtx++ = {points[1].x, points[1].y, points[1].z};
-    if (kept) {
-        mShape.send();
-        mShape.draw(rDraw, 0, 0xFFFFFFFFu);
-    }
+    mShape.send();
+    mShape.draw(rDraw, 0, 0xFFFFFFFFu);
 }
 
 // The line stands between two shadows' hosts: either host renewed starts a new object.

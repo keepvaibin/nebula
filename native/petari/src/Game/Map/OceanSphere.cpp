@@ -696,17 +696,13 @@ void OceanSphere::draw() const {
 
 void OceanSphere::drawFace(TypedDraw& rDraw, bool& rWritten) const {
     // On the strips' new path the face is written once a draw into its kept mesh, handed when the waves moved it.
-    if (Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New) {
-        if (!rWritten) {
-            mLiveFace.begin();
-            writeSphere< VertexPNT2 >([this](u32 count) { return mLiveFace.strip(count); });
-            mLiveFace.send();
-            rWritten = true;
-        }
-        mLiveFace.draw(rDraw, 0, 0xFFFFFFFFu);
-        return;
+    if (!rWritten) {
+        mLiveFace.begin();
+        writeSphere< VertexPNT2 >([this](u32 count) { return mLiveFace.strip(count); });
+        mLiveFace.send();
+        rWritten = true;
     }
-    writeSphere< VertexPNT2 >([&rDraw](u32 count) { return rDraw.vertices< VertexPNT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, count); });
+    mLiveFace.draw(rDraw, 0, 0xFFFFFFFFu);
 }
 
 void OceanSphere::drawBack(TypedDraw& rDraw) const {

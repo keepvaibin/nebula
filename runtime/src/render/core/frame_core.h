@@ -47,9 +47,6 @@ inline constexpr std::uint32_t kRowsPerLight = 4u;
     return kLightSetHeaderRows + kRowsPerLight * lights;
 }
 static_assert(sizeof(NebulaFrameLight) == kRowsPerLight * 16u);
-// An instanced particle's rows (NebulaParticleInstance), as particle_instances.hlsl reads them.
-inline constexpr std::uint32_t kParticleRows = 10u;
-static_assert(sizeof(NebulaParticleInstance) == kParticleRows * 16u);
 // A particle's shape's rows (NebulaParticleShape), as particle_shapes.hlsl reads them (R4.4).
 inline constexpr std::uint32_t kParticleShapeRows = 5u;
 static_assert(sizeof(NebulaParticleShape) == kParticleShapeRows * 16u);

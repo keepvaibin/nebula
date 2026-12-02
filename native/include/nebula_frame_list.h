@@ -157,7 +157,6 @@ enum {
     NEBULA_ITEM_REFLECT_AO = 1u << 2,  /* writes depth and colour before the opaque end: an object for occlusion */
     NEBULA_ITEM_PLAIN_MESH = 1u << 3,  /* never the curved form of its mesh */
     NEBULA_ITEM_NO_CULL = 1u << 4,     /* not culled by its bounds */
-    NEBULA_ITEM_PARTICLE = 1u << 5,    /* ring vertices are particle corners: position, position before, two colours, coordinate */
     NEBULA_ITEM_DISCRETE_VERTICES = 1u << 6, /* regenerated or sorted topology: vertex ordinals have no identity */
     NEBULA_ITEM_INSTANCES = 1u << 7,   /* `ring_count` instances of `mesh` rows each from row `ring_at` of the list's
                                           `instance_rows`, `count` vertices each: the pipeline's vertex stage reads them */
@@ -224,18 +223,6 @@ enum {
                                           player's alpha shadow, a shadow surface */
     NEBULA_CATEGORY_DRAW = 128, /* + the game's MR::DrawType (those under 128) */
 };
-
-/* A particle a NEBULA_ITEM_INSTANCES draw places (particle_instances.hlsl): ten rows of four floats. Its corners, in the
-   particle's own units, are the draw's (the particle material's quad); the vertex stage takes each through `now` and
-   `before` and places it at the presented frame's time. */
-typedef struct NebulaParticleInstance {
-    float now[3][4];     /* the particle's matrix in the world this game frame */
-    float before[3][4];  /* and the one before (the same when it did not move on from one) */
-    float coord[3][4];   /* coord_mode 1: s, t from the corner's (rows 0-1); 2: s, t, q from its place in the particle */
-    uint32_t prm, env;   /* R << 24 | G << 16 | B << 8 | A */
-    uint32_t coord_mode; /* 0: the corner's own coordinates */
-    uint32_t reserved;
-} NebulaParticleInstance;
 
 /* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): five rows of four, in the world.
    The program builds its shape from the camera of the picture drawn, by kind (`kind`'s low byte):
@@ -427,7 +414,7 @@ typedef struct NebulaFrameList {
     const NebulaFrameConstants* constants;
     const void* ring_vertices;
     const uint32_t* ring_indices;
-    const float (*instance_rows)[4]; /* NEBULA_ITEM_INSTANCES draws' instances (NebulaParticleInstance, NebulaGlyphInstance) */
+    const float (*instance_rows)[4]; /* NEBULA_ITEM_INSTANCES draws' instances (NebulaParticleShape, NebulaGlyphInstance) */
     uint32_t pass_count, item_count, view_count, camera_count;
     uint32_t block_count, light_set_count, constants_count;
     uint32_t light_count, light_follow_count;

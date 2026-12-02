@@ -6,29 +6,19 @@
 // tools/lumacore/luma_test.py; a player's run is main's defaults, the settings screen has no such choice). The writer of a
 // record reads its group's path here and marks the record with its step's bit (NebulaFrameConstants.flags), so the walk
 // serves both paths without a table of its own. The last landing of a step deletes its old path, its bit and its groups
-// here: step 3's went at R3.13. Step 4 (R4, FRAME-MODEL 2.12): the families of draw sites, made by R4.0; each group's
-// landing sets its own default. Header only: native/tests/render_path_tests.cpp.
+// here: step 3's went at R3.13 and step 4's (the draw sites) at R4.9, so the table holds no group until R5's first.
+// Header only: native/tests/render_path_tests.cpp.
 
 #include <stdint.h>
 #include <string.h>
 
 namespace RenderPath {
     enum Step : uint8_t {
-        Step_Sites,  // step 4: the site draws as records made once
-        Step_Count
+        Step_Count  // no step is switched
     };
 
-    // Step 4's groups (FRAME-MODEL 2.7.3). A site's fixed index pattern follows its primitive's group (quads and fans:
-    // SiteQuads; strips and lists: SiteStrips; lines and points: SiteWide); a family's own records follow its family's.
     enum Group : uint8_t {
-        Group_SiteQuads,      // quads, then fans (R4.1)
-        Group_SiteStrips,     // strips (R4.2)
-        Group_SiteShadows,    // shadow volumes and surfaces (R4.3)
-        Group_SiteParticles,  // particles (R4.4)
-        Group_SiteWide,       // widened lines and points (R4.5)
-        Group_SiteChosen,     // the three sites that choose their primitive as they run
-        Group_Site2D,         // 2-D gauges and glows (R4.6)
-        Group_Count
+        Group_Count  // no group is switched
     };
 
     enum Path : uint8_t {
@@ -45,13 +35,6 @@ namespace RenderPath {
     // Every group of every step, by Group. A landing changes one group's default. The one entry past the groups (a name
     // of no characters) is the table's end: an array of no entries is not C++, and the loops below stop at it.
     static const GroupInfo cGroups[Group_Count + 1] = {
-        {Step_Sites, "site-quads", Path_New},   // the index patterns, the snow tile (R4.0, R4.1)
-        {Step_Sites, "site-strips", Path_New},  // the index patterns (R4.0, R4.2)
-        {Step_Sites, "site-shadows", Path_New},  // the volume's one draw, the surface meshes (R4.3)
-        {Step_Sites, "site-particles", Path_New},  // the shapes built by the vertex stage (R4.4)
-        {Step_Sites, "site-wide", Path_New},       // the lines as shapes, the snow's flakes facing the view (R4.5)
-        {Step_Sites, "site-chosen", Path_Old},
-        {Step_Sites, "site-2d", Path_New},          // the kept squares, the kept strips (R4.6)
         {Step_Count, "", Path_Old},
     };
 

@@ -6,6 +6,7 @@ extern "C" {
 
 #include <nebula_color.h>
 #include <nebula_game_api.h>
+#include <nebula_model.h>
 
 typedef struct SiteTexture {
     const void* mImage;
@@ -19,6 +20,8 @@ typedef struct SiteTexture {
     f32 mMinLod;
     f32 mMaxLod;
     f32 mLodBias;
+    // The sampler the fields above decide, made when they are set (SiteTextures::init, setFilter, setSampler; P-155).
+    NebulaModelSampler mSampler;
 } SiteTexture;
 
 

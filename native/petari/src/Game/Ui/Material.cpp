@@ -738,7 +738,7 @@ namespace Ui {
         for (u32 i = 0; i < textureCount; i++) {
             const u32 map = pFormTextures[i];
             if (map < mapCount && mapUsed[map]) {
-                SiteTextures::toFrame(maps[map], &list[i]);
+                list[i] = SiteTextures::frameOf(maps[map], RenderTexture::idOf(maps[map].mImage));
             }
         }
         const NebulaHostServices* pHost = nebula_host();

@@ -437,14 +437,13 @@ void SnowFloorTile::draw() const {
     // where that is above the layer's threshold; blended by alpha, back faces culled, depth tested and written. A layer
     // was sStripCount quads in one place, each blended over the one before; the new path (P-196, R4.1) draws one quad
     // whose alpha is that of the sStripCount blends.
-    const bool oneQuad = Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New;
     SiteMaterial material;
     TDDraw::setupNative(&material, 1, 1, false);
     material.setShader(NEBULA_SHADER_COLOR_TEX_ALPHA);
     material.mState.cull = NEBULA_CULL_BACK;
     material.setDepth(true, NEBULA_COMPARE_LEQUAL, true);
     material.setTexture(0, mTexture);
-    material.constants[7] = oneQuad ? static_cast< f32 >(::sStripCount) : 1.0f;
+    material.constants[7] = static_cast< f32 >(::sStripCount);
 
     for (u32 i = 0; i < static_cast< u32 >(::sLayerCount); i++) {
         u8 threshold = i * (240 / ::sLayerCount) + 1;
@@ -457,7 +456,7 @@ void SnowFloorTile::draw() const {
         Color8 color(r, g, b, a);
         material.setColor(0, color.r, color.g, color.b, color.a);
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        drawLayer(site, i, oneQuad ? 1u : static_cast< u32 >(::sStripCount));
+        drawLayer(site, i, 1u);
     }
 }
 

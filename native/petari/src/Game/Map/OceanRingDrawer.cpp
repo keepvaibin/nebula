@@ -118,7 +118,7 @@ OceanRingPartDrawer::OceanRingPartDrawer(const OceanRing* pRing, int startIndex,
 
 void OceanRingPartDrawer::initMesh(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2) {
     mMesh.init( 2 * mOceanRing->mStride * (mNumPoints - 1));
-    drawGD(pTexCoordU0, pTexCoordU1, pTexCoordU2);
+    writeMesh(pTexCoordU0, pTexCoordU1, pTexCoordU2);
     mMesh.send();
 }
 
@@ -130,7 +130,7 @@ void OceanRingPartDrawer::draw(TypedDraw& rDraw) const {
     }
 }
 
-void OceanRingPartDrawer::drawGD(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2) {
+void OceanRingPartDrawer::writeMesh(f32* pTexCoordU0, f32* pTexCoordU1, f32* pTexCoordU2) {
     VertexPCT3* vtx = nullptr;
     walkPartSegments(
         *this, [&](s32 count) { vtx = mMesh.strip(count); },
@@ -259,13 +259,13 @@ void OceanRingDrawer::initParts() {
 
 void OceanRingDrawer::initMesh() {
     mMesh.init(2 * getRingStripPoints(mRing));
-    drawGD();
+    writeMesh();
     mMesh.send();
 }
 
 // The whole ring as one flat strip between its two edge lines (last and first point across) at rest; V matches the
 // part strips' at those points.
-void OceanRingDrawer::drawGD() {
+void OceanRingDrawer::writeMesh() {
     const s32 numPoints = getRingStripPoints(mRing);
     const s32 lastAcross = mRing->mStride - 1;
     const f32 edgeV01 = cTexStep01 * lastAcross;

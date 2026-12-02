@@ -141,19 +141,10 @@ void MarioActor::writeBackScreenBox() const {
     material.setDepth(true, NEBULA_COMPARE_ALWAYS, true);
     material.setTexture(0, texture);
     TypedDraw site = TDDraw::site(material, 2);
-    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-        // The box as the shape program's quad (R4.6, kind 2): its corners and coordinates in numbers.
-        const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.9999f), Vec3f(maximum.x, minimum.y, 0.9999f),
-                                  Vec3f(maximum.x, maximum.y, 0.9999f), Vec3f(minimum.x, maximum.y, 0.9999f)};
-        TDDraw::drawQuad(site, corners, u0, v0, u1, v1, 0xFFFFFFFFu);
-        TDDraw::close();
-        return;
-    }
-    VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-    *vtx++ = {minimum.x, minimum.y, 0.9999f, u0, v0};
-    *vtx++ = {maximum.x, minimum.y, 0.9999f, u1, v0};
-    *vtx++ = {maximum.x, maximum.y, 0.9999f, u1, v1};
-    *vtx++ = {minimum.x, maximum.y, 0.9999f, u0, v1};
+    // The box as the shape program's quad (R4.6, kind 2): its corners and coordinates in numbers.
+    const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.9999f), Vec3f(maximum.x, minimum.y, 0.9999f),
+                              Vec3f(maximum.x, maximum.y, 0.9999f), Vec3f(minimum.x, maximum.y, 0.9999f)};
+    TDDraw::drawQuad(site, corners, u0, v0, u1, v1, 0xFFFFFFFFu);
     TDDraw::close();
 }
 
@@ -406,7 +397,6 @@ void MarioActor::drawWallShade(const Vec3f& rPosition, const Vec3f& rNormal, f32
     material.constants[1] = 1.0f;
     material.setDepth(true, NEBULA_COMPARE_GREATER, false);
     material.setTexture(0, mMaskTextures[mMaskIndex]);
-    Mtx rotation;
     Vec3f tangent(0.0f, rNormal.z, -rNormal.y);
 
     if (MR::isNearZero(tangent)) {
@@ -415,23 +405,10 @@ void MarioActor::drawWallShade(const Vec3f& rPosition, const Vec3f& rNormal, f32
 
     MR::normalizeOrZero(&tangent);
     TypedDraw site = TDDraw::site(material, 0);
-    if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
-        // 16 segments of pi / 8 about the normal, 5 behind the wall's point; the mask's coordinates 10 (cos, sin) at the
-        // rim (R4.1: the shape program).
-        TDDraw::drawFan(site, subtractOffset(rPosition, rNormal * 5.0f), rNormal, tangent * radius, 0.0f, 0.3926991f, 16, 128,
-                        1, 10.0f);
-        return;
-    }
-    NebulaMtxRotAxisRad(rotation, &rNormal, 0.3926991f);
-    VertexPCT* vtx = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_TRIANGLE_FAN, 18);
-    *vtx++ = {rPosition.x - 5.0f * rNormal.x, rPosition.y - 5.0f * rNormal.y, rPosition.z - 5.0f * rNormal.z, Rgba8(128), 0.0f, 0.0f};
-
-    for (u32 i = 0; i <= 16; i++) {
-        f32 angle = 2.0f * ((i / 16.0f) * FloatUtil::PI());
-        Vec3f point = subtractOffset(rPosition, rNormal * 5.0f) + tangent * radius;
-        *vtx++ = {point.x, point.y, point.z, Rgba8(1), 10.0f * Angle::cosRadian(angle), 10.0f * MR::sin(angle)};
-        NebulaMtxMultVecSR(rotation, &tangent, &tangent);
-    }
+    // 16 segments of pi / 8 about the normal, 5 behind the wall's point; the mask's coordinates 10 (cos, sin) at the
+    // rim (R4.1: the shape program).
+    TDDraw::drawFan(site, subtractOffset(rPosition, rNormal * 5.0f), rNormal, tangent * radius, 0.0f, 0.3926991f, 16, 128,
+                    1, 10.0f);
 }
 
 void MarioActor::drawSpinInhibit() const {
@@ -458,18 +435,10 @@ namespace {
         material.constants[4] = phase;
         material.constants[5] = perRow;
         TypedDraw site = TDDraw::site(material, 2);
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The kept square over the screen (R4.6, kind 1), its size in the matrix.
-            Mtx place;
-            ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
-            ScreenQuads::drawPT(site, place);
-            return;
-        }
-    VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-        *vtx++ = {0.0f, height, 0.0f, 0.0f, 1.0f};
-        *vtx++ = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-        *vtx++ = {MR::getScreenWidth(), height, 0.0f, 1.0f, 1.0f};
-        *vtx++ = {MR::getScreenWidth(), 0.0f, 0.0f, 1.0f, 0.0f};
+        // The kept square over the screen (R4.6, kind 1), its size in the matrix.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
+        ScreenQuads::drawPT(site, place);
     }
 }  // namespace
 
@@ -708,19 +677,10 @@ bool MarioActor::drawDarkMask() const {
     minimum = origin;
     maximum = origin + Vec2f(width, height);
     TypedDraw site = TDDraw::site(material, 2);
-    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-        // The mask's box as the shape program's quad (R4.6, kind 2), its texture four times across.
-        const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.0f), Vec3f(maximum.x, minimum.y, 0.0f),
-                                  Vec3f(maximum.x, maximum.y, 0.0f), Vec3f(minimum.x, maximum.y, 0.0f)};
-        TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 4.0f, 4.0f, 0xFFFFFFFFu);
-        TDDraw::close();
-        return true;
-    }
-    VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-    *vtx++ = {minimum.x, minimum.y, 0.0f, 0.0f, 0.0f};
-    *vtx++ = {maximum.x, minimum.y, 0.0f, 4.0f, 0.0f};
-    *vtx++ = {maximum.x, maximum.y, 0.0f, 4.0f, 4.0f};
-    *vtx++ = {minimum.x, maximum.y, 0.0f, 0.0f, 4.0f};
+    // The mask's box as the shape program's quad (R4.6, kind 2), its texture four times across.
+    const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.0f), Vec3f(maximum.x, minimum.y, 0.0f),
+                              Vec3f(maximum.x, maximum.y, 0.0f), Vec3f(minimum.x, maximum.y, 0.0f)};
+    TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 4.0f, 4.0f, 0xFFFFFFFFu);
     TDDraw::close();
     return true;
 }

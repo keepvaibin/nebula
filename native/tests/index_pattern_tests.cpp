@@ -1,5 +1,6 @@
 // IndexPatterns (R4.0, FRAME-MODEL 2.12): the registered index list of each fixed pattern against the indices TypedDraw
-// wrote at every draw (TypedDraw.cpp's writeIndices, copied here as it stood at d9cd21119), for every run the sites use:
+// wrote at every draw before R4.9 deleted it (its index writer, copied here as it stood at d9cd21119), for every run the
+// sites use:
 // the list for the longest run asked, read from its start, gives a shorter run's indices.
 #include "Game/Render/IndexPatterns.hpp"
 
@@ -31,7 +32,7 @@ namespace {
         }
     }
 
-    void writeIndices(Primitive primitive, uint32_t count, uint32_t* pOut) {
+    void drawIndices(Primitive primitive, uint32_t count, uint32_t* pOut) {
         switch (primitive) {
         case QUADS:
             for (uint32_t q = 0; q < count / 4; q++) {
@@ -82,7 +83,7 @@ int main() {
             const uint32_t n = oldIndexCount(primitives[k], count);
             expect(indexCount(kind, count) == n, "the pattern's index count is the old path's", k, count);
             std::vector< uint32_t > old(n + 1, 0xFFFFFFFFu);
-            writeIndices(primitives[k], count, old.data());
+            drawIndices(primitives[k], count, old.data());
             bool same = n <= list.size();
             for (uint32_t i = 0; same && i < n; i++) {
                 same = list[i] == old[i];

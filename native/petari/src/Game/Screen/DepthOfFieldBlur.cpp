@@ -107,11 +107,8 @@ void DepthOfFieldBlur::drawZAlphaTex() const {
 
     // The ramp's stops along the whole texture: a kept strip on the 2-D sites' new path (R4.6), handed again only when
     // the distances change.
-    const bool kept = Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New;
-    if (kept) {
-        mRamp.begin();
-    }
-    VertexPC* vtx = kept ? mRamp.strip(8) : site.vertices< VertexPC >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 8);
+    mRamp.begin();
+    VertexPC* vtx = mRamp.strip(8);
     {
         u8 blurMinDist;
         u8 blurMaxDist = 248;
@@ -143,10 +140,8 @@ void DepthOfFieldBlur::drawZAlphaTex() const {
             }
         }
     }
-    if (kept) {
-        mRamp.send();
-        mRamp.drawStill(site, 0, 0xFFFFFFFFu);
-    }
+    mRamp.send();
+    mRamp.drawStill(site, 0, 0xFFFFFFFFu);
 }
 
 void DepthOfFieldBlur::createBlurTexture() const {

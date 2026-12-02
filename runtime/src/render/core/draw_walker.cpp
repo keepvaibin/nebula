@@ -44,7 +44,6 @@ void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
 
 namespace galaxy::render {
 
-using core::kParticleRows;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
 using core::ListData;
@@ -200,7 +199,7 @@ void RenderCore::count_coverage(const ListData& now, const ListData& before) noe
         CoverageCount& count = coverage_[(item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT];
         ++count.items;
         const std::uint32_t pair = now.item_before[i];
-        const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u && (item.flags & NEBULA_ITEM_PARTICLE) == 0u;
+        const bool ring = (item.flags & NEBULA_ITEM_RING) != 0u;
         if ((item.flags & NEBULA_ITEM_DISCRETE_VERTICES) != 0u) {
             ++count.discrete;
         } else if (pair == NEBULA_NONE32 && (item.block >= now.block_before.size() || now.block_before[item.block] == NEBULA_NONE32)) {
@@ -460,7 +459,7 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
             for (std::uint32_t i = 0; i < list.item_count; ++i) {
                 const NebulaFrameItem& item = list.items[i];
                 const std::uint32_t pair = now.item_before[i];
-                if ((item.flags & NEBULA_ITEM_RING) == 0u || (item.flags & NEBULA_ITEM_PARTICLE) != 0u || pair == NEBULA_NONE32) {
+                if ((item.flags & NEBULA_ITEM_RING) == 0u || pair == NEBULA_NONE32) {
                     continue;
                 }
                 const NebulaFrameItem& other = before->list->items[pair];

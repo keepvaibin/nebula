@@ -252,15 +252,10 @@ void WaterPlant::initPlantAfterPlacement() {
     }
 }
 
-void WaterPlant::drawDirect(TypedDraw& rDraw, const Vec3f& rSide) const {
-    f32 drawOffsetX = mHalfWidth * rSide.x;
-    f32 drawOffsetZ = mHalfWidth * rSide.z;
-    // On the strips' new path each corner is a band record whose side is the view's right axis, flat (FRAME-MODEL 2.12,
+void WaterPlant::drawDirect(TypedDraw& rDraw, const Vec3f& /*rSide*/) const {
+    // Each corner is a band record whose side is the view's right axis, flat (FRAME-MODEL 2.12,
     // site 23): the vertex stage turns the plants to the picture's view, not the step's camera.
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New;
-    if (kept) {
-        mBand.begin();
-    }
+    mBand.begin();
 
     for (int i = 0; i < mPlantNum; i++) {
         const PlantData& rPlant = mPlantDataArray[i];
@@ -286,31 +281,16 @@ void WaterPlant::drawDirect(TypedDraw& rDraw, const Vec3f& rSide) const {
         drawVec2.y += rPlant.mHeight2;
         drawVec3.y += rPlant.mHeight3;
 
-        if (kept) {
-            const Vec3f* pRows[4] = {&drawVec3, &drawVec2, &drawVec1, position};
-            VertexBand* pBand = mBand.strip(8);
-            for (int k = 0; k < 8; k++) {
-                const Vec3f& rAt = *pRows[k / 2];
-                *pBand++ = {rAt.x, rAt.y, rAt.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, (k & 1) != 0 ? mHalfWidth : -mHalfWidth, 0.0f, 0.0f,
-                            Rgba8(0xFF, 0xFF, 0xFF, 0xFF), ::cTexCoords[2 * k], ::cTexCoords[2 * k + 1]};
-            }
-            continue;
+        const Vec3f* pRows[4] = {&drawVec3, &drawVec2, &drawVec1, position};
+        VertexBand* pBand = mBand.strip(8);
+        for (int k = 0; k < 8; k++) {
+            const Vec3f& rAt = *pRows[k / 2];
+            *pBand++ = {rAt.x, rAt.y, rAt.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, (k & 1) != 0 ? mHalfWidth : -mHalfWidth, 0.0f, 0.0f,
+                        Rgba8(0xFF, 0xFF, 0xFF, 0xFF), ::cTexCoords[2 * k], ::cTexCoords[2 * k + 1]};
         }
-        // Each vertex's texture coordinate is its entry of ::cTexCoords.
-        VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 8);
-        *vtx++ = {drawVec3.x - drawOffsetX, drawVec3.y, drawVec3.z - drawOffsetZ, ::cTexCoords[2 * 0], ::cTexCoords[2 * 0 + 1]};
-        *vtx++ = {drawVec3.x + drawOffsetX, drawVec3.y, drawVec3.z + drawOffsetZ, ::cTexCoords[2 * 1], ::cTexCoords[2 * 1 + 1]};
-        *vtx++ = {drawVec2.x - drawOffsetX, drawVec2.y, drawVec2.z - drawOffsetZ, ::cTexCoords[2 * 2], ::cTexCoords[2 * 2 + 1]};
-        *vtx++ = {drawVec2.x + drawOffsetX, drawVec2.y, drawVec2.z + drawOffsetZ, ::cTexCoords[2 * 3], ::cTexCoords[2 * 3 + 1]};
-        *vtx++ = {drawVec1.x - drawOffsetX, drawVec1.y, drawVec1.z - drawOffsetZ, ::cTexCoords[2 * 4], ::cTexCoords[2 * 4 + 1]};
-        *vtx++ = {drawVec1.x + drawOffsetX, drawVec1.y, drawVec1.z + drawOffsetZ, ::cTexCoords[2 * 5], ::cTexCoords[2 * 5 + 1]};
-        *vtx++ = {position->x - drawOffsetX, position->y, position->z - drawOffsetZ, ::cTexCoords[2 * 6], ::cTexCoords[2 * 6 + 1]};
-        *vtx++ = {position->x + drawOffsetX, position->y, position->z + drawOffsetZ, ::cTexCoords[2 * 7], ::cTexCoords[2 * 7 + 1]};
     }
-    if (kept) {
-        mBand.send();
-        mBand.drawBand(rDraw);
-    }
+    mBand.send();
+    mBand.drawBand(rDraw);
 }
 
 WaterPlantDrawInit::WaterPlantDrawInit()

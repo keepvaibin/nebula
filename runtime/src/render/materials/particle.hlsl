@@ -16,7 +16,7 @@ struct MaterialConstants {
     float4 alpha_ref;     // the alpha test's references (0-1)
     float4 params;        // x: the colour mode (ParticleShapeData::mColorMode 0-5), y: the alpha mode (0-1), z: flags (1
                           // indirect, 2 second texture, 4 projected coordinates, 8 child: texture 1), w: an instanced
-                          // draw's first corner place (particle_instances.hlsl kQuadPlace)
+                          // draw's first corner place (particle_quads.hlsli kQuadPlace)
     float4 test;          // x, y: the alpha test's compares 0 and 1, z: its logic (and, or, xor, xnor), w: an instanced
                           // draw's first corner coordinate (kQuadCoord)
 };

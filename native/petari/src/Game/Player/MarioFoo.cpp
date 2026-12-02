@@ -617,18 +617,8 @@ f32 MarioFoo::calcRingAcc() {
     return 1.0f;
 }
 
-namespace {
-    void sendVertex(VertexPT*& rVtx, const Vec3f& rPosition, const Vec2f& rCoord) {
-        *rVtx++ = {rPosition.x, rPosition.y, rPosition.z, rCoord.x, rCoord.y};
-    }
-}  // namespace
-
 void MarioFoo::draw3D() const {
     Vec3f beamVertices[4];
-    Vec3f leftEdge[2];
-    Vec3f rightEdge[2];
-    Vec3f nextLeftEdge[2];
-    Vec3f nextRightEdge[2];
 
     if (getPlayer()->mHitStates.jet) {
         SiteMaterial material;
@@ -655,31 +645,13 @@ void MarioFoo::draw3D() const {
         beamVertices[2] = center - side * 50.0f + front * 2000.0f * length;
         beamVertices[3] = center - side * 50.0f;
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
-            // The two beams as the shape program's quads (R4.1).
-            TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
-            beamVertices[0] = center + side * 70.0f;
-            beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
-            beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
-            beamVertices[3] = center + side * 50.0f;
-            TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
-        } else {
-            VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-            sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
-            sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
-            sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
-            sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
-
-            beamVertices[0] = center + side * 70.0f;
-            beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
-            beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
-            beamVertices[3] = center + side * 50.0f;
-            vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-            sendVertex(vtx, beamVertices[0], Vec2f(0.0f, 0.0f));
-            sendVertex(vtx, beamVertices[1], Vec2f(0.5f, 0.0f));
-            sendVertex(vtx, beamVertices[2], Vec2f(0.5f, 1.0f));
-            sendVertex(vtx, beamVertices[3], Vec2f(0.0f, 1.0f));
-        }
+        // The two beams as the shape program's quads (R4.1).
+        TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
+        beamVertices[0] = center + side * 70.0f;
+        beamVertices[1] = center + side * 70.0f + front * 2000.0f * length;
+        beamVertices[2] = center + side * 50.0f + front * 2000.0f * length;
+        beamVertices[3] = center + side * 50.0f;
+        TDDraw::drawQuad(site, beamVertices, 0.0f, 0.0f, 0.5f, 1.0f, 0xFFFFFFFF);
     }
 
     const Color8 color2(255, 64, 64, 255);
@@ -694,145 +666,69 @@ void MarioFoo::draw3D() const {
         u32 count = mTrailLength;
         midpoint = count / 2;
 
-        if (Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New) {
-            // The trail as one kept mesh of band quads (R4.1, FRAME-MODEL 2.12's sites 54-55): each corner its point, its
-            // side by the trail's width and its front by 10 (the side again, set to that length). The head's front is the
-            // way to the first point apart from it, turned square to the picture's view by the vertex stage (binormal z
-            // 2), not to the step's camera. A segment's alpha, cut to 8 bits as the old colour was, is its corners'.
-            const u32 head = (mTrailIndex + cTrailNum * 2 - 1) % cTrailNum;
-            Vec3f headWay(0.0f, 0.0f, 0.0f);
-            bool apart = false;
-            for (u32 j = 1; j < count && !apart; j++) {
-                headWay = mTrailPos[(mTrailIndex + cTrailNum * 2 - 1 - j) % cTrailNum] - mTrailPos[head];
-                apart = headWay.x != 0.0f || headWay.y != 0.0f || headWay.z != 0.0f;
-            }
-            if (!apart) {
-                return;
-            }
-
-            material.setColor(0, 255, 0, 0, 255);
-            material.setColor(4, color2.r, color2.g, color2.b, color2.a);
-            TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-            mTrailBand.begin();
-            u32 previous = head;
-            Vec3f previousFront(headWay);
-            f32 previousKind = 2.0f;
-            f32 previousLength = 10.0f;
-            f32 previousV = 0.0f;
-            for (u32 i = 1; i < count; i++) {
-                u8 alpha;
-                if (i > midpoint) {
-                    alpha = (s32)(255.0f * (static_cast< f32 >(count - i) / static_cast< f32 >(count)));
-                } else {
-                    alpha = (s32)(255.0f * (static_cast< f32 >(i) / static_cast< f32 >(count)));
-                }
-                const Rgba8 color(0xFF, 0xFF, 0xFF, alpha);
-                const u32 index = (mTrailIndex + cTrailNum * 2 - 1 - i) % cTrailNum;
-                Vec3f front(mTrailSide[index]);
-                front.setLength(10.0f);
-                const f32 v = static_cast< f32 >(i + 1) / static_cast< f32 >(count);
-
-                // A corner: at the previous point or this one, on the front's plus (u 0) or minus (u 1) edge.
-                VertexBand* pOut = mTrailBand.quads(8);
-                const auto corner = [&](bool atThis, f32 across, f32 sign) {
-                    const u32 at = atThis ? index : previous;
-                    const Vec3f& rPos = mTrailPos[at];
-                    const Vec3f& rSide = mTrailSide[at];
-                    const Vec3f& rFront = atThis ? front : previousFront;
-                    const f32 length = atThis ? 1.0f : previousLength;
-                    *pOut++ = {rPos.x, rPos.y, rPos.z, rSide.x, rSide.y, rSide.z, rFront.x, rFront.y, rFront.z, across * ::cWidth, sign * length,
-                               atThis ? 1.0f : previousKind, color, sign > 0.0f ? 0.0f : 1.0f, atThis ? v : previousV};
-                };
-                for (f32 across = -1.0f; across <= 1.0f; across += 2.0f) {
-                    corner(false, across, 1.0f);
-                    corner(true, across, 1.0f);
-                    corner(true, across, -1.0f);
-                    corner(false, across, -1.0f);
-                }
-                previous = index;
-                previousFront = front;
-                previousKind = 1.0f;
-                previousLength = 1.0f;
-                previousV = v;
-            }
-            mTrailBand.send();
-            mTrailBand.drawBand(site);
+        // The trail as one kept mesh of band quads (R4.1, FRAME-MODEL 2.12's sites 54-55): each corner its point, its
+        // side by the trail's width and its front by 10 (the side again, set to that length). The head's front is the
+        // way to the first point apart from it, turned square to the picture's view by the vertex stage (binormal z
+        // 2), not to the step's camera. A segment's alpha, cut to 8 bits as the old colour was, is its corners'.
+        const u32 head = (mTrailIndex + cTrailNum * 2 - 1) % cTrailNum;
+        Vec3f headWay(0.0f, 0.0f, 0.0f);
+        bool apart = false;
+        for (u32 j = 1; j < count && !apart; j++) {
+            headWay = mTrailPos[(mTrailIndex + cTrailNum * 2 - 1 - j) % cTrailNum] - mTrailPos[head];
+            apart = headWay.x != 0.0f || headWay.y != 0.0f || headWay.z != 0.0f;
+        }
+        if (!apart) {
             return;
         }
-        Vec3f previous;
-        Vec2f nextTexCoords[2];
-        Vec2f texCoords[2];
-        for (u32 i = 0; i < count; i++) {
+
+        material.setColor(0, 255, 0, 0, 255);
+        material.setColor(4, color2.r, color2.g, color2.b, color2.a);
+        TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
+        mTrailBand.begin();
+        u32 previous = head;
+        Vec3f previousFront(headWay);
+        f32 previousKind = 2.0f;
+        f32 previousLength = 10.0f;
+        f32 previousV = 0.0f;
+        for (u32 i = 1; i < count; i++) {
             u8 alpha;
             if (i > midpoint) {
                 alpha = (s32)(255.0f * (static_cast< f32 >(count - i) / static_cast< f32 >(count)));
             } else {
                 alpha = (s32)(255.0f * (static_cast< f32 >(i) / static_cast< f32 >(count)));
             }
+            const Rgba8 color(0xFF, 0xFF, 0xFF, alpha);
+            const u32 index = (mTrailIndex + cTrailNum * 2 - 1 - i) % cTrailNum;
+            Vec3f front(mTrailSide[index]);
+            front.setLength(10.0f);
+            const f32 v = static_cast< f32 >(i + 1) / static_cast< f32 >(count);
 
-            const Color8 color3(255, 0, 0, alpha);
-            material.setColor(0, color3.r, color3.g, color3.b, color3.a);
-            material.setColor(4, color2.r, color2.g, color2.b, color2.a);
-            TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-            VertexPT* vtx;
-            u32 index = (mTrailIndex + cTrailNum * 2 - 1 - i) % cTrailNum;
-            if (i == 0) {
-                u32 j;
-                for (j = 1; j < count; j++) {
-                    Vec3f direction = mTrailPos[(mTrailIndex + cTrailNum * 2 - 1 - j) % cTrailNum] - mTrailPos[index];
-                    Vec3f horizontal;
-                    MR::vecKillElement(direction, MR::getCamZdir(), &horizontal);
-                    if (!MR::normalizeOrZero(&horizontal)) {
-                        Vec3f width;
-                        width.cross(horizontal, MR::getCamZdir());
-                        width.scale(10.0f);
-                        leftEdge[0] = mTrailPos[index] + width - mTrailSide[index] * ::cWidth;
-                        leftEdge[1] = mTrailPos[index] - width - mTrailSide[index] * ::cWidth;
-                        rightEdge[0] = mTrailPos[index] + width + mTrailSide[index] * ::cWidth;
-                        rightEdge[1] = mTrailPos[index] - width + mTrailSide[index] * ::cWidth;
-                        break;
-                    }
-                }
-
-                if (j >= count) {
-                    break;
-                }
-
-                previous = mTrailPos[index];
-                texCoords[0].set(0.0f, 0.0f);
-                texCoords[1].set(1.0f, 0.0f);
-            } else {
-                f32 textureY = static_cast< f32 >(i + 1) / static_cast< f32 >(count);
-                nextTexCoords[0].set(0.0f, textureY);
-                nextTexCoords[1].set(1.0f, textureY);
-                const Vec3f& rPosition = mTrailPos[index];
-                Vec3f width(mTrailSide[index]);
-                width.setLength(10.0f);
-                nextLeftEdge[0] = rPosition + width - mTrailSide[index] * ::cWidth;
-                nextLeftEdge[1] = rPosition - width - mTrailSide[index] * ::cWidth;
-                vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-                sendVertex(vtx, leftEdge[0], texCoords[0]);
-                sendVertex(vtx, nextLeftEdge[0], nextTexCoords[0]);
-                sendVertex(vtx, nextLeftEdge[1], nextTexCoords[1]);
-                sendVertex(vtx, leftEdge[1], texCoords[1]);
-
-                nextRightEdge[0] = rPosition + width + mTrailSide[index] * ::cWidth;
-                nextRightEdge[1] = rPosition - width + mTrailSide[index] * ::cWidth;
-                vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-                sendVertex(vtx, rightEdge[0], texCoords[0]);
-                sendVertex(vtx, nextRightEdge[0], nextTexCoords[0]);
-                sendVertex(vtx, nextRightEdge[1], nextTexCoords[1]);
-                sendVertex(vtx, rightEdge[1], texCoords[1]);
-
-                leftEdge[0] = nextLeftEdge[0];
-                texCoords[0] = nextTexCoords[0];
-                leftEdge[1] = nextLeftEdge[1];
-                texCoords[1] = nextTexCoords[1];
-                rightEdge[0] = nextRightEdge[0];
-                rightEdge[1] = nextRightEdge[1];
-                previous = rPosition;
+            // A corner: at the previous point or this one, on the front's plus (u 0) or minus (u 1) edge.
+            VertexBand* pOut = mTrailBand.quads(8);
+            const auto corner = [&](bool atThis, f32 across, f32 sign) {
+                const u32 at = atThis ? index : previous;
+                const Vec3f& rPos = mTrailPos[at];
+                const Vec3f& rSide = mTrailSide[at];
+                const Vec3f& rFront = atThis ? front : previousFront;
+                const f32 length = atThis ? 1.0f : previousLength;
+                *pOut++ = {rPos.x, rPos.y, rPos.z, rSide.x, rSide.y, rSide.z, rFront.x, rFront.y, rFront.z, across * ::cWidth, sign * length,
+                           atThis ? 1.0f : previousKind, color, sign > 0.0f ? 0.0f : 1.0f, atThis ? v : previousV};
+            };
+            for (f32 across = -1.0f; across <= 1.0f; across += 2.0f) {
+                corner(false, across, 1.0f);
+                corner(true, across, 1.0f);
+                corner(true, across, -1.0f);
+                corner(false, across, -1.0f);
             }
+            previous = index;
+            previousFront = front;
+            previousKind = 1.0f;
+            previousLength = 1.0f;
+            previousV = v;
         }
+        mTrailBand.send();
+        mTrailBand.drawBand(site);
+        return;
     }
 }
 

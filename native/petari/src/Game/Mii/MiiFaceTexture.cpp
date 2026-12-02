@@ -167,22 +167,12 @@ namespace {
         // The quad's left edge and its texture's side: a left part is the right one mirrored.
         const f32 left = rQuad.origin == OriginCenter ? -0.5f : rQuad.origin == OriginRight ? -1.0f : 0.0f;
         const f32 s0 = rQuad.origin == OriginLeft ? 0.0f : 1.0f;
-        const f32 s1 = 1.0f - s0;
 
         TypedDraw site = TypedDraw::eyeSpace(material, pos);
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The kept black square (R4.6, kind 1) from the left edge, about the middle; a left part's s mirrored.
-            Mtx place;
-            ScreenQuads::place(place, nullptr, left, -0.5f, 1.0f + left, 0.5f);
-            ScreenQuads::drawPCT(site, 0x000000FFu, s0 == 0.0f, place);
-            return;
-        }
-        VertexPCT* pOut = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
-        const Rgba8 black(0x000000FFu);
-        *pOut++ = {1.0f + left, -0.5f, 0.0f, black, s0, 0.0f};
-        *pOut++ = {1.0f + left, 0.5f, 0.0f, black, s0, 1.0f};
-        *pOut++ = {left, 0.5f, 0.0f, black, s1, 1.0f};
-        *pOut++ = {left, -0.5f, 0.0f, black, s1, 0.0f};
+        // The kept black square (R4.6, kind 1) from the left edge, about the middle; a left part's s mirrored.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, left, -0.5f, 1.0f + left, 0.5f);
+        ScreenQuads::drawPCT(site, 0x000000FFu, s0 == 0.0f, place);
     }
 
     void drawFace(const Mii::Character& m, const FaceLayout& rFace, const PassState& rPass) {

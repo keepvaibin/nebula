@@ -615,11 +615,8 @@ void TrampleStar::drawSelf() const {
 
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
     // On the strips' new path the triangles go into the kept mesh, handed when they change.
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New;
-    if (kept) {
-        mDrawMesh.begin();
-    }
-    VertexPNT* pOut = kept ? mDrawMesh.list(mNumDrawVtxs) : site.vertices< VertexPNT >(NEBULA_PRIMITIVE_TRIANGLES, mNumDrawVtxs);
+    mDrawMesh.begin();
+    VertexPNT* pOut = mDrawMesh.list(mNumDrawVtxs);
     {
         Vec3f* pos = mDrawPos;
         Vec3f* norm = mDrawNorm;
@@ -632,9 +629,7 @@ void TrampleStar::drawSelf() const {
             tex++;
         }
     }
-    if (kept) {
-        mDrawMesh.send();
-        mDrawMesh.draw(site, 0, 0xFFFFFFFFu);
-    }
+    mDrawMesh.send();
+    mDrawMesh.draw(site, 0, 0xFFFFFFFFu);
 
 }

@@ -138,34 +138,17 @@ void WaterCameraFilter::draw() const {
     f32 centerU = 1.0f - pos.x;
     f32 centerV = 1.0f - pos.y;
 
-    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-        // The kept square over the screen (R4.6, kind 2): the screen's size in the matrix as floats (P-154: no 16-bit
-        // screen positions); the filter's centre in its coordinate rows (constants 4-11: coordinate 0 is the corner,
-        // moved by the centre less half the size before the rows turn it).
-        const f32 du = centerU - halfSize;
-        const f32 dv = centerV - halfSize;
-        material.constants[6] += material.constants[4] * du + material.constants[5] * dv;
-        material.constants[10] += material.constants[8] * du + material.constants[9] * dv;
-        site.setMaterial(material);
-        Mtx place;
-        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
-        ScreenQuads::drawPT2(site, place);
-        MR::loadProjectionMtx();
-        MR::loadViewMtx();
-        return;
-    }
-    VertexPT2* vtx = site.vertices< VertexPT2 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
-    {
-        *vtx++ = {0.0f, 0.0f, 0.0f, centerU - halfSize, centerV - halfSize, 0.0f, 0.0f};
-
-        *vtx++ = {static_cast< f32 >(static_cast< u16 >(MR::getScreenWidth())), 0.0f, 0.0f, centerU + halfSize, centerV - halfSize, 1.0f, 0.0f};
-
-        *vtx++ = {0.0f, static_cast< f32 >(static_cast< u16 >(MR::getScreenHeight())), 0.0f, centerU - halfSize, centerV + halfSize, 0.0f, 1.0f};
-
-        s32 height = MR::getScreenHeight();
-        *vtx++ = {static_cast< f32 >(static_cast< u16 >(MR::getScreenWidth())), static_cast< f32 >(static_cast< u16 >(height)), 0.0f, centerU + halfSize, centerV + halfSize, 1.0f, 1.0f};
-    }
-
+    // The kept square over the screen (R4.6, kind 2): the screen's size in the matrix as floats (P-154: no 16-bit
+    // screen positions); the filter's centre in its coordinate rows (constants 4-11: coordinate 0 is the corner,
+    // moved by the centre less half the size before the rows turn it).
+    const f32 du = centerU - halfSize;
+    const f32 dv = centerV - halfSize;
+    material.constants[6] += material.constants[4] * du + material.constants[5] * dv;
+    material.constants[10] += material.constants[8] * du + material.constants[9] * dv;
+    site.setMaterial(material);
+    Mtx place;
+    ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
+    ScreenQuads::drawPT2(site, place);
     MR::loadProjectionMtx();
     MR::loadViewMtx();
 }

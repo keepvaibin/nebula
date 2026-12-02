@@ -247,7 +247,7 @@ void WaterRoadModelInfo::initMesh() {
 }
 
 
-void WaterRoadModelInfo::drawGD() const {
+void WaterRoadModelInfo::drawKept() const {
     if (mIsLow) {
         const SiteMaterial material = loadMaterialLow();
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
@@ -264,10 +264,6 @@ void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
     TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
 
     s32 pointNum = calcDemoDrawPointNum(pRoad);
-    u16 numPoints = pointNum * 2;
-    if (pointNum < mNumLinePoints) {
-        numPoints += 2;
-    }
 
     f32 texU0A = 0.0f;
     f32 texU0B = ::sTexRateU0;
@@ -278,21 +274,20 @@ void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
 
     // On the strips' new path the rows passed are drawn from the kept mesh (each loop's strip cut after `pointNum` rows)
     // and only the end, from the last row passed to the mixed one, is written (a kept mesh handed as the road grows).
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteStrips) == RenderPath::Path_New;
     const bool growing = pointNum < mNumLinePoints;
-    if (kept && growing) {
+    if (growing) {
         mDemoEnd.begin();
     }
 
-    for (s32 loopIdx = 0; loopIdx < mNumLoopPoints && (!kept || growing); loopIdx++) {
+    for (s32 loopIdx = 0; loopIdx < mNumLoopPoints && growing; loopIdx++) {
         s32 nextLoopIdx = loopIdx + 1;
         if (loopIdx == mNumLoopPoints - 1) {
             nextLoopIdx = 0;
         }
 
-        VertexPNT3* vtx = kept ? mDemoEnd.strip(4) : site.vertices< VertexPNT3 >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, numPoints);
+        VertexPNT3* vtx = mDemoEnd.strip(4);
 
-        for (s32 lineIdx = kept ? pointNum - 1 : 0; lineIdx < pointNum; lineIdx++) {
+        for (s32 lineIdx = pointNum - 1; lineIdx < pointNum; lineIdx++) {
             f32 texV0 = mRailCoords[lineIdx] * ::sTexRateV0;
             f32 texV1 = mRailCoords[lineIdx] * ::sTexRateV1;
             f32 texV2 = mRailCoords[lineIdx] * ::sTexRateV2;
@@ -355,18 +350,16 @@ void WaterRoadModelInfo::drawDirect(const WaterRoad* pRoad) const {
         texU2B += ::sTexRateU2;
     }
 
-    if (kept) {
+    if (growing) {
+        mDemoEnd.send();
+    }
+    // Each loop in the old draw's order: its rows passed (a strip's triangles before its row `pointNum`), then its end.
+    const u32 perLoop = (2u * mNumLinePoints - 2u) * 3u;
+    const u32 passed = (2u * pointNum - 2u) * 3u;
+    for (s32 loopIdx = 0; loopIdx < mNumLoopPoints; loopIdx++) {
+        mMeshHigh.drawRange(site, loopIdx * perLoop, passed);
         if (growing) {
-            mDemoEnd.send();
-        }
-        // Each loop in the old draw's order: its rows passed (a strip's triangles before its row `pointNum`), then its end.
-        const u32 perLoop = (2u * mNumLinePoints - 2u) * 3u;
-        const u32 passed = (2u * pointNum - 2u) * 3u;
-        for (s32 loopIdx = 0; loopIdx < mNumLoopPoints; loopIdx++) {
-            mMeshHigh.drawRange(site, loopIdx * perLoop, passed);
-            if (growing) {
-                mDemoEnd.draw(site, loopIdx * 6u, 6u);
-            }
+            mDemoEnd.draw(site, loopIdx * 6u, 6u);
         }
     }
 }
@@ -740,11 +733,11 @@ void WaterRoad::draw() const {
     boundedPos.z = MR::clamp(MR::getPlayerPos()->z, mBoundingBox.i.z, mBoundingBox.f.z);
 
     if (MR::getPlayerPos()->distance(boundedPos) > ::sDistanceToLow) {
-        mModelInfoLow->drawGD();
+        mModelInfoLow->drawKept();
     } else {
         mtx[0][2] = mTexUV2.x;
         mtx[1][2] = mTexUV2.y;
         NebulaMtxCopy(mtx, sRoadScroll[2]);
-        mModelInfoHigh->drawGD();
+        mModelInfoHigh->drawKept();
     }
 }

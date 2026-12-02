@@ -120,17 +120,15 @@ namespace Frame {
     void setPassStencil(u8 test, u8 op);
 
     // Room for `count` layout inputs that lasts until the next call with the same `which` (cLayoutRoomBuild: the pipeline
-    // being made; cLayoutRoomWiden: a widened draw's layout). Any count.
-    enum { cLayoutRoomBuild = 0, cLayoutRoomWiden = 1, cLayoutRooms = 2 };
+    // being made). Any count.
+    enum { cLayoutRoomBuild = 0, cLayoutRooms = 1 };
     NebulaLayoutInput* layoutRoom(u32 which, u32 count);
 
     // A pipeline of a written shader for these fixed values and this vertex layout.
     u32 sitePipeline(u32 shader, u32 state, const NebulaModelMesh* pMesh);
     // A cooked form's programs over a site's vertices: inputs the site has none of read zero.
     u32 formPipeline(u64 vertex, u64 pixel, const u8* pFormInputs, u32 formInputCount, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride);
-    u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride, bool wide);
-    // The particle material over instanced particles (NEBULA_ITEM_INSTANCES).
-    u32 particlePipeline(u32 state);
+    u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride);
     // The particles' shapes built by the vertex stage (NebulaParticleShape, R4.4).
     u32 particleShapePipeline(u32 state);
     // The font material over CharWriter's instanced glyphs.

@@ -621,15 +621,12 @@ void SnowFloor::draw() const {
 
     // On the quads' new path every layer's quads are one mesh the floor keeps, handed again only when they change; each
     // layer draws its run of it (R4.1).
-    const bool kept = Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New;
     const u32 layerIndices = IndexPatterns::indexCount(IndexPatterns::Kind_Quads, ::sStripCount * 4u);
-    if (kept) {
-        mLayerMesh.begin();
-        for (s32 layer = 0; layer < ::sLayerCount; layer++) {
-            layerQuads(mLayerMesh.quads(::sStripCount * 4u), layer);
-        }
-        mLayerMesh.send();
+    mLayerMesh.begin();
+    for (s32 layer = 0; layer < ::sLayerCount; layer++) {
+        layerQuads(mLayerMesh.quads(::sStripCount * 4u), layer);
     }
+    mLayerMesh.send();
 
     for (u32 i = 0; i < static_cast< u32 >(::sLayerCount); i++) {
         u8 threshold = i * (240 / ::sLayerCount) + 1;
@@ -642,11 +639,7 @@ void SnowFloor::draw() const {
         Color8 color(r, g, b, a);
         material.setColor(0, color.r, color.g, color.b, color.a);
         TypedDraw site(material, nullptr, TypedDraw::cGameCamera);
-        if (kept) {
-            mLayerMesh.draw(site, i * layerIndices, layerIndices);
-        } else {
-            drawLayer(site, i);
-        }
+        mLayerMesh.draw(site, i * layerIndices, layerIndices);
     }
 }
 

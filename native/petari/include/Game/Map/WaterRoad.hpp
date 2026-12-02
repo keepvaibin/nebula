@@ -61,7 +61,7 @@ public:
 
     void initPoints(WaterRoad*);
     void initMesh();
-    void drawGD() const;
+    void drawKept() const;
     void drawDirect(const WaterRoad*) const;
     s32 calcDemoDrawPointNum(const WaterRoad*) const;
     SiteMaterial loadMaterialHigh(const WaterRoad*) const;

@@ -384,39 +384,18 @@ namespace luma {
                 return shape;
             }
 
-            // The 2-D sites follow the 2-D group's path, the 3-D ones the quads' (RenderPath.hpp).
-            bool shapes2D() {
-                return Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New;
-            }
-
-            bool shapes3D() {
-                return Frame::paths().of(RenderPath::Group_SiteQuads) == RenderPath::Path_New;
-            }
-
             // A quad of the transform's corners (x0, y0) .. (x1, y1) in the mod's units, one colour.
             void quad(f32 x0, f32 y0, f32 x1, f32 y1, LumaColor colour) {
                 SiteMaterial material;
                 shapeMaterial(material);
                 TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-                if (shapes2D()) {
-                    const f32 corners[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
-                    f32 xs[4];
-                    f32 ys[4];
-                    for (u32 i = 0; i < 4; i++) {
-                        place(corners[i][0], corners[i][1], &xs[i], &ys[i]);
-                    }
-                    site.drawShape(quadShape(xs, ys, nullptr, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
-                    return;
-                }
-                VertexPC* pVertex = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-                const f32 xs[4] = {x0, x1, x1, x0};
-                const f32 ys[4] = {y0, y0, y1, y1};
+                const f32 corners[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+                f32 xs[4];
+                f32 ys[4];
                 for (u32 i = 0; i < 4; i++) {
-                    f32 x;
-                    f32 y;
-                    place(xs[i], ys[i], &x, &y);
-                    pVertex[i] = {x, y, 0.0f, Rgba8(colour)};
+                    place(corners[i][0], corners[i][1], &xs[i], &ys[i]);
                 }
+                site.drawShape(quadShape(xs, ys, nullptr, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
             }
 
             // The checker a missing or freed texture draws: magenta and black squares, 8 x 8 texels.
@@ -800,22 +779,12 @@ namespace luma {
                 SiteMaterial material;
                 shapeMaterial(material);
                 TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-                if (shapes2D()) {
-                    f32 px[4];
-                    f32 py[4];
-                    for (u32 i = 0; i < 4; i++) {
-                        place(xs[i], ys[i], &px[i], &py[i]);
-                    }
-                    site.drawShape(quadShape(px, py, nullptr, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
-                    return LUMA_OK;
-                }
-                VertexPC* pVertex = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
+                f32 px[4];
+                f32 py[4];
                 for (u32 i = 0; i < 4; i++) {
-                    f32 x;
-                    f32 y;
-                    place(xs[i], ys[i], &x, &y);
-                    pVertex[i] = {x, y, 0.0f, Rgba8(colour)};
+                    place(xs[i], ys[i], &px[i], &py[i]);
                 }
+                site.drawShape(quadShape(px, py, nullptr, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
                 return LUMA_OK;
             }
 
@@ -844,22 +813,12 @@ namespace luma {
                 SiteMaterial material;
                 shapeMaterial(material);
                 TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-                if (shapes2D()) {
-                    f32 xs[3];
-                    f32 ys[3];
-                    for (u32 i = 0; i < 3; i++) {
-                        place(points[i].x, points[i].y, &xs[i], &ys[i]);
-                    }
-                    site.drawShape(triangleShape(xs, ys, nullptr, colours), 3);
-                    return LUMA_OK;
-                }
-                VertexPC* pVertex = site.vertices< VertexPC >(NEBULA_PRIMITIVE_TRIANGLES, 3);
+                f32 xs[3];
+                f32 ys[3];
                 for (u32 i = 0; i < 3; i++) {
-                    f32 x;
-                    f32 y;
-                    place(points[i].x, points[i].y, &x, &y);
-                    pVertex[i] = {x, y, 0.0f, Rgba8(colours[i])};
+                    place(points[i].x, points[i].y, &xs[i], &ys[i]);
                 }
+                site.drawShape(triangleShape(xs, ys, nullptr, colours), 3);
                 return LUMA_OK;
             }
 
@@ -912,25 +871,12 @@ namespace luma {
                 TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
                 const f32 xs[4] = {pDst->x, pDst->x + pDst->w, pDst->x + pDst->w, pDst->x};
                 const f32 ys[4] = {pDst->y, pDst->y, pDst->y + pDst->h, pDst->y + pDst->h};
-                if (shapes2D()) {
-                    f32 px[4];
-                    f32 py[4];
-                    for (u32 i = 0; i < 4; i++) {
-                        place(xs[i], ys[i], &px[i], &py[i]);
-                    }
-                    site.drawShape(quadShape(px, py, nullptr, colour, s0, t0, s1, t1), 6);
-                    return status;
-                }
-                VertexPCT* pVertex = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
-                const f32 ss[4] = {s0, s1, s1, s0};
-                const f32 ts[4] = {t0, t0, t1, t1};
-                const Rgba8 tint(static_cast< u8 >(colour >> 24), static_cast< u8 >(colour >> 16), static_cast< u8 >(colour >> 8), 255);
+                f32 px[4];
+                f32 py[4];
                 for (u32 i = 0; i < 4; i++) {
-                    f32 x;
-                    f32 y;
-                    place(xs[i], ys[i], &x, &y);
-                    pVertex[i] = {x, y, 0.0f, tint, ss[i], ts[i]};
+                    place(xs[i], ys[i], &px[i], &py[i]);
                 }
+                site.drawShape(quadShape(px, py, nullptr, colour, s0, t0, s1, t1), 6);
                 return status;
             }
 
@@ -1458,19 +1404,10 @@ namespace luma {
                 SiteMaterial material;
                 worldMaterial(material);
                 TypedDraw site(material, nullptr);
-                if (shapes3D()) {
-                    const f32 xs[4] = {pA->x - sx, pB->x - sx, pB->x + sx, pA->x + sx};
-                    const f32 ys[4] = {pA->y - sy, pB->y - sy, pB->y + sy, pA->y + sy};
-                    const f32 zs[4] = {pA->z - sz, pB->z - sz, pB->z + sz, pA->z + sz};
-                    site.drawShape(quadShape(xs, ys, zs, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
-                    return LUMA_OK;
-                }
-                VertexPC* pVertex = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
-                const Rgba8 tint(colour);
-                pVertex[0] = {pA->x - sx, pA->y - sy, pA->z - sz, tint};
-                pVertex[1] = {pB->x - sx, pB->y - sy, pB->z - sz, tint};
-                pVertex[2] = {pB->x + sx, pB->y + sy, pB->z + sz, tint};
-                pVertex[3] = {pA->x + sx, pA->y + sy, pA->z + sz, tint};
+                const f32 xs[4] = {pA->x - sx, pB->x - sx, pB->x + sx, pA->x + sx};
+                const f32 ys[4] = {pA->y - sy, pB->y - sy, pB->y + sy, pA->y + sy};
+                const f32 zs[4] = {pA->z - sz, pB->z - sz, pB->z + sz, pA->z + sz};
+                site.drawShape(quadShape(xs, ys, zs, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
                 return LUMA_OK;
             }
 
@@ -1491,17 +1428,10 @@ namespace luma {
                 SiteMaterial material;
                 worldMaterial(material);
                 TypedDraw site(material, nullptr);
-                if (shapes3D()) {
-                    const f32 xs[3] = {points[0].x, points[1].x, points[2].x};
-                    const f32 ys[3] = {points[0].y, points[1].y, points[2].y};
-                    const f32 zs[3] = {points[0].z, points[1].z, points[2].z};
-                    site.drawShape(triangleShape(xs, ys, zs, colours), 3);
-                    return LUMA_OK;
-                }
-                VertexPC* pVertex = site.vertices< VertexPC >(NEBULA_PRIMITIVE_TRIANGLES, 3);
-                for (u32 i = 0; i < 3; i++) {
-                    pVertex[i] = {points[i].x, points[i].y, points[i].z, Rgba8(colours[i])};
-                }
+                const f32 xs[3] = {points[0].x, points[1].x, points[2].x};
+                const f32 ys[3] = {points[0].y, points[1].y, points[2].y};
+                const f32 zs[3] = {points[0].z, points[1].z, points[2].z};
+                site.drawShape(triangleShape(xs, ys, zs, colours), 3);
                 return LUMA_OK;
             }
 
@@ -1732,19 +1662,10 @@ namespace luma {
                 SiteMaterial material;
                 worldImageMaterial(material, pDrawn, static_cast< u8 >(colour & 0xFFu));
                 TypedDraw site(material, nullptr);
-                if (shapes3D()) {
-                    const f32 xs[4] = {pPos->x - rx + ux, pPos->x + rx + ux, pPos->x + rx - ux, pPos->x - rx - ux};
-                    const f32 ys[4] = {pPos->y - ry + uy, pPos->y + ry + uy, pPos->y + ry - uy, pPos->y - ry - uy};
-                    const f32 zs[4] = {pPos->z - rz + uz, pPos->z + rz + uz, pPos->z + rz - uz, pPos->z - rz - uz};
-                    site.drawShape(quadShape(xs, ys, zs, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
-                    return status;
-                }
-                VertexPCT* pVertex = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
-                const Rgba8 tint(static_cast< u8 >(colour >> 24), static_cast< u8 >(colour >> 16), static_cast< u8 >(colour >> 8), 255);
-                pVertex[0] = {pPos->x - rx + ux, pPos->y - ry + uy, pPos->z - rz + uz, tint, 0.0f, 0.0f};
-                pVertex[1] = {pPos->x + rx + ux, pPos->y + ry + uy, pPos->z + rz + uz, tint, 1.0f, 0.0f};
-                pVertex[2] = {pPos->x + rx - ux, pPos->y + ry - uy, pPos->z + rz - uz, tint, 1.0f, 1.0f};
-                pVertex[3] = {pPos->x - rx - ux, pPos->y - ry - uy, pPos->z - rz - uz, tint, 0.0f, 1.0f};
+                const f32 xs[4] = {pPos->x - rx + ux, pPos->x + rx + ux, pPos->x + rx - ux, pPos->x - rx - ux};
+                const f32 ys[4] = {pPos->y - ry + uy, pPos->y + ry + uy, pPos->y + ry - uy, pPos->y - ry - uy};
+                const f32 zs[4] = {pPos->z - rz + uz, pPos->z + rz + uz, pPos->z + rz - uz, pPos->z - rz - uz};
+                site.drawShape(quadShape(xs, ys, zs, colour, 0.0f, 0.0f, 1.0f, 1.0f), 6);
                 return status;
             }
 

@@ -232,7 +232,6 @@ void ParticleGenTexCrdMtxIdt(EmitterWork*);
 void ParticleGenCalcTexCrdMtxAnm(EmitterWork*);
 void ParticleGenTexCrdMtxAnm(EmitterWork*);
 void ParticleGenTexCrdMtxPrj(EmitterWork*);
-void ParticleLoadPosMtxCam(EmitterWork*);
 void ParticleSetLineWidth(EmitterWork*);
 void ParticleSetPointSize(EmitterWork*);
 void ParticleRegistPrm(EmitterWork*);

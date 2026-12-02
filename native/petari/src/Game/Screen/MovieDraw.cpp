@@ -43,17 +43,9 @@ namespace MovieDraw {
         setPlane(material, 1, NEBULA_TEXTURE_MOVIE_U, chromaWidth, chromaHeight);
         setPlane(material, 2, NEBULA_TEXTURE_MOVIE_V, chromaWidth, chromaHeight);
         TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
-        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
-            // The kept square (R4.6, kind 2): the frame's place and size in the matrix.
-            Mtx place;
-            ScreenQuads::place(place, nullptr, x, y, x + width, y + height);
-            ScreenQuads::drawPT(site, place);
-            return;
-        }
-        VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
-        *vtx++ = {x, y, 0.0f, 0.0f, 0.0f};
-        *vtx++ = {x + width, y, 0.0f, 1.0f, 0.0f};
-        *vtx++ = {x + width, y + height, 0.0f, 1.0f, 1.0f};
-        *vtx++ = {x, y + height, 0.0f, 0.0f, 1.0f};
+        // The kept square (R4.6, kind 2): the frame's place and size in the matrix.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, x, y, x + width, y + height);
+        ScreenQuads::drawPT(site, place);
     }
 };  // namespace MovieDraw

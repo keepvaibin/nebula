@@ -871,8 +871,8 @@ namespace Frame {
         return sLayoutRooms[which].room(count);
     }
 
-    u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride, bool wide) {
-        u64 key = static_cast< u64 >(shader) << 1 | (wide ? 1 : 0);
+    u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) {
+        u64 key = static_cast< u64 >(shader) << 1;
         key = key << 16 | stride;
         for (u32 i = 0; i < inputCount; i++) {
             key = (key ^ pInputs[i].semantic ^ static_cast< u64 >(pInputs[i].offset) << 8) * 0x100000001B3ull;
@@ -882,7 +882,7 @@ namespace Frame {
         {
                 NebulaPipelineDesc desc;
                 memset(&desc, 0, sizeof(desc));
-                desc.vertex = NEBULA_PROGRAM_SITE | static_cast< u64 >(shader) << 1 | (wide ? 1 : 0);
+                desc.vertex = NEBULA_PROGRAM_SITE | static_cast< u64 >(shader) << 1;
                 desc.pixel = NEBULA_PROGRAM_SITE | static_cast< u64 >(shader) << 1;
                 desc.state = state;
                 desc.position_stride = static_cast< u32 >(stride);
@@ -912,10 +912,6 @@ namespace Frame {
         rEntry.mState = state;
         rEntry.mPipeline = host()->pipeline_register(host()->user, &desc, nullptr);
         return rEntry.mPipeline;
-    }
-
-    u32 particlePipeline(u32 state) {
-        return instancePipeline(NEBULA_SHADER_PARTICLE_INSTANCES, NEBULA_SHADER_PARTICLE, sizeof(NebulaParticleInstance), state);
     }
 
     u32 particleShapePipeline(u32 state) {
@@ -1324,10 +1320,5 @@ namespace FrameRing {
 
     u32 instanceRowCount() {
         return store()->mInstanceRows.mCount;
-    }
-
-    NebulaParticleInstance& particle() {
-        u32 first;
-        return *static_cast< NebulaParticleInstance* >(instanceRows(sizeof(NebulaParticleInstance) / sizeof(InstanceRow), &first));
     }
 }  // namespace FrameRing

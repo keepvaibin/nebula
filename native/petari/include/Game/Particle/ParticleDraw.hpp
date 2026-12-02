@@ -8,17 +8,15 @@ struct EmitterWork;
 struct ParticleList;
 struct SiteMaterial;
 
-// An emitter's particles as draws (ParticleDraw.cpp). Quad shapes are instances (NebulaParticleInstance): a particle's
-// matrix now and a game frame ago, its coordinates' rows and its colours; the vertex stage builds the corners from the
-// shape's quad (runtime/src/render/materials/particle_instances.hlsl). Points, lines and stripes are corners in the world.
-// A run ends at a new image, size or material. With the particles' group on its new path (R4.4) every particle is a shape
-// (NebulaParticleShape): its place in the world now and a game frame ago and what its kind needs, the vertex stage
-// building it from the camera of the picture drawn (particle_shapes.hlsl); no eye-space matrix is made here.
+// An emitter's particles as draws (ParticleDraw.cpp): every particle a shape (NebulaParticleShape), its place in the world
+// now and a game frame ago and what its kind needs, the vertex stage building it from the camera of the picture drawn
+// (runtime/src/render/materials/particle_shapes.hlsl); no eye-space matrix is made here. A run ends at a new image, size
+// or material.
 namespace ParticleDraw {
     // The camera the emitters that follow are seen through.
     void camera(const f32 (*pMtx)[4]);
-    // A new material: `extras`, its corners carry coordinates 1 and 2 (a second map, an indirect map, a projection).
-    void begin(bool extras);
+    // A new material.
+    void begin();
     void flush();
     // The name the drawn effect's items carry.
     void setSource(u32 source);
@@ -28,19 +26,12 @@ namespace ParticleDraw {
     void particle(ParticleCore* pParticle);
     // Corner `index` (0-3) of the particle, given in the world.
     void corner(u32 index, f32 x, f32 y, f32 z, f32 s, f32 t);
-    // The particle's matrix to eye space (its quad is in the shape's own units).
-    void setMatrix(const f32 (*pMtx)[4]);
-    // Its texture coordinates: the corner's own, two rows over them, or a projection of its place.
+    // Its texture coordinates: the corner's own, or two rows of the shape's coordinate animation.
     void clearCoord();
-    void setCoordRows(const f32 (*pMtx)[4]);
-    void setProjection(const f32 (*pMtx)[4]);
-    // The particle as an instance of the material's quad; `crossed`, the shape's second quad too.
-    void quad(bool crossed);
+    void coordRows();
     // The image in the shape's place: a new one ends the run.
     void image(EmitterWork* pWork, s32 image);
 
-    // R4.4: this emitter's draw makes shapes (the particles' group's path, read at begin).
-    bool shapes();
     // The particle as a shape of `kind` (NEBULA_PARTICLE_*) at `rAt` in the world, its values a, b, c; `crossed`, the
     // material's second quad too.
     void shape(u32 kind, const Vec3f& rAt, const f32* pA, const f32* pB, const f32* pC, bool crossed);
