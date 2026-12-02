@@ -37,7 +37,7 @@ namespace {
     const uint32_t kMany = 200000u;  // 3125 chunks of 64: the directory is replaced ten times
 
     void grows_and_never_moves() {
-        luma::GrowTable<Entry> table;
+        static luma::GrowTable<Entry> table;  // a table lives as long as the process (it frees nothing)
         static Entry* sAddress[kMany];
         bool zeroed = true;
         bool stays = true;

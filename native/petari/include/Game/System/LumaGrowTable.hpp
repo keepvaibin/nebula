@@ -3,7 +3,9 @@
 // A table of entries that grows as far as memory lets it and never moves an entry: the kernel's tables of classes,
 // aliases, textures, mods' records and clocks (N-3008). Entries live in chunks of 2^kChunkBits, found through a directory
 // of chunk pointers; a full directory is replaced by one twice its size, and the old one stays allocated, since a reader
-// on another thread may still hold it (the directories kept add up to less than the last one).
+// on another thread may still hold it (the directories kept add up to less than the last one). Each directory has one
+// slot past its room that points to the one it replaced, so every retired directory is reached from the table (a leak
+// checker sees them kept, not lost). A table lives as long as the process: nothing is freed.
 //
 // One writer at a time (the caller's lock or thread): reserve(i) makes entry i, zeroed, for every i up to the next
 // unreserved one. Readers on any thread: at(i) for an i the reader learned after reserve(i) returned (from a count the
@@ -44,7 +46,7 @@ namespace luma {
                     if (room <= mDirRoom) {
                         return nullptr;
                     }
-                    T** const pNew = static_cast<T**>(::calloc(room, sizeof(T*)));
+                    T** const pNew = static_cast<T**>(::calloc(room + 1u, sizeof(T*)));  // + the retired one's slot
                     if (pNew == nullptr) {
                         return nullptr;
                     }
@@ -57,6 +59,7 @@ namespace luma {
                         return nullptr;
                     }
                     pNew[c] = pChunk;
+                    pNew[room] = reinterpret_cast<T*>(mDir);  // never read as a chunk: c < mDirRoom always
                     // The old directory stays: a reader may hold it. Every entry it reaches is the same in the new one.
                     __atomic_store_n(&mDir, pNew, __ATOMIC_RELEASE);
                     mDirRoom = room;
