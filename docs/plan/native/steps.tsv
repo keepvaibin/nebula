@@ -138,8 +138,8 @@ order	step	package	title	package_needs	card_file	state	commit
 137	R9.2	R9	P-292: the movie file gets a frame table in its header	S0.1	04-NATIVE-LANE-R.md	landed	b8b02d46c
 138	R10.1	R10	The layout file's next version, cooked beside the old	S0.1	04-NATIVE-LANE-R.md	landed	d752d6a6f
 139	R10.2	R10	The readers move to the new version; the old version is deleted	S0.1	04-NATIVE-LANE-R.md	landed	50ca8eab5
-140	R10.3	R10	P-199, P-200, P-210: the dummy image by name, language marks sized to the pane, the A button's pictures by name	S0.1	04-NATIVE-LANE-R.md	open	
-141	R10.4	R10	P-197: square layout units; the 0.75 code and Nebula's own undoing of it go	S0.1	04-NATIVE-LANE-R.md	open	
+140	R10.3	R10	P-199, P-200, P-210: the dummy image by name, language marks sized to the pane, the A button's pictures by name	S0.1	04-NATIVE-LANE-R.md	landed	dab08d77e
+141	R10.4	R10	P-197: square layout units; the 0.75 code and Nebula's own undoing of it go	S0.1	04-NATIVE-LANE-R.md	landed	dab08d77e
 142	G6.1	G6	Sound sequences in host order (P-186)	S0.1	05-NATIVE-LANE-G.md	landed	58be50011
 143	G6.3	G6	Sound lookups by map (P-223)	S0.1	05-NATIVE-LANE-G.md	landed	2b387a2eb
 144	G6.4	G6	Checked sound data and handles (P-224, P-227, P-228)	S0.1	05-NATIVE-LANE-G.md	landed	2757921f8
