@@ -35,6 +35,10 @@ namespace luma {
     namespace player {
         void released(const void*, const void*) {}
     }  // namespace player
+    namespace weak {
+        void freed(const void*) {}
+        void released(const void*, const void*) {}
+    }  // namespace weak
 }  // namespace luma
 namespace RenderTexture {
     void forget(uintptr_t, uintptr_t) {}

@@ -49,6 +49,14 @@ native_test(native_name_index_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_inde
 # The game's arenas, on the host's address services as the host gives them.
 native_test(native_arena_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/arena_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
     "${game_src}/System/NebulaArena.cpp")
+# The kernel's weak references to game objects (LumaWeak.cpp, N-4003), against a kernel the test provides; built with the
+# game's compiler, as the kernel is (its tables use the compiler's atomics).
+native_test(native_luma_weak_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/src/luma_weak_tests.cpp"
+    "${game_src}/System/LumaWeak.cpp")
+# The test program has the C runtime (its stack probes): its own large frames (the model check, the threads) are
+# allowed; LumaWeak.cpp keeps the module's limit.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../runtime/src/luma_weak_tests.cpp" PROPERTIES
+    COMPILE_OPTIONS "-Wno-frame-larger-than")
 # The tables of draws that swap one map's image, registered once per distinct swap (R2.4, header only).
 native_test(native_swap_tables_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/swap_tables_tests.cpp")
 # The switch's table of FRAME-MODEL 2.7.3: step 4's groups, defaults, a setting (R3.2a, R4.0, header only).
