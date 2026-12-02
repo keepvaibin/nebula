@@ -95,11 +95,11 @@ order	step	package	title	package_needs	card_file	state	commit
 94	R5.6	R5	Eye-space blocks; fog per view (P-239's fog part); the sky follows each view (P-156's sky line)	R4v	04-NATIVE-LANE-R.md	landed	ebdb2d146
 95	R5.7	R5	Culling by a bound over both steps; ring runs through an instance row (P-046); P-255's skeleton part	R4v	04-NATIVE-LANE-R.md	landed	ca7d0e13f
 96	R5.8	R5	The last landing: the CPU compose is deleted	R4v	04-NATIVE-LANE-R.md	landed	696f998c9
-97	R6.1	R6	The actors' lights	R5	04-NATIVE-LANE-R.md	open	
-98	R6.2	R6	Point lights	R5	04-NATIVE-LANE-R.md	open	
-99	R6.3	R6	The player's light	R5	04-NATIVE-LANE-R.md	open	
-100	R6.4	R6	The map's lights	R5	04-NATIVE-LANE-R.md	open	
-101	R6.5	R6	The game half, replay identical: an actor tests its own area first (P-152); a shadow keeps its drop (P-140)	R5	04-NATIVE-LANE-R.md	open	
+97	R6.1	R6	The actors' lights	R5	04-NATIVE-LANE-R.md	landed	ba21111df
+98	R6.2	R6	Point lights	R5	04-NATIVE-LANE-R.md	landed	716fcac9f
+99	R6.3	R6	The player's light	R5	04-NATIVE-LANE-R.md	landed	ba21111df
+100	R6.4	R6	The map's lights	R5	04-NATIVE-LANE-R.md	landed	ba21111df
+101	R6.5	R6	The game half, replay identical: an actor tests its own area first (P-152); a shadow keeps its drop (P-140)	R5	04-NATIVE-LANE-R.md	landed	0a4614033
 102	R6.6	R6	P-190: the normal map final at the cook, found once at load, lit per pixel from the light table	R5	04-NATIVE-LANE-R.md	open	
 103	R6.7	R6	The last landing: the numbered places and `MaterialAmbient` are deleted	R5	04-NATIVE-LANE-R.md	open	
 104	G3.1	G3	The pool and the fork-and-join call; the run lists made safe	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
