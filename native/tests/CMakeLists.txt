@@ -212,3 +212,5 @@ native_test(native_star_pointer_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/s
     "${game_src}/Screen/StarPointerController.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # The kernel's growing table: entries never move, and a reader on another thread reads what the writer published.
 native_test(native_grow_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/grow_table_tests.cpp")
+# The main camera's cuts as draw.view counts them (Game/System/LumaMainCameraCuts.hpp, header only).
+native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main_camera_cut_tests.cpp")
