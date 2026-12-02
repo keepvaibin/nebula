@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/Screen/ImageEffectBase.hpp"
+#include "Game/Render/TypedDraw.hpp"
 
 class GameTexture;
 
@@ -27,4 +28,6 @@ public:
     f32 mIntensity;
     s32 mBlurMaxDist;
     s32 mBlurMinDist;
+    // The ramp's strip (R4.6, kind 3): handed to the renderer when the distances change.
+    mutable SiteStateMesh< VertexPC > mRamp;
 };

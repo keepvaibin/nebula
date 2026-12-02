@@ -391,7 +391,21 @@ namespace TDDraw {
 
     // The site's native material holds the texture (`pTexture` as it set it).
     void drawTexture(TypedDraw& rDraw, const Vec2f& rPosition, GameTexture* /*pTexture*/, const Vec2f& rSize) {
-
+        if (shapes(RenderPath::Group_Site2D)) {
+            // The shape program's quad (R4.6, kind 2): its place and size in numbers.
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
+            put(shape.origin, Vec3f(rPosition.x, rPosition.y, 0.0f));
+            put(shape.a, Vec3f(rPosition.x + rSize.x, rPosition.y, 0.0f));
+            put(shape.b, Vec3f(rPosition.x + rSize.x, rPosition.y + rSize.y, 0.0f));
+            put(shape.c, Vec3f(rPosition.x, rPosition.y + rSize.y, 0.0f));
+            shape.color0 = 0xFFFFFFFFu;
+            shape.e[0] = 0.0f;
+            shape.e[1] = 0.0f;
+            shape.e[2] = 1.0f;
+            shape.e[3] = 1.0f;
+            rDraw.drawShape(shape, 6);
+            return;
+        }
         VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
         {
             *vtx++ = {rPosition.x, rPosition.y, 0.0f, 0.0f, 0.0f};
@@ -464,6 +478,17 @@ namespace TDDraw {
     }
 
     void drawFillBox(TypedDraw& rDraw, const Vec2f& rMin, const Vec2f& rMax, u32 color) {
+        if (shapes(RenderPath::Group_Site2D)) {
+            // The shape program's quad (R4.6, kind 2) in the box's colour.
+            NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
+            put(shape.origin, Vec3f(rMin.x, rMin.y, 0.0f));
+            put(shape.a, Vec3f(rMax.x, rMin.y, 0.0f));
+            put(shape.b, Vec3f(rMax.x, rMax.y, 0.0f));
+            put(shape.c, Vec3f(rMin.x, rMax.y, 0.0f));
+            shape.color0 = color;
+            rDraw.drawShape(shape, 6);
+            return;
+        }
         VertexPC* vtx = rDraw.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, 4);
         {
             *vtx++ = {rMin.x, rMin.y, 0.0f, Rgba8(color)};

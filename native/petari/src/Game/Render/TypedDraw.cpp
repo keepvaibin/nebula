@@ -7,6 +7,8 @@
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Render/IndexPatterns.hpp"
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/System/Arenas.hpp"
+#include "Game/System/NebulaArena.hpp"
 #include <nebula_shader_rows.h>
 
 extern "C" const NebulaHostServices* nebula_host(void);
@@ -385,6 +387,99 @@ u32 TypedDraw::block() {
     }
     return mBlock;
 }
+
+void TypedDraw::beginPlace(const f32 (*pPlace)[4]) {
+    finish();
+    memcpy(mUnplaced, mMtx, sizeof(Mtx));
+    mUnplacedBlock = mBlock;
+    mUnplacedKnown = mBlockKnown;
+    NebulaMtxConcat(mUnplaced, pPlace, mMtx);
+    mBlockKnown = false;
+}
+
+void TypedDraw::endPlace() {
+    finish();
+    memcpy(mMtx, mUnplaced, sizeof(Mtx));
+    mBlock = mUnplacedBlock;
+    mBlockKnown = mUnplacedKnown;
+}
+
+namespace {
+    // The squares, made at the first draw that needs one, in the arena that lasts as long as the game.
+    SiteMesh< VertexP >* sSquareP = nullptr;
+    SiteMesh< VertexPT >* sSquarePT = nullptr;
+    SiteMesh< VertexPT2 >* sSquarePT2 = nullptr;
+    SiteMesh< VertexPCT >* sSquarePCT[4] = {nullptr, nullptr, nullptr, nullptr};
+
+    const f32 cSquare[4][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}};
+    const u32 cSquareIndices[6] = {0, 1, 2, 0, 2, 3};
+
+    template < class T, class Corner >
+    const SiteMesh< T >& square(SiteMesh< T >*& rMesh, Corner corner) {
+        if (rMesh == nullptr) {
+            NebulaArena::CurrentScope scope(Arenas::permanent());
+            SiteMesh< T >* pMesh = new SiteMesh< T >();
+            T* pVertices;
+            u32* pIndices;
+            pMesh->initIndexed(4, 6, &pVertices, &pIndices);
+            for (u32 i = 0; i < 4; i++) {
+                pVertices[i] = corner(cSquare[i][0], cSquare[i][1]);
+            }
+            memcpy(pIndices, cSquareIndices, sizeof(cSquareIndices));
+            pMesh->send();
+            rMesh = pMesh;
+        }
+        return *rMesh;
+    }
+
+    template < class T >
+    void drawSquare(TypedDraw& rDraw, const SiteMesh< T >& rMesh, const f32 (*pPlace)[4]) {
+        if (pPlace != nullptr) {
+            rDraw.drawPlaced(rMesh, pPlace);
+        } else {
+            rMesh.draw(rDraw);
+        }
+    }
+}  // namespace
+
+namespace ScreenQuads {
+    void place(Mtx pOut, const f32 (*pBase)[4], f32 x0, f32 y0, f32 x1, f32 y1, f32 z) {
+        Mtx square;
+        NebulaMtxIdentity(square);
+        square[0][0] = x1 - x0;
+        square[0][3] = x0;
+        square[1][1] = y1 - y0;
+        square[1][3] = y0;
+        square[2][3] = z;
+        if (pBase != nullptr) {
+            NebulaMtxConcat(pBase, square, pOut);
+        } else {
+            memcpy(pOut, square, sizeof(Mtx));
+        }
+    }
+
+    void drawP(TypedDraw& rDraw, const f32 (*pPlace)[4]) {
+        drawSquare(rDraw, square(sSquareP, [](f32 x, f32 y) { return VertexP{x, y, 0.0f}; }), pPlace);
+    }
+
+    void drawPT(TypedDraw& rDraw, const f32 (*pPlace)[4]) {
+        drawSquare(rDraw, square(sSquarePT, [](f32 x, f32 y) { return VertexPT{x, y, 0.0f, x, y}; }), pPlace);
+    }
+
+    void drawPT2(TypedDraw& rDraw, const f32 (*pPlace)[4]) {
+        drawSquare(rDraw, square(sSquarePT2, [](f32 x, f32 y) { return VertexPT2{x, y, 0.0f, x, y, x, y}; }), pPlace);
+    }
+
+    void drawPCT(TypedDraw& rDraw, u32 color, bool mirrored, const f32 (*pPlace)[4]) {
+        if (color != 0x000000FFu && color != 0xFFFFFFFFu) {
+            NEBULA_PANIC("a kept square in a colour other than black or white");
+        }
+        const u32 at = (color == 0xFFFFFFFFu ? 2u : 0u) + (mirrored ? 1u : 0u);
+        drawSquare(rDraw,
+                   square(sSquarePCT[at], [color, mirrored](f32 x, f32 y) { return VertexPCT{x, y, 0.0f, Rgba8(color), mirrored ? 1.0f - x : x, y}; }),
+                   pPlace);
+    }
+}  // namespace ScreenQuads
 
 void TypedDraw::drawParticles(u32 firstRow, u32 count, u32 vertices) {
     drawInstances(Frame::particlePipeline(Frame::finishState(mState.word())), firstRow, count,

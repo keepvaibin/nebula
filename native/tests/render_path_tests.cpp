@@ -31,9 +31,10 @@ int main() {
     expect(everyGroup() == 0x7Fu && groupsOf(Step_Sites) == 0x7Fu && groupsOf(Step_Count) == 0u, "every group is step 4's");
 
     // The defaults the landings have set: the index patterns (quads and fans, strips), the shadows (R4.3), the particles
-    // (R4.4) and the widened lines (R4.5) on the new path, the other groups by the old path until their own landing.
+    // (R4.4), the widened lines (R4.5) and the 2-D sites (R4.6) on the new path, the other groups by the old path until
+    // their own landing.
     const Groups landed = groupBit(Group_SiteQuads) | groupBit(Group_SiteStrips) | groupBit(Group_SiteShadows) |
-                          groupBit(Group_SiteParticles) | groupBit(Group_SiteWide);
+                          groupBit(Group_SiteParticles) | groupBit(Group_SiteWide) | groupBit(Group_Site2D);
     expect(defaultNew() == landed, "main's defaults are the landed groups' alone");
 
     Setting setting = {defaultNew() | groupBit(Group_SiteStrips)};

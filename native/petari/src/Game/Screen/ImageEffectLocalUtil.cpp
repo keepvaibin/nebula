@@ -129,6 +129,11 @@ void ImageEffectLocalUtil::drawQuad(const SiteMaterial& rMaterial) {
 }
 
 void ImageEffectLocalUtil::sendTextureVertex(TypedDraw& rDraw) {
+    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+        // The kept square (R4.6, kind 1): its corners are the unit square's.
+        ScreenQuads::drawPT(rDraw);
+        return;
+    }
     VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
     *vtx++ = {0.0f, 1.0f, 0.0f, 0.0f, 1.0f};
 

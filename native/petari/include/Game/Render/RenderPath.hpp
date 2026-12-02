@@ -51,7 +51,7 @@ namespace RenderPath {
         {Step_Sites, "site-particles", Path_New},  // the shapes built by the vertex stage (R4.4)
         {Step_Sites, "site-wide", Path_New},       // the lines as shapes, the snow's flakes facing the view (R4.5)
         {Step_Sites, "site-chosen", Path_Old},
-        {Step_Sites, "site-2d", Path_Old},
+        {Step_Sites, "site-2d", Path_New},          // the kept squares, the kept strips (R4.6)
         {Step_Count, "", Path_Old},
     };
 

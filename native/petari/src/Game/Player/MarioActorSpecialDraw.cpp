@@ -141,6 +141,14 @@ void MarioActor::writeBackScreenBox() const {
     material.setDepth(true, NEBULA_COMPARE_ALWAYS, true);
     material.setTexture(0, texture);
     TypedDraw site = TDDraw::site(material, 2);
+    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+        // The box as the shape program's quad (R4.6, kind 2): its corners and coordinates in numbers.
+        const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.9999f), Vec3f(maximum.x, minimum.y, 0.9999f),
+                                  Vec3f(maximum.x, maximum.y, 0.9999f), Vec3f(minimum.x, maximum.y, 0.9999f)};
+        TDDraw::drawQuad(site, corners, u0, v0, u1, v1, 0xFFFFFFFFu);
+        TDDraw::close();
+        return;
+    }
     VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
     *vtx++ = {minimum.x, minimum.y, 0.9999f, u0, v0};
     *vtx++ = {maximum.x, minimum.y, 0.9999f, u1, v0};
@@ -450,6 +458,13 @@ namespace {
         material.constants[4] = phase;
         material.constants[5] = perRow;
         TypedDraw site = TDDraw::site(material, 2);
+        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+            // The kept square over the screen (R4.6, kind 1), its size in the matrix.
+            Mtx place;
+            ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
+            ScreenQuads::drawPT(site, place);
+            return;
+        }
     VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
         *vtx++ = {0.0f, height, 0.0f, 0.0f, 1.0f};
         *vtx++ = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
@@ -693,6 +708,14 @@ bool MarioActor::drawDarkMask() const {
     minimum = origin;
     maximum = origin + Vec2f(width, height);
     TypedDraw site = TDDraw::site(material, 2);
+    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+        // The mask's box as the shape program's quad (R4.6, kind 2), its texture four times across.
+        const Vec3f corners[4] = {Vec3f(minimum.x, minimum.y, 0.0f), Vec3f(maximum.x, minimum.y, 0.0f),
+                                  Vec3f(maximum.x, maximum.y, 0.0f), Vec3f(minimum.x, maximum.y, 0.0f)};
+        TDDraw::drawQuad(site, corners, 0.0f, 0.0f, 4.0f, 4.0f, 0xFFFFFFFFu);
+        TDDraw::close();
+        return true;
+    }
     VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_QUADS, 4);
     *vtx++ = {minimum.x, minimum.y, 0.0f, 0.0f, 0.0f};
     *vtx++ = {maximum.x, minimum.y, 0.0f, 4.0f, 0.0f};

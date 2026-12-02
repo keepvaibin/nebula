@@ -2,6 +2,7 @@
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/Render/GameTexture.hpp"
 #include <ModelFileNumbers.h>
 #include <string.h>
 
@@ -50,14 +51,6 @@ namespace {
         return pMesh;
     }
 
-    void initTexture(SiteTexture* pTexture, const NebulaTextureInfo* pInfo, bool partFilters) {
-        SiteTextures::init(pTexture, reinterpret_cast< const u8* >(pInfo) + pInfo->image_at, pInfo->width, pInfo->height,
-                           partFilters ? NEBULA_WRAP_CLAMP : pInfo->wrap_s, partFilters ? NEBULA_WRAP_CLAMP : pInfo->wrap_t);
-        if (partFilters) {
-            SiteTextures::setFilter(pTexture, pInfo->min_filter, pInfo->mag_filter, pInfo->min_lod, pInfo->max_lod,
-                                    pInfo->lod_bias, false, pInfo->anisotropy);
-        }
-    }
 }  // namespace
 
 namespace Mii {
@@ -66,7 +59,7 @@ namespace Mii {
     }
 
     void clearParts() {
-        sParts = Parts();
+        sParts.release();
     }
 
     const Parts* parts() {
@@ -76,7 +69,6 @@ namespace Mii {
     Head::Head() : mExpressions(0), mExpression(ExpressionNormal), mBuilt(false) {
         memset(mParts, 0, sizeof(mParts));
         memset(mFaceTextures, 0, sizeof(mFaceTextures));
-        memset(mFaceKeys, 0, sizeof(mFaceKeys));
         NebulaMtxIdentity(mPosMtx);
     }
 
@@ -89,6 +81,10 @@ namespace Mii {
             delete mParts[i].mesh;
             mParts[i].mesh = nullptr;
             mParts[i].present = false;
+        }
+        for (u32 e = 0; e < ExpressionCount; e++) {
+            delete mFaceTextures[e];
+            mFaceTextures[e] = nullptr;
         }
         mBuilt = false;
     }
@@ -148,7 +144,7 @@ namespace Mii {
             rPart.form = rPlan.form;
             rPart.cull = rPlan.cull;
             rPart.color = rPlan.color;
-            rPart.textured = false;
+            rPart.texture = nullptr;
         }
 
         struct Skin {
@@ -164,13 +160,11 @@ namespace Mii {
         };
         for (u32 i = 0; i < 4; i++) {
             Part& rPart = mParts[skins[i].part];
-            const NebulaTextureInfo* pInfo = pParts->texture(skins[i].kind, skins[i].file);
-            if (rPart.present && pInfo != nullptr) {
-                initTexture(&rPart.texture, pInfo, false);
-                SiteTextures::setFilter(&rPart.texture, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR, 0.0f, 0.0f, 0.0f, false, 0);
-                rPart.textured = true;
+            const GameTexture* pTexture = pParts->texture(skins[i].kind, skins[i].file);
+            if (rPart.present && pTexture != nullptr) {
+                rPart.texture = pTexture;
             } else if (skins[i].part == PartCap || skins[i].part == PartNoseLine) {
-                rPart.present = rPart.present && pInfo != nullptr;
+                rPart.present = rPart.present && pTexture != nullptr;
             }
         }
 
@@ -179,8 +173,9 @@ namespace Mii {
             if ((expressions & (1u << e)) == 0) {
                 continue;
             }
-            SiteTextures::init(&mFaceTextures[e], mFaceKeys[e], faceSize, faceSize, NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
-            makeFaceTexture(mFaceKeys[e], rMii, static_cast< Expression >(e), faceSize);
+            mFaceTextures[e] = GameTexture::createPixelTarget(faceSize, faceSize);
+            mFaceTextures[e]->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+            makeFaceTexture(mFaceTextures[e]->image(), rMii, static_cast< Expression >(e), faceSize);
             if (mExpressions == 0) {
                 mExpression = static_cast< Expression >(e);
             }
@@ -200,7 +195,7 @@ namespace Mii {
         NebulaMtxCopy(viewMtx, mPosMtx);
     }
 
-    void Head::drawPart(const Part& rPart, const Style& rStyle, const SiteTexture* pTexture) const {
+    void Head::drawPart(const Part& rPart, const Style& rStyle, const GameTexture* pTexture) const {
         if (!rPart.present) {
             return;
         }
@@ -227,7 +222,7 @@ namespace Mii {
         material.constants[17] = static_cast< f32 >(diffuse);
         material.constants[18] = static_cast< f32 >(atten);
         if (pTexture != nullptr) {
-            material.setTexture(0, *pTexture);
+            material.setTexture(0, pTexture);
         }
 
         TypedDraw site = TypedDraw::eyeSpace(material, mPosMtx);
@@ -243,7 +238,7 @@ namespace Mii {
         const u32 first = Frame::nextPart();
         for (u32 i = PartBeard; i <= PartFace; i++) {
             Frame::setPart(first + i);
-            drawPart(mParts[i], rStyle, mParts[i].textured ? &mParts[i].texture : nullptr);
+            drawPart(mParts[i], rStyle, mParts[i].texture);
         }
     }
 
@@ -253,10 +248,10 @@ namespace Mii {
         }
         const u32 first = Frame::nextPart();
         Frame::setPart(first + PartMask);
-        drawPart(mParts[PartMask], rStyle, hasExpression(mExpression) ? &mFaceTextures[mExpression] : nullptr);
+        drawPart(mParts[PartMask], rStyle, hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr);
         Frame::setPart(first + PartNoseLine);
-        drawPart(mParts[PartNoseLine], rStyle, mParts[PartNoseLine].textured ? &mParts[PartNoseLine].texture : nullptr);
+        drawPart(mParts[PartNoseLine], rStyle, mParts[PartNoseLine].texture);
         Frame::setPart(first + PartGlasses);
-        drawPart(mParts[PartGlasses], rStyle, mParts[PartGlasses].textured ? &mParts[PartGlasses].texture : nullptr);
+        drawPart(mParts[PartGlasses], rStyle, mParts[PartGlasses].texture);
     }
 }  // namespace Mii

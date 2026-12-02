@@ -46,7 +46,7 @@ namespace {
     struct Quad {
         f32 x, y, width, height, angle;
         Origin origin;
-        const NebulaTextureInfo* pTexture;
+        const GameTexture* pTexture;
     };
 
     struct FaceLayout {
@@ -120,11 +120,11 @@ namespace {
         const f32 moleSize = dimension(m.mole_scale);
 
         const f32 r = unit(static_cast< f32 >(size));
-        const NebulaTextureInfo* pEye = rParts.texture(Mii::TextureEye, m.eye_type);
-        const NebulaTextureInfo* pEyebrow = rParts.texture(Mii::TextureEyebrow, m.eyebrow_type);
-        const NebulaTextureInfo* pMouth = rParts.texture(Mii::TextureMouth, m.mouth_type);
-        const NebulaTextureInfo* pMustache = rParts.texture(Mii::TextureMustache, m.mustache);
-        const NebulaTextureInfo* pMole = rParts.texture(Mii::TextureMole, m.mole_type);
+        const GameTexture* pEye = rParts.texture(Mii::TextureEye, m.eye_type);
+        const GameTexture* pEyebrow = rParts.texture(Mii::TextureEyebrow, m.eyebrow_type);
+        const GameTexture* pMouth = rParts.texture(Mii::TextureMouth, m.mouth_type);
+        const GameTexture* pMustache = rParts.texture(Mii::TextureMustache, m.mustache);
+        const GameTexture* pMole = rParts.texture(Mii::TextureMole, m.mole_type);
 
         FaceLayout f;
         f.eyeR = {r * (32.0f - eyeX), r * eyeY, r * eyeW, r * eyeH, eyeA, OriginRight, pEye};
@@ -147,19 +147,13 @@ namespace {
         if (rQuad.pTexture == nullptr) {
             return;
         }
-        SiteTexture texture;
-        SiteTextures::init(&texture, reinterpret_cast< const u8* >(rQuad.pTexture) + rQuad.pTexture->image_at, rQuad.pTexture->width,
-                           rQuad.pTexture->height, NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
-        SiteTextures::setFilter(&texture, rQuad.pTexture->min_filter, rQuad.pTexture->mag_filter, rQuad.pTexture->min_lod,
-                                rQuad.pTexture->max_lod, rQuad.pTexture->lod_bias, false, rQuad.pTexture->anisotropy);
-
         SiteMaterial material;
         material.init(NEBULA_SHADER_MII_TEXTURE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
         material.takeState(rPass);
         material.setColor(0, rInk.c0.r, rInk.c0.g, rInk.c0.b, rInk.c0.a);
         material.setColor(4, rInk.c1.r, rInk.c1.g, rInk.c1.b, rInk.c1.a);
         material.constants[8] = static_cast< f32 >(rInk.form);
-        material.setTexture(0, texture);
+        material.setTexture(0, rQuad.pTexture);
 
         Mtx rot;
         Mtx pos;
@@ -176,6 +170,13 @@ namespace {
         const f32 s1 = 1.0f - s0;
 
         TypedDraw site = TypedDraw::eyeSpace(material, pos);
+        if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+            // The kept black square (R4.6, kind 1) from the left edge, about the middle; a left part's s mirrored.
+            Mtx place;
+            ScreenQuads::place(place, nullptr, left, -0.5f, 1.0f + left, 0.5f);
+            ScreenQuads::drawPCT(site, 0x000000FFu, s0 == 0.0f, place);
+            return;
+        }
         VertexPCT* pOut = site.vertices< VertexPCT >(NEBULA_PRIMITIVE_QUADS, 4);
         const Rgba8 black(0x000000FFu);
         *pOut++ = {1.0f + left, -0.5f, 0.0f, black, s0, 0.0f};

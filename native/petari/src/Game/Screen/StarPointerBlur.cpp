@@ -141,6 +141,11 @@ void StarPointerBlur::draw() const {
 
 void StarPointerBlur::draw2(TypedDraw& rDraw) const {
     u16 start, end;
+    // On the 2-D sites' new path (R4.6) the runs go to the kept strip, drawn at the end as one.
+    const bool kept = Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New;
+    if (kept) {
+        mTrail.begin();
+    }
 
     Vec2f dir(0.0f, 1.0f);
     start = 0;
@@ -152,7 +157,7 @@ void StarPointerBlur::draw2(TypedDraw& rDraw) const {
             continue;
         }
 
-        VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, range * 2);
+        VertexPT* vtx = kept ? mTrail.strip(range * 2) : rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, range * 2);
         for (s32 point = start; point < end; point++) {
             const Vec2f& pos = mBlurPoints[point].mPos;
             const Vec2f& offset = dir * mBlurThicks[point];
@@ -173,7 +178,7 @@ void StarPointerBlur::draw2(TypedDraw& rDraw) const {
             continue;
         }
 
-        VertexPT* vtx = rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, range * 2);
+        VertexPT* vtx = kept ? mTrail.strip(range * 2) : rDraw.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, range * 2);
         for (s32 point = start; point < end; point++) {
             const Vec2f& pos = mBlurPoints[point].mPos;
             const Vec2f& offset = dir * mBlurThicks[point];
@@ -182,6 +187,11 @@ void StarPointerBlur::draw2(TypedDraw& rDraw) const {
         }
 
         start = end;
+    }
+
+    if (kept && mTrail.indexCount() != 0) {
+        mTrail.send();
+        mTrail.drawStill(rDraw, 0, 0xFFFFFFFFu);
     }
 }
 

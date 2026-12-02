@@ -78,6 +78,13 @@ void ScreenBlurEffect::drawBlur() const {
     f32 y = MR::tanDegree(MR::getRenderFovy() * 0.5f) * mScale;
     f32 x = MR::getAspect() * y;
 
+    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+        // The kept square (R4.6, kind 2) over the view at the blur's distance, its t from the top.
+        Mtx place;
+        ScreenQuads::place(place, nullptr, -x, y, x, -y, -mScale);
+        ScreenQuads::drawPT(site, place);
+        return;
+    }
     VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
     {
         f32 z = -mScale;

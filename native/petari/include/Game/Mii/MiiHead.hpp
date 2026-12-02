@@ -9,6 +9,8 @@
 #include <NebulaGpuTypes.h>
 #include <nebula_math.h>
 
+class GameTexture;
+
 namespace Mii {
     class Parts;
 
@@ -65,17 +67,15 @@ namespace Mii {
             u8 form;   // mii_face.hlsl params.x
             u8 cull;   // MODEL_FILE_CULL_*, before the style's reverse
             NebulaColor8 color;
-            SiteTexture texture;
-            bool textured;
+            const GameTexture* texture;  // the parts file's (Parts::texture), or null
         };
 
         void release();
-        void drawPart(const Part& rPart, const Style& rStyle, const SiteTexture* pTexture) const;
+        void drawPart(const Part& rPart, const Style& rStyle, const GameTexture* pTexture) const;
 
         Part mParts[PartCount];
-        SiteTexture mFaceTextures[ExpressionCount];
-        // The face textures' target passes are named by these addresses.
-        u8 mFaceKeys[ExpressionCount][16];
+        // The face texture of each expression built: a target of its own, with its id and sampler (P-155).
+        GameTexture* mFaceTextures[ExpressionCount];
         Mtx mPosMtx;
         u32 mExpressions;
         Expression mExpression;

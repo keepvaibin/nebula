@@ -618,6 +618,14 @@ public:
     void drawShapes(const NebulaShapeInstance* pShapes, u32 count, u32 vertices);
     // `count` instances of `rows` rows from instance row `firstRow`, `vertices` each, through `pipeline`.
     void drawInstances(u32 pipeline, u32 firstRow, u32 count, u32 rows, u32 vertices);
+    // A kept mesh under the site's matrix times `pPlace` (a 2-D site's square, R4.6); the draws after are under the
+    // site's matrix again.
+    template < class Kept >
+    void drawPlaced(const Kept& rMesh, const f32 (*pPlace)[4]) {
+        beginPlace(pPlace);
+        rMesh.draw(*this);
+        endPlace();
+    }
 
     template < class T >
     T* vertices(NebulaPrimitive primitive, u32 count) {
@@ -642,6 +650,8 @@ private:
     void* begin(NebulaPrimitive primitive, u32 count, u32 stride, const NebulaLayoutInput* pInputs, u32 inputCount);
     void widen();
     u32 block();
+    void beginPlace(const f32 (*pPlace)[4]);
+    void endPlace();
     u32 pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride, bool wide) const;
     void clearFields();
 
@@ -671,6 +681,10 @@ private:
     u32 mRingAt;
     u32 mItem;
     bool mOpen;
+    // The site's matrix and block while a placed draw is under another (drawPlaced).
+    Mtx mUnplaced;
+    u32 mUnplacedBlock;
+    bool mUnplacedKnown;
 };
 
 // Geometry a site builds once and draws for a long time: handed to the renderer, which keeps its own copy. The arena
@@ -818,6 +832,21 @@ public:
         drawData(rDraw, VertexLayout< T >::inputs(), VertexLayout< T >::count, 0, 0xFFFFFFFFu, NEBULA_ITEM_BAND);
     }
 };
+
+// The 2-D sites' squares (R4.6, FRAME-MODEL 2.12 kinds 1 and 2): corners (0, 0) (1, 0) (1, 1) (0, 1) at depth 0 drawn as
+// a site's quad (0 1 2, 0 2 3), each corner's coordinates the corner itself; made once for the game. A site places one by
+// a matrix: its rectangle in numbers, never vertices written at the draw.
+namespace ScreenQuads {
+    // `pBase` (null: none) times the square stretched over x0 to x1 and y0 to y1 at depth `z`.
+    void place(Mtx pOut, const f32 (*pBase)[4], f32 x0, f32 y0, f32 x1, f32 y1, f32 z = 0.0f);
+    // The square under the site's matrix, times `pPlace` when it is given: positions only (VertexP), coordinate 0
+    // (VertexPT), coordinates 0 and 1 the same (VertexPT2), or a colour, 0x000000FF or 0xFFFFFFFF, with coordinate 0
+    // (VertexPCT; `mirrored`: s runs from 1 to 0).
+    void drawP(TypedDraw& rDraw, const f32 (*pPlace)[4] = nullptr);
+    void drawPT(TypedDraw& rDraw, const f32 (*pPlace)[4] = nullptr);
+    void drawPT2(TypedDraw& rDraw, const f32 (*pPlace)[4] = nullptr);
+    void drawPCT(TypedDraw& rDraw, u32 color, bool mirrored, const f32 (*pPlace)[4] = nullptr);
+}  // namespace ScreenQuads
 
 // Sites of matrices the game keeps as its current view.
 namespace ModelSys {

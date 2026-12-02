@@ -96,6 +96,11 @@ public:
         mSourceInfo = ResTIMG::fromCooked(*pSource);
         set(&mSourceInfo);
     }
+    // A cooked file's texture (its NebulaTextureInfo and the record after it), sampled as the file says.
+    void set(const NebulaTextureInfo* pSource) {
+        mSourceInfo = ResTIMG::fromNative(*pSource);
+        set(&mSourceInfo);
+    }
     // How it is sampled from now on (NEBULA_WRAP_*, NEBULA_FILTER_*).
     void setSampling(u8 wrapS, u8 wrapT, u8 minFilter, u8 magFilter) {
         mSite.mWrapS = wrapS;

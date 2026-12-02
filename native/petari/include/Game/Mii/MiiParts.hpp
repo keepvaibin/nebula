@@ -7,6 +7,8 @@
 #include <nebula_cooked_texture.h>
 #include <nebula_types.h>
 
+class GameTexture;
+
 namespace Mii {
     // The shapes a head is made of, in the file's order.
     enum ShapeKind {
@@ -63,16 +65,22 @@ namespace Mii {
     public:
         // `pFile` and `size`: the cooked file, kept for as long as the parts are used. False when it is not one.
         bool init(const void* pFile, u32 size);
+        // Its textures go (the file is let go).
+        void release();
         bool isReady() const { return mFile != nullptr; }
 
         // Null for a file the kind does not have or that is empty.
         const Shape* shape(ShapeKind kind, u32 file) const;
-        const NebulaTextureInfo* texture(TextureKind kind, u32 file) const;
+        // The texture of a file of the kind, made at init with its id and sampler (P-155): the face's parts clamped at the
+        // file's filters, the head's (face, cap, nose line, glasses) at its wrap, linear.
+        const GameTexture* texture(TextureKind kind, u32 file) const;
 
     private:
         const void* at(u32 table, u32 file) const;
 
         const u8* mFile = nullptr;
         u32 mSize = 0;
+        GameTexture* mTextures = nullptr;
+        u32 mTextureFirst[TextureKindCount + 1] = {};
     };
 }  // namespace Mii

@@ -45,4 +45,6 @@ public:
     f32* mBlurThicks;
     f32* mBlurTexCoords;
     s32 mNumHiddenPoints;
+    // The trail's runs (R4.6, kind 3): written whole at each draw, handed to the renderer when they changed.
+    mutable SiteStateMesh< VertexPT > mTrail;
 };

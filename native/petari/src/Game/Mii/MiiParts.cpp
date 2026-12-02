@@ -1,4 +1,5 @@
 #include "Game/Mii/MiiParts.hpp"
+#include "Game/Render/GameTexture.hpp"
 #include <nebula_cooked_texture.h>
 #include <string.h>
 
@@ -19,7 +20,7 @@ namespace Mii {
     bool Parts::init(const void* pFile, u32 size) {
         const u8* pBytes = static_cast< const u8* >(pFile);
 
-        mFile = nullptr;
+        release();
         if (pBytes == nullptr || size < cHeader || read32(pBytes, 0) != cMagic || read32(pBytes, 4) != cVersion) {
             return false;
         }
@@ -70,7 +71,39 @@ namespace Mii {
         }
         mFile = pBytes;
         mSize = size;
+
+        // Each texture's id and sampler, decided here once (P-155's Mii part): no draw finds one by its bytes' address.
+        u32 total = 0;
+        for (u32 kind = 0; kind < TextureKindCount; kind++) {
+            mTextureFirst[kind] = total;
+            total += read32(pBytes, read32(pBytes, 8 + 4 * (ShapeKindCount + kind)));
+        }
+        mTextureFirst[TextureKindCount] = total;
+        mTextures = total != 0 ? new GameTexture[total] : nullptr;
+        for (u32 kind = 0; kind < TextureKindCount; kind++) {
+            const bool head = kind == TextureFace || kind == TextureCap || kind == TextureNoseLine || kind == TextureGlasses;
+            for (u32 file = mTextureFirst[kind]; file < mTextureFirst[kind + 1]; file++) {
+                const NebulaTextureInfo* pInfo = static_cast< const NebulaTextureInfo* >(at(ShapeKindCount + kind, file - mTextureFirst[kind]));
+                if (pInfo == nullptr) {
+                    continue;
+                }
+                GameTexture& rTexture = mTextures[file];
+                rTexture.set(pInfo);
+                if (head) {
+                    rTexture.setSampling(pInfo->wrap_s, pInfo->wrap_t, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+                } else {
+                    rTexture.setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, pInfo->min_filter, pInfo->mag_filter);
+                }
+            }
+        }
         return true;
+    }
+
+    void Parts::release() {
+        delete[] mTextures;
+        mTextures = nullptr;
+        mFile = nullptr;
+        mSize = 0;
     }
 
     const void* Parts::at(u32 kind, u32 file) const {
@@ -90,7 +123,10 @@ namespace Mii {
         return pShape != nullptr && pShape->indexCount != 0 ? pShape : nullptr;
     }
 
-    const NebulaTextureInfo* Parts::texture(TextureKind kind, u32 file) const {
-        return static_cast< const NebulaTextureInfo* >(at(ShapeKindCount + kind, file));
+    const GameTexture* Parts::texture(TextureKind kind, u32 file) const {
+        if (at(ShapeKindCount + kind, file) == nullptr) {
+            return nullptr;
+        }
+        return &mTextures[mTextureFirst[kind] + file];
     }
 }  // namespace Mii

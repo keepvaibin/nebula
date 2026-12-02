@@ -51,6 +51,13 @@ void ClipFieldFillDraw::sendFillScreen(NebulaColor8 color) const {
     material.setStencil(mFillInsideVolume ? NEBULA_STENCIL_IF_SET : NEBULA_STENCIL_IF_ZERO, NEBULA_STENCIL_KEEP);
 
     TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
+    if (Frame::paths().of(RenderPath::Group_Site2D) == RenderPath::Path_New) {
+        // The kept square over the screen (R4.6, kind 1): the screen's size in the matrix, whole (not cut to 16 bits).
+        Mtx place;
+        ScreenQuads::place(place, nullptr, 0.0f, 0.0f, MR::getScreenWidth(), MR::getScreenHeight());
+        ScreenQuads::drawPT(site, place);
+        return;
+    }
     VertexPT* vtx = site.vertices< VertexPT >(NEBULA_PRIMITIVE_TRIANGLE_STRIP, 4);
     {
         u16 screenWidth = MR::getScreenWidth();
