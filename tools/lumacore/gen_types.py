@@ -1615,7 +1615,7 @@ def merge_text_helpers(folder):
     """N-4002: every unit's .texts (instrument.py text_helper_facts), one entry per function: a function defined in a
     header is seen by many units, each with the same body. Returns (helpers, what is wrong)."""
     helpers, wrong = {}, []
-    for rows_file in sorted(pathlib.Path(folder).rglob("*.rows")):
+    for rows_file in unit_files(folder, "*.rows"):  # the units the build compiles now (a deleted unit's are stale)
         source = rows_file.relative_to(folder).as_posix()[:-len(".rows")]
         texts_file = rows_file.with_suffix(".texts")
         if not texts_file.is_file():

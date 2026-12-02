@@ -159,7 +159,8 @@ void randomAgainstModel(uint32_t seed, int steps) {
                 live.erase(found);
             }
         } else if (what < 92) {
-            const size_t end = i + rng() % 300 + 1 > kObjects ? kObjects : i + rng() % 300 + 1;
+            const size_t span = rng() % 300 + 1;  // drawn once: the bound and the end are the same number
+            const size_t end = i + span > kObjects ? kObjects : i + span;
             luma::weak::released(obj(i), end == kObjects ? static_cast<const void*>(gObjects + kObjects) : obj(end));
             for (size_t k = i; k < end; k++) {
                 const auto found = live.find(k);
