@@ -297,7 +297,9 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
         dir_ref.insert(mat, reference);
         for &p in &ids {
             dir_fit[p] = fit(p);
-            dir_whole[p] = (reference / fit(p).max(LIFT_FLOOR)).max(1.0);
+            // Where the straight fit runs near zero (the far undersides) the whole lift is held to the cap, so that a
+            // dark underside is not judged brighter than the lit top.
+            dir_whole[p] = (reference / fit(p).max(LIFT_FLOOR)).clamp(1.0, GAIN_CAP);
             dir_lift[p] = dir_whole[p].powf(dir_share);
         }
     }
@@ -418,6 +420,63 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
         .collect()
 }
 
+/// Whether a material's vertex colour holds painted light: the mesh's first colour is the colour channel's material
+/// (or ambient) source, and the material is not added to what is behind it (a glow's colour is its light, not shade).
+pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
+    let additive = m.blend_type == 1 && m.blend_dst == 1;
+    let channel = &m.channels[0];
+    m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
+}
+
+/// data/rt_materials.tsv's `debake` column: rows of model stem, material name (a trailing * matches names that begin
+/// so) and a share from 0 to 1; an empty cell is auto. The first row that matches a material gives its share.
+pub struct Overrides(Vec<(String, String, Strength)>);
+
+impl Overrides {
+    pub fn parse(text: &str) -> anyhow::Result<Overrides> {
+        let mut rows = Vec::new();
+        let mut column = None;
+        for (number, line) in text.lines().enumerate() {
+            let line = line.trim_end_matches('\r');
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cells: Vec<&str> = line.split('\t').collect();
+            let Some(at) = column else {
+                column = Some(cells.iter().position(|c| *c == "debake").ok_or_else(|| anyhow::anyhow!("rt_materials.tsv: no debake column"))?);
+                continue;
+            };
+            let cell = cells.get(at).copied().unwrap_or("").trim();
+            if cell.is_empty() {
+                continue;
+            }
+            let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("rt_materials.tsv line {}: debake {cell:?} is not a number", number + 1))?;
+            if !(0.0..=1.0).contains(&share) {
+                anyhow::bail!("rt_materials.tsv line {}: debake {share} is not between 0 and 1", number + 1);
+            }
+            let (Some(model), Some(material)) = (cells.first(), cells.get(1)) else { continue };
+            rows.push((model.to_ascii_lowercase(), material.to_string(), Strength::Fixed(share)));
+        }
+        Ok(Overrides(rows))
+    }
+
+    /// The shipped table's.
+    pub fn shipped() -> &'static Overrides {
+        static TABLE: std::sync::OnceLock<Overrides> = std::sync::OnceLock::new();
+        TABLE.get_or_init(|| Overrides::parse(include_str!("../../data/rt_materials.tsv")).expect("data/rt_materials.tsv"))
+    }
+
+    pub fn strength(&self, stem: &str, material: &str) -> Strength {
+        let stem = stem.to_ascii_lowercase();
+        self.0
+            .iter()
+            .find(|(model, name, _)| {
+                *model == stem && name.strip_suffix('*').map_or(name == material, |prefix| material.starts_with(prefix))
+            })
+            .map_or(Strength::Auto, |row| row.2)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +584,20 @@ mod tests {
         assert!(before > 0.5, "the test sphere is lit by the facing ({before})");
         assert!(after.abs() < 0.35 * before, "the facing's light is mostly taken out: {before:.3} to {after:.3}");
         assert!(after > 0.0, "and not all of it, nor turned over: {after:.3}");
+    }
+
+    #[test]
+    fn the_lit_top_is_not_lifted() {
+        // A strong bake (the top 6 times the underside, as the game's sRGB bytes give it): the lit top keeps its colour.
+        let o = sphere(12, 16, [0.0; 3], 1, &|n, _, _| {
+            let srgb = 0.35 + 0.5 * n[1].max(0.0);
+            [srgb_to_linear(srgb); 3]
+        });
+        let g = gains(&[o.mesh()], &|_| Strength::Auto);
+        let top = g[0][0][1];
+        let bottom = g[0][g[0].len() - 1][1];
+        assert!(top < 1.05, "the brightest points are not lifted ({top:.3})");
+        assert!(bottom > 2.0, "the underside is ({bottom:.3})");
     }
 
     #[test]
@@ -670,6 +743,29 @@ mod tests {
         let lifted = lit(&shade, &gains(&meshes, &|_| Strength::Fixed(1.0))[1]);
         let mean = lifted.iter().map(|&c| luma(c)).sum::<f64>() / lifted.len() as f64;
         assert!((mean - target).abs() / target < 0.06, "debake 1 lifts the shade's mean to the target in full ({mean:.3} for {target:.3})");
+    }
+
+    #[test]
+    fn the_table_gives_a_material_its_share() {
+        let t = Overrides::parse("# note
+model	material	class	debake
+Cave	Wall_v		1
+cave	Decal*		0
+cave	Rock	metal
+").unwrap();
+        assert_eq!(t.strength("cave", "Wall_v"), Strength::Fixed(1.0));
+        assert_eq!(t.strength("CAVE", "DecalLeaf"), Strength::Fixed(0.0), "a trailing * matches the names that begin so");
+        assert_eq!(t.strength("cave", "Rock"), Strength::Auto, "an empty or missing cell is auto");
+        assert_eq!(t.strength("other", "Wall_v"), Strength::Auto);
+        assert!(Overrides::parse("model	material	debake
+a	b	1.5
+").is_err(), "a share past 1 is refused");
+        assert!(Overrides::parse("model	material	debake
+a	b	some
+").is_err(), "a share that is not a number is refused");
+        assert!(Overrides::parse("model	material
+").is_err(), "a table without the column is refused");
+        let _ = Overrides::shipped();
     }
 
     #[test]

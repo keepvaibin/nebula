@@ -1011,6 +1011,20 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
     ];
     table.extend(material_sections);
     table.push(Section::records(*b"SAMP", samplers_at, samplers.len() as u32, SAMPLER_BYTES as u32));
+    // RTGN, for the tracer alone and optional (a reader that does not know it skips it): each mesh's first gain and
+    // count (0: none), then a u32 a vertex (debake::encode), the light painted into its vertex colour taken out.
+    if let Some((records, words)) = rt_gains(ir, stem, &meshes) {
+        b.align(4);
+        let at = b.at();
+        for (first, count) in &records {
+            b.u32(*first);
+            b.u32(*count);
+        }
+        for w in &words {
+            b.u32(*w);
+        }
+        table.push(Section { name: *b"RTGN", flags: 0, at, size: b.at() - at, count: records.len() as u32, stride: RTGN_BYTES as u32 });
+    }
     let sections_at = b.at();
     for section in &table {
         b.u32(u32::from_le_bytes(section.name));
@@ -1034,6 +1048,44 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         b.patch32(i * 4, v);
     }
     Ok(b.0)
+}
+
+/// RTGN: a mesh's record, its first gain word and their count.
+pub const RTGN_BYTES: usize = 8;
+
+/// The de-baking gains of a model's meshes (debake.rs) as RTGN's records and words, or None when no mesh takes one.
+fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
+    let overrides = super::debake::Overrides::shipped();
+    let none: [[f32; 3]; 0] = [];
+    let inputs: Vec<super::debake::Mesh> = ir
+        .shapes
+        .iter()
+        .zip(meshes)
+        .map(|(shape, s)| {
+            let taken = s.attributes & MESH_COLOR0 != 0 && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes);
+            super::debake::Mesh {
+                positions: if taken { &s.positions } else { &none },
+                normals: if s.attributes & MESH_NORMAL != 0 { &s.normals } else { &none },
+                colors: &s.colors,
+                indices: &s.indices,
+                material: shape.material,
+            }
+        })
+        .collect();
+    let strength = |material: u32| {
+        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| overrides.strength(stem, &m.name))
+    };
+    let gains = super::debake::gains(&inputs, &strength);
+    if gains.iter().all(Vec::is_empty) {
+        return None;
+    }
+    let mut records = Vec::with_capacity(gains.len());
+    let mut words = Vec::new();
+    for g in &gains {
+        records.push((words.len() as u32, g.len() as u32));
+        words.extend(g.iter().map(|&x| super::debake::encode(x)));
+    }
+    Some((records, words))
 }
 
 /// One entry of a model's section table (nebula_model.h NebulaModelSection).
@@ -1157,6 +1209,56 @@ pub fn further_stride(s: &MeshStreams) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two meshes on a sphere's halves: a vertex-painted material lit from above and an unpainted one.
+    fn painted_model() -> (ModelIr, Vec<MeshStreams>) {
+        let mut ir = ModelIr::default();
+        let mut painted = MaterialIr { name: "Ground_v".into(), channel_count: 1, ..Default::default() };
+        painted.channels[0].material_source = 1;
+        ir.materials = vec![painted, MaterialIr { name: "Plain".into(), channel_count: 1, ..Default::default() }];
+        let mut meshes = Vec::new();
+        for material in 0..2u32 {
+            ir.shapes.push(ShapeIr { groups: Vec::new(), material, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3] });
+            let mut s = MeshStreams { attributes: MESH_NORMAL | MESH_COLOR0, ..Default::default() };
+            let (rings, segments) = (12usize, 16usize);
+            for r in 0..=rings {
+                let theta = std::f64::consts::PI * r as f64 / rings as f64;
+                for k in 0..segments {
+                    let phi = 2.0 * std::f64::consts::PI * k as f64 / segments as f64;
+                    let n = [theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()];
+                    s.positions.push(n.map(|x| (100.0 * x) as f32));
+                    s.normals.push(n.map(|x| x as f32));
+                    let v = (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32;
+                    s.colors.push(v << 24 | v << 16 | v << 8 | 255);
+                }
+            }
+            for r in 0..rings {
+                for k in 0..segments {
+                    let a = (r * segments + k) as u32;
+                    let b = (r * segments + (k + 1) % segments) as u32;
+                    s.indices.extend_from_slice(&[a, a + segments as u32, b, b, a + segments as u32, b + segments as u32]);
+                }
+            }
+            meshes.push(s);
+        }
+        (ir, meshes)
+    }
+
+    #[test]
+    fn rtgn_holds_the_painted_meshes_gains_alone() {
+        let (ir, meshes) = painted_model();
+        let (records, words) = rt_gains(&ir, "testmodel", &meshes).expect("the painted mesh takes gains");
+        assert_eq!(records.len(), 2, "a record a mesh");
+        assert_eq!(records[0], (0, meshes[0].positions.len() as u32), "the painted mesh: a gain a vertex");
+        assert_eq!(records[1].1, 0, "the unpainted material takes none");
+        assert_eq!(words.len(), meshes[0].positions.len());
+        let bottom = super::super::debake::decode(words[words.len() - 1]);
+        let top = super::super::debake::decode(words[0]);
+        assert!(bottom[1] > 1.3 && (top[1] - 1.0).abs() < 0.05, "the underside is lifted, the top kept: {top:?} {bottom:?}");
+        let mut plain = ir;
+        plain.materials[0].channels[0].material_source = 0;
+        assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
 
     #[test]
     fn a_sampler_is_the_decode_of_the_disc_codes() {
