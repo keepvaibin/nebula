@@ -447,3 +447,9 @@ date	step	what	because	doc	replaces
 2026-12-02	R7.6	The after-scene passes are not merged into one instance here, and the phone's bloom setting waits	both are judged by a tablet measure (P-319), which this lane does not run	04-NATIVE-LANE-R.md	
 2026-12-02	R7.6	P-027 stays open after its one-draw start lands	the HDR path runs only with Windows HDR on, which no test run here switches; it is proven on an HDR display	04-NATIVE-LANE-R.md	
 2026-12-02	R7.6	The multisampled colour's store and opening a pass at its first draw (P-053) stay owed	they change every MSAA pass and are proven by a tiled-GPU measure, not by pictures	04-NATIVE-LANE-R.md	
+2026-12-02	R7.7	DLSS keeps its wait at a size change (P-049)	every DLSS context has viewport 0, so an old and a new one cannot live side by side	04-NATIVE-LANE-R.md	
+2026-12-02	R7.7	The FSR 3 frame-generation context is not changed (P-050)	its swap chain hand-over is its own step; R7.7 retires only the pictures it reads	04-NATIVE-LANE-R.md	
+2026-12-02	R7.7	TextureStore's retired list and DisplayPictures' retired textures stay	they hold textures by their last use, not by a frame slot; the ring keeps frame-slot owners	04-NATIVE-LANE-R.md	
+2026-12-02	R7.7	Direct3D 12's internal-resolution wait stays	it runs between frames when the internal size changes, which the ring does not cover	04-NATIVE-LANE-R.md	
+2026-12-02	R7.8	R7.7 and R7.8 land as one commit	they change the same files	04-NATIVE-LANE-R.md	
+2026-12-02	R7.8	P-367's no-crash half stays owed	a forced renderer never falls back, and the renderer check's child does not take --diagnostics	04-NATIVE-LANE-R.md	
