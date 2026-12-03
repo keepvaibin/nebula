@@ -152,6 +152,11 @@ native_test(native_screen_counts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen
 # MR::sort (G3.7): the same input sorts to the same order whatever sorts ran before (no pivot shuffle shared by every
 # sort); header only.
 native_test(native_sort_util_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sort_util_tests.cpp")
+# What a cache of the list being written is keyed by, and when a material instance gets its id (G3.6 part 2b-ii): the list's
+# id (a second writer's list in the same frame has its own), instance ids given when the material is made, not drawn.
+native_test(native_list_key_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/list_key_tests.cpp" "${game_src}/Render/FrameList.cpp"
+    "${game_src}/Render/Material.cpp" "${game_src}/Render/MaterialSources.cpp" "${game_src}/Render/Transform.cpp"
+    "${game_src}/Render/TypedDraw.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
 # A category's run (P-265): by index, its adds and removes made at its end in the order made.
 native_test(native_category_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/category_list_tests.cpp"
     "${game_src}/NameObj/NameObjCategoryList.cpp")

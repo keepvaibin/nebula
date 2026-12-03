@@ -61,6 +61,18 @@ namespace Frame {
     // What the first frame starts from.
     void initDefaults();
     u32 number();
+    // The list being written, by a number no other list has had, never 0 (G3.6). A list is not its frame: two lists are
+    // written in one frame (each writer's own), and a list's store is written again for a later frame. A cache of what the
+    // list holds (an index into it, memory of its own) is good only for the list it was filled for: it keeps this number
+    // and takes it for a hit, never the frame's number.
+    u32 listId();
+
+    // A writer of lists besides the game thread's (G3.6 part 2c: a category's draws recorded into a list of its own):
+    // its own list, pass state and drawers' states. Made once and kept.
+    struct Writer;
+    Writer* newWriter();
+    // The writer the calls from here on go to, null for the game thread's own; the one it replaced.
+    Writer* useWriter(Writer* pWriter);
     // The switch's setting the list being written is written with (RenderPath.hpp): main's defaults, set at begin(), or
     // a test's (setPaths, after begin).
     const RenderPath::Setting& paths();

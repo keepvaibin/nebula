@@ -10,7 +10,8 @@
 extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
-    // The last material instance's id (FRAME-MODEL 2.11): ids are never given twice in a session.
+    // The last material instance's id (FRAME-MODEL 2.11): ids are never given twice in a session. Given when a material is
+    // made (init, startCopy), in the order they are made, never in a draw.
     u32 sLastInstance = 0;
 }  // namespace
 
@@ -32,6 +33,7 @@ void Material::init(ModelData* pData, u32 index) {
     mSourceHash = pFile->name_hash;
     mFollowsView = false;
     memset(&mInstance, 0, sizeof(mInstance));
+    mInstance.mId = ++sLastInstance;
 
     mSources.growSlots(pFile->slot_count);
     for (u32 i = 0; i < pFile->slot_count; i++) {
@@ -91,6 +93,7 @@ void Material::init(ModelData* pData, u32 index) {
 void Material::startCopy() {
     mForms = nullptr;
     memset(&mInstance, 0, sizeof(mInstance));
+    mInstance.mId = ++sLastInstance;
 }
 
 // The rows of the source CROW names, from this material's sources as they stand. A source the list or the cook gives
@@ -181,7 +184,7 @@ namespace {
 }  // namespace
 
 u32 Material::instanceOf() {
-    if (mInstance.mId == 0) {
+    if (!mInstance.mBuilt) {
         if (mSources.getStamp() == mLoadStamp) {
             return NEBULA_NONE32;
         }
@@ -237,7 +240,7 @@ u32 Material::instanceOf() {
         }
         mInstance.mSources = pSources;
         mInstance.mSourceCount = count;
-        mInstance.mId = ++sLastInstance;
+        mInstance.mBuilt = true;
         mInstance.mFresh = true;
     }
     const u32 frame = Frame::number();
@@ -300,7 +303,7 @@ Material::FormState* Material::formState(s32 index) {
             mForms[i].mTable = NEBULA_NONE32;
             mForms[i].mPipeline = NEBULA_NONE32;
             mForms[i].mFormSlot = NEBULA_NONE32;
-            mForms[i].mNewFrame = NEBULA_NONE32;
+            mForms[i].mNewList = NEBULA_NONE32;
         }
     }
     return &mForms[index];
@@ -652,7 +655,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 camera = pState->mEyeRows || (mEdits & Edit_FogAnchor) != 0 ? ModelSys::currentCamera() : NEBULA_NONE32;
     const bool own = mEdits != 0 || mHasOverride;
     // Draws of one form in a frame with nothing of their own share one record.
-    if (!own && pState->mNewFrame == Frame::number() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
+    if (!own && pState->mNewList == Frame::listId() && pState->mNewInstance == instance && pState->mNewAmbient == ambient &&
         pState->mNewCamera == camera) {
         return pState->mNewIndex;
     }
@@ -661,7 +664,7 @@ u32 MaterialDraw::constantsOf(s32 formIndex, const NebulaModelFormEntry& rForm) 
     const u32 index = Frame::addMaterialConstants(pState->mFormSlot, rForm.vertex_row_count, rForm.pixel_row_count, pState->mCoordRows,
                                                   pState->mCoordRowCount, instance, ambient, pSources, sourceCount, camera);
     if (!own) {
-        pState->mNewFrame = Frame::number();
+        pState->mNewList = Frame::listId();
         pState->mNewIndex = index;
         pState->mNewInstance = instance;
         pState->mNewAmbient = ambient;

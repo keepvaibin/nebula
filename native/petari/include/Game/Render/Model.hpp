@@ -256,13 +256,14 @@ struct ModelPose {
     u32 mRole;
     u32 mCalcMode;
     u32 mStamp;
-    u32 mBlockFrame;
+    u32 mBlockList;  // the list (Frame::listId) mBlock and the copied joints are in
     u32 mBlockStamp;
     u32 mBlock;
     u32 mScaledBlock;
     const NebulaModelMatl* mScaledFor;
     const f32 (*mListJoints)[4];
     const u32* mListFlags;
+    u32 mJointsList;  // the list (Frame::listId) mListJoints and mListFlags are in: copies in another list's memory are no use
 };
 
 // One instance of a model file.

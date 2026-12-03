@@ -114,8 +114,9 @@ public:
     void startCopy();
     // FRAME-MODEL 2.11: a material written since its load has an instance, the render thread's record
     // of its sources' values, made at its first write. Once a list: the sources that took another value since the last
-    // list it wrote (all of them at its first write, and after a long time unnamed) go into the list. The instance's id, or
-    // NEBULA_NONE32 for a material as it was loaded.
+    // list it wrote (all of them at its first write, and after a long time unnamed) go into the list. The instance's id
+    // (the material has it from when it was made: it does not depend on what is drawn first), or NEBULA_NONE32 for a
+    // material as it was loaded.
     u32 instanceOf();
 
     const NebulaModelMatl* mFile;
@@ -138,9 +139,9 @@ public:
         u32 mPipeline;
         u32 mPipelineState;
         u64 mPipelineLayout;  // meshLayoutKey
-        // The form's block (material_form_register) and this frame's record of it.
+        // The form's block (material_form_register) and the record of it in the list last written.
         u32 mFormSlot;
-        u32 mNewFrame;
+        u32 mNewList;  // the list (Frame::listId) the record was made in
         u32 mNewIndex;
         u32 mNewInstance;
         u32 mNewAmbient;
@@ -167,7 +168,8 @@ public:
         f32 mSent[3][4];
     };
     struct Instance {
-        u32 mId;  // 0: none yet
+        u32 mId;  // given when the material is made (init, startCopy); never 0 after
+        bool mBuilt;  // mSources made (the first write)
         u32 mSentStamp;
         u32 mFrame;  // the list that last named it
         bool mFresh;

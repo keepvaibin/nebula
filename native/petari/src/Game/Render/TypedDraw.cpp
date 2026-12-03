@@ -228,7 +228,7 @@ u32 TypedDraw::pipelineOf(const NebulaLayoutInput* pInputs, u32 inputCount, u32 
 }
 
 void SiteMaterial::listed(u32* pConstants, u32* pTable) const {
-    const u32 list = Frame::number();
+    const u32 list = Frame::listId();
     const u32 rows = mRowCount;
     const u32 coords = mCoordRows.count();
     const u32 textures = mTextureCount;

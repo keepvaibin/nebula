@@ -466,7 +466,7 @@ struct SiteMaterial {
     u32 mTextureCount;
 
 private:
-    // The record last listed: the list's number (Frame::number), the record, and the values it holds in that list's memory.
+    // The record last listed: the list's id (Frame::listId), the record, and the values it holds in that list's memory.
     mutable u32 mListedIn = 0xFFFFFFFFu;
     mutable u32 mListedConstants = 0;
     mutable u32 mListedTable = 0;

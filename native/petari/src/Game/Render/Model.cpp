@@ -794,19 +794,19 @@ void Model::viewCalc() {
 u32 Model::poseBlock(ModelPose* pPose) {
     if (ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR && pPose->mRole != NEBULA_CAMERA_SHADOW) {
         // draw.view: a block under the view's camera, never kept (the scene's own is made when the scene draws); the
-        // joints copied into this frame's list once a frame and stamp, as the scene's.
-        if (pPose->mBlockFrame != Frame::number() || pPose->mBlockStamp != pPose->mStamp) {
+        // joints copied into the list being written once a list and stamp, as the scene's.
+        if (pPose->mBlockList != Frame::listId() || pPose->mBlockStamp != pPose->mStamp) {
             pPose->mListJoints = nullptr;
             pPose->mListFlags = nullptr;
         }
         return addPoseBlock(pPose, nullptr);
     }
-    if (pPose->mBlockFrame != Frame::number() || pPose->mBlockStamp != pPose->mStamp || pPose->mBlock == NEBULA_NONE32) {
+    if (pPose->mBlockList != Frame::listId() || pPose->mBlockStamp != pPose->mStamp || pPose->mBlock == NEBULA_NONE32) {
         pPose->mListJoints = nullptr;
         pPose->mListFlags = nullptr;
         pPose->mBlock = addPoseBlock(pPose, nullptr);
         pPose->mScaledBlock = NEBULA_NONE32;
-        pPose->mBlockFrame = Frame::number();
+        pPose->mBlockList = Frame::listId();
         pPose->mBlockStamp = pPose->mStamp;
     }
     return pPose->mBlock;
@@ -834,13 +834,15 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     const u32 flagWords = jointNum / 32u + 1u;
     NebulaFrameBlock block;
     memset(&block, 0, sizeof(block));
-    if (pPose->mListJoints == nullptr) {
+    // The joints copied into the list being written, once a list (a copy in another list's memory is not this list's).
+    if (pPose->mListJoints == nullptr || pPose->mJointsList != Frame::listId()) {
         f32 (*pJoints)[4] = static_cast< f32 (*)[4] >(Frame::arena(jointNum * sizeof(Mtx), 16));
         memcpy(pJoints, pPose->mJoints, jointNum * sizeof(Mtx));
         u32* pFlags = Frame::alloc< u32 >(flagWords);
         memcpy(pFlags, pPose->mFlags, flagWords * sizeof(u32));
         pPose->mListJoints = pJoints;
         pPose->mListFlags = pFlags;
+        pPose->mJointsList = Frame::listId();
     }
     const Model* pWriter = pPose->mWriter;
     block.joints = pPose->mListJoints;

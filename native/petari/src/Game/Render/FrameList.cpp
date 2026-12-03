@@ -275,6 +275,7 @@ namespace {
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
         Grown< InstanceRow > mAmbients;
+        u32 mId;  // the list it is being written as (Frame::listId)
         u8* mRingVertices;
         u32 mRingBytes;
         u32 mRingRoom;
@@ -284,6 +285,7 @@ namespace {
 
     Store* sStores;
     u32 sNumber;
+    u32 sListIds = 0;  // the last list id given (Frame::listId): one more at every store taken for writing
 
     bool sPixelLit;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
@@ -558,6 +560,7 @@ namespace {
             sStores = pFree;
         }
         resetStore(pFree);
+        pFree->mId = ++sListIds;
         R.mCurrent = pFree;
         R.mOpenDraw = -1;
         R.mSortRun = NEBULA_NONE32;
@@ -639,6 +642,30 @@ namespace Frame {
 
     u32 number() {
         return sNumber;
+    }
+
+    u32 listId() {
+        return store()->mId;
+    }
+
+    struct Writer {
+        Recorder mRecorder;
+    };
+
+    Writer* newWriter() {
+        Writer* const pWriter = new (heapRealloc(nullptr, sizeof(Writer), "a list writer")) Writer();
+        // Starts as the game thread's does (initDefaults): the whole target's view.
+        Recorder* const pBefore = sRecorder;
+        sRecorder = &pWriter->mRecorder;
+        useView(View::whole());
+        sRecorder = pBefore;
+        return pWriter;
+    }
+
+    Writer* useWriter(Writer* pWriter) {
+        Writer* const pBefore = sRecorder == &sMainRecorder ? nullptr : reinterpret_cast< Writer* >(sRecorder);
+        sRecorder = pWriter != nullptr ? &pWriter->mRecorder : &sMainRecorder;
+        return pBefore;
     }
 
     const RenderPath::Setting& paths() {
