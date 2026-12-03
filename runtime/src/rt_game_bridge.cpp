@@ -2,10 +2,11 @@
 // The ray-tracing record of the game module (rt_game_bridge.h).
 #include "rt_game_bridge.h"
 
+#include "../../native/petari/include/Game/Util/RtRecord.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -107,11 +108,12 @@ bool rt_game_read(NebulaRtSignals* out) {
         const std::uint32_t before = load_sequence(src, std::memory_order_acquire);
         if (before == 0u) return false;      // never published
         if ((before & 1u) != 0u) continue;  // the game is writing it
-        std::memcpy(&out->frame, &src->frame, kHeader);
+        // Relaxed atomic words, as the game writes them (RtRecord.hpp): a copy taken mid-write is thrown away below.
+        RtRecord::loadWords(&out->frame, &src->frame, kHeader);
         // The counts may be torn while the game writes: past the capacity they are not read, and the try is lost.
         if (out->light_count > NEBULA_RT_MAX_LIGHTS || out->drop_shadow_count > NEBULA_RT_MAX_DROP_SHADOWS) continue;
-        std::memcpy(out->lights, src->lights, sizeof(NebulaRtLight) * out->light_count);
-        std::memcpy(out->drop_shadows, src->drop_shadows, sizeof(NebulaRtDropShadow) * out->drop_shadow_count);
+        RtRecord::loadWords(out->lights, src->lights, sizeof(NebulaRtLight) * out->light_count);
+        RtRecord::loadWords(out->drop_shadows, src->drop_shadows, sizeof(NebulaRtDropShadow) * out->drop_shadow_count);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (load_sequence(src, std::memory_order_relaxed) != before) continue;
         out->version = src->version;

@@ -14,12 +14,47 @@
 #endif
 
 namespace RtRecord {
-    inline void copy(void* pDst, const void* pSrc, size_t size) {
-        // Plain byte loop: the game module has no C library of its own to rely on here, and the sizes are small.
-        unsigned char* d = static_cast< unsigned char* >(pDst);
-        const unsigned char* s = static_cast< const unsigned char* >(pSrc);
-        for (size_t i = 0; i < size; i++) {
-            d[i] = s[i];
+    // The published record is read while it is written (the sequence tells the reader to throw that copy away), so both
+    // sides move it in relaxed atomic 32-bit words: no data race in the language's terms, and plain moves in the machine
+    // code. Every part moved is 4-byte aligned and a whole number of words (RtSignals.h's static_asserts); the words
+    // alias the record's floats. A loop of its own: the game module has no C library to rely on here.
+#if defined(__clang__) || defined(__GNUC__)
+    typedef uint32_t __attribute__((__may_alias__)) Word;
+#else
+    typedef uint32_t Word;
+#endif
+
+    inline void storeWord(Word* pDst, uint32_t value) {
+#if defined(__clang__) || defined(__GNUC__)
+        __atomic_store_n(pDst, value, __ATOMIC_RELAXED);
+#else
+        std::atomic_ref< uint32_t >(*pDst).store(value, std::memory_order_relaxed);
+#endif
+    }
+
+    inline uint32_t loadWord(const Word* pSrc) {
+#if defined(__clang__) || defined(__GNUC__)
+        return __atomic_load_n(pSrc, __ATOMIC_RELAXED);
+#else
+        return std::atomic_ref< uint32_t >(const_cast< Word& >(*pSrc)).load(std::memory_order_relaxed);
+#endif
+    }
+
+    // The writer's side: a private record into the published one.
+    inline void storeWords(void* pDst, const void* pSrc, size_t size) {
+        Word* d = static_cast< Word* >(pDst);
+        const Word* s = static_cast< const Word* >(pSrc);
+        for (size_t i = 0; i < size / sizeof(Word); i++) {
+            storeWord(&d[i], s[i]);
+        }
+    }
+
+    // The reader's side: the published record into a private one.
+    inline void loadWords(void* pDst, const void* pSrc, size_t size) {
+        Word* d = static_cast< Word* >(pDst);
+        const Word* s = static_cast< const Word* >(pSrc);
+        for (size_t i = 0; i < size / sizeof(Word); i++) {
+            d[i] = loadWord(&s[i]);
         }
     }
 
@@ -82,10 +117,10 @@ namespace RtRecord {
         const uint32_t frame = rOut.frame + 1u;
         storeSequence(rOut, sequence + 1u, false);
         fence(true);
-        copy(&rOut.frame, &rWork.frame, offsetof(NebulaRtSignals, lights) - offsetof(NebulaRtSignals, frame));
-        rOut.frame = frame;
-        copy(rOut.lights, rWork.lights, sizeof(NebulaRtLight) * rWork.light_count);
-        copy(rOut.drop_shadows, rWork.drop_shadows, sizeof(NebulaRtDropShadow) * rWork.drop_shadow_count);
+        storeWords(&rOut.frame, &rWork.frame, offsetof(NebulaRtSignals, lights) - offsetof(NebulaRtSignals, frame));
+        storeWord(&rOut.frame, frame);
+        storeWords(rOut.lights, rWork.lights, sizeof(NebulaRtLight) * rWork.light_count);
+        storeWords(rOut.drop_shadows, rWork.drop_shadows, sizeof(NebulaRtDropShadow) * rWork.drop_shadow_count);
         storeSequence(rOut, sequence + 2u, true);
     }
 };  // namespace RtRecord
