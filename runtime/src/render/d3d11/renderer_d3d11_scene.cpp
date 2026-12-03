@@ -392,8 +392,7 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
         // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture)
         // at the output's size, whatever the step (the HUD never follows it).
         const bool rectangle = *live_map_ != *live_extent_;
-        const bool full =
-            rectangle || cfg.hud_output_resolution || render_internal_height(cfg) != 0u || sharp_2d_requested();
+        const bool full = rectangle || render_hud_at_output(cfg) || sharp_2d_requested();
         if (!full || output.empty() || (output.width < live_map_->width && !rectangle) ||
             (output == *live_map_ && !rectangle)) {
             return false;
