@@ -1222,6 +1222,9 @@ void RenderCore::report_interp_stats() {
             << std::exchange(stat_compose_missed_walks_, 0u)
             << " items-culled=" << std::exchange(stat_items_culled_, 0u)
             << " draws-no-pipeline=" << std::exchange(stat_draws_no_pipeline_, 0u)
+            << " passes(recorded/replayed)=" << std::exchange(stat_recorded_passes_, 0u) << '/'
+            << std::exchange(stat_replayed_passes_, 0u)
+            << " replay-check(checked/differed)=" << replay_checked_ << '/' << replay_differed_
             << " pipelines(made/pending/missed/failed)=" << pipelines_.created() << '/' << pipelines_.pending() << '/'
             << pipelines_.misses() << '/' << pipelines_.failures()
             << " ring-peak-kb(v/i/c/m)="

@@ -126,6 +126,12 @@ enum Diagnostic : std::uint64_t {
     kDiagnoseNoDxgi14 = std::uint64_t{1} << 49u,
     kDiagnoseFailSwapCreate = std::uint64_t{1} << 50u,
     kDiagnoseFailSwapQuery = std::uint64_t{1} << 51u,
+    // walk-every-picture (G2.8's before measure, not a setting): every picture walks its list's items again, as before the
+    // recorded passes (core/pass_replay.h)
+    kDiagnoseWalkEveryPicture = std::uint64_t{1} << 52u,
+    // replay-check (G2.8's proof, not a setting): each replayed pass is walked again at its picture and its ops compared with
+    // the replay's, word for word; each pass that differs is logged ([replay-check])
+    kDiagnoseReplayCheck = std::uint64_t{1} << 53u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -188,6 +194,8 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"kept-steps", kDiagnoseKeptSteps},
     {"store-check", kDiagnoseStoreCheck},
     {"record-all", kDiagnoseRecordAll},
+    {"walk-every-picture", kDiagnoseWalkEveryPicture},
+    {"replay-check", kDiagnoseReplayCheck},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},

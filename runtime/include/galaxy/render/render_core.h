@@ -31,6 +31,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/instance_blocks.h"
 #include "render/core/material_block.h"
+#include "render/core/pass_replay.h"
 #include "render/core/pipelines.h"
 
 #include <array>
@@ -284,16 +285,43 @@ private:
     template <class Draws>
     void walk_draw_items(const NebulaFramePass& pass, Draws& encoder);
     [[nodiscard]] unsigned recording_workers(const NebulaFramePass& pass) const;
-    void submit_recorded(unsigned workers);
+    void submit_recorded(const gpu::DrawRecorder& record, unsigned workers);
     gpu::DrawRecorder draw_record_;
     std::vector<std::uint8_t> record_chunk_aux_;
     std::unique_ptr<core::RecordPool> record_pool_;
+    // G2.8 (I-003, core/pass_replay.h): the list's draw passes as its first in-between picture recorded them, by pass, and
+    // what this walk does with them.
+    enum class ReplayWalk : std::uint8_t { None, Record, Replay };
+    ReplayWalk replay_walk_ = ReplayWalk::None;
+    std::vector<core::PassReplay> replays_;
+    std::uint64_t replay_list_ = 0u, replay_before_ = 0u;  // the serials of the pair recorded (replay_list_ 0: none)
+    std::vector<std::uint8_t> replay_pass_sorted_;  // per pass: a sort run orders it at the picture's camera (walked)
+    std::vector<core::ReplayTable> replay_tables_;  // this picture's texture tables, by the record's table slot
+    std::unordered_map<std::uint32_t, std::uint32_t> replay_table_slots_;  // while recording: table id -> slot
+    // The pair's ends for item_culled_pair (prepare_pair_cull): each camera at t = 0 and t = 1, the larger of its stretches,
+    // its turn (radians) and eye move over the pair; whether a view's side planes hold over the pair.
+    struct PairCamera {
+        Affine34 ends[2]{};
+        float stretch = 0.0f, turn = 0.0f, moved = 0.0f;
+    };
+    std::vector<PairCamera> pair_cameras_;
+    std::vector<std::uint8_t> pair_view_fixed_;
+    std::uint64_t stat_replayed_passes_ = 0u, stat_recorded_passes_ = 0u;
+    // --diagnostics replay-check: the pass walked again at a replayed picture, and the passes checked and found different.
+    core::PassReplay replay_check_;
+    std::uint64_t replay_checked_ = 0u, replay_differed_ = 0u;
+    void check_replay(const core::PassReplay& replay, const NebulaFramePass& pass, unsigned workers);
+    [[nodiscard]] core::ReplayKey replay_key();
+    void prepare_pair_cull();
+    void replay_pass(core::PassReplay& replay, const NebulaFramePass& pass, unsigned workers);
     const WalkView& walk_view(std::uint32_t index, const NebulaFramePass& pass);
     const core::StaticSlot& walk_material(std::uint32_t index);
     // Makes a frame constants entry's rows as this walk uploads them: the list's own, or at t (kept in walk_lerped_).
     void walk_material_settle(std::uint32_t index);
     // The record of the list before that the entry moves from at this walk's t, or null.
     [[nodiscard]] const NebulaFrameConstants* walk_material_before(std::uint32_t index) const;
+    // The same at any picture of the pair, in-between or not (G2.8).
+    [[nodiscard]] const NebulaFrameConstants* material_pair(std::uint32_t index) const;
     // A step-3 new-path record's rows from `list` (number `serial`): its block with the values over it (FRAME-MODEL 2.11).
     void walk_material_build(const NebulaFrameList& list, std::uint32_t serial, const NebulaFrameConstants& constants,
                              float (*out)[4]) const;
@@ -311,8 +339,13 @@ private:
     [[nodiscard]] const float* walk_material_rows(std::uint32_t index) const;
     // One material at this walk's t: one entry, one registered slot, or rows the same to the byte.
     [[nodiscard]] bool walk_same_material(std::uint32_t a, std::uint32_t b);
+    // One material at every t of the pair (G2.8: a recorded pass joins draws only so).
+    [[nodiscard]] bool walk_same_material_always(std::uint32_t a, std::uint32_t b);
+    // Per entry: walk_material gave its registered block as it is (the same at every picture of the list).
+    std::vector<std::uint8_t> walk_constants_static_;
     // The ring draws from `first` drawn under its state, each through its own instance row; their indices in `index_count`.
-    [[nodiscard]] std::uint32_t merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t& index_count);
+    // `always`: joined only under one material at every t (walk_same_material_always).
+    [[nodiscard]] std::uint32_t merge_ring_run(std::uint32_t first, std::uint32_t end, std::uint32_t& index_count, bool always);
     // The table's texture list for this walk: the buffer, its first pair (DrawRoot::table) and the first pair of the target
     // slots beside it (DrawRoot::maps). Direct3D 12, Vulkan with descriptor indexing and Metal with arrays
     // (renderer_.bindless()).
@@ -334,8 +367,12 @@ private:
     std::vector<SamplerKey> walk_keys_;
 #endif
     [[nodiscard]] bool ao_places(std::uint32_t block);
+    [[nodiscard]] const std::array<float, 4>* cull_bound(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                                                         const core::GpuMesh* mesh) const noexcept;
     [[nodiscard]] bool item_culled(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                    const core::GpuMesh* mesh) noexcept;
+    [[nodiscard]] bool item_culled_pair(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                                        const core::GpuMesh* mesh) const noexcept;
     [[nodiscard]] gpu::Address ring_item_before(std::uint32_t index, gpu::Address own) const noexcept;
     void walk_scene_begin(const NebulaFramePass& pass);
     void walk_opaque_end(const NebulaFramePass& pass);

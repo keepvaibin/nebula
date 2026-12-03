@@ -90,6 +90,8 @@ public:
         }
     }
     [[nodiscard]] const std::vector<DrawOp>& ops() const noexcept { return ops_; }
+    // The ops to be written again in place (core/pass_replay.h: a replay's addresses); their kinds and chunks stay.
+    [[nodiscard]] std::vector<DrawOp>& patchable_ops() noexcept { return ops_; }
     [[nodiscard]] const std::vector<Chunk>& chunks() const noexcept { return chunks_; }
     [[nodiscard]] std::uint32_t draws() const noexcept { return draws_; }
 
