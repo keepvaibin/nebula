@@ -6,6 +6,8 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/renderer_choice.h"
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/runtime_settings.h"
 
 #include "galaxy/render/vk/temporal_upscaler_vk.h"
@@ -1145,12 +1147,79 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             std::fprintf(stderr, "[vulkan] FSR 3 is not offered on this device: it lacks %s\n", fsr3_lacks.c_str());
         }
     }
+    // Ray tracing (rt/rt_caps.h): acceleration structures and ray queries, with device addresses, on Vulkan 1.2
+    // (descriptor indexing, SPIR-V 1.4 and the address feature are core there). Each extension and feature is asked for
+    // only where the device offers all of it, so a device without ray tracing is made exactly as before and device
+    // creation never fails for want of it. Nothing is allocated here: the tracer's back end makes its buffers, and only
+    // when rt_start_allowed() lets it. The setting can change in play, so a capable device is made with the features
+    // whatever the setting is now.
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR rt_structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR rt_queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    rt_caps_ = RtCaps{};
+    rt_caps_.shaders = rt_shaders_present();
+    rt_caps_.bindless = bindless_;
+    rt_caps_.unified_memory = properties_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    // (Android holds no tracer, rt_active.h: its devices are made as they always were.)
+    if (rt::kRtCompiledIn && core_12 && has_device_extension(physical_, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+        has_device_extension(physical_, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+        has_device_extension(physical_, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) {
+        VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        rt_structures.pNext = &rt_queries;
+        rt_queries.pNext = &have12;
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &rt_structures;
+        vkGetPhysicalDeviceFeatures2(physical_, &features);
+        rt_caps_.acceleration_structures = rt_structures.accelerationStructure == VK_TRUE && have12.bufferDeviceAddress == VK_TRUE;
+        rt_caps_.ray_queries = rt_queries.rayQuery == VK_TRUE;
+        // Opacity micromaps: the extension and its feature, with synchronization2's barriers (a micromap
+        // build's stage has no version-1 bit).
+        if (has_device_extension(physical_, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME) && (sync2_core || sync2_extension)) {
+            VkPhysicalDeviceOpacityMicromapFeaturesEXT have_micromaps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
+            VkPhysicalDeviceFeatures2 micromap_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            micromap_features.pNext = &have_micromaps;
+            vkGetPhysicalDeviceFeatures2(physical_, &micromap_features);
+            rt_caps_.micromaps = have_micromaps.micromap == VK_TRUE;
+        }
+        // A pass reads the texture a ray meets: an index that differs from pixel to pixel.
+        rt_caps_.bindless = bindless_ && have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+    }
+    // The prepass's pixel stage reads its triangle's number where Vulkan gives a fragment shader one: on a device with
+    // geometry shaders. Without them the prepass names its item only and the surface pass finds the triangle by a ray.
+    rt_caps_.triangle_ids = available.geometryShader == VK_TRUE;
+    const bool rt_enable = rt_caps_.ray_queries && rt_caps_.acceleration_structures && rt_caps_.bindless;
+    if (rt_enable && rt_caps_.triangle_ids) {
+        enabled.geometryShader = VK_TRUE;
+    }
+    // Only what the tracer uses is enabled, whatever else the device reports in these structures.
+    rt_structures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    rt_structures.accelerationStructure = VK_TRUE;
+    rt_queries = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    rt_queries.rayQuery = VK_TRUE;
+    VkPhysicalDeviceOpacityMicromapFeaturesEXT micromaps_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
+    micromaps_on.micromap = VK_TRUE;
+    if (rt_enable) {
+        device_extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+        device_extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        device_extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+        if (rt_caps_.micromaps) {
+            device_extensions.push_back(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+        }
+    }
     depth_clamp_ = available.depthClamp == VK_TRUE;
     VkDeviceCreateInfo device_info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     if (depth_clip_enable_) {
         depth_clip.pNext = nullptr;
         depth_clip.depthClipEnable = VK_TRUE;
         device_info.pNext = &depth_clip;
+    }
+    if (rt_enable) {
+        rt_queries.pNext = const_cast<void*>(device_info.pNext);
+        rt_structures.pNext = &rt_queries;
+        device_info.pNext = &rt_structures;
+    }
+    if (rt_enable && rt_caps_.micromaps) {
+        micromaps_on.pNext = const_cast<void*>(device_info.pNext);
+        device_info.pNext = &micromaps_on;
     }
     if (sync2_extension) {
         sync2.pNext = const_cast<void*>(device_info.pNext);
@@ -1192,6 +1261,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         device_info.pNext = &timeline_features;
     }
     if (core_12) {
+        if (rt_enable) {
+            features12.bufferDeviceAddress = VK_TRUE;
+            features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        }
         if (temporal_upscaling_) {
             features11.storageBuffer16BitAccess = VK_TRUE;
             features12.shaderFloat16 = VK_TRUE;
@@ -1332,6 +1405,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return fail("vkCreateDevice failed");
     }
     volkLoadDevice(device_);
+    rt_caps_.enabled = rt_enable;
     fault_reported_.store(false, std::memory_order_relaxed);
     simulated_loss_.store(false, std::memory_order_relaxed);
     loss_was_simulated_ = false;
@@ -1400,10 +1474,17 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (memory_budget_) {
         allocator_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
+    if (rt_caps_.enabled) {
+        // Buffers an acceleration structure is built from are named by device address (core in the device's Vulkan 1.2,
+        // which allocator_api_version reports to VMA as the lower of the instance's and the device's).
+        allocator_info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    }
     if (vmaCreateAllocator(&allocator_info, &allocator_) != VK_SUCCESS) {
         allocator_ = nullptr;
         return fail("vmaCreateAllocator failed");
     }
+    // The record the tracer's gate and back ends read (rt/rt_caps.h), from what this device was made with.
+    set_rt_caps(rt_caps_);
     std::fprintf(stderr, "[vulkan] device=\"%s\" api=%u.%u driver=0x%x validation=%d\n", device_name_.c_str(),
                  VK_API_VERSION_MAJOR(properties_.apiVersion), VK_API_VERSION_MINOR(properties_.apiVersion),
                  properties_.driverVersion, layers.empty() ? 0 : 1);
@@ -1428,6 +1509,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                  sync2_core ? "core" : sync2_extension ? "extension" : "off",
                  device_fault_binary_ ? "report+binary" : device_fault_ ? "report" : "off", host_image_copy_ ? 1 : 0,
                  present_wait_ ? 1 : 0, present_mode_switching_ ? 1 : 0, pipeline_libraries_ ? 1 : 0);
+    std::fprintf(stderr, "[vulkan] ray tracing: device %s (ray-queries=%d acceleration-structures=%d bindless=%d micromaps=%d triangle-ids=%d shaders=%d)\n",
+                 rt_caps_.enabled ? "made with it" : "made without it", rt_caps_.ray_queries ? 1 : 0, rt_caps_.acceleration_structures ? 1 : 0,
+                 rt_caps_.bindless ? 1 : 0, rt_caps_.micromaps ? 1 : 0, rt_caps_.triangle_ids ? 1 : 0, rt_caps_.shaders ? 1 : 0);
     // The memory BufferPlace chooses from: each heap's size (L: device-local), each type's heap and flags (L device
     // local, V host visible, C coherent, $ cached).
     {
@@ -1466,6 +1550,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
 }
 
 void Context::shutdown() noexcept {
+    rt_caps_ = RtCaps{};
+    set_rt_caps(rt_caps_);
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         release_shared_pipeline_cache();
@@ -2250,10 +2336,15 @@ UploadMemory create_upload_memory(Device*, std::size_t bytes, const char* name, 
     const bool local = place == UploadPlace::GpuLocal && context.device_mapped_memory();
     // One buffer serves any ring: vertices, indices, constants (uniform) and rows (storage). A binding's whole range must
     // lie in its buffer at any offset an allocation can have, hence the room past the end.
+    // With ray tracing's features on the device, an acceleration structure is built from the vertices and indices where
+    // they lie: the usage flags only; no memory or object is made for it here.
+    const VkBufferUsageFlags traced = context.rt_caps().enabled ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                                                      VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                                                                : VkBufferUsageFlags{0u};
     std::shared_ptr<vk::Buffer> buffer = context.create_buffer(
         bytes + kBindingRoom,
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | traced,
         name, local ? vk::BufferPlace::DeviceMapped : vk::BufferPlace::Host);
     if (!buffer) {
         return {};
