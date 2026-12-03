@@ -307,27 +307,259 @@ fn a_check_without_a_compiler_says_the_shader_was_not_compiled() {
     }
 }
 
-/// shader.json `ray` (the shelved ray tracing's rows): a file that gives them is taken whatever they hold, and they are
-/// not read; `ray` says only that the file gave them (the cook's note Cook.RayData).
 #[test]
-fn a_shaders_ray_rows_are_taken_and_not_read() {
+fn a_shaders_ray_rows_are_checked_and_replace_its_factors() {
     let with_ray = |ray: Value| {
         let mut j = stripes_json();
         j["ray"] = ray;
         read_json(&j, STRIPES)
     };
-    assert!(!read_json(&stripes_json(), STRIPES).unwrap().ray);
-    let plain = read_json(&stripes_json(), STRIPES).unwrap();
-    for ray in [
-        serde_json::json!({"class": "metal", "base": [0.9, 0.8, 0.2], "roughness": 0.1, "through": 0.0}),
-        serde_json::json!({"class": "water", "sheen": 1.0, "base": [1.0, 0.5]}),
-        serde_json::json!({"traced": "gone", "glow": {"candela": -1.0}}),
-        serde_json::json!(3),
+    let s = with_ray(serde_json::json!({"class": "metal", "base": [0.9, 0.8, 0.2], "roughness": 0.1, "through": 0.0})).unwrap();
+    assert_eq!(s.ray.class.as_deref(), Some("metal"));
+    assert_eq!(s.ray.base, Some([0.9, 0.8, 0.2]));
+    assert_eq!((s.ray.roughness, s.ray.metal, s.ray.emission, s.ray.through), (Some(0.1), None, None, Some(0.0)));
+    assert_eq!(read_json(&stripes_json(), STRIPES).unwrap().ray, crate::cook::model_ir::RayRows::default());
+    for (ray, key) in [
+        (serde_json::json!({"class": "water"}), "/ray/class"),
+        (serde_json::json!({"class": "ramp"}), "/ray/class"),
+        (serde_json::json!({"base": [1.0, 0.5]}), "/ray/base"),
+        (serde_json::json!({"base": [1.0, 0.5, 2.0]}), "/ray/base/2"),
+        (serde_json::json!({"emission": [-1.0, 0.0, 0.0]}), "/ray/emission/0"),
+        (serde_json::json!({"roughness": 1.5}), "/ray/roughness"),
+        (serde_json::json!({"sheen": 1.0}), "/ray/sheen"),
+        (serde_json::json!({"colour": "albedo"}), "/ray/colour"),
+        (serde_json::json!(3), "/ray"),
     ] {
-        let read = with_ray(ray.clone()).unwrap_or_else(|e| panic!("{ray}: {e:#}"));
-        assert!(read.ray, "{ray}");
-        assert_eq!(Source { ray: false, ..read }, plain, "{ray}");
+        let (why, args) = refusal(with_ray(ray.clone()));
+        assert_eq!(why, "Cook.Shader.Json", "{ray}");
+        assert!(args.contains(&("key", key.to_string())), "{ray}: {args:?}");
     }
+    // Over the reading of a rough white glTF material: the rows given, the rest as read.
+    use crate::cook::hit_record::{apply_ray_rows, pbr_reading, Class, PbrMeans};
+    let p = crate::cook::model_ir::PbrMaterial { base_color: [1.0, 1.0, 1.0, 1.0], metal: 0.0, roughness: 0.8, ..Default::default() };
+    let mut r = pbr_reading(&p, &PbrMeans::default());
+    assert_eq!(r.class, Class::Dielectric);
+    apply_ray_rows(&mut r, &s.ray);
+    assert_eq!((r.class, r.base, r.roughness, r.metal, r.transmission), (Class::Metal, [0.9, 0.8, 0.2], 0.1, 0.0, 0.0));
+}
+
+#[test]
+fn a_shaders_ray_placeholders_are_checked_and_set_its_record() {
+    use crate::cook::hit_record::{finish_with, pbr_reading, ray_glow, PbrMeans};
+    use crate::cook::model_ir::{RayGlow, RayRows};
+    let with_ray = |ray: Value| {
+        let mut j = stripes_json();
+        j["ray"] = ray;
+        read_json(&j, STRIPES)
+    };
+    let one = |key: &str, v: Value| Value::Object([(key.to_string(), v)].into_iter().collect());
+    // Each key: a good value, one out of range, one of the wrong type.
+    for (key, good, out, wrong) in [
+        ("ior", serde_json::json!(1.33), serde_json::json!(0.9), serde_json::json!("glass")),
+        ("thickness", serde_json::json!(40.0), serde_json::json!(-1.0), serde_json::json!([1.0])),
+        ("body", serde_json::json!(0.5), serde_json::json!(1.1), serde_json::json!(true)),
+        ("shine", serde_json::json!(16.0), serde_json::json!(16.5), serde_json::json!("bright")),
+        ("tint_keep", serde_json::json!(0.0), serde_json::json!(-0.1), serde_json::json!({})),
+        ("traced", serde_json::json!("hidden"), serde_json::json!("gone"), serde_json::json!(1)),
+        ("sun_through", serde_json::json!(0.6), serde_json::json!(2.0), serde_json::json!("half")),
+        ("metal_kind", serde_json::json!("brass"), serde_json::json!("tin"), serde_json::json!(3)),
+        ("glow", serde_json::json!({"color": "own", "candela": 120.0}), serde_json::json!({"candela": -1.0}), serde_json::json!(5)),
+        ("vertex_colour", serde_json::json!("albedo"), serde_json::json!("paint"), serde_json::json!(1)),
+    ] {
+        assert!(with_ray(one(key, good.clone())).is_ok(), "{key} {good}");
+        for bad in [out, wrong] {
+            let (why, args) = refusal(with_ray(one(key, bad.clone())));
+            assert_eq!(why, "Cook.Shader.Json", "{key} {bad}");
+            let at = args.iter().find(|(k, _)| *k == "key").map(|(_, v)| v.clone()).unwrap_or_default();
+            assert!(at.starts_with(&format!("/ray/{key}")), "{key} {bad}: {at}");
+        }
+    }
+    for (glow, at) in [
+        (serde_json::json!({"color": [1.0, 0.5, 2.0], "candela": 1.0}), "/ray/glow/color/2"),
+        (serde_json::json!({"color": "white", "candela": 1.0}), "/ray/glow/color"),
+        (serde_json::json!({"candela": 1.0, "luminance": 1.0}), "/ray/glow"),
+        (serde_json::json!({"color": "own"}), "/ray/glow"),
+        (serde_json::json!({"candela": 1.0, "cone": 30.0}), "/ray/glow/cone"),
+        (serde_json::json!({"luminance": "high"}), "/ray/glow/luminance"),
+    ] {
+        let (_, args) = refusal(with_ray(serde_json::json!({ "glow": glow })));
+        assert!(args.contains(&("key", at.to_string())), "{at}: {args:?}");
+    }
+    let s = with_ray(serde_json::json!({"class": "metal", "ior": 1.33, "thickness": 40.0, "body": 0.5, "shine": 2.0,
+        "tint_keep": 0.25, "traced": "hidden", "sun_through": 0.6, "metal_kind": "art",
+        "glow": {"color": [1.0, 0.5, 0.0], "luminance": 300.0}}))
+    .unwrap();
+    assert_eq!((s.ray.ior, s.ray.thickness, s.ray.body, s.ray.shine, s.ray.tint_keep), (Some(1.33), Some(40.0), Some(0.5), Some(2.0), Some(0.25)));
+    assert_eq!((s.ray.traced_hidden, s.ray.sun_through, s.ray.metal_kind), (Some(true), Some(0.6), Some(255)));
+    assert_eq!(s.ray.glow, Some(RayGlow { colour: Some([1.0, 0.5, 0.0]), strength: -300.0 }));
+    assert_eq!(with_ray(serde_json::json!({"metal_kind": "gold"})).unwrap().ray.metal_kind, Some(1));
+    assert_eq!(with_ray(serde_json::json!({"traced": "seen"})).unwrap().ray.traced_hidden, Some(false));
+    use crate::cook::model_ir::VertexColour;
+    for (word, kind) in [("auto", VertexColour::Auto), ("albedo", VertexColour::Albedo), ("light", VertexColour::Light)] {
+        let rows = with_ray(serde_json::json!({ "vertex_colour": word })).unwrap().ray;
+        assert_eq!((rows.vertex_colour, rows.vertex_albedo()), (Some(kind), kind == VertexColour::Albedo));
+    }
+    // The record: the numbers over the cook's own measure; none given, the same record as before.
+    let p = crate::cook::model_ir::PbrMaterial { base_color: [1.0, 1.0, 1.0, 1.0], roughness: 0.8, ..Default::default() };
+    let mut r = pbr_reading(&p, &PbrMeans::default());
+    finish_with("raytest", "Stripes", 12.0, &s.ray, &mut r);
+    assert_eq!((r.ior, r.thickness, r.body, r.shine, r.tint_keep), (1.33, 40.0, 0.5, 2.0, 0.25));
+    assert_eq!((r.traced_hidden, r.through, r.metal_kind), (true, 0.6, 255));
+    assert_eq!(ray_glow(&r, s.ray.glow.as_ref().unwrap()), [1.0, 0.5, 0.0, -300.0]);
+    let own = RayGlow { colour: None, strength: 50.0 };
+    assert_eq!(ray_glow(&r, &own), [1.0, 1.0, 1.0, 50.0]);
+    let (mut plain, mut rowless) = (pbr_reading(&p, &PbrMeans::default()), pbr_reading(&p, &PbrMeans::default()));
+    crate::cook::hit_record::finish("raytest", "Stripes", 12.0, &mut plain);
+    finish_with("raytest", "Stripes", 12.0, &RayRows::default(), &mut rowless);
+    assert_eq!(format!("{plain:?}"), format!("{rowless:?}"));
+    assert_eq!((plain.thickness, plain.ior, plain.body, plain.through, plain.traced_hidden), (12.0, p.ior, -1.0, 0.0, false));
+}
+
+/// A material's own `ray` (glTF extras.nebula.ray) over its shader's: each value it gives, else the shader's.
+#[test]
+fn a_materials_ray_is_over_its_shaders() {
+    // The test takes what the cook notes (refuse::reading).
+    let _reading = crate::cook::refuse::reading();
+    let mut json = stripes_json();
+    json["ray"] = serde_json::json!({"class": "gloss", "ior": 1.2, "body": 0.3, "vertex_colour": "light"});
+    let (_dir, folder) = shader_mod(&json, STRIPES);
+    let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}, "ray": {"ior": 1.4, "vertex_colour": "albedo"}}));
+    let (ir, _, _) = crate::cook::gltf::to_ir_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), None).unwrap();
+    let ray = &ir.materials[0].ray;
+    assert_eq!((ray.class.as_deref(), ray.ior, ray.body, ray.thickness), (Some("gloss"), Some(1.4), Some(0.3), None));
+    assert!(ray.vertex_albedo());
+    // The shader's rows stay its own.
+    assert_eq!(ir.materials[0].surface.as_ref().unwrap().ray.ior, Some(1.2));
+    // `over` takes each row given, else under's.
+    use crate::cook::model_ir::RayRows;
+    let under = RayRows { ior: Some(1.2), shine: Some(4.0), ..Default::default() };
+    let given = RayRows { ior: Some(1.5), ..Default::default() };
+    assert_eq!(given.over(&under), RayRows { ior: Some(1.5), shine: Some(4.0), ..Default::default() });
+    assert_eq!(RayRows::default().over(&RayRows::default()), RayRows::default());
+}
+
+/// A model holds at most 255 materials with a shader: the tracer numbers the `.rayhit` rows in a byte.
+#[test]
+fn more_than_255_shader_materials_are_refused() {
+    // The test takes what the cook notes (refuse::reading).
+    let _reading = crate::cook::refuse::reading();
+    let (_dir, folder) = shader_mod(&stripes_json(), STRIPES);
+    let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
+    let (mut ir, _, _) = crate::cook::gltf::to_ir_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), None).unwrap();
+    let one = ir.materials[0].clone();
+    ir.materials = (0..crate::cook::gltf::MOST_SHADER_MATERIALS).map(|k| crate::cook::model_ir::MaterialIr { name: format!("m{k}"), ..one.clone() }).collect();
+    // A name met twice keeps its first row.
+    ir.materials.push(crate::cook::model_ir::MaterialIr { name: "m0".to_string(), ..one.clone() });
+    let table = crate::cook::gltf::ray_hit_table(&ir).unwrap().unwrap();
+    assert_eq!(crate::cook::table::TableIr::from_ntbl(&table).unwrap().rows.len(), 255);
+    ir.materials.push(crate::cook::model_ir::MaterialIr { name: "m255".to_string(), ..one });
+    let (why, args) = crate::cook::refuse::said_unworded(&crate::cook::gltf::ray_hit_table(&ir).unwrap_err());
+    assert_eq!((why, args), ("Cook.Shader.Materials", vec![("count", "256".to_string()), ("max", "255".to_string())]));
+}
+
+/// A shader.json `ray` reaches the record the tracer reads (the model's RTMT section): its class and numbers stand in
+/// place of what the material's factors say, and `cutout` is a class a row may name like the others.
+#[test]
+fn a_shaders_ray_rows_are_in_the_materials_hit_record() {
+    // The test takes what the cook notes (refuse::reading).
+    let _reading = crate::cook::refuse::reading();
+    let record_of = |ray: Value| {
+        let mut json = stripes_json();
+        json["ray"] = ray;
+        let (_dir, folder) = shader_mod(&json, STRIPES);
+        let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
+        let (model, _, _) = crate::cook::gltf::to_files_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), "Cube", None).unwrap();
+        let table = crate::cook::model_write::sections(&model).unwrap();
+        let at = crate::cook::model_write::section(&table, b"RTMT").unwrap().at as usize;
+        model[at..at + crate::cook::rt_measure::RTMT_BYTES].to_vec()
+    };
+    let float = |r: &[u8], at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+    let metal = record_of(serde_json::json!({"class": "metal", "roughness": 0.25, "base": [0.9, 0.8, 0.2]}));
+    assert_eq!((metal[0], float(&metal, 4)), (crate::cook::hit_record::Class::Metal as u8, 0.25));
+    assert_eq!([20, 24, 28].map(|k| float(&metal, k)), [0.9, 0.8, 0.2]);
+    let cutout = record_of(serde_json::json!({"class": "cutout"}));
+    assert_eq!(cutout[0], crate::cook::hit_record::Class::Cutout as u8);
+    // Without rows the record is the cook's reading of the factors, not the row's.
+    let plain = record_of(Value::Null);
+    assert_ne!((plain[0], float(&plain, 4)), (metal[0], 0.25));
+}
+
+/// `<model>.rayhit` holds a row for each material with a shader in the model's material order, a name met twice only
+/// at its first place; the file is an NTBL table of the two text columns `material` and `text`.
+#[test]
+fn the_rayhit_table_is_in_material_order_with_each_name_once() {
+    let _reading = crate::cook::refuse::reading();
+    let (_dir, folder) = shader_mod(&stripes_json(), STRIPES);
+    let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
+    let (mut ir, _, _) = crate::cook::gltf::to_ir_for(&serde_json::to_vec(&doc).unwrap(), Some(&folder), None).unwrap();
+    let one = ir.materials[0].clone();
+    let sf = |code: &str| Some(crate::cook::model_ir::SurfaceIr { code: code.to_string(), ..one.surface.clone().unwrap() });
+    let named = |name: &str, code: &str| crate::cook::model_ir::MaterialIr { name: name.to_string(), surface: sf(code), ..one.clone() };
+    let plain = crate::cook::model_ir::MaterialIr { name: "plain".to_string(), surface: None, ..one.clone() };
+    ir.materials = vec![named("zebra", "// z\n"), plain, named("apple", "// a\n"), named("zebra", "// again\n")];
+    let table = crate::cook::gltf::ray_hit_table(&ir).unwrap().unwrap();
+    assert_eq!(&table[..4], b"NTBL");
+    let t = crate::cook::table::TableIr::from_ntbl(&table).unwrap();
+    // Two columns, `material` and `text` by their hashes, as the game's tables name them.
+    use crate::cook::table::{column_hash, Cell};
+    let at = |name: &str| t.columns.iter().position(|c| c.hash == column_hash(name)).unwrap_or_else(|| panic!("no column {name}"));
+    assert_eq!(t.columns.len(), 2);
+    let (material, text) = (at("material"), at("text"));
+    let words = |r: &Vec<Cell>, k: usize| match &r[k] {
+        Cell::Text(bytes) => String::from_utf8(bytes.clone()).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let rows: Vec<(String, String)> = t.rows.iter().map(|r| (words(r, material), words(r, text))).collect();
+    assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["zebra", "apple"]);
+    assert_eq!(rows[0].1, crate::cook::programs::ray_hit_form(ir.materials[0].surface.as_ref().unwrap()));
+    assert!(rows[0].1.contains("// z") && rows[1].1.contains("// a") && !rows[0].1.contains("again"));
+    // None without a shader.
+    ir.materials = vec![ir.materials[1].clone()];
+    assert!(crate::cook::gltf::ray_hit_table(&ir).unwrap().is_none());
+}
+
+#[test]
+fn a_shader_material_has_a_ray_hit_form_beside_its_model() {
+    // The test takes what the cook notes (refuse::reading).
+    let _reading = crate::cook::refuse::reading();
+    let mut json = stripes_json();
+    json["reads"] = serde_json::json!(["time", "normal", "view"]);
+    json["ray"] = serde_json::json!({"class": "gloss"});
+    let code = "void surface(in SurfaceIn i, inout Surface s) {\n    if (paint(i.uv0).a < 0.5) discard;\n    s.base = tint.rgb * speed + fwidth(i.uv0).x;\n    s.emission = glow * s.base * (1.0 - dot(i.normal, i.view));\n}\n";
+    let (_dir, folder) = shader_mod(&json, code);
+    let doc = shader_document(serde_json::json!({"shader": "shaders/Stripes", "textures": {"paint": 0}}));
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let (ir, _, _) = crate::cook::gltf::to_ir_for(&bytes, Some(&folder), None).unwrap();
+    let sf = ir.materials[0].surface.as_ref().unwrap();
+    assert_eq!(sf.ray.class.as_deref(), Some("gloss"));
+    let text = crate::cook::programs::ray_hit_form(sf);
+    // Its own namespace, the shader under its own lines, every parameter from its place, a texture at the cone's level.
+    assert!(text.starts_with("#ifndef RT_MOD_SURFACE_NS"), "{text}");
+    assert!(text.contains("namespace RT_MOD_SURFACE_NS {"));
+    assert!(text.contains("#line 1 \"assets/shaders/Stripes.hlsl\""));
+    assert!(text.contains("    speed = rt_mod_place(0u).x;") && text.contains("    tint = rt_mod_place(1u);") && text.contains("    glow = rt_mod_place(2u).x;"), "{text}");
+    let slot = sf.textures[0].1;
+    assert!(text.contains(&format!("float4 paint(float2 uv) {{ return rt_mod_map({slot}u, uv, rt_mod_lod_); }}")), "{text}");
+    // What the shader reads, from the hit; no uv1 (the mesh has none); the ends a hit lacks are defined, then undone.
+    let surface_in = &text[text.find("struct SurfaceIn").unwrap()..];
+    let surface_in = &surface_in[..surface_in.find("};").unwrap()];
+    assert!(surface_in.contains("float3 normal;") && surface_in.contains("float3 view;") && !surface_in.contains("world_position"));
+    assert!(text.contains("    si.uv0 = h.uv;") && !text.contains("si.uv1 ="));
+    assert!(text.contains("#define discard rt_mod_cut_ = true") && text.contains("#undef discard"));
+    assert!(text.find("#define fwidth").unwrap() < text.find("#line 1 \"assets").unwrap());
+    assert!(text.contains("    surface(si, s);") && text.contains("o.alpha = rt_mod_cut_ ? 0.0 : saturate(s.alpha);"));
+    assert!(text.trim_end().ends_with("}\n}") || text.ends_with("}\n}\n"));
+    // `<model>.rayhit` beside the model: one row, the material and its text.
+    let (_, files, _) = crate::cook::gltf::to_files_for(&bytes, Some(&folder), "Cube", None).unwrap();
+    let (name, table) = files.iter().find(|(n, _)| n.ends_with(".rayhit")).expect("Cube.rayhit");
+    assert_eq!(name, "Cube.rayhit");
+    let t = crate::cook::table::TableIr::from_ntbl(table).unwrap();
+    assert_eq!(t.rows.len(), 1);
+    // A parameter may not take a name the form uses (rt_, Rt and RT_ are the tracer's).
+    let mut taken = stripes_json();
+    taken["params"][0]["name"] = serde_json::json!("rt_speed");
+    let (why, _) = refusal(read_json(&taken, STRIPES));
+    assert_eq!(why, "Cook.Shader.Json");
 }
 
 #[test]

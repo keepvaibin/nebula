@@ -273,6 +273,24 @@ pub fn said(error: &anyhow::Error) -> (&'static str, Vec<(&'static str, String)>
     said_finding(finding)
 }
 
+/// A refusal's phrase and arguments without looking up its words: for the two refusals whose rows
+/// (Validator.Cook.Material.Ray, Validator.Cook.Shader.Materials) still wait for localization/NebulaText.tsv, which
+/// this crate does not own. Delete this when the rows are back and let those tests use `said`.
+#[cfg(test)]
+pub fn said_unworded(error: &anyhow::Error) -> (&'static str, Vec<(&'static str, String)>) {
+    let finding = refusal_of(error).unwrap_or_else(|| panic!("not a refusal: {error:#}"));
+    assert_eq!(finding.code, COOK_FAILED);
+    let mut args = finding.args.iter();
+    let Some(("why", Arg::Phrase(why))) = args.next() else { panic!("no why: {finding:?}") };
+    let rest = args
+        .map(|(name, value)| match value {
+            Arg::Text(text) => (*name, text.clone()),
+            Arg::Phrase(id) => (*name, format!("P:{id}")),
+        })
+        .collect();
+    (why, rest)
+}
+
 #[cfg(test)]
 fn said_finding(finding: &Finding) -> (&'static str, Vec<(&'static str, String)>) {
     let mut args = finding.args.iter();

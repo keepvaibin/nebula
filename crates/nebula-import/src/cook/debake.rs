@@ -521,10 +521,11 @@ fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], 
 
 /// Whether a material's vertex colour holds painted light: the mesh's first colour is the colour channel's material
 /// (or ambient) source, and the material is not added to what is behind it (a glow's colour is its light, not shade).
+/// A vertex colour its `ray` calls albedo (`vertex_colour: albedo`) is the surface's own colour: nothing to de-light.
 pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
     let additive = m.blend_type == 1 && m.blend_dst == 1;
     let channel = &m.channels[0];
-    m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
+    !m.ray.vertex_albedo() && m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
 }
 
 /// data/rt_materials.tsv's `debake` column: rows of model stem, material name (a trailing * matches names that begin

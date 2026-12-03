@@ -69,6 +69,7 @@ impl Class {
             Class::Gloss,
             Class::Metal,
             Class::Glass,
+            Class::Cutout,
             Class::Ramp,
             Class::Emissive,
             Class::Painted,
