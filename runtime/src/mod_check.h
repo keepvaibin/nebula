@@ -40,6 +40,11 @@ struct Validator {
     std::uint32_t (*after_start)(const LumaReport*, std::uint32_t, const char**, const char**, std::uint32_t*) = nullptr;
     // A post program's text checked as the cook checks one. Optional: without it every runtime post program is refused.
     std::int32_t (*post_check)(const std::uint8_t*, std::uint64_t, char*, std::uint32_t) = nullptr;
+    // Which installed mods each mod's check reads (luma_cross_plan, M-103). Optional: without them each mod is checked
+    // against every other.
+    LumaCross* (*cross_plan)(const LumaInstalledMod*, std::uint32_t) = nullptr;
+    const std::uint32_t* (*cross_of)(const LumaCross*, std::uint32_t, std::uint32_t*) = nullptr;
+    void (*cross_free)(LumaCross*) = nullptr;
 };
 
 // Null when the importer's library is missing or lacks luma_validate (said once on stderr).

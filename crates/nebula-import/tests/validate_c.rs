@@ -715,3 +715,70 @@ fn a_kept_report_is_read_without_a_check_and_gives_its_facts() {
         luma_report_free(r);
     }
 }
+
+/// M-103 through C: luma_cross_plan reads each kept report once; a mod reads the mods it needs; a kept report that does
+/// not read is read by every mod and reads every other; past the last mod, or with no plan, nothing. And a mod left out
+/// of the check (off, its luma.json naming no id) above the checked one is not counted in `position`.
+#[test]
+fn the_plan_of_what_each_check_reads_comes_through_c() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept_of = |name: &str, over: &[(&str, &str)], more: &[E]| {
+        let path = write(dir.path(), name, &luma(over, more));
+        c_call(Some(&Call::new(&path, "windows-x64").input(None))).kept
+    };
+    let needs = kept_of("needs.luma", &[("needs", r#"[{"id": "other.mod"}]"#)], &[]);
+    let lone = kept_of("lone.luma", &[("id", r#""lone.mod""#)], &[]);
+    let other = kept_of("other.luma", &[("id", r#""other.mod""#)], &[]);
+    let junk = b"not a kept report".to_vec();
+    let names: Vec<CString> = ["needs.luma", "lone.luma", "other.luma", "junk.luma"].iter().map(|n| CString::new(*n).unwrap()).collect();
+    let installed: Vec<LumaInstalledMod> = [&needs, &lone, &other, &junk]
+        .iter()
+        .zip(&names)
+        .map(|(k, n)| LumaInstalledMod { file: n.as_ptr(), on: 1, kept: k.as_ptr(), kept_size: k.len() as u64 })
+        .collect();
+    unsafe {
+        let plan = luma_cross_plan(installed.as_ptr(), installed.len() as u32);
+        assert!(!plan.is_null());
+        let of = |i: u32| {
+            let mut count = 99u32;
+            let at = luma_cross_of(plan, i, &mut count);
+            if at.is_null() {
+                assert_eq!(count, 0);
+                return None;
+            }
+            Some(std::slice::from_raw_parts(at, count as usize).to_vec())
+        };
+        assert_eq!(of(0), Some(vec![2, 3]), "its need, and the report that does not read");
+        assert_eq!(of(1), Some(vec![3]));
+        assert_eq!(of(2), Some(vec![3]), "a needed mod does not read the mods needing it");
+        assert_eq!(of(3), Some(vec![0, 1, 2]), "a report that does not read reads every other");
+        assert_eq!(of(4), None);
+        luma_cross_free(plan);
+        let mut count = 7u32;
+        assert!(luma_cross_of(null(), 0, &mut count).is_null() && count == 0);
+        assert!(luma_cross_plan(null(), 1).is_null());
+        luma_cross_free(std::ptr::null_mut());
+    }
+
+    // Two mods replacing one function, a mod with no id (off) at the top: the mod checked is below it and above `first`.
+    let replace = |id: &str| {
+        let over = vec![("id", id), ("code", r#"{"platforms": ["windows-x64"]}"#)];
+        luma(&over, &[file("code/windows-x64/mod.dll", &fixture("pe-x64/replace.dll"))])
+    };
+    let first = write(dir.path(), "first.luma", &replace(r#""first.mod""#));
+    let first_kept = c_call(Some(&Call::new(&first, "windows-x64").input(None))).kept;
+    let no_id = kept_of("no-id.luma", &[("id", "-")], &[]);
+    let second = write(dir.path(), "second.luma", &replace(r#""second.mod""#));
+    let mut call = Call::new(&second, "windows-x64");
+    call.files.push(CString::new("no-id.luma").unwrap());
+    call.files.push(CString::new("first.luma").unwrap());
+    call.installed.push(LumaInstalledMod { file: call.files[0].as_ptr(), on: 0, kept: no_id.as_ptr(), kept_size: no_id.len() as u64 });
+    call.installed.push(LumaInstalledMod { file: call.files[1].as_ptr(), on: 1, kept: first_kept.as_ptr(), kept_size: first_kept.len() as u64 });
+    let codes = |position: u32| {
+        let mut input = call.input(None);
+        input.position = position;
+        c_call(Some(&input)).findings.iter().map(|f| f.0).collect::<Vec<_>>()
+    };
+    assert_eq!(codes(1), Vec::<u32>::new(), "first.mod is below: the mod with no id above is not counted");
+    assert_eq!(codes(2), vec![805], "first.mod above: refused");
+}

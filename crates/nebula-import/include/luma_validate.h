@@ -146,6 +146,19 @@ uint32_t luma_report_after_start(const LumaReport* report, uint32_t index, const
                                  uint32_t* line);
 void luma_report_free(LumaReport* report);
 
+/* Which installed mods each mod's check against the others reads (M-103): those of its id, of the ids it conflicts
+   with or takes over, those declaring a conflict with it, its chain of needs, those changing what it changes, and every
+   mod giving scenario cells. Checked against those alone, in their order with `position` counting those above it, a mod
+   gets the findings it gets against the whole list. */
+typedef struct LumaCross LumaCross;
+/* The plan for installed[0..count] in list order (`on` is not read), each kept report read once. Null when it could
+   not be made: check each mod against every other. Give it back to luma_cross_free. */
+LumaCross* luma_cross_plan(const LumaInstalledMod* installed, uint32_t count);
+/* Mod `index`'s: the indexes into the plan's list, lowest first, their number in *count; null with 0 past the last. Valid
+   until luma_cross_free. */
+const uint32_t* luma_cross_of(const LumaCross* cross, uint32_t index, uint32_t* count);
+void luma_cross_free(LumaCross* cross);
+
 /* A refusal said as the validator says its findings (the cook's `failed` facts): rule `code`'s
    message with its parameters, names[i] = values[i]. A value "T:<text>" (or one with neither prefix) is a literal,
    "P:<phrase id>" a phrase, itself translated; the place goes in as "mod", "file", "line", "column". A parameter the

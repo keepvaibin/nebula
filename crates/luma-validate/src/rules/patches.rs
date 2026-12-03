@@ -130,10 +130,14 @@ pub(crate) fn check(ctx: &mut Ctx) {
     }
     ctx.facts.touches.scenarios = own.iter().map(crate::ScenarioCell::kept).collect();
     // With the installed mods' that are on, lowest first: those below it, then this one, then those above it.
-    // `position` says how many are above. The cook's rule orders them.
+    // `position` says how many of all the installed are above; of those on, the ones among them (a mod off above it
+    // moves nothing, M-103). The cook's rule orders them.
     let mod_id = ctx.mod_id.clone().unwrap_or_default();
-    let installed: Vec<&crate::Installed> = ctx.input.installed.iter().filter(|m| m.on && m.id != mod_id).collect();
-    let position = ctx.input.position.unwrap_or(installed.len()).min(installed.len());
+    let all = ctx.input.installed;
+    let above = ctx.input.position.unwrap_or(all.len()).min(all.len());
+    let on = |m: &&crate::Installed| m.on && m.id != mod_id;
+    let installed: Vec<&crate::Installed> = all.iter().filter(on).collect();
+    let position = all[..above].iter().filter(on).count();
     let theirs = |m: &&crate::Installed| m.touches.scenarios.iter().filter_map(|c| crate::ScenarioCell::from_kept(c)).collect::<Vec<_>>();
     let mut lists: Vec<Vec<crate::ScenarioCell>> = installed[position..].iter().rev().map(theirs).collect();
     lists.push(own);

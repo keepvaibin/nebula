@@ -698,6 +698,16 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
         }
         return validate_package(v, p.id, p.folder, side, installed, position, kept_in, kept_out, findings);
     };
+    // A kept report this validator does not read (made by another form of it: a new form in the same release) is made
+    // again, never handed to the others' checks, which would refuse every mod.
+    const auto kept_reads = [](const std::string& kept) {
+        const Validator* const found = validator();
+        if (found == nullptr || found->read_kept == nullptr) return true;
+        LumaReport* const read = found->read_kept(reinterpret_cast<const std::uint8_t*>(kept.data()), kept.size());
+        const bool reads = found->state(read) == 2;
+        found->release(read);
+        return reads;
+    };
     for (const StartPackage& p : packages) {
         Placed one{&p, files_stamp(p.folder), read_check(folder / (p.id + ".check")), read_file(folder / (p.id + ".kept")), {}};
         const std::string files_key = hex(fnv(fnv(kFnvStart, one.files), game));
@@ -705,12 +715,12 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
             std::fprintf(stderr, "[modlog] %s: its folder cannot be read; not checked, so it is off\n", p.id.c_str());
             one.kept.clear();
             one.unchecked = true;
-        } else if (one.check.files == files_key && !one.check.content.empty() && !one.kept.empty()) {
+        } else if (one.check.files == files_key && !one.check.content.empty() && !one.kept.empty() && kept_reads(one.kept)) {
             one.content = one.check.content;
         } else {
             const std::string bytes = content_hash(p.folder);
             const std::string content_key = bytes.empty() ? std::string() : hex(fnv(fnv(kFnvStart, bytes), game));
-            if (!content_key.empty() && one.check.content == content_key && !one.kept.empty()) {
+            if (!content_key.empty() && one.check.content == content_key && !one.kept.empty() && kept_reads(one.kept)) {
                 // Touched, not changed: the verdict stands; only the stamp is new.
                 one.check.files = files_key;
                 (void)write_file(folder / (p.id + ".check"), check_text(one.check));
@@ -749,6 +759,46 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
         }
     }
 
+    // Which of the others each package's check reads (M-103), planned once from the kept reports: the packages of its
+    // id, of the ids it conflicts with or takes over, those declaring a conflict with it, its chain of needs, those
+    // changing what it changes, and every one giving scenario cells. Against those alone, in their order, it gets the
+    // findings it gets against all; a change elsewhere leaves its key as it was. Without the validator's plan (an older
+    // library, or the plan failed), each reads every other.
+    std::vector<std::vector<std::size_t>> reads(placed.size());
+    {
+        std::vector<std::size_t> listed;
+        std::vector<LumaInstalledMod> all;
+        for (std::size_t j = 0; j < placed.size(); ++j) {
+            if (placed[j].kept.empty()) continue;
+            LumaInstalledMod m{};
+            m.file = placed[j].package->id.c_str();
+            m.kept = reinterpret_cast<const std::uint8_t*>(placed[j].kept.data());
+            m.kept_size = placed[j].kept.size();
+            listed.push_back(j);
+            all.push_back(m);
+        }
+        const Validator* const found = validator();
+        LumaCross* const plan = found != nullptr && found->cross_plan != nullptr && found->cross_of != nullptr &&
+                                        found->cross_free != nullptr
+                                    ? found->cross_plan(all.data(), static_cast<std::uint32_t>(all.size()))
+                                    : nullptr;
+        for (std::size_t k = 0; k < listed.size(); ++k) {
+            std::vector<std::size_t>& mine = reads[listed[k]];
+            std::uint32_t count = 0;
+            const std::uint32_t* const of = plan != nullptr ? found->cross_of(plan, static_cast<std::uint32_t>(k), &count) : nullptr;
+            if (of != nullptr) {
+                for (std::uint32_t c = 0; c < count; ++c) {
+                    if (of[c] < listed.size()) mine.push_back(listed[of[c]]);
+                }
+            } else {
+                for (const std::size_t j : listed) {
+                    if (j != listed[k]) mine.push_back(j);
+                }
+            }
+        }
+        if (plan != nullptr) found->cross_free(plan);
+    }
+
     // Pass 2: each against the others (L8xx), from its kept report; again only when its key changed. In rounds: a
     // package on that a round refuses is off for the others in the next (a mod that loses what it needs takes with it
     // the mods that need it) and stays refused with that round's findings, so the rounds end, one at most a package.
@@ -766,15 +816,11 @@ void check_packages(const std::vector<StartPackage>& packages, std::string_view 
             std::vector<LumaInstalledMod> installed;
             std::vector<std::string> files;
             std::uint64_t h = fnv(kFnvStart, one.content);
-            files.reserve(placed.size());
-            for (std::size_t j = 0; j < placed.size(); ++j) {
-                if (j == i || placed[j].kept.empty()) continue;
-                files.push_back(placed[j].package->id);
-            }
+            files.reserve(reads[i].size());
+            for (const std::size_t j : reads[i]) files.push_back(placed[j].package->id);
             std::size_t at = 0;
             std::uint32_t position = 0;
-            for (std::size_t j = 0; j < placed.size(); ++j) {
-                if (j == i || placed[j].kept.empty()) continue;
+            for (const std::size_t j : reads[i]) {
                 if (j < i) position++;
                 LumaInstalledMod m{};
                 m.file = files[at++].c_str();

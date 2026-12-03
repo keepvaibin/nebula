@@ -37,6 +37,8 @@ pub struct About {
     pub conflicts: Vec<String>,
     /// The ids its `needs` names, in its order (L800's cycle).
     pub needs: Vec<String>,
+    /// The ids its `takes_over` names (L213 reads whether one is on): what another check of it reads (cross.rs).
+    pub takes_over: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,9 +55,9 @@ pub struct Saved {
 }
 
 const MAGIC: &str = "luma-saved";
-// 2: `need` lines; 3: `touch kit_schemas`; 4: `touch exports`; 5: `touch runtime_layouts`. A report of an earlier form does not read, so a mod
-// checked before is checked in full again.
-const FORM: u32 = 5;
+// 2: `need` lines; 3: `touch kit_schemas`; 4: `touch exports`; 5: `touch runtime_layouts`; 6: `takes` lines. A report of an
+// earlier form does not read, so a mod checked before is checked in full again.
+pub const FORM: u32 = 6;
 const MAX_SAVED: usize = 64 << 20;
 
 fn esc(s: &str) -> String {
@@ -143,6 +145,9 @@ impl Saved {
             for n in &a.needs {
                 out += &format!("need\t{}\n", esc(n));
             }
+            for id in &a.takes_over {
+                out += &format!("takes\t{}\n", esc(id));
+            }
         }
         for (kind, list) in touch_lists(&self.touches) {
             for v in list {
@@ -207,10 +212,11 @@ impl Saved {
                     seen_game = true;
                 }
                 ("about", 3) => {
-                    s.about = Some(About { id: unesc(f[1])?, version: crate::semver::Version::parse(&unesc(f[2])?)?, conflicts: Vec::new(), needs: Vec::new() });
+                    s.about = Some(About { id: unesc(f[1])?, version: crate::semver::Version::parse(&unesc(f[2])?)?, conflicts: Vec::new(), needs: Vec::new(), takes_over: Vec::new() });
                 }
                 ("conflict", 2) => s.about.as_mut()?.conflicts.push(unesc(f[1])?),
                 ("need", 2) => s.about.as_mut()?.needs.push(unesc(f[1])?),
+                ("takes", 2) => s.about.as_mut()?.takes_over.push(unesc(f[1])?),
                 ("touch", 3) => {
                     let v = unesc(f[2])?;
                     let t = &mut s.touches;

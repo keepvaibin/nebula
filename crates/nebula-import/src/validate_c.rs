@@ -405,7 +405,9 @@ unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
         if store.is_some() { store_key.as_str() } else { "-" },
     );
     // Every other mod is given by its kept report; one that does not read is the caller's fault, never skipped.
+    // `position` counts the caller's list: a mod left out above this one is not counted (M-103).
     let mut installed: Vec<Installed> = Vec::new();
+    let mut left_out_above = 0usize;
     for (i, m) in list(input.installed, input.installed_count).iter().enumerate() {
         let file = text(m.file).ok_or_else(|| format!("installed[{i}]: file is null"))?;
         let saved = (!m.kept.is_null())
@@ -415,7 +417,7 @@ unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
         match saved.installed(&file, m.on != 0) {
             Some(mod_) => installed.push(mod_),
             // A mod whose luma.json gives no id was refused; it can only be off.
-            None if m.on == 0 => {}
+            None if m.on == 0 => left_out_above += usize::from(input.position != u32::MAX && (i as u64) < u64::from(input.position)),
             None => return Err(format!("installed[{i}] {file}: on, but its kept report has no id (it was refused)")),
         }
     }
@@ -432,7 +434,7 @@ unsafe fn run(input: &LumaValidateInput) -> Result<LumaReport, String> {
         store: store.as_ref().map(|s| s as &dyn Store),
     };
     let platforms = [platform.as_str()];
-    let position = (input.position != u32::MAX).then_some(input.position as usize);
+    let position = (input.position != u32::MAX).then(|| input.position as usize - left_out_above);
     // A placed mod is a folder laid out as the .luma is (luma.md 1); its kept report never stands for it (no
     // fingerprint), so every rule runs.
     let source = if path.is_dir() { Source::Folder(&path) } else { Source::File(&path) };
@@ -532,6 +534,64 @@ pub unsafe extern "C" fn luma_report_after_start(report: *const LumaReport, inde
         *out = *l;
     }
     1
+}
+
+/// Which installed mods each mod's check against the others reads (luma_validate::cross, M-103).
+pub struct LumaCross {
+    reads: Vec<Vec<u32>>,
+}
+
+/// The plan for the mods `installed[0..count]` (in list order; `on` is not read): each kept report read once. Null
+/// when `installed` is null with a count, or the plan failed (a bug): the caller then checks each mod against every
+/// other, as without a plan. Give it back to luma_cross_free.
+///
+/// # Safety
+/// `installed` is null or valid for `count` entries, each `kept` null or valid for its `kept_size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn luma_cross_plan(installed: *const LumaInstalledMod, count: u32) -> *mut LumaCross {
+    if installed.is_null() && count != 0 {
+        return std::ptr::null_mut();
+    }
+    let mods = list(installed, count);
+    let planned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let facts: Vec<Option<luma_validate::cross::Facts>> = mods
+            .iter()
+            .map(|m| {
+                (!m.kept.is_null())
+                    .then(|| std::slice::from_raw_parts(m.kept, m.kept_size as usize))
+                    .and_then(Saved::parse)
+                    .and_then(|s| luma_validate::cross::Facts::of(&s))
+            })
+            .collect();
+        luma_validate::cross::plan(&facts)
+    }));
+    match planned {
+        Ok(reads) => Box::into_raw(Box::new(LumaCross { reads })),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The indexes (into the plan's list, lowest first) of the mods mod `index`'s check reads, their number in `*count`;
+/// null with 0 past the last mod or for a null plan.
+///
+/// # Safety
+/// `cross` is null or from luma_cross_plan, not yet freed; `count` is null or writable. Valid until luma_cross_free.
+#[no_mangle]
+pub unsafe extern "C" fn luma_cross_of(cross: *const LumaCross, index: u32, count: *mut u32) -> *const u32 {
+    let reads = cross.as_ref().and_then(|c| c.reads.get(index as usize));
+    if let Some(out) = count.as_mut() {
+        *out = reads.map_or(0, |r| r.len() as u32);
+    }
+    reads.map_or(std::ptr::null(), |r| r.as_ptr())
+}
+
+/// # Safety
+/// `cross` is null or from luma_cross_plan, not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn luma_cross_free(cross: *mut LumaCross) {
+    if !cross.is_null() {
+        drop(Box::from_raw(cross));
+    }
 }
 
 /// Validates the mod at `input->path` against the running game. Never null; give it back to luma_report_free.

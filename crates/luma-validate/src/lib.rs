@@ -3,6 +3,7 @@
 //! other, with the same findings. It reads, never writes, never touches the network, and never panics on any input.
 
 pub mod budget;
+pub mod cross;
 pub mod json;
 pub mod names;
 pub mod schema;
@@ -21,7 +22,7 @@ use std::path::Path;
 
 pub use names::Names;
 pub use rules::{cooked_source, mergeable, save_problem, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
-pub use saved::{About, Saved};
+pub use saved::{About, Saved, FORM as KEPT_FORM};
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
 pub const VERSION: (u32, u32) = (1, 0);

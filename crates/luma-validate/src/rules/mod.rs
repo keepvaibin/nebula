@@ -142,7 +142,7 @@ pub(crate) fn run(input: &Input, start: Option<(&Saved, &str)>) -> Report {
     report
 }
 
-/// The mod's id, version, conflicts and needs, when luma.json gives them well formed.
+/// The mod's id, version, conflicts, needs and takes_over ids, when luma.json gives them well formed.
 fn about(ctx: &Ctx) -> Option<About> {
     let root = ctx.manifest.as_ref()?;
     let id = ctx.mod_id.clone()?;
@@ -155,7 +155,11 @@ fn about(ctx: &Ctx) -> Option<About> {
         .get("needs")
         .map(|c| c.items().iter().filter_map(|x| Some(x.get("id")?.as_str()?.to_string())).collect())
         .unwrap_or_default();
-    Some(About { id, version, conflicts, needs })
+    let takes_over = root
+        .get("takes_over")
+        .map(|c| c.items().iter().filter_map(|x| Some(x.as_str()?.to_string())).collect())
+        .unwrap_or_default();
+    Some(About { id, version, conflicts, needs, takes_over })
 }
 
 /// A JSON pointer segment, escaped (RFC 6901).

@@ -39,7 +39,7 @@ const Validator* validator() {
 #if defined(__APPLE__)
     found = {&luma_validate, &luma_report_state, &luma_report_invalid, &luma_report_count, &luma_report_at,
              &luma_report_kept, &luma_report_free, &luma_report_read_kept, &luma_report_id, &luma_report_after_start,
-             &luma_post_check};
+             &luma_post_check, &luma_cross_plan, &luma_cross_of, &luma_cross_free};
 #else
 #if defined(_WIN32)
     void* const library =
@@ -66,6 +66,9 @@ const Validator* validator() {
     found.id = reinterpret_cast<decltype(found.id)>(symbol("luma_report_id"));
     found.after_start = reinterpret_cast<decltype(found.after_start)>(symbol("luma_report_after_start"));
     found.post_check = reinterpret_cast<decltype(found.post_check)>(symbol("luma_post_check"));
+    found.cross_plan = reinterpret_cast<decltype(found.cross_plan)>(symbol("luma_cross_plan"));
+    found.cross_of = reinterpret_cast<decltype(found.cross_of)>(symbol("luma_cross_of"));
+    found.cross_free = reinterpret_cast<decltype(found.cross_free)>(symbol("luma_cross_free"));
 #endif
     ok = found.validate != nullptr && found.state != nullptr && found.invalid != nullptr && found.count != nullptr &&
          found.at != nullptr && found.kept != nullptr && found.release != nullptr;
