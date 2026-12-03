@@ -1,5 +1,6 @@
 //! A mod pack's own ray-tracing tables: `merge/NebulaData/RtMaterials.tsv`, `RtWater.tsv` and `RtGlow.tsv`, the form of
-//! the shipped data/rt_materials.tsv, rt_water.tsv and rt_glow.tsv. A pack's rows stand over the shipped rows for the
+//! the shipped data/rt_materials.tsv, rt_water.tsv and rt_glow.tsv (`RtStages.tsv` and `RtEffects.tsv` are checked here
+//! too but laid over the pak's own copy of the shipped table instead: rt_data.rs merge). A pack's rows stand over the shipped rows for the
 //! same model and material (and add rows for the pack's own models): a row of a pack decides, where several packs have
 //! one the later layer (the plan's order, as for every file of a pack) decides, the shipped table last.
 //!
@@ -14,6 +15,7 @@
 
 use super::debake::{Overrides, Strength};
 use super::hit_record::{check_glow_table, ReviewTable, WaterTable};
+use super::rt_data::{self, Parsed};
 use anyhow::Result;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,6 +29,10 @@ pub enum Kind {
     Glow,
     /// RtWater.tsv: data/rt_water.tsv.
     Water,
+    /// RtStages.tsv: data/rt_stages.tsv.
+    Stages,
+    /// RtEffects.tsv: data/rt_effects.tsv.
+    Effects,
 }
 
 /// The table a pack's `merge/` path is (any case), if it is one of these.
@@ -35,6 +41,8 @@ pub fn kind_of(path: &str) -> Option<Kind> {
         "nebuladata/rtmaterials.tsv" => Some(Kind::Materials),
         "nebuladata/rtglow.tsv" => Some(Kind::Glow),
         "nebuladata/rtwater.tsv" => Some(Kind::Water),
+        "nebuladata/rtstages.tsv" => Some(Kind::Stages),
+        "nebuladata/rteffects.tsv" => Some(Kind::Effects),
         _ => None,
     }
 }
@@ -46,6 +54,8 @@ pub struct PackTables {
     pub debake: Vec<Overrides>,
     pub glow: Vec<String>,
     pub water: Vec<WaterTable>,
+    pub stages: Vec<Parsed>,
+    pub effects: Vec<Parsed>,
 }
 
 impl PackTables {
@@ -65,6 +75,8 @@ impl PackTables {
                 self.glow.push(text.to_string());
             }
             Kind::Water => self.water.push(WaterTable::parse_in(text, label)?),
+            Kind::Stages => self.stages.push(rt_data::parse(rt_data::Table::Stages, text, label, true)?),
+            Kind::Effects => self.effects.push(rt_data::parse(rt_data::Table::Effects, text, label, true)?),
         }
         Ok(())
     }
@@ -138,7 +150,10 @@ mod tests {
     fn refused(kind: Kind, text: &str) -> String {
         let mut tables = PackTables::default();
         let said = format!("{:#}", tables.add(kind, "NebulaData/Rt.tsv", text).unwrap_err());
-        assert!(tables.materials.is_empty() && tables.debake.is_empty() && tables.glow.is_empty() && tables.water.is_empty(), "a refused table adds nothing");
+        assert!(
+            tables.materials.is_empty() && tables.debake.is_empty() && tables.glow.is_empty() && tables.water.is_empty() && tables.stages.is_empty() && tables.effects.is_empty(),
+            "a refused table adds nothing"
+        );
         said
     }
 
@@ -146,9 +161,9 @@ mod tests {
     /// (and the row, where a row has a fault).
     #[test]
     fn a_pack_table_with_a_fault_is_refused_naming_its_file_and_line() {
-        use Kind::{Glow, Materials, Water};
+        use Kind::{Effects, Glow, Materials, Stages, Water};
         let head = "# a note\nmodel\tmaterial\tclass\temission\ttraced\tkind\tdebake\n";
-        let cases: [(Kind, String, &str); 17] = [
+        let cases: [(Kind, String, &str); 21] = [
             (Materials, "model\tmaterial\tsparkle\nkuribo\tbody\t1\n".into(), "NebulaData/Rt.tsv line 1: the column \"sparkle\""),
             (Materials, "model\tclass\nkuribo\tmetal\n".into(), "NebulaData/Rt.tsv line 1: no material column"),
             (Materials, "model\tmodel\tmaterial\n".into(), "NebulaData/Rt.tsv line 1: the column \"model\" is given twice"),
@@ -166,6 +181,10 @@ mod tests {
             (Glow, "# lamps\nlamp\town\n".into(), "NebulaData/Rt.tsv line 2: the row \"lamp\\town\" is not: model, colour or own, candela"),
             (Glow, "lamp\t1 2\t40\n".into(), "NebulaData/Rt.tsv line 1 (lamp): the colour \"1 2\" is not own or three numbers"),
             (Glow, "lamp\town\tmuch\n".into(), "NebulaData/Rt.tsv line 1 (lamp): the candela \"much\" is not a number"),
+            (Stages, "stage\tair\nEggStarGalaxy\t0.5\n".into(), "NebulaData/Rt.tsv line 2 (EggStarGalaxy): air \"0.5\" is not a number from 0 to 0.01"),
+            (Stages, "stage\tsun\nA\tnone\nA\tkey\n".into(), "NebulaData/Rt.tsv line 3 (A): the stage is already a row of line 2"),
+            (Effects, "effect\tluminance\tbehaviour\nSpark\t5\tfast\n".into(), "NebulaData/Rt.tsv line 2 (Spark): behaviour \"fast\""),
+            (Effects, "effect\tclass\nSpark\tsparkle\n".into(), "NebulaData/Rt.tsv line 2 (Spark): class \"sparkle\""),
         ];
         for (kind, text, said) in cases {
             let got = refused(kind, &text);
@@ -203,6 +222,8 @@ mod tests {
         tables.add(Kind::Materials, "rt_materials.tsv", include_str!("../../data/rt_materials.tsv")).unwrap();
         tables.add(Kind::Glow, "rt_glow.tsv", include_str!("../../data/rt_glow.tsv")).unwrap();
         tables.add(Kind::Water, "rt_water.tsv", include_str!("../../data/rt_water.tsv")).unwrap();
+        tables.add(Kind::Stages, "rt_stages.tsv", include_str!("../../data/rt_stages.tsv")).unwrap();
+        tables.add(Kind::Effects, "rt_effects.tsv", include_str!("../../data/rt_effects.tsv")).unwrap();
         assert!(!tables.debake[0].strength("astrobasec", "floorline_v").eq(&Strength::Auto), "its debake rows are read too");
     }
 
@@ -220,7 +241,9 @@ mod tests {
         assert_eq!(kind_of("NebulaData/RtMaterials.tsv"), Some(Kind::Materials));
         assert_eq!(kind_of("/nebuladata/RTGLOW.TSV"), Some(Kind::Glow));
         assert_eq!(kind_of("NebulaData/rtwater.tsv"), Some(Kind::Water));
-        for other in ["NebulaData/RtStages.tsv", "NebulaData/RtEffects.tsv", "Other/RtWater.tsv", "NebulaData/RtWater.tsv.json"] {
+        assert_eq!(kind_of("NebulaData/RtStages.tsv"), Some(Kind::Stages));
+        assert_eq!(kind_of("nebuladata/RTEFFECTS.tsv"), Some(Kind::Effects));
+        for other in ["NebulaData/RtStage.tsv", "Other/RtEffects.tsv", "Other/RtWater.tsv", "NebulaData/RtWater.tsv.json"] {
             assert_eq!(kind_of(other), None, "{other}");
         }
     }
