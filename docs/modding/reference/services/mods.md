@@ -401,7 +401,7 @@ The kinds are the header's `LumaModsInstallEvent`:
 
 | Kind | Value | LumaScript record | Statuses |
 |---|---|---|---|
-| `LUMA_MODS_INSTALL_EVENT_DONE` | 1 | `install.DoneEvent` | `LUMA_OK` installed, on or off as the player chose; `LUMA_E_DENIED` the player said no, or closed the screen; `LUMA_E_FORMAT` the check refused the mod (the screen shows why), or the file changed while it was read; `LUMA_E_EXISTS` that ID is installed at the same or a newer version. `value` is 0. No data. |
+| `LUMA_MODS_INSTALL_EVENT_DONE` | 1 | `install.DoneEvent` | `LUMA_OK` installed, on or off as the player chose; `LUMA_E_DENIED` the player said no, or closed the screen; `LUMA_E_FORMAT` the check refused the mod (the screen shows why), or the file changed while it was read; `LUMA_E_EXISTS` nothing was placed: the same files are installed, or a newer version of that ID is (the same version with other files replaces the installed one). `value` is 0. No data. |
 
 No `mods.install` event carries `LUMA_E_CANCELLED`. `cancel`, your mod's stop and the game's end send nothing.
 
