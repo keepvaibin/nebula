@@ -107,7 +107,7 @@ const VERSION: u32 = 4;
 pub const HEADER: usize = 64;
 const MAX_LEVELS: u32 = 32;
 const LAYOUT_RGBA8: u8 = 0;
-const LAYOUT_L8: u8 = 1;
+pub(super) const LAYOUT_L8: u8 = 1;
 const LAYOUT_LA8: u8 = 2;
 /// The disc's CMPR blocks in the form the cooking device samples (nebula_cooked_texture.h, block_forms.rs).
 const LAYOUT_BC1: u8 = 3;

@@ -19,6 +19,10 @@
 //! signed log2 byte holds it in GAIN_STEPS steps an octave, about 1.1 % each), and never past what makes a colour
 //! channel clip. A colour under NEAR_BLACK is painted black and keeps its gain of 1. A material's `debake` in
 //! data/rt_materials.tsv overrides the shares: 0 keeps every colour as painted, 1 lifts to the target in full.
+//!
+//! The light that is judged is a vertex colour's, or, for a surface lit by its map (debake_map.rs), the map's colour
+//! at the vertices: the same split, the same gains. The gain is the tracer's to multiply the albedo by whichever the
+//! source: a vertex colour's, or, for a map-lit material, the map's.
 
 use std::collections::HashMap;
 
@@ -67,15 +71,37 @@ impl Strength {
 }
 
 /// A mesh as the cooker holds it: a triangle list over its vertices, colours 0xRRGGBBAA in sRGB, normals or none.
+/// A mesh lit by its map (debake_map.rs) gives that map's colour at each vertex (linear) in `map` instead, and its
+/// `colors` are not read.
 pub struct Mesh<'a> {
     pub positions: &'a [[f32; 3]],
     pub normals: &'a [[f32; 3]],
     pub colors: &'a [u32],
     pub indices: &'a [u32],
     pub material: u32,
+    pub map: &'a [[f64; 3]],
 }
 
-fn srgb_to_linear(v: f64) -> f64 {
+impl Mesh<'_> {
+    /// The colour whose light is judged at vertex `v` (linear), and how many vertices hold one.
+    fn painted(&self, v: usize) -> [f64; 3] {
+        if self.map.is_empty() {
+            linear(self.colors[v])
+        } else {
+            self.map[v]
+        }
+    }
+
+    fn painted_count(&self) -> usize {
+        if self.map.is_empty() {
+            self.colors.len()
+        } else {
+            self.map.len()
+        }
+    }
+}
+
+pub(super) fn srgb_to_linear(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -126,7 +152,7 @@ fn quantile(mut pairs: Vec<(f64, f64)>, q: f64) -> f64 {
 
 /// The least squares solution of four normal equations (partial pivoting; a whisker on the diagonal keeps a flat
 /// mesh solvable).
-fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+pub(super) fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
     for (i, row) in a.iter_mut().enumerate() {
         row[i] += 1e-9;
     }
@@ -201,7 +227,7 @@ pub fn gains_with(
     let mut welded: HashMap<(u32, [u32; 3]), usize> = HashMap::new();
     let mut point_of: Vec<Vec<usize>> = Vec::with_capacity(meshes.len());
     for m in meshes {
-        let usable = !m.positions.is_empty() && m.colors.len() == m.positions.len() && strength(m.material) != Strength::Fixed(0.0);
+        let usable = !m.positions.is_empty() && m.painted_count() == m.positions.len() && strength(m.material) != Strength::Fixed(0.0);
         if !usable {
             point_of.push(Vec::new());
             continue;
@@ -216,7 +242,7 @@ pub fn gains_with(
                     point_material.push(m.material);
                     points.len() - 1
                 });
-                let c = linear(m.colors[v]);
+                let c = m.painted(v);
                 let pt = &mut points[id];
                 for k in 0..3 {
                     pt.colour[k] += c[k];
@@ -428,7 +454,7 @@ pub fn gains_with(
             let out: Vec<[f64; 3]> = ids
                 .iter()
                 .enumerate()
-                .map(|(v, &p)| if luma(linear(m.colors[v])) < NEAR_BLACK { [1.0; 3] } else { point_gain[p] })
+                .map(|(v, &p)| if luma(m.painted(v)) < NEAR_BLACK { [1.0; 3] } else { point_gain[p] })
                 .collect();
             if out.iter().all(|g| encode(*g) == 0) {
                 Vec::new()
@@ -601,7 +627,7 @@ mod tests {
 
     impl Owned {
         fn mesh(&self) -> Mesh<'_> {
-            Mesh { positions: &self.positions, normals: &self.normals, colors: &self.colors, indices: &self.indices, material: self.material }
+            Mesh { positions: &self.positions, normals: &self.normals, colors: &self.colors, indices: &self.indices, material: self.material, map: &[] }
         }
     }
 

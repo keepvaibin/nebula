@@ -9,6 +9,7 @@ pub mod budget;
 pub mod beside;
 pub mod block_forms;
 pub mod debake;
+pub mod debake_map;
 pub mod distance;
 pub mod dol;
 pub mod ghost;

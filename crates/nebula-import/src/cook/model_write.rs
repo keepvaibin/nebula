@@ -1017,7 +1017,9 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     table.extend(material_sections);
     table.push(Section::records(*b"SAMP", samplers_at, samplers.len() as u32, SAMPLER_BYTES as u32));
     // RTGN, for the tracer alone and optional (a reader that does not know it skips it): each mesh's first gain and
-    // count (0: none), then a u32 a vertex (debake::encode), the light painted into its vertex colour taken out.
+    // count (0: none), then a u32 a vertex (debake::encode), the light painted into its vertex colour taken out. For a
+    // map-lit material (debake_map.rs) the gain is of the light painted into its map, and the tracer multiplies the
+    // map's albedo by it all the same.
     if let Some((records, words)) = rt_gains(ir, stem, &meshes) {
         b.align(4);
         let at = b.at();
@@ -1068,7 +1070,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
 pub const RTGN_BYTES: usize = 8;
 
 /// The de-baking gains of a model's meshes (debake.rs) as RTGN's records and words, or None when no mesh takes one.
-fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
+pub(super) fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
     // A far twin (`<stem>low`, `middle`, `break`) lifts the materials its main model also has to the main model's
     // references (cook/hit_record.rs twins, read before the cook), so that the two never differ in brightness.
     let shared = super::hit_record::twin_debake(stem).map(|main| shared_by_material(ir, &main)).unwrap_or_default();
@@ -1128,8 +1130,10 @@ fn rt_gains_with(
     Some((records, words))
 }
 
-/// debake::gains_with over a model's meshes: the gains of every vertex, and the references used.
-fn debake_gains(
+/// debake::gains_with over a model's meshes: the gains of every vertex, and the references used. A mesh is judged by
+/// its vertex colour where its material's is painted light (debake::debakes), else by its map's colour at the vertices
+/// where its material is map-lit and the map holds light (debake_map.rs): never both.
+pub(super) fn debake_gains(
     ir: &ModelIr,
     stem: &str,
     meshes: &[MeshStreams],
@@ -1137,24 +1141,38 @@ fn debake_gains(
 ) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
     let overrides = super::debake::Overrides::shipped();
     let none: [[f32; 3]; 0] = [];
-    let inputs: Vec<super::debake::Mesh> = ir
+    let strength = |material: u32| {
+        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| overrides.strength(stem, &m.name))
+    };
+    // The map's colours at the vertices of each mesh its material lights by its map (nothing where the override keeps
+    // the colours as painted: no map is read for it).
+    let maps: Vec<Vec<[f64; 3]>> = ir
         .shapes
         .iter()
         .zip(meshes)
         .map(|(shape, s)| {
-            let taken = s.attributes & MESH_COLOR0 != 0 && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes);
+            let material = ir.materials.get(shape.material as usize);
+            let by_map = material.is_some_and(super::debake_map::debakes_map) && strength(shape.material) != super::debake::Strength::Fixed(0.0);
+            if by_map { super::debake_map::map_colours(ir, shape.material as usize, s).unwrap_or_default() } else { Vec::new() }
+        })
+        .collect();
+    let inputs: Vec<super::debake::Mesh> = ir
+        .shapes
+        .iter()
+        .zip(meshes)
+        .zip(&maps)
+        .map(|((shape, s), map)| {
+            let taken = !map.is_empty() || (s.attributes & MESH_COLOR0 != 0 && ir.materials.get(shape.material as usize).is_some_and(super::debake::debakes));
             super::debake::Mesh {
                 positions: if taken { &s.positions } else { &none },
                 normals: if s.attributes & MESH_NORMAL != 0 { &s.normals } else { &none },
                 colors: &s.colors,
                 indices: &s.indices,
                 material: shape.material,
+                map,
             }
         })
         .collect();
-    let strength = |material: u32| {
-        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| overrides.strength(stem, &m.name))
-    };
     super::debake::gains_with(&inputs, &strength, shared)
 }
 
