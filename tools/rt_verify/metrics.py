@@ -116,9 +116,13 @@ def mean_luminance_error_pct(test, ref):
 def chroma_error_pct(test, ref):
     """The largest difference of a channel's share of the light (mean channel over mean luminance), in percent: a hue
     shift with the brightness kept."""
-    a = np.asarray(test, dtype=np.float64).reshape(-1, 3).mean(axis=0) / max(float(luminance(test).mean()), 1e-6)
-    b = np.asarray(ref, dtype=np.float64).reshape(-1, 3).mean(axis=0) / max(float(luminance(ref).mean()), 1e-6)
-    return float(np.abs(a - b).max()) * 100.0
+    return float(np.abs(channel_shares(test) - channel_shares(ref)).max()) * 100.0
+
+
+def channel_shares(linear):
+    """Each channel's mean over the picture's mean luminance: the hue with the brightness divided out (the figure
+    chroma_error_pct compares)."""
+    return np.asarray(linear, dtype=np.float64).reshape(-1, 3).mean(axis=0) / max(float(luminance(linear).mean()), 1e-6)
 
 
 def energy_ratio(test, ref):
@@ -189,3 +193,84 @@ def snell_window_degrees(linear, fov_degrees):
     r = r0 + (profile[r0] - half) / (profile[r0] - profile[r1]) if r0 >= 0 and profile[r0] != profile[r1] else float(r1)
     focal = (w / 2.0) / math.tan(math.radians(fov_degrees) / 2.0)
     return math.degrees(math.atan((r + 0.5) / focal))
+
+
+# --- Temporal stability (RT-ZERO-CIRCLE-SPEC 5.2 item 2) -------------------------------------------------------------
+
+# flickppm.py scales every snapshot to this width before measuring.
+FLICKER_WIDTH = 960
+# The most flicker, in 8-bit luminance levels, a still camera may show: the DLSS Ray Reconstruction transformer, and NRD.
+FLICKER_LIMITS = {"rr": 0.35, "nrd": 0.65}
+# After a camera cut the picture's state is "settled" at the mean of the last SETTLE_FRAMES frames of the sequence.
+SETTLE_FRAMES = 8
+# A frame swings when its mean luminance is more than 1 % of the settled one off, or its chroma (channel_shares) more than
+# 0.5 percentage points. The mean of a frame of a million pixels with a per-pixel noise as large as the pixel itself moves by
+# 0.1 %, so 1 % is ten times the measurement noise; and a step of 1 % is where the eye sees an exposure jump in a still
+# scene (Weber's fraction is 1 to 2 %). A channel's share of the light moves by about its own gain error (a 1 % gain error
+# on one channel moves its share by about one point), so 0.5 points is a gain error of half a percent: well over the share's
+# noise (0.1 points) and an eighth of the 4 % the reference gate allows a whole picture.
+SWING_LUMINANCE_PCT = 1.0
+SWING_CHROMA_POINTS = 0.5
+
+
+def display8(linear):
+    """Linear light as 8-bit sRGB, clipped to 0..1 and rounded (a pixel that is not a number becomes 0)."""
+    return np.rint(linear_to_srgb(np.nan_to_num(linear, nan=0.0)) * 255.0).astype(np.uint8)
+
+
+def read_display8(path):
+    """A picture as the 8-bit sRGB form a present snapshot (flickppm.py's input) has, height x width x 3 uint8. A PNG or
+    PPM is read as it is; a PFM is sRGB-encoded, clipped to 0..1 and rounded."""
+    path = pathlib.Path(path)
+    if path.suffix.lower() == ".pfm":
+        return display8(read_pfm(path))
+    from PIL import Image
+    with Image.open(path) as im:
+        return np.asarray(im.convert("RGB"), dtype=np.uint8)
+
+
+def flicker_levels(frames8, width=FLICKER_WIDTH):
+    """The mean temporal flicker of consecutive 8-bit frames, in luminance levels out of 255, the way tools/rt-eval/
+    flickppm.py measures it: every frame scaled to `width` (bilinear), luminance 0.2126 R + 0.7152 G + 0.0722 B of the
+    8-bit values (float32), per pixel |f(t) - (f(t-1) + f(t+1)) / 2| (the part of a change that reverses within one frame;
+    steady motion cancels), the mean over the frames, then over the picture. At least 3 frames."""
+    from PIL import Image
+    if len(frames8) < 3:
+        raise ValueError("flicker needs 3 frames at least, got %d" % len(frames8))
+    lums = []
+    for fr in frames8:
+        im = Image.fromarray(np.ascontiguousarray(fr, dtype=np.uint8))
+        h = int(im.height * width / im.width)
+        a = np.asarray(im.resize((width, h), Image.BILINEAR), dtype=np.float32)
+        lums.append(0.2126 * a[..., 0] + 0.7152 * a[..., 1] + 0.0722 * a[..., 2])
+    f = np.stack(lums)
+    flick = np.abs(f[1:-1] - 0.5 * (f[:-2] + f[2:]))
+    return float(flick.mean(axis=0).mean())
+
+
+def frame_stats(linear):
+    """What the cut gate keeps of a frame: (mean luminance, channel shares)."""
+    return float(luminance(linear).mean()), channel_shares(linear)
+
+
+def swing(stats, cut, settle=SETTLE_FRAMES, luminance_pct=SWING_LUMINANCE_PCT, chroma_points=SWING_CHROMA_POINTS):
+    """The frames from `cut` on (the first frame of the new shot, counted from 0) whose exposure or colour is not the
+    settled one. `stats` is frame_stats of every frame in order. The settled value is the mean of the last `settle` frames.
+    Returns {"frames": [indices that swing], "settled_luminance", "luminance_pct_max", "chroma_points_max"}; the maxima are
+    over the frames from the cut on."""
+    if not 1 <= cut < len(stats) or len(stats) - cut < settle:
+        raise ValueError("a cut at %d of %d frames leaves fewer than %d frames to settle" % (cut, len(stats), settle))
+    lum = np.array([s[0] for s in stats])
+    shares = np.array([s[1] for s in stats])
+    settled_lum = float(lum[-settle:].mean())
+    settled_shares = shares[-settle:].mean(axis=0)
+    lum_dev = np.abs(lum - settled_lum) / max(settled_lum, 1e-6) * 100.0
+    chroma_dev = np.abs(shares - settled_shares).max(axis=1) * 100.0
+    after = np.arange(len(stats)) >= cut
+    bad = after & ((lum_dev > luminance_pct) | (chroma_dev > chroma_points))
+    return {
+        "frames": [int(i) for i in np.nonzero(bad)[0]],
+        "settled_luminance": settled_lum,
+        "luminance_pct_max": float(lum_dev[after].max()),
+        "chroma_points_max": float(chroma_dev[after].max()),
+    }
