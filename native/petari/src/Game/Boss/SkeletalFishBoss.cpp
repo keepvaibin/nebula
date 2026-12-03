@@ -16,6 +16,8 @@
 #include "Game/LiveActor/SensorHitChecker.hpp"
 #include "Game/Map/CollisionParts.hpp"
 #include "Game/NameObj/NameObjExecuteHolder.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
+#include "Game/LiveActor/PictureChoice.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/System/ResourceHolder.hpp"
@@ -97,6 +99,8 @@ namespace {
 SkeletalFishBoss::SkeletalFishBoss(const char* pName) : LiveActor(pName) {
     lumacore::setClass(this, lumacore::kClassId< SkeletalFishBoss >);
     mJointIndicies = nullptr;
+    mCameraDirBefore.zero();
+    mHasCameraDirBefore = false;
     mPartsArray = nullptr;
     mBossHead = nullptr;
     mScarFlash = nullptr;
@@ -254,6 +258,13 @@ void SkeletalFishBoss::calcAnim() {
     Vec3f cameraDir;
     MR::getCameraInvViewMtx().getZDir(cameraDir);
     cameraDir.negate();
+    // G5.3 (P-248): with G5's switch on a flat shadow is hidden only when the camera of this step and the last both look
+    // past the limit, so every picture between them would hide it (PictureChoice::isHiddenOverPair).
+    const bool runAll = MR::getClippingJudge()->isRunAll();
+    if (!mHasCameraDirBefore) {
+        mCameraDirBefore = cameraDir;
+        mHasCameraDirBefore = true;
+    }
 
     if (!MR::isNoCalcAnim(this)) {
         for (u32 i = 0; i < ARRAY_SIZE(::sShadowInfo); i++) {
@@ -264,7 +275,10 @@ void SkeletalFishBoss::calcAnim() {
             Vec3f gravity;
             MR::calcGravityVector(this, position, &gravity, nullptr, 0);
 
-            if (cameraDir.dot(gravity) < Angle::cosRadian(1.8325958f)) {
+            const f32 cosLimit = Angle::cosRadian(1.8325958f);
+            const bool hidden = runAll ? PictureChoice::isHiddenOverPair(&cameraDir.x, &mCameraDirBefore.x, &gravity.x, cosLimit)
+                                       : cameraDir.dot(gravity) < cosLimit;
+            if (hidden) {
                 MR::invalidateShadow(this, pShadow->mName);
             } else {
                 MR::validateShadow(this, pShadow->mName);
@@ -274,6 +288,7 @@ void SkeletalFishBoss::calcAnim() {
             MR::setShadowDropDirection(this, pShadow->mName, gravity);
         }
     }
+    mCameraDirBefore = cameraDir;
 
     mBossHead->updateCollisionMtx();
 }

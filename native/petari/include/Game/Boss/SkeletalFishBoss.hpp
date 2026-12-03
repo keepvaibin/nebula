@@ -132,6 +132,9 @@ public:
     SkeletalFishGuardHolder* mGuardHolder;
     s32 mBgmType;
     s32 mBgmHoldStep;
+    // The camera's direction at the last calcAnim (G5.3): a flat shadow is hidden over the pair of steps.
+    Vec3f mCameraDirBefore;
+    bool mHasCameraDirBefore;
 };
 
 class SkeletalFishBossScarFlash : public PartsModel {

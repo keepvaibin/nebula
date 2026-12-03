@@ -1,7 +1,9 @@
 #include "Game/Boss/TripodBossFixPartsBase.hpp"
 #include "Game/Boss/TripodBossAccesser.hpp"
 #include "Game/Boss/TripodBossBreakMovement.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
+#include "Game/LiveActor/PictureChoice.hpp"
 #include "Game/Util/ActorSensorUtil.hpp"
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -99,7 +101,10 @@ void TripodBossFixPartsBase::updateTripodMatrix() {
     Vec3f mul;
     mMtx.mult(mClipCenter, mul);
 
-    if (MR::isJudgedToClipFrustum(mul, mClippingRadius)) {
+    // G5.3 (P-248): with G5's switch on the part is drawn and each picture culls it by its own bound (R5.7); no step
+    // hides it, or skips its animation, by the window's view.
+    const bool runAll = MR::getClippingJudge()->isRunAll();
+    if (PictureChoice::isPartHiddenByStep(runAll, MR::isJudgedToClipFrustum(mul, mClippingRadius))) {
         MR::hideModelAndOnCalcAnim(this);
     } else {
         MR::showModel(this);

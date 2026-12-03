@@ -6,7 +6,9 @@
 #include "Game/Ride/BigBubble.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/AreaObj/BigBubbleGoalArea.hpp"
+#include "Game/LiveActor/ClippingJudge.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
+#include "Game/LiveActor/PictureChoice.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/BigBubbleMoveLimitter.hpp"
 #include "Game/MapObj/BigFanHolder.hpp"
@@ -68,12 +70,6 @@ namespace {
     const f32 sMergeDirCorrection = 0.95f;
     const s32 sTurchDeformTime = 25;
     static const f32 sTurchDeformAccel = sMergeDeformAccel / 100.0f;
-    const f32 sRadiusSubLevel2 = 3.0f;
-    const f32 sRadiusSubLevel3 = 7.0f;
-    const f32 sRadiusSubLevel4 = 15.0f;
-    const f32 sRadiusSubLevel5 = 30.0f;
-    const f32 sRadiusSubLevel6 = 50.0f;
-    const f32 sRadiusSubLevel1 = 0.0f;
 };  // namespace
 
 enum Side { Side_Top = 0, Side_Right = 1, Side_Back = 2, Side_Left = 3, Side_Front = 4, Side_Bottom = 5 };
@@ -187,24 +183,10 @@ void BigBubble::control() {
 
 void BigBubble::calcAnim() {
     if (isDraw()) {
-        f32 radius = MR::calcPointRadius2D(mPosition, getSize());
-
-        s32 divideLevel = 0;
-        if (radius >= ::sRadiusSubLevel6) {
-            divideLevel = 6;
-        } else if (radius >= ::sRadiusSubLevel5) {
-            divideLevel = 5;
-        } else if (radius >= ::sRadiusSubLevel4) {
-            divideLevel = 4;
-        } else if (radius >= ::sRadiusSubLevel3) {
-            divideLevel = 3;
-        } else if (radius >= ::sRadiusSubLevel2) {
-            divideLevel = 2;
-        } else if (radius >= ::sRadiusSubLevel1) {
-            divideLevel = 1;
-        }
-
-        mSurface->setDivideLevel(divideLevel);
+        // G5.3 (P-248): with G5's switch on the finest level for every picture; the size on the screen is the window's.
+        const bool runAll = MR::getClippingJudge()->isRunAll();
+        const f32 radius = runAll ? 0.0f : MR::calcPointRadius2D(mPosition, getSize());
+        mSurface->setDivideLevel(PictureChoice::bubbleDivideLevel(runAll, radius));
         mSurface->calcAnim();
     }
 
