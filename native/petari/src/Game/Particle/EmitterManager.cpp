@@ -7,6 +7,7 @@
 #include "Game/Particle/ParticleResources.hpp"
 #include "Game/Particle/ParticleDraw.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/System/NebulaHost.hpp"
 
 void EmitterManager::addEmitters(u32 num) {
@@ -136,6 +137,7 @@ EmitterCore* EmitterManager::createSimpleEmitterID(Vec3f const& pos, u32 resID, 
         emtr->mpPtclCallBack = ptclCB;
         emtr->mGroupID = group_id;
         emtr->mResMgrID = res_mgr_id;
+        emtr->mEffectName = MotionSignal::emitterName(emtr);
         emtr->mGlobalTrs.set(pos);
         return emtr;
     }

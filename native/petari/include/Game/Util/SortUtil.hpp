@@ -44,8 +44,10 @@ namespace MR {
         }
     }
 
+    // One sort's pivot shuffle runs through its parts (rShuffle): every sort starts at the same shuffle, so a sort's
+    // order among equal elements depends only on its input, not on the sorts before it or on another thread's (G3.7).
     template < typename TIt, typename TCompare >
-    void sort(TIt first, TIt last, TCompare compare) {
+    void sortRange(TIt first, TIt last, TCompare compare, int& rShuffle) {
         static const int SHUFFLE_MIN = -4;
         static const int SHUFFLE_MAX = 5;
         static const int SELECTION_SORT_MIN = 20;
@@ -64,17 +66,16 @@ namespace MR {
                 return;
             }
 
-            static int shuffle = -4;
-            TIt m = first + (len / PIVOT_PARTS + shuffle % SHUFFLE_MAX);
+            TIt m = first + (len / PIVOT_PARTS + rShuffle % SHUFFLE_MAX);
 
-            if (++shuffle >= SHUFFLE_MAX) {
-                shuffle = SHUFFLE_MIN;
+            if (++rShuffle >= SHUFFLE_MAX) {
+                rShuffle = SHUFFLE_MIN;
             }
 
-            TIt i1 = first + (len * (PIVOT_PARTS - 1) / PIVOT_PARTS + shuffle % SHUFFLE_MAX);
+            TIt i1 = first + (len * (PIVOT_PARTS - 1) / PIVOT_PARTS + rShuffle % SHUFFLE_MAX);
 
-            if (++shuffle >= SHUFFLE_MAX) {
-                shuffle = SHUFFLE_MIN;
+            if (++rShuffle >= SHUFFLE_MAX) {
+                rShuffle = SHUFFLE_MIN;
             }
 
             TIt j = last - 1;
@@ -150,13 +151,18 @@ namespace MR {
 
                 first = m;
             } else if (m - first < last - m) {
-                sort< TIt, TCompare& >(first, m, compare);
+                sortRange< TIt, TCompare& >(first, m, compare, rShuffle);
                 first = m;
             } else {
-                sort< TIt, TCompare& >(m, last, compare);
+                sortRange< TIt, TCompare& >(m, last, compare, rShuffle);
                 last = m;
             }
         }
     }
 
+    template < typename TIt, typename TCompare >
+    void sort(TIt first, TIt last, TCompare compare) {
+        int shuffle = -4;
+        sortRange< TIt, TCompare& >(first, last, compare, shuffle);
+    }
 }  // namespace MR

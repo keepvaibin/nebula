@@ -1,0 +1,28 @@
+{
+  "harness": 1,
+  "name": "pace-restart-120",
+  "about": "P-313: the scene starting again after Mario falls, in real time at 120 pictures a second, VSync on: two falls in the Honeyhive (MR::forceKillPlayerByAbyss), the timeline read around each restart.",
+  "time": "real",
+  "visible": true,
+  "settings": [
+    "GALAXY_MAX_FPS=120",
+    "GALAXY_VSYNC_INTERVAL=1"
+  ],
+  "stage": {
+    "name": "HoneyBeeKingdomGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {"at": 59, "call": "GameDataFunction::addPlayerLeft", "signature": "void(int)", "args": [5]},
+    {"at": 60, "stick": [0.9, 0], "frames": 150},
+    {"at": 360, "call": "MR::forceKillPlayerByAbyss", "signature": "void()", "args": []},
+    {"at": 1500, "stick": [0, 0.9], "frames": 150},
+    {"at": 1800, "call": "MR::forceKillPlayerByAbyss", "signature": "void()", "args": []},
+    {"at": 2940, "stick": [-0.9, 0], "frames": 150},
+    {"at": 3300, "end": true}
+  ],
+  "expect": [
+    {"log": "\\[pace\\] seconds="}
+  ]
+}

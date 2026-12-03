@@ -5,6 +5,7 @@
 #include <nebula_game_api.h>
 #include <nebula_math.h>
 #include <nebula_model.h>
+#include <new>
 #include "Game/Render/RenderPath.hpp"
 
 class ModelData;
@@ -66,6 +67,29 @@ namespace Frame {
     void setPaths(RenderPath::Groups newGroups);
     void begin();
     void end();
+
+    // A drawer's own state while it writes lists (G3.6, FRAME-MODEL 2.17): each writer of lists (Recorder) has its own,
+    // made at its first use there (T's default construction) and kept with that writer from one list to the next, as a
+    // drawer's file-scope state was. T is the drawer's own type, in its own file, one kind each; it is never destroyed,
+    // and holds nothing that needs it.
+    enum LocalKind {
+        Local_TextWriter,      // CharWriter.cpp
+        Local_PaneDraw,        // UiCommon.cpp
+        Local_Fur,             // FurDrawer.cpp
+        Local_ShadowSurface,   // ShadowSurfaceDrawer.cpp
+        Local_ImageEffect,     // ImageEffectLocalUtil.cpp
+        Local_ParticleDraw,    // ParticleDraw.cpp
+        Local_ParticleMaterial,  // ParticleResource.cpp
+        Local_Kinds
+    };
+    // The writer's state of `kind`; `pMade` says whether it was made now (its memory then unwritten).
+    void* localState(LocalKind kind, u32 bytes, u32 align, bool* pMade);
+    template < class T >
+    inline T& local(LocalKind kind) {
+        bool made = false;
+        void* const pState = localState(kind, static_cast< u32 >(sizeof(T)), alignof(T), &made);
+        return made ? *new (pState) T() : *static_cast< T* >(pState);
+    }
 
     // Memory for this frame's list, kept until the renderer lets the list go.
     void* arena(u32 bytes, u32 align);

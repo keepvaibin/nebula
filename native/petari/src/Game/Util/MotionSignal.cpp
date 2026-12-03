@@ -38,7 +38,8 @@ namespace {
     u32* sEffectNames;
     u32 sEffectRoom;
 
-    // "Effect/<ParticleNames.bcsv name>" of an emitter in the game's particle archive; 0 for another archive's.
+    // "Effect/<ParticleNames.bcsv name>" of an emitter in the game's particle archive; 0 for another archive's. On the
+    // game thread only (the names' table grows here).
     u32 effectName(const ParticleResource* pResource, const EmitterCore* pEmitter) {
         const u32 index = pResource->getUsrIdx();
         if (index >= sEffectRoom) {
@@ -69,14 +70,13 @@ namespace {
 };  // namespace
 
 namespace MotionSignal {
-    u32 drawEmitter(const ParticleResource* pResource, EmitterCore* pEmitter, bool child) {
-        if (pEmitter->mDrawSlot == 0) {
-            // Two numbers: the emitter's particles and its children's.
-            pEmitter->mDrawSlot = Frame::newSlot();
-            Frame::newSlot();
-        }
+    u32 drawEmitter(const EmitterCore* pEmitter, bool child) {
         Frame::setObject(child ? pEmitter->mDrawSlot + 1 : pEmitter->mDrawSlot, pEmitter->mMotionEpoch);
-        return effectName(pResource, pEmitter);
+        return pEmitter->mEffectName;
+    }
+
+    u32 emitterName(const EmitterCore* pEmitter) {
+        return effectName(pEmitter->mpRes, pEmitter);
     }
 
     void sceneCamera(f32 (*pOut)[4]) {

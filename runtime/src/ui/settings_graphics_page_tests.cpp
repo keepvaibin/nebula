@@ -104,9 +104,12 @@ int main() {
                   "FRAMES ARE LATE. LOWER THE TARGET FRAME RATE OR TURN ON DYNAMIC RESOLUTION",
               "a missed target with dynamic resolution off names it");
         check(config.max_fps == 0, "a missed target changes no setting");
+        // Each setting shows only where it acts (G2.9, P-042): dynamic resolution only where the renderer offers it.
+        check(has(rows, "DYNAMIC RESOLUTION"), "dynamic resolution shown where the renderer offers it");
         host.missed = false;
         host.dynamic_offered = false;
         rows = galaxy::ui::graphics_page(config, host);
+        check(!has(rows, "DYNAMIC RESOLUTION"), "no dynamic resolution row where the renderer does not offer it");
 
         // An upscaler on: its mode sets the resolution, the exact height is not offered beside it.
         rows = galaxy::ui::graphics_page(config, host);

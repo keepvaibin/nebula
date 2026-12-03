@@ -15,6 +15,10 @@ struct NativeInputScriptOverlay {
     float pointer_x = 0.0f;
     float pointer_y = 0.0f;
     bool shake = false;
+    // A mod's look's turn this game frame, degrees (x right, y up).
+    bool has_look = false;
+    float look_x = 0.0f;
+    float look_y = 0.0f;
 };
 
 // An XInput trigger is down from this far (of 255).

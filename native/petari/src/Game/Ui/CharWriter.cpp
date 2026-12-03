@@ -8,32 +8,41 @@
 #include "Game/Util/Array.hpp"
 
 namespace {
-    // The writer's native material (runtime/src/render/materials/font_text.hlsl) as Setup set it, with the glyph sheet
-    // LoadTexture binds. Blended by alpha, no depth, no culling.
-    SiteMaterial sMaterial;
+    // The text writer's state while a writer of lists draws text (G3.6: each its own, Frame::local).
+    struct WriterState {
+        // The writer's native material (runtime/src/render/materials/font_text.hlsl) as Setup set it, with the glyph sheet
+        // LoadTexture binds. Blended by alpha, no depth, no culling.
+        SiteMaterial mMaterial;
+        // The run of glyphs not yet sent: one sheet, one material, one matrix, one instance per glyph
+        // (runtime/src/render/materials/glyph_instances.hlsl). A glyph's quad blends over the ones before it in the run as it
+        // would over a draw before it, so a run draws what a draw a glyph drew.
+        MR::GrowBuffer< NebulaGlyphInstance > mRun;
+        u32 mRunGlyphs;
+        f32 mRunMtx[3][4];
+    };
 
-    // The run of glyphs not yet sent: one sheet, one material, one matrix, one instance per glyph
-    // (runtime/src/render/materials/glyph_instances.hlsl). A glyph's quad blends over the ones before it in the run as it
-    // would over a draw before it, so a run draws what a draw a glyph drew.
-    MR::GrowBuffer< NebulaGlyphInstance > sRun;
-    u32 sRunGlyphs;
-    f32 sRunMtx[3][4];
+    WriterState& drawerState() {
+        return Frame::local< WriterState >(Frame::Local_TextWriter);
+    }
+
 
     void SendRun() {
-        if (sRunGlyphs == 0) {
+        WriterState& rLocal = drawerState();
+        if (rLocal.mRunGlyphs == 0) {
             return;
         }
         u32 first;
-        void* pRows = FrameRing::instanceRows(sRunGlyphs * (sizeof(NebulaGlyphInstance) / 16), &first);
-        memcpy(pRows, sRun.mItems, sRunGlyphs * sizeof(NebulaGlyphInstance));
-        TypedDraw site = TypedDraw::eyeSpace(sMaterial, sRunMtx);
-        site.drawGlyphs(first, sRunGlyphs);
-        sRunGlyphs = 0;
+        void* pRows = FrameRing::instanceRows(rLocal.mRunGlyphs * (sizeof(NebulaGlyphInstance) / 16), &first);
+        memcpy(pRows, rLocal.mRun.mItems, rLocal.mRunGlyphs * sizeof(NebulaGlyphInstance));
+        TypedDraw site = TypedDraw::eyeSpace(rLocal.mMaterial, rLocal.mRunMtx);
+        site.drawGlyphs(first, rLocal.mRunGlyphs);
+        rLocal.mRunGlyphs = 0;
     }
 
     // The next glyph's instance; the run is sent first when the matrix moved. The glyph's plane z is the
     // matrix's: its translation moved along the third column (z 0 leaves it as it is).
     NebulaGlyphInstance* RunGlyph(const f32 (*pMtx)[4], f32 z) {
+        WriterState& rLocal = drawerState();
         f32 mtx[3][4];
         for (u32 r = 0; r < 3; r++) {
             mtx[r][0] = pMtx[r][0];
@@ -41,20 +50,20 @@ namespace {
             mtx[r][2] = pMtx[r][2];
             mtx[r][3] = pMtx[r][3] + pMtx[r][2] * z;
         }
-        if (sRunGlyphs != 0) {
+        if (rLocal.mRunGlyphs != 0) {
             bool same = true;
             for (u32 i = 0; same && i < 12; i++) {
-                same = __builtin_bit_cast(u32, (&mtx[0][0])[i]) == __builtin_bit_cast(u32, (&sRunMtx[0][0])[i]);
+                same = __builtin_bit_cast(u32, (&mtx[0][0])[i]) == __builtin_bit_cast(u32, (&rLocal.mRunMtx[0][0])[i]);
             }
             if (!same) {
                 SendRun();
             }
         }
-        if (sRunGlyphs == 0) {
-            memcpy(sRunMtx, mtx, sizeof(sRunMtx));
+        if (rLocal.mRunGlyphs == 0) {
+            memcpy(rLocal.mRunMtx, mtx, sizeof(rLocal.mRunMtx));
         }
-        NebulaGlyphInstance* const pRun = sRun.room(sRunGlyphs + 1);
-        return &pRun[sRunGlyphs++];
+        NebulaGlyphInstance* const pRun = rLocal.mRun.room(rLocal.mRunGlyphs + 1);
+        return &pRun[rLocal.mRunGlyphs++];
     }
 
     u32 ColorWord(Color8 color) {
@@ -63,20 +72,22 @@ namespace {
 
     // `range`: the font's distance range in sheet texels, 0 for sheets that are images.
     void SetupMaterial(Color8 min, Color8 max, bool intensity, u8 range) {
+        WriterState& rLocal = drawerState();
         SendRun();
-        sMaterial.init(NEBULA_SHADER_FONT_TEXT, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false,
+        rLocal.mMaterial.init(NEBULA_SHADER_FONT_TEXT, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false,
                            NEBULA_CULL_NONE);
-        sMaterial.mState.depth_test = 0;
-        sMaterial.mState.depth_func = NEBULA_COMPARE_NEVER;
-        sMaterial.setColor(0, min.r, min.g, min.b, min.a);
-        sMaterial.setColor(4, max.r, max.g, max.b, max.a);
-        sMaterial.constants[8] = intensity ? 1.0f : 0.0f;
-        sMaterial.constants[9] = static_cast< f32 >(range);
+        rLocal.mMaterial.mState.depth_test = 0;
+        rLocal.mMaterial.mState.depth_func = NEBULA_COMPARE_NEVER;
+        rLocal.mMaterial.setColor(0, min.r, min.g, min.b, min.a);
+        rLocal.mMaterial.setColor(4, max.r, max.g, max.b, max.a);
+        rLocal.mMaterial.constants[8] = intensity ? 1.0f : 0.0f;
+        rLocal.mMaterial.constants[9] = static_cast< f32 >(range);
     }
 
     // The material as Setup chooses it for a font whose sheets are the glyph's (a mod font's fallback glyph comes from
     // another font): when it differs from the run's, the run so far is sent first. The game's fonts never differ.
     void UseSheet(const Ui::Glyph& glyph, bool mapped) {
+        WriterState& rLocal = drawerState();
         bool intensity = false;
         u8 range = glyph.fieldRange;
         if (!mapped) {
@@ -85,10 +96,10 @@ namespace {
         }
         const f32 wantIntensity = intensity ? 1.0f : 0.0f;
         const f32 wantRange = static_cast< f32 >(range);
-        if (sMaterial.constants[8] != wantIntensity || sMaterial.constants[9] != wantRange) {
+        if (rLocal.mMaterial.constants[8] != wantIntensity || rLocal.mMaterial.constants[9] != wantRange) {
             SendRun();
-            sMaterial.constants[8] = wantIntensity;
-            sMaterial.constants[9] = wantRange;
+            rLocal.mMaterial.constants[8] = wantIntensity;
+            rLocal.mMaterial.constants[9] = wantRange;
         }
     }
 };  // namespace
@@ -107,6 +118,7 @@ namespace Ui {
     }
 
     void CharWriter::LoadTexture(const Glyph& glyph, u8 slot) {
+        WriterState& rLocal = drawerState();
         LoadingTexture loadInfo;
 
         loadInfo.slot = slot;
@@ -123,7 +135,7 @@ namespace Ui {
                 rSheet.id = RenderTexture::idOf(rSheet.site.mImage);
                 rSheet.generation = generation;
             }
-            sMaterial.setTextureId(slot, rSheet.id, rSheet.site);
+            rLocal.mMaterial.setTextureId(slot, rSheet.id, rSheet.site);
 
             mLoadingTexture = loadInfo;
         }

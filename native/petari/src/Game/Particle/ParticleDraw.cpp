@@ -15,34 +15,41 @@
 // rows, built by the vertex stage from the camera of the picture drawn. Everything a particle changes rides on it; a new
 // image, size or material ends the run.
 namespace {
-    // What the corners that follow are drawn as (points, lines or a stripe's strip).
-    u8 sBatchPrimitive = NEBULA_PRIMITIVE_POINTS;
-    // The shapes' run: the first of the frame's instance rows, how many shapes, and the vertices each draws (6 a quad,
-    // 12 two); a stripe's run is one shape more than it draws (the last joins none).
-    u32 sRunFirst = 0;
-    u32 sRunCount = 0;
-    u32 sRunVertices = 6;
-    bool sRunStripe = false;
-    u32 sSource = 0;
+    // The shapes' coordinates: the corner's own, two rows of the shape's animation, or the emitter's projection.
+    enum { TexMtx_None, TexMtx_Rows, TexMtx_Projection };
+
+    // The particles' run of a writer of lists (G3.6: each its own, Frame::local).
+    struct DrawState {
+        // What the corners that follow are drawn as (points, lines or a stripe's strip).
+        u8 mBatchPrimitive = NEBULA_PRIMITIVE_POINTS;
+        // The shapes' run: the first of the frame's instance rows, how many shapes, and the vertices each draws (6 a quad,
+        // 12 two); a stripe's run is one shape more than it draws (the last joins none).
+        u32 mRunFirst = 0;
+        u32 mRunCount = 0;
+        u32 mRunVertices = 6;
+        bool mRunStripe = false;
+        u32 mSource = 0;
+        Mtx mCamera;
+        // The particle being drawn; whether this is its first draw of the game frame.
+        ParticleCore* mParticle = nullptr;
+        bool mFresh = false;
+        u32 mTexMtxMode = TexMtx_None;
+        // The image in place 0 (a particle's animation changes it; repeats do not end the run).
+        s32 mBatchImage = -1;
+        // The animation frame of the coordinates that follow; a point's or line's size in lines of the 456-line picture.
+        f32 mCoordFrame = 0.0f;
+        f32 mShapeSize = 0.0f;
+        // A line's or stripe's first corner, waiting for its second.
+        f32 mPendingNow[3];
+        f32 mPendingBefore[3];
+    };
+
+    DrawState& drawerState() {
+        return Frame::local< DrawState >(Frame::Local_ParticleDraw);
+    }
 
     // A move beyond this in one game frame is a jump, not motion: nothing draws the way between.
     const f32 cJumpSquared = 2000.0f * 2000.0f;
-
-    Mtx sCamera;
-    // The particle being drawn; whether this is its first draw of the game frame.
-    ParticleCore* sParticle = nullptr;
-    bool sFresh = false;
-    // The shapes' coordinates: the corner's own, two rows of the shape's animation, or the emitter's projection.
-    enum { TexMtx_None, TexMtx_Rows, TexMtx_Projection };
-    u32 sTexMtxMode = TexMtx_None;
-    // The image in place 0 (a particle's animation changes it; repeats do not end the run).
-    s32 sBatchImage = -1;
-    // The animation frame of the coordinates that follow; a point's or line's size in lines of the 456-line picture.
-    f32 sCoordFrame = 0.0f;
-    f32 sShapeSize = 0.0f;
-    // A line's or stripe's first corner, waiting for its second.
-    f32 sPendingNow[3];
-    f32 sPendingBefore[3];
 
     bool jumped(const f32* pFrom, f32 x, f32 y, f32 z) {
         const f32 dx = x - pFrom[0];
@@ -55,7 +62,8 @@ namespace {
     // wrote becomes its place a frame ago. A particle that was reached and skipped (invisible, no direction) wrote
     // nothing, so a frame it sat out starts it over at its new place instead of at an older one.
     void startFrame(ParticleCore* pParticle) {
-        sFresh = false;
+        DrawState& rLocal = drawerState();
+        rLocal.mFresh = false;
         const u32 frame = NebulaFrameClock::count();
         pParticle->mDrawnContinues = pParticle->mDrawnFrame + 1 == frame;
         pParticle->mDrawnFrame = frame;
@@ -67,15 +75,16 @@ namespace {
     // Place `index` (0-3) of the particle: kept with where it was a game frame ago, which starts over at a jump or
     // after a frame it was not drawn in.
     void keep(u32 index, f32 x, f32 y, f32 z, f32*& rpNow, f32*& rpBefore) {
-        if (sFresh) {
-            startFrame(sParticle);
+        DrawState& rLocal = drawerState();
+        if (rLocal.mFresh) {
+            startFrame(rLocal.mParticle);
         }
-        rpNow = sParticle->mDrawnNow + index * 3;
-        rpBefore = sParticle->mDrawnBefore + index * 3;
+        rpNow = rLocal.mParticle->mDrawnNow + index * 3;
+        rpBefore = rLocal.mParticle->mDrawnBefore + index * 3;
         rpNow[0] = x;
         rpNow[1] = y;
         rpNow[2] = z;
-        if (!sParticle->mDrawnContinues || jumped(rpBefore, x, y, z)) {
+        if (!rLocal.mParticle->mDrawnContinues || jumped(rpBefore, x, y, z)) {
             rpBefore[0] = x;
             rpBefore[1] = y;
             rpBefore[2] = z;
@@ -83,8 +92,9 @@ namespace {
     }
 
     u32 coordBits() {
-        return sTexMtxMode == TexMtx_Rows ? NEBULA_PARTICLE_COORD_ROWS
-               : sTexMtxMode == TexMtx_Projection ? NEBULA_PARTICLE_COORD_PROJECTION
+        DrawState& rLocal = drawerState();
+        return rLocal.mTexMtxMode == TexMtx_Rows ? NEBULA_PARTICLE_COORD_ROWS
+               : rLocal.mTexMtxMode == TexMtx_Projection ? NEBULA_PARTICLE_COORD_PROJECTION
                                                   : 0u;
     }
 
@@ -97,25 +107,26 @@ namespace {
     // The run's next shape, its colours and frame filled: a run is consecutive rows of one vertex count; a stripe's
     // stands alone.
     NebulaParticleShape& shapeOut(u32 kind, u32 vertices, bool stripe, const f32* pNow, const f32* pBefore) {
+        DrawState& rLocal = drawerState();
         const u32 rows = sizeof(NebulaParticleShape) / 16;
-        if (sRunCount != 0 &&
-            (sRunVertices != vertices || sRunStripe != stripe || FrameRing::instanceRowCount() != sRunFirst + sRunCount * rows)) {
+        if (rLocal.mRunCount != 0 &&
+            (rLocal.mRunVertices != vertices || rLocal.mRunStripe != stripe || FrameRing::instanceRowCount() != rLocal.mRunFirst + rLocal.mRunCount * rows)) {
             ParticleDraw::flush();
         }
-        if (sRunCount == 0) {
-            sRunFirst = FrameRing::instanceRowCount();
-            sRunVertices = vertices;
-            sRunStripe = stripe;
+        if (rLocal.mRunCount == 0) {
+            rLocal.mRunFirst = FrameRing::instanceRowCount();
+            rLocal.mRunVertices = vertices;
+            rLocal.mRunStripe = stripe;
         }
         u32 first;
         NebulaParticleShape& rOut = *static_cast< NebulaParticleShape* >(FrameRing::instanceRows(rows, &first));
-        sRunCount++;
+        rLocal.mRunCount++;
         put3(rOut.now, pNow);
         rOut.kind = kind | coordBits();
         put3(rOut.before, pBefore);
         rOut.prm = ParticleMaterial::prmWord();
         rOut.env = ParticleMaterial::envWord();
-        rOut.frame = sCoordFrame;
+        rOut.frame = rLocal.mCoordFrame;
         rOut.reserved = 0;
         return rOut;
     }
@@ -124,45 +135,49 @@ namespace {
     const f32 cZero[3] = {0.0f, 0.0f, 0.0f};
 
     void cornerShape(u32 index, const f32* pNow, const f32* pBefore, f32 t) {
-        if (sBatchPrimitive == NEBULA_PRIMITIVE_POINTS) {
+        DrawState& rLocal = drawerState();
+        if (rLocal.mBatchPrimitive == NEBULA_PRIMITIVE_POINTS) {
             NebulaParticleShape& rOut = shapeOut(NEBULA_PARTICLE_POINT, 6, false, pNow, pBefore);
             put3(rOut.a, cZero);
             put3(rOut.b, cZero);
-            const f32 c[3] = {sShapeSize, 0.0f, 0.0f};
+            const f32 c[3] = {rLocal.mShapeSize, 0.0f, 0.0f};
             put3(rOut.c, c);
             return;
         }
         if ((index & 1) == 0) {
-            put3(sPendingNow, pNow);
-            put3(sPendingBefore, pBefore);
+            put3(rLocal.mPendingNow, pNow);
+            put3(rLocal.mPendingBefore, pBefore);
             return;
         }
-        const bool stripe = sBatchPrimitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP;
-        NebulaParticleShape& rOut = shapeOut(stripe ? NEBULA_PARTICLE_STRIPE : NEBULA_PARTICLE_LINE, 6, stripe, sPendingNow, sPendingBefore);
+        const bool stripe = rLocal.mBatchPrimitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP;
+        NebulaParticleShape& rOut = shapeOut(stripe ? NEBULA_PARTICLE_STRIPE : NEBULA_PARTICLE_LINE, 6, stripe, rLocal.mPendingNow, rLocal.mPendingBefore);
         put3(rOut.a, pNow);
         put3(rOut.b, pBefore);
-        const f32 c[3] = {stripe ? t : sShapeSize, 0.0f, 0.0f};
+        const f32 c[3] = {stripe ? t : rLocal.mShapeSize, 0.0f, 0.0f};
         put3(rOut.c, c);
     }
 }  // namespace
 
 namespace ParticleDraw {
     void camera(const f32 (*pMtx)[4]) {
-        memcpy(sCamera, pMtx, sizeof(Mtx));
+        DrawState& rLocal = drawerState();
+        memcpy(rLocal.mCamera, pMtx, sizeof(Mtx));
     }
 
     void primitive(u8 primitive) {
+        DrawState& rLocal = drawerState();
         // A stripe starts a run of its own; points and lines join the run.
         if (primitive == NEBULA_PRIMITIVE_TRIANGLE_STRIP) {
             flush();
         }
-        sBatchPrimitive = primitive;
+        rLocal.mBatchPrimitive = primitive;
     }
 
     // The particle to draw next; its first write of the game frame starts its frame.
     void particle(ParticleCore* pParticle) {
-        sParticle = pParticle;
-        sFresh = pParticle->mDrawnFrame != NebulaFrameClock::count();
+        DrawState& rLocal = drawerState();
+        rLocal.mParticle = pParticle;
+        rLocal.mFresh = pParticle->mDrawnFrame != NebulaFrameClock::count();
     }
 
     void corner(u32 index, f32 x, f32 y, f32 z, f32 /*s*/, f32 t) {
@@ -173,28 +188,32 @@ namespace ParticleDraw {
     }
 
     void clearCoord() {
-        sTexMtxMode = TexMtx_None;
+        DrawState& rLocal = drawerState();
+        rLocal.mTexMtxMode = TexMtx_None;
     }
 
     void coordRows() {
-        sTexMtxMode = TexMtx_Rows;
+        DrawState& rLocal = drawerState();
+        rLocal.mTexMtxMode = TexMtx_Rows;
     }
 
     void image(EmitterWork* pWork, s32 image) {
-        if (image != sBatchImage) {
+        DrawState& rLocal = drawerState();
+        if (image != rLocal.mBatchImage) {
             flush();
-            sBatchImage = image;
+            rLocal.mBatchImage = image;
             pWork->mpResMgr->use(image, 0);
         }
     }
 
     void begin() {
+        DrawState& rLocal = drawerState();
         flush();
-        sParticle = nullptr;
-        sTexMtxMode = TexMtx_None;
-        sBatchImage = -1;
-        sCoordFrame = 0.0f;
-        sShapeSize = 0.0f;
+        rLocal.mParticle = nullptr;
+        rLocal.mTexMtxMode = TexMtx_None;
+        rLocal.mBatchImage = -1;
+        rLocal.mCoordFrame = 0.0f;
+        rLocal.mShapeSize = 0.0f;
     }
 
     void shape(u32 kind, const Vec3f& rAt, const f32* pA, const f32* pB, const f32* pC, bool crossed) {
@@ -215,27 +234,31 @@ namespace ParticleDraw {
     }
 
     void setCoordFrame(f32 frame) {
-        sCoordFrame = frame;
+        DrawState& rLocal = drawerState();
+        rLocal.mCoordFrame = frame;
     }
 
     void size(f32 pixels) {
-        sShapeSize = pixels;
+        DrawState& rLocal = drawerState();
+        rLocal.mShapeSize = pixels;
     }
 
     void setSource(u32 source) {
-        sSource = source;
+        DrawState& rLocal = drawerState();
+        rLocal.mSource = source;
     }
 
     void flush() {
-        if (sRunCount == 0) {
+        DrawState& rLocal = drawerState();
+        if (rLocal.mRunCount == 0) {
             return;
         }
-        if (const u32 count = sRunStripe ? sRunCount - 1 : sRunCount) {
-            TypedDraw site(ParticleMaterial::material(), nullptr, sCamera);
-            site.setSource(sSource);
-            site.drawParticleShapes(sRunFirst, count, sRunVertices);
+        if (const u32 count = rLocal.mRunStripe ? rLocal.mRunCount - 1 : rLocal.mRunCount) {
+            TypedDraw site(ParticleMaterial::material(), nullptr, rLocal.mCamera);
+            site.setSource(rLocal.mSource);
+            site.drawParticleShapes(rLocal.mRunFirst, count, rLocal.mRunVertices);
         }
-        sRunCount = 0;
+        rLocal.mRunCount = 0;
     }
 }  // namespace ParticleDraw
 
@@ -271,6 +294,7 @@ namespace {
 }  // namespace
 
 void ParticleDraw::projection(EmitterWork* pWork) {
+    DrawState& rLocal = drawerState();
     if (pWork->mPrjType == 0) {
         return;
     }
@@ -281,7 +305,7 @@ void ParticleDraw::projection(EmitterWork* pWork) {
         NebulaMtxCopy(pWork->mPrjMtx, rows);
     }
     ParticleMaterial::projection(rows);
-    sTexMtxMode = TexMtx_Projection;
+    rLocal.mTexMtxMode = TexMtx_Projection;
 }
 
 namespace {

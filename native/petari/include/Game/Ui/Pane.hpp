@@ -175,7 +175,7 @@ namespace Ui {
         UiPaneKind mKind;  // what the pane is (PaneCast); from its record, or the class that made it in code
         NameText< cNameInline > mName;
         NameText< cNameInline > mUserData;  // the layout file's user data, whole; empty for a pane made in code
-        mutable u32 mDrawSlot = 0;
+        mutable u32 mDrawSlot = 0;  // given out by Init
         // Its place in its layout's tree order (Layout::GetOrder, which refreshes it); cNoListIndex outside it.
         static constexpr u32 cNoListIndex = 0xFFFFFFFFu;
         u32 mListIndex = cNoListIndex;

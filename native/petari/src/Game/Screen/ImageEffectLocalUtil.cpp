@@ -30,19 +30,27 @@ void MR::connectToSceneImageEffectMovement(NameObj* pObj) {
 
 
 namespace {
-    // What the effects' draws write (setWrites).
-    bool sWriteColor = true;
-    bool sWriteAlpha = false;
+    // The image effects' draw state of a writer of lists (G3.6: each its own, Frame::local).
+    struct EffectState {
+        // What the effects' draws write (setWrites).
+        bool mWriteColor = true;
+        bool mWriteAlpha = false;
+        // The draws' mode (runtime/src/render/materials/image_effect.hlsl params.x) and the colours the fall-out passes give.
+        u32 mMode = 0;
+        NebulaColor8 mEdge = {0, 0, 0, 0};
+    };
 
-    // The draws' mode (runtime/src/render/materials/image_effect.hlsl params.x) and the colours the fall-out passes give.
-    u32 sMode = 0;
-    NebulaColor8 sEdge = {0, 0, 0, 0};
+    EffectState& drawerState() {
+        return Frame::local< EffectState >(Frame::Local_ImageEffect);
+    }
+
 
     // runtime/src/render/materials/image_effect.hlsl for a screen tile: texture 0 at its own coordinates (moved by the
     // blur's offset) in the mode, the material colour the intensity (draw type 2: its alpha), blended by the draw type
     // (0 replace, 1 added, 2 by its alpha, 3 the frame times it), no depth or culling; the colour and alpha writes the
     // caller set.
     SiteMaterial drawMaterial(GameTexture* pTexture, u8 intensity, u32 type) {
+        EffectState& rLocal = drawerState();
         SiteMaterial material;
         static const SiteMaterial::Blend kBlends[4] = {SiteMaterial::BLEND_OPAQUE, SiteMaterial::BLEND_ADD,
                                                        SiteMaterial::BLEND_ALPHA, SiteMaterial::BLEND_OPAQUE};
@@ -56,15 +64,16 @@ namespace {
         } else {
             material.setColor(0, intensity, intensity, intensity, 255);
         }
-        material.setColor(4, sEdge.r, sEdge.g, sEdge.b, sEdge.a);
-        material.constants[8] = static_cast< f32 >(sMode);
+        material.setColor(4, rLocal.mEdge.r, rLocal.mEdge.g, rLocal.mEdge.b, rLocal.mEdge.a);
+        material.constants[8] = static_cast< f32 >(rLocal.mMode);
         material.setTexture(0, pTexture);
-        material.mState.color_write = sWriteColor;
-        material.mState.alpha_write = sWriteAlpha;
+        material.mState.color_write = rLocal.mWriteColor;
+        material.mState.alpha_write = rLocal.mWriteAlpha;
         return material;
     }
 
     SiteMaterial gaussianMaterial(GameTexture* pTexture, f32 axisX, f32 axisY, f32 width, f32 alphaGain) {
+        EffectState& rLocal = drawerState();
         SiteMaterial material;
         material.init(NEBULA_SHADER_GAUSSIAN_BLUR, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false,
                            NEBULA_CULL_NONE);
@@ -73,18 +82,20 @@ namespace {
         material.constants[2] = width;
         material.constants[3] = alphaGain;
         material.setTexture(0, pTexture);
-        material.mState.color_write = sWriteColor;
-        material.mState.alpha_write = sWriteAlpha;
+        material.mState.color_write = rLocal.mWriteColor;
+        material.mState.alpha_write = rLocal.mWriteAlpha;
         return material;
     }
 }  // namespace
 
 void ImageEffectLocalUtil::setMode(EMode mode, const NebulaColor8& rEdge) {
-    sMode = static_cast< u32 >(mode);
-    sEdge = rEdge;
+    EffectState& rLocal = drawerState();
+    rLocal.mMode = static_cast< u32 >(mode);
+    rLocal.mEdge = rEdge;
 }
 
 void ImageEffectLocalUtil::setupDrawTexture() {
+    EffectState& rLocal = drawerState();
     Mtx44 projectionMtx;
     NebulaMtxOrtho(projectionMtx, 0.0f, 1.0f, 0.0f, 1.0f, -10000.0f, 10000.0f);
     MR::useOrthographic(projectionMtx);
@@ -92,12 +103,13 @@ void ImageEffectLocalUtil::setupDrawTexture() {
     MR::loadViewMtxFor2DModel();
 
     setWrites(true, false);
-    sMode = 0;
+    rLocal.mMode = 0;
 }
 
 void ImageEffectLocalUtil::setWrites(bool color, bool alpha) {
-    sWriteColor = color;
-    sWriteAlpha = alpha;
+    EffectState& rLocal = drawerState();
+    rLocal.mWriteColor = color;
+    rLocal.mWriteAlpha = alpha;
 }
 
 void ImageEffectLocalUtil::drawTexture(GameTexture* pTexture, u8 intensity, ETexDrawType texDrawType) {

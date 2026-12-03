@@ -44,6 +44,10 @@ struct LookChoice {
 // pitch up; the mod's scale is the service's), the LUMA_INPUT_DEVICE_* that turned it (0: none), whether the look holds
 // the controls now (in play, the window in front, no menu). The game's next read of player 1's controller takes it.
 void look_sample(float yaw, float pitch, std::uint32_t device, bool holding) noexcept;
+// The live controls, while a look is on: an extension's turn for game frame `frame` (radians, yaw right and pitch up;
+// a test's "look" step). The frame's reads take it once, on top of the devices' turn, whether the look holds the
+// controls or not, and the mod's scale is not applied: the view turns by what the step says.
+void script_look(std::uint64_t frame, float yaw, float pitch) noexcept;
 
 // Text entry. The host that has it says so once (a window host at its window's creation); without it text_request
 // answers LUMA_E_ABSENT. The rest from the window's thread (any thread): text_open while a request is open, then each

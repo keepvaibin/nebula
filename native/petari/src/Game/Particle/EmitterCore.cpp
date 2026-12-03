@@ -12,7 +12,10 @@ EmitterCallBack::~EmitterCallBack() {
 }
 
 EmitterCore::EmitterCore() : mpPrevEmtr(NULL), mpNextEmtr(NULL), mRndm(0), mpChunks(NULL), mpLastChunk(NULL) {
-    mDrawSlot = 0;
+    // Two slots: the emitter's particles and its children's (MotionSignal::drawEmitter).
+    mDrawSlot = Frame::newSlot();
+    mEffectName = 0;
+    Frame::newSlot();
     mMotionEpoch = 0;
     mWorkerStamp = 0;
     mpNextJob = NULL;

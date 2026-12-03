@@ -493,6 +493,12 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
         }
         const galaxy::input::LookTurn turn = galaxy::input::look_turn(motion);
         galaxy::luma_input::look_sample(turn.yaw, turn.pitch, look_device, look_holding);
+        // An extension's look (a test's "look" step): its degrees once in this game frame, held or not.
+        if (frame.script.has_look) {
+            constexpr float kRadiansPerDegree = 0.017453292f;
+            galaxy::luma_input::script_look(frame.game_frame, frame.script.look_x * kRadiansPerDegree,
+                                            frame.script.look_y * kRadiansPerDegree);
+        }
     }
     result.mouse_look = look_holding && use_keyboard && allow_absolute_pointer;
     const float gyro_motion = std::sqrt(gyro_x * gyro_x + gyro_y * gyro_y);

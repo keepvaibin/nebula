@@ -59,6 +59,7 @@ SpiderThread::SpiderThread(const char* pName)
       mCircleParts(nullptr), mCutPointsBufferSize(0), mNumCutPoints(0), mCutPoints(nullptr), mFront(0.0f, 0.0f, 1.0f), mWindCtrl(nullptr),
       mIsBloomOn(false), mThreadTexture(nullptr), mIndirectTexture(nullptr) {
     lumacore::setClass(this, lumacore::kClassId< SpiderThread >);
+    mBloomSlot = Frame::newSlot();
     mRadialPartsBufferSize = mNumRadialLines * (::sMainRadialLinePointNum + 1);
     mCirclePartsBufferSize = mNumRadialLines * ::sMainRadialLinePointNum;
     mRadialParts = new SpiderThreadPart*[mRadialPartsBufferSize];
@@ -421,9 +422,6 @@ SiteMaterial SpiderThread::loadMaterial() const {
 }
 
 namespace {
-    // The bloom pass's drawing of the web has a draw slot of its own.
-    u32 sBloomSlot;
-
     SpiderThread* getSpiderThread() {
         return MR::getSceneObj< SpiderThread >(SceneObj_SpiderThread);
     }
@@ -493,10 +491,7 @@ void MR::drawSpiderThreadBloom() {
 
     if (::getSpiderThread()->mIsBloomOn) {
         // Called outside the object lists: without this the web would draw under the object drawn last, on its numbers.
-        if (::sBloomSlot == 0) {
-            ::sBloomSlot = Frame::newSlot();
-        }
-        Frame::setObject(::sBloomSlot, ::getSpiderThread()->mMotionEpoch);
+        Frame::setObject(::getSpiderThread()->mBloomSlot, ::getSpiderThread()->mMotionEpoch);
         ::getSpiderThread()->draw();
         CategoryList::drawOpa(MR::DrawBufferType_Ride);
     }

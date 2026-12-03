@@ -374,7 +374,7 @@ std::string json_string(std::string_view text) {
 
 // --- The plan ------------------------------------------------------------------------------------------------------
 
-enum class Action { Hold, Stick, Shake, Pointer, Key, Text, Settings, Picture, Wait, End, Game, TakeOut, Reload, Forget,
+enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, Picture, Wait, End, Game, TakeOut, Reload, Forget,
                     Window, LoseDevice };
 
 struct Cond {
@@ -413,7 +413,7 @@ struct Step {
 struct Input {
     std::int64_t start, frames;
     std::uint32_t buttons;
-    bool shake, stick, pointer;
+    bool shake, stick, pointer, look;
     float x, y;
 };
 
@@ -697,8 +697,8 @@ bool read_line(const std::string& line, std::string& why) {
                 s.buttons |= bit;
             }
             s.frames = frames_at(1u);
-        } else if ((a == "stick" || a == "pointer") && args.size() == 3u) {
-            s.action = a == "stick" ? Action::Stick : Action::Pointer;
+        } else if ((a == "stick" || a == "pointer" || a == "look") && args.size() == 3u) {
+            s.action = a == "stick" ? Action::Stick : a == "pointer" ? Action::Pointer : Action::Look;
             double x = 0.0, y = 0.0;
             if (!number(args[0], x) || !number(args[1], y)) {
                 why = "step " + std::to_string(s.number) + ": " + a + " takes two numbers";
@@ -784,7 +784,8 @@ bool read_line(const std::string& line, std::string& why) {
             why = "step " + std::to_string(s.number) + ": not an action this host half knows: " + a;
             return false;
         }
-        if ((s.action == Action::Hold || s.action == Action::Stick || s.action == Action::Shake || s.action == Action::Pointer) &&
+        if ((s.action == Action::Hold || s.action == Action::Stick || s.action == Action::Shake || s.action == Action::Pointer ||
+             s.action == Action::Look) &&
             s.frames == 0) {
             why = "step " + std::to_string(s.number) + ": frames is a whole number from 1";
             return false;
@@ -939,11 +940,13 @@ bool holds(const Cond& c) {
 void run_step(Step& s, std::int64_t now) {
     g.since_step.clear();
     switch (s.action) {
-    case Action::Hold: g.inputs.push_back({now, s.frames, s.buttons, false, false, false, 0.0f, 0.0f}); break;
-    case Action::Shake: g.inputs.push_back({now, s.frames, 0u, true, false, false, 0.0f, 0.0f}); break;
-    case Action::Stick: g.inputs.push_back({now, s.frames, 0u, false, true, false, s.x, s.y}); break;
+    case Action::Hold: g.inputs.push_back({now, s.frames, s.buttons, false, false, false, false, 0.0f, 0.0f}); break;
+    case Action::Shake: g.inputs.push_back({now, s.frames, 0u, true, false, false, false, 0.0f, 0.0f}); break;
+    case Action::Stick: g.inputs.push_back({now, s.frames, 0u, false, true, false, false, s.x, s.y}); break;
     // The plan's pointer is in 0..1 of the screen; the host's in -1..1.
-    case Action::Pointer: g.inputs.push_back({now, s.frames, 0u, false, false, true, s.x * 2.0f - 1.0f, s.y * 2.0f - 1.0f}); break;
+    case Action::Pointer: g.inputs.push_back({now, s.frames, 0u, false, false, true, false, s.x * 2.0f - 1.0f, s.y * 2.0f - 1.0f}); break;
+    // Degrees a game frame, x right and y up, as the host takes them.
+    case Action::Look: g.inputs.push_back({now, s.frames, 0u, false, false, false, true, s.x, s.y}); break;
     case Action::Key:
         if (g.host == nullptr || g.host->menu_key == nullptr) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host takes no menu keys");
@@ -1392,6 +1395,11 @@ void controls(std::uint64_t game_frames, NebulaExtensionControls* out) {
             out->has_pointer = 1u;
             out->pointer_x = i.x;
             out->pointer_y = i.y;
+        }
+        if (i.look) {
+            out->has_look = 1u;
+            out->look_x = i.x;
+            out->look_y = i.y;
         }
     }
 }

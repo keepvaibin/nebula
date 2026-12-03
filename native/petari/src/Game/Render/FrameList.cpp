@@ -341,6 +341,9 @@ namespace {
         u32 mSceneCamera = NEBULA_NONE32;
         u32 mSceneView = NEBULA_NONE32;
         u32 mSceneBegin = NEBULA_NONE32;  // the list's SCENE_BEGIN pass
+
+        // The drawers' own states (Frame::local) by their kinds; null: not made yet.
+        void* mLocals[Frame::Local_Kinds] = {};
     };
 
     // The list's writer: the game thread's, the only one.
@@ -715,6 +718,19 @@ namespace Frame {
         R.mCurrent = nullptr;
         sNumber++;
         R.mPhase = 0xFF;
+    }
+
+    void* localState(LocalKind kind, u32 bytes, u32 align, bool* pMade) {
+        void*& rState = rec().mLocals[kind];
+        *pMade = rState == nullptr;
+        if (rState == nullptr) {
+            // The host's heap, any thread's (a writer on a worker makes its states there too); it aligns to 16.
+            if (align > 16u) {
+                NEBULA_PANIC("a drawer's state of kind %d aligned to %u", static_cast< int >(kind), align);
+            }
+            rState = heapRealloc(nullptr, bytes != 0 ? bytes : 1u, "a drawer's state");
+        }
+        return rState;
     }
 
     void* arena(u32 bytes, u32 align) {

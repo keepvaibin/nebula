@@ -18,6 +18,7 @@
 StarPointerDirector::StarPointerDirector()
     : mIsUpdateTransHolder(), mIsAllowP1StarPieceShot(), mIsAllowP2StarPieceShot(), mControllers(), mStarPointerLayouts(), mTransHolder(),
       mGuidance(), mNozzleAimPos(0.0f, 0.0f, 0.0f) {
+    mDrawSlot = Frame::newSlot();
     mTransHolder = new StarPointerTransformHolder();
     mControllers = new StarPointerController[StarPointerFunction::getNumStarPointer()];
 

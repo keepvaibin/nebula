@@ -13,9 +13,16 @@ namespace {
     // Shell pixels at or under this alpha (0-255) are not drawn.
     const f32 cAlphaReference = 32.0f;
 
-    // The fur's native material (runtime/src/render/materials/fur.hlsl) as setupMaterial set it; each shell sends it
-    // with its own brightness, alphas and reach.
-    SiteMaterial sMaterial;
+    // The fur's material while a writer of lists draws fur (G3.6: each its own, Frame::local).
+    struct FurState {
+        // The fur's native material (runtime/src/render/materials/fur.hlsl) as setupMaterial set it; each shell sends it
+        // with its own brightness, alphas and reach.
+        SiteMaterial mMaterial;
+    };
+
+    FurState& drawerState() {
+        return Frame::local< FurState >(Frame::Local_Fur);
+    }
 
     void setChannelColor(f32* pOut, u8 intensity) {
         pOut[0] = pOut[1] = pOut[2] = intensity / 255.0f;
@@ -37,26 +44,27 @@ f32 FurDrawer::CLayerParam::calcValue(s32 layer, s32 numLayers) const {
 }
 
 void FurDrawer::setupMaterial(const DynamicFurParam& rParam) const {
+    FurState& rLocal = drawerState();
     const FurLightParam& rLight = *rParam.mLightParam;
     const bool useSpecular = rLight.mSpecularLightMask != 0;
 
-    sMaterial.init(NEBULA_SHADER_FUR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false, NEBULA_CULL_BACK);
-    sMaterial.mState.color_write = 1;
-    sMaterial.mState.alpha_write = 0;
+    rLocal.mMaterial.init(NEBULA_SHADER_FUR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false, NEBULA_CULL_BACK);
+    rLocal.mMaterial.mState.color_write = 1;
+    rLocal.mMaterial.mState.alpha_write = 0;
 
-    setChannelColor(sMaterial.constants + 0, rLight.mMatIntensity);
-    setChannelColor(sMaterial.constants + 4, rLight.mAmbIntensity);
-    setChannelColor(sMaterial.constants + 8, rLight.mSpecularMatIntensity);
-    setChannelColor(sMaterial.constants + 12, rLight.mSpecularAmbIntensity);
+    setChannelColor(rLocal.mMaterial.constants + 0, rLight.mMatIntensity);
+    setChannelColor(rLocal.mMaterial.constants + 4, rLight.mAmbIntensity);
+    setChannelColor(rLocal.mMaterial.constants + 8, rLight.mSpecularMatIntensity);
+    setChannelColor(rLocal.mMaterial.constants + 12, rLight.mSpecularAmbIntensity);
     // Light masks, then the ambient and material sources per channel (a set bit takes the vertex colour).
-    sMaterial.constants[24] = static_cast< f32 >(rLight.mLightMask);
-    sMaterial.constants[25] = static_cast< f32 >(rLight.mSpecularLightMask);
-    sMaterial.constants[26] = static_cast< f32 >(rLight.mColorSource & (useSpecular ? 0xF : 0x3));
-    sMaterial.constants[27] = useSpecular ? 1.0f : 0.0f;
+    rLocal.mMaterial.constants[24] = static_cast< f32 >(rLight.mLightMask);
+    rLocal.mMaterial.constants[25] = static_cast< f32 >(rLight.mSpecularLightMask);
+    rLocal.mMaterial.constants[26] = static_cast< f32 >(rLight.mColorSource & (useSpecular ? 0xF : 0x3));
+    rLocal.mMaterial.constants[27] = useSpecular ? 1.0f : 0.0f;
 
     // The fog: start, end, near, far; colour; type.
     const FogInfo& rFog = rParam.mFogCtrl->mFogInfo;
-    f32* pFog = sMaterial.constants + 28;
+    f32* pFog = rLocal.mMaterial.constants + 28;
     pFog[0] = rFog.mStartZ;
     pFog[1] = rFog.mEndZ;
     pFog[2] = rFog.mNearZ;
@@ -70,29 +78,31 @@ void FurDrawer::setupMaterial(const DynamicFurParam& rParam) const {
     Mtx furMtx;
     NebulaMtxScale(bodyMtx, mBodyUVScale, mBodyUVScale, 1.0f);
     NebulaMtxScale(furMtx, mFurUVScale, mFurUVScale, 1.0f);
-    sMaterial.setMatrix(9, 0, bodyMtx);
-    sMaterial.setMatrix(9, 1, furMtx);
-    sMaterial.constants[61] = cAlphaReference;
+    rLocal.mMaterial.setMatrix(9, 0, bodyMtx);
+    rLocal.mMaterial.setMatrix(9, 1, furMtx);
+    rLocal.mMaterial.constants[61] = cAlphaReference;
 
-    sMaterial.setTexture(0, mBodyTexture);
-    sMaterial.setTexture(1, mFurTexture);
+    rLocal.mMaterial.setTexture(0, mBodyTexture);
+    rLocal.mMaterial.setTexture(1, mFurTexture);
 }
 
 void FurDrawer::setupLayerMaterial(s32 layer) const {
+    FurState& rLocal = drawerState();
     const f32 brightness = mBrightness.calcValue(layer, mNumLayers);
     const f32 alpha = mAlpha.calcValue(mNumLayers - layer - 1, mNumLayers);
     const f32 baseAlpha = mColorBlend.calcValue(mNumLayers - layer - 1, mNumLayers);
     // The shell's brightness, alpha and base alpha as the parameters give them (0-255 to 0-1), not cut to bytes.
-    sMaterial.constants[16] = brightness / 255.0f;
-    sMaterial.constants[17] = alpha / 255.0f;
-    sMaterial.constants[18] = baseAlpha / 255.0f;
-    sMaterial.constants[19] = 1.0f;
-    sMaterial.setColor(20, mColor.r, mColor.g, mColor.b, 255);
-    sMaterial.constants[60] = mShells[layer];
+    rLocal.mMaterial.constants[16] = brightness / 255.0f;
+    rLocal.mMaterial.constants[17] = alpha / 255.0f;
+    rLocal.mMaterial.constants[18] = baseAlpha / 255.0f;
+    rLocal.mMaterial.constants[19] = 1.0f;
+    rLocal.mMaterial.setColor(20, mColor.r, mColor.g, mColor.b, 255);
+    rLocal.mMaterial.constants[60] = mShells[layer];
 }
 
 const SiteMaterial& FurDrawer::material() const {
-    return sMaterial;
+    FurState& rLocal = drawerState();
+    return rLocal.mMaterial;
 }
 
 void FurDrawer::createFurMap(const FurParam& rParam) {
