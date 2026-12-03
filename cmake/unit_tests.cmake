@@ -228,10 +228,9 @@ target_include_directories(galaxy_model_sections_tests PRIVATE "${galaxy_root}/n
 # the Linux thread sanitizer job runs it (the root list is Windows' alone).
 galaxy_test(galaxy_frame_list_release_tests SOURCES ${render_src}/core/frame_list_release_tests.cpp)
 target_include_directories(galaxy_frame_list_release_tests PRIVATE "${galaxy_root}/native/include")
-# A draw pass recorded at a list's first picture and replayed by its later ones (pass_replay.h, header-only; G2.8): what
-# the record leaves out is out of the view at every t of the pair, and a replay names the picture's own addresses.
-galaxy_test(galaxy_pass_replay_tests SOURCES ${render_src}/core/pass_replay_tests.cpp)
-target_include_directories(galaxy_pass_replay_tests PRIVATE "${galaxy_root}/runtime/src")
+# What a recorded draw pass may leave out (pass_cull.h, header-only; G2.8): out of the view at every t of the pair.
+galaxy_test(galaxy_pass_cull_tests SOURCES ${render_src}/core/pass_cull_tests.cpp)
+target_include_directories(galaxy_pass_cull_tests PRIVATE "${galaxy_root}/runtime/src")
 # The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
 target_include_directories(galaxy_pipeline_cache_file_tests PRIVATE "${galaxy_root}/runtime/src")

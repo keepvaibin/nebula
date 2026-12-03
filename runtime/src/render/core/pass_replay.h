@@ -18,6 +18,7 @@
 // - draws are joined into one only where their materials are the same at every t;
 // - a pass whose order follows the picture's camera (a sort run) is not recorded: each picture walks it.
 #include "render/core/draw_record.h"
+#include "render/core/pass_cull.h"
 
 #include <cmath>
 #include <cstdint>
@@ -78,36 +79,6 @@ struct PassReplay {
     std::vector<Occluder> occluders;     // the reflection's occlusion objects, in the order added
     std::uint32_t culled = 0u;           // the items left out
 };
-
-// How far a bound's centre in the eye's space strays, between the pair's ends, from the straight line joining its ends: the
-// camera turns at an even rate by `turn` radians over the pair (camera_at's slerp) while its eye moves `moved` units on a
-// line, and the centre is at most `farthest` from the eye. The centre is c(t) = R(t)(p - e(t)); a curve strays from its chord by at
-// most an eighth of its largest second derivative, |c''| <= turn^2 |p - e| + 2 turn |e1 - e0|. An affine camera that is
-// blended word by word (not rigid) moves the centre on the line itself: 0.
-inline float path_stray(float turn, float moved, float farthest) noexcept {
-    return (turn * turn * farthest + 2.0f * turn * moved) * (1.0f / 8.0f) * 1.01f;
-}
-
-// Item culling over a picture pair: the bound's centre in the view's eye space at t = 0 and at t = 1, its radius (the larger of
-// the two ends') and the centre's stray (path_stray), against the view's four side planes (normal, length), which do not
-// change over the pair. Culled only when one plane has the centre outside by the radius and the stray at both ends: the
-// line between the ends is then outside it, and the centre's path within the stray of the line.
-inline bool outside_plane(const float* plane, const float* centre, float radius) noexcept {
-    return plane[0] * centre[0] + plane[1] * centre[1] + plane[2] * centre[2] < -radius * plane[3];
-}
-inline bool culled_over_pair(const float* planes, const float* centre0, const float* centre1, float radius, float stray) noexcept {
-    const float reach = radius + stray;
-    if (!std::isfinite(reach) || !std::isfinite(centre0[0] + centre0[1] + centre0[2]) ||
-        !std::isfinite(centre1[0] + centre1[1] + centre1[2])) {
-        return false;
-    }
-    for (unsigned k = 0; k < 4u; ++k) {
-        if (outside_plane(planes + k * 4u, centre0, reach) && outside_plane(planes + k * 4u, centre1, reach)) {
-            return true;
-        }
-    }
-    return false;
-}
 
 // The record's ops with this picture's addresses: `resolve` answers each kind (view(i), material(i, vertex, pixel),
 // ring_vertices(), ring_before(item, own), ring_indices(), zero(bytes), table(slot)), and every Rows op takes the picture's

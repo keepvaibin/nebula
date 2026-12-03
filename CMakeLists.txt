@@ -681,6 +681,11 @@ galaxy_test(galaxy_core_pairing_tests SOURCES ${render_src}/core/pairing_tests.c
     ${render_src}/frame_interpolation.cpp ${render_src}/affine.cpp)
 target_include_directories(galaxy_core_pairing_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src" "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
+# A draw pass recorded at a list's first picture and replayed by its later ones (pass_replay.h, header-only; G2.8): a
+# replay names the picture's own addresses. Its ops are the renderer's GPU types, the Windows build's; the culling rule
+# is tested on every system (galaxy_pass_cull_tests).
+galaxy_test(galaxy_pass_replay_tests SOURCES ${render_src}/core/pass_replay_tests.cpp)
+target_include_directories(galaxy_pass_replay_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 
 # Additions a build asks for at configure, as a list of CMake files (-DNEBULA_EXTRA_CMAKE=<file>;...), each included
 # here after the product's targets and galaxy_test. A build that passes none builds the product and its unit tests only.
