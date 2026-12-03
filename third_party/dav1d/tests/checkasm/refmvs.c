@@ -49,6 +49,11 @@ static inline int get_min_mv_val(const int idx) {
     else                return (idx - 36) * 10000;
 }
 
+/* Nebula: a temporal mv load_tmvs reads is one save_tmvs stored, and save_tmvs keeps only |mv| < 4096
+ * (src/refmvs.c, save_tmvs_c). With the old clip at 1 << 15, mv_projection's mv * frac overflowed int in the C
+ * reference (UBSan, refmvs.c:185) on values no stream can give. */
+#define NEBULA_TMV_MAX 4095
+
 static inline void gen_tmv(refmvs_temporal_block *const rb, const int *ref2ref) {
     rb->ref = rnd() % 7;
     if (!rb->ref) return;
@@ -72,7 +77,7 @@ static inline void gen_tmv(refmvs_temporal_block *const rb, const int *ref2ref) 
             const int min = get_min_mv_val(i);
             const int max = get_min_mv_val(i + 1);
             const int val = min + rnd() % (max - min);
-            rb->mv.x = iclip(val * ref2ref[rb->ref], -(1 << 15), (1 << 15) - 1);
+            rb->mv.x = iclip(val * ref2ref[rb->ref], -NEBULA_TMV_MAX, NEBULA_TMV_MAX);
             break;
         }
     }
@@ -83,7 +88,7 @@ static inline void gen_tmv(refmvs_temporal_block *const rb, const int *ref2ref) 
             const int min = get_min_mv_val(i);
             const int max = get_min_mv_val(i + 1);
             const int val = min + rnd() % (max - min);
-            rb->mv.y = iclip(val * ref2ref[rb->ref], -(1 << 15), (1 << 15) - 1);
+            rb->mv.y = iclip(val * ref2ref[rb->ref], -NEBULA_TMV_MAX, NEBULA_TMV_MAX);
             break;
         }
     }

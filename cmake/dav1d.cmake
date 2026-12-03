@@ -346,7 +346,10 @@ function(nebula_dav1d_checkasm)
     if(NOT WIN32)
         target_link_libraries(dav1d_checkasm PRIVATE m)
     endif()
-    add_test(NAME dav1d_checkasm COMMAND dav1d_checkasm)
+    # Its random seed comes from the tree under test (dav1d_checkasm_run.cmake): the same tree gives the same verdict
+    # on a retry, and each new tree tries a new seed. The seed is printed.
+    add_test(NAME dav1d_checkasm COMMAND "${CMAKE_COMMAND}" "-DCHECKASM=$<TARGET_FILE:dav1d_checkasm>"
+        "-DTREE=${nebula_dav1d_root}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dav1d_checkasm_run.cmake")
     set_tests_properties(dav1d_checkasm PROPERTIES PASS_REGULAR_EXPRESSION "checkasm: all [0-9]+ tests passed"
         FAIL_REGULAR_EXPRESSION "FAILED|no tests to perform")
 endfunction()
