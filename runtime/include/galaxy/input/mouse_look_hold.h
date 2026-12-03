@@ -8,20 +8,40 @@ namespace galaxy::input {
 
 // The look a game frame carries (input 1.4 look, M-060): the turns of every controller read in it, summed (a world
 // rate above real time reads the controllers once a world step); none from the moment the next frame begins, read
-// or not. `on` and `device` are the last read's.
+// or not. `on` and `device` are the last read's, unless an extension turned the frame (script).
 struct LookFrame {
     float yaw = 0.0f;
     float pitch = 0.0f;
     bool on = false;
     std::uint32_t device = 0u;
-    void begin() noexcept { yaw = pitch = 0.0f; }
+    std::uint64_t scripted = 0u;  // 1 + the game frame whose extension's turn is in (0: none yet)
+    bool scripted_now = false;    // this frame's
+    void begin() noexcept {
+        yaw = pitch = 0.0f;
+        scripted_now = false;
+    }
     void read(float yaw_turn, float pitch_turn, bool holding, std::uint32_t read_device) noexcept {
         if (holding) {
             yaw += yaw_turn;
             pitch += pitch_turn;
         }
-        on = holding;
-        device = read_device;
+        on = holding || scripted_now;
+        if (!scripted_now) {
+            device = read_device;
+        }
+    }
+    // An extension's turn for game frame `frame` (a test's look step), taken once however many reads the frame makes
+    // and whether the look holds or not; the frame's look is on, from that extension's device.
+    void script(std::uint64_t frame, float yaw_turn, float pitch_turn, std::uint32_t script_device) noexcept {
+        if (scripted == frame + 1u) {
+            return;
+        }
+        scripted = frame + 1u;
+        scripted_now = true;
+        yaw += yaw_turn;
+        pitch += pitch_turn;
+        on = true;
+        device = script_device;
     }
 };
 

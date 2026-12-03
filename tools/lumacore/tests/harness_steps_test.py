@@ -8,6 +8,8 @@ Builds the host half with harness_selftest.cpp (as harness_wait_test.py does) an
   never passed over in silence);
 - a window of 0 pixels or with one size is refused when the plan is read;
 - the runner (luma_test.py) writes the plan lines for "window" and "lose_device", and refuses malformed ones.
+- the runner writes the plan line for "look" too, and refuses malformed ones;
+- a look step's turn reaches the host's controls at each of its frames, and at no other.
 Exit 0 when every case holds.
 """
 import json
@@ -67,6 +69,20 @@ def main():
                 {"at": 5, "lose_device": 1}):
         try:
             luma_test.read_steps({"steps": [bad, {"at": 20, "end": True}]}, True, None)
+            check(False, "the runner took %s" % bad)
+        except luma_test.HarnessError:
+            pass
+
+    # A look step: the host takes its turn at each of its frames, and only then.
+    end, printed = run(exe, work, "look", "step 5 look 2 -0.5 3\nstep 20 end\n", True)
+    check(end is not None and end["key"] == "harness.end" and printed == ["look 2 -0.5"] * 3,
+          "a look of 3 frames: its turn at 3 frames: %s %s" % (end, printed))
+    steps = luma_test.read_steps({"steps": [{"at": 5, "look": [2, -0.5], "frames": 3}, {"at": 20, "end": True}]}, False, None)
+    check([s["line"] for s in steps] == ["look 2.0 -0.5 3", "end"], "the runner's look line: %s" % steps)
+    for bad in ({"at": 5, "look": [2, 0]}, {"at": 5, "look": [2], "frames": 3}, {"at": 5, "look": [91, 0], "frames": 3},
+                {"at": 5, "look": [True, 0], "frames": 3}):
+        try:
+            luma_test.read_steps({"steps": [bad, {"at": 20, "end": True}]}, False, None)
             check(False, "the runner took %s" % bad)
         except luma_test.HarnessError:
             pass

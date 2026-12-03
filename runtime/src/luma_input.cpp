@@ -1179,6 +1179,10 @@ float g_look_pitch = 0.0f;  // g_look_mutex
 std::uint32_t g_look_device = 0u;  // g_look_mutex
 bool g_look_holding = false;       // g_look_mutex
 galaxy::input::LookFrame g_look_frame;  // game thread: the turn of this game frame's reads
+// An extension's turn (script_look): 1 + its game frame (0: none) and the turn.
+std::uint64_t g_script_look = 0u;  // g_look_mutex
+float g_script_yaw = 0.0f;         // g_look_mutex
+float g_script_pitch = 0.0f;       // g_look_mutex
 
 void look_off() {
     g_look_on.store(false, std::memory_order_release);
@@ -1187,6 +1191,7 @@ void look_off() {
     g_look_yaw = g_look_pitch = 0.0f;
     g_look_holding = false;
     g_look_frame = galaxy::input::LookFrame{};
+    g_script_look = 0u;
 }
 
 // In a harness run, who holds the look now: {"mod", "scale", "claims"} ("" and 0 for none).
@@ -1714,6 +1719,9 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
         const std::lock_guard<std::mutex> lock(g_look_mutex);
         g_look_frame.read(g_look_yaw, g_look_pitch, g_look_holding, g_look_device);
         g_look_yaw = g_look_pitch = 0.0f;
+        if (g_script_look != 0u) {
+            g_look_frame.script(g_script_look - 1u, g_script_yaw, g_script_pitch, LUMA_INPUT_DEVICE_PAD);
+        }
     }
     PlayerRead& read = g_players[player];
     const std::uint32_t before = read.device;
@@ -1781,6 +1789,16 @@ void look_sample(float yaw, float pitch, std::uint32_t device, bool holding) noe
         g_look_device = device;
     }
     g_look_holding = holding;
+}
+
+void script_look(std::uint64_t frame, float yaw, float pitch) noexcept {
+    if (!std::isfinite(yaw) || !std::isfinite(pitch)) {
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(g_look_mutex);
+    g_script_look = frame + 1u;
+    g_script_yaw = yaw;
+    g_script_pitch = pitch;
 }
 
 std::uint8_t mod_rumble(std::uint32_t player) noexcept {

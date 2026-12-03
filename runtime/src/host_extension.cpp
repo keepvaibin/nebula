@@ -250,6 +250,11 @@ bool controls(const NebulaExtensionFrame& frame, NebulaExtensionControls& contro
             controls.pointer_x = one.pointer_x;
             controls.pointer_y = one.pointer_y;
         }
+        if (one.has_look != 0u) {
+            controls.has_look = 1u;
+            controls.look_x = one.look_x;
+            controls.look_y = one.look_y;
+        }
     }
     return true;
 }

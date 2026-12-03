@@ -91,6 +91,27 @@ void every_read_of_a_frame() {
     check(galaxy::input::rumble_end(100u, 0.5f) == 130u && galaxy::input::rumble_end(7u, 0.0f) == 7u,
           "a rumble lasts its seconds in game frames");
 }
+// A test's look step (an extension's turn for a game frame): taken once a frame however many reads it makes, held or
+// not (a test's window is hidden), on top of the devices' turn; a frame it does not name turns nothing more.
+void scripted_once_a_frame() {
+    galaxy::input::LookFrame frame;
+    frame.begin();
+    frame.read(0.0f, 0.0f, false, 0u);
+    frame.script(40u, 0.035f, -0.01f, 2u);
+    frame.read(0.0f, 0.0f, false, 0u);
+    frame.script(40u, 0.035f, -0.01f, 2u);
+    frame.read(0.0f, 0.0f, false, 0u);
+    check(std::fabs(frame.yaw - 0.035f) < 1e-6f && std::fabs(frame.pitch + 0.01f) < 1e-6f, "a scripted frame: its turn once");
+    check(frame.on && frame.device == 2u, "a scripted frame's look is on with no hold, from the extension's device");
+    frame.begin();
+    frame.script(40u, 0.035f, -0.01f, 2u);  // the next frame's read still finds the last turn given
+    frame.read(0.1f, 0.0f, true, 1u);
+    check(std::fabs(frame.yaw - 0.1f) < 1e-6f && frame.device == 1u, "a frame the extension did not name: the devices' alone");
+    frame.begin();
+    frame.read(0.1f, 0.0f, true, 1u);
+    frame.script(41u, 0.035f, 0.0f, 2u);
+    check(std::fabs(frame.yaw - 0.135f) < 1e-6f, "on top of the devices' turn");
+}
 }  // namespace
 
 int main() {
@@ -99,6 +120,7 @@ int main() {
         given_back_by_the_window_alone();
         sdl_grab_where_relative_is_refused();
         every_read_of_a_frame();
+        scripted_once_a_frame();
         std::cout << "mouse look hold: held while wanted in front, given back by the window's own messages\n";
         return 0;
     } catch (const std::exception& error) {

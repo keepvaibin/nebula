@@ -37,15 +37,17 @@ enum {
 };
 
 /* A sample of the controls from an extension. They add to the devices': a button either holds is held; a stick or
-   pointer the extension gives replaces the devices'. */
+   pointer the extension gives replaces the devices'. A look turns a mod's first-person look by its degrees once a game
+   frame, whether the window is in front or not, on top of the devices' turn. */
 typedef struct NebulaExtensionControls {
     uint32_t buttons;        /* NEBULA_EXT_BUTTON_* */
     uint8_t has_stick;       /* stick_x/y are given */
     uint8_t has_pointer;     /* pointer_x/y are given */
     uint8_t shake;           /* a Wii Remote shake */
-    uint8_t reserved;
+    uint8_t has_look;        /* look_x/y are given */
     float stick_x, stick_y;  /* the Nunchuk stick, -1 to 1 */
     float pointer_x, pointer_y; /* the pointer on the game's picture, -1 to 1 (y down) */
+    float look_x, look_y;    /* a mod's look's turn this game frame, degrees (x right, y up) */
 } NebulaExtensionControls;
 
 /* Where the game is, as the host counts it. */

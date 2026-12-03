@@ -751,7 +751,7 @@ def read_steps(t, bare, classes, rate=None):
     out = []
     ends = 0
     pictures = set()
-    actions = {"hold", "stick", "shake", "pointer", "key", "text", "settings", "picture", "call", "read", "stage", "wait", "hash",
+    actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
                "lose_device"}
     for i, s in enumerate(steps):
@@ -799,7 +799,7 @@ def read_steps(t, bare, classes, rate=None):
                 step["after"] = ("fact", key, op, value, within, "when" in a)
             if "timeout" in s:
                 step["timeout"] = whole(s, "timeout", path, 1)
-        needs = {"hold": {"frames"}, "stick": {"frames"}, "pointer": {"frames"}, "call": {"signature"},
+        needs = {"hold": {"frames"}, "stick": {"frames"}, "pointer": {"frames"}, "look": {"frames"}, "call": {"signature"},
                  "read": {"of", "type", "fact"}}.get(action, set())
         allowed = needs | {"call": {"args", "fact"}}.get(action, set())
         for key in ("frames", "signature", "args", "fact", "of", "type"):
@@ -822,6 +822,13 @@ def read_steps(t, bare, classes, rate=None):
             if not all(low <= n <= 1 for n in v):
                 raise HarnessError("%s.%s: each is %d to 1" % (path, action, low))
             step["line"] = "%s %r %r %d" % (action, float(v[0]), float(v[1]), span_frames(first, whole(s, "frames", path, 1), rate, path + ".frames"))
+        elif action == "look":
+            # A mod's first-person look turned [x, y] degrees each game frame (x right, y up).
+            if not (isinstance(v, list) and len(v) == 2 and all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in v)):
+                raise HarnessError("%s.look must be two numbers" % path)
+            if not all(-90 <= n <= 90 for n in v):
+                raise HarnessError("%s.look: each is -90 to 90 degrees a frame" % path)
+            step["line"] = "look %r %r %d" % (float(v[0]), float(v[1]), span_frames(first, whole(s, "frames", path, 1), rate, path + ".frames"))
         elif action == "shake":
             step["line"] = "shake %d" % span_frames(first, whole(s, "shake", path, 1), rate, path + ".shake")
         elif action == "key":

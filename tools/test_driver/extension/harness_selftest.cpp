@@ -101,6 +101,13 @@ int main(int argc, char** argv) {
     for (long f = 1; f <= frames && !g_quit; ++f) {
         give(f);
         harness::frame(static_cast<std::uint64_t>(f));
+        // The controls the host takes at the frame: a `look` line for a look step's turn.
+        NebulaExtensionControls controls{};
+        harness::controls(static_cast<std::uint64_t>(f), &controls);
+        if (controls.has_look != 0u) {
+            std::printf("look %g %g\n", static_cast<double>(controls.look_x), static_cast<double>(controls.look_y));
+            std::fflush(stdout);
+        }
         // The game writing the frame's list: a `paths` line's answer.
         std::uint32_t groups = 0u;
         if (const std::uint32_t mode = harness::render_paths(static_cast<std::uint64_t>(f), &groups); mode != NEBULA_EXT_PATHS_DEFAULT) {
