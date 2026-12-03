@@ -64,6 +64,10 @@ target_compile_definitions(galaxy_rt_bindings_tests PRIVATE
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"
     "${galaxy_rt_dir}/rt_caps.cpp")
 target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/streamline/include")
+# The Vulkan device's tracer features and the back end's start on a real device (a machine with no Vulkan prints SKIPPED).
+if(TARGET galaxy_render_vk)
+    galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
+endif()
 foreach(name rt_caps rt_geometry rt_backend_fake rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})
 endforeach()

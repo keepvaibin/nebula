@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <volk.h>
 
+#include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/video_memory_reading.h"
 #include "galaxy/render/vk/device_quirks_vk.h"
 #include "galaxy/render/vk/shader_compile_vk.h"
@@ -217,6 +218,13 @@ public:
     // Test only (GALAXY_TEST_DEVICE_LOST): the next submission reports VK_ERROR_DEVICE_LOST without reaching the driver, as a
     // lost device would; no API removes a Vulkan device. The fault report is skipped (the device is not lost).
     void simulate_device_loss() noexcept { simulated_loss_.store(true, std::memory_order_release); }
+    // What the device reports for ray tracing (acceleration structures, ray queries, device addresses on Vulkan 1.2) and
+    // whether it was made with them: `enabled` is set when the device has it all, `shaders` when the build holds the
+    // tracer's SPIR-V. Each extension and feature is asked for only where the device offers it, so a device without
+    // ray tracing is made as before; enabling them allocates nothing (the tracer's back end allocates, and only when
+    // rt_start_allowed() says so). initialize also stores this record as galaxy::render::rt_caps() (rt/rt_caps.h),
+    // which rt_vk_backend.cpp and the gate rt_active() read.
+    [[nodiscard]] const RtCaps& rt_caps() const noexcept { return rt_caps_; }
     // VK_EXT_device_fault was enabled (the device has the extension and its feature).
     [[nodiscard]] bool device_fault() const noexcept { return device_fault_; }
     // After VK_ERROR_DEVICE_LOST (`where` names the call): what vkGetDeviceFaultInfoEXT knows, to the log, once per device.
@@ -366,6 +374,7 @@ private:
     bool hdr_metadata_ = false;             // VK_EXT_hdr_metadata, enabled on the device
     bool host_image_copy_ = false;      // VK_EXT_host_image_copy, enabled, with the layout the textures rest in
     bool device_mapped_memory_ = false; // see device_mapped_memory()
+    RtCaps rt_caps_{};
     bool device_fault_ = false;         // VK_EXT_device_fault, enabled
     bool device_fault_binary_ = false;  // and its vendor binary feature (--diagnostics device-faults)
     std::atomic<bool> fault_reported_{false};
