@@ -326,6 +326,58 @@ bool an_instance_waits_for_its_structure() {
     return ok;
 }
 
+// A skinned draw: posed by the skin pass into the walk's buffer, its structure built from those vertices and refitted
+// from the next pose, its instance placed with the camera's view; a draw not posed this frame is not placed.
+bool a_skinned_draw_is_posed_on_the_gpu() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    RtSkinIn skin;
+    skin.key = std::uint64_t{1} << 63u | 7u;
+    skin.positions = 0x30000u;
+    skin.matrices = 0x40000u;
+    skin.indices = 0x50000u;
+    skin.vertex_count = 300u;
+    skin.index_count = 300u;
+    skin.rows_byte = 3u * 96u;
+    skin.id = 3u;
+    skin.mask = rt::kMaskOpaque;
+    const std::vector<RtSkinIn> skins{skin};
+    const rt::fake::Log& log = rt::fake::log();
+
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.skins = skins;
+    const std::uint32_t passes = log.passes;
+    const RtFrameReport first = walk.frame(in);
+    ok &= expect(first.skinned == 1u && walk.skin_buffer() != rt::kNoBuffer, "the skinned draw is posed into the walk's buffer");
+    ok &= expect(first.instances == 3u && first.scene, "its structure, built from this frame's pose, is in the scene");
+    const std::span<const rt::PlacedInstance> placed = walk.scene().placed();
+    ok &= expect(placed.size() == 3u && placed[2].from == rt::kPlaceFromView && placed[0].from == rt::kPlaceFromRows &&
+                     placed[1].from == rt::kPlaceFromRows,
+                 "it is placed by the camera's view, the standing meshes by their rows");
+    ok &= expect(log.passes == passes + real_time_nodes() + 3u, "one skin pass besides the instances', the noise's and the graph's");
+
+    ++world.frame_index;
+    in = world.input();
+    in.skins = skins;
+    const std::uint32_t refits = log.refits;
+    const RtFrameReport second = walk.frame(in);
+    ok &= expect(second.skinned == 1u && second.instances == 3u && log.refits == refits + 1u, "the next frame refits it from the new pose");
+
+    ++world.frame_index;
+    const RtFrameReport third = walk.frame(world.input());
+    ok &= expect(third.skinned == 0u && third.instances == 2u, "a frame that does not draw it does not place it");
+    ok &= expect(log.faults == 0u, "no fault in the back end's use");
+    walk.stop();
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -334,6 +386,7 @@ int main() {
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();
     ok &= an_instance_waits_for_its_structure();
+    ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";

@@ -43,6 +43,7 @@
 #include <functional>
 #include <iterator>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -144,6 +145,22 @@ struct RtInstanceIn {
     rt::Faces faces = rt::Faces::Both;
 };
 
+// A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
+// skin pass (rt_skin.hlsl) from the mesh's vertices and the frame's rows into a buffer of the walk's, in the world's
+// space, and its structure refitted from them (rt::Geometry::move); its instance takes the camera's view. Nothing of
+// the pose passes through the CPU.
+struct RtSkinIn {
+    std::uint64_t key = 0u;          // its structure's name: the mesh, and which of the frame's draws of it
+    gpu::Address positions = 0u;     // three floats a vertex
+    gpu::Address matrices = 0u;      // one uint a vertex: its draw matrix in the block
+    gpu::Address indices = 0u;
+    std::uint32_t vertex_count = 0u, index_count = 0u, index_bytes = 4u;
+    std::uint32_t rows_byte = 0u;    // the block's first row, in bytes from the rows' view's first byte (mesh_at)
+    std::uint32_t id = 0u;
+    std::uint32_t mask = 0u;         // rt::kMask*
+    std::uint32_t kind = 0u;         // rt::kKind*
+};
+
 // The item table's row (t1, rt_frame.hlsli kItemBytes): 21 words an item.
 inline constexpr std::size_t kRtItemWords = 21u;
 
@@ -203,6 +220,7 @@ struct RtFrameInput {
     std::span<const std::uint32_t> items;  // kRtItemWords an item, by the instances' ids
     std::span<const float> sets;           // t2: four floats a light set (its lamp's place and radius); may be empty
     std::span<const RtInstanceIn> instances;
+    std::span<const RtSkinIn> skins;
     RtAllocate allocate;
     float ray[4]{}, depth_terms[4]{}, viewport[4]{};
     float ray_before[4]{};
@@ -210,6 +228,7 @@ struct RtFrameInput {
     float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
+    float eye_from_world[3][4]{};          // the camera's view: a skinned instance's transform (its vertices are the world's)
     float history_scale = 1.0f;
     float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
     std::uint32_t parts = kRtPartsMedium;
@@ -226,6 +245,7 @@ struct RtFrameReport {
     std::uint32_t refused = 0u;      // passes the back end did not record (no shader in this build, or the driver)
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
+    std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
     bool scene = false;              // the top-level structure was built
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
@@ -260,6 +280,8 @@ public:
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
+    [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
+    [[nodiscard]] std::uint32_t skin_buffer() const noexcept { return skin_buffer_; }
     [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
     [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
@@ -276,6 +298,8 @@ public:
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
     std::vector<RtInstanceIn> frame_instances;
+    std::vector<RtSkinIn> frame_skins;
+    std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     const char* sun_told = nullptr;                // the sun's source last logged
@@ -286,6 +310,9 @@ public:
 private:
     bool ensure_images(unsigned width, unsigned height, bool reference);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
+    bool ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index);
+    // The skinned draws posed into the skin buffer and named to the geometry as moving meshes; false when none could be.
+    bool pose_skins(const RtFrameInput& in, RtFrameReport& report);
     void free_images(std::uint64_t frame_index) noexcept;
     void release_retired(std::uint64_t frame_index) noexcept;
     bool bind_node(const RtNode& node, rt::PassBinds& binds) const;
@@ -297,6 +324,8 @@ private:
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;
+    std::uint32_t skin_buffer_ = rt::kNoBuffer;  // the skinned draws' posed vertices (12 bytes each), rewritten each frame
+    std::uint64_t skin_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
     bool images_reference_ = false;
@@ -307,6 +336,7 @@ private:
     std::uint32_t image_failures_ = 0u;
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;          // frame, image
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
+    std::vector<std::uint8_t> posed_;  // per RtFrameInput::skins of the frame: 1 posed and named to the geometry
     const char* told_ = nullptr;  // the last `why` logged
 };
 

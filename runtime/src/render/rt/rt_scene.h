@@ -51,14 +51,17 @@ enum class Micromapped : std::uint8_t { None, Own, Other };
 // One instance as the graphics card places it (rt_instances.hlsl): the frame's rows hold its transform, so the CPU names
 // where they are and never reads them. `rows_at`: its draw matrix's first byte in the frame's rows; `id_mask` and `flags`
 // as Instance's, but for a one-sided draw's turn, which the pass sets from the rows' determinant (`faces`: 0 both, 1 the
-// front, 2 the back, as Faces).
+// front, 2 the back, as Faces). `from`: kPlaceFromRows, or kPlaceFromView for an instance whose vertices are already the
+// world's (a skinned draw posed by the skin pass): its transform is the camera's view, which the pass is given.
+inline constexpr std::uint32_t kPlaceFromRows = 0u, kPlaceFromView = 1u;
 struct PlacedInstance {
     std::uint32_t rows_at;
     std::uint32_t id_mask;
     std::uint32_t flags;
     std::uint32_t faces;
     std::uint64_t structure;
-    std::uint32_t spare[2];
+    std::uint32_t from;
+    std::uint32_t spare;
 };
 static_assert(sizeof(PlacedInstance) == 32u);
 
@@ -117,6 +120,9 @@ public:
     // adds its instances one way or the other.
     void place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces = Faces::Both,
                std::uint32_t kind = 0u, Micromapped micromapped = Micromapped::None);
+    // A skinned draw's instance: its vertices are the world's, so the pass gives it the camera's view (kPlaceFromView),
+    // and a shadow's ray meets both its faces.
+    void place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, std::uint32_t kind = 0u);
     [[nodiscard]] std::span<const PlacedInstance> placed() const noexcept { return placed_; }
 
     // The structure over instances() as they lie at `address` (the caller copied them there, 16-byte aligned), recorded

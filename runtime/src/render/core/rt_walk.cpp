@@ -69,6 +69,14 @@ unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
 // The instance pass's own constants (rt_instances.hlsl InstanceConstants).
 struct InstanceConstants {
     std::uint32_t count[4];
+    float view[3][4];  // the eye from the world: the transform of an instance placed from the view (a skinned draw)
+};
+
+// The skin pass's constants (rt_skin.hlsl SkinConstants).
+struct SkinConstants {
+    std::uint32_t at[4];   // bytes: the first position, the first matrix number, the block's first row, the first output
+    std::uint32_t count[4];
+    float root[3][4];      // the root's space from the eye's: here the world's, so the posed vertices are the world's
 };
 
 }  // namespace
@@ -146,6 +154,9 @@ void RtWalk::stop() noexcept {
     sharc_hash_ = sharc_data_ = rt::kNoBuffer;
     instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
+    skin_buffer_ = rt::kNoBuffer;
+    skin_capacity_ = 0u;
+    posed_.clear();
     history_ = false;
     noise_filled_ = false;
     view_before_known = false;
@@ -259,6 +270,90 @@ bool RtWalk::ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_ind
     return true;
 }
 
+// The buffer the skin pass writes and the skinned meshes' structures are built from: room for `bytes`, grown to the next
+// power of two; the one before goes when nothing recorded can still read it (its structures are rebuilt from the new).
+bool RtWalk::ensure_skin_buffer(std::uint64_t bytes, std::uint64_t frame_index) {
+    if (skin_buffer_ != rt::kNoBuffer && bytes <= skin_capacity_) {
+        return true;
+    }
+    if (skin_buffer_ != rt::kNoBuffer) {
+        retired_buffers_.emplace_back(frame_index, skin_buffer_);
+        skin_buffer_ = rt::kNoBuffer;
+        skin_capacity_ = 0u;
+    }
+    const std::uint64_t capacity = std::max<std::uint64_t>(std::uint64_t{1} << 20u, std::bit_ceil(bytes));
+    skin_buffer_ = backend_.make_buffer(capacity, "Nebula RT Skinned Vertices");
+    if (skin_buffer_ == rt::kNoBuffer) {
+        return false;
+    }
+    skin_capacity_ = capacity;
+    return true;
+}
+
+// The frame's skinned draws: each posed by the skin pass, one after another in the skin buffer, then named to the
+// geometry as a moving mesh over those vertices; the refit (or first build) of all of them follows once every pose is
+// written. `posed_` says which were, so only those are placed.
+bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
+    posed_.assign(in.skins.size(), 0u);
+    const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
+    if (in.skins.empty() || rows.at == 0u || rows.bytes == 0u) {
+        return false;
+    }
+    std::uint64_t bytes = 0u;
+    for (const RtSkinIn& skin : in.skins) {
+        bytes += std::uint64_t{skin.vertex_count} * 12u;
+    }
+    if (bytes == 0u || !ensure_skin_buffer(bytes, in.frame_index)) {
+        return false;
+    }
+    backend_.buffer_for(skin_buffer_, false);
+    std::uint64_t out_at = 0u;
+    for (std::size_t i = 0; i < in.skins.size(); ++i) {
+        const RtSkinIn& skin = in.skins[i];
+        const std::uint64_t first = out_at;
+        out_at += std::uint64_t{skin.vertex_count} * 12u;
+        if (skin.vertex_count == 0u || skin.positions == 0u || skin.matrices == 0u || skin.indices == 0u) {
+            continue;
+        }
+        const RtUpload constants = in.allocate(256u, 256u);
+        if (constants.cpu == nullptr) {
+            break;  // the upload memory is full: the rest wait for the next frame
+        }
+        rt::PassBinds binds;
+        std::uint32_t positions_at = 0u, matrices_at = 0u;
+        binds.buffers[0] = backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, positions_at);
+        binds.buffers[1] = backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
+        binds.buffers[2] = rows;
+        binds.write_buffer = skin_buffer_;
+        SkinConstants sc{};
+        sc.at[0] = positions_at;
+        sc.at[1] = matrices_at;
+        sc.at[2] = in.mesh_at[rt::kPassMeshArenas] + skin.rows_byte;
+        sc.at[3] = static_cast<std::uint32_t>(first);
+        sc.count[0] = skin.vertex_count;
+        std::memcpy(sc.root, in.world_from_eye, sizeof(sc.root));
+        std::memcpy(constants.cpu, &sc, sizeof(sc));
+        binds.constants = {constants.gpu, 256u};
+        if (!backend_.dispatch(RtShader::Skin, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
+            continue;
+        }
+        rt::TriangleInput input;
+        input.own_buffer = skin_buffer_;
+        input.positions = first;
+        input.position_stride = 12u;
+        input.vertex_count = skin.vertex_count;
+        input.indices = skin.indices;
+        input.index_count = skin.index_count;
+        input.index_bytes = skin.index_bytes;
+        geometry_.move(skin.key, input);
+        posed_[i] = 1u;
+        ++report.skinned;
+    }
+    backend_.buffer_for(skin_buffer_, true);
+    geometry_.refit();
+    return report.skinned != 0u;
+}
+
 bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
     for (unsigned i = 0; i < rt::kPassReads; ++i) {
         if (node.reads[i] == RtRes::None) {
@@ -338,6 +433,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
+    pose_skins(in, report);
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
@@ -350,6 +446,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             continue;
         }
         scene_.place(instance.rows_at, instance.id, instance.mask, name, instance.faces, instance.kind);
+    }
+    for (std::size_t i = 0; i < in.skins.size() && i < posed_.size(); ++i) {
+        const std::uint64_t name = posed_[i] != 0u ? geometry_.name(in.skins[i].key) : 0u;
+        if (name == 0u) {
+            report.waiting += posed_[i];  // posed, its first build still to come
+            continue;
+        }
+        scene_.place_in_view(in.skins[i].id, in.skins[i].mask, name, in.skins[i].kind);
     }
     const std::span<const rt::PlacedInstance> placed = scene_.placed();
     report.instances = static_cast<std::uint32_t>(placed.size());
@@ -381,6 +485,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ic.count[1] = records_at;
             ic.count[2] = in.mesh_at[rt::kPassMeshArenas];
             ic.count[3] = 0u;
+            std::memcpy(ic.view, in.eye_from_world, sizeof(ic.view));
             std::memcpy(constants.cpu, &ic, sizeof(ic));
             binds.constants = {constants.gpu, 256u};
             backend_.buffer_for(instance_buffer_, false);

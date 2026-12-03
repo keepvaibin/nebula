@@ -99,8 +99,8 @@ void RenderCore::rt_stop() noexcept {
 }
 
 // A mesh is traced through a structure built once from its vertices as they lie. A mesh whose vertices carry matrices of
-// their own (skinned) or a site's vertices (one stream with its own stride) need a step of their own (spec 2.1 pass 1,
-// RT_SkinAndOMM) and are not asked for here.
+// their own (skinned) is posed each frame it is drawn instead (rt_scene_items, core/rt_walk.h RtSkinIn); a site's
+// vertices (one stream with its own stride) need a step of their own and are not traced yet.
 void RenderCore::rt_want(std::uint32_t id, const core::GpuMesh& mesh) {
     if (rt_ == nullptr || mesh.site_stride != 0u || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u ||
         mesh.vertex_count == 0u) {
@@ -173,6 +173,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         Affine34 world_from_eye{};
         const bool invertible = affine_inverse(view_now, world_from_eye);
         std::memcpy(in.world_from_eye, world_from_eye.data(), sizeof(in.world_from_eye));
+        std::memcpy(in.eye_from_world, view_now.data(), sizeof(in.eye_from_world));
         Affine34 eye_from_before = affine_identity();
         Affine34 world_from_before{};
         if (rt_->view_before_known && affine_inverse(rt_->view_before, world_from_before)) {
@@ -203,6 +204,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_sun(list, pass, key_set, view_now, in);
         in.items = rt_->frame_items;
         in.instances = rt_->frame_instances;
+        in.skins = rt_->frame_skins;
         // What the GPU counted the last time this frame slot ran (its commands have finished: the renderer waited for them).
         std::uint32_t counted[rt::kCounters]{};
         const bool counts = rt_->started() && frame_index_ >= kFramesInFlight;
@@ -214,9 +216,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
             std::fprintf(stderr,
-                         "[rt] frame %llu: %u instances (%u wait for structures), scene %s, %u passes (%u refused), factor %s%s; "
-                         "pixels named %u, not named %u, darkened by the sun %u\n",
-                         static_cast<unsigned long long>(frame_index_), report.instances, report.waiting, report.scene ? "built" : "none",
+                         "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u\n",
+                         static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
+                         report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u);
@@ -246,6 +249,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
     items.clear();
     instances.clear();
+    rt_->frame_skins.clear();
+    rt_->frame_skin_draws.clear();
     rt_->frame_seen.clear();
     rt_->frame_set_uses.assign(list.light_set_count, 0u);
     if (!walk_.compose_gpu || walk_.rows_address == 0u) {
@@ -310,22 +315,29 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 continue;  // blended or not in the depth: not what the depth shows
             }
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
-            if (mesh.site_stride != 0u || mesh.matrices != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
+            if (mesh.site_stride != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
                 continue;  // a mesh rt_want builds no structure for
             }
-            const bool rigid = (item.flags & NEBULA_ITEM_ONE_MATRIX) != 0u || mesh.single_matrix != NEBULA_MODEL_NONE;
+            // A mesh whose vertices name their own matrices, drawn with them (Mario, an enemy): posed each frame by the
+            // skin pass (core/rt_walk.h RtSkinIn). Under one matrix whatever its vertices name, it is not traced yet.
+            const bool skinned = mesh.matrices != 0u;
+            if (skinned && (item.flags & NEBULA_ITEM_ONE_MATRIX) != 0u) {
+                continue;
+            }
+            const bool rigid = !skinned && ((item.flags & NEBULA_ITEM_ONE_MATRIX) != 0u || mesh.single_matrix != NEBULA_MODEL_NONE);
             const std::uint32_t add = rigid ? item.matrix * core::kRowsPerMatrix : 0u;
             const std::uint32_t row = base + walk_block_rows_[item.block] + add;
             const std::uint64_t seen_key = std::uint64_t{item.mesh} << 32u | row;
             if (!rt_->frame_seen.insert(seen_key).second) {
                 continue;
             }
-            const auto id = static_cast<std::uint32_t>(instances.size());
+            const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);  // its row of the item table
             if (id >= rt::kItemsMost) {
                 break;
             }
             gpu::Address arena = 0u;
-            std::uint32_t slot = mesh.attributes != 0u ? slot_of(mesh.arena, arena) : kRtMeshNone;
+            // A skinned draw's surface is the depth's: its stored vertices are not where it stands.
+            std::uint32_t slot = !skinned && mesh.attributes != 0u ? slot_of(mesh.arena, arena) : kRtMeshNone;
             const auto offset = [&](gpu::Address at) -> std::uint32_t { return static_cast<std::uint32_t>(at - arena); };
             if (slot != kRtMeshNone && (mesh.attributes < arena || mesh.indices < arena || mesh.positions < arena)) {
                 slot = kRtMeshNone;
@@ -350,6 +362,25 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[13] = walk_previous_[item.block] + add;
             words[20] = words[8];
             items.insert(items.end(), std::begin(words), std::end(words));
+            if (skinned) {
+                core::RtSkinIn skin;
+                const std::uint32_t draw = rt_->frame_skin_draws[item.mesh]++;
+                skin.key = std::uint64_t{1} << 63u | std::uint64_t{draw} << 32u | item.mesh;  // never a standing mesh's key
+                skin.positions = mesh.positions;
+                skin.matrices = mesh.matrices;
+                skin.indices = mesh.indices;
+                skin.vertex_count = mesh.vertex_count;
+                skin.index_count = mesh.index_count;
+                skin.index_bytes = mesh.index_bytes;
+                skin.rows_byte = row * 16u;
+                skin.id = id;
+                skin.mask = rt::kMaskOpaque | rt::kMaskEarly | rt::kMaskSolid;
+                rt_->frame_skins.push_back(skin);
+                if (item.light_set < list.light_set_count) {
+                    ++rt_->frame_set_uses[item.light_set];
+                }
+                continue;
+            }
             core::RtInstanceIn instance;
             instance.rows_at = row * 16u;
             instance.key = item.mesh;

@@ -157,7 +157,13 @@ void Scene::place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, s
     placed.flags = flags << 24u;
     placed.faces = faces == Faces::Both ? 0u : faces == Faces::Front ? 1u : 2u;
     placed.structure = structure;
-    placed.spare[0] = placed.spare[1] = 0u;
+    placed.from = kPlaceFromRows;
+    placed.spare = 0u;
+}
+
+void Scene::place_in_view(std::uint32_t id, std::uint32_t mask, std::uint64_t structure, std::uint32_t kind) {
+    place(0u, id, mask, structure, Faces::Both, kind);
+    placed_.back().from = kPlaceFromView;
 }
 
 void Scene::no_micromap(std::uint32_t instance) noexcept {

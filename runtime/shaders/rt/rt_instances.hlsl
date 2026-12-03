@@ -8,13 +8,15 @@
 
 // 32 bytes an instance (rt_scene.h PlacedInstance): its rows' first byte in g_rows, its id and mask word, its flags
 // word (high 8 bits, without the turn of a one-sided draw), which faces its draw shows (0 both, 1 front, 2 back), its
-// structure's address (two uints), two free.
+// structure's address (two uints), where its transform is from (0 its rows, 1 the view: a skinned draw, its vertices
+// posed in the world's space by rt_skin.hlsl), one free.
 ByteAddressBuffer g_placed : register(t1);
 ByteAddressBuffer g_rows : register(t29);
 RWByteAddressBuffer g_out : register(u9);
 
 cbuffer InstanceConstants : register(b0) {
-    uint4 g_count;  // x: instances; y: g_placed's first byte; z: g_rows' first byte in its view; w: g_out's first byte
+    uint4 g_count;    // x: instances; y: g_placed's first byte; z: g_rows' first byte in its view; w: g_out's first byte
+    float4 g_view[3]; // the scene camera's eye from the world: the transform of an instance placed from the view
 };
 
 // rt_scene.h's instance flags (the same bits in both APIs).
@@ -30,9 +32,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const uint at = g_count.y + id.x * 32u;
     const uint4 head = g_placed.Load4(at);        // rows' byte, id and mask, flags, faces
-    const uint2 structure = g_placed.Load2(at + 16u);
+    const uint4 tail = g_placed.Load4(at + 16u);  // structure (two uints), from, free
+    const uint2 structure = tail.xy;
     const uint row = g_count.z + head.x;
-    uint4 r0 = g_rows.Load4(row), r1 = g_rows.Load4(row + 16u), r2 = g_rows.Load4(row + 32u);
+    uint4 r0, r1, r2;
+    if (tail.z == 1u) {
+        r0 = asuint(g_view[0]);
+        r1 = asuint(g_view[1]);
+        r2 = asuint(g_view[2]);
+    } else {
+        r0 = g_rows.Load4(row);
+        r1 = g_rows.Load4(row + 16u);
+        r2 = g_rows.Load4(row + 32u);
+    }
     uint id_mask = head.y;
     uint flags = head.z;
     // A transform that is not finite means nothing to the build and spoils its bounds (rt_scene.cpp Scene::add): the
