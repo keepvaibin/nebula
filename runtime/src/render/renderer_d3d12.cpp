@@ -23,6 +23,10 @@
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/device_memory.h"
+#if defined(NEBULA_RT_HOST)
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_shaders.h"
+#endif
 #include "galaxy/render/streamline_bridge.h"
 #include "galaxy/render/xess_library.h"
 #include "galaxy/render/release_worker.h"
@@ -2454,6 +2458,36 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                                   adapter_desc.SubSysId);
             record_render_driver(dxgi_driver_version(adapter.Get()));
         }
+#if defined(NEBULA_RT_HOST)
+        {
+            // What the tracer needs of the device (rt/rt_caps.h), from what the device says: inline ray queries (DXR 1.1 with
+            // the shader model its shaders are compiled for, 6.5) and every texture in one table (resource binding tier 3).
+            // Ray tracing starts later (RenderCore::rt_start) and only if the config.ini flag is on and rt_capable().
+            ComPtr<ID3D12Device5> device5;
+            D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+            const bool dxr = SUCCEEDED(device_.As(&device5)) &&
+                             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
+                             options5.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+            D3D12_FEATURE_DATA_SHADER_MODEL shader_model{D3D_SHADER_MODEL_6_5};
+            D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+            RtCaps rt{};
+            rt.acceleration_structures = dxr;
+            rt.ray_queries = dxr && options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+                             SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model, sizeof(shader_model))) &&
+                             shader_model.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
+            rt.bindless = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
+                          options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+            rt.micromaps = dxr && static_cast<int>(options5.RaytracingTier) >= 12;  // D3D12_RAYTRACING_TIER_1_2
+            D3D12_FEATURE_DATA_ARCHITECTURE1 architecture{};
+            rt.unified_memory = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture))) &&
+                                architecture.UMA != FALSE;
+            rt.shaders = rt_shaders_present();
+            rt.enabled = true;  // Direct3D 12 enables nothing per device
+            rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
+            set_rt_caps(rt);
+            log_rt_caps("d3d12", rt, get_render_config().ray_tracing_enabled);
+        }
+#endif
         RenderFeatureCaps caps{};
         caps.d3d12_device_created = true;
         caps.d3d_feature_level =
@@ -4906,11 +4940,18 @@ void RendererD3D12::prepare_temporal_upscaler() {
     const RenderConfig cfg = get_render_config();
     const unsigned kind = cfg.upscaler;
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
+    // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
+    // the tracer left no guides for).
+#if defined(NEBULA_RT_HOST)
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported();
+#else
+    const bool rr = false;
+#endif
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ &&
         oh == temporal_output_h_ && kind == temporal_kind_ && wide == temporal_wide_ &&
-        (kind < 3u || quality == temporal_quality_)) {
+        (kind < 3u || (quality == temporal_quality_ && rr == temporal_rr_))) {
         if (temporal_pending_.valid() &&
             temporal_pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             temporal_ = temporal_pending_.get();
@@ -4926,6 +4967,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     drop_pending_upscaler();
     temporal_kind_ = kind;
     temporal_quality_ = quality;
+    temporal_rr_ = rr;
     temporal_wide_ = wide;
     temporal_history_valid_ = false;
     temporal_render_w_ = rw;
@@ -4946,7 +4988,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
         });
         return;
     }
-    temporal_ = create_dlss_upscaler(rw, rh, ow, oh, quality, wide);
+    temporal_ = create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
     if (temporal_) {
         std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh
                   << " -> " << ow << "x" << oh << "\n";
@@ -5086,6 +5128,14 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
         handed.texture(in.motion, gpu::Use::ColorWrite, gpu::Use::Common);
         handed.texture(in.reactive, gpu::Use::ColorWrite, gpu::Use::Common);
         handed.texture(in.output, gpu::Use::ColorWrite, gpu::Use::Common);
+        // An outside denoiser's guides (DLSS Ray Reconstruction), from the shader-read layout the tracer left them in.
+        if (const rt::Denoiser* denoiser = temporal_->denoiser()) {
+            if (const rt::DenoiseGuides guides = denoiser->pending_guides(); guides.valid) {
+                for (void* guide : {guides.diffuse_albedo, guides.specular_albedo, guides.normal_roughness, guides.hit_distance}) {
+                    handed.texture(static_cast<ID3D12Resource*>(guide), gpu::Use::ShaderRead, gpu::Use::Common);
+                }
+            }
+        }
         handed.issue();
     }
     const bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
@@ -6090,6 +6140,36 @@ void RendererD3D12::end_layer_2d() {
 
 // The scene target's depth, single-sample (MSAA resolves it, sample 0), read by the occlusion; the product lands on the
 // scene target's own colour target, every sample of a multisampled one.
+// Ray tracing's hooks (core/rt_walk.h): the frame's commands and descriptors for the tracer's passes, and the scene's depth as
+// a pass reads it. The tracer's passes leave their own pipeline bound: the next draw binds the scene's again.
+RendererD3D12::RtCommands RendererD3D12::rt_commands_begin() { return {command_list_.Get(), &srv_ring_}; }
+
+void RendererD3D12::rt_commands_end() {
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    invalidate_draw_bindings();
+    bound_rt_aux_ = 0xFFu;
+}
+
+bool RendererD3D12::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
+    if (!live_->depth || !live_->color || live_->msaa.samples > 1u) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->depth.Get(), gpu::Use::DepthWrite, gpu::Use::ShaderRead);
+    uses.issue();
+    const D3D12_RESOURCE_DESC desc = live_->depth->GetDesc();
+    depth = {live_->depth.Get(), static_cast<std::uint32_t>(kSceneDepthSrvFormat)};
+    width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
+    height = std::min(live_->map.height, desc.Height);
+    return true;
+}
+
+void RendererD3D12::rt_depth_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->depth.Get(), gpu::Use::ShaderRead, gpu::Use::DepthWrite);
+    uses.issue();
+}
+
 void RendererD3D12::record_scene_ao() {
     const GpuPassScope pass{*this, GpuPass::SceneAo};
     if (!ambient_occlusion_.ready() || !live_->depth || !live_->color) {
