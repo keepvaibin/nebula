@@ -79,7 +79,9 @@ def main():
         command = [dxc, "-nologo", "-T", PROFILE, "-E", entry, "-O3", "-WX", "-HV", "2021", "-I", SOURCES,
                    os.path.join(SOURCES, file), "-Fo", target]
         if backend == "spirv":
-            command += ["-spirv", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
+            # Every module's entry point is `main` in SPIR-V, whatever its HLSL name (rt_vk_backend.cpp makes each pipeline
+            # with pName "main"; the SHaRC passes' entries are named sharc_clear, sharc_update, sharc_resolve).
+            command += ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
                         "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
         done = subprocess.run(command, capture_output=True, text=True)
         said = (done.stdout + done.stderr).strip()

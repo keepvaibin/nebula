@@ -45,6 +45,7 @@ per_pixel_lighting	config	per_pixel_lighting	bool	0|1	0	Graphics	-	y	y	one Light
 enhanced_lighting	config	enhanced_lighting	bool	0|1	0	Graphics	-	y	y	one Lighting choice with per_pixel_lighting	Lighting
 ambient_occlusion	config	ambient_occlusion	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion_ssao	Ambient occlusion
 ambient_occlusion_ssao	config	ambient_occlusion_ssao	bool	0|1	0	Graphics	-	y	y	one choice with ambient_occlusion	Ambient occlusion
+ray_tracing_enabled	config	ray_tracing_enabled	bool	0|1	0	Graphics	-	y	n	the device can trace (ray_tracing_offered); Direct3D 12 and Vulkan	Ray tracing
 bloom	config	bloom	int	0..200/10	100	Graphics	-	y	y	-	Bloom
 texture_packs	config	texture_packs	bool	0|1	1	Graphics	-	y	y	one choice with texture_pack_preload	Texture packs
 texture_pack_preload	config	texture_pack_preload	bool	0|1	0	Graphics	-	y	y	one choice with texture_packs	Texture packs

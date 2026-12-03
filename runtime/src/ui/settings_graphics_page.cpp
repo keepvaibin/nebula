@@ -288,6 +288,11 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                         },
                         "SOFT SHADOWS IN CORNERS, CREASES AND WHERE THINGS MEET THE GROUND"});
     }
+    if (state.ray_tracing_offered) {
+        rows.push_back({"RAY TRACING", render.ray_tracing_enabled ? "ON" : "OFF",
+                        [&host](RenderConfig& draft, int) { draft.ray_tracing_enabled = !draft.ray_tracing_enabled; },
+                        "SUN SHADOWS TRACED THROUGH EVERY MODEL IN THE SCENE"});
+    }
     {
         {
             // In steps of ten percent; 0 off.

@@ -489,6 +489,9 @@ bool Backend::State::make_pipelines() {
         if (index == static_cast<unsigned>(RtShader::Omm) && !micromaps) {
             continue;
         }
+        if (index == static_cast<unsigned>(RtShader::Probe)) {
+            continue;  // shaders_load's own layout (its u0 a buffer, not the passes' image): never a pass
+        }
         if (rt_shader_made_on_first_use(static_cast<RtShader>(index))) {
             ++later;
             continue;
@@ -785,6 +788,7 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
     s.commands = static_cast<VkCommandBuffer>(commands);
     s.frame_slot = frame_slot % kFramesInFlight;
     s.asked = false;
+    s.texture_set = VK_NULL_HANDLE;  // this frame's, below; none until the renderer has made its image set
     // The last frame's builds, micromap builds and passes before this frame's. Nothing else orders two
     // submissions on one queue, and this frame takes the same build scratch again from its start, builds the top level
     // into the same structure, refits Moving structures in place and writes the buffers builds read. The copies of its
@@ -879,7 +883,21 @@ BuildSizes Backend::scene_sizes(std::uint32_t instances) const {
 }
 
 void Backend::build_scene(gpu::Address instances, std::uint32_t count, const Structure& to, const Range& scratch) {
-    const VkAccelerationStructureGeometryKHR geometry = instances_of(device_address(state_->device, instances));
+    // The instances lie in a buffer of the tracer's (buffer_address: already the device's address, as the walk's
+    // instance pass writes them) or in the renderer's memory (its own addresses, resolved to the device's).
+    std::uint64_t at = 0u;
+    for (const State::OwnBuffer& own : state_->buffers) {
+        if (own.buffer != VK_NULL_HANDLE && instances >= own.address && instances < own.address + own.bytes) {
+            at = instances;
+            break;
+        }
+    }
+    at = at != 0u ? at : device_address(state_->device, instances);
+    if (at == 0u) {
+        std::fprintf(stderr, "[rt] vulkan: the instances' address names no buffer: the scene is not built\n");
+        return;
+    }
+    const VkAccelerationStructureGeometryKHR geometry = instances_of(at);
     VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
     info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
@@ -1097,8 +1115,9 @@ TextureView Backend::image_to_read(std::uint32_t image) {
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
+    // No pass runs before the renderer's image set exists (its first texture): the passes' layout names set 1.
     if (index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || groups_x == 0u || groups_y == 0u ||
-        s.layout == VK_NULL_HANDLE) {
+        s.layout == VK_NULL_HANDLE || s.texture_set == VK_NULL_HANDLE) {
         return false;
     }
     if (s.pipelines[index] == VK_NULL_HANDLE && !s.make_pipeline(index)) {
@@ -1243,7 +1262,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     s.touched(binds);
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipelines[index]);
     const VkDescriptorSet sets[2] = {set, s.texture_set};
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0u, s.texture_set != VK_NULL_HANDLE ? 2u : 1u, sets, 0u, nullptr);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0u, 2u, sets, 0u, nullptr);
     vkCmdDispatch(commands, groups_x, groups_y, 1u);
     return true;
 }

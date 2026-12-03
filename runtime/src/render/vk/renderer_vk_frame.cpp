@@ -1953,10 +1953,45 @@ RendererVk::RtCommands RendererVk::rt_commands_begin() {
 void RendererVk::rt_commands_end() {
     begin_scene_pass();
     reset_draw_bindings();
+    if (rt_factor_ == nullptr) {
+        return;
+    }
+    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour.
+    vk::Texture& factor = *rt_factor_;
+    rt_factor_ = nullptr;
+    const VkPipeline pipeline = scene_utility_pipeline(SceneUtility::Multiply);
+    if (pipeline == VK_NULL_HANDLE) {
+        return;
+    }
+    const GpuPassScope pass{*this, GpuPass::SceneAo};
+    const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
+    write_conversion_input(source, factor.view);
+    const SceneConversionShaderConstants constants = make_scene_conversion_constants(
+        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(rt_factor_width_), static_cast<float>(rt_factor_height_));
+    // The scene's part, as the clears' draws set it (the pass's dynamic state was reset with its bindings).
+    const VkExtent2D part = scene_part();
+    const VkViewport viewport{0.0f, static_cast<float>(part.height), static_cast<float>(part.width), -static_cast<float>(part.height),
+                              0.0f, 1.0f};
+    const VkRect2D rect{{0, 0}, part};
+    vkCmdSetViewport(commands_, 0, 1, &viewport);
+    vkCmdSetScissor(commands_, 0, 1, &rect);
+    vkCmdBindPipeline(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(commands_, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
+    vkCmdPushConstants(commands_, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+    vkCmdDraw(commands_, 3, 1, 0, 0);
+    reset_draw_bindings();
+    bind_scene();
+}
+
+void RendererVk::rt_apply(void* factor, unsigned width, unsigned height) noexcept {
+    rt_factor_ = live_->samples > 1u || width == 0u || height == 0u ? nullptr : static_cast<vk::Texture*>(factor);
+    rt_factor_width_ = width;
+    rt_factor_height_ = height;
 }
 
 void* RendererVk::rt_texture_layout() const noexcept {
-    return bindless_images_ != VK_NULL_HANDLE ? static_cast<void*>(draw_layout_.sets[1]) : nullptr;
+    // The layout exists from the start with descriptor indexing; the set it names is made at the first texture.
+    return bindless_ ? static_cast<void*>(draw_layout_.sets[1]) : nullptr;
 }
 
 bool RendererVk::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {

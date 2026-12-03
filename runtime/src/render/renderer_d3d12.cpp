@@ -2485,6 +2485,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             rt.enabled = true;  // Direct3D 12 enables nothing per device
             rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
             set_rt_caps(rt);
+            set_ray_tracing_offered(rt_capable(rt));
             log_rt_caps("d3d12", rt, get_render_config().ray_tracing_enabled);
         }
 #endif

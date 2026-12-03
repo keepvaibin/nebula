@@ -44,6 +44,8 @@
 #include "galaxy/render/mod_post.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/dynamic_resolution.h"
+#include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_denoiser.h"
 #include <nebula_frame_list.h>
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
@@ -57,6 +59,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -99,6 +102,24 @@ public:
     void set_scene_ao_view(const SceneView& view) noexcept { scene_ao_view_ = view; }
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
     void record_scene_ao();
+    // Ray tracing's hooks (core/rt_walk.h), as RendererVk's: the frame's command buffer and the texture table for the
+    // tracer's passes (rt_mtl_backend.mm Backend::begin: the array's buffer, and what makes its textures resident on a
+    // compute encoder), and the scene's depth as a pass reads it, between rt_depth_begin and rt_depth_end, with its size
+    // in pixels. False without a single-sampled scene. rt_commands_end opens the scene pass again.
+    struct RtCommands {
+        void* commands = nullptr;
+        void* descriptors = nullptr;
+    };
+    [[nodiscard]] RtCommands rt_commands_begin();
+    void rt_commands_end();
+    [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
+    void rt_depth_end() noexcept {}
+    // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its mtl::Texture, drawn by
+    // rt_commands_end in the scene's pass when it opens again.
+    void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
+    void rt_wait_idle() { wait_for_gpu_idle(); }
+    [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
+    [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone
     // The game's bloom (mtl::GameBloom): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -439,6 +460,7 @@ private:
         std::uint8_t write_mask = 0;  // of the first colour (MTLColorWriteMask); the others are never written
         std::uint8_t samples = 1;
         bool depth = false;           // a depth and stencil target is attached
+        bool multiply = false;        // the first colour times the shader's output (RGB; alpha kept)
         friend bool operator==(const UtilityKey&, const UtilityKey&) = default;
     };
     struct UtilityKeyHasher {
@@ -467,7 +489,7 @@ private:
     [[nodiscard]] mtl::Object utility_pipeline(const UtilityKey& key);          // id<MTLRenderPipelineState>
     [[nodiscard]] mtl::Object utility_function(mtl::UtilityShader shader);     // id<MTLFunction>
     // The pipeline of one of the renderer's own draws in the open scene pass (its targets and samples).
-    [[nodiscard]] mtl::Object scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask);
+    [[nodiscard]] mtl::Object scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask, bool multiply = false);
     // A draw of three vertices with `pipeline` in `encoder` (an id<MTLRenderCommandEncoder>): the depth use, the
     // viewport over `width` x `height`, `scissor`, `constants` pushed to both functions, and `texture` at index 0 with
     // the linear clamp sampler. `viewport`: the viewport when it is not the whole target.
@@ -539,6 +561,13 @@ private:
     unsigned frame_slot_ = 0;
     Frame* frame_ = &frames_[0];
     mtl::Object commands_ = nullptr;  // id<MTLCommandBuffer> where work records (frame_->lists.back())
+    // Ray tracing (rt_commands_begin): the table handed to the tracer and what makes its textures resident; rt_apply's
+    // factor until rt_commands_end draws it. The device's record (rt_caps.h) is written once the device exists.
+    void rt_record_caps();
+    rt::Backend::TextureTable rt_textures_{};
+    std::function<void(void*)> rt_resident_;
+    const mtl::Texture* rt_factor_ = nullptr;
+    unsigned rt_factor_width_ = 0u, rt_factor_height_ = 0u;
     mtl::Object pass_ = nullptr;      // id<MTLRenderCommandEncoder>: the open scene pass
     // id<MTLParallelRenderCommandEncoder>: the open scene pass when it is a parallel one (pass_ is then one of its
     // encoders). A tile-based GPU's scene passes are, once a walk has recorded a pass in chunks: the chunks then run in

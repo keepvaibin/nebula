@@ -402,6 +402,7 @@ void RendererVk::report_adapter() {
         // only if the config.ini flag is on and rt_capable().
         const RtCaps rt = context.rt_caps();
         rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
+        set_ray_tracing_offered(rt_capable(rt));
         log_rt_caps("vulkan", rt, get_render_config().ray_tracing_enabled);
     }
 #endif
@@ -549,7 +550,10 @@ bool RendererVk::create_layouts() {
             const VkDescriptorSetLayoutBinding binding{
                 0, images ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER,
                 bindless_ ? (images ? texture_array_limit_ : vk::kBindlessSamplerSlots) : vk::kBoundTableSlots,
-                VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+                // The tracer's passes read the image array as their set 1 (rt_vk_backend.cpp) where the device traces.
+                images && bindless_ && vk::Context::get().rt_caps().enabled ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT}
+                                                                         : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
+                nullptr};
             VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
             info.bindingCount = 1;
             info.pBindings = &binding;
@@ -1578,7 +1582,7 @@ VkShaderModule RendererVk::utility_module(vk::UtilitySpirv shader) {
 VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout, vk::UtilitySpirv vs_shader,
                                                vk::UtilitySpirv ps_shader, VkColorComponentFlags write_mask,
                                                bool blend, bool strip, bool depth_write,
-                                               VkSampleCountFlagBits samples, bool color_attachment) {
+                                               VkSampleCountFlagBits samples, bool color_attachment, bool multiply) {
     const VkDevice device = vk::Context::get().device();
     const VkShaderModule vs = utility_module(vs_shader);
     const VkShaderModule ps = utility_module(ps_shader);
@@ -1616,6 +1620,15 @@ VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayo
         target.colorBlendOp = VK_BLEND_OP_ADD;
         target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        target.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (multiply) {
+        // The colour times the program's (the alpha written stays the target's: the write mask leaves it out).
+        target.blendEnable = VK_TRUE;
+        target.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        target.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        target.colorBlendOp = VK_BLEND_OP_ADD;
+        target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         target.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blend_info{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -1710,6 +1723,10 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
                                            kind == SceneUtility::Conversion ? vk::UtilitySpirv::SceneConversionPs
                                                                             : vk::UtilitySpirv::DisplayFilterPs,
                                            kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples);
+        break;
+    case SceneUtility::Multiply:
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
+                                           kRgb, false, false, false, samples, true, true);
         break;
     case SceneUtility::Count:
         break;

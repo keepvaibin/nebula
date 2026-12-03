@@ -39,6 +39,7 @@ std::size_t RendererMtl::UtilityKeyHasher::operator()(const UtilityKey& key) con
     mix(key.write_mask);
     mix(key.samples);
     mix(key.depth ? 1u : 0u);
+    mix(key.multiply ? 1u : 0u);
     return static_cast<std::size_t>(hash);
 }
 
@@ -69,6 +70,16 @@ mtl::Object RendererMtl::utility_pipeline(const UtilityKey& key) {
         for (unsigned i = 0; i < key.color_count; ++i) {
             descriptor.colorAttachments[i].pixelFormat = static_cast<MTLPixelFormat>(key.colors[i]);
             descriptor.colorAttachments[i].writeMask = i == 0u ? key.write_mask : MTLColorWriteMaskNone;
+        }
+        if (key.multiply) {
+            MTLRenderPipelineColorAttachmentDescriptor* const target = descriptor.colorAttachments[0];
+            target.blendingEnabled = YES;
+            target.sourceRGBBlendFactor = MTLBlendFactorZero;
+            target.destinationRGBBlendFactor = MTLBlendFactorSourceColor;
+            target.rgbBlendOperation = MTLBlendOperationAdd;
+            target.sourceAlphaBlendFactor = MTLBlendFactorZero;
+            target.destinationAlphaBlendFactor = MTLBlendFactorOne;
+            target.alphaBlendOperation = MTLBlendOperationAdd;
         }
         if (key.depth) {
             descriptor.depthAttachmentPixelFormat = static_cast<MTLPixelFormat>(draw_layout_.depth);
@@ -155,7 +166,7 @@ void RendererMtl::prepare_utility_pipelines() {
     }
 }
 
-mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask) {
+mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::uint8_t write_mask, bool multiply) {
     UtilityKey key;
     key.vertex = mtl::UtilityShader::BlitVs;
     key.fragment = fragment;
@@ -174,6 +185,7 @@ mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::u
     key.write_mask = write_mask;
     key.samples = static_cast<std::uint8_t>(aux != 0u ? 1u : live_->samples);
     key.depth = true;
+    key.multiply = multiply;
     return utility_pipeline(key);
 }
 

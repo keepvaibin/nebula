@@ -30,10 +30,6 @@ struct RtCaps {
 
 [[nodiscard]] constexpr bool rt_capable(const RtCaps& caps) noexcept { return rt_refusal(caps) == nullptr; }
 
-// The RAY TRACING row is shown to players only once the tracer is finished. Until then the
-// setting is reached from config.ini alone, and every build follows it (render_config.cpp sanitize).
-inline constexpr bool kRayTracingRowOffered = false;
-
 // The renderer's record of its device, set once the device exists (render thread) and read from any thread.
 void set_rt_caps(const RtCaps& caps) noexcept;
 [[nodiscard]] RtCaps rt_caps() noexcept;

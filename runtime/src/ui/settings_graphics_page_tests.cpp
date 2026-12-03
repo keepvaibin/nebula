@@ -16,6 +16,7 @@ public:
     bool clock_missing = false;
     bool missed = false;
     bool dynamic_offered = false;
+    bool ray_tracing = false;
     unsigned msaa_max = 8;
     const char* fsr3_needs = nullptr;
     unsigned refresh_hz = 144;
@@ -33,6 +34,7 @@ public:
         state.frame_rates.display_clock_missing = clock_missing;
         state.target_missed = missed;
         state.dynamic_resolution_offered = dynamic_offered;
+        state.ray_tracing_offered = ray_tracing;
         state.temporal_upscaling = temporal;
         state.folders_open = folders;
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
@@ -138,9 +140,21 @@ int main() {
 
         config.aa_mode = 1u;
         rows = galaxy::ui::graphics_page(config, host);
-        check(!has(rows, "RAY TRACING") && !has(rows, "RAY TRACING QUALITY") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") &&
-                  has(rows, "LIGHTING") && has(rows, "AMBIENT OCCLUSION"),
-              "no ray tracing rows; anti-aliasing, MSAA, lighting and occlusion are always offered");
+        check(!has(rows, "RAY TRACING") && has(rows, "SMAA QUALITY") && has(rows, "MSAA") && has(rows, "LIGHTING") &&
+                  has(rows, "AMBIENT OCCLUSION"),
+              "no ray tracing row on a device that cannot trace; anti-aliasing, MSAA, lighting and occlusion are always offered");
+        host.ray_tracing = true;
+        config.ray_tracing_enabled = false;
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "RAY TRACING").value == "OFF" && at(rows, "RAY TRACING") == at(rows, "AMBIENT OCCLUSION") + 1u,
+              "a device that can trace offers the row, off, after ambient occlusion");
+        row(rows, "RAY TRACING").change(config, 1);
+        check(config.ray_tracing_enabled, "the row turns ray tracing on");
+        rows = galaxy::ui::graphics_page(config, host);
+        check(row(rows, "RAY TRACING").value == "ON", "and shows it on");
+        row(rows, "RAY TRACING").change(config, -1);
+        check(!config.ray_tracing_enabled, "either way turns it back off");
+        host.ray_tracing = false;
         // P-087: MSAA offers no more samples than the renderer's scene target takes, and shows the count that runs.
         host.msaa_max = 4;
         config.msaa_samples = 8;

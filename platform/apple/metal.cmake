@@ -100,7 +100,14 @@ target_sources(galaxy_render_mtl PRIVATE
     "${nebula_apple_rt_dir}/rt_active.cpp"
     "${nebula_apple_rt_dir}/rt_denoiser.cpp"
     "${nebula_apple_rt_dir}/rt_geometry.cpp"
-    "${nebula_apple_rt_dir}/rt_scene.cpp")
+    "${nebula_apple_rt_dir}/rt_scene.cpp"
+    # The frame graph and its glue (rt_sources.cmake's galaxy_rt_walk): the render core calls them (NEBULA_RT_HOST) through
+    # the renderer's hooks (mtl/renderer_mtl_rt.mm); with the back end a refusal, nothing starts.
+    "${nebula_root}/runtime/src/render/core/rt_walk.cpp"
+    "${nebula_root}/runtime/src/render/core/rt_glue.cpp"
+    "${nebula_root}/runtime/src/rt_game_bridge.cpp")
+target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_RT_HOST=1)
+target_link_libraries(galaxy_render_mtl PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
 if(NEBULA_METAL_RAY_TRACING)
     target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_METAL_RAY_TRACING=1)
     # The tracer's MSL (the shader lane's rule makes rt_shaders_msl.h: kRtShaders, each shader's text and threadgroup size,

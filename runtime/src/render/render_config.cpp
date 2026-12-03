@@ -441,7 +441,16 @@ RenderFeatureStatus make_render_feature_status(
 namespace {
 std::atomic<bool> s_curved_surfaces_offered{false};
 std::atomic<bool> s_dynamic_resolution_offered{false};
+std::atomic<bool> s_ray_tracing_offered{false};
 }  // namespace
+
+void set_ray_tracing_offered(bool offered) noexcept {
+    s_ray_tracing_offered.store(offered, std::memory_order_relaxed);
+}
+
+bool ray_tracing_offered() noexcept {
+    return s_ray_tracing_offered.load(std::memory_order_relaxed);
+}
 
 void set_dynamic_resolution_offered(bool offered) noexcept {
     s_dynamic_resolution_offered.store(offered, std::memory_order_relaxed);

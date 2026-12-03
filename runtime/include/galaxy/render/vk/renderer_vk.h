@@ -175,9 +175,9 @@ public:
     void rt_commands_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
-    // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply). Not drawn on Vulkan yet: the scene keeps
-    // its own light while the Vulkan tracer's passes run.
-    void rt_apply(void*, unsigned, unsigned) noexcept {}
+    // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its vk::Texture in shader-read
+    // layout, drawn by rt_commands_end in the scene's pass when it opens again.
+    void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
     void rt_wait_idle() { wait_for_gpu_idle(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
@@ -682,7 +682,7 @@ private:
                                                      VkColorComponentFlags write_mask, bool blend, bool strip,
                                                      bool depth_write,
                                                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                     bool color_attachment = true);
+                                                     bool color_attachment = true, bool multiply = false);
     [[nodiscard]] VkShaderModule utility_module(vk::UtilitySpirv shader);
 
     // Frame recording.
@@ -852,6 +852,8 @@ private:
 
     // Layouts and passes.
     vk::RenderLayout draw_layout_{};
+    vk::Texture* rt_factor_ = nullptr;  // rt_apply's, until rt_commands_end draws it
+    unsigned rt_factor_width_ = 0u, rt_factor_height_ = 0u;
     rt::Backend::TextureTable rt_textures_{};  // what rt_commands_begin hands the tracer: the image array's set and layout
     VkDescriptorSetLayout utility_set_layout_ = VK_NULL_HANDLE;  // t0, s0 (linear clamp)
     VkPipelineLayout utility_layout_ = VK_NULL_HANDLE;      // utility set + 64 bytes of push constants
@@ -1107,7 +1109,8 @@ private:
     // The renderer's own draws into the scene target pass, per scene target sample count (log2), made at first use: masked clears,
     // and whole-colour and depth clears as draws (DeviceQuirks::clear_with_draw only; null otherwise), and the output scene's
     // first draw, the scene resampled as conversion_pipeline_ and display_filter_pipeline_ do (enter_output_scene).
-    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Count };
+    // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
+    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Count };
     std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample

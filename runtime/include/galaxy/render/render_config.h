@@ -404,6 +404,10 @@ void set_curved_surfaces_offered(bool offered) noexcept;
 // RenderConfig::dynamic_resolution takes effect.
 void set_dynamic_resolution_offered(bool offered) noexcept;
 [[nodiscard]] bool dynamic_resolution_offered() noexcept;
+// Whether the renderer's device can trace (rt/rt_caps.h rt_capable, set beside the device's record): the RAY TRACING
+// row is offered and RenderConfig::ray_tracing_enabled takes effect.
+void set_ray_tracing_offered(bool offered) noexcept;
+[[nodiscard]] bool ray_tracing_offered() noexcept;
 
 // The scene target scale config.ini keeps for the next start. The overlay sets it with the live value so config.ini and the
 // running renderer agree.

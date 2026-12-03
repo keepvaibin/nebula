@@ -24,6 +24,7 @@ struct GraphicsPageState {
     bool spatial_upscaling = false;
     bool curved_surfaces_offered = false;
     bool dynamic_resolution_offered = false;
+    bool ray_tracing_offered = false;  // the device can trace (ray_tracing_offered())
     // The most MSAA samples the renderer's scene target takes (RenderFeatureCaps::msaa_max_samples), 1 for none: the
     // MSAA row offers no more. 8 before a renderer reports one.
     unsigned msaa_max_samples = 8;
