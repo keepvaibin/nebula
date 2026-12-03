@@ -1,8 +1,8 @@
 # Nebula native plan: status
 
-Written 2026-12-02 15:24. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-02 18:48. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
-Steps landed: 152 of 173 (88%).
+Steps landed: 158 of 173 (91%).
 
 In work now: Nothing started.
 
@@ -26,9 +26,9 @@ In work now: Nothing started.
 | R6 | 7 | 7 |
 | G3 | 5 | 7 |
 | G4 | 5 | 5 |
-| G5 | 3 | 5 |
-| R7 | 6 | 8 |
-| R8 | 0 | 6 |
+| G5 | 4 | 5 |
+| R7 | 8 | 8 |
+| R8 | 3 | 6 |
 | R9 | 2 | 2 |
 | R10 | 4 | 4 |
 | G7 | 7 | 7 |
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -64,7 +64,7 @@ Nothing is blocked.
 
 No tool was mended.
 
-## Decisions (434)
+## Decisions (443)
 
 - 2026-11-23 S0.2.1: LoadSlice: 32 items a frame; an item is a phase of GameScene::initAfterScenarioChosen, the player, one placement made whole, one piece of FileSelector::initStep, or one Star Bit of the reserve (because the card asks for a fixed count of work and names no count; the count is a constant in one place, no player sees which frame of the load an item falls in, and the load worker (G3.7) replaces the slices)
 - 2026-11-23 S0.2.1: Drawing's random stream (MR::getDrawRandom) is seeded with the same seed as the game's stream, in setRandomSeedFromStageName and setFixedRandomSeed (because a fixed seed keeps the cosmetic numbers the same in every run of a replay and needs no new setting; the draw stream runs through the same sequence as the game's but is advanced only by drawing, so neither changes the other)
@@ -500,6 +500,15 @@ No tool was mended.
 - 2026-12-02 R7.6: The after-scene passes are not merged into one instance here, and the phone's bloom setting waits (because both are judged by a tablet measure (P-319), which this lane does not run)
 - 2026-12-02 R7.6: P-027 stays open after its one-draw start lands (because the HDR path runs only with Windows HDR on, which no test run here switches; it is proven on an HDR display)
 - 2026-12-02 R7.6: The multisampled colour's store and opening a pass at its first draw (P-053) stay owed (because they change every MSAA pass and are proven by a tiled-GPU measure, not by pictures)
+- 2026-12-02 R7.7: DLSS keeps its wait at a size change (P-049) (because every DLSS context has viewport 0, so an old and a new one cannot live side by side)
+- 2026-12-02 R7.7: The FSR 3 frame-generation context is not changed (P-050) (because its swap chain hand-over is its own step; R7.7 retires only the pictures it reads)
+- 2026-12-02 R7.7: TextureStore's retired list and DisplayPictures' retired textures stay (because they hold textures by their last use, not by a frame slot; the ring keeps frame-slot owners)
+- 2026-12-02 R7.7: Direct3D 12's internal-resolution wait stays (because it runs between frames when the internal size changes, which the ring does not cover)
+- 2026-12-02 R7.8: R7.7 and R7.8 land as one commit (because they change the same files)
+- 2026-12-02 R7.8: P-367's no-crash half stays owed (because a forced renderer never falls back, and the renderer check's child does not take --diagnostics)
+- 2026-12-02 R8.3: The simple bloom's ring weight is exactly 1/8 (31/255 before), a picture change declared (because the byte cut was the console's, not the authored value)
+- 2026-12-02 R8.4: P-301's taps are capped in the shader at 8 texels of width, spread beyond it, not by a downsampled chain (because every blur the game asks stays under the cap up to a 4K frame; the target sizes stay the planner's)
+- 2026-12-02 R8.3: R8.3 lands before R8.1; the screen blur's depth key moves with R8.1 (because the bloom and blur-alpha parts do not read the depth copy)
 
 ## Checks changed during the run (268)
 
