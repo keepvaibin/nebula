@@ -75,6 +75,9 @@ struct RenderConfig {
     bool     ambient_occlusion   = false;
     // Which: SSAO instead of GTAO.
     bool     ambient_occlusion_ssao = false;
+    // Ray tracing (render/rt, core/rt_walk.h): a plain config.ini flag with no settings row, off by default. Off, or on a
+    // device that cannot trace, nothing of the tracer is made (rt/rt_active.h).
+    bool     ray_tracing_enabled = false;
     // The game's bloom (game_bloom.h) at `bloom` percent of its strength (0 off, up to kMaxBloom).
     unsigned bloom               = 100;
 

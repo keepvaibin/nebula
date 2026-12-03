@@ -2169,6 +2169,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
             renderer_.set_scene_camera(projection.near_z, projection.far_z, projection.fov_y);
         }
     }
+    rt_scene_end(pass);  // ray tracing's frame, where the scene's depth is final (core/rt_glue.cpp); nothing when it is off
     if (!ambient_occlusion_ || !scene_phase_ || pass.scene_view == NEBULA_NONE32) {
         return;
     }

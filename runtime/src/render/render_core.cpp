@@ -1513,6 +1513,8 @@ bool RenderCore::restart_device() {
             mark = now;
         };
         lap(steps.waited);
+        rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
+        rt_gave_up_ = false;
         pipelines_.shutdown();
         lap(steps.pipelines);
         movie_playback_.shutdown();
@@ -2177,6 +2179,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         galaxy::timeline::record(galaxy::timeline::Event::ListOpsBegin, entry.data.serial, 0u);
         g_drawn_game_frame = entry.data.list->game_frame;
         advance_idle_clock(entry.data.serial);
+        rt_meshes(entry.registry_ops);  // the tracer's structures for the meshes this list brings or frees
         registries_.apply(entry.registry_ops, renderer_.submitted_fence_value());
         if (const std::string bad = registries_.bad_id(*entry.data.list); !bad.empty()) [[unlikely]] {
             entry.data.refused = true;
@@ -2442,6 +2445,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         std::cerr << "[gpu] device lost (asked) at frame " << frame_index_ << '\n';
         renderer_.lose_device();
     }
+    rt_follow_setting();  // ray tracing starts or stops with the config.ini flag (core/rt_glue.cpp); nothing when it is off
     {
         // Interpolated frames: a present rate above 60. Decided per list.
         const RenderConfig cfg = get_render_config();

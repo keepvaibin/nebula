@@ -20,8 +20,13 @@ set(galaxy_rt_common
     "${galaxy_rt_dir}/rt_geometry.cpp"
     "${galaxy_rt_dir}/rt_scene.cpp")
 
+# RenderCore's part (core/rt_walk.h): the frame graph and its glue. NEBULA_RT_HOST, set on the two renderers' targets below, is
+# what makes render_core.h call it; every other target (Direct3D 11, Metal, the SDL builds) gets inline no-ops and none of it.
+set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_render_dir}/core/rt_glue.cpp")
+
 if(TARGET galaxy_render)
-    target_sources(galaxy_render PRIVATE ${galaxy_rt_common} "${galaxy_rt_dir}/rt_backend_d3d12.cpp")
+    target_sources(galaxy_render PRIVATE ${galaxy_rt_common} "${galaxy_rt_dir}/rt_backend_d3d12.cpp" ${galaxy_rt_walk})
+    target_compile_definitions(galaxy_render PRIVATE NEBULA_RT_HOST=1)
     if(GALAXY_RT_SHADER_DIR_DXIL)
         target_include_directories(galaxy_render PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
         target_compile_definitions(galaxy_render PRIVATE GALAXY_RT_DXIL=1)
@@ -29,7 +34,8 @@ if(TARGET galaxy_render)
 endif()
 
 if(TARGET galaxy_render_vk)
-    target_sources(galaxy_render_vk PRIVATE ${galaxy_rt_common} "${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp")
+    target_sources(galaxy_render_vk PRIVATE ${galaxy_rt_common} "${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp" ${galaxy_rt_walk})
+    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_RT_HOST=1)
     if(GALAXY_RT_SHADER_DIR_SPIRV)
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
         target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_RT_SPIRV=1)
@@ -68,6 +74,10 @@ target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURR
 if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
 endif()
-foreach(name rt_caps rt_geometry rt_backend_fake rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser)
+galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
+    "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp"
+    "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp" "${galaxy_rt_dir}/rt_shaders.cpp")
+galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")
+foreach(name rt_caps rt_geometry rt_backend_fake rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk world_lights)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})
 endforeach()
