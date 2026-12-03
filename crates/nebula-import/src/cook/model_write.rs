@@ -1069,6 +1069,72 @@ pub const RTGN_BYTES: usize = 8;
 
 /// The de-baking gains of a model's meshes (debake.rs) as RTGN's records and words, or None when no mesh takes one.
 fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
+    // A far twin (`<stem>low`, `middle`, `break`) lifts the materials its main model also has to the main model's
+    // references (cook/hit_record.rs twins, read before the cook), so that the two never differ in brightness.
+    let shared = super::hit_record::twin_debake(stem).map(|main| shared_by_material(ir, &main)).unwrap_or_default();
+    rt_gains_with(ir, stem, meshes, &shared)
+}
+
+/// A main model's references (by lower-case material name) as the model's materials (by number) take them: the
+/// materials of the same name; a material the main model lacks has none and keeps its own.
+fn shared_by_material(ir: &ModelIr, main: &HashMap<String, super::debake::Reference>) -> HashMap<u32, super::debake::Reference> {
+    ir.materials
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| main.get(&m.name.to_ascii_lowercase()).map(|r| (i as u32, r.clone())))
+        .collect()
+}
+
+/// The references a model used, by material number, as `debake_references` gives them: by lower-case name, the
+/// first material of a name taking it.
+fn references_by_name(ir: &ModelIr, used: HashMap<u32, super::debake::Reference>) -> HashMap<String, super::debake::Reference> {
+    let mut by_name = HashMap::new();
+    for (material, reference) in used.into_iter().collect::<std::collections::BTreeMap<_, _>>() {
+        if let Some(m) = ir.materials.get(material as usize) {
+            by_name.entry(m.name.to_ascii_lowercase()).or_insert(reference);
+        }
+    }
+    by_name
+}
+
+/// What a model's materials are judged against in de-baking (debake.rs Reference), by lower-case material name: the
+/// references its far twins take. A material its meshes do not de-bake has none.
+pub fn debake_references(ir: &ModelIr, stem: &str) -> HashMap<String, super::debake::Reference> {
+    let curved = model_curves(ir);
+    let Ok(meshes) = ir.shapes.iter().map(|s| flatten(&ir.arrays, s, curved.as_ref())).collect::<Result<Vec<MeshStreams>>>() else {
+        return HashMap::new();
+    };
+    let (_, used) = debake_gains(ir, stem, &meshes, &HashMap::new());
+    references_by_name(ir, used)
+}
+
+/// rt_gains with the references of the materials in `shared` (by material number) given.
+fn rt_gains_with(
+    ir: &ModelIr,
+    stem: &str,
+    meshes: &[MeshStreams],
+    shared: &HashMap<u32, super::debake::Reference>,
+) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
+    let (gains, _) = debake_gains(ir, stem, meshes, shared);
+    if gains.iter().all(Vec::is_empty) {
+        return None;
+    }
+    let mut records = Vec::with_capacity(gains.len());
+    let mut words = Vec::new();
+    for g in &gains {
+        records.push((words.len() as u32, g.len() as u32));
+        words.extend(g.iter().map(|&x| super::debake::encode(x)));
+    }
+    Some((records, words))
+}
+
+/// debake::gains_with over a model's meshes: the gains of every vertex, and the references used.
+fn debake_gains(
+    ir: &ModelIr,
+    stem: &str,
+    meshes: &[MeshStreams],
+    shared: &HashMap<u32, super::debake::Reference>,
+) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
     let overrides = super::debake::Overrides::shipped();
     let none: [[f32; 3]; 0] = [];
     let inputs: Vec<super::debake::Mesh> = ir
@@ -1089,17 +1155,7 @@ fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u3
     let strength = |material: u32| {
         ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| overrides.strength(stem, &m.name))
     };
-    let gains = super::debake::gains(&inputs, &strength);
-    if gains.iter().all(Vec::is_empty) {
-        return None;
-    }
-    let mut records = Vec::with_capacity(gains.len());
-    let mut words = Vec::new();
-    for g in &gains {
-        records.push((words.len() as u32, g.len() as u32));
-        words.extend(g.iter().map(|&x| super::debake::encode(x)));
-    }
-    Some((records, words))
+    super::debake::gains_with(&inputs, &strength, shared)
 }
 
 /// One entry of a model's section table (nebula_model.h NebulaModelSection).
@@ -1226,15 +1282,29 @@ mod tests {
 
     /// Two meshes on a sphere's halves: a vertex-painted material lit from above and an unpainted one.
     fn painted_model() -> (ModelIr, Vec<MeshStreams>) {
+        let (mut ir, meshes) = lod_model(&["Ground_v"], 12, 16, false);
+        ir.materials.push(MaterialIr { name: "Plain".into(), channel_count: 1, ..Default::default() });
+        let mut s = meshes[0].clone();
+        s.colors.clear();
+        ir.shapes.push(ShapeIr { groups: Vec::new(), material: 1, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3] });
+        let v = (255.0 * 0.35) as u32;
+        s.colors = vec![v << 24 | v << 16 | v << 8 | 255; s.positions.len()];
+        (ir, vec![meshes[0].clone(), s])
+    }
+
+    /// A planet at one level of detail: a sphere a painted material (lit from above) in `rings` by `segments` quads,
+    /// one mesh for each name. `directional`: its light is exactly a straight line of the facing (the baked sun
+    /// alone, in linear light); not: lit on its top half only, the way painted_model has it.
+    fn lod_model(names: &[&str], rings: usize, segments: usize, directional: bool) -> (ModelIr, Vec<MeshStreams>) {
         let mut ir = ModelIr::default();
-        let mut painted = MaterialIr { name: "Ground_v".into(), channel_count: 1, ..Default::default() };
-        painted.channels[0].material_source = 1;
-        ir.materials = vec![painted, MaterialIr { name: "Plain".into(), channel_count: 1, ..Default::default() }];
         let mut meshes = Vec::new();
-        for material in 0..2u32 {
+        for (material, name) in names.iter().enumerate() {
+            let mut painted = MaterialIr { name: (*name).into(), channel_count: 1, ..Default::default() };
+            painted.channels[0].material_source = 1;
+            ir.materials.push(painted);
+            let material = material as u32;
             ir.shapes.push(ShapeIr { groups: Vec::new(), material, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3] });
             let mut s = MeshStreams { attributes: MESH_NORMAL | MESH_COLOR0, ..Default::default() };
-            let (rings, segments) = (12usize, 16usize);
             for r in 0..=rings {
                 let theta = std::f64::consts::PI * r as f64 / rings as f64;
                 for k in 0..segments {
@@ -1242,7 +1312,12 @@ mod tests {
                     let n = [theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()];
                     s.positions.push(n.map(|x| (100.0 * x) as f32));
                     s.normals.push(n.map(|x| x as f32));
-                    let v = (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32;
+                    let v = if directional {
+                        let linear = 0.30 + 0.12 * n[1];
+                        (255.0 * (1.055 * linear.powf(1.0 / 2.4) - 0.055)).round() as u32
+                    } else {
+                        (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32
+                    };
                     s.colors.push(v << 24 | v << 16 | v << 8 | 255);
                 }
             }
@@ -1272,6 +1347,61 @@ mod tests {
         let mut plain = ir;
         plain.materials[0].channels[0].material_source = 0;
         assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
+
+    /// The gain bytes (log2 steps, signed) of the vertex of ring `ring` and segment 0, for the first mesh.
+    fn ring_steps(words: &[u32], rings: usize, segments: usize, ring: usize) -> [i32; 3] {
+        assert!(ring <= rings);
+        let w = words[ring * segments];
+        [0, 1, 2].map(|k| i32::from(((w >> (8 * k)) & 255) as u8 as i8))
+    }
+
+    /// A planet's far twin takes its main model's references (debake.rs Reference) by material name: the gains at
+    /// the top, the equator and the bottom then agree within one byte step (1/63 octave); each model's own
+    /// references, the twin's coarser sphere judged by itself, differ by more.
+    #[test]
+    fn a_far_twin_lifts_a_material_to_its_main_models_light() {
+        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16, true);
+        let (twin_ir, twin_meshes) = lod_model(&["Ground_v"], 4, 5, true);
+        let (main_words, main_refs) = {
+            let (gains, used) = debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new());
+            let words: Vec<u32> = gains[0].iter().map(|&g| super::super::debake::encode(g)).collect();
+            (words, references_by_name(&main_ir, used))
+        };
+        assert!(main_refs["ground_v"].fit.is_some(), "the lit-from-above sphere has a directional fit");
+        let shared = shared_by_material(&twin_ir, &main_refs);
+        assert_eq!(shared.len(), 1, "the material of the same name");
+        let (_, twin_shared) = rt_gains_with(&twin_ir, "testmodellow", &twin_meshes, &shared).expect("gains");
+        let (_, twin_own) = rt_gains_with(&twin_ir, "testmodellow", &twin_meshes, &HashMap::new()).expect("gains");
+        let mut shared_worst = 0;
+        let mut own_worst = 0;
+        for (main_ring, twin_ring) in [(0, 0), (6, 2), (12, 4)] {
+            let want = ring_steps(&main_words, 12, 16, main_ring);
+            let got = ring_steps(&twin_shared, 4, 5, twin_ring);
+            let own = ring_steps(&twin_own, 4, 5, twin_ring);
+            for k in 0..3 {
+                shared_worst = shared_worst.max((want[k] - got[k]).abs());
+                own_worst = own_worst.max((want[k] - own[k]).abs());
+            }
+        }
+        assert!(shared_worst <= 1, "top, equator, bottom within a byte step with the shared references: {shared_worst}");
+        assert!(own_worst > 1, "the sharing matters: without it the twin differs by {own_worst} steps");
+    }
+
+    /// A twin's material the main model lacks keeps its own references, and the one it shares takes the main's.
+    #[test]
+    fn a_twin_material_the_main_model_lacks_keeps_its_own() {
+        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16, true);
+        let (twin_ir, twin_meshes) = lod_model(&["Ground_v", "Rock_v"], 4, 5, true);
+        let main_refs = references_by_name(&main_ir, debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new()).1);
+        let shared = shared_by_material(&twin_ir, &main_refs);
+        assert_eq!(shared.keys().copied().collect::<Vec<_>>(), vec![0], "only Ground_v is shared");
+        let (with, used) = debake_gains(&twin_ir, "testmodellow", &twin_meshes, &shared);
+        let (own, own_used) = debake_gains(&twin_ir, "testmodellow", &twin_meshes, &HashMap::new());
+        assert_eq!(with[1], own[1], "Rock_v, absent from the main model, is judged by the twin itself");
+        assert_eq!(used[&1], own_used[&1]);
+        assert_ne!(with[0], own[0], "Ground_v takes the main model's");
+        assert_eq!(used[&0], main_refs["ground_v"], "and uses its references whole");
     }
 
     /// One triangle drawn with material 0 (`material` NONE: a model with none), and the materials given.

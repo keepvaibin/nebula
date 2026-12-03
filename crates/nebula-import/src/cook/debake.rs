@@ -158,9 +158,39 @@ struct Point {
     vertices: f64,
 }
 
+/// A material's directional fit: its coefficients (L = c0 + c . n), the reference light it lifts toward, and the
+/// slope of each hue channel on the fit (None: the hue does not follow the facing).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fit {
+    pub coefficients: [f64; 4],
+    pub reference: f64,
+    pub slope: Option<[f64; 3]>,
+}
+
+/// What a material is judged against: its directional fit (None: the light does not follow the facing, or too few
+/// points) and the material reference of its smoothed light. A model computes these for its own materials; its
+/// level-of-detail twin (the same planet at another distance) takes its main model's, so that the two lift a
+/// material to the same light and switching between them never pops its brightness.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reference {
+    pub fit: Option<Fit>,
+    pub shade: f64,
+}
+
 /// The gain of every vertex of every mesh (linear, a factor a channel), or an empty list for a mesh that keeps its
 /// colours. `strength` gives a material's share.
 pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f64; 3]>> {
+    gains_with(meshes, strength, &HashMap::new()).0
+}
+
+/// `gains`, with the references of the materials in `shared` (by material number) taken from outside instead of
+/// computed from these meshes (a twin's main model's), and the references of every material the meshes draw as
+/// they were used. The region references stay the meshes' own.
+pub fn gains_with(
+    meshes: &[Mesh],
+    strength: &dyn Fn(u32) -> Strength,
+    shared: &HashMap<u32, Reference>,
+) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, Reference>) {
     let mut points: Vec<Point> = Vec::new();
     let mut point_material: Vec<u32> = Vec::new();
     let mut welded: HashMap<(u32, [u32; 3]), usize> = HashMap::new();
@@ -260,40 +290,24 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
     let mut dir_whole = vec![1.0f64; n];
     let mut dir_fit = vec![f64::NAN; n];
     let mut dir_ref: HashMap<u32, f64> = HashMap::new();
+    let mut dir_coefficients: HashMap<u32, [f64; 4]> = HashMap::new();
     for &mat in &materials {
         let ids: Vec<usize> = (0..n).filter(|&p| point_material[p] == mat && light[p] >= NEAR_BLACK).collect();
         let (dir_share, _) = strength(mat).shares();
         let has_normals = ids.iter().all(|&p| points[p].normal != [0.0; 3]);
-        if ids.len() < 8 || !has_normals {
+        if !has_normals {
             continue;
         }
-        let mut a = [[0.0; 4]; 4];
-        let mut b = [0.0; 4];
-        let (mut sw, mut sl) = (0.0, 0.0);
-        for &p in &ids {
-            let x = [1.0, points[p].normal[0], points[p].normal[1], points[p].normal[2]];
-            let w = points[p].area;
-            for i in 0..4 {
-                for j in 0..4 {
-                    a[i][j] += w * x[i] * x[j];
-                }
-                b[i] += w * x[i] * light[p];
-            }
-            sw += w;
-            sl += w * light[p];
-        }
-        let Some(c) = solve4(a, b) else { continue };
-        let mean = sl / sw;
+        let (c, reference) = match shared.get(&mat) {
+            Some(Reference { fit: Some(f), .. }) => (f.coefficients, f.reference),
+            Some(_) => continue,
+            None => match own_fit(&points, &ids, &light) {
+                Some(own) => own,
+                None => continue,
+            },
+        };
         let fit = |p: usize| c[0] + c[1] * points[p].normal[0] + c[2] * points[p].normal[1] + c[3] * points[p].normal[2];
-        let (mut total, mut residual) = (0.0, 0.0);
-        for &p in &ids {
-            total += points[p].area * (light[p] - mean).powi(2);
-            residual += points[p].area * (light[p] - fit(p)).powi(2);
-        }
-        if total <= 1e-12 || 1.0 - residual / total < FIT_R2 {
-            continue;
-        }
-        let reference = quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE);
+        dir_coefficients.insert(mat, c);
         dir_ref.insert(mat, reference);
         for &p in &ids {
             dir_fit[p] = fit(p);
@@ -331,11 +345,22 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
     for (r, pairs) in by_region.into_iter().enumerate() {
         region_ref[r] = quantile(pairs, REFERENCE);
     }
-    let material_ref: HashMap<u32, f64> = by_material.into_iter().map(|(m, pairs)| (m, quantile(pairs, REFERENCE))).collect();
+    let mut material_ref: HashMap<u32, f64> = by_material.into_iter().map(|(m, pairs)| (m, quantile(pairs, REFERENCE))).collect();
+    for (&mat, r) in shared {
+        if materials.contains(&mat) {
+            material_ref.insert(mat, r.shade);
+        }
+    }
 
     // Hue that follows the directional fit: each chroma channel's regression on L_dir, by material.
     let mut slopes: HashMap<u32, [f64; 3]> = HashMap::new();
     for (&mat, _) in &dir_ref {
+        if let Some(Reference { fit: Some(f), .. }) = shared.get(&mat) {
+            if let Some(slope) = f.slope {
+                slopes.insert(mat, slope);
+            }
+            continue;
+        }
         let ids: Vec<usize> = (0..n).filter(|&p| point_material[p] == mat && dir_fit[p].is_finite() && light[p] > 1e-4).collect();
         let (mut sw, mut sx, mut sxx) = (0.0, 0.0, 0.0);
         let (mut sy, mut sxy) = ([0.0; 3], [0.0; 3]);
@@ -399,7 +424,7 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
         })
         .collect();
 
-    meshes
+    let out = meshes
         .iter()
         .zip(&point_of)
         .map(|(m, ids)| {
@@ -417,7 +442,54 @@ pub fn gains(meshes: &[Mesh], strength: &dyn Fn(u32) -> Strength) -> Vec<Vec<[f6
                 out
             }
         })
-        .collect()
+        .collect();
+    let used: HashMap<u32, Reference> = materials
+        .iter()
+        .map(|&mat| {
+            let fit = dir_ref.get(&mat).zip(dir_coefficients.get(&mat)).map(|(&reference, &coefficients)| Fit {
+                coefficients,
+                reference,
+                slope: slopes.get(&mat).copied(),
+            });
+            (mat, Reference { fit, shade: material_ref.get(&mat).copied().unwrap_or(0.0) })
+        })
+        .collect();
+    (out, used)
+}
+
+/// A material's own directional fit over `ids` (its lit points): the coefficients and the reference light, or None
+/// when there are too few points, the matrix is singular or the fit explains under FIT_R2 of the variance.
+fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], f64)> {
+    if ids.len() < 8 {
+        return None;
+    }
+    let mut a = [[0.0; 4]; 4];
+    let mut b = [0.0; 4];
+    let (mut sw, mut sl) = (0.0, 0.0);
+    for &p in ids {
+        let x = [1.0, points[p].normal[0], points[p].normal[1], points[p].normal[2]];
+        let w = points[p].area;
+        for i in 0..4 {
+            for j in 0..4 {
+                a[i][j] += w * x[i] * x[j];
+            }
+            b[i] += w * x[i] * light[p];
+        }
+        sw += w;
+        sl += w * light[p];
+    }
+    let c = solve4(a, b)?;
+    let mean = sl / sw;
+    let fit = |p: usize| c[0] + c[1] * points[p].normal[0] + c[2] * points[p].normal[1] + c[3] * points[p].normal[2];
+    let (mut total, mut residual) = (0.0, 0.0);
+    for &p in ids {
+        total += points[p].area * (light[p] - mean).powi(2);
+        residual += points[p].area * (light[p] - fit(p)).powi(2);
+    }
+    if total <= 1e-12 || 1.0 - residual / total < FIT_R2 {
+        return None;
+    }
+    Some((c, quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE)))
 }
 
 /// Whether a material's vertex colour holds painted light: the mesh's first colour is the colour channel's material
@@ -573,6 +645,44 @@ mod tests {
 
     fn baked_sun(n: [f64; 3]) -> f64 {
         0.30 + 0.45 * n[1].max(0.0) // the old directional light: bright tops, dark undersides
+    }
+
+    /// A dark piece and a bright piece of one material (two regions): the dark one is lifted toward the material's
+    /// light. A twin that has the dark piece alone takes the material reference of the two from its main model, and
+    /// lifts it as the main model does; judged alone it would lift it to the least shaded light only.
+    #[test]
+    fn a_shared_material_reference_lifts_a_region_to_the_main_models_light() {
+        let flat = |level: f64| move |_: [f64; 3], _: usize, _: usize| [level; 3];
+        let dark = sphere(8, 12, [0.0; 3], 1, &flat(0.08));
+        let bright = sphere(8, 12, [500.0, 0.0, 0.0], 1, &flat(0.6));
+        let (main, used) = gains_with(&[dark.mesh(), bright.mesh()], &|_| Strength::Auto, &HashMap::new());
+        let reference = used[&1].clone();
+        assert!(reference.fit.is_none(), "flat paint follows no facing");
+        assert!(reference.shade > 0.5, "the material's light is the bright piece's: {}", reference.shade);
+        let twin = sphere(5, 6, [0.0; 3], 1, &flat(0.08));
+        let own = gains(&[twin.mesh()], &|_| Strength::Auto);
+        let (shared, twin_used) = gains_with(&[twin.mesh()], &|_| Strength::Auto, &HashMap::from([(1, reference.clone())]));
+        let step = |g: &[[f64; 3]]| (g[1][1].log2() * GAIN_STEPS).round() as i32;
+        let (want, got, alone) = (step(&main[0]), step(&shared[0]), step(&own[0]));
+        assert!((want - got).abs() <= 1, "the twin's dark piece is lifted as the main model's: {want} and {got}");
+        assert!(alone < want - 5, "judged alone it is lifted less: {alone} against {want}");
+        assert_eq!(twin_used[&1], reference, "the references used are the main model's");
+    }
+
+    /// A shared reference without a fit takes the directional lift out: the twin's light is not fitted again.
+    #[test]
+    fn a_shared_reference_without_a_fit_leaves_the_facing_alone() {
+        let paint = |n: [f64; 3], _: usize, _: usize| [baked_sun(n); 3];
+        let o = sphere(12, 16, [0.0; 3], 1, &paint);
+        let (own, used) = gains_with(&[o.mesh()], &|_| Strength::Auto, &HashMap::new());
+        let fit = used[&1].fit.clone().expect("the baked sun has a fit");
+        assert!(fit.reference > 0.0 && fit.coefficients[2] > 0.0, "lit from above: {fit:?}");
+        let none = Reference { fit: None, shade: used[&1].shade };
+        let (without, _) = gains_with(&[o.mesh()], &|_| Strength::Auto, &HashMap::from([(1, none)]));
+        let again = HashMap::from([(1, used[&1].clone())]);
+        let (same, _) = gains_with(&[o.mesh()], &|_| Strength::Auto, &again);
+        assert_eq!(same, own, "its own references given back change nothing");
+        assert_ne!(without, own, "no shared fit, no directional lift");
     }
 
     #[test]

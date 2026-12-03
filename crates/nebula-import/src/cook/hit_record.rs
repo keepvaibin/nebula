@@ -160,6 +160,8 @@ pub struct Twins {
     /// Each near material's area (its meshes' triangles, square units), in `near`'s order.
     areas: std::collections::HashMap<String, Vec<f64>>,
     bloom: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Each model's de-baking references by material (lower-case name), for its far twins (debake.rs Reference).
+    debake: std::collections::HashMap<String, std::collections::HashMap<String, super::debake::Reference>>,
 }
 
 static TWINS: std::sync::RwLock<Option<Twins>> = std::sync::RwLock::new(None);
@@ -171,6 +173,7 @@ pub fn twins_begin() {
             near: std::collections::HashMap::new(),
             areas: std::collections::HashMap::new(),
             bloom: std::collections::HashMap::new(),
+            debake: std::collections::HashMap::new(),
         });
 }
 
@@ -198,13 +201,31 @@ pub fn twins_add(name: &str, bytes: &[u8]) {
         .collect();
     // Its materials' areas (a far twin's class is its near model's of the largest area).
     let areas = super::rt_measure::twin_areas(&ir);
+    // Its de-baking references (a main model's; a twin's are never read), complete before any cook starts.
+    let references = if near_stem(&stem).is_some() { Default::default() } else { super::model_write::debake_references(&ir, &stem) };
     let mut twins = TWINS.write().unwrap_or_else(|e| e.into_inner());
     let Some(twins) = twins.as_mut() else { return };
     twins.areas.entry(stem.clone()).or_insert(areas);
     if let Some(base) = stem.strip_suffix("bloom") {
         twins.bloom.entry(base.to_string()).or_default().extend(materials.iter().map(|(n, _)| n.clone()));
     }
+    twins.debake.entry(stem.clone()).or_insert(references);
     twins.near.entry(stem).or_insert(materials);
+}
+
+/// The main model's stem of a far twin's (`stem` ends "low", "middle" or "break"), None for any other model.
+fn near_stem(stem: &str) -> Option<&str> {
+    stem.strip_suffix("low").or_else(|| stem.strip_suffix("middle")).or_else(|| stem.strip_suffix("break"))
+}
+
+/// The de-baking references of a far twin's main model, by lower-case material name (None: not a twin, or its main
+/// model is not in the pak). Its materials the twin shares are lifted to the same light, so that switching the
+/// level of detail never pops a material's brightness.
+pub fn twin_debake(stem: &str) -> Option<std::collections::HashMap<String, super::debake::Reference>> {
+    let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let base = near_stem(&stem)?;
+    let twins = TWINS.read().unwrap_or_else(|e| e.into_inner());
+    twins.as_ref()?.debake.get(base).cloned()
 }
 
 /// For a far twin's material (`stem` ends "low", "middle" or "break" (a breaking piece) and its
@@ -213,7 +234,7 @@ pub fn twins_add(name: &str, bytes: &[u8]) {
 /// near model's most common class.
 pub fn twin_of(stem: &str, material: &str, by_name: bool) -> Option<(String, String, Reading)> {
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let base = stem.strip_suffix("low").or_else(|| stem.strip_suffix("middle")).or_else(|| stem.strip_suffix("break"))?;
+    let base = near_stem(&stem)?;
     let twins = TWINS.read().unwrap_or_else(|e| e.into_inner());
     let near = twins.as_ref()?.near.get(base)?;
     let name = material.to_ascii_lowercase();
@@ -1775,7 +1796,10 @@ mod tests {
             near: std::collections::HashMap::new(),
             areas: std::collections::HashMap::new(),
             bloom: std::collections::HashMap::new(),
+            debake: std::collections::HashMap::new(),
         };
+        let shared = super::super::debake::Reference { fit: None, shade: 0.5 };
+        twins.debake.insert("testtwin".into(), [("road_v".to_string(), shared.clone())].into_iter().collect());
         twins.near.insert("testtwin".into(), vec![("road_v".into(), gloss.clone()), ("grass_v".into(), plain.clone()),
                                                   ("rock_v".into(), plain.clone())]);
         twins.bloom.insert("testtwin".into(), ["grass_v".to_string()].into_iter().collect());
@@ -1794,6 +1818,11 @@ mod tests {
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
         assert_eq!(glow_with_rule("testtwinlow", "Grass_v", &plain).1, GLOW_BLOOM, "the near one's glow");
         assert_eq!(glow_with_rule("testtwin", "Rock_v", &plain).1, GLOW_NONE);
+        // The main model's de-baking references reach its far twins only.
+        assert_eq!(twin_debake("testtwinlow").and_then(|m| m.get("road_v").cloned()), Some(shared));
+        assert!(twin_debake("testtwinmiddle.arc").is_some());
+        assert!(twin_debake("testtwin").is_none(), "a main model takes none");
+        assert!(twin_debake("othermodellow").is_none(), "no main model in the pak");
         twins_clear();
     }
 
