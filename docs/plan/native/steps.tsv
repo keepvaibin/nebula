@@ -128,8 +128,8 @@ order	step	package	title	package_needs	card_file	state	commit
 127	R7.7	R7	Landing 7: targets beside the old at a size change; upscalers and frame generation made ahead; the game no longer waits for the queue at a window change	R6	04-NATIVE-LANE-R.md	landed	7cc69bd06
 128	R7.8	R7	Renderer stability left after landings 1 to 7	R6	04-NATIVE-LANE-R.md	landed	7cc69bd06
 129	G2.8	G2	Landing 8: the cost of a picture	G2a,R5,R7	05-NATIVE-LANE-G.md	open	
-130	R8.1	R8	P-300: passes read the depth target by name; masks in a target of their own	R7	04-NATIVE-LANE-R.md	open	
-131	R8.2	R8	P-198: depth of field reads depth at full precision and weighs the blur from the two distances	R7	04-NATIVE-LANE-R.md	open	
+130	R8.1	R8	P-300: passes read the depth target by name; masks in a target of their own	R7	04-NATIVE-LANE-R.md	landed	adfaa3571
+131	R8.2	R8	P-198: depth of field reads depth at full precision and weighs the blur from the two distances	R7	04-NATIVE-LANE-R.md	landed	adfaa3571
 132	R8.3	R8	P-213: image-effect constants as floats written once a step	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab
 133	R8.4	R8	P-185 and P-301: the blur's vertical factor from the frame's aspect; the Gaussian's taps capped	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab
 134	R8.5	R8	P-207: the underwater warp as a share of the picture	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab

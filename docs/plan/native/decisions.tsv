@@ -464,3 +464,6 @@ date	step	what	because	doc	replaces
 2026-12-02	C8	P-347: no Windows ARM64 build in v2.0.0	the owner's word of 12-02 (out of scope for v2.0.0)	ledger.tsv	
 2026-12-02	C8	P-359, P-360, P-361: DLSS, XeSS and FSR 3 frame generation stay off Linux (and frame generation off Android) for v2.0.0	the owner's word of 12-02; the rows were filed after the beta, and neither Streamline nor the XeSS SDK ships for Linux	ledger.tsv	
 2026-12-02	C8	A mod imported at the same version with different files replaces the installed one, as today, for v2.0.0	the owner's word of 12-02 (C7's open question: services/mods.md says EXISTS for an installed version)	ledger.tsv	
+2026-12-02	R8.1	The fall-out field's mask is still marked through the depth (the nearest depth where the stencil is set) and read by name by its own draw	no renderer here samples the stencil as a picture; the mark is the field's own draw, read at full precision	04-NATIVE-LANE-R.md	
+2026-12-02	R8.1	clip_fill.hlsl is deleted, not rewritten	no draw of the game uses it	04-NATIVE-LANE-R.md	
+2026-12-02	R8.2	nebula_shader_rows.h written again whole: normal_map's 19 rows (18 since R6.6 added its ramp row)	the header is generated from the materials; a stale count drops the last texture-matrix row	04-NATIVE-LANE-R.md	
