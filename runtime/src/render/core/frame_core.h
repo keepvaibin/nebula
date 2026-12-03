@@ -313,6 +313,15 @@ public:
         assert(id < meshes_.size());
         return meshes_[id];
     }
+    // Every mesh now placed (its vertices on the GPU), by id: ray tracing's start asks for the structures of what is there.
+    template <class Visit>
+    void for_each_placed_mesh(Visit&& visit) const {
+        for (std::uint32_t id = 0; id < meshes_.size(); ++id) {
+            if (meshes_[id].positions != 0u) {
+                visit(id, meshes_[id]);
+            }
+        }
+    }
     [[nodiscard]] const GpuModel& model(std::uint32_t id) const noexcept {
         assert(id < models_.size());
         return models_[id];

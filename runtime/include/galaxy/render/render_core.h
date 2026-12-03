@@ -54,6 +54,10 @@
 
 namespace galaxy::render {
 
+namespace core {
+class RtWalk;
+}
+
 // Replacement LOD adjustments are floating-point mip levels. `arbitrary`: a replacement whose levels pair with the game's
 // by index; `authored`: the game's own levels drawn by hand (TextureHandle::authored_levels). Both choose the level the
 // game showed at its authored lines (sampler_frame_bias) without the settings' bias (kSamplerAuthoredLevels).
@@ -222,6 +226,26 @@ private:
     // The view of a perspective scene draw for ambient occlusion: its projection with the upscaler's jitter, depth
     // range and viewport.
     [[nodiscard]] SceneView scene_depth_view(const core::ViewProjection& projection, const ScaledViewport& viewport) const;
+    // Ray tracing (core/rt_walk.h, core/rt_glue.cpp), in the Direct3D 12 and Vulkan builds (NEBULA_RT_HOST, set by
+    // rt/rt_sources.cmake); every other build has these as no-ops. `rt_` exists only while ray tracing runs: with the
+    // config.ini flag off, on a device that cannot trace, or after the device gave it up nothing of it is made and no pass is
+    // scheduled (spec row 14).
+    core::RtWalk* rt_ = nullptr;
+    bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
+    bool rt_refusal_told_ = false;
+#if defined(NEBULA_RT_HOST)
+    void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
+    void rt_start();
+    void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
+    void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
+    void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
+    void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
+#else
+    void rt_follow_setting() noexcept {}
+    void rt_stop() noexcept {}
+    void rt_meshes(const core::RegistryOps&) noexcept {}
+    void rt_scene_end(const NebulaFramePass&) noexcept {}
+#endif
     // A list and what came with it, from its arrival until nothing can read it.
     struct ListEntry {
         core::ListData data;
