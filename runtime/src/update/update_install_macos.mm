@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The update's install step on macOS: the running Nebula.app swapped with the verified release's. The package (the .app
 // zipped by `ditto -c -k --keepParent`) is extracted with /usr/bin/ditto into a staging folder beside the bundle (the
-// same volume, so the swap is one rename), the new bundle's code signature is checked against the running bundle's
-// designated requirement (same team, same identifier), the two are exchanged with renamex_np(RENAME_SWAP), and the old
-// bundle is kept as "Nebula.previous.app" for rollback. An unsigned or ad-hoc signed build, a bundle the user cannot
-// write, or one run from a translocated (quarantined, read-only) path installs nothing: can_install() is false there.
+// same volume, so the swap is one rename), the new bundle's code signature is checked, the two are exchanged with
+// renamex_np(RENAME_SWAP), and the old bundle is kept as "Nebula.previous.app" for rollback. The check: against the
+// running bundle's designated requirement (same team, same identifier) when it has a team; for an ad-hoc signed bundle
+// (the released app, platform/apple/build_macos.sh: P-125) the new bundle's signature must be whole (every file as
+// signed, nested code too) and its identifier the running one's. Either way the package itself is the one the release
+// key's signed manifest names (update.cpp install). An unsigned bundle, a bundle the user cannot write, or one run from
+// a translocated (quarantined, read-only) path installs nothing: can_install() is false there.
 // Requires -fobjc-arc (as the other Apple host sources).
 #include "update_internal.h"
 
@@ -51,6 +54,24 @@ SecRequirementRef running_requirement() {
     return requirement;
 }
 
+// Whether the running code carries a signature at all (ad-hoc counts): an unsigned build installs nothing.
+bool running_signed() {
+    SecCodeRef self = nullptr;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &self) != errSecSuccess) return false;
+    const bool valid = SecCodeCheckValidity(self, kSecCSDefaultFlags, nullptr) == errSecSuccess;
+    CFRelease(self);
+    return valid;
+}
+
+// The bundle identifier of the bundle at `path` (its Info.plist), empty when it has none.
+std::string bundle_identifier(const std::filesystem::path& path) {
+    @autoreleasepool {
+        NSBundle* bundle = [NSBundle bundleWithPath:[NSString stringWithUTF8String:path.c_str()]];
+        NSString* identifier = bundle != nil ? bundle.bundleIdentifier : nil;
+        return identifier != nil ? std::string(identifier.UTF8String) : std::string();
+    }
+}
+
 bool run(const char* tool, const std::vector<std::string>& arguments) {
     std::vector<char*> argv;
     argv.push_back(const_cast<char*>(tool));
@@ -81,10 +102,7 @@ bool platform_can_install() noexcept {
     const std::filesystem::path bundle = running_bundle();
     if (bundle.empty() || bundle.string().find("/AppTranslocation/") != std::string::npos) return false;
     if (access(bundle.parent_path().c_str(), W_OK) != 0) return false;
-    SecRequirementRef requirement = running_requirement();
-    if (requirement == nullptr) return false;
-    CFRelease(requirement);
-    return true;
+    return running_signed() && !bundle_identifier(bundle).empty();
 #else
     return false;
 #endif
@@ -109,9 +127,12 @@ bool platform_install(const std::filesystem::path& package, std::string& error) 
     for (const auto& entry : std::filesystem::directory_iterator(staging, failure)) {
         if (entry.path().extension() == ".app") fresh = entry.path();
     }
+    // A team's signature: the running bundle's designated requirement. Ad-hoc (no requirement): the signature whole and
+    // the same bundle identifier.
     SecRequirementRef requirement = running_requirement();
+    const std::string identifier = bundle_identifier(bundle);
     bool valid = false;
-    if (!fresh.empty() && requirement != nullptr) {
+    if (!fresh.empty() && (requirement != nullptr || (!identifier.empty() && bundle_identifier(fresh) == identifier))) {
         @autoreleasepool {
             NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:fresh.c_str()] isDirectory:YES];
             SecStaticCodeRef code = nullptr;

@@ -215,6 +215,43 @@ namespace {
         expect(fromChunk.deserialize(reinterpret_cast< const u8* >(withUnknownHash), sizeof(withUnknownHash)) == ChunkRead::Unknown &&
                    fromChunk.getValue("MissNum") == 5,
                "values: an old chunk's unknown hash is Unknown, the known value read");
+
+        // P-378: the console keys the eleven values with Japanese names by the hash of their Shift-JIS bytes (written
+        // here as bytes); a console chunk of all eleven reads each into its value, and this game's old UTF-8 hash still
+        // reads too.
+        struct JapaneseValue {
+            const char* pName;
+            const char* pShiftJis;
+        };
+        const JapaneseValue japanese[] = {
+            {"ペンギンレース[オーシャンリング]/hi", "\x83y\x83\x93\x83M\x83\x93\x83\x8C\x81[\x83X[\x83I\x81[\x83V\x83\x83\x83\x93\x83\x8A\x83\x93\x83O]/hi"},
+            {"ペンギンレース[オーシャンリング]/lo", "\x83y\x83\x93\x83M\x83\x93\x83\x8C\x81[\x83X[\x83I\x81[\x83V\x83\x83\x83\x93\x83\x8A\x83\x93\x83O]/lo"},
+            {"テレサレース[ファントム]/hi", "\x83" "e\x83\x8C\x83T\x83\x8C\x81[\x83X[\x83t\x83@\x83\x93\x83g\x83\x80]/hi"},
+            {"テレサレース[ファントム]/lo", "\x83" "e\x83\x8C\x83T\x83\x8C\x81[\x83X[\x83t\x83@\x83\x93\x83g\x83\x80]/lo"},
+            {"テレサレース[デスプロムナード]/hi", "\x83" "e\x83\x8C\x83T\x83\x8C\x81[\x83X[\x83" "f\x83X\x83v\x83\x8D\x83\x80\x83i\x81[\x83h]/hi"},
+            {"テレサレース[デスプロムナード]/lo", "\x83" "e\x83\x8C\x83T\x83\x8C\x81[\x83X[\x83" "f\x83X\x83v\x83\x8D\x83\x80\x83i\x81[\x83h]/lo"},
+            {"サーフィン[トライアル]/hi", "\x83T\x81[\x83t\x83" "B\x83\x93[\x83g\x83\x89\x83" "C\x83" "A\x83\x8B]/hi"},
+            {"サーフィン[トライアル]/lo", "\x83T\x81[\x83t\x83" "B\x83\x93[\x83g\x83\x89\x83" "C\x83" "A\x83\x8B]/lo"},
+            {"サーフィン[チャレンジ]/hi", "\x83T\x81[\x83t\x83" "B\x83\x93[\x83`\x83\x83\x83\x8C\x83\x93\x83W]/hi"},
+            {"サーフィン[チャレンジ]/lo", "\x83T\x81[\x83t\x83" "B\x83\x93[\x83`\x83\x83\x83\x8C\x83\x93\x83W]/lo"},
+            {"絵本既読章", "\x8AG\x96{\x8A\xF9\x93\xC7\x8F\xCD"},
+        };
+        u16 consoleChunk[2 * 11] = {};
+        for (u32 i = 0; i < 11; i++) {
+            consoleChunk[2 * i] = valueHash(japanese[i].pShiftJis);
+            consoleChunk[2 * i + 1] = static_cast< u16 >(100 + i);
+        }
+        GameEventValueChecker fromConsole;
+        expect(fromConsole.deserialize(reinterpret_cast< const u8* >(consoleChunk), sizeof(consoleChunk)) == ChunkRead::Ok,
+               "values: a console chunk of the eleven Japanese names has no unknown entry");
+        for (u32 i = 0; i < 11; i++) {
+            expect(fromConsole.getValue(japanese[i].pName) == 100 + i, "values: a Japanese name's console entry reads");
+        }
+        const u16 utf8Chunk[] = {valueHash(japanese[10].pName), 7};
+        GameEventValueChecker fromOwn;
+        expect(fromOwn.deserialize(reinterpret_cast< const u8* >(utf8Chunk), sizeof(utf8Chunk)) == ChunkRead::Ok &&
+                   fromOwn.getValue(japanese[10].pName) == 7,
+               "values: a Japanese name's UTF-8 hash (this game's old chunk) still reads");
     }
 
     // A file of the console's chunk layout with one chunk: its header (the count in byte 1), then the chunk's signature,

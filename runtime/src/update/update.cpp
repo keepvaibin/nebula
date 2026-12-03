@@ -1000,6 +1000,87 @@ bool manifest_takes(const Manifest& manifest, std::string_view version, std::str
            manifest.asset == asset;
 }
 
+std::filesystem::path versioned_root(const std::filesystem::path& program) {
+    if (program.empty() || !program.has_parent_path() || program.parent_path().filename() != "versions") return {};
+    const std::filesystem::path root = program.parent_path().parent_path();
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(root / "current.json", error) ||
+        !std::filesystem::is_regular_file(root / "nebula-launch", error)) {
+        return {};
+    }
+    return root;
+}
+
+bool install_versioned(const std::filesystem::path& root, const std::filesystem::path& unpacked, std::string_view running,
+                       std::string& error) {
+    namespace fs = std::filesystem;
+    std::error_code failure;
+    std::string version;
+    {
+        std::ifstream file(unpacked / "support" / "VERSION");
+        std::getline(file, version);
+    }
+    while (!version.empty() && (version.back() == '\r' || version.back() == ' ')) version.pop_back();
+    // A version is one folder name: the package's own, never a path out of versions/.
+    if (version.empty() || version == "." || version == ".." || version.find_first_of("/\\") != std::string::npos ||
+        version == running) {
+        error = "the package names no new version";
+        return false;
+    }
+    if (!fs::is_directory(unpacked / "files", failure) || !fs::is_regular_file(unpacked / "support" / "nebula-launch", failure) ||
+        !fs::is_regular_file(unpacked / "support" / "uninstall.sh", failure)) {
+        error = "the package is not whole";
+        return false;
+    }
+    const fs::path versions = root / "versions";
+    const fs::path target = versions / version;
+    const fs::path fresh = versions / (version + ".new");
+    fs::remove_all(fresh, failure);
+    fs::create_directories(fresh, failure);
+    fs::copy(unpacked / "files", fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, failure);
+    if (failure) {
+        fs::remove_all(fresh, failure);
+        error = "could not copy the new version";
+        return false;
+    }
+    constexpr fs::perms kRunnable = fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec |
+                                    fs::perms::others_read | fs::perms::others_exec;
+    for (const char* program : {"nebula", "nebula-import"}) {
+        if (fs::is_regular_file(fresh / program, failure)) fs::permissions(fresh / program, kRunnable, failure);
+    }
+    fs::remove_all(target, failure);
+    fs::rename(fresh, target, failure);
+    if (failure) {
+        fs::remove_all(fresh, failure);
+        error = "could not put the new version in place";
+        return false;
+    }
+    for (const char* script : {"nebula-launch", "uninstall.sh"}) {
+        const fs::path next = root / (std::string(script) + ".new");
+        fs::copy_file(unpacked / "support" / script, next, fs::copy_options::overwrite_existing, failure);
+        if (!failure) fs::permissions(next, kRunnable, failure);
+        if (!failure) fs::rename(next, root / script, failure);
+        if (failure) {
+            fs::remove(next, failure);
+            fs::remove_all(target, failure);
+            error = std::string("could not replace ") + script;
+            return false;
+        }
+    }
+    const std::string current = "{\n  \"version\": \"" + version + "\",\n  \"previous\": \"" + std::string(running) + "\"\n}\n";
+    if (!galaxy::io::write_file_atomically(root / "current.json", current)) {
+        fs::remove_all(target, failure);
+        error = "could not write current.json";
+        return false;
+    }
+    // install.sh keeps only the new version; the running one stays too, for the game now running and for rollback.
+    for (const fs::directory_entry& entry : fs::directory_iterator(versions, failure)) {
+        const std::string name = entry.path().filename().string();
+        if (name != version && name != running) fs::remove_all(entry.path(), failure);
+    }
+    return true;
+}
+
 void set_transport_for_tests(Transport* transport) { service().transport = transport; }
 void set_data_directory_for_tests(const std::filesystem::path& directory) { service().data = directory; }
 

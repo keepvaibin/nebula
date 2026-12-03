@@ -216,3 +216,5 @@ native_test(native_grow_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/grow_tabl
 native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main_camera_cut_tests.cpp")
 # A mod's cooked table checked cell by cell before it is read (Game/System/LumaTable.hpp, header only; M-088).
 native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_table_tests.cpp")
+# A mod's text read as code points by the draw and ui services (Game/System/LumaTextPoints.hpp, header only; P-374).
+native_test(native_luma_text_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_text_points_tests.cpp")

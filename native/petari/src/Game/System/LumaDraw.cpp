@@ -23,6 +23,7 @@
 #include "Game/System/LumaFont.hpp"
 #include "Game/System/LumaDrawNative.hpp"
 #include "Game/System/LumaModLog.hpp"
+#include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Ui/Font.hpp"
 #include "Game/Ui/Rect.hpp"
@@ -506,49 +507,9 @@ namespace luma {
             // ---- UTF-8 to the writer's code points ----
 
             // sText from pText: false when not UTF-8. *pCut: longer than LUMA_DRAW_TEXT_BYTES_MOST (cut there, at a
-            // character's start). A character past U+FFFF (the fonts' codes are 16 bits) becomes U+FFFD.
+            // character's start). Every code point is itself, past U+FFFF too (the fonts take code points).
             bool decode(const char* pText, u32* pLength, bool* pCut) {
-                const u8* p = reinterpret_cast< const u8* >(pText);
-                u32 at = 0;
-                u32 bytes = 0;
-                *pCut = false;
-                while (*p != 0) {
-                    u32 point = *p;
-                    u32 extra = 0;
-                    if (point >= 0xF0u && point <= 0xF4u) {
-                        point &= 0x07u;
-                        extra = 3;
-                    } else if (point >= 0xE0u && point <= 0xEFu) {
-                        point &= 0x0Fu;
-                        extra = 2;
-                    } else if (point >= 0xC2u && point <= 0xDFu) {
-                        point &= 0x1Fu;
-                        extra = 1;
-                    } else if (point >= 0x80u) {
-                        return false;  // a continuation byte first, an overlong 2-byte lead, or past F4
-                    }
-                    if (bytes + 1 + extra > LUMA_DRAW_TEXT_BYTES_MOST) {
-                        *pCut = true;
-                        break;
-                    }
-                    for (u32 i = 1; i <= extra; i++) {
-                        if ((p[i] & 0xC0u) != 0x80u) {
-                            return false;
-                        }
-                        point = (point << 6) | (p[i] & 0x3Fu);
-                    }
-                    // Overlong forms, surrogates and past U+10FFFF are not UTF-8.
-                    if ((extra == 2 && point < 0x800u) || (extra == 3 && (point < 0x10000u || point > 0x10FFFFu)) ||
-                        (point >= 0xD800u && point <= 0xDFFFu)) {
-                        return false;
-                    }
-                    sText[at++] = static_cast< char32_t >(point > 0xFFFFu ? 0xFFFDu : point);
-                    p += 1 + extra;
-                    bytes += 1 + extra;
-                }
-                sText[at] = 0;
-                *pLength = at;
-                return true;
+                return luma::text::decodeUtf8(pText, sText, LUMA_DRAW_TEXT_BYTES_MOST, pLength, pCut);
             }
 
             // Draw.NoGlyph for the first character `pFont` cannot draw (spaces and line ends need none); once for a
@@ -568,16 +529,7 @@ namespace luma {
                         pDraw->lastGlyphCode = code;
                     }
                     char found[5] = {};
-                    if (code < 0x80u) {
-                        found[0] = static_cast< char >(code);
-                    } else if (code < 0x800u) {
-                        found[0] = static_cast< char >(0xC0u | (code >> 6));
-                        found[1] = static_cast< char >(0x80u | (code & 0x3Fu));
-                    } else {
-                        found[0] = static_cast< char >(0xE0u | (code >> 12));
-                        found[1] = static_cast< char >(0x80u | ((code >> 6) & 0x3Fu));
-                        found[2] = static_cast< char >(0x80u | (code & 0x3Fu));
-                    }
+                    luma::text::encodeUtf8(code, found);
                     char codeText[12];
                     nebula_snprintf(codeText, sizeof(codeText), "U+%04X", code);
                     char column[64];

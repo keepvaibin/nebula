@@ -111,6 +111,9 @@ int main() {
         // An upscaler on: its mode sets the resolution, the exact height is not offered beside it.
         rows = galaxy::ui::graphics_page(config, host);
         check(!has(rows, "INTERNAL RESOLUTION") && has(rows, "QUALITY MODE"), "one resolution row with an upscaler");
+        // P-364: the hidden row is named where it is hidden, with the way back to it.
+        check(row(rows, "UPSCALING").help.find("TURN UPSCALING OFF TO CHOOSE THE INTERNAL RESOLUTION") != std::string::npos,
+              "the upscaling row's help names the internal resolution row and how to show it");
         check(at(rows, "QUALITY MODE") == resolution_at, "the mode row takes the resolution row's place");
         // A temporal upscaler antialiases itself: no anti-aliasing or MSAA rows.
         config.upscaler = 5;

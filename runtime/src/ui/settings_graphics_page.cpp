@@ -48,7 +48,10 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                                                    static_cast<unsigned>(options.size()), delta)];
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        "SGSR 2, DLSS, FSR 3 AND XESS RENDER FEWER PIXELS AND REBUILD A SHARP IMAGE"});
+                        // The height row shows only with upscaling off (the mode row takes its place): the line says
+                        // so, for a player whose first start chose an upscaler (P-364).
+                        "SGSR 2, DLSS, FSR 3 AND XESS RENDER FEWER PIXELS AND REBUILD A SHARP IMAGE. TURN UPSCALING OFF TO "
+                        "CHOOSE THE INTERNAL RESOLUTION"});
     }
     // Under the upscaler row, in the place its mode row takes: a change of upscaler moves no row above the one changed.
     if (!upscaling) {

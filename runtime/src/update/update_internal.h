@@ -106,6 +106,18 @@ Manifest parse_manifest(std::string_view text);
 // same asset name (a manifest of another platform's or channel's package, or one without a name, is refused).
 bool manifest_takes(const Manifest& manifest, std::string_view version, std::string_view installed, std::string_view asset);
 
+// A folder install in the layout installer/linux/install.sh makes (P-125): the program in `<root>/versions/<version>`,
+// the version to start named by `<root>/current.json`, started by `<root>/nebula-launch`. The root of `program` (the
+// running program's folder), or empty when it is not one.
+std::filesystem::path versioned_root(const std::filesystem::path& program);
+// The unpacked package `unpacked` (package-linux.sh's: files/ the program, support/VERSION, support/nebula-launch,
+// support/uninstall.sh) put in `root` as install.sh would update it, beside the running version `running`, which is
+// kept and becomes current.json's "previous": the program copied to versions/<version>.new and renamed into place, the
+// two scripts replaced each by one rename, then current.json written atomically; the versions other than these two go.
+// Before current.json is written a failure leaves the install as it was (the running version still the one started).
+bool install_versioned(const std::filesystem::path& root, const std::filesystem::path& unpacked, std::string_view running,
+                       std::string& error);
+
 // Tests: a transport, a data folder and a clock of theirs; reset forgets this process's check and install.
 void set_transport_for_tests(Transport* transport);
 void set_data_directory_for_tests(const std::filesystem::path& directory);

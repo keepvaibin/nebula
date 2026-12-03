@@ -32,6 +32,26 @@ namespace {
         {"Comet5Status", 0},
         {"Comet6Status", 0},
     };
+
+    // Values with Japanese names: the names are UTF-8, the console's chunk keys them by the hash of their Shift-JIS bytes
+    // (as getSaveHash does for the flags), low 16 bits.
+    struct ConsoleHash {
+        const char* mName;
+        u16 mHash;
+    };
+    constexpr ConsoleHash cConsoleHashes[] = {
+        {"ペンギンレース[オーシャンリング]/hi", 0x4E3C},
+        {"ペンギンレース[オーシャンリング]/lo", 0x4EBE},
+        {"テレサレース[ファントム]/hi", 0x8D99},
+        {"テレサレース[ファントム]/lo", 0x8E1B},
+        {"テレサレース[デスプロムナード]/hi", 0x3DF1},
+        {"テレサレース[デスプロムナード]/lo", 0x3E73},
+        {"サーフィン[トライアル]/hi", 0x19B3},
+        {"サーフィン[トライアル]/lo", 0x1A35},
+        {"サーフィン[チャレンジ]/hi", 0xD68D},
+        {"サーフィン[チャレンジ]/lo", 0xD70F},
+        {"絵本既読章", 0x9AC3},
+    };
 };  // namespace
 
 GameEventValueChecker::GameEventValueChecker()
@@ -137,10 +157,17 @@ s32 GameEventValueChecker::findIndex(const char* pName) const {
     return -1;
 }
 
+// The hash of the name's UTF-8 bytes (this game's own old chunk), or for a Japanese name the console's hash of its
+// Shift-JIS bytes (cConsoleHashes); the 35 hashes are all different.
 s32 GameEventValueChecker::findIndexFromHashCode(u16 hash) const {
     for (s32 idx = 0; idx < mNumValues; idx++) {
         if (hash == static_cast< u16 >(MR::getHashCode(::cGameEventValueTable[idx].mName))) {
             return idx;
+        }
+    }
+    for (const ConsoleHash& rConsole : ::cConsoleHashes) {
+        if (hash == rConsole.mHash) {
+            return findIndex(rConsole.mName);
         }
     }
 

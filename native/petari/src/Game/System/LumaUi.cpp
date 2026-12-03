@@ -1,4 +1,5 @@
 #include "Game/System/LumaUi.hpp"
+#include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
 #include "Game/Screen/LayoutActor.hpp"
@@ -190,44 +191,16 @@ namespace luma {
                 (void)luma::modlog::add(entry, pRow);
             }
 
-            // The first code point of pText that rFont has no glyph for, 0 when it draws them all. A control code is not
-            // drawn; a no-break space draws as the font's space (ResFontBase::GetGlyphIndex); past U+FFFF no font has one.
+            // The first code point of pText that rFont has no glyph for, 0 when it draws them all (a surrogate pair is
+            // one code point, asked of the font as itself: luma::text::firstMissing).
             u32 firstMissing(const Ui::Font& rFont, const char16_t* pText) {
-                for (u32 i = 0; pText[i] != 0; i++) {
-                    const u32 unit = pText[i];
-                    if (unit >= 0xD800u && unit <= 0xDBFFu) {
-                        const u32 low = pText[i + 1];
-                        return 0x10000u + ((unit - 0xD800u) << 10u) + (low - 0xDC00u);
-                    }
-                    if (unit < 0x20u || rFont.HasGlyph(static_cast< Ui::CharCode >(unit))) {
-                        continue;
-                    }
-                    if ((unit == 0xA0u || unit == 0x202Fu) && rFont.HasGlyph(0x20)) {
-                        continue;
-                    }
-                    return unit;
-                }
-                return 0;
+                return luma::text::firstMissing(pText, [&rFont](u32 point) { return rFont.HasGlyph(static_cast< Ui::CharCode >(point)); });
             }
 
             // Ui.NoGlyph {pane, found, code}: the font's stand-in is drawn in its place. One entry a pane and character.
             void sayNoGlyph(const LumaMod* pMod, const char* pPane, u32 point) {
                 char found[5] = {};
-                if (point < 0x80u) {
-                    found[0] = static_cast< char >(point);
-                } else if (point < 0x800u) {
-                    found[0] = static_cast< char >(0xC0u | (point >> 6u));
-                    found[1] = static_cast< char >(0x80u | (point & 0x3Fu));
-                } else if (point < 0x10000u) {
-                    found[0] = static_cast< char >(0xE0u | (point >> 12u));
-                    found[1] = static_cast< char >(0x80u | ((point >> 6u) & 0x3Fu));
-                    found[2] = static_cast< char >(0x80u | (point & 0x3Fu));
-                } else {
-                    found[0] = static_cast< char >(0xF0u | (point >> 18u));
-                    found[1] = static_cast< char >(0x80u | ((point >> 12u) & 0x3Fu));
-                    found[2] = static_cast< char >(0x80u | ((point >> 6u) & 0x3Fu));
-                    found[3] = static_cast< char >(0x80u | (point & 0x3Fu));
-                }
+                luma::text::encodeUtf8(point, found);
                 char code[12];
                 nebula_snprintf(code, sizeof(code), "U+%04X", point);
                 char column[96];
