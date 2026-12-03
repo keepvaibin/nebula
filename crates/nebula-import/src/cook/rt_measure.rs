@@ -364,6 +364,20 @@ mod tests {
         rtmt(&ir, stem, &[], 0).unwrap()[..RTMT_BYTES].to_vec()
     }
 
+    /// A shadow drawn by hand (a shadow model or decal, hit_record::drawn_shadow) has HIT_DRAWN_SHADOW in its record's flags
+    /// (byte 2), so a renderer that traces shadows can leave it out and RT off draws it as before; a "without shadow"
+    /// (kagenasi) material and an ordinary one have not.
+    #[test]
+    fn a_drawn_shadow_has_its_bit_in_the_record() {
+        assert_eq!(HIT_DRAWN_SHADOW, 1 << 5);
+        for (stem, name) in [("marioshadow", "MarioShadow"), ("spindrivershadow", "StarShadow_v"), ("shadowvolumesphere", "lambert1")] {
+            assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, HIT_DRAWN_SHADOW, "{stem} {name}");
+        }
+        for (stem, name) in [("marioshadow", "kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
+            assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, 0, "{stem} {name}");
+        }
+    }
+
     /// A back-face twin of a coplanar pair of water sheets has bit 1 of flags 2 (byte 101), its front twin has not, and the
     /// bit is beside HIT2_PAINTED_LIT, not in its place.
     #[test]
