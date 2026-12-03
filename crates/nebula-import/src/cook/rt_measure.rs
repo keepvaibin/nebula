@@ -35,7 +35,8 @@ pub const HIT_DRAWN_SHEEN: u8 = 1 << 7; // a painted sheen drawn as an added lay
 /// The material is painted (Class::Painted: its vertex colour or texture is its light, not lit) and its vertex colour
 /// holds light painted by the game's artists that debake.rs takes out (debake::debakes): once de-baked it is a surface
 /// like any other, so the tracer shades it as a diffuse surface in bounce light (the sun, the sky and the lights land
-/// on it) and not as unlit emission. A painted material that does not de-bake keeps its colour as what it shows.
+/// on it) and not as unlit emission. The same holds for a painted material whose light is painted in its map
+/// (debake_map::debakes_map). A painted material that does not de-bake keeps its colour as what it shows.
 pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
 /// Bit 1 of flags 2: the material is the back-face twin of a coplanar front and back pair of water sheets (data/rt_water.tsv
 /// `twin_backface`: CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, the waterfalls'
@@ -239,7 +240,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
-    let painted_lit = r.class == Class::Painted && super::debake::debakes(m);
+    let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 }) | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
 }
 

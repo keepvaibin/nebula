@@ -1532,6 +1532,16 @@ mod tests {
         let flag = |ir: &ModelIr, i: usize| rtmt(ir, "testmodel", &meshes, 0).unwrap()[i * RTMT_BYTES + 101];
         assert_eq!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7, "painted: not lit, opaque");
         assert_eq!((flag(&ir, 0), flag(&ir, 1)), (HIT2_PAINTED_LIT, 0));
+        // Material 1 given a map stage (its light painted in a map, debake_map::debakes_map): painted lit as well.
+        let mapped = &mut ir;
+        if mapped.materials[1].stages.is_empty() {
+            mapped.materials[1].stages.push(Default::default());
+        }
+        mapped.materials[1].stages[0].map = 0;
+        mapped.materials[1].stages[0].coord = 0;
+        assert!(super::super::debake_map::debakes_map(&mapped.materials[1]));
+        assert_eq!(rtmt(&mapped, "testmodel", &meshes, 0).unwrap()[RTMT_BYTES], 7, "a mapped unlit colour is still painted");
+        assert_eq!(flag(&mapped, 1), HIT2_PAINTED_LIT);
         // Lit by the game's lights, its colour the vertex's: de-baked but a lit class, not Painted.
         ir.materials[0].channels[0].enable = 1;
         ir.materials[0].channels[0].light_mask = 1;
