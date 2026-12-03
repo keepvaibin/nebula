@@ -248,6 +248,16 @@ namespace {
         u32 mSet;
     };
 
+    struct Store;
+    // Where a chunk's records go in the list that holds it (G3.6 part 2c): its store, and the main store's pass, item and
+    // category-run counts when it began.
+    struct ChunkMark {
+        Store* mStore;
+        u32 mPassAt;
+        u32 mItemAt;
+        u32 mCategoryAt;
+    };
+
     struct Store {
         NebulaFrameList mList;
         Store* mNext;
@@ -276,6 +286,19 @@ namespace {
         Grown< NebulaFrameSource > mSources;
         Grown< InstanceRow > mSourceValues;
         Grown< InstanceRow > mAmbients;
+        // G3.6 part 2c (the switch's group `chunks`): the draw passes that continue the pass before them in the joined
+        // list (the draw pass open where a chunk starts or ends), by this store's numbers, ascending; the chunks recorded
+        // by their own writers while this list was written, in order, each at its mark; the chunk stores this list holds
+        // (their memory is the list's until it is released); the join's spare arrays.
+        Grown< u32 > mContinued;
+        Grown< ChunkMark > mMarks;
+        Store* mChunks;
+        Store* mNextChunk;
+        Grown< NebulaFramePass > mJoinPasses;
+        Grown< NebulaFrameItem > mJoinItems;
+        Grown< u32 > mJoinCategories;
+        Grown< u32 > mJoinCameras;
+        Grown< NebulaFrameSortRun > mJoinRuns;
         u32 mId;  // the list it is being written as (Frame::listId)
         u8* mRingVertices;
         u32 mRingBytes;
@@ -301,6 +324,9 @@ namespace {
     struct Recorder {
         Store* mCurrent;
         s32 mOpenDraw = -1;
+        // The next draw pass a draw opens continues the pass before it in the joined list (a draw pass was open where a
+        // chunk started or ended, G3.6 part 2c); anything else that closes the open draw ends it.
+        bool mSeam = false;
         u32 mSortRun = NEBULA_NONE32;  // the sort run being written (sortBegin to sortEnd)
 
         // The view draws take now (P-254): its record (initDefaults sets the first), and its id once the list holds it.
@@ -534,6 +560,12 @@ namespace {
         pStore->mSources.mCount = 0;
         pStore->mSourceValues.mCount = 0;
         pStore->mAmbients.mCount = 0;
+        pStore->mContinued.mCount = 0;
+        pStore->mMarks.mCount = 0;
+        for (Store* p = pStore->mChunks; p != nullptr; p = p->mNextChunk) {
+            nebula_frame_list_release(&p->mList);
+        }
+        pStore->mChunks = nullptr;
         pStore->mRingBytes = 0;
         pStore->mPage = pStore->mFirstPage;
         if (pStore->mPage != nullptr) {
@@ -582,6 +614,7 @@ namespace {
         Recorder& R = rec();
         Store* pStore = store();
         R.mOpenDraw = -1;
+        R.mSeam = false;
         NebulaFramePass& rPass = pStore->mPasses.add();
         memset(&rPass, 0, sizeof(rPass));
         rPass.kind = kind;
@@ -677,6 +710,416 @@ namespace Frame {
         return pBefore;
     }
 
+    // ---- G3.6 part 2c: category runs recorded by their own writers, joined in order (the switch's group `chunks`) ----
+
+    // The frame's chunk writers (the n-th category run of a frame recorded on its own has writer n), how many the frame
+    // has used, and the one recording now.
+    Grown< Writer* > sChunkWriters;
+    u32 sChunkCount = 0;
+    Writer* sChunk = nullptr;
+
+    template < class T >
+    static void copyGrown(Grown< T >& rTo, const Grown< T >& rFrom) {
+        rTo.mCount = 0;
+        if (rFrom.mCount != 0) {
+            memcpy(rTo.addRun(rFrom.mCount), rFrom.mData, rFrom.mCount * sizeof(T));
+        }
+    }
+
+    template < class T >
+    static void copyAppend(Grown< T >& rTo, const Grown< T >& rFrom) {
+        if (rFrom.mCount != 0) {
+            memcpy(rTo.addRun(rFrom.mCount), rFrom.mData, rFrom.mCount * sizeof(T));
+        }
+    }
+
+    template < class T >
+    static void swapGrown(Grown< T >& rA, Grown< T >& rB) {
+        const Grown< T > held = rA;
+        rA = rB;
+        rB = held;
+    }
+
+    // What a writer's draws take from the writer before it: its values, never its numbers in a list (a view, light set
+    // or ambient pair is listed again in the list being written). A draw pass open there is a seam.
+    static void seedRecorder(Recorder& rTo, const Recorder& rFrom) {
+        rTo.mView = rFrom.mView;
+        rTo.mViewListed = false;
+        copyGrown(rTo.mLights, rFrom.mLights);
+        copyGrown(rTo.mLightStamps, rFrom.mLightStamps);
+        copyGrown(rTo.mLightFollow, rFrom.mLightFollow);
+        rTo.mLightsCamera = 0;
+        rTo.mLightsDirty = true;
+        rTo.mLightsSet = rFrom.mLightsSet;
+        rTo.mLightSet = NEBULA_NONE32;
+        memcpy(rTo.mAmbient, rFrom.mAmbient, sizeof(rTo.mAmbient));
+        rTo.mAmbientPair = NEBULA_NONE32;
+        rTo.mStartLight = rFrom.mStartLight;
+        rTo.mPassAlpha = rFrom.mPassAlpha;
+        rTo.mPassStencilTest = rFrom.mPassStencilTest;
+        rTo.mPassStencilOp = rFrom.mPassStencilOp;
+        rTo.mTarget = rFrom.mTarget;
+        rTo.mLayer = rFrom.mLayer;
+        rTo.mMainLayer = rFrom.mMainLayer;
+        rTo.mPhase = rFrom.mPhase;
+        rTo.mSlot = rFrom.mSlot;
+        rTo.mGeneration = rFrom.mGeneration;
+        rTo.mPart = rFrom.mPart;
+        rTo.mCuts = rFrom.mCuts;
+        rTo.mOpenDraw = -1;
+        rTo.mSeam = rFrom.mSeam || rFrom.mOpenDraw >= 0;
+    }
+
+    static void chunkBegin() {
+        Recorder& M = sMainRecorder;
+        // A sort run, a move or a target pass open here would span the seam: the run stays on the main writer.
+        if (M.mSortRun != NEBULA_NONE32 || M.mMove != 0 || M.mTarget != 0) {
+            return;
+        }
+        Store* const pMain = store();
+        while (sChunkWriters.mCount <= sChunkCount) {
+            sChunkWriters.add() = newWriter();
+        }
+        Writer* const pWriter = sChunkWriters.mData[sChunkCount++];
+        ChunkMark& rMark = pMain->mMarks.add();
+        rMark.mStore = nullptr;
+        rMark.mPassAt = pMain->mPasses.mCount;
+        rMark.mItemAt = pMain->mItems.mCount;
+        rMark.mCategoryAt = pMain->mCategories.mCount;
+        sChunk = pWriter;
+        useWriter(pWriter);
+        Recorder& C = pWriter->mRecorder;
+        C.mCurrent = nullptr;
+        Store* const pChunk = store();  // a store of its own, taken now
+        seedRecorder(C, M);
+        // The scene's camera and view, listed in the chunk as the main list has them (its passes name them).
+        if (M.mSceneCamera != NEBULA_NONE32) {
+            const NebulaFrameCamera& rCamera = pMain->mCameras.mData[M.mSceneCamera];
+            C.mSceneCamera = camera(rCamera.view, rCamera.role);
+        }
+        if (M.mSceneView != NEBULA_NONE32) {
+            NebulaFrameView& rView = pChunk->mViews.add();
+            rView = pMain->mViews.mData[M.mSceneView];
+            pChunk->mViewRecords.add() = pMain->mViewRecords.mData[M.mSceneView];
+            if (rView.move != 0) {
+                pChunk->mMoves.add() = pMain->mMoves.mData[rView.move - 1];
+                rView.move = pChunk->mMoves.mCount;
+            }
+            C.mSceneView = pChunk->mViews.mCount - 1;
+        }
+    }
+
+    static void chunkEnd() {
+        Writer* const pWriter = sChunk;
+        Recorder& C = pWriter->mRecorder;
+        if (C.mSortRun != NEBULA_NONE32 || C.mMove != 0 || C.mTarget != 0) {
+            NEBULA_PANIC("Frame: a sort run, a move or a target open at the end of a category run recorded on its own (G3.6 part 2c)");
+        }
+        Store* const pChunk = store();
+        useWriter(nullptr);
+        sChunk = nullptr;
+        Recorder& M = sMainRecorder;
+        Store* const pMain = store();
+        seedRecorder(M, C);
+        pMain->mMarks.mData[pMain->mMarks.mCount - 1].mStore = pChunk;
+        pChunk->mNextChunk = pMain->mChunks;
+        pMain->mChunks = pChunk;
+        C.mCurrent = nullptr;
+        // The draws after the chunk are of no category (it ended with category 0, or with the list), and the main store's
+        // runs before the mark are never continued past it.
+        pMain->mCategories.add() = pMain->mItems.mCount;
+        pMain->mCategories.add() = 0;
+    }
+
+    // The chunks spliced into the main store at their marks, in order (FRAME-MODEL 2.17). The passes, items, category runs
+    // and sort runs are ordered: each chunk's go in at its mark, the main store's after a mark move up. Everything else a
+    // chunk listed is added after the main store's, its numbers moved by what was there; cameras are found again by what
+    // they hold. A draw pass that continues the one before it (a seam) is merged into it.
+    static void joinChunks(Store* pMain) {
+        const u32 marks = pMain->mMarks.mCount;
+        // Per chunk: where its unordered records start in the main store, once added.
+        struct Base {
+            u32 views, moves, blocks, lightSets, lights, follow, constants, ambients, values, rows, calls;
+            u32 ringIndices, ring, entries, runs, cameras;
+        };
+        Base* const pBases = static_cast< Base* >(arena(marks * sizeof(Base), alignof(Base)));
+        Grown< u32 >& rCameraMap = pMain->mJoinCameras;
+        rCameraMap.mCount = 0;
+        const u32 mainEntries = pMain->mSortEntries.mCount;
+        const u32 mainRuns = pMain->mSortRuns.mCount;
+        for (u32 k = 0; k < marks; k++) {
+            Store* const pChunk = pMain->mMarks.mData[k].mStore;
+            Base& b = pBases[k];
+            b.views = pMain->mViews.mCount;
+            b.moves = pMain->mMoves.mCount;
+            b.blocks = pMain->mBlocks.mCount;
+            b.lightSets = pMain->mLightSets.mCount;
+            b.lights = pMain->mLights.mCount;
+            b.follow = pMain->mLightFollow.mCount;
+            b.constants = pMain->mConstants.mCount;
+            b.ambients = pMain->mAmbients.mCount / 2;
+            b.values = pMain->mSourceValues.mCount;
+            b.rows = pMain->mInstanceRows.mCount;
+            b.calls = pMain->mNativeCalls.mCount;
+            b.ringIndices = pMain->mRingIndices.mCount;
+            b.entries = pMain->mSortEntries.mCount;
+            b.runs = pMain->mSortRuns.mCount;
+            b.cameras = rCameraMap.mCount;
+            for (u32 i = 0; i < pChunk->mCameras.mCount; i++) {
+                const NebulaFrameCamera& rCamera = pChunk->mCameras.mData[i];
+                rCameraMap.add() = camera(rCamera.view, rCamera.role);
+            }
+            const u32 cameraBase = b.cameras;
+            auto cameraOf = [&rCameraMap, cameraBase](u32 index) {
+                return index == NEBULA_NONE32 ? NEBULA_NONE32 : rCameraMap.mData[cameraBase + index];
+            };
+            // The ring's vertices after the main store's, 16-aligned as every run there is.
+            b.ring = 0;
+            if (pChunk->mRingBytes != 0) {
+                const u32 at = (pMain->mRingBytes + 15u) & ~15u;
+                const u32 bytes = pChunk->mRingBytes;
+                if (at + bytes > pMain->mRingRoom) {
+                    u32 room = pMain->mRingRoom != 0 ? pMain->mRingRoom * 2 : 1u << 20;
+                    while (at + bytes > room) {
+                        room *= 2;
+                    }
+                    pMain->mRingVertices = static_cast< u8* >(heapRealloc(pMain->mRingVertices, room, "a frame's ring"));
+                    pMain->mRingRoom = room;
+                }
+                memcpy(pMain->mRingVertices + at, pChunk->mRingVertices, bytes);
+                pMain->mRingBytes = at + bytes;
+                b.ring = at;
+            }
+            for (u32 i = 0; i < pChunk->mViews.mCount; i++) {
+                NebulaFrameView& rView = pMain->mViews.add();
+                rView = pChunk->mViews.mData[i];
+                if (rView.move != 0) {
+                    rView.move += b.moves;
+                }
+                pMain->mViewRecords.add() = pChunk->mViewRecords.mData[i];
+            }
+            copyAppend(pMain->mMoves, pChunk->mMoves);
+            for (u32 i = 0; i < pChunk->mBlocks.mCount; i++) {
+                NebulaFrameBlock& rBlock = pMain->mBlocks.add();
+                rBlock = pChunk->mBlocks.mData[i];
+                rBlock.camera = cameraOf(rBlock.camera);
+                if (rBlock.normals_from != NEBULA_NONE32) {
+                    rBlock.normals_from += b.blocks;
+                }
+            }
+            for (u32 i = 0; i < pChunk->mLightSets.mCount; i++) {
+                NebulaFrameLightSet& rSet = pMain->mLightSets.add();
+                rSet = pChunk->mLightSets.mData[i];
+                rSet.first += b.lights;
+                rSet.follow_first += b.follow;
+                if (rSet.camera_plus_one != 0) {
+                    rSet.camera_plus_one = cameraOf(rSet.camera_plus_one - 1u) + 1u;
+                }
+            }
+            copyAppend(pMain->mLights, pChunk->mLights);
+            copyAppend(pMain->mLightFollow, pChunk->mLightFollow);
+            for (u32 i = 0; i < pChunk->mConstants.mCount; i++) {
+                NebulaFrameConstants& rConstants = pMain->mConstants.add();
+                rConstants = pChunk->mConstants.mData[i];
+                if (rConstants.ambient != NEBULA_NONE32) {
+                    rConstants.ambient += b.ambients;
+                }
+                rConstants.camera = cameraOf(rConstants.camera);
+                // A record's own sources are in the chunk's memory, which is the list's: their values move with the list's.
+                NebulaFrameSource* const pOwn = const_cast< NebulaFrameSource* >(rConstants.sources);
+                for (u32 s = 0; s < rConstants.source_count; s++) {
+                    pOwn[s].value += b.values;
+                }
+            }
+            copyAppend(pMain->mAmbients, pChunk->mAmbients);
+            for (u32 i = 0; i < pChunk->mSources.mCount; i++) {
+                NebulaFrameSource& rSource = pMain->mSources.add();
+                rSource = pChunk->mSources.mData[i];
+                rSource.value += b.values;
+            }
+            copyAppend(pMain->mSourceValues, pChunk->mSourceValues);
+            copyAppend(pMain->mInstanceRows, pChunk->mInstanceRows);
+            copyAppend(pMain->mNativeCalls, pChunk->mNativeCalls);
+            copyAppend(pMain->mRingIndices, pChunk->mRingIndices);
+            // The entries' first items and the runs' passes are set with the ordered records below.
+            copyAppend(pMain->mSortEntries, pChunk->mSortEntries);
+            for (u32 i = 0; i < pChunk->mSortRuns.mCount; i++) {
+                NebulaFrameSortRun& rRun = pMain->mSortRuns.add();
+                rRun = pChunk->mSortRuns.mData[i];
+                rRun.first_entry += b.entries;
+                rRun.camera = cameraOf(rRun.camera);
+            }
+        }
+
+        // The ordered records: the main store's up to each mark, the chunk's, the rest after the last.
+        Grown< NebulaFramePass >& rPasses = pMain->mJoinPasses;
+        Grown< NebulaFrameItem >& rItems = pMain->mJoinItems;
+        Grown< u32 >& rCategories = pMain->mJoinCategories;
+        rPasses.mCount = 0;
+        rItems.mCount = 0;
+        rCategories.mCount = 0;
+        // Each main pass's number in the joined list (a merged pass: the one it was merged into).
+        u32* const pMainPassTo = static_cast< u32* >(arena((pMain->mPasses.mCount + 1) * sizeof(u32), 4));
+        u32 mainPass = 0;
+        u32 mainItem = 0;
+        u32 mainCategory = 0;
+        u32 mainContinued = 0;
+        // A pass into the joined list: merged into the one before when it continues it, else added. Its number there.
+        auto addJoined = [&rPasses](const NebulaFramePass& rPass, u32 firstItem, const Grown< u32 >& rContinued, u32* pNext,
+                                    u32 pass) -> u32 {
+            if (*pNext < rContinued.mCount && rContinued.mData[*pNext] == pass) {
+                (*pNext)++;
+                if (rPasses.mCount == 0) {
+                    NEBULA_PANIC("Frame: a seam's pass first in the list (G3.6 part 2c)");
+                }
+                NebulaFramePass& rBefore = rPasses.mData[rPasses.mCount - 1];
+                if (rBefore.kind != NEBULA_PASS_DRAW || rPass.kind != NEBULA_PASS_DRAW ||
+                    rBefore.first_item + rBefore.item_count != firstItem) {
+                    NEBULA_PANIC("Frame: a seam's pass does not follow its draw pass (G3.6 part 2c)");
+                }
+                rBefore.item_count += rPass.item_count;
+                return rPasses.mCount - 1;
+            }
+            NebulaFramePass& rTo = rPasses.add();
+            rTo = rPass;
+            if (rPass.kind == NEBULA_PASS_DRAW) {
+                rTo.first_item = firstItem;
+            }
+            return rPasses.mCount - 1;
+        };
+        // The main store's records before a mark (or to its end).
+        auto mainUpTo = [&](u32 passEnd, u32 itemEnd, u32 categoryEnd) {
+            const u32 itemShift = rItems.mCount - mainItem;
+            if (itemEnd > mainItem) {
+                memcpy(rItems.addRun(itemEnd - mainItem), pMain->mItems.mData + mainItem,
+                       (itemEnd - mainItem) * sizeof(NebulaFrameItem));
+                mainItem = itemEnd;
+            }
+            for (; mainPass < passEnd; mainPass++) {
+                const NebulaFramePass& rPass = pMain->mPasses.mData[mainPass];
+                pMainPassTo[mainPass] = addJoined(rPass, rPass.first_item + itemShift, pMain->mContinued, &mainContinued, mainPass);
+            }
+            for (; mainCategory + 1 < categoryEnd; mainCategory += 2) {
+                rCategories.add() = pMain->mCategories.mData[mainCategory] + itemShift;
+                rCategories.add() = pMain->mCategories.mData[mainCategory + 1];
+            }
+        };
+        for (u32 k = 0; k < marks; k++) {
+            const ChunkMark& rMark = pMain->mMarks.mData[k];
+            Store* const pChunk = rMark.mStore;
+            const Base& b = pBases[k];
+            const u32 cameraBase = b.cameras;
+            auto cameraOf = [&rCameraMap, cameraBase](u32 index) {
+                return index == NEBULA_NONE32 ? NEBULA_NONE32 : rCameraMap.mData[cameraBase + index];
+            };
+            mainUpTo(rMark.mPassAt, rMark.mItemAt, rMark.mCategoryAt);
+            const u32 itemBase = rItems.mCount;
+            for (u32 i = 0; i < pChunk->mItems.mCount; i++) {
+                NebulaFrameItem& rItem = rItems.add();
+                rItem = pChunk->mItems.mData[i];
+                rItem.view += b.views;
+                if (rItem.constants != NEBULA_NONE32) {
+                    rItem.constants += b.constants;
+                }
+                if (rItem.block != NEBULA_NONE32) {
+                    rItem.block += b.blocks;
+                }
+                if (rItem.light_set != NEBULA_NONE32) {
+                    rItem.light_set += b.lightSets;
+                }
+                if ((rItem.flags & NEBULA_ITEM_INSTANCES) != 0) {
+                    rItem.ring_at += b.rows;
+                } else if ((rItem.flags & NEBULA_ITEM_RING) != 0) {
+                    rItem.ring_at += b.ring;
+                    if ((rItem.flags & NEBULA_ITEM_INDEXED) != 0) {
+                        rItem.first += b.ringIndices;
+                    }
+                }
+            }
+            u32* const pChunkPassTo = static_cast< u32* >(arena((pChunk->mPasses.mCount + 1) * sizeof(u32), 4));
+            u32 chunkContinued = 0;
+            for (u32 p = 0; p < pChunk->mPasses.mCount; p++) {
+                NebulaFramePass rPass = pChunk->mPasses.mData[p];
+                if ((rPass.kind == NEBULA_PASS_POST || rPass.kind == NEBULA_PASS_BLOOM_HOLD ||
+                     rPass.kind == NEBULA_PASS_BLOOM_NORMAL || rPass.kind == NEBULA_PASS_BLOOM_SIMPLE) &&
+                    rPass.item_count != 0) {
+                    rPass.first_item += b.rows;
+                } else if (rPass.kind == NEBULA_PASS_NATIVE) {
+                    rPass.first_item += b.calls;
+                }
+                rPass.scene_camera = cameraOf(rPass.scene_camera);
+                if (rPass.scene_view != NEBULA_NONE32) {
+                    rPass.scene_view += b.views;
+                }
+                pChunkPassTo[p] = addJoined(rPass, rPass.first_item + itemBase, pChunk->mContinued, &chunkContinued, p);
+            }
+            if (chunkContinued != pChunk->mContinued.mCount) {
+                NEBULA_PANIC("Frame: a chunk's seam pass not found in the join (G3.6 part 2c)");
+            }
+            for (u32 c = 0; c + 1 < pChunk->mCategories.mCount; c += 2) {
+                rCategories.add() = pChunk->mCategories.mData[c] + itemBase;
+                rCategories.add() = pChunk->mCategories.mData[c + 1];
+            }
+            for (u32 e = 0; e < pChunk->mSortEntries.mCount; e++) {
+                pMain->mSortEntries.mData[b.entries + e].first_item += itemBase;
+            }
+            for (u32 r = 0; r < pChunk->mSortRuns.mCount; r++) {
+                NebulaFrameSortRun& rRun = pMain->mSortRuns.mData[b.runs + r];
+                if (rRun.pass != NEBULA_NONE32) {
+                    rRun.pass = pChunkPassTo[rRun.pass];
+                }
+            }
+        }
+        // The main store's own sort entries: an item's number moves up by the chunk items before it.
+        for (u32 e = 0; e < mainEntries; e++) {
+            NebulaFrameSortEntry& rEntry = pMain->mSortEntries.mData[e];
+            u32 shift = 0;
+            for (u32 k = 0; k < marks; k++) {
+                if (pMain->mMarks.mData[k].mItemAt <= rEntry.first_item) {
+                    shift += pMain->mMarks.mData[k].mStore->mItems.mCount;
+                }
+            }
+            rEntry.first_item += shift;
+        }
+        mainUpTo(pMain->mPasses.mCount, pMain->mItems.mCount, pMain->mCategories.mCount);
+        if (mainContinued != pMain->mContinued.mCount) {
+            NEBULA_PANIC("Frame: a seam's pass not found in the join (G3.6 part 2c)");
+        }
+        for (u32 r = 0; r < mainRuns; r++) {
+            NebulaFrameSortRun& rRun = pMain->mSortRuns.mData[r];
+            if (rRun.pass != NEBULA_NONE32) {
+                rRun.pass = pMainPassTo[rRun.pass];
+            }
+        }
+        // The sort runs in list order, as the renderer reads them: by pass, then by their first item (stable).
+        Grown< NebulaFrameSortRun >& rRuns = pMain->mJoinRuns;
+        rRuns.mCount = 0;
+        const NebulaFrameSortEntry* const pEntries = pMain->mSortEntries.mData;
+        auto before = [pEntries](const NebulaFrameSortRun& rA, const NebulaFrameSortRun& rB) {
+            if (rA.pass != rB.pass) {
+                return rA.pass < rB.pass;
+            }
+            const u32 a = rA.entry_count != 0 ? pEntries[rA.first_entry].first_item : 0;
+            const u32 b = rB.entry_count != 0 ? pEntries[rB.first_entry].first_item : 0;
+            return a < b;
+        };
+        for (u32 r = 0; r < pMain->mSortRuns.mCount; r++) {
+            const NebulaFrameSortRun run = pMain->mSortRuns.mData[r];
+            u32 at = rRuns.mCount;
+            rRuns.add();
+            while (at != 0 && before(run, rRuns.mData[at - 1])) {
+                rRuns.mData[at] = rRuns.mData[at - 1];
+                at--;
+            }
+            rRuns.mData[at] = run;
+        }
+        // The joined records become the list's; the store's own become the spares.
+        swapGrown(pMain->mPasses, rPasses);
+        swapGrown(pMain->mItems, rItems);
+        swapGrown(pMain->mCategories, rCategories);
+        swapGrown(pMain->mSortRuns, rRuns);
+    }
+
     const RenderPath::Setting& paths() {
         return sPaths;
     }
@@ -687,6 +1130,7 @@ namespace Frame {
 
     void begin() {
         store();
+        sChunkCount = 0;
         sPixelLit = host()->option(host()->user, NEBULA_OPTION_PIXEL_LIT) != 0;
         sPaths.mNew = RenderPath::defaultNew();
         // Draws before the first object's take no object's identity (not the last frame's last object, with its count).
@@ -694,8 +1138,14 @@ namespace Frame {
     }
 
     void end() {
+        if (sChunk != nullptr) {
+            chunkEnd();
+        }
         Recorder& R = rec();
         Store* pStore = store();
+        if (pStore->mMarks.mCount != 0) {
+            joinChunks(pStore);
+        }
         NebulaFrameList& rList = pStore->mList;
         rList.passes = pStore->mPasses.mData;
         rList.items = pStore->mItems.mData;
@@ -811,9 +1261,13 @@ namespace Frame {
         Recorder& R = rec();
         Store* pStore = store();
         if (R.mOpenDraw < 0) {
+            const bool seam = R.mSeam;
             NebulaFramePass& rPass = addPass(NEBULA_PASS_DRAW);
             rPass.first_item = pStore->mItems.mCount;
             R.mOpenDraw = static_cast< s32 >(pStore->mPasses.mCount - 1);
+            if (seam) {
+                pStore->mContinued.add() = static_cast< u32 >(R.mOpenDraw);
+            }
         }
         pStore->mPasses.mData[R.mOpenDraw].item_count++;
         NebulaFrameItem& rItem = pStore->mItems.add();
@@ -1472,6 +1926,7 @@ namespace Frame {
             rPass.channels = channels;
         }
         R.mOpenDraw = -1;
+        R.mSeam = false;
         R.mTarget = 0;
         R.mLayer = R.mMainLayer;
     }
@@ -1593,6 +2048,9 @@ namespace Frame {
     }
 
     void sceneBegin(const f32 (*pView)[4]) {
+        if (sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the scene begun inside a category run recorded on its own (G3.6 part 2c)");
+        }
         Recorder& R = rec();
         Store* pStore = store();
         pStore->mList.flags |= NEBULA_FRAME_HAS_SCENE;
@@ -1601,6 +2059,7 @@ namespace Frame {
         R.mMainLayer = NEBULA_LAYER_SCENE;
         R.mLayer = NEBULA_LAYER_SCENE;
         R.mOpenDraw = -1;
+        R.mSeam = false;
         rPass.scene_camera = NEBULA_NONE32;
         rPass.scene_view = NEBULA_NONE32;
         if (pView != nullptr) {
@@ -1626,6 +2085,9 @@ namespace Frame {
     }
 
     void sceneView() {
+        if (sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the scene's view set inside a category run recorded on its own (G3.6 part 2c)");
+        }
         Recorder& R = rec();
         if (R.mSceneBegin == NEBULA_NONE32) {
             return;
@@ -1716,6 +2178,7 @@ namespace Frame {
     void scene2D(bool) {
         Recorder& R = rec();
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
@@ -1726,6 +2189,7 @@ namespace Frame {
             R.mLayer = R.mMainLayer;
         }
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
@@ -1735,10 +2199,11 @@ namespace Frame {
         Recorder& R = rec();
         R.mPhase = phase;
         R.mOpenDraw = -1;
+        R.mSeam = false;
         setObject(0, 0);
     }
 
-    void category(u8 category) {
+    static void categoryRun(u8 category) {
         Store* pStore = store();
         Grown< u32 >& rRuns = pStore->mCategories;
         if (rRuns.mCount >= 2 && rRuns.mData[rRuns.mCount - 1] == category) {
@@ -1750,6 +2215,17 @@ namespace Frame {
         }
         rRuns.add() = pStore->mItems.mCount;
         rRuns.add() = category;
+    }
+
+    void category(u8 category) {
+        if (category != 0 && sChunk == nullptr && sRecorder == &sMainRecorder &&
+            sPaths.of(RenderPath::Group_FrameChunks) == RenderPath::Path_New) {
+            chunkBegin();
+        }
+        categoryRun(category);
+        if (category == 0 && sChunk != nullptr) {
+            chunkEnd();
+        }
     }
 
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring) {

@@ -7,7 +7,8 @@
 // record reads its group's path here and marks the record with its step's bit (NebulaFrameConstants.flags, or a block's
 // flag), so the walk serves both paths without a table of its own. The last landing of a
 // step deletes its old path, its bit and its groups here: step 3's went at R3.13, step 4's (the draw sites) at R4.9 and
-// step 5's (the poses and matrices on the graphics card) at R5.8. No step is switched until a later one adds its groups.
+// step 5's (the poses and matrices on the graphics card) at R5.8. F7, the frame list's recorders (G3.6 part 2c, FRAME-MODEL
+// 2.17), switches the group `chunks`: each draw category run recorded by its own list writer and joined in order.
 // Header only: native/tests/render_path_tests.cpp.
 
 #include <stdint.h>
@@ -15,10 +16,12 @@
 
 namespace RenderPath {
     enum Step : uint8_t {
+        Step_F7 = 0,  // the frame list's recorders (G3.6 part 2c)
         Step_Count
     };
 
     enum Group : uint8_t {
+        Group_FrameChunks = 0,  // "chunks": the category runs recorded by their own writers, joined
         Group_Count
     };
 
@@ -36,6 +39,7 @@ namespace RenderPath {
     // Every group of every step, by Group. A landing changes one group's default. The one entry past the groups (a name
     // of no characters) is the table's end: an array of no entries is not C++, and the loops below stop at it.
     static const GroupInfo cGroups[Group_Count + 1] = {
+        {Step_F7, "chunks", Path_Old},
         {Step_Count, "", Path_Old},
     };
 
