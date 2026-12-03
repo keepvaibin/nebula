@@ -27,6 +27,10 @@
 #endif
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/device_memory.h"
+#if defined(NEBULA_RT_HOST)
+#include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_shaders.h"
+#endif
 #include "galaxy/render/texture_store.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/render/idle_clock.h"
@@ -390,6 +394,26 @@ void RendererVk::report_adapter() {
     record_render_adapter(properties.deviceName, properties.vendorID, properties.deviceID, context.subsys_id());
     // The GPU shares the system's memory: an integrated one.
     set_device_unified_memory(properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+#if defined(NEBULA_RT_HOST)
+    {
+        // What the tracer needs of the device (rt/rt_caps.h), from what the context says it enabled: the acceleration structure,
+        // ray query and deferred host operations extensions, and one array of every texture. A device made without them (the
+        // context asks for them where it can) reports nothing to trace with. Ray tracing starts later (RenderCore::rt_start),
+        // only if the config.ini flag is on and rt_capable().
+        RtCaps rt{};
+        rt.acceleration_structures = context.device_extension_enabled("VK_KHR_acceleration_structure") &&
+                                     context.device_extension_enabled("VK_KHR_deferred_host_operations");
+        rt.ray_queries = context.device_extension_enabled("VK_KHR_ray_query");
+        rt.bindless = context.bindless();
+        rt.micromaps = context.device_extension_enabled("VK_EXT_opacity_micromap");
+        rt.unified_memory = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        rt.shaders = rt_shaders_present();
+        rt.enabled = rt.acceleration_structures && rt.ray_queries;
+        rt::set_rt_wanted(get_render_config().ray_tracing_enabled);
+        set_rt_caps(rt);
+        log_rt_caps("vulkan", rt, get_render_config().ray_tracing_enabled);
+    }
+#endif
     {
         // The version number decoded by the driver's own scheme. driverInfo is free text: Qualcomm's is several lines of
         // build ids and dates, longer than a report's driver field.

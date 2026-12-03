@@ -19,6 +19,9 @@
 #if defined(_WIN32)
 #include "galaxy/render/streamline_bridge.h"
 #endif
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+#include "galaxy/render/rt/rt_active.h"
+#endif
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
@@ -1073,10 +1076,18 @@ void RendererVk::prepare_temporal_upscaler() {
     const RenderConfig cfg = get_render_config();
     const unsigned kind = cfg.upscaler;
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
+    // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
+    // the tracer left no guides for).
+#if defined(NEBULA_RT_HOST) && defined(_WIN32)
+    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported();
+#else
+    const bool rr = false;
+#endif
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ && oh == temporal_output_h_ &&
-        kind == temporal_kind_ && wide == temporal_wide_ && (kind < 3u || quality == temporal_quality_)) {
+        kind == temporal_kind_ && wide == temporal_wide_ &&
+        (kind < 3u || (quality == temporal_quality_ && rr == temporal_rr_))) {
         if (temporal_pending_.valid() &&
             temporal_pending_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             temporal_ = temporal_pending_.get();
@@ -1100,10 +1111,11 @@ void RendererVk::prepare_temporal_upscaler() {
     temporal_output_h_ = oh;
     temporal_kind_ = kind;
     temporal_quality_ = quality;
+    temporal_rr_ = rr;
     temporal_wide_ = wide;
 #if defined(_WIN32)
     if (kind == 3u) {
-        temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, wide);
+        temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
         if (temporal_) {
             std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
         }
@@ -1928,6 +1940,47 @@ void RendererVk::compose_rows(const compose::Constants& constants) {
 
 // The occlusion of the opaque scene: the scene target pass ends for its compute passes and the multiplier's pass, which
 // read the depth, and the multiply draws in it again.
+// Ray tracing's hooks (core/rt_walk.h): the frame's command buffer and the image array's set for the tracer's passes (set 1 of a
+// pass), and the scene's depth as a pass reads it, until rt_depth_end. A pass leaves its own pipeline and descriptors bound:
+// rt_commands_end has the scene's pass draw with its own again.
+RendererVk::RtCommands RendererVk::rt_commands_begin() {
+    end_scene_pass();
+    rt_textures_.set = bindless_images_;
+    rt_textures_.layout = bindless_images_ != VK_NULL_HANDLE ? draw_layout_.sets[1] : VK_NULL_HANDLE;
+    return {commands_, &rt_textures_};
+}
+
+void RendererVk::rt_commands_end() {
+    begin_scene_pass();
+    reset_draw_bindings();
+}
+
+void* RendererVk::rt_texture_layout() const noexcept {
+    return bindless_images_ != VK_NULL_HANDLE ? static_cast<void*>(draw_layout_.sets[1]) : nullptr;
+}
+
+bool RendererVk::rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height) {
+    if (!live_->color || !live_->depth || live_->samples > 1u) {
+        return false;
+    }
+    end_scene_pass();
+    image_barrier(commands_, live_->depth->image, depth_aspects(depth_format_), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                  kDepthSampleLayout, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    depth = {live_->depth->view, static_cast<std::uint32_t>(kDepthSampleLayout)};
+    const VkExtent2D part = scene_part();
+    width = part.width;
+    height = part.height;
+    return true;
+}
+
+void RendererVk::rt_depth_end() {
+    image_barrier(commands_, live_->depth->image, depth_aspects(depth_format_), kDepthSampleLayout,
+                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+                  VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
 void RendererVk::record_scene_ao() {
     if (!ao_.ready() || !live_->color || !live_->depth) {
         return;
