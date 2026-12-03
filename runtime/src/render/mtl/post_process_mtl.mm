@@ -4,6 +4,7 @@
 
 #include "galaxy/render/mtl/post_process_mtl.h"
 
+#include "galaxy/platform_time.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/mtl/utility_msl.h"
 
@@ -279,6 +280,10 @@ bool PostProcessor::finish_build() {
     self_test();
     status_.initialized = true;
     ready_ = true;
+    if (self_test_.pending) {
+        std::cerr << "[post-process] self-test submitted; its result is read when the GPU has run it\n";
+        return true;
+    }
     std::cerr << "[post-process] self-test smaa=" << (status_.smaa_ok ? "pass" : "fail")
               << (status_.smaa_ok ? "" : " smaa-reason=") << status_.smaa_reason.data() << " fxaa="
               << (status_.fxaa_ok ? "pass" : "fail") << (status_.fxaa_ok ? "" : " fxaa-reason=") << status_.fxaa_reason.data()
@@ -691,17 +696,21 @@ bool PostProcessor::create_lookup_textures(Object commands, std::vector<std::sha
     return made;
 }
 
+void PostProcessor::fail_self_test(AaRun pass, const char* why) {
+    if (pass != AaRun::kFxaa && status_.smaa_ok) {
+        status_.smaa_ok = false;
+        set_reason(status_.smaa_reason, why);
+    }
+    if (pass != AaRun::kSmaa && status_.fxaa_ok) {
+        status_.fxaa_ok = false;
+        set_reason(status_.fxaa_reason, why);
+    }
+}
+
+// The tests' commands, submitted: poll_self_test reads them when their fence has passed, so the render thread never
+// waits on the GPU here (P-302). The passes run as built until then.
 void PostProcessor::self_test() {
-    const auto fail = [&](AaRun pass, const char* why) {
-        if (pass != AaRun::kFxaa && status_.smaa_ok) {
-            status_.smaa_ok = false;
-            set_reason(status_.smaa_reason, why);
-        }
-        if (pass != AaRun::kSmaa && status_.fxaa_ok) {
-            status_.fxaa_ok = false;
-            set_reason(status_.fxaa_reason, why);
-        }
-    };
+    const auto fail = [&](AaRun pass, const char* why) { fail_self_test(pass, why); };
     if (!status_.smaa_ok && !status_.fxaa_ok) {
         return;
     }
@@ -781,10 +790,42 @@ void PostProcessor::self_test() {
         }
         fence = context.commit(list);
     }
-    if (!context.wait(fence, 5'000'000'000ull)) {
-        fail(AaRun::kNone, "GPU TIMEOUT");
-        return;
+    // The command buffer holds its textures until it completes; the 32 x 32 targets go now instead of at the first
+    // frame.
+    edges_ = weights_ = stencil_ = antialiased_ = {};
+    self_test_.fence = fence;
+    self_test_.since_ms = galaxy::steady_ms();
+    self_test_.readback = std::move(readback);
+    self_test_.staging = std::move(staging);
+    self_test_.recorded[0] = recorded[0];
+    self_test_.recorded[1] = recorded[1];
+    self_test_.pending = true;
+}
+
+bool PostProcessor::poll_self_test() {
+    if (!self_test_.pending) {
+        return false;
     }
+    Context& context = Context::get();
+    if (context.completed_value() < self_test_.fence) {
+        if (galaxy::steady_ms() - self_test_.since_ms < kSelfTestWaitMs) {
+            return false;
+        }
+        // The buffers stay with the submission's own hold; the passes are off.
+        self_test_ = {};
+        fail_self_test(AaRun::kNone, "GPU TIMEOUT");
+        std::cerr << "[post-process] self-test not back within " << kSelfTestWaitMs << " ms: smaa and fxaa off\n";
+        return true;
+    }
+    constexpr unsigned kSize = kPostSelfTestSize;
+    constexpr unsigned kPitch = kSize * 4u;
+    std::array<std::uint8_t, kPitch * kSize> pattern{};
+    write_post_self_test_pattern(pattern.data(), kPitch);
+    const AaRun passes[2] = {AaRun::kSmaa, AaRun::kFxaa};
+    const std::shared_ptr<Buffer> readback = std::move(self_test_.readback);
+    const bool recorded[2] = {self_test_.recorded[0], self_test_.recorded[1]};
+    const auto fail = [&](AaRun pass, const char* why) { fail_self_test(pass, why); };
+    self_test_ = {};
     for (unsigned i = 0; i < 2u; ++i) {
         if (!recorded[i]) continue;
         std::array<std::uint8_t, kPitch * kSize> result_rgba{};
@@ -795,8 +836,11 @@ void PostProcessor::self_test() {
                   << " stray=" << result.stray << '\n';
         if (!result.passed) fail(passes[i], "SELF-TEST");
     }
-    // The 32 x 32 targets go now instead of at the first frame.
-    edges_ = weights_ = stencil_ = antialiased_ = {};
+    std::cerr << "[post-process] self-test smaa=" << (status_.smaa_ok ? "pass" : "fail")
+              << (status_.smaa_ok ? "" : " smaa-reason=") << status_.smaa_reason.data() << " fxaa="
+              << (status_.fxaa_ok ? "pass" : "fail") << (status_.fxaa_ok ? "" : " fxaa-reason=") << status_.fxaa_reason.data()
+              << '\n';
+    return true;
 }
 
 }  // namespace galaxy::render::mtl

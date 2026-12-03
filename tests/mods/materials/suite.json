@@ -2,6 +2,7 @@
   "harness": 1,
   "tests": [
     "3301-material-spheres",
-    "3302-material-stripes"
+    "3302-material-stripes",
+    "3303-material-reused"
   ]
 }

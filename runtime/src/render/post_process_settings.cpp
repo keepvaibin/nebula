@@ -446,6 +446,16 @@ const char* upscaler_needs(unsigned upscaler) noexcept {
         if (context.device() != VK_NULL_HANDLE && !context.temporal_upscaling()) return "NEEDS NEWER GPU FEATURES";
     }
 #endif
+#if defined(NEBULA_GPU_VULKAN)
+    // RendererVk::temporal_mode's own tests: XeSS's device features, SGSR 2's independent blending.
+    if (upscaler == 4u || upscaler == 5u) {
+        const vk::Context& context = vk::Context::get();
+        if (context.device() != VK_NULL_HANDLE &&
+            !(upscaler == 4u ? context.xess_upscaling() : context.independent_blend())) {
+            return "NEEDS NEWER GPU FEATURES";
+        }
+    }
+#endif
 #if defined(NEBULA_GPU_METAL)
     if (upscaler == 6u && mtl::Context::get().device() != nullptr && !metalfx_available()) return "NEEDS NEWER GPU FEATURES";
 #endif

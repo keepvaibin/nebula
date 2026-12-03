@@ -1,0 +1,110 @@
+{
+  "harness": 1,
+  "name": "2456-inst-two-mods",
+  "about": "M-070: two mods' draw.inst overrides on the player, each half grey with the hand hidden: the game's colours are multiplied by both once a frame, the record of the game's value never driven to black; after one mod's release the other's colour and hidden hand stand",
+  "proves": [
+    "draw.inst.of",
+    "draw.inst.set_colour",
+    "draw.inst.set_visible",
+    "draw.inst.release"
+  ],
+  "mods": [
+    "../mods/fi-pair-a",
+    "../mods/fi-pair-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2450
+      ]
+    },
+    {
+      "at": 220,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2451
+      ]
+    },
+    {
+      "at": 300,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fi-pair-a.of",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-a.colour",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-a.hide",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-b.of",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-b.colour",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-b.hide",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-pair-a.release",
+      "is": 0
+    },
+    {
+      "fact": "draw.inst.1",
+      "field": "g0",
+      "at_least": 1
+    },
+    {
+      "fact": "draw.inst.1",
+      "field": "w0",
+      "at_least": 1
+    },
+    {
+      "fact": "draw.inst.1",
+      "field": "flagged",
+      "at_least": 1
+    },
+    {
+      "fact": "draw.inst.2",
+      "field": "g0",
+      "at_least": 1
+    },
+    {
+      "fact": "draw.inst.2",
+      "field": "w0",
+      "at_least": 1
+    },
+    {
+      "fact": "draw.inst.2",
+      "field": "flagged",
+      "at_least": 1
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "code": 101
+      },
+      "absent": true
+    }
+  ]
+}

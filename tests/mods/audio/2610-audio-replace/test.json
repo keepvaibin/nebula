@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2610-audio-replace",
-  "about": "a mod with no code whose cooked Jump replaces the game's SE_PM_JUMP: the index holds one name (audio.replacing count 1); the player's jump starts the mod's sound in its place, placed, not a level sound (audio.replaced)",
+  "about": "a mod with no code whose cooked Jump replaces the game's SE_PM_JUMP: the index holds its two names (Jump and Leap: audio.replacing count 2); the player's jump starts the mod's sound in its place, placed, not a level sound (audio.replaced)",
   "proves": [
     "services.audio",
     "sound.replace"
@@ -51,7 +51,7 @@
     {
       "fact": "audio.replacing",
       "has": {
-        "count": 1
+        "count": 2
       },
       "when": "any"
     },

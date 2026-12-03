@@ -23,6 +23,9 @@
                        moved and stopped (stopped again HANDLE); the one with no place cannot be placed (ARGUMENT); a
                        name not in the game's table NOT_FOUND; a null name, a null out, follow 5 ARGUMENT; 17 at once:
                        the 17th LIMIT (or BUSY when the game's own voices ran out first).
+                  2614: steps 3 to 18, 30 frames apart: up to 16 plays a step, none stopped, until 65 were played
+                       (the 64 slots each hold an ended sound; the 65th takes the first one's slot again); the first
+                       handle's stop then answers OK, not HANDLE (M-080), and a handle never given still HANDLE.
    audio-missing  (8) 2611: names no file has: "nothing-here" by play (with a function), by play_at (with a function)
                        and as music, "nothing-else" by play: each LUMA_OK and a voice, the placeholder chime playing in
                        its place (ENDED OK for the two with a function once the 120 ms chime played; the music plays
@@ -111,6 +114,8 @@ __attribute__((unused)) static LumaAudioPlace place_of(uint32_t follow, float x,
 }
 
 __attribute__((unused)) static LumaHandle game_flat, game_placed, game_many[16];
+__attribute__((unused)) static LumaHandle game_first;
+__attribute__((unused)) static int32_t game_total, game_first_stop = -99;
 
 #if CASE == 3 || CASE == 5
 /* 30000 stereo frames: a 440 Hz triangle (no sine without a C library), then 4 frames with 3 NaN and 1 infinity. */
@@ -342,6 +347,23 @@ static void step(int32_t k) {
             (void)audio->game_stop(lt_mod, game_many[i], 0);
         }
     }
+    if (k >= 3 && k <= 18 && game_total <= 64) {
+        /* 2614: none stopped; each played sound ends in its slot, so slots fill with ended sounds. */
+        for (int32_t i = 0; i < 16 && game_total <= 64; i++) {
+            LumaHandle h = 0;
+            const int32_t r = audio->game_play(lt_mod, "SE_PM_JUMP_M", 0, &h);
+            if (r == LUMA_E_LIMIT) break;
+            if (r != LUMA_OK) continue;
+            if (game_total == 0) game_first = h;
+            game_total++;
+        }
+        if (game_total > 64) game_first_stop = audio->game_stop(lt_mod, game_first, 0);
+    }
+    if (k == 18) {
+        lt_fact("played_past_64", game_total > 64);
+        lt_fact("first_stop", game_first_stop);
+        lt_fact("never_given_stop", audio->game_stop(lt_mod, ((LumaHandle)1 << 40) | 5u, 0));
+    }
 #elif CASE == 8
     if (k == 1) {
         LumaHandle h = 0;
@@ -366,7 +388,7 @@ static void step(int32_t k) {
 static int32_t trigger(LumaCall* call, void* user) {
     (void)user;
     const int32_t k = LUMA_ARG(call, 2, int32_t) - 4800;
-    if (k >= 1 && k <= 3) step(k);
+    if (k >= 1 && k <= 18) step(k);
     return 0;
 }
 

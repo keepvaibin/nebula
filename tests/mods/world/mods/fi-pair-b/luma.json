@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fi-pair-b",
+  "name": "fi-pair-b",
+  "version": "1.0.0",
+  "summary": "A test mod of draw.inst: two mods on one actor (M-070).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

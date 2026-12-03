@@ -1,0 +1,101 @@
+{
+  "harness": 1,
+  "name": "2515-look-two-mods",
+  "about": "M-059: two mods' first-person looks: in-look-a's on, then in-look-b's (the newest holds); b's off gives the look back to a at a's own scale 2, not to no one; a's off ends it",
+  "proves": [
+    "services.input"
+  ],
+  "mods": [
+    "../mods/in-look-a",
+    "../mods/in-look-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2521
+      ]
+    },
+    {
+      "at": 50,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2522
+      ]
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2524
+      ]
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2525
+      ]
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.in-look-a.on",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-look-b.on",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-look-b.off",
+      "is": 0
+    },
+    {
+      "fact": "mod.in-look-a.off",
+      "is": 0
+    },
+    {
+      "fact": "input.look",
+      "has": {
+        "mod": "in-look-a",
+        "claims": 1,
+        "scale": 2.0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "input.look",
+      "has": {
+        "mod": "in-look-b",
+        "claims": 2,
+        "scale": 1.0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "input.look",
+      "has": {
+        "mod": "",
+        "claims": 0
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 // PostProcessor: the Direct3D 11 presentation chain (post_process_d3d11.h), pass for pass the D3D12 one (post_process.cpp).
 #include "galaxy/render/d3d11/post_process_d3d11.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/release_worker.h"
 
 #include <algorithm>
 #include <array>
@@ -117,18 +118,11 @@ void PostProcessor::apply_settings(const PostProcessSettings& settings) {
     PostProcessSettings next = settings;
     next.smaa_quality = std::min<std::uint8_t>(next.smaa_quality, 3u);
     if (ready_ && status_.smaa_ok && next.smaa_quality != settings_.smaa_quality) {
-        ComPtr<ID3D11PixelShader> edges, weights;
-        ComPtr<ID3D11VertexShader> weights_vs;
-        if (!create_smaa_shaders(next.smaa_quality, edges, weights_vs, weights)) {
-            std::cerr << "[post-process] SMAA quality " << unsigned(next.smaa_quality)
-                      << " shaders failed; keeping " << unsigned(settings_.smaa_quality) << '\n';
-            next.smaa_quality = settings_.smaa_quality;
-        } else {
-            // Direct3D 11 keeps the old shaders alive while a frame in flight uses them.
-            smaa_edges_ = std::move(edges);
-            smaa_weights_vs_ = std::move(weights_vs);
-            smaa_weights_ = std::move(weights);
-        }
+        // The quality's shaders were made at the start; Direct3D 11 keeps the old ones while a frame in flight uses them.
+        const SmaaShaders& made = smaa_qualities_[next.smaa_quality];
+        smaa_edges_ = made.edges;
+        smaa_weights_vs_ = made.weights_vs;
+        smaa_weights_ = made.weights;
     }
     settings_ = next;
     status_.live_aa = static_cast<std::uint8_t>(settings_.aa);
@@ -200,11 +194,20 @@ bool PostProcessor::initialize(ID3D11Device1* device, ID3D11DeviceContext1* cont
         rgb && SUCCEEDED(device_->CreateDepthStencilState(&mark, &stencil_mark_)) &&
         SUCCEEDED(device_->CreateDepthStencilState(&test, &stencil_test_)) &&
         make(device_, bytes(g_post_smaa_edges_vs), smaa_edges_vs_) &&
-        create_smaa_shaders(settings_.smaa_quality, smaa_edges_, smaa_weights_vs_, smaa_weights_) &&
+        create_smaa_shaders(0u, smaa_qualities_[0].edges, smaa_qualities_[0].weights_vs, smaa_qualities_[0].weights) &&
+        create_smaa_shaders(1u, smaa_qualities_[1].edges, smaa_qualities_[1].weights_vs, smaa_qualities_[1].weights) &&
+        create_smaa_shaders(2u, smaa_qualities_[2].edges, smaa_qualities_[2].weights_vs, smaa_qualities_[2].weights) &&
+        create_smaa_shaders(3u, smaa_qualities_[3].edges, smaa_qualities_[3].weights_vs, smaa_qualities_[3].weights) &&
         make(device_, bytes(g_post_smaa_blend_vs), smaa_blend_vs_) &&
         make(device_, bytes(g_post_smaa_blend_ps), smaa_blend_) &&
         make(device_, bytes(g_post_smaa_blend_keep_ps), smaa_blend_keep_);
     const bool fxaa_pass = rgb && make(device_, bytes(g_post_fxaa_ps), fxaa_);
+    if (smaa_passes) {
+        const SmaaShaders& made = smaa_qualities_[settings_.smaa_quality];
+        smaa_edges_ = made.edges;
+        smaa_weights_vs_ = made.weights_vs;
+        smaa_weights_ = made.weights;
+    }
 
     // The lookup textures are immutable: their bytes go in with the texture, without an upload pass.
     const auto lookup = [&](unsigned width, unsigned height, unsigned pitch, DXGI_FORMAT format, const void* data,
@@ -265,6 +268,7 @@ void PostProcessor::shutdown() noexcept {
     smaa_edges_.Reset();
     smaa_weights_vs_.Reset();
     smaa_weights_.Reset();
+    smaa_qualities_ = {};
     smaa_blend_vs_.Reset();
     smaa_blend_.Reset();
     smaa_blend_keep_.Reset();
@@ -285,8 +289,9 @@ bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned heigh
         target.used = idle_clock();
         return true;
     }
-    // The old picture goes with its last reference: Direct3D 11 keeps it while a frame in flight reads it.
-    target = {};
+    // The old picture goes with its last reference, on the release worker: Direct3D 11 keeps it while a frame in
+    // flight reads it.
+    release_target(target);
     const bool depth = format == kStencilFormat;
     const std::uint32_t bind = depth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     target.texture = Context::get().create_texture(width, height, 1u, format, bind, "post-process target");
@@ -298,10 +303,21 @@ bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned heigh
     return true;
 }
 
+void PostProcessor::release_target(Target& target) {
+    if (target.texture) {
+        release_later([texture = std::move(target.texture)]() mutable { texture.reset(); });
+    }
+    target = {};
+}
+
 void PostProcessor::trim_idle_targets() noexcept {
     for (Target* target : {&edges_, &weights_, &stencil_, &antialiased_, &scaled_}) {
         if (target->texture && idle_since(target->used)) {
-            *target = {};
+            try {
+                release_target(*target);
+            } catch (...) {
+                *target = {};  // no room to hand it over: released here
+            }
         }
     }
     if (traded_ && idle_since(traded_step_)) {

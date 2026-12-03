@@ -14,6 +14,7 @@
 #include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/pointer_control.h"
+#include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 
 #include <luma_input.h>
@@ -1161,11 +1162,17 @@ std::int32_t input_pointer_source(const LumaMod* mod, LumaInputPad pad, LumaInpu
 
 // ---- input 1.4: a first-person look ---------------------------------------------------------------------------------
 
-// The mod whose look holds (game thread), whether one is on and its scale (the live controls read them at each sample),
-// the turn the live controls gathered since the game's last read of the main player, and the frame's (the game's read).
+// Every mod's look that is on, oldest first (game thread; M-059): the newest holds, and its off or its mod's end gives
+// the look to the one on before it, not to no one. Each mod reads the turn at its own scale. g_look_mod is the holder,
+// g_look_on whether any is on (the live controls read it at each sample); the turn the live controls gathered since
+// the game's last read of the main player, and the frame's (the game's read), are as the controls gave them.
+struct LookClaim {
+    const LumaMod* mod;
+    float scale;
+};
+std::vector<LookClaim> g_look_claims;
 const LumaMod* g_look_mod = nullptr;
 std::atomic<bool> g_look_on{false};
-std::atomic<float> g_look_scale{1.0f};
 std::mutex g_look_mutex;
 float g_look_yaw = 0.0f;    // g_look_mutex
 float g_look_pitch = 0.0f;  // g_look_mutex
@@ -1182,6 +1189,43 @@ void look_off() {
     g_look_frame = galaxy::input::LookFrame{};
 }
 
+// In a harness run, who holds the look now: {"mod", "scale", "claims"} ("" and 0 for none).
+void look_fact() {
+    if (!modlog::facts_wanted()) {
+        return;
+    }
+    std::string json = "{\"mod\": ";
+    modlog::append_json_text(json, g_look_claims.empty() ? std::string() : std::string(kernel()->mod_id(g_look_claims.back().mod)));
+    json += ", \"scale\": " + std::to_string(g_look_claims.empty() ? 0.0f : g_look_claims.back().scale);
+    json += ", \"claims\": " + std::to_string(g_look_claims.size()) + "}";
+    modlog::fact("input.look", json);
+}
+
+// The mod's look given up (its off, or its end): the one on before it holds, or the look ends with the last.
+void look_give_up(const LumaMod* mod) {
+    const auto it = std::find_if(g_look_claims.begin(), g_look_claims.end(), [mod](const LookClaim& c) { return c.mod == mod; });
+    if (it == g_look_claims.end()) {
+        return;
+    }
+    g_look_claims.erase(it);
+    if (g_look_claims.empty()) {
+        look_off();
+    } else {
+        g_look_mod = g_look_claims.back().mod;
+    }
+    look_fact();
+}
+
+// The asking mod's scale: its own look's, 1 when it has none on.
+float look_scale_of(const LumaMod* mod) {
+    for (const LookClaim& claim : g_look_claims) {
+        if (claim.mod == mod) {
+            return claim.scale;
+        }
+    }
+    return 1.0f;
+}
+
 std::int32_t input_look_mode(const LumaMod* mod, LumaInputPad pad, std::int32_t on, float scale) {
     const char* const where = "input.look_mode";
     if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
@@ -1191,9 +1235,7 @@ std::int32_t input_look_mode(const LumaMod* mod, LumaInputPad pad, std::int32_t 
         return argument(mod, where, "pad");
     }
     if (on == 0) {
-        if (g_look_mod == mod) {
-            look_off();
-        }
+        look_give_up(mod);
         return LUMA_OK;
     }
     if (!(scale > 0.0f && scale <= 8.0f)) {
@@ -1203,9 +1245,20 @@ std::int32_t input_look_mode(const LumaMod* mod, LumaInputPad pad, std::int32_t 
         const std::lock_guard<std::mutex> lock(g_look_mutex);
         g_look_yaw = g_look_pitch = 0.0f;  // a look starts from still
     }
-    g_look_scale.store(scale, std::memory_order_relaxed);
+    // On again: its scale now, and it is the newest. The room first, so a refusal changes nothing.
+    try {
+        g_look_claims.reserve(g_look_claims.size() + 1u);
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+    const auto it = std::find_if(g_look_claims.begin(), g_look_claims.end(), [mod](const LookClaim& c) { return c.mod == mod; });
+    if (it != g_look_claims.end()) {
+        g_look_claims.erase(it);
+    }
+    g_look_claims.push_back(LookClaim{mod, scale});
     g_look_mod = mod;
     g_look_on.store(true, std::memory_order_release);
+    look_fact();
     return LUMA_OK;
 }
 
@@ -1225,8 +1278,9 @@ std::int32_t input_look(const LumaMod* mod, LumaInputPad pad, LumaInputLook* out
         return struct_size(mod, where, "LumaInputLook", size, kLookLeast);
     }
     LumaInputLook look{};
-    look.yaw = g_look_frame.yaw;
-    look.pitch = g_look_frame.pitch;
+    const float scale = look_scale_of(mod);
+    look.yaw = g_look_frame.yaw * scale;
+    look.pitch = g_look_frame.pitch * scale;
     look.on = g_look_frame.on ? 1u : 0u;
     look.device = g_look_frame.device;
     if (luma_struct_out(mod_kernel(), mod, out, size, look) != LUMA_OK) {
@@ -1539,9 +1593,7 @@ void mod_begin(void*, const LumaMod*) {
 // Game thread, after the mod's stop: its watch, rumble, injections, text request and devices end (the inject and dev
 // providers have no hooks of their own: this one, which every mod with either also has, ends them all).
 void mod_gone(void*, const LumaMod* mod) {
-    if (g_look_mod == mod) {
-        look_off();  // the mouse goes back to the window's pointer at the next sample
-    }
+    look_give_up(mod);  // the look before it holds again; with none, the mouse goes back to the window's pointer
     if (g_pointer_mod == mod) {
         // Its choice of the pointer's source ends with it: the player's controls choose again.
         g_pointer_source.store(0u, std::memory_order_release);
@@ -1657,11 +1709,10 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
         return;  // no mod: nothing asks
     }
     if (player == 0u && g_look_on.load(std::memory_order_acquire)) {
-        // The look this read carries: what the live controls gathered since the last, times the mod's scale, added to
-        // the frame's (M-060: a world rate above real time reads once a world step).
-        const float scale = g_look_scale.load(std::memory_order_relaxed);
+        // The look this read carries: what the live controls gathered since the last, added to the frame's (M-060: a
+        // world rate above real time reads once a world step). Each mod's scale is applied when it reads (look).
         const std::lock_guard<std::mutex> lock(g_look_mutex);
-        g_look_frame.read(g_look_yaw * scale, g_look_pitch * scale, g_look_holding, g_look_device);
+        g_look_frame.read(g_look_yaw, g_look_pitch, g_look_holding, g_look_device);
         g_look_yaw = g_look_pitch = 0.0f;
     }
     PlayerRead& read = g_players[player];

@@ -1,0 +1,84 @@
+{
+  "harness": 1,
+  "name": "3303-material-reused",
+  "about": "M-089: jt-stripes attaches its sphere, sets its tint red with set_param and detaches it; attached again at the same place on the player, the dead part is used again and starts with the model file's colours, not the red",
+  "proves": [
+    "content.model.set_param",
+    "model.reuse"
+  ],
+  "mods": [
+    "../mods/jt-stripes"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3301
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3302
+      ]
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3303
+      ]
+    },
+    {
+      "at": 150,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jt-stripes.stripes",
+      "is": 0
+    },
+    {
+      "fact": "mod.jt-stripes.tint",
+      "is": 0
+    },
+    {
+      "fact": "mod.jt-stripes.detach",
+      "is": 0
+    },
+    {
+      "fact": "mod.jt-stripes.again",
+      "is": 0
+    },
+    {
+      "fact": "model.attach.2",
+      "has": {
+        "mod": "jt-stripes",
+        "reused": true,
+        "kept_colours": 0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "jt-stripes",
+        "source": "content"
+      },
+      "absent": true
+    }
+  ]
+}

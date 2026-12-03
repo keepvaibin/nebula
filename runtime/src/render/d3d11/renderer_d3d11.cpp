@@ -99,6 +99,8 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             shutdown();
             return false;
         }
+        // The cooked refined meshes, drawn by the shared walker (curved_surfaces).
+        set_curved_surfaces_offered(true);
         // The scene in a part of its targets, every pass reading that part (dynamic_resolution.h).
         set_dynamic_resolution_offered(true);
         // The scene's depth as a picture (publish_scene_depth_copy): a format the device draws into and filters.
