@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "in-look-b",
+  "name": "in-look-b",
+  "version": "1.0.0",
+  "summary": "A test mod of input.look_mode: two mods' looks (M-059).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

@@ -114,7 +114,7 @@ typedef struct LumaInputGame {
 /* 1.4. The main player's look in one game frame (look). */
 typedef struct LumaInputLook {
     uint32_t size;     /* sizeof(LumaInputLook) as the mod was built */
-    float yaw;         /* radians the view turned right this frame (left negative), the mod's scale applied */
+    float yaw;         /* radians turned right this frame (left negative), times the asking mod's look scale (1: none) */
     float pitch;       /* radians it turned up (down negative) */
     uint32_t on;       /* 1: the look holds the controls this frame (look_mode on, in play, the window in front, no menu) */
     uint32_t device;   /* LUMA_INPUT_DEVICE_* that turned it last; 0 before any */
@@ -220,8 +220,9 @@ typedef struct LumaInputService {
          points) as far as the controller turns, a controller's touch surface and a phone's finger by their travel;
        - the pointer stays at the picture's middle: the game's pointer is the crosshair (Star Bits are aimed by looking).
        A menu or the window losing focus gives the mouse back until play resumes. `scale` (above 0, at most 8) times
-       every turn: a mod's sensitivity option. The newest mod's on holds; it ends with off or the mod. LUMA_OK; a pad
-       other than LUMA_INPUT_PAD_MAIN, a scale out of range with on: LUMA_E_ARGUMENT, reported. */
+       every turn the mod reads: a mod's sensitivity option. Each mod's on is kept: the newest holds, and its off or
+       its mod's end gives the look to the mod on before it. LUMA_OK; a pad other than LUMA_INPUT_PAD_MAIN, a scale out
+       of range with on: LUMA_E_ARGUMENT, reported; no memory: LUMA_E_MEMORY. */
     int32_t (*look_mode)(const LumaMod* mod, LumaInputPad pad, int32_t on, float scale);
     /* 1.4. Game thread. The main player's look this game frame (the turn the game's read of the controller carries):
        LUMA_OK and *out; yaw and pitch 0 while no look is on or nothing turned it. A pad other than LUMA_INPUT_PAD_MAIN,
