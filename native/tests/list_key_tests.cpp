@@ -29,6 +29,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+#include <thread>
+#include <vector>
+
 namespace {
     int sFailures;
 
@@ -158,6 +162,36 @@ namespace {
         const f32 colour[4] = {red, 0.0f, 0.0f, 1.0f};
         pMaterial->mSources.setRegister(0, colour);
     }
+
+    // Four threads take light record stamps and draw slots at once (each list writer may, part 2c): every stamp and
+    // every slot is given once.
+    void sharedCounters() {
+        const u32 cThreads = 4;
+        const u32 cEach = 20000;
+        std::vector< u32 > stamps(cThreads * cEach);
+        std::vector< u32 > slots(cThreads * cEach);
+        std::vector< std::thread > threads;
+        for (u32 t = 0; t < cThreads; t++) {
+            threads.emplace_back([t, &stamps, &slots]() {
+                Frame::LightRecord record;
+                NebulaLight light = {};
+                for (u32 i = 0; i < cEach; i++) {
+                    light.position[0] = static_cast< f32 >(i + 1);  // a new light each time: a new stamp
+                    Frame::setLightRecord(&record, light, false);
+                    stamps[t * cEach + i] = record.mStamp;
+                    slots[t * cEach + i] = Frame::newSlot();
+                }
+            });
+        }
+        for (std::thread& rThread : threads) {
+            rThread.join();
+        }
+        std::sort(stamps.begin(), stamps.end());
+        std::sort(slots.begin(), slots.end());
+        expect(stamps.front() != 0, "no stamp is 0 (a record never set)");
+        expect(std::adjacent_find(stamps.begin(), stamps.end()) == stamps.end(), "four threads' stamps: each given once");
+        expect(std::adjacent_find(slots.begin(), slots.end()) == slots.end(), "four threads' slots: each given once");
+    }
 }  // namespace
 
 int main() {
@@ -269,6 +303,8 @@ int main() {
     makeCopy(&d, &file, pData);
     expect(d.mInstance.mId > idC, "a material made after the draws has an id past theirs");
     Frame::end();
+
+    sharedCounters();
 
     if (sFailures == 0) {
         printf("list key tests: all pass\n");

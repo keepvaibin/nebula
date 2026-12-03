@@ -15,6 +15,8 @@
 #include "Game/System/NebulaLoadTrace.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Map/LightFunction.hpp"
+#include "Game/Mii/MiiHead.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/NameObj/NameObjRegister.hpp"
 #include "Game/Scene/GameScene.hpp"
@@ -106,6 +108,8 @@ void GameSystem::init() {
     initNerve(GET_NERVE(GameSystem, GameSystemInitializeAudio));
     mSequenceDirector = new GameSequenceDirector();
     Frame::initDefaults();
+    LightFunction::initFixedLights();
+    Mii::initIconLight();
     for (u32& rSlot : sOwnSlots) {
         rSlot = Frame::newSlot();
     }

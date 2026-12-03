@@ -21,6 +21,7 @@ public:
     void initActorLightInfo();
     void tryFindNewAreaLight(bool);
     void updateLightBlend();
+    void recordBlend() const;
     void resetCurrentLightInfo();
     const ActorLightInfo* getTargetActorLight(const AreaLightInfo*) const;
 

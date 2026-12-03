@@ -3,6 +3,7 @@
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/RenderTexture.hpp"
 #include <nebula_format.h>
+#include <atomic>
 #include <string.h>
 #include "Game/Util/StringUtil.hpp"
 #include "Game/Util/Array.hpp"
@@ -285,18 +286,18 @@ namespace {
 
     Store* sStores;
     u32 sNumber;
-    u32 sListIds = 0;  // the last list id given (Frame::listId): one more at every store taken for writing
+    std::atomic< u32 > sListIds{0};  // the last list id given (Frame::listId): one more at every store taken for writing
 
     bool sPixelLit;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
     RenderPath::Setting sPaths;
 
-    u32 sLightRecordStamp = 0;  // the last light record stamp given
-    u32 sNextSlot = 1;
+    std::atomic< u32 > sLightRecordStamp{0};  // the last light record stamp given
+    std::atomic< u32 > sNextSlot{1};
 
     // What one writer of a list holds while it writes (G3.6, FRAME-MODEL 2.17). The session's tables (the stores, the
     // pipelines, the texture tables, the site pipelines) and the counters every list shares (sNumber, sNextSlot,
-    // sLightRecordStamp) are no writer's.
+    // sLightRecordStamp) are no writer's. The ids, slots and stamps are atomic: any writer may take one.
     struct Recorder {
         Store* mCurrent;
         s32 mOpenDraw = -1;
@@ -1095,10 +1096,11 @@ namespace Frame {
         }
         pRecord->mLight = light;
         pRecord->mFollows = follows;
-        if (++sLightRecordStamp == 0) {
-            sLightRecordStamp = 1;  // a stamp of 0 is a record never set
-        }
-        pRecord->mStamp = sLightRecordStamp;
+        u32 stamp;
+        do {
+            stamp = sLightRecordStamp.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        } while (stamp == 0);  // a stamp of 0 is a record never set
+        pRecord->mStamp = stamp;
     }
 
     // The set holds no light from number `count` on.
@@ -1380,7 +1382,7 @@ namespace Frame {
     }
 
     u32 newSlot() {
-        return sNextSlot++;
+        return sNextSlot.fetch_add(1u, std::memory_order_relaxed);
     }
 
     void targetBegin(const void* pKey, f32 across, f32 down, u32 clearRgba) {

@@ -9,6 +9,14 @@
 
 namespace {
     Frame::LightRecord sIconLight;  // the icon's light, in the face camera's eye
+
+    // The icon's camera: 600 units in front of the head, level with its middle.
+    void iconView(Mtx view) {
+        Point3d camera = {0.0f, 34.5f, 600.0f};
+        Point3d target = {0.0f, 34.5f, 0.0f};
+        Vec up = {0.0f, 1.0f, 0.0f};
+        NebulaMtxLookAt(view, &camera, &up, &target);
+    }
 }  // namespace
 
 namespace {
@@ -239,6 +247,18 @@ namespace Mii {
         Frame::useViewId(before);
     }
 
+    void initIconLight() {
+        Mtx view;
+        ::iconView(view);
+        NebulaLight light = {};
+        LightValues::color(&light, NebulaColor8{255, 255, 255, 255});
+        Vec lightPos = {1600.0f, 1500.0f, 6000.0f};
+        NebulaMtxMultVec(view, &lightPos, &lightPos);
+        LightValues::pos(&light, lightPos.x, lightPos.y, lightPos.z);
+        // Fixed to the face's own camera, which never moves: a light in its eye.
+        Frame::setLightRecord(&::sIconLight, light, true);
+    }
+
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground) {
         const u32 faceSize = width > 128 || height > 128 ? 256 : width > 64 || height > 64 ? 128 : 64;
         Head head;
@@ -262,18 +282,8 @@ namespace Mii {
         icon.perspective(proj, 500.0f, 700.0f, fovy);
         Frame::useView(icon);
 
-        Point3d camera = {0.0f, 34.5f, 600.0f};
-        Point3d target = {0.0f, 34.5f, 0.0f};
-        Vec up = {0.0f, 1.0f, 0.0f};
         Mtx view;
-        NebulaMtxLookAt(view, &camera, &up, &target);
-        NebulaLight light = {};
-        LightValues::color(&light, NebulaColor8{255, 255, 255, 255});
-        Vec lightPos = {1600.0f, 1500.0f, 6000.0f};
-        NebulaMtxMultVec(view, &lightPos, &lightPos);
-        LightValues::pos(&light, lightPos.x, lightPos.y, lightPos.z);
-        // Fixed to the face's own camera, which never moves: a light in its eye.
-        Frame::setLightRecord(&::sIconLight, light, true);
+        ::iconView(view);
         Frame::useLight(0, ::sIconLight);
         head.setMatrix(view);
 

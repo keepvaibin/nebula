@@ -58,11 +58,12 @@ public:
 
 private:
     PointLightFade* find(const void* pKey) const;
+    void recordLoaded();
 
     // The lights by slot: a slot keeps its number while its light lasts (a light that moves between numbers would be
     // mixed with another between two steps). Slot 0 is always there: unasked, it loads the dark light number 4 always had.
     PointLightFade* mFades;
-    const Frame::LightRecord** mLoaded;  // each slot's record at the last load
+    const Frame::LightRecord** mLoaded;  // each slot's record, for a load (recordLoaded)
     u32 mFadeCount;                      // the slots up to the last in use
     u32 mFadeRoom;
     Frame::LightRecord mFreeRecord;      // a free slot's light: none
