@@ -139,4 +139,8 @@ namespace MotionSignal {
     void cameraCut() {
         Frame::cameraCut(++sCameraCuts);
     }
+
+    u32 cameraCuts() {
+        return sCameraCuts;
+    }
 };  // namespace MotionSignal

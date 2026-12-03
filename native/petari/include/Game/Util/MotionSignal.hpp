@@ -55,4 +55,6 @@ namespace MotionSignal {
     // man started taking its view without blending (CameraDirector::switchAntiOscillation). The list carries the count
     // (camera_epoch); two lists with different counts blend nothing between them.
     void cameraCut();
+    // The cuts so far (what camera_epoch carries): read by GameLightSignal's record.
+    u32 cameraCuts();
 };  // namespace MotionSignal
