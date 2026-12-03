@@ -1,0 +1,3 @@
+# dav1d's kernels as upstream writes them: LF in every checkout (the aarch64 .S files go through the C compiler).
+*.S text eol=lf
+*.asm text eol=lf

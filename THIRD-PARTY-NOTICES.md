@@ -9,7 +9,9 @@ each project contributed to.
 ## dav1d (BSD-2-Clause)
 
 - Upstream: <https://code.videolan.org/videolan/dav1d>, version 1.5.1, in `third_party/dav1d` (its C sources and
-  headers; built by `cmake/dav1d.cmake`). Decodes AV1 movies.
+  headers, its 8-bit x86-64 and aarch64 assembly and its checkasm test; built by `cmake/dav1d.cmake`). Decodes AV1
+  movies. `src/ext/x86/x86inc.asm`, which the x86-64 assembly is written with, is the x264 project's, under the
+  ISC license (below the BSD text).
 
 > Copyright © 2018-2019, VideoLAN and dav1d authors
 > All rights reserved.
@@ -34,6 +36,22 @@ each project contributed to.
 > ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 > (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 > SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+x86inc.asm (ISC):
+
+> Copyright (C) 2005-2024 x264 project
+>
+> Permission to use, copy, modify, and/or distribute this software for any
+> purpose with or without fee is hereby granted, provided that the above
+> copyright notice and this permission notice appear in all copies.
+>
+> THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+> WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+> MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+> ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+> WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+> ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+> OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Aurora (MIT)
 

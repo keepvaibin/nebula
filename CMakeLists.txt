@@ -1010,10 +1010,12 @@ if(NEBULA_D3D11)
         LIBS galaxy_render_d3d11 d3dcompiler)
 endif()
 
-# AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree (cmake/dav1d.cmake), for every renderer.
+# AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every
+# renderer; dav1d_checkasm tests the kernels against dav1d's C functions.
 option(NEBULA_AV1 "Decode AV1 movies with dav1d" ON)
 if(NEBULA_AV1)
     include(cmake/dav1d.cmake)
+    nebula_dav1d_checkasm()
     foreach(target galaxy_render galaxy_render_vk galaxy_render_d3d11)
         if(TARGET ${target})
             target_link_libraries(${target} PRIVATE nebula_dav1d)

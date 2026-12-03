@@ -32,3 +32,7 @@ include("${nebula_root}/third_party/boringssl.cmake")
 include("${nebula_root}/third_party/zlib_inflate.cmake")
 
 include("${nebula_root}/cmake/unit_tests.cmake")
+# dav1d's kernels against its C functions (dav1d_checkasm, cmake/dav1d.cmake): the x86-64 ones on Linux, the aarch64
+# ones on an Apple silicon Mac.
+include("${nebula_root}/cmake/dav1d.cmake")
+nebula_dav1d_checkasm()
