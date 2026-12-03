@@ -453,7 +453,7 @@ fn more_than_255_shader_materials_are_refused() {
     let table = crate::cook::gltf::ray_hit_table(&ir).unwrap().unwrap();
     assert_eq!(crate::cook::table::TableIr::from_ntbl(&table).unwrap().rows.len(), 255);
     ir.materials.push(crate::cook::model_ir::MaterialIr { name: "m255".to_string(), ..one });
-    let (why, args) = crate::cook::refuse::said_unworded(&crate::cook::gltf::ray_hit_table(&ir).unwrap_err());
+    let (why, args) = crate::cook::refuse::said(&crate::cook::gltf::ray_hit_table(&ir).unwrap_err());
     assert_eq!((why, args), ("Cook.Shader.Materials", vec![("count", "256".to_string()), ("max", "255".to_string())]));
 }
 

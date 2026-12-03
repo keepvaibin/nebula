@@ -552,14 +552,8 @@ fn notes() -> Vec<(&'static str, Vec<(&'static str, String)>)> {
 fn every_cook_phrase_has_a_row_in_every_language() {
     let sources = [include_str!("gltf.rs"), include_str!("overlay.rs"), include_str!("refuse.rs")];
     let mut seen = 0;
-    // Rows of localization/NebulaText.tsv this crate does not own and the cook's `ray` rows need (old text: origin/ray-tracing,
-    // lines 2168-2169): remove this list when they are back.
-    let waiting = ["Cook.Material.Ray", "Cook.Shader.Materials"];
     for source in sources {
         for piece in source.split('"').skip(1).step_by(2) {
-            if waiting.contains(&piece) {
-                continue;
-            }
             if piece.starts_with("Cook.") && piece.split('.').count() == 3 && piece.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
                 seen += 1;
                 for language in ["UsEnglish", "UsFrench", "EuGerman", "JpJapanese", "CnSimpChinese"] {
@@ -733,7 +727,7 @@ fn a_materials_ray_values_are_checked_and_set_its_hit_record() {
         (serde_json::json!(3), "/materials/0/extras/nebula/ray"),
     ] {
         let error = cook(&with(ray.clone()), None).err().unwrap();
-        assert_eq!(crate::cook::refuse::said_unworded(&error), ("Cook.Material.Ray", vec![own(("material", "material")), own(("key", key))]), "{ray}");
+        assert_eq!(crate::cook::refuse::said(&error), ("Cook.Material.Ray", vec![own(("material", "material")), own(("key", key))]), "{ray}");
     }
 }
 
