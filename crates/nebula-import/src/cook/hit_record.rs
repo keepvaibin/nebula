@@ -147,6 +147,12 @@ pub struct Reading {
     pub metal_kind: u8,
     /// The share of the sun its far side takes (a crown of leaves, a cloud), 0 none.
     pub through: f32,
+    /// A water row's `twin_backface` (data/rt_water.tsv): the back-face twin of a coplanar front and back pair of water
+    /// sheets, which the tracer leaves out so the pair is one air-to-water surface. False for every other material.
+    pub twin_backface: bool,
+    /// A water row's `wave_scale` (data/rt_water.tsv), 0 to 1: how much of the open sea's waves this body has (1 open
+    /// sea, less for a calm spring or pool). 1 for every material a row does not say otherwise of.
+    pub wave_scale: f32,
 }
 
 /// The models that glow (data/rt_glow.tsv): a model's file stem to its light's colour (None: the material's own) and
@@ -272,6 +278,8 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
     r.tint_keep = near.tint_keep;
     r.body = near.body;
     r.shine = near.shine;
+    r.twin_backface = near.twin_backface;
+    r.wave_scale = near.wave_scale;
     r.rule = "its near twin's";
 }
 
@@ -942,6 +950,8 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         traced_hidden: false,
         metal_kind: 255, // its colour as the file gives it
         through: 0.0,
+        twin_backface: false,
+        wave_scale: 1.0,
     }
 }
 
@@ -1059,6 +1069,8 @@ pub fn read(m: &MaterialIr) -> Reading {
         traced_hidden: false,
         metal_kind: 0,
         through: 0.0,
+        twin_backface: false,
+        wave_scale: 1.0,
     };
     let metal_hue = s.environment_saturation < 0.15 || (8.0..=60.0).contains(&s.environment_hue);
     if s.blend == 2 {
@@ -1201,6 +1213,96 @@ pub fn glow_source(m: &MaterialIr) -> u8 {
 /// names that begin so), both in any case.
 const WATER_TABLE: &str = include_str!("../../data/rt_water.tsv");
 
+/// One row of data/rt_water.tsv.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaterRow {
+    /// The model's file stem, lower case.
+    pub model: String,
+    /// The material's name, or its beginning and a trailing `*`.
+    pub material: String,
+    /// `twin_backface` 1: the material is the back-face twin of a coplanar front and back pair of water sheets (the
+    /// spec's CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, and the waterfalls'
+    /// FallBackFaceMat). Empty or 0: not.
+    pub twin_backface: bool,
+    /// `wave_scale`, 0 to 1: 1 the open sea's waves (OceanBowl, OceanSphere and the sea materials), 0.25 to 0.45 a calm
+    /// spring, pool or fountain. Empty: 1.
+    pub wave_scale: f32,
+}
+
+/// data/rt_water.tsv: header `model`, `material`, then optionally `twin_backface` and `wave_scale` (a name's `_` may be
+/// a space); `#` lines and empty lines are skipped, a row may be shorter than the header (the cells it leaves out are
+/// empty).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaterTable(pub Vec<WaterRow>);
+
+impl WaterTable {
+    /// The table as its text says it. A column this reader does not know, a row without a model or a material, a
+    /// `twin_backface` that is not 0 or 1 and a `wave_scale` that is not a number from 0 to 1 are refused, naming the
+    /// line and its row.
+    pub fn parse(text: &str) -> anyhow::Result<WaterTable> {
+        let mut head: Option<Vec<String>> = None;
+        let mut rows = Vec::new();
+        for (number, line) in text.lines().enumerate() {
+            let (number, line) = (number + 1, line.trim_end_matches('\r'));
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cells: Vec<&str> = line.split('\t').collect();
+            let Some(head) = &head else {
+                let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+                if let Some(unknown) = names.iter().find(|n| !matches!(n.as_str(), "model" | "material" | "twin backface" | "wave scale")) {
+                    anyhow::bail!("rt_water.tsv line {number}: the column {unknown:?} is not one of model, material, twin_backface, wave_scale");
+                }
+                for needed in ["model", "material"] {
+                    if !names.iter().any(|n| n == needed) {
+                        anyhow::bail!("rt_water.tsv line {number}: no {needed} column");
+                    }
+                }
+                if let Some(again) = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)) {
+                    anyhow::bail!("rt_water.tsv line {number}: the column {:?} is given twice", again.1);
+                }
+                head = Some(names);
+                continue;
+            };
+            let cell = |what: &str| head.iter().position(|h| h == what).and_then(|c| cells.get(c)).map_or("", |v| v.trim());
+            let (model, material) = (cell("model"), cell("material"));
+            if model.is_empty() || material.is_empty() {
+                anyhow::bail!("rt_water.tsv line {number}: a row needs a model and a material");
+            }
+            let at = format!("rt_water.tsv line {number} ({model} {material})");
+            let twin_backface = match cell("twin backface") {
+                "" | "0" => false,
+                "1" => true,
+                other => anyhow::bail!("{at}: twin_backface {other:?} is not 0 or 1"),
+            };
+            let wave_scale = match cell("wave scale") {
+                "" => 1.0,
+                other => other
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                    .ok_or_else(|| anyhow::anyhow!("{at}: wave_scale {other:?} is not a number from 0 to 1"))?,
+            };
+            rows.push(WaterRow { model: model.to_ascii_lowercase(), material: material.to_string(), twin_backface, wave_scale });
+        }
+        if head.is_none() {
+            anyhow::bail!("rt_water.tsv: no header row");
+        }
+        Ok(WaterTable(rows))
+    }
+
+    /// The first row for the material `name` of the model `stem` (its file stem).
+    pub fn row_for(&self, stem: &str, name: &str) -> Option<&WaterRow> {
+        self.0.iter().find(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name))
+    }
+
+    /// The table this cooker ships.
+    pub fn shipped() -> &'static WaterTable {
+        static TABLE: std::sync::OnceLock<WaterTable> = std::sync::OnceLock::new();
+        TABLE.get_or_init(|| WaterTable::parse(WATER_TABLE).expect("data/rt_water.tsv"))
+    }
+}
+
 /// The review's overrides (data/rt_materials.tsv).
 const MATERIALS_TABLE: &str = include_str!("../../data/rt_materials.tsv");
 
@@ -1226,14 +1328,19 @@ pub fn finish(stem: &str, name: &str, measured: f32, r: &mut Reading) {
 
 /// finish, a shader's `ray` numbers (ray_numbers) over the cook's own before the review's rows.
 pub fn finish_with(stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
-    finish_with_tables(WATER_TABLE, MATERIALS_TABLE, stem, name, measured, ray, r);
+    finish_with_tables(WaterTable::shipped(), MATERIALS_TABLE, stem, name, measured, ray, r);
 }
 
 /// finish_with over the water and review tables given (the shipped ones; a test's own).
-fn finish_with_tables(water: &str, review_table: &str, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
+fn finish_with_tables(water: &WaterTable, review_table: &str, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
     r.thickness = measured;
-    let is_water = rows_of(water).1.iter().any(|row| row.len() >= 2 && row[0].trim().eq_ignore_ascii_case(&stem) && name_matches(row[1], name));
+    let water_row = water.row_for(&stem, name);
+    let is_water = water_row.is_some();
+    if let Some(row) = water_row {
+        r.twin_backface = row.twin_backface;
+        r.wave_scale = row.wave_scale;
+    }
     if is_water && foam_or_fall(name) {
         // A water row that is falling water or foam is no deep water: an aerated sheet (RT-ZERO-CIRCLE-SPEC trap 11).
         foam_numbers(r);
@@ -1792,6 +1899,7 @@ mod tests {
         let mut gloss = read(&painted());
         gloss.class = Class::Gloss;
         gloss.roughness = 0.1;
+        (gloss.twin_backface, gloss.wave_scale) = (true, 0.3);
         let plain = read(&painted());
         let mut twins = Twins {
             near: std::collections::HashMap::new(),
@@ -1808,6 +1916,7 @@ mod tests {
         let mut far = read(&painted());
         follow_twin("testtwinlow", "Road_v", &mut far);
         assert!(far.class == Class::Gloss && far.roughness == 0.1 && far.rule == "its near twin's");
+        assert_eq!((far.twin_backface, far.wave_scale), (true, 0.3), "a far twin's water is its near model's: no pop");
         let mut other = read(&painted());
         other.class = Class::Metal;
         follow_twin("testtwinmiddle", "Lod_v", &mut other);
@@ -1908,7 +2017,7 @@ mod tests {
         let rows = "model\tmaterial\nsomeplanet\tFallMat_v_x\nsomeplanet\tWaterMat_v_x\nsomeplanet\tCupFoam*\n";
         let finished = |name: &str| {
             let mut r = read(&painted());
-            finish_with_tables(rows, "", "someplanet", name, 5.0, &super::super::model_ir::RayRows::default(), &mut r);
+            finish_with_tables(&WaterTable::parse(rows).unwrap(), "", "someplanet", name, 5.0, &super::super::model_ir::RayRows::default(), &mut r);
             r
         };
         let fall = finished("FallMat_v_x");
@@ -1930,6 +2039,104 @@ mod tests {
             assert_eq!(r.class, Class::WaterFoam, "{stem} {name}");
             assert!(r.roughness == 1.0 && r.tint_keep == 0.0, "{stem} {name}");
         }
+    }
+
+    #[test]
+    fn the_water_table_reads_its_two_columns_and_their_defaults() {
+        let t = WaterTable::parse(
+            "# a note\nmodel\tmaterial\ttwin_backface\twave_scale\n\
+             SeaStem\tSea_v\t\t1.0\nSeaStem\tSeaBack_v\t1\t1.0\npoolstem\tPool*\t0\t0.3\nplain\tWater\n",
+        )
+        .unwrap();
+        let rows: Vec<(&str, &str, bool, f32)> = t.0.iter().map(|r| (r.model.as_str(), r.material.as_str(), r.twin_backface, r.wave_scale)).collect();
+        assert_eq!(rows, [("seastem", "Sea_v", false, 1.0), ("seastem", "SeaBack_v", true, 1.0), ("poolstem", "Pool*", false, 0.3), ("plain", "Water", false, 1.0)]);
+        // A row of the old two-column form, and a header that spells its names with a space: the defaults.
+        let old = WaterTable::parse("model\tmaterial\nplain\tWater\n").unwrap();
+        assert_eq!((old.0[0].twin_backface, old.0[0].wave_scale), (false, 1.0));
+        let spaced = WaterTable::parse("model\tmaterial\ttwin backface\twave scale\nplain\tWater\t1\t0.5\n").unwrap();
+        assert_eq!((spaced.0[0].twin_backface, spaced.0[0].wave_scale), (true, 0.5));
+        // The first row that matches (a model's stem in any case, a trailing * on the name) says.
+        assert_eq!(t.row_for("POOLSTEM", "pool_deep").map(|r| r.wave_scale), Some(0.3));
+        assert!(t.row_for("poolstem", "Other").is_none() && t.row_for("other", "Pool_v").is_none());
+    }
+
+    #[test]
+    fn the_water_table_refuses_a_value_it_does_not_know_and_names_the_row() {
+        let head = "model\tmaterial\ttwin_backface\twave_scale\n";
+        for (row, wanted) in [
+            ("ocean\tSea_v\tyes\t", "twin_backface \"yes\" is not 0 or 1"),
+            ("ocean\tSea_v\t2\t", "twin_backface \"2\" is not 0 or 1"),
+            ("ocean\tSea_v\t\tchoppy", "wave_scale \"choppy\" is not a number from 0 to 1"),
+            ("ocean\tSea_v\t\t1.5", "wave_scale \"1.5\" is not a number from 0 to 1"),
+            ("ocean\tSea_v\t\t-0.1", "wave_scale \"-0.1\" is not a number from 0 to 1"),
+            ("ocean\tSea_v\t\tNaN", "wave_scale \"NaN\" is not a number from 0 to 1"),
+            ("ocean\tSea_v\t\tinf", "wave_scale \"inf\" is not a number from 0 to 1"),
+        ] {
+            let said = format!("{:#}", WaterTable::parse(&format!("{head}fine\tWater\n{row}\n")).unwrap_err());
+            assert!(said.contains("line 3 (ocean Sea_v)") && said.contains(wanted), "{row}: {said}");
+        }
+        for (text, wanted) in [
+            ("model\tmaterial\tcalm\nocean\tSea_v\n", "the column \"calm\""),
+            ("model\tmaterial\twave_scale\twave_scale\nocean\tSea_v\n", "given twice"),
+            ("material\twave_scale\nSea_v\t1\n", "no model column"),
+            ("model\tmaterial\n\tSea_v\n", "needs a model and a material"),
+            ("# only a note\n", "no header row"),
+        ] {
+            let said = format!("{:#}", WaterTable::parse(text).unwrap_err());
+            assert!(said.contains(wanted), "{text:?}: {said}");
+        }
+    }
+
+    /// The shipped table: every back-face twin of a coplanar pair has the flag and no front sheet has, a calm body's
+    /// scale is the spec's 0.25 to 0.45, and the cook reads them into the reading.
+    #[test]
+    fn the_shipped_water_table_marks_each_back_face_twin_and_no_front() {
+        let table = WaterTable::shipped();
+        let finished = |stem: &str, name: &str| {
+            let mut r = read(&painted());
+            finish(stem, name, 0.0, &mut r);
+            r
+        };
+        for (stem, name) in [
+            ("floaterlandplanetwater", "FxSeaMatBuckFace_v"),
+            ("floaterlandplanetwater", "BxCupMatBackFace"),
+            ("heavenlybeachplanetwater", "FxSeaMatBuckFace"),
+            ("heavenlybeachplanetwater", "BxCupMatBackFace"),
+            ("ghostshipcaveplanet", "WaterBack_v"),
+            ("underseatunnelplanet", "WaterBack_v"),
+            ("foresthomeplanetindirect", "FallBackFaceMat_v"),
+            ("reversekingdomplanetindirect", "FallBackFaceMat_v"),
+        ] {
+            assert!(finished(stem, name).twin_backface, "{stem} {name}");
+        }
+        for (stem, name) in [
+            ("floaterlandplanetwater", "CxSeaMat_v_x"),
+            ("floaterlandplanetwater", "GxCupMat"),
+            ("heavenlybeachplanetwater", "CxSeaMat"),
+            ("ghostshipcaveplanet", "WaterFace_v_x"),
+            ("underseatunnelplanet", "WaterFace_v_x"),
+            ("teresaroomplanet", "WaterFace"),
+            ("astrobasea", "SpringMat_v_x"),
+            ("someothermodel", "WaterBack_v"),
+        ] {
+            assert!(!finished(stem, name).twin_backface, "{stem} {name}");
+        }
+        // Completeness by name: a row is a twin exactly when its name says back face (the ice layers are not here).
+        for row in &table.0 {
+            let lower = row.material.to_ascii_lowercase();
+            let named = lower.contains("backface") || lower.contains("buckface") || lower.contains("waterback");
+            assert_eq!(row.twin_backface, named, "{} {}", row.model, row.material);
+        }
+        // The open sea 1, the calm bodies 0.25 to 0.45, and what the cook reads.
+        assert_eq!(finished("heavenlybeachplanetwater", "CxSeaMat").wave_scale, 1.0);
+        assert_eq!(finished("astrobasea", "SpringMat_v_x").wave_scale, 0.25);
+        assert_eq!(finished("honeyqueenplanet", "WaterMat_v_x").wave_scale, 0.35);
+        assert_eq!(finished("teresaroomplanet", "WaterFace").wave_scale, 1.0, "an empty cell is 1");
+        assert_eq!(finished("notwater", "Rock_v").wave_scale, 1.0);
+        for row in table.0.iter().filter(|r| r.wave_scale < 1.0) {
+            assert!((0.25..=0.45).contains(&row.wave_scale), "{} {}: {}", row.model, row.material, row.wave_scale);
+        }
+        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 8);
     }
 
     #[test]
