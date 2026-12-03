@@ -1,0 +1,112 @@
+{
+  "harness": 1,
+  "name": "2482-post-many-mods",
+  "about": "M-071: nine mods (fp-many-1 to 9) each make LUMA_DRAW_POST_PROGRAMS_MOST (8) programs of fp_tint at once and set the first in WORLD: 72 programs, over the 64 the table of every mod held before; each mod is refused only at its own most, so every mod's eight are made and its slot set",
+  "proves": [
+    "draw.post"
+  ],
+  "mods": [
+    "../mods/fp-many-1",
+    "../mods/fp-many-2",
+    "../mods/fp-many-3",
+    "../mods/fp-many-4",
+    "../mods/fp-many-5",
+    "../mods/fp-many-6",
+    "../mods/fp-many-7",
+    "../mods/fp-many-8",
+    "../mods/fp-many-9"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2487
+      ]
+    },
+    {
+      "at": 80,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-many-1.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-1.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-2.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-2.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-3.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-3.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-4.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-4.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-5.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-5.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-6.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-6.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-7.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-7.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-8.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-8.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-many-9.made",
+      "is": 8
+    },
+    {
+      "fact": "mod.fp-many-9.set",
+      "is": 0
+    }
+  ]
+}

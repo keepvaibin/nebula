@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "id": "fp-many-5",
+  "name": "fp-many-5",
+  "version": "1.0.0",
+  "summary": "A test mod of draw.post: nine mods' programs at once (M-071).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}
