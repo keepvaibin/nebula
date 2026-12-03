@@ -115,8 +115,10 @@ public:
                 descriptor.depthTextureFormat = direct_depth ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth32Float;
                 descriptor.motionTextureFormat = MTLPixelFormatRG16Float;
                 descriptor.outputTextureFormat = static_cast<MTLPixelFormat>(output_format);
-                // The scene is display values: nothing to expose.
-                descriptor.autoExposureEnabled = NO;
+                // The scene is display values: nothing to expose. HDR output's float scene carries light past white,
+                // which the scaler takes with its own exposure (FSR 3's auto exposure and HDR mode do the same).
+                descriptor.autoExposureEnabled =
+                    static_cast<MTLPixelFormat>(color_format) == MTLPixelFormatRGBA16Float ? YES : NO;
                 descriptor.inputContentPropertiesEnabled = dynamic ? YES : NO;
                 if (dynamic) {
                     descriptor.inputContentMinScale = whole_scale;

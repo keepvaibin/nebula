@@ -13,6 +13,9 @@
 // The depth is reversed (1 near, 0 far): the nearest of a block is its maximum, and nothing is drawn at 0.
 // The colour arithmetic runs at half precision (min16float, SPIR-V RelaxedPrecision) as SGSR's mediump; positions and
 // coordinates stay full.
+// SGSR's box and blend are made for display values between 0 and 1. HDR output's float scene (g_hdr 1) carries light
+// past white: every colour read (the five taps and the history) goes through a reversible tonemap, c / (1 + max(c)),
+// and the blend's result comes back through its inverse, as FSR 3's HDR mode does inside it. SDR is untouched.
 
 cbuffer SgsrConstants : register(b0) {
     float2 g_render_size;
@@ -25,7 +28,7 @@ cbuffer SgsrConstants : register(b0) {
     float g_fov_hor;        // tan(vertical fov / 2) * render width / render height
     float g_min_lerp;       // 0.3 once the camera has held still for more than 5 frames, else 0
     float g_reset;          // 1: the history is dropped
-    float g_pad;
+    float g_hdr;            // 1: the colour is HDR output's float scene
     float2 g_clip_rcp;      // 1 / the depthclip's size (the largest render size; this frame's region at its origin)
 };
 
@@ -93,6 +96,14 @@ min16float FastLanczos(min16float base) {
     return (min16float(0.75f) * y + y2) * y2;
 }
 
+// The reversible tonemap's two ways (g_hdr 1), in full precision: HDR values past half precision's step size.
+float3 ToWork(float3 c) {
+    return g_hdr != 0.0f ? c / (1.0f + max(max(c.r, max(c.g, c.b)), 0.0f)) : c;
+}
+float3 FromWork(float3 c) {
+    return g_hdr != 0.0f ? c / max(1.0f - max(max(c.r, max(c.g, c.b)), 0.0f), 1.0f / 65504.0f) : c;
+}
+
 struct SgsrOutput {
     float4 color : SV_Target0;
     float4 history : SV_Target1;
@@ -130,7 +141,7 @@ SgsrOutput UpscalePS(SgsrVertex v) {
     const float2 motion = -2.0f * motion_px * g_render_rcp;
     const float2 prev_uv = saturate(hr_uv + motion_px * g_render_rcp);
     const min16float depth_factor = min16float(t_depthclip.SampleLevel(s_linear, render_px * g_clip_rcp, 0.0f));
-    min16float3 history = min16float3(t_history.SampleLevel(s_linear, prev_uv, 0.0f).rgb);
+    min16float3 history = min16float3(ToWork(t_history.SampleLevel(s_linear, prev_uv, 0.0f).rgb));
 
     const min16float bias_min = max(min16float(1.0f), min16float(0.3f) + min16float(0.3f) * bias_max);
     const min16float bias_factor = min16float(0.25f) * depth_factor;
@@ -144,7 +155,8 @@ SgsrOutput UpscalePS(SgsrVertex v) {
 
     // The taps are clamped to the render region (SGSR fetches past its edge).
     const float4 center = t_color.Load(int3(input_pos, 0));
-    const min16float3 top_mid = min16float3(t_color.Load(int3(min(input_pos + int2(0, 1), last), 0)).rgb);
+    const min16float3 center_work = min16float3(ToWork(center.rgb));
+    const min16float3 top_mid = min16float3(ToWork(t_color.Load(int3(min(input_pos + int2(0, 1), last), 0)).rgb));
     min16float4 upsampled = min16float4(0.0f, 0.0f, 0.0f, 0.0f);
     min16float3 box_center = min16float3(0.0f, 0.0f, 0.0f);
     min16float3 box_var = min16float3(0.0f, 0.0f, 0.0f);
@@ -153,13 +165,15 @@ SgsrOutput UpscalePS(SgsrVertex v) {
     min16float3 box_max = top_mid;
     Tap(top_mid, src_offset + float2(0.0f, 1.0f), kernel_bias2, curve_bias, upsampled, box_center, box_var, box_weight,
         box_min, box_max);
-    Tap(min16float3(t_color.Load(int3(min(input_pos + int2(1, 0), last), 0)).rgb), src_offset + float2(1.0f, 0.0f), kernel_bias2,
+    Tap(min16float3(ToWork(t_color.Load(int3(min(input_pos + int2(1, 0), last), 0)).rgb)), src_offset + float2(1.0f, 0.0f),
+        kernel_bias2,
         curve_bias, upsampled, box_center, box_var, box_weight, box_min, box_max);
-    Tap(min16float3(t_color.Load(int3(max(input_pos - int2(1, 0), 0), 0)).rgb), src_offset + float2(-1.0f, 0.0f), kernel_bias2,
+    Tap(min16float3(ToWork(t_color.Load(int3(max(input_pos - int2(1, 0), 0), 0)).rgb)), src_offset + float2(-1.0f, 0.0f),
+        kernel_bias2,
         curve_bias, upsampled, box_center, box_var, box_weight, box_min, box_max);
-    Tap(min16float3(center.rgb), src_offset, kernel_bias2, curve_bias, upsampled, box_center, box_var, box_weight, box_min,
-        box_max);
-    Tap(min16float3(t_color.Load(int3(max(input_pos - int2(0, 1), 0), 0)).rgb), src_offset + float2(0.0f, -1.0f), kernel_bias2,
+    Tap(center_work, src_offset, kernel_bias2, curve_bias, upsampled, box_center, box_var, box_weight, box_min, box_max);
+    Tap(min16float3(ToWork(t_color.Load(int3(max(input_pos - int2(0, 1), 0), 0)).rgb)), src_offset + float2(0.0f, -1.0f),
+        kernel_bias2,
         curve_bias, upsampled, box_center, box_var, box_weight, box_min, box_max);
 
     const min16float box_rcp = min16float(1.0f) / box_weight;
@@ -169,7 +183,7 @@ SgsrOutput UpscalePS(SgsrVertex v) {
 
     // All five Lanczos weights can reach zero (a wide kernel bias with the output pixel at a render pixel's corner): the
     // centre colour stands in then, where the division would be 0 / 0.
-    const min16float3 average = upsampled.w > min16float(1.0e-5f) ? upsampled.rgb / upsampled.w : min16float3(center.rgb);
+    const min16float3 average = upsampled.w > min16float(1.0e-5f) ? upsampled.rgb / upsampled.w : center_work;
     upsampled.rgb = clamp(average, box_min - min16float(0.075f), box_max + min16float(0.075f));
     upsampled.w = upsampled.w * min16float(1.0f / 3.0f);
 
@@ -193,7 +207,7 @@ SgsrOutput UpscalePS(SgsrVertex v) {
 
     const float alpha_sum = max(1.192e-07f, float(base_alpha + upsampled.w));
     const min16float alpha = min16float(saturate(float(upsampled.w) / alpha_sum + g_reset));
-    const float3 color = float3(lerp(history, upsampled.rgb, alpha));
+    const float3 color = FromWork(float3(lerp(history, upsampled.rgb, alpha)));
 
     SgsrOutput o;
     // The game's alpha (its masks) from the render pixel the output pixel lies in.

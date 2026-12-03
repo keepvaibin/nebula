@@ -1016,6 +1016,9 @@ void RendererMtl::sync_post_process() {
     if (!post_.ready()) {
         return;
     }
+    if (post_.poll_self_test()) {
+        set_post_process_status(post_.status());
+    }
     const PostProcessSettings next = post_process_settings_from(get_render_config());
     const PostProcessSettings& current = post_.settings();
     if (next.aa != current.aa || next.smaa_quality != current.smaa_quality || next.upscaler != current.upscaler ||

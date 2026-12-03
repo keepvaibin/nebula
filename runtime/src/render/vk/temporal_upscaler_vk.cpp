@@ -356,8 +356,11 @@ public:
             return false;
         }
         FfxFsr3UpscalerContextDescription description{};
-        // The scene target is reversed-Z display values without an exposure source; past white with HDR output.
+        // The scene target is reversed-Z display values without an exposure source; past white with HDR output. The
+        // render size moves (dynamic resolution's steps, the arbiter's ceiling) under maxRenderSize: each dispatch
+        // names the step's rectangle (renderSize), and the context is made once for all of them.
         description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE |
+                            FFX_FSR3UPSCALER_ENABLE_DYNAMIC_RESOLUTION |
                             (wide ? FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE : 0u);
         description.maxRenderSize = {render_width, render_height};
         description.maxUpscaleSize = {output_width, output_height};

@@ -38,7 +38,7 @@ struct Constants {
     float fov_hor;
     float min_lerp;
     float reset;
-    float pad;
+    float hdr;  // HDR output's float scene: the reversible tonemap
     float clip_rcp[2];
 };
 static_assert(sizeof(Constants) == 80u, "sgsr2.hlsl's constants");
@@ -218,6 +218,7 @@ private:
         fov_y_ = in.fov_y;
         c.min_lerp = still_frames_ > 5u ? 0.3f : 0.0f;
         c.reset = reset ? 1.0f : 0.0f;
+        c.hdr = output_format_ == Format::Rgba16f ? 1.0f : 0.0f;  // the scene is float only with HDR output
         c.clip_rcp[0] = 1.0f / static_cast<float>(render_width_);
         c.clip_rcp[1] = 1.0f / static_cast<float>(render_height_);
         return c;

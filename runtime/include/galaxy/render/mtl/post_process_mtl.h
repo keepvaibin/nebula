@@ -38,9 +38,12 @@ public:
     // scene's anti-aliasing at each of `sample_counts`, and the passes into a `present_format` picture. False: the chain
     // is off.
     bool build(std::span<const unsigned> sample_counts, Format present_format);
-    // After build, on the render thread before the first frame: the SMAA and FXAA self-tests (a submission it waits
-    // for), so status() is final. True when the chain is ready.
+    // After build, on the render thread before the first frame: submits the SMAA and FXAA self-tests and returns
+    // without waiting for them (poll_self_test reads them). True when the chain is ready.
     bool finish_build();
+    // Once a frame: the self-tests' results once the GPU has run them (a pass that failed is turned off), or a failure
+    // after kSelfTestWaitMs. True when status() changed.
+    bool poll_self_test();
     [[nodiscard]] bool ready() const noexcept { return ready_; }
     [[nodiscard]] const PostProcessStatus& status() const noexcept { return status_; }
     [[nodiscard]] const PostProcessSettings& settings() const noexcept { return settings_; }
@@ -128,6 +131,18 @@ private:
     void draw(Object encoder, Object pipeline, Stencil stencil, const Object* inputs, unsigned input_count,
               const gpu::Rect& viewport, const PostConstants& constants) const;
     void self_test();
+    void fail_self_test(AaRun pass, const char* why);
+
+    // The self-tests in flight: their submission's fence, the readback of both results, what was recorded.
+    static constexpr std::uint64_t kSelfTestWaitMs = 5000u;
+    struct SelfTest {
+        std::uint64_t fence = 0u;
+        std::uint64_t since_ms = 0u;
+        std::shared_ptr<Buffer> readback;
+        std::vector<std::shared_ptr<Buffer>> staging;
+        bool recorded[2] = {false, false};
+        bool pending = false;
+    } self_test_;
 
     PostProcessSettings settings_{};
     PostProcessStatus status_{};
