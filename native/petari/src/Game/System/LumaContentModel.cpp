@@ -340,6 +340,28 @@ namespace luma {
                 }
 
                 // A dead part for this host, model, follow and joint, or a new one, placed by `rOffset` and `rTurn`.
+                // A part used again starts as a new one (M-089): every colour set_param writes (the registers and
+                // constants of its own material copies) back to the model file's, so no earlier handle's, of this mod
+                // or another, shows on the new one.
+                void freshColours(PartsModel* pActor) {
+                    Model* const pModel = MR::getModel(pActor);
+                    if (pModel == nullptr) {
+                        return;
+                    }
+                    const ModelData* const pData = pModel->getModelData();
+                    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                        const Material* const pShared = pData->getMaterialAt(i);
+                        Material* const pOwn = pModel->getMaterial(i);
+                        if (pOwn == pShared) {
+                            continue;  // never written: the file's own
+                        }
+                        for (u32 n = 0; n < 4; n++) {
+                            pOwn->mSources.setRegister(n, pShared->mSources.getRegister(n));
+                            pOwn->mSources.setConstant(n, pShared->mSources.getConstant(n));
+                        }
+                    }
+                }
+
                 Part* partFor(LiveActor* pHost, const char* pArchive, u32 follow, const char* pJoint, const Vec3f& rOffset,
                               const Vec3f& rTurn, bool* pReused) {
                     *pReused = false;
@@ -350,11 +372,13 @@ namespace luma {
                             p->actor->mFixedPosition->mLocalRotate = rTurn;
                             p->actor->makeActorAppeared();
                             MR::showModelIfHidden(p->actor);
+                            freshColours(p->actor);
                             if (p->low != nullptr) {
                                 // Dead until the frame finds the host's far model drawn.
                                 p->low->actor->mFixedPosition->mLocalTrans = rOffset;
                                 p->low->actor->mFixedPosition->mLocalRotate = rTurn;
                                 MR::showModelIfHidden(p->low->actor);
+                                freshColours(p->low->actor);
                             }
                             *pReused = true;
                             return p;
@@ -397,6 +421,28 @@ namespace luma {
 
                 // ---- Facts (harness only) ----
 
+                // The registers and constants of the part's material copies that are not the model file's (harness).
+                u32 keptColours(const Part* pPart) {
+                    if (pPart == nullptr) {
+                        return 0;
+                    }
+                    Model* const pModel = MR::getModel(pPart->actor);
+                    if (pModel == nullptr) {
+                        return 0;
+                    }
+                    const ModelData* const pData = pModel->getModelData();
+                    u32 kept = 0;
+                    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                        const Material* const pShared = pData->getMaterialAt(i);
+                        const Material* const pOwn = pModel->getMaterial(i);
+                        for (u32 n = 0; pOwn != pShared && n < 4; n++) {
+                            kept += memcmp(pOwn->mSources.getRegister(n), pShared->mSources.getRegister(n), 4 * sizeof(f32)) != 0 ? 1u : 0u;
+                            kept += memcmp(pOwn->mSources.getConstant(n), pShared->mSources.getConstant(n), 4 * sizeof(f32)) != 0 ? 1u : 0u;
+                        }
+                    }
+                    return kept;
+                }
+
                 void attachFact(const Attached& rAttached, const char* pName, u32 follow, const char* pJoint, bool placeholder) {
                     char mod[160];
                     char name[300];
@@ -408,7 +454,7 @@ namespace luma {
                     char json[1024];
                     nebula_snprintf(json, sizeof(json),
                                     "{\"mod\":%s,\"model\":%s,\"follow\":\"%s\",\"joint\":%s,\"placeholder\":%s,\"drawn\":%s,\"joints\":%u,"
-                                    "\"mapped\":%u,\"reused\":%s,\"levels\":[%s]}",
+                                    "\"mapped\":%u,\"reused\":%s,\"kept_colours\":%u,\"levels\":[%s]}",
                                     mod, name, followName(follow), joint, placeholder ? "true" : "false", pPart != nullptr ? "true" : "false",
                                     pPart != nullptr ? MR::getModelData(pPart->actor)->getJointCount() : 0u, [pPart]() {
                                         u32 mapped = 0;
@@ -417,7 +463,8 @@ namespace luma {
                                         }
                                         return mapped;
                                     }(),
-                                    rAttached.reused ? "true" : "false", pPart != nullptr && pPart->low != nullptr ? "\"Low\"" : "");
+                                    rAttached.reused ? "true" : "false", keptColours(pPart),
+                                    pPart != nullptr && pPart->low != nullptr ? "\"Low\"" : "");
                     char key[48];
                     nebula_snprintf(key, sizeof(key), "model.attach.%llu", static_cast< unsigned long long >(rAttached.handle));
                     luma::modlog::fact(key, json);
