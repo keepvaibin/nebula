@@ -7,6 +7,7 @@
 //! The model writes the result as its optional RTMT section (rt_measure.rs). The combiner and the maps' marks (ramp,
 //! highlight sprite, fade) are material_marks.rs; this file reads their result.
 
+use super::pack_tables;
 use super::material_marks::{evaluate, hue_saturation, luminance, normal_maps};
 use super::model_ir::{read_file, MaterialIr, ModelIr, PbrMaterial, Source, StageIr, NONE, PBR_BLEND, PBR_DOUBLE_SIDED, PBR_MASK, PBR_UNLIT};
 use super::Stats;
@@ -158,6 +159,42 @@ pub struct Reading {
 /// The models that glow (data/rt_glow.tsv): a model's file stem to its light's colour (None: the material's own) and
 /// strength.
 const GLOW_TABLE: &str = include_str!("../../data/rt_glow.tsv");
+
+/// The glow tables in the order a row is looked for: the packs' (the highest layer first), then the shipped one.
+fn with_glow_tables<R>(f: impl FnOnce(&[&str]) -> R) -> R {
+    let packs = pack_tables::current();
+    let mut tables: Vec<&str> = packs.as_deref().map_or(Vec::new(), |p| p.glow.iter().rev().map(String::as_str).collect());
+    tables.push(GLOW_TABLE);
+    f(&tables)
+}
+
+/// Whether a glow table (the shipped one or a pack's RtGlow.tsv) is as its rows are read (glow_row, glow_with_rule): each
+/// row a name (a model, `model/material` or `class:kind`), a colour (`own`, or r g b of 0 and over) and a strength
+/// in candela (negative: a scale of the class's), tab-separated; `#` and empty lines are skipped. A fault is refused,
+/// naming `label` and the line.
+pub fn check_glow_table(text: &str, label: &str) -> anyhow::Result<()> {
+    for (number, line) in text.lines().enumerate() {
+        let (number, line) = (number + 1, line.trim_end_matches('\r'));
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 3 || fields[0].trim().is_empty() {
+            anyhow::bail!("{label} line {number}: the row {line:?} is not: model, colour or own, candela");
+        }
+        let colour = fields[1].trim();
+        if colour != "own" {
+            let parts: Vec<Option<f32>> = colour.split_whitespace().map(|v| v.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0)).collect();
+            if parts.len() != 3 || parts.iter().any(Option::is_none) {
+                anyhow::bail!("{label} line {number} ({}): the colour {colour:?} is not own or three numbers, r g b", fields[0].trim());
+            }
+        }
+        if !fields[2].trim().parse::<f32>().is_ok_and(f32::is_finite) {
+            anyhow::bail!("{label} line {number} ({}): the candela {:?} is not a number", fields[0].trim(), fields[2].trim());
+        }
+    }
+    Ok(())
+}
 
 /// Every model of the pak read before the cook: each model's materials (lower-case name, as read
 /// and finished) by its stem, and the materials of the game's bloom twins (`<model>bloom`, by `<model>`). Set by
@@ -409,7 +446,7 @@ pub fn sheen_layer(stem: &str, material: &str, r: &Reading) -> bool {
         return false;
     }
     let one = format!("{stem}/{name}");
-    glow_row(GLOW_TABLE, &one).or_else(|| glow_row(GLOW_TABLE, &stem)).is_none()
+    !with_glow_tables(|tables| tables.iter().any(|table| glow_row(table, &one).or_else(|| glow_row(table, &stem)).is_some()))
 }
 
 /// What a material is to its model's painted sheens.
@@ -651,13 +688,17 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
     let colour = bright_colour(r);
     let own = || unit_glow(colour);
     // A row: (its own material's, its colour's numbers, its strength).
-    let row = glow_row(GLOW_TABLE, &one)
-        .map(|(c, s)| (true, c, s))
-        .or_else(|| glow_row(GLOW_TABLE, &stem).map(|(c, s)| (false, c, s)))
-        .map(|(single, colour, strength)| {
-            let parts: Vec<f32> = colour.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-            (single, parts, strength.trim().parse::<f32>().unwrap_or(0.0))
-        });
+    // The highest layer that has a row for the material or its model gives it (a pack's row of the model stands over the
+    // shipped row of one of its materials: the pack chose).
+    let row = with_glow_tables(|tables| {
+        tables
+            .iter()
+            .find_map(|table| glow_row(table, &one).map(|(c, s)| (true, c, s)).or_else(|| glow_row(table, &stem).map(|(c, s)| (false, c, s))))
+            .map(|(single, colour, strength)| {
+                let parts: Vec<f32> = colour.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                (single, parts, strength.trim().parse::<f32>().unwrap_or(0.0))
+            })
+    });
     if let Some((single, parts, strength)) = row {
         // A model's see-through parts (eyes, shadows' blobs) and its eyes are not what glows; a row of the material
         // itself says it is.
@@ -699,7 +740,8 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
     }
     let (kind, value) = glow_kind(&stem, &name);
     let key = format!("class:{kind}");
-    let scale = glow_row(GLOW_TABLE, &key).map_or(value, |(_, strength)| strength.trim().parse::<f32>().unwrap_or(value));
+    let scale = with_glow_tables(|tables| tables.iter().find_map(|table| glow_row(table, &key)).map(|(_, strength)| strength.trim().parse::<f32>().unwrap_or(value)))
+        .unwrap_or(value);
     if !(scale > 0.0) {
         return NONE;
     }
@@ -1240,6 +1282,11 @@ impl WaterTable {
     /// `twin_backface` that is not 0 or 1 and a `wave_scale` that is not a number from 0 to 1 are refused, naming the
     /// line and its row.
     pub fn parse(text: &str) -> anyhow::Result<WaterTable> {
+        Self::parse_in(text, "rt_water.tsv")
+    }
+
+    /// parse, the table's file named as `label` in what it refuses (a pack's `NebulaData/RtWater.tsv`).
+    pub fn parse_in(text: &str, label: &str) -> anyhow::Result<WaterTable> {
         let mut head: Option<Vec<String>> = None;
         let mut rows = Vec::new();
         for (number, line) in text.lines().enumerate() {
@@ -1251,15 +1298,15 @@ impl WaterTable {
             let Some(head) = &head else {
                 let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
                 if let Some(unknown) = names.iter().find(|n| !matches!(n.as_str(), "model" | "material" | "twin backface" | "wave scale")) {
-                    anyhow::bail!("rt_water.tsv line {number}: the column {unknown:?} is not one of model, material, twin_backface, wave_scale");
+                    anyhow::bail!("{label} line {number}: the column {unknown:?} is not one of model, material, twin_backface, wave_scale");
                 }
                 for needed in ["model", "material"] {
                     if !names.iter().any(|n| n == needed) {
-                        anyhow::bail!("rt_water.tsv line {number}: no {needed} column");
+                        anyhow::bail!("{label} line {number}: no {needed} column");
                     }
                 }
                 if let Some(again) = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)) {
-                    anyhow::bail!("rt_water.tsv line {number}: the column {:?} is given twice", again.1);
+                    anyhow::bail!("{label} line {number}: the column {:?} is given twice", again.1);
                 }
                 head = Some(names);
                 continue;
@@ -1267,9 +1314,9 @@ impl WaterTable {
             let cell = |what: &str| head.iter().position(|h| h == what).and_then(|c| cells.get(c)).map_or("", |v| v.trim());
             let (model, material) = (cell("model"), cell("material"));
             if model.is_empty() || material.is_empty() {
-                anyhow::bail!("rt_water.tsv line {number}: a row needs a model and a material");
+                anyhow::bail!("{label} line {number}: a row needs a model and a material");
             }
-            let at = format!("rt_water.tsv line {number} ({model} {material})");
+            let at = format!("{label} line {number} ({model} {material})");
             let twin_backface = match cell("twin backface") {
                 "" | "0" => false,
                 "1" => true,
@@ -1286,7 +1333,7 @@ impl WaterTable {
             rows.push(WaterRow { model: model.to_ascii_lowercase(), material: material.to_string(), twin_backface, wave_scale });
         }
         if head.is_none() {
-            anyhow::bail!("rt_water.tsv: no header row");
+            anyhow::bail!("{label}: no header row");
         }
         Ok(WaterTable(rows))
     }
@@ -1314,12 +1361,6 @@ fn name_matches(pattern: &str, name: &str) -> bool {
     }
 }
 
-fn rows_of(table: &str) -> (Vec<String>, Vec<Vec<&str>>) {
-    let mut lines = table.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty() && !l.starts_with('#'));
-    let head = lines.next().map(|h| h.split('\t').map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect()).unwrap_or_default();
-    (head, lines.map(|l| l.split('\t').collect()).collect())
-}
-
 /// What the tables say of the material `name` of the model `stem` (its file stem): water first, then the review's
 /// overrides, last. `measured`: the thickness its meshes give.
 pub fn finish(stem: &str, name: &str, measured: f32, r: &mut Reading) {
@@ -1327,15 +1368,33 @@ pub fn finish(stem: &str, name: &str, measured: f32, r: &mut Reading) {
 }
 
 /// finish, a shader's `ray` numbers (ray_numbers) over the cook's own before the review's rows.
+///
+/// The tables are the shipped ones with a pack's over them while a pack cooks (pack_tables.rs): a pack's water row for
+/// the material stands over the shipped one, and its review rows apply after the shipped rows, field by field.
 pub fn finish_with(stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
-    finish_with_tables(WaterTable::shipped(), MATERIALS_TABLE, stem, name, measured, ray, r);
+    let packs = pack_tables::current();
+    let mut water = vec![WaterTable::shipped()];
+    let mut review = vec![ReviewTable::shipped()];
+    if let Some(packs) = &packs {
+        water.extend(packs.water.iter());
+        review.extend(packs.materials.iter());
+    }
+    finish_with_layers(&water, &review, stem, name, measured, ray, r);
 }
 
 /// finish_with over the water and review tables given (the shipped ones; a test's own).
+#[cfg(test)]
 fn finish_with_tables(water: &WaterTable, review_table: &str, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
+    let review = if review_table.is_empty() { ReviewTable::default() } else { ReviewTable::parse(review_table, "a test's table").unwrap() };
+    finish_with_layers(&[water], &[&review], stem, name, measured, ray, r);
+}
+
+/// finish_with over layers of water and review tables, the lowest first: the highest layer's water row for the
+/// material is the one that stands, each layer's review rows apply in turn.
+fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
     r.thickness = measured;
-    let water_row = water.row_for(&stem, name);
+    let water_row = water.iter().rev().find_map(|table| table.row_for(&stem, name));
     let is_water = water_row.is_some();
     if let Some(row) = water_row {
         r.twin_backface = row.twin_backface;
@@ -1397,65 +1456,195 @@ fn finish_with_tables(water: &WaterTable, review_table: &str, stem: &str, name: 
         r.rule = "an eye: a small gloss";
     }
     ray_numbers(r, ray);
-    review(review_table, &stem, name, r);
+    for table in review {
+        table.apply(&stem, name, r);
+    }
 }
 
-/// A review table's rows (data/rt_materials.tsv; its `debake` column is debake.rs's) for the material `name` of the model `stem`
-/// (lower case): each matching row's fields over what `r` holds.
-fn review(table: &str, stem: &str, name: &str, r: &mut Reading) {
-    let (head, rows) = rows_of(table);
-    let column = |what: &str| head.iter().position(|h| h == what);
-    let (model, material) = (column("model"), column("material"));
-    let (Some(model), Some(material)) = (model, material) else { return };
-    for row in rows {
-        let field = |what: &str| column(what).and_then(|c| row.get(c)).map(|v| v.trim()).filter(|v| !v.is_empty());
-        let number = |what: &str| field(what).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite());
-        let numbers = |what: &str| field(what).map(|v| v.split_whitespace().filter_map(|x| x.parse::<f32>().ok()).collect::<Vec<f32>>());
-        if !row.get(model).is_some_and(|m| m.trim().eq_ignore_ascii_case(&stem)) || !row.get(material).is_some_and(|m| name_matches(m, name)) {
-            continue;
+/// One row of a review table: the model and the material it is for (a trailing `*`: the names that begin so) and what
+/// it says; None: its cell is empty and the cook's number stays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReviewRow {
+    model: String,
+    material: String,
+    class: Option<Class>,
+    roughness: Option<f32>,
+    metal: Option<f32>,
+    ior: Option<f32>,
+    thickness: Option<f32>,
+    tint_keep: Option<f32>,
+    body: Option<f32>,
+    shine: Option<f32>,
+    emission: Option<[f32; 3]>,
+    traced_hidden: Option<bool>,
+    through: Option<f32>,
+    metal_kind: Option<u8>,
+}
+
+/// The review's overrides: data/rt_materials.tsv, or a pack's RtMaterials.tsv. Its `debake` column is read by debake.rs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReviewTable(Vec<ReviewRow>);
+
+/// The columns of a review table (a name's `_` may be a space).
+const REVIEW_COLUMNS: [&str; 16] = [
+    "model", "material", "class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "note", "traced", "kind",
+    "through", "debake",
+];
+
+/// The class names a row's `class` may be (Class::by_name).
+pub(super) const CLASS_LIST: &str = "dielectric, gloss, metal, glass, cutout, ramp, emissive, painted, translucent, water, water_foam";
+
+impl ReviewTable {
+    /// The table as its text says it; `#` lines and empty lines are skipped, a row may be shorter than the header (the
+    /// cells it leaves out are empty). A column that is not REVIEW_COLUMNS, a row without a model or a material, a class
+    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden and
+    /// a `kind` that is neither art nor a metal are refused, naming `label`, the line and its row.
+    pub fn parse(text: &str, label: &str) -> anyhow::Result<ReviewTable> {
+        use anyhow::{anyhow, bail};
+        let mut head: Option<Vec<String>> = None;
+        let mut rows = Vec::new();
+        for (number, line) in text.lines().enumerate() {
+            let (number, line) = (number + 1, line.trim_end_matches('\r'));
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cells: Vec<&str> = line.split('\t').collect();
+            let Some(head) = &head else {
+                let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+                if let Some(unknown) = names.iter().find(|n| !REVIEW_COLUMNS.contains(&n.as_str())) {
+                    bail!("{label} line {number}: the column {unknown:?} is not one of {}", REVIEW_COLUMNS.join(", "));
+                }
+                for needed in ["model", "material"] {
+                    if !names.iter().any(|n| n == needed) {
+                        bail!("{label} line {number}: no {needed} column");
+                    }
+                }
+                if let Some(again) = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)) {
+                    bail!("{label} line {number}: the column {:?} is given twice", again.1);
+                }
+                head = Some(names);
+                continue;
+            };
+            let cell = |what: &str| head.iter().position(|h| h == what).and_then(|c| cells.get(c)).map_or("", |v| v.trim());
+            let (model, material) = (cell("model"), cell("material"));
+            if model.is_empty() || material.is_empty() {
+                bail!("{label} line {number}: a row needs a model and a material");
+            }
+            let at = format!("{label} line {number} ({model} {material})");
+            let number_of = |what: &str| -> anyhow::Result<Option<f32>> {
+                match cell(what) {
+                    "" => Ok(None),
+                    v => v.parse::<f32>().ok().filter(|x| x.is_finite()).map(Some).ok_or_else(|| anyhow!("{at}: {what} {v:?} is not a number")),
+                }
+            };
+            let class = match cell("class") {
+                "" => None,
+                v => Some(Class::by_name(&v.to_ascii_lowercase()).ok_or_else(|| anyhow!("{at}: class {v:?} is not one of {CLASS_LIST}"))?),
+            };
+            let emission = match cell("emission") {
+                "" => None,
+                v => {
+                    let words: Vec<&str> = v.split_whitespace().collect();
+                    let numbers: Vec<f32> = words.iter().filter_map(|x| x.parse::<f32>().ok().filter(|x| x.is_finite())).collect();
+                    if words.len() != 3 || numbers.len() != 3 {
+                        bail!("{at}: emission {v:?} is not three numbers, r g b");
+                    }
+                    Some([numbers[0], numbers[1], numbers[2]])
+                }
+            };
+            let traced_hidden = match cell("traced") {
+                "" => None,
+                v if v.eq_ignore_ascii_case("hidden") => Some(true),
+                v => bail!("{at}: traced {v:?} is not hidden"),
+            };
+            let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
+                "" => None,
+                "art" => Some(255),
+                v => Some(
+                    METAL_KINDS.iter().position(|(n, _)| *n == v).map(|k| k as u8 + 1).ok_or_else(|| anyhow!("{at}: kind {v:?} is not art or a metal's name"))?,
+                ),
+            };
+            rows.push(ReviewRow {
+                model: model.to_ascii_lowercase(),
+                material: material.to_string(),
+                class,
+                roughness: number_of("roughness")?,
+                metal: number_of("metal")?,
+                ior: number_of("ior")?,
+                thickness: number_of("thickness")?,
+                tint_keep: number_of("tint keep")?,
+                body: number_of("body")?,
+                shine: number_of("shine")?,
+                emission,
+                traced_hidden,
+                through: number_of("through")?,
+                metal_kind,
+            });
         }
-        if let Some(class) = field("class").and_then(|c| Class::by_name(&c.to_ascii_lowercase())) {
-            r.class = class;
-            r.rule = "the review (rt_materials.tsv)";
+        if head.is_none() {
+            bail!("{label}: no header row");
         }
-        if let Some(v) = number("roughness") {
-            r.roughness = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = number("metal") {
-            r.metal = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = number("ior") {
-            r.ior = v.clamp(1.0, 3.0);
-        }
-        if let Some(v) = number("thickness") {
-            r.thickness = v.max(0.0);
-        }
-        if let Some(v) = number("tint keep") {
-            r.tint_keep = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = number("body") {
-            r.body = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = number("shine") {
-            r.shine = v.clamp(0.0, 16.0);
-        }
-        if let Some(v) = numbers("emission").filter(|v| v.len() == 3) {
-            r.emission = [v[0], v[1], v[2]].map(|x| x.clamp(0.0, 16.0));
-        }
-        if let Some(v) = field("traced") {
-            r.traced_hidden = v.eq_ignore_ascii_case("hidden");
-        }
-        if let Some(v) = number("through") {
-            r.through = v.clamp(0.0, 1.0);
-        }
-        if let Some(v) = field("kind").map(|v| v.to_ascii_lowercase()) {
-            if v == "art" {
-                r.metal_kind = 255;
-            } else if let Some(k) = METAL_KINDS.iter().position(|(n, _)| *n == v) {
-                r.metal_kind = k as u8 + 1;
+        Ok(ReviewTable(rows))
+    }
+
+    /// The table this cooker ships (data/rt_materials.tsv).
+    pub fn shipped() -> &'static ReviewTable {
+        static TABLE: std::sync::OnceLock<ReviewTable> = std::sync::OnceLock::new();
+        TABLE.get_or_init(|| ReviewTable::parse(MATERIALS_TABLE, "rt_materials.tsv").expect("data/rt_materials.tsv"))
+    }
+
+    /// Each row for the material `name` of the model `stem` (lower case), in the table's order: its fields over what `r`
+    /// holds.
+    fn apply(&self, stem: &str, name: &str, r: &mut Reading) {
+        for row in &self.0 {
+            if !row.model.eq_ignore_ascii_case(stem) || !name_matches(&row.material, name) {
+                continue;
+            }
+            if let Some(class) = row.class {
+                r.class = class;
+                r.rule = "the review (rt_materials.tsv)";
+            }
+            if let Some(v) = row.roughness {
+                r.roughness = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = row.metal {
+                r.metal = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = row.ior {
+                r.ior = v.clamp(1.0, 3.0);
+            }
+            if let Some(v) = row.thickness {
+                r.thickness = v.max(0.0);
+            }
+            if let Some(v) = row.tint_keep {
+                r.tint_keep = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = row.body {
+                r.body = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = row.shine {
+                r.shine = v.clamp(0.0, 16.0);
+            }
+            if let Some(v) = row.emission {
+                r.emission = v.map(|x| x.clamp(0.0, 16.0));
+            }
+            if let Some(v) = row.traced_hidden {
+                r.traced_hidden = v;
+            }
+            if let Some(v) = row.through {
+                r.through = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = row.metal_kind {
+                r.metal_kind = v;
             }
         }
     }
+}
+
+/// A review table's rows for the material `name` of the model `stem` (lower case), a test's table.
+#[cfg(test)]
+fn review(table: &str, stem: &str, name: &str, r: &mut Reading) {
+    ReviewTable::parse(table, "a test's table").unwrap().apply(stem, name, r);
 }
 
 /// The metals' F0, linear (Lagarde and de Rousiers 2014, Hoffman 2015: the spectral
@@ -1854,6 +2043,25 @@ mod tests {
         let mut dark = painted();
         dark.material_color = [[0, 0, 0, 255]; 2];
         assert_eq!(glow_source(&dark), 0, "nothing shown: no source");
+    }
+
+    /// A pack's `class:<kind>` row of RtGlow.tsv sets the strength of what glows by its class (the kind of its name), the
+    /// later layer's standing; a strength of 0 turns the kind off for the pack.
+    #[test]
+    fn a_packs_class_row_sets_the_strength_of_a_kind() {
+        use super::super::pack_tables::{test_scope, Kind::Glow};
+        let mut m = painted();
+        (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
+        m.name = "CableMat_v".into();
+        let r = read(&m);
+        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r).0[3], -150.0);
+        for (layers, wanted) in [(["class:glow\town\t90\n", "class:glow\town\t95\n"], -95.0), (["class:glow\town\t95\n", "class:glow\town\t90\n"], -90.0)] {
+            let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
+            assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r), ([1.0, 1.0, 1.0, wanted], GLOW_CLASS));
+            assert_eq!(glow_with_rule("testmodel", "LaserBeam_v", &r).0[3], -600.0, "another kind keeps its own");
+        }
+        let _pack = test_scope(&[(Glow, "class:glow\town\t0\n")]);
+        assert_eq!(glow_with_rule("testmodel", "CableMat_v", &r).1, GLOW_NONE);
     }
 
     #[test]

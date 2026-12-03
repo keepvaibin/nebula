@@ -1151,10 +1151,9 @@ fn debake_gains_in(
     shared: &HashMap<u32, super::debake::Reference>,
     written: bool,
 ) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
-    let overrides = super::debake::Overrides::shipped();
     let none: [[f32; 3]; 0] = [];
     let strength = |material: u32| {
-        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| overrides.strength(stem, &m.name))
+        ir.materials.get(material as usize).map_or(super::debake::Strength::Auto, |m| super::pack_tables::debake_strength(stem, &m.name))
     };
     // The map's colours at the vertices of each mesh its material lights by its map (nothing where the override keeps
     // the colours as painted: no map is read for it).
@@ -1376,6 +1375,48 @@ mod tests {
         let mut plain = ir;
         plain.materials[0].channels[0].material_source = 0;
         assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
+
+    /// The gain the bottom of the sphere of `lod_model(&[name], 12, 16)` is written with for the model `stem` (1: it has none,
+    /// its colours stay as painted).
+    fn bottom_gain(stem: &str, name: &str) -> f64 {
+        let (ir, meshes) = lod_model(&[name], 12, 16);
+        let (gains, _) = debake_gains(&ir, stem, &meshes, &HashMap::new());
+        gains[0].last().map_or(1.0, |gain| gain[1])
+    }
+
+    /// A pack's `debake` share stands over the shipped table's for a game material (and gives its own model's material
+    /// one); a row of the pack with an empty `debake` leaves the shipped share; the later layer's share stands.
+    #[test]
+    fn a_packs_debake_row_decides_over_the_shipped_row_and_a_later_layer_over_an_earlier() {
+        use super::super::pack_tables::{test_scope, Kind::Materials};
+        let head = "model\tmaterial\tclass\tdebake\n";
+        // The shipped row keeps astrobasec's floorline_v as painted (debake 0); the default lifts a painted underside.
+        let (kept, lifted) = (bottom_gain("astrobasec", "floorline_v"), bottom_gain("packmodel", "Ground_v"));
+        assert!((kept - 1.0).abs() < 1e-9 && lifted > 1.3, "{kept} {lifted}");
+        {
+            let _pack = test_scope(&[(Materials, &format!("{head}astrobasec\tfloorline_v\t\t1\n"))]);
+            assert!(bottom_gain("astrobasec", "floorline_v") > lifted, "the pack's 1 lifts what the shipped 0 kept");
+            assert!((bottom_gain("astrobasec", "otherline_v") - lifted).abs() < 1e-9, "another material of the model: the default");
+        }
+        {
+            let _pack = test_scope(&[(Materials, &format!("{head}astrobasec\tfloorline_v\tgloss\t\n"))]);
+            assert!((bottom_gain("astrobasec", "floorline_v") - kept).abs() < 1e-9, "an empty debake cell leaves the shipped share");
+        }
+        {
+            // Its own model's material: the default lifts it, the pack's 0 keeps it as painted.
+            let _pack = test_scope(&[(Materials, &format!("{head}PackModel\tGround_*\t\t0\n"))]);
+            assert!((bottom_gain("packmodel", "Ground_v") - 1.0).abs() < 1e-9);
+            assert!((bottom_gain("othermodel", "Ground_v") - lifted).abs() < 1e-9, "another model: the default");
+        }
+        assert!((bottom_gain("packmodel", "Ground_v") - lifted).abs() < 1e-9, "the pack's rows go with its scope");
+        let (zero, one) = (format!("{head}packmodel\tGround_v\t\t0\n"), format!("{head}packmodel\tGround_v\t\t1\n"));
+        let low = |layers: [&str; 2]| {
+            let _pack = test_scope(&[(Materials, layers[0]), (Materials, layers[1])]);
+            bottom_gain("packmodel", "Ground_v")
+        };
+        assert!(low([&zero, &one]) > lifted, "the later 1 stands over the earlier 0");
+        assert!((low([&one, &zero]) - 1.0).abs() < 1e-9, "the later 0 stands over the earlier 1");
     }
 
     /// A de-baking audit running (debake_audit.rs) reports the gains a model is written with, one row for its

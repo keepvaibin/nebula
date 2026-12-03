@@ -439,4 +439,102 @@ mod tests {
         assert_eq!(record(1)[3] >> 5, hit_record::GLOW_NAME, "lava is a light by its name");
         assert!(f32::from_le_bytes(record(1)[72 + 12..72 + 16].try_into().unwrap()) < 0.0, "a luminance, below 0");
     }
+
+    fn float(record: &[u8], at: usize) -> f32 {
+        f32::from_le_bytes(record[at..at + 4].try_into().unwrap())
+    }
+
+    /// A pack's RtMaterials rows stand over the shipped rows of a game material, field by field (a cell it leaves empty
+    /// keeps the shipped number), and give its own model's materials their class and numbers; where two layers have a row
+    /// for one material the later layer's number stands, in either order.
+    #[test]
+    fn a_packs_material_rows_change_a_game_materials_class_and_numbers() {
+        use super::super::pack_tables::{test_scope, Kind::Materials};
+        // The shipped row: arrowswitch Metal_v, a metal of roughness 0.29 and metal 1.
+        let shipped = record_of("arrowswitch", "Metal_v");
+        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.29, 1.0));
+        let other = record_of("arrowswitch", "Other_v");
+        {
+            let _pack = test_scope(&[(Materials, "model\tmaterial\tclass\troughness\tnote\narrowswitch\tmetal_v\tgloss\t0.6\tits own\n")]);
+            let over = record_of("arrowswitch", "Metal_v");
+            assert_eq!((over[0], float(&over, 4), float(&over, 8)), (Class::Gloss as u8, 0.6, 1.0), "class and roughness are the pack's, metal stays");
+            assert_eq!(record_of("arrowswitch", "Other_v"), other, "a material the pack's rows are not for");
+        }
+        // Its own model: no shipped row; the plain white material is not a glass before.
+        let plain = record_of("packmodel", "Wall_v");
+        assert_ne!(plain[0], Class::Glass as u8);
+        let own = "model\tmaterial\tclass\tior\nPackModel\tWall_*\tglass\t1.9\n";
+        {
+            let _pack = test_scope(&[(Materials, own)]);
+            let record = record_of("packmodel", "Wall_v");
+            assert_eq!((record[0], float(&record, 12)), (Class::Glass as u8, 1.9));
+            assert_eq!(record_of("packmodel", "Floor_v")[0], plain[0], "a row of another material is not read for this one");
+            assert_eq!(record_of("othermodel", "Wall_v")[0], plain[0], "nor one of another model");
+        }
+        assert_eq!(record_of("packmodel", "Wall_v"), plain, "the pack's tables go with its scope");
+        // Two layers: the later wins, in either order.
+        let (low, high) = ("model\tmaterial\troughness\npackmodel\tWall_v\t0.2\n", "model\tmaterial\troughness\npackmodel\tWall_v\t0.7\n");
+        for (layers, wanted) in [([low, high], 0.7), ([high, low], 0.2)] {
+            let _pack = test_scope(&[(Materials, layers[0]), (Materials, layers[1])]);
+            assert_eq!(float(&record_of("packmodel", "Wall_v"), 4), wanted);
+        }
+    }
+
+    /// A pack's RtWater row changes a game water material's `twin_backface` and `wave_scale` bytes (its row stands whole over
+    /// the shipped one), makes its own model's material water, and the later layer's row stands over an earlier one's.
+    #[test]
+    fn a_packs_water_rows_change_the_twin_and_wave_bytes() {
+        use super::super::pack_tables::{test_scope, Kind::Water};
+        let head = "model\tmaterial\ttwin_backface\twave_scale\n";
+        // The shipped row: a back-face twin of the open sea.
+        let shipped = record_of("floaterlandplanetwater", "FxSeaMatBuckFace_v");
+        assert_eq!((shipped[0], shipped[101] & HIT2_TWIN_BACKFACE, shipped[HIT_WAVE_SCALE_AT]), (Class::Water as u8, HIT2_TWIN_BACKFACE, 255));
+        {
+            let _pack = test_scope(&[(Water, &format!("{head}floaterlandplanetwater\tFxSeaMatBuckFace_v\t0\t0.4\n"))]);
+            let over = record_of("floaterlandplanetwater", "FxSeaMatBuckFace_v");
+            assert_eq!((over[0], over[101] & HIT2_TWIN_BACKFACE, over[HIT_WAVE_SCALE_AT]), (Class::Water as u8, 0, 102), "twin cleared, 0.4 x 255");
+            assert_eq!(record_of("floaterlandplanetwater", "CxSeaMat_v_x")[HIT_WAVE_SCALE_AT], 255, "the sheet beside it keeps the shipped row");
+        }
+        // Its own model's pond.
+        assert_ne!(record_of("packmodel", "Pond_v")[0], Class::Water as u8);
+        {
+            let _pack = test_scope(&[(Water, &format!("{head}packmodel\tPond_*\t1\t0.5\n"))]);
+            let pond = record_of("packmodel", "Pond_v");
+            assert_eq!((pond[0], pond[101] & HIT2_TWIN_BACKFACE, pond[HIT_WAVE_SCALE_AT]), (Class::Water as u8, HIT2_TWIN_BACKFACE, 128));
+            assert_eq!((float(&pond, 12), float(&pond, 4)), (1.33, 0.03), "water's own numbers");
+        }
+        // A pack's row for a material the shipped table calls water, a calm spring: its row stands, not the shipped one.
+        assert_eq!(record_of("astrobasea", "SpringMat_v_x")[HIT_WAVE_SCALE_AT], 64);
+        let (low, high) = (format!("{head}astrobasea\tSpringMat_v_x\t\t0.3\n"), format!("{head}astrobasea\tSpringMat_v_x\t\t0.6\n"));
+        for (layers, wanted) in [([&low, &high], 153), ([&high, &low], 77)] {
+            let _pack = test_scope(&[(Water, layers[0].as_str()), (Water, layers[1].as_str())]);
+            assert_eq!(record_of("astrobasea", "SpringMat_v_x")[HIT_WAVE_SCALE_AT], wanted);
+        }
+    }
+
+    /// A pack's RtGlow row stands over the shipped row of a model (a row of a pack's model alone is a light too), the later
+    /// layer's over an earlier one's, and a pack's `class:` scale changes what the class rule gives.
+    #[test]
+    fn a_packs_glow_rows_change_the_light_a_record_gives() {
+        use super::super::pack_tables::{test_scope, Kind::Glow};
+        let glow = |r: &[u8]| [72, 76, 80, 84].map(|at| float(r, at));
+        // The shipped row: coin, a gold light of 40 candela.
+        let shipped = record_of("coin", "CoinMat_v");
+        assert_eq!((glow(&shipped), shipped[3] >> 5), ([1.0, 0.8, 0.25, 40.0], hit_record::GLOW_ROW));
+        {
+            let _pack = test_scope(&[(Glow, "# a blue coin\ncoin\t0 0 1\t55\n")]);
+            let over = record_of("coin", "CoinMat_v");
+            assert_eq!((glow(&over), over[3] >> 5), ([0.0, 0.0, 1.0, 55.0], hit_record::GLOW_ROW));
+        }
+        assert_eq!(glow(&record_of("packlamp", "Lamp_v"))[3], 0.0);
+        {
+            let _pack = test_scope(&[(Glow, "packlamp\town\t77\n")]);
+            let lamp = record_of("packlamp", "Lamp_v");
+            assert_eq!((glow(&lamp)[3], lamp[3] >> 5), (77.0, hit_record::GLOW_ROW));
+        }
+        for (layers, wanted) in [(["coin\t0 0 1\t55\n", "coin\t0 1 0\t66\n"], [0.0, 1.0, 0.0, 66.0]), (["coin\t0 1 0\t66\n", "coin\t0 0 1\t55\n"], [0.0, 0.0, 1.0, 55.0])] {
+            let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
+            assert_eq!(glow(&record_of("coin", "CoinMat_v")), wanted);
+        }
+    }
 }

@@ -595,6 +595,17 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     }
     let mut placed = Vec::new();
     let mut failed = Vec::new();
+    // The packs' own ray-tracing tables, in the plan's order (the later layer stands), read before any model cooks
+    // (pack_tables.rs). A table with a fault is left out whole here; apply_merges says why (run_merges reads it the same way).
+    let mut tables = super::pack_tables::PackTables::default();
+    for change in changes.iter().filter(|c| c.merge) {
+        let Some(kind) = super::pack_tables::kind_of(&change.path) else { continue };
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        if let Ok(text) = pack_table_text(change) {
+            let _ = tables.add(kind, &change.path, &text);
+        }
+    }
+    let _tables = super::pack_tables::scope(tables);
     // Two of the files may be one place in the game under two names (StageData/X.arc and StageData/S/X.arc, or two
     // mods' cases): the later one stands, the other is named, and the rest of the store is still written.
     let mut last_of: BTreeMap<String, usize> = BTreeMap::new();
@@ -659,6 +670,14 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
     drop(pak);
     fs::rename(&temporary, output).with_context(|| format!("{} cannot be replaced", output.display()))?;
     Ok(failed)
+}
+
+/// A pack's ray-tracing table (RtMaterials, RtGlow, RtWater) as text, its bytes and its rows charged to the budget of the
+/// mod's file in hand.
+fn pack_table_text(change: &Change) -> Result<String> {
+    let text = String::from_utf8(super::budget::read(&change.source)?).with_context(|| format!("{} is not text", change.path))?;
+    super::budget::items(text.lines().count() as u64)?;
+    Ok(text)
 }
 
 /// What a merged file holds so far: a mod's file of that name in this store, else the game's.
@@ -739,8 +758,7 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
     let mut outcomes = Vec::new();
     for change in merges {
         super::refuse::take_notes();
-        // One budget a merge: its file read, its rows (a table's, a message file's; ray tracing's Rt*.tsv when their
-        // merge comes back) and what it makes.
+        // One budget a merge: its file read, its rows (a table's, a message file's) and what it makes.
         let _budget = super::budget::scope(super::budget::MOD_FILE);
         let result = (|| -> Result<()> {
             // What merge/ may hold is the validator's one list (L309): the branches below take each kind it allows.
@@ -748,8 +766,15 @@ fn run_merges<'c>(changes: &'c [Change], start: &mut dyn FnMut(&str) -> Result<V
             if !luma_validate::mergeable(&path) {
                 bail!("only tables (.json; ray tracing's NebulaData/Rt*.tsv), messages (message.bmg.json, messages.json) and particles (.jpc, .jpc.json) can be added to");
             }
-            // A table of the shelved ray tracing: not read, written nowhere, said.
             if luma_validate::IGNORED_TABLES.contains(&path.as_str()) {
+                // A pack's table that classes its models (RtMaterials, RtGlow, RtWater): write_overlay read it before its
+                // models cooked and it is no file of the store; a fault in it (write_overlay left it out) is refused here,
+                // naming its file and line.
+                if let Some(kind) = super::pack_tables::kind_of(&path) {
+                    super::pack_tables::PackTables::default().add(kind, &change.path, &pack_table_text(change)?)?;
+                    return Ok(());
+                }
+                // The other tables of the shelved ray tracing: not read, written nowhere, said.
                 super::refuse::note("Cook.RayData", &[]);
                 return Ok(());
             }
@@ -1151,9 +1176,9 @@ fn cook_plan_inner(plan: &Path, output: &Path, facts: &mut Vec<Fact>) -> Result<
 mod tests {
     use super::*;
 
-    /// A pack that still carries the shelved ray tracing's tables (merge/NebulaData/Rt*.tsv, RtStages and RtEffects
-    /// among them) loads with them ignored: each is taken whatever it holds, even when its file cannot be read, said
-    /// once (Cook.RayData) and written nowhere.
+    /// A pack that still carries the shelved ray tracing's tables RtStages and RtEffects loads with them ignored: each is
+    /// taken whatever it holds, even when its file cannot be read, said once (Cook.RayData) and written nowhere. (RtMaterials,
+    /// RtGlow and RtWater are read: pack_tables.rs.)
     #[test]
     fn a_packs_ray_tables_load_ignored() {
         let _reading = super::super::refuse::reading();
@@ -1168,9 +1193,6 @@ mod tests {
         let changes = vec![
             table("RtStages.tsv", Some("stage\tsun gain\nBattleShipGalaxy\t2\n")),
             table("RtEffects.tsv", Some("effect\tluminance\nSpark\t3\n")),
-            table("RtMaterials.tsv", Some("model\tmaterial\tsparkle\nkuribo\tbody\t1\n")),
-            table("RtWater.tsv", Some("model\nsea\n")),
-            table("RtGlow.tsv", Some("kuribo\town\tbright\n")),
             table("rtstages.tsv", Some("not a table")),
             table("RtEffects.tsv", None),
         ];
@@ -1184,6 +1206,119 @@ mod tests {
             assert_eq!(said, [true], "{}", change.path);
         }
         assert!(merged.is_empty(), "{:?}", merged.keys());
+    }
+
+    /// What `check_merges` says of each of `tables` (file name, text): None when it is applied (nothing said), else its refusal's
+    /// words.
+    fn checked_tables(tables: &[(&str, &str)]) -> Vec<Option<String>> {
+        let _reading = super::super::refuse::reading();
+        let dir = tempfile::tempdir().unwrap();
+        let base = things_store(dir.path());
+        let changes: Vec<Change> = tables
+            .iter()
+            .enumerate()
+            .map(|(n, (name, text))| {
+                let source = dir.path().join(format!("{n}.tsv"));
+                fs::write(&source, text).unwrap();
+                Change { path: format!("NebulaData/{name}"), source, merge: true }
+            })
+            .collect();
+        let outcomes = check_merges(&changes, &base);
+        assert_eq!(outcomes.len(), changes.len());
+        outcomes
+            .iter()
+            .map(|(_, outcome)| match outcome {
+                MergeOutcome::Refused(finding) => Some(luma_validate::reason(finding, "UsEnglish")),
+                MergeOutcome::Applied(notes) => {
+                    assert!(notes.is_empty(), "a table that is read says nothing: {notes:?}");
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// The check before a pack reads a pack's RtMaterials, RtGlow and RtWater as the cook does: a good table is no
+    /// refusal and says nothing, a bad one is refused whole naming its file (as the pack names it) and the line.
+    #[test]
+    fn the_check_refuses_a_packs_ray_table_with_a_fault_naming_its_file_and_line() {
+        let said = checked_tables(&[
+            ("RtMaterials.tsv", "# kuribo\nmodel\tmaterial\tclass\tdebake\nkuribo\tbody\tgloss\t0.5\n"),
+            ("RtGlow.tsv", "kuribo\town\t40\n"),
+            ("RtWater.tsv", "model\tmaterial\twave_scale\nsea\tWater\t0.5\n"),
+            ("RtMaterials.tsv", "model\tmaterial\tclass\nkuribo\tbody\tgloss\nkuribo\tfoot\tshiny\n"),
+            ("RtMaterials.tsv", "model\tmaterial\tdebake\nkuribo\tbody\t3\n"),
+            ("RtWater.tsv", "model\tmaterial\nsea\tWater\nsea\n"),
+            ("RtGlow.tsv", "kuribo\town\t40\nkuribo\tpink\t40\n"),
+        ]);
+        assert_eq!(said[..3], [None, None, None]);
+        let has = |at: usize, words: &[&str]| {
+            let text = said[at].as_deref().unwrap_or_else(|| panic!("table {at} was not refused"));
+            assert!(words.iter().all(|w| text.contains(w)), "{text}");
+        };
+        has(3, &["NebulaData/RtMaterials.tsv line 3 (kuribo foot): class \"shiny\""]);
+        has(4, &["NebulaData/RtMaterials.tsv line 2: debake 3 is not between 0 and 1"]);
+        has(5, &["NebulaData/RtWater.tsv line 3: a row needs a model and a material"]);
+        has(6, &["NebulaData/RtGlow.tsv line 2 (kuribo): the colour \"pink\" is not own or three numbers"]);
+    }
+
+    /// The first material's record of the model a pack's cook wrote (the conformance model data/metre.gltf, its one
+    /// material `metre`), and what the cook left out and why, for the pack's `tables` (file name, text) in the plan's order.
+    fn cooked_metre(tables: &[(&str, &str)]) -> (Vec<u8>, Vec<(String, String)>) {
+        let _reading = super::super::refuse::reading();
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("Metre.gltf");
+        fs::write(&model, include_bytes!("../../data/metre.gltf")).unwrap();
+        let mut changes = vec![Change { path: "Luma/pack.mod/Metre.gltf".into(), source: model, merge: false }];
+        for (n, (name, text)) in tables.iter().enumerate() {
+            let source = dir.path().join(format!("{n}.tsv"));
+            fs::write(&source, text).unwrap();
+            changes.push(Change { path: format!("NebulaData/{name}"), source, merge: true });
+        }
+        let out = dir.path().join("pack.pak");
+        let failed = write_overlay("RMGE01", &changes, &PlanPatches::default(), None, &out, &mut Vec::new(), &mut Stats::default()).unwrap();
+        let model = store::read_file(&out, "Luma/pack.mod/Metre.arc/Metre.bmd").unwrap();
+        let sections = super::super::model_write::sections(&model).unwrap();
+        let at = super::super::model_write::section(&sections, b"RTMT").unwrap().at as usize;
+        (model[at..at + super::super::rt_measure::RTMT_BYTES].to_vec(), failed)
+    }
+
+    /// A pack's tables are read before its models cook: its own model takes their class, numbers and water bytes, a
+    /// later layer's row stands over an earlier one's (the plan's order), a table with a fault is left out whole and named
+    /// (the other tables of the pack still apply), and a pack without them is cooked as before.
+    #[test]
+    fn a_packs_ray_tables_reach_its_models_when_it_cooks() {
+        use super::super::hit_record::Class;
+        use super::super::rt_measure::{HIT2_TWIN_BACKFACE, HIT_WAVE_SCALE_AT};
+        let float = |r: &[u8], at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+        let (plain, failed) = cooked_metre(&[]);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_ne!((plain[0], float(&plain, 12)), (Class::Glass as u8, 1.9), "the model alone is no glass of 1.9");
+        let glass = |ior: f32| format!("model\tmaterial\tclass\tior\nmetre\tmetre\tglass\t{ior}\n");
+        let (record, failed) = cooked_metre(&[("RtMaterials.tsv", &glass(1.9))]);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((record[0], float(&record, 12)), (Class::Glass as u8, 1.9));
+        // Two layers: the later row's ior stands, in either order.
+        let (record, _) = cooked_metre(&[("RtMaterials.tsv", &glass(1.7)), ("RtMaterials.tsv", &glass(1.9))]);
+        assert_eq!(float(&record, 12), 1.9);
+        let (record, _) = cooked_metre(&[("RtMaterials.tsv", &glass(1.9)), ("RtMaterials.tsv", &glass(1.7))]);
+        assert_eq!(float(&record, 12), 1.7);
+        // A water row: the material is water, its twin and wave bytes the row's.
+        let (record, failed) = cooked_metre(&[("RtWater.tsv", "model\tmaterial\ttwin_backface\twave_scale\nMetre\tMetre\t1\t0.5\n")]);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((record[0], record[101] & HIT2_TWIN_BACKFACE, record[HIT_WAVE_SCALE_AT]), (Class::Water as u8, HIT2_TWIN_BACKFACE, 128));
+        // A glow row: a light of 55 candela.
+        let (record, _) = cooked_metre(&[("RtGlow.tsv", "metre\t0 0 1\t55\n")]);
+        assert_eq!([72, 76, 80, 84].map(|at| float(&record, at)), [0.0, 0.0, 1.0, 55.0]);
+        // A table with a fault: left out whole and named; the pack's good table of the same kind still applies.
+        let (record, failed) = cooked_metre(&[
+            ("RtMaterials.tsv", &glass(1.9)),
+            ("RtMaterials.tsv", "model\tmaterial\tclass\nmetre\tmetre\tmetal\nmetre\tmetre\tshiny\n"),
+        ]);
+        assert_eq!(float(&record, 12), 1.9, "the faulty table's good row is not read either");
+        assert_eq!(record[0], Class::Glass as u8);
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(failed[0].0, "merge/NebulaData/RtMaterials.tsv");
+        assert!(failed[0].1.contains("NebulaData/RtMaterials.tsv line 3 (metre metre): class \"shiny\""), "{}", failed[0].1);
     }
 
     /// A game store holding `files` (path, bytes) at their store paths.

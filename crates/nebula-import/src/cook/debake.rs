@@ -600,34 +600,48 @@ pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
     !m.ray.vertex_albedo() && m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
 }
 
-/// data/rt_materials.tsv's `debake` column: rows of model stem, material name (a trailing * matches names that begin
-/// so) and a share from 0 to 1; an empty cell is auto. The first row that matches a material gives its share.
+/// data/rt_materials.tsv's `debake` column (a pack's RtMaterials.tsv has it too): rows of model stem, material name (a
+/// trailing * matches names that begin so) and a share from 0 to 1; an empty cell is auto. In one table the first row
+/// that matches a material gives its share (pack_tables.rs puts the packs' tables over the shipped one).
 pub struct Overrides(Vec<(String, String, Strength)>);
 
 impl Overrides {
     pub fn parse(text: &str) -> anyhow::Result<Overrides> {
+        Self::parse_in(text, "rt_materials.tsv", true)
+    }
+
+    /// parse, the table's file named as `label` in what it refuses. `column_required` false: a table without a `debake`
+    /// column (a pack's, which may class its materials alone) has no row.
+    pub fn parse_in(text: &str, label: &str, column_required: bool) -> anyhow::Result<Overrides> {
         let mut rows = Vec::new();
-        let mut column = None;
+        let mut columns: Option<(usize, usize, Option<usize>)> = None;
         for (number, line) in text.lines().enumerate() {
             let line = line.trim_end_matches('\r');
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let cells: Vec<&str> = line.split('\t').collect();
-            let Some(at) = column else {
-                column = Some(cells.iter().position(|c| *c == "debake").ok_or_else(|| anyhow::anyhow!("rt_materials.tsv: no debake column"))?);
+            let Some((model_at, material_at, share_at)) = columns else {
+                let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+                let position = |what: &str| names.iter().position(|n| n == what);
+                let share_at = position("debake");
+                if share_at.is_none() && column_required {
+                    anyhow::bail!("{label}: no debake column");
+                }
+                columns = Some((position("model").unwrap_or(0), position("material").unwrap_or(1), share_at));
                 continue;
             };
+            let Some(at) = share_at else { continue };
             let cell = cells.get(at).copied().unwrap_or("").trim();
             if cell.is_empty() {
                 continue;
             }
-            let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("rt_materials.tsv line {}: debake {cell:?} is not a number", number + 1))?;
+            let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("{label} line {}: debake {cell:?} is not a number", number + 1))?;
             if !(0.0..=1.0).contains(&share) {
-                anyhow::bail!("rt_materials.tsv line {}: debake {share} is not between 0 and 1", number + 1);
+                anyhow::bail!("{label} line {}: debake {share} is not between 0 and 1", number + 1);
             }
-            let (Some(model), Some(material)) = (cells.first(), cells.get(1)) else { continue };
-            rows.push((model.to_ascii_lowercase(), material.to_string(), Strength::Fixed(share)));
+            let (Some(model), Some(material)) = (cells.get(model_at), cells.get(material_at)) else { continue };
+            rows.push((model.trim().to_ascii_lowercase(), material.trim().to_string(), Strength::Fixed(share)));
         }
         Ok(Overrides(rows))
     }
@@ -638,14 +652,19 @@ impl Overrides {
         TABLE.get_or_init(|| Overrides::parse(include_str!("../../data/rt_materials.tsv")).expect("data/rt_materials.tsv"))
     }
 
-    pub fn strength(&self, stem: &str, material: &str) -> Strength {
+    /// The share of the first row of this table that matches the material, None: it has none.
+    pub fn row(&self, stem: &str, material: &str) -> Option<Strength> {
         let stem = stem.to_ascii_lowercase();
         self.0
             .iter()
             .find(|(model, name, _)| {
                 *model == stem && name.strip_suffix('*').map_or(name == material, |prefix| material.starts_with(prefix))
             })
-            .map_or(Strength::Auto, |row| row.2)
+            .map(|row| row.2)
+    }
+
+    pub fn strength(&self, stem: &str, material: &str) -> Strength {
+        self.row(stem, material).unwrap_or(Strength::Auto)
     }
 }
 
