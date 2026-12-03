@@ -501,7 +501,7 @@ bool is_mod_archive(const fs::path& path) {
 
 ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
                         const std::function<void(const ImportProgress&)>& progress, const std::atomic<bool>* cancel,
-                        const ImportCheck& check) {
+                        const ImportCheck& check, bool allow_older) {
     ImportResult result;
     std::error_code error;
     const bool folder = fs::is_directory(source, error);
@@ -541,6 +541,13 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         return result;
     }
     if (!folder) lift_top_folder(writer.staging);
+    // A Riivolution, files or loose mod where only converted mods play (M-105): never placed to show a problem later.
+    if (!plays_unconverted_mods() && unconverted_mod(writer.staging)) {
+        fs::remove_all(writer.staging, error);
+        result.title = result.id;
+        result.message = "NOT IMPORTED: " + result.id + ". CONVERT THIS MOD WITH LUMALINK ON A COMPUTER, THEN OPEN THE FILE HERE";
+        return result;
+    }
     const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(writer.staging);
     if (manifest && !manifest->id.empty()) {
         // A .luma is its id: the folder holding that id is the one updated, whatever its name (copied in by hand, or
@@ -587,6 +594,15 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         result.message = "ALREADY IN YOUR MODS: " + result.title;
         return result;
     }
+    // An older version of the installed mod replaces it only when the player said so (M-106): asked first, nothing added.
+    if (manifest && !allow_older && !result.old_version.empty() && !result.new_version.empty() &&
+        galaxy::luma::compare_versions(result.new_version, result.old_version) < 0) {
+        fs::remove_all(writer.staging, error);
+        result.older = true;
+        result.title = manifest->name.fallback.empty() ? manifest->id : manifest->name.fallback;
+        result.message = "OLDER VERSION: " + result.title + " (" + result.old_version + " TO " + result.new_version + ")";
+        return result;
+    }
     // A package passes the check before anything is placed (validator.md 2 "at import"): refused, nothing is added.
     if (manifest && check && !check(writer.staging, result.id, result) && result.refused) {
         fs::remove_all(writer.staging, error);
@@ -600,9 +616,16 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
     const fs::path final_folder = mods_folder / from_utf8(result.id);
     fs::path previous;
     if (fs::exists(final_folder, error)) {
-        previous = staging_folder(mods_folder, result.id + "-previous");
-        fs::rename(final_folder, previous, error);
-        if (error) {
+        // A mod this run plays keeps its folder until the next start on every system (M-107): its files are read while
+        // the game plays, against the plan made from them at the start. Elsewhere the move aside fails only on Windows,
+        // where a program holds a file of it open.
+        const std::vector<std::string> active = session_mods().active;
+        const bool in_play = std::find(active.begin(), active.end(), result.id) != active.end();
+        if (!in_play) {
+            previous = staging_folder(mods_folder, result.id + "-previous");
+            fs::rename(final_folder, previous, error);
+        }
+        if (in_play || error) {
             // In use (Windows: a program has a file of it open): the update waits beside it for the next start.
             const fs::path waiting = pending_folder(mods_folder, result.id);
             std::error_code pending_error;

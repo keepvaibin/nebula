@@ -29,6 +29,8 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <cstdint>
+#include <unordered_map>
 
 // The crash record's write (mod_crash.h): only the system's own file calls; the harness run's mark (harness_half).
 #if defined(_WIN32)
@@ -1599,11 +1601,9 @@ std::vector<ModInfo> scan_mods(const std::string& requested_game_id) {
         } else if (mod.unreadable && mod.problem.empty()) {
             mod.problem = kUnreadableMod;
         }
-#if defined(__ANDROID__) || defined(__APPLE__) && TARGET_OS_IPHONE
-        if (!mod.package && (mod.riivolution || mod.files || mod.loose)) {
+        if (!plays_unconverted_mods() && !mod.package && (mod.riivolution || mod.files || mod.loose)) {
             mod.problem = "CONVERT THIS MOD WITH LUMALINK ON A COMPUTER, THEN OPEN THE FILE HERE";
         }
-#endif
         // A library that comes with the game is part of it: on whatever mods.ini says (it loads only when needed).
         if (built_in(mod)) mod.enabled = true;
         // The player blocked it: off whatever mods.ini says, and why; its page unblocks it.
@@ -1702,70 +1702,115 @@ void settle_mods(std::vector<ModInfo>& mods) {
     // Another copy of a mod on, what a mod needs and what it can't run with are the validator's (L800 to L802, each
     // start: modlog::check_packages, which leaves out every mod refused, and the mods needing it, as the host's
     // own pass did). Here only what the validator does not know: one family of saves at a time, the higher on the list
-    // has them.
+    // has them. In one walk (M-101): a mod is refused by the first mod above it, on and with no problem, whose family
+    // differs from its own: the first such mod above, or else the first one above whose family differs from that one's.
+    const ModInfo* first = nullptr;   // the highest mod on, with no problem and a family of its own
+    std::string first_tag;
+    const ModInfo* second = nullptr;  // the highest such mod of another family than `first`'s
     for (ModInfo& mod : mods) {
-        if (!mod.luma || !mod.problem.empty() || !mod.enabled) continue;
-        const std::string tag = own_saves_tag(mod);
-        if (tag.empty()) continue;
-        for (const ModInfo& above : mods) {
-            if (&above == &mod) break;
-            const std::string theirs = above.enabled && above.problem.empty() ? own_saves_tag(above) : std::string();
-            if (!theirs.empty() && theirs != tag) {
-                mod.problem = "THIS MOD CAN'T RUN WITH: " + title(above);
-                break;
-            }
+        const std::string tag = mod.enabled ? own_saves_tag(mod) : std::string();
+        if (mod.luma && mod.problem.empty() && mod.enabled && !tag.empty()) {
+            const ModInfo* above = first != nullptr && first_tag != tag ? first : second;
+            if (above != nullptr) mod.problem = "THIS MOD CAN'T RUN WITH: " + title(*above);
+        }
+        if (!mod.enabled || !mod.problem.empty() || tag.empty()) continue;
+        if (first == nullptr) {
+            first = &mod;
+            first_tag = tag;
+        } else if (second == nullptr && tag != first_tag) {
+            second = &mod;
         }
     }
     for (std::size_t i = 0; i < mods.size(); ++i) mods[i].order = static_cast<unsigned>(i + 1u);
-    // Overlaps between enabled mods: the same disc file (a file name alone matches any path ending in it) or texture.
-    const auto base = [](const std::string& path) {
+    // Overlaps between enabled mods: the same disc file (a file name alone matches any path ending in it), texture or
+    // setting. Each thing a mod changes is looked up once among every mod's (M-101): the work grows with what the mods
+    // change and with the overlaps found, not with the square of the list.
+    const auto base = [](std::string_view path) {
         if (path.starts_with("name:")) return path.substr(5);
         const std::size_t slash = path.rfind('/');
-        return slash == std::string::npos ? path : path.substr(slash + 1u);
+        return slash == std::string_view::npos ? path : path.substr(slash + 1u);
     };
-    for (std::size_t i = 0; i < mods.size(); ++i) {
+    using Index = std::unordered_map<std::string_view, std::vector<std::uint32_t>>;
+    Index paths;       // a path, as written: the mods changing it
+    Index any_named;   // a file name: the mods changing a path that ends in it, or naming it alone
+    Index named;       // a file name: the mods naming it alone ("name:x")
+    Index textures;
+    Index settings;
+    Index cells_of;    // "cell\t<row>\t": the mods changing a cell of that row
+    const auto add = [](Index& index, std::string_view key, std::uint32_t mod) {
+        std::vector<std::uint32_t>& list = index[key];
+        if (list.empty() || list.back() != mod) list.push_back(mod);
+    };
+    for (std::uint32_t j = 0; j < mods.size(); ++j) {
+        if (!in_use(mods[j])) continue;
+        const ModChanges& c = changes_of(mods[j]);
+        for (const std::string& path : c.paths) {
+            add(paths, path, j);
+            add(any_named, base(path), j);
+            if (path.starts_with("name:")) add(named, base(path), j);
+        }
+        for (const std::string& name : c.textures) add(textures, name, j);
+        for (const std::string& key : c.settings) {
+            add(settings, key, j);
+            if (!key.starts_with("cell\t")) continue;
+            for (std::size_t tab = key.find('\t', 5u); tab != std::string::npos; tab = key.find('\t', tab + 1u)) {
+                add(cells_of, std::string_view(key).substr(0, tab + 1u), j);
+            }
+        }
+    }
+    static const std::vector<std::uint32_t> kNobody;
+    const auto of = [](const Index& index, std::string_view key) -> const std::vector<std::uint32_t>& {
+        const auto at = index.find(key);
+        return at != index.end() ? at->second : kNobody;
+    };
+    // One mod's counts against each other mod: what it was counted for last (a mod counts once for each thing).
+    struct Count {
+        unsigned files = 0, textures = 0, settings = 0;
+        std::size_t last = SIZE_MAX;
+    };
+    std::vector<Count> counts(mods.size());
+    std::vector<std::uint32_t> touched;
+    for (std::uint32_t i = 0; i < mods.size(); ++i) {
         if (!in_use(mods[i])) continue;
-        for (std::size_t j = 0; j < mods.size(); ++j) {
-            if (i == j || !in_use(mods[j])) continue;
+        const ModChanges& c = changes_of(mods[i]);
+        std::size_t thing = 0;
+        const auto count = [&](const std::vector<std::uint32_t>& list, unsigned Count::*field) {
+            for (const std::uint32_t j : list) {
+                if (j == i || counts[j].last == thing) continue;
+                if (counts[j].files == 0u && counts[j].textures == 0u && counts[j].settings == 0u) touched.push_back(j);
+                counts[j].last = thing;
+                ++(counts[j].*field);
+            }
+        };
+        for (const std::string& path : c.paths) {
+            ++thing;
+            count(of(paths, path), &Count::files);
+            // A file name alone against a full path.
+            count(path.starts_with("name:") ? of(any_named, base(path)) : of(named, base(path)), &Count::files);
+        }
+        for (const std::string& name : c.textures) {
+            ++thing;
+            count(of(textures, name), &Count::textures);
+        }
+        // Settings: the same key, or a row one of them removes and the other changes a cell of.
+        for (const std::string& key : c.settings) {
+            ++thing;
+            count(of(settings, key), &Count::settings);
+            if (key.starts_with("cell\t")) count(of(settings, "row" + key.substr(4, key.rfind('\t') - 4)), &Count::settings);
+            if (key.starts_with("row\t")) count(of(cells_of, "cell" + key.substr(3) + "\t"), &Count::settings);
+        }
+        std::sort(touched.begin(), touched.end());
+        for (const std::uint32_t j : touched) {
             ModOverlap overlap;
             overlap.other = mods[j].id;
             overlap.other_above = j < i;
-            const std::set<std::string>& mine = changes_of(mods[i]).paths;
-            const std::set<std::string>& theirs = changes_of(mods[j]).paths;
-            for (const std::string& path : mine) {
-                if (theirs.count(path) != 0u) {
-                    ++overlap.files;
-                    continue;
-                }
-                // A file name alone against a full path.
-                const bool name_only = path.starts_with("name:");
-                const std::string name = base(path);
-                for (const std::string& other : theirs) {
-                    if ((name_only || other.starts_with("name:")) && base(other) == name) {
-                        ++overlap.files;
-                        break;
-                    }
-                }
-            }
-            const std::set<std::string>& my_textures = changes_of(mods[i]).textures;
-            const std::set<std::string>& their_textures = changes_of(mods[j]).textures;
-            for (const std::string& name : my_textures) overlap.textures += their_textures.count(name) != 0u ? 1u : 0u;
-            // Settings: the same key, or a row one of them removes and the other changes a cell of.
-            const std::set<std::string>& my_settings = changes_of(mods[i]).settings;
-            const std::set<std::string>& their_settings = changes_of(mods[j]).settings;
-            const auto has_cell_of = [](const std::set<std::string>& keys, const std::string& row) {
-                const std::string prefix = "cell" + row.substr(3) + "\t";
-                const auto at = keys.lower_bound(prefix);
-                return at != keys.end() && at->starts_with(prefix);
-            };
-            for (const std::string& key : my_settings) {
-                bool shared = their_settings.count(key) != 0u;
-                if (!shared && key.starts_with("cell\t")) shared = their_settings.count("row" + key.substr(4, key.rfind('\t') - 4)) != 0u;
-                if (!shared && key.starts_with("row\t")) shared = has_cell_of(their_settings, key);
-                overlap.settings += shared ? 1u : 0u;
-            }
-            if (overlap.files != 0u || overlap.textures != 0u || overlap.settings != 0u) mods[i].overlaps.push_back(std::move(overlap));
+            overlap.files = counts[j].files;
+            overlap.textures = counts[j].textures;
+            overlap.settings = counts[j].settings;
+            mods[i].overlaps.push_back(std::move(overlap));
+            counts[j] = Count{};
         }
+        touched.clear();
     }
 }
 
@@ -2593,6 +2638,19 @@ std::string plan_signature(const ModPlan& plan, const std::string& game_id) {
                 std::to_string(size) + "\t" + std::to_string(static_cast<long long>(time)) + "\n";
     }
     return text;
+}
+
+bool plays_unconverted_mods() {
+#if defined(__ANDROID__) || defined(__APPLE__) && TARGET_OS_IPHONE
+    return false;
+#else
+    return true;
+#endif
+}
+
+bool unconverted_mod(const fs::path& folder) {
+    const ModLayout layout = layout_of(folder);
+    return layout.package.empty() && (!layout.xmls.empty() || !layout.files_root.empty() || !layout.loose.empty());
 }
 
 SessionMods session_mods() {

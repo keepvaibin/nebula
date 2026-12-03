@@ -269,6 +269,11 @@ struct SessionMods {
     unsigned unsupported = 0;
 };
 [[nodiscard]] SessionMods session_mods();
+// Whether this system plays mods LumaLink has not converted (Riivolution, files, loose files): not Android or iOS, where
+// such a mod is converted on a computer first (M-105).
+[[nodiscard]] bool plays_unconverted_mods();
+// Whether the mod folder `folder` is one such mod: no .luma package in it, and Riivolution, files or loose files.
+[[nodiscard]] bool unconverted_mod(const std::filesystem::path& folder);
 // What the enabled mods change at this start: each game path and the file that replaces it (the higher mod wins).
 // Recording it makes it this run's mods. `language` is the folder of the language played, `store` the game's files.
 struct ModPlan {

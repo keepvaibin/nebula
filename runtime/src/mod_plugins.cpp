@@ -7,6 +7,7 @@
 #include "galaxy/luma_guard_host.h"
 #include "galaxy/luma_services_host.h"
 #include "galaxy/mod_log.h"
+#include "galaxy/mod_reload_rules.h"
 #include <luma_host.h>
 
 #include <algorithm>
@@ -77,9 +78,10 @@ struct Reload {
     bool asked = false;            // a take-out was asked (the mod was running)
 };
 std::optional<Reload> g_reload;
-// reload_later's queue (any thread in, dev_frame out).
+// The reloads asked and not begun: reload_later's (any thread) and those asked while another ran (M-154), each with its
+// request's number; dev_frame begins the first once no reload is under way.
 std::mutex g_later_mutex;
-std::vector<std::string> g_later;
+std::vector<std::pair<std::string, std::string>> g_later;
 
 // NebulaModEvent's names in lower case, in its order: what an achievement's "when" names.
 constexpr const char* kEventNames[] = {
@@ -958,6 +960,14 @@ void load_again() {
             if (first_why.empty()) first_why = id + " has no code in this start";
             continue;
         }
+        // A copy still running is never joined by a second (M-155): the game has not let it go.
+        std::vector<std::string_view> loaded_ids;
+        for (const std::unique_ptr<Loaded>& l : g_loaded) loaded_ids.emplace_back(l->mod_id);
+        if (!reload_rules::may_load(loaded_ids, id)) {
+            say(id + " not loaded again: it still runs");
+            if (first_why.empty()) first_why = id + " still runs, so it was not loaded again";
+            continue;
+        }
         PluginFile& file = g_plugins[index];
         const std::string name = file.mod_id + " (" + file.path.filename().string() + ")";
         forget_not_started(id);
@@ -1033,6 +1043,8 @@ void load_again() {
 void begin_reload(std::string id, std::string n) {
     if (g_reload) {
         say(id + ": a reload asked while " + g_reload->id + "'s runs; asked again after it");
+        const std::lock_guard<std::mutex> lock(g_later_mutex);
+        g_later.emplace_back(std::move(id), std::move(n));
         return;
     }
     Reload r;
@@ -1042,6 +1054,10 @@ void begin_reload(std::string id, std::string n) {
     g_reload = std::move(r);
     say(g_reload->id + ": reload (n " + g_reload->n + ")");
     g_reload->asked = running && take_out(g_reload->id);
+    // Running, and the game did not take the request (M-155): loading it now would run a second copy beside the first.
+    if (reload_rules::start(running, g_reload->asked) == reload_rules::Start::refused) {
+        end_reload(false, nullptr, g_reload->id + " was not taken out, so it was not loaded again", {});
+    }
 }
 
 }  // namespace
@@ -1052,12 +1068,12 @@ void reload(std::string_view mod_id) {
 
 void reload_later(std::string_view mod_id) {
     const std::lock_guard<std::mutex> lock(g_later_mutex);
-    g_later.emplace_back(mod_id);
+    g_later.emplace_back(std::string(mod_id), "null");
 }
 
 void dev_frame() {
     if (!g_reload) {
-        std::string next;
+        std::pair<std::string, std::string> next;
         {
             const std::lock_guard<std::mutex> lock(g_later_mutex);
             if (!g_later.empty()) {
@@ -1065,7 +1081,7 @@ void dev_frame() {
                 g_later.erase(g_later.begin());
             }
         }
-        if (!next.empty()) begin_reload(std::move(next), "null");
+        if (!next.first.empty()) begin_reload(std::move(next.first), std::move(next.second));
     }
     if (g_reload) {
         Reload& r = *g_reload;

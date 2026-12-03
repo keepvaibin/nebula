@@ -34,6 +34,7 @@ struct ImportResult {
     bool replaced = false;      // a mod with that name was updated
     bool pending = false;       // the update waits for the next start because the mod's folder is in use
     bool already = false;       // an identical mod was already installed (named by id); nothing was added
+    bool older = false;         // a .luma older than the installed one: nothing was added (import again with allow_older)
     std::uint64_t files = 0;
     std::uint64_t bytes = 0;
     std::string kinds;          // what it holds, as the Mods page lists it ("RIIVOLUTION, TEXTURES")
@@ -69,10 +70,14 @@ using ImportCheck = std::function<bool(const std::filesystem::path& staged, cons
 
 // Imports `source` (a folder or an archive) into `mods_folder` on the calling thread. `progress` (optional) is called
 // as files are written. Setting `cancel` stops the import and removes the staging folder.
-// `check` (optional) is asked about a package before it is placed.
+// `check` (optional) is asked about a package before it is placed. A .luma older than the installed mod of its id is
+// not placed (result.older) unless `allow_older`: the player is asked first (M-106). An update of a mod this run plays
+// waits in .update-<id> for the next start on every system (M-107). Where unconverted mods do not play
+// (plays_unconverted_mods), one is refused before it is placed (M-105).
 [[nodiscard]] ImportResult import_mod(const std::filesystem::path& source, const std::filesystem::path& mods_folder,
                                       const std::function<void(const ImportProgress&)>& progress = {},
-                                      const std::atomic<bool>* cancel = nullptr, const ImportCheck& check = {});
+                                      const std::atomic<bool>* cancel = nullptr, const ImportCheck& check = {},
+                                      bool allow_older = false);
 
 // The mod a folder or archive holds, read before importing it (services-mods 9: the install screen's UPDATE): its
 // manifest's id and version, and the version of the installed mod of that id in `mods_folder` (empty: none installed,

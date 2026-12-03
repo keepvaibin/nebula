@@ -16,6 +16,7 @@
 #include "galaxy/mod_crash.h"
 #include "galaxy/mods.h"
 #include "galaxy/game_module.h"
+#include "galaxy/mod_reload_rules.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -36,6 +37,9 @@
 #include <thread>
 #include <limits>
 #include <set>
+#include <cstdio>
+#include <memory>
+#include <tuple>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -590,8 +594,37 @@ bool luma_import() {
                          fs::exists(tidy / "kept" / "luma.json") && fs::exists(tidy / ".importing-odd" / "a.txt"),
                      "a cut-off update's mod goes back and its staging goes");
     }
+    const auto version_in = [](const fs::path& folder) {
+        std::ifstream in(folder / "layers" / "layer" / "files" / "a.txt");
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    // M-106: an older version is not placed until the player chooses it.
     const galaxy::mods::ImportResult back = galaxy::mods::import_mod(root / "Kaizo v1.luma", root / "mods");
-    ok &= expect(back.ok && back.id == "My Kaizo" && back.message == "OLDER VERSION: Kaizo (1.1.0 TO 1.0.0)", "an older version says so");
+    ok &= expect(!back.ok && back.older && !back.replaced && back.id == "My Kaizo" &&
+                     back.message == "OLDER VERSION: Kaizo (1.1.0 TO 1.0.0)" && version_in(root / "mods" / "My Kaizo") == "1.1.0",
+                 "an older version is not placed unasked, and says so");
+    const galaxy::mods::ImportResult chosen = galaxy::mods::import_mod(root / "Kaizo v1.luma", root / "mods", {}, nullptr, {}, true);
+    ok &= expect(chosen.ok && !chosen.older && chosen.replaced && chosen.id == "My Kaizo" &&
+                     chosen.message == "OLDER VERSION: Kaizo (1.1.0 TO 1.0.0)" && version_in(root / "mods" / "My Kaizo") == "1.0.0",
+                 "chosen, the older version takes its place");
+    {
+        // M-107: an update of a mod this run plays waits in .update-<id> on every system; its folder stays as it was.
+        fs::create_directories(root / "playing", ec);
+        galaxy::mods::ModInfo playing;
+        playing.id = "My Kaizo";
+        playing.path = root / "playing";
+        playing.enabled = true;
+        const galaxy::assets::AssetStore none;
+        (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", {playing});
+        const galaxy::mods::ImportResult waits = galaxy::mods::import_mod(root / "Kaizo v2.luma", root / "mods");
+        ok &= expect(waits.ok && waits.pending && waits.replaced && version_in(root / "mods" / "My Kaizo") == "1.0.0" &&
+                         version_in(root / "mods" / ".update-My Kaizo") == "1.1.0",
+                     "an update of a mod this run plays waits for the next start");
+        (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", {});
+        galaxy::mods::apply_pending_updates(root / "mods");
+        ok &= expect(version_in(root / "mods" / "My Kaizo") == "1.1.0" && !fs::exists(root / "mods" / ".update-My Kaizo"),
+                     "at the next start the waiting update takes its place");
+    }
     fs::remove_all(root / "mods" / "My Kaizo", ec);
     const galaxy::mods::ImportResult beside = galaxy::mods::import_mod(root / "Kaizo v2.luma", root / "mods");
     ok &= expect(beside.ok && beside.id == "kaizo-2" && !beside.replaced, "with its name taken by another mod, a name of its own");
@@ -602,7 +635,7 @@ bool luma_import() {
     const fs::path held = root / "mods" / "kaizo-2" / "layers" / "layer" / "files" / "a.txt";
     const HANDLE open = CreateFileW(held.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     ok &= expect(open != INVALID_HANDLE_VALUE, "a file of the mod held open");
-    const galaxy::mods::ImportResult waits = galaxy::mods::import_mod(root / "Kaizo v1.luma", root / "mods");
+    const galaxy::mods::ImportResult waits = galaxy::mods::import_mod(root / "Kaizo v1.luma", root / "mods", {}, nullptr, {}, true);
     ok &= expect(waits.ok && waits.pending && waits.replaced && waits.id == "kaizo-2" &&
                      fs::exists(root / "mods" / ".update-kaizo-2" / "luma.json"),
                  "an update of a mod in use waits beside it");
@@ -1189,6 +1222,249 @@ bool module_names() {
 
 // The stored corpus's archives (tests/hostile, N-2044; M-143), as a player adds them: each refused with its reason and
 // nothing left of it in the mods folder. `corpus`: the folder, ctest's argument.
+// M-101: settle_mods as it was (each mod against each other, each path against each of theirs), kept here as the
+// reference the one-walk settle_mods must answer exactly as.
+void settle_by_pairs(std::vector<galaxy::mods::ModInfo>& mods) {
+    using galaxy::mods::ModChanges;
+    using galaxy::mods::ModInfo;
+    using galaxy::mods::ModOverlap;
+    static const ModChanges kNone;
+    const auto changes_of = [](const ModInfo& mod) -> const ModChanges& { return mod.changes ? *mod.changes : kNone; };
+    const auto in_use = [](const ModInfo& mod) { return mod.enabled && (!mod.package || mod.problem.empty()); };
+    const auto own_saves_tag = [](const ModInfo& mod) {
+        return !mod.luma || mod.luma->save_mode == galaxy::luma::SaveMode::Shared ? std::string() : mod.luma->save_tag;
+    };
+    for (ModInfo& mod : mods) {
+        mod.problem = mod.own_problem;
+        mod.overlaps.clear();
+    }
+    const auto title = [](const ModInfo& other) { return other.pack_title.empty() ? other.id : other.pack_title; };
+    for (ModInfo& mod : mods) {
+        if (!mod.luma || !mod.problem.empty() || !mod.enabled) continue;
+        const std::string tag = own_saves_tag(mod);
+        if (tag.empty()) continue;
+        for (const ModInfo& above : mods) {
+            if (&above == &mod) break;
+            const std::string theirs = above.enabled && above.problem.empty() ? own_saves_tag(above) : std::string();
+            if (!theirs.empty() && theirs != tag) {
+                mod.problem = "THIS MOD CAN'T RUN WITH: " + title(above);
+                break;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < mods.size(); ++i) mods[i].order = static_cast<unsigned>(i + 1u);
+    const auto base = [](const std::string& path) {
+        if (path.starts_with("name:")) return path.substr(5);
+        const std::size_t slash = path.rfind('/');
+        return slash == std::string::npos ? path : path.substr(slash + 1u);
+    };
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+        if (!in_use(mods[i])) continue;
+        for (std::size_t j = 0; j < mods.size(); ++j) {
+            if (i == j || !in_use(mods[j])) continue;
+            ModOverlap overlap;
+            overlap.other = mods[j].id;
+            overlap.other_above = j < i;
+            const std::set<std::string>& mine = changes_of(mods[i]).paths;
+            const std::set<std::string>& theirs = changes_of(mods[j]).paths;
+            for (const std::string& path : mine) {
+                if (theirs.count(path) != 0u) {
+                    ++overlap.files;
+                    continue;
+                }
+                const bool name_only = path.starts_with("name:");
+                const std::string name = base(path);
+                for (const std::string& other : theirs) {
+                    if ((name_only || other.starts_with("name:")) && base(other) == name) {
+                        ++overlap.files;
+                        break;
+                    }
+                }
+            }
+            const std::set<std::string>& my_textures = changes_of(mods[i]).textures;
+            const std::set<std::string>& their_textures = changes_of(mods[j]).textures;
+            for (const std::string& name : my_textures) overlap.textures += their_textures.count(name) != 0u ? 1u : 0u;
+            const std::set<std::string>& my_settings = changes_of(mods[i]).settings;
+            const std::set<std::string>& their_settings = changes_of(mods[j]).settings;
+            const auto has_cell_of = [](const std::set<std::string>& keys, const std::string& row) {
+                const std::string prefix = "cell" + row.substr(3) + "\t";
+                const auto at = keys.lower_bound(prefix);
+                return at != keys.end() && at->starts_with(prefix);
+            };
+            for (const std::string& key : my_settings) {
+                bool shared = their_settings.count(key) != 0u;
+                if (!shared && key.starts_with("cell\t")) shared = their_settings.count("row" + key.substr(4, key.rfind('\t') - 4)) != 0u;
+                if (!shared && key.starts_with("row\t")) shared = has_cell_of(their_settings, key);
+                overlap.settings += shared ? 1u : 0u;
+            }
+            if (overlap.files != 0u || overlap.textures != 0u || overlap.settings != 0u) mods[i].overlaps.push_back(std::move(overlap));
+        }
+    }
+}
+
+// M-101: the Mods list settled in one walk answers as the pairwise reference on lists of 300 mods (each with hundreds of
+// paths, file names alone, textures, settings keys and cells, families of saves, mods off and refused .luma mods), and
+// the time of each at 300 mods is said.
+bool settle_mods_in_one_walk() {
+    using galaxy::mods::ModChanges;
+    using galaxy::mods::ModInfo;
+    bool ok = true;
+    std::uint64_t seed = 0x9E3779B97F4A7C15ull;
+    const auto next = [&seed](std::uint32_t below) {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return static_cast<std::uint32_t>(seed % below);
+    };
+    const auto make = [&](std::size_t count, std::uint32_t pool, std::uint32_t each) {
+        std::vector<ModInfo> mods(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            ModInfo& m = mods[i];
+            m.id = "mod" + std::to_string(i);
+            m.pack_title = next(4u) == 0u ? "Pack " + std::to_string(i) : std::string();
+            m.enabled = next(8u) != 0u;
+            m.package = next(3u) == 0u;
+            m.own_problem = m.package && next(10u) == 0u ? "ITS OWN PROBLEM" : std::string();
+            if (m.package && next(2u) == 0u) {
+                auto luma = std::make_shared<galaxy::luma::Manifest>();
+                luma->save_mode = next(3u) == 0u ? galaxy::luma::SaveMode::Shared : galaxy::luma::SaveMode::Own;
+                luma->save_tag = "family" + std::to_string(next(3u));
+                m.luma = std::move(luma);
+            }
+            auto changes = std::make_shared<ModChanges>();
+            for (std::uint32_t k = 0; k < each; ++k) {
+                const std::string file = "f" + std::to_string(next(pool)) + ".arc";
+                switch (next(3u)) {
+                    case 0: changes->paths.insert("name:" + file); break;
+                    case 1: changes->paths.insert("objectdata/" + file); break;
+                    default: changes->paths.insert("stagedata/" + std::to_string(next(4u)) + "/" + file); break;
+                }
+                changes->textures.insert("tex" + std::to_string(next(pool * 4u)));
+                const std::string table = "t" + std::to_string(next(pool / 8u + 1u));
+                const std::string row = "id=" + std::to_string(next(16u));
+                switch (next(4u)) {
+                    case 0: changes->settings.insert("row\t" + table + "\t" + row); break;
+                    case 1: changes->settings.insert("cell\t" + table + "\t" + row + "\tc" + std::to_string(next(3u))); break;
+                    case 2: changes->settings.insert("cell\t" + table + "\t" + row); break;
+                    default: changes->settings.insert("tunable\tKuribo.c" + std::to_string(next(pool))); break;
+                }
+            }
+            if (next(20u) != 0u) m.changes = std::move(changes);
+        }
+        return mods;
+    };
+    const auto same = [](const std::vector<ModInfo>& a, const std::vector<ModInfo>& b) {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            if (a[i].problem != b[i].problem || a[i].order != b[i].order || a[i].overlaps.size() != b[i].overlaps.size()) return false;
+            for (std::size_t k = 0; k < a[i].overlaps.size(); ++k) {
+                const auto& x = a[i].overlaps[k];
+                const auto& y = b[i].overlaps[k];
+                if (x.other != y.other || x.other_above != y.other_above || x.files != y.files || x.textures != y.textures || x.settings != y.settings) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    std::size_t overlaps = 0;
+    for (const auto& [count, pool, each] : {std::tuple{300u, 64u, 8u}, std::tuple{300u, 4000u, 200u}, std::tuple{40u, 6u, 3u}, std::tuple{2u, 2u, 2u}}) {
+        std::vector<ModInfo> walked = make(count, pool, each);
+        std::vector<ModInfo> paired = walked;
+        const auto began = std::chrono::steady_clock::now();
+        galaxy::mods::settle_mods(walked);
+        const auto between = std::chrono::steady_clock::now();
+        settle_by_pairs(paired);
+        const auto ended = std::chrono::steady_clock::now();
+        const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        // The time of each at 300 mods of 200 changes each.
+        if (each == 200u) {
+            std::printf("settle_mods, %u mods of %u changes: %.1f ms in one walk, %.1f ms by pairs\n", count, each, ms(between - began),
+                        ms(ended - between));
+        }
+        for (const ModInfo& m : walked) overlaps += m.overlaps.size();
+        ok &= expect(same(walked, paired), "the one walk settles a list as the pairs did");
+    }
+    ok &= expect(overlaps > 1000u, "the lists overlap");
+    return ok;
+}
+
+// M-102 (withdrawn, proved): a texture-only or movie-only mod turned on or off is no change that needs a restart (the
+// restart signature leaves it out), because its folders apply while the game runs (native_settings.cpp apply_live_mods
+// hands texture_folders and movie_folders over); a files mod turned on is one.
+bool live_mods_need_no_restart() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_live");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "tex" / "textures" / "tex1_8x8_0123456789abcdef_0.png", "x");
+    write(root / "mods" / "movie" / "movies" / "opening.thp", "x");
+    write(root / "mods" / "files" / "files" / "ObjectData" / "Kuribo.arc", "x");
+    write(root / "mods.ini", "[tex]\nenabled=0\n[movie]\nenabled=0\n[files]\nenabled=0\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+    const galaxy::assets::AssetStore none;
+    (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", mods);
+    const auto at = [&](const char* id) -> galaxy::mods::ModInfo& {
+        return *std::find_if(mods.begin(), mods.end(), [&](const galaxy::mods::ModInfo& m) { return m.id == id; });
+    };
+    ok &= expect(mods.size() == 3u && galaxy::mods::texture_folders(mods).empty() && galaxy::mods::movie_folders(mods).empty(),
+                 "all three found, off");
+    at("tex").enabled = true;
+    at("movie").enabled = true;
+    ok &= expect(!galaxy::mods::mods_differ_from_session(mods), "texture-only and movie-only mods turned on need no restart");
+    ok &= expect(galaxy::mods::texture_folders(mods).size() == 1u && galaxy::mods::movie_folders(mods).size() == 1u,
+                 "their folders are what the game takes while it runs");
+    at("files").enabled = true;
+    ok &= expect(galaxy::mods::mods_differ_from_session(mods), "a files mod turned on needs a restart");
+    (void)galaxy::mods::plan_mod_changes(none, "RMGE01", "UsEnglish", {});
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// M-105: the mods only a conversion makes playable where unconverted mods do not play: Riivolution, files, loose files
+// without a .luma; a .luma, textures and movies are not.
+bool unconverted_mods_known() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_unconverted");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "riiv" / "riivolution" / "mod.xml", "<wiidisc/>");
+    write(root / "files" / "files" / "ObjectData" / "Kuribo.arc", "x");
+    write(root / "loose" / "Kuribo.arc", "x");
+    write(root / "package" / "luma.json", "{}");
+    write(root / "package" / "riivolution" / "mod.xml", "<wiidisc/>");
+    write(root / "textures" / "textures" / "tex1_8x8_0123456789abcdef_0.png", "x");
+    fs::create_directories(root / "empty", ec);
+    namespace mods = galaxy::mods;
+    ok &= expect(mods::unconverted_mod(root / "riiv") && mods::unconverted_mod(root / "files") && mods::unconverted_mod(root / "loose"),
+                 "Riivolution, files and loose files need LumaLink where unconverted mods do not play");
+    ok &= expect(!mods::unconverted_mod(root / "package") && !mods::unconverted_mod(root / "textures") && !mods::unconverted_mod(root / "empty"),
+                 "a .luma, a texture pack and an empty folder do not");
+#if defined(__ANDROID__)
+    ok &= expect(!mods::plays_unconverted_mods(), "Android plays converted mods only");
+#else
+    ok &= expect(mods::plays_unconverted_mods(), "a computer plays unconverted mods");
+#endif
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+// A reload of a running mod the game would not take out is refused, and no mod is loaded beside a copy of itself (M-155).
+bool reload_rules_hold() {
+    using galaxy::mods::reload_rules::Start;
+    namespace rules = galaxy::mods::reload_rules;
+    bool ok = true;
+    ok &= expect(rules::start(false, false) == Start::load_now, "a mod not running is loaded at once");
+    ok &= expect(rules::start(true, true) == Start::wait_for_take_out, "a running mod the game took out waits until it is gone");
+    ok &= expect(rules::start(true, false) == Start::refused, "a running mod the game did not take out is not reloaded");
+    const std::vector<std::string> loaded = {"lt-none", "lt-timer"};
+    ok &= expect(!rules::may_load(loaded, "lt-timer"), "a mod still loaded is not loaded again");
+    ok &= expect(rules::may_load(loaded, "lt-hold"), "a mod not loaded may be");
+    ok &= expect(rules::may_load(std::vector<std::string>{}, "lt-none"), "with none loaded, any may be");
+    return ok;
+}
+
 bool hostile_archives(const fs::path& corpus) {
     bool ok = true;
     const fs::path root = galaxy::test_temp_path("nebula_mods_hostile");
@@ -1230,7 +1506,7 @@ int main(int argc, char** argv) {
     // Every test runs, whichever fail.
     const bool results[] = {texture_names(), xml(), importing(), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(), galaxy_saves(),
                             luma_rules(), luma_import(), text_options(), crash_record_text(),
-                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1])};
+                            crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart()};
     bool ok = no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';

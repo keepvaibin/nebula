@@ -69,6 +69,9 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <condition_variable>
 #include <map>
 #include <exception>
@@ -2844,13 +2847,18 @@ unsigned mods_draft_changes_locked() {
     unsigned changes = 0u;
     std::vector<std::string> order;
     std::vector<std::string> saved_order;
+    // Each saved mod by its id, once (M-104: not a walk of the saved list for each mod).
+    std::unordered_map<std::string_view, const galaxy::mods::ModInfo*> saved_by_id;
+    saved_by_id.reserve(s_mods_saved.size());
+    for (const galaxy::mods::ModInfo& m : s_mods_saved) saved_by_id.emplace(m.id, &m);
+    std::unordered_set<std::string_view> in_both;
     for (const galaxy::mods::ModInfo& mod : s_mods) {
-        const auto saved = std::find_if(s_mods_saved.begin(), s_mods_saved.end(),
-                                        [&](const galaxy::mods::ModInfo& m) { return m.id == mod.id; });
-        if (saved == s_mods_saved.end()) {
+        const auto found = saved_by_id.find(mod.id);
+        if (found == saved_by_id.end()) {
             ++changes;
             continue;
         }
+        const galaxy::mods::ModInfo* const saved = found->second;
         bool same = mod.enabled == saved->enabled && mod.own_text == saved->own_text &&
                     mod.options.size() == saved->options.size() && mod.code_allowed == saved->code_allowed &&
                     mod.code_declined == saved->code_declined &&
@@ -2864,10 +2872,13 @@ unsigned mods_draft_changes_locked() {
             same = mod.options[o].selected == saved->options[o].selected && mod.options[o].text == saved->options[o].text;
         }
         changes += same ? 0u : 1u;
-        if (mod.enabled && saved->enabled) order.push_back(mod.id);
+        if (mod.enabled && saved->enabled) {
+            order.push_back(mod.id);
+            in_both.insert(mod.id);
+        }
     }
     for (const galaxy::mods::ModInfo& mod : s_mods_saved) {
-        if (mod.enabled && std::find(order.begin(), order.end(), mod.id) != order.end()) saved_order.push_back(mod.id);
+        if (mod.enabled && in_both.count(mod.id) != 0u) saved_order.push_back(mod.id);
     }
     return changes + (order != saved_order ? 1u : 0u);
 }
@@ -3147,13 +3158,15 @@ std::atomic<bool> s_mod_dialog_open{false};
 // link. Under s_mod_import_mutex; the page shows from the batch's end until Done.
 struct ImportOutcome {
     std::string source;   // the file or folder's name
-    std::string outcome;  // IMPORTED, UPDATED, ALREADY IN YOUR MODS, NOT IMPORTED or FAILED
+    std::string outcome;  // IMPORTED, UPDATED, ALREADY IN YOUR MODS, OLDER VERSION, NOT IMPORTED or FAILED
     std::string title;    // the mod's name (else the source's)
     std::string id;       // its folder in the mods folder ("" when nothing was added)
     std::string message;  // the importer's line (its words before ": " translated)
     bool checked = false;
     bool refused = false;
     std::vector<galaxy::mods::ImportResult::Finding> findings;
+    // An older version than the installed one, not placed: the file, for the page's INSTALL THE OLDER VERSION (M-106).
+    std::filesystem::path older;
     // Its takes_over ids with no mod of theirs in the mods folder: what they kept moves to it at its first start
     // (services/save.md 6), and the page says so under it ("Takes over what {old} kept"; installing is the answer).
     std::vector<std::string> takes_over;
@@ -3222,8 +3235,8 @@ void finish_install_ask(const std::vector<ImportOutcome>& outcomes) {
         const std::string& outcome = outcomes.front().outcome;
         if (outcome == "IMPORTED" || outcome == "UPDATED") {
             status = LUMA_OK;
-        } else if (outcome == "ALREADY IN YOUR MODS") {
-            status = LUMA_E_EXISTS;
+        } else if (outcome == "ALREADY IN YOUR MODS" || outcome == "OLDER VERSION") {
+            status = LUMA_E_EXISTS;  // the same or a newer version is installed (services/mods.md: install.DoneEvent)
         }
     }
     answer_install_locked(status);
@@ -3412,6 +3425,7 @@ const char* import_outcome_word(const galaxy::mods::ImportResult& result) {
     if (result.refused) return "NOT IMPORTED";
     if (!result.ok) return "FAILED";
     if (result.already) return "ALREADY IN YOUR MODS";
+    if (result.older) return "OLDER VERSION";
     return result.replaced ? "UPDATED" : "IMPORTED";
 }
 
@@ -3479,7 +3493,8 @@ bool check_import_package(const std::filesystem::path& staged, const std::string
 
 // False when it did not begin (nothing to import, or an import running). `problem`: what the picker could not hand over
 // (galaxy::picked_files_problem), said with the imports' outcome, or alone when nothing came.
-bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string problem = {}) {
+// `allow_older`: the player chose INSTALL THE OLDER VERSION for these files (M-106).
+bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string problem = {}, bool allow_older = false) {
     if (sources.empty()) {
         if (!problem.empty()) {
             const std::lock_guard<std::mutex> lock(s_mod_import_mutex);
@@ -3493,7 +3508,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
         s_mod_import_message = "AN IMPORT IS RUNNING: TRY AGAIN WHEN IT ENDS";
         return false;
     }
-    std::thread([sources = std::move(sources), problem = std::move(problem)] {
+    std::thread([sources = std::move(sources), problem = std::move(problem), allow_older] {
         const std::filesystem::path folder = galaxy::mods::mods_folder();
         std::string message;
         unsigned imported = 0;
@@ -3519,7 +3534,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
             } else {
                 // An exception out of this thread ends the process: a failed import is a result.
                 try {
-                    result = galaxy::mods::import_mod(sources[i], folder, progress, nullptr, check_import_package);
+                    result = galaxy::mods::import_mod(sources[i], folder, progress, nullptr, check_import_package, allow_older);
                 } catch (const std::exception&) {
                     result = galaxy::mods::ImportResult{};
                     result.message = "THE IMPORT FAILED";
@@ -3539,6 +3554,7 @@ bool run_mod_imports(std::vector<std::filesystem::path> sources, std::string pro
             one.checked = result.checked;
             one.refused = result.refused;
             one.findings = std::move(result.findings);
+            if (result.older) one.older = sources[i];
             if (result.ok && !result.already && !result.id.empty()) {
                 if (const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(folder / result.id)) {
                     for (const std::string& old : manifest->takes_over) {
@@ -3793,6 +3809,13 @@ std::vector<SettingsRow> import_page() {
         SettingsRow what{o.outcome, mods_ui_text(o.source, 40u), nullptr, mods_ui_text(o.message, 120u)};
         what.names = 2u;
         rows.push_back(std::move(what));
+        if (!o.older.empty()) {
+            // Asked, never done in silence (M-106): the installed newer version is replaced only when chosen.
+            SettingsRow older = button_row({}, {"INSTALL THE OLDER VERSION"}, [file = o.older](RenderConfig&, unsigned) {
+                (void)run_mod_imports({file}, {}, true);
+            }, {});
+            rows.push_back(std::move(older));
+        }
         for (const std::string& old : o.takes_over) {
             SettingsRow takes{galaxy::modlog::row_words("Mods.TakesOver", o.id, {{"old", old}}), {}, nullptr, {}, true};
             takes.names = 1u;
@@ -4348,14 +4371,20 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
         for (const std::string& folder : mod.languages) {
             if (language_name(folder) == "ENGLISH") theirs = "ENGLISH";
         }
-        rows.push_back({"TEXT", mod.own_text ? "THE MOD'S " + theirs : "THE GAME'S " + language_name(playing),
-                        [id](RenderConfig&, int delta) {
-                            const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
-                            galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
-                            if (found == nullptr || delta == 0) return;
-                            found->own_text = !found->own_text;
-                        },
-                        "THIS MOD HAS NO " + language_name(playing) + " TEXT. ITS OWN TEXT MATCHES ITS CHANGES"});
+        // Whole sentences of the played language (M-108), the language named as it names itself (its S. row).
+        const auto said = [&id](const char* row, const std::string& language) {
+            return galaxy::modlog::row_words(row, id, {{"language", galaxy::modlog::row_words(("S." + language).c_str(), {}, {})}});
+        };
+        SettingsRow text{"TEXT", mod.own_text ? said("Mods.TextOwn", theirs) : said("Mods.TextGame", language_name(playing)),
+                         [id](RenderConfig&, int delta) {
+                             const std::lock_guard<std::mutex> change_lock(s_mods_mutex);
+                             galaxy::mods::ModInfo* const found = mod_by_id_locked(id);
+                             if (found == nullptr || delta == 0) return;
+                             found->own_text = !found->own_text;
+                         },
+                         said("Mods.TextHelp", language_name(playing))};
+        text.names = 2u | 4u;  // value and help are the played language's already
+        rows.push_back(std::move(text));
     }
     // A pack's textures by what they are: each kind on or off, applied with the rest of the page.
     if (mod.textures) {
@@ -4422,16 +4451,30 @@ std::vector<SettingsRow> mod_page(std::size_t i) {
     return rows;
 }
 
-// A mod in its list: its name, and what it changes as the line under the page. With s_mods_mutex held.
-SettingsRow mod_row(const galaxy::mods::ModInfo& mod) {
+// What the lists' rows read of every mod, counted once a page build (M-104): how many mods have each title, and the
+// mods whose code did not start this run.
+struct ModRowFacts {
+    std::unordered_map<std::string, unsigned> titles;
+    std::unordered_set<std::string> not_started;
+};
+ModRowFacts mod_row_facts(const std::vector<galaxy::mods::ModInfo>& mods) {
+    ModRowFacts facts;
+    facts.titles.reserve(mods.size());
+    for (const galaxy::mods::ModInfo& mod : mods) ++facts.titles[mod_title(mod)];
+    for (galaxy::mods::NotStarted& record : galaxy::mods::plugins_not_started()) facts.not_started.insert(std::move(record.mod_id));
+    return facts;
+}
+
+// A mod in its list: its name (with its folder's when another mod has its title), and what it changes as the line
+// under the page. With s_mods_mutex held.
+SettingsRow mod_row(const galaxy::mods::ModInfo& mod, const ModRowFacts& facts) {
     const std::string title = mod_title(mod);
-    const bool twin = std::any_of(s_mods.begin(), s_mods.end(), [&](const galaxy::mods::ModInfo& other) {
-        return other.id != mod.id && mod_title(other) == title;
-    });
+    const auto same_title = facts.titles.find(title);
+    const bool twin = same_title != facts.titles.end() && same_title->second > 1u;
     SettingsRow row{twin ? title + " (" + mods_ui_text(mod.id, 24u) + ")" : title, {}, nullptr, mod_details(mod)};
     row.key = "mod:" + mod.id;
     row.names = 1u;
-    if (mod.problem.empty()) {
+    if (mod.problem.empty() && facts.not_started.count(mod.id) != 0u) {
         const galaxy::mods::NotStartedText not_started = mod_not_started_text(mod.id);
         if (!not_started.text.empty()) {
             row.help = mods_ui_text(not_started.text, 160u);
@@ -4870,14 +4913,15 @@ std::vector<SettingsRow> mods_page_rows(const RenderConfig&) {
     off.list = 1u;
     rows.push_back(std::move(off));
     // A library that comes with the game is part of it, not listed (galaxy::mods::built_in).
+    const ModRowFacts row_facts = mod_row_facts(mods);
     for (const galaxy::mods::ModInfo& mod : mods) {
-        if (!mod.enabled && !galaxy::mods::built_in(mod)) rows.push_back(mod_row(mod));
+        if (!mod.enabled && !galaxy::mods::built_in(mod)) rows.push_back(mod_row(mod, row_facts));
     }
     SettingsRow on{"ENABLED (TOP HAS PRIORITY)", {}, nullptr, {}, true};
     on.list = 2u;
     rows.push_back(std::move(on));
     for (const galaxy::mods::ModInfo& mod : mods) {
-        if (mod.enabled && !galaxy::mods::built_in(mod)) rows.push_back(mod_row(mod));
+        if (mod.enabled && !galaxy::mods::built_in(mod)) rows.push_back(mod_row(mod, row_facts));
     }
     for (const SettingsRow& row : rows) {
         if (row.list != 0u && !row.heading && row.key.compare(0u, 4u, "mod:") == 0) {

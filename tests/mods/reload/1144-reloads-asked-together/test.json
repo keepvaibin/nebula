@@ -1,0 +1,50 @@
+{
+  "harness": 1,
+  "name": "1144-reloads-asked-together",
+  "about": "lt-none and lt-timer reloaded in one frame: the second, asked while the first runs, waits for it and then runs (M-154), so both say reload.<id> with ok",
+  "proves": [
+    "kernel.reload.code"
+  ],
+  "mods": [
+    "../../loader/mods/lt-none",
+    "../../loader/mods/lt-timer"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 120,
+      "reload": "lt-none"
+    },
+    {
+      "at": 120,
+      "reload": "lt-timer",
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "reload.lt-none",
+        "exists": true
+      },
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "reload.lt-none",
+      "field": "ok",
+      "is": true
+    },
+    {
+      "fact": "reload.lt-timer",
+      "field": "ok",
+      "is": true
+    },
+    {
+      "log": "lt-timer: a reload asked while lt-none's runs; asked again after it"
+    }
+  ],
+  "limit_seconds": 300
+}
