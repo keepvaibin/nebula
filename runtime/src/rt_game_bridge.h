@@ -24,6 +24,13 @@ bool rt_game_bind(RtSymbolResolver resolve);
 // is loaded here). False when none is found.
 bool rt_game_bind_loaded();
 
+// Tells the game whether ray tracing is drawing this frame, through the module's `nebula_rt_set_tracing`, so draw code can
+// leave out what the tracer shows itself (GameLightSignal::tracing). The game uses it for draws only. Nothing happens (no
+// error) while no module is bound, and for a module with no such export; a module whose record was refused (another
+// version or size) is not bound, so it is never called. While unbound, a call now and then looks for the loaded module, as
+// rt_game_signals does. Call it once a frame (any thread; the module reads it with an atomic load).
+void rt_game_set_tracing(bool on);
+
 // Forgets the record (the module is unloaded, or a test ends).
 void rt_game_unbind();
 

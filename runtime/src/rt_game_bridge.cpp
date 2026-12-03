@@ -23,8 +23,11 @@ namespace galaxy {
 namespace {
 
 using ExportFn = const NebulaRtSignals* (*)(void);
+using SetTracingFn = void (*)(std::uint32_t);
 
 std::atomic<const NebulaRtSignals*> g_record{nullptr};
+// The module's nebula_rt_set_tracing, kept only with an accepted record (null: the module has none, or none is bound).
+std::atomic<SetTracingFn> g_set_tracing{nullptr};
 // Calls to rt_game_signals() while unbound: one in kRetryEvery looks for the module (the first too).
 std::atomic<unsigned> g_unbound_calls{0};
 constexpr unsigned kRetryEvery = 256u;
@@ -68,6 +71,7 @@ void* find_in_loaded_module(const char* name) {
 }  // namespace
 
 bool rt_game_bind(RtSymbolResolver resolve) {
+    g_set_tracing.store(nullptr, std::memory_order_release);
     g_record.store(nullptr, std::memory_order_release);
     if (resolve == nullptr) return false;
     void* const symbol = resolve(NEBULA_RT_SIGNALS_EXPORT);
@@ -76,6 +80,9 @@ bool rt_game_bind(RtSymbolResolver resolve) {
     if (record == nullptr || record->version != NEBULA_RT_SIGNALS_VERSION || record->size != sizeof(NebulaRtSignals)) {
         return false;
     }
+    // The module's other export goes with the record: only a module whose record this build accepts is ever called. A
+    // module without it is bound all the same (it only never hears about tracing).
+    g_set_tracing.store(reinterpret_cast<SetTracingFn>(resolve(NEBULA_RT_SET_TRACING_EXPORT)), std::memory_order_release);
     g_record.store(record, std::memory_order_release);
     return true;
 }
@@ -85,6 +92,7 @@ bool rt_game_bind_loaded() {
 }
 
 void rt_game_unbind() {
+    g_set_tracing.store(nullptr, std::memory_order_release);
     g_record.store(nullptr, std::memory_order_release);
 }
 
@@ -95,6 +103,11 @@ const NebulaRtSignals* rt_game_signals() {
         return g_record.load(std::memory_order_acquire);
     }
     return nullptr;
+}
+
+void rt_game_set_tracing(bool on) {
+    (void)rt_game_signals();  // while unbound, now and then finds the loaded module
+    if (const SetTracingFn set_tracing = g_set_tracing.load(std::memory_order_acquire)) set_tracing(on ? 1u : 0u);
 }
 
 bool rt_game_read(NebulaRtSignals* out) {

@@ -10,7 +10,15 @@
 
    The game publishes the record once a frame drawn, at the end of the scene's draw (GameScene::draw3D), from the game
    thread. A reader on another thread takes a whole record with the sequence number: it reads `sequence`, copies, reads
-   it again, and keeps the copy only if both reads gave the same even number (rt_game_bridge.h rt_game_read does this). */
+   it again, and keeps the copy only if both reads gave the same even number (rt_game_bridge.h rt_game_read does this).
+
+   The one thing the runtime tells the game is whether ray tracing is drawing this frame, through a second export:
+
+       void nebula_rt_set_tracing(uint32_t on);
+
+   The game only uses it to leave out draws a tracer shows itself (GameLightSignal::tracing()); no step, actor state or
+   random number reads it, and 0 (the start value, and every replay) draws as a build with no tracer does. The record echoes
+   the value the game had when the frame opened in `tracing`. */
 #ifndef NEBULA_RT_SIGNALS_H
 #define NEBULA_RT_SIGNALS_H
 
@@ -22,6 +30,7 @@ extern "C" {
 
 #define NEBULA_RT_SIGNALS_VERSION 1u
 #define NEBULA_RT_SIGNALS_EXPORT "nebula_rt_signals"
+#define NEBULA_RT_SET_TRACING_EXPORT "nebula_rt_set_tracing"
 
 /* Capacities. A frame with more lights or drop shadows keeps the first ones and counts the rest in *_overflow. */
 #define NEBULA_RT_MAX_LIGHTS 512u
@@ -89,7 +98,7 @@ typedef struct NebulaRtSignals {
     uint32_t light_overflow;       /* lights this frame that did not fit */
     uint32_t drop_shadow_count;    /* drop_shadows[0 .. drop_shadow_count) */
     uint32_t drop_shadow_overflow; /* drop shadows this frame that did not fit */
-    uint32_t reserved;
+    uint32_t tracing;              /* 1: nebula_rt_set_tracing(1) was in force when this frame opened; 0 otherwise (a word that was reserved, 0, so the layout and version 1 stand) */
     NebulaRtLanding landing;
     NebulaRtLight lights[NEBULA_RT_MAX_LIGHTS];
     NebulaRtDropShadow drop_shadows[NEBULA_RT_MAX_DROP_SHADOWS];
