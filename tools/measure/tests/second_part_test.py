@@ -146,10 +146,11 @@ f = m.figures(folder)
 check(abs(f["step_ms"] - 4.0) < 1e-9 and abs(f["step_p99_ms"] - 4.0) < 1e-9 and abs(f["step_max_ms"] - 300.0) < 1e-9
       and f["steps_over_18"] == 1, "step_ms is the median, step_p99_ms the 99th percentile of the steps' work: %s" % f)
 check(abs(f["gap_max_ms"] - 500.0) < 1e-9 and abs(f["gap_p99_ms"] - 10.0) < 1e-9, "the gap figures beside them: %s" % f)
-check(band.JUDGED == ("cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "gap_p99_ms", "late_per_min", "render_ms", "gpu_ms", "memory_mb")
+check(band.JUDGED == ("cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "gap_p99_ms", "late_per_min", "render_ms", "gpu_ms", "memory_mb",
+                      "video_mb")
       and set(band.JUDGED) <= set(band.FIGURES) and set(band.FIGURES) - set(band.JUDGED) ==
       {"gap_max_ms", "step_ms", "step_p99_ms", "step_max_ms", "steps_over_18", "cpu_ms"},
-      "the judged figures are the frame threads' work and five more; the step's time on the clock and the whole process's processor "
+      "the judged figures are the frame threads' work and six more; the step's time on the clock and the whole process's processor "
       "time (it holds waiting) are shown only: %s" % (band.JUDGED,))
 check("cpu_ms" not in f, "a run whose [pace] lines have no cpu_us_per_step has no cpu_ms (not 0): %s" % f)
 folder_cpu = pathlib.Path(tempfile.mkdtemp()) / "run"
@@ -165,9 +166,9 @@ check(abs(m.figures(folder_cpu)["cpu_ms"] - 3.0) < 1e-9, "cpu_ms is the median o
                                     + (PACE % (0, 1000, " cpu_us_per_step=3000.0")), encoding="utf-8")
 check(abs(m.figures(folder_cpu)["cpu_ms"] - 3.0) < 1e-9, "a window with no cpu_us_per_step is left out of the median")
 row = m.history_row(f, "abc", "pc", "d3d12", "120", folder, context=CONTEXT)
-check(row["step_ms"] == "4.000" and row["step_p99_ms"] == "4.000" and band.COLUMNS[-6:] == (
-    "step_ms", "step_p99_ms", "anchor", "cpu_ms", "cpu_work_ms", "cpu_game_ms", "cpu_render_ms")[-6:],
-      "the cost figures are history columns, added at the end: %s" % (band.COLUMNS[-6:],))
+check(row["step_ms"] == "4.000" and row["step_p99_ms"] == "4.000" and band.COLUMNS[20:] == (
+    "step_ms", "step_p99_ms", "anchor", "cpu_ms", "cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "video_mb"),
+      "the cost figures and the video memory are history columns, added at the end: %s" % (band.COLUMNS[20:],))
 check(row["cpu_ms"] == "-" and row["cpu_work_ms"] == "-" and row["cpu_game_ms"] == "-" and row["cpu_render_ms"] == "-",
       "a cost not measured is -: %s" % row["cpu_work_ms"])
 # The frame threads' work from the [pace] lines: the median over the windows of each field, all together, game and render
@@ -233,7 +234,7 @@ check(last["step_max_ms"] == "300.00" and band.parse_marks(last["marks"]).get("s
 # ================= 2. The floor of each figure's band =================
 check(band.FLOORS == {"gap_max_ms": 0.25, "gap_p99_ms": 0.25, "step_ms": 0.02, "step_p99_ms": 0.02, "render_ms": 0.02,
                       "gpu_ms": 0.02, "late_per_min": 2.0, "memory_mb": 32.0, "cpu_ms": 0.02, "cpu_work_ms": 0.02, "cpu_game_ms": 0.02,
-                      "cpu_render_ms": 0.02},
+                      "cpu_render_ms": 0.02, "video_mb": 32.0},
       "the floors are the brief's: %s" % band.FLOORS)
 for name, floor in (("gap_p99_ms", 0.25), ("cpu_work_ms", 0.02), ("render_ms", 0.02), ("gpu_ms", 0.02),
                     ("late_per_min", 2.0), ("memory_mb", 32.0)):

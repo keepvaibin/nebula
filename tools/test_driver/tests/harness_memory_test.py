@@ -8,10 +8,15 @@ python -X utf8 -I tools/test_driver/tests/harness_memory_test.py [--work <folder
 2. The host half (tools/test_driver/extension/harness.cpp with process_memory.cpp, built as harness_wait_test.py builds
    it): `memory 1` writes process.memory at frame 0 with the seconds since frame 0 and the process's own bytes (not
    zero); no memory line writes none; `memory 0`, `memory 3601` and a bare `memory`
-   are refused (the run does not start).
+   are refused (the run does not start). Each fact's `video` is the process's video memory in bytes on Windows (a whole
+   number) and null elsewhere (P-376).
+3. Windows: process_memory_selftest.cpp (process_video_bytes against a 64 MB render target on the first hardware adapter:
+   the figure rises by at least 60 MB and falls back when it is released). Without a hardware adapter it is said, and the
+   test fails unless --no-gpu is given (a machine with no graphics card).
 Exit 0 only when every check holds.
 """
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -32,6 +37,26 @@ def read(work, name, extra):
     folder.mkdir()
     (folder / "test.json").write_text(json.dumps(dict(BASE, **extra)), encoding="utf-8")
     return luma_test.read_test(folder)
+
+
+def selftest(work):
+    """Builds and runs process_memory_selftest.cpp: (exit code, its line)."""
+    exe = work / "process_memory_selftest.exe"
+    vswhere = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    root = subprocess.run([str(vswhere), "-latest", "-property", "installationPath"], capture_output=True, text=True, check=True).stdout.strip()
+    vcvars = pathlib.Path(root) / "VC/Auxiliary/Build/vcvars64.bat"
+    extension = TREE / "tools/test_driver/extension"
+    flags = ["/nologo", "/std:c++20", "/EHsc", "/W4", "/WX", "/permissive-", "/Fe:" + str(exe), "/Fo:" + work.as_posix() + "/",
+             "/I" + str(extension), str(TREE / "tools/test_driver/tests/process_memory_selftest.cpp"),
+             str(extension / "process_memory.cpp"), "d3d11.lib", "dxgi.lib"]
+    script = work / "selftest.cmd"
+    script.write_text('@call "%s" >nul\r\n@cl %s\r\n' % (vcvars, " ".join('"%s"' % f for f in flags)), encoding="utf-8")
+    built = subprocess.run([os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"), "/c", str(script)],
+                           capture_output=True, text=True)
+    if built.returncode != 0:
+        return 1, "build failed: " + (built.stdout + built.stderr)[-600:]
+    result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
+    return result.returncode, result.stdout.strip() or result.stderr.strip()
 
 
 def main():
@@ -82,6 +107,20 @@ def main():
             check(first["frame"] == 0, "the first is at frame 0: %r" % first)
             check(isinstance(v.get("seconds"), (int, float)) and 0 <= v["seconds"] < 1, "seconds from frame 0: %r" % v)
             check(isinstance(v.get("bytes"), int) and v["bytes"] > 0, "the process's own bytes: %r" % v)
+            if os.name == "nt":
+                check(isinstance(v.get("video"), int) and not isinstance(v.get("video"), bool) and v["video"] >= 0,
+                      "the process's video memory, a whole number: %r" % v)
+            else:
+                check("video" in v and v["video"] is None, "no video memory figure off Windows: %r" % v)
+
+    # 3. The video memory figure against a known allocation.
+    if os.name == "nt":
+        code, said = selftest(work)
+        print("process_memory_selftest: exit %d: %s" % (code, said))
+        if code == 3:
+            check("--no-gpu" in sys.argv, "no hardware adapter to read the video memory figure on: " + said)
+        else:
+            check(code == 0, "a 64 MB render target is seen in the video memory figure: " + said)
 
     for f in failed:
         print("FAIL", f)

@@ -58,7 +58,7 @@ PACE = "[pace] seconds=10 steps=600 pictures=1200 refresh_ms=8.333 missed=0 step
 
 
 def plant(folder, cpu_us=3000.0, render_ms=2.0, gpu_ms=1.0, gap_ms=10.0, mem_mb=300, windows=11, short=False, no_presents=False,
-          game_us=None, render_us=None, whole_us=None, work=True, loads=()):
+          game_us=None, render_us=None, whole_us=None, work=True, loads=(), video_mb=700):
     """One side's run folder under `folder` (runs/measure-pair/<renderer>/ is added by the caller's path). cpu_us is the frame
     threads' work per step, split 70 / 30 between the game and the render thread unless game_us and render_us say; whole_us is the
     whole process's figure (the work and the waiting: cpu_us + 500 unless given); work=False: a game that writes no work fields."""
@@ -79,7 +79,8 @@ def plant(folder, cpu_us=3000.0, render_ms=2.0, gpu_ms=1.0, gap_ms=10.0, mem_mb=
                                     + (PACE % extra) * windows, encoding="utf-8")
     (folder / "test.json").write_text(json.dumps({"name": "measure-pair", "stage": {"name": "HoneyBeeKingdomGalaxy", "scenario": 1}}),
                                       encoding="utf-8")
-    (folder / "facts.jsonl").write_text("".join(json.dumps({"key": "process.memory", "value": {"seconds": s, "bytes": mem_mb << 20}}) + "\n"
+    memory = {"bytes": mem_mb << 20} if video_mb is None else {"bytes": mem_mb << 20, "video": video_mb << 20}
+    (folder / "facts.jsonl").write_text("".join(json.dumps({"key": "process.memory", "value": dict(memory, seconds=s)}) + "\n"
                                                 for s in (0, 30, 60, 90)), encoding="utf-8")
     records = stage_timeline(render_ms, gpu_ms, gap_ms, frames=3000 if short else 5700)
     if no_presents:
@@ -150,7 +151,7 @@ def go(script, runs="d3d12", bands=None, accepted=None, **more):
     return code, said, fake, result, out.getvalue(), folder
 
 
-BANDS = {"cpu_work_ms": 0.04, "cpu_game_ms": 0.04, "cpu_render_ms": 0.04, "render_ms": 0.05, "gpu_ms": 0.05, "memory_mb": 0.02, "gap_p99_ms": 0.25, "late_per_min": 0.5}
+BANDS = {"cpu_work_ms": 0.04, "cpu_game_ms": 0.04, "cpu_render_ms": 0.04, "render_ms": 0.05, "gpu_ms": 0.05, "memory_mb": 0.02, "gap_p99_ms": 0.25, "late_per_min": 0.5, "video_mb": 0.02}
 
 # ================= The ratio, with the floor =================
 check(band.pair_ratio(0.0, 0.0, "cpu_work_ms") == 1.0, "0 against 0 is 1")
@@ -169,7 +170,7 @@ check(abs(band.pair_band([1.0, 1.01, 0.99, 1.02, 1.0], "cpu_work_ms") - 0.04) < 
 check(band.pair_band([1.0, 1.001, 1.0, 1.0, 1.0], "cpu_work_ms") == 0.03, "band = the least (cpu_ms 0.03) when 2 x the spread is less")
 check({f: band.PAIR_LEAST[f] for f in band.JUDGED} == {"cpu_work_ms": 0.03, "cpu_game_ms": 0.03, "cpu_render_ms": 0.03,
                                                       "render_ms": 0.05, "gpu_ms": 0.05, "memory_mb": 0.02, "gap_p99_ms": 0.25,
-                                                      "late_per_min": 0.50}, "the least band of each figure")
+                                                      "late_per_min": 0.50, "video_mb": 0.02}, "the least band of each figure")
 check("cpu_ms" not in band.JUDGED and "cpu_ms" in band.FIGURES, "the whole process's processor time is shown, not judged")
 
 # ================= One round: ok, and the order of starting =================
@@ -392,6 +393,29 @@ for rises, want, made in (((40, 40, 40), "ok", 3), ((48, 48, 48), "ok", 3), ((49
 code, said, fake, result, out, folder = step_pair(memory_by_round(60, 60, 60), bands={"cpu_game_ms": 0.03}, memory_rise_mb=48)
 check(code == 1 and result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == "worse",
       "the ceiling holds where the memory has no band: %s" % result["runs"]["d3d12"]["figures"]["memory_mb"])
+# ---- The video memory (P-376): the display driver's charge, which private bytes do not see, under the same ceiling ----------
+def video_by_round(*rises, base=960):
+    return lambda side, r, n, a: {"video_mb": base + (rises[n - 1] if side == "cand" else 0)}
+
+
+# A band as wide as the memory's above, at the same base of 960 MB: +60 MB is inside it.
+VIDEO_BANDS = dict(MEMORY_BANDS, video_mb=0.0628)
+code, said, fake, result, out, folder = step_pair(video_by_round(60, 60, 60), bands=VIDEO_BANDS)
+check(code == 0, "without the ceiling the band lets a planted +60 MB of video memory through: %s" % result["runs"]["d3d12"]["figures"].get("video_mb"))
+code, said, fake, result, out, folder = step_pair(video_by_round(60, 60, 60), bands=VIDEO_BANDS, memory_rise_mb=48)
+figure_ = result["runs"]["d3d12"]["figures"].get("video_mb", {})
+check(code == 1 and figure_.get("verdict") == "worse" and result["runs"]["d3d12"]["rounds"] == 3 and
+      abs(figure_.get("rise_mb", 0) - 60) < 1e-9 and result["runs"]["d3d12"]["figures"]["memory_mb"]["verdict"] == "ok",
+      "a planted +60 MB of video memory, private bytes the same, is refused by the step pair: %s %s" % (code, figure_))
+for rises, want, made in (((40, 40, 40), "ok", 3), ((49, 49, 49), "worse", 3), ((0, 90, 90), "ok", 1)):
+    code, said, fake, result, out, folder = step_pair(video_by_round(*rises), bands=VIDEO_BANDS, memory_rise_mb=48)
+    figure_ = result["runs"]["d3d12"]["figures"].get("video_mb", {})
+    check((figure_.get("verdict"), result["runs"]["d3d12"]["rounds"], code) == (want, made, 1 if want == "worse" else 0),
+          "the video memory's ceiling, rounds %s: %s after %d: %s %s %s" % (rises, want, made, code,
+                                                                          result["runs"]["d3d12"]["rounds"], figure_))
+code, said, fake, result, out, folder = step_pair(lambda side, r, n, a: {"video_mb": None}, memory_rise_mb=48)
+check("video_mb" not in result["runs"]["d3d12"]["figures"] and code == 0,
+      "a run with no video memory figure (off Windows, an older build) is judged without it: %s" % sorted(result["runs"]["d3d12"]["figures"]))
 # ---- The loads' own work over the route (the planner's orders of 11-30), judged by the long run against the anchor ----------
 sys.path.insert(0, str(HERE.parent / "gate"))
 import gate  # noqa: E402

@@ -1274,10 +1274,12 @@ static void sample_memory() {
         g.memory_next += g.memory_every;
     }
     const std::optional<std::uint64_t> bytes = process_private_bytes();
+    const std::optional<std::uint64_t> video = process_video_bytes();  // what private bytes do not see (P-376)
     char at[32];
     std::snprintf(at, sizeof(at), "%.3f", seconds);
     write_fact("process.memory", std::string("{\"seconds\":") + at + ",\"bytes\":" +
-                                     (bytes ? std::to_string(*bytes) : std::string("null")) + "}");
+                                     (bytes ? std::to_string(*bytes) : std::string("null")) + ",\"video\":" +
+                                     (video ? std::to_string(*video) : std::string("null")) + "}");
 }
 
 void frame(std::uint64_t game_frames) {

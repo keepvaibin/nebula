@@ -8,6 +8,10 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#include <dxgi1_4.h>
+
+#include <mutex>
+#include <vector>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
 #else
@@ -49,6 +53,63 @@ std::optional<std::uint64_t> process_private_bytes() {
     }
     std::fclose(status);
     return bytes;
+#endif
+}
+
+#if defined(_WIN32)
+namespace {
+
+// The hardware adapters, found once: dxgi.dll is loaded here, so nothing that links this file links it. Kept for the
+// process's life (the fact is read every few seconds).
+struct Adapters {
+    std::vector<IDXGIAdapter3*> list;
+    bool found = false;
+};
+
+Adapters& adapters() {
+    static Adapters a;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+        if (dxgi == nullptr) return;
+        using Create = HRESULT(WINAPI*)(REFIID, void**);
+        const auto create = reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(dxgi, "CreateDXGIFactory1")));
+        IDXGIFactory1* factory = nullptr;
+        if (create == nullptr || FAILED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return;
+        IDXGIAdapter1* adapter = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+            DXGI_ADAPTER_DESC1 desc{};
+            IDXGIAdapter3* three = nullptr;
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+                SUCCEEDED(adapter->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&three)))) {
+                a.list.push_back(three);
+            }
+            adapter->Release();
+        }
+        factory->Release();
+        a.found = true;
+    });
+    return a;
+}
+
+}  // namespace
+#endif
+
+std::optional<std::uint64_t> process_video_bytes() {
+#if defined(_WIN32)
+    const Adapters& a = adapters();
+    if (!a.found) return std::nullopt;
+    std::uint64_t bytes = 0;
+    for (IDXGIAdapter3* adapter : a.list) {
+        for (const DXGI_MEMORY_SEGMENT_GROUP group : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL}) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+            if (FAILED(adapter->QueryVideoMemoryInfo(0, group, &info))) return std::nullopt;
+            bytes += info.CurrentUsage;
+        }
+    }
+    return bytes;
+#else
+    return std::nullopt;
 #endif
 }
 

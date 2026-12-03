@@ -79,6 +79,9 @@ pictures_per_step and every cpu_<name>_ms of a frame thread other than game and 
                   renderer that records no GPU times in the timeline gives `not measured` (written -, never 0), compared
                   with nothing
   memory_mb       the most memory the process held (the harness's process.memory facts)
+  video_mb        the most video memory the display driver charged to the process (process.memory's `video`: Windows
+                  only, every adapter, so Vulkan's device memory and Direct3D's resources count; private bytes do not
+                  see them, P-376); `not measured` elsewhere
 The Android game writes the game-frame and step-wait events as the Windows game does (from G10.2, P-334), so the tablet's step
 figures are the timeline's too. A timeline of an older Android build has none: there the stage's first frame is found by the
 render thread's content-time events, and the step figures are the [pace] lines' (step_ms the median of the windows' average step
@@ -132,12 +135,13 @@ THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the p
       median ratio is past the band AND the median over the rounds of candidate - base is over F milliseconds; result.json
       gives that median for every such figure (rise_ms). Every other figure (memory, late pictures) is judged by its band alone.
       With --verdict median-times (the gate gives it for measure/step/pc) a time of a step or a picture is judged as with
-      median and the floor, the memory (memory_mb: the most private bytes the process held over the span) by the band's word for
+      median and the floor, the memory (memory_mb: the most private bytes the process held over the span; video_mb: the most
+      video memory charged to it) by the band's word for
       the median of its ratios, and every other figure as without --verdict; a renderer with no figure worse in round 1 stays at
       one round, one with a figure worse gets all three.
-      With --memory-rise-mb M (the gate gives it for measure/step/pc) the memory is worse too when the median over the rounds of
-      candidate - base is over M MB, whatever its band (some renderers' bands are wider than a rise that has to be refused), and a
-      round 1 rise over M / 2 gets all three rounds; result.json gives that median (rise_mb).
+      With --memory-rise-mb M (the gate gives it for measure/step/pc) each memory figure is worse too when the median over the
+      rounds of candidate - base is over M MB, whatever its band (some renderers' bands are wider than a rise that has to be
+      refused), and a round 1 rise over M / 2 gets all three rounds; result.json gives that median (rise_mb).
       Writes the --pending file (one row for each renderer and figure: check, renderer, figure, state, the line in words;
       the states are ok, better, no-baseline, worse, accepted and tool), WORK/result.json (the shape of the single measure's:
       for each renderer its state, reason and figures, a figure's value the candidate's and its median the base's) and,
@@ -386,6 +390,7 @@ def figures(run_folder, span_steps=None):
         if worked is not None:
             f["load_work_ms"] = worked
     memory = []
+    video = []
     facts = run_folder / "facts.jsonl"
     if facts.is_file():
         for line in facts.read_text(encoding="utf-8").splitlines():
@@ -398,8 +403,12 @@ def figures(run_folder, span_steps=None):
                 if span_steps is not None and isinstance(seconds, (int, float)) and seconds > span_steps / 60.0:
                     continue
                 memory.append(fact["value"].get("bytes", 0))
+                if isinstance(fact["value"].get("video"), int):
+                    video.append(fact["value"]["video"])
     if memory:
         f["memory_mb"] = max(memory) / (1024.0 * 1024.0)
+    if video:
+        f["video_mb"] = max(video) / (1024.0 * 1024.0)
     return f
 
 
@@ -451,7 +460,8 @@ def history_row(f, commit, device, renderer, rate, run_folder, now=None, context
             "size": context.get("size", ""), "marks": band.format_marks(marks or {}),
             "step_ms": num("step_ms", "%.3f"), "step_p99_ms": num("step_p99_ms", "%.3f"), "anchor": "",
             "cpu_ms": num("cpu_ms", "%.3f"), "cpu_work_ms": num("cpu_work_ms", "%.3f"),
-            "cpu_game_ms": num("cpu_game_ms", "%.3f"), "cpu_render_ms": num("cpu_render_ms", "%.3f")}
+            "cpu_game_ms": num("cpu_game_ms", "%.3f"), "cpu_render_ms": num("cpu_render_ms", "%.3f"),
+            "video_mb": num("video_mb", "%.0f")}
     if device == "tablet":  # the picture values, which stand beside the history (band.pictures_path)
         row.update({name: num(name, "%.3f") for name in band.PICTURE_VALUES})
     return row
@@ -1400,9 +1410,12 @@ def number_word(n):
 # The judged figures that are the time of one step or one picture: the ones --floor-ms holds for. A time of another kind (a load)
 # and a figure that is no time keep their band alone.
 PER_FRAME = ("cpu_work_ms", "cpu_game_ms", "cpu_render_ms", "render_ms", "gpu_ms", "gap_p99_ms")
-# The most memory a side held (its process's private bytes, sampled over the span). With --memory-rise-mb (the gate gives it for
-# measure/step/pc) it is also worse when the median over the rounds of candidate - base is over that many MB, whatever its band.
+# The most memory a side held (its process's private bytes, sampled over the span), and the most video memory charged to it.
+# With --memory-rise-mb (the gate gives it for measure/step/pc) each is also worse when the median over the rounds of
+# candidate - base is over that many MB, whatever its band: a renderer that keeps video memory it no longer needs is refused
+# as one that keeps private bytes is (P-376).
 MEMORY_FIGURE = "memory_mb"
+MEMORY_FIGURES = (MEMORY_FIGURE, "video_mb")
 
 
 def figure_line(check, renderer, figure, entry):
@@ -1447,7 +1460,7 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
         words = [w[figure] for _r, w, _b in per_round if figure in w]
         ratios = [r[figure] for r, _w, _b in per_round if figure in r]
         first = words[0]
-        by_median = by == "median" or (by == "median-times" and (figure in PER_FRAME or figure == MEMORY_FIGURE))
+        by_median = by == "median" or (by == "median-times" and (figure in PER_FRAME or figure in MEMORY_FIGURES))
         middle = statistics.median(ratios) if by_median else None
         if by_median:
             verdict = band.pair_word(middle, per_round[0][2].get(figure))
@@ -1461,8 +1474,8 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
         floor = floor_ms if by_median and rise is not None else 0.0
         if floor and verdict == "worse" and not rise > floor:
             verdict = "ok"
-        ceiling = memory_rise_mb if figure == MEMORY_FIGURE else 0.0
-        rise_mb = memory_rise(rounds) if figure == MEMORY_FIGURE else None
+        ceiling = memory_rise_mb if figure in MEMORY_FIGURES else 0.0
+        rise_mb = memory_rise(rounds, figure) if figure in MEMORY_FIGURES else None
         if ceiling and rise_mb is not None and rise_mb > ceiling:
             verdict = "worse"
         entry = {"verdict": verdict, "ratios": ratios, "median": middle, "rise": rise, "floor": floor, "rise_mb": rise_mb,
@@ -1478,10 +1491,10 @@ def settle_figures(rounds, calibration, accepted_file, cand_commit, renderer, by
     return out
 
 
-def memory_rise(rounds):
-    """The median over the rounds of candidate - base of the memory (MB), or None where no round has it on both sides."""
-    rises = [r["figures"]["cand"][MEMORY_FIGURE] - r["figures"]["base"][MEMORY_FIGURE] for r in rounds
-             if MEMORY_FIGURE in r["figures"]["base"] and MEMORY_FIGURE in r["figures"]["cand"]]
+def memory_rise(rounds, figure=MEMORY_FIGURE):
+    """The median over the rounds of candidate - base of a memory figure (MB), or None where no round has it on both sides."""
+    rises = [r["figures"]["cand"][figure] - r["figures"]["base"][figure] for r in rounds
+             if figure in r["figures"]["base"] and figure in r["figures"]["cand"]]
     return statistics.median(rises) if rises else None
 
 
@@ -1534,7 +1547,8 @@ def pair_renderer(pair, renderer, check):
         still = worse if still is None else still & worse
         if by == "every" and not still:
             break
-        if by == "median-times" and number == 1 and not worse and not (ceiling and (memory_rise(rounds) or 0.0) > ceiling / 2):
+        if by == "median-times" and number == 1 and not worse and not (
+                ceiling and any((memory_rise(rounds, m) or 0.0) > ceiling / 2 for m in MEMORY_FIGURES)):
             break
         first = "cand" if first == "base" else "base"
     settled = settle_figures(rounds, pair.calibration, accepted, pair.commits["cand"], renderer, by,
