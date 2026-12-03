@@ -16,13 +16,15 @@
 
 namespace {
     // runtime/src/render/materials/screen_blur.hlsl: the blurred picture (texture 0) at the effect's alpha where the
-    // depth capture (texture 1) lies beyond 240 (of 255); depth tested, not written; blended by its alpha.
+    // depth (texture 1, full precision in the host's encoding) lies beyond the game's 240 of 255: the console's 8-bit
+    // capture rounded above 240 from a depth of 240.5 / 255, the host's depth of 1 less that (reversed) and below;
+    // depth tested, not written; blended by its alpha.
     SiteMaterial blurMaterial(GameTexture* pPicture, GameTexture* pDepth, f32 alpha) {
         SiteMaterial material;
         material.init(NEBULA_SHADER_SCREEN_BLUR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false,
                            NEBULA_CULL_NONE);
         material.constants[0] = alpha < 1.0f ? alpha : 1.0f;
-        material.constants[1] = 240 / 255.0f;
+        material.constants[1] = 1.0f - 240.5f / 255.0f;
         material.setTexture(0, pPicture);
         material.setTexture(1, pDepth);
         
@@ -37,14 +39,13 @@ namespace {
     const f32 sScale = 10000.0f;
 };  // namespace
 
-ScreenBlurEffect::ScreenBlurEffect(const char* pName) : ImageEffectBase(pName), mFullTexture(), mHalfTexture(), mScale(::sScale), mSkipDraw(true), mIntensity(1.0f) {
+ScreenBlurEffect::ScreenBlurEffect(const char* pName) : ImageEffectBase(pName), mFullTexture(), mScale(::sScale), mSkipDraw(true), mIntensity(1.0f) {
     lumacore::setClass(this, lumacore::kClassId< ScreenBlurEffect >);
     MR::connectToSceneImageEffect(this);
     MR::createImageEffectSystemHolder();
     MR::getImageEffectResource()->createBlurTexture();
 
     mFullTexture = MR::getImageEffectResource()->mFullTexture;
-    mHalfTexture = MR::getImageEffectResource()->mHalfTexture;
     mFrameDepthKey = ImageEffectLocalUtil::createFrameKey();
 }
 
@@ -74,7 +75,7 @@ void ScreenBlurEffect::drawBlur() const {
     view.perspective(projectionMtx, MR::getRenderNearZ(), MR::getFarZ(), MR::getRenderFovy());
     Frame::useView(view);
 
-    const SiteMaterial material = blurMaterial(mFullTexture, mHalfTexture, getFadeLevel() * (220.0f / 255.0f) * mIntensity);
+    const SiteMaterial material = blurMaterial(mFullTexture, mFrameDepthKey, getFadeLevel() * (220.0f / 255.0f) * mIntensity);
     TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
 
     f32 y = MR::tanDegree(MR::getRenderFovy() * 0.5f) * mScale;
@@ -88,7 +89,7 @@ void ScreenBlurEffect::drawBlur() const {
 
 void ScreenBlurEffect::captureBlur() const {
     mFullTexture->copyFrame();
-    ImageEffectLocalUtil::drawFrameDepth(mHalfTexture, mFrameDepthKey);
+    Frame::copyDepth(mFrameDepthKey->image());
     MR::loadProjectionMtx();
     MR::loadViewMtx();
 }

@@ -84,6 +84,10 @@ void derive_pass_keys(const NebulaFrameList& list, const Lookup& lookup, std::ui
         add(reads, NEBULA_KEY_FRAME_COLOR);
         add(writes, pass.target);
         break;
+    case NEBULA_PASS_COPY_DEPTH:
+        add(reads, NEBULA_KEY_FRAME_DEPTH);
+        add(writes, pass.target);
+        break;
     case NEBULA_PASS_TAKE_FRAME:
         add(reads, NEBULA_KEY_FRAME_COLOR);
         add(writes, pass.target);

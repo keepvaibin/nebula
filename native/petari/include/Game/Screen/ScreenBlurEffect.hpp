@@ -20,8 +20,7 @@ public:
     void captureBlur() const;
 
     GameTexture* mFullTexture;  // full-size frame
-    GameTexture* mHalfTexture;  // half-size frame, filled with the depth
-    GameTexture* mFrameDepthKey;  // the frame's depth, in the depth pass
+    GameTexture* mFrameDepthKey;  // the frame's depth at full precision (Frame::copyDepth), read the frame after
     f32 mScale;
     bool mSkipDraw;  // off until the first animation update
     f32 mIntensity;

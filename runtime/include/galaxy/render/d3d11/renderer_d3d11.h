@@ -209,6 +209,11 @@ public:
     void open_frame_for_pass(std::uint64_t color_key, std::uint8_t channels, std::uint64_t depth_key, TextureStore& textures);
     void close_frame_for_pass(TextureStore& textures);
     // `source`: a picture of the bound target's size and format read in its place (draw_shown_frame_pass).
+    // The frame's depth so far as `key`'s picture at the extent's size, full precision in the host's encoding
+    // (NEBULA_PASS_COPY_DEPTH).
+    [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
+        return publish_scene_depth_copy(key, textures);
+    }
     [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
                                        d3d11::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a

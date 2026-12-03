@@ -110,19 +110,6 @@ GameTexture* ImageEffectLocalUtil::createFrameKey() {
     return pKey;
 }
 
-void ImageEffectLocalUtil::drawFrameDepth(GameTexture* pTarget, GameTexture* pDepthKey) {
-    setupDrawTexture();
-    Frame::targetBeginOverFrame(pTarget->image(), pTarget->shareAcross(), pTarget->shareDown(), 0, nullptr, NEBULA_TARGET_RGBA,
-                                    pDepthKey->image());
-    SiteMaterial material;
-    material.init(NEBULA_SHADER_FRAME_DEPTH, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false,
-                       NEBULA_CULL_NONE);
-    material.setTexture(0, pDepthKey);
-    material.mState.alpha_write = 0;
-    drawQuad(material);
-    Frame::targetEnd(pTarget->image(), NEBULA_TARGET_RED);
-}
-
 void ImageEffectLocalUtil::drawQuad(const SiteMaterial& rMaterial) {
     TypedDraw site = TypedDraw::eyeSpace(rMaterial, cIdentityMtx);
     sendTextureVertex(site);

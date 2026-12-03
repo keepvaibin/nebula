@@ -8,7 +8,7 @@ static const unsigned char nebula_shader_rows[] = {
     8, /* OCEAN_BOWL */
     1, /* SCREEN_BLUR */
     1, /* FLAT_COLOR */
-    2, /* CLIP_FILL */
+    0, /* RETIRED_5 */
     5, /* BIG_BUBBLE */
     3, /* WHIRLPOOL_ACCELERATOR */
     6, /* SPIN_DRIVER_PATH */
@@ -40,11 +40,11 @@ static const unsigned char nebula_shader_rows[] = {
     3, /* IMAGE_EFFECT */
     1, /* GAUSSIAN_BLUR */
     1, /* DOF_FINAL */
-    18, /* NORMAL_MAP */
+    19, /* NORMAL_MAP */
     1, /* MOVIE */
     4, /* WATER_CAMERA */
     2, /* FRAME_RIPPLE */
-    1, /* FRAME_DEPTH */
+    0, /* RETIRED_41 */
     0, /* RETIRED_42 */
     0, /* GLYPH_INSTANCES */
     18, /* FLARE_SIGHT */
@@ -53,4 +53,5 @@ static const unsigned char nebula_shader_rows[] = {
     3, /* WARP_TUBE */
     2, /* SHADOW_OVAL */
     0, /* PARTICLE_SHAPES */
+    1, /* FIELD_MASK */
 };

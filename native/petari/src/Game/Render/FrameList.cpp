@@ -457,6 +457,10 @@ namespace {
                 addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
                 write(rPass.target);
                 break;
+            case NEBULA_PASS_COPY_DEPTH:
+                addKey(rKeys, first, NEBULA_KEY_FRAME_DEPTH);
+                write(rPass.target);
+                break;
             case NEBULA_PASS_TAKE_FRAME:
                 addKey(rKeys, first, NEBULA_KEY_FRAME_COLOR);
                 write(rPass.target);
@@ -1485,6 +1489,12 @@ namespace Frame {
     void copyFrame(const void* pKey) {
         const u32 texture = RenderTexture::idOf(pKey);
         NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
+        rPass.target = texture;
+    }
+
+    void copyDepth(const void* pKey) {
+        const u32 texture = RenderTexture::idOf(pKey);
+        NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_DEPTH);
         rPass.target = texture;
     }
 

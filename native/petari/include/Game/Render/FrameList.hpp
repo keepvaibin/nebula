@@ -219,6 +219,8 @@ namespace Frame {
     u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
     u32 textureTable(const NebulaFrameTexture* pList, u32 count);
     void copyFrame(const void* pKey);
+    // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
+    void copyDepth(const void* pKey);
     void takeFrame(const void* pKey);
     void show();
 

@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 173u
+#define NEBULA_GAME_API_VERSION 174u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -203,7 +203,7 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_OCEAN_BOWL = 2, /* OceanBowl: Beach Bowl's sea over the warped screen behind */
     NEBULA_SHADER_SCREEN_BLUR = 3, /* ScreenBlurEffect: the blurred scene where its depth lies beyond a threshold */
     NEBULA_SHADER_FLAT_COLOR = 4,  /* a flat colour (constants: rgba) */
-    NEBULA_SHADER_CLIP_FILL = 5,   /* ClipFieldFillDraw: a colour where the screen alpha mask is set (or clear) */
+    NEBULA_SHADER_RETIRED_5 = 5,   /* none (ClipFieldFillDraw's alpha-mask fill until R8.1); an id is never given again */
     NEBULA_SHADER_BIG_BUBBLE = 6,  /* BigBubbleDrawer: the rainbow bubble over its environment map */
     NEBULA_SHADER_WHIRLPOOL_ACCELERATOR = 7, /* WhirlPoolAccelerator: two colours mixed by the stream's texture */
     NEBULA_SHADER_SPIN_DRIVER_PATH = 8,      /* SpinDriverPathDrawer: a launch star path's colour under its mask */
@@ -239,7 +239,7 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_MOVIE = 38,      /* MovieDraw (THPDraw): a movie frame's Y, U and V planes to RGB */
     NEBULA_SHADER_WATER_CAMERA = 39, /* WaterCameraFilter: the screen warped and darkened under water */
     NEBULA_SHADER_FRAME_RIPPLE = 40, /* MarioActor's heat and cold ripples: the frame, each row moved by a wave */
-    NEBULA_SHADER_FRAME_DEPTH = 41, /* the frame's depth as the game reads it, averaged over the pass's pixel */
+    NEBULA_SHADER_RETIRED_41 = 41, /* none (the frame's 8-bit depth until R8.2); an id is never given again */
     NEBULA_SHADER_RETIRED_42 = 42, /* none (the instanced particle quads until R4.9); an id is never given again */
     NEBULA_SHADER_GLYPH_INSTANCES = 43, /* the font material's vertex stage for CharWriter's instanced glyphs */
     NEBULA_SHADER_FLARE_SIGHT = 44, /* LensFlareDirector: how much of its bright object shows, from the frame's depth */
@@ -248,6 +248,8 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_WARP_TUBE = 47,  /* WarpPod: its tube, turned to the picture's view in the vertex stage */
     NEBULA_SHADER_SHADOW_OVAL = 48, /* ShadowSurfaceOval: its flattened sphere once, the edge's fade by the place on it */
     NEBULA_SHADER_PARTICLE_SHAPES = 49, /* the particle material's vertex stage building each shape from the picture's camera */
+    NEBULA_SHADER_FIELD_MASK = 50, /* FallOutFieldDraw: where the field marked the nearest depth, as a mask (the frame's
+                                      depth read by name) */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

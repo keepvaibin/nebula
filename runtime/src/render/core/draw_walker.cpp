@@ -2086,6 +2086,17 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             }
             break;
         }
+        case NEBULA_PASS_COPY_DEPTH: {
+            std::uint64_t key = pass.target;
+            if (walk_.between) {
+                key |= kGeneratedPicture;
+                note_generated_written(pass.target);
+            }
+            if (renderer_.draw_depth_pass(key, texture_store_)) {
+                ++pictures_moved_;
+            }
+            break;
+        }
         case NEBULA_PASS_TAKE_FRAME: {
             std::uint64_t key = pass.target;
             if (walk_.between) {

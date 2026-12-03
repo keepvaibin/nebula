@@ -14,6 +14,5 @@ public:
     GameTexture* createTexture(f32);
 
     GameTexture* mFullTexture;     // screen size
-    GameTexture* mHalfTexture;     // half the screen's size
     GameTexture* mQuarterTexture;  // a quarter of it
 };

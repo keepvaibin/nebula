@@ -34,8 +34,6 @@ namespace ImageEffectLocalUtil {
     void drawQuad(const SiteMaterial& rMaterial);
     // A small texture whose key stands for the frame or its depth in a pass that samples them.
     GameTexture* createFrameKey();
-    // The frame's depth into `pTarget`, half the screen; `pDepthKey` from createFrameKey. Leaves setupDrawTexture's state.
-    void drawFrameDepth(GameTexture* pTarget, GameTexture* pDepthKey);
     // A Gaussian standing for a ring of `radius` (fractions of the screen), one pass across into `pScratch`, one down
     // into `pTarget`, all of the picture's size (a quarter of the screen). An alpha picture's result is times `alphaGain`,
     // clamped.

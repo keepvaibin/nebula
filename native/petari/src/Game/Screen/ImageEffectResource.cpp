@@ -5,16 +5,12 @@
 #include "Game/System/NebulaFrameClock.hpp"
 
 ImageEffectResource::ImageEffectResource()
-    : mFullTexture(nullptr), mHalfTexture(nullptr), mQuarterTexture(nullptr) {
+    : mFullTexture(nullptr), mQuarterTexture(nullptr) {
 }
 
 void ImageEffectResource::createBlurTexture() {
     if (mFullTexture == nullptr) {
         mFullTexture = createTexture(1.0f);
-    }
-
-    if (mHalfTexture == nullptr) {
-        mHalfTexture = createTexture(0.5f);
     }
 }
 
@@ -25,10 +21,6 @@ void ImageEffectResource::createDOFTexture() {
 
     if (mQuarterTexture == nullptr) {
         mQuarterTexture = createTexture(0.25f);
-    }
-
-    if (mHalfTexture == nullptr) {
-        mHalfTexture = createTexture(0.5f);
     }
 }
 

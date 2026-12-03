@@ -60,6 +60,7 @@ inline bool writes_whole(const NebulaFramePass& pass, std::uint32_t key) noexcep
         return (pass.load != 0u && key == pass.target) ||
                (key != 0u && (key == pass.over_frame_texture || key == pass.over_frame_depth));
     case NEBULA_PASS_COPY_FRAME:
+    case NEBULA_PASS_COPY_DEPTH:
         return key == pass.target;
     case NEBULA_PASS_TAKE_FRAME:
         return key == pass.target || key == NEBULA_KEY_FRAME_COLOR;
@@ -98,6 +99,7 @@ inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
 // A run of passes the planner may drop when nothing reads what it writes.
 inline bool droppable(const NebulaFramePass& pass) noexcept {
     return pass.kind == NEBULA_PASS_DRAW || pass.kind == NEBULA_PASS_CLEAR || pass.kind == NEBULA_PASS_COPY_FRAME ||
+           pass.kind == NEBULA_PASS_COPY_DEPTH ||
            pass.kind == NEBULA_PASS_TAKE_FRAME;
 }
 

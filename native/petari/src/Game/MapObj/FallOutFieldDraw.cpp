@@ -101,7 +101,7 @@ void FallOutFieldDraw::draw() const {
     ImageEffectLocalUtil::setWrites(false, true);
     Frame::targetBeginOverFrame(mMask->image(), mMask->shareAcross(), mMask->shareDown(), 0, nullptr, NEBULA_TARGET_RGBA, mDepthKey->image());
     SiteMaterial mask;
-    mask.init(NEBULA_SHADER_FRAME_DEPTH, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+    mask.init(NEBULA_SHADER_FIELD_MASK, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
     mask.mState.color_write = 0;
     mask.mState.alpha_write = 1;
     mask.constants[0] = mFillInsideVolume ? 1.0f : 2.0f;

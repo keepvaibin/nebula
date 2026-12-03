@@ -396,6 +396,8 @@ typedef enum NebulaPassKind {
     NEBULA_PASS_POST,        /* draw.post: program `arg0` (post_register) over the frame into a new picture, the frame
                                 from here; its params the 4 rows of instance_rows from `first_item` */
     NEBULA_PASS_NATIVE,      /* draw.native: native_calls[first_item] called with the frame at draw point `arg0` */
+    NEBULA_PASS_COPY_DEPTH,  /* the frame's depth so far becomes `target`'s picture at full precision, in the host's
+                                encoding (reversed: 1 nearest, 0 far); the frame goes on */
 } NebulaPassKind;
 
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */
