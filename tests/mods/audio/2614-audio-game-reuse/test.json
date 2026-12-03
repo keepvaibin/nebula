@@ -1,0 +1,175 @@
+{
+  "harness": 1,
+  "name": "2614-audio-game-reuse",
+  "about": "M-080: the game's sounds of one mod fill all 64 slots, each ended and none stopped; the 65th takes the first one's slot again, and the first handle's stop answers OK (an ended sound), not HANDLE; a handle never given still HANDLE",
+  "proves": [
+    "services.audio"
+  ],
+  "mods": [
+    "../mods/audio-game"
+  ],
+  "steps": [
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4803
+      ]
+    },
+    {
+      "at": 130,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4804
+      ]
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4805
+      ]
+    },
+    {
+      "at": 190,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4806
+      ]
+    },
+    {
+      "at": 220,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4807
+      ]
+    },
+    {
+      "at": 250,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4808
+      ]
+    },
+    {
+      "at": 280,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4809
+      ]
+    },
+    {
+      "at": 310,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4810
+      ]
+    },
+    {
+      "at": 340,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4811
+      ]
+    },
+    {
+      "at": 370,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4812
+      ]
+    },
+    {
+      "at": 400,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4813
+      ]
+    },
+    {
+      "at": 430,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4814
+      ]
+    },
+    {
+      "at": 460,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4815
+      ]
+    },
+    {
+      "at": 490,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4816
+      ]
+    },
+    {
+      "at": 520,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4817
+      ]
+    },
+    {
+      "at": 550,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4818
+      ]
+    },
+    {
+      "at": 580,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.audio-game.played_past_64",
+      "is": 1
+    },
+    {
+      "fact": "mod.audio-game.first_stop",
+      "is": 0
+    },
+    {
+      "fact": "mod.audio-game.never_given_stop",
+      "is": -3
+    }
+  ]
+}

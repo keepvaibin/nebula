@@ -26,8 +26,8 @@ namespace {
     const u32 cFollowMost = 2;     // LumaAudioFollow: 0 a point, 1 the player, 2 the camera
 
     struct Slot {
-        const void* mOwner;   // null: free; kept after its sound ended, so the handle answers OK until reused
-        u64 mId;              // the handle the mod holds: (count << 6) | slot, never 0
+        const void* mOwner;   // null: free (never used, stopped, or its mod gone); kept after its sound ended
+        u64 mId;              // the last handle given for it: (count << 6) | slot, never 0; kept when it is freed
         SoundHandle mHandle;  // the game's: its sound detaches it when it dies
         Vec3f mPos;           // where the game hears it (a still sound's place is copied at its start)
         Vec3f mOffset;        // a following sound's place from what it follows
@@ -92,6 +92,15 @@ namespace {
             return nullptr;
         }
         return &rSlot;
+    }
+
+    // A handle given out whose slot was taken again since (M-080): its sound had ended, or its owner had stopped it,
+    // before the slot went to a newer sound, so a place or stop of it has nothing to do (LUMA_OK, as for an ended
+    // sound). The handle's own count is older than the slot's: one given before, never a number made up.
+    bool retaken(u64 id) {
+        const u64 count = id >> 6;
+        const Slot& rSlot = sSlots[id & (cSlots - 1)];
+        return count != 0 && count <= sCount && (rSlot.mId >> 6) > count;
     }
 
     bool finite3(const float* pPos) {
@@ -160,9 +169,11 @@ NEBULA_GAME_API int32_t luma_game_sound_play(const void* pOwner, const char* pNa
         (pSystem->mIsTrigSeBlocked && id.getGroupID() != SE_HOME_BUTTON_MENU && id.getGroupID() != SE_SYSTEM)) {
         return LUMA_E_BUSY;
     }
-    // A free slot first; else one whose sound ended (its handle then answers LUMA_E_HANDLE).
+    // A free slot first; else one whose sound ended, the owner's own before another mod's. The ended sound's handle
+    // still answers LUMA_OK to its owner (retaken).
     u32 owned = 0;
     Slot* pFree = nullptr;
+    Slot* pOwnEnded = nullptr;
     Slot* pEnded = nullptr;
     for (u32 i = 0; i < cSlots; i++) {
         if (live(sSlots[i])) {
@@ -173,12 +184,16 @@ NEBULA_GAME_API int32_t luma_game_sound_play(const void* pOwner, const char* pNa
             if (pFree == nullptr) {
                 pFree = &sSlots[i];
             }
+        } else if (sSlots[i].mOwner == pOwner) {
+            if (pOwnEnded == nullptr) {
+                pOwnEnded = &sSlots[i];
+            }
         } else if (pEnded == nullptr) {
             pEnded = &sSlots[i];
         }
     }
     if (pFree == nullptr) {
-        pFree = pEnded;
+        pFree = pOwnEnded != nullptr ? pOwnEnded : pEnded;
     }
     if (owned >= cOwnMost) {
         return LUMA_E_LIMIT;
@@ -210,14 +225,15 @@ NEBULA_GAME_API int32_t luma_game_sound_play(const void* pOwner, const char* pNa
 }
 
 // Moves a placed sound: follow and pPos as at its start (a sound started with no place cannot be placed:
-// LUMA_E_ARGUMENT). LUMA_OK also when it has ended (nothing to move); LUMA_E_HANDLE: not the owner's.
+// LUMA_E_ARGUMENT). LUMA_OK also when it has ended (nothing to move), its slot taken again since or not;
+// LUMA_E_HANDLE: not the owner's, or stopped.
 NEBULA_GAME_API int32_t luma_game_sound_place(const void* pOwner, uint64_t id, uint32_t follow, const float* pPos) {
     if (pPos == nullptr || follow > cFollowMost || !finite3(pPos)) {
         return LUMA_E_ARGUMENT;
     }
     Slot* pSlot = find(pOwner, id);
     if (pSlot == nullptr) {
-        return LUMA_E_HANDLE;
+        return retaken(id) ? LUMA_OK : LUMA_E_HANDLE;
     }
     if (pSlot->mFollow == cNoPlace) {
         return LUMA_E_ARGUMENT;
@@ -235,12 +251,12 @@ NEBULA_GAME_API int32_t luma_game_sound_place(const void* pOwner, uint64_t id, u
     return LUMA_OK;
 }
 
-// Stops a sound over fade_ms (0: at once). LUMA_OK also when it has ended; LUMA_E_HANDLE: not the owner's. The handle
-// is the owner's no more.
+// Stops a sound over fade_ms (0: at once). LUMA_OK also when it has ended, its slot taken again since or not;
+// LUMA_E_HANDLE: not the owner's, or stopped already. The handle is the owner's no more.
 NEBULA_GAME_API int32_t luma_game_sound_stop(const void* pOwner, uint64_t id, uint32_t fadeMs) {
     Slot* pSlot = find(pOwner, id);
     if (pSlot == nullptr) {
-        return LUMA_E_HANDLE;
+        return retaken(id) ? LUMA_OK : LUMA_E_HANDLE;
     }
     if (live(*pSlot)) {
         pSlot->mHandle->stop(framesOf(fadeMs));
