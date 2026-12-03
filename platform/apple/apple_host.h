@@ -34,4 +34,7 @@ void start_app() noexcept;
 // window can be closed and the game goes on behind it. Main thread.
 void show_stalled_start(const char* title, const char* text) noexcept;
 
+// A message with `title` and `text` on a sheet over the game window, the game going on behind it (P-364). Main thread.
+void show_note(const char* title, const char* text) noexcept;
+
 }  // namespace galaxy::apple

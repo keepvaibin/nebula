@@ -140,6 +140,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/frame_due.h"
+#include "galaxy/first_start_note.h"
 #include "galaxy/start_watch.h"
 #include "galaxy/precise_wait.h"
 #if !defined(NEBULA_HOST_RENDERER)
@@ -7131,6 +7132,15 @@ int main(int argc, char** argv) {
                                                   body.c_str());
 #endif
             }
+#if defined(__APPLE__) && defined(NEBULA_HOST_RENDERER)
+            // P-364: a first start's own choice of the 3D resolution, told once, on the first frame whose picture shows.
+            if (galaxy::g_first_start_note.tell(picture_shown)) {
+                const std::string language = galaxy::host_text_language();
+                galaxy::apple::show_note(
+                    std::string(galaxy::crash::translated("Nebula chose a lower 3D resolution for this Mac", language)).c_str(),
+                    std::string(galaxy::crash::translated("This Mac's graphics draw the game at the display's size in points, enlarged to its pixels by FSR 1. To change it, open Settings > Graphics and set UPSCALING to OFF to choose INTERNAL RESOLUTION.", language)).c_str());
+            }
+#endif
         }
 #if defined(_WIN32)
 #if defined(NEBULA_HOST_RENDERER)

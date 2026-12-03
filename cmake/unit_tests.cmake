@@ -41,6 +41,8 @@ galaxy_test(galaxy_game_step_tests SOURCES ${rt}/game_step_tests.cpp)
 # The process's output: every line whole, whichever threads write.
 galaxy_test(galaxy_frame_due_tests SOURCES ${rt}/frame_due_tests.cpp)
 galaxy_test(galaxy_start_watch_tests SOURCES ${rt}/start_watch_tests.cpp)
+# A first start's own choice told once (P-364).
+galaxy_test(galaxy_first_start_note_tests SOURCES ${rt}/first_start_note_tests.cpp)
 galaxy_test(galaxy_whole_lines_tests SOURCES ${rt}/whole_lines_tests.cpp ${rt}/whole_lines.cpp)
 # Its writer's thread: no caller waits on a stuck output; order kept; flush bounded.
 galaxy_test(galaxy_line_writer_tests SOURCES ${rt}/line_writer_tests.cpp)

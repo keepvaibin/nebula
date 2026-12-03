@@ -10,6 +10,7 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/device_memory.h"
+#include "galaxy/first_start_note.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/whole_lines.h"
 #include "galaxy/platform_time.h"
@@ -325,6 +326,7 @@ void RendererMtl::choose_first_start_scale() {
     set_render_config(cfg);
     (void)save_render_config_to_file();
     std::fprintf(stderr, "[metal] first start on integrated graphics: the scene at the display's size in points, FSR 1 to its pixels\n");
+    galaxy::g_first_start_note.chosen();  // the host tells the player once (P-364)
 #endif
 }
 

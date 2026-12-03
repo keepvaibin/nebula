@@ -1226,6 +1226,21 @@ void show_stalled_start(const char* title, const char* text) noexcept {
     }
 }
 
+void show_note(const char* title, const char* text) noexcept {
+    @autoreleasepool {
+        NSWindow* const window = galaxy::sdl::g_window;
+        if (window == nil) {
+            return;  // no window to tell it over (a hidden start)
+        }
+        std::fprintf(stderr, "[start] %s: %s\n", title, text);
+        NSAlert* const alert = [NSAlert new];
+        alert.alertStyle = NSAlertStyleInformational;
+        alert.messageText = @(title);
+        alert.informativeText = @(text);
+        [alert beginSheetModalForWindow:window completionHandler:nil];
+    }
+}
+
 }  // namespace galaxy::apple
 
 namespace galaxy::sdl {
