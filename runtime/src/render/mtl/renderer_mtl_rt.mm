@@ -15,7 +15,7 @@ namespace galaxy::render {
 // buffers of tier 2), and this build's shaders. Metal enables nothing per device.
 void RendererMtl::rt_record_caps() {
     RtCaps rt{};
-    id<MTLDevice> const device = metal_device();
+    id<MTLDevice> const device = mtl_detail::metal_device();
     bool traces = false;
     if (@available(macOS 14.0, iOS 17.0, *)) {
         traces = device != nil && device.supportsRaytracing;

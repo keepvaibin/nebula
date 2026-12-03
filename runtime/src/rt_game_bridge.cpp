@@ -35,7 +35,12 @@ constexpr unsigned kRetryEvery = 256u;
 
 std::uint32_t load_sequence(const NebulaRtSignals* record, std::memory_order order) {
     // The game writes the field with an atomic store; a read of it is an atomic load of the same word.
+#if defined(__cpp_lib_atomic_ref)
     return std::atomic_ref<std::uint32_t>(const_cast<std::uint32_t&>(record->sequence)).load(order);
+#else  // libc++ without atomic_ref (Android NDK r28): the compiler's builtin, the same load.
+    const std::uint32_t* const word = &record->sequence;
+    return order == std::memory_order_relaxed ? __atomic_load_n(word, __ATOMIC_RELAXED) : __atomic_load_n(word, __ATOMIC_ACQUIRE);
+#endif
 }
 
 #if defined(_WIN32)
