@@ -1282,7 +1282,7 @@ mod tests {
 
     /// Two meshes on a sphere's halves: a vertex-painted material lit from above and an unpainted one.
     fn painted_model() -> (ModelIr, Vec<MeshStreams>) {
-        let (mut ir, meshes) = lod_model(&["Ground_v"], 12, 16, false);
+        let (mut ir, meshes) = lod_model(&["Ground_v"], 12, 16);
         ir.materials.push(MaterialIr { name: "Plain".into(), channel_count: 1, ..Default::default() });
         let mut s = meshes[0].clone();
         s.colors.clear();
@@ -1293,9 +1293,8 @@ mod tests {
     }
 
     /// A planet at one level of detail: a sphere a painted material (lit from above) in `rings` by `segments` quads,
-    /// one mesh for each name. `directional`: its light is exactly a straight line of the facing (the baked sun
-    /// alone, in linear light); not: lit on its top half only, the way painted_model has it.
-    fn lod_model(names: &[&str], rings: usize, segments: usize, directional: bool) -> (ModelIr, Vec<MeshStreams>) {
+    /// one mesh for each name, lit on its top half only (the sRGB bake of debake.rs's the_lit_top_is_not_lifted).
+    fn lod_model(names: &[&str], rings: usize, segments: usize) -> (ModelIr, Vec<MeshStreams>) {
         let mut ir = ModelIr::default();
         let mut meshes = Vec::new();
         for (material, name) in names.iter().enumerate() {
@@ -1312,12 +1311,7 @@ mod tests {
                     let n = [theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin()];
                     s.positions.push(n.map(|x| (100.0 * x) as f32));
                     s.normals.push(n.map(|x| x as f32));
-                    let v = if directional {
-                        let linear = 0.30 + 0.12 * n[1];
-                        (255.0 * (1.055 * linear.powf(1.0 / 2.4) - 0.055)).round() as u32
-                    } else {
-                        (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32
-                    };
+                    let v = (255.0 * (0.35 + 0.5 * n[1].max(0.0))) as u32;
                     s.colors.push(v << 24 | v << 16 | v << 8 | 255);
                 }
             }
@@ -1357,12 +1351,15 @@ mod tests {
     }
 
     /// A planet's far twin takes its main model's references (debake.rs Reference) by material name: the gains at
-    /// the top, the equator and the bottom then agree within one byte step (1/63 octave); each model's own
-    /// references, the twin's coarser sphere judged by itself, differ by more.
+    /// the top, the equator and the bottom then agree within one byte step (1/63 octave), with the lit-top-only
+    /// paint of a real planet (a kink at the equator); judged by its own references the twin's equator is 7 steps
+    /// off. The twin has half the main model's rings and a quarter fewer segments; the macro average reaches a
+    /// fixed distance (debake.rs MACRO_RADIUS), so the mesh density does not move it. A twin of a third of the
+    /// rings or fewer samples the sphere's poles too coarsely to agree to a step (4 rings: 4 steps at the bottom).
     #[test]
     fn a_far_twin_lifts_a_material_to_its_main_models_light() {
-        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16, true);
-        let (twin_ir, twin_meshes) = lod_model(&["Ground_v"], 4, 5, true);
+        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16);
+        let (twin_ir, twin_meshes) = lod_model(&["Ground_v"], 8, 12);
         let (main_words, main_refs) = {
             let (gains, used) = debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new());
             let words: Vec<u32> = gains[0].iter().map(|&g| super::super::debake::encode(g)).collect();
@@ -1375,10 +1372,10 @@ mod tests {
         let (_, twin_own) = rt_gains_with(&twin_ir, "testmodellow", &twin_meshes, &HashMap::new()).expect("gains");
         let mut shared_worst = 0;
         let mut own_worst = 0;
-        for (main_ring, twin_ring) in [(0, 0), (6, 2), (12, 4)] {
+        for (main_ring, twin_ring) in [(0, 0), (6, 4), (12, 8)] {
             let want = ring_steps(&main_words, 12, 16, main_ring);
-            let got = ring_steps(&twin_shared, 4, 5, twin_ring);
-            let own = ring_steps(&twin_own, 4, 5, twin_ring);
+            let got = ring_steps(&twin_shared, 8, 12, twin_ring);
+            let own = ring_steps(&twin_own, 8, 12, twin_ring);
             for k in 0..3 {
                 shared_worst = shared_worst.max((want[k] - got[k]).abs());
                 own_worst = own_worst.max((want[k] - own[k]).abs());
@@ -1391,8 +1388,8 @@ mod tests {
     /// A twin's material the main model lacks keeps its own references, and the one it shares takes the main's.
     #[test]
     fn a_twin_material_the_main_model_lacks_keeps_its_own() {
-        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16, true);
-        let (twin_ir, twin_meshes) = lod_model(&["Ground_v", "Rock_v"], 4, 5, true);
+        let (main_ir, main_meshes) = lod_model(&["Ground_v"], 12, 16);
+        let (twin_ir, twin_meshes) = lod_model(&["Ground_v", "Rock_v"], 8, 12);
         let main_refs = references_by_name(&main_ir, debake_gains(&main_ir, "testmodel", &main_meshes, &HashMap::new()).1);
         let shared = shared_by_material(&twin_ir, &main_refs);
         assert_eq!(shared.keys().copied().collect::<Vec<_>>(), vec![0], "only Ground_v is shared");

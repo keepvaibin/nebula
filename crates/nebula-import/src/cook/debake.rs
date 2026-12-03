@@ -7,7 +7,7 @@
 //!
 //! 1. Directional: L = c0 + c . n fitted over a material's points (area-weighted, used when it explains at least
 //!    FIT_R2 of the variance). Its lift (L_ref / L_dir)^DIR_SHARE takes out about 85 % of it.
-//! 2. Macro: what is left, smoothed over MACRO_RINGS rings of neighbours, is broad shade. It is lifted
+//! 2. Macro: what is left, averaged over the points of its region within MACRO_RADIUS game units, is broad shade. It is lifted
 //!    (L_target / L_macro)^MACRO_SHARE toward L_target = max(the region's REFERENCE percentile, the material's
 //!    times MODEL_SHARE, MIN_SHADED): about 65 % of it goes, and a region baked dark as a whole (a cave wall, a
 //!    planet's underside) is lifted toward the material's lit colour and not left to be shaded twice.
@@ -36,7 +36,11 @@ const MODEL_SHARE: f64 = 0.85;
 /// The share of a region's area under its reference.
 const REFERENCE: f64 = 0.9;
 const FIT_R2: f64 = 0.30;
-const MACRO_RINGS: usize = 3;
+/// How far the macro average reaches, in game units (a distance in the model, not a count of mesh rings, so that a
+/// planet's coarse twin averages over the same ground as the planet). The test spheres have radius 100 and their
+/// rings lie 12 to 26 units apart, where the old three rings reached about 60 to 80: 150 reaches a little
+/// further, the broad shade of a planet's face and not its crevices (the test crevices are 50 units apart).
+const MACRO_RADIUS: f64 = 150.0;
 /// The least luminance a lift divides by (linear): deeper shade takes the cap at most.
 const LIFT_FLOOR: f64 = 0.05;
 /// 8 / 255 in sRGB, in linear light.
@@ -155,6 +159,7 @@ struct Point {
     area: f64,
     normal: [f64; 3],
     colour: [f64; 3],
+    position: [f64; 3],
     vertices: f64,
 }
 
@@ -207,7 +212,7 @@ pub fn gains_with(
             .enumerate()
             .map(|(v, p)| {
                 let id = *welded.entry((m.material, p.map(f32::to_bits))).or_insert_with(|| {
-                    points.push(Point::default());
+                    points.push(Point { position: p.map(f64::from), ..Point::default() });
                     point_material.push(m.material);
                     points.len() - 1
                 });
@@ -318,21 +323,10 @@ pub fn gains_with(
         }
     }
 
-    // Macro: the light without its directional part, smoothed over MACRO_RINGS rings (area-weighted, one ring a pass).
+    // Macro: the light without its directional part, averaged (area-weighted) over the points of the same region
+    // within MACRO_RADIUS.
     let remainder: Vec<f64> = (0..n).map(|p| light[p] * dir_whole[p]).collect();
-    let mut smooth = remainder.clone();
-    for _ in 0..MACRO_RINGS {
-        smooth = (0..n)
-            .map(|p| {
-                let (mut s, mut w) = (smooth[p] * points[p].area, points[p].area);
-                for &o in &neighbours[p] {
-                    s += smooth[o] * points[o].area;
-                    w += points[o].area;
-                }
-                s / w
-            })
-            .collect();
-    }
+    let smooth = macro_average(&points, &region, &remainder);
     let mut region_ref = vec![0.0f64; regions];
     let mut by_region: Vec<Vec<(f64, f64)>> = vec![Vec::new(); regions];
     let mut by_material: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
@@ -455,6 +449,39 @@ pub fn gains_with(
         })
         .collect();
     (out, used)
+}
+
+/// The area-weighted average of `values` over the points of a point's region within MACRO_RADIUS of it (itself
+/// included). A grid of MACRO_RADIUS cells finds the candidates; each is visited in the order of its cell
+/// offsets and then its index, so the sums, and with them the gains, do not depend on hash order.
+fn macro_average(points: &[Point], region: &[usize], values: &[f64]) -> Vec<f64> {
+    let cell = |p: &Point| p.position.map(|x| (x / MACRO_RADIUS).floor() as i64);
+    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    for (i, p) in points.iter().enumerate() {
+        grid.entry(cell(p)).or_default().push(i);
+    }
+    let reach = MACRO_RADIUS * MACRO_RADIUS;
+    (0..points.len())
+        .map(|p| {
+            let c = cell(&points[p]);
+            let (mut sum, mut weight) = (0.0, 0.0);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let Some(ids) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) else { continue };
+                        for &o in ids {
+                            let d: f64 = (0..3).map(|k| (points[o].position[k] - points[p].position[k]).powi(2)).sum();
+                            if region[o] == region[p] && d <= reach {
+                                sum += values[o] * points[o].area;
+                                weight += points[o].area;
+                            }
+                        }
+                    }
+                }
+            }
+            sum / weight
+        })
+        .collect()
 }
 
 /// A material's own directional fit over `ids` (its lit points): the coefficients and the reference light, or None
@@ -683,6 +710,22 @@ mod tests {
         let (same, _) = gains_with(&[o.mesh()], &|_| Strength::Auto, &again);
         assert_eq!(same, own, "its own references given back change nothing");
         assert_ne!(without, own, "no shared fit, no directional lift");
+    }
+
+    /// One region 400 units wide, dark on its left half and bright on its right: the broad shade is judged within
+    /// MACRO_RADIUS of a point, so the dark half is lifted toward the bright half's light; averaged over the whole
+    /// region (or no distance at all) it would be taken for the region's own light and left. The gains do not
+    /// change from one run to the next.
+    #[test]
+    fn the_macro_average_reaches_a_distance() {
+        let half = |x: usize, _: usize| if x < 20 { [0.1; 3] } else { [0.6; 3] };
+        let o = grid(41, [0.0; 3], 1, &half);
+        let g = gains(&[o.mesh()], &|_| Strength::Auto);
+        let dark_end = g[0][20 * 41][1]; // x = 0, in the middle of the dark half
+        let bright_end = g[0][20 * 41 + 40][1];
+        assert!(dark_end > 2.0, "the dark half is lifted toward the bright one's light: {dark_end:.3}");
+        assert!(bright_end < 1.05, "the bright half is not: {bright_end:.3}");
+        assert_eq!(gains(&[o.mesh()], &|_| Strength::Auto), g, "the same every time");
     }
 
     #[test]
