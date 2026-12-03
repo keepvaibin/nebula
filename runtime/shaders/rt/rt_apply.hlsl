@@ -3,15 +3,22 @@
 // by (its multiply blend over the scene, the occlusion's way), so the game's materials, painted light and colours stay
 // the game's and the tracer adds what a raster cannot know. Today the sun: the light a surface takes is the lighting
 // sky's and the sun's on a face square to it (g_sky_light, g_sun_light) by its facing; the factor is that light with the
-// sun's traced visibility (the sun filter's V) over it without, so a pixel in full sun keeps its colour and one in a
-// traced shadow keeps the sky's share. A pixel with no surface the tracer named keeps 1.
+// sun's traced visibility (the sun filter's V) and the sky's by its near field's openness (O) over it without, so a
+// pixel in full sun and open sky keeps its colour, one in a traced shadow the sky's share, a contact under a foot less.
+// A pixel with no surface the tracer named keeps 1.
+// On a frame with the game's lamps (rt_lights.hlsl), also what they add: their light D, a share of the surface's
+// colour, on that colour (S.base): the renderer adds it after the multiply (out = scene x factor + base x D).
 #include "rt_common.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
 Texture2D<float4> g_material : register(t12);
+Texture2D<float2> g_near : register(t13);      // x V_near over time (rt_near_time.hlsl); bound where g_pass.w bit 0
+Texture2D<float4> g_lamps : register(t14);     // rgb D, the lamps' light filtered (rt_lights_space.hlsl's last step); bit 1
+Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // bit 1: rgb what the lamps add, base x D
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -22,8 +29,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const int3 pixel = int3(id.xy, 0);
     const float4 guide = g_guide.Load(pixel);
-    if (guide.a == 0.0f || (g_more.z & 1u) == 0u) {
+    if (guide.a == 0.0f) {
         g_factor[id.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
+        if ((g_pass.w & 2u) != 0u) {
+            g_added[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
         return;
     }
     const float3 smooth_ = rt_unoct(g_normals.Load(pixel).rg);
@@ -32,10 +42,21 @@ void main(uint3 id : SV_DispatchThreadID) {
     // A sheet drawn from both sides takes the sun on either (rt_sun.hlsl's facing).
     const float facing = saturate((flags & kSurfaceTwoSided) != 0u ? abs(turned) : turned);
     const float3 v = saturate(g_sun_v.Load(pixel).rgb);
+    // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
+    const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
     const float3 sky = max(g_sky_light.rgb, 0.0f), sun = max(g_sun_light.rgb, 0.0f) * facing;
     const float3 whole = sky + sun;
     const float3 lit = step(1e-5f, whole);  // a channel with no light at all keeps 1
-    const float3 factor = lit * (sky + sun * v) / max(whole, 1e-5f) + (1.0f - lit);
+    // The raster clamps its channel at 1 (GX: ambient + key x facing, saturated): a face lit past white keeps white
+    // until the traced light takes it under 1.
+    // No sun traced (a stage without one): the scene keeps its own light; the lamps still add theirs.
+    const float3 factor = (g_more.z & 1u) == 0u ? float3(1.0f, 1.0f, 1.0f)
+                                                : lit * min(sky * open_ + sun * v, 1.0f) / max(min(whole, 1.0f), 1e-5f) + (1.0f - lit);
     rt_count_sum(32u, dot(factor, float3(0.2126f, 0.7152f, 0.0722f)) < 0.98f ? 1u : 0u);  // pixels the traced sun darkens
     g_factor[id.xy] = float4(saturate(factor), 1.0f);
+    if ((g_pass.w & 2u) != 0u) {
+        // The lamps' light, a share of the surface's colour (emitter_light), on that colour: added over the scene's.
+        const float3 d = max(g_lamps.Load(pixel).rgb, 0.0f);
+        g_added[id.xy] = float4(g_base.Load(pixel).rgb * d, 0.0f);
+    }
 }

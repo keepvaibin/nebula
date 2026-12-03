@@ -92,6 +92,7 @@ void CategoryList::execute(MR::DrawType type) {
     // What these draws are, for a renderer that needs to know (nebula_frame_list.h NEBULA_CATEGORY_*).
     const s32 number = static_cast< s32 >(type);
     const bool shadow = type == MR::DrawType_ShadowSurface || type == MR::DrawType_ShadowVolume || type == MR::DrawType_AlphaShadow;
+    static_assert(NEBULA_CATEGORY_DRAW_PLAYER == NEBULA_CATEGORY_DRAW + MR::DrawType_Player, "the player's category");
     Frame::category(static_cast< u8 >(shadow ? NEBULA_CATEGORY_GAME_SHADOW : number >= 0 && number < 128 ? NEBULA_CATEGORY_DRAW + number : 0));
     pListExecutor->executeDraw(type);
     Frame::category(0);

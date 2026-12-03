@@ -42,11 +42,10 @@ cbuffer FrameConstants : register(b0) {
     uint4 g_clip;          // the clip areas' volumes (clip_shows): x their first byte in the items' buffer
                            // (after the items; 64 each: the rows from the eye to the unit shape, then the shape), y how
                            // many, z where the clipped map parts show: 1 inside a volume, 2 outside every one, 0 whole
-    float4 g_sun_light;    // rgb: the stage's sun light on a face square to it, light units: lin(sat(A + K)) - lin(A),
-                           // by the exposure
-                           // (rt_shade.hlsli rt_sun_light)
-    float4 g_sky_light;    // rgb: the lighting sky's mean, light units: the drawn sky's mean (lin(A) until measured;
-                           // rt_shade.hlsli rt_sky_mean), by the exposure; w: the exposure
+    float4 g_sun_light;    // rgb: the light on a face square to the sun as the raster sums it: the key light of the
+                           // light set most of the scene is lit by (K, 0 to 1; GX's channel, program.hlsli light_term)
+    float4 g_sky_light;    // rgb: the lighting sky's, as the raster sums it: the ambient those draws read (A, 0 to 1);
+                           // w: the exposure
     float4 g_sky_faces;    // x 1: the sky picture is drawn this frame (g_sky_picture, rt_shade.hlsli rt_sky_picture)
     // The radiance cache's world space (rt_sharc.hlsli). The eye's space is the camera's, which moves every frame; the
     // cache's cells stay put in the world. Rows of a 3x4 matrix taking a point of the eye's space to the world's, its

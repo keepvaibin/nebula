@@ -244,7 +244,11 @@ private:
     std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                 core::RtFrameInput& in);
+    // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
+    // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
+    bool rt_takes_lamps();
 #else
+    bool rt_takes_lamps() noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}

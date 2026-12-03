@@ -117,6 +117,8 @@ public:
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its mtl::Texture, drawn by
     // rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
+    // The lamps' light (renderer_d3d12.h rt_add): Metal's back end refuses to start (rt_backend_mtl), so no frame has it.
+    void rt_add(void*, unsigned, unsigned) noexcept {}
     void rt_wait_idle() { wait_for_gpu_idle(); }
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone

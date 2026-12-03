@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -365,6 +366,74 @@ void entries(const void* file, std::uint32_t offset, std::uint32_t stride, std::
     }
 }
 
+// The forms of material `material` (FORM, nebula_model.h NebulaModelFormEntry) whose first stage reads a map as its
+// colour: that map's place in the draw's texture table (the form's map numbers, FTEX, in order: Material.cpp builds
+// the table so) and, for an alpha-tested form, its one compare. A test the program makes by itself
+// (NEBULA_FORM_ALPHA_PROGRAM) is none here: a ray meets that draw whole.
+void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t material, std::vector<FormMap>& out,
+                  std::uint32_t& first, std::uint32_t& count) {
+    first = static_cast<std::uint32_t>(out.size());
+    count = 0u;
+    if (material >= view.material_count) {
+        return;
+    }
+    const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, material);
+    const auto* maps = at<std::uint8_t>(file, view.maps_at);
+    for (std::uint32_t f = matl.first_form; f < matl.first_form + matl.form_count && f < view.form_count; ++f) {
+        const auto& form = entry<NebulaModelFormEntry>(file, view.forms_at, view.form_stride, f);
+        if (form.base_slot == 0xFFu) {  // NEBULA_NONE8: no map is its colour
+            continue;
+        }
+        const bool tested = form.kind == NEBULA_FORM_KIND_ALPHA_TESTED && form.alpha_mode >= NEBULA_FORM_ALPHA_GREATER &&
+                            form.alpha_mode <= NEBULA_FORM_ALPHA_LEQUAL;
+        for (std::uint32_t k = 0; k < form.texture_count && form.first_texture + k < view.maps_size; ++k) {
+            if (maps[form.first_texture + k] == form.base_slot) {
+                out.push_back(FormMap{form.vertex, form.pixel, tested ? form.alpha_cutoff : 0.0f,
+                                      static_cast<std::uint8_t>(tested ? form.alpha_mode : NEBULA_FORM_ALPHA_NONE),
+                                      static_cast<std::uint8_t>(k)});
+                ++count;
+                break;
+            }
+        }
+    }
+}
+
+// RTMT's record (rt_measure.rs RTMT_BYTES) as the item table's words (RtLook). The section is optional: a model
+// without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out` empty).
+constexpr std::uint32_t kRtmtBytes = 120u;
+constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_SHADOW
+constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
+    out.clear();
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtmt = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'M', 'T'));
+    if (rtmt == nullptr || rtmt->stride < kRtmtBytes || rtmt->count < view.material_count ||
+        std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * view.material_count > header.size) {
+        return;
+    }
+    const auto byte = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    out.resize(view.material_count);
+    for (std::uint32_t m = 0; m < view.material_count; ++m) {
+        const auto* record = at<std::uint8_t>(file, rtmt->at + m * rtmt->stride);
+        const auto number = [&](std::uint32_t offset) {
+            float v = 0.0f;
+            std::memcpy(&v, record + offset, sizeof(float));
+            return std::isfinite(v) ? v : 0.0f;
+        };
+        const std::uint8_t klass = record[0], flags = record[2];
+        RtLook& look = out[m];
+        look.look = klass | std::uint32_t{flags} << 8u | byte(number(4u)) << 16u | byte(number(8u)) << 24u;
+        look.colour = byte(number(20u)) | byte(number(24u)) << 8u | byte(number(28u)) << 16u | byte(number(44u)) << 24u;
+        look.through = static_cast<std::uint32_t>(std::lround(record[103] * 63.0f / 255.0f)) << 26u;
+        const float ior = number(12u);
+        const bool clear = klass == kRtmtGlass || klass == kRtmtWater || klass == kRtmtWaterFoam;
+        look.index = clear && ior > 1.0f ? std::min(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 255u) << 12u : 0u;
+        look.thickness = std::max(number(68u), 0.0f);
+        look.known = true;
+        look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
+    }
+}
+
 // What a model's file says, with no device involved.
 void read_model(const void* file, const NebulaModelView& view, GpuModel& model, std::vector<GpuMesh>& meshes) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -392,6 +461,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
                                             [](const NebulaModelDrawMatrix& matrix) { return matrix.weighted != 0u; });
     model.mesh_count = view.mesh_count;
 
+    std::vector<RtLook> looks;
+    rt_looks_of(file, view, looks);
     meshes.resize(view.mesh_count);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, m);
@@ -408,6 +479,10 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);
+        form_maps_of(file, view, mesh.material, model.form_maps, gpu_mesh.form_maps_first, gpu_mesh.form_maps_count);
+        if (mesh.material < looks.size()) {
+            gpu_mesh.look = looks[mesh.material];
+        }
     }
 }
 

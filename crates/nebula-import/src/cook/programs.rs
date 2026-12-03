@@ -302,6 +302,42 @@ pub const COORD_KIND_PROJECTION: u8 = 3;
 pub const COORD_KIND_PLANAR: u8 = 4;
 pub const COORD_KIND_COLOR: u8 = 5;
 
+/// A test of two compares (`op` GX's and, or, xor, xnor) that is one compare of alpha: alpha is 8 bits where the GPU
+/// tests it, so trying every value finds where the test holds; a run from a step up is GEQUAL that step, a run down to one
+/// LEQUAL, every value none. None: a band, an equality, a gap, a test that never draws (the program tests).
+fn one_step(comp0: u8, op: u8, comp1: u8, refs: [u8; 2]) -> Option<(u8, f32)> {
+    let compare = |comp: u8, a: u8, r: u8| match comp {
+        0 => false,
+        1 => a < r,
+        2 => a == r,
+        3 => a <= r,
+        4 => a > r,
+        5 => a != r,
+        6 => a >= r,
+        _ => true,
+    };
+    let holds = |a: u8| {
+        let (x, y) = (compare(comp0, a, refs[0]), compare(comp1, a, refs[1]));
+        match op {
+            0 => x && y,
+            1 => x || y,
+            2 => x != y,
+            _ => x == y,
+        }
+    };
+    let first = (0..=255u8).find(|&a| holds(a))?;
+    let last = (0..=255u8).rev().find(|&a| holds(a))?;
+    if !(first..=last).all(holds) {
+        return None;
+    }
+    match (first, last) {
+        (0, 255) => Some((ALPHA_NONE, 0.0)),
+        (_, 255) => Some((ALPHA_GEQUAL, f32::from(first) / 255.0)),
+        (0, _) => Some((ALPHA_LEQUAL, f32::from(last) / 255.0)),
+        _ => None,
+    }
+}
+
 pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
     let m = &with_pass(source, form.pass);
     let (comp0, op, comp1) = (m.alpha_comp0, m.alpha_op & 3, m.alpha_comp1);
@@ -322,7 +358,11 @@ pub fn describe(source: &MaterialIr, form: Form) -> Result<Description> {
         Some((6, r)) => (ALPHA_GEQUAL, r),
         Some((1, r)) => (ALPHA_LESS, r),
         Some((3, r)) => (ALPHA_LEQUAL, r),
-        _ => (ALPHA_PROGRAM, 0.0),
+        // Two compares that are one (the same twice, one that every alpha passes or none does): that one.
+        _ => {
+            let byte_refs = if form.pass & PASS_PLAYER_OPACITY != 0 { [0, 0] } else { [m.alpha_ref0, m.alpha_ref1] };
+            one_step(comp0, op, comp1, byte_refs).unwrap_or((ALPHA_PROGRAM, 0.0))
+        }
     };
     let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
     let base_slot = if form.replace != 0 {
@@ -2417,6 +2457,19 @@ mod tests {
         // Untested: both always, or "or" with an always.
         assert_eq!(describe(&tested(7, 0, 7, 0, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
         assert_eq!(describe(&tested(4, 1, 7, 10, 0), Form::default()).unwrap().alpha_mode, ALPHA_NONE);
+        // Two compares that are one: the same twice; one every alpha passes; the looser of two "or"; one of a pair
+        // under its other's bound.
+        let one = |m: &MaterialIr| {
+            let d = describe(m, Form::default()).unwrap();
+            (d.alpha_mode, d.alpha_cutoff)
+        };
+        assert_eq!(one(&tested(6, 0, 6, 128, 128)), (ALPHA_GEQUAL, 128.0 / 255.0));
+        assert_eq!(one(&tested(4, 0, 3, 0, 255)), (ALPHA_GEQUAL, 1.0 / 255.0));
+        assert_eq!(one(&tested(6, 1, 6, 128, 200)), (ALPHA_GEQUAL, 128.0 / 255.0));
+        assert_eq!(one(&tested(3, 0, 1, 100, 255)), (ALPHA_LEQUAL, 100.0 / 255.0));
+        assert_eq!(one(&tested(6, 0, 3, 0, 255)), (ALPHA_NONE, 0.0));
+        // A difference of two (xor) that is a band stays the program's.
+        assert_eq!(one(&tested(6, 2, 6, 10, 200)).0, ALPHA_PROGRAM);
     }
 
     #[test]

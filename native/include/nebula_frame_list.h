@@ -255,6 +255,7 @@ enum {
     NEBULA_CATEGORY_GAME_SHADOW = 127, /* a shadow the game draws itself: a drop shadow's volume and its fill, the
                                           player's alpha shadow, a shadow surface */
     NEBULA_CATEGORY_DRAW = 128, /* + the game's MR::DrawType (those under 128) */
+    NEBULA_CATEGORY_DRAW_PLAYER = NEBULA_CATEGORY_DRAW + 30, /* MR::DrawType_Player: the player's body */
 };
 
 /* A particle the particle material's shapes program draws (particle_shapes.hlsl, R4.4): five rows of four, in the world.

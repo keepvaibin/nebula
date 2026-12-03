@@ -1953,19 +1953,28 @@ RendererVk::RtCommands RendererVk::rt_commands_begin() {
 void RendererVk::rt_commands_end() {
     begin_scene_pass();
     reset_draw_bindings();
-    if (rt_factor_ == nullptr) {
+    vk::Texture* const factor = rt_factor_;
+    vk::Texture* const added = rt_added_;
+    rt_factor_ = rt_added_ = nullptr;
+    if (factor == nullptr) {
         return;
     }
-    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour.
-    vk::Texture& factor = *rt_factor_;
-    rt_factor_ = nullptr;
-    const VkPipeline pipeline = scene_utility_pipeline(SceneUtility::Multiply);
+    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour; then the lamps'
+    // light (rt_add) added.
+    rt_draw_over(*factor, SceneUtility::Multiply);
+    if (added != nullptr) {
+        rt_draw_over(*added, SceneUtility::Add);
+    }
+}
+
+void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind) {
+    const VkPipeline pipeline = scene_utility_pipeline(kind);
     if (pipeline == VK_NULL_HANDLE) {
         return;
     }
     const GpuPassScope pass{*this, GpuPass::SceneAo};
     const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
-    write_conversion_input(source, factor.view);
+    write_conversion_input(source, image.view);
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
         0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(rt_factor_width_), static_cast<float>(rt_factor_height_));
     // The scene's part, as the clears' draws set it (the pass's dynamic state was reset with its bindings).
@@ -1987,6 +1996,11 @@ void RendererVk::rt_apply(void* factor, unsigned width, unsigned height) noexcep
     rt_factor_ = live_->samples > 1u || width == 0u || height == 0u ? nullptr : static_cast<vk::Texture*>(factor);
     rt_factor_width_ = width;
     rt_factor_height_ = height;
+}
+
+void RendererVk::rt_add(void* added, unsigned width, unsigned height) noexcept {
+    // Drawn with the factor's size (rt_apply, called first): the two images are the same picture's.
+    rt_added_ = rt_factor_ != nullptr && width == rt_factor_width_ && height == rt_factor_height_ ? static_cast<vk::Texture*>(added) : nullptr;
 }
 
 void* RendererVk::rt_texture_layout() const noexcept {

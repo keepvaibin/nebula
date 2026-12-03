@@ -486,6 +486,17 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         }
     }
 
+    // The tracer lights the scene by the game's lamps this walk (rt_takes_lamps): the raster's point lights (a set's light
+    // 4, and the ones from 8 on: program.hlsli's point light terms) are put out, so a lamp lights once, traced, shadowed.
+    if (rt_takes_lamps()) {
+        for (std::uint32_t s = 0; s < list.light_set_count; ++s) {
+            float (*out)[4] = rows + walk_light_rows_[s] + core::kLightSetHeaderRows;
+            for (std::uint32_t l = 4u; l < list.light_sets[s].count; l = l == 4u ? 8u : l + 1u) {
+                out[std::size_t{kRowsPerLight} * l][0] = out[std::size_t{kRowsPerLight} * l][1] = out[std::size_t{kRowsPerLight} * l][2] = 0.0f;
+            }
+        }
+    }
+
     // The light sets from the CPU. The blocks' rows are the compose pass's; a block it does not make (no joints, a calc mode
     // past 2, a model of other joints), and every block of a walk that cannot run it, has rows of zeros: none of it draws.
     std::memcpy(rows_at.cpu + std::size_t{lights_first} * 16u, rows + lights_first,

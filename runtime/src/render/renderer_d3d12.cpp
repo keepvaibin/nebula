@@ -3150,8 +3150,10 @@ void RendererD3D12::shutdown() {
     }
     frame_pass_heap_.shutdown();
     blit_pipeline_.Reset();
-    for (auto& pipeline : rt_apply_pipelines_) {
-        pipeline.Reset();
+    for (auto& pipelines : rt_apply_pipelines_) {
+        for (auto& pipeline : pipelines) {
+            pipeline.Reset();
+        }
     }
     s_conv_root_sig.Reset();
     conv_pipeline_.Reset();
@@ -6174,19 +6176,21 @@ void RendererD3D12::rt_depth_end() {
     uses.issue();
 }
 
-void RendererD3D12::rt_apply(void* factor, unsigned width, unsigned height) {
-    if (factor == nullptr || !live_->color || live_->msaa.samples > 1u || !s_blit_root_sig || width == 0u || height == 0u) {
+void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, bool add) {
+    if (image == nullptr || !live_->color || live_->msaa.samples > 1u || !s_blit_root_sig || width == 0u || height == 0u) {
         return;
     }
-    auto* const texture = static_cast<ID3D12Resource*>(factor);
+    auto* const texture = static_cast<ID3D12Resource*>(image);
     const DXGI_FORMAT format = live_->color->GetDesc().Format;
+    auto& pipelines = rt_apply_pipelines_[add ? 1 : 0];
+    auto& formats = rt_apply_formats_[add ? 1 : 0];
     ID3D12PipelineState* pipeline = nullptr;
-    for (std::size_t i = 0; i < std::size(rt_apply_pipelines_) && pipeline == nullptr; ++i) {
-        if (rt_apply_pipelines_[i] && rt_apply_formats_[i] == format) {
-            pipeline = rt_apply_pipelines_[i].Get();
-        } else if (!rt_apply_pipelines_[i]) {
-            // The blit's programs (one texture, linear and clamped, over the whole target) under a multiply blend: the
-            // colour becomes colour x factor, the alpha stays.
+    for (std::size_t i = 0; i < std::size(pipelines) && pipeline == nullptr; ++i) {
+        if (pipelines[i] && formats[i] == format) {
+            pipeline = pipelines[i].Get();
+        } else if (!pipelines[i]) {
+            // The blit's programs (one texture, linear and clamped, over the whole target) under a multiply blend (the
+            // colour becomes colour x factor) or an add (colour + the lamps' light); the alpha stays.
             const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
             const UtilityShaderBytes ps = utility_shader(UtilityShader::BlitPs);
             D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
@@ -6195,8 +6199,8 @@ void RendererD3D12::rt_apply(void* factor, unsigned width, unsigned height) {
             pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
             D3D12_RENDER_TARGET_BLEND_DESC& blend = pd.BlendState.RenderTarget[0];
             blend.BlendEnable = TRUE;
-            blend.SrcBlend = D3D12_BLEND_ZERO;
-            blend.DestBlend = D3D12_BLEND_SRC_COLOR;
+            blend.SrcBlend = add ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+            blend.DestBlend = add ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_COLOR;
             blend.BlendOp = D3D12_BLEND_OP_ADD;
             blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
             blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -6212,12 +6216,12 @@ void RendererD3D12::rt_apply(void* factor, unsigned width, unsigned height) {
             pd.NumRenderTargets = 1;
             pd.RTVFormats[0] = format;
             pd.SampleDesc.Count = 1;
-            if (FAILED(core::utility_pipeline(device_.Get(), pd, &rt_apply_pipelines_[i]))) {
+            if (FAILED(core::utility_pipeline(device_.Get(), pd, &pipelines[i]))) {
                 std::fprintf(stderr, "[rt] the driver refused the traced light's blend: the scene keeps its own light\n");
                 return;
             }
-            rt_apply_formats_[i] = format;
-            pipeline = rt_apply_pipelines_[i].Get();
+            formats[i] = format;
+            pipeline = pipelines[i].Get();
         }
     }
     if (pipeline == nullptr) {

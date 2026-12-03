@@ -68,6 +68,33 @@ struct WalkTime {
     bool reset = false;       // motion history starts again
 };
 
+// A form of a model's material whose first stage reads a map as its colour: what a ray that meets its draw samples
+// (a hit's colour), and for a form that tests alpha with one compare (NEBULA_FORM_KIND_ALPHA_TESTED; FORM's
+// alpha_mode NEBULA_FORM_ALPHA_GREATER to _LEQUAL) where it is there (a leaf, a fence, a flower card). The form is known
+// by its programs' hashes (a draw's pipeline); its colour map by its place in the draw's texture table.
+struct FormMap {
+    std::uint64_t vertex = 0u, pixel = 0u;
+    float cutoff = 0.0f;
+    std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
+    std::uint8_t map = 0u;    // the draw's texture table entry the first stage reads as its colour
+};
+
+// What a ray that meets a mesh's draws shows, from its material's record in the model's RTMT section (written by the
+// cook, crates/nebula-import/src/cook/rt_measure.rs; the raster never reads it), as the item table's words hold it
+// (rt_common.hlsli, rt_shade.hlsli rt_hit_read): word 11 its class, flags, roughness and metal, a byte each; word 12
+// its colour under full light, a byte a channel, and the share of its look a painted reflection carries; word 14 bits
+// 26-31 the sun's share on its far side x 63; word 15 bits 12-19 a clear thing's index, (n - 1) x 100; word 17 its
+// thickness in units. `known` false: a model cooked without RTMT, or a mesh of no material: the table's defaults.
+struct RtLook {
+    std::uint32_t look = 128u << 16u;      // class 0 (a dielectric), no flags, roughness 0.5, no metal
+    std::uint32_t colour = 0x00FFFFFFu;    // white, no painted reflection
+    std::uint32_t through = 0u;
+    std::uint32_t index = 0u;
+    float thickness = 0.0f;
+    bool known = false;
+    bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
+};
+
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
 struct GpuMesh {
     gpu::Address positions = 0u;
@@ -85,6 +112,8 @@ struct GpuMesh {
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
     float min[3]{}, max[3]{};
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
+    std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
+    RtLook look{};
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
@@ -99,6 +128,7 @@ struct GpuModel {
     std::vector<float> inverse_binds;  // 12 per joint
     std::vector<NebulaModelJoint> joints;
     std::vector<ao::ObjectSlot> object_slots;
+    std::vector<FormMap> form_maps;
     ModelTables tables{};
     std::uint32_t first_mesh = 0u, mesh_count = 0u;
     std::uint32_t arena = 0u;

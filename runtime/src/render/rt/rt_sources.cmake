@@ -23,6 +23,7 @@ set(galaxy_rt_common
 # RenderCore's part (core/rt_walk.h): the frame graph and its glue. NEBULA_RT_HOST, set on the two renderers' targets below, is
 # what makes render_core.h call it; every other target (Direct3D 11, Metal, the SDL builds) gets inline no-ops and none of it.
 set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_render_dir}/core/rt_glue.cpp"
+    "${galaxy_rt_render_dir}/core/rt_emitters.cpp"
     "${galaxy_rt_render_dir}/../rt_game_bridge.cpp")
 
 if(TARGET galaxy_render)
@@ -77,6 +78,7 @@ if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
 endif()
 galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_tests.cpp" "${galaxy_rt_render_dir}/core/rt_walk.cpp"
+    "${galaxy_rt_render_dir}/core/rt_emitters.cpp"
     "${galaxy_rt_dir}/rt_geometry.cpp" "${galaxy_rt_dir}/rt_scene.cpp" "${galaxy_rt_dir}/rt_backend_fake.cpp"
     "${galaxy_rt_dir}/rt_active.cpp" "${galaxy_rt_dir}/rt_caps.cpp" "${galaxy_rt_dir}/rt_shaders.cpp")
 galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")

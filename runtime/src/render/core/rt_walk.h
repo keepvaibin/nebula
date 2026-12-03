@@ -18,6 +18,8 @@
 //     Surface      the surfaces of what it names (rt_surface.hlsl): distance and object, normals, motion, material, colour
 //     Sun          the sun's visibility, one ray a pixel (rt_sun.hlsl), and its filter: the penumbra's tiles, the
 //                  average over time, two blurs as wide as the penumbra (rt_sun_tiles, rt_sun_time, rt_sun_blur)
+//     Near         the near field of the sky's light, two short rays a pixel (rt_near.hlsl: a foot's contact, a corner),
+//                  averaged over time (rt_near_time.hlsl)
 //     Apply        the factor the renderer multiplies the scene's colour by (rt_apply.hlsl; RenderCore::rt_scene_end)
 //   or, for the reference picture (--diagnostics rt-reference, RtFrameInput::reference), PrimaryVis and Surface, then the
 //   Sun pass kRtReferenceSamples times, each with the next sample of its sequence, added into a running mean with no
@@ -34,6 +36,7 @@
 #include "galaxy/render/affine.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_scene.h"
 
@@ -56,8 +59,14 @@ enum class RtRes : std::uint8_t {
     ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
     Guide, GuideBefore, Normals, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
+    NearRaw, NearAverage, NearAverageBefore,          // the near field: V_near raw (r16f), its average (rg16f)
+    // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight; over time with the noise's
+    // moments; over space by turns; D, the light they add as a share of the surface's colour (rgb).
+    LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec, LightsAverage, LightsAverageBefore, Moments, MomentsBefore,
+    LightsBlurA, LightsBlurB, LightsOut,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
     Factor,                                            // what the renderer multiplies the scene's colour by
+    Added,                                             // what the renderer adds to the scene's colour: base x D
     MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
     Count
 };
@@ -99,7 +108,27 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunOut},
      RtCache::None, RtGrid::Pixels, 1u, 1u},
-    {RtShader::Apply, "apply", {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material}, {RtRes::Factor}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::NearRaw}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::NearTime, "near-time", {RtRes::NearRaw, RtRes::NearAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion},
+     {RtRes::NearAverage}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::Lights, "lights",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base},
+     {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::LightsTime, "lights-time",
+     {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs},
+     {RtRes::LightsAverage, RtRes::Moments}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
+     RtGrid::Pixels, 1u, 0u},
+    {RtShader::LightsSpace, "lights-space-2", {RtRes::LightsBlurA, RtRes::Moments, RtRes::Guide}, {RtRes::LightsBlurB}, RtCache::None,
+     RtGrid::Pixels, 2u, 0u},
+    {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::Moments, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
+     RtGrid::Pixels, 4u, 1u},
+    // The factor, and on a frame with the game's lamps what they add (rt_plan takes one of the two).
+    {RtShader::Apply, "apply", {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage}, {RtRes::Factor},
+     RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::Apply, "apply-lit",
+     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
     // then B and A by turns, so the last of an even count of samples is in B.
     {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
@@ -129,6 +158,10 @@ struct RtResInfo {
     return res == RtRes::GuideBefore         ? RtRes::Guide
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
+           : res == RtRes::NearAverageBefore ? RtRes::NearAverage
+           : res == RtRes::ReservoirsBefore    ? RtRes::Reservoirs
+           : res == RtRes::LightsAverageBefore ? RtRes::LightsAverage
+           : res == RtRes::MomentsBefore       ? RtRes::Moments
                                              : res;
 }
 inline constexpr unsigned kRtBlueNoiseSize = 128u;
@@ -155,7 +188,8 @@ struct RtSkinIn {
     gpu::Address matrices = 0u;      // one uint a vertex: its draw matrix in the block
     gpu::Address indices = 0u;
     std::uint32_t vertex_count = 0u, index_count = 0u, index_bytes = 4u;
-    std::uint32_t rows_byte = 0u;    // the block's first row, in bytes from the rows' view's first byte (mesh_at)
+    std::uint32_t rows_byte = 0u;    // the draw's first row, in bytes from the rows' view's first byte (mesh_at)
+    bool one_matrix = false;         // every vertex through the first matrix, whatever it names (NEBULA_ITEM_ONE_MATRIX)
     std::uint32_t id = 0u;
     std::uint32_t mask = 0u;         // rt::kMask*
     std::uint32_t kind = 0u;         // rt::kKind*
@@ -221,6 +255,9 @@ struct RtFrameInput {
     std::span<const float> sets;           // t2: four floats a light set (its lamp's place and radius); may be empty
     std::span<const RtInstanceIn> instances;
     std::span<const RtSkinIn> skins;
+    // The frame's emitters, their tiles and their links to the frame before (rt_emitters.h), finished, binned and linked;
+    // null or empty: none (the lights pass has nothing to do).
+    const RtEmitterList* emitters = nullptr;
     RtAllocate allocate;
     float ray[4]{}, depth_terms[4]{}, viewport[4]{};
     float ray_before[4]{};
@@ -249,6 +286,7 @@ struct RtFrameReport {
     bool scene = false;              // the top-level structure was built
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
+    void* added_texture = nullptr;   // with `factor`, on a frame lit by lamps: what the renderer adds after the factor (null: none)
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
@@ -302,6 +340,14 @@ public:
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
+    std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its first draw lit by
+    std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
+    RtEmitterList frame_lamps;                     // and as the lights pass reads them
+    bool stage_light_told = false;                 // the log has said the shares come from the key light
+    // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
+    std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
+    std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)
+    std::uint32_t frame_looks = 0u;    // items with their material's record (core::RtLook known)
     const char* sun_told = nullptr;                // the sun's source last logged
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
@@ -331,6 +377,7 @@ private:
     bool images_reference_ = false;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
+    bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
     bool noise_filled_ = false;
     std::uint64_t last_frame_ = 0u;
     std::uint32_t image_failures_ = 0u;
@@ -349,11 +396,13 @@ struct RtPlanInput {
     bool depth = false;
     bool rows = false;
     bool reference = false;
+    bool lamps = false;  // the frame has emitters: the lights passes and the apply that adds their light
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
     std::uint32_t count = 0u;
     bool reference = false;
+    bool lamps = false;
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

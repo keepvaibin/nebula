@@ -1582,7 +1582,7 @@ VkShaderModule RendererVk::utility_module(vk::UtilitySpirv shader) {
 VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout, vk::UtilitySpirv vs_shader,
                                                vk::UtilitySpirv ps_shader, VkColorComponentFlags write_mask,
                                                bool blend, bool strip, bool depth_write,
-                                               VkSampleCountFlagBits samples, bool color_attachment, bool multiply) {
+                                               VkSampleCountFlagBits samples, bool color_attachment, bool multiply, bool add) {
     const VkDevice device = vk::Context::get().device();
     const VkShaderModule vs = utility_module(vs_shader);
     const VkShaderModule ps = utility_module(ps_shader);
@@ -1626,6 +1626,15 @@ VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayo
         target.blendEnable = VK_TRUE;
         target.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
         target.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        target.colorBlendOp = VK_BLEND_OP_ADD;
+        target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        target.alphaBlendOp = VK_BLEND_OP_ADD;
+    } else if (add) {
+        // The colour plus the program's (the alpha stays the target's, as the multiply's).
+        target.blendEnable = VK_TRUE;
+        target.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        target.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         target.colorBlendOp = VK_BLEND_OP_ADD;
         target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -1727,6 +1736,10 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
     case SceneUtility::Multiply:
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
                                            kRgb, false, false, false, samples, true, true);
+        break;
+    case SceneUtility::Add:
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
+                                           kRgb, false, false, false, samples, true, false, true);
         break;
     case SceneUtility::Count:
         break;

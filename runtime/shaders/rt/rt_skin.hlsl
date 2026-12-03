@@ -12,7 +12,7 @@ RWByteAddressBuffer g_out : register(u9);      // three floats a vertex
 
 cbuffer SkinConstants : register(b0) {
     uint4 g_at;       // bytes: the first position, the first matrix number, the block's first row, the first output
-    uint4 g_count;    // x: vertices
+    uint4 g_count;    // x: vertices; y: 1, every vertex through the first matrix (a draw under one matrix)
     float4 g_root[3]; // the root's space from the eye's
 };
 
@@ -28,7 +28,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const uint3 position = g_positions.Load3(g_at.x + id.x * 12u);
     const float4 at = float4(asfloat(position), 1.0f);
-    const uint row = g_at.z + g_matrices.Load(g_at.y + id.x * 4u) * 96u;
+    const uint row = g_at.z + (g_count.y != 0u ? 0u : g_matrices.Load(g_at.y + id.x * 4u) * 96u);
     const uint4 r0 = g_rows.Load4(row), r1 = g_rows.Load4(row + 16u), r2 = g_rows.Load4(row + 32u);
     const float3 eye = float3(dot(asfloat(r0), at), dot(asfloat(r1), at), dot(asfloat(r2), at));
     const float4 seen = float4(eye, 1.0f);

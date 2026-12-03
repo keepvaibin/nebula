@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -158,14 +160,115 @@ bool the_graph_is_in_order() {
     return ok;
 }
 
-// The real-time graph's node count.
+// The real-time graph's node count on a frame without the game's lamps: every node but the reference's, the lamps' passes
+// and the apply that adds their light.
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
-        count += node.reference ? 0u : 1u;
+        const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
+                           node.shader == RtShader::LightsSpace || (node.shader == RtShader::Apply && node.writes[1] == RtRes::Added);
+        count += node.reference || lamps ? 0u : 1u;
     }
     return count;
 }
+
+// A frame with the game's lamps plans their passes and the apply that adds their light, after the near field's; one
+// without them plans the plain apply alone. The reference has none of them.
+bool the_lamps_plan_their_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool lamps : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.lamps = lamps;
+        const RtPlan plan = rt_plan(in);
+        std::uint32_t lights = 0u, plain = 0u, lit = 0u, at_lit = 0u, at_near = 0u;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            lights += node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsSpace ? 1u : 0u;
+            if (node.shader == RtShader::Apply) {
+                (node.writes[1] == RtRes::Added ? lit : plain) += 1u;
+                at_lit = node.writes[1] == RtRes::Added ? n : at_lit;
+            }
+            at_near = node.shader == RtShader::NearTime ? n : at_near;
+        }
+        ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
+        ok &= expect(lamps ? lights == 5u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+                           : lights == 0u && lit == 0u && plain == 1u,
+                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, the apply that adds them"
+                           : "without lamps: the plain apply alone");
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.lamps = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].shader == RtShader::Lights;
+    }
+    ok &= expect(!any && !plan.lamps, "the reference traces no lamps");
+    return ok;
+}
+
+// The emitter list (rt_emitters.h): a game lamp becomes one emitter in the eye's space, its colour the share of a
+// surface's colour it adds at its radius at the stage's exposure, its reach where that falls under a fiftieth; the tiles
+// list it where it reaches; the frame before's are linked by what they are.
+bool the_emitters_are_finished_binned_and_linked() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};  // the world 10 m in front of the eye
+    RtEmitterList list;
+    list.begin();
+    RtLamp lamp;
+    lamp.id = 0x1234;
+    lamp.reach = 200.0f;  // halves at 2 m: 37.5 x 4 = 150 candela
+    lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+    ok &= expect(list.add_lamp(lamp, eye), "a lamp with a reach is a light");
+    RtLamp dark;
+    ok &= expect(!list.add_lamp(dark, eye), "a lamp with no reach and no candela is none");
+    RtLamp broken = lamp;
+    broken.position[1] = std::numeric_limits<float>::quiet_NaN();
+    ok &= expect(!list.add_lamp(broken, eye), "a lamp whose place is not finite is none");
+    ok &= expect(list.emitters().size() == 1u, "one emitter");
+    const RtEmitter& e = list.emitters()[0];
+    ok &= expect(e.centre[2] == -1000.0f && e.radius == 25.0f && e.slot == 0xFFFFFFFFu && e.kind == 0u, "its place, size and kind");
+    const float exposure = rt_stage_exposure(0.39f, 1.0f);
+    ok &= expect(exposure > 40.0f && exposure <= 150.0f && rt_stage_exposure(0.0f, 0.0f) == 40.0f &&
+                     rt_stage_exposure(1.0f, 1.0f) == 150.0f, "the exposure lies between space's and a bright day's");
+    list.finish(150.0f);
+    // 150 cd over (150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
+    // game's falloff halves (r^2 / (d^2 + r^2)); reach sqrt(150 / 3) m.
+    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over the exposure");
+    ok &= expect(std::fabs(list.emitters()[0].reach - 100.0f * std::sqrt(50.0f)) < 0.1f, "its reach is where it falls under a fiftieth");
+    const float ray[4] = {2.0f / 64.0f * 0.5f, -0.5f, -2.0f / 64.0f * 0.5f, 0.5f};  // 64 x 64 pixels, 90 degrees
+    list.bin(64u, 64u, ray);
+    ok &= expect(list.across() == 4u && list.down() == 4u && list.tiles().size() == 32u, "16-pixel tiles");
+    std::uint32_t listed = 0u;
+    for (std::size_t t = 0; t < 16u; ++t) {
+        listed += list.tiles()[t * 2u + 1u];
+    }
+    ok &= expect(listed >= 1u && list.entries().size() == listed, "the lamp in front is listed in the tiles it reaches");
+    list.link(true);
+    ok &= expect(list.count_before() == 0u && list.places_before()[3] == 0.0f, "the first frame has none before");
+    list.begin();
+    lamp.position[0] = 10.0f;
+    RtLamp other = lamp;
+    other.id = 0x99;
+    ok &= expect(list.add_lamp(other, eye) && list.add_lamp(lamp, eye), "two lamps the next frame");
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(true);
+    ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the frame before's lamp is found at its new place in the list");
+    ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 2] == -1000.0f && list.places_before()[4 + 0] == 0.0f &&
+                     list.places_before()[4 + 3] > 0.0f, "where it was before, with its reach; the new one was not there");
+    list.begin();
+    list.finish(150.0f);
+    list.bin(64u, 64u, ray);
+    list.link(false);
+    ok &= expect(list.count_before() == 0u && list.emitters().empty(), "a cut links none");
+    return ok;
+}
+
 
 // Spec row 14: not active, nothing scheduled and nothing allocated. Three ways to be not active.
 bool inactive_schedules_nothing_and_allocates_nothing() {
@@ -388,6 +491,8 @@ int main() {
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
+    ok &= the_lamps_plan_their_passes();
+    ok &= the_emitters_are_finished_binned_and_linked();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

@@ -178,6 +178,8 @@ public:
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its vk::Texture in shader-read
     // layout, drawn by rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
+    // The lamps' light (renderer_d3d12.h rt_add) added to the scene's colour after the factor, drawn by rt_commands_end too.
+    void rt_add(void* added, unsigned width, unsigned height) noexcept;
     void rt_wait_idle() { wait_for_gpu_idle(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
@@ -682,7 +684,7 @@ private:
                                                      VkColorComponentFlags write_mask, bool blend, bool strip,
                                                      bool depth_write,
                                                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                     bool color_attachment = true, bool multiply = false);
+                                                     bool color_attachment = true, bool multiply = false, bool add = false);
     [[nodiscard]] VkShaderModule utility_module(vk::UtilitySpirv shader);
 
     // Frame recording.
@@ -853,6 +855,7 @@ private:
     // Layouts and passes.
     vk::RenderLayout draw_layout_{};
     vk::Texture* rt_factor_ = nullptr;  // rt_apply's, until rt_commands_end draws it
+    vk::Texture* rt_added_ = nullptr;   // rt_add's, the same
     unsigned rt_factor_width_ = 0u, rt_factor_height_ = 0u;
     rt::Backend::TextureTable rt_textures_{};  // what rt_commands_begin hands the tracer: the image array's set and layout
     VkDescriptorSetLayout utility_set_layout_ = VK_NULL_HANDLE;  // t0, s0 (linear clamp)
@@ -1110,9 +1113,10 @@ private:
     // and whole-colour and depth clears as draws (DeviceQuirks::clear_with_draw only; null otherwise), and the output scene's
     // first draw, the scene resampled as conversion_pipeline_ and display_filter_pipeline_ do (enter_output_scene).
     // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
-    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Count };
+    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Count };
     std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
+    void rt_draw_over(vk::Texture& image, SceneUtility kind);  // rt_commands_end's draw of the factor or the lamps' light
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;

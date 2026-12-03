@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// The frame's emitters as the lights pass reads them (rt_lights.hlsl, rt_common.hlsli emitter_light): the game's lamps
+// (an actor's point light, the star core, a mod's light; rt_game_bridge.h NebulaRtLight), each a sphere in the scene
+// camera's eye space whose colour is what it adds at a surface as a share of that surface's own colour at its own
+// radius, r^2 / (d^2 + r^2) from there, until its reach. Then the screen's tiles each with the emitters that reach it
+// (16 pixels a tile; past eight, the tile's four strongest first), and for the reservoirs the frame before's emitters
+// by what they are. No GPU, no Windows: tested offline (rt_walk_tests.cpp).
+
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace galaxy::render::core {
+
+inline constexpr float kRtUnitsPerMetre = 100.0f;
+inline constexpr std::uint32_t kRtEmitterTile = 16u;  // pixels a tile's side (g_grid.z)
+inline constexpr std::size_t kRtMostEmitters = 512u;  // NEBULA_RT_MAX_LIGHTS
+
+// One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
+struct RtEmitter {
+    float centre[3]{}, radius = 0.0f;  // the eye's space; the source's own radius
+    float colour[3]{}, reach = 0.0f;   // collected: linear colour x candela; finished: the share of a surface's colour
+                                       // at the source's radius; where its light ends
+    std::uint32_t slot = 0xFFFFFFFFu;  // the draw slot of the body it belongs to (none: a lamp of no body)
+    std::uint32_t kind = 0u;           // 0 a lamp the game asked (1 a glowing mesh, 2 a particle: not yet collected)
+    std::uint32_t shape = 0u;          // a glowing mesh's shape (bits 0-2: 5 a disc); 0 a sphere
+    std::uint32_t id = 0u;             // what it is from one frame to the next
+};
+static_assert(sizeof(RtEmitter) == 48u);
+
+// A lamp as the game gives it: in the world, `reach` the distance where its light halves, `candela` 0 for the game's
+// own (its intensity then follows from its reach), colour 0 to 1 sRGB.
+struct RtLamp {
+    std::uint64_t id = 0u;
+    float position[3]{};
+    float reach = 0.0f;
+    float colour[3]{};
+    float radius = 0.0f;
+    float candela = 0.0f;
+};
+
+// The stage's exposure, lux: the light a fully lit surface of it stands in, from its ambient and key brightness
+// (0 to 1 each): 40 in the dark of space, where a glow carries far, to 150 on a bright day.
+[[nodiscard]] float rt_stage_exposure(float ambient, float key) noexcept;
+
+class RtEmitterList {
+public:
+    // Whether a lamp gives light: a reach or a candela, every value finite.
+    [[nodiscard]] static bool is_light(const RtLamp& lamp) noexcept;
+    // A new frame: the list is emptied, the frame before's kept for the reservoirs.
+    void begin() noexcept;
+    // A lamp, its place taken to the eye's space by `eye` (rows of a 3x4 matrix). False: not a light (no reach and no
+    // candela, a value that is not finite, the list full).
+    bool add_lamp(const RtLamp& lamp, const float eye[12]) noexcept;
+    // Each emitter's colour becomes the share of a surface's colour it adds at its radius at the stage's exposure,
+    // and its reach where it would add under a fiftieth.
+    void finish(float exposure_lux) noexcept;
+    // The screen's tiles for a picture `width` x `height` (`ray`: rt_eye_ray's terms, pixel to eye-space slope).
+    void bin(unsigned width, unsigned height, const float ray[4]);
+    // Where the frame before's emitters are in this list (past the list: gone), and where this list's were, in the frame
+    // before's eye space with their reach (0: not there). A frame with no history (a cut) links none. Then this list
+    // is kept as the next frame's before.
+    void link(bool history);
+
+    [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
+    [[nodiscard]] std::uint32_t across() const noexcept { return across_; }
+    [[nodiscard]] std::uint32_t down() const noexcept { return down_; }
+    [[nodiscard]] std::span<const std::uint32_t> tiles() const noexcept { return tiles_; }      // two words a tile
+    [[nodiscard]] std::span<const std::uint32_t> entries() const noexcept { return entries_; }  // emitter numbers
+    [[nodiscard]] std::span<const std::uint32_t> remap() const noexcept { return remap_; }      // a word per emitter before
+    [[nodiscard]] std::span<const float> places_before() const noexcept { return places_before_; }  // four floats each
+    [[nodiscard]] std::uint32_t count_before() const noexcept { return static_cast<std::uint32_t>(remap_.size()); }
+
+private:
+    std::vector<RtEmitter> emitters_;
+    std::vector<RtEmitter> before_;  // the frame before's, finished, in its eye space
+    std::uint32_t across_ = 0u, down_ = 0u;
+    std::vector<std::uint32_t> tiles_, entries_, remap_;
+    std::vector<float> places_before_;
+};
+
+}  // namespace galaxy::render::core

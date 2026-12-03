@@ -105,6 +105,7 @@ target_sources(galaxy_render_mtl PRIVATE
     # the renderer's hooks (mtl/renderer_mtl_rt.mm); with the back end a refusal, nothing starts.
     "${nebula_root}/runtime/src/render/core/rt_walk.cpp"
     "${nebula_root}/runtime/src/render/core/rt_glue.cpp"
+    "${nebula_root}/runtime/src/render/core/rt_emitters.cpp"
     "${nebula_root}/runtime/src/rt_game_bridge.cpp")
 target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_RT_HOST=1)
 target_link_libraries(galaxy_render_mtl PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
