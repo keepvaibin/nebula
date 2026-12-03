@@ -66,14 +66,18 @@ pace = "[pace] seconds=10 steps=600 refresh_ms=8.333 missed=%d step_work_max_us=
 (run / "run.log").write_text(pace % (50, 1, 1) + "harness: frame 0 is game frame 10\n" + pace % (40, 1, 1)
                              + pace % (2, 7000, 900) + pace % (1, 6000, 1100), encoding="utf-8")
 (run / "facts.jsonl").write_text("\n".join(json.dumps({"frame": i, "key": "process.memory",
-                                                       "value": {"seconds": i, "bytes": b}})
-                                           for i, b in enumerate((100 << 20, 300 << 20, 200 << 20))) + "\n",
+                                                       "value": {"seconds": i, "bytes": b, "video": v}})
+                                           for i, (b, v) in enumerate(((100 << 20, 50 << 20), (300 << 20, None),
+                                                                       (200 << 20, 250 << 20)))) + "\n",
                                  encoding="utf-8")
 timeline(run / "timeline.bin", records)
 f = m.figures(run)
 check(abs(f.get("late_per_min", 0) - 9.0) < 1e-6, "missed per minute from the windows after the first: %s" % f)
 check(abs(f.get("refresh_hz", 0) - 120.0) < 0.01, "the refresh: %s" % f)
 check(abs(f.get("memory_mb", 0) - 300.0) < 1e-6, "the most memory held: %s" % f)
+check(abs(f.get("video_mb", 0) - 250.0) < 1e-6, "the most video memory held (P-376), a null sample left out: %s" % f)
+check(m.history_row(f, "abc", "pc", "d3d12", "120", run)["video_mb"] == "250", "the history keeps the video memory")
+check("video_mb" in m.band.JUDGED and m.band.FLOORS["video_mb"] == m.band.FLOORS["memory_mb"], "the video memory is judged as the memory is")
 check(abs(f.get("step_max_ms", 0) - 20.0) < 1e-6, "the timeline's figures win over the [pace] lines': %s" % f)
 (run / "timeline.bin").unlink()
 f = m.figures(run)

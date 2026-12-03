@@ -111,7 +111,7 @@ check([r.get(PICTURE) for r in rows] == ["2.000", "2.000"] and rows[0].get("pict
 lines = history.read_text(encoding="utf-8").splitlines()
 check(lines[0] == "\t".join(band.COLUMNS) and all(len(l.split("\t")) == len(band.COLUMNS) for l in lines) and len(lines) == 3,
       "the history's columns and width are as before: %s" % lines[:1])
-check(band.COLUMNS[-1] == "cpu_render_ms", "no column was added to the history file")
+check(not set(band.PICTURE_VALUES) & set(band.COLUMNS), "the picture values are no columns of the history file")
 pc = history_of(2, "pc")
 check([r.get(PICTURE) for r in band.read_history(pc)] == [None, None] and sorted(p.name for p in pc.parent.iterdir()) ==
       ["measure-history.tsv"], "a PC line keeps neither: %s" % sorted(p.name for p in pc.parent.iterdir()))
