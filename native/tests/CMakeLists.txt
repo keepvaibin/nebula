@@ -149,6 +149,9 @@ native_test(native_movie_cue_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/movie_cue_
 # Sizes the 2D screens take from their content: digits, places past the widest, a picture shrunk (P-208, P-211;
 # header only).
 native_test(native_screen_counts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/screen_counts_tests.cpp")
+# MR::sort (G3.7): the same input sorts to the same order whatever sorts ran before (no pivot shuffle shared by every
+# sort); header only.
+native_test(native_sort_util_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sort_util_tests.cpp")
 # A category's run (P-265): by index, its adds and removes made at its end in the order made.
 native_test(native_category_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/category_list_tests.cpp"
     "${game_src}/NameObj/NameObjCategoryList.cpp")
