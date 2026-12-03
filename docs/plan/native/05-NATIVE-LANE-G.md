@@ -1129,11 +1129,14 @@ The game step runs on one thread (`git grep -n -E "std::thread|parallel_for" 241
   `Frame::local`), 2b (every draw slot given when its owner is made) and 2b-ii (the caches that hold list indexes keyed
   by the list, `Frame::listId`; material instance ids given when made; light records made where lights change, never
   in a draw; list ids, slots and light stamps atomic; the session's tables (site pipelines, pipeline states, texture
-  tables, pattern index lists) under one lock, `Frame::lockTables`; the session keeps every writer it makes). Left
-  for 2c: a fixed split of the draw categories into chunks, each recorded by its own writer and joined in order with
-  indexes rebased; the lights and ambient that carry from one category into the next (a chunk's draws that read a
-  light the chunk did not take get the chunk before's at the join); `LensFlare`'s sight, written in a 3-D draw and
-  read in a 2-D one.
+  tables, pattern index lists) under one lock, `Frame::lockTables`; the session keeps every writer it makes); 2c-1
+  (each draw category run recorded by its own writer and joined in order at the list's end, behind the switch's group
+  `chunks`, old by default: indexes rebased, cameras found again, the draw pass open at a chunk's ends merged; a run
+  with a sort run, a move or a target open stays on the main writer; `native/tests/frame_chunks_tests.cpp`; the 20
+  replay stops and the quick tour on three renderers equal with it new). Left: 2c-2, a chunk's start independent of
+  the chunk before (the lights and ambient it carries, read at the join instead of taken at the start; `LensFlare`'s
+  sight, written in a 3-D draw and read in a 2-D one); 2c-3, the chunks on workers, with the thread sanitizer's proof;
+  then `chunks` new by default and the single writer's path deleted.
 - **Read first.** P-146's other file-scope state is not placed by the skeleton or FM: the text writer's material, glyph run and matrix (`native/petari/src/Game/Ui/CharWriter.cpp:13-20`), the pending pane draw (`native/petari/src/Game/Ui/UiCommon.cpp:21-29`), the five matrices of `MtxUtil` (`native/petari/src/Game/Util/MtxUtil.cpp:6-14`), the fur's one `SiteMaterial` rewritten per shell (`native/petari/src/Game/Util/FurDrawer.cpp:17`), the pivot shuffle in `MR::sort` (`native/petari/include/Game/Util/SortUtil.hpp:67-78`, a function-local static shared by every sort, so a sort's order among equal keys follows the sorts before it) and the static buffer of `AstroMapObjFunction::getModelName` (`native/petari/src/Game/MapObj/AstroMapObjFunction.cpp:206-213`). Each is closed in G3.7's "Parts closed here" (plan decision); read each whole at the landing whose worker part reaches it and say which.
 
 ### G3.7 First-call stores; the shared state closed
