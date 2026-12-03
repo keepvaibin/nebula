@@ -13,6 +13,7 @@
 #include "galaxy/render/d3d11/d3d11_context.h"
 #include "galaxy/render/post_process_settings.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -70,6 +71,8 @@ private:
         std::uint64_t used = 0;
     };
     bool ensure_target(Target& target, unsigned width, unsigned height, DXGI_FORMAT format);
+    // A target's texture handed to the release worker (release_worker.h): its release is not the render thread's.
+    static void release_target(Target& target);
     void trim_idle_targets() noexcept;
     bool create_smaa_shaders(unsigned quality, Microsoft::WRL::ComPtr<ID3D11PixelShader>& edges,
                              Microsoft::WRL::ComPtr<ID3D11VertexShader>& weights_vs,
@@ -113,6 +116,13 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> smaa_edges_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> smaa_weights_vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> smaa_weights_;
+    // Every SMAA quality's three shaders, made at the start: a quality change takes them, never makes one (P-297).
+    struct SmaaShaders {
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> edges;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> weights_vs;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> weights;
+    };
+    std::array<SmaaShaders, 4> smaa_qualities_{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> smaa_blend_vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> smaa_blend_;       // every channel, the source's alpha
     Microsoft::WRL::ComPtr<ID3D11PixelShader> smaa_blend_keep_;  // under the RGB-only write
