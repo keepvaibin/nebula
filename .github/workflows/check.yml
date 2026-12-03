@@ -346,7 +346,8 @@ jobs:
           if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
           # The default setting is borderless full screen, and a window manager is there to carry it out: the window must say it is
           # full screen at the screen's size (1920 x 1080), and the system's pointer must be hidden while it has the focus.
-          for line in 'borderless full screen 1920 x 1080 pixels' "the system's pointer is hidden"; do
+          for line in 'borderless full screen 1920 x 1080 pixels' "the system's pointer is hidden" \
+                      'the swap chain is 1920 x 1080, the window 1920 x 1080 pixels: the same'; do
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^\[display\]' "$d/start.log" || true; exit 1; }
           done
       - name: Start check with FSR 3 chosen (the settings file asks for it; the log says it was made, or what the device lacks)
@@ -387,8 +388,33 @@ jobs:
           echo "weston said:"; head -n 40 "$d/weston.log"
           [ "$status" = 0 ] || { echo "the start check ended with $status"; exit 1; }
           if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
-          for line in 'SDL video driver wayland' 'headless: 3840 x 2160 pixels' 'borderless full screen 3840 x 2160 pixels'; do
+          for line in 'SDL video driver wayland' 'headless: 3840 x 2160 pixels' 'borderless full screen 3840 x 2160 pixels' \
+                      'the swap chain is 3840 x 2160, the window 3840 x 2160 pixels: the same'; do
             grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^\[display\]' "$d/start.log" || true; exit 1; }
+          done
+      - name: Start check on Wayland in a window, resized (P-345)
+        shell: bash
+        run: |
+          # The same compositor at a scale of 2, the game in a window of 1280 x 720 points, made 1600 x 900 points at the start
+          # check's middle frame as a player drags its edge: the swap chain must follow the window's pixels (3200 x 1800), not
+          # its points (swapchain_extent.h); the start check ends 7 when they differ.
+          d="$RUNNER_TEMP/start-wayland-window"
+          mkdir -p "$d/data" "$d/settings" "$d/run"
+          chmod 700 "$d/run"
+          export XDG_RUNTIME_DIR="$d/run"
+          printf 'display_mode=windowed\nwindow_width=1280\nwindow_height=720\n' > "$d/settings/config.ini"
+          weston --backend=headless --width=1920 --height=1080 --scale=2 --socket=nebula-wayland --idle-time=0 > "$d/weston.log" 2>&1 &
+          weston_pid=$!
+          for _ in $(seq 1 50); do [ -S "$XDG_RUNTIME_DIR/nebula-wayland" ] && break; sleep 0.2; done
+          [ -S "$XDG_RUNTIME_DIR/nebula-wayland" ] || { echo "weston did not start:"; cat "$d/weston.log"; exit 1; }
+          status=0
+          WAYLAND_DISPLAY=nebula-wayland SDL_VIDEODRIVER=wayland SDL_AUDIO_DRIVER=dummy timeout 300 "$RUNNER_TEMP/work/bin/nebula" --start-check 300 \
+            --start-check-resize 1600x900 --gpu-validation 1 --data "$d/data" --settings "$d/settings" --crash-dumps "$d" 2>&1 | tee "$d/start.log" || status=$?
+          kill "$weston_pid" 2>/dev/null || true
+          [ "$status" = 0 ] || { echo "the start check ended with $status"; grep -e '^\[window\]' -e '^start check' "$d/start.log" || true; exit 1; }
+          if grep -q 'VK-LIVE-ERR' "$d/start.log"; then grep 'VK-LIVE-ERR' "$d/start.log" | sort | uniq -c | head -n 20; exit 1; fi
+          for line in 'the window asked for 1600 x 900 points (asked)' 'the swap chain is 3200 x 1800, the window 3200 x 1800 pixels: the same'; do
+            grep -q "$line" "$d/start.log" || { echo "the start log has no line '$line':"; grep -e '^\[window\]' -e '^start check' "$d/start.log" || true; exit 1; }
           done
 
   macos:
