@@ -139,7 +139,6 @@ struct RenderLayout {
 struct DeviceCaps {
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     bool tearing = false;               // DXGI_FEATURE_PRESENT_ALLOW_TEARING
-    bool flip_model = false;            // DXGI 1.4+: FLIP_DISCARD swap chains
     bool unified_memory = false;        // the adapter has no video memory of its own (DXGI: DedicatedVideoMemory small)
     bool no_overwrite_constants = false;  // a dynamic constant buffer can be mapped NO_OVERWRITE (D3D11.1 options)
     unsigned max_samples = 1u;          // the most samples a pixel the scene's formats take (MSAA)
@@ -173,7 +172,10 @@ public:
     std::uint64_t signal();
     [[nodiscard]] std::uint64_t submitted_value() const noexcept { return submitted_; }
     [[nodiscard]] std::uint64_t completed_value() noexcept;
+    // False when the device is removed while waiting.
     bool wait(std::uint64_t value);
+    static constexpr unsigned long kWaitSliceMs = 500u;  // the fence's wait, between reads of the device's state
+    static constexpr unsigned kQuerySleepUs = 100u;      // the event queries' wait, between reads
 
     // A texture of `levels` levels with the views `bind` asks for (D3D11_BIND_*); `samples` above one: a multisampled
     // target. `initial`: its levels' contents, one entry a level. Null when the device refuses it.

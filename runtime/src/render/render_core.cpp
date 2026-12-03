@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <charconv>
@@ -71,6 +72,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -191,7 +193,7 @@ bool RenderCore::initialize(int w, int h) {
 
     boot_step("begins");
     // The scene at the window's picture: its exact size, square pixels.
-    const auto start_aspect = galaxy::latched_display_aspect();
+    const auto start_aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport start_content =
         galaxy::fit_content_viewport(w, h, start_aspect ? start_aspect->content_aspect : galaxy::kDesignContentAspect);
     const FrameMap start_frame = start_content.width > 0 && start_content.height > 0
@@ -199,7 +201,15 @@ bool RenderCore::initialize(int w, int h) {
                                      : FrameMap{};
     renderer_.set_window_owner(window_owner_);
     if (!renderer_.initialize(w, h, start_frame)) {
-        std::cerr << "[RenderCore] RendererD3D12::initialize failed\n";
+#if defined(NEBULA_GPU_VULKAN)
+        std::cerr << "[RenderCore] the Vulkan renderer did not start\n";
+#elif defined(NEBULA_GPU_METAL)
+        std::cerr << "[RenderCore] the Metal renderer did not start\n";
+#elif defined(NEBULA_GPU_D3D11)
+        std::cerr << "[RenderCore] the Direct3D 11 renderer did not start\n";
+#else
+        std::cerr << "[RenderCore] the Direct3D 12 renderer did not start\n";
+#endif
         return false;
     }
     boot_step("device rest");
@@ -383,19 +393,18 @@ void RenderCore::reset_monotonic_cadence(
     accumulator.published_last_sample_ns.store(0, std::memory_order_relaxed);
 }
 
-// --diagnostics memory: every ten seconds, what the renderer holds, in MB.
-void RenderCore::trace_memory() {
-    static galaxy::ClockInterval report{10'000};
-    if (!::galaxy::diagnosing(::galaxy::kDiagnoseMemory) || !report.due()) {
+#if defined(_WIN32)
+namespace {
+// --diagnostics heaps: the process's heaps, each one's busy bytes and the block sizes holding the most. The walk locks
+// each heap while it reads it, so it runs on a thread of its own (one walk at a time) and the present thread never
+// waits for it.
+void walk_heaps() {
+    static std::atomic<bool> walking{false};
+    if (walking.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-    const auto mb = [](std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
-    std::fprintf(stderr, "[memory] meshes and slots %.1f, textures %.1f\n", mb(registries_.memory_bytes()),
-                 mb(texture_store_.backend().heap_stats().used_bytes));
-#if defined(_WIN32)
-    // --diagnostics heaps: the process's heaps as well, each one's busy bytes and the block sizes holding the most.
-    const bool heaps = ::galaxy::diagnosing(::galaxy::kDiagnoseHeaps);
-    if (heaps) {
+    const auto walk = [] {
+        const auto mb = [](std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
         std::vector<HANDLE> list(GetProcessHeaps(0, nullptr));  // as many as the process has
         const DWORD count = list.empty() ? 0u : std::min<DWORD>(GetProcessHeaps(static_cast<DWORD>(list.size()), list.data()), static_cast<DWORD>(list.size()));
         for (DWORD i = 0; i < count; ++i) {
@@ -407,7 +416,9 @@ void RenderCore::trace_memory() {
             while (HeapWalk(list[i], &entry)) {
                 if ((entry.wFlags & PROCESS_HEAP_ENTRY_BUSY) != 0) {
                     busy += entry.cbData;
-                    by_size[entry.cbData] += entry.cbData;
+                    if (entry.cbData != 0u) {  // a block of no bytes holds nothing
+                        by_size[entry.cbData] += entry.cbData;
+                    }
                 } else if ((entry.wFlags & (PROCESS_HEAP_REGION | PROCESS_HEAP_UNCOMMITTED_RANGE)) == 0) {
                     free_bytes += entry.cbData;
                 }
@@ -424,6 +435,29 @@ void RenderCore::trace_memory() {
             }
             std::fprintf(stderr, "\n");
         }
+        walking.store(false, std::memory_order_release);
+    };
+    try {
+        std::thread(walk).detach();
+    } catch (const std::system_error&) {
+        walking.store(false, std::memory_order_release);  // no thread: no walk this time
+    }
+}
+}  // namespace
+#endif
+
+// --diagnostics memory: every ten seconds, what the renderer holds, in MB.
+void RenderCore::trace_memory() {
+    static galaxy::ClockInterval report{10'000};
+    if (!::galaxy::diagnosing(::galaxy::kDiagnoseMemory) || !report.due()) {
+        return;
+    }
+    const auto mb = [](std::uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
+    std::fprintf(stderr, "[memory] meshes and slots %.1f, textures %.1f\n", mb(registries_.memory_bytes()),
+                 mb(texture_store_.backend().heap_stats().used_bytes));
+#if defined(_WIN32)
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseHeaps)) {
+        walk_heaps();
     }
 #endif
     [](auto& renderer) {
@@ -572,6 +606,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
     }
     galaxy::timeline::record(galaxy::timeline::Event::SubmitBegin, 0u);
     FrameChunk chunk;
+    chunk.aspect_word = ::galaxy::g_display_aspect_word.load(std::memory_order_acquire);
     // --diagnostics pointer-latency: the step's pointer sample this list shows, timed from when the controls took it; its
     // first picture answers it (record_pointer_response). Unmoved, the stamp stays and is not counted again.
     if (::galaxy::diagnosing(::galaxy::kDiagnosePointerLatency)) {
@@ -1707,6 +1742,10 @@ void RenderCore::render_loop() {
         try {
             if (have_chunk) {
                 queue_space_cv_.notify_all();
+                if (chunk.list != nullptr) {
+                    // Its pictures are fitted with the shape it was built for (a present of the newest keeps that one's).
+                    ::galaxy::g_drawn_aspect_word.store(chunk.aspect_word, std::memory_order_release);
+                }
                 if (chunk.present_only) {
                     // An interpolation sequence presents the latest frame itself: the present a step asks for
                     // supersedes it only when it is black, and else only feeds the cadence count.
@@ -2136,6 +2175,14 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         g_drawn_game_frame = entry.data.list->game_frame;
         advance_idle_clock(entry.data.serial);
         registries_.apply(entry.registry_ops, renderer_.submitted_fence_value());
+        if (const std::string bad = registries_.bad_id(*entry.data.list); !bad.empty()) [[unlikely]] {
+            entry.data.refused = true;
+            static std::atomic<unsigned> told{0u};
+            if (told.fetch_add(1u, std::memory_order_relaxed) < 4u) {
+                std::fprintf(stderr, "[render] list %u refused: it names %s\n", entry.data.serial, bad.c_str());
+            }
+            ::galaxy::loss::note(::galaxy::loss::Kind::ListRefused);
+        }
         freed_textures_.clear();
         if (entry.texture_ops != nullptr) {
             texture_store_.apply_ops(*entry.texture_ops, freed_textures_);

@@ -56,9 +56,12 @@ int main() {
     ok &= expect(parses("kept-steps", kDiagnoseKeptSteps), "the kept steps' check has its name");
     ok &= expect(parses("store-check", kDiagnoseStoreCheck), "the unstored depth's check has its name");
     ok &= expect(parses("record-all", kDiagnoseRecordAll), "the recorded path's check has its name");
+    ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
+                        kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
+                 "P-367's planted failures have their names");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseRecordAll << 1u) - 1u.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRecordAll << 1u) - 1u, "every diagnostic has a name");
+    // line is every == (kDiagnoseFailSwapQuery << 1u) - 1u.
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseFailSwapQuery << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

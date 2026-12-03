@@ -738,6 +738,10 @@ private:
     // Creates, replaces or releases the temporal upscaler for the live render
     // and output scales, from begin_frame before its command list records.
     void prepare_temporal_upscaler();
+    // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
+    void drop_pending_upscaler();
+    // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
+    void retire_upscaler();
     // The INTERNAL RESOLUTION row's scale, taken by apply_window_size: the
     // temporal upscaler's output (its quality mode renders below it).
     FrameMap upscale_output_{};
@@ -958,11 +962,13 @@ private:
     // attachments: no set trades places with another for it. The output, wide and 2-D layer sets trade with the
     // scene's whole (swap_scene_with).
     SceneTargetSet* live_ = &scene_set_;
-    // A target made again at another size while frames are in flight (P-028): its resources wait in
-    // retired_targets_[frame_slot_] and its persistent views in retired_persistent_ until the frames that could still
+    // A target made again at another size while frames are in flight (P-028): its resources wait in retire_ring_ with
+    // the frame slot being recorded and its persistent views in retired_persistent_ until the frames that could still
     // read them are done, in place of a GPU drain. The open command list may name them too: they outlive it.
     // `own_depth_view`: the set's multisampled depth view is its own (a wide set shares the scene's).
     void retire_scene_set(SceneTargetSet& set, bool own_depth_view);
+    // Kept with the frame slot being recorded and released on the worker once the slot's fence passes (none: nothing).
+    void retire_resource(Microsoft::WRL::ComPtr<ID3D12Resource> resource);
     void retire_persistent(std::optional<DescriptorRing::Persistent>& table, unsigned count);
     // `count` persistent descriptors: a retired table no frame can read any more, else new ones.
     [[nodiscard]] DescriptorRing::Persistent fresh_persistent(unsigned count);
@@ -1213,13 +1219,8 @@ private:
     // The texture region is the first part of srv_ring_'s heap: a view's slot is its TextureStore index and the last slot
     // (null_texture_slot_) holds the null view (an empty map). When the region grows (install_texture_heap,
     // grow_texture_heap) the ring builds a larger heap; the replaced heap is kept until the GPU is past the frames that
-    // recorded commands with it.
+    // recorded commands with it (retire_ring_).
     std::uint32_t null_texture_slot_ = 0u;
-    struct RetiredHeap {
-        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap;
-        std::uint64_t fence = 0u;
-    };
-    std::vector<RetiredHeap> retired_heaps_;
     void install_texture_heap(TextureStore& cache, std::uint32_t slots);
     [[nodiscard]] DescriptorRing::Persistent allocate_persistent_descriptors(unsigned count);
     void fill_sampler_heap(ID3D12DescriptorHeap* heap, const RenderConfig& cfg);
@@ -1343,10 +1344,6 @@ private:
     // Payload bytes are copied pixels, not a device allocation-size estimate.
     std::uint64_t frame_pass_requests_ = 0;
     std::uint64_t frame_passes_drawn_ = 0;
-    using RetiredResourceList =
-        std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>;
-    std::array<RetiredResourceList, kFramesInFlight>
-        retired_targets_;
     // Interpolation: copy textures retired during a game-frame ring segment.
 
     // Conversion blit pipeline (its root signature is a module static beside the

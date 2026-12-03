@@ -103,6 +103,18 @@ latched_display_aspect() {
         g_display_aspect_word.load(std::memory_order_acquire));
 }
 
+// The shape of the frame the render thread draws and presents: the word g_display_aspect_word held when the game handed
+// that frame's list over (RenderCore sets it as it takes the list). Frames queued before a latch keep their shape and
+// those after take the new one, so the game thread never waits for the queue to latch (FM 2.1 rule 2). Zero: none taken
+// yet, the latched word is read.
+inline std::atomic<std::uint64_t> g_drawn_aspect_word{0u};
+
+[[nodiscard]] inline std::optional<DisplayAspect>
+drawn_display_aspect() {
+    const std::uint64_t drawn = g_drawn_aspect_word.load(std::memory_order_acquire);
+    return display_aspect_from_word(drawn != 0u ? drawn : g_display_aspect_word.load(std::memory_order_acquire));
+}
+
 // The latched picture's width over its height (kNarrowestContentAspect to kWidestContentAspect); the game's 16:9 before
 // the first latch. Any thread.
 [[nodiscard]] inline double latched_content_aspect() {

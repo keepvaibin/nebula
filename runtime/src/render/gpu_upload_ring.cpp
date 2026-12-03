@@ -242,7 +242,7 @@ UploadRing::Allocation UploadRing::allocate_in_chunk(std::size_t size, std::size
     }
     chunk.size = wanted;
     chunk_bytes_made_ += wanted;
-    std::cout << "[ring] name=" << name_ << " chunk bytes=" << wanted << " (a frame took more than its segment and the spill)\n";
+    std::cerr << "[ring] name=" << name_ << " chunk bytes=" << wanted << " (a frame took more than its segment and the spill)\n";
     chunks.push_back(std::move(chunk));
     return place(chunks.back());
 }

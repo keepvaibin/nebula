@@ -23,12 +23,14 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -207,6 +209,7 @@ struct ListData {
 
     // The walk's plans, made at the list's first walk (render/core/frame_plan.h): the runs of passes drawn, in the order
     // drawn, the passes dropped, and what the frame's depth and stencil are to each pass.
+    bool refused = false;  // it names an id no table holds (Registries::bad_id): never walked
     bool targets_planned = false;
     std::vector<core::PlannedRun> plan_runs;
     std::uint32_t plan_dropped = 0u;
@@ -305,10 +308,26 @@ public:
         released_lists_.clear();
     }
 
-    [[nodiscard]] const GpuMesh& mesh(std::uint32_t id) const noexcept { return meshes_[id]; }
-    [[nodiscard]] const GpuModel& model(std::uint32_t id) const noexcept { return models_[id]; }
-    [[nodiscard]] const StaticSlot& slot(std::uint32_t id) const noexcept { return slots_[id]; }
-    [[nodiscard]] const PipelineEntry& pipeline(std::uint32_t id) const noexcept { return pipelines_[id]; }
+    // A list's ids are checked as it arrives (bad_id); a read past the tables is a fault of that check.
+    [[nodiscard]] const GpuMesh& mesh(std::uint32_t id) const noexcept {
+        assert(id < meshes_.size());
+        return meshes_[id];
+    }
+    [[nodiscard]] const GpuModel& model(std::uint32_t id) const noexcept {
+        assert(id < models_.size());
+        return models_[id];
+    }
+    [[nodiscard]] const StaticSlot& slot(std::uint32_t id) const noexcept {
+        assert(id < slots_.size());
+        return slots_[id];
+    }
+    [[nodiscard]] const PipelineEntry& pipeline(std::uint32_t id) const noexcept {
+        assert(id < pipelines_.size());
+        return pipelines_[id];
+    }
+    // After apply, for the list whose ops it applied: the first id it names that no table holds ("mesh 12 of 10"), or
+    // empty. A list with one is refused (ListData::refused).
+    [[nodiscard]] std::string bad_id(const NebulaFrameList& list) const;
     void write_pipeline_list(const std::filesystem::path& path);
     [[nodiscard]] std::uint32_t pipeline_count() const noexcept { return static_cast<std::uint32_t>(pipelines_.size()); }
     // Every pipeline the game has registered (any thread), those the render thread has not been handed yet among them.

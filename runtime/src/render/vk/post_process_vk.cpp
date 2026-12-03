@@ -571,6 +571,9 @@ void PostProcessorVk::begin_pass(VkCommandBuffer commands, VkRenderPass pass, co
 void PostProcessorVk::draw(VkCommandBuffer commands, VkPipeline pipeline, std::initializer_list<VkImageView> inputs,
                            const VkRect2D& viewport, const PostConstants& constants, const SetAllocator& allocate,
                            const VkRect2D* scissor) const {
+    if (pipeline == VK_NULL_HANDLE) {
+        return;  // not made (its build failed): the pass is skipped and its target keeps what it holds
+    }
     const VkDescriptorSet set = allocate(image_layout_);
     std::array<VkDescriptorImageInfo, 3> images{};
     std::array<VkWriteDescriptorSet, 3> writes{};

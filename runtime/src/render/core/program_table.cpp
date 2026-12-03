@@ -57,16 +57,45 @@ struct Blob {
 // A dev run's programs: dev/programs.bin beside the program, kept for the run.
 std::vector<unsigned char> g_dev_programs;
 
+// A programs file of `size` bytes (0: not known) whose counts and every program's place lie inside it.
+bool fits(const unsigned char* bytes, std::size_t size) noexcept {
+    if (size == 0u) {
+        return true;
+    }
+    if (size < 64u) {
+        return false;
+    }
+    std::uint32_t vertex_count = 0u, pixel_count = 0u;
+    std::memcpy(&vertex_count, bytes + 8u, 4u);
+    std::memcpy(&pixel_count, bytes + 12u, 4u);
+    const std::uint64_t rows = std::uint64_t{vertex_count} + pixel_count;
+    if (rows > (size - 64u) / sizeof(Row)) {
+        return false;
+    }
+    for (std::uint64_t r = 0; r < rows; ++r) {
+        Row row;
+        std::memcpy(&row, bytes + 64u + r * sizeof(Row), sizeof(Row));
+        for (const auto& variant : row.variants) {
+            if (variant.offset > size || variant.size > size - variant.offset) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 Blob open_blob() noexcept {
     Blob blob;
     try {
         if (dev_shader_file("programs.bin", g_dev_programs)) {
-            if (g_dev_programs.size() >= 64u && std::memcmp(g_dev_programs.data(), "NBPROG04", 8u) == 0) {
+            if (g_dev_programs.size() >= 64u && std::memcmp(g_dev_programs.data(), "NBPROG04", 8u) == 0 &&
+                fits(g_dev_programs.data(), g_dev_programs.size())) {
                 blob.bytes = g_dev_programs.data();
                 std::fprintf(stderr, "[dev-shaders] programs from dev/programs.bin (%zu bytes, interface %.40s)\n",
                              g_dev_programs.size(), reinterpret_cast<const char*>(g_dev_programs.data() + 16u));
             } else {
-                std::fprintf(stderr, "[dev-shaders] dev/programs.bin refused (not a programs file): the linked ones\n");
+                std::fprintf(stderr, "[dev-shaders] dev/programs.bin refused (not a programs file, or its counts or places "
+                                     "run past its end): the linked ones\n");
             }
         }
     } catch (const std::exception&) {
@@ -80,6 +109,11 @@ Blob open_blob() noexcept {
         return blob;
     }
     blob.bytes = static_cast<const unsigned char*>(LockResource(LoadResource(module, resource)));
+    if (blob.bytes != nullptr && !fits(blob.bytes, SizeofResource(module, resource))) {
+        std::fprintf(stderr, "[programs] the linked programs' counts or places run past their end: none loaded\n");
+        blob.bytes = nullptr;
+        return blob;
+    }
 #else
     blob.bytes = nebula_programs_begin;
 #endif

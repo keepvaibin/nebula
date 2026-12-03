@@ -46,8 +46,9 @@ enum class RendererRefusal : std::uint8_t {
     kVulkanVersion,          // Vulkan 1.0 without VK_KHR_maintenance1 and VK_KHR_get_physical_device_properties2
     kNoSwapchain,            // Vulkan: no VK_KHR_swapchain
     kNoPresentQueue,         // Vulkan: no graphics queue that presents to a window
+    kNoDxgi14,               // Direct3D 11: the DXGI factory does not answer IDXGIFactory4 (DXGI 1.4, Windows 10)
 };
-inline constexpr std::size_t kRendererRefusalCount = 13u;
+inline constexpr std::size_t kRendererRefusalCount = 14u;
 
 // A refusal's word in the renderer check's output ("none", "no-device"...); its reason for a log ("no shader model 6.0").
 [[nodiscard]] const char* refusal_key(RendererRefusal refusal) noexcept;
@@ -65,6 +66,7 @@ struct D3D11Facts {
     unsigned feature_level = 0u;    // its D3D_FEATURE_LEVEL (0xb000: 11_0)
     bool device1 = false;           // ID3D11Device1 and ID3D11DeviceContext1
     bool constant_buffer_offsets = false;  // ConstantBufferOffsetting and ConstantBufferPartialUpdate
+    bool dxgi14 = false;            // the DXGI factory answers IDXGIFactory4 (the flip-model swap chain's interfaces)
 };
 struct VulkanFacts {
     bool swapchain = false;                 // VK_KHR_swapchain

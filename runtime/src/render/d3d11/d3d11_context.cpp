@@ -5,10 +5,13 @@
 
 #include "galaxy/launch_args.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/renderer_common.h"
 #include "galaxy/render/renderer_choice.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <iostream>
 
@@ -48,6 +51,17 @@ void set_name(ID3D11DeviceChild* object, const char* name) {
 
 std::uint64_t round_up(std::uint64_t value, std::uint64_t step) {
     return (value + step - 1u) / step * step;
+}
+
+// The Windows build number (RtlGetVersion: GetVersionEx answers as the program's manifest allows), 0 if not known.
+unsigned long windows_build() noexcept {
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto get = ntdll != nullptr ? reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))
+                                      : nullptr;
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return get != nullptr && get(&version) == 0 ? version.dwBuildNumber : 0u;
 }
 
 }  // namespace
@@ -107,6 +121,14 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
         std::stable_partition(adapters.begin(), adapters.end(), chosen);
         std::cout << "[gpu] chosen " << chosen_gpu << (present ? " first" : " not present; choosing automatically") << '\n';
     }
+    // What tells a system apart in a report (P-367): its Windows build and the DXGI factories that answer. Without
+    // IDXGIFactory4 (DXGI 1.4, Windows 10) no adapter is taken: the swap chain is a flip-model IDXGISwapChain3.
+    ComPtr<IDXGIFactory4> factory4;
+    ComPtr<IDXGIFactory5> factory5;
+    const bool dxgi14 = SUCCEEDED(factory_.As(&factory4)) && !::galaxy::diagnosing(::galaxy::kDiagnoseNoDxgi14);
+    const bool dxgi15 = SUCCEEDED(factory_.As(&factory5));
+    std::cout << "[gpu] d3d11 windows-build=" << windows_build() << " factories: IDXGIFactory2=1 IDXGIFactory4="
+              << (dxgi14 ? 1 : 0) << " IDXGIFactory5=" << (dxgi15 ? 1 : 0) << '\n';
     std::string refused;
     for (const ComPtr<IDXGIAdapter1>& adapter : adapters) {
         DXGI_ADAPTER_DESC1 desc{};
@@ -132,6 +154,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
             hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags, kLevels,
                                    static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION, &device, &level, &context);
         }
+        std::cout << "[gpu] " << name << ": driver " << dxgi_driver_version(adapter.Get()) << ", D3D11CreateDevice hr=0x"
+                  << std::hex << static_cast<unsigned long>(hr) << std::dec << '\n';
         if (FAILED(hr)) {
             continue;
         }
@@ -139,6 +163,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
         // offset and written in part, as the draws' rows live in shared buffers); the renderer check judges every card
         // by the same rule.
         D3D11Facts facts;
+        facts.dxgi14 = dxgi14;
         facts.device = true;
         facts.feature_level = static_cast<unsigned>(level);
         ComPtr<ID3D11Device1> device1;
@@ -187,11 +212,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
         factory_.Reset();
         return false;
     }
-    ComPtr<IDXGIFactory4> factory4;
-    caps_.flip_model = SUCCEEDED(factory_.As(&factory4));
-    ComPtr<IDXGIFactory5> factory5;
     BOOL tearing = FALSE;
-    caps_.tearing = SUCCEEDED(factory_.As(&factory5)) &&
+    caps_.tearing = dxgi15 &&
                     SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))) &&
                     tearing != FALSE;
     // The most samples every scene format takes.
@@ -211,8 +233,13 @@ bool Context::initialize(const std::string& chosen_gpu, bool debug_layer) {
     ComPtr<ID3D11Device5> device5;
     if (SUCCEEDED(device_.As(&device5)) && SUCCEEDED(device5->CreateFence(0u, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_)))) {
         fence_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    } else {
-        fence_.Reset();
+        if (fence_event_ == nullptr) {
+            std::fprintf(stderr, "[d3d11] the fence's event could not be made (error %lu): event queries instead\n",
+                         static_cast<unsigned long>(GetLastError()));
+            fence_.Reset();
+        }
+    }
+    if (fence_ == nullptr) {
         fence_queries_.resize(8u);
         D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0u};
         for (ComPtr<ID3D11Query>& q : fence_queries_) {
@@ -336,7 +363,19 @@ bool Context::wait(std::uint64_t value) {
         if (FAILED(fence_->SetEventOnCompletion(value, fence_event_))) {
             return false;
         }
-        WaitForSingleObject(fence_event_, INFINITE);
+        // In slices: a removed device never signals, so each expiry asks whether it is still there.
+        for (;;) {
+            const DWORD waited = WaitForSingleObject(fence_event_, kWaitSliceMs);
+            if (waited == WAIT_OBJECT_0) {
+                break;
+            }
+            if (waited != WAIT_TIMEOUT || device_->GetDeviceRemovedReason() != S_OK) {
+                return false;
+            }
+            if (completed_value() >= value) {
+                return true;
+            }
+        }
         (void)completed_value();
         return true;
     }
@@ -350,7 +389,8 @@ bool Context::wait(std::uint64_t value) {
         if (hr == S_OK && done != FALSE) {
             ++completed_;
         } else {
-            SwitchToThread();
+            // A short sleep between reads: the thread gives its core up instead of turning on it.
+            std::this_thread::sleep_for(std::chrono::microseconds(kQuerySleepUs));
         }
     }
     return true;

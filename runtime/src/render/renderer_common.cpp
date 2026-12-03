@@ -22,7 +22,9 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace galaxy::render {
@@ -483,20 +485,28 @@ std::string dxgi_driver_version(IDXGIAdapter* adapter) {
 #endif
 
 void write_ppm_async(std::string path, std::vector<std::uint8_t> rgb, unsigned width, unsigned height) {
-    {
-        const std::lock_guard<std::mutex> hold(g_picture_files_lock);
-        ++g_picture_files_open;
+    const auto write = [](const std::string& to, const std::vector<std::uint8_t>& pixels, unsigned w, unsigned h) {
+        std::ofstream out(to, std::ios::binary | std::ios::trunc);
+        out << "P6\n" << w << ' ' << h << "\n255\n";
+        out.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+    };
+    // Shared, so a thread that cannot be made leaves the pixels here to write.
+    const auto pixels = std::make_shared<const std::vector<std::uint8_t>>(std::move(rgb));
+    // The lock is held while the thread is made: its count down waits for the count up below.
+    std::unique_lock<std::mutex> hold(g_picture_files_lock);
+    try {
+        std::thread([path, pixels, width, height, write] {
+            write(path, *pixels, width, height);
+            const std::lock_guard<std::mutex> done(g_picture_files_lock);
+            --g_picture_files_open;
+            g_picture_files_done.notify_all();
+        }).detach();
+    } catch (const std::system_error&) {
+        hold.unlock();
+        write(path, *pixels, width, height);  // no thread: written here
+        return;
     }
-    std::thread([path = std::move(path), rgb = std::move(rgb), width, height] {
-        {
-            std::ofstream out(path, std::ios::binary | std::ios::trunc);
-            out << "P6\n" << width << ' ' << height << "\n255\n";
-            out.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
-        }
-        const std::lock_guard<std::mutex> hold(g_picture_files_lock);
-        --g_picture_files_open;
-        g_picture_files_done.notify_all();
-    }).detach();
+    ++g_picture_files_open;
 }
 
 // The scene's words (post_process_settings.h): here beside write_capture_rows, since the shader tools build this

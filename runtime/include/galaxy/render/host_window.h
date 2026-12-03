@@ -11,6 +11,7 @@
 #include "galaxy/render/window_owner.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -58,6 +59,9 @@ extern std::atomic<std::uint64_t> pending_resize_extent;
 // recreates both.
 extern std::atomic<bool> surface_withdrawn;
 extern std::timed_mutex surface_use;
+// The longest the renderer waits to take surface_use: the platform's own wait for it (Android: 2 s) before it lets the
+// surface go.
+inline constexpr std::chrono::seconds kSurfaceHandOver{2};
 // The platform stopped waiting for surface_use (Android: 2 s after surface_withdrawn) and let the surface go while the
 // renderer held it (P-281). The renderer presents nothing more into it and runs the device-lost path; it clears this when
 // it lets its own surface go, so a surface made after that never sees it.

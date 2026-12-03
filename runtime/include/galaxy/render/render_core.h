@@ -170,6 +170,9 @@ private:
         // The moment of the step that made it on the step clock (set_step_moment); 0 none.
         std::int64_t step_moment_qpc = 0;
         NebulaFrameList* list = nullptr;
+        // The output's shape the game built the list for (g_display_aspect_word as it was handed over): the renderer fits
+        // the list's pictures with it (drawn_display_aspect).
+        std::uint64_t aspect_word = 0u;
         // The list's own arrival: when the game handed it over (QPC, its thread) and the moment of the step that made
         // it; with in-between pictures its sequence starts from these (I-004), not from the present asked later.
         std::int64_t list_asked_qpc = 0;

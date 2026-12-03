@@ -120,6 +120,12 @@ enum Diagnostic : std::uint64_t {
     // record-all (R7.5's proof, not a setting): every draw pass of 96 items or more is recorded in parallel, not only
     // those of 1500 or more, so a short run takes the recorded path
     kDiagnoseRecordAll = std::uint64_t{1} << 48u,
+    // P-367's proof (Direct3D 11; planted failures, not settings): no-dxgi14 takes the system for one without
+    // IDXGIFactory4 (the start is refused with its reason); fail-swap-create and fail-swap-query fail the swap chain's
+    // making and its IDXGISwapChain3 query with the HRESULTs a driver gives
+    kDiagnoseNoDxgi14 = std::uint64_t{1} << 49u,
+    kDiagnoseFailSwapCreate = std::uint64_t{1} << 50u,
+    kDiagnoseFailSwapQuery = std::uint64_t{1} << 51u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -182,6 +188,9 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"kept-steps", kDiagnoseKeptSteps},
     {"store-check", kDiagnoseStoreCheck},
     {"record-all", kDiagnoseRecordAll},
+    {"no-dxgi14", kDiagnoseNoDxgi14},
+    {"fail-swap-create", kDiagnoseFailSwapCreate},
+    {"fail-swap-query", kDiagnoseFailSwapQuery},
     {"frames", kDiagnoseFrames},
     {"gpu", kDiagnoseGpuPasses},
     {"threads", kDiagnoseThreadCpu | kDiagnoseProfile},

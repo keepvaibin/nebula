@@ -143,6 +143,8 @@ void check_d3d11(std::vector<Card>& cards) {
             continue;
         }
         D3D11Facts facts;
+        ComPtr<IDXGIFactory4> factory4;
+        facts.dxgi14 = SUCCEEDED(card.adapter->GetParent(IID_PPV_ARGS(&factory4)));
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
         D3D_FEATURE_LEVEL level{};

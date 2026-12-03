@@ -1567,12 +1567,22 @@ DescriptorRing::Persistent RendererD3D12::fresh_persistent(unsigned count) {
     return allocate_persistent_descriptors(count);
 }
 
+void RendererD3D12::retire_resource(ComPtr<ID3D12Resource> resource) {
+    if (!resource) {
+        return;
+    }
+    // The video-memory log counts textures (device-local); buffers (rings, chunks, streams) are not counted.
+    const std::uint64_t bytes =
+        resource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? 0u : allocation_bytes(resource.Get());
+    retire_ring_.retire(frame_slot_, std::move(resource), bytes, core::RetireRing::Release::Worker);
+}
+
 void RendererD3D12::retire_scene_set(SceneTargetSet& set, bool own_depth_view) {
     // std::addressof: ComPtr's operator& releases what it holds.
     for (ComPtr<ID3D12Resource>* resource : {std::addressof(set.color), std::addressof(set.depth),
                                              std::addressof(set.msaa.color), std::addressof(set.msaa.depth)}) {
         if (*resource) {
-            retired_targets_[frame_slot_].push_back(std::move(*resource));
+            retire_resource(std::move(*resource));
         }
         resource->Reset();
     }
@@ -1692,7 +1702,7 @@ bool RendererD3D12::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
     FramePassTarget& dest = frame_pass_targets_[dest_key];
     if (!dest.texture || dest.width != extent.width || dest.height != extent.height) {
         if (dest.texture) {
-            retired_targets_[frame_slot_].push_back(std::move(dest.texture));
+            retire_resource(std::move(dest.texture));
         }
         dest = {};
         D3D12_RESOURCE_DESC rd{};
@@ -1918,7 +1928,7 @@ void RendererD3D12::apply_window_size() {
     }
     const RenderConfig render = get_render_config();
     // The picture's exact size on the screen, square pixels. A quality upscaler renders a whole scale below it.
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -1947,9 +1957,7 @@ void RendererD3D12::apply_window_size() {
     // old targets and every scaled copy destination before they go away.
     wait_for_gpu();
     frame_pass_targets_.clear();
-    for (auto& retired : retired_targets_) {
-        retired.clear();
-    }
+    retire_ring_.release_all();
     const FrameMap previous = scene_extent_;
     if (format_changes) {
         // The post chain first: a format it cannot take leaves everything as it was.
@@ -2747,7 +2755,6 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
         }
         srv_ring_.set_sampler_heap(sampler_heap_.Get());
         srv_ring_.on_frames_grown([](void* renderer) { static_cast<RendererD3D12*>(renderer)->texture_heap_replaced(); }, this);
-        retired_heaps_.clear();
         null_texture_slot_ = 0u;
         mirrored_backend_ = nullptr;
         mirrored_store_ = nullptr;
@@ -2815,7 +2822,7 @@ void RendererD3D12::install_texture_heap(TextureStore& cache, std::uint32_t slot
     if (grown) {
         Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> replaced = srv_ring_.resize_textures(slots);
         if (replaced) {
-            retired_heaps_.push_back({std::move(replaced), next_fence_value_ + 1u});
+            retire_ring_.retire(frame_slot_, std::move(replaced), 0u, core::RetireRing::Release::Worker);
         }
     }
     const std::uint32_t count = srv_ring_.texture_slots();
@@ -2934,7 +2941,7 @@ void RendererD3D12::free_target(std::uint32_t id, TextureStore& textures) {
     }
     for (auto it = frame_pass_targets_.begin(); it != frame_pass_targets_.end();) {
         if (static_cast<std::uint32_t>(it->first) == id) {
-            retired_targets_[frame_slot_].push_back(std::move(it->second.texture));
+            retire_resource(std::move(it->second.texture));
             it = frame_pass_targets_.erase(it);
         } else {
             ++it;
@@ -2988,17 +2995,8 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
     for (const auto& entry : target_slots_) {
         slots += set_bytes(entry.second.set);
     }
-    // Resources waiting out their frames: textures count as device-local, buffers (retired rings and chunks) are listed apart.
-    std::uint64_t retired_textures = 0u;
-    std::uint64_t retired_buffers = 0u;
-    for (const RetiredResourceList& list : retired_targets_) {
-        for (const Microsoft::WRL::ComPtr<ID3D12Resource>& resource : list) {
-            if (resource) {
-                (resource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? retired_buffers : retired_textures) +=
-                    allocation_bytes(resource.Get());
-            }
-        }
-    }
+    // Textures waiting out their frames (retire_resource), device-local.
+    const std::uint64_t retired_textures = retire_ring_.bytes();
     std::uint64_t ring_local = 0u;
     std::uint64_t ring_host = 0u;
     std::uint64_t chunk_local = 0u;
@@ -3008,13 +3006,7 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
         (ring->local() ? chunk_local : chunk_host) += ring->live_chunk_bytes();
     }
     const PlacedTextureAllocator::Stats frame_pass_heap = frame_pass_heap_.stats();
-    std::uint64_t descriptor_heaps = srv_ring_.heap_bytes();
-    const std::uint64_t descriptor_stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    for (const RetiredHeap& retired : retired_heaps_) {
-        if (retired.heap) {
-            descriptor_heaps += std::uint64_t{retired.heap->GetDesc().NumDescriptors} * descriptor_stride;
-        }
-    }
+    const std::uint64_t descriptor_heaps = srv_ring_.heap_bytes();  // the live heaps (replaced ones wait in retire_ring_)
     const std::uint64_t accounted = outside.texture_heap_bytes + frame_pass_heap.heap_bytes +
                                     scene + slots + outside.picture_bytes + retired_textures + ring_local + chunk_local +
                                     descriptor_heaps + outside.mesh_local_bytes;
@@ -3022,7 +3014,7 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
                  "[vram] breakdown os-usage=%.0f budget=%.0f MB | textures heaps=%llu %.0f used=%.1f committed=%llu | "
                  "scene-targets=%.1f target-slots=%zu %.1f frame-pass=%zu in %.0f (heap) pictures=%u %.1f retired=%.1f | "
                  "rings local=%.0f chunks=%.0f | descriptor-heaps=%.1f | accounted=%.0f other=%.0f | "
-                 "host: staging=%.0f mesh-pages=%u (empty %u) %.0f (%.0f in video memory) live %.1f slots=%u %.1f rings=%.0f chunks=%.0f retired-buffers=%.1f | "
+                 "host: staging=%.0f mesh-pages=%u (empty %u) %.0f (%.0f in video memory) live %.1f slots=%u %.1f rings=%.0f chunks=%.0f | "
                  "pipelines=%llu\n",
                  mb(usage), mb(budget), static_cast<unsigned long long>(outside.texture_heaps), mb(outside.texture_heap_bytes),
                  mb(outside.texture_used_bytes), static_cast<unsigned long long>(outside.texture_committed), mb(scene),
@@ -3031,7 +3023,7 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
                  mb(accounted), usage > accounted ? mb(usage - accounted) : 0.0, mb(outside.staging_bytes), outside.mesh_pages,
                  outside.mesh_empty_pages, mb(outside.mesh_page_bytes), mb(outside.mesh_local_bytes), mb(outside.mesh_live_bytes),
                  outside.slots,
-                 mb(outside.slot_bytes), mb(ring_host), mb(chunk_host), mb(retired_buffers),
+                 mb(outside.slot_bytes), mb(ring_host), mb(chunk_host),
                  static_cast<unsigned long long>(outside.pipelines));
 }
 
@@ -3171,9 +3163,6 @@ void RendererD3D12::shutdown() {
     frame_pass_requests_ = 0u;
     frame_passes_drawn_ = 0u;
     frame_pass_targets_.clear();
-    for (auto& retired : retired_targets_) {
-        retired.clear();
-    }
     live_->color.Reset();
     live_->depth.Reset();
     for (auto& b : backbuffers_) b.Reset();
@@ -3182,7 +3171,6 @@ void RendererD3D12::shutdown() {
     sampler_slots_.reset();
     sampler_ready_ = false;
     texture_list_chunks_.clear();
-    retired_heaps_.clear();
     mirrored_backend_ = nullptr;
     mirrored_store_ = nullptr;
     release_latency_wait();
@@ -3562,7 +3550,7 @@ gpu::Address RendererD3D12::zero_stream(std::uint32_t bytes) {
     if (bytes > zero_stream_bytes_) {
         // Frames in flight read the old one: it goes with them.
         if (zero_stream_.buffer) {
-            retired_targets_[frame_slot_].push_back(std::move(zero_stream_.buffer));
+            retire_resource(std::move(zero_stream_.buffer));
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         zero_stream_ = gpu::create_upload_memory(device_.Get(), zero_stream_bytes_, "zero stream");
@@ -3686,8 +3674,13 @@ void RendererD3D12::begin_frame() {
                                         {&matrix_ring_, "matrix", kRingSegments, false}};
         if (const RingRemake due = upload_rings_due(rings, frame_index_, ring_growth_failed_); due != RingRemake::None) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::RingResize);
-            std::vector<gpu::BufferRef>& old = retired_targets_[(frame_index_ + kFramesInFlight - 1u) % kFramesInFlight];
-            if (remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old)) {
+            std::vector<gpu::BufferRef> old;
+            const bool remade = remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old);
+            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
+            for (gpu::BufferRef& buffer : old) {
+                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
+            }
+            if (remade) {
                 // The vertex and matrix rings share one segment counter and one fence for each segment (history_segment_,
                 // history_segment_fence_). A ring made again is a new buffer, every segment of which is free; a ring that was not made
                 // again (the vertex ring, when only the matrix ring grew) keeps the segments the frames in flight write and read, so
@@ -3865,22 +3858,11 @@ void RendererD3D12::begin_frame() {
     index_ring_.begin_frame(frame_slot_);
     constant_ring_.begin_frame(frame_slot_);
     srv_ring_.begin_frame(frame_slot_);
-    {
-        // Released on the worker (release_worker.h): a GPU allocation's release takes 1 to 2 ms of driver and kernel.
-        const std::uint64_t completed = completed_fence_value();
-        const auto idle = std::stable_partition(retired_heaps_.begin(), retired_heaps_.end(),
-                                                [&](const RetiredHeap& retired) { return retired.fence > completed; });
-        if (idle != retired_heaps_.end()) {
-            std::vector<RetiredHeap> done(std::make_move_iterator(idle), std::make_move_iterator(retired_heaps_.end()));
-            retired_heaps_.erase(idle, retired_heaps_.end());
-            release_all_later(done);
-        }
-    }
-    // What this slot gave up goes first: its fence has passed, and the reset may retire the sampler heap to it.
-    retire_ring_.release(frame_slot_);
+    // What this slot gave up goes first: its fence has passed, and the reset may retire the sampler heap to it. GPU
+    // allocations are released on the worker (release_worker.h): a release takes 1 to 2 ms of driver and kernel.
+    retire_ring_.release(frame_slot_, [](std::function<void()> destroy) { release_later(std::move(destroy)); });
     reset_sampler_frame();
     bound_rt_aux_ = 0u;
-    release_all_later(retired_targets_[frame_slot_]);
     game_bloom_.trim_idle(frame_index_, kFramesInFlight);
     ambient_occlusion_.trim_idle(frame_index_, kFramesInFlight);
     trim_idle_effect_targets();
@@ -4115,7 +4097,7 @@ ID3D12Resource* RendererD3D12::hdr_capture_picture(const DisplayTexture& source,
     if (!hdr_capture_target_ || hdr_capture_target_->GetDesc().Width != host_window::backbuffer_width ||
         hdr_capture_target_->GetDesc().Height != host_window::backbuffer_height) {
         if (hdr_capture_target_) {
-            retired_targets_[frame_slot_].push_back(std::move(hdr_capture_target_));  // P-028: no GPU drain
+            retire_resource(std::move(hdr_capture_target_));  // P-028: no GPU drain
         }
         hdr_capture_target_.Reset();
         if (!hdr_capture_rtv_heap_) {
@@ -4548,7 +4530,7 @@ std::uint64_t RendererD3D12::end_frame(
     srv_ring_.flush();
     // Heaps the descriptor ring replaced while it grew: freed once this frame's submission has completed.
     for (Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>& replaced : srv_ring_.take_replaced()) {
-        retired_heaps_.push_back({std::move(replaced), next_fence_value_ + 1u});
+        retire_ring_.retire(frame_slot_, std::move(replaced), 0u, core::RetireRing::Release::Worker);
     }
     const HRESULT close_hr = command_list_->Close();
     if (FAILED(close_hr)) {
@@ -4690,7 +4672,7 @@ void RendererD3D12::trim_idle_effect_targets() {
     // ComPtr's operator& yields a ComPtrRef, so each resource goes through a reference.
     const auto retire = [this](Microsoft::WRL::ComPtr<ID3D12Resource>& resource) {
         if (resource) {
-            retired_targets_[frame_slot_].push_back(std::move(resource));
+            retire_resource(std::move(resource));
         }
     };
     if (frame_generation_running()) {
@@ -4719,16 +4701,16 @@ void RendererD3D12::trim_idle_effect_targets() {
     // The output scene target and the wide set are the live scene target while a swap holds them; between scenes they
     // are idle targets of their own.
     if (alt_scene_.color && !output_scene_active_ && !wide_live_ && idle_since(output_scene_used_step_)) {
-        retired_targets_[frame_slot_].push_back(std::move(alt_scene_.color));
-        retired_targets_[frame_slot_].push_back(std::move(alt_scene_.depth));
+        retire_resource(std::move(alt_scene_.color));
+        retire_resource(std::move(alt_scene_.depth));
         alt_scene_.map = FrameMap{};
         release_conv_table(alt_scene_.conv_ring);
     }
     if (hdr_scene_scene_.color && !wide_live_ && !output_scene_active_ && !target_pass_active_ &&
         idle_since(wide_scene_used_step_)) {
-        retired_targets_[frame_slot_].push_back(std::move(hdr_scene_scene_.color));
+        retire_resource(std::move(hdr_scene_scene_.color));
         if (hdr_scene_scene_.msaa.color) {
-            retired_targets_[frame_slot_].push_back(std::move(hdr_scene_scene_.msaa.color));
+            retire_resource(std::move(hdr_scene_scene_.msaa.color));
         }
         hdr_scene_scene_.depth.Reset();  // the scene target's own depth, held by the scene target too
         hdr_scene_scene_.map = FrameMap{};
@@ -4736,12 +4718,12 @@ void RendererD3D12::trim_idle_effect_targets() {
     }
     if (layer2d_set_.color && !layer2d_live_ && !output_scene_active_ && !target_pass_active_ &&
         idle_since(layer2d_used_step_)) {
-        retired_targets_[frame_slot_].push_back(std::move(layer2d_set_.color));
+        retire_resource(std::move(layer2d_set_.color));
         if (layer2d_set_.msaa.color) {
-            retired_targets_[frame_slot_].push_back(std::move(layer2d_set_.msaa.color));
+            retire_resource(std::move(layer2d_set_.msaa.color));
         }
         if (layer2d_base_) {
-            retired_targets_[frame_slot_].push_back(std::move(layer2d_base_));
+            retire_resource(std::move(layer2d_base_));
         }
         layer2d_set_.depth.Reset();
         layer2d_set_.msaa.depth.Reset();
@@ -4759,10 +4741,10 @@ bool RendererD3D12::ensure_motion_target() {
     if (motion_target_) {
         // A render-scale change inside a scene: this frame's command list
         // may still name them.
-        retired_targets_[frame_slot_].push_back(std::move(motion_target_));
-        retired_targets_[frame_slot_].push_back(std::move(reactive_target_));
-        retired_targets_[frame_slot_].push_back(std::move(layer_color_));
-        retired_targets_[frame_slot_].push_back(std::move(layer_trans_));
+        retire_resource(std::move(motion_target_));
+        retire_resource(std::move(reactive_target_));
+        retire_resource(std::move(layer_color_));
+        retire_resource(std::move(layer_trans_));
     }
     motion_target_.Reset();
     reactive_target_.Reset();
@@ -4903,18 +4885,15 @@ void RendererD3D12::record_layer_begin() {
     command_list_->ClearRenderTargetView(layer_trans_rtv_, one, 0u, nullptr);
 }
 
-// Command lists recorded before this point may name the old context; none is
-// open, so waiting for the GPU is enough before it goes.
+// Command lists recorded before this point may name the old context: it goes to the retire ring with the frame slot
+// last recorded, and is destroyed once that slot's fence has passed.
 void RendererD3D12::prepare_temporal_upscaler() {
     // The context's largest render size: the scene targets' (dynamic resolution's steps are within it).
     const FrameMap render_map = scene_extent_;
     const FrameMap output_map = upscale_output_;
     if (!temporal_mode() || output_map.empty() || render_map.width > output_map.width) {
-        if (temporal_) {
-            wait_for_gpu();
-            temporal_.reset();
-        }
-        temporal_pending_ = {};
+        retire_upscaler();
+        drop_pending_upscaler();
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
@@ -4943,12 +4922,8 @@ void RendererD3D12::prepare_temporal_upscaler() {
         }
         return;
     }
-    if (temporal_) {
-        wait_for_gpu();
-        temporal_.reset();
-    }
-    // A creation still running for older sizes is waited for and dropped.
-    temporal_pending_ = {};
+    retire_upscaler();
+    drop_pending_upscaler();
     temporal_kind_ = kind;
     temporal_quality_ = quality;
     temporal_wide_ = wide;
@@ -4976,6 +4951,33 @@ void RendererD3D12::prepare_temporal_upscaler() {
         std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh
                   << " -> " << ow << "x" << oh << "\n";
     }
+}
+
+// DLSS frees its resources by viewport, and every DLSS context has viewport 0: an old one destroyed after the new one is
+// made would free the new one's. It goes after a wait for the GPU until each context has its own viewport (P-049).
+void RendererD3D12::retire_upscaler() {
+    if (!temporal_) {
+        return;
+    }
+    if (temporal_kind_ == 3u) {
+        wait_for_gpu();
+        temporal_.reset();
+        return;
+    }
+    retire_ring_.retire(frame_slot_, std::move(temporal_));
+}
+
+void RendererD3D12::drop_pending_upscaler() {
+    if (!temporal_pending_.valid()) {
+        return;
+    }
+    auto pending = std::make_shared<std::future<std::unique_ptr<TemporalUpscaler>>>(std::move(temporal_pending_));
+    release_later([pending] {
+        try {
+            (void)pending->get();  // made for sizes no longer wanted: destroyed here, never used
+        } catch (...) {
+        }
+    });
 }
 
 bool RendererD3D12::scene_temporal_begin(float& jitter_x, float& jitter_y) {
@@ -5155,7 +5157,7 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
 }
 
 FrameMap RendererD3D12::output_frame_for_window() const {
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const double content_aspect =
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect;
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
@@ -5182,8 +5184,8 @@ bool RendererD3D12::ensure_output_scene(const FrameMap& map) {
     if (alt_scene_.color) {
         // A new output scale (window resize or internal resolution): frames in
         // flight and this frame's command list may still name the old targets.
-        retired_targets_[frame_slot_].push_back(std::move(alt_scene_.color));
-        retired_targets_[frame_slot_].push_back(std::move(alt_scene_.depth));
+        retire_resource(std::move(alt_scene_.color));
+        retire_resource(std::move(alt_scene_.depth));
     }
     release_conv_table(alt_scene_.conv_ring);  // its views are written below
     alt_scene_.color.Reset();
@@ -5433,7 +5435,7 @@ void RendererD3D12::retire_target_slot(TargetSlot& slot) {
     // ComPtr's operator& yields a ComPtrRef, so each resource goes through a reference.
     const auto retire = [this](Microsoft::WRL::ComPtr<ID3D12Resource>& resource) {
         if (resource) {
-            retired_targets_[frame_slot_].push_back(std::move(resource));
+            retire_resource(std::move(resource));
         }
     };
     retire(slot.set.color);
@@ -5549,7 +5551,7 @@ void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
     if (!fg_hudless_display_.texture || fg_hudless_display_.texture->GetDesc().Width != desc.Width ||
         fg_hudless_display_.texture->GetDesc().Height != desc.Height) {
         if (fg_hudless_display_.texture) {
-            retired_targets_[frame_slot_].push_back(std::move(fg_hudless_display_.texture));  // P-028: no GPU drain
+            retire_resource(std::move(fg_hudless_display_.texture));  // P-028: no GPU drain
         }
         fg_hudless_display_.texture.Reset();
         D3D12_HEAP_PROPERTIES hp{};
@@ -5595,7 +5597,7 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
     if (!fg_hudless_target_ || fg_hudless_target_->GetDesc().Width != host_window::backbuffer_width ||
         fg_hudless_target_->GetDesc().Height != host_window::backbuffer_height) {
         if (fg_hudless_target_) {
-            retired_targets_[frame_slot_].push_back(std::move(fg_hudless_target_));  // P-028: no GPU drain
+            retire_resource(std::move(fg_hudless_target_));  // P-028: no GPU drain
         }
         fg_hudless_target_.Reset();
         if (!fg_hudless_target_rtv_heap_) {
@@ -5674,7 +5676,7 @@ void RendererD3D12::record_scene_aa() {
     }
     resolve_scene(false, true);
     // The picture the display copy takes decides AUTO.
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -5992,7 +5994,7 @@ void RendererD3D12::begin_layer_2d() {
     const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
     if (!layer2d_base_ || layer2d_base_->GetDesc().Width != desc.Width || layer2d_base_->GetDesc().Height != desc.Height) {
         if (layer2d_base_) {
-            retired_targets_[frame_slot_].push_back(std::move(layer2d_base_));
+            retire_resource(std::move(layer2d_base_));
         }
         if (!layer2d_base_rtv_heap_) {
             D3D12_DESCRIPTOR_HEAP_DESC heap{};
@@ -6433,7 +6435,7 @@ bool RendererD3D12::draw_frame_pass(
         !dest.texture || dest.width != w || dest.height != h || dest.texture->GetDesc().Format != dest_format;
     if (created) {
         if (dest.texture) {
-            retired_targets_[frame_slot_].push_back(
+            retire_resource(
                 std::move(dest.texture));
         }
         dest.rtv = {};
@@ -6574,7 +6576,7 @@ bool RendererD3D12::present(
     }
 
     const auto ultrawide =
-        galaxy::latched_display_aspect();
+        galaxy::drawn_display_aspect();
     const UINT buf_idx = swap_chain_->GetCurrentBackBufferIndex();
     const UINT rtv_stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     D3D12_CPU_DESCRIPTOR_HANDLE back_rtv = rtv_heap_->GetCPUDescriptorHandleForHeapStart();

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -90,12 +91,31 @@ void test_functions_and_all() {
     check(destroyed == 2, "the ring's end releases what is left");
 }
 
+// A worker's owners go to the hand in one call, oldest first, and only when it runs; the others go at the release.
+void test_worker_hand() {
+    std::vector<std::string> order;
+    RetireRing ring(2u);
+    ring.retire(0u, Owner(order, "texture"), 8u, RetireRing::Release::Worker);
+    ring.retire(0u, Owner(order, "table"));
+    ring.retire(0u, Owner(order, "buffer"), 4u, RetireRing::Release::Worker);
+    ring.retire(1u, Owner(order, "other slot"), 2u, RetireRing::Release::Worker);
+    std::vector<std::function<void()>> queue;
+    ring.release(0u, [&queue](std::function<void()> destroy) { queue.push_back(std::move(destroy)); });
+    check(order.size() == 1u && order[0] == "table", "the render thread's owner goes at the release, the worker's wait");
+    check(queue.size() == 1u && ring.bytes() == 2u, "one hand call for the slot; its bytes leave the count at the release");
+    queue[0]();
+    check(order.size() == 3u && order[1] == "texture" && order[2] == "buffer", "the worker's owners go oldest first");
+    ring.release(1u);
+    check(order.size() == 4u && order[3] == "other slot", "release without a hand destroys worker owners here");
+}
+
 }  // namespace
 
 int main() {
     test_slot_and_order();
     test_frames();
     test_functions_and_all();
+    test_worker_hand();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

@@ -6,6 +6,7 @@
 // Direct3D 11 has no render passes: the scene pass is the scene target bound with its draws recorded (gpu::Encoder),
 // replayed when it ends or the renderer draws in it (flush_draws). Every call here that reads or writes a target itself
 // ends the pass first or runs the recorded draws, so the context sees each call in the stream's order.
+#include "galaxy/host_extension.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 
 #include "galaxy/content_viewport.h"
@@ -162,7 +163,7 @@ void RendererD3D11::resolve_scene_depth() {
 }
 
 FrameMap RendererD3D11::output_frame_for_window() const {
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -208,12 +209,12 @@ void RendererD3D11::apply_window_size() {
             return;
         }
     }
-    wait_for_gpu_idle();
-    frame_pass_targets_.clear();
-    for (Frame& frame : frames_) {
-        frame.retired.clear();
-        frame.retired_buffers.clear();
+    // Frames in flight keep reading the old targets (the runtime keeps a resource while the GPU uses it): they go with the frame slot
+    // last recorded and the new ones are made beside them, with no wait for the GPU (P-028).
+    for (auto& [key, target] : frame_pass_targets_) {
+        retire(std::move(target.texture));
     }
+    frame_pass_targets_.clear();
     const FrameMap previous = scene_extent_;
     if (!create_scene_targets(wanted, samples)) {
         return;
@@ -427,7 +428,8 @@ bool RendererD3D11::begin_target_pass(std::uint64_t key, std::uint32_t width, st
     const FrameMap map(width, height);
     take_spare_target_slot(target_slots_, key, map, [](const TargetSlot& spare) { return spare.map; });
     TargetSlot& slot = target_slots_[key];
-    if (!slot.set.color || !(slot.map == map)) {
+    // The test hook NEBULA_EXT_REMAKE_TARGETS makes it again at the same size, as a size change does (P-028).
+    if (!slot.set.color || !(slot.map == map) || (galaxy::extensions::flags() & NEBULA_EXT_REMAKE_TARGETS) != 0u) {
         if (slot.set.color || slot.set.depth) {
             destroy_scene_set(slot.set);
         }
@@ -560,7 +562,7 @@ void RendererD3D11::free_target(std::uint32_t id, TextureStore& textures) {
 // A texture the GPU may still read: released once the frame that can name it is past.
 void RendererD3D11::retire(gpu::TextureRef texture) {
     if (texture) {
-        frames_[frame_slot_].retired.push_back(std::move(texture));
+        retire_ring_.retire(frame_slot_, std::move(texture), 0u, core::RetireRing::Release::Worker);
     }
 }
 

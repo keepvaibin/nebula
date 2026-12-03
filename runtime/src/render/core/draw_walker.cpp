@@ -1869,6 +1869,7 @@ void RenderCore::walk_target_begin(const NebulaFramePass& pass) {
             warned = true;
             std::fprintf(stderr, "[target] a pass into %x could not begin\n", pass.target);
         }
+        ::galaxy::loss::note(::galaxy::loss::Kind::TargetPassLost);
         return;
     }
     target_open_ = true;
@@ -1889,6 +1890,9 @@ void RenderCore::walk_target_end(std::uint32_t channels) {
 // stored and loaded again around it (about 100 MB at 2960x1848). The planner (frame_plan.h) draws a target run that
 // touches no key of the frame just after the runs it depends on: its picture is the same, the frame unbroken.
 void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time) {
+    if (now.refused) {
+        return;  // it names an id no table holds (Registries::bad_id): nothing of it is drawn, the picture shown stays
+    }
     prepare_walk(now, before, time);
     const NebulaFrameList& list = *now.list;
     count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses);

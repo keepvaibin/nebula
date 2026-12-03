@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -1799,9 +1800,6 @@ void RendererVk::shutdown() {
         }
         record_used_.fill(0u);
         for (Frame& frame : frames_) {
-            frame.retired.clear();
-            frame.retired_buffers.clear();
-            destroy_retired_pools(frame);
             if (frame.pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, frame.pool, nullptr);
             if (frame.descriptors != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, frame.descriptors, nullptr);
             for (VkDescriptorPool pool : frame.overflow_descriptors) vkDestroyDescriptorPool(device, pool, nullptr);
@@ -1960,6 +1958,7 @@ void RendererVk::wait_for_fence_value(std::uint64_t fence_value) {
 }
 
 void RendererVk::begin_frame() {
+    frame_setup_ = true;  // new targets' layouts wait for the frame's upload commands (enter_attachment_layouts)
     host_window::watch_render_config_file();
     if (!streamline_frame_open_) {
         vk::streamline_vk::open_frame(swapchain_fsr_);
@@ -2030,16 +2029,14 @@ void RendererVk::begin_frame() {
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::ResourceFree);
         context.collect();
-        frame.retired.clear();
-        frame.retired_buffers.clear();
-        destroy_retired_pools(frame);
+        // What this slot gave up goes first: its fence has passed, and what follows (the idle targets, the swept slots,
+        // the sampler reset) retires to it again.
+        retire_ring_.release(frame_slot_);
     }
     trim_idle_effect_targets();
     // Keyed slots as a load's wipe covers the screen, never in play; a spare no key took in kIdleSteps of play, in play too
     // (TargetSweep).
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
-    // What this slot gave up goes first: its fence has passed, and the reset may retire the sampler array to it.
-    retire_ring_.release(frame_slot_);
     reset_sampler_frame();
     vk::check(vkResetCommandPool(device, frame.pool, 0), "vkResetCommandPool");
     for (RecordCommands& record : record_commands_[frame_slot_]) {
@@ -2073,6 +2070,11 @@ void RendererVk::begin_frame() {
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vk::check(vkBeginCommandBuffer(frame.uploads, &begin), "vkBeginCommandBuffer");
+    uploads_open_ = true;
+    for (const std::function<void(VkCommandBuffer)>& record : pending_setup_) {
+        record(frame.uploads);
+    }
+    pending_setup_.clear();
     vk::check(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer");
     commands_ = frame.commands;
     if (timestamps_ != VK_NULL_HANDLE) {
@@ -2137,6 +2139,7 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
     // The transfer queue's copies go out, and the images this frame names are acquired in the upload list (the submission
     // waits for the queue's timeline semaphore).
     const std::uint64_t transfer_wait = uploads_store_ != nullptr ? uploads_store_->backend().submit_uploads() : 0u;
+    uploads_open_ = frame_setup_ = false;
     vk::check(vkEndCommandBuffer(frame.uploads), "vkEndCommandBuffer");
     vk::check(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer");
     const VkCommandBuffer buffers[] = {frame.uploads, frame.commands};
@@ -3624,7 +3627,20 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     end_scene_pass();
     vk::Context& context = vk::Context::get();
     Frame& frame = *frame_;
-    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use);
+    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use, host_window::kSurfaceHandOver);
+    if (!surface_lock_.owns_lock()) {
+        return false;  // the platform holds the surface past the hand-over: nothing is presented into it
+    }
+    // A throw out of present lets the surface go (a normal return lets it go where the image is presented or given up).
+    struct LetGoOnThrow {
+        std::unique_lock<std::timed_mutex>& lock;
+        int throwing = std::uncaught_exceptions();
+        ~LetGoOnThrow() {
+            if (std::uncaught_exceptions() > throwing && lock.owns_lock()) {
+                lock.unlock();
+            }
+        }
+    } let_go_on_throw{surface_lock_};
     if (surface_let_go() || swapchain_dirty_ || swapchain_.handle == VK_NULL_HANDLE ||
         host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         surface_lock_ = {};
@@ -3686,7 +3702,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         static_cast<void>(debug_copy_selected_display_to_readback(*source));
     }
 
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const auto content_aspect = galaxy::presentation_content_aspect(
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect, source->prerecorded_movie);
     const int bb_w = static_cast<int>(swapchain_.extent.width);

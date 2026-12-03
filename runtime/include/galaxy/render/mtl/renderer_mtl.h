@@ -366,9 +366,6 @@ private:
         mtl::Object uploads = nullptr;      // id<MTLCommandBuffer>: the frame's texture uploads, committed first
         mtl::Object upload_blit = nullptr;  // id<MTLBlitCommandEncoder> open on it
         std::uint64_t fence = 0;            // the submission that used this slot last
-        std::vector<gpu::TextureRef> retired;  // kept until the slot's fence passes
-        std::vector<gpu::BufferRef> retired_buffers;
-        std::vector<mtl::Object> retired_objects;  // Metal objects (views) released when the slot's fence passes
         // A draw's own tables this frame (no arrays): reused each frame.
         std::deque<mtl::BoundTextures> tables;
         std::size_t tables_used = 0;
@@ -720,13 +717,9 @@ private:
     gpu::Encoder::Layout encoding_layout_{};
     std::uint32_t sampler_generation_ = 1u;
 
-    // Tables that live across frames (no arrays), and what the GPU may still read until a fence passes.
-    struct RetiredTable {
-        mtl::BoundTextures* table = nullptr;
-        std::uint64_t fence = 0;
-    };
+    // Tables that live across frames (no arrays); a retired one comes back to free_tables_ once its frame slot's fence
+    // passes (retire_ring_).
     std::vector<std::unique_ptr<mtl::BoundTextures>> persistent_tables_;
-    std::vector<RetiredTable> retired_tables_;
     std::vector<mtl::BoundTextures*> free_tables_;
 
     // Parallel recording: the frame's command buffers each run of chunks got, and each chunk's encoder.

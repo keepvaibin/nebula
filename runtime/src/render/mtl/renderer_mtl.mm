@@ -459,12 +459,6 @@ void RendererMtl::shutdown() {
                 mtl::release(list);
             }
             frame.lists.clear();
-            frame.retired.clear();
-            frame.retired_buffers.clear();
-            for (mtl::Object& object : frame.retired_objects) {
-                mtl::release(object);
-            }
-            frame.retired_objects.clear();
             frame.tables.clear();
             frame.tables_used = 0u;
             frame.fence = 0u;
@@ -493,7 +487,6 @@ void RendererMtl::shutdown() {
         sampler_slots_.reset();
         sampler_slots_ready_ = false;
         persistent_tables_.clear();
-        retired_tables_.clear();
         free_tables_.clear();
         texture_list_chunks_.clear();
         zero_vertices_.reset();
@@ -685,19 +678,14 @@ void RendererMtl::begin_frame() {
         }
     }
     context.collect();
-    frame.retired.clear();
-    frame.retired_buffers.clear();
-    for (mtl::Object& object : frame.retired_objects) {
-        mtl::release(object);
-    }
-    frame.retired_objects.clear();
+    // What this slot gave up goes first: its fence has passed, and what follows (the idle targets, the swept slots, the
+    // sampler reset) retires to it again.
+    retire_ring_.release(frame_slot_);
     frame.tables_used = 0u;
     trim_idle_effect_targets();
     // Keyed slots as a load's wipe covers the screen, never in play; a spare no key took in kIdleSteps of play, in play too
     // (TargetSweep).
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
-    // What this slot gave up goes first: its fence has passed, and the reset may retire the sampler array to it.
-    retire_ring_.release(frame_slot_);
     reset_sampler_frame();
     // Passes are timed only when asked for; with neither asked nothing is split or read.
     const bool timed = pass_times_.begin_frame(::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) ||
@@ -1126,16 +1114,8 @@ void RendererMtl::log_video_memory(const VideoMemoryOutside& outside) {
     for (const auto& entry : frame_pass_targets_) {
         frame_pass += allocation_bytes(entry.second.texture.get());
     }
-    std::uint64_t retired_textures = 0u;
-    std::uint64_t retired_buffers = 0u;
-    for (const Frame& frame : frames_) {
-        for (const gpu::TextureRef& texture : frame.retired) {
-            retired_textures += allocation_bytes(texture.get());
-        }
-        for (const gpu::BufferRef& buffer : frame.retired_buffers) {
-            retired_buffers += buffer ? buffer->size : 0u;
-        }
-    }
+    // Textures waiting out their frames (retire_ring_; buffers are not counted).
+    const std::uint64_t retired_textures = retire_ring_.bytes();
     std::uint64_t rings = 0u;
     std::uint64_t chunks = 0u;
     for (const UploadRing* ring : {&vertex_ring_, &index_ring_, &constant_ring_, &matrix_ring_}) {
@@ -1150,13 +1130,13 @@ void RendererMtl::log_video_memory(const VideoMemoryOutside& outside) {
                  "[vram] breakdown allocated=%.0f budget=%.0f MB | texture heaps=%llu %.0f used=%.1f textures=%llu | "
                  "scene-targets=%.1f target-slots=%zu %.1f frame-pass=%zu %.1f pictures=%u %.1f retired=%.1f | "
                  "rings=%.0f chunks=%.0f | staging=%.0f mesh-pages=%u (empty %u) %.0f live %.1f slots=%u %.1f "
-                 "retired-buffers=%.1f | pipelines=%llu\n",
+                 "| pipelines=%llu\n",
                  mb(usage), mb(budget), static_cast<unsigned long long>(heaps.heaps), mb(heaps.heap_bytes), mb(heaps.used_bytes),
                  static_cast<unsigned long long>(heaps.placed), mb(scene), target_slots_.size(), mb(slots),
                  frame_pass_targets_.size(), mb(frame_pass), outside.picture_count, mb(outside.picture_bytes),
                  mb(retired_textures), mb(rings), mb(chunks), mb(outside.staging_bytes), outside.mesh_pages,
                  outside.mesh_empty_pages, mb(outside.mesh_page_bytes), mb(outside.mesh_live_bytes), outside.slots,
-                 mb(outside.slot_bytes), mb(retired_buffers), static_cast<unsigned long long>(outside.pipelines));
+                 mb(outside.slot_bytes), static_cast<unsigned long long>(outside.pipelines));
 }
 
 // The picture as the window shows it: black, then the picture in its content rectangle.
@@ -1211,7 +1191,7 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         // A test snapshot also keeps the picture itself, before the post chain scales it.
         static_cast<void>(debug_copy_selected_display_to_readback(*source));
     }
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const auto content_aspect = galaxy::presentation_content_aspect(
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect, source->prerecorded_movie);
     const int bb_w = static_cast<int>(layer_.width);

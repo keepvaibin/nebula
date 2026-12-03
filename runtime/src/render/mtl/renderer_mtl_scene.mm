@@ -3,6 +3,7 @@
 // pipelines. As vk/renderer_vk_frame.cpp's first half; where Vulkan changes an image's layout Metal needs nothing.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/host_extension.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
@@ -410,16 +411,12 @@ void RendererMtl::apply_window_size() {
         }
         return;
     }
-    wait_for_gpu_idle();
-    frame_pass_targets_.clear();
-    for (Frame& frame : frames_) {
-        frame.retired.clear();
-        frame.retired_buffers.clear();
-        for (mtl::Object& object : frame.retired_objects) {
-            mtl::release(object);
-        }
-        frame.retired_objects.clear();
+    // Frames in flight keep reading the old targets (a command buffer keeps what it names until it completes): they go with the frame slot
+    // last recorded and the new ones are made beside them, with no wait for the GPU (P-028).
+    for (auto& [key, target] : frame_pass_targets_) {
+        retire(std::move(target.texture));
     }
+    frame_pass_targets_.clear();
     const FrameMap previous = scene_extent_;
     if (!create_scene_targets(wanted, samples)) {
         return;
@@ -709,7 +706,7 @@ void RendererMtl::clear_depth_in_pass(float reversed_depth, const gpu::Rect& rec
 }
 
 FrameMap RendererMtl::output_frame_for_window() const {
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -757,7 +754,8 @@ bool RendererMtl::begin_target_pass(std::uint64_t key, std::uint32_t width, std:
     const FrameMap map(width, height);
     take_spare_target_slot(target_slots_, key, map, [](const TargetSlot& spare) { return spare.map; });
     TargetSlot& slot = target_slots_[key];
-    const bool kept = slot.set.color && slot.map == map;
+    // The test hook NEBULA_EXT_REMAKE_TARGETS makes it again at the same size, as a size change does (P-028).
+    const bool kept = slot.set.color && slot.map == map && (galaxy::extensions::flags() & NEBULA_EXT_REMAKE_TARGETS) == 0u;
     if (!kept) {
         if (slot.set.color || slot.set.depth) {
             destroy_scene_set(slot.set);
@@ -918,12 +916,13 @@ void RendererMtl::retire(gpu::TextureRef texture) {
     if (!texture) {
         return;
     }
-    frames_[frame_slot_].retired.push_back(std::move(texture));
+    const std::uint64_t bytes = allocation_bytes(texture.get());
+    retire_ring_.retire(frame_slot_, std::move(texture), bytes);
 }
 
 void RendererMtl::retire_object(mtl::Object object) {
     if (object != nullptr) {
-        frames_[frame_slot_].retired_objects.push_back(object);
+        retire_ring_.retire(frame_slot_, [object] { mtl::release(object); });
     }
 }
 

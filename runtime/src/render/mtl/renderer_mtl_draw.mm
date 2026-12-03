@@ -185,14 +185,6 @@ gpu::Table RendererMtl::texture_table_for(const TextureHandle* handles, unsigned
 
 gpu::Table RendererMtl::persistent_texture_table(const TextureHandle* handles, unsigned count, const TextureStore& cache,
                                                  gpu::Table old) {
-    const std::uint64_t completed = completed_fence_value();
-    std::erase_if(retired_tables_, [&](const RetiredTable& retired) {
-        if (retired.fence > completed) {
-            return false;
-        }
-        free_tables_.push_back(retired.table);
-        return true;
-    });
     if (old.ptr != 0u) {
         retire_texture_table(old);
     }
@@ -209,7 +201,7 @@ gpu::Table RendererMtl::persistent_texture_table(const TextureHandle* handles, u
 }
 
 void RendererMtl::retire_texture_table(gpu::Table table) {
-    retired_tables_.push_back({reinterpret_cast<mtl::BoundTextures*>(table.ptr), last_submitted_ + 1u});
+    retire_ring_.retire(frame_slot_, [this, bound = reinterpret_cast<mtl::BoundTextures*>(table.ptr)] { free_tables_.push_back(bound); });
 }
 
 // A bound table's samplers (without arrays); the maps past `count` read the default sampler.
@@ -314,7 +306,7 @@ gpu::Address RendererMtl::zero_stream(std::uint32_t bytes) {
     if (bytes > zero_stream_bytes_) {
         // Frames in flight read the old one: it goes with them.
         if (zero_vertices_) {
-            frames_[frame_slot_].retired_buffers.push_back(std::move(zero_vertices_));
+            retire_ring_.retire(frame_slot_, std::move(zero_vertices_));  // upload memory: not in the textures' count
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");
@@ -568,9 +560,9 @@ void RendererMtl::prepare_temporal_upscaler() {
     const FrameMap render_map = scene_extent_;
     const FrameMap output_map = upscale_output_;
     if (!temporal_mode() || output_map.empty() || render_map.width > output_map.width) {
+        // Frames in flight may still read the old upscaler: it goes with this frame's slot.
         if (temporal_) {
-            wait_for_gpu_idle();
-            temporal_.reset();
+            retire_ring_.retire(frame_slot_, std::move(temporal_));
         }
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
@@ -590,8 +582,7 @@ void RendererMtl::prepare_temporal_upscaler() {
         return;
     }
     if (temporal_) {
-        wait_for_gpu_idle();
-        temporal_.reset();
+        retire_ring_.retire(frame_slot_, std::move(temporal_));
     }
     temporal_history_valid_ = false;
     temporal_render_w_ = rw;

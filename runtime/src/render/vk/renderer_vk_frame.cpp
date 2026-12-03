@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
+#include "galaxy/host_extension.h"
 #include "galaxy/render/program_table.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/vk/renderer_vk.h"
@@ -21,6 +22,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/release_worker.h"
 #include "galaxy/launch_args.h"
 
 #include <span>
@@ -60,8 +62,8 @@ void write_conversion_input(VkDescriptorSet set, VkImageView view) {
 
 }  // namespace
 
-// A scene target set at `scale`: targets in their attachment layouts, the framebuffer, and the conversion input (allocated
-// once per set; rewriting it needs a GPU that no longer reads the old views, which callers ensure).
+// A scene target set at `scale`: targets in their attachment layouts, the framebuffer, and its own inputs (take_source_set;
+// a set given up gives them back through the retire ring, so none is written while the GPU may read it).
 bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned samples, unsigned set_width,
                                 unsigned set_height, bool target) {
     vk::Context& context = vk::Context::get();
@@ -127,23 +129,8 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
                                               : draw_layout_.scene_pass,
                                        single);
     }
-    // The new targets enter their attachment layouts now, so every later submission finds them so.
-    run_one_time([&](VkCommandBuffer commands) {
-        for (const vk::Texture* target : {color.get(), ms_color.get()}) {
-            if (target == nullptr) continue;
-            image_barrier(commands, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
-                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        }
-        for (const vk::Texture* target : {depth.get(), ms_depth.get()}) {
-            if (target == nullptr) continue;
-            image_barrier(commands, target->image, depth_aspects(depth_format_), VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
-                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
-                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-        }
-    });
+    // The new targets enter their attachment layouts before the frame's commands use them.
+    enter_attachment_layouts({color.get(), ms_color.get()}, {depth.get(), ms_depth.get()});
     set.color = std::move(color);
     set.depth = std::move(depth);
     set.framebuffer = framebuffer;
@@ -155,13 +142,15 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
     set.wide = wide;
     set.wide_read = false;
     set.depth_serial = ++scene_depth_serial_;
-    if (set.color_source == VK_NULL_HANDLE) {
-        set.color_source = allocate_persistent_set(utility_set_layout_);
+    retire_source_set(set.color_source);  // the GPU may still read the old one
+    set.color_source = take_source_set();
+    if (!set.borrows_depth) {
+        retire_source_set(set.ms_depth_source);
     }
+    set.ms_depth_source = VK_NULL_HANDLE;
+    set.borrows_depth = false;
     if (samples > 1u) {
-        if (set.ms_depth_source == VK_NULL_HANDLE) {
-            set.ms_depth_source = allocate_persistent_set(utility_set_layout_);
-        }
+        set.ms_depth_source = take_source_set();
         const VkDescriptorImageInfo ms_info{VK_NULL_HANDLE, set.ms_depth->view, kDepthSampleLayout};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = set.ms_depth_source;
@@ -175,8 +164,8 @@ bool RendererVk::create_scene_set(SceneSet& set, const FrameMap& map, unsigned s
     return true;
 }
 
-// Releases a set's targets and framebuffer once the GPU is past the commands recorded so far (its conversion inputs
-// stay allocated for the next create_scene_set).
+// Releases a set's targets, framebuffer and inputs once the GPU is past the commands recorded so far (a borrowed depth
+// and its input stay with the set that owns them).
 void RendererVk::destroy_scene_set(SceneSet& set) {
     const VkDevice device = vk::Context::get().device();
     if (set.framebuffer != VK_NULL_HANDLE) {
@@ -188,13 +177,71 @@ void RendererVk::destroy_scene_set(SceneSet& set) {
     retire(std::move(set.depth));
     retire(std::move(set.ms_color));
     retire(std::move(set.ms_depth));
+    retire_source_set(set.color_source);
+    if (!set.borrows_depth) {
+        retire_source_set(set.ms_depth_source);
+    }
+    set.ms_depth_source = VK_NULL_HANDLE;
+    set.borrows_depth = false;
     set.samples = 1u;
+}
+
+VkDescriptorSet RendererVk::take_source_set() {
+    if (!target_free_sources_.empty()) {
+        const VkDescriptorSet set = target_free_sources_.back();
+        target_free_sources_.pop_back();
+        return set;
+    }
+    return allocate_persistent_set(utility_set_layout_);
+}
+
+void RendererVk::retire_source_set(VkDescriptorSet& set) {
+    if (set != VK_NULL_HANDLE) {
+        retire_ring_.retire(frame_slot_, [this, given = set] { target_free_sources_.push_back(given); });
+        set = VK_NULL_HANDLE;
+    }
+}
+
+void RendererVk::enter_attachment_layouts(std::initializer_list<const vk::Texture*> colors,
+                                          std::initializer_list<const vk::Texture*> depths) {
+    std::vector<PendingLayout> layouts;
+    for (const vk::Texture* target : colors) {
+        if (target != nullptr) layouts.push_back({target->image, false});
+    }
+    for (const vk::Texture* target : depths) {
+        if (target != nullptr) layouts.push_back({target->image, true});
+    }
+    record_ahead([this, layouts = std::move(layouts)](VkCommandBuffer commands) { record_attachment_layouts(commands, layouts); });
+}
+
+void RendererVk::record_ahead(std::function<void(VkCommandBuffer)> record) {
+    if (uploads_open_) {
+        record(frames_[frame_slot_].uploads);
+    } else if (frame_setup_) {
+        pending_setup_.push_back(std::move(record));
+    } else {
+        run_one_time(record);
+    }
+}
+
+void RendererVk::record_attachment_layouts(VkCommandBuffer commands, std::span<const PendingLayout> layouts) const {
+    for (const PendingLayout& layout : layouts) {
+        if (layout.depth) {
+            image_barrier(commands, layout.image, depth_aspects(depth_format_), VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
+                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        } else {
+            image_barrier(commands, layout.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        }
+    }
 }
 
 bool RendererVk::create_scene_targets(const FrameMap& map, unsigned samples) {
     SceneSet made;
-    made.color_source = live_->color_source;
-    made.ms_depth_source = live_->ms_depth_source;
     if (!create_scene_set(made, map, samples)) {
         return false;
     }
@@ -331,17 +378,8 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
     for (const auto& entry : frame_pass_targets_) {
         frame_pass += allocation_bytes(entry.second.texture.get());
     }
-    // Images waiting out their frames, and buffers (retired rings and chunks) listed apart.
-    std::uint64_t retired_textures = 0u;
-    std::uint64_t retired_buffers = 0u;
-    for (const Frame& frame : frames_) {
-        for (const gpu::TextureRef& texture : frame.retired) {
-            retired_textures += allocation_bytes(texture.get());
-        }
-        for (const gpu::BufferRef& buffer : frame.retired_buffers) {
-            retired_buffers += buffer ? buffer->size : 0u;
-        }
-    }
+    // Textures waiting out their frames (retire_ring_; buffers are not counted).
+    const std::uint64_t retired_textures = retire_ring_.bytes();
     std::uint64_t ring_local = 0u;
     std::uint64_t ring_host = 0u;
     std::uint64_t chunk_local = 0u;
@@ -357,7 +395,7 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
                  "scene-targets=%.1f target-slots=%zu %.1f frame-pass=%zu %.1f pictures=%u %.1f retired=%.1f | "
                  "rings local=%.0f chunks=%.0f | accounted=%.0f unlisted=%.0f | other-heaps blocks=%u %.0f used=%.0f | "
                  "host: staging=%.0f mesh-pages=%u (empty %u) %.0f (%.0f in video memory) live %.1f slots=%u %.1f rings=%.0f chunks=%.0f "
-                 "retired-buffers=%.1f | pipelines=%llu\n",
+                 "| pipelines=%llu\n",
                  mb(usage), mb(budget), local.blocks, mb(local.block_bytes), mb(local.allocation_bytes), local.allocations,
                  mb(scene), target_slots_.size(), mb(slots), frame_pass_targets_.size(), mb(frame_pass), outside.picture_count,
                  mb(outside.picture_bytes), mb(retired_textures), mb(ring_local), mb(chunk_local), mb(accounted),
@@ -365,7 +403,7 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
                  mb(other.block_bytes), mb(other.allocation_bytes), mb(outside.staging_bytes), outside.mesh_pages,
                  outside.mesh_empty_pages, mb(outside.mesh_page_bytes), mb(outside.mesh_local_bytes), mb(outside.mesh_live_bytes),
                  outside.slots,
-                 mb(outside.slot_bytes), mb(ring_host), mb(chunk_host), mb(retired_buffers),
+                 mb(outside.slot_bytes), mb(ring_host), mb(chunk_host),
                  static_cast<unsigned long long>(outside.pipelines));
 }
 
@@ -394,7 +432,7 @@ void RendererVk::apply_window_size() {
         return;
     }
     // The picture's exact size on the screen, square pixels.
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -425,13 +463,16 @@ void RendererVk::apply_window_size() {
         }
         return;
     }
-    wait_for_gpu_idle();
-    frame_pass_targets_.clear();
-    for (Frame& frame : frames_) {
-        frame.retired.clear();
-        frame.retired_buffers.clear();
-        destroy_retired_pools(frame);
+    // Frames in flight keep reading the old targets: they go with the frame slot last recorded, the new ones are made
+    // beside them (P-028). A format change replaces the post chain's pipelines, which frames in flight still use: it
+    // waits, as the swap chain made again with it does.
+    if (format_changes) {
+        wait_for_gpu_idle();
     }
+    for (auto& [key, target] : frame_pass_targets_) {
+        retire(std::move(target.texture));
+    }
+    frame_pass_targets_.clear();
     const FrameMap previous = scene_extent_;
     if (format_changes) {
         float_scene_ = float_wanted;
@@ -806,7 +847,7 @@ VkDescriptorSet RendererVk::allocate_frame_set(VkDescriptorSetLayout layout) {
 }
 
 FrameMap RendererVk::output_frame_for_window() const {
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -851,32 +892,15 @@ bool RendererVk::begin_target_pass(std::uint64_t key, std::uint32_t width, std::
     }
     take_spare_target_slot(target_slots_, key, FrameMap(width, height), [](const TargetSlot& spare) { return spare.map; });
     TargetSlot& slot = target_slots_[key];
-    if (slot.set.color_source == VK_NULL_HANDLE) {
-        // Colour inputs of dropped slots come back once the GPU is past the commands that read them.
-        const std::uint64_t completed = completed_fence_value();
-        std::erase_if(retired_target_sources_, [&](const RetiredTable& retired) {
-            if (retired.fence > completed) {
-                return false;
-            }
-            target_free_sources_.push_back(retired.set);
-            return true;
-        });
-        if (!target_free_sources_.empty()) {
-            slot.set.color_source = target_free_sources_.back();
-            target_free_sources_.pop_back();
-        }
-    }
     const FrameMap map(width, height);
-    const bool kept = slot.set.color && slot.map == map;
+    // The test hook NEBULA_EXT_REMAKE_TARGETS makes it again at the same size, as a size change does (P-028).
+    const bool kept = slot.set.color && slot.map == map && (galaxy::extensions::flags() & NEBULA_EXT_REMAKE_TARGETS) == 0u;
     if (!kept) {
         if (slot.set.color || slot.set.depth) {
             destroy_scene_set(slot.set);
         }
         // A new set enters its attachment layouts (create_scene_set); the pass's first clear (RenderCore) fills it.
         if (!create_scene_set(slot.set, map, 1u, kFrameUnits, kFrameUnits, true)) {
-            if (slot.set.color_source != VK_NULL_HANDLE) {
-                target_free_sources_.push_back(slot.set.color_source);
-            }
             target_slots_.erase(key);
             return false;
         }
@@ -925,14 +949,9 @@ void RendererVk::end_target_pass(std::uint8_t channels, TextureStore& textures) 
     bind_scene();
 }
 
-// A slot's targets go to the open frame's retired list; its colour input is reused once the commands recorded so far have run.
+// A slot's targets and colour input go with the open frame's slot (destroy_scene_set).
 void RendererVk::retire_target_slot(TargetSlot& slot) {
-    const VkDescriptorSet source = slot.set.color_source;
     destroy_scene_set(slot.set);
-    if (source != VK_NULL_HANDLE) {
-        retired_target_sources_.push_back({source, last_submitted_ + 1u});
-    }
-    slot.set.color_source = VK_NULL_HANDLE;
 }
 
 // The keys target_sweep_ lets go give back their render resources (their pictures stay).
@@ -1039,11 +1058,9 @@ void RendererVk::prepare_temporal_upscaler() {
     const FrameMap render_map = scene_extent_;
     const FrameMap output_map = upscale_output_;
     if (!temporal_mode() || output_map.empty() || render_map.width > output_map.width) {
-        if (temporal_) {
-            wait_for_gpu_idle();
-            temporal_.reset();
-        }
-        temporal_pending_ = {};
+        // Frames in flight may still read the old context: it goes with this frame's slot.
+        retire_upscaler();
+        drop_pending_upscaler();
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
@@ -1074,12 +1091,8 @@ void RendererVk::prepare_temporal_upscaler() {
         }
         return;
     }
-    if (temporal_) {
-        wait_for_gpu_idle();
-        temporal_.reset();
-    }
-    // A creation still running for older sizes is waited for and dropped.
-    temporal_pending_ = {};
+    retire_upscaler();
+    drop_pending_upscaler();
     temporal_history_valid_ = false;
     temporal_render_w_ = rw;
     temporal_render_h_ = rh;
@@ -1112,6 +1125,33 @@ void RendererVk::prepare_temporal_upscaler() {
                                                         wide] {
         return kind == 4u ? vk::create_xess_upscaler(instance, physical, device, ow, oh, quality, wide)
                           : vk::create_fsr3_upscaler(device, physical, rw, rh, ow, oh, wide);
+    });
+}
+
+// DLSS frees its resources by viewport, and every DLSS context has viewport 0: an old one destroyed after the new one is
+// made would free the new one's. It goes after a wait for the GPU until each context has its own viewport (P-049).
+void RendererVk::retire_upscaler() {
+    if (!temporal_) {
+        return;
+    }
+    if (temporal_kind_ == 3u) {
+        wait_for_gpu_idle();
+        temporal_.reset();
+        return;
+    }
+    retire_ring_.retire(frame_slot_, std::move(temporal_));
+}
+
+void RendererVk::drop_pending_upscaler() {
+    if (!temporal_pending_.valid()) {
+        return;
+    }
+    auto pending = std::make_shared<std::future<std::unique_ptr<vk::TemporalUpscaler>>>(std::move(temporal_pending_));
+    release_later([pending] {
+        try {
+            (void)pending->get();  // made for sizes no longer wanted: destroyed here, never used
+        } catch (...) {
+        }
     });
 }
 
@@ -1230,9 +1270,12 @@ bool RendererVk::ensure_motion_targets() {
             layer_trans.reset();
         }
     }
-    run_one_time([&](VkCommandBuffer commands) {
-        for (const vk::Texture* target : {motion.get(), reactive.get()}) {
-            image_barrier(commands, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+    const std::array<VkImage, 2> motion_images{motion->image, reactive->image};
+    const std::array<VkImage, 2> layer_images{layer_color ? layer_color->image : VK_NULL_HANDLE,
+                                              layer_trans ? layer_trans->image : VK_NULL_HANDLE};
+    record_ahead([motion_images, layer_images](VkCommandBuffer commands) {
+        for (const VkImage image : motion_images) {
+            image_barrier(commands, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1245,17 +1288,16 @@ bool RendererVk::ensure_motion_targets() {
             channel = 1.0f;
         }
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-        const vk::Texture* const layers[2] = {layer_color.get(), layer_trans.get()};
         for (unsigned index = 0u; index < 2u; ++index) {
-            if (layers[index] == nullptr) {
+            if (layer_images[index] == VK_NULL_HANDLE) {
                 continue;
             }
-            image_barrier(commands, layers[index]->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+            image_barrier(commands, layer_images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                           VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-            vkCmdClearColorImage(commands, layers[index]->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, index == 0u ? &nothing : &through,
+            vkCmdClearColorImage(commands, layer_images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, index == 0u ? &nothing : &through,
                                  1u, &range);
-            image_barrier(commands, layers[index]->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            image_barrier(commands, layer_images[index], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1509,7 +1551,7 @@ void RendererVk::take_fg_hudless_scene() {
     vk::Context& context = vk::Context::get();
     const vk::Texture& color = *live_->color;
     if (!fg_hudless_scene_color_ || fg_hudless_scene_color_->width != color.width || fg_hudless_scene_color_->height != color.height) {
-        vkDeviceWaitIdle(context.device());
+        retire(std::move(fg_hudless_scene_color_));  // frames in flight may still read it
         fg_hudless_scene_color_ = context.create_texture(color.width, color.height, 1u, color.format,
                                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, true,
                                                          "frame generation scene");
@@ -1549,7 +1591,7 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
     }
     vk::Context& context = vk::Context::get();
     if (!fg_hudless_display_ || fg_hudless_display_->width != dest.width || fg_hudless_display_->height != dest.height) {
-        vkDeviceWaitIdle(context.device());
+        retire(std::move(fg_hudless_display_));  // frames in flight may still read it
         fg_hudless_display_ = context.create_texture(dest.width, dest.height, 1u, vk::kSceneColorFormat,
                                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, true,
                                                      "frame generation display picture");
@@ -1602,7 +1644,7 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
     constexpr VkImageUsageFlags kUsage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (!fg_hudless_target_ || fg_hudless_target_->width != width || fg_hudless_target_->height != height) {
-        vkDeviceWaitIdle(context.device());
+        retire(std::move(fg_hudless_target_));  // frames in flight may still read it
         fg_hudless_target_ = context.create_texture(width, height, 1u, VK_FORMAT_R8G8B8A8_UNORM, kUsage, true, "frame generation HUD-less");
         if (!fg_hudless_target_) {
             vk::streamline_vk::tag_hudless(commands, nullptr);
@@ -1851,7 +1893,7 @@ void RendererVk::record_scene_aa() {
     const GpuPassScope pass{*this, GpuPass::SceneAa};
 
     // The picture the display copy takes, against its size on screen, decides AUTO.
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
         aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
@@ -1974,28 +2016,20 @@ bool RendererVk::ensure_wide_set(SceneSet& set, VkFormat format) {
     vk::check(vkCreateFramebuffer(device, &info, nullptr, &set.framebuffer), "wide scene framebuffer");
     vk::Context::get().note_tiles(set.framebuffer, live_->samples > 1u ? "wide scene, 3 attachments" : "wide scene, 2 attachments",
                                   width, height);
-    run_one_time([&](VkCommandBuffer commands) {
-        for (const vk::Texture* target : {color.get(), ms_color.get()}) {
-            if (target == nullptr) continue;
-            image_barrier(commands, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
-                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                          VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        }
-    });
+    enter_attachment_layouts({color.get(), ms_color.get()}, {});
     set.color = std::move(color);
     set.ms_color = std::move(ms_color);
     set.depth = live_->depth;
     set.ms_depth = live_->ms_depth;
     set.ms_depth_source = live_->ms_depth_source;
+    set.borrows_depth = true;
     set.samples = live_->samples;
     set.depth_serial = live_->depth_serial;
     set.wide = wide;
     set.wide_read = false;
     set.turned = false;
-    if (set.color_source == VK_NULL_HANDLE) {
-        set.color_source = allocate_persistent_set(utility_set_layout_);
-    }
+    retire_source_set(set.color_source);  // the GPU may still read the old one
+    set.color_source = take_source_set();
     write_conversion_input(set.color_source, set.color->view);
     return true;
 }
@@ -2223,7 +2257,8 @@ void RendererVk::retire(gpu::TextureRef texture) {
     if (!texture) {
         return;
     }
-    frames_[frame_slot_].retired.push_back(std::move(texture));
+    const std::uint64_t bytes = allocation_bytes(texture.get());
+    retire_ring_.retire(frame_slot_, std::move(texture), bytes);
 }
 
 VkDescriptorSet RendererVk::allocate_persistent_set(VkDescriptorSetLayout layout) {
@@ -2322,7 +2357,7 @@ void RendererVk::install_texture_array(TextureStore& cache, std::uint32_t slots)
     copy.dstBinding = 0;
     copy.descriptorCount = texture_array_slots_;
     vkUpdateDescriptorSets(device, 0, nullptr, 1, &copy);
-    frames_[frame_slot_].retired_pools.push_back(bindless_images_pool_);
+    retire_ring_.retire(frame_slot_, [device, pool = bindless_images_pool_] { vkDestroyDescriptorPool(device, pool, nullptr); });
     bindless_images_ = set;
     bindless_images_pool_ = pool;
     texture_array_slots_ = slots;
@@ -2343,14 +2378,6 @@ void RendererVk::grow_texture_array(std::uint32_t index) {
         return;  // publish_view reports the limit
     }
     install_texture_array(*mirrored_store_, static_cast<std::uint32_t>(slots));
-}
-
-void RendererVk::destroy_retired_pools(Frame& frame) noexcept {
-    const VkDevice device = vk::Context::get().device();
-    for (const VkDescriptorPool pool : frame.retired_pools) {
-        vkDestroyDescriptorPool(device, pool, nullptr);
-    }
-    frame.retired_pools.clear();
 }
 
 std::uint32_t RendererVk::texture_slot(const TextureHandle& handle) const noexcept {
@@ -2448,14 +2475,6 @@ gpu::Table RendererVk::texture_table_for(const TextureHandle* handles, unsigned 
 }
 
 gpu::Table RendererVk::persistent_texture_table(const TextureHandle* handles, unsigned count, const TextureStore& cache, gpu::Table old) {
-    const std::uint64_t completed = completed_fence_value();
-    std::erase_if(retired_tables_, [&](const RetiredTable& retired) {
-        if (retired.fence > completed) {
-            return false;
-        }
-        free_tables_.push_back(retired.set);
-        return true;
-    });
     if (old.ptr != 0u) {
         retire_texture_table(old);
     }
@@ -2471,7 +2490,7 @@ gpu::Table RendererVk::persistent_texture_table(const TextureHandle* handles, un
 }
 
 void RendererVk::retire_texture_table(gpu::Table table) {
-    retired_tables_.push_back({reinterpret_cast<VkDescriptorSet>(table.ptr), last_submitted_ + 1u});
+    retire_ring_.retire(frame_slot_, [this, set = reinterpret_cast<VkDescriptorSet>(table.ptr)] { free_tables_.push_back(set); });
 }
 
 void RendererVk::free_target(std::uint32_t id, TextureStore& textures) {
@@ -2635,7 +2654,7 @@ gpu::Address RendererVk::zero_stream(std::uint32_t bytes) {
     if (bytes > zero_stream_bytes_) {
         // Frames in flight read the old one: it goes with them.
         if (zero_vertices_) {
-            frames_[frame_slot_].retired_buffers.push_back(std::move(zero_vertices_));
+            retire_ring_.retire(frame_slot_, std::move(zero_vertices_));  // upload memory: not in the textures' count
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");

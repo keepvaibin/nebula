@@ -355,8 +355,6 @@ public:
 private:
     struct Frame {
         std::uint64_t fence = 0;               // the submission that used this slot last
-        std::vector<gpu::TextureRef> retired;  // kept until the slot's fence passes (pictures the store may reuse)
-        std::vector<gpu::BufferRef> retired_buffers;
         // A draw's own tables this frame: reused each frame.
         std::deque<d3d11::BoundTable> tables;
         std::size_t tables_used = 0;
@@ -517,6 +515,11 @@ private:
     bool swap_vsync_ = false;
     bool tearing_ = false;
     bool swap_dirty_ = false;
+    // ResizeBuffers failures in a row at the size asked; at kResizeTries that size is not asked again (the refused size)
+    // until the window takes another.
+    static constexpr unsigned kResizeTries = 8u;
+    unsigned resize_failures_ = 0u;
+    std::uint32_t resize_refused_width_ = 0u, resize_refused_height_ = 0u;
     bool presented_ = false;  // the backbuffer holds this frame's picture (present drew it)
     std::unique_lock<std::timed_mutex> surface_lock_;
     static constexpr unsigned kSwapChainBuffers = 3u;
@@ -635,13 +638,9 @@ private:
     } bound_;
     gpu::Encoder encoder_;
 
-    // Tables that live across frames, and what the GPU may still read until a fence passes.
-    struct RetiredTable {
-        d3d11::BoundTable* table = nullptr;
-        std::uint64_t fence = 0;
-    };
+    // Tables that live across frames; a retired one comes back to free_tables_ once its frame slot's fence passes
+    // (retire_ring_).
     std::vector<std::unique_ptr<d3d11::BoundTable>> persistent_tables_;
-    std::vector<RetiredTable> retired_tables_;
     std::vector<d3d11::BoundTable*> free_tables_;
 
     // Scene target copies.

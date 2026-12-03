@@ -9,6 +9,7 @@
 #include "galaxy/render/gpu_types.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
@@ -19,6 +20,9 @@ namespace galaxy::render {
 
 class DeviceGate {
 public:
+    // The longest a service waits for the new card: a remake that has not finished by then is not coming.
+    static constexpr std::chrono::seconds kWaitForCard{30};
+
     void set_device(gpu::Device* device) noexcept { device_.store(device, std::memory_order_release); }
 
     template <class Work>
@@ -40,8 +44,9 @@ public:
             }
             lost_seen_.store(true, std::memory_order_release);
             std::unique_lock<std::mutex> wait(wait_lock_);
-            back_.wait(wait, [&] { return gave_up_ || epoch_.load(std::memory_order_acquire) != seen; });
-            if (gave_up_) {
+            const bool back = back_.wait_for(wait, kWaitForCard,
+                                             [&] { return gave_up_ || epoch_.load(std::memory_order_acquire) != seen; });
+            if (!back || gave_up_) {
                 std::rethrow_exception(failure);
             }
         }

@@ -573,7 +573,7 @@ Microsoft::WRL::ComPtr<IDXGIFactory4> swap_chain_factory(IDXGIFactory4* factory)
 void shutdown() noexcept {}
 }  // namespace streamline
 
-std::unique_ptr<TemporalUpscaler> create_dlss_upscaler(unsigned, unsigned, unsigned, unsigned, unsigned, bool, bool) {
+std::unique_ptr<TemporalUpscaler> create_dlss_upscaler(unsigned, unsigned, unsigned, unsigned, unsigned, bool) {
     return nullptr;
 }
 

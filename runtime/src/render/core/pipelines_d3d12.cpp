@@ -431,12 +431,18 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
     pd.NumRenderTargets = 1u;
     pd.RTVFormats[0] = target ? kTargetColorFormat : (variant & kSceneVariantHdr) != 0u ? kSceneHdrColorFormat : kSceneColorFormat;
     if (targets == 1u) {
+        // The motion target written plain, whatever the colour's blend.
         pd.NumRenderTargets = 2u;
         pd.RTVFormats[1] = kMotionVectorFormat;
+        pd.BlendState.IndependentBlendEnable = TRUE;
+        pd.BlendState.RenderTarget[1] = D3D12_RENDER_TARGET_BLEND_DESC{};
+        pd.BlendState.RenderTarget[1].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     } else if (targets == 4u) {
         // The motion pass's second target is bound and left as it is (the base program writes target 0 only).
         pd.NumRenderTargets = 2u;
         pd.RTVFormats[1] = kMotionVectorFormat;
+        pd.BlendState.IndependentBlendEnable = TRUE;
+        pd.BlendState.RenderTarget[1] = D3D12_RENDER_TARGET_BLEND_DESC{};
         pd.BlendState.RenderTarget[1].RenderTargetWriteMask = 0u;
     } else if (targets == 2u || targets == 3u) {
         pd.NumRenderTargets = 2u;

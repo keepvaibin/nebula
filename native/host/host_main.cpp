@@ -3408,17 +3408,14 @@ void svc_frame_begun(void*, int black, uint32_t frame) {
         gModule.mii_changed();
         std::fprintf(stderr, "[mii] %zu imported while running\n", placed.size());
     }
-    // The output's shape (the window's, or the chosen aspect) is latched once this frame's picture is presented:
-    // queued frames finish first, so a picture is never fitted with the next frame's camera and layouts.
+    // The output's shape (the window's, or the chosen aspect) is latched for the next frame the game builds. Each
+    // queued frame carries the shape it was built with and is fitted with it (drawn_display_aspect), so no picture is
+    // fitted with another frame's camera and layouts, and the game does not wait for the queue (N-1081).
     {
         const auto client = galaxy::render::aspect_latch_extent();
         if (client.width > 1 && client.height > 1 &&
             galaxy::display_aspect_change_pending(client.width, client.height)) {
-            galaxy::render::wait_for_render_idle();
-            const auto settled = galaxy::render::aspect_latch_extent();
-            if (settled.width > 1 && settled.height > 1) {
-                galaxy::latch_display_aspect(settled.width, settled.height);
-            }
+            galaxy::latch_display_aspect(client.width, client.height);
         }
     }
 #else

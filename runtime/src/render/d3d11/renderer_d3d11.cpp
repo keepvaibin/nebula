@@ -170,8 +170,7 @@ bool RendererD3D11::create_device() {
     }
     const d3d11::DeviceCaps& caps = context.caps();
     std::cout << "[gpu] adapter=\"" << context.device_name() << "\" api=d3d11 feature-level=" << std::hex
-              << static_cast<unsigned>(caps.level) << std::dec << " flip-model=" << (caps.flip_model ? 1 : 0)
-              << " tearing=" << (caps.tearing ? 1 : 0) << '\n';
+              << static_cast<unsigned>(caps.level) << std::dec << " tearing=" << (caps.tearing ? 1 : 0) << '\n';
     // Every draw binds its own table of sixteen maps: the programs' bound-table form.
     program_use_bound_tables(true);
     draw_layout_ = d3d11::RenderLayout{};
@@ -294,19 +293,33 @@ bool RendererD3D11::create_swap_chain() {
     scd.Height = std::max(host_window::backbuffer_height, 1u);
     scd.Format = swap_format_;
     scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    // FLIP_DISCARD from Windows 10; FLIP_SEQUENTIAL before it.
-    scd.SwapEffect = caps.flip_model ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    // DXGI 1.4 (Windows 10): the context takes no adapter without it.
+    scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     scd.SampleDesc.Count = 1;
     scd.Scaling = DXGI_SCALING_STRETCH;
     scd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     scd.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (caps.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u);
     tearing_ = caps.tearing;
-    d3d11::ComPtr<IDXGISwapChain1> chain;
-    if (FAILED(context.factory()->CreateSwapChainForHwnd(context.device(), window_, &scd, nullptr, nullptr, &chain)) ||
-        FAILED(chain.As(&swap_chain_))) {
-        init_error_ = "the swap chain could not be made";
-        std::cerr << "[Renderer] " << init_error_ << '\n';
+    // --diagnostics fail-swap-create, fail-swap-query: P-367's planted failures.
+    const auto failed = [&](const char* what, HRESULT hr) {
+        char code[16];
+        std::snprintf(code, sizeof(code), "0x%08lx", static_cast<unsigned long>(hr));
+        init_error_ = std::string(what) + " (hr=" + code + ")";
+        std::cerr << "[Renderer] " << init_error_ << "; asked " << scd.Width << 'x' << scd.Height << " format "
+                  << static_cast<unsigned>(scd.Format) << ", " << scd.BufferCount << " buffers, flip-discard, flags 0x"
+                  << std::hex << scd.Flags << std::dec << '\n';
         return false;
+    };
+    d3d11::ComPtr<IDXGISwapChain1> chain;
+    HRESULT hr = ::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapCreate)
+                     ? DXGI_ERROR_UNSUPPORTED
+                     : context.factory()->CreateSwapChainForHwnd(context.device(), window_, &scd, nullptr, nullptr, &chain);
+    if (FAILED(hr)) {
+        return failed("the swap chain could not be made: CreateSwapChainForHwnd failed", hr);
+    }
+    hr = ::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapQuery) ? E_NOINTERFACE : chain.As(&swap_chain_);
+    if (FAILED(hr)) {
+        return failed("the swap chain could not be made: it does not answer IDXGISwapChain3", hr);
     }
     context.factory()->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
     if (FAILED(swap_chain_->SetMaximumFrameLatency(kDxgiFrameLatency))) {
@@ -350,10 +363,32 @@ bool RendererD3D11::resize_swap_chain(std::uint32_t width, std::uint32_t height)
     context()->Flush();
     DXGI_SWAP_CHAIN_DESC1 desc{};
     swap_chain_->GetDesc1(&desc);
-    if (FAILED(swap_chain_->ResizeBuffers(kSwapChainBuffers, width, height, swap_format_, desc.Flags))) {
-        std::cerr << "[Renderer] resize: ResizeBuffers failed\n";
+    if (const HRESULT hr = swap_chain_->ResizeBuffers(kSwapChainBuffers, width, height, swap_format_, desc.Flags); FAILED(hr)) {
+        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+            d3d11::Context::get().device()->GetDeviceRemovedReason() != S_OK) {
+            throw std::runtime_error("the Direct3D 11 device was lost at a resize");
+        }
+        ++resize_failures_;
+        if (resize_failures_ <= 2u || resize_failures_ == kResizeTries) {
+            std::fprintf(stderr, "[Renderer] resize to %ux%u: ResizeBuffers failed hr=0x%08lx%s\n", width, height,
+                         static_cast<unsigned long>(hr),
+                         resize_failures_ == kResizeTries ? " (no more tries at this size)" : "");
+        }
+        if (resize_failures_ >= kResizeTries) {
+            resize_refused_width_ = width;
+            resize_refused_height_ = height;
+            swap_dirty_ = false;  // presents go on into the buffers as they are
+        }
+        // The old buffers are drawn into again.
+        d3d11::ComPtr<ID3D11Texture2D> kept;
+        if (FAILED(swap_chain_->GetBuffer(0u, IID_PPV_ARGS(&kept))) ||
+            FAILED(d3d11::Context::get().device()->CreateRenderTargetView(kept.Get(), nullptr, &backbuffer_rtv_))) {
+            throw std::runtime_error("the swap chain's buffer could not be drawn into after a failed resize");
+        }
         return false;
     }
+    resize_failures_ = 0u;
+    resize_refused_width_ = resize_refused_height_ = 0u;
     d3d11::ComPtr<ID3D11Texture2D> buffer;
     if (FAILED(swap_chain_->GetBuffer(0u, IID_PPV_ARGS(&buffer))) ||
         FAILED(d3d11::Context::get().device()->CreateRenderTargetView(buffer.Get(), nullptr, &backbuffer_rtv_))) {
@@ -414,7 +449,6 @@ void RendererD3D11::shutdown() {
         default_sampler_table_ = gpu::Table{};
         sampler_ready_ = false;
         persistent_tables_.clear();
-        retired_tables_.clear();
         free_tables_.clear();
         zero_vertices_.reset();
         zero_stream_bytes_ = 0u;
@@ -469,7 +503,7 @@ void RendererD3D11::grow_rings() {
     std::vector<gpu::BufferRef> old;
     remake_upload_rings(device(), rings, due == RingRemake::All, ring_growth_failed_, old);
     for (gpu::BufferRef& buffer : old) {
-        frame_->retired_buffers.push_back(std::move(buffer));
+        retire_ring_.retire(frame_slot_, std::move(buffer), 0u, core::RetireRing::Release::Worker);
     }
 }
 
@@ -570,15 +604,14 @@ void RendererD3D11::begin_frame() {
         }
     }
     frame.pass_mark_count = 0u;
-    // Released on the worker (release_worker.h): a GPU allocation's release takes 1 to 2 ms of driver and kernel.
-    release_all_later(frame.retired);
-    release_all_later(frame.retired_buffers);
+    // What this slot gave up goes first: its fence has passed, and what follows (the swept slots, the sampler reset)
+    // retires to it again. GPU allocations are released on the worker (release_worker.h): a release takes 1 to 2 ms of
+    // driver and kernel.
+    retire_ring_.release(frame_slot_, [](std::function<void()> destroy) { release_later(std::move(destroy)); });
     frame.tables_used = 0u;
     // Keyed slots as a load's wipe covers the screen, never in play; a spare no key took in kIdleSteps of play, in play too
     // (TargetSweep).
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
-    // What this slot gave up goes first: its fence has passed, and the reset may retire samplers to it.
-    retire_ring_.release(frame_slot_);
     reset_sampler_frame();
     // The frame's GPU time: always for the scene's average (interpolation_gpu_cost_ms), a query pair a frame.
     ID3D11Device1* const device = d3d11::Context::get().device();
@@ -899,7 +932,11 @@ void RendererD3D11::follow_window_and_resize() {
             host_window::backbuffer_height = height;
         }
     }
-    if (host_window::backbuffer_width != swap_width_ || host_window::backbuffer_height != swap_height_) {
+    if ((host_window::backbuffer_width != swap_width_ || host_window::backbuffer_height != swap_height_) &&
+        (host_window::backbuffer_width != resize_refused_width_ || host_window::backbuffer_height != resize_refused_height_)) {
+        if (!swap_dirty_) {
+            resize_failures_ = 0u;  // a new size: its own tries
+        }
         swap_dirty_ = true;
     }
     // A window with no area (minimised) is not followed until it has one again.
@@ -1303,14 +1340,6 @@ gpu::Table RendererD3D11::texture_table_for(const TextureHandle* handles, unsign
 
 gpu::Table RendererD3D11::persistent_texture_table(const TextureHandle* handles, unsigned count, const TextureStore& cache,
                                                    gpu::Table old) {
-    const std::uint64_t completed = completed_fence_value();
-    std::erase_if(retired_tables_, [&](const RetiredTable& retired) {
-        if (retired.fence > completed) {
-            return false;
-        }
-        free_tables_.push_back(retired.table);
-        return true;
-    });
     if (old.ptr != 0u) {
         retire_texture_table(old);
     }
@@ -1329,7 +1358,7 @@ gpu::Table RendererD3D11::persistent_texture_table(const TextureHandle* handles,
 // A table is only names (the views it holds are the store's): it is free again once the draws that bound it are recorded.
 // Kept until the GPU is past them all the same, as the other renderers keep theirs.
 void RendererD3D11::retire_texture_table(gpu::Table table) {
-    retired_tables_.push_back({reinterpret_cast<d3d11::BoundTable*>(table.ptr), last_submitted_ + 1u});
+    retire_ring_.retire(frame_slot_, [this, bound = reinterpret_cast<d3d11::BoundTable*>(table.ptr)] { free_tables_.push_back(bound); });
 }
 
 // A bound table's samplers; the maps past `count` read the default sampler.
@@ -1406,7 +1435,7 @@ gpu::Address RendererD3D11::zero_stream(std::uint32_t bytes) {
     if (bytes > zero_stream_bytes_) {
         // Frames in flight read the old one: it goes with them.
         if (zero_vertices_) {
-            frames_[frame_slot_].retired_buffers.push_back(std::move(zero_vertices_));
+            retire_ring_.retire(frame_slot_, std::move(zero_vertices_), 0u, core::RetireRing::Release::Worker);
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");
@@ -1454,12 +1483,15 @@ bool RendererD3D11::present(const DisplayTexture* source, bool capture_backbuffe
         throw std::runtime_error("present requested without a valid display picture blit source");
     }
     end_scene_pass();
-    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use);
+    surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use, host_window::kSurfaceHandOver);
+    if (!surface_lock_.owns_lock()) {
+        return false;  // the platform holds the surface past the hand-over: nothing is presented into it
+    }
     if (swap_dirty_ || !swap_chain_ || !backbuffer_rtv_ || host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         surface_lock_ = {};
         return false;  // followed at the next frame boundary
     }
-    const auto aspect = galaxy::latched_display_aspect();
+    const auto aspect = galaxy::drawn_display_aspect();
     const auto content_aspect =
         galaxy::presentation_content_aspect(aspect ? aspect->content_aspect : galaxy::kDesignContentAspect, source->prerecorded_movie);
     const int bb_w = static_cast<int>(swap_width_);

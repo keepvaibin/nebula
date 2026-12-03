@@ -544,9 +544,6 @@ private:
         std::uint64_t overflow_peak_step = 0;  // idle_clock() when pools past the peak were last trimmed
         VkSemaphore acquired = VK_NULL_HANDLE;
         std::uint64_t fence = 0;  // the submission that used this slot last
-        std::vector<gpu::TextureRef> retired;  // kept until the slot's fence passes
-        std::vector<gpu::BufferRef> retired_buffers;
-        std::vector<VkDescriptorPool> retired_pools;  // image arrays replaced by larger ones, kept until the slot's fence passes
     };
     struct Swapchain {
         VkSwapchainKHR handle = VK_NULL_HANDLE;
@@ -631,8 +628,27 @@ private:
     void resolve_scene_depth(VkCommandBuffer commands);
     [[nodiscard]] bool scene_fits_memory(const FrameMap& map) const;
     void apply_window_size();
-    // Records `record` into a one-time command buffer, submits it and waits (start and resolution changes only).
+    // Records `record` into a one-time command buffer, submits it and waits (start and a device restore only).
     void run_one_time(const std::function<void(VkCommandBuffer)>& record);
+    // What a new target needs before any command of the frame uses it (its first layouts, a clear): recorded into the
+    // frame's upload commands, submitted first, while a frame is set up or recorded, else by run_one_time (P-054). The
+    // work names its images by value: it may run after the caller returns.
+    void record_ahead(std::function<void(VkCommandBuffer)> record);
+    struct PendingLayout {
+        VkImage image = VK_NULL_HANDLE;
+        bool depth = false;
+    };
+    // New targets enter their attachment layouts from UNDEFINED (record_ahead).
+    void enter_attachment_layouts(std::initializer_list<const vk::Texture*> colors,
+                                  std::initializer_list<const vk::Texture*> depths);
+    void record_attachment_layouts(VkCommandBuffer commands, std::span<const PendingLayout> layouts) const;
+    std::vector<std::function<void(VkCommandBuffer)>> pending_setup_;  // before the frame's upload commands begin
+    bool frame_setup_ = false;   // begin_frame has begun and end_frame has not closed the upload commands
+    bool uploads_open_ = false;  // the frame's upload commands are recording
+    // A scene set's colour and multisampled-depth inputs: taken free or made (take_source_set), given back through the
+    // retire ring when the set goes (retire_source_set), never written while the GPU may read them.
+    [[nodiscard]] VkDescriptorSet take_source_set();
+    void retire_source_set(VkDescriptorSet& set);
     bool create_utility_pipelines();
     // A pipeline of the renderer's own passes: no vertex input, `strip` four-vertex quads or full-screen triangles,
     // blended over the target when `blend`, depth written (always passing) when `depth_write`.
@@ -753,7 +769,6 @@ private:
     // the old set finish before its pool is destroyed).
     void install_texture_array(TextureStore& cache, std::uint32_t slots);
     void grow_texture_array(std::uint32_t index);
-    void destroy_retired_pools(Frame& frame) noexcept;
     // Set 0 for the three constants' buffers, the rows and the instances: one per list of them in a frame.
     [[nodiscard]] VkDescriptorSet constants_set(const VkBuffer* buffers, gpu::Address rows, gpu::Address instances,
                                                 gpu::Address lists);
@@ -866,6 +881,7 @@ private:
         bool turned = false;
         std::uint64_t depth_serial = 0;  // its depth target's (create_scene_set): the per-image framebuffers' key
         bool wide = false;  // the wide scene's colour (kSceneVariantHdr), over the scene target's own depth
+        bool borrows_depth = false;  // its depth targets and depth input are the scene set's (the wide set)
         bool wide_read = false;  // its colour is in the sampling layout, since the last camera
     };
     SceneSet scene_set_;  // the scene's own set
@@ -928,8 +944,8 @@ private:
     std::unordered_map<std::uint64_t, TargetSlot> target_slots_;
     TargetSweep target_sweep_;  // begin_frame's sweep: keyed slots at a load's wipe, spares after kIdleSteps (idle_clock.h)
     std::uint64_t spare_target_serial_ = 0u;  // spare slots' keys (kSpareTargetSlot, idle_clock.h)
-    std::vector<VkDescriptorSet> target_free_sources_;  // dropped slots' colour inputs, free to reuse
-    // A slot's targets go to the open frame's retired list; its colour input waits for the fence (retired_target_sources_).
+    std::vector<VkDescriptorSet> target_free_sources_;  // scene sets' inputs the GPU is past, free to reuse
+    // A slot's targets and its scene set's inputs go to the retire ring with the frame slot being recorded.
     void retire_target_slot(TargetSlot& slot);
     // From begin_frame, once a frame: the slots target_sweep_ lets go give their targets back (`swept`: its due() said so).
     void sweep_target_slots(bool swept);
@@ -993,6 +1009,10 @@ private:
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
     void prepare_temporal_upscaler();
+    // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
+    void drop_pending_upscaler();
+    // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
+    void retire_upscaler();
     [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<vk::TemporalUpscaler> temporal_;
@@ -1092,7 +1112,7 @@ private:
     // a sampler's slot comes from the cache, slot 0 the default sampler. The sampler set is fixed at kBindlessSamplerSlots
     // (bindless_pool_). The image set has the length the views need (bindless_images_pool_, texture_array_slots_ slots,
     // the null slot included, never above texture_array_limit_) and is replaced by one twice as large when a view index
-    // reaches its end (grow_texture_array); the old one's pool goes to the frame's retired_pools. A new image set holds the
+    // reaches its end (grow_texture_array); the old one's pool is retired to the frame slot. A new image set holds the
     // null view in every slot and the sampler array the default sampler in every slot before a slot is named.
     bool bindless_ = false;
     VkDescriptorPool bindless_pool_ = VK_NULL_HANDLE;
@@ -1172,13 +1192,8 @@ private:
     std::uint64_t relaxed_present_id_ = 0;
     std::uint64_t measured_present_count_ = 0;
 
-    // A table, a target's picture: what the GPU may still read until a fence passes.
-    struct RetiredTable {
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        std::uint64_t fence = 0;
-    };
-    std::vector<RetiredTable> retired_tables_;
-    std::vector<RetiredTable> retired_target_sources_;  // dropped slots' colour inputs until the GPU is past their last read
+    // Persistent tables and dropped target slots' colour inputs come back to these once the frame slot that retired them
+    // passes its fence (retire_ring_).
     std::vector<VkDescriptorSet> free_tables_;
     void write_table(VkDescriptorSet set, const TextureHandle* handles, unsigned count, const TextureStore& cache);
     bool ring_growth_failed_ = false;

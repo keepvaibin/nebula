@@ -14,6 +14,7 @@
 #include <memory>
 #include <iterator>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace galaxy::render::core {
@@ -932,6 +933,32 @@ void Registries::retire_idle_tables(std::uint64_t frame, std::vector<gpu::Table>
         table->retired = true;
         ++table_retirements_;
     }
+}
+
+std::string Registries::bad_id(const NebulaFrameList& list) const {
+    const auto past = [](const char* what, std::uint32_t id, std::size_t count) {
+        return std::string(what) + " " + std::to_string(id) + " of " + std::to_string(count);
+    };
+    for (std::uint32_t i = 0; i < list.item_count; ++i) {
+        const NebulaFrameItem& item = list.items[i];
+        if ((item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u && item.mesh >= meshes_.size()) {
+            return past("mesh", item.mesh, meshes_.size());
+        }
+        if (item.pipeline >= pipelines_.size()) {
+            return past("pipeline", item.pipeline, pipelines_.size());
+        }
+    }
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        if (list.blocks[b].model != 0u && list.blocks[b].model >= models_.size()) {
+            return past("model", list.blocks[b].model, models_.size());
+        }
+    }
+    for (std::uint32_t c = 0; c < list.constants_count; ++c) {
+        if (list.constants[c].slot != NEBULA_NONE32 && list.constants[c].slot >= slots_.size()) {
+            return past("material slot", list.constants[c].slot, slots_.size());
+        }
+    }
+    return {};
 }
 
 Registries::TableCounts Registries::table_counts() const noexcept {
