@@ -10,6 +10,7 @@
 #include "galaxy/steam_controller.h"
 #include "galaxy/controller_hid.h"
 #include "galaxy/game_step.h"
+#include "galaxy/host_text.h"
 #include "galaxy/host_wait.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/key_positions.h"
@@ -69,7 +70,6 @@ namespace galaxy::render::vk {
 #endif
 
 #if defined(__ANDROID__)
-#include "galaxy/host_text.h"
 #include "galaxy/perf_hint.h"
 #include "galaxy/render/touch_overlay.h"
 
@@ -1410,7 +1410,7 @@ void follow_display_settings() {
         std::fprintf(stderr, "[window] %s %d x %d pixels\n", full ? "borderless full screen" : "windowed", width, height);
     }
     // A size the player gave the window and kept: the windowed size, saved, and taken as placed (P-356).
-    if (g_placed && g_placed->mode == kDisplayWindowed && (flags & SDL_WINDOW_HIDDEN) == 0u) {
+    if (g_placed && g_placed->mode == galaxy::render::kDisplayWindowed && (flags & SDL_WINDOW_HIDDEN) == 0u) {
         const bool free = !full && (flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)) == 0u;
         if (const auto kept = g_hand_size.step(now_ms, static_cast<unsigned>(std::max(width, 0)),
                                                static_cast<unsigned>(std::max(height, 0)), g_placed_client.first,
