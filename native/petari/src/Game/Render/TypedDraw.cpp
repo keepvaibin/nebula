@@ -552,6 +552,7 @@ namespace {
 
     // The registered list that draws a run of `count` vertices as `kind`.
     u32 patternList(IndexPatterns::Kind kind, u32 count) {
+        Frame::TablesHeld held;  // the session's lists, any writer's (Frame::lockTables)
         if (sPatternRoom[kind] < count) {
             const u32 room = IndexPatterns::grownRoom(sPatternRoom[kind], count);
             const u32 indices = IndexPatterns::indexCount(kind, room);

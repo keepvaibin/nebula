@@ -347,6 +347,8 @@ namespace {
 
         // The drawers' own states (Frame::local) by their kinds; null: not made yet.
         void* mLocals[Frame::Local_Kinds] = {};
+        // The layout inputs of a pipeline being made (Frame::layoutRoom).
+        MR::GrowBuffer< NebulaLayoutInput > mLayoutRooms[Frame::cLayoutRooms] = {};
     };
 
     // The list's writer: the game thread's, the only one.
@@ -1221,13 +1223,35 @@ namespace Frame {
         R.mPassStencilOp = op;
     }
 
-    static MR::GrowBuffer< NebulaLayoutInput > sLayoutRooms[cLayoutRooms];
-
     NebulaLayoutInput* layoutRoom(u32 which, u32 count) {
-        return sLayoutRooms[which].room(count);
+        return rec().mLayoutRooms[which].room(count);
     }
 
+    // The tables' lock (lockTables): a spin, as each holding is short (a find, or an add with the host's registration,
+    // which most pipelines had before play from the cook's list).
+    std::atomic< bool > sTablesHeld{false};
+
+    void lockTables() {
+        while (sTablesHeld.exchange(true, std::memory_order_acquire)) {
+            while (sTablesHeld.load(std::memory_order_relaxed)) {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+                __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+                __asm__ __volatile__("yield");
+#endif
+            }
+        }
+    }
+
+    void unlockTables() {
+        sTablesHeld.store(false, std::memory_order_release);
+    }
+
+    // registerPipeline with the tables' lock held by the caller.
+    static u32 registerHeld(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
+
     u32 sitePipeline(u32 shader, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) {
+        TablesHeld held;
         u64 key = static_cast< u64 >(shader) << 1;
         key = key << 16 | stride;
         for (u32 i = 0; i < inputCount; i++) {
@@ -1245,13 +1269,14 @@ namespace Frame {
                 desc.input_count = static_cast< u32 >(inputCount);
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pInputs);
+                rEntry.mPipeline = registerHeld(desc, pInputs);
                 return rEntry.mPipeline;
         }
     }
 
     // An instanced draw's pipeline: `vertexShader` builds the corners from the instance rows, `pixelShader` colours them.
     u32 instancePipeline(u32 vertexShader, u32 pixelShader, u32 instanceBytes, u32 state) {
+        TablesHeld held;
         const u64 key = static_cast< u64 >(vertexShader) << 1 << 16 | static_cast< u64 >(pixelShader) << 32;
         SitePipeline& rEntry = siteEntry(key, state);
         if (rEntry.mPipeline != 0) {
@@ -1266,7 +1291,7 @@ namespace Frame {
         desc.position_stride = instanceBytes;
         rEntry.mKey = key;
         rEntry.mState = state;
-        rEntry.mPipeline = registerPipeline(desc, nullptr);
+        rEntry.mPipeline = registerHeld(desc, nullptr);
         return rEntry.mPipeline;
     }
 
@@ -1283,6 +1308,7 @@ namespace Frame {
     }
 
     u32 sitePipeline(u32 shader, u32 state, const NebulaModelMesh* pMesh) {
+        TablesHeld held;
         const u64 key = (meshLayoutKey(*pMesh) * 0x9E3779B97F4A7C15ull + shader) ^ 0x4000000000000000ull;
         SitePipeline& rEntry = siteEntry(key, state);
         if (rEntry.mPipeline != 0) { return rEntry.mPipeline; }
@@ -1302,12 +1328,13 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pRoom);
+                rEntry.mPipeline = registerHeld(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
 
     u32 formPipeline(u64 vertex, u64 pixel, const u8* pFormInputs, u32 formInputCount, u32 state, const NebulaLayoutInput* pInputs, u32 inputCount, u32 stride) {
+        TablesHeld held;
         u64 key = (vertex ^ pixel * 0x9E3779B97F4A7C15ull) + stride;
         for (u32 i = 0; i < inputCount; i++) {
             key = (key ^ pInputs[i].semantic ^ static_cast< u64 >(pInputs[i].offset) << 8) * 0x100000001B3ull;
@@ -1345,7 +1372,7 @@ namespace Frame {
                 }
                 rEntry.mKey = key;
                 rEntry.mState = state;
-                rEntry.mPipeline = registerPipeline(desc, pRoom);
+                rEntry.mPipeline = registerHeld(desc, pRoom);
                 return rEntry.mPipeline;
         }
     }
@@ -1502,6 +1529,11 @@ namespace Frame {
     }
 
     u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs) {
+        TablesHeld held;
+        return registerHeld(rDesc, pInputs);
+    }
+
+    static u32 registerHeld(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs) {
         const u32 id = host()->pipeline_register(host()->user, &rDesc, pInputs);
         if (id != NEBULA_NONE32) {
             while (sPipelineStates.mCount <= id) {
@@ -1513,6 +1545,7 @@ namespace Frame {
     }
 
     u32 textureTable(const NebulaFrameTexture* pList, u32 count) {
+        TablesHeld held;
         const u32 id = host()->texture_table(host()->user, pList, count);
         bool target = false;
         for (u32 i = 0; i < count && !target; i++) {

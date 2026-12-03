@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -192,6 +193,46 @@ namespace {
         expect(std::adjacent_find(stamps.begin(), stamps.end()) == stamps.end(), "four threads' stamps: each given once");
         expect(std::adjacent_find(slots.begin(), slots.end()) == slots.end(), "four threads' slots: each given once");
     }
+
+    std::atomic< u32 > sRegistered{0};
+    uint32_t pipelineRegister(void*, const NebulaPipelineDesc*, const NebulaLayoutInput*) {
+        return sRegistered.fetch_add(1u) + 1u;
+    }
+
+    // Four threads ask for the same 3000 site pipelines, each in its own order, while the table grows past its first room
+    // (Frame::lockTables): each pipeline is registered with the host once, and every thread is given its one id.
+    void sharedTables() {
+        sHost.pipeline_register = pipelineRegister;
+        const u32 cThreads = 4;
+        const u32 cKeys = 3000;
+        const u32 cOrders[cThreads] = {1, 7, 11, 13};  // each prime to 3000: every key once per thread
+        const u32 before = sRegistered.load();
+        std::vector< u32 > ids(cThreads * cKeys);
+        std::vector< std::thread > threads;
+        for (u32 t = 0; t < cThreads; t++) {
+            threads.emplace_back([t, &ids, &cOrders]() {
+                for (u32 i = 0; i < cKeys; i++) {
+                    const u32 k = (i * cOrders[t] + t * 101u) % cKeys;
+                    ids[t * cKeys + k] = Frame::sitePipeline(1u + k / 16u, k % 16u, nullptr, 0, 0);
+                }
+            });
+        }
+        for (std::thread& rThread : threads) {
+            rThread.join();
+        }
+        expect(sRegistered.load() - before == cKeys, "four threads: each pipeline registered once");
+        bool same = true;
+        for (u32 k = 0; k < cKeys; k++) {
+            for (u32 t = 1; t < cThreads; t++) {
+                same &= ids[t * cKeys + k] == ids[k];
+            }
+        }
+        expect(same, "four threads: every thread given the pipeline's one id");
+        std::vector< u32 > first(ids.begin(), ids.begin() + cKeys);
+        std::sort(first.begin(), first.end());
+        expect(first.front() != 0 && std::adjacent_find(first.begin(), first.end()) == first.end(),
+               "four threads: each pipeline its own id");
+    }
 }  // namespace
 
 int main() {
@@ -305,6 +346,7 @@ int main() {
     Frame::end();
 
     sharedCounters();
+    sharedTables();
 
     if (sFailures == 0) {
         printf("list key tests: all pass\n");

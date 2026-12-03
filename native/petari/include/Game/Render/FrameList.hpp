@@ -208,7 +208,7 @@ namespace Frame {
     void setPassStencil(u8 test, u8 op);
 
     // Room for `count` layout inputs that lasts until the next call with the same `which` (cLayoutRoomBuild: the pipeline
-    // being made). Any count.
+    // being made) by the same list writer. Any count.
     enum { cLayoutRoomBuild = 0, cLayoutRooms = 1 };
     NebulaLayoutInput* layoutRoom(u32 which, u32 count);
 
@@ -254,6 +254,21 @@ namespace Frame {
     // A pipeline (pipeline_register) and a texture table (texture_table) by the host's id: the list states what each
     // draw pass reads and writes from their state words and the targets a table names (nebula_frame_list.h keys).
     u32 registerPipeline(const NebulaPipelineDesc& rDesc, const NebulaLayoutInput* pInputs);
+    // The session's tables (the site pipelines, the pipeline states, the texture tables, the site patterns' index lists)
+    // grow while lists are written, and any list writer may add to them (G3.6, FRAME-MODEL 2.17): each find or add holds
+    // this lock, over the table and the host's registration only, never over game code. Not taken twice by one thread.
+    void lockTables();
+    void unlockTables();
+    struct TablesHeld {
+        TablesHeld() {
+            lockTables();
+        }
+        ~TablesHeld() {
+            unlockTables();
+        }
+        TablesHeld(const TablesHeld&) = delete;
+        TablesHeld& operator=(const TablesHeld&) = delete;
+    };
     u32 textureTable(const NebulaFrameTexture* pList, u32 count);
     void copyFrame(const void* pKey);
     // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
