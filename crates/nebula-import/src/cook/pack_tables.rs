@@ -174,6 +174,29 @@ mod tests {
     }
 
     /// The shipped tables are read by the same readers a pack's are.
+    /// A pack's `auto` sets a material the shipped table fixes back to the default split; a pack's row matches the
+    /// material whatever the case of its name; an empty cell leaves the shipped share.
+    #[test]
+    fn a_packs_auto_and_its_names_case_stand_over_the_shipped_share() {
+        let (stem, material) = ("astrobasec", "floorline_v");
+        assert_eq!(debake_strength(stem, material), Strength::Fixed(0.0), "the shipped table fixes it");
+        let head = "model\tmaterial\tdebake\n";
+        for (row, want) in [
+            ("astrobasec\tfloorline_v\tauto\n", Strength::Auto),
+            ("AstroBaseC\tFloorLine_V\tAUTO\n", Strength::Auto),
+            ("astrobasec\tFLOORLINE_V\t0.7\n", Strength::Fixed(0.7)),
+            ("astrobasec\tfloor*\t0.4\n", Strength::Fixed(0.4)),
+            ("astrobasec\tfloorline_v\t\n", Strength::Fixed(0.0)),
+        ] {
+            let mut tables = PackTables::default();
+            tables.add(Kind::Materials, "NebulaData/RtMaterials.tsv", &format!("{head}{row}")).unwrap();
+            let _in_use = scope(tables);
+            assert_eq!(debake_strength(stem, material), want, "{row}");
+        }
+        let mut tables = PackTables::default();
+        assert!(tables.add(Kind::Materials, "NebulaData/RtMaterials.tsv", &format!("{head}astrobasec\tfloorline_v\tsome\n")).is_err());
+    }
+
     #[test]
     fn the_shipped_tables_pass_the_readers_a_packs_do() {
         let mut tables = PackTables::default();

@@ -601,8 +601,10 @@ pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
 }
 
 /// data/rt_materials.tsv's `debake` column (a pack's RtMaterials.tsv has it too): rows of model stem, material name (a
-/// trailing * matches names that begin so) and a share from 0 to 1; an empty cell is auto. In one table the first row
-/// that matches a material gives its share (pack_tables.rs puts the packs' tables over the shipped one).
+/// trailing * matches names that begin so; names match whatever their case, as the class columns do) and a share from 0
+/// to 1 or `auto`. An empty cell gives no row; `auto` is a row that gives the default split, so a pack's row can set a
+/// material the shipped table fixes back to auto. In one table the first row that matches a material gives its share
+/// (pack_tables.rs puts the packs' tables over the shipped one).
 pub struct Overrides(Vec<(String, String, Strength)>);
 
 impl Overrides {
@@ -636,12 +638,17 @@ impl Overrides {
             if cell.is_empty() {
                 continue;
             }
-            let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("{label} line {}: debake {cell:?} is not a number", number + 1))?;
-            if !(0.0..=1.0).contains(&share) {
-                anyhow::bail!("{label} line {}: debake {share} is not between 0 and 1", number + 1);
-            }
+            let strength = if cell.eq_ignore_ascii_case("auto") {
+                Strength::Auto
+            } else {
+                let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("{label} line {}: debake {cell:?} is not a number or auto", number + 1))?;
+                if !(0.0..=1.0).contains(&share) {
+                    anyhow::bail!("{label} line {}: debake {share} is not between 0 and 1", number + 1);
+                }
+                Strength::Fixed(share)
+            };
             let (Some(model), Some(material)) = (cells.get(model_at), cells.get(material_at)) else { continue };
-            rows.push((model.trim().to_ascii_lowercase(), material.trim().to_string(), Strength::Fixed(share)));
+            rows.push((model.trim().to_ascii_lowercase(), material.trim().to_ascii_lowercase(), strength));
         }
         Ok(Overrides(rows))
     }
@@ -654,11 +661,11 @@ impl Overrides {
 
     /// The share of the first row of this table that matches the material, None: it has none.
     pub fn row(&self, stem: &str, material: &str) -> Option<Strength> {
-        let stem = stem.to_ascii_lowercase();
+        let (stem, material) = (stem.to_ascii_lowercase(), material.to_ascii_lowercase());
         self.0
             .iter()
             .find(|(model, name, _)| {
-                *model == stem && name.strip_suffix('*').map_or(name == material, |prefix| material.starts_with(prefix))
+                *model == stem && name.strip_suffix('*').map_or(*name == material, |prefix| material.starts_with(prefix))
             })
             .map(|row| row.2)
     }
