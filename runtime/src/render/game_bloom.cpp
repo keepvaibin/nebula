@@ -493,6 +493,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w1;
         c.size[1] = s.h1;
         c.size[2] = s.f;
+        c.params[0] = in.unclamped ? 1.0f : 0.0f;
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);
@@ -552,7 +553,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma1y[i];
         c.params[0] =
             (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
-        c.params[1] = normal ? 1.0f : 0.0f;
+        c.params[1] = normal && !in.unclamped ? 1.0f : 0.0f;
         transition(list, level1_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
                  table({blur_h_[0].resource.Get(), blurs1 > 1u ? blur_h_[1].resource.Get() : nullptr, nullptr},
@@ -566,6 +567,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w2;
         c.size[1] = s.h2;
         c.size[2] = s.n;
+        c.params[0] = in.unclamped ? 1.0f : 0.0f;
         c.uv[0] = static_cast<float>(s.w1);
         c.uv[1] = static_cast<float>(s.h1);
         transition(list, level2_in_, gpu::Use::ComputeWrite);
@@ -588,7 +590,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma2y[i];
         c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
-        c.params[1] = 1.0f;
+        c.params[1] = in.unclamped ? 0.0f : 1.0f;
         transition(list, level2_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
                  table({blur2_h_[0].resource.Get(), blur2_h_[1].resource.Get(), blur2_h_[2].resource.Get()},
@@ -602,6 +604,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
+    c.params[3] = in.unclamped ? 1.0f : 0.0f;
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);

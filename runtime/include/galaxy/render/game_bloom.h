@@ -68,6 +68,7 @@ public:
         D3D12_CPU_DESCRIPTOR_HANDLE rtv{};       // the scene target's render target (multisampled with MSAA)
         unsigned samples = 1;
         bool hdr = false;                        // the colour is the HDR scene scene target
+        bool unclamped = false;                  // HDR output keeps light past white: the bloom from the real brightness
         unsigned frame_width = 0;                // the frame in scene target pixels (the part of it drawn in)
         unsigned frame_height = 0;
         unsigned extent_width = 0;               // the scene target's size (0: the frame's)

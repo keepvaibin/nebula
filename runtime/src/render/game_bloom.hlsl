@@ -2,14 +2,16 @@
 // The game's bloom at the internal resolution (game_bloom.h): BloomEffect's and BloomEffectSimple's chains as one
 // operator on the scene target, with the game's own thresholds, blur radii and intensities.
 //
-// DownCS: the source's region in boxes of c_size.z x c_size.z texels (each texel clamped to 1, as the 8-bit scene target keeps
-// it) into u0.
+// DownCS: the source's region in boxes of c_size.z x c_size.z texels into u0, each texel clamped to 1 as the 8-bit scene
+// target keeps it; with c_params.x 1 (HDR output: a float scene keeping the light past white) its real brightness, only
+// below 0 cut.
 // BoxCS: a box of c_params.x texels along axis c_size.w (the game's 4 x 4 pixel workspace texel at the internal
 // resolution); with c_params.y >= 0 the selection after it: the colour where its intensity or channel
 // c_params.z (red, green or blue) reaches the boundary c_params.y (bloom::selection_boundary), else black.
 // BlurCS: axis 0, up to three Gaussians (widths c_sigma.xyz in texels) of t0 into u0..u2; axis 1, the Gaussians of
 // t0..t2 summed, times c_params.x, clamped to 1 when c_params.y is 1, into u0.
-// CompositeVS/CompositePS: the kept scene plus the bloom (bilinear from its levels) over the game's frame.
+// CompositeVS/CompositePS: the kept scene plus the bloom (bilinear from its levels) over the game's frame; the normal
+// bloom's sum clamped to 1 unless c_params.w is 1 (HDR output).
 //
 // The images may be larger than the part a pass works in (dynamic resolution makes them once for every step): c_size is
 // that part, UVs are of the image's own size, and no sample leaves the part (its edge is the clamp's edge).
@@ -17,7 +19,7 @@
 cbuffer BloomConstants : register(b0) {
     uint4 c_size;     // the output's texels (x, y); Down: the box (z); Box, Blur: the Gaussians (z), the axis (w)
     float4 c_sigma;   // Blur: the Gaussians' widths along the axis (texels); Composite: the levels' last texel centres (UV)
-    float4 c_params;  // per pass (above); Composite: intensity, strength, kind (0 scene, 1 normal, 2 simple)
+    float4 c_params;  // per pass (above); Composite: intensity, strength, kind (0 scene, 1 normal, 2 simple), unclamped
     float4 c_uv;      // Down: the source region (texels: x, y); Composite: frame pixel to level-1 UV (x, y), level-2 (z, w)
 };
 
@@ -34,6 +36,12 @@ WORK_FORMAT RWTexture2D<float4> u_first : register(u0);
 WORK_FORMAT RWTexture2D<float4> u_second : register(u1);
 WORK_FORMAT RWTexture2D<float4> u_third : register(u2);
 SamplerState s_linear : register(s0);
+
+// A source texel as the selection reads it: clamped to 1 as the 8-bit scene target keeps it, or (c_params.x 1, HDR
+// output) its real brightness.
+float3 texel_of(float3 c) {
+    return c_params.x != 0.0f ? max(c, 0.0f) : saturate(c);
+}
 
 [numthreads(8, 8, 1)]
 void DownCS(uint3 id : SV_DispatchThreadID) {
@@ -61,14 +69,14 @@ void DownCS(uint3 id : SV_DispatchThreadID) {
             const float4 r1 = t_source.GatherRed(s_linear, uv, int2(2, 0));
             const float4 g1 = t_source.GatherGreen(s_linear, uv, int2(2, 0));
             const float4 b1 = t_source.GatherBlue(s_linear, uv, int2(2, 0));
-            box += saturate(float3(r0.w, g0.w, b0.w));
-            box += saturate(float3(r0.z, g0.z, b0.z));
-            box += saturate(float3(r1.w, g1.w, b1.w));
-            box += saturate(float3(r1.z, g1.z, b1.z));
-            box += saturate(float3(r0.x, g0.x, b0.x));
-            box += saturate(float3(r0.y, g0.y, b0.y));
-            box += saturate(float3(r1.x, g1.x, b1.x));
-            box += saturate(float3(r1.y, g1.y, b1.y));
+            box += texel_of(float3(r0.w, g0.w, b0.w));
+            box += texel_of(float3(r0.z, g0.z, b0.z));
+            box += texel_of(float3(r1.w, g1.w, b1.w));
+            box += texel_of(float3(r1.z, g1.z, b1.z));
+            box += texel_of(float3(r0.x, g0.x, b0.x));
+            box += texel_of(float3(r0.y, g0.y, b0.y));
+            box += texel_of(float3(r1.x, g1.x, b1.x));
+            box += texel_of(float3(r1.y, g1.y, b1.y));
         }
         // Rows 2 and 3: texels 0-1 and 2-3 of each.
         {
@@ -78,14 +86,14 @@ void DownCS(uint3 id : SV_DispatchThreadID) {
             const float4 r1 = t_source.GatherRed(s_linear, uv, int2(2, 2));
             const float4 g1 = t_source.GatherGreen(s_linear, uv, int2(2, 2));
             const float4 b1 = t_source.GatherBlue(s_linear, uv, int2(2, 2));
-            box += saturate(float3(r0.w, g0.w, b0.w));
-            box += saturate(float3(r0.z, g0.z, b0.z));
-            box += saturate(float3(r1.w, g1.w, b1.w));
-            box += saturate(float3(r1.z, g1.z, b1.z));
-            box += saturate(float3(r0.x, g0.x, b0.x));
-            box += saturate(float3(r0.y, g0.y, b0.y));
-            box += saturate(float3(r1.x, g1.x, b1.x));
-            box += saturate(float3(r1.y, g1.y, b1.y));
+            box += texel_of(float3(r0.w, g0.w, b0.w));
+            box += texel_of(float3(r0.z, g0.z, b0.z));
+            box += texel_of(float3(r1.w, g1.w, b1.w));
+            box += texel_of(float3(r1.z, g1.z, b1.z));
+            box += texel_of(float3(r0.x, g0.x, b0.x));
+            box += texel_of(float3(r0.y, g0.y, b0.y));
+            box += texel_of(float3(r1.x, g1.x, b1.x));
+            box += texel_of(float3(r1.y, g1.y, b1.y));
         }
         u_first[id.xy] = float4(box / 16.0f, 1.0f);
         return;
@@ -95,7 +103,7 @@ void DownCS(uint3 id : SV_DispatchThreadID) {
         [loop] for (uint i = 0u; i < c_size.z; ++i) {
             const uint2 p = base + uint2(i, j);
             if (all(p < region)) {
-                sum += saturate(t_source.Load(int3(p, 0)).rgb);
+                sum += texel_of(t_source.Load(int3(p, 0)).rgb);
                 ++count;
             }
         }
@@ -215,7 +223,8 @@ float4 CompositePS(float4 position : SV_Position) : SV_Target0 {
     if (c_params.z == 1.0f) {
         const float3 first = t_second.SampleLevel(s_linear, min(position.xy * c_uv.xy, c_sigma.xy), 0.0f).rgb;
         const float3 second = t_third.SampleLevel(s_linear, min(position.xy * c_uv.zw, c_sigma.zw), 0.0f).rgb;
-        bloom = saturate(c_params.x * (first + second)) * c_params.y;
+        const float3 sum = c_params.x * (first + second);
+        bloom = (c_params.w != 0.0f ? sum : saturate(sum)) * c_params.y;
     } else if (c_params.z == 2.0f) {
         bloom = t_second.SampleLevel(s_linear, min(position.xy * c_uv.xy, c_sigma.xy), 0.0f).rgb *
                 (c_params.x * c_params.y);

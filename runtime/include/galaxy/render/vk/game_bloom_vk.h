@@ -58,6 +58,7 @@ public:
         unsigned extent_height = 0;
         unsigned lowest_sixteenths = 16u;  // the smallest dynamic resolution step the frame may take (16: none)
         float scale = 1.0f;
+        bool unclamped = false;  // HDR output keeps light past white: the bloom from the real brightness
         [[nodiscard]] unsigned whole_width() const noexcept { return extent_width != 0u ? extent_width : frame_width; }
         [[nodiscard]] unsigned whole_height() const noexcept { return extent_height != 0u ? extent_height : frame_height; }
     };

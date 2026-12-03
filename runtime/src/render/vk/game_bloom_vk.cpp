@@ -457,6 +457,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.size[0] = s.w1;
         c.size[1] = s.h1;
         c.size[2] = s.f;
+        c.params[0] = in.unclamped ? 1.0f : 0.0f;
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         dispatch(commands, kDown, c,
@@ -507,7 +508,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y1[i];
         c.params[0] =
             (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
-        c.params[1] = normal ? 1.0f : 0.0f;
+        c.params[1] = normal && !in.unclamped ? 1.0f : 0.0f;
         dispatch(commands, kBlur, c,
                  set_of(allocate, {blur_h_[0].get(), blurs1 > 1u ? blur_h_[1].get() : nullptr, nullptr},
                         {level1_.get(), nullptr, nullptr}),
@@ -519,6 +520,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.size[0] = s.w2;
         c.size[1] = s.h2;
         c.size[2] = s.n;
+        c.params[0] = in.unclamped ? 1.0f : 0.0f;
         c.uv[0] = static_cast<float>(s.w1);
         c.uv[1] = static_cast<float>(s.h1);
         dispatch(commands, kDown, c, set_of(allocate, {level1_.get(), nullptr, nullptr}, {level2_in_.get(), nullptr, nullptr}),
@@ -535,7 +537,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y2[i];
         c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
-        c.params[1] = 1.0f;
+        c.params[1] = in.unclamped ? 0.0f : 1.0f;
         dispatch(commands, kBlur, c,
                  set_of(allocate, {blur2_h_[0].get(), blur2_h_[1].get(), blur2_h_[2].get()},
                         {level2_.get(), nullptr, nullptr}),
@@ -545,6 +547,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
+    c.params[3] = in.unclamped ? 1.0f : 0.0f;
     // The simple bloom's second level is level 1 again.
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
