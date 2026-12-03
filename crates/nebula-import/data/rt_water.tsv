@@ -1,44 +1,65 @@
 # Water surfaces: a model's file
 # stem and a material (a trailing * matches names that begin so). Waterfalls, splashes and foam are not water: they
-# stay translucent sheets. Code-drawn water (OceanBowl, OceanRing, OceanSphere, WaterRoad, WhirlPool) is the game's
-# draw category, not this table.
-model	material
-astrobasea	SpringMat_v_x
-astrodomewell	zz_SpringMat_v_x
+# stay translucent sheets, except that a waterfall's back-face twin is listed here for its twin_backface (a row that is
+# falling water or foam reads as foam, not deep water). Code-drawn water (OceanBowl, OceanRing, OceanSphere, WaterRoad,
+# WhirlPool) is the game's draw category, not this table.
+# twin_backface: 1 for the back-face twin of a coplanar front and back pair of water sheets Nintendo authored (the
+# front sheet stays the single air-to-water surface; the twin is left out of the tracer's scene); empty or 0 otherwise.
+# The pairs: CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, and the waterfalls'
+# FallBackFaceMat. The ice layers named BackFaceMat, IceBackFaceMat and BuckFaceMat (rt_materials.tsv) are screen-warp
+# layers over ice and glass, not water pairs: they are not here.
+# wave_scale: 0 to 1, how much of the open sea's waves the body has; empty is 1. 1 for the open sea (the sea, ocean and
+# beach materials), 0.25 to 0.45 for a calm spring, pool or fountain. Each value under 1 is said in the comment line
+# above its rows. A back-face twin has its front sheet's value.
+model	material	twin_backface	wave_scale
+# 0.25: astrobasea is the Comet Observatory's base (spec 3.7: its pools are calm); SpringMat is a spring, a still pool.
+astrobasea	SpringMat_v_x		0.25
+# 0.25: astrodomewell is the Observatory dome's well, a fountain basin; zz_SpringMat is a spring like the one above.
+astrodomewell	zz_SpringMat_v_x		0.25
 bumpappearplanet	water1_v
 cocotwinalow	water_low_v
 cocotwinblow	water_v
 floaterlandplanetlow	water_upside_v
-floaterlandplanetwater	CxSeaMat_v_x
-floaterlandplanetwater	FxSeaMatBuckFace_v
-floaterlandplanetwater	GxCupMat
-floaterlandplanetwater	BxCupMatBackFace
+# 1.0: open sea, the Sea materials (CxSeaMat, GxCupMat); FxSeaMatBuckFace and BxCupMatBackFace are their coplanar twins.
+floaterlandplanetwater	CxSeaMat_v_x		1.0
+floaterlandplanetwater	FxSeaMatBuckFace_v	1	1.0
+floaterlandplanetwater	GxCupMat		1.0
+floaterlandplanetwater	BxCupMatBackFace	1	1.0
 flowerplanet	Water
 flowerroadplanet	WaterMat_v_x
 forestbossplanet	WaterMat_v_x
 foresthomeplanet	WaterMat_v_x
-foresthomeplanet	SpringMat_v_x
-ghostshipcaveplanet	WaterBack_v
+# 0.30: a SpringMat is a spring, a small still pool.
+foresthomeplanet	SpringMat_v_x		0.30
+# A waterfall's back-face twin (FallBackFaceMat, the screen-warp layer behind a fall's sheet), hidden by rt_materials.tsv.
+foresthomeplanetindirect	FallBackFaceMat_v	1
+ghostshipcaveplanet	WaterBack_v	1
 ghostshipcaveplanet	WaterFace_v_x
-heavenlybeachplanetwater	CxSeaMat
-heavenlybeachplanetwater	FxSeaMatBuckFace
-heavenlybeachplanetwater	BxCupMatBackFace
+# 1.0: Beach Bowl's open sea: CxSeaMat, with the two twins FxSeaMatBuckFace and BxCupMatBackFace.
+heavenlybeachplanetwater	CxSeaMat		1.0
+heavenlybeachplanetwater	FxSeaMatBuckFace	1	1.0
+heavenlybeachplanetwater	BxCupMatBackFace	1	1.0
 heavensdoormysteriousplanet	WaterMat_v_x
-honeyqueenplanet	WaterMat_v_x
+# 0.35: honeyqueenplanet is the Honeyhive Galaxy's queen planet (spec 3.7: Honeyhive pools are calm); its WaterMat is a pool.
+honeyqueenplanet	WaterMat_v_x		0.35
 icewaterupdownparts	Mizu01
 lavamazecubeplanet	TopWaterMat_v
 miniskullsharkgalaxy	Water_v_x
-oceanjshapeplanet	Water00_v
+# 1.0: oceanjshapeplanet is an ocean.
+oceanjshapeplanet	Water00_v		1.0
 oceanringpipematinside	WRingInnerMat
 poihanarelayplanet	water_v
 pukupukugambolplanet	water_up_v_x
 reversekingdomplanet	WaterMat_v_x
-reversekingdomplanet	SpringMat_v_x
+# 0.30: a SpringMat is a spring, a small still pool.
+reversekingdomplanet	SpringMat_v_x		0.30
+reversekingdomplanetindirect	FallBackFaceMat_v	1
 submarinevolcanoplanetlow	Water
 teresaroomplanet	WaterFace
 twinfalllakeplanet	mizu_shita_v_x
-underseatunnelplanet	WaterBack_v
-underseatunnelplanet	WaterFace_v_x
+# 1.0: underseatunnelplanet is the undersea tunnel, under the sea: WaterFace is its water, WaterBack_v its coplanar twin.
+underseatunnelplanet	WaterBack_v	1	1.0
+underseatunnelplanet	WaterFace_v_x		1.0
 waterroadcaveplanet	stream_v_x
 watersphereobj	OutsideMat
 mirrorreflectiontwinfalllake	MirrorMat_v_x

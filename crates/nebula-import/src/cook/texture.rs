@@ -107,7 +107,7 @@ const VERSION: u32 = 4;
 pub const HEADER: usize = 64;
 const MAX_LEVELS: u32 = 32;
 const LAYOUT_RGBA8: u8 = 0;
-const LAYOUT_L8: u8 = 1;
+pub(super) const LAYOUT_L8: u8 = 1;
 const LAYOUT_LA8: u8 = 2;
 /// The disc's CMPR blocks in the form the cooking device samples (nebula_cooked_texture.h, block_forms.rs).
 const LAYOUT_BC1: u8 = 3;
@@ -574,6 +574,11 @@ impl Drop for NamingFile {
     fn drop(&mut self) {
         NAMING_FILE.with(|f| *f.borrow_mut() = std::mem::take(&mut self.0));
     }
+}
+
+/// The file being cooked on this thread (see NamingFile; empty when none is).
+pub fn naming_file() -> String {
+    NAMING_FILE.with(|f| f.borrow().clone())
 }
 
 /// Set while a store is cooked: every named record's row.

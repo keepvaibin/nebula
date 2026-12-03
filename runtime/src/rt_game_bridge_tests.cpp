@@ -41,6 +41,19 @@ const NebulaRtSignals* other_size_export() {
 const NebulaRtSignals* null_export() {
     return nullptr;
 }
+// The stand-in's nebula_rt_set_tracing: the last value it was given and how many times it was called.
+std::uint32_t g_tracing_last = 0xdeadbeefu;
+int g_tracing_calls = 0;
+void fake_set_tracing(std::uint32_t on) {
+    g_tracing_last = on;
+    ++g_tracing_calls;
+}
+// A module with both exports (the record from `Export`), and one whose only export is the record.
+template <const NebulaRtSignals* (*Export)(void)>
+void* resolver_with_setter(const char* name) {
+    if (std::strcmp(name, NEBULA_RT_SET_TRACING_EXPORT) == 0) return reinterpret_cast<void*>(&fake_set_tracing);
+    return std::strcmp(name, NEBULA_RT_SIGNALS_EXPORT) == 0 ? reinterpret_cast<void*>(Export) : nullptr;
+}
 
 template <const NebulaRtSignals* (*Export)(void)>
 void* resolver_of(const char* name) {
@@ -86,6 +99,7 @@ void test_record_rules() {
 
     work->camera_epoch = 7;
     work->scene_serial = 3;
+    work->tracing = 1;
     work->landing.valid = 1;
     work->landing.feet[1] = 12.0f;
     work->landing.gravity[1] = -1.0f;
@@ -96,6 +110,7 @@ void test_record_rules() {
     expect(out->light_count == NEBULA_RT_MAX_LIGHTS && out->lights[10].id == 11u, "the lights are published");
     expect(out->drop_shadow_count == NEBULA_RT_MAX_DROP_SHADOWS && out->drop_shadows[5].volume == 6u, "the drop shadows are published");
     expect(out->camera_epoch == 7u && out->scene_serial == 3u, "the camera epoch and scene count are published");
+    expect(out->tracing == 1u, "the tracing echo is published");
     expect(out->landing.valid == 1u && out->landing.feet[1] == 12.0f && out->landing.gravity[1] == -1.0f, "the landing cue's input is published");
 
     RtRecord::beginFrame(*work);
@@ -125,6 +140,49 @@ void test_bind() {
     expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "bound again");
     galaxy::rt_game_unbind();
     expect(galaxy::rt_game_signals() != &g_fake, "unbound: the record is gone");
+}
+
+void test_set_tracing() {
+    galaxy::rt_game_unbind();
+    g_tracing_calls = 0;
+    g_tracing_last = 0xdeadbeefu;
+
+    // Nothing bound: a no-op, the module is not reached.
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 0, "set_tracing with no module bound reaches nothing");
+
+    // A module with both exports: the value reaches it.
+    expect(galaxy::rt_game_bind(&resolver_with_setter<fake_export>), "a module with the record and the tracing export: bound");
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 1 && g_tracing_last == 1u, "set_tracing(true) reaches the module's export as 1");
+    galaxy::rt_game_set_tracing(false);
+    expect(g_tracing_calls == 2 && g_tracing_last == 0u, "set_tracing(false) reaches the module's export as 0");
+
+    // Unbound again: the export is forgotten with the record.
+    galaxy::rt_game_unbind();
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 2, "after unbind set_tracing reaches nothing");
+
+    // A module with the record but no tracing export: bound, and the call is a no-op.
+    expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "a module with the record only: bound");
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 2, "an absent tracing export is a no-op");
+    galaxy::rt_game_unbind();
+
+    // A record of another version or size is refused, and its tracing export is never called.
+    expect(!galaxy::rt_game_bind(&resolver_with_setter<other_version_export>), "another version: refused");
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 2, "a module with another record version is never called");
+    expect(!galaxy::rt_game_bind(&resolver_with_setter<other_size_export>), "another size: refused");
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 2, "a module with another record size is never called");
+
+    // A failed bind forgets the export of the module bound before.
+    expect(galaxy::rt_game_bind(&resolver_with_setter<fake_export>), "bound again");
+    expect(!galaxy::rt_game_bind(&resolver_with_nothing), "a later failed bind: not bound");
+    galaxy::rt_game_set_tracing(true);
+    expect(g_tracing_calls == 2, "and the old export is forgotten");
+    galaxy::rt_game_unbind();
 }
 
 void test_absent() {
@@ -220,6 +278,7 @@ void test_threads() {
 int main() {
     test_record_rules();
     test_bind();
+    test_set_tracing();
     test_absent();
     test_read();
     test_threads();

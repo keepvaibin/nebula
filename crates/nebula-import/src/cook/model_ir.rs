@@ -237,6 +237,9 @@ pub struct SurfaceIr {
     pub reads: u8,
     /// The emission it starts from: the glTF emissive factor, display-encoded.
     pub emission: [f32; 3],
+    /// What its shader.json `ray` gives a ray in place of the reading of its factors (materials.md section 3.4, layer
+    /// 3).
+    pub ray: RayRows,
 }
 
 /// A material's rows for a ray (shader.json `ray`, a glTF material's `extras.nebula.ray`): each one given replaces what

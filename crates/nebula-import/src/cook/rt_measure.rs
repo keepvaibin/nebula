@@ -35,8 +35,25 @@ pub const HIT_DRAWN_SHEEN: u8 = 1 << 7; // a painted sheen drawn as an added lay
 /// The material is painted (Class::Painted: its vertex colour or texture is its light, not lit) and its vertex colour
 /// holds light painted by the game's artists that debake.rs takes out (debake::debakes): once de-baked it is a surface
 /// like any other, so the tracer shades it as a diffuse surface in bounce light (the sun, the sky and the lights land
-/// on it) and not as unlit emission. A painted material that does not de-bake keeps its colour as what it shows.
+/// on it) and not as unlit emission. The same holds for a painted material whose light is painted in its map
+/// (debake_map::debakes_map). A painted material that does not de-bake keeps its colour as what it shows.
 pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
+/// Bit 1 of flags 2: the material is the back-face twin of a coplanar front and back pair of water sheets (data/rt_water.tsv
+/// `twin_backface`: CxSeaMat and FxSeaMatBuckFace, GxCupMat and BxCupMatBackFace, WaterFace and WaterBack, the waterfalls'
+/// FallBackFaceMat). The tracer leaves the twin out of its scene so the pair is one air-to-water surface, the front
+/// sheet's; the front twin never has the bit.
+pub const HIT2_TWIN_BACKFACE: u8 = 1 << 1;
+
+/// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
+/// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
+/// record carries it, 255 (1.0) where no water row says otherwise; only a water class reads it. Within 1/255 of the table's
+/// value, which is 0 to 1.
+pub const HIT_WAVE_SCALE_AT: usize = 102;
+
+/// A wave scale (0 to 1) as the record's byte (HIT_WAVE_SCALE_AT).
+pub fn wave_scale_byte(scale: f32) -> u8 {
+    (scale.clamp(0.0, 1.0) * 255.0).round() as u8
+}
 
 /// How much light crosses inside each material: over the meshes it draws, their bounds, area and enclosed volume, and
 /// whether together they close (every edge, corners welded by place, shared by two triangles).
@@ -221,13 +238,10 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     hit_record::metal_finish(stem, &m.name, r);
 }
 
-/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT).
+/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
-    if r.class == Class::Painted && super::debake::debakes(m) {
-        HIT2_PAINTED_LIT
-    } else {
-        0
-    }
+    let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
+    (if painted_lit { HIT2_PAINTED_LIT } else { 0 }) | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -238,7 +252,8 @@ pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
 ///  20 f32 base[3] (0 to 1, under full light, maps mid grey)   32 f32 emission[3]   44 f32 environment_share
 ///  48 u32 stages_at (from the model's start, 0 none)   52 u8 swaps[4][4]   68 f32 thickness (units)
 ///  72 f32 glow[4] (colour, then candela; below 0 a luminance; 0 no light)   88 f32 env_tint[3]
-/// 100 u8 env_map (255 none)   101 u8 flags2 (HIT2_*)   102 u8 reserved   103 u8 through (share of the sun x 255)
+/// 100 u8 env_map (255 none)   101 u8 flags2 (HIT2_*)   102 u8 wave_scale x 255 (HIT_WAVE_SCALE_AT)
+/// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep   116 f32 reserved
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32) -> [u8; RTMT_BYTES] {
@@ -260,7 +275,7 @@ fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow
     for v in glow.iter().chain(&r.env_tint) {
         f(&mut out, *v);
     }
-    out.extend_from_slice(&[r.env_map, flags[1], 0, (r.through.clamp(0.0, 1.0) * 255.0).round() as u8]);
+    out.extend_from_slice(&[r.env_map, flags[1], wave_scale_byte(r.wave_scale), (r.through.clamp(0.0, 1.0) * 255.0).round() as u8]);
     for v in [r.body, r.shine, r.tint_keep, 0.0] {
         f(&mut out, v);
     }
@@ -344,6 +359,68 @@ mod tests {
         m
     }
 
+    /// One material's record (RTMT_BYTES) of the model `stem`.
+    fn record_of(stem: &str, name: &str) -> Vec<u8> {
+        let ir = ModelIr { materials: vec![white(name)], ..Default::default() };
+        rtmt(&ir, stem, &[], 0).unwrap()[..RTMT_BYTES].to_vec()
+    }
+
+    /// A shadow drawn by hand (a shadow model or decal, hit_record::drawn_shadow) has HIT_DRAWN_SHADOW in its record's flags
+    /// (byte 2), so a renderer that traces shadows can leave it out and RT off draws it as before; a "without shadow"
+    /// (kagenasi) material and an ordinary one have not.
+    #[test]
+    fn a_drawn_shadow_has_its_bit_in_the_record() {
+        assert_eq!(HIT_DRAWN_SHADOW, 1 << 5);
+        for (stem, name) in [("marioshadow", "MarioShadow"), ("spindrivershadow", "StarShadow_v"), ("shadowvolumesphere", "lambert1")] {
+            assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, HIT_DRAWN_SHADOW, "{stem} {name}");
+        }
+        for (stem, name) in [("marioshadow", "kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
+            assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, 0, "{stem} {name}");
+        }
+    }
+
+    /// A back-face twin of a coplanar pair of water sheets has bit 1 of flags 2 (byte 101), its front twin has not, and the
+    /// bit is beside HIT2_PAINTED_LIT, not in its place.
+    #[test]
+    fn a_back_face_twin_has_its_bit_and_its_front_twin_has_not() {
+        assert_eq!(HIT2_TWIN_BACKFACE, 2);
+        for (stem, front, back) in [
+            ("floaterlandplanetwater", "CxSeaMat_v_x", "FxSeaMatBuckFace_v"),
+            ("floaterlandplanetwater", "GxCupMat", "BxCupMatBackFace"),
+            ("ghostshipcaveplanet", "WaterFace_v_x", "WaterBack_v"),
+            ("underseatunnelplanet", "WaterFace_v_x", "WaterBack_v"),
+        ] {
+            let (front, back) = (record_of(stem, front), record_of(stem, back));
+            assert_eq!((front[0], back[0]), (Class::Water as u8, Class::Water as u8), "{stem}");
+            assert_eq!((front[101] & HIT2_TWIN_BACKFACE, back[101] & HIT2_TWIN_BACKFACE), (0, HIT2_TWIN_BACKFACE), "{stem}");
+            assert_eq!(front[101] & HIT2_PAINTED_LIT, 0, "a water sheet is not a painted-lit one");
+        }
+        // The waterfall's twin: foam, and its twin too.
+        let fall = record_of("foresthomeplanetindirect", "FallBackFaceMat_v");
+        assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
+        // Any other material: no bit.
+        assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+    }
+
+    /// A water row's wave_scale is one byte of the record (HIT_WAVE_SCALE_AT), the value x 255 within 1/255; an empty cell
+    /// and every material no row speaks of is 1.0 (255).
+    #[test]
+    fn a_water_rows_wave_scale_is_its_byte() {
+        assert_eq!(HIT_WAVE_SCALE_AT, 102);
+        let decoded = |r: &[u8]| f32::from(r[HIT_WAVE_SCALE_AT]) / 255.0;
+        let pool = record_of("astrobasea", "SpringMat_v_x");
+        assert!((decoded(&pool) - 0.25).abs() <= 1.0 / 255.0 && pool[HIT_WAVE_SCALE_AT] == 64, "{}", pool[HIT_WAVE_SCALE_AT]);
+        let hive = record_of("honeyqueenplanet", "WaterMat_v_x");
+        assert!((decoded(&hive) - 0.35).abs() <= 1.0 / 255.0);
+        assert_eq!(record_of("heavenlybeachplanetwater", "CxSeaMat")[HIT_WAVE_SCALE_AT], 255, "the open sea");
+        assert_eq!(record_of("teresaroomplanet", "WaterFace")[HIT_WAVE_SCALE_AT], 255, "an empty cell is 1.0");
+        assert_eq!(record_of("testmodel", "Rock_v")[HIT_WAVE_SCALE_AT], 255, "no water row: 1.0");
+        assert_eq!([0.0, 1.0, 0.5, -1.0, 2.0].map(wave_scale_byte), [0, 255, 128, 0, 255]);
+        // The neighbours of the byte are the record's: environment map before it, the sun's share after.
+        assert_eq!(pool[100], 255);
+        assert_eq!(pool[103], 0);
+    }
+
     /// The record's `through` byte (the share of the sun a crown of leaves' far side takes x 255) and its glow_source's
     /// bits 5 to 7 (what made it a light) are written as nebula_model.h's NebulaModelHit says.
     #[test]
@@ -361,5 +438,103 @@ mod tests {
         assert_eq!((record(1)[0], record(1)[103]), (Class::Emissive as u8, 0));
         assert_eq!(record(1)[3] >> 5, hit_record::GLOW_NAME, "lava is a light by its name");
         assert!(f32::from_le_bytes(record(1)[72 + 12..72 + 16].try_into().unwrap()) < 0.0, "a luminance, below 0");
+    }
+
+    fn float(record: &[u8], at: usize) -> f32 {
+        f32::from_le_bytes(record[at..at + 4].try_into().unwrap())
+    }
+
+    /// A pack's RtMaterials rows stand over the shipped rows of a game material, field by field (a cell it leaves empty
+    /// keeps the shipped number), and give its own model's materials their class and numbers; where two layers have a row
+    /// for one material the later layer's number stands, in either order.
+    #[test]
+    fn a_packs_material_rows_change_a_game_materials_class_and_numbers() {
+        use super::super::pack_tables::{test_scope, Kind::Materials};
+        // The shipped row: arrowswitch Metal_v, a metal of roughness 0.29 and metal 1.
+        let shipped = record_of("arrowswitch", "Metal_v");
+        assert_eq!((shipped[0], float(&shipped, 4), float(&shipped, 8)), (Class::Metal as u8, 0.29, 1.0));
+        let other = record_of("arrowswitch", "Other_v");
+        {
+            let _pack = test_scope(&[(Materials, "model\tmaterial\tclass\troughness\tnote\narrowswitch\tmetal_v\tgloss\t0.6\tits own\n")]);
+            let over = record_of("arrowswitch", "Metal_v");
+            assert_eq!((over[0], float(&over, 4), float(&over, 8)), (Class::Gloss as u8, 0.6, 1.0), "class and roughness are the pack's, metal stays");
+            assert_eq!(record_of("arrowswitch", "Other_v"), other, "a material the pack's rows are not for");
+        }
+        // Its own model: no shipped row; the plain white material is not a glass before.
+        let plain = record_of("packmodel", "Wall_v");
+        assert_ne!(plain[0], Class::Glass as u8);
+        let own = "model\tmaterial\tclass\tior\nPackModel\tWall_*\tglass\t1.9\n";
+        {
+            let _pack = test_scope(&[(Materials, own)]);
+            let record = record_of("packmodel", "Wall_v");
+            assert_eq!((record[0], float(&record, 12)), (Class::Glass as u8, 1.9));
+            assert_eq!(record_of("packmodel", "Floor_v")[0], plain[0], "a row of another material is not read for this one");
+            assert_eq!(record_of("othermodel", "Wall_v")[0], plain[0], "nor one of another model");
+        }
+        assert_eq!(record_of("packmodel", "Wall_v"), plain, "the pack's tables go with its scope");
+        // Two layers: the later wins, in either order.
+        let (low, high) = ("model\tmaterial\troughness\npackmodel\tWall_v\t0.2\n", "model\tmaterial\troughness\npackmodel\tWall_v\t0.7\n");
+        for (layers, wanted) in [([low, high], 0.7), ([high, low], 0.2)] {
+            let _pack = test_scope(&[(Materials, layers[0]), (Materials, layers[1])]);
+            assert_eq!(float(&record_of("packmodel", "Wall_v"), 4), wanted);
+        }
+    }
+
+    /// A pack's RtWater row changes a game water material's `twin_backface` and `wave_scale` bytes (its row stands whole over
+    /// the shipped one), makes its own model's material water, and the later layer's row stands over an earlier one's.
+    #[test]
+    fn a_packs_water_rows_change_the_twin_and_wave_bytes() {
+        use super::super::pack_tables::{test_scope, Kind::Water};
+        let head = "model\tmaterial\ttwin_backface\twave_scale\n";
+        // The shipped row: a back-face twin of the open sea.
+        let shipped = record_of("floaterlandplanetwater", "FxSeaMatBuckFace_v");
+        assert_eq!((shipped[0], shipped[101] & HIT2_TWIN_BACKFACE, shipped[HIT_WAVE_SCALE_AT]), (Class::Water as u8, HIT2_TWIN_BACKFACE, 255));
+        {
+            let _pack = test_scope(&[(Water, &format!("{head}floaterlandplanetwater\tFxSeaMatBuckFace_v\t0\t0.4\n"))]);
+            let over = record_of("floaterlandplanetwater", "FxSeaMatBuckFace_v");
+            assert_eq!((over[0], over[101] & HIT2_TWIN_BACKFACE, over[HIT_WAVE_SCALE_AT]), (Class::Water as u8, 0, 102), "twin cleared, 0.4 x 255");
+            assert_eq!(record_of("floaterlandplanetwater", "CxSeaMat_v_x")[HIT_WAVE_SCALE_AT], 255, "the sheet beside it keeps the shipped row");
+        }
+        // Its own model's pond.
+        assert_ne!(record_of("packmodel", "Pond_v")[0], Class::Water as u8);
+        {
+            let _pack = test_scope(&[(Water, &format!("{head}packmodel\tPond_*\t1\t0.5\n"))]);
+            let pond = record_of("packmodel", "Pond_v");
+            assert_eq!((pond[0], pond[101] & HIT2_TWIN_BACKFACE, pond[HIT_WAVE_SCALE_AT]), (Class::Water as u8, HIT2_TWIN_BACKFACE, 128));
+            assert_eq!((float(&pond, 12), float(&pond, 4)), (1.33, 0.03), "water's own numbers");
+        }
+        // A pack's row for a material the shipped table calls water, a calm spring: its row stands, not the shipped one.
+        assert_eq!(record_of("astrobasea", "SpringMat_v_x")[HIT_WAVE_SCALE_AT], 64);
+        let (low, high) = (format!("{head}astrobasea\tSpringMat_v_x\t\t0.3\n"), format!("{head}astrobasea\tSpringMat_v_x\t\t0.6\n"));
+        for (layers, wanted) in [([&low, &high], 153), ([&high, &low], 77)] {
+            let _pack = test_scope(&[(Water, layers[0].as_str()), (Water, layers[1].as_str())]);
+            assert_eq!(record_of("astrobasea", "SpringMat_v_x")[HIT_WAVE_SCALE_AT], wanted);
+        }
+    }
+
+    /// A pack's RtGlow row stands over the shipped row of a model (a row of a pack's model alone is a light too), the later
+    /// layer's over an earlier one's, and a pack's `class:` scale changes what the class rule gives.
+    #[test]
+    fn a_packs_glow_rows_change_the_light_a_record_gives() {
+        use super::super::pack_tables::{test_scope, Kind::Glow};
+        let glow = |r: &[u8]| [72, 76, 80, 84].map(|at| float(r, at));
+        // The shipped row: coin, a gold light of 40 candela.
+        let shipped = record_of("coin", "CoinMat_v");
+        assert_eq!((glow(&shipped), shipped[3] >> 5), ([1.0, 0.8, 0.25, 40.0], hit_record::GLOW_ROW));
+        {
+            let _pack = test_scope(&[(Glow, "# a blue coin\ncoin\t0 0 1\t55\n")]);
+            let over = record_of("coin", "CoinMat_v");
+            assert_eq!((glow(&over), over[3] >> 5), ([0.0, 0.0, 1.0, 55.0], hit_record::GLOW_ROW));
+        }
+        assert_eq!(glow(&record_of("packlamp", "Lamp_v"))[3], 0.0);
+        {
+            let _pack = test_scope(&[(Glow, "packlamp\town\t77\n")]);
+            let lamp = record_of("packlamp", "Lamp_v");
+            assert_eq!((glow(&lamp)[3], lamp[3] >> 5), (77.0, hit_record::GLOW_ROW));
+        }
+        for (layers, wanted) in [(["coin\t0 0 1\t55\n", "coin\t0 1 0\t66\n"], [0.0, 1.0, 0.0, 66.0]), (["coin\t0 1 0\t66\n", "coin\t0 0 1\t55\n"], [0.0, 0.0, 1.0, 55.0])] {
+            let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
+            assert_eq!(glow(&record_of("coin", "CoinMat_v")), wanted);
+        }
     }
 }

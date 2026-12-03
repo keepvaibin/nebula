@@ -17,6 +17,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 
 NebulaColor8 sOceanSphereStageColor0Face = {0x48, 0x80, 0xBE, 0x1C};
 NebulaColor8 sOceanSphereStageColor1FrontDefault = {0x00, 0x51, 0x70, 0x6F};
@@ -651,8 +652,11 @@ void OceanSphere::draw() const {
         return;
     }
     bool faceWritten = false;
+    // While the host traces, the sphere's inner (far) wall is not drawn from outside: the tracer shows the water's one
+    // surface and what is under it itself. Only these draws are left out; nothing a step or an actor reads depends on it.
+    const bool skipInner = GameLightSignal::tracing();
 
-    if (mIsStartPosCamera && !mIsCameraInside) {
+    if (mIsStartPosCamera && !mIsCameraInside && !skipInner) {
         const SiteMaterial back = loadMaterialBack();
         TypedDraw site(back, nullptr, TypedDraw::cGameCamera);
 
@@ -681,9 +685,11 @@ void OceanSphere::draw() const {
         return;
     }
 
-    site.setMaterial(faceMaterial(mWaterTex, sOceanSphereStageColor0Face, mStageColor1Front, sOceanSphereStageColor2Face, sOceanSphereKColor0Face,
-                                  NEBULA_CULL_FRONT));
-    drawFace(site, faceWritten);
+    if (!skipInner || mIsCameraInside) {
+        site.setMaterial(faceMaterial(mWaterTex, sOceanSphereStageColor0Face, mStageColor1Front, sOceanSphereStageColor2Face,
+                                      sOceanSphereKColor0Face, NEBULA_CULL_FRONT));
+        drawFace(site, faceWritten);
+    }
 
     if (mIsCameraInside) {
         return;

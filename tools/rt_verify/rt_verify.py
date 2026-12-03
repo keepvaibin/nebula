@@ -1,19 +1,38 @@
 """rt_verify.py: the ray-traced pictures of the 16 stops against their 1024-sample references (RT-ZERO-CIRCLE-SPEC 5).
 
-    python -X utf8 -I tools/rt_verify/rt_verify.py --rt-dir DIR --ref-dir DIR [--report OUT.json] [--only STOP[,STOP]]
+    python -X utf8 -I tools/rt_verify/rt_verify.py --rt-dir DIR --ref-dir DIR [--denoiser rr|nrd]
+                                                   [--report OUT.json] [--only STOP[,STOP]]
 
 Each stop of stops.tsv needs <stop>.pfm, .png or .ppm in both folders (the same frame, the same size). A stop passes when
 every figure is inside LIMITS: mean luminance and chroma (energy and hue against the reference), SSIM and PSNR (the
 picture's structure), fireflies the reference has not, the worst tile's luminance (light moved, which the mean hides),
 the total light's ratio, and for a `snell` stop the angle of Snell's window. A missing, mis-sized or non-finite picture
-fails its stop. Exit 0: every stop passes; 1: a stop fails; 2: the tool could not judge (no stop table, a folder
-missing). numpy and Pillow only.
+fails its stop.
+
+Temporal stability (RT-ZERO-CIRCLE-SPEC 5.2 item 2). The `gates` column of stops.tsv names what else a stop needs, and
+the frames sit under --rt-dir next to the stop's picture:
+
+    <rt-dir>/<stop>/still/   `flicker`: at least 8 consecutive frames (pfm, png or ppm, in numeric order of their names)
+                             from a still camera. Mean temporal flicker, measured as tools/rt-eval/flickppm.py does,
+                             in 8-bit luminance levels, must be under 0.35 with --denoiser rr (DLSS Ray Reconstruction,
+                             the transformer model) and under 0.65 with --denoiser nrd (the default, the weaker one).
+    <rt-dir>/<stop>/cut/     `cut`: frames spanning one camera cut, and cut.txt beside them: one whole number, the index
+                             (from 0) of the first frame of the new shot (lines starting with # are notes). At least 16
+                             frames from the cut on. Frames from the cut on whose mean luminance is over 1 % or whose
+                             chroma is over 0.5 points off the settled value (the mean of the last 8 frames) are swings;
+                             the stop passes at 0.
+
+Exit 0: every stop passes; 1: a stop fails; 2: the tool could not judge (no stop table, a folder missing, or a stop whose
+gate has no frames, too few, frames of two sizes, a bad cut.txt: a missing gate is never a pass). numpy and Pillow only.
 """
 import argparse
 import json
 import math
 import pathlib
+import re
 import sys
+
+import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -34,9 +53,17 @@ LIMITS = (
 )
 SNELL_FOV = 120.0
 SNELL_TOLERANCE = 1.5
+GATES = ("flicker", "cut")
+STILL_DIR, CUT_DIR, CUT_FILE = "still", "cut", "cut.txt"
+# A mean over fewer frames than this is too noisy to judge a flicker of a third of a level by.
+MIN_STILL_FRAMES = 8
+# Frames from the cut on: the last SETTLE_FRAMES settle the value, as many again before it show the settling.
+MIN_FRAMES_AFTER_CUT = 2 * metrics.SETTLE_FRAMES
 
 
 def read_stops(path=STOPS):
+    """The rows of the stop table. A sixth cell, `gates`, lists the stability gates of the stop (comma separated, from
+    GATES; `-` or empty: none); a row of five cells has none."""
     rows = []
     for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
@@ -44,9 +71,15 @@ def read_stops(path=STOPS):
         cells = line.split("\t")
         if cells[0] == "stop":
             continue
-        if len(cells) != 5:
-            raise ValueError("%s: a row of %d cells (5 needed): %r" % (path, len(cells), line))
-        rows.append(dict(zip(("stop", "title", "tests", "replay", "check"), cells)))
+        if len(cells) not in (5, 6):
+            raise ValueError("%s: a row of %d cells (5 or 6 needed): %r" % (path, len(cells), line))
+        row = dict(zip(("stop", "title", "tests", "replay", "check", "gates"), cells + [""] * (6 - len(cells))))
+        gates = [g.strip() for g in row["gates"].split(",") if g.strip() not in ("", "-")]
+        unknown = [g for g in gates if g not in GATES]
+        if unknown:
+            raise ValueError("%s: stop %s: no gate %s (the gates are %s)" % (path, row["stop"], ", ".join(unknown), ", ".join(GATES)))
+        row["gates"] = ",".join(gates)
+        rows.append(row)
     names = [r["stop"] for r in rows]
     if len(set(names)) != len(names):
         raise ValueError("%s: a stop named twice" % path)
@@ -108,10 +141,121 @@ def judge(row, rt_dir, ref_dir):
     return out
 
 
+def frame_files(folder):
+    """The pictures of a folder in numeric order of their names (frame2 before frame10), None if there is no folder."""
+    folder = pathlib.Path(folder)
+    if not folder.is_dir():
+        return None
+    files = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS]
+    return sorted(files, key=lambda p: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", p.name.lower())])
+
+
+def read_cut(folder):
+    """The cut frame index of <folder>/cut.txt: the first whole number on a line not starting with #."""
+    text = (pathlib.Path(folder) / CUT_FILE).read_text(encoding="utf-8")
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+    if len(lines) != 1 or not re.fullmatch(r"\d+", lines[0]):
+        raise ValueError("%s is not one whole number (the first frame of the new shot)" % CUT_FILE)
+    return int(lines[0])
+
+
+def judge_flicker(folder, denoiser, out):
+    files = frame_files(folder)
+    if files is None:
+        out["bad_input"].append("no folder %s for the flicker gate" % folder)
+        return
+    if len(files) < MIN_STILL_FRAMES:
+        out["bad_input"].append("%d still frames in %s (%d needed)" % (len(files), folder, MIN_STILL_FRAMES))
+        return
+    frames, finite = [], True
+    for path in files:
+        if path.suffix.lower() == ".pfm":
+            linear = metrics.read_pfm(path)
+            finite = finite and metrics.finite(linear)
+            frames.append(metrics.display8(linear))
+        else:
+            frames.append(metrics.read_display8(path))
+    if len({fr.shape for fr in frames}) != 1:
+        out["bad_input"].append("the still frames in %s are of different sizes" % folder)
+        return
+    limit = metrics.FLICKER_LIMITS[denoiser]
+    value = metrics.flicker_levels(frames)
+    out["figures"]["flicker_levels"] = value
+    out["figures"]["flicker_limit"] = limit
+    if not finite:
+        out["why"].append("a still frame has a pixel that is not a finite number")
+    if not value < limit:
+        out["why"].append("flicker %.3g levels, not under %.3g (%s)" % (value, limit, denoiser))
+
+
+def judge_cut(folder, out):
+    files = frame_files(folder)
+    if files is None:
+        out["bad_input"].append("no folder %s for the cut gate" % folder)
+        return
+    try:
+        cut = read_cut(folder)
+    except (OSError, ValueError) as error:
+        out["bad_input"].append("%s: %s" % (folder, error))
+        return
+    if cut < 1 or len(files) - cut < MIN_FRAMES_AFTER_CUT:
+        out["bad_input"].append("%s: a cut at frame %d of %d (frame 1 or later, and %d frames from the cut on, are needed)" % (
+            folder, cut, len(files), MIN_FRAMES_AFTER_CUT))
+        return
+    stats, finite, shapes = [], True, set()
+    for path in files:
+        linear = metrics.read_linear(path)
+        shapes.add(linear.shape)
+        finite = finite and metrics.finite(linear)
+        stats.append(metrics.frame_stats(np.nan_to_num(linear, nan=0.0, posinf=0.0, neginf=0.0)))
+    if len(shapes) != 1:
+        out["bad_input"].append("the cut frames in %s are of different sizes" % folder)
+        return
+    s = metrics.swing(stats, cut)
+    out["figures"].update(cut_frame=cut, cut_swing_frames=len(s["frames"]), cut_swing_at=s["frames"],
+                          cut_luminance_pct_max=s["luminance_pct_max"], cut_chroma_points_max=s["chroma_points_max"])
+    if not finite:
+        out["why"].append("a cut frame has a pixel that is not a finite number")
+    if s["frames"]:
+        out["why"].append("%d frames swing after the cut (frames %s; luminance up to %.2f %%, chroma up to %.2f points off)" % (
+            len(s["frames"]), ", ".join(map(str, s["frames"])), s["luminance_pct_max"], s["chroma_points_max"]))
+
+
+def judge_stability(row, rt_dir, denoiser="nrd"):
+    """The stability gates of a stop: {"bad_input": [...], "why": [...], "figures": {...}}. bad_input: the frames a gate
+    needs are not there or cannot be read (exit 2); why: the gate's figures are over their limits (exit 1)."""
+    out = {"bad_input": [], "why": [], "figures": {}}
+    gates = [g for g in row.get("gates", "").split(",") if g]
+    try:
+        if "flicker" in gates:
+            judge_flicker(pathlib.Path(rt_dir) / row["stop"] / STILL_DIR, denoiser, out)
+        if "cut" in gates:
+            judge_cut(pathlib.Path(rt_dir) / row["stop"] / CUT_DIR, out)
+    except (OSError, ValueError) as error:  # a picture that does not read
+        out["bad_input"].append("unreadable frame: %s" % error)
+    return out
+
+
+def judge_stop(row, rt_dir, ref_dir, denoiser="nrd"):
+    """judge() and judge_stability() in one result. "bad_input" lists what the stop's gates could not judge."""
+    out = judge(row, rt_dir, ref_dir)
+    st = judge_stability(row, rt_dir, denoiser)
+    out["why"] += st["why"] + ["bad input: " + b for b in st["bad_input"]]
+    out["bad_input"] = st["bad_input"]
+    out["figures"].update(st["figures"])
+    out["pass"] = not out["why"]
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--rt-dir", required=True)
+    p.add_argument("--rt-dir", required=True,
+                   help="the ray-traced pictures <stop>.pfm|png|ppm, and the stability frames <stop>/still/ and <stop>/cut/")
     p.add_argument("--ref-dir", required=True)
+    p.add_argument("--denoiser", choices=sorted(metrics.FLICKER_LIMITS), default="nrd",
+                   help="sets the still-camera flicker limit: rr = DLSS Ray Reconstruction transformer, under %.2f levels; "
+                        "nrd = NVIDIA Real-Time Denoisers, under %.2f levels (default, the weaker denoiser)" % (
+                            metrics.FLICKER_LIMITS["rr"], metrics.FLICKER_LIMITS["nrd"]))
     p.add_argument("--stops", default=str(STOPS))
     p.add_argument("--only", default="")
     p.add_argument("--report", default="")
@@ -132,18 +276,27 @@ def main(argv=None):
             print("rt_verify: no stop %s" % ", ".join(sorted(unknown)))
             return 2
         rows = [r for r in rows if r["stop"] in wanted]
-    results = [judge(r, args.rt_dir, args.ref_dir) for r in rows]
+    results = [judge_stop(r, args.rt_dir, args.ref_dir, args.denoiser) for r in rows]
     for r in results:
         f = r["figures"]
-        line = ("lum %.2f%% chroma %.2f%% ssim %.3f psnr %s fireflies %.1f tile %.1f%% energy %.3f" % (
-            f["luminance_pct"], f["chroma_pct"], f["ssim"], f["psnr_db"] if f["psnr_db"] == "inf" else "%.1f" % f["psnr_db"],
-            f["fireflies_ppm"], f["tile_pct"], f["energy_low"])) if f else ""
-        print("%-22s %s  %s%s" % (r["stop"], "pass" if r["pass"] else "FAIL", line, "" if r["pass"] else "  (" + "; ".join(r["why"]) + ")"))
-    failed = [r["stop"] for r in results if not r["pass"]]
-    print("rt_verify: %d of %d stops pass%s" % (len(results) - len(failed), len(results), "" if not failed else "; failed: " + ", ".join(failed)))
+        line = ""
+        if "luminance_pct" in f:
+            line = "lum %.2f%% chroma %.2f%% ssim %.3f psnr %s fireflies %.1f tile %.1f%% energy %.3f" % (
+                f["luminance_pct"], f["chroma_pct"], f["ssim"], f["psnr_db"] if f["psnr_db"] == "inf" else "%.1f" % f["psnr_db"],
+                f["fireflies_ppm"], f["tile_pct"], f["energy_low"])
+        if "flicker_levels" in f:
+            line += " flicker %.3f/%.2f" % (f["flicker_levels"], f["flicker_limit"])
+        if "cut_swing_frames" in f:
+            line += " cut swings %d" % f["cut_swing_frames"]
+        status = "pass" if r["pass"] else ("BAD INPUT" if r["bad_input"] else "FAIL")
+        print("%-22s %s  %s%s" % (r["stop"], status, line.strip(), "" if r["pass"] else "  (" + "; ".join(r["why"]) + ")"))
+    unjudged = [r["stop"] for r in results if r["bad_input"]]
+    failed = [r["stop"] for r in results if not r["pass"] and not r["bad_input"]]
+    print("rt_verify: %d of %d stops pass%s%s" % (sum(r["pass"] for r in results), len(results), "" if not failed else "; failed: " + ", ".join(failed),
+                                                 "" if not unjudged else "; frames missing or unreadable for: " + ", ".join(unjudged)))
     if args.report:
-        pathlib.Path(args.report).write_text(json.dumps({"stops": results}, indent=1), encoding="utf-8")
-    return 1 if failed else 0
+        pathlib.Path(args.report).write_text(json.dumps({"denoiser": args.denoiser, "stops": results}, indent=1), encoding="utf-8")
+    return 2 if unjudged else (1 if failed else 0)
 
 
 if __name__ == "__main__":

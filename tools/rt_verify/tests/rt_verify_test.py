@@ -1,12 +1,16 @@
 """rt_verify_test.py: rt_verify.py passes a picture equal to its reference or within a denoiser's noise, and refuses each
 fault its figures are for: light gained, a hue shift, a blur, fireflies, light moved between tiles, a wrong Snell's
-window, a missing, mis-sized or non-finite picture. Then each figure is broken in turn (a planted fault in the tool) and
-the case it is for must stop being refused.
+window, a missing, mis-sized or non-finite picture; and the stability gates: a still camera's flicker over the limit of
+its denoiser, a camera cut whose exposure or colour swings after it, frames missing. Then each figure is broken in turn (a
+planted fault in the tool) and the case it is for must stop being refused.
 
     python -X utf8 -I tools/rt_verify/tests/rt_verify_test.py
 """
 import math
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -179,6 +183,258 @@ def shipped_table():
     missing = [n for n in replays if not (TREE / "tests" / "replays" / (n + ".tsv")).is_file()]
     check(not missing, "every replay a stop names is in tests/replays (%s)" % (", ".join(missing) or "all there"))
 
+# --- temporal stability ------------------------------------------------------------------------------------------------
+
+STILL_W, STILL_H, STILL_N = 960, 64, 12
+
+
+def still_base():
+    yy, xx = np.mgrid[0:STILL_H, 0:STILL_W]
+    return np.stack([60 + 100 * xx / STILL_W, 90 + 80 * yy / STILL_H, 120 + 0 * xx], axis=-1)
+
+
+def still_frames(sigma, n=STILL_N, seed=1):
+    """n 8-bit frames of one still picture, each with its own noise of `sigma` levels on every channel."""
+    rng = np.random.default_rng(seed)
+    base = still_base()
+    return [np.clip(np.rint(base + rng.normal(0, sigma, base.shape)), 0, 255).astype(np.uint8) for _ in range(n)]
+
+
+def put_frames(folder, frames, name="present_%d", ext=".png"):
+    """Write 8-bit frames (uint8) or linear frames (float, as PFM) to a folder, creating it."""
+    from PIL import Image
+    folder = pathlib.Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, fr in enumerate(frames):
+        path = folder / ((name % i) + ext)
+        if ext == ".pfm":
+            metrics.write_pfm(path, fr)
+        else:
+            Image.fromarray(fr).save(path)
+
+
+def stability(gates, build, denoiser="nrd"):
+    """judge_stability of a stop `s` whose frames `build(rt_dir)` writes."""
+    with tempfile.TemporaryDirectory() as d:
+        rt = pathlib.Path(d, "rt")
+        rt.mkdir()
+        build(rt)
+        return rt_verify.judge_stability({"stop": "s", "gates": gates}, rt, denoiser)
+
+
+def still_result(frames, denoiser, ext=".png"):
+    return stability("flicker", lambda rt: put_frames(rt / "s" / "still", frames, ext=ext), denoiser)
+
+
+def flicker_refused(result):
+    return any(w.startswith("flicker") for w in result["why"])
+
+
+def flicker_cases():
+    """(name, sigma, denoiser, whether the flicker gate must refuse it). Measured: 0.3 -> 0.28 levels, 0.5 -> 0.42,
+    0.8 -> 0.62, 1.0 -> 0.76, 1.2 -> 0.90 (flicker_levels of still_frames)."""
+    return [
+        ("a still sequence at 0.28 levels passes with rr (limit 0.35)", 0.3, "rr", False),
+        ("a still sequence at 0.42 levels is refused with rr (limit 0.35)", 0.5, "rr", True),
+        ("a still sequence at 0.42 levels passes with nrd (limit 0.65)", 0.5, "nrd", False),
+        ("a still sequence at 0.62 levels passes with nrd", 0.8, "nrd", False),
+        ("a still sequence at 0.76 levels is refused with nrd", 1.0, "nrd", True),
+        ("a still sequence at 0.90 levels is refused with rr", 1.2, "rr", True),
+        ("a still sequence at 0.19 levels passes with both", 0.2, "rr", False),
+    ]
+
+
+def run_flicker_cases():
+    for name, sigma, denoiser, refuse in flicker_cases():
+        r = still_result(still_frames(sigma), denoiser)
+        value = r["figures"].get("flicker_levels", -1)
+        check(not r["bad_input"] and flicker_refused(r) == refuse, "%s (%.3f levels)" % (name, value))
+    r = still_result(still_frames(0.2), "nrd")
+    check(not r["why"] and r["figures"]["flicker_limit"] == 0.65, "the default limit is nrd's 0.65")
+    r = still_result(still_frames(0.2), "rr")
+    check(r["figures"]["flicker_limit"] == 0.35, "rr's limit is 0.35 levels")
+    # The same noise as PFM (linear light) frames reads through the display form.
+    lin = [metrics.srgb_to_linear(fr / 255.0) for fr in still_frames(0.5)]
+    rp = still_result(lin, "rr", ext=".pfm")
+    check(flicker_refused(rp) and 0.35 < rp["figures"]["flicker_levels"] < 0.65, "PFM still frames are measured too (%.3f)" % rp["figures"]["flicker_levels"])
+
+
+def flickppm_number(frames, scale_w=None):
+    """The mean flickppm.py prints for these frames written as present_N.ppm."""
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as d:
+        snap = pathlib.Path(d, "snap")
+        snap.mkdir()
+        for i, fr in enumerate(frames):
+            Image.fromarray(fr).save(snap / ("present_%d.ppm" % i))
+        cmd = [sys.executable, "-I", "-X", "utf8", str(TREE / "tools" / "rt-eval" / "flickppm.py"), str(snap), str(pathlib.Path(d, "out"))]
+        if scale_w:
+            cmd.append(str(scale_w))
+        out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+        return float(re.search(r"mean ([0-9.]+)", out).group(1))
+
+
+def flicker_agrees_with_flickppm():
+    ours = lambda fr, **k: metrics.flicker_levels(fr, **k)
+    frames = still_frames(0.8)
+    a, b = flickppm_number(frames), ours(frames)
+    check(abs(a - b) < 6e-4, "flicker agrees with flickppm.py at its 960 width (%.4f and %.4f)" % (b, a))
+    small = [fr[:, :320][::2] for fr in still_frames(0.9)]  # 320 x 32: flickppm scales it up to 960
+    a, b = flickppm_number(small), ours(small)
+    check(abs(a - b) < 6e-4, "flicker agrees with flickppm.py on frames it scales up (%.4f and %.4f)" % (b, a))
+    a, b = flickppm_number(small, 160), ours(small, width=160)
+    check(abs(a - b) < 6e-4, "flicker agrees with flickppm.py at another width (%.4f and %.4f)" % (b, a))
+    # The gate reads present_N.ppm in numeric order (2 before 10) and gives the same number as the tool.
+    r = still_result(frames, "nrd", ext=".ppm")
+    check(abs(r["figures"]["flicker_levels"] - flickppm_number(frames)) < 6e-4, "the gate on present_N.ppm frames gives flickppm.py's number")
+    # Order matters to the measure: frame 10 and 11 read after 9, not after 1.
+    wild = still_frames(0.2)
+    wild[10] = np.clip(wild[10].astype(int) + 40, 0, 255).astype(np.uint8)
+    r = still_result(wild, "nrd", ext=".ppm")
+    check(abs(r["figures"]["flicker_levels"] - flickppm_number(wild)) < 6e-4, "frames 10 and 11 are read after 9 (numeric order)")
+
+
+def exit_without_frames():
+    """The exit code for a stop whose pictures are right and whose gates have no frames at all."""
+    with tempfile.TemporaryDirectory() as d:
+        rt, rf = pathlib.Path(d, "rt"), pathlib.Path(d, "ref")
+        rt.mkdir()
+        rf.mkdir()
+        table = pathlib.Path(d, "stops.tsv")
+        table.write_text("stop\ttitle\ttests\treplay\tcheck\tgates\na\tA\tt\t-\t\tflicker,cut\n", encoding="utf-8")
+        write(rf, "a", scene())
+        write(rt, "a", scene())
+        return rt_verify.main(["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table)])
+
+
+def missing_frames():
+    check(exit_without_frames() == 2, "a stop with right pictures and no stability frames exits 2, not 0")
+    r = stability("flicker", lambda rt: None)
+    check(r["bad_input"] and not r["why"], "no still folder is bad input, not a pass")
+    r = stability("flicker", lambda rt: put_frames(rt / "s" / "still", still_frames(0.2, n=rt_verify.MIN_STILL_FRAMES - 1)))
+    check(r["bad_input"], "too few still frames are bad input")
+    mixed = still_frames(0.2)
+    mixed[5] = mixed[5][:, :480]
+    r = stability("flicker", lambda rt: put_frames(rt / "s" / "still", mixed))
+    check(r["bad_input"], "still frames of two sizes are bad input")
+    r = stability("cut", lambda rt: None)
+    check(r["bad_input"], "no cut folder is bad input")
+    r = stability("cut", lambda rt: put_frames(rt / "s" / "cut", cut_frames(), ext=".pfm"))
+    check(r["bad_input"], "cut frames without a cut.txt are bad input")
+    for text, what in (("abc", "a cut.txt that is no number"), ("0", "a cut at frame 0"), ("20", "a cut with too few frames after it")):
+        def build(rt, text=text):
+            put_frames(rt / "s" / "cut", cut_frames(), ext=".pfm")
+            (rt / "s" / "cut" / "cut.txt").write_text(text, encoding="utf-8")
+        check(stability("cut", build)["bad_input"], "%s is bad input" % what)
+    r = stability("flicker,cut", lambda rt: put_frames(rt / "s" / "still", still_frames(0.2)))
+    check(r["bad_input"] and not flicker_refused(r), "a stop with a cut gate and no cut frames is bad input though its stills are good")
+    r = stability("", lambda rt: None)
+    check(not r["bad_input"] and not r["why"], "a stop with no gates needs no frames")
+
+
+CUT_N, CUT_AT = 30, 10
+
+
+def cut_frames(post=None, pre=None, noise=0.01, seed=11):
+    """Linear frames of a camera cut at CUT_AT: the shot before, then the new shot (a different scene). `post(i, frame)`
+    changes the frame i (counted from the cut) and `pre(i, frame)` the frame i before it. Per-frame noise of `noise`."""
+    rng = np.random.default_rng(seed)
+    a, b = scene(h=48, w=64, seed=1) * 0.5, scene(h=48, w=64, seed=2)
+    frames = []
+    for i in range(CUT_N):
+        fr = (a if i < CUT_AT else b) * (1 + noise * rng.standard_normal(a.shape))
+        if i < CUT_AT and pre:
+            fr = pre(i, fr)
+        if i >= CUT_AT and post:
+            fr = post(i - CUT_AT, fr)
+        frames.append(fr)
+    return frames
+
+
+def cut_result(frames, cut=CUT_AT):
+    def build(rt):
+        put_frames(rt / "s" / "cut", frames, name="f%03d", ext=".pfm")
+        (rt / "s" / "cut" / "cut.txt").write_text("# the first frame of the new shot\n%d\n" % cut, encoding="utf-8")
+    return stability("cut", build)
+
+
+def exposure_swing(i, fr):
+    return fr * (1.30, 1.15, 1.05)[i] if i < 3 else fr
+
+
+def white_balance_drift(i, fr):
+    """The colour starts 6 % off (red up, blue down, the luminance kept) and settles over 6 frames: no exposure swing."""
+    k = 0.06 * max(0.0, 1 - i / 6.0)
+    out = fr * np.array([1 + k, 1.0, 1 - k])
+    return out * (metrics.luminance(fr).mean() / metrics.luminance(out).mean())
+
+
+def cut_cases():
+    """(name, frames, frames that must swing)."""
+    wild_before = lambda i, fr: fr * (2.0 if i % 2 else 0.4) * np.array([1.2, 1.0, 0.8])
+    return [
+        ("a cut that settles at once passes", cut_frames(), []),
+        ("a 3-frame exposure swing after the cut is refused, counting 3", cut_frames(post=exposure_swing), [10, 11, 12]),
+        ("a white-balance drift alone after the cut is refused", cut_frames(post=white_balance_drift), None),
+        ("a wild exposure and colour before the cut is not counted", cut_frames(pre=wild_before), []),
+    ]
+
+
+def run_cut_cases():
+    for name, frames, expect in cut_cases():
+        r = cut_result(frames)
+        f = r["figures"]
+        swings = f.get("cut_swing_at")
+        if expect == []:
+            check(not r["bad_input"] and not r["why"] and swings == [], "%s (max %.2f %%, %.2f points)" % (name, f["cut_luminance_pct_max"], f["cut_chroma_points_max"]))
+        elif expect is not None:
+            check(not r["bad_input"] and swings == expect and f["cut_swing_frames"] == 3 and any("swing" in w for w in r["why"]), "%s (%s)" % (name, swings))
+        else:
+            check(not r["bad_input"] and bool(swings) and f["cut_luminance_pct_max"] < 1.0 and f["cut_chroma_points_max"] > 0.5,
+                  "%s (frames %s; luminance up to %.2f %%, chroma %.2f points)" % (name, swings, f["cut_luminance_pct_max"], f["cut_chroma_points_max"]))
+
+
+def stability_exit_codes():
+    with tempfile.TemporaryDirectory() as d:
+        rt, rf = pathlib.Path(d, "rt"), pathlib.Path(d, "ref")
+        rt.mkdir()
+        rf.mkdir()
+        table = pathlib.Path(d, "stops.tsv")
+        table.write_text("stop\ttitle\ttests\treplay\tcheck\tgates\na\tA\tt\t-\t\tflicker\nb\tB\tt\t-\t\tflicker,cut\n", encoding="utf-8")
+        ref = scene()
+        for s in "ab":
+            write(rf, s, ref)
+            write(rt, s, ref)
+        argv = ["--rt-dir", str(rt), "--ref-dir", str(rf), "--stops", str(table)]
+        put_frames(rt / "a" / "still", still_frames(0.2))
+        put_frames(rt / "b" / "still", still_frames(0.2))
+        check(rt_verify.main(argv + ["--only", "a"]) == 0, "a stop with good still frames exits 0")
+        check(rt_verify.main(argv) == 2, "a stop with a cut gate and no cut frames exits 2")
+        put_frames(rt / "b" / "cut", cut_frames(), name="f%03d", ext=".pfm")
+        (rt / "b" / "cut" / "cut.txt").write_text("10", encoding="utf-8")
+        report = pathlib.Path(d, "r.json")
+        check(rt_verify.main(argv + ["--report", str(report)]) == 0 and "cut_swing_frames" in report.read_text(encoding="utf-8"),
+              "good still and cut frames exit 0 and the report has the figures")
+        put_frames(rt / "a" / "still", still_frames(1.0))
+        check(rt_verify.main(argv) == 1, "a flicker of 0.76 levels exits 1 with nrd")
+        check(rt_verify.main(argv + ["--denoiser", "rr", "--only", "b"]) == 0, "--denoiser rr judges the stops with its own limit")
+        put_frames(rt / "a" / "still", still_frames(0.5))
+        check(rt_verify.main(argv + ["--denoiser", "rr"]) == 1 and rt_verify.main(argv) == 0, "0.42 levels: exit 1 with rr, 0 with nrd")
+        put_frames(rt / "a" / "still", still_frames(1.0))
+        shutil.rmtree(rt / "b" / "still")
+        put_frames(rt / "b" / "still", still_frames(0.2)[:3])
+        check(rt_verify.main(argv) == 2, "a stop failing and another with frames missing exits 2 (not all could be judged)")
+        table.write_text("stop\ttitle\ttests\treplay\tcheck\tgates\na\tA\tt\t-\t\twobble\n", encoding="utf-8")
+        check(rt_verify.main(argv) == 2, "a stop table naming an unknown gate exits 2")
+
+
+def stability_table():
+    rows = {r["stop"]: r for r in rt_verify.read_stops()}
+    check(all("flicker" in r["gates"].split(",") for r in rows.values()), "every stop has the static flicker gate")
+    check(sorted(s for s, r in rows.items() if "cut" in r["gates"].split(",")) == ["04-honeyhive-falls", "07-sea-slide-cut"],
+          "the cut gate is on stop 4 and the camera-cut stop 7")
+    check(rt_verify.read_stops(HERE.parent / "stops.tsv")[0]["gates"] != "", "the table's gates column is read")
+
 
 def planted():
     """Each figure broken to always pass: the case it is for must no longer be refused (else that case proves nothing)."""
@@ -200,6 +456,43 @@ def planted():
         finally:
             setattr(metrics, name, real)
         check(not refused_for(r, figure), "planted: %s always passing, '%s' is no longer refused" % (name, case))
+    planted_stability()
+
+
+def planted_stability():
+    """Each stability rule broken in turn; the case that proves it must stop being refused (and say so)."""
+    def plant(owner, name, fake, what, still_ok):
+        real = getattr(owner, name)
+        setattr(owner, name, fake)
+        try:
+            ok = still_ok()
+        finally:
+            setattr(owner, name, real)
+        check(ok, "planted: %s, %s" % (what, "the case it is for is no longer refused" if ok else "STILL REFUSED"))
+
+    mid_rr = lambda: not flicker_refused(still_result(still_frames(0.5), "rr"))        # refused with the true limits
+    high_nrd = lambda: not flicker_refused(still_result(still_frames(1.0), "nrd"))
+    # limits swapped between rr and nrd: rr's 0.42-level case passes (0.65 for rr) and nrd's 0.62 case is refused (0.35)
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "nrd": 0.35}, "the limits swapped between rr and nrd (rr case)", mid_rr)
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.65, "nrd": 0.35}, "the limits swapped between rr and nrd (nrd case)",
+          lambda: flicker_refused(still_result(still_frames(0.8), "nrd")))
+    plant(metrics, "FLICKER_LIMITS", {"rr": 0.35, "nrd": 100.0}, "nrd's limit made unreachable", high_nrd)
+    plant(metrics, "flicker_levels", lambda frames, width=960: 0.0, "the flicker measure always zero", high_nrd)
+    real_swing = metrics.swing
+    wild_before = lambda i, fr: fr * (2.0 if i % 2 else 0.4) * np.array([1.2, 1.0, 0.8])
+    plant(metrics, "swing", lambda stats, cut, **k: real_swing(stats, 1, **k), "the swing counted from frame 1, before the cut",
+          lambda: bool(cut_result(cut_frames(pre=wild_before))["why"]))
+    plant(metrics, "swing", lambda stats, cut, **k: real_swing(stats, cut, chroma_points=math.inf, **k), "chroma ignored",
+          lambda: not bool(cut_result(cut_frames(post=white_balance_drift))["why"]))
+    plant(metrics, "swing", lambda stats, cut, **k: real_swing(stats, cut, luminance_pct=math.inf, **k), "luminance ignored",
+          lambda: not bool(cut_result(cut_frames(post=exposure_swing))["why"]))
+    real_stability = rt_verify.judge_stability
+
+    def passes_missing(row, rt_dir, denoiser="nrd"):
+        r = real_stability(row, rt_dir, denoiser)
+        r["bad_input"] = []
+        return r
+    plant(rt_verify, "judge_stability", passes_missing, "missing frames passed", lambda: exit_without_frames() != 2)
 
 
 def main():
@@ -207,6 +500,12 @@ def main():
     other_faults()
     exit_codes()
     shipped_table()
+    stability_table()
+    run_flicker_cases()
+    flicker_agrees_with_flickppm()
+    missing_frames()
+    run_cut_cases()
+    stability_exit_codes()
     planted()
     print("rt_verify_test: %s" % ("all pass" if not FAILS else "%d failed" % len(FAILS)))
     return 1 if FAILS else 0

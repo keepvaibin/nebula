@@ -18,6 +18,11 @@ namespace GameLightSignal {
     // GameScene::draw3D's end: the record is whole; the renderer's reads see it from here.
     void publish();
 
+    // Whether the host's ray tracing draws this frame (the host sets it through the module's nebula_rt_set_tracing; 0 until it
+    // does, which is every replay and every build with no tracer). For draw code only, to leave out a draw the tracer shows
+    // itself: nothing that a step, an actor, a random number or the step count reads may depend on it.
+    bool tracing();
+
     // BrightSun::control: the visible sun at `rPosition`.
     void sun(const Vec3f& rPosition);
     // AstroCore::init: the Comet Observatory's star core.

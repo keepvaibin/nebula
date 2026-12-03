@@ -9,6 +9,8 @@ pub mod budget;
 pub mod beside;
 pub mod block_forms;
 pub mod debake;
+pub mod debake_map;
+pub mod debake_audit;
 pub mod distance;
 pub mod dol;
 pub mod ghost;
@@ -42,12 +44,14 @@ pub mod mesh_order;
 pub mod model_ir;
 pub mod limits;
 pub mod model_write;
+pub mod rt_data;
 pub mod rt_measure;
 pub mod pipeline_list;
 pub mod native_data;
 pub mod effects;
 pub mod overlay;
 pub mod overlay_patches;
+pub mod pack_tables;
 pub mod pack_texture;
 pub mod particle_json;
 pub mod particles;
@@ -464,6 +468,17 @@ const ALIGN: u64 = 32;
 /// run time's one file (cook_c), so none meets another's half-written.
 pub static COOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Ray tracing's tables, checked by their parser first: each stage's numbers (its water's clearness, above and under
+/// the surface, too) and the particle effects' light (rt_data.rs). A pack's rows are laid over them (overlay.rs).
+fn place_rt_tables(pak: &mut File, at: &mut u64, stats: &mut Stats) -> Result<Vec<store::Placed>> {
+    let mut placed = Vec::new();
+    for table in [rt_data::Table::Stages, rt_data::Table::Effects] {
+        let item = StoreItem { path: String::new(), order: 0, bytes: Some(table.shipped_bytes()?) };
+        placed.extend(place(pak, at, table.path(), vec![item], stats)?);
+    }
+    Ok(placed)
+}
+
 /// Writes a cooked game.pak at `output` from a system area and a reader of the files' bytes. `progress(done, total)`
 /// reports the files' bytes read and returns false to stop.
 pub fn write_cooked_pak(
@@ -623,6 +638,7 @@ pub fn write_cooked_pak(
     let mut rows = texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(texture::names_table(&mut rows)) };
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
+    placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
     // Nebula's placeholder model, the object archive a mod's missing class draws (docs/modding/reference/lumascript/references.md
     // section 4).
     let item = StoreItem { path: PLACEHOLDER_MODEL.to_string(), order: 0, bytes: Some(placeholder_model()?) };

@@ -19,6 +19,10 @@
 //! signed log2 byte holds it in GAIN_STEPS steps an octave, about 1.1 % each), and never past what makes a colour
 //! channel clip. A colour under NEAR_BLACK is painted black and keeps its gain of 1. A material's `debake` in
 //! data/rt_materials.tsv overrides the shares: 0 keeps every colour as painted, 1 lifts to the target in full.
+//!
+//! The light that is judged is a vertex colour's, or, for a surface lit by its map (debake_map.rs), the map's colour
+//! at the vertices: the same split, the same gains. The gain is the tracer's to multiply the albedo by whichever the
+//! source: a vertex colour's, or, for a map-lit material, the map's.
 
 use std::collections::HashMap;
 
@@ -67,15 +71,37 @@ impl Strength {
 }
 
 /// A mesh as the cooker holds it: a triangle list over its vertices, colours 0xRRGGBBAA in sRGB, normals or none.
+/// A mesh lit by its map (debake_map.rs) gives that map's colour at each vertex (linear) in `map` instead, and its
+/// `colors` are not read.
 pub struct Mesh<'a> {
     pub positions: &'a [[f32; 3]],
     pub normals: &'a [[f32; 3]],
     pub colors: &'a [u32],
     pub indices: &'a [u32],
     pub material: u32,
+    pub map: &'a [[f64; 3]],
 }
 
-fn srgb_to_linear(v: f64) -> f64 {
+impl Mesh<'_> {
+    /// The colour whose light is judged at vertex `v` (linear), and how many vertices hold one.
+    pub fn painted(&self, v: usize) -> [f64; 3] {
+        if self.map.is_empty() {
+            linear(self.colors[v])
+        } else {
+            self.map[v]
+        }
+    }
+
+    fn painted_count(&self) -> usize {
+        if self.map.is_empty() {
+            self.colors.len()
+        } else {
+            self.map.len()
+        }
+    }
+}
+
+pub(super) fn srgb_to_linear(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -126,7 +152,7 @@ fn quantile(mut pairs: Vec<(f64, f64)>, q: f64) -> f64 {
 
 /// The least squares solution of four normal equations (partial pivoting; a whisker on the diagonal keeps a flat
 /// mesh solvable).
-fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+pub(super) fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
     for (i, row) in a.iter_mut().enumerate() {
         row[i] += 1e-9;
     }
@@ -196,12 +222,32 @@ pub fn gains_with(
     strength: &dyn Fn(u32) -> Strength,
     shared: &HashMap<u32, Reference>,
 ) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, Reference>) {
+    let (gains, used, _) = gains_inner(meshes, strength, shared, false);
+    (gains, used)
+}
+
+/// What `gains_inner` was asked to report besides the gains (the audit, debake_audit.rs): each vertex's gain before the
+/// clip guard (`unguarded`: what the split asked for, capped at GAIN_CAP; 1 for a vertex that keeps its colour) and each
+/// material's R2 of the directional fit, whether it passed FIT_R2 or not (where the material has normals and points).
+#[derive(Default)]
+pub struct Diagnostics {
+    pub unguarded: Vec<Vec<f64>>,
+    pub fit_r2: HashMap<u32, f64>,
+}
+
+/// `gains_with`, and with `diagnose` the Diagnostics too (empty otherwise).
+pub fn gains_inner(
+    meshes: &[Mesh],
+    strength: &dyn Fn(u32) -> Strength,
+    shared: &HashMap<u32, Reference>,
+    diagnose: bool,
+) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, Reference>, Diagnostics) {
     let mut points: Vec<Point> = Vec::new();
     let mut point_material: Vec<u32> = Vec::new();
     let mut welded: HashMap<(u32, [u32; 3]), usize> = HashMap::new();
     let mut point_of: Vec<Vec<usize>> = Vec::with_capacity(meshes.len());
     for m in meshes {
-        let usable = !m.positions.is_empty() && m.colors.len() == m.positions.len() && strength(m.material) != Strength::Fixed(0.0);
+        let usable = !m.positions.is_empty() && m.painted_count() == m.positions.len() && strength(m.material) != Strength::Fixed(0.0);
         if !usable {
             point_of.push(Vec::new());
             continue;
@@ -216,7 +262,7 @@ pub fn gains_with(
                     point_material.push(m.material);
                     points.len() - 1
                 });
-                let c = linear(m.colors[v]);
+                let c = m.painted(v);
                 let pt = &mut points[id];
                 for k in 0..3 {
                     pt.colour[k] += c[k];
@@ -376,14 +422,14 @@ pub fn gains_with(
         }
     }
 
-    // A point's gain.
-    let point_gain: Vec<[f64; 3]> = (0..n)
+    // A point's gain, and what it was before the clip guard.
+    let point_both: Vec<([f64; 3], f64)> = (0..n)
         .map(|p| {
             let mat = point_material[p];
             let reference = region_ref[region[p]];
             // A region painted black as a whole (an outline, a pit) keeps its colours, its few lighter points too.
             if reference < NEAR_BLACK {
-                return [1.0; 3];
+                return ([1.0; 3], 1.0);
             }
             let (_, macro_share) = strength(mat).shares();
             let target = reference.max(material_ref.get(&mat).copied().unwrap_or(0.0) * MODEL_SHARE).max(MIN_SHADED);
@@ -393,7 +439,8 @@ pub fn gains_with(
             let colour = points[p].colour;
             let brightest = colour.iter().copied().fold(0.0f64, f64::max);
             let clip = if brightest > 0.0 { 1.0 / brightest } else { GAIN_CAP };
-            let g = (dir_lift[p] * macro_lift * detail_lift).min(GAIN_CAP).min(clip).max(1.0);
+            let asked = (dir_lift[p] * macro_lift * detail_lift).min(GAIN_CAP).max(1.0);
+            let g = asked.min(clip).max(1.0);
             let mut gain = [g; 3];
             if let (Some(slope), Some(&dref)) = (slopes.get(&mat), dir_ref.get(&mat)) {
                 if dir_fit[p].is_finite() && light[p] > 1e-4 {
@@ -414,9 +461,10 @@ pub fn gains_with(
                     }
                 }
             }
-            gain.map(|x| x.min(GAIN_CAP))
+            (gain.map(|x| x.min(GAIN_CAP)), asked)
         })
         .collect();
+    let point_gain: Vec<[f64; 3]> = point_both.iter().map(|b| b.0).collect();
 
     let out = meshes
         .iter()
@@ -428,7 +476,7 @@ pub fn gains_with(
             let out: Vec<[f64; 3]> = ids
                 .iter()
                 .enumerate()
-                .map(|(v, &p)| if luma(linear(m.colors[v])) < NEAR_BLACK { [1.0; 3] } else { point_gain[p] })
+                .map(|(v, &p)| if luma(m.painted(v)) < NEAR_BLACK { [1.0; 3] } else { point_gain[p] })
                 .collect();
             if out.iter().all(|g| encode(*g) == 0) {
                 Vec::new()
@@ -448,7 +496,23 @@ pub fn gains_with(
             (mat, Reference { fit, shade: material_ref.get(&mat).copied().unwrap_or(0.0) })
         })
         .collect();
-    (out, used)
+    let mut diagnostics = Diagnostics::default();
+    if diagnose {
+        diagnostics.unguarded = meshes
+            .iter()
+            .zip(&point_of)
+            .map(|(m, ids)| ids.iter().enumerate().map(|(v, &p)| if luma(m.painted(v)) < NEAR_BLACK { 1.0 } else { point_both[p].1 }).collect())
+            .collect();
+        for &mat in &materials {
+            let ids: Vec<usize> = (0..n).filter(|&p| point_material[p] == mat && light[p] >= NEAR_BLACK).collect();
+            if ids.iter().all(|&p| points[p].normal != [0.0; 3]) {
+                if let Some((_, r2)) = fit_core(&points, &ids, &light) {
+                    diagnostics.fit_r2.insert(mat, r2);
+                }
+            }
+        }
+    }
+    (out, used, diagnostics)
 }
 
 /// The area-weighted average of `values` over the points of a point's region within MACRO_RADIUS of it (itself
@@ -487,6 +551,17 @@ fn macro_average(points: &[Point], region: &[usize], values: &[f64]) -> Vec<f64>
 /// A material's own directional fit over `ids` (its lit points): the coefficients and the reference light, or None
 /// when there are too few points, the matrix is singular or the fit explains under FIT_R2 of the variance.
 fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], f64)> {
+    let (c, r2) = fit_core(points, ids, light)?;
+    if r2 < FIT_R2 {
+        return None;
+    }
+    let fit = |p: usize| c[0] + c[1] * points[p].normal[0] + c[2] * points[p].normal[1] + c[3] * points[p].normal[2];
+    Some((c, quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE)))
+}
+
+/// The least squares directional fit over `ids` and the share of the variance it explains (0 for a flat light), or
+/// None when there are too few points or the matrix is singular.
+fn fit_core(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], f64)> {
     if ids.len() < 8 {
         return None;
     }
@@ -513,48 +588,67 @@ fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], 
         total += points[p].area * (light[p] - mean).powi(2);
         residual += points[p].area * (light[p] - fit(p)).powi(2);
     }
-    if total <= 1e-12 || 1.0 - residual / total < FIT_R2 {
-        return None;
-    }
-    Some((c, quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE)))
+    Some((c, if total <= 1e-12 { 0.0 } else { 1.0 - residual / total }))
 }
 
 /// Whether a material's vertex colour holds painted light: the mesh's first colour is the colour channel's material
 /// (or ambient) source, and the material is not added to what is behind it (a glow's colour is its light, not shade).
+/// A vertex colour its `ray` calls albedo (`vertex_colour: albedo`) is the surface's own colour: nothing to de-light.
 pub fn debakes(m: &super::model_ir::MaterialIr) -> bool {
     let additive = m.blend_type == 1 && m.blend_dst == 1;
     let channel = &m.channels[0];
-    m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
+    !m.ray.vertex_albedo() && m.channel_count > 0 && !additive && (channel.material_source == 1 || channel.ambient_source == 1)
 }
 
-/// data/rt_materials.tsv's `debake` column: rows of model stem, material name (a trailing * matches names that begin
-/// so) and a share from 0 to 1; an empty cell is auto. The first row that matches a material gives its share.
+/// data/rt_materials.tsv's `debake` column (a pack's RtMaterials.tsv has it too): rows of model stem, material name (a
+/// trailing * matches names that begin so; names match whatever their case, as the class columns do) and a share from 0
+/// to 1 or `auto`. An empty cell gives no row; `auto` is a row that gives the default split, so a pack's row can set a
+/// material the shipped table fixes back to auto. In one table the first row that matches a material gives its share
+/// (pack_tables.rs puts the packs' tables over the shipped one).
 pub struct Overrides(Vec<(String, String, Strength)>);
 
 impl Overrides {
     pub fn parse(text: &str) -> anyhow::Result<Overrides> {
+        Self::parse_in(text, "rt_materials.tsv", true)
+    }
+
+    /// parse, the table's file named as `label` in what it refuses. `column_required` false: a table without a `debake`
+    /// column (a pack's, which may class its materials alone) has no row.
+    pub fn parse_in(text: &str, label: &str, column_required: bool) -> anyhow::Result<Overrides> {
         let mut rows = Vec::new();
-        let mut column = None;
+        let mut columns: Option<(usize, usize, Option<usize>)> = None;
         for (number, line) in text.lines().enumerate() {
             let line = line.trim_end_matches('\r');
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let cells: Vec<&str> = line.split('\t').collect();
-            let Some(at) = column else {
-                column = Some(cells.iter().position(|c| *c == "debake").ok_or_else(|| anyhow::anyhow!("rt_materials.tsv: no debake column"))?);
+            let Some((model_at, material_at, share_at)) = columns else {
+                let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+                let position = |what: &str| names.iter().position(|n| n == what);
+                let share_at = position("debake");
+                if share_at.is_none() && column_required {
+                    anyhow::bail!("{label}: no debake column");
+                }
+                columns = Some((position("model").unwrap_or(0), position("material").unwrap_or(1), share_at));
                 continue;
             };
+            let Some(at) = share_at else { continue };
             let cell = cells.get(at).copied().unwrap_or("").trim();
             if cell.is_empty() {
                 continue;
             }
-            let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("rt_materials.tsv line {}: debake {cell:?} is not a number", number + 1))?;
-            if !(0.0..=1.0).contains(&share) {
-                anyhow::bail!("rt_materials.tsv line {}: debake {share} is not between 0 and 1", number + 1);
-            }
-            let (Some(model), Some(material)) = (cells.first(), cells.get(1)) else { continue };
-            rows.push((model.to_ascii_lowercase(), material.to_string(), Strength::Fixed(share)));
+            let strength = if cell.eq_ignore_ascii_case("auto") {
+                Strength::Auto
+            } else {
+                let share: f64 = cell.parse().map_err(|_| anyhow::anyhow!("{label} line {}: debake {cell:?} is not a number or auto", number + 1))?;
+                if !(0.0..=1.0).contains(&share) {
+                    anyhow::bail!("{label} line {}: debake {share} is not between 0 and 1", number + 1);
+                }
+                Strength::Fixed(share)
+            };
+            let (Some(model), Some(material)) = (cells.get(model_at), cells.get(material_at)) else { continue };
+            rows.push((model.trim().to_ascii_lowercase(), material.trim().to_ascii_lowercase(), strength));
         }
         Ok(Overrides(rows))
     }
@@ -565,14 +659,19 @@ impl Overrides {
         TABLE.get_or_init(|| Overrides::parse(include_str!("../../data/rt_materials.tsv")).expect("data/rt_materials.tsv"))
     }
 
-    pub fn strength(&self, stem: &str, material: &str) -> Strength {
-        let stem = stem.to_ascii_lowercase();
+    /// The share of the first row of this table that matches the material, None: it has none.
+    pub fn row(&self, stem: &str, material: &str) -> Option<Strength> {
+        let (stem, material) = (stem.to_ascii_lowercase(), material.to_ascii_lowercase());
         self.0
             .iter()
             .find(|(model, name, _)| {
-                *model == stem && name.strip_suffix('*').map_or(name == material, |prefix| material.starts_with(prefix))
+                *model == stem && name.strip_suffix('*').map_or(*name == material, |prefix| material.starts_with(prefix))
             })
-            .map_or(Strength::Auto, |row| row.2)
+            .map(|row| row.2)
+    }
+
+    pub fn strength(&self, stem: &str, material: &str) -> Strength {
+        self.row(stem, material).unwrap_or(Strength::Auto)
     }
 }
 
@@ -600,7 +699,7 @@ mod tests {
 
     impl Owned {
         fn mesh(&self) -> Mesh<'_> {
-            Mesh { positions: &self.positions, normals: &self.normals, colors: &self.colors, indices: &self.indices, material: self.material }
+            Mesh { positions: &self.positions, normals: &self.normals, colors: &self.colors, indices: &self.indices, material: self.material, map: &[] }
         }
     }
 

@@ -34,6 +34,10 @@ namespace {
     bool sOpen;  // between frame() and publish()
     u32 sLastCuts;
 
+    // Whether the host's ray tracing draws (nebula_rt_set_tracing): set from the renderer's side, read by draw code. A file-scope
+    // word, no function-local static. 0 is what every run starts with and what a replay sees.
+    u32 sTracing;
+
     // What is being made, and what the renderer reads (version and size fixed from the start).
     NebulaRtSignals sWork;
     NebulaRtSignals sOut = {NEBULA_RT_SIGNALS_VERSION, static_cast< u32 >(sizeof(NebulaRtSignals))};
@@ -63,7 +67,26 @@ extern "C" NEBULA_GAME_API const NebulaRtSignals* nebula_rt_signals(void) {
     return &sOut;
 }
 
+// The host says whether ray tracing is drawing this frame (any non-zero value: yes). Only draw code reads it
+// (GameLightSignal::tracing), and the record echoes it.
+extern "C" NEBULA_GAME_API void nebula_rt_set_tracing(uint32_t on) {
+    const u32 value = on != 0 ? 1u : 0u;
+#if defined(__clang__) || defined(__GNUC__)
+    __atomic_store_n(&sTracing, value, __ATOMIC_RELAXED);
+#else
+    std::atomic_ref< u32 >(sTracing).store(value, std::memory_order_relaxed);
+#endif
+}
+
 namespace GameLightSignal {
+    bool tracing() {
+#if defined(__clang__) || defined(__GNUC__)
+        return __atomic_load_n(&sTracing, __ATOMIC_RELAXED) != 0;
+#else
+        return std::atomic_ref< u32 >(sTracing).load(std::memory_order_relaxed) != 0;
+#endif
+    }
+
     void sceneStart() {
         sRequesterCount = 0;
         sRequestsDropped = 0;
@@ -79,6 +102,7 @@ namespace GameLightSignal {
         RtRecord::beginFrame(sWork);
         sWork.light_overflow = sRequestsDropped;
         sRequestsDropped = 0;
+        sWork.tracing = tracing() ? 1u : 0u;
 
         // The visible sun: placed each step by BrightSun::control.
         if (sSunFrame != 0 && sFrame - sSunFrame <= cRequestGap) {

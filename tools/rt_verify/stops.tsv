@@ -3,20 +3,24 @@
 # reaches the place (tests/replays), or - while its capture route is owed. check: snell adds the Snell's window angle.
 # Limits (rt_verify.py LIMITS): mean luminance 5 %, chroma 4 %, SSIM 0.85, PSNR 28 dB, fireflies 20 per million, a tile's
 # luminance 15 %, energy 0.95 to 1.05, Snell's window within 1.5 degrees of 48.6 at a field of view of 120 degrees.
-stop	title	tests	replay	check
-01-gateway-planet	Gateway Galaxy, the planet	a sphere walked round: its underside lit by the sky and the bounce light, one sun	-	
-02-good-egg-start	Good Egg, the starting planet	daylight colours: Mario's cap, grass, Star Bits, clouds; the tone curve's saturation	022-EggStarGalaxy-1	
-03-good-egg-glass	Good Egg, the glass capsule	solid and thin glass: refraction, inner reflection, the planet seen through glass	022-EggStarGalaxy-1	
-04-honeyhive-falls	Honeyhive, the waterfall and the queen's area	aerated waterfall: bright foam, a thin veil, no back-face twin; calm pool waves; leaf shadows; a cut	048-HoneyBeeKingdomGalaxy-1	
-05-beach-bowl-ocean	Beach Bowl, ocean and lagoon	one water surface: no twin sheets, no lagoon-ocean seam, waves damped at the shore, wave-coupled caustics	035-HeavenlyBeachGalaxy-1	
-06-beach-bowl-under	Beach Bowl, under water looking up	Snell's window (48.6 degrees) and total inner reflection; the same water colour above and below; the waterline split	035-HeavenlyBeachGalaxy-1	snell
-07-sea-slide-cut	Sea Slide, a camera cut on the ring	a cut resets every history in one frame; flowing ring waves; moving reflections	-	
-08-gusty-garden	Gusty Garden, dandelions and trees	many alpha-tested leaves (opacity micromaps); sun shafts	-	
-09-freezeflame	Freezeflame, ice beside lava	ice refraction beside lava's light; colour carried by bounce light	054-IceVolcanoGalaxy-1	
-10-melty-molten	Melty Molten, the caverns	much lava light and flying fireballs: many lights, no trails	-	
-11-ghostly-mansion	Ghostly Galaxy, the mansion	no sun: lit by lamps, Boos, torches and bounce light	073-PhantomGalaxy-1	
-12-library	Comet Observatory, the library	a closed ceiling (no sun), warm bounce light, the ceiling not black	-	
-13-beacon-jewels	Comet Observatory, the beacon and jewels	the Grand Star's light; gold and silver; three-wavelength dispersion in jewels	-	
-14-moving-planets	Toy Time or Space Junk, moving planets	the radiance cache leaves no glowing trail behind a moving planet	-	
-15-star-reactor	Bowser's Star Reactor	dark space, lava, the boss's particles; Bowser's skinned shadows and reflections	058-KoopaBattleVs1Galaxy-1	
-16-mod-gold-mario	LumaCore mod: gold Mario and a mod light	a mod's metal material and its own light traced with no code of its own	-	
+# gates: the stability frames the stop needs under --rt-dir (RT-ZERO-CIRCLE-SPEC 5.2 item 2). flicker: <stop>/still/, a still
+# camera, mean flicker under 0.35 levels (--denoiser rr) or 0.65 (nrd). cut: <stop>/cut/ with cut.txt (the index of the first
+# frame of the new shot), no frame swinging in exposure or colour after the cut. Every stop has flicker; the cut stops are 04
+# (it lists a cut) and 07 (the camera-cut stop).
+stop	title	tests	replay	check	gates
+01-gateway-planet	Gateway Galaxy, the planet	a sphere walked round: its underside lit by the sky and the bounce light, one sun	-		flicker
+02-good-egg-start	Good Egg, the starting planet	daylight colours: Mario's cap, grass, Star Bits, clouds; the tone curve's saturation	022-EggStarGalaxy-1		flicker
+03-good-egg-glass	Good Egg, the glass capsule	solid and thin glass: refraction, inner reflection, the planet seen through glass	022-EggStarGalaxy-1		flicker
+04-honeyhive-falls	Honeyhive, the waterfall and the queen's area	aerated waterfall: bright foam, a thin veil, no back-face twin; calm pool waves; leaf shadows; a cut	048-HoneyBeeKingdomGalaxy-1		flicker,cut
+05-beach-bowl-ocean	Beach Bowl, ocean and lagoon	one water surface: no twin sheets, no lagoon-ocean seam, waves damped at the shore, wave-coupled caustics	035-HeavenlyBeachGalaxy-1		flicker
+06-beach-bowl-under	Beach Bowl, under water looking up	Snell's window (48.6 degrees) and total inner reflection; the same water colour above and below; the waterline split	035-HeavenlyBeachGalaxy-1	snell	flicker
+07-sea-slide-cut	Sea Slide, a camera cut on the ring	a cut resets every history in one frame; flowing ring waves; moving reflections	-		flicker,cut
+08-gusty-garden	Gusty Garden, dandelions and trees	many alpha-tested leaves (opacity micromaps); sun shafts	-		flicker
+09-freezeflame	Freezeflame, ice beside lava	ice refraction beside lava's light; colour carried by bounce light	054-IceVolcanoGalaxy-1		flicker
+10-melty-molten	Melty Molten, the caverns	much lava light and flying fireballs: many lights, no trails	-		flicker
+11-ghostly-mansion	Ghostly Galaxy, the mansion	no sun: lit by lamps, Boos, torches and bounce light	073-PhantomGalaxy-1		flicker
+12-library	Comet Observatory, the library	a closed ceiling (no sun), warm bounce light, the ceiling not black	-		flicker
+13-beacon-jewels	Comet Observatory, the beacon and jewels	the Grand Star's light; gold and silver; three-wavelength dispersion in jewels	-		flicker
+14-moving-planets	Toy Time or Space Junk, moving planets	the radiance cache leaves no glowing trail behind a moving planet	-		flicker
+15-star-reactor	Bowser's Star Reactor	dark space, lava, the boss's particles; Bowser's skinned shadows and reflections	058-KoopaBattleVs1Galaxy-1		flicker
+16-mod-gold-mario	LumaCore mod: gold Mario and a mod light	a mod's metal material and its own light traced with no code of its own	-		flicker
