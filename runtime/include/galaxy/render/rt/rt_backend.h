@@ -89,7 +89,7 @@ inline constexpr std::uint64_t kFramesToRelease = kFramesInFlight + 1u;
 inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedStretches = 2u;
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
-enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui };
+enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui };
 inline constexpr std::uint32_t kNoImage = ~0u;
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
 // Mesh memory a pass reads to know a surface where a ray or a pixel meets it (t21 up): the arenas the scene's meshes
@@ -237,6 +237,10 @@ public:
     // (`builds` false), or read by builds or by passes' t30/t31 (`builds` true).
     [[nodiscard]] std::uint32_t make_buffer(std::uint64_t bytes, const char* name);
     void free_buffer(std::uint32_t buffer) noexcept;
+    // Where a buffer of the tracer's starts on the GPU, as a build reads it (build_scene's instances a pass wrote, in
+    // build use: buffer_for(buffer, true)). 0 where there is none, or where the back end builds its scene from the CPU's
+    // copy of the instances (Metal).
+    [[nodiscard]] gpu::Address buffer_address(std::uint32_t buffer) const noexcept;
     // The images and buffers of the tracer's alive, and the memory they take (a long run's report shows no
     // growth).
     struct Live {
@@ -257,6 +261,9 @@ public:
     [[nodiscard]] void* image_to_copy(std::uint32_t image);
     // The image as a texture of the renderer's that the draws' programs sample (the traced light), put in that use.
     [[nodiscard]] void* image_to_sample(std::uint32_t image);
+    // The image as a later pass reads it in a renderer's texture slot (PassBinds::textures: the visibility buffer a pass
+    // made, at t6), put in that use. A null texture when there is no such image.
+    [[nodiscard]] TextureView image_to_read(std::uint32_t image);
     // The counters: zeroed before the frame's first pass that binds them; `end_counters` makes what was added so far
     // readable (after each pass that counts: the frame's last call holds them all). `read_counters`: the values of
     // the frame slot's last finished frame (zero before one).

@@ -3149,6 +3149,9 @@ void RendererD3D12::shutdown() {
     }
     frame_pass_heap_.shutdown();
     blit_pipeline_.Reset();
+    for (auto& pipeline : rt_apply_pipelines_) {
+        pipeline.Reset();
+    }
     s_conv_root_sig.Reset();
     conv_pipeline_.Reset();
     display_filter_pipeline_.Reset();
@@ -6168,6 +6171,78 @@ void RendererD3D12::rt_depth_end() {
     BarriersD3D12 uses{command_list_.Get()};
     uses.texture(live_->depth.Get(), gpu::Use::ShaderRead, gpu::Use::DepthWrite);
     uses.issue();
+}
+
+void RendererD3D12::rt_apply(void* factor, unsigned width, unsigned height) {
+    if (factor == nullptr || !live_->color || live_->msaa.samples > 1u || !s_blit_root_sig || width == 0u || height == 0u) {
+        return;
+    }
+    auto* const texture = static_cast<ID3D12Resource*>(factor);
+    const DXGI_FORMAT format = live_->color->GetDesc().Format;
+    ID3D12PipelineState* pipeline = nullptr;
+    for (std::size_t i = 0; i < std::size(rt_apply_pipelines_) && pipeline == nullptr; ++i) {
+        if (rt_apply_pipelines_[i] && rt_apply_formats_[i] == format) {
+            pipeline = rt_apply_pipelines_[i].Get();
+        } else if (!rt_apply_pipelines_[i]) {
+            // The blit's programs (one texture, linear and clamped, over the whole target) under a multiply blend: the
+            // colour becomes colour x factor, the alpha stays.
+            const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
+            const UtilityShaderBytes ps = utility_shader(UtilityShader::BlitPs);
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+            pd.pRootSignature = s_blit_root_sig.Get();
+            pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+            pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+            D3D12_RENDER_TARGET_BLEND_DESC& blend = pd.BlendState.RenderTarget[0];
+            blend.BlendEnable = TRUE;
+            blend.SrcBlend = D3D12_BLEND_ZERO;
+            blend.DestBlend = D3D12_BLEND_SRC_COLOR;
+            blend.BlendOp = D3D12_BLEND_OP_ADD;
+            blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            blend.DestBlendAlpha = D3D12_BLEND_ONE;
+            blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+            blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+            pd.SampleMask = UINT_MAX;
+            pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+            pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+            pd.RasterizerState.DepthClipEnable = TRUE;
+            pd.DepthStencilState.DepthEnable = FALSE;
+            pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+            pd.NumRenderTargets = 1;
+            pd.RTVFormats[0] = format;
+            pd.SampleDesc.Count = 1;
+            if (FAILED(core::utility_pipeline(device_.Get(), pd, &rt_apply_pipelines_[i]))) {
+                std::fprintf(stderr, "[rt] the driver refused the traced light's blend: the scene keeps its own light\n");
+                return;
+            }
+            rt_apply_formats_[i] = format;
+            pipeline = rt_apply_pipelines_[i].Get();
+        }
+    }
+    if (pipeline == nullptr) {
+        return;
+    }
+    const GpuPassScope pass{*this, GpuPass::SceneAo};
+    const DescriptorRing::Table table = srv_ring_.allocate(1);
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = texture->GetDesc().Format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    srv_ring_.write_view(table.cpu, texture, view);
+    command_list_->OMSetRenderTargets(1, &live_->rtv, FALSE, nullptr);
+    command_list_->SetGraphicsRootSignature(s_blit_root_sig.Get());
+    command_list_->SetPipelineState(pipeline);
+    srv_ring_.bind(command_list_.Get());
+    command_list_->SetGraphicsRootDescriptorTable(0, table.gpu);
+    const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+    const D3D12_RECT scissor{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    command_list_->RSSetViewports(1, &viewport);
+    command_list_->RSSetScissorRects(1, &scissor);
+    command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    command_list_->DrawInstanced(3, 1, 0, 0);
+    invalidate_draw_bindings();
+    bind_scene();
 }
 
 void RendererD3D12::record_scene_ao() {

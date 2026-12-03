@@ -610,6 +610,7 @@ constexpr DXGI_FORMAT format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgb10a2: return DXGI_FORMAT_R10G10B10A2_UNORM;
     case ImageFormat::Rgba32ui: return DXGI_FORMAT_R32G32B32A32_UINT;
     case ImageFormat::Rgba32f: return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    case ImageFormat::Rg32ui: return DXGI_FORMAT_R32G32_UINT;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -714,6 +715,11 @@ void* Backend::image_to_sample(std::uint32_t image) {
     uses.issue();
     target.use = gpu::Use::ShaderRead;
     return target.texture.Get();
+}
+
+TextureView Backend::image_to_read(std::uint32_t image) {
+    void* const texture = image_to_sample(image);
+    return texture != nullptr ? TextureView{texture, static_cast<std::uint32_t>(state_->images[image].format)} : TextureView{};
 }
 
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
@@ -961,6 +967,13 @@ void Backend::free_buffer(std::uint32_t buffer) noexcept {
     if (state_ != nullptr && buffer < state_->buffers.size()) {
         state_->buffers[buffer] = State::OwnBuffer{};
     }
+}
+
+gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
+    if (state_ == nullptr || buffer >= state_->buffers.size() || state_->buffers[buffer].buffer == nullptr) {
+        return 0u;
+    }
+    return state_->buffers[buffer].buffer->GetGPUVirtualAddress();
 }
 
 void Backend::buffer_for(std::uint32_t buffer, bool builds) {

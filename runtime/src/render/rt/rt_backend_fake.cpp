@@ -5,6 +5,7 @@
 #include "galaxy/render/rt/rt_backend.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -50,6 +51,9 @@ struct Backend::State {
     std::vector<std::pair<std::uint64_t, std::uint64_t>> scratch;  // (page << 48 | offset, size) since the last barrier
     std::uint64_t answers[kFramesInFlight][kSizeSlots]{};
     unsigned frame_slot = 0u;
+    // A begin without descriptors leaves the passes none: Direct3D 12 records no pass then (rt_backend_d3d12.cpp
+    // dispatch). True until the first begin, for a test that dispatches alone.
+    bool descriptors = true;
     std::vector<bool> read_use;  // a tracer buffer's use: read (buffer_for(true)) or written (the start)
 };
 
@@ -123,8 +127,9 @@ void Backend::free_structure(Structure& structure) noexcept {
 
 void Backend::frame(unsigned) noexcept {}
 
-void Backend::begin(void*, unsigned frame_slot, void*) noexcept {
+void Backend::begin(void*, unsigned frame_slot, void* descriptors) noexcept {
     state_->frame_slot = frame_slot % kFramesInFlight;
+    state_->descriptors = descriptors != nullptr;
     // A frame's commands follow the frame before's: what that built is whole.
     barrier();
     --g_log.barriers;
@@ -213,10 +218,16 @@ std::uint64_t Backend::memory_budget() const noexcept { return state_ != nullptr
 
 void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 
-void* Backend::image_to_sample(std::uint32_t) { return nullptr; }
+// A made-up texture, never null for an image the walk made (the fake makes none it can tell apart).
+void* Backend::image_to_sample(std::uint32_t image) {
+    return image != kNoImage && state_ != nullptr ? reinterpret_cast<void*>(std::uintptr_t{image} + 1u) : nullptr;
+}
+TextureView Backend::image_to_read(std::uint32_t image) {
+    return image != kNoImage && state_ != nullptr ? TextureView{reinterpret_cast<void*>(std::uintptr_t{image} + 1u), 0u} : TextureView{};
+}
 
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, std::uint32_t) {
-    if (state_ == nullptr) {
+    if (state_ == nullptr || !state_->descriptors) {
         return false;
     }
     ++g_log.passes;
@@ -303,6 +314,11 @@ void Backend::build_micromap(const MicromapInput& input, const Structure& to, co
 }
 
 void Backend::free_buffer(std::uint32_t) noexcept {}
+
+// A made-up address, distinct a buffer and never 0.
+gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
+    return state_ != nullptr && buffer < state_->read_use.size() ? (gpu::Address{buffer} + 1u) << 32u : 0u;
+}
 
 void Backend::buffer_for(std::uint32_t buffer, bool builds) {
     if (state_ != nullptr && buffer < state_->read_use.size()) {

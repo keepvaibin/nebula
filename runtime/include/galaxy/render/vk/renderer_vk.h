@@ -175,6 +175,9 @@ public:
     void rt_commands_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
+    // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply). Not drawn on Vulkan yet: the scene keeps
+    // its own light while the Vulkan tracer's passes run.
+    void rt_apply(void*, unsigned, unsigned) noexcept {}
     void rt_wait_idle() { wait_for_gpu_idle(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }

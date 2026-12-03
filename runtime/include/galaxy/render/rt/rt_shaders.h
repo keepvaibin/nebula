@@ -12,13 +12,14 @@ namespace galaxy::render {
 // In the order of the shader table (the table's row for a shader is its number here; the header the build includes
 // holds one entry per shader, and rt_shaders.cpp refuses a table of another length). The SHaRC passes (spec 2.1 pass 6):
 // SharcClear zeroes the hash and data on a stage change, SharcUpdate adds the sparse rays' radiance to the cells, SharcResolve
-// folds the sums into averages.
+// folds the sums into averages. Instances writes the scene's instances from the frame's rows on the GPU, PrimaryVis the
+// visibility buffer (a camera ray a pixel), Apply the factor the renderer multiplies the scene's colour by.
 enum class RtShader : unsigned {
     Probe, View, Skin, Light, LightSpace, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Signal, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Count
 };
 
 // The reference path tracer's passes (rt_bounce.cpp: dispatched only where rt_fb_reference(), the Reference preset or

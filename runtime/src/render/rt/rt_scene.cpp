@@ -87,6 +87,7 @@ void Scene::clear() noexcept {
 
 void Scene::begin() noexcept {
     instances_.clear();
+    placed_.clear();
     built_ = false;
     fits_ = true;
 }
@@ -135,6 +136,30 @@ void Scene::add(const float (*rows)[4], std::uint32_t id, std::uint32_t mask, st
     instance.structure = structure;
 }
 
+void Scene::place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces,
+                  std::uint32_t kind, Micromapped micromapped) {
+    if ((kind & kKindClipped) != 0u && micromapped == Micromapped::Own) {
+        micromapped = Micromapped::Other;
+    }
+    PlacedInstance& placed = placed_.emplace_back();
+    fits_ = fits_ && id < kItemsMost;
+    placed.rows_at = rows_at;
+    placed.id_mask = (id & (kItemsMost - 1u)) | (kind & (kKindCutout | kKindCard | kKindClipped)) << kItemBits | mask << 24u;
+    // add()'s flags but for the turn: kInstanceNoCull stands until the pass, for a one-sided draw, takes it off and sets
+    // kInstanceFlip by the rows' determinant.
+    std::uint32_t flags = kInstanceNoCull;
+    if (((kind & kKindCutout) != 0u && micromapped != Micromapped::Own) || (kind & kKindCard) != 0u) {
+        flags |= kInstanceNotOpaque;
+    }
+    if (micromapped == Micromapped::Other) {
+        flags |= kInstanceNoMicromaps;
+    }
+    placed.flags = flags << 24u;
+    placed.faces = faces == Faces::Both ? 0u : faces == Faces::Front ? 1u : 2u;
+    placed.structure = structure;
+    placed.spare[0] = placed.spare[1] = 0u;
+}
+
 void Scene::no_micromap(std::uint32_t instance) noexcept {
     Instance& at = instances_[instance];
     at.flags |= (kInstanceNoMicromaps | ((at.id_mask >> kItemBits & kKindCutout) != 0u ? kInstanceNotOpaque : 0u)) << 24u;
@@ -166,9 +191,16 @@ void Scene::release(std::uint64_t frame_index) {
 }
 
 bool Scene::build(gpu::Address address, std::uint64_t frame_index) {
+    return build_count(address, static_cast<std::uint32_t>(instances_.size()), frame_index);
+}
+
+bool Scene::build_placed(gpu::Address address, std::uint64_t frame_index) {
+    return build_count(address, static_cast<std::uint32_t>(placed_.size()), frame_index);
+}
+
+bool Scene::build_count(gpu::Address address, std::uint32_t count, std::uint64_t frame_index) {
     release(frame_index);
     built_ = false;
-    const auto count = static_cast<std::uint32_t>(instances_.size());
     // An item past what an id names would alias another's: no scene this frame.
     if (count == 0u || address == 0u || !fits_) {
         return false;

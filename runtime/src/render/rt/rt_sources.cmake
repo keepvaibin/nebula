@@ -22,7 +22,8 @@ set(galaxy_rt_common
 
 # RenderCore's part (core/rt_walk.h): the frame graph and its glue. NEBULA_RT_HOST, set on the two renderers' targets below, is
 # what makes render_core.h call it; every other target (Direct3D 11, Metal, the SDL builds) gets inline no-ops and none of it.
-set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_render_dir}/core/rt_glue.cpp")
+set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_render_dir}/core/rt_glue.cpp"
+    "${galaxy_rt_render_dir}/../rt_game_bridge.cpp")
 
 if(TARGET galaxy_render)
     target_sources(galaxy_render PRIVATE ${galaxy_rt_common} "${galaxy_rt_dir}/rt_backend_d3d12.cpp" ${galaxy_rt_walk})
@@ -36,6 +37,7 @@ endif()
 if(TARGET galaxy_render_vk)
     target_sources(galaxy_render_vk PRIVATE ${galaxy_rt_common} "${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp" ${galaxy_rt_walk})
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_RT_HOST=1)
+    target_link_libraries(galaxy_render_vk PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
     if(GALAXY_RT_SHADER_DIR_SPIRV)
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
         target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_RT_SPIRV=1)

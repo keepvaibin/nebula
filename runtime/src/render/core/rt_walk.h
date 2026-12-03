@@ -1,27 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// RtWalk: ray tracing's part of a frame (spec 2.1), the host side of the passes the tracer's shaders make. One RtWalk is
-// made when ray tracing starts (RenderCore::rt_start, only after rt_start_allowed said yes) and let go when it stops, so
-// with the setting off, on a device that cannot trace, or on Direct3D 11 and Android nothing of it exists: no back end, no
-// pages, images or buffers, and the frame schedules no pass (spec row 14). Every entry below also asks rt_active() first.
+// RtWalk: ray tracing's part of a frame (spec 2.1), the host side of the passes the tracer's shaders make
+// (runtime/shaders/rt). One RtWalk is made when ray tracing starts (RenderCore::rt_start, only after rt_start_allowed said
+// yes) and let go when it stops, so with the setting off, on a device that cannot trace, or on Direct3D 11 and Android
+// nothing of it exists: no back end, no pages, images or buffers, and the frame schedules no pass (spec row 14). Every
+// entry below also asks rt_active() first.
 //
-// What a frame does, in order (kRtNodes below declares each pass with what it reads and writes):
-//   the structures' builds within a budget (rt::Geometry::frame), the frame's scene (rt::Scene: every instance the game
-//   drew, in the scene camera's eye space) and its top-level structure, then the passes:
-//     Surface            the G-buffer of what the depth and the visibility map name
-//     SharcClear         the radiance cache emptied (first frame, a camera cut, a stage change)
-//     SharcUpdate        sparse rays add radiance to the cache's cells          (u10, u11)
-//     SharcResolve       the cells' sums folded into averages                  (u10, u11)
-//     Sun, Lights, NearRays, Indirect, Reflect, Transmit, Volume, RrGuides: the signals; Indirect, Reflect and Transmit
-//     look the cache up at their hits                                                 (t30, t31)
-//   The cache's two buffers are the tracer's (Backend::make_buffer, kSharcHashBytes and kSharcDataBytes): written by the
-//   three SHaRC passes in write use, then put in read use (Backend::buffer_for) before the first pass that looks up, and
-//   back in write use at the next frame's start. No pass binds one buffer for both.
+// What a frame does, in order, all of it on the graphics card from what the frame already holds there:
+//   the structures' builds within a budget (rt::Geometry::frame);
+//   Instances    the scene's instances from the frame's rows (rt_instances.hlsl): the compose pass's rows are each draw
+//                matrix's eye from mesh, so the tracer's instances lie where the frame draws them and the CPU reads no
+//                pose; then the top-level structure over them (rt::Scene::build_placed);
+//   then kRtNodes in order:
+//     PrimaryVis   the visibility buffer: a camera ray a pixel, the item and triangle it meets where the frame's depth
+//                  has that surface (rt_primary_vis.hlsl), read at t6 by every later pass: no raster prepass
+//     Surface      the surfaces of what it names (rt_surface.hlsl): distance and object, normals, motion, material, colour
+//     Sun          the sun's visibility, one ray a pixel (rt_sun.hlsl), and its filter: the penumbra's tiles, the
+//                  average over time, two blurs as wide as the penumbra (rt_sun_tiles, rt_sun_time, rt_sun_blur)
+//     Apply        the factor the renderer multiplies the scene's colour by (rt_apply.hlsl; RenderCore::rt_scene_end)
+// The bindings of each node are the shaders' own registers, by position (rt_bindings.hlsli: t9 up read, u0 up written),
+// as the ray-tracing branch's walk bound the same shaders (51ccb7646 rt_walk.cpp rt_pass_surface, rt_pass_sun,
+// rt_sun_filter). The radiance cache's buffers (SHaRC, spec 2.2) are made at the start; its passes join the graph with
+// the indirect light that reads them.
 //
-// What a frame needs that today's game and renderer do not give is checked, not guessed: with no scene instance, no
-// visibility map (the renderer's prepass of the items) or no depth, the frame records no pass and says why once
-// (RtFrameReport::why). The registers each pass binds are kRtNodes' columns, in the order rt_bindings.hlsli numbers them.
+// What a frame needs that it was not given is checked, not guessed: with no instance with a structure, no depth, or no
+// rows, the frame records no pass and says why once (RtFrameReport::why).
 
 #include "galaxy/render/affine.h"
 #include "galaxy/render/rt/rt_active.h"
@@ -35,24 +39,20 @@
 #include <functional>
 #include <iterator>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace galaxy::render::core {
 
-// What a pass reads and writes. The first three are the renderer's own textures (PassBinds::textures t5 to t7); the rest
-// are images of the tracer's (Backend::make_image), made when the first frame that needs one runs.
+// The tracer's images (Backend::make_image), made when the first frame that needs them runs. A `Before` resource is the
+// same image pair as its name's, the frame before's of the two (history).
 enum class RtRes : std::uint8_t {
     None,
-    Depth, ItemMap, Motion,  // the renderer's: the scene's depth, the visibility map (item and triangle), the motion vectors
-    Guide, Normals, Material, Base, Lift,  // the surfaces (spec 2.1 pass 5)
-    SunRaw,
-    DiDiffuse, DiSpecular, DiReservoirs, DiReservoirsBefore, DiHitDistance,
-    NearRaw,
-    GiRaw, GiReservoirs, GiReservoirsBefore,
-    ReflectRaw, SpecularMotion,
-    TransmitRaw,
-    VolumeScatter,
-    RrDiffuse, RrSpecular, RrNormalRoughness,  // the denoiser's guides (spec 4.1 tags 5 to 7)
+    ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
+    Guide, GuideBefore, Normals, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
+    SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
+    BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
+    Factor,                                            // what the renderer multiplies the scene's colour by
     Count
 };
 inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count);
@@ -60,100 +60,116 @@ inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count
 // Which of the cache's resources a pass binds.
 enum class RtCache : std::uint8_t { None, Write, Read };
 
-// One pass of the frame graph.
+// How a pass's groups cover its picture: 8 x 8 pixels a group; the sun's penumbra tiles ((size + 15) / 16 groups a
+// side, rt_sun_tiles.hlsl); the noise image's 128 x 128 texels.
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise };
+
+// One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
+// the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
+// visibility buffer at t5 and t6.
 struct RtNode {
     RtShader shader;
     const char* name;
-    RtRes reads[rt::kPassReads];    // t9 up, in this order (an external resource goes to its texture slot instead)
-    RtRes writes[rt::kPassWrites];  // u0 up
+    RtRes reads[rt::kPassReads];
+    RtRes writes[rt::kPassWrites];
     RtCache cache;
-    std::uint8_t divisor;       // the pass's picture is the frame's size over this (1 full, 2 half, 4 quarter)
-    bool second_layer;          // runs over the second layer (the nearest blended surface) only
+    RtGrid grid;
+    std::uint8_t step;  // b1 g_pass.y: a filter's step
+    std::uint8_t last;  // b1 g_pass.z: 1 on a filter's last step
 };
 
-// The frame graph in its order, spec 2.1 passes 5 to 9. A resource read must be written by an earlier node or be external
-// (rt_walk_tests.cpp checks it for every node). A `Before` resource is the same image as its name's, of the frame before.
+// The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
+// (rt_walk_tests.cpp checks it for every node).
 inline constexpr RtNode kRtNodes[] = {
-    {RtShader::Surface, "surface", {RtRes::Depth, RtRes::ItemMap, RtRes::Motion}, {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::Lift}, RtCache::None, 1u, false},
-    {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, 1u, false},
-    {RtShader::SharcUpdate, "sharc-update", {RtRes::Guide, RtRes::Normals, RtRes::Material}, {}, RtCache::Write, 4u, false},
-    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, 1u, false},
-    {RtShader::Sun, "sun", {RtRes::Guide, RtRes::Normals, RtRes::Lift}, {RtRes::SunRaw}, RtCache::None, 1u, false},
-    {RtShader::Lights, "lights", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Motion, RtRes::DiReservoirsBefore},
-     {RtRes::DiDiffuse, RtRes::DiSpecular, RtRes::DiReservoirs, RtRes::DiHitDistance}, RtCache::None, 1u, false},
-    {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals}, {RtRes::NearRaw}, RtCache::None, 1u, false},
-    {RtShader::Indirect, "indirect", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Motion, RtRes::GiReservoirsBefore, RtRes::NearRaw},
-     {RtRes::GiRaw, RtRes::GiReservoirs}, RtCache::Read, 1u, false},
-    {RtShader::Reflect, "reflect", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Motion}, {RtRes::ReflectRaw, RtRes::SpecularMotion},
-     RtCache::Read, 1u, false},
-    {RtShader::Transmit, "transmit", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunRaw}, {RtRes::TransmitRaw}, RtCache::Read, 1u, true},
-    {RtShader::Volume, "volume", {RtRes::Depth, RtRes::SunRaw}, {RtRes::VolumeScatter}, RtCache::None, 4u, false},
-    {RtShader::RrGuides, "rr-guides", {RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::ReflectRaw, RtRes::GiRaw},
-     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness}, RtCache::None, 1u, false},
+    {RtShader::PrimaryVis, "primary-vis", {}, {RtRes::ItemMap}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::Surface, "surface", {}, {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Base}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::Sun, "sun", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::SunRaw}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::SunTiles, "sun-tiles", {RtRes::SunRaw, RtRes::None, RtRes::Guide}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
+    {RtShader::SunTime, "sun-time",
+     {RtRes::SunRaw, RtRes::SunAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SunTiles, RtRes::SunDistanceBefore},
+     {RtRes::SunAverage, RtRes::SunDistance}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::SunBlur, "sun-blur", {RtRes::SunAverage, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunBlur},
+     RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunOut},
+     RtCache::None, RtGrid::Pixels, 1u, 1u},
+    {RtShader::Apply, "apply", {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material}, {RtRes::Factor}, RtCache::None, RtGrid::Pixels, 0u, 0u},
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 
-// An image the graph makes: its format, size divisor, and the resource it is the frame before's image of (None: its own).
+// An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
+// frame's parity).
+enum class RtSize : std::uint8_t { Full, Tiles, Noise };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
-    std::uint8_t divisor;
-    bool history;  // two images, this frame's and the frame before's, by the frame's parity
+    RtSize size;
+    bool history;
 };
 [[nodiscard]] const RtResInfo& rt_res_info(RtRes res) noexcept;
-[[nodiscard]] constexpr bool rt_res_external(RtRes res) noexcept {
-    return res == RtRes::Depth || res == RtRes::ItemMap || res == RtRes::Motion;
+// The resource a `Before` is the frame before's image of; the resource itself otherwise.
+[[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
+    return res == RtRes::GuideBefore         ? RtRes::Guide
+           : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
+           : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
+                                             : res;
 }
+inline constexpr unsigned kRtBlueNoiseSize = 128u;
 
-// One instance of the frame's scene as the caller (RenderCore) knows it. `rows`: the mesh's space to the scene camera's
-// eye space. `key`: the mesh's key in the geometry (rt::Geometry::want). `item`: the words of the item table's entry
-// (t1, kItemWords of them), whatever the shaders read of the draw.
-inline constexpr std::size_t kRtItemWords = 24u;  // 96 bytes an item (spec 2.1 pass 2)
+// One instance of the frame's scene as the caller (RenderCore) knows it, all of it the frame's bookkeeping, none of it a
+// pose: `rows_at` its draw matrix's first byte in the frame's rows (RtFrameInput::mesh[8]), `key` the mesh's key in the
+// geometry (rt::Geometry::want), `id` its item (its row of the item table, below rt::kItemsMost).
 struct RtInstanceIn {
-    float rows[3][4];
+    std::uint32_t rows_at = 0u;
     std::uint64_t key = 0u;
-    std::uint32_t id = 0u;    // the frame's item (below rt::kItemsMost)
+    std::uint32_t id = 0u;
     std::uint32_t mask = 0u;  // rt::kMask*
     std::uint32_t kind = 0u;  // rt::kKind*
     rt::Faces faces = rt::Faces::Both;
-    std::array<std::uint32_t, kRtItemWords> item{};
 };
 
-// Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU, 256-byte aligned.
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 21 words an item.
+inline constexpr std::size_t kRtItemWords = 21u;
+
+// Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
     void* cpu = nullptr;
     gpu::Address gpu = 0u;
 };
 using RtAllocate = std::function<RtUpload(std::size_t bytes, std::size_t alignment)>;
 
-// b0: the frame's constants, one for every pass. The HLSL side mirrors it field for field (the shader lane's header).
+// b0: the frame's constants, one for every pass: rt_frame.hlsli FrameConstants, field for field.
 struct RtFrameConstants {
-    float ray[4];        // rt_eye_ray
-    float depth[4];      // rt_eye_z
-    float viewport[4];   // the scene's viewport in target pixels
-    std::uint32_t frame;      // the frame's number (the noise's turn; parity of the images' pairs)
-    std::uint32_t history;    // 1: the images of the frame before are this frame's history
-    std::uint32_t reset;      // 1: a cut (spec trap 10): nothing of the frame before is read, the cache was emptied
-    std::uint32_t item_count;
-    float sun[4];             // xyz: the direction to the one celestial sun in the eye's space; w: tangent of its half angle
-    float anchor[4];          // xyz: the cache's grid origin in the world, snapped to its cells; w: a cell's size (trap 2)
+    float ray[4], depth[4], viewport[4];
+    std::uint32_t at[4];    // items, sets, drops, tiles: each buffer's first byte in its view
+    std::uint32_t more[4];  // y the frame's number; z the flags (bit 0 the sun is traced, 12 under water); w the parts
+    std::uint32_t grid[4];
+    float sun[4];           // xyz the direction to the sun in the eye's space; w the tangent of its half angle
+    float stage[4], look[4];
+    std::uint32_t glow[4];
+    std::uint32_t mesh_at[12];  // each bound arena's first byte in its view; [8] the rows'
+    float sky[4], up[4], ray_before[4];
+    float before[3][4];
+    std::uint32_t kept[4];  // z 1: the frame before's images are this frame's history; w the histories' factor (float bits)
+    std::uint32_t clip[4];
+    float sun_light[4], sky_light[4], sky_faces[4];
     float world_from_eye[3][4];
-    float eye_from_before[3][4];  // the frame before's eye space from this frame's (reprojection)
-    std::uint32_t width, height, groups_x, groups_y;
-    float history_scale;      // clamp(frames a second / 60, 0.5, 4) (trap 7)
-    float jitter[2];
-    std::uint32_t flags;      // bit 0: the sun is traced; bit 1: the camera is under water
-    std::uint32_t buffer_at[4];  // where each of t1 to t4 starts within its view (Backend::view_of's offset): items, sets, lights, emitters
-    std::uint32_t reserved[4];
+    float sharc_anchor[4];
+    std::uint32_t sharc[4];
+    float water[4];
 };
-static_assert(sizeof(RtFrameConstants) == 256u);
+static_assert(sizeof(RtFrameConstants) == 30u * 16u);
 
-// b1: a pass's own: its layer, a filter's step, the last step, free; four floats each of three values.
+// b1: a pass's own (rt_frame.hlsli PassConstants).
 struct RtPassConstants {
     std::uint32_t pass[4];
     float value[3][4];
 };
 static_assert(sizeof(RtPassConstants) == 64u);
+
+// The flags of RtFrameConstants::more.z the walk sets.
+inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u;
+// Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high): all medium.
+inline constexpr std::uint32_t kRtPartsMedium = 0xAAAu;
 
 // Everything one frame hands the walk.
 struct RtFrameInput {
@@ -161,23 +177,28 @@ struct RtFrameInput {
     void* descriptors = nullptr;   // Direct3D 12: the renderer's DescriptorRing*
     unsigned frame_slot = 0u;
     std::uint64_t frame_index = 0u;
-    unsigned width = 0u, height = 0u;      // the scene's picture in pixels
-    rt::TextureView depth{}, item_map{}, motion{};  // the renderer's; a null texture: not there
-    rt::BufferView lights{}, emitters{};   // t3, t4: the world light and emitter tables (empty: none this frame)
-    std::uint32_t lights_at = 0u, emitters_at = 0u;  // where each starts within its view (Backend::view_of)
-    rt::BufferView mesh[rt::kPassMeshBuffers]{};     // t21 up: the mesh arenas, then the frame's rows (renderer's registries)
-    bool second_layer = false;             // the prepass drew a second layer (the nearest blended surface a pixel)
+    unsigned width = 0u, height = 0u;  // the scene's picture in pixels
+    rt::TextureView depth{};           // the renderer's scene depth (t5)
+    // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
+    // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
+    rt::BufferView mesh[rt::kPassMeshBuffers]{};
+    std::uint32_t mesh_at[rt::kPassMeshBuffers]{};
+    std::span<const std::uint32_t> items;  // kRtItemWords an item, by the instances' ids
+    std::span<const float> sets;           // t2: four floats a light set (its lamp's place and radius); may be empty
+    std::span<const RtInstanceIn> instances;
     RtAllocate allocate;
     float ray[4]{}, depth_terms[4]{}, viewport[4]{};
-    float sun[4]{};                        // xyz 0: no sun
+    float ray_before[4]{};
+    float sun[4]{};                        // xyz 0: no sun traced
+    float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
+    float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     float history_scale = 1.0f;
-    float jitter[2]{};
-    bool cut = false;                      // the camera cut or the stage changed: no history, the cache emptied
-    bool still = false;                    // the frame shown is the same picture again (pause, a closed wipe: trap 8)
+    float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
+    std::uint32_t parts = kRtPartsMedium;
+    bool cut = false;                      // the camera cut or the stage changed: no history
     bool under_water = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
-    std::span<const RtInstanceIn> instances;
 };
 
 // What a frame did.
@@ -185,7 +206,10 @@ struct RtFrameReport {
     std::uint32_t recorded = 0u;     // passes recorded
     std::uint32_t refused = 0u;      // passes the back end did not record (no shader in this build, or the driver)
     std::uint32_t instances = 0u;    // in the scene
+    std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     bool scene = false;              // the top-level structure was built
+    bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
+    void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
@@ -212,55 +236,63 @@ public:
     void forget(std::uint64_t key);
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
-    // is false.
+    // is false. The back end's commands are ended when it returns.
     RtFrameReport frame(const RtFrameInput& in);
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
     [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
+    [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
     // The image `res` is made as, in this frame's parity (kNoImage: not made).
     [[nodiscard]] std::uint32_t image(RtRes res) const noexcept;
 
-    // The scene camera's world-to-eye matrix of the frame before (the caller keeps it here; reprojection's eye_from_before).
+    // The scene camera's world-to-eye matrix and eye-ray terms of the frame before (the caller keeps them here).
     Affine34 view_before{};
+    float ray_before[4]{};
     bool view_before_known = false;
+    // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
+    std::vector<std::uint32_t> frame_items;
+    std::vector<RtInstanceIn> frame_instances;
+    std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
+    std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
+    const char* sun_told = nullptr;                // the sun's source last logged
+    std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
     static constexpr std::uint32_t kGiveUpAfter = 30u;
-    // The cache's passes' groups: one thread a cell (8 x 8 threads a group), the update one thread a 4 x 4 block of pixels.
-    static constexpr std::uint32_t kSharcGroupsX = 128u, kSharcGroupsY = 128u;
-    static_assert(std::uint64_t{kSharcGroupsX} * kSharcGroupsY * 64u == rt::kSharcCells);
 
 private:
-    bool ensure_images(unsigned width, unsigned height, bool layer2);
+    bool ensure_images(unsigned width, unsigned height);
+    bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     void free_images(std::uint64_t frame_index) noexcept;
     void release_retired(std::uint64_t frame_index) noexcept;
-    bool bind_node(const RtNode& node, const RtFrameInput& in, rt::PassBinds& binds, unsigned width, unsigned height) const;
+    bool bind_node(const RtNode& node, rt::PassBinds& binds) const;
+    bool fill_noise(const RtFrameInput& in, const rt::PassBinds& common);
 
     rt::Backend backend_;
     rt::Geometry geometry_{backend_};
     rt::Scene scene_{backend_};
     std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
-    bool sharc_empty_ = true;  // never written since the start: the first frame empties it
+    std::uint32_t instance_buffer_ = rt::kNoBuffer;
+    std::uint32_t instance_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
-    bool images_layer2_ = false;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
+    bool noise_filled_ = false;
     std::uint64_t last_frame_ = 0u;
     std::uint32_t image_failures_ = 0u;
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;  // frame, image
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_;          // frame, image
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_buffers_;  // frame, buffer
     const char* told_ = nullptr;  // the last `why` logged
 };
 
 // The passes of a frame in the order they run, or none: false rt_active(), or a frame with nothing to trace. Pure, so a
-// test plans without a GPU. `layer2`: the frame has a second layer (blended surfaces).
+// test plans without a GPU.
 struct RtPlanInput {
     bool scene = false;
-    bool item_map = false;
     bool depth = false;
-    bool layer2 = false;
-    bool cache_reset = false;
+    bool rows = false;
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order

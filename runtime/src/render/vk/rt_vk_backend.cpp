@@ -185,13 +185,15 @@ constexpr VkFormat format_of(ImageFormat format) noexcept {
     case ImageFormat::Rgb10a2: return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     case ImageFormat::Rgba32ui: return VK_FORMAT_R32G32B32A32_UINT;
     case ImageFormat::Rgba32f: return VK_FORMAT_R32G32B32A32_SFLOAT;
+    case ImageFormat::Rg32ui: return VK_FORMAT_R32G32_UINT;
     }
     return VK_FORMAT_UNDEFINED;
 }
 
 constexpr ImageFormat kImageFormats[] = {ImageFormat::Rgba8, ImageFormat::Rgba16f, ImageFormat::Rg16f,   ImageFormat::R16f,
-                                         ImageFormat::R8,    ImageFormat::Rgb10a2, ImageFormat::Rgba32f, ImageFormat::Rgba32ui};
-static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::Rgba32ui) + 1u, "every ImageFormat once");
+                                         ImageFormat::R8,    ImageFormat::Rgb10a2, ImageFormat::Rgba32f, ImageFormat::Rgba32ui,
+                                         ImageFormat::Rg32ui};
+static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::Rg32ui) + 1u, "every ImageFormat once");
 
 constexpr std::uint8_t kWritten = 1u, kRead = 2u, kCopied = 4u;
 
@@ -1085,6 +1087,13 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return &texture;
 }
 
+// A renderer's texture slot takes a view and the layout it is in (dispatch's set 0 image views).
+TextureView Backend::image_to_read(std::uint32_t image) {
+    auto* const texture = static_cast<vk::Texture*>(image_to_sample(image));
+    return texture != nullptr ? TextureView{texture->view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)}
+                              : TextureView{};
+}
+
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
@@ -1438,6 +1447,14 @@ void Backend::build_micromap(const MicromapInput& input, const Structure& to, co
 }
 
 // What the passes wrote before a build reads it, and a build's reads before the passes write again.
+// The aligned start a pass binds the buffer from (make_buffer), which is where its first byte is.
+gpu::Address Backend::buffer_address(std::uint32_t buffer) const noexcept {
+    if (state_ == nullptr || buffer >= state_->buffers.size() || state_->buffers[buffer].buffer == VK_NULL_HANDLE) {
+        return 0u;
+    }
+    return state_->buffers[buffer].address;
+}
+
 void Backend::buffer_for(std::uint32_t buffer, bool builds) {
     if (buffer >= state_->buffers.size() || state_->buffers[buffer].buffer == VK_NULL_HANDLE || state_->buffers[buffer].for_builds == builds) {
         return;

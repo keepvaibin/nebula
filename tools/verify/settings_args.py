@@ -31,6 +31,7 @@ RENDER = [
     ("GALAXY_TEXTURE_PACK_BUDGET_MB", "texture_pack_budget_mb"), ("GALAXY_WINDOW_WIDTH", "window_width"),
     ("GALAXY_WINDOW_HEIGHT", "window_height"), ("GALAXY_DISPLAY_MODE", "display_mode"),
     ("GALAXY_MONITOR", "monitor"), ("GALAXY_GPU", "gpu"), ("GALAXY_ASPECT", "aspect"),
+    ("GALAXY_RAY_TRACING", "ray_tracing_enabled"),
 ]
 RUNTIME = [
     ("GALAXY_INPUT_MODE", "input_mode"), ("GALAXY_AUDIO_MASTER_GAIN", "audio_master_gain"),

@@ -172,6 +172,7 @@ MTLPixelFormat format_of(ImageFormat format) {
     case ImageFormat::Rgb10a2: return MTLPixelFormatRGB10A2Unorm;
     case ImageFormat::Rgba32f: return MTLPixelFormatRGBA32Float;
     case ImageFormat::Rgba32ui: return MTLPixelFormatRGBA32Uint;
+    case ImageFormat::Rg32ui: return MTLPixelFormatRG32Uint;
     }
     return MTLPixelFormatInvalid;
 }
@@ -802,6 +803,8 @@ void Backend::free_buffer(std::uint32_t buffer) noexcept {
 
 // Metal orders encoders over tracked resources: a buffer a pass wrote is whole for the next build encoder.
 void Backend::buffer_for(std::uint32_t, bool) {}
+// Metal builds its scene from the CPU's copy of the instances (build_scene): none a pass writes.
+gpu::Address Backend::buffer_address(std::uint32_t) const noexcept { return 0u; }
 
 Backend::Live Backend::live() const noexcept { return state_ != nullptr ? state_->live_now : Live{}; }
 
@@ -1017,6 +1020,15 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return state_->images[image].get();
 }
 
+// Metal binds a renderer's slot by its MTLTexture (dispatch: binds.textures).
+TextureView Backend::image_to_read(std::uint32_t image) {
+    if (state_ == nullptr || image >= state_->images.size() || state_->images[image] == nullptr) {
+        return {};
+    }
+    state_->close();
+    return {state_->images[image]->texture, 0u};
+}
+
 // The counters lie in shared memory a frame slot (frame() keeps the slot's last frame's values and zeroes them).
 void Backend::end_counters() {}
 
@@ -1074,6 +1086,7 @@ void Backend::compact(const Structure&, const Structure&) {}
 std::uint32_t Backend::make_buffer(std::uint64_t, const char*) { return kNoBuffer; }
 void Backend::free_buffer(std::uint32_t) noexcept {}
 void Backend::buffer_for(std::uint32_t, bool) {}
+gpu::Address Backend::buffer_address(std::uint32_t) const noexcept { return 0u; }
 Backend::Live Backend::live() const noexcept { return {}; }
 std::uint64_t Backend::memory_budget() const noexcept { return 0u; }
 std::uint32_t Backend::make_image(ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) { return kNoImage; }
@@ -1085,6 +1098,7 @@ BufferView Backend::view_of(gpu::Address, std::uint64_t, std::uint32_t& offset) 
 }
 void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 void* Backend::image_to_sample(std::uint32_t) { return nullptr; }
+TextureView Backend::image_to_read(std::uint32_t) { return {}; }
 void Backend::end_counters() {}
 void Backend::read_counters(unsigned, std::uint32_t out[kCounters]) const {
     for (unsigned i = 0; i < kCounters; ++i) {

@@ -56,6 +56,7 @@ namespace galaxy::render {
 
 namespace core {
 class RtWalk;
+struct RtFrameInput;
 }
 
 // Replacement LOD adjustments are floating-point mip levels. `arbitrary`: a replacement whose levels pair with the game's
@@ -240,6 +241,9 @@ private:
     void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
+    std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
+                core::RtFrameInput& in);
 #else
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}

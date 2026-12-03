@@ -2,7 +2,10 @@
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"
 
+#include "render/rt/rt_blue_noise.inc"
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,43 +16,36 @@ namespace {
 
 using rt::ImageFormat;
 
-// By RtRes. A `Before` resource is made with its name's (history), so it has no image of its own.
+// By RtRes. A `Before` resource is its name's pair, so it has no image of its own.
 constexpr RtResInfo kInfo[kRtResCount] = {
-    {"none", ImageFormat::Rgba8, 1u, false},
-    {"depth", ImageFormat::R16f, 1u, false},
-    {"item-map", ImageFormat::R16f, 1u, false},
-    {"motion", ImageFormat::Rg16f, 1u, false},
-    {"guide", ImageFormat::Rgba16f, 1u, false},
-    {"normals", ImageFormat::Rgba16f, 1u, false},
-    {"material", ImageFormat::Rgba8, 1u, false},
-    {"base", ImageFormat::Rgba8, 1u, false},
-    {"lift", ImageFormat::R16f, 1u, false},
-    {"sun-raw", ImageFormat::Rgba16f, 1u, false},
-    {"di-diffuse", ImageFormat::Rgba16f, 1u, false},
-    {"di-specular", ImageFormat::Rgba16f, 1u, false},
-    {"di-reservoirs", ImageFormat::Rgba16f, 1u, true},
-    {"di-reservoirs-before", ImageFormat::Rgba16f, 1u, false},
-    {"di-hit-distance", ImageFormat::R16f, 1u, false},
-    {"near-raw", ImageFormat::R16f, 1u, false},
-    {"gi-raw", ImageFormat::Rgba16f, 1u, false},
-    {"gi-reservoirs", ImageFormat::Rgba32ui, 1u, true},
-    {"gi-reservoirs-before", ImageFormat::Rgba32ui, 1u, false},
-    {"reflect-raw", ImageFormat::Rgba16f, 1u, false},
-    {"specular-motion", ImageFormat::Rg16f, 1u, false},
-    {"transmit-raw", ImageFormat::Rgba16f, 1u, false},
-    {"volume-scatter", ImageFormat::Rgba16f, 4u, false},
-    {"rr-diffuse", ImageFormat::Rgba8, 1u, false},
-    {"rr-specular", ImageFormat::Rgba8, 1u, false},
-    {"rr-normal-roughness", ImageFormat::Rgba16f, 1u, false},
+    {"none", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Guide", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Normal", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Motion", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Material", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Base", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Sun Tiles", ImageFormat::R8, RtSize::Tiles, false},
+    {"Nebula RT Sun Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"sun-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Sun Distance", ImageFormat::R16f, RtSize::Full, true},
+    {"sun-distance-before", ImageFormat::R16f, RtSize::Full, false},
+    {"Nebula RT Sun Blur", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Sun", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Blue Noise", ImageFormat::Rgba8, RtSize::Noise, false},
+    {"Nebula RT Factor", ImageFormat::Rgba16f, RtSize::Full, false},
 };
 
-// The resource a `Before` is the frame before's image of; the resource itself otherwise.
-constexpr RtRes base_of(RtRes res) noexcept {
-    return res == RtRes::DiReservoirsBefore ? RtRes::DiReservoirs : res == RtRes::GiReservoirsBefore ? RtRes::GiReservoirs : res;
-}
-constexpr bool is_before(RtRes res) noexcept { return base_of(res) != res; }
+constexpr bool is_before(RtRes res) noexcept { return rt_res_base(res) != res; }
 
 unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
+
+// The instance pass's own constants (rt_instances.hlsl InstanceConstants).
+struct InstanceConstants {
+    std::uint32_t count[4];
+};
 
 }  // namespace
 
@@ -63,8 +59,8 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     }
     if (!in.depth) {
         plan.why = "the renderer gives no scene depth";
-    } else if (!in.item_map) {
-        plan.why = "the renderer has no visibility map of the scene's items (the tracer's prepass is not there)";
+    } else if (!in.rows) {
+        plan.why = "the frame has no rows on the graphics card (the compose pass did not run)";
     } else if (!in.scene) {
         plan.why = "the scene has no instance with a structure (nothing drawn, or its meshes wait for their builds)";
     }
@@ -72,10 +68,6 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         return plan;
     }
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-        const RtNode& node = kRtNodes[i];
-        if ((node.second_layer && !in.layer2) || (node.shader == RtShader::SharcClear && !in.cache_reset)) {
-            continue;
-        }
         plan.nodes[plan.count++] = static_cast<std::uint8_t>(i);
     }
     return plan;
@@ -105,8 +97,8 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
         stop();
         return false;
     }
-    sharc_empty_ = true;
     history_ = false;
+    noise_filled_ = false;
     last_frame_ = 0u;
     image_failures_ = 0u;
     return true;
@@ -119,12 +111,17 @@ void RtWalk::stop() noexcept {
     scene_.clear();
     geometry_.clear();
     retired_.clear();
+    retired_buffers_.clear();
     for (auto& set : images_) {
         set.fill(rt::kNoImage);  // the back end's stop frees its images and buffers
     }
     images_width_ = images_height_ = 0u;
     sharc_hash_ = sharc_data_ = rt::kNoBuffer;
+    instance_buffer_ = rt::kNoBuffer;
+    instance_capacity_ = 0u;
     history_ = false;
+    noise_filled_ = false;
+    view_before_known = false;
     backend_.stop();
 }
 
@@ -141,7 +138,7 @@ void RtWalk::forget(std::uint64_t key) {
 }
 
 std::uint32_t RtWalk::image(RtRes res) const noexcept {
-    const RtRes base = base_of(res);
+    const RtRes base = rt_res_base(res);
     const std::uint32_t slot = kInfo[static_cast<std::size_t>(base)].history ? (parity_ ^ (is_before(res) ? 1u : 0u)) : 0u;
     return images_[slot][static_cast<std::size_t>(base)];
 }
@@ -152,6 +149,13 @@ void RtWalk::release_retired(std::uint64_t frame_index) noexcept {
             return false;
         }
         backend_.free_image(entry.second);
+        return true;
+    });
+    std::erase_if(retired_buffers_, [&](const std::pair<std::uint64_t, std::uint32_t>& entry) {
+        if (frame_index <= entry.first + rt::kFramesToRelease) {
+            return false;
+        }
+        backend_.free_buffer(entry.second);
         return true;
     });
 }
@@ -166,35 +170,28 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
         }
     }
     images_width_ = images_height_ = 0u;
-    images_layer2_ = false;
     history_ = false;
+    noise_filled_ = false;
 }
 
-// The images every pass of the graph writes, at this size (all of them or none).
-bool RtWalk::ensure_images(unsigned width, unsigned height, bool layer2) {
-    if (width == images_width_ && height == images_height_ && (images_layer2_ || !layer2)) {
+// Every image the graph names, at this size (all of them or none). The noise is made with the rest and filled once.
+bool RtWalk::ensure_images(unsigned width, unsigned height) {
+    if (width == images_width_ && height == images_height_) {
         return true;
     }
     free_images(last_frame_);
     bool all = true;
-    for (std::size_t i = 0; i < kRtNodeCount && all; ++i) {
-        if (kRtNodes[i].second_layer && !layer2) {
+    for (std::size_t r = 1; r < kRtResCount && all; ++r) {
+        const RtResInfo& info = kInfo[r];
+        if (is_before(static_cast<RtRes>(r))) {
             continue;
         }
-        for (const RtRes res : kRtNodes[i].writes) {
-            if (res == RtRes::None) {
-                break;
-            }
-            const RtResInfo& info = kInfo[static_cast<std::size_t>(res)];
-            for (unsigned set = 0; set < (info.history ? 2u : 1u) && all; ++set) {
-                std::uint32_t& image = images_[set][static_cast<std::size_t>(res)];
-                if (image != rt::kNoImage) {
-                    continue;
-                }
-                image = backend_.make_image(info.format, std::max(width / info.divisor, 1u), std::max(height / info.divisor, 1u),
-                                            info.name);
-                all = image != rt::kNoImage;
-            }
+        const unsigned w = info.size == RtSize::Noise ? kRtBlueNoiseSize : info.size == RtSize::Tiles ? ceil_div(width, 16u) : width;
+        const unsigned h = info.size == RtSize::Noise ? kRtBlueNoiseSize : info.size == RtSize::Tiles ? ceil_div(height, 16u) : height;
+        for (unsigned set = 0; set < (info.history ? 2u : 1u) && all; ++set) {
+            std::uint32_t& image = images_[set][r];
+            image = backend_.make_image(info.format, std::max(w, 1u), std::max(h, 1u), info.name);
+            all = image != rt::kNoImage;
         }
     }
     if (!all) {
@@ -211,38 +208,49 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, bool layer2) {
     }
     images_width_ = width;
     images_height_ = height;
-    images_layer2_ = layer2;
     return true;
 }
 
-bool RtWalk::bind_node(const RtNode& node, const RtFrameInput& in, rt::PassBinds& binds, unsigned, unsigned) const {
-    unsigned read = 0u;
-    for (const RtRes res : node.reads) {
-        if (res == RtRes::None) {
-            break;
-        }
-        switch (res) {
-        case RtRes::Depth: binds.textures[0] = in.depth; continue;
-        case RtRes::ItemMap: binds.textures[1] = in.item_map; continue;
-        case RtRes::Motion: binds.textures[2] = in.motion; continue;
-        default: break;
-        }
-        const std::uint32_t image_name = image(res);
-        if (image_name == rt::kNoImage || read >= rt::kPassReads) {
-            return false;
-        }
-        binds.reads[read++] = image_name;
+// The buffer the instance pass writes and the scene's build reads: room for `count` instances, grown to the next power
+// of two; the one before goes when nothing recorded can still read it.
+bool RtWalk::ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index) {
+    if (instance_buffer_ != rt::kNoBuffer && count <= instance_capacity_) {
+        return true;
     }
-    unsigned written = 0u;
-    for (const RtRes res : node.writes) {
-        if (res == RtRes::None) {
-            break;
+    if (instance_buffer_ != rt::kNoBuffer) {
+        retired_buffers_.emplace_back(frame_index, instance_buffer_);
+        instance_buffer_ = rt::kNoBuffer;
+        instance_capacity_ = 0u;
+    }
+    const std::uint32_t capacity = std::max(rt::Scene::kLeastCapacity, std::bit_ceil(count));
+    instance_buffer_ = backend_.make_buffer(std::uint64_t{capacity} * sizeof(rt::Instance), "Nebula RT Instances");
+    if (instance_buffer_ == rt::kNoBuffer) {
+        return false;
+    }
+    instance_capacity_ = capacity;
+    return true;
+}
+
+bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
+    for (unsigned i = 0; i < rt::kPassReads; ++i) {
+        if (node.reads[i] == RtRes::None) {
+            continue;
         }
-        const std::uint32_t image_name = image(res);
-        if (image_name == rt::kNoImage || written >= rt::kPassWrites) {
+        const std::uint32_t image_name = image(node.reads[i]);
+        if (image_name == rt::kNoImage) {
             return false;
         }
-        binds.writes[written++] = image_name;
+        binds.reads[i] = image_name;
+    }
+    for (unsigned i = 0; i < rt::kPassWrites; ++i) {
+        if (node.writes[i] == RtRes::None) {
+            continue;
+        }
+        const std::uint32_t image_name = image(node.writes[i]);
+        if (image_name == rt::kNoImage) {
+            return false;
+        }
+        binds.writes[i] = image_name;
     }
     if (node.cache == RtCache::Write) {
         binds.sharc_hash_write = sharc_hash_;
@@ -252,6 +260,29 @@ bool RtWalk::bind_node(const RtNode& node, const RtFrameInput& in, rt::PassBinds
         binds.sharc_data_read = sharc_data_;
     }
     return true;
+}
+
+// The blue noise into its image, once each time the image is made: rt_blue_noise.inc's bytes through the upload memory
+// (t1, at byte g_pass.w) into the Rgba8 image (rt_noise_fill.hlsl). False when it could not be recorded this frame (the
+// next tries again; the passes read the image as it is meanwhile).
+bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
+    static_assert(sizeof(kRtBlueNoise) == std::size_t{kRtBlueNoiseSize} * kRtBlueNoiseSize * 4u);
+    const RtUpload bytes = in.allocate(sizeof(kRtBlueNoise), 256u);
+    const RtUpload pass = in.allocate(256u, 256u);
+    if (bytes.cpu == nullptr || pass.cpu == nullptr) {
+        return false;
+    }
+    std::memcpy(bytes.cpu, kRtBlueNoise, sizeof(kRtBlueNoise));
+    rt::PassBinds binds;
+    std::uint32_t offset = 0u;
+    binds.buffers[0] = backend_.view_of(bytes.gpu, sizeof(kRtBlueNoise), offset);
+    binds.constants = common.constants;
+    RtPassConstants pc{};
+    pc.pass[3] = offset;
+    std::memcpy(pass.cpu, &pc, sizeof(pc));
+    binds.pass_constants = {pass.gpu, 256u};
+    binds.writes[0] = image(RtRes::BlueNoise);
+    return backend_.dispatch(RtShader::NoiseFill, binds, kRtBlueNoiseSize / 8u, kRtBlueNoiseSize / 8u);
 }
 
 RtFrameReport RtWalk::frame(const RtFrameInput& in) {
@@ -274,110 +305,148 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     const unsigned slot = in.frame_slot;
     backend_.frame(slot);
-    backend_.begin(in.commands, slot, in.descriptors);
-    // The structures first: the builds the frame can afford, so a mesh built here can be named below.
+    // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
+    // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    backend_.begin(in.commands, slot, in.descriptors);
+    const auto finish = [&]() { backend_.end(); };
 
-    // The scene, in the order the caller gave: an instance whose mesh has no structure yet waits (and is asked for first
-    // next frame, the nearest first).
+    // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
+    // waits is asked for (the geometry builds what was drawn first).
     scene_.begin();
-    std::vector<const RtInstanceIn*> placed;
-    placed.reserve(in.instances.size());
     for (const RtInstanceIn& instance : in.instances) {
         const std::uint64_t name = geometry_.name(instance.key);
         if (name == 0u) {
-            const float distance_sq = instance.rows[0][3] * instance.rows[0][3] + instance.rows[1][3] * instance.rows[1][3] +
-                                      instance.rows[2][3] * instance.rows[2][3];
-            geometry_.drawn_at(instance.key, distance_sq);
+            geometry_.drawn_at(instance.key, 0.0f);
+            ++report.waiting;
             continue;
         }
-        scene_.add(instance.rows, instance.id, instance.mask, name, instance.faces, instance.kind);
-        placed.push_back(&instance);
+        scene_.place(instance.rows_at, instance.id, instance.mask, name, instance.faces, instance.kind);
     }
-    report.instances = static_cast<std::uint32_t>(scene_.instances().size());
-    if (!scene_.instances().empty()) {
-        const std::span<const rt::Instance> instances = scene_.instances();
-        const RtUpload at = in.allocate(instances.size_bytes(), 16u);
-        if (at.cpu != nullptr) {
-            std::memcpy(at.cpu, instances.data(), instances.size_bytes());
-            report.scene = scene_.build(at.gpu, in.frame_index);
+    const std::span<const rt::PlacedInstance> placed = scene_.placed();
+    report.instances = static_cast<std::uint32_t>(placed.size());
+    const bool rows = in.mesh[rt::kPassMeshArenas].at != 0u && in.mesh[rt::kPassMeshArenas].bytes != 0u;
+    const RtUpload frame_constants = in.allocate(512u, 256u);
+    if (frame_constants.cpu == nullptr) {
+        tell("the frame's upload memory is full");
+        finish();
+        return report;
+    }
+    const char* scene_why = nullptr;  // why the instances gave no scene, when they did not
+    if (placed.empty() || !rows) {
+        scene_why = nullptr;  // rt_plan names it
+    } else if (!ensure_instance_buffer(static_cast<std::uint32_t>(placed.size()), in.frame_index)) {
+        scene_why = "the device has no memory for the instances' buffer";
+    } else {
+        const RtUpload records = in.allocate(placed.size_bytes(), 256u);
+        const RtUpload constants = in.allocate(256u, 256u);
+        scene_why = "the frame's upload memory is full";
+        if (records.cpu != nullptr && constants.cpu != nullptr) {
+            std::memcpy(records.cpu, placed.data(), placed.size_bytes());
+            rt::PassBinds binds;
+            std::uint32_t records_at = 0u;
+            binds.buffers[0] = backend_.view_of(records.gpu, placed.size_bytes(), records_at);
+            binds.mesh[rt::kPassMeshArenas] = in.mesh[rt::kPassMeshArenas];
+            binds.write_buffer = instance_buffer_;
+            InstanceConstants ic{};
+            ic.count[0] = static_cast<std::uint32_t>(placed.size());
+            ic.count[1] = records_at;
+            ic.count[2] = in.mesh_at[rt::kPassMeshArenas];
+            ic.count[3] = 0u;
+            std::memcpy(constants.cpu, &ic, sizeof(ic));
+            binds.constants = {constants.gpu, 256u};
+            backend_.buffer_for(instance_buffer_, false);
+            scene_why = "the instances' pass was not recorded (no shader, or the driver refused it)";
+            if (backend_.dispatch(RtShader::Instances, binds, ceil_div(static_cast<unsigned>(placed.size()), 64u), 1u)) {
+                backend_.buffer_for(instance_buffer_, true);
+                const gpu::Address address = backend_.buffer_address(instance_buffer_);
+                report.scene = address != 0u && scene_.build_placed(address, in.frame_index);
+                scene_why = report.scene ? nullptr : "the top-level structure was not built (no memory, or an id past the table)";
+            }
         }
     }
 
-    const bool cache_reset = in.cut || sharc_empty_;
     RtPlanInput plan_in;
     plan_in.scene = report.scene;
-    plan_in.item_map = in.item_map.texture != nullptr;
     plan_in.depth = in.depth.texture != nullptr;
-    plan_in.layer2 = in.second_layer;
-    plan_in.cache_reset = cache_reset;
+    plan_in.rows = rows;
     const RtPlan plan = rt_plan(plan_in);
     if (plan.count == 0u) {
-        tell(plan.why != nullptr ? plan.why : "nothing to trace");
-        backend_.end();
+        tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
+        finish();
         return report;
     }
-    if (!ensure_images(in.width, in.height, in.second_layer)) {
+    if (!ensure_images(in.width, in.height)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
-        backend_.end();
+        finish();
         return report;
     }
     image_failures_ = 0u;
-    told_ = nullptr;
     parity_ = static_cast<std::uint32_t>(in.frame_index & 1u);
     const bool history = history_ && !in.cut && last_frame_ + 1u == in.frame_index;
 
-    // The item table (t1): 96 bytes an item, at the item's number; zero where no instance has it.
-    std::uint32_t most_item = 0u;
-    for (const RtInstanceIn* instance : placed) {
-        most_item = std::max(most_item, instance->id);
-    }
-    const std::size_t item_bytes = (std::size_t{most_item} + 1u) * kRtItemWords * 4u;
+    // The item table (t1) and the light sets (t2).
+    const std::size_t item_bytes = std::max<std::size_t>(in.items.size_bytes(), 256u);
+    const std::size_t set_bytes = std::max<std::size_t>(in.sets.size_bytes(), 16u);
     const RtUpload items = in.allocate(item_bytes, 256u);
-    const RtUpload frame_constants = in.allocate(sizeof(RtFrameConstants), 256u);
-    if (items.cpu == nullptr || frame_constants.cpu == nullptr) {
+    const RtUpload sets = in.allocate(set_bytes, 256u);
+    if (items.cpu == nullptr || sets.cpu == nullptr) {
         tell("the frame's upload memory is full");
-        backend_.end();
+        finish();
         return report;
     }
     std::memset(items.cpu, 0, item_bytes);
-    for (const RtInstanceIn* instance : placed) {
-        std::memcpy(static_cast<std::uint32_t*>(items.cpu) + std::size_t{instance->id} * kRtItemWords, instance->item.data(),
-                    kRtItemWords * 4u);
+    if (!in.items.empty()) {
+        std::memcpy(items.cpu, in.items.data(), in.items.size_bytes());
     }
-    std::uint32_t items_at = 0u;
+    std::memset(sets.cpu, 0, set_bytes);
+    if (!in.sets.empty()) {
+        std::memcpy(sets.cpu, in.sets.data(), in.sets.size_bytes());
+    }
     rt::PassBinds common;
     common.scene = scene_.structure();
+    std::uint32_t items_at = 0u, sets_at = 0u;
     common.buffers[0] = backend_.view_of(items.gpu, item_bytes, items_at);
-    std::uint32_t buffer_at[4] = {items_at, 0u, in.lights_at, in.emitters_at};
-    common.buffers[2] = in.lights;
-    common.buffers[3] = in.emitters;
+    common.buffers[1] = backend_.view_of(sets.gpu, set_bytes, sets_at);
+    common.textures[0] = in.depth;
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
         common.mesh[i] = in.mesh[i];
     }
+    common.counters = true;
+
     RtFrameConstants fc{};
     std::memcpy(fc.ray, in.ray, sizeof(fc.ray));
     std::memcpy(fc.depth, in.depth_terms, sizeof(fc.depth));
     std::memcpy(fc.viewport, in.viewport, sizeof(fc.viewport));
-    fc.frame = static_cast<std::uint32_t>(in.frame_index);
-    fc.history = history ? 1u : 0u;
-    fc.reset = cache_reset ? 1u : 0u;
-    fc.item_count = most_item + 1u;
+    fc.at[0] = items_at;
+    fc.at[1] = sets_at;
+    fc.more[1] = static_cast<std::uint32_t>(in.frame_index);
+    const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
+    fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u);
+    fc.more[3] = in.parts;
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
+    fc.stage[2] = in.stage_seconds;
+    fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
+    fc.look[3] = 1770.0f;  // the water's clear, the default of rt_stages.tsv
+    std::memcpy(fc.mesh_at, in.mesh_at, sizeof(in.mesh_at));
+    std::memcpy(fc.up, in.up, sizeof(fc.up));
+    std::memcpy(fc.ray_before, in.ray_before, sizeof(fc.ray_before));
+    std::memcpy(fc.before, in.eye_from_before, sizeof(fc.before));
+    fc.kept[2] = history ? 1u : 0u;
+    const float history_scale = std::clamp(in.history_scale, 0.5f, 4.0f);
+    std::memcpy(&fc.kept[3], &history_scale, sizeof(float));
+    std::memcpy(fc.sun_light, in.sun_light, sizeof(fc.sun_light));
+    std::memcpy(fc.sky_light, in.sky_light, sizeof(fc.sky_light));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
-    std::memcpy(fc.eye_from_before, in.eye_from_before, sizeof(fc.eye_from_before));
-    fc.width = in.width;
-    fc.height = in.height;
-    fc.groups_x = ceil_div(in.width, 8u);
-    fc.groups_y = ceil_div(in.height, 8u);
-    fc.history_scale = std::clamp(in.history_scale, 0.5f, 4.0f);
-    fc.jitter[0] = in.jitter[0];
-    fc.jitter[1] = in.jitter[1];
-    fc.flags = (in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f ? 1u : 0u) | (in.under_water ? 2u : 0u);
-    std::memcpy(fc.buffer_at, buffer_at, sizeof(buffer_at));
+    fc.water[0] = 1.0f;
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
-    common.constants = {frame_constants.gpu, sizeof(RtFrameConstants)};
+    common.constants = {frame_constants.gpu, 512u};
+    common.reads[rt::kPassReads - 1u] = image(RtRes::BlueNoise);  // t20, every pass that samples
+
+    if (!noise_filled_) {
+        noise_filled_ = fill_noise(in, common);
+    }
 
     // Every pass in its order. A pass whose inputs an earlier pass of this frame did not write (no shader in this build,
     // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them.
@@ -388,19 +457,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const RtNode& node = kRtNodes[node_index];
         bool ready = true;
         for (const RtRes res : node.reads) {
-            if (res == RtRes::None) {
-                break;
-            }
-            if (rt_res_external(res) || (is_before(res) && history)) {
-                continue;
-            }
-            if (is_before(res)) {
-                continue;  // no history this frame: bound (the shader reads none: constants.history is 0)
+            if (res == RtRes::None || is_before(res)) {
+                continue;  // a frame with no history binds the pair's other image; the shader reads none (g_kept.z 0)
             }
             ready = ready && written[static_cast<std::size_t>(res)] != 0u;
         }
+        if (node.shader != RtShader::PrimaryVis) {
+            ready = ready && written[static_cast<std::size_t>(RtRes::ItemMap)] != 0u;
+        }
         rt::PassBinds binds = common;
-        ready = ready && bind_node(node, in, binds, in.width, in.height);
+        ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
             if (cache_use != want) {
@@ -410,20 +476,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
         }
         const RtUpload pass = ready ? in.allocate(256u, 256u) : RtUpload{};
-        if (ready && pass.cpu == nullptr) {
-            ready = false;
-        }
         bool done = false;
-        if (ready) {
+        if (ready && pass.cpu != nullptr) {
             RtPassConstants pc{};
-            pc.pass[0] = node.second_layer ? 1u : 0u;
+            pc.pass[1] = node.step;
+            pc.pass[2] = node.last;
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
-            unsigned groups_x = ceil_div(std::max(in.width / node.divisor, 1u), 8u);
-            unsigned groups_y = ceil_div(std::max(in.height / node.divisor, 1u), 8u);
-            if (node.shader == RtShader::SharcClear || node.shader == RtShader::SharcResolve) {
-                groups_x = kSharcGroupsX;
-                groups_y = kSharcGroupsY;
+            unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
+            if (node.grid == RtGrid::Tiles) {
+                groups_x = ceil_div(in.width, 16u);
+                groups_y = ceil_div(in.height, 16u);
+            } else if (node.grid == RtGrid::Noise) {
+                groups_x = groups_y = kRtBlueNoiseSize / 8u;
             }
             done = backend_.dispatch(node.shader, binds, groups_x, groups_y);
         }
@@ -435,20 +500,29 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     written[static_cast<std::size_t>(res)] = 1u;
                 }
             }
-            if (node.cache == RtCache::Write) {
-                sharc_empty_ = false;
+            if (node.shader == RtShader::PrimaryVis) {
+                // Every later pass reads the visibility buffer where the renderer's item map was (t6).
+                common.textures[1] = backend_.image_to_read(image(RtRes::ItemMap));
+                written[static_cast<std::size_t>(RtRes::ItemMap)] = common.textures[1].texture != nullptr ? 1u : 0u;
             }
         } else {
             ++report.refused;
         }
     }
-    // The cache is back in write use at the next frame's first writing pass (above); nothing to do for it here.
     backend_.end_counters();
-    backend_.end();
-    history_ = report.recorded != 0u;
+    report.factor = written[static_cast<std::size_t>(RtRes::Factor)] != 0u;
+    if (report.factor) {
+        // Before the commands end: the renderer's draw that applies it samples it next in the same commands.
+        report.factor_texture = backend_.image_to_sample(image(RtRes::Factor));
+        report.factor = report.factor_texture != nullptr;
+    }
+    finish();
+    history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     last_frame_ = in.frame_index;
     if (report.recorded == 0u) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");
+    } else {
+        told_ = nullptr;
     }
     return report;
 }

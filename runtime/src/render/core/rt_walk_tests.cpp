@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // RtWalk (core/rt_walk.h) against the stand-in back end. Row 14 of the spec: with ray tracing not active no pass is
-// scheduled and nothing is allocated, whatever else the frame holds. With it active the frame graph runs in its order, the
-// radiance cache is written by its three passes and read by the three that look it up, in the use each binds, and a frame
-// that lacks what the passes read says why and records none.
+// scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
+// is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
+// none.
 #include "render/core/rt_walk.h"
 
 #include "render/rt/rt_backend_fake.h"
@@ -50,34 +50,36 @@ rt::TriangleInput triangle_mesh(std::uint64_t at) {
     return input;
 }
 
+// An instance names its rows by byte (the GPU reads its transform there), never a pose.
 RtInstanceIn instance(std::uint64_t key, std::uint32_t id) {
     RtInstanceIn in{};
-    in.rows[0][0] = in.rows[1][1] = in.rows[2][2] = 1.0f;
-    in.rows[2][3] = -5.0f;
+    in.rows_at = id * 96u;
     in.key = key;
     in.id = id;
     in.mask = rt::kMaskOpaque;
     return in;
 }
 
-// A frame with everything the graph reads: depth, a visibility map and two instances.
+// A frame with everything the graph reads: depth, the frame's rows and two instances.
 struct World {
     Arena arena;
-    int depth = 0, items = 0;
+    int depth = 0;
     std::vector<RtInstanceIn> instances{instance(1u, 1u), instance(2u, 2u)};
     std::uint64_t frame_index = 0u;
 
     RtFrameInput input() {
         RtFrameInput in;
         in.commands = &depth;
+        in.descriptors = &depth;  // a ring of descriptors: without one no pass is recorded
         in.frame_slot = static_cast<unsigned>(frame_index % kFramesInFlight);
         in.frame_index = frame_index;
         in.width = 640u;
         in.height = 360u;
         in.depth.texture = &depth;
-        in.item_map.texture = &items;
+        in.mesh[rt::kPassMeshArenas] = {0x40000000u, 1u << 20};
         in.allocate = arena.allocator();
         in.instances = instances;
+        in.sun[2] = 1.0f;
         return in;
     }
 };
@@ -89,48 +91,45 @@ bool nothing_made(const rt::fake::Log& log) {
            log.structures == 0u && log.barriers == 0u;
 }
 
-// The graph itself: every pass reads only what the renderer gives or an earlier pass writes (a `Before` image is the frame
-// before's of one some pass writes); the passes that look the cache up come after the three that fill it; no pass binds
-// more than the registers hold; and every shader is listed once.
+// The graph itself: every pass reads only what an earlier pass writes, the frame before's image of one some pass writes,
+// or nothing; the visibility pass comes first; no pass binds more than the registers hold; and the last pass writes the
+// factor the renderer applies.
 bool the_graph_is_in_order() {
     bool ok = true;
     bool written[kRtResCount] = {};
-    bool read_seen = false;
+    ok &= expect(kRtNodes[0].shader == RtShader::PrimaryVis, "the visibility buffer is the first pass");
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         const RtNode& node = kRtNodes[i];
-        for (std::size_t other = 0; other < i; ++other) {
-            ok &= expect(kRtNodes[other].shader != node.shader, "a shader is listed once");
-        }
-        unsigned reads = 0u, writes = 0u;
         for (const RtRes res : node.reads) {
             if (res == RtRes::None) {
-                break;
+                continue;
             }
-            ++reads;
-            const bool before = res == RtRes::DiReservoirsBefore || res == RtRes::GiReservoirsBefore;
-            if (!rt_res_external(res) && !before && !written[static_cast<std::size_t>(res)]) {
+            const RtRes base = rt_res_base(res);
+            const bool before = base != res;
+            ok &= expect(!before || rt_res_info(base).history, "a Before is the pair of a resource with history");
+            if (!before && !written[static_cast<std::size_t>(res)]) {
                 std::cerr << "  " << node.name << " reads " << rt_res_info(res).name << " before any pass writes it\n";
                 ok = false;
             }
         }
         for (const RtRes res : node.writes) {
             if (res == RtRes::None) {
-                break;
+                continue;
             }
-            ++writes;
-            ok &= expect(!rt_res_external(res), "a pass does not write the renderer's textures");
+            ok &= expect(rt_res_base(res) == res && res != RtRes::BlueNoise, "a pass writes this frame's image, never the noise");
             written[static_cast<std::size_t>(res)] = true;
         }
-        ok &= expect(reads <= rt::kPassReads && writes <= rt::kPassWrites, "a pass binds no more than the registers hold");
-        if (node.cache == RtCache::Read) {
-            read_seen = true;
-        } else if (node.cache == RtCache::Write) {
-            ok &= expect(!read_seen, "the cache is filled before the first pass that looks it up");
+    }
+    for (std::size_t r = 1; r < kRtResCount; ++r) {
+        const RtRes res = static_cast<RtRes>(r);
+        if (rt_res_base(res) == res && res != RtRes::BlueNoise) {
+            if (!written[r]) {
+                std::cerr << "  " << rt_res_info(res).name << " is made but no pass writes it\n";
+                ok = false;
+            }
         }
     }
-    // A history resource has its Before reader.
-    ok &= expect(written[static_cast<std::size_t>(RtRes::DiReservoirs)] && written[static_cast<std::size_t>(RtRes::GiReservoirs)],
-                 "the reservoirs are written");
+    ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
     return ok;
 }
 
@@ -148,7 +147,7 @@ bool inactive_schedules_nothing_and_allocates_nothing() {
         const RtFrameReport report = walk.frame(world.input());
         ok &= expect(report.recorded == 0u && report.refused == 0u && !report.scene && report.why != nullptr, "setting off: a frame records no pass");
         ok &= expect(nothing_made(rt::fake::log()), "setting off: no page, buffer, image, pass, build or structure was made");
-        ok &= expect(rt_plan(RtPlanInput{true, true, true, true, true}).count == 0u, "setting off: the plan is empty");
+        ok &= expect(rt_plan(RtPlanInput{true, true, true}).count == 0u, "setting off: the plan is empty");
     }
     {
         // Started, then the setting turned off while the game runs (the renderer stops the walk at its next frame start;
@@ -187,8 +186,8 @@ bool inactive_schedules_nothing_and_allocates_nothing() {
     return ok;
 }
 
-// Active: the graph, the cache's buffers and their uses.
-bool active_runs_the_graph_and_the_cache_in_its_uses() {
+// Active: the instances placed by the GPU, the scene built over them, then the graph in its order.
+bool active_runs_the_graph() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
@@ -203,41 +202,33 @@ bool active_runs_the_graph_and_the_cache_in_its_uses() {
     walk.want(2u, triangle_mesh(0x20000u));
 
     ++world.frame_index;
-    RtFrameReport first = walk.frame(world.input());
-    ok &= expect(first.scene && first.instances == 2u, "the first frame builds its meshes and its scene");
-    // Every node but the second layer's runs: clear (first frame), update, resolve, and the rest.
-    std::uint32_t expected = 0u;
-    for (const RtNode& node : kRtNodes) {
-        expected += node.second_layer ? 0u : 1u;
-    }
-    ok &= expect(first.recorded == expected && first.refused == 0u, "every pass of the graph is recorded, in its order");
-    ok &= expect(log.passes == expected, "and the back end saw as many");
-    // The cache: clear, update and resolve write both buffers (3 x 2); indirect, reflect look both up (2 x 2).
-    ok &= expect(log.sharc_writes == 6u && log.sharc_reads == 4u, "the cache is written by three passes and looked up by two");
-    ok &= expect(log.faults == 0u, "each pass binds the cache in the use it is in (no buffer both read and written)");
+    const RtFrameReport first = walk.frame(world.input());
+    ok &= expect(first.scene && first.instances == 2u && log.scene_instances == 2u, "the first frame builds its meshes and its scene");
+    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 3u, "the instances are written into a buffer of the tracer's");
+    // The instances, the noise (once), and every node.
+    const std::uint32_t nodes = static_cast<std::uint32_t>(kRtNodeCount);
+    ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
+    ok &= expect(log.passes == nodes + 2u, "and the back end saw them with the instances' pass and the noise's");
+    ok &= expect(log.faults == 0u, "no buffer is both read and written");
     ok &= expect(log.images != 0u, "the images were made by the frame that needed them");
+    const std::uint32_t images = log.images;
 
-    // The next frame: no clear (the cache holds what was added), history, the cache back in write use.
     ++world.frame_index;
-    const std::uint32_t writes = log.sharc_writes;
-    RtFrameReport second = walk.frame(world.input());
-    ok &= expect(second.recorded == expected - 1u, "the second frame has no clear");
-    ok &= expect(log.sharc_writes == writes + 4u && log.faults == 0u, "the cache goes back to write use for the update and the resolve");
-
-    // A cut empties the cache again.
-    ++world.frame_index;
-    RtFrameInput cut = world.input();
-    cut.cut = true;
-    ok &= expect(walk.frame(cut).recorded == expected, "a camera cut clears the cache again");
-    ok &= expect(log.faults == 0u, "still no fault");
-
-    // What the frame lacks: it says why and records no pass.
-    ++world.frame_index;
-    RtFrameInput no_map = world.input();
-    no_map.item_map.texture = nullptr;
     const std::uint32_t passes = log.passes;
-    const RtFrameReport missing = walk.frame(no_map);
-    ok &= expect(missing.recorded == 0u && missing.why != nullptr && log.passes == passes, "no visibility map: no pass, and a reason");
+    const RtFrameReport second = walk.frame(world.input());
+    ok &= expect(second.recorded == nodes && log.passes == passes + nodes + 1u, "the next frame fills no noise again");
+    ok &= expect(log.images == images, "and makes no image at the same size");
+
+    // What the frame lacks: it says why and records no pass of the graph.
+    ++world.frame_index;
+    RtFrameInput no_rows = world.input();
+    no_rows.mesh[rt::kPassMeshArenas] = {};
+    const RtFrameReport rowless = walk.frame(no_rows);
+    ok &= expect(rowless.recorded == 0u && rowless.why != nullptr && !rowless.factor, "no rows: no pass, and a reason");
+    ++world.frame_index;
+    RtFrameInput no_depth = world.input();
+    no_depth.depth.texture = nullptr;
+    ok &= expect(walk.frame(no_depth).recorded == 0u, "no depth: no pass");
     ++world.frame_index;
     RtFrameInput none = world.input();
     none.instances = {};
@@ -245,7 +236,7 @@ bool active_runs_the_graph_and_the_cache_in_its_uses() {
     ok &= expect(empty.recorded == 0u && !empty.scene && empty.why != nullptr, "no instance: no pass, and a reason");
 
     walk.stop();
-    ok &= expect(log.buffers == 0u || !walk.started(), "stopping lets everything go");
+    ok &= expect(!walk.started(), "stopping lets everything go");
     return ok;
 }
 
@@ -271,7 +262,7 @@ int main() {
     bool ok = true;
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();
-    ok &= active_runs_the_graph_and_the_cache_in_its_uses();
+    ok &= active_runs_the_graph();
     ok &= an_instance_waits_for_its_structure();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";

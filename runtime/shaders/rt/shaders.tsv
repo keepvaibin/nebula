@@ -34,6 +34,9 @@ near_time	rt_near_time.hlsl	main	table
 sharc_clear	rt_sharc.hlsl	sharc_clear	table
 sharc_update	rt_sharc.hlsl	sharc_update	table
 sharc_resolve	rt_sharc.hlsl	sharc_resolve	table
+instances	rt_instances.hlsl	main	table
+primary_vis	rt_primary_vis.hlsl	main	table
+apply	rt_apply.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
 nrd_pack	rt_nrd_pack.hlsl	nrd_pack	extra
 nrd_pack_sh	rt_nrd_pack.hlsl	nrd_pack_sh	extra

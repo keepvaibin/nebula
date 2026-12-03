@@ -48,6 +48,20 @@ inline constexpr std::uint32_t kInstanceNoMicromaps = 32u;  // its structure's o
 // decides where its cutout is, asking only where it cannot tell); another's (turned off for this instance).
 enum class Micromapped : std::uint8_t { None, Own, Other };
 
+// One instance as the graphics card places it (rt_instances.hlsl): the frame's rows hold its transform, so the CPU names
+// where they are and never reads them. `rows_at`: its draw matrix's first byte in the frame's rows; `id_mask` and `flags`
+// as Instance's, but for a one-sided draw's turn, which the pass sets from the rows' determinant (`faces`: 0 both, 1 the
+// front, 2 the back, as Faces).
+struct PlacedInstance {
+    std::uint32_t rows_at;
+    std::uint32_t id_mask;
+    std::uint32_t flags;
+    std::uint32_t faces;
+    std::uint64_t structure;
+    std::uint32_t spare[2];
+};
+static_assert(sizeof(PlacedInstance) == 32u);
+
 // Which faces a draw shows. A ray that culls back faces (the views; a ray that asks what the scene drew) meets the
 // same faces as the draw; a ray without that flag (a shadow's) meets every face.
 enum class Faces : std::uint8_t { Both, Front, Back };
@@ -99,11 +113,18 @@ public:
     // A draw of an instance already added (the same mesh under the same matrix): its mask joins.
     void also(std::uint32_t instance, std::uint32_t mask) noexcept { instances_[instance].id_mask |= mask << 24u; }
     [[nodiscard]] std::span<const Instance> instances() const noexcept { return instances_; }
+    // An instance whose transform the GPU writes from the frame's rows (PlacedInstance), in the order added; a frame
+    // adds its instances one way or the other.
+    void place(std::uint32_t rows_at, std::uint32_t id, std::uint32_t mask, std::uint64_t structure, Faces faces = Faces::Both,
+               std::uint32_t kind = 0u, Micromapped micromapped = Micromapped::None);
+    [[nodiscard]] std::span<const PlacedInstance> placed() const noexcept { return placed_; }
 
     // The structure over instances() as they lie at `address` (the caller copied them there, 16-byte aligned), recorded
     // through the back end's open commands and finished by a barrier. False with no instance or no memory: then no
     // scene this frame.
     [[nodiscard]] bool build(gpu::Address address, std::uint64_t frame_index);
+    // The same over the placed() instances, which a pass wrote at `address` (a buffer of the tracer's in build use).
+    [[nodiscard]] bool build_placed(gpu::Address address, std::uint64_t frame_index);
     // What a shader binds, or 0 when this frame has no scene.
     [[nodiscard]] std::uint64_t name() const noexcept { return built_ ? structure_.name : 0u; }
     [[nodiscard]] Structure structure() const noexcept { return built_ ? structure_ : Structure{}; }
@@ -120,9 +141,11 @@ private:
     };
     void retire(std::uint64_t frame_index);
     void release(std::uint64_t frame_index);
+    bool build_count(gpu::Address address, std::uint32_t count, std::uint64_t frame_index);
 
     Backend& backend_;
     std::vector<Instance> instances_;
+    std::vector<PlacedInstance> placed_;
     std::uint32_t capacity_ = 0u;
     std::uint32_t page_ = ~0u, scratch_page_ = ~0u;
     std::uint64_t structure_bytes_ = 0u, scratch_bytes_ = 0u;
