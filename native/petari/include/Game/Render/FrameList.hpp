@@ -68,7 +68,8 @@ namespace Frame {
     u32 listId();
 
     // A writer of lists besides the game thread's (G3.6 part 2c: a category's draws recorded into a list of its own):
-    // its own list, pass state and drawers' states. Made once and kept.
+    // its own list, pass state and drawers' states. Made once on the game thread and kept for the session, which holds
+    // every writer made.
     struct Writer;
     Writer* newWriter();
     // The writer the calls from here on go to, null for the game thread's own; the one it replaced.

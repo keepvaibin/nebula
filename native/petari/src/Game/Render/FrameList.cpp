@@ -650,11 +650,17 @@ namespace Frame {
     }
 
     struct Writer {
-        Recorder mRecorder;
+        Recorder mRecorder;  // first: useWriter takes the recorder's address for the writer's
+        Writer* mNext = nullptr;
     };
+
+    // The session's writers, as its stores are: made once (on the game thread) and kept until the process ends.
+    Writer* sWriters = nullptr;
 
     Writer* newWriter() {
         Writer* const pWriter = new (heapRealloc(nullptr, sizeof(Writer), "a list writer")) Writer();
+        pWriter->mNext = sWriters;
+        sWriters = pWriter;
         // Starts as the game thread's does (initDefaults): the whole target's view.
         Recorder* const pBefore = sRecorder;
         sRecorder = &pWriter->mRecorder;
