@@ -272,6 +272,29 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
     return data;
 }
 
+void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
+    if (position >= kOverlayPosition) {
+        if (overlay_ != nullptr) {
+            overlay_->read_ahead(position - kOverlayPosition, size);
+        }
+        return;
+    }
+    // A store loaded whole (load) is in memory already.
+    if (image_ != nullptr || view_ == nullptr || size == 0u || position > size_ || size_ - position < size) {
+        return;
+    }
+    const std::uint8_t* const data = view_ + position;
+#if defined(_WIN32)
+    WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
+    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+#else
+    // The read-only view and every private view of the store map the same file, so its pages in the file cache serve
+    // them all.
+    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
+    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+#endif
+}
+
 void AssetStore::release_pages() const noexcept {
 #if !defined(_WIN32)
     // PROT_READ and MAP_PRIVATE: no page of the view was ever written, so nothing is lost.

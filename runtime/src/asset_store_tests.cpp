@@ -174,6 +174,10 @@ int main() {
     passed &= expect(mapped != nullptr && std::memcmp(mapped, "NBST", 4) == 0 && table.map(bytes.size(), 1) == nullptr &&
                          table.map(bytes.size(), 0) != nullptr,
                      "a store in memory maps inside itself only");
+    table.read_ahead(0, bytes.size());
+    table.read_ahead(bytes.size(), 8);
+    passed &= expect(table.map(0, 4) != nullptr && std::memcmp(table.map(0, 4), "NBST", 4) == 0,
+                     "read ahead on a store in memory: nothing changes");
     // From a file: every byte where the store says it is, and the mapping gone with the store.
     const auto path = galaxy::test_temp_path("nebula_asset_store_test.pak");
     {
@@ -183,6 +187,23 @@ int main() {
         mapped = from_file.map(0, bytes.size());
         passed &= expect(mapped != nullptr && std::memcmp(mapped, bytes.data(), bytes.size()) == 0, "the file's bytes are mapped");
         passed &= expect(from_file.map(bytes.size() - 1, 2) == nullptr, "a file maps inside itself only");
+        // Read ahead (G3.7, N-1083): the whole file, a part, a range over its end and one past it; the bytes every view
+        // and read gives stay the file's.
+        from_file.read_ahead(0, bytes.size());
+        from_file.read_ahead(16, 64);
+        from_file.read_ahead(bytes.size() - 1, 2);
+        from_file.read_ahead(bytes.size() + 4096, 1);
+        from_file.read_ahead(0, 0);
+        const std::uint8_t* const again = from_file.map(0, bytes.size());
+        std::uint8_t* const own = from_file.map_private(0, bytes.size());
+        std::uint8_t head[4] = {};
+        passed &= expect(again != nullptr && std::memcmp(again, bytes.data(), bytes.size()) == 0 && own != nullptr &&
+                             std::memcmp(own, bytes.data(), bytes.size()) == 0 && from_file.read(0, 4, head) &&
+                             std::memcmp(head, bytes.data(), 4) == 0,
+                         "read ahead: every view and read gives the file's bytes");
+        if (own != nullptr) {
+            from_file.unmap_private(own, bytes.size());
+        }
     }
     std::filesystem::remove(path);
 

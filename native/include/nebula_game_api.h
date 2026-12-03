@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 174u
+#define NEBULA_GAME_API_VERSION 175u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -899,6 +899,8 @@ typedef struct NebulaLoadCost {
                                 --diagnostics scene-loads */
     uint32_t registers;      /* those calls */
     uint32_t reserved;
+    uint64_t convert_ns;     /* of register_ns: images turned on the CPU into a format the GPU samples (BC1 blocks
+                                where the GPU has no BC1); counted only under --diagnostics scene-loads */
 } NebulaLoadCost;
 
 typedef struct NebulaHostServices {
@@ -1162,6 +1164,10 @@ typedef struct NebulaHostServices {
        caller. Game thread. */
     void (*parallel_for)(void* user, uint32_t count, uint32_t grain,
                          void (*work)(void* context, uint32_t first, uint32_t last), void* context);
+    /* A file the game will load soon: the host reads its bytes into the system's file cache on its own thread and
+       returns at once, so the later asset_map, asset_map_private or asset_read of it does not wait for the drive. It
+       changes nothing the game reads; a file that is not there is passed over. Any thread. */
+    void (*asset_read_ahead)(void* user, int32_t file);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

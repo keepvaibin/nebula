@@ -59,6 +59,9 @@ public:
     PlacementInfoOrdered(int);
 
     void sort();
+    // Every set's object archive, in the order the sets are made (sort first), read ahead (GameAssets::readAhead): the
+    // drive reads of a stage's first visit start before its objects are made (G10.13).
+    void readAheadArchives() const;
     void initPlacement();
     bool initPlacementStep(LoadSlice& rSlice);
     void insert(const Identifier&, const TableIter&);

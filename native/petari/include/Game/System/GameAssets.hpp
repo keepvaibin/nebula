@@ -49,4 +49,7 @@ namespace GameAssets {
     void* load(s32 entry, u8* pDst, u32 maxLength, NebulaArena* pArena, u32* pSize);
     // The files load has given so far and their bytes (mapped views and copies alike): --diagnostics scene-loads.
     void loadCounts(u32* pFiles, u64* pBytes);
+    // The file or archive at pPath will be loaded soon: the host reads it into the system's file cache on its own thread
+    // (asset_read_ahead), so the load does not wait for the drive. Changes nothing the game reads; no such file: nothing.
+    void readAhead(const char* pPath);
 }  // namespace GameAssets

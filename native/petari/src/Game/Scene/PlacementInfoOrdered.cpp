@@ -4,6 +4,8 @@
 #include "Game/System/LumaClasses.hpp"
 #include "Game/System/LumaRefs.hpp"
 #include "Game/Scene/PlacementInfoOrdered.hpp"
+#include "Game/System/GameAssets.hpp"
+#include "Game/Util/FileUtil.hpp"
 #include "Game/LiveActor/AllLiveActorGroup.hpp"
 #include "Game/Map/PlanetMapCreator.hpp"
 #include "Game/NameObj/ModelChangableObjFactory.hpp"
@@ -106,6 +108,17 @@ void PlacementInfoOrdered::sort() {
 void PlacementInfoOrdered::initPlacement() {
     LoadSlice whole = LoadSlice::whole();
     while (!initPlacementStep(whole)) {}
+}
+
+void PlacementInfoOrdered::readAheadArchives() const {
+    // The archive an object's own name finds (its model's, in nearly every class); one it loads under another name is
+    // read when it loads.
+    MR::FormattedName path;
+    for (s32 i = 0; i < mSetNum; i++) {
+        if (MR::makeObjectArchiveFileName(path, mOrderedSetArray[i]->mName)) {
+            GameAssets::readAhead(path.c_str());
+        }
+    }
 }
 
 // One item of the slice for each placement made whole (an object's own initStep spends more for its pieces).

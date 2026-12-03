@@ -608,6 +608,9 @@ void StageDataHolder::initPlacementInfoOrderedCommon() {
 
     mCommonPriorityOrder->sort();
     mCommonNormalOrder->sort();
+    // The common layers' objects are known while the star is chosen: their archives are read ahead from here (G10.13).
+    mCommonPriorityOrder->readAheadArchives();
+    mCommonNormalOrder->readAheadArchives();
 }
 
 void StageDataHolder::initPlacementInfoOrderedScenario() {
@@ -632,6 +635,10 @@ void StageDataHolder::initPlacementInfoOrderedScenario() {
     mScenarioPriorityOrder->sort();
     mScenarioNormalOrder->sort();
     mAfterScenarioOrder->sort();
+    // The chosen scenario's objects, then the common ones made after it (G10.13).
+    mScenarioPriorityOrder->readAheadArchives();
+    mScenarioNormalOrder->readAheadArchives();
+    mAfterScenarioOrder->readAheadArchives();
 }
 
 const Table* StageDataHolder::findJmpInfoFromArray(const MR::AssignableArray< Table >* pInfoArr, const char* pName) const {

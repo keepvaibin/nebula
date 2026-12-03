@@ -48,6 +48,10 @@ public:
     // had. Ended by unmap_private, or kept while the store is open.
     [[nodiscard]] std::uint8_t* map_private(std::uint64_t position, std::size_t size) const;
     void unmap_private(void* data, std::size_t size) const;
+    // `size` bytes at `position` are read into the system's file cache (G10.13): a later map, map_private or read of
+    // them does not wait for the drive. It waits for nothing itself beyond asking the system, and changes no byte any
+    // view or read gives. Out of range: nothing.
+    void read_ahead(std::uint64_t position, std::size_t size) const;
     // A start-again's hand-over (host_main.cpp finish_and_exit), with every other thread of the process stopped: the
     // store's files are let go (its view, mapping and file, the overlays' too) without freeing anything, so the new
     // process can replace them. Views given out by map_private are the caller's to unmap. Nothing may read the store

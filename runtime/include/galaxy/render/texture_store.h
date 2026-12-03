@@ -178,6 +178,8 @@ public:
 
 private:
     using ChunkRef = std::shared_ptr<TextureBackend::UploadChunk>;
+    // A stage whose levels the load workers write (stage's `defer`; texture_store.cpp).
+    struct Pending;
     struct Staged {
         ChunkRef chunk;
         std::uint64_t offset = 0u;
@@ -187,6 +189,8 @@ private:
         std::uint8_t layout = 0u;
         std::array<std::uint64_t, NEBULA_TEXTURE_MAX_LEVELS> offsets{};
         std::array<std::uint32_t, NEBULA_TEXTURE_MAX_LEVELS> pitches{};
+        // Its levels still to write: finish() before anything reads the chunk (apply_ops), null once written in stage.
+        std::shared_ptr<Pending> pending;
     };
     // A texture's name in the game (its record's name_hash; texture packs and dumps go by it) and source format. Images
     // the game makes (render targets, generated art) have none.
@@ -255,13 +259,21 @@ private:
         bool authored = false;  // decided when it was registered or its bytes changed (Op::authored)
     };
 
+    // `defer`: levels that are converted for the GPU (block images it has not the form of) are written by the load
+    // workers and the stage returns at once (G3.7, N-1083); the texels must stay as they are until the stage is finished.
     [[nodiscard]] Staged stage(const std::uint8_t* texels, std::uint32_t width, std::uint32_t height,
-                               std::uint32_t levels, std::uint8_t layout);
+                               std::uint32_t levels, std::uint8_t layout, bool defer = false);
+    // The staged levels written from `texels` (stage's work, on the caller or a load worker).
+    static void write_levels(const Staged& staged, const std::uint8_t* texels);
+    // A deferred stage written: by the caller when no load worker has started it, else waited for. Any thread.
+    static void finish(const Staged& staged);
+    // Image `id`'s deferred stage finished and forgotten, before its bytes may change or go (update_image, free_image).
+    void finish_pending(std::uint32_t id);
     [[nodiscard]] ChunkRef allocate_staging(std::uint64_t bytes, std::uint64_t& offset);
     // `drop` leaves that many top levels out of a record (false when it has no more levels than that, or is a single image).
     // `registered`: the image's source as registered, whose answer on levels drawn by hand stands (a restage judges nothing).
     bool stage_image(Op& op, const void* bytes, std::uint32_t size, std::uint32_t width, std::uint32_t height,
-                     std::uint8_t format, std::uint32_t drop = 0u, const Source* registered = nullptr);
+                     std::uint8_t format, std::uint32_t drop = 0u, const Source* registered = nullptr, bool defer = false);
     // A BuiltIn op for `id` staged from `record` (checked, the store's copy); null: its painting goes.
     void queue_built_in(std::uint32_t id, const NebulaTexture* record);
     void create_entry(Op& op);
@@ -288,6 +300,8 @@ private:
     std::uint32_t next_image_ = 1u, next_target_ = 1u;
     std::unordered_map<std::uint32_t, LinearImage> linear_images_;
     std::unordered_map<std::uint32_t, Source> sources_;
+    // register_image's stages that the load workers write, by id, until applied, freed or updated.
+    std::unordered_map<std::uint32_t, std::shared_ptr<Pending>> pending_;
     std::unordered_map<std::uint32_t, std::vector<std::uint8_t>> built_ins_;  // set_built_in's copies, by id
     std::vector<ResizeRequest> resize_requests_;  // the budget's: staged by the next take_ops
     DeviceGate* gate_ = nullptr;
@@ -355,5 +369,9 @@ private:
     std::uint32_t next_srv_index_ = 0u;
     std::vector<std::uint32_t> free_srv_indices_;
 };
+
+// The calling thread's time so far turning block images (BC1, ASTC 4x4) on the CPU into a format the GPU samples, where
+// it has not theirs; counted only under --diagnostics scene-loads (the game API's load_cost, G10.13).
+[[nodiscard]] std::uint64_t texture_convert_ns() noexcept;
 
 }  // namespace galaxy::render

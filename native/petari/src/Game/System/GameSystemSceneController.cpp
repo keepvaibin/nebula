@@ -90,6 +90,15 @@ void GameSystemSceneController::requestChangeScene() {
 
     mSceneInitializeState = SceneInitializeState_NotInit;
 
+    // The next stage's own archives are read ahead while the scene ends and the wipe closes (G10.13).
+    if (mNextSceneControlInfo.mScene == SceneKind_Game && mNextSceneControlInfo.mStage != nullptr &&
+        mNextSceneControlInfo.mStage[0] != '\0') {
+        MR::FormattedName path("/StageData/%s", mNextSceneControlInfo.mStage);
+        GameAssets::readAhead(path.c_str());
+        MR::makeScenarioArchiveFileName(path, mNextSceneControlInfo.mStage);
+        GameAssets::readAhead(path.c_str());
+    }
+
     requestChangeNerve(GET_NERVE(GameSystemSceneController, GameSystemSceneControllerWaitDrawDoneScene));
 }
 

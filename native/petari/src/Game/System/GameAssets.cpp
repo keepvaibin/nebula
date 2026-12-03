@@ -275,6 +275,15 @@ namespace GameAssets {
         *pBytes = sLoadedBytes;
     }
 
+    void readAhead(const char* pPath) {
+        // An archive is one folder whose files lie side by side in the store: the host reads it as one block.
+        const NebulaHostServices* const host = nebula_host();
+        NebulaAssetEntry entry;
+        if (host->asset_read_ahead != nullptr && host->asset_find(host->user, pPath, &entry) != 0) {
+            host->asset_read_ahead(host->user, entry.index);
+        }
+    }
+
     void* load(s32 entry, u8* pDst, u32 maxLength, NebulaArena* pArena, u32* pSize) {
         File file;
         if (!open(entry, &file)) {

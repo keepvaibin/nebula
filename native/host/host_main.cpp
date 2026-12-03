@@ -2913,6 +2913,9 @@ private:
 
 void svc_load_cost(void*, NebulaLoadCost* cost) {
     *cost = tLoadCost;
+#if defined(NEBULA_HOST_RENDERER)
+    cost->convert_ns = galaxy::render::texture_convert_ns();
+#endif
 #if defined(__linux__)
     // Linux and Android count a thread's major faults (pages read from the drive); the other systems count them per
     // process only, or with the soft faults mixed in.
@@ -3323,6 +3326,66 @@ const void* svc_asset_map(void*, int32_t file) {
                      file, static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
     }
     return gPak.store.map(entry->position, static_cast<std::size_t>(entry->length));
+}
+
+// The files the game will load soon (asset_read_ahead, G10.13), read into the system's file cache on a thread of their
+// own, in the order asked: the game's thread only queues them. The thread starts with the first file and waits for the
+// next one for the process's life (a start-again's hand-over stops it with every other thread).
+class ReadAhead {
+public:
+    void ask(std::uint64_t position, std::uint64_t length) {
+        {
+            const std::lock_guard guard(lock_);
+            asked_.push_back({position, length});
+            if (!started_) {
+                started_ = true;
+                std::thread([this] { run(); }).detach();
+            }
+        }
+        wake_.notify_one();
+    }
+
+private:
+    struct Range {
+        std::uint64_t position;
+        std::uint64_t length;
+    };
+    void run() {
+        for (;;) {
+            Range range{};
+            {
+                std::unique_lock guard(lock_);
+                wake_.wait(guard, [this] { return !asked_.empty(); });
+                range = asked_.front();
+                asked_.pop_front();
+            }
+            gPak.store.read_ahead(range.position, static_cast<std::size_t>(range.length));
+        }
+    }
+    std::mutex lock_;
+    std::condition_variable wake_;
+    std::deque<Range> asked_;
+    bool started_ = false;
+};
+ReadAhead& read_ahead_thread() {
+    static ReadAhead* const thread = new ReadAhead();  // never freed: the thread may wait in it at the process's end
+    return *thread;
+}
+
+void svc_asset_read_ahead(void*, int32_t file) {
+    if (galaxy::luma_assets::is_provided(file)) {
+        return;  // a mod's provided file is no part of the store
+    }
+    const std::optional<galaxy::assets::Entry> entry = asset_table().entry(file);
+    if (!entry || entry->length == 0u) {
+        return;
+    }
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseFileReads)) {
+        std::fprintf(stderr, "[read] frame %llu entry %d read ahead size %llu %s\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
+    }
+    read_ahead_thread().ask(entry->position, entry->length);
 }
 
 void* svc_asset_map_private(void*, int32_t file) {
@@ -6859,6 +6922,7 @@ int main(int argc, char** argv) {
     services.save_request = svc_save_request;
     services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
+    services.asset_read_ahead = svc_asset_read_ahead;
     services.system_setting = svc_system_setting;
     services.language_folder = svc_language_folder;
     // The worker threads: threads_for the processors the process may use (galaxy::logical_cores), or a test's count.

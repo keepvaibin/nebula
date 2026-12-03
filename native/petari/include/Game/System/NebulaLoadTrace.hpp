@@ -14,6 +14,7 @@ namespace NebulaLoadTrace {
         unsigned long long mStart;
         unsigned long long mPageReads;
         unsigned long long mRegisterNs;
+        unsigned long long mConvertNs;  // of mRegisterNs: images converted for the GPU (load_cost)
         unsigned long long mBytes;
         unsigned int mRegisters;
         unsigned int mFiles;
