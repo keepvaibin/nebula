@@ -283,56 +283,73 @@ namespace {
     };
 
     Store* sStores;
-    Store* sCurrent;
     u32 sNumber;
-    s32 sOpenDraw = -1;
-    u32 sSortRun = NEBULA_NONE32;  // the sort run being written (sortBegin to sortEnd)
 
     bool sPixelLit;
     // The switch's setting of the list being written (FRAME-MODEL 2.7.3).
     RenderPath::Setting sPaths;
 
-    // The view draws take now (P-254): its record (initDefaults sets the first), and its id once the list holds it.
-    Frame::View sView;
-    bool sViewListed = false;
-    u32 sViewIndex;
-    // The move views are listed with now (Frame::moveBegin): 1 + its index in the list's moves, 0 none.
-    u32 sMove = 0;
-
-    // The lights now: each number's record as a draw last took it, and its stamp (0: none), as many as the game has used
-    // (the highest number, plus one); the words saying which follow the camera. A light set of the list holds these.
-    Grown< NebulaFrameLight > sLights;
-    Grown< u32 > sLightStamps;
-    Grown< u32 > sLightFollow;
-    u32 sLightsCamera = 0;
-    bool sLightsDirty = true;
-    bool sLightsSet = false;
-    u32 sLightSet = NEBULA_NONE32;
-    u32 sLightRecordStamp = 0;  // the last stamp given
-    // The lights' ambient pair now (black to begin with), and its pair in the list being written (none: list it again).
-    f32 sAmbient[2][4];
-    u32 sAmbientPair = NEBULA_NONE32;
-    // The lights at a scene draw's start (startLights).
-    Frame::LightRecord sStartLight;
-
-    // The pass's own decisions.
-    bool sPassAlpha = false;
-    u8 sPassStencilTest = NEBULA_STENCIL_OFF;
-    u8 sPassStencilOp = NEBULA_STENCIL_KEEP;
-
-    u32 sTarget;
-    u8 sLayer = NEBULA_LAYER_SCREEN;
-    u8 sMainLayer = NEBULA_LAYER_SCREEN;
-    u8 sPhase = 0xFF;
-
-    u32 sSlot;
-    u32 sGeneration;
-    u32 sPart;
+    u32 sLightRecordStamp = 0;  // the last light record stamp given
     u32 sNextSlot = 1;
-    u32 sCuts;
-    u32 sSceneCamera = NEBULA_NONE32;
-    u32 sSceneView = NEBULA_NONE32;
-    u32 sSceneBegin = NEBULA_NONE32;  // the list's SCENE_BEGIN pass
+
+    // What one writer of a list holds while it writes (G3.6, FRAME-MODEL 2.17). The session's tables (the stores, the
+    // pipelines, the texture tables, the site pipelines) and the counters every list shares (sNumber, sNextSlot,
+    // sLightRecordStamp) are no writer's.
+    struct Recorder {
+        Store* mCurrent;
+        s32 mOpenDraw = -1;
+        u32 mSortRun = NEBULA_NONE32;  // the sort run being written (sortBegin to sortEnd)
+
+        // The view draws take now (P-254): its record (initDefaults sets the first), and its id once the list holds it.
+        Frame::View mView;
+        bool mViewListed = false;
+        u32 mViewIndex;
+        // The move views are listed with now (Frame::moveBegin): 1 + its index in the list's moves, 0 none.
+        u32 mMove = 0;
+
+        // The lights now: each number's record as a draw last took it, and its stamp (0: none), as many as the game has
+        // used (the highest number, plus one); the words saying which follow the camera. A light set of the list holds
+        // these.
+        Grown< NebulaFrameLight > mLights;
+        Grown< u32 > mLightStamps;
+        Grown< u32 > mLightFollow;
+        u32 mLightsCamera = 0;
+        bool mLightsDirty = true;
+        bool mLightsSet = false;
+        u32 mLightSet = NEBULA_NONE32;
+        // The lights' ambient pair now (black to begin with), and its pair in the list being written (none: list it
+        // again).
+        f32 mAmbient[2][4];
+        u32 mAmbientPair = NEBULA_NONE32;
+        // The lights at a scene draw's start (startLights).
+        Frame::LightRecord mStartLight;
+
+        // The pass's own decisions.
+        bool mPassAlpha = false;
+        u8 mPassStencilTest = NEBULA_STENCIL_OFF;
+        u8 mPassStencilOp = NEBULA_STENCIL_KEEP;
+
+        u32 mTarget;
+        u8 mLayer = NEBULA_LAYER_SCREEN;
+        u8 mMainLayer = NEBULA_LAYER_SCREEN;
+        u8 mPhase = 0xFF;
+
+        u32 mSlot;
+        u32 mGeneration;
+        u32 mPart;
+        u32 mCuts;
+        u32 mSceneCamera = NEBULA_NONE32;
+        u32 mSceneView = NEBULA_NONE32;
+        u32 mSceneBegin = NEBULA_NONE32;  // the list's SCENE_BEGIN pass
+    };
+
+    // The list's writer: the game thread's, the only one.
+    Recorder sMainRecorder;
+    Recorder* sRecorder = &sMainRecorder;
+
+    Recorder& rec() {
+        return *sRecorder;
+    }
 
     // Each pipeline's state word by its id (registerPipeline); each texture table that names a target by its id: 1 + the
     // first of its targets in sTableTargets, which end at a 0 (textureTable). For the session, as the host's ids are.
@@ -516,8 +533,9 @@ namespace {
     }
 
     Store* store() {
-        if (sCurrent != nullptr) {
-            return sCurrent;
+        Recorder& R = rec();
+        if (R.mCurrent != nullptr) {
+            return R.mCurrent;
         }
         Store* pFree = nullptr;
         for (Store* p = sStores; p != nullptr; p = p->mNext) {
@@ -533,29 +551,30 @@ namespace {
             sStores = pFree;
         }
         resetStore(pFree);
-        sCurrent = pFree;
-        sOpenDraw = -1;
-        sSortRun = NEBULA_NONE32;
-        sViewListed = false;
-        sMove = 0;
-        sLightsDirty = true;
-        sLightSet = NEBULA_NONE32;
-        sAmbientPair = NEBULA_NONE32;
-        sSceneBegin = NEBULA_NONE32;
-        sSceneCamera = NEBULA_NONE32;
-        sSceneView = NEBULA_NONE32;
+        R.mCurrent = pFree;
+        R.mOpenDraw = -1;
+        R.mSortRun = NEBULA_NONE32;
+        R.mViewListed = false;
+        R.mMove = 0;
+        R.mLightsDirty = true;
+        R.mLightSet = NEBULA_NONE32;
+        R.mAmbientPair = NEBULA_NONE32;
+        R.mSceneBegin = NEBULA_NONE32;
+        R.mSceneCamera = NEBULA_NONE32;
+        R.mSceneView = NEBULA_NONE32;
         return pFree;
     }
 
     NebulaFramePass& addPass(u8 kind) {
+        Recorder& R = rec();
         Store* pStore = store();
-        sOpenDraw = -1;
+        R.mOpenDraw = -1;
         NebulaFramePass& rPass = pStore->mPasses.add();
         memset(&rPass, 0, sizeof(rPass));
         rPass.kind = kind;
-        rPass.layer = sLayer;
-        rPass.phase = sPhase;
-        rPass.target = sTarget;
+        rPass.layer = R.mLayer;
+        rPass.phase = R.mPhase;
+        rPass.target = R.mTarget;
         rPass.scene_camera = NEBULA_NONE32;
         rPass.scene_view = NEBULA_NONE32;
         return rPass;
@@ -632,6 +651,7 @@ namespace Frame {
     }
 
     void end() {
+        Recorder& R = rec();
         Store* pStore = store();
         NebulaFrameList& rList = pStore->mList;
         rList.passes = pStore->mPasses.mData;
@@ -685,12 +705,12 @@ namespace Frame {
         rList.constants_count = pStore->mConstants.mCount;
         rList.ring_vertex_bytes = pStore->mRingBytes;
         rList.ring_index_count = pStore->mRingIndices.mCount;
-        rList.camera_epoch = sCuts;
+        rList.camera_epoch = R.mCuts;
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
-        sCurrent = nullptr;
+        R.mCurrent = nullptr;
         sNumber++;
-        sPhase = 0xFF;
+        R.mPhase = 0xFF;
     }
 
     void* arena(u32 bytes, u32 align) {
@@ -732,13 +752,14 @@ namespace Frame {
     }
 
     NebulaFrameItem& addItem() {
+        Recorder& R = rec();
         Store* pStore = store();
-        if (sOpenDraw < 0) {
+        if (R.mOpenDraw < 0) {
             NebulaFramePass& rPass = addPass(NEBULA_PASS_DRAW);
             rPass.first_item = pStore->mItems.mCount;
-            sOpenDraw = static_cast< s32 >(pStore->mPasses.mCount - 1);
+            R.mOpenDraw = static_cast< s32 >(pStore->mPasses.mCount - 1);
         }
-        pStore->mPasses.mData[sOpenDraw].item_count++;
+        pStore->mPasses.mData[R.mOpenDraw].item_count++;
         NebulaFrameItem& rItem = pStore->mItems.add();
         memset(&rItem, 0, sizeof(rItem));
         return rItem;
@@ -800,12 +821,13 @@ namespace Frame {
     }
 
     u32 currentAmbient() {
-        if (sAmbientPair == NEBULA_NONE32) {
+        Recorder& R = rec();
+        if (R.mAmbientPair == NEBULA_NONE32) {
             Store* pStore = store();
-            memcpy(pStore->mAmbients.addRun(2), sAmbient, sizeof(sAmbient));
-            sAmbientPair = pStore->mAmbients.mCount / 2 - 1;
+            memcpy(pStore->mAmbients.addRun(2), R.mAmbient, sizeof(R.mAmbient));
+            R.mAmbientPair = pStore->mAmbients.mCount / 2 - 1;
         }
-        return sAmbientPair;
+        return R.mAmbientPair;
     }
 
 
@@ -877,103 +899,112 @@ namespace Frame {
     }
 
     void useView(const View& rView) {
-        sView = rView;
-        sViewListed = false;
+        Recorder& R = rec();
+        R.mView = rView;
+        R.mViewListed = false;
     }
 
     void useViewId(u32 id) {
+        Recorder& R = rec();
         Store* pStore = store();
         if (id >= pStore->mViewRecords.mCount) {
             NEBULA_PANIC("Frame: a view id this list does not hold");
         }
-        sView = pStore->mViewRecords.mData[id];
-        sViewIndex = id;
+        R.mView = pStore->mViewRecords.mData[id];
+        R.mViewIndex = id;
         // A view listed with another move (or none) is listed again with the one the draws take now.
-        sViewListed = pStore->mViews.mData[id].move == sMove;
+        R.mViewListed = pStore->mViews.mData[id].move == R.mMove;
     }
 
     const View& view() {
-        return sView;
+        Recorder& R = rec();
+        return R.mView;
     }
 
     u32 viewId() {
+        Recorder& R = rec();
         Store* pStore = store();
-        if (!sViewListed) {
+        if (!R.mViewListed) {
             NebulaFrameView& rView = pStore->mViews.add();
             memset(&rView, 0, sizeof(rView));
-            memcpy(rView.projection, sView.mProjection, sizeof(rView.projection));
-            rView.near_z = sView.mNear;
-            rView.far_z = sView.mFar;
-            rView.fov_y = sView.mFovY;
+            memcpy(rView.projection, R.mView.mProjection, sizeof(rView.projection));
+            rView.near_z = R.mView.mNear;
+            rView.far_z = R.mView.mFar;
+            rView.fov_y = R.mView.mFovY;
             for (u32 i = 0; i < 4; i++) {
-                rView.viewport[i] = sView.mViewport[i] * NEBULA_FRAME_UNITS;
-                rView.scissor[i] = sView.mScissor[i] * NEBULA_FRAME_UNITS;
+                rView.viewport[i] = R.mView.mViewport[i] * NEBULA_FRAME_UNITS;
+                rView.scissor[i] = R.mView.mScissor[i] * NEBULA_FRAME_UNITS;
             }
-            rView.viewport[4] = sView.mViewport[4];
-            rView.viewport[5] = sView.mViewport[5];
-            rView.orthographic = sView.mOrthographic ? 1 : 0;
-            rView.move = sMove;
-            pStore->mViewRecords.add() = sView;
-            sViewIndex = static_cast< u32 >(pStore->mViews.mCount - 1);
-            sViewListed = true;
+            rView.viewport[4] = R.mView.mViewport[4];
+            rView.viewport[5] = R.mView.mViewport[5];
+            rView.orthographic = R.mView.mOrthographic ? 1 : 0;
+            rView.move = R.mMove;
+            pStore->mViewRecords.add() = R.mView;
+            R.mViewIndex = static_cast< u32 >(pStore->mViews.mCount - 1);
+            R.mViewListed = true;
         }
-        return sViewIndex;
+        return R.mViewIndex;
     }
 
     void moveBegin(const NebulaFrameMove& rMove) {
+        Recorder& R = rec();
         Store* pStore = store();
         pStore->mMoves.add() = rMove;
-        sMove = pStore->mMoves.mCount;
-        sViewListed = false;
+        R.mMove = pStore->mMoves.mCount;
+        R.mViewListed = false;
     }
 
     void moveEnd() {
-        if (sMove != 0) {
-            sMove = 0;
-            sViewListed = false;
+        Recorder& R = rec();
+        if (R.mMove != 0) {
+            R.mMove = 0;
+            R.mViewListed = false;
         }
     }
 
     static void growLights(u32 count) {
-        while (sLights.mCount < count) {
-            memset(&sLights.add(), 0, sizeof(NebulaFrameLight));
-            sLightStamps.add() = 0;
+        Recorder& R = rec();
+        while (R.mLights.mCount < count) {
+            memset(&R.mLights.add(), 0, sizeof(NebulaFrameLight));
+            R.mLightStamps.add() = 0;
         }
     }
 
     static void growLightFollow(u32 words) {
-        while (sLightFollow.mCount < words) {
-            sLightFollow.add() = 0;
+        Recorder& R = rec();
+        while (R.mLightFollow.mCount < words) {
+            R.mLightFollow.add() = 0;
         }
     }
 
     u32 currentLightSet(u32 block) {
-        if (!sLightsSet) {
+        Recorder& R = rec();
+        if (!R.mLightsSet) {
             return NEBULA_NONE32;
         }
         Store* pStore = store();
         const u32 camera = pStore->mBlocks.mData[block].camera;
         const u32 cameraPlusOne = camera != NEBULA_NONE32 ? camera + 1u : 0u;
-        if (sLightsCamera != cameraPlusOne) {
-            sLightsCamera = cameraPlusOne;
-            sLightsDirty = true;
+        if (R.mLightsCamera != cameraPlusOne) {
+            R.mLightsCamera = cameraPlusOne;
+            R.mLightsDirty = true;
         }
-        if (!sLightsDirty && sLightSet != NEBULA_NONE32) {
-            return sLightSet;
+        if (!R.mLightsDirty && R.mLightSet != NEBULA_NONE32) {
+            return R.mLightSet;
         }
-        sLightsDirty = false;
+        R.mLightsDirty = false;
         // The set the list holds already with these lights under this camera, by their stamps.
-        const u32 count = sLights.mCount;
+        const u32 count = R.mLights.mCount;
         u32 hash = 2166136261u ^ cameraPlusOne;
         for (u32 i = 0; i < count; i++) {
-            hash = (hash ^ sLightStamps.mData[i]) * 16777619u;
+            hash = (hash ^ R.mLightStamps.mData[i]) * 16777619u;
         }
         for (u32 i = 0; i < pStore->mListedSets.mCount; i++) {
             const ListedLightSet& rListed = pStore->mListedSets.mData[i];
             if (rListed.mHash == hash && rListed.mCamera == cameraPlusOne && rListed.mCount == count &&
-                memcmp(pStore->mSetStamps.mData + rListed.mStampsFirst, sLightStamps.mData, count * sizeof(u32)) == 0) {
-                sLightSet = rListed.mSet;
-                return sLightSet;
+                memcmp(pStore->mSetStamps.mData + rListed.mStampsFirst, R.mLightStamps.mData, count * sizeof(u32)) == 0) {
+                R.mLightSet = rListed.mSet;
+                return R.mLightSet;
             }
         }
         // A new set: the lights' run, and the words for as many lights.
@@ -985,22 +1016,22 @@ namespace Frame {
         rSet.follow_first = pStore->mLightFollow.mCount;
         rSet.camera_plus_one = cameraPlusOne;
         if (count != 0) {
-            memcpy(pStore->mLights.addRun(count), sLights.mData, count * sizeof(NebulaFrameLight));
+            memcpy(pStore->mLights.addRun(count), R.mLights.mData, count * sizeof(NebulaFrameLight));
         }
         if (words != 0) {
-            memcpy(pStore->mLightFollow.addRun(words), sLightFollow.mData, words * sizeof(u32));
+            memcpy(pStore->mLightFollow.addRun(words), R.mLightFollow.mData, words * sizeof(u32));
         }
-        sLightSet = static_cast< u32 >(pStore->mLightSets.mCount - 1);
+        R.mLightSet = static_cast< u32 >(pStore->mLightSets.mCount - 1);
         ListedLightSet& rListed = pStore->mListedSets.add();
         rListed.mHash = hash;
         rListed.mCamera = cameraPlusOne;
         rListed.mCount = count;
         rListed.mStampsFirst = pStore->mSetStamps.mCount;
-        rListed.mSet = sLightSet;
+        rListed.mSet = R.mLightSet;
         if (count != 0) {
-            memcpy(pStore->mSetStamps.addRun(count), sLightStamps.mData, count * sizeof(u32));
+            memcpy(pStore->mSetStamps.addRun(count), R.mLightStamps.mData, count * sizeof(u32));
         }
-        return sLightSet;
+        return R.mLightSet;
     }
 
     void setLightRecord(LightRecord* pRecord, const NebulaLight& rLight, bool follows) {
@@ -1025,29 +1056,31 @@ namespace Frame {
 
     // The set holds no light from number `count` on.
     static void trimLights(u32 count) {
-        if (sLights.mCount <= count) {
+        Recorder& R = rec();
+        if (R.mLights.mCount <= count) {
             return;
         }
-        sLights.mCount = count;
-        sLightStamps.mCount = count;
-        for (u32 n = count; n < sLightFollow.mCount * 32u; n++) {
-            sLightFollow.mData[n / 32u] &= ~(1u << (n % 32u));
+        R.mLights.mCount = count;
+        R.mLightStamps.mCount = count;
+        for (u32 n = count; n < R.mLightFollow.mCount * 32u; n++) {
+            R.mLightFollow.mData[n / 32u] &= ~(1u << (n % 32u));
         }
-        sLightsDirty = true;
+        R.mLightsDirty = true;
     }
 
     static void takeLight(u32 index, const LightRecord& rRecord) {
-        sLightsSet = true;
+        Recorder& R = rec();
+        R.mLightsSet = true;
         growLights(index + 1);
-        if (sLightStamps.mData[index] == rRecord.mStamp) {
+        if (R.mLightStamps.mData[index] == rRecord.mStamp) {
             return;
         }
-        sLights.mData[index] = rRecord.mLight;
-        sLightStamps.mData[index] = rRecord.mStamp;
+        R.mLights.mData[index] = rRecord.mLight;
+        R.mLightStamps.mData[index] = rRecord.mStamp;
         growLightFollow(index / 32u + 1u);
-        u32& rWord = sLightFollow.mData[index / 32u];
+        u32& rWord = R.mLightFollow.mData[index / 32u];
         rWord = rRecord.mFollows ? (rWord | 1u << (index % 32u)) : (rWord & ~(1u << (index % 32u)));
-        sLightsDirty = true;
+        R.mLightsDirty = true;
     }
 
     void useLight(u32 index, const LightRecord& rRecord) {
@@ -1070,10 +1103,11 @@ namespace Frame {
     }
 
     void useAmbient(u32 channel, const f32* pColor) {
-        f32* pAmbient = sAmbient[channel & 1];
-        if (memcmp(pAmbient, pColor, sizeof(sAmbient[0])) != 0) {
-            memcpy(pAmbient, pColor, sizeof(sAmbient[0]));
-            sAmbientPair = NEBULA_NONE32;
+        Recorder& R = rec();
+        f32* pAmbient = R.mAmbient[channel & 1];
+        if (memcmp(pAmbient, pColor, sizeof(R.mAmbient[0])) != 0) {
+            memcpy(pAmbient, pColor, sizeof(R.mAmbient[0]));
+            R.mAmbientPair = NEBULA_NONE32;
         }
     }
 
@@ -1083,10 +1117,12 @@ namespace Frame {
     }
 
     const f32* ambientColor(u32 channel) {
-        return sAmbient[channel & 1];
+        Recorder& R = rec();
+        return R.mAmbient[channel & 1];
     }
 
     void startLights() {
+        Recorder& R = rec();
         NebulaLight light = {};
         LightValues::color(&light, NebulaColor8{255, 255, 255, 255});
         LightValues::pos(&light, 0.0f, 0.0f, 0.0f);
@@ -1095,17 +1131,18 @@ namespace Frame {
         LightValues::specularDir(&light, 0.0f, -1.0f, 0.0f);
         LightValues::specularDirHA(&light, 0.0f, -1.0f, 0.0f, 0.0f, -1.0f, 0.0f);
         LightValues::attn(&light, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
-        setLightRecord(&::sStartLight, light, true);
+        setLightRecord(&R.mStartLight, light, true);
         for (u32 i = 0; i < cMorePointLights; i++) {
-            takeLight(i, ::sStartLight);
+            takeLight(i, R.mStartLight);
         }
         trimLights(cMorePointLights);
     }
 
     u32 finishState(u32 state) {
+        Recorder& R = rec();
         if ((state & NEBULA_STATE_ALPHA_PASS) != 0) {
             state &= ~NEBULA_STATE_ALPHA_PASS;
-            if (sPassAlpha) {
+            if (R.mPassAlpha) {
                 state |= NEBULA_STATE_ALPHA_WRITE;
             }
         }
@@ -1113,18 +1150,20 @@ namespace Frame {
             state &= ~NEBULA_STATE_STENCIL_OWN;
         } else {
             state &= ~NEBULA_STATE_STENCIL(3, NEBULA_STENCIL_VOLUME | 3);
-            state |= NEBULA_STATE_STENCIL(sPassStencilTest, sPassStencilOp);
+            state |= NEBULA_STATE_STENCIL(R.mPassStencilTest, R.mPassStencilOp);
         }
         return state;
     }
 
     void setPassAlpha(bool write) {
-        sPassAlpha = write;
+        Recorder& R = rec();
+        R.mPassAlpha = write;
     }
 
     void setPassStencil(u8 test, u8 op) {
-        sPassStencilTest = test;
-        sPassStencilOp = op;
+        Recorder& R = rec();
+        R.mPassStencilTest = test;
+        R.mPassStencilOp = op;
     }
 
     static MR::GrowBuffer< NebulaLayoutInput > sLayoutRooms[cLayoutRooms];
@@ -1267,25 +1306,30 @@ namespace Frame {
     }
 
     void setObject(u32 slot, u32 generation) {
-        sSlot = slot;
-        sGeneration = generation;
-        sPart = 0;
+        Recorder& R = rec();
+        R.mSlot = slot;
+        R.mGeneration = generation;
+        R.mPart = 0;
     }
 
     u32 objectSlot() {
-        return sSlot;
+        Recorder& R = rec();
+        return R.mSlot;
     }
 
     u32 objectGeneration() {
-        return sGeneration;
+        Recorder& R = rec();
+        return R.mGeneration;
     }
 
     u32 nextPart() {
-        return sPart++;
+        Recorder& R = rec();
+        return R.mPart++;
     }
 
     void setPart(u32 part) {
-        sPart = part;
+        Recorder& R = rec();
+        R.mPart = part;
     }
 
     u32 newSlot() {
@@ -1293,20 +1337,22 @@ namespace Frame {
     }
 
     void targetBegin(const void* pKey, f32 across, f32 down, u32 clearRgba) {
-        sTarget = RenderTexture::idOf(pKey);
-        sLayer = NEBULA_LAYER_TARGET;
+        Recorder& R = rec();
+        R.mTarget = RenderTexture::idOf(pKey);
+        R.mLayer = NEBULA_LAYER_TARGET;
         NebulaFramePass& rPass = addPass(NEBULA_PASS_DRAW);
         rPass.first_item = store()->mItems.mCount;
         rPass.load = 1;
         rPass.clear_rgba = clearRgba;
         rPass.width = static_cast< u32 >(across * NEBULA_FRAME_UNITS);
         rPass.height = static_cast< u32 >(down * NEBULA_FRAME_UNITS);
-        sOpenDraw = static_cast< s32 >(store()->mPasses.mCount - 1);
+        R.mOpenDraw = static_cast< s32 >(store()->mPasses.mCount - 1);
     }
 
     void targetBeginPixels(const void* pKey, u32 width, u32 height, u32 clearRgba) {
+        Recorder& R = rec();
         targetBegin(pKey, 0.0f, 0.0f, clearRgba);
-        NebulaFramePass& rPass = store()->mPasses.mData[sOpenDraw];
+        NebulaFramePass& rPass = store()->mPasses.mData[R.mOpenDraw];
         rPass.width = width;
         rPass.height = height;
         rPass.pixels = 1;
@@ -1314,8 +1360,9 @@ namespace Frame {
 
     void targetBeginOverFrame(const void* pKey, f32 across, f32 down, u32 clearRgba, const void* pFrameKey,
                               NebulaTargetChannels channels, const void* pDepthKey) {
+        Recorder& R = rec();
         targetBegin(pKey, across, down, clearRgba);
-        NebulaFramePass& rPass = store()->mPasses.mData[sOpenDraw];
+        NebulaFramePass& rPass = store()->mPasses.mData[R.mOpenDraw];
         rPass.over_frame_texture = RenderTexture::idOf(pFrameKey);
         rPass.over_frame_depth = RenderTexture::idOf(pDepthKey);
         rPass.over_frame_channels = channels;
@@ -1323,26 +1370,28 @@ namespace Frame {
 
     void targetBeginPixelsOverFrame(const void* pKey, u32 width, u32 height, u32 clearRgba, const void* pFrameKey,
                                     NebulaTargetChannels channels, const void* pDepthKey) {
+        Recorder& R = rec();
         targetBeginOverFrame(pKey, 0.0f, 0.0f, clearRgba, pFrameKey, channels, pDepthKey);
-        NebulaFramePass& rPass = store()->mPasses.mData[sOpenDraw];
+        NebulaFramePass& rPass = store()->mPasses.mData[R.mOpenDraw];
         rPass.width = width;
         rPass.height = height;
         rPass.pixels = 1;
     }
 
     void targetEnd(const void*, NebulaTargetChannels channels) {
+        Recorder& R = rec();
         Store* pStore = store();
         // Every pass into the target carries what its picture holds.
         for (u32 i = pStore->mPasses.mCount; i != 0; i--) {
             NebulaFramePass& rPass = pStore->mPasses.mData[i - 1];
-            if (rPass.target != sTarget) {
+            if (rPass.target != R.mTarget) {
                 break;
             }
             rPass.channels = channels;
         }
-        sOpenDraw = -1;
-        sTarget = 0;
-        sLayer = sMainLayer;
+        R.mOpenDraw = -1;
+        R.mTarget = 0;
+        R.mLayer = R.mMainLayer;
     }
 
     void clear(u32 clearRgba, u32 channels) {
@@ -1450,20 +1499,21 @@ namespace Frame {
     }
 
     void sceneBegin(const f32 (*pView)[4]) {
+        Recorder& R = rec();
         Store* pStore = store();
         pStore->mList.flags |= NEBULA_FRAME_HAS_SCENE;
         NebulaFramePass& rPass = addPass(NEBULA_PASS_SCENE_BEGIN);
-        sSceneBegin = pStore->mPasses.mCount - 1;
-        sMainLayer = NEBULA_LAYER_SCENE;
-        sLayer = NEBULA_LAYER_SCENE;
-        sOpenDraw = -1;
+        R.mSceneBegin = pStore->mPasses.mCount - 1;
+        R.mMainLayer = NEBULA_LAYER_SCENE;
+        R.mLayer = NEBULA_LAYER_SCENE;
+        R.mOpenDraw = -1;
         rPass.scene_camera = NEBULA_NONE32;
         rPass.scene_view = NEBULA_NONE32;
         if (pView != nullptr) {
-            sSceneCamera = camera(pView, NEBULA_CAMERA_SCENE);
-            sSceneView = viewId();
-            rPass.scene_camera = sSceneCamera;
-            rPass.scene_view = sSceneView;
+            R.mSceneCamera = camera(pView, NEBULA_CAMERA_SCENE);
+            R.mSceneView = viewId();
+            rPass.scene_camera = R.mSceneCamera;
+            rPass.scene_view = R.mSceneView;
             if (pView[3][3] != 0.0f) {
                 // The player's up in the eye space of the scene's view.
                 const f32 x = pView[0][0] * pView[3][0] + pView[0][1] * pView[3][1] + pView[0][2] * pView[3][2];
@@ -1482,19 +1532,21 @@ namespace Frame {
     }
 
     void sceneView() {
-        if (sSceneBegin == NEBULA_NONE32) {
+        Recorder& R = rec();
+        if (R.mSceneBegin == NEBULA_NONE32) {
             return;
         }
-        sSceneView = viewId();
-        NebulaFramePass& rPass = store()->mPasses.mData[sSceneBegin];
+        R.mSceneView = viewId();
+        NebulaFramePass& rPass = store()->mPasses.mData[R.mSceneBegin];
         if (rPass.scene_camera != NEBULA_NONE32) {
-            rPass.scene_view = sSceneView;
+            rPass.scene_view = R.mSceneView;
         }
     }
 
     // The open sort run's last entry ends at the items so far.
     void sortClose(Store* pStore) {
-        const NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[sSortRun];
+        Recorder& R = rec();
+        const NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[R.mSortRun];
         if (rRun.entry_count != 0) {
             NebulaFrameSortEntry& rEntry = pStore->mSortEntries.mData[rRun.first_entry + rRun.entry_count - 1];
             rEntry.item_count = pStore->mItems.mCount - rEntry.first_item;
@@ -1502,8 +1554,9 @@ namespace Frame {
     }
 
     void sortBegin(u32 camera) {
+        Recorder& R = rec();
         Store* pStore = store();
-        sSortRun = pStore->mSortRuns.mCount;
+        R.mSortRun = pStore->mSortRuns.mCount;
         NebulaFrameSortRun& rRun = pStore->mSortRuns.add();
         rRun.pass = NEBULA_NONE32;
         rRun.camera = camera;
@@ -1512,7 +1565,8 @@ namespace Frame {
     }
 
     void sortEntry(const f32* pPoint, f32 bias, u32 rank) {
-        if (sSortRun == NEBULA_NONE32) {
+        Recorder& R = rec();
+        if (R.mSortRun == NEBULA_NONE32) {
             return;
         }
         Store* pStore = store();
@@ -1525,62 +1579,68 @@ namespace Frame {
         rEntry.point[1] = pPoint[1];
         rEntry.point[2] = pPoint[2];
         rEntry.bias = bias;
-        pStore->mSortRuns.mData[sSortRun].entry_count++;
+        pStore->mSortRuns.mData[R.mSortRun].entry_count++;
     }
 
     void sortEnd() {
-        if (sSortRun == NEBULA_NONE32) {
+        Recorder& R = rec();
+        if (R.mSortRun == NEBULA_NONE32) {
             return;
         }
         Store* pStore = store();
         sortClose(pStore);
-        NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[sSortRun];
+        NebulaFrameSortRun& rRun = pStore->mSortRuns.mData[R.mSortRun];
         // The run is the draw pass open at its end's when every entry's draws are in it; else, or with no draw, it is
         // drawn in the game's order and not listed.
         const u32 first = rRun.entry_count != 0 ? pStore->mSortEntries.mData[rRun.first_entry].first_item : 0;
-        if (sOpenDraw >= 0 && rRun.entry_count != 0 && first < pStore->mItems.mCount &&
-            pStore->mPasses.mData[sOpenDraw].first_item <= first) {
-            rRun.pass = static_cast< u32 >(sOpenDraw);
+        if (R.mOpenDraw >= 0 && rRun.entry_count != 0 && first < pStore->mItems.mCount &&
+            pStore->mPasses.mData[R.mOpenDraw].first_item <= first) {
+            rRun.pass = static_cast< u32 >(R.mOpenDraw);
         } else {
             pStore->mSortEntries.mCount = rRun.first_entry;
-            pStore->mSortRuns.mCount = sSortRun;
+            pStore->mSortRuns.mCount = R.mSortRun;
         }
-        sSortRun = NEBULA_NONE32;
+        R.mSortRun = NEBULA_NONE32;
     }
 
     void opaqueEnd() {
+        Recorder& R = rec();
         NebulaFramePass& rPass = addPass(NEBULA_PASS_OPAQUE_END);
-        rPass.scene_camera = sSceneCamera;
+        rPass.scene_camera = R.mSceneCamera;
         rPass.scene_view = viewId();
     }
 
     void sceneEnd() {
+        Recorder& R = rec();
         NebulaFramePass& rPass = addPass(NEBULA_PASS_SCENE_END);
-        rPass.scene_camera = sSceneCamera;
-        rPass.scene_view = sSceneView;
-        sMainLayer = NEBULA_LAYER_SCREEN;
-        sLayer = NEBULA_LAYER_SCREEN;
+        rPass.scene_camera = R.mSceneCamera;
+        rPass.scene_view = R.mSceneView;
+        R.mMainLayer = NEBULA_LAYER_SCREEN;
+        R.mLayer = NEBULA_LAYER_SCREEN;
     }
 
     void scene2D(bool) {
-        sOpenDraw = -1;
+        Recorder& R = rec();
+        R.mOpenDraw = -1;
         setObject(0, 0);
     }
 
     void mirror(bool begin) {
-        sMainLayer = begin ? NEBULA_LAYER_MIRROR : NEBULA_LAYER_SCENE;
-        if (sTarget == 0) {
-            sLayer = sMainLayer;
+        Recorder& R = rec();
+        R.mMainLayer = begin ? NEBULA_LAYER_MIRROR : NEBULA_LAYER_SCENE;
+        if (R.mTarget == 0) {
+            R.mLayer = R.mMainLayer;
         }
-        sOpenDraw = -1;
+        R.mOpenDraw = -1;
         setObject(0, 0);
     }
 
     // A phase's draws made outside any object (the silhouette fill, the mirror's fill) start from no object, so their
     // numbers do not depend on how many draws the object drawn last made.
     void phase(u8 phase) {
-        sPhase = phase;
-        sOpenDraw = -1;
+        Recorder& R = rec();
+        R.mPhase = phase;
+        R.mOpenDraw = -1;
         setObject(0, 0);
     }
 
@@ -1635,7 +1695,8 @@ namespace Frame {
     }
 
     void cameraCut(u32 cuts) {
-        sCuts = cuts;
+        Recorder& R = rec();
+        R.mCuts = cuts;
     }
 
 }  // namespace Frame
