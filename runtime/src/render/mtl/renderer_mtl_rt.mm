@@ -4,7 +4,9 @@
 // depth as a pass reads it, and the tracer's factor drawn over the scene's colour.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/render/render_config.h"
 #include "galaxy/render/rt/rt_active.h"
+#include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/texture_store.h"
 

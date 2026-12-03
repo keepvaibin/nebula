@@ -13,9 +13,11 @@ core/rt_walk.h). The pictures go where rt_verify.py reads them:
     DIR/rt/<stop>/cut/NN.png       20 frames from 2 before a camera cut, and cut.txt (`cut`)
     DIR/ref/<stop>.png             the same frame, the reference
 
-A `cut` stop's camera cut is the first its real-time run's log names after the picture's frame ("[rt] camera cut at game
-frame N", core/rt_glue.cpp); a third run takes the frames around it. A stop whose run names none has no cut frames, and
-rt_verify.py says so. A stop with no route is listed and left out. Then rt_verify.py judges the stops captured (its
+A `cut` stop's camera cut is made in play by a third run: at the picture's frame it calls MR::resetCameraMan (the game
+camera set again behind Mario, without blending: one cut, a frame or two later) and takes a picture every frame. The cut's
+frame is the first the run's log names from then on ("[rt] camera cut at game frame N", core/rt_glue.cpp, less the game
+frame the test's frame 0 is: "harness: frame 0 is game frame N"); the frames from 2 before it are kept. A run that names
+none has no cut frames, and rt_verify.py says so. A stop with no route is listed and left out. Then rt_verify.py judges the stops captured (its
 exit is this tool's: 0 every stop passes, 1 one fails, 2 it could not judge).
 """
 import argparse
@@ -41,7 +43,7 @@ FRAME = 400
 # stop: (stage, scenario), or the reason it has no route yet. A route is a stage's start with no input; the stops whose
 # place is past the start need a recorded input route first.
 ROUTES = {
-    "01-gateway-planet": ("HeavensDoorGalaxy", 1),
+    "01-gateway-planet": ("HeavensDoorGalaxy", 2),  # star 1 opens with a demo that waits for a button
     "02-good-egg-start": ("EggStarGalaxy", 1),
     "03-good-egg-glass": ("EggStarGalaxy", 1),  # the capsule stands in the start's view, behind the flowers
     "04-honeyhive-falls": ("HoneyBeeKingdomGalaxy", 1),
@@ -52,18 +54,25 @@ ROUTES = {
     "09-freezeflame": ("IceVolcanoGalaxy", 1),
     "10-melty-molten": ("HellProminenceGalaxy", 1),
     "11-ghostly-mansion": ("PhantomGalaxy", 1),
-    "12-library": "the library is a room of the Comet Observatory past its start: it needs an input route",
-    "13-beacon-jewels": "the Comet Observatory is no stage a test starts: it needs a route from the save's hub",
+    "12-library": "the library is a room of the Comet Observatory away from its start: it needs an input route",
+    "13-beacon-jewels": ("AstroGalaxy", 1),  # the Comet Observatory's start: the beacon ahead
     "14-moving-planets": ("FactoryGalaxy", 1),
     "15-star-reactor": ("KoopaBattleVs1Galaxy", 1),
     "16-mod-gold-mario": "it needs the gold Mario mod and its light, which the tree does not hold yet",
 }
 CUT_LINE = re.compile(r"^\[rt\] camera cut at game frame (\d+)", re.M)
+FRAME0_LINE = re.compile(r"harness: frame 0 is game frame (\d+)")
+# The cut run's pictures run this many frames past CUT_FRAMES, for the frames the cut comes after its call.
+CUT_SLACK = 6
+RESET_CAMERA = {"call": "MR::resetCameraMan", "signature": "void()", "args": []}
 
 
-def test_json(name, stage, scenario, pictures, about):
-    """A luma_test test: the stage started, ray tracing on, a picture at each (frame, name), the end after the last."""
-    steps = [{"at": frame, "picture": picture} for frame, picture in pictures]
+def test_json(name, stage, scenario, pictures, about, calls=()):
+    """A luma_test test: the stage started, ray tracing on, a picture at each (frame, name) and each (frame, call) made,
+    the end after the last."""
+    steps = [dict(call, at=frame) for frame, call in calls]
+    steps += [{"at": frame, "picture": picture} for frame, picture in pictures]
+    steps.sort(key=lambda step: step["at"])
     steps.append({"at": max(frame for frame, _ in pictures) + 10, "end": True})
     return {
         "harness": 1,
@@ -149,7 +158,6 @@ def main():
     live_runs = run_suite(args, scratch / "suite-live", scratch / "live")
     ref_runs = run_suite(args, scratch / "suite-ref", scratch / "ref", "rt-reference")
 
-    cuts = {}
     for stop in routed:
         run = live_runs.get(stop)
         if run is not None:
@@ -162,33 +170,35 @@ def main():
                 shot = picture(run, name)
                 if shot is not None:
                     shutil.copyfile(shot, still / (name + ".png"))
-            if "cut" in stops[stop]["gates"]:
-                text = (run / "run.log").read_text(encoding="utf-8", errors="replace")
-                later = [int(m) for m in CUT_LINE.findall(text) if int(m) > CUT_BEFORE]
-                if later:
-                    cuts[stop] = later[0]
-                else:
-                    print("capture: %s: its run names no camera cut" % stop)
         shot = picture(ref_runs[stop], "picture") if stop in ref_runs else None
         if shot is not None:
             shutil.copyfile(shot, ref_dir / (stop + ".png"))
 
-    if cuts:
-        cut_tests = {}
-        for stop, at in cuts.items():
-            frames = [(at - CUT_BEFORE + i, "cut%02d" % i) for i in range(CUT_FRAMES)]
-            cut_tests[stop] = test_json(stop, *ROUTES[stop], frames, "rt_verify stop %s, its camera cut" % stop)
+    cut_stops = [stop for stop in routed if "cut" in stops[stop]["gates"]]
+    if cut_stops:
+        frames = [(FRAME - CUT_BEFORE + i, "f%04d" % (FRAME - CUT_BEFORE + i)) for i in range(CUT_FRAMES + CUT_SLACK)]
+        cut_tests = {stop: test_json(stop, *ROUTES[stop], frames, "rt_verify stop %s, a camera cut in play" % stop,
+                                     calls=[(FRAME, RESET_CAMERA)])
+                     for stop in cut_stops}
         write_suite(scratch / "suite-cut", cut_tests)
         cut_runs = run_suite(args, scratch / "suite-cut", scratch / "cut")
-        for stop in cuts:
+        for stop in cut_stops:
+            run = cut_runs.get(stop)
+            text = (run / "run.log").read_text(encoding="utf-8", errors="replace") if run is not None else ""
+            zero = FRAME0_LINE.search(text)
+            later = [int(m) - int(zero.group(1)) for m in CUT_LINE.findall(text)] if zero else []
+            later = [at for at in later if FRAME <= at <= FRAME + CUT_SLACK]
+            if not later:
+                print("capture: %s: its cut run names no camera cut after the call" % stop)
+                continue
+            first = later[0] - CUT_BEFORE
             folder = rt_dir / stop / "cut"
             folder.mkdir(parents=True)
-            run = cut_runs.get(stop)
             for i in range(CUT_FRAMES):
-                shot = picture(run, "cut%02d" % i) if run is not None else None
+                shot = picture(run, "f%04d" % (first + i)) if first >= FRAME - CUT_BEFORE else None
                 if shot is not None:
                     shutil.copyfile(shot, folder / ("cut%02d.png" % i))
-            (folder / "cut.txt").write_text("# the first frame of the new shot (game frame %d)\n%d\n" % (cuts[stop], CUT_BEFORE),
+            (folder / "cut.txt").write_text("# the first frame of the new shot (the test's frame %d)\n%d\n" % (later[0], CUT_BEFORE),
                                             encoding="utf-8")
 
     command = [sys.executable, "-X", "utf8", "-I", str(HERE / "rt_verify.py"), "--rt-dir", str(rt_dir), "--ref-dir",
