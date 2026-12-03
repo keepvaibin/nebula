@@ -1224,7 +1224,7 @@ class Also(unittest.TestCase):
             g, w = self.run_also([name])
             self.assertIsNotNone(w.row(g, check), "%s: %s" % (name, [r["check"] for r in g.results]))
             self.assertEqual(w.row(g, check)["state"], "pass", name)
-        self.assertEqual(sorted(gate.ALSO_PARTS), ["pace/tablet", "replays/rates", "replays/software", "sanitizer/tour", "soak", "soak/long",
+        self.assertEqual(sorted(gate.ALSO_PARTS), ["fuzz", "pace/tablet", "replays/rates", "replays/software", "sanitizer/tour", "soak", "soak/long",
                                                    "speed/anchor", "stress"])
         self.assertTrue(all(part.run is not None for part in gate.ALSO_PARTS.values()), "every name of the table is built")
 
