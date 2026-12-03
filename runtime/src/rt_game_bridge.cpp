@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The ray-tracing record of the game module (rt_game_bridge.h).
+#include "rt_game_bridge.h"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace galaxy {
+namespace {
+
+using ExportFn = const NebulaRtSignals* (*)(void);
+
+std::atomic<const NebulaRtSignals*> g_record{nullptr};
+// Calls to rt_game_signals() while unbound: one in kRetryEvery looks for the module (the first too).
+std::atomic<unsigned> g_unbound_calls{0};
+constexpr unsigned kRetryEvery = 256u;
+
+std::uint32_t load_sequence(const NebulaRtSignals* record, std::memory_order order) {
+    // The game writes the field with an atomic store; a read of it is an atomic load of the same word.
+    return std::atomic_ref<std::uint32_t>(const_cast<std::uint32_t&>(record->sequence)).load(order);
+}
+
+#if defined(_WIN32)
+void* find_in_loaded_module(const char* name) {
+    static constexpr const wchar_t* kNames[] = {L"smg_game.dll", L"smg_game_plain.dll"};
+    for (const wchar_t* module_name : kNames) {
+        const HMODULE module = GetModuleHandleW(module_name);
+        if (module == nullptr) continue;
+        if (void* found = reinterpret_cast<void*>(GetProcAddress(module, name))) return found;
+    }
+    return nullptr;
+}
+#else
+void* find_in_loaded_module(const char* name) {
+    // Among everything the process has loaded (the game module is a library a mod's code and the host may have opened
+    // global), then the two modules by name, only if already loaded (RTLD_NOLOAD: nothing is loaded here).
+    if (void* found = dlsym(RTLD_DEFAULT, name)) return found;
+#if defined(__APPLE__)
+    constexpr const char* kNames[] = {"libsmg_game.dylib", "libsmg_game_plain.dylib", "smg_game.framework/smg_game"};
+#else
+    constexpr const char* kNames[] = {"libsmg_game.so", "libsmg_game_plain.so"};
+#endif
+    for (const char* module_name : kNames) {
+        void* const library = dlopen(module_name, RTLD_LAZY | RTLD_NOLOAD);
+        if (library == nullptr) continue;
+        void* const found = dlsym(library, name);
+        dlclose(library);  // NOLOAD added a reference only: the module stays loaded by its owner
+        if (found != nullptr) return found;
+    }
+    return nullptr;
+}
+#endif
+
+}  // namespace
+
+bool rt_game_bind(RtSymbolResolver resolve) {
+    g_record.store(nullptr, std::memory_order_release);
+    if (resolve == nullptr) return false;
+    void* const symbol = resolve(NEBULA_RT_SIGNALS_EXPORT);
+    if (symbol == nullptr) return false;
+    const NebulaRtSignals* const record = reinterpret_cast<ExportFn>(symbol)();
+    if (record == nullptr || record->version != NEBULA_RT_SIGNALS_VERSION || record->size != sizeof(NebulaRtSignals)) {
+        return false;
+    }
+    g_record.store(record, std::memory_order_release);
+    return true;
+}
+
+bool rt_game_bind_loaded() {
+    return rt_game_bind(&find_in_loaded_module);
+}
+
+void rt_game_unbind() {
+    g_record.store(nullptr, std::memory_order_release);
+}
+
+const NebulaRtSignals* rt_game_signals() {
+    if (const NebulaRtSignals* const record = g_record.load(std::memory_order_acquire)) return record;
+    if (g_unbound_calls.fetch_add(1u, std::memory_order_relaxed) % kRetryEvery == 0u) {
+        rt_game_bind_loaded();
+        return g_record.load(std::memory_order_acquire);
+    }
+    return nullptr;
+}
+
+bool rt_game_read(NebulaRtSignals* out) {
+    const NebulaRtSignals* const src = rt_game_signals();
+    if (src == nullptr || out == nullptr) return false;
+    // The part of the header the game replaces at each publish: from `frame` to the arrays.
+    constexpr std::size_t kHeader = offsetof(NebulaRtSignals, lights) - offsetof(NebulaRtSignals, frame);
+    constexpr int kTries = 16;
+    for (int attempt = 0; attempt < kTries; ++attempt) {
+        const std::uint32_t before = load_sequence(src, std::memory_order_acquire);
+        if (before == 0u) return false;      // never published
+        if ((before & 1u) != 0u) continue;  // the game is writing it
+        std::memcpy(&out->frame, &src->frame, kHeader);
+        // The counts may be torn while the game writes: past the capacity they are not read, and the try is lost.
+        if (out->light_count > NEBULA_RT_MAX_LIGHTS || out->drop_shadow_count > NEBULA_RT_MAX_DROP_SHADOWS) continue;
+        std::memcpy(out->lights, src->lights, sizeof(NebulaRtLight) * out->light_count);
+        std::memcpy(out->drop_shadows, src->drop_shadows, sizeof(NebulaRtDropShadow) * out->drop_shadow_count);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (load_sequence(src, std::memory_order_relaxed) != before) continue;
+        out->version = src->version;
+        out->size = src->size;
+        out->sequence = before;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace galaxy

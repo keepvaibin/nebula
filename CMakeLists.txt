@@ -217,6 +217,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/luma_input.cpp
     runtime/src/mod_plugins.cpp
     runtime/src/game_module.cpp
+    runtime/src/rt_game_bridge.cpp
     native/host/luma_guard.cpp
     native/host/crash_watch.cpp
     runtime/src/mods.cpp
