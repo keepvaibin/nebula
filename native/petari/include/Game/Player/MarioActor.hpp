@@ -68,6 +68,13 @@ enum PlayerMode {
 
 extern bool gIsLuigi;  // set by MarioActor::init2 from MR::isPlayerLuigi
 
+namespace MR {
+    // The hidden body's carried object (tests/engine/mod-hidden-carry, M-064): two of Mario's own actors taken in and out
+    // of his hand while a mod hides his body, then the body shown. The checks that failed (0: none), 0xffffffff
+    // without a player.
+    u32 checkModHiddenCarry();
+}  // namespace MR
+
 // MarioActor::mModHidden's bits (player.set_drawn; luma_player.h LUMA_PLAYER_DRAWN_*).
 const u8 kModHiddenBody = 1;
 const u8 kModHiddenShadow = 2;
@@ -406,6 +413,9 @@ public:
     void writeBackScreenBox() const;
     void calc1stPersonView();
     void hideBeeFur();
+    void hideMorphParts();
+    void hideModAttached(LiveActor* pCarried);
+    void showModAttached();
     void calcFogLighting();
     void resetFog();
     void updateAlphaList(u8);
@@ -429,6 +439,7 @@ public:
     void initDarkMask();
     void updateDarkMask(u16);
     void showBeeFur();
+    void showMorphParts();
     bool drawDarkMask() const;
 
     // Defined in MarioActorMatrix
@@ -702,6 +713,7 @@ public:
     // LumaCore's note that it hid his attachments (the Bee's fur and wings, what he carries, the Rainbow's glow). He
     // still moves, animates and plays effects; his reflection stays.
     u8 mModHidden;
+    LiveActor* mModHiddenCarry;  // what a mod's hidden body hid in his hand (hideModAttached), shown again when it leaves
     Vec3f mThrowProbePos;  // the throw vector's probe point (updateThrowVector)
     f32 mTakingWobble;  // the taken item's wobble phase
     FixedPosition* mTakingFixedPos;  // the hand point the taken item follows

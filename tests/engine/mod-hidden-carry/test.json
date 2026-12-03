@@ -1,0 +1,30 @@
+{
+  "harness": 1,
+  "name": "mod-hidden-carry",
+  "about": "M-064: while a mod hides Mario's body (player.set_drawn), what he carries is hidden only while he carries it: two of his own actors taken in and out of his hand, then the body shown (MR::checkModHiddenCarry). Nothing he let go of stays hidden.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::checkModHiddenCarry",
+      "signature": "u32()",
+      "args": [],
+      "fact": "carry.failed"
+    },
+    {
+      "at": 90,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "carry.failed",
+      "is": 0
+    }
+  ]
+}

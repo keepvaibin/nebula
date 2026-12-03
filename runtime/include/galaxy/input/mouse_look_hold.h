@@ -1,7 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <cmath>
+#include <cstdint>
+
 namespace galaxy::input {
+
+// The look a game frame carries (input 1.4 look, M-060): the turns of every controller read in it, summed (a world
+// rate above real time reads the controllers once a world step); none from the moment the next frame begins, read
+// or not. `on` and `device` are the last read's.
+struct LookFrame {
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    bool on = false;
+    std::uint32_t device = 0u;
+    void begin() noexcept { yaw = pitch = 0.0f; }
+    void read(float yaw_turn, float pitch_turn, bool holding, std::uint32_t read_device) noexcept {
+        if (holding) {
+            yaw += yaw_turn;
+            pitch += pitch_turn;
+        }
+        on = holding;
+        device = read_device;
+    }
+};
+
+// The game frame a rumble of `seconds` asked at frame `now` stops at: game frames are 60 a second whatever the world's
+// rate and however many reads a frame makes (M-060).
+inline std::uint64_t rumble_end(std::uint64_t now, float seconds) noexcept {
+    return now + static_cast<std::uint64_t>(std::ceil(seconds * 60.0f));
+}
 
 // What the window's thread knows when it decides a mod's first-person look's mouse hold (input 1.4 look_mode).
 struct MouseLookWindow {

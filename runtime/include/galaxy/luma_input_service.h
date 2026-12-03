@@ -23,6 +23,8 @@ void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t de
 // Game thread, at the same read: the strongest rumble the mods ask on `player` now, 0 to 255 (0: none). The host
 // drives the stronger of it and the game's.
 [[nodiscard]] std::uint8_t mod_rumble(std::uint32_t player) noexcept;
+// Game thread, as each game frame begins (svc_frame_begun): the look starts the frame from none, the rumbles count it.
+void frame_begun() noexcept;
 
 // What aims the main player's pointer (input 1.2 pointer_source), for the live controls at each sample (any thread):
 // `source` a galaxy::input::PointerSource (None: the player's controls choose), `gyro_scale` the gyro's turn.

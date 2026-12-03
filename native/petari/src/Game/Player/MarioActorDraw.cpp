@@ -11,6 +11,11 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Player/MarioActor.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/Util/SceneUtil.hpp"
+#include "Game/LiveActor/HitSensor.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
+#include <nebula_module.h>
 #include "Game/Player/MarioAnimator.hpp"
 #include "Game/Player/MarioParts.hpp"
 #include "Game/Player/MarioState.hpp"
@@ -417,13 +422,14 @@ void MarioActor::calcViewAndEntry() {
     }
 
     // A mod's hidden body (player.set_drawn): his attachments hidden each frame (the game shows new ones as they come:
-    // a morph's wings, a taken shell), shown once when the body is drawn again.
+    // a morph's wings, a taken shell), what leaves his hand shown at once, the rest when the body is drawn again.
     if ((mModHidden & kModHiddenBody) != 0) {
-        hideBeeFur();
+        const HitSensor* const pCarry = getCarrySensor();
+        hideModAttached(pCarry != nullptr ? pCarry->mHost : nullptr);
         mModHidden |= kModHiddenAttached;
     } else if ((mModHidden & kModHiddenAttached) != 0) {
         mModHidden &= static_cast< u8 >(~kModHiddenAttached);
-        showBeeFur();
+        showModAttached();
     }
 
     switch (mCurrModel) {
@@ -992,3 +998,48 @@ void MarioActor::copyMaterial(Model* pModel, u32 materialNo, s32 packetIndex) {
         shapePacket->mMaterial = matPacket->mMaterial;
     }
 }
+
+namespace MR {
+    u32 checkModHiddenCarry() {
+        MarioActor* const pMario = MR::isExistSceneObj(SceneObj_MarioHolder) ? MarioAccess::getPlayerActor() : nullptr;
+        if (pMario == nullptr || pMario->mSpinTico == nullptr || pMario->mTurtleShadow == nullptr) {
+            return 0xffffffffu;
+        }
+        LiveActor* const pFirst = pMario->mSpinTico;
+        LiveActor* const pSecond = pMario->mTurtleShadow;
+        const bool firstHidden = MR::isNoEntryDrawBuffer(pFirst);
+        const bool secondHidden = MR::isNoEntryDrawBuffer(pSecond);
+        LiveActor* const pBefore = pMario->mModHiddenCarry;
+        MR::showModel(pFirst);
+        MR::showModel(pSecond);
+        u32 failed = 0;
+        const auto expect = [&failed](bool good, const char* pWhat) {
+            if (!good) {
+                failed++;
+                nebula_log("mod hidden carry: %s\n", pWhat);
+            }
+        };
+        pMario->mModHiddenCarry = nullptr;
+        pMario->hideModAttached(pFirst);
+        pMario->hideModAttached(pFirst);
+        expect(MR::isNoEntryDrawBuffer(pFirst), "the carried object is hidden");
+        pMario->hideModAttached(pSecond);
+        expect(!MR::isNoEntryDrawBuffer(pFirst), "the one that left his hand is shown again");
+        expect(MR::isNoEntryDrawBuffer(pSecond), "the one taken next is hidden");
+        pMario->hideModAttached(nullptr);
+        expect(!MR::isNoEntryDrawBuffer(pSecond), "an empty hand: the last one is shown");
+        pMario->hideModAttached(pFirst);
+        pMario->showModAttached();
+        expect(!MR::isNoEntryDrawBuffer(pFirst), "the body back: what he carries is shown");
+        expect(pMario->mModHiddenCarry == nullptr, "and nothing is left remembered");
+        pMario->mModHiddenCarry = pBefore;
+        if (firstHidden) {
+            MR::hideModel(pFirst);
+        }
+        if (secondHidden) {
+            MR::hideModel(pSecond);
+        }
+        nebula_log("mod hidden carry: %u checks failed\n", failed);
+        return failed;
+    }
+}  // namespace MR

@@ -1,0 +1,30 @@
+{
+  "harness": 1,
+  "name": "rig-joint-eye",
+  "about": "M-066: a JOINT rig on Mario's \"Face0\" with his body squashed and his look offset set: the eye is where his head is drawn (MarioActor::getRealPos), within a thousandth of a unit (MR::checkRigJointEye).",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::checkRigJointEye",
+      "signature": "u32()",
+      "args": [],
+      "fact": "rig.eye_off"
+    },
+    {
+      "at": 90,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "rig.eye_off",
+      "is": 0
+    }
+  ]
+}

@@ -3360,6 +3360,7 @@ const char* svc_game_id(void*) {
 }
 
 void svc_frame_begun(void*, int black, uint32_t frame) {
+    galaxy::luma_input::frame_begun();
     gGameFrames.store(frame, std::memory_order_relaxed);
     gFrameShowsPicture.store(black == 0, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)

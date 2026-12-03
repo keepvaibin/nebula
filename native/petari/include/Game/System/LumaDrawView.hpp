@@ -44,3 +44,10 @@ namespace luma {
         }  // namespace view
     }  // namespace draw
 }  // namespace luma
+
+namespace MR {
+    // The JOINT rig's eye on Mario (tests/engine/rig-joint-eye, M-066): with his body scaled and his look offset set, the
+    // eye on "Face0" against where his head is drawn (MarioActor::getRealPos), in thousandths of a unit (0: the same),
+    // or 0xffffffff without a player.
+    u32 checkRigJointEye();
+}  // namespace MR

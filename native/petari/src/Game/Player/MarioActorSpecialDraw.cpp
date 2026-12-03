@@ -174,18 +174,49 @@ void MarioActor::calc1stPersonView() {
 }
 
 void MarioActor::hideBeeFur() {
+    hideMorphParts();
+    if (getCarrySensor() != nullptr) {
+        MR::hideModel(getCarrySensor()->mHost);
+    }
+}
+
+// The Bee's wings and fur, the Rainbow's glow.
+void MarioActor::hideMorphParts() {
     if (mMario->isPlayerModeBee()) {
         mBeeWing->kill();
         mBeeFur->offDraw(-1);
     }
 
-    if (getCarrySensor() != nullptr) {
-        MR::hideModel(getCarrySensor()->mHost);
-    }
-
     if (mMario->isPlayerModeInvincible()) {
         mBlurState = 0;
         stopEffect("無敵中");
+    }
+}
+
+// A mod's hidden body (player.set_drawn, M-064), each frame: what he carries is hidden while he carries it, and what
+// left his hand (thrown, dropped, put down, swapped) is shown again at once; the morph's parts as hideBeeFur.
+void MarioActor::hideModAttached(LiveActor* pCarried) {
+    if (pCarried != mModHiddenCarry) {
+        if (mModHiddenCarry != nullptr) {
+            MR::showModel(mModHiddenCarry);
+        }
+        mModHiddenCarry = pCarried;
+    }
+    if (pCarried != nullptr) {
+        MR::hideModel(pCarried);
+    }
+    hideMorphParts();
+}
+
+// The body drawn again: what he carries shown; the morph's parts too, unless the game's own close-camera fade hides
+// them now (mFpViewHidden), which shows them itself.
+void MarioActor::showModAttached() {
+    if (mModHiddenCarry != nullptr) {
+        MR::showModel(mModHiddenCarry);
+        mModHiddenCarry = nullptr;
+    }
+    if (!mFpViewHidden) {
+        showMorphParts();
     }
 }
 
@@ -693,13 +724,16 @@ bool MarioActor::drawDarkMask() const {
 }
 
 void MarioActor::showBeeFur() {
+    if (getCarrySensor() != nullptr) {
+        MR::showModel(getCarrySensor()->mHost);
+    }
+    showMorphParts();
+}
+
+void MarioActor::showMorphParts() {
     if (mMario->isPlayerModeBee()) {
         mBeeWing->appear();
         mBeeFur->onDraw(-1);
-    }
-
-    if (getCarrySensor() != nullptr) {
-        MR::showModel(getCarrySensor()->mHost);
     }
 
     if (mMario->isPlayerModeInvincible()) {

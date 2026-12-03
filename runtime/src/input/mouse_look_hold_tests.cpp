@@ -3,6 +3,8 @@
 // ends it (minimised, another window in front, moved, gone), with no controller read after it.
 #include "galaxy/input/mouse_look_hold.h"
 
+#include <cmath>
+
 #include <iostream>
 #include <stdexcept>
 
@@ -73,6 +75,22 @@ void sdl_grab_where_relative_is_refused() {
     (void)given.update(false, relative, grab);
     check(relative_off == 1 && grabs == 1, "relative mode turned off, no grab");
 }
+// Three reads in one frame (a world rate of 3): the frame's look is their sum, not the last; the next frame starts
+// from none even before its read; a read that does not hold adds nothing (M-060).
+void every_read_of_a_frame() {
+    galaxy::input::LookFrame frame;
+    frame.read(0.1f, 0.01f, true, 3u);
+    frame.read(0.2f, 0.02f, true, 3u);
+    frame.read(0.3f, 0.03f, true, 4u);
+    check(std::fabs(frame.yaw - 0.6f) < 1e-6f && std::fabs(frame.pitch - 0.06f) < 1e-6f, "a frame's look: every read's turn");
+    check(frame.on && frame.device == 4u, "on and the device: the last read's");
+    frame.begin();
+    check(frame.yaw == 0.0f && frame.pitch == 0.0f, "the next frame starts from none");
+    frame.read(0.5f, 0.5f, false, 0u);
+    check(frame.yaw == 0.0f && !frame.on, "a read that does not hold turns nothing");
+    check(galaxy::input::rumble_end(100u, 0.5f) == 130u && galaxy::input::rumble_end(7u, 0.0f) == 7u,
+          "a rumble lasts its seconds in game frames");
+}
 }  // namespace
 
 int main() {
@@ -80,6 +98,7 @@ int main() {
         held_while_wanted_in_front();
         given_back_by_the_window_alone();
         sdl_grab_where_relative_is_refused();
+        every_read_of_a_frame();
         std::cout << "mouse look hold: held while wanted in front, given back by the window's own messages\n";
         return 0;
     } catch (const std::exception& error) {

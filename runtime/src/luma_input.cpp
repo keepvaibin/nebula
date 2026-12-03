@@ -11,6 +11,7 @@
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/input/mod_actions.h"
+#include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/mods.h"
@@ -65,8 +66,8 @@ static_assert(bit(LUMA_INPUT_BUTTON_A) == bit(NEBULA_BUTTON_A) && bit(LUMA_INPUT
                   bit(LUMA_INPUT_BUTTON_HOME) == bit(NEBULA_BUTTON_HOME) && bit(LUMA_INPUT_BUTTON_C) == bit(NEBULA_BUTTON_C),
               "the input service's buttons are the game's (nebula_game_api.h)");
 
-constexpr float kReadsPerSecond = 60.0f;  // the game reads its controllers once a frame
 constexpr float kRumbleMostSeconds = 10.0f;
+std::atomic<std::uint64_t> g_frames{0u};  // game frames begun (frame_begun): the rumbles' clock
 constexpr std::size_t kReportsKept = 64u;
 
 std::atomic<const LumaServiceKernel*> g_kernel{nullptr};
@@ -272,7 +273,7 @@ struct ModRecord {
     void* watch_user = nullptr;
     std::uint32_t changed = 0;  // players whose device changed since the last delivery (bits)
     float rumble[LUMA_INPUT_PLAYERS] = {};
-    std::uint64_t rumble_until[LUMA_INPUT_PLAYERS] = {};  // the player's read count it stops at
+    std::uint64_t rumble_until[LUMA_INPUT_PLAYERS] = {};  // the game frame it stops at (g_frames)
     bool orphan = false;  // ended while its node was queued: freed by drop
 };
 std::vector<ModRecord*> g_records;  // game thread
@@ -1107,7 +1108,7 @@ std::int32_t input_rumble(const LumaMod* mod, std::uint32_t player, float streng
     }
     ModRecord* record = record_of(mod, true);
     record->rumble[player] = strength;
-    record->rumble_until[player] = g_players[player].reads + static_cast<std::uint64_t>(std::ceil(seconds * kReadsPerSecond));
+    record->rumble_until[player] = galaxy::input::rumble_end(g_frames.load(std::memory_order_relaxed), seconds);
     g_active.store(true, std::memory_order_release);
     return LUMA_OK;
 }
@@ -1170,7 +1171,7 @@ float g_look_yaw = 0.0f;    // g_look_mutex
 float g_look_pitch = 0.0f;  // g_look_mutex
 std::uint32_t g_look_device = 0u;  // g_look_mutex
 bool g_look_holding = false;       // g_look_mutex
-LumaInputLook g_look_frame{};      // game thread
+galaxy::input::LookFrame g_look_frame;  // game thread: the turn of this game frame's reads
 
 void look_off() {
     g_look_on.store(false, std::memory_order_release);
@@ -1178,7 +1179,7 @@ void look_off() {
     const std::lock_guard<std::mutex> lock(g_look_mutex);
     g_look_yaw = g_look_pitch = 0.0f;
     g_look_holding = false;
-    g_look_frame = LumaInputLook{};
+    g_look_frame = galaxy::input::LookFrame{};
 }
 
 std::int32_t input_look_mode(const LumaMod* mod, LumaInputPad pad, std::int32_t on, float scale) {
@@ -1223,7 +1224,12 @@ std::int32_t input_look(const LumaMod* mod, LumaInputPad pad, LumaInputLook* out
     if (size < kLookLeast) {
         return struct_size(mod, where, "LumaInputLook", size, kLookLeast);
     }
-    if (luma_struct_out(mod_kernel(), mod, out, size, g_look_frame) != LUMA_OK) {
+    LumaInputLook look{};
+    look.yaw = g_look_frame.yaw;
+    look.pitch = g_look_frame.pitch;
+    look.on = g_look_frame.on ? 1u : 0u;
+    look.device = g_look_frame.device;
+    if (luma_struct_out(mod_kernel(), mod, out, size, look) != LUMA_OK) {
         return argument(mod, where, "out");
     }
     return LUMA_OK;
@@ -1641,18 +1647,21 @@ std::span<const LumaServiceProvider* const> providers(void (*log)(const char*)) 
     return kProviders;
 }
 
+void frame_begun() noexcept {
+    g_frames.fetch_add(1u, std::memory_order_relaxed);
+    g_look_frame.begin();
+}
+
 void game_read(std::uint32_t player, NebulaInputSample* sample, std::uint32_t device, bool motor) noexcept {
     if (!g_mods.load(std::memory_order_acquire) || player >= LUMA_INPUT_PLAYERS || sample == nullptr) {
         return;  // no mod: nothing asks
     }
     if (player == 0u && g_look_on.load(std::memory_order_acquire)) {
-        // The look this read carries: what the live controls gathered since the last, times the mod's scale.
+        // The look this read carries: what the live controls gathered since the last, times the mod's scale, added to
+        // the frame's (M-060: a world rate above real time reads once a world step).
         const float scale = g_look_scale.load(std::memory_order_relaxed);
         const std::lock_guard<std::mutex> lock(g_look_mutex);
-        g_look_frame.yaw = g_look_holding ? g_look_yaw * scale : 0.0f;
-        g_look_frame.pitch = g_look_holding ? g_look_pitch * scale : 0.0f;
-        g_look_frame.on = g_look_holding ? 1u : 0u;
-        g_look_frame.device = g_look_device;
+        g_look_frame.read(g_look_yaw * scale, g_look_pitch * scale, g_look_holding, g_look_device);
         g_look_yaw = g_look_pitch = 0.0f;
     }
     PlayerRead& read = g_players[player];
@@ -1728,7 +1737,7 @@ std::uint8_t mod_rumble(std::uint32_t player) noexcept {
         return 0u;
     }
     float strongest = 0.0f;
-    const std::uint64_t now = g_players[player].reads;
+    const std::uint64_t now = g_frames.load(std::memory_order_relaxed);
     for (ModRecord* record : g_records) {
         if (record->rumble[player] <= 0.0f) {
             continue;

@@ -1,4 +1,10 @@
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/Player/Mario.hpp"
+#include "Game/Player/MarioAccess.hpp"
+#include "Game/Player/MarioActor.hpp"
+#include "Game/Util/SceneUtil.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
+#include <nebula_module.h>
 
 #include "Game/Camera/CameraContext.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
@@ -207,7 +213,14 @@ namespace luma {
                         if (!hasJoint(pActor, pJoint)) {
                             return false;
                         }
-                        const MtxPtr pJointMtx = MR::getJointMtx(pActor, pJoint);
+                        // Mario places his joints with his body's scale and his look offset (MarioActor::getRealMtx,
+                        // M-066): the eye where his head is drawn.
+                        Mtx realMtx;
+                        MtxPtr pJointMtx = MR::getJointMtx(pActor, pJoint);
+                        if (lumacore::isA(lumacore::classOf(pActor), lumacore::kClassId< MarioActor >)) {
+                            static_cast< const MarioActor* >(pActor)->getRealMtx(realMtx, pJoint);
+                            pJointMtx = realMtx;
+                        }
                         pEye->set(pJointMtx[0][3], pJointMtx[1][3], pJointMtx[2][3]);
                         pAt->set(pEye->x + front.x * 100.0f, pEye->y + front.y * 100.0f, pEye->z + front.z * 100.0f);
                         return true;
@@ -995,3 +1008,30 @@ namespace luma {
         }  // namespace view
     }  // namespace draw
 }  // namespace luma
+
+namespace MR {
+    u32 checkRigJointEye() {
+        MarioActor* const pMario = MR::isExistSceneObj(SceneObj_MarioHolder) ? MarioAccess::getPlayerActor() : nullptr;
+        if (pMario == nullptr || !MR::isExistJoint(pMario, "Face0")) {
+            return 0xffffffffu;
+        }
+        const Mtx34f scaleBefore = pMario->mBaseScaleMtx;
+        const Vec3f lookBefore = pMario->mMario->mLookOfs;
+        // A squash and a look offset, as a crushing or a step down gives him.
+        pMario->mBaseScaleMtx.mMtx[0][0] *= 1.3f;
+        pMario->mBaseScaleMtx.mMtx[1][1] *= 0.6f;
+        pMario->mBaseScaleMtx.mMtx[2][2] *= 1.3f;
+        pMario->mMario->mLookOfs.set(0.0f, -25.0f, 10.0f);
+        Vec3f eye, at, up;
+        const Vec3f none(0.0f, 0.0f, 0.0f);
+        const bool found = luma::draw::view::actorEye(pMario, LUMA_DRAW_VIEW_RIG_JOINT, none, "Face0", &eye, &at, &up);
+        Vec3f drawn;
+        pMario->getRealPos("Face0", &drawn);
+        pMario->mBaseScaleMtx = scaleBefore;
+        pMario->mMario->mLookOfs = lookBefore;
+        const Vec3f apart(eye.x - drawn.x, eye.y - drawn.y, eye.z - drawn.z);
+        const f32 off = found ? apart.length() : 1.0e6f;
+        nebula_log("rig joint eye: %.3f from the drawn head\n", off);
+        return static_cast< u32 >(off * 1000.0f + 0.5f);
+    }
+}  // namespace MR

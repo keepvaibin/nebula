@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* LumaCore's input services (docs/modding/reference/services/input.md).
 
-   `input` 1.3, no permission: LUMA_SERVICE(slot, "input", "1.3").
+   `input` 1.4, no permission: LUMA_SERVICE(slot, "input", "1.4").
    - The mod's own actions (1.0), which the player binds in Controls. An action is a `key` option of the mod's
      luma.json (luma-format revision 5): its `key` is the action's id, its `name` what Controls shows, its `default`
      the game control it follows until the player binds it (one of input_bindings.cpp's kTargetIds: "c" follows the
