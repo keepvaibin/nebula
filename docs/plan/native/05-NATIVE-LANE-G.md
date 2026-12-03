@@ -1136,8 +1136,11 @@ The game step runs on one thread (`git grep -n -E "std::thread|parallel_for" 241
   replay stops and the quick tour on three renderers equal with it new); 2c-2 (a chunk takes the main writer's
   values where it starts and hands nothing back, so no chunk's start depends on the chunk before it; whether a draw
   pass goes on across a chunk's edge is settled at the join from how each stretch ends; the 20 replay stops and the
-  quick tour on three renderers equal with it new). Left: 2c-3, the chunks on workers, with the sanitizer's proof;
-  then `chunks` new by default and the single writer's path deleted.
+  quick tour on three renderers equal with it new); 2c-3 (the 3-D phases' model draw categories recorded on the
+  workers in the plain module, the runs that draw from the same model data on one thread; the custom draw types on
+  the game thread; the allocator and the texture table locked only while shared; `chunks` new by main's default, the
+  one writer's path kept as the reference; the 20 replay stops the same, the quick tour passing on three renderers
+  with every core and on Direct3D 12 with no workers and two). Closed (46e4372bf).
 - **Read first.** P-146's other file-scope state is not placed by the skeleton or FM: the text writer's material, glyph run and matrix (`native/petari/src/Game/Ui/CharWriter.cpp:13-20`), the pending pane draw (`native/petari/src/Game/Ui/UiCommon.cpp:21-29`), the five matrices of `MtxUtil` (`native/petari/src/Game/Util/MtxUtil.cpp:6-14`), the fur's one `SiteMaterial` rewritten per shell (`native/petari/src/Game/Util/FurDrawer.cpp:17`), the pivot shuffle in `MR::sort` (`native/petari/include/Game/Util/SortUtil.hpp:67-78`, a function-local static shared by every sort, so a sort's order among equal keys follows the sorts before it) and the static buffer of `AstroMapObjFunction::getModelName` (`native/petari/src/Game/MapObj/AstroMapObjFunction.cpp:206-213`). Each is closed in G3.7's "Parts closed here" (plan decision); read each whole at the landing whose worker part reaches it and say which.
 
 ### G3.7 First-call stores; the shared state closed

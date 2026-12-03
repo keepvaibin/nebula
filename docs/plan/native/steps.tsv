@@ -107,7 +107,7 @@ order	step	package	title	package_needs	card_file	state	commit
 106	G3.3	G3	Collision queries with caller buffers; shadows on workers	S0.2,R6	05-NATIVE-LANE-G.md	landed	42f7b849a
 107	G3.4	G3	Animation without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	958845b59
 108	G3.5	G3	Particles without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	058f50b5d
-109	G3.6	G3	The frame list's recorders	S0.2,R6	05-NATIVE-LANE-G.md	open	
+109	G3.6	G3	The frame list's recorders	S0.2,R6	05-NATIVE-LANE-G.md	landed	46e4372bf
 110	G3.7	G3	First-call stores; the shared state closed	S0.2,R6	05-NATIVE-LANE-G.md	open	
 111	G4.0	G4	Take the step-speed commits already written	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
 112	G4.1	G4	Collision	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
