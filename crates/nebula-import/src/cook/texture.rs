@@ -576,6 +576,11 @@ impl Drop for NamingFile {
     }
 }
 
+/// The file being cooked on this thread (see NamingFile; empty when none is).
+pub fn naming_file() -> String {
+    NAMING_FILE.with(|f| f.borrow().clone())
+}
+
 /// Set while a store is cooked: every named record's row.
 pub static NAMES: std::sync::Mutex<Option<Vec<NameRow>>> = std::sync::Mutex::new(None);
 

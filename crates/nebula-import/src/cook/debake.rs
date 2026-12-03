@@ -84,7 +84,7 @@ pub struct Mesh<'a> {
 
 impl Mesh<'_> {
     /// The colour whose light is judged at vertex `v` (linear), and how many vertices hold one.
-    fn painted(&self, v: usize) -> [f64; 3] {
+    pub fn painted(&self, v: usize) -> [f64; 3] {
         if self.map.is_empty() {
             linear(self.colors[v])
         } else {
@@ -222,6 +222,26 @@ pub fn gains_with(
     strength: &dyn Fn(u32) -> Strength,
     shared: &HashMap<u32, Reference>,
 ) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, Reference>) {
+    let (gains, used, _) = gains_inner(meshes, strength, shared, false);
+    (gains, used)
+}
+
+/// What `gains_inner` was asked to report besides the gains (the audit, debake_audit.rs): each vertex's gain before the
+/// clip guard (`unguarded`: what the split asked for, capped at GAIN_CAP; 1 for a vertex that keeps its colour) and each
+/// material's R2 of the directional fit, whether it passed FIT_R2 or not (where the material has normals and points).
+#[derive(Default)]
+pub struct Diagnostics {
+    pub unguarded: Vec<Vec<f64>>,
+    pub fit_r2: HashMap<u32, f64>,
+}
+
+/// `gains_with`, and with `diagnose` the Diagnostics too (empty otherwise).
+pub fn gains_inner(
+    meshes: &[Mesh],
+    strength: &dyn Fn(u32) -> Strength,
+    shared: &HashMap<u32, Reference>,
+    diagnose: bool,
+) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, Reference>, Diagnostics) {
     let mut points: Vec<Point> = Vec::new();
     let mut point_material: Vec<u32> = Vec::new();
     let mut welded: HashMap<(u32, [u32; 3]), usize> = HashMap::new();
@@ -402,14 +422,14 @@ pub fn gains_with(
         }
     }
 
-    // A point's gain.
-    let point_gain: Vec<[f64; 3]> = (0..n)
+    // A point's gain, and what it was before the clip guard.
+    let point_both: Vec<([f64; 3], f64)> = (0..n)
         .map(|p| {
             let mat = point_material[p];
             let reference = region_ref[region[p]];
             // A region painted black as a whole (an outline, a pit) keeps its colours, its few lighter points too.
             if reference < NEAR_BLACK {
-                return [1.0; 3];
+                return ([1.0; 3], 1.0);
             }
             let (_, macro_share) = strength(mat).shares();
             let target = reference.max(material_ref.get(&mat).copied().unwrap_or(0.0) * MODEL_SHARE).max(MIN_SHADED);
@@ -419,7 +439,8 @@ pub fn gains_with(
             let colour = points[p].colour;
             let brightest = colour.iter().copied().fold(0.0f64, f64::max);
             let clip = if brightest > 0.0 { 1.0 / brightest } else { GAIN_CAP };
-            let g = (dir_lift[p] * macro_lift * detail_lift).min(GAIN_CAP).min(clip).max(1.0);
+            let asked = (dir_lift[p] * macro_lift * detail_lift).min(GAIN_CAP).max(1.0);
+            let g = asked.min(clip).max(1.0);
             let mut gain = [g; 3];
             if let (Some(slope), Some(&dref)) = (slopes.get(&mat), dir_ref.get(&mat)) {
                 if dir_fit[p].is_finite() && light[p] > 1e-4 {
@@ -440,9 +461,10 @@ pub fn gains_with(
                     }
                 }
             }
-            gain.map(|x| x.min(GAIN_CAP))
+            (gain.map(|x| x.min(GAIN_CAP)), asked)
         })
         .collect();
+    let point_gain: Vec<[f64; 3]> = point_both.iter().map(|b| b.0).collect();
 
     let out = meshes
         .iter()
@@ -474,7 +496,23 @@ pub fn gains_with(
             (mat, Reference { fit, shade: material_ref.get(&mat).copied().unwrap_or(0.0) })
         })
         .collect();
-    (out, used)
+    let mut diagnostics = Diagnostics::default();
+    if diagnose {
+        diagnostics.unguarded = meshes
+            .iter()
+            .zip(&point_of)
+            .map(|(m, ids)| ids.iter().enumerate().map(|(v, &p)| if luma(m.painted(v)) < NEAR_BLACK { 1.0 } else { point_both[p].1 }).collect())
+            .collect();
+        for &mat in &materials {
+            let ids: Vec<usize> = (0..n).filter(|&p| point_material[p] == mat && light[p] >= NEAR_BLACK).collect();
+            if ids.iter().all(|&p| points[p].normal != [0.0; 3]) {
+                if let Some((_, r2)) = fit_core(&points, &ids, &light) {
+                    diagnostics.fit_r2.insert(mat, r2);
+                }
+            }
+        }
+    }
+    (out, used, diagnostics)
 }
 
 /// The area-weighted average of `values` over the points of a point's region within MACRO_RADIUS of it (itself
@@ -513,6 +551,17 @@ fn macro_average(points: &[Point], region: &[usize], values: &[f64]) -> Vec<f64>
 /// A material's own directional fit over `ids` (its lit points): the coefficients and the reference light, or None
 /// when there are too few points, the matrix is singular or the fit explains under FIT_R2 of the variance.
 fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], f64)> {
+    let (c, r2) = fit_core(points, ids, light)?;
+    if r2 < FIT_R2 {
+        return None;
+    }
+    let fit = |p: usize| c[0] + c[1] * points[p].normal[0] + c[2] * points[p].normal[1] + c[3] * points[p].normal[2];
+    Some((c, quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE)))
+}
+
+/// The least squares directional fit over `ids` and the share of the variance it explains (0 for a flat light), or
+/// None when there are too few points or the matrix is singular.
+fn fit_core(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], f64)> {
     if ids.len() < 8 {
         return None;
     }
@@ -539,10 +588,7 @@ fn own_fit(points: &[Point], ids: &[usize], light: &[f64]) -> Option<([f64; 4], 
         total += points[p].area * (light[p] - mean).powi(2);
         residual += points[p].area * (light[p] - fit(p)).powi(2);
     }
-    if total <= 1e-12 || 1.0 - residual / total < FIT_R2 {
-        return None;
-    }
-    Some((c, quantile(ids.iter().map(|&p| (fit(p), points[p].area)).collect(), REFERENCE)))
+    Some((c, if total <= 1e-12 { 0.0 } else { 1.0 - residual / total }))
 }
 
 /// Whether a material's vertex colour holds painted light: the mesh's first colour is the colour channel's material

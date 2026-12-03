@@ -51,6 +51,14 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             cook::model_census::run_curves(Path::new(input), Path::new(output))?;
             Ok(ExitCode::SUCCESS)
         }
+        // A report of what de-baking does to each model of a game (cook/debake_audit.rs); the cook it makes is the
+        // ordinary one. Not in the usage text: a tool for the people who set data/rt_materials.tsv's `debake` column.
+        [command, input, output, report] if command == "debake-audit" => {
+            let mut partition = Partition::open(Path::new(input))?;
+            let rows = cook::debake_audit::run(Path::new(report), || partition.write_content(Path::new(output), &mut |_, _| true).map(|_| ()))?;
+            println!("debake-audit: {rows} rows in {}", Path::new(report).display());
+            Ok(ExitCode::SUCCESS)
+        }
         [command, input] if command == "identify" => {
             let identity = identify_input(Path::new(input))?;
             println!("{}", identity.to_json());

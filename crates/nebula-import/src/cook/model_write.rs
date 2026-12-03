@@ -1117,7 +1117,7 @@ fn rt_gains_with(
     meshes: &[MeshStreams],
     shared: &HashMap<u32, super::debake::Reference>,
 ) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
-    let (gains, _) = debake_gains(ir, stem, meshes, shared);
+    let (gains, _) = debake_gains_in(ir, stem, meshes, shared, true);
     if gains.iter().all(Vec::is_empty) {
         return None;
     }
@@ -1138,6 +1138,18 @@ pub(super) fn debake_gains(
     stem: &str,
     meshes: &[MeshStreams],
     shared: &HashMap<u32, super::debake::Reference>,
+) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
+    debake_gains_in(ir, stem, meshes, shared, false)
+}
+
+/// debake_gains; `written`: these are the gains a model's file gets, which a de-baking audit running
+/// (debake_audit.rs) reports (the references a far twin takes are not written).
+fn debake_gains_in(
+    ir: &ModelIr,
+    stem: &str,
+    meshes: &[MeshStreams],
+    shared: &HashMap<u32, super::debake::Reference>,
+    written: bool,
 ) -> (Vec<Vec<[f64; 3]>>, HashMap<u32, super::debake::Reference>) {
     let overrides = super::debake::Overrides::shipped();
     let none: [[f32; 3]; 0] = [];
@@ -1173,6 +1185,11 @@ pub(super) fn debake_gains(
             }
         })
         .collect();
+    if written && super::debake_audit::active() {
+        let (gains, used, diagnostics) = super::debake::gains_inner(&inputs, &strength, shared, true);
+        super::debake_audit::note(ir, stem, &inputs, &gains, &diagnostics, &used, &strength);
+        return (gains, used);
+    }
     super::debake::gains_with(&inputs, &strength, shared)
 }
 
@@ -1359,6 +1376,23 @@ mod tests {
         let mut plain = ir;
         plain.materials[0].channels[0].material_source = 0;
         assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
+
+    /// A de-baking audit running (debake_audit.rs) reports the gains a model is written with, one row for its
+    /// painted material, and not the references a far twin's main model gives (those are no gains of a file).
+    #[test]
+    fn an_audit_reports_the_written_gains_alone() {
+        let (ir, meshes) = lod_model(&["Ground_v"], 12, 16);
+        super::super::debake_audit::start();
+        let (references, _) = debake_gains(&ir, "auditreferences", &meshes, &HashMap::new());
+        assert!(!references[0].is_empty());
+        rt_gains(&ir, "auditwritten", &meshes).expect("gains");
+        let rows = super::super::debake_audit::take();
+        let mine: Vec<_> = rows.iter().filter(|r| r.stem.starts_with("audit")).collect();
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!((mine[0].stem.as_str(), mine[0].material.as_str(), mine[0].source, mine[0].vertices), ("auditwritten", "Ground_v", "vertex", meshes[0].positions.len()));
+        assert!(mine[0].lifted > 0.3 && mine[0].fit_held && mine[0].r2.is_some_and(|r| r > 0.5), "{:?}", mine[0]);
+        assert!(!super::super::debake_audit::active(), "taking the rows ends the collection");
     }
 
     /// The gain bytes (log2 steps, signed) of the vertex of ring `ring` and segment 0, for the first mesh.
