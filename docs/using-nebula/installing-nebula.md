@@ -71,7 +71,7 @@ Updates are signed, and Nebula checks the signature before it installs one.
 
 * **Windows:** select **Update** on the **UPDATES** page. Nebula closes, and Nebula Setup installs the new version.
 * **macOS:** select **Update**, then **Restart**.
-* **Linux:** download the new package and run `./install.sh` again.
+* **Linux:** select **Update**, then **Restart**. This works for a copy installed by `install.sh`, for your user or portable; for any other copy, Nebula shows the new version, and you install it as you installed the old one.
 * **Android:** install the new app over the old one.
 
 ## Further reading

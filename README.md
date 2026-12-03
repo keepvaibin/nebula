@@ -57,9 +57,9 @@ the Petari decompilation by SMGCommunity, compiled for the PC with the changes a
 
 Nebula checks GitHub for a new version at start and shows it on the home screen. **Settings > SYSTEM > UPDATES** has
 **Check for updates**, and **Check at start** turns the start's check off. Updates are signed; Nebula verifies each
-download before installing it. On Windows, Nebula Setup installs the update; on macOS, Nebula installs it itself; on
-Linux, install the new package with `./install.sh` as before. To go back to the previous version on Windows, choose
-**Restore** in Nebula Setup.
+download before installing it. On Windows, Nebula Setup installs the update; on macOS and on Linux (a copy installed
+by `install.sh`), Nebula installs it itself. To go back to the previous version on Windows, choose **Restore** in
+Nebula Setup.
 
 See [Installing Nebula](docs/using-nebula/installing-nebula.md) for details.
 
