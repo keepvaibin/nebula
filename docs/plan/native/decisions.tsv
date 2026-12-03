@@ -453,3 +453,6 @@ date	step	what	because	doc	replaces
 2026-12-02	R7.7	Direct3D 12's internal-resolution wait stays	it runs between frames when the internal size changes, which the ring does not cover	04-NATIVE-LANE-R.md	
 2026-12-02	R7.8	R7.7 and R7.8 land as one commit	they change the same files	04-NATIVE-LANE-R.md	
 2026-12-02	R7.8	P-367's no-crash half stays owed	a forced renderer never falls back, and the renderer check's child does not take --diagnostics	04-NATIVE-LANE-R.md	
+2026-12-02	R8.3	The simple bloom's ring weight is exactly 1/8 (31/255 before), a picture change declared	the byte cut was the console's, not the authored value	04-NATIVE-LANE-R.md	
+2026-12-02	R8.4	P-301's taps are capped in the shader at 8 texels of width, spread beyond it, not by a downsampled chain	every blur the game asks stays under the cap up to a 4K frame; the target sizes stay the planner's	04-NATIVE-LANE-R.md	
+2026-12-02	R8.3	R8.3 lands before R8.1; the screen blur's depth key moves with R8.1	the bloom and blur-alpha parts do not read the depth copy	04-NATIVE-LANE-R.md	
