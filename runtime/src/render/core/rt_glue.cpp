@@ -181,12 +181,20 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         std::memcpy(in.eye_from_before, eye_from_before.data(), sizeof(in.eye_from_before));
         rt_->view_before = view_now;
         rt_->view_before_known = invertible;
-        in.cut = walk_.now->cut || walk_.time.reset || !invertible;
+        // A cut list is drawn once a picture: in real time many pictures of one game frame, all the new shot. The history
+        // drops at its first picture only, as the shot starts.
+        const bool shot_starts = walk_.now->cut && (!rt_->cut_seen || rt_->cut_game_frame != list.game_frame);
         if (walk_.now->cut) {
+            rt_->cut_game_frame = list.game_frame;
+            rt_->cut_seen = true;
+        }
+        in.cut = shot_starts || walk_.time.reset || !invertible;
+        if (shot_starts) {
             // Where the game's camera cut (the cut stops' frames, tools/rt_verify/capture.py).
             std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
         }
         in.reference = ::galaxy::diagnosing(::galaxy::kDiagnoseRtReference);
+        in.no_history = ::galaxy::diagnosing(::galaxy::kDiagnoseRtNoHistory);
         in.budget_triangles = kRtBuildBudget;
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));

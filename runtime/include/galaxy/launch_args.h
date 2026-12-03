@@ -136,6 +136,10 @@ enum Diagnostic : std::uint64_t {
     // light is the reference's, the sun pass at 1024 samples a pixel and no filter (core/rt_walk.h), not the real-time
     // filter's
     kDiagnoseRtReference = std::uint64_t{1} << 54u,
+    // rt-no-history (the cut gate's proof, tools/rt_verify; not a setting): with ray tracing on, every frame is traced with
+    // no history, as the first frame after a camera cut must be; a separate input to the walk from its cut, so a walk
+    // that keeps its history across a cut still differs from this run
+    kDiagnoseRtNoHistory = std::uint64_t{1} << 55u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -201,6 +205,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
     {"rt-reference", kDiagnoseRtReference},
+    {"rt-no-history", kDiagnoseRtNoHistory},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},

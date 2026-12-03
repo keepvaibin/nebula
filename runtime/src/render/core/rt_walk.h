@@ -214,6 +214,7 @@ struct RtFrameInput {
     float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
     std::uint32_t parts = kRtPartsMedium;
     bool cut = false;                      // the camera cut or the stage changed: no history
+    bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool under_water = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
@@ -269,6 +270,9 @@ public:
     Affine34 view_before{};
     float ray_before[4]{};
     bool view_before_known = false;
+    // The game frame of the last cut list the history dropped at (cut_seen: one has): a list's pictures are one shot.
+    std::uint32_t cut_game_frame = 0u;
+    bool cut_seen = false;
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
     std::vector<RtInstanceIn> frame_instances;

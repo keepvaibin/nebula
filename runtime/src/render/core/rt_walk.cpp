@@ -413,7 +413,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     image_failures_ = 0u;
     parity_ = static_cast<std::uint32_t>(in.frame_index & 1u);
-    const bool history = history_ && !in.cut && last_frame_ + 1u == in.frame_index;
+    const bool history = history_ && !in.cut && !in.no_history && last_frame_ + 1u == in.frame_index;
 
     // The item table (t1) and the light sets (t2).
     const std::size_t item_bytes = std::max<std::size_t>(in.items.size_bytes(), 256u);

@@ -11,14 +11,20 @@ core/rt_walk.h). The pictures go where rt_verify.py reads them:
     DIR/rt/<stop>.png              the picture, real time
     DIR/rt/<stop>/still/NN.png     8 frames from the picture's on (`flicker`)
     DIR/rt/<stop>/cut/NN.png       20 frames from 2 before a camera cut, and cut.txt (`cut`)
+    DIR/rt/<stop>/fresh.png        the new shot's first frame with no history (`cut`)
     DIR/ref/<stop>.png             the same frame, the reference
 
 A `cut` stop's camera cut is made in play by a third run: at the picture's frame it calls MR::resetCameraMan (the game
-camera set again behind Mario, without blending: one cut, a frame or two later) and takes a picture every frame. The cut's
+camera set again behind Mario, without blending: one cut, a frame or two later) and takes a picture every frame. (A
+larger turn first, Mario run toward the camera, makes the game hold its picture over the cut: the cut's own frame is
+never shown, and no picture is the history-free one to compare.) The cut's
 frame is the first the run's log names from then on ("[rt] camera cut at game frame N", core/rt_glue.cpp, less the game
 frame the test's frame 0 is: "harness: frame 0 is game frame N"); the frames from 2 before it are kept. A run that names
-none has no cut frames, and rt_verify.py says so. A stop with no route is listed and left out. Then rt_verify.py judges the stops captured (its
-exit is this tool's: 0 every stop passes, 1 one fails, 2 it could not judge).
+none has no cut frames, and rt_verify.py says so. Pictures the same as the one before from that frame on are the old shot
+held, and the new shot starts after them. A fourth run, the third again under --diagnostics rt-no-history (no history at
+any frame), gives DIR/rt/<stop>/fresh.png: the new shot's first frame as it must be. A stop with no route is listed and
+left out. Then rt_verify.py judges the stops captured (its exit is this tool's: 0 every stop passes, 1 one fails, 2 it
+could not judge).
 """
 import argparse
 import json
@@ -118,6 +124,22 @@ def picture(run_folder, name):
     return path if path.is_file() else None
 
 
+def logged_cut(run):
+    """The test frame of the first camera cut a run's log names from the call on (FRAME to FRAME + CUT_SLACK), or None."""
+    text = (run / "run.log").read_text(encoding="utf-8", errors="replace") if run is not None else ""
+    zero = FRAME0_LINE.search(text)
+    later = [int(m) - int(zero.group(1)) for m in CUT_LINE.findall(text)] if zero else []
+    later = [at for at in later if FRAME <= at <= FRAME + CUT_SLACK]
+    return later[0] if later else None
+
+
+def same_picture(a, b):
+    """Two pictures with the same pixels (False when either is missing)."""
+    if a is None or b is None:
+        return False
+    return bool((rt_verify.metrics.read_display8(a) == rt_verify.metrics.read_display8(b)).all())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--bin", required=True)
@@ -182,23 +204,33 @@ def main():
                      for stop in cut_stops}
         write_suite(scratch / "suite-cut", cut_tests)
         cut_runs = run_suite(args, scratch / "suite-cut", scratch / "cut")
+        fresh_runs = run_suite(args, scratch / "suite-cut", scratch / "fresh", "rt-no-history")
         for stop in cut_stops:
             run = cut_runs.get(stop)
-            text = (run / "run.log").read_text(encoding="utf-8", errors="replace") if run is not None else ""
-            zero = FRAME0_LINE.search(text)
-            later = [int(m) - int(zero.group(1)) for m in CUT_LINE.findall(text)] if zero else []
-            later = [at for at in later if FRAME <= at <= FRAME + CUT_SLACK]
-            if not later:
+            logged = logged_cut(run)
+            if logged is None:
                 print("capture: %s: its cut run names no camera cut after the call" % stop)
                 continue
-            first = later[0] - CUT_BEFORE
+            # The new shot's first picture: from the logged frame on, a picture the same as the one before is the old
+            # shot's still (the game holds a frame or two around the reset).
+            at = logged
+            while at < FRAME + CUT_SLACK and same_picture(picture(run, "f%04d" % (at - 1)), picture(run, "f%04d" % at)):
+                at += 1
+            # The history-free run is the same play: its cut at the same frame, its picture of the new shot's first frame.
+            fresh = fresh_runs.get(stop)
+            if fresh is not None and logged_cut(fresh) == logged and picture(fresh, "f%04d" % at) is not None:
+                (rt_dir / stop).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(picture(fresh, "f%04d" % at), rt_dir / stop / "fresh.png")
+            else:
+                print("capture: %s: the history-free run has no picture of the same cut" % stop)
+            first = at - CUT_BEFORE
             folder = rt_dir / stop / "cut"
             folder.mkdir(parents=True)
             for i in range(CUT_FRAMES):
                 shot = picture(run, "f%04d" % (first + i)) if first >= FRAME - CUT_BEFORE else None
                 if shot is not None:
                     shutil.copyfile(shot, folder / ("cut%02d.png" % i))
-            (folder / "cut.txt").write_text("# the first frame of the new shot (the test's frame %d)\n%d\n" % (later[0], CUT_BEFORE),
+            (folder / "cut.txt").write_text("# the first frame of the new shot (the test's frame %d)\n%d\n" % (at, CUT_BEFORE),
                                             encoding="utf-8")
 
     command = [sys.executable, "-X", "utf8", "-I", str(HERE / "rt_verify.py"), "--rt-dir", str(rt_dir), "--ref-dir",

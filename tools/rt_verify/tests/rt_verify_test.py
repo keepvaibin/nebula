@@ -351,11 +351,43 @@ def cut_frames(post=None, pre=None, noise=0.01, seed=11):
     return frames
 
 
-def cut_result(frames, cut=CUT_AT):
+def cut_result(frames, cut=CUT_AT, fresh=None):
+    """The cut gate on `frames`; the history-free frame is `fresh` (the new shot's first frame itself when None)."""
     def build(rt):
         put_frames(rt / "s" / "cut", frames, name="f%03d", ext=".pfm")
         (rt / "s" / "cut" / "cut.txt").write_text("# the first frame of the new shot\n%d\n" % cut, encoding="utf-8")
+        metrics.write_pfm(rt / "s" / "fresh.pfm", frames[cut] if fresh is None else fresh)
     return stability("cut", build)
+
+
+def ghosted(frames, share=0.005):
+    """The cut's frames with the new shot's first frame carrying the old shot's light in a corner (`share` of its pixels):
+    a history kept across the cut. The history-free frame is the clean one."""
+    out = [f.copy() for f in frames]
+    h, w = out[CUT_AT].shape[:2]
+    side = int(round(math.sqrt(share * h * w)))
+    out[CUT_AT][:side, :side] = out[CUT_AT - 1][:side, :side]
+    return out, frames[CUT_AT]
+
+
+def run_fresh_cases():
+    frames = cut_frames()
+    r = cut_result(frames)
+    check(not r["why"] and not r["bad_input"] and r["figures"]["cut_fresh_ppm"] == 0.0, "a new shot's first frame that is the history-free one passes")
+    near = frames[CUT_AT] * 1.004  # under a level of 8-bit sRGB anywhere
+    r = cut_result(frames, fresh=near)
+    check(not r["why"] and r["figures"]["cut_fresh_ppm"] <= metrics.FRESH_PPM, "a history-free frame a rounding off passes (%.1f ppm)" % r["figures"]["cut_fresh_ppm"])
+    ghost, clean = ghosted(frames)
+    r = cut_result(ghost, fresh=clean)
+    check(not r["bad_input"] and any("history" in w for w in r["why"]) and not r["figures"]["cut_swing_at"],
+          "the old shot's light in 0.5 %% of the new shot's first frame is refused by the fresh frame alone (%.0f ppm)" % r["figures"]["cut_fresh_ppm"])
+
+    def no_fresh(rt):
+        put_frames(rt / "s" / "cut", frames, name="f%03d", ext=".pfm")
+        (rt / "s" / "cut" / "cut.txt").write_text("%d" % CUT_AT, encoding="utf-8")
+    check(bool(stability("cut", no_fresh)["bad_input"]), "cut frames with no history-free frame are bad input")
+    r = cut_result(frames, fresh=frames[CUT_AT][:, :32])
+    check(bool(r["bad_input"]), "a history-free frame of another size is bad input")
 
 
 def exposure_swing(i, fr):
@@ -412,6 +444,7 @@ def stability_exit_codes():
         check(rt_verify.main(argv) == 2, "a stop with a cut gate and no cut frames exits 2")
         put_frames(rt / "b" / "cut", cut_frames(), name="f%03d", ext=".pfm")
         (rt / "b" / "cut" / "cut.txt").write_text("10", encoding="utf-8")
+        metrics.write_pfm(rt / "b" / "fresh.pfm", cut_frames()[10])
         report = pathlib.Path(d, "r.json")
         check(rt_verify.main(argv + ["--report", str(report)]) == 0 and "cut_swing_frames" in report.read_text(encoding="utf-8"),
               "good still and cut frames exit 0 and the report has the figures")
@@ -486,6 +519,9 @@ def planted_stability():
           lambda: not bool(cut_result(cut_frames(post=white_balance_drift))["why"]))
     plant(metrics, "swing", lambda stats, cut, **k: real_swing(stats, cut, luminance_pct=math.inf, **k), "luminance ignored",
           lambda: not bool(cut_result(cut_frames(post=exposure_swing))["why"]))
+    ghost = lambda: not bool(cut_result(ghosted(cut_frames())[0], fresh=ghosted(cut_frames())[1])["why"])
+    plant(metrics, "fresh_mismatch_ppm", lambda test, fresh, levels=8: 0.0, "the history-free comparison always zero", ghost)
+    plant(metrics, "FRESH_PPM", math.inf, "the history-free limit made unreachable", ghost)
     real_stability = rt_verify.judge_stability
 
     def passes_missing(row, rt_dir, denoiser="nrd"):
@@ -505,6 +541,7 @@ def main():
     flicker_agrees_with_flickppm()
     missing_frames()
     run_cut_cases()
+    run_fresh_cases()
     stability_exit_codes()
     planted()
     print("rt_verify_test: %s" % ("all pass" if not FAILS else "%d failed" % len(FAILS)))

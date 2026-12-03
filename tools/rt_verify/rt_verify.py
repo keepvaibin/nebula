@@ -21,6 +21,10 @@ the frames sit under --rt-dir next to the stop's picture:
                              frames from the cut on. Frames from the cut on whose mean luminance is over 1 % or whose
                              chroma is over 0.5 points off the settled value (the mean of the last 8 frames) are swings;
                              the stop passes at 0.
+    <rt-dir>/<stop>/fresh.*  `cut` too: the new shot's first frame from the same run made with no history at any frame
+                             (--diagnostics rt-no-history). The new shot's first frame must be it: at most 20 pixels a
+                             million more than 8 levels off in a channel (a history kept across the cut shows the old
+                             shot's light).
 
 Exit 0: every stop passes; 1: a stop fails; 2: the tool could not judge (no stop table, a folder missing, or a stop whose
 gate has no frames, too few, frames of two sizes, a bad cut.txt: a missing gate is never a pass). numpy and Pillow only.
@@ -54,7 +58,7 @@ LIMITS = (
 SNELL_FOV = 120.0
 SNELL_TOLERANCE = 1.5
 GATES = ("flicker", "cut")
-STILL_DIR, CUT_DIR, CUT_FILE = "still", "cut", "cut.txt"
+STILL_DIR, CUT_DIR, CUT_FILE, FRESH = "still", "cut", "cut.txt", "fresh"
 # A mean over fewer frames than this is too noisy to judge a flicker of a third of a level by.
 MIN_STILL_FRAMES = 8
 # Frames from the cut on: the last SETTLE_FRAMES settle the value, as many again before it show the settling.
@@ -216,9 +220,30 @@ def judge_cut(folder, out):
                           cut_luminance_pct_max=s["luminance_pct_max"], cut_chroma_points_max=s["chroma_points_max"])
     if not finite:
         out["why"].append("a cut frame has a pixel that is not a finite number")
+    judge_fresh(folder, files[cut], next(iter(shapes)), out)
     if s["frames"]:
         out["why"].append("%d frames swing after the cut (frames %s; luminance up to %.2f %%, chroma up to %.2f points off)" % (
             len(s["frames"]), ", ".join(map(str, s["frames"])), s["luminance_pct_max"], s["chroma_points_max"]))
+
+
+def judge_fresh(folder, first, shape, out):
+    """The new shot's first frame (`first`) against the history-free frame beside the cut folder."""
+    fresh = find(pathlib.Path(folder).parent, FRESH)
+    if fresh is None:
+        out["bad_input"].append("no %s beside %s (the new shot's first frame with no history)" % (FRESH, folder))
+        return
+    linear = metrics.read_linear(fresh)
+    if linear.shape != shape:
+        out["bad_input"].append("%s is not the cut frames' size" % fresh)
+        return
+    if not metrics.finite(linear):
+        out["why"].append("the history-free frame has a pixel that is not a finite number")
+    clean = lambda x: np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
+    ppm = metrics.fresh_mismatch_ppm(clean(metrics.read_linear(first)), clean(linear))
+    out["figures"]["cut_fresh_ppm"] = ppm
+    if not ppm <= metrics.FRESH_PPM:
+        out["why"].append("the new shot's first frame is not the history-free one: %.0f pixels a million over %d levels off "
+                          "(%g allowed): history kept across the cut" % (ppm, metrics.FRESH_LEVELS, metrics.FRESH_PPM))
 
 
 def judge_stability(row, rt_dir, denoiser="nrd"):
@@ -288,6 +313,8 @@ def main(argv=None):
             line += " flicker %.3f/%.2f" % (f["flicker_levels"], f["flicker_limit"])
         if "cut_swing_frames" in f:
             line += " cut swings %d" % f["cut_swing_frames"]
+        if "cut_fresh_ppm" in f:
+            line += " fresh %.1f ppm" % f["cut_fresh_ppm"]
         status = "pass" if r["pass"] else ("BAD INPUT" if r["bad_input"] else "FAIL")
         print("%-22s %s  %s%s" % (r["stop"], status, line.strip(), "" if r["pass"] else "  (" + "; ".join(r["why"]) + ")"))
     unjudged = [r["stop"] for r in results if r["bad_input"]]

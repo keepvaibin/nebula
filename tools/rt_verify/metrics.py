@@ -213,6 +213,21 @@ SWING_LUMINANCE_PCT = 1.0
 SWING_CHROMA_POINTS = 0.5
 
 
+# The first frame of a new shot is a frame with no history: the same frame of the same run made with the tracer's history
+# dropped at every frame (--diagnostics rt-no-history) is what it must be. The two are one computation over the same
+# inputs, so they match to the pixel; FRESH_LEVELS leaves room for an 8-bit rounding on a step's edge, FRESH_PPM for a
+# float sum whose order the GPU does not fix. A history kept across the cut shows the old shot's light: hundreds to
+# thousands of pixels a million at the in-play cuts of stops 04 and 07 (tools/rt_verify/capture.py).
+FRESH_LEVELS = 8
+FRESH_PPM = 20.0
+
+
+def fresh_mismatch_ppm(test, fresh, levels=FRESH_LEVELS):
+    """Pixels a million whose 8-bit sRGB value is, in any channel, more than `levels` off the history-free frame's."""
+    off = (np.abs(display8(test).astype(np.int16) - display8(fresh).astype(np.int16)) > levels).any(axis=-1)
+    return float(off.sum()) * 1e6 / off.size
+
+
 def display8(linear):
     """Linear light as 8-bit sRGB, clipped to 0..1 and rounded (a pixel that is not a number becomes 0)."""
     return np.rint(linear_to_srgb(np.nan_to_num(linear, nan=0.0)) * 255.0).astype(np.uint8)
