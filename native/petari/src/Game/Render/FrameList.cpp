@@ -249,13 +249,19 @@ namespace {
     };
 
     struct Store;
-    // Where a chunk's records go in the list that holds it (G3.6 part 2c): its store, and the main store's pass, item and
-    // category-run counts when it began.
+    // How a stretch of one writer's records (the main writer's between two chunks, or a chunk) leaves the draw pass open
+    // before it: closed, a draw pass of its own open, or as it found it (it opened and closed nothing).
+    enum : u8 { cEndsClosed = 0, cEndsOpen = 1, cEndsThrough = 2 };
+
+    // Where a chunk's records go in the list that holds it (G3.6 part 2c): its store, the main store's pass, item and
+    // category-run counts when it began, how the main writer's stretch before it ends, and how the chunk ends.
     struct ChunkMark {
         Store* mStore;
         u32 mPassAt;
         u32 mItemAt;
         u32 mCategoryAt;
+        u8 mMainEnds;
+        u8 mChunkEnds;
     };
 
     struct Store {
@@ -287,7 +293,8 @@ namespace {
         Grown< InstanceRow > mSourceValues;
         Grown< InstanceRow > mAmbients;
         // G3.6 part 2c (the switch's group `chunks`): the draw passes that continue the pass before them in the joined
-        // list (the draw pass open where a chunk starts or ends), by this store's numbers, ascending; the chunks recorded
+        // list when a draw pass is open there (each writer's first draw pass after a chunk's edge: whether one is open is
+        // known at the join), by this store's numbers, ascending; the chunks recorded
         // by their own writers while this list was written, in order, each at its mark; the chunk stores this list holds
         // (their memory is the list's until it is released); the join's spare arrays.
         Grown< u32 > mContinued;
@@ -740,8 +747,11 @@ namespace Frame {
         rB = held;
     }
 
-    // What a writer's draws take from the writer before it: its values, never its numbers in a list (a view, light set
-    // or ambient pair is listed again in the list being written). A draw pass open there is a seam.
+    // What a chunk's draws take from the main writer where the chunk starts: its values, never its numbers in a list (a
+    // view, light set or ambient pair is listed again in the chunk's). Nothing goes back: the main writer goes on after
+    // the chunk with the values it had, so a chunk's start never depends on the chunk before it (FRAME-MODEL 2.17), and a
+    // draw that wants a view, lights or an object sets them. Its first draw pass may continue the one open before it
+    // (a seam), settled at the join.
     static void seedRecorder(Recorder& rTo, const Recorder& rFrom) {
         rTo.mView = rFrom.mView;
         rTo.mViewListed = false;
@@ -767,7 +777,11 @@ namespace Frame {
         rTo.mPart = rFrom.mPart;
         rTo.mCuts = rFrom.mCuts;
         rTo.mOpenDraw = -1;
-        rTo.mSeam = rFrom.mSeam || rFrom.mOpenDraw >= 0;
+        rTo.mSeam = true;
+    }
+
+    static u8 endsOf(const Recorder& R) {
+        return R.mOpenDraw >= 0 ? cEndsOpen : R.mSeam ? cEndsThrough : cEndsClosed;
     }
 
     static void chunkBegin() {
@@ -786,6 +800,11 @@ namespace Frame {
         rMark.mPassAt = pMain->mPasses.mCount;
         rMark.mItemAt = pMain->mItems.mCount;
         rMark.mCategoryAt = pMain->mCategories.mCount;
+        rMark.mMainEnds = endsOf(M);
+        rMark.mChunkEnds = cEndsThrough;
+        // The main writer's draw pass open here is behind the chunk's records: its next draw opens a pass, a seam.
+        M.mOpenDraw = -1;
+        M.mSeam = true;
         sChunk = pWriter;
         useWriter(pWriter);
         Recorder& C = pWriter->mRecorder;
@@ -815,13 +834,18 @@ namespace Frame {
         if (C.mSortRun != NEBULA_NONE32 || C.mMove != 0 || C.mTarget != 0) {
             NEBULA_PANIC("Frame: a sort run, a move or a target open at the end of a category run recorded on its own (G3.6 part 2c)");
         }
+        Recorder& M = sMainRecorder;
+        // The pass a chunk's draws go in is the main writer's: a chunk leaves the layer and the phase as it found them.
+        if (C.mLayer != M.mLayer || C.mMainLayer != M.mMainLayer || C.mPhase != M.mPhase) {
+            NEBULA_PANIC("Frame: a category run recorded on its own changed the layer or the phase (G3.6 part 2c)");
+        }
         Store* const pChunk = store();
         useWriter(nullptr);
         sChunk = nullptr;
-        Recorder& M = sMainRecorder;
         Store* const pMain = store();
-        seedRecorder(M, C);
-        pMain->mMarks.mData[pMain->mMarks.mCount - 1].mStore = pChunk;
+        ChunkMark& rMark = pMain->mMarks.mData[pMain->mMarks.mCount - 1];
+        rMark.mStore = pChunk;
+        rMark.mChunkEnds = endsOf(C);
         pChunk->mNextChunk = pMain->mChunks;
         pMain->mChunks = pChunk;
         C.mCurrent = nullptr;
@@ -964,21 +988,24 @@ namespace Frame {
         u32 mainItem = 0;
         u32 mainCategory = 0;
         u32 mainContinued = 0;
-        // A pass into the joined list: merged into the one before when it continues it, else added. Its number there.
-        auto addJoined = [&rPasses](const NebulaFramePass& rPass, u32 firstItem, const Grown< u32 >& rContinued, u32* pNext,
-                                    u32 pass) -> u32 {
+        // Whether a draw pass is open at this point of the joined list: one writer's would take the next draw.
+        bool open = false;
+        // A pass into the joined list: merged into the one before when it continues it and that one is open, else added.
+        // Its number there.
+        auto addJoined = [&rPasses, &open](const NebulaFramePass& rPass, u32 firstItem, const Grown< u32 >& rContinued,
+                                           u32* pNext, u32 pass) -> u32 {
             if (*pNext < rContinued.mCount && rContinued.mData[*pNext] == pass) {
                 (*pNext)++;
-                if (rPasses.mCount == 0) {
-                    NEBULA_PANIC("Frame: a seam's pass first in the list (G3.6 part 2c)");
+                if (open) {
+                    NebulaFramePass& rBefore = rPasses.mData[rPasses.mCount - 1];
+                    if (rBefore.kind != NEBULA_PASS_DRAW || rPass.kind != NEBULA_PASS_DRAW ||
+                        rBefore.first_item + rBefore.item_count != firstItem || rBefore.layer != rPass.layer ||
+                        rBefore.phase != rPass.phase || rBefore.target != rPass.target) {
+                        NEBULA_PANIC("Frame: a seam's pass does not follow its draw pass (G3.6 part 2c)");
+                    }
+                    rBefore.item_count += rPass.item_count;
+                    return rPasses.mCount - 1;
                 }
-                NebulaFramePass& rBefore = rPasses.mData[rPasses.mCount - 1];
-                if (rBefore.kind != NEBULA_PASS_DRAW || rPass.kind != NEBULA_PASS_DRAW ||
-                    rBefore.first_item + rBefore.item_count != firstItem) {
-                    NEBULA_PANIC("Frame: a seam's pass does not follow its draw pass (G3.6 part 2c)");
-                }
-                rBefore.item_count += rPass.item_count;
-                return rPasses.mCount - 1;
             }
             NebulaFramePass& rTo = rPasses.add();
             rTo = rPass;
@@ -1013,6 +1040,9 @@ namespace Frame {
                 return index == NEBULA_NONE32 ? NEBULA_NONE32 : rCameraMap.mData[cameraBase + index];
             };
             mainUpTo(rMark.mPassAt, rMark.mItemAt, rMark.mCategoryAt);
+            if (rMark.mMainEnds != cEndsThrough) {
+                open = rMark.mMainEnds == cEndsOpen;
+            }
             const u32 itemBase = rItems.mCount;
             for (u32 i = 0; i < pChunk->mItems.mCount; i++) {
                 NebulaFrameItem& rItem = rItems.add();
@@ -1055,6 +1085,9 @@ namespace Frame {
             }
             if (chunkContinued != pChunk->mContinued.mCount) {
                 NEBULA_PANIC("Frame: a chunk's seam pass not found in the join (G3.6 part 2c)");
+            }
+            if (rMark.mChunkEnds != cEndsThrough) {
+                open = rMark.mChunkEnds == cEndsOpen;
             }
             for (u32 c = 0; c + 1 < pChunk->mCategories.mCount; c += 2) {
                 rCategories.add() = pChunk->mCategories.mData[c] + itemBase;

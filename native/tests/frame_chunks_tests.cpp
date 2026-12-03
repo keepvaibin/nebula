@@ -206,7 +206,7 @@ namespace {
         Frame::sceneBegin(cScene);
         Frame::sceneView();
         drawModel(NEBULA_CAMERA_SCENE, true);
-        // A run whose first draws continue the open draw pass (a seam), with a light and ambient change carried out.
+        // A run whose first draws continue the open draw pass (a seam), with a light and ambient change of its own.
         Frame::category(5);
         sInsideList = Frame::listId();
         drawModel(NEBULA_CAMERA_SCENE, false);
@@ -228,7 +228,10 @@ namespace {
         Frame::native(3, nativeCall, &sMesh);
         drawModel(NEBULA_CAMERA_OTHER, false);
         Frame::category(0);
-        // Back on the main writer: the draw pass open at the run's end goes on (a seam), lights as the run left them.
+        // Back on the main writer: the draw pass open at the run's end goes on (a seam). The run's lights stayed in it:
+        // the main writer's draws set the ones they take (one writer's list holds the same).
+        Frame::useLight(1, light1);
+        Frame::useAmbient(1, NebulaColor8{60, 70, 80, 255});
         drawModel(NEBULA_CAMERA_SCENE, true);
         // A run with a target pass, the scene's opaque end, and a category inside it.
         Frame::category(7);
@@ -282,6 +285,44 @@ namespace {
         Frame::category(4);
         drawModel(NEBULA_CAMERA_SCENE, true);
         Frame::end();
+    }
+
+    // A run that changes light 0, then a draw after it on the main writer: the red of that draw's light 0, and of the
+    // draw before the run.
+    struct LightReds {
+        f32 mBefore;
+        f32 mAfter;
+    };
+
+    f32 redOf(const NebulaFrameList& rList, u32 item) {
+        const NebulaFrameLightSet& rSet = rList.light_sets[rList.items[item].light_set];
+        return rList.lights[rSet.first].color[0];
+    }
+
+    LightReds recordScoped(bool chunks) {
+        sMesh = 0;
+        Frame::begin();
+        Frame::setPaths(chunks ? RenderPath::groupBit(RenderPath::Group_FrameChunks) : 0u);
+        Frame::LightRecord light0;
+        Frame::setLightRecord(&light0, lightOf(10), true);
+        Frame::useLight(0, light0);
+        Frame::sceneBegin(cScene);
+        Frame::sceneView();
+        drawModel(NEBULA_CAMERA_SCENE, true);
+        Frame::category(5);
+        Frame::LightRecord light9;
+        Frame::setLightRecord(&light9, lightOf(90), true);
+        Frame::useLight(0, light9);
+        drawModel(NEBULA_CAMERA_SCENE, true);
+        Frame::category(0);
+        drawModel(NEBULA_CAMERA_SCENE, true);
+        Frame::sceneEnd();
+        Frame::end();
+        const NebulaFrameList& rList = *sLast;
+        expect(rList.item_count == 3, "the scoped frame's three draws");
+        const LightReds reds = {redOf(rList, 0), redOf(rList, 2)};
+        nebula_frame_list_release(sLast);
+        return reds;
     }
 
     // ---- every record read through its numbers ----
@@ -603,6 +644,13 @@ int main() {
         nebula_frame_list_release(pOne);
         nebula_frame_list_release(pJoined);
     }
+
+    // A run's state stays in it: with the group new the main writer's draw after a run that changed light 0 takes the
+    // main writer's light 0 (one writer's takes the run's).
+    const LightReds one = recordScoped(false);
+    const LightReds joined = recordScoped(true);
+    expect(one.mBefore != one.mAfter, "one writer: the draw after the run takes the run's light");
+    expect(joined.mBefore == joined.mAfter, "the group new: the draw after the run takes the main writer's own light");
 
     if (sFailures == 0) {
         printf("frame chunks tests: all pass\n");
