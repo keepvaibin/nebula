@@ -18,6 +18,9 @@ namespace RenderTexture {
     // Moves whenever an image's id may change or its pixels are to be handed over again (rewritten, forget, a list's
     // release, an image handed over again): an id kept since the same generation is the image's id now.
     u32 generation();
+    // idOf and linear from the workers while the frame list's category runs are recorded there (G3.6 part 2c-3), the
+    // table then taking a lock; true before that pass, false after it. Game thread.
+    void shareBetweenThreads(bool shared);
 #if defined(NEBULA_PLAIN_MODULE)
     struct Range {
         uintptr_t mStart;

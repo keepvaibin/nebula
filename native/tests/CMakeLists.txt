@@ -125,8 +125,10 @@ foreach(arena_test native_arena_tests native_sensor_hit_tests native_binder_test
 endforeach()
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
-# G3.6 part 2c: the category runs recorded by their own writers and joined hold what one writer's list does.
+# G3.6 part 2c: the category runs recorded by their own writers and joined hold what one writer's list does; deferred
+# runs recorded on threads (the plain module's workers) hold what the same runs one after another do.
 native_test(native_frame_chunks_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_chunks_tests.cpp" "${game_src}/Render/FrameList.cpp")
+target_compile_definitions(native_frame_chunks_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The cutscene skip's bound, in steps of play (header only).
 native_test(native_cutscene_skip_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/cutscene_skip_bound_tests.cpp")
 # The load's slices by a fixed count of work (P-260, header only).

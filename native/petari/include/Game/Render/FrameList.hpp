@@ -292,6 +292,17 @@ namespace Frame {
     void phase(u8 phase);
     // The draws from here on are of this category (NEBULA_CATEGORY_*; 0 none): what the game draws them as.
     void category(u8 category);
+    // G3.6 part 2c-3: a category run recorded later, on a worker. deferChunk takes the run's place in the list and its
+    // start (the main writer's values now) and returns true when the run is deferred: the switch's group `chunks` new,
+    // the main writer's, no sort run, move or target open. The caller then draws nothing now; runChunks records each
+    // deferred run, in its own writer, by `draw(context, job)` (job: its number among the runs deferred since the last
+    // runChunks, from 0), the runs of one group (pGroupOf[job], from 0 to groupCount) on one thread in their order, the
+    // groups on the workers. A run's draws read only what the game's draws read and write only their own objects and
+    // their writer's list: two groups never draw one object. Both on the game thread; runChunks before anything else
+    // the main writer records.
+    bool deferChunk(u8 category);
+    u32 deferredChunks();
+    void runChunks(u32 groupCount, const u32* pGroupOf, void (*draw)(void* context, u32 job), void* context);
     // A bloom pass: `pValues` (threshold, level 1's and level 2's tap weights, intensity; none for the hold) in its
     // row, the channel and the ring's radius per unit.
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring);

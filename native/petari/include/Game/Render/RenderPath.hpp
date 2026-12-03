@@ -8,7 +8,9 @@
 // flag), so the walk serves both paths without a table of its own. The last landing of a
 // step deletes its old path, its bit and its groups here: step 3's went at R3.13, step 4's (the draw sites) at R4.9 and
 // step 5's (the poses and matrices on the graphics card) at R5.8. F7, the frame list's recorders (G3.6 part 2c, FRAME-MODEL
-// 2.17), switches the group `chunks`: each draw category run recorded by its own list writer and joined in order.
+// 2.17), switches the group `chunks`: each draw category run recorded by its own list writer and joined in order, new by
+// main's default since G3.6's close; the one writer's path stays as the reference that native/tests/frame_chunks_tests.cpp
+// and a test run's `paths` compare against (the step's card states no deletion).
 // Header only: native/tests/render_path_tests.cpp.
 
 #include <stdint.h>
@@ -39,7 +41,7 @@ namespace RenderPath {
     // Every group of every step, by Group. A landing changes one group's default. The one entry past the groups (a name
     // of no characters) is the table's end: an array of no entries is not C++, and the loops below stop at it.
     static const GroupInfo cGroups[Group_Count + 1] = {
-        {Step_F7, "chunks", Path_Old},
+        {Step_F7, "chunks", Path_New},
         {Step_Count, "", Path_Old},
     };
 

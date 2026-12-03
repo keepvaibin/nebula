@@ -1,6 +1,7 @@
 #include "Game/Render/RenderTexture.hpp"
 #include "Game/System/NebulaArena.hpp"
 
+#include "Game/Util/SharedSpin.hpp"
 #include <new>
 #include <stdlib.h>
 #include <string.h>
@@ -35,14 +36,19 @@ NebulaArena* NebulaArena::sCurrent;
 NebulaArena* NebulaArena::sRoot;
 
 namespace {
-    // The arenas have no lock: only the game thread allocates and frees (NebulaArena.hpp). Two threads inside the
+    // The arenas have no lock while only the game thread allocates and frees (NebulaArena.hpp). Two threads inside the
     // global new or delete at once would corrupt a free list without a sign; this flag makes the overlap a stop that
     // says so (P-012). Plain stores: no cost a lock or an atomic would add to every allocation. The thread
     // sanitizer's build reports the same overlap as a race on it.
     volatile bool sArenaBusy = false;
+    // While the frame list's category runs are recorded on the workers (shareBetweenThreads, G3.6 part 2c-3) a draw may
+    // allocate (a material's first form state): each allocation and free then takes this lock. The game thread
+    // works in that pass too, and nothing else allocates meanwhile.
+    SharedSpin sArenaSpin;
 
     struct ArenaUse {
-        ArenaUse() {
+        const SharedSpin::Held mHeld;
+        ArenaUse() : mHeld(sArenaSpin) {
             if (sArenaBusy) {
                 sArenaBusy = false;
                 NEBULA_PANIC("the game's memory was used by two threads at once (only the game thread allocates)");
@@ -352,6 +358,10 @@ void NebulaArena::destroyOwned() {
     while (mOwned.getFirst() != mOwned.getEnd()) {
         mOwned.getFirst()->getObject()->~ArenaOwned();
     }
+}
+
+void NebulaArena::shareBetweenThreads(bool shared) {
+    sArenaSpin.share(shared);
 }
 
 void* NebulaArena::alloc(u32 size, int alignment, NebulaArena* pArena) {

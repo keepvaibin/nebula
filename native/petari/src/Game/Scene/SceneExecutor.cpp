@@ -136,6 +136,7 @@ void SceneFunction::executeCalcViewAndEntryList2D() {
 
 void SceneFunction::executeDrawBufferListNormalOpaBeforeVolumeShadow() {
     Frame::phase(MotionSignal::ScenePhase_OpaBeforeVolumeShadow);
+    CategoryList::BufferBatch batch;  // the groups' runs on the workers (G3.6 part 2c-3)
     CategoryList::drawOpa(MR::DrawBufferType_CrystalItem);
     CategoryList::drawXlu(MR::DrawBufferType_CrystalItem);
     CategoryList::drawOpa(MR::DrawBufferType_Crystal);
@@ -169,12 +170,14 @@ void SceneFunction::executeDrawBufferListNormalOpaBeforeVolumeShadow() {
 
 void SceneFunction::executeDrawBufferListNormalOpaBeforeSilhouette() {
     Frame::phase(MotionSignal::ScenePhase_OpaBeforeSilhouette);
+    CategoryList::BufferBatch batch;  // the groups' runs on the workers (G3.6 part 2c-3)
     CategoryList::drawOpa(MR::DrawBufferType_NoShadowedMapObj);
     CategoryList::drawOpa(MR::DrawBufferType_NoShadowedMapObjStrongLight);
 }
 
 void SceneFunction::executeDrawBufferListNormalOpa() {
     Frame::phase(MotionSignal::ScenePhase_Opa);
+    CategoryList::BufferBatch batch;  // the groups' runs on the workers (G3.6 part 2c-3)
     CategoryList::drawOpa(MR::DrawBufferType_NoSilhouettedMapObj);
     CategoryList::drawOpa(MR::DrawBufferType_NoSilhouettedMapObjWeakLight);
     CategoryList::drawOpa(MR::DrawBufferType_NoSilhouettedMapObjStrongLight);
@@ -196,6 +199,7 @@ void SceneFunction::executeDrawBufferListNormalOpa() {
 
 void SceneFunction::executeDrawBufferListNormalXlu() {
     Frame::phase(MotionSignal::ScenePhase_Xlu);
+    CategoryList::BufferBatch batch;  // the groups' runs on the workers (G3.6 part 2c-3)
     CategoryList::drawXlu(MR::DrawBufferType_Planet);
     CategoryList::drawXlu(MR::DrawBufferType_PlanetLow);
     CategoryList::drawXlu(MR::DrawBufferType_Environment);
@@ -268,6 +272,7 @@ void SceneFunction::executeDrawAlphaShadow() {
 
 void SceneFunction::executeDrawAfterIndirect() {
     Frame::phase(MotionSignal::ScenePhase_AfterIndirect);
+    CategoryList::BufferBatch batch;  // the groups' runs on the workers (G3.6 part 2c-3)
     CategoryList::drawOpa(MR::DrawBufferType_IndirectPlanet);
     CategoryList::drawOpa(MR::DrawBufferType_IndirectMapObj);
     CategoryList::drawOpa(MR::DrawBufferType_IndirectMapObjStrongLight);

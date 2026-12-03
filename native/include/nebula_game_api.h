@@ -1156,7 +1156,10 @@ typedef struct NebulaHostServices {
        of `grain`, on the host's worker threads and on the calling thread, each item once; returns once every item is
        done, with their writes visible to the caller. Items must be independent: work writes only its own items'
        results, never allocates, never calls the host and never runs game code with effects (the game applies the
-       results in its own order after). A host may run it all on the caller. Game thread. */
+       results in its own order after). One pass is apart (G3.6 part 2c-3): the frame list's category runs, each
+       recorded by its own writer, whose draws allocate (the game's memory, then under its lock) and call the host's
+       heap and registries (texture, material, pipeline), which take their own locks. A host may run it all on the
+       caller. Game thread. */
     void (*parallel_for)(void* user, uint32_t count, uint32_t grain,
                          void (*work)(void* context, uint32_t first, uint32_t last), void* context);
 } NebulaHostServices;

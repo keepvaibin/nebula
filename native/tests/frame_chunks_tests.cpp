@@ -14,12 +14,14 @@
 
 #include "test_support.h"
 
+#include <atomic>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -67,7 +69,7 @@ namespace {
 
     // ---- the recorded frame ----
 
-    u32 sMesh;  // each draw's own number, the same in both lists
+    thread_local u32 sMesh;  // each draw's own number, the same in both lists (each thread's: a run sets it)
 
     NebulaLight lightOf(u8 shade) {
         NebulaLight light = {};
@@ -323,6 +325,85 @@ namespace {
         const LightReds reds = {redOf(rList, 0), redOf(rList, 2)};
         nebula_frame_list_release(sLast);
         return reds;
+    }
+
+    // ---- G3.6 part 2c-3: runs deferred and recorded by runChunks, on threads ----
+
+    // The host's workers here: each range of a pass on a thread of its own, the last on the caller.
+    std::atomic< u32 > sPasses{0};
+    std::atomic< u32 > sThreadRanges{0};
+    void parallelFor(void*, uint32_t count, uint32_t grain, void (*work)(void*, uint32_t, uint32_t), void* pContext) {
+        sPasses++;
+        std::vector< std::thread > threads;
+        for (uint32_t first = 0; first < count; first += grain) {
+            const uint32_t last = first + grain < count ? first + grain : count;
+            if (last == count) {
+                work(pContext, first, last);
+            } else {
+                sThreadRanges++;
+                threads.emplace_back(work, pContext, first, last);
+            }
+        }
+        for (std::thread& rThread : threads) {
+            rThread.join();
+        }
+    }
+
+    // Six runs in four groups (runs 0 and 2 on one thread, 1 and 4 on another), each with its draws' own numbers and
+    // lights the game thread made before the frame.
+    const u32 cRuns = 6;
+    const u32 cRunGroups[cRuns] = {0, 1, 0, 2, 1, 3};
+    Frame::LightRecord sRunLights[cRuns];
+
+    void drawRun(u32 run) {
+        sMesh = 1000 * (run + 1);
+        if (run % 2 == 0) {
+            Frame::useLight(1, sRunLights[run]);
+            Frame::useAmbient(1, NebulaColor8{static_cast< u8 >(run), 70, 80, 255});
+        }
+        drawModel(run == 3 ? NEBULA_CAMERA_OTHER : NEBULA_CAMERA_SCENE, run % 3 != 0);
+        if (run == 1) {
+            drawRing();
+        }
+        if (run == 4) {
+            drawInstances();
+        }
+        drawModel(NEBULA_CAMERA_SCENE, true);
+    }
+
+    void drawRunJob(void*, u32 job) {
+        drawRun(job);
+    }
+
+    // The runs recorded one after another as chunks (deferred false), or deferred and recorded by runChunks.
+    void recordRuns(bool deferred) {
+        sMesh = 0;
+        Frame::begin();
+        Frame::setPaths(RenderPath::groupBit(RenderPath::Group_FrameChunks));
+        Frame::LightRecord light0;
+        Frame::setLightRecord(&light0, lightOf(10), true);
+        Frame::useLight(0, light0);
+        Frame::sceneBegin(cScene);
+        Frame::sceneView();
+        drawModel(NEBULA_CAMERA_SCENE, true);
+        for (u32 run = 0; run < cRuns; run++) {
+            if (deferred) {
+                expect(Frame::deferChunk(static_cast< u8 >(10 + run)), "a run deferred");
+            } else {
+                Frame::category(static_cast< u8 >(10 + run));
+                drawRun(run);
+                Frame::category(0);
+            }
+        }
+        if (deferred) {
+            expect(Frame::deferredChunks() == cRuns, "six runs deferred");
+            Frame::runChunks(4, cRunGroups, &drawRunJob, nullptr);
+            expect(Frame::deferredChunks() == 0, "the deferred runs recorded");
+        }
+        sMesh = 500;
+        drawModel(NEBULA_CAMERA_SCENE, true);
+        Frame::sceneEnd();
+        Frame::end();
     }
 
     // ---- every record read through its numbers ----
@@ -603,7 +684,8 @@ int main() {
 
     Frame::initDefaults();
     expect(RenderPath::groupNamed("chunks") == RenderPath::Group_FrameChunks, "the group by its plan-line name");
-    expect((RenderPath::defaultNew() & RenderPath::groupBit(RenderPath::Group_FrameChunks)) == 0, "main's default: one writer");
+    expect((RenderPath::defaultNew() & RenderPath::groupBit(RenderPath::Group_FrameChunks)) != 0,
+           "main's default: each category run on its own writer");
 
     // A frame first, so each recording below starts from what the one before it left (the same for both).
     recordFrame(false);
@@ -651,6 +733,34 @@ int main() {
     const LightReds joined = recordScoped(true);
     expect(one.mBefore != one.mAfter, "one writer: the draw after the run takes the run's light");
     expect(joined.mBefore == joined.mAfter, "the group new: the draw after the run takes the main writer's own light");
+
+    // Deferred runs recorded on threads hold what the same runs recorded one after another do, rounds over.
+    for (u32 run = 0; run < cRuns; run++) {
+        Frame::setLightRecord(&sRunLights[run], lightOf(static_cast< u8 >(30 + run)), false);
+    }
+    sHost.parallel_for = parallelFor;
+    for (u32 round = 0; round < 3; round++) {
+        recordRuns(false);
+        NebulaFrameList* const pSerial = sLast;
+        recordRuns(true);
+        NebulaFrameList* const pThreaded = sLast;
+        Reader serialReader{*pSerial, {}};
+        serialReader.read();
+        Reader threadedReader{*pThreaded, {}};
+        threadedReader.read();
+        if (serialReader.mOut != threadedReader.mOut) {
+            size_t at = 0;
+            while (at < serialReader.mOut.size() && at < threadedReader.mOut.size() && serialReader.mOut[at] == threadedReader.mOut[at]) {
+                at++;
+            }
+            printf("round %u: the deferred runs' list differs from byte %zu\n", round, at);
+            sayWhere(serialReader, at);
+            expect(false, "runs recorded on threads hold what the same runs one after another do");
+        }
+        nebula_frame_list_release(pSerial);
+        nebula_frame_list_release(pThreaded);
+    }
+    expect(sPasses.load() == 3 && sThreadRanges.load() == 9, "each round's four groups: three on threads of their own");
 
     if (sFailures == 0) {
         printf("frame chunks tests: all pass\n");

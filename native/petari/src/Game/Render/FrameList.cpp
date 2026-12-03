@@ -2,6 +2,7 @@
 #include "Game/System/GameAssets.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Render/RenderTexture.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include <nebula_format.h>
 #include <atomic>
 #include <string.h>
@@ -384,9 +385,9 @@ namespace {
         MR::GrowBuffer< NebulaLayoutInput > mLayoutRooms[Frame::cLayoutRooms] = {};
     };
 
-    // The list's writer: the game thread's, the only one.
+    // The game thread's writer of lists (the main writer).
     Recorder sMainRecorder;
-    Recorder* sRecorder = &sMainRecorder;
+    thread_local Recorder* sRecorder = &sMainRecorder;  // the writer this thread's calls go to (G3.6 part 2c-3)
 
     Recorder& rec() {
         return *sRecorder;
@@ -723,7 +724,7 @@ namespace Frame {
     // has used, and the one recording now.
     Grown< Writer* > sChunkWriters;
     u32 sChunkCount = 0;
-    Writer* sChunk = nullptr;
+    thread_local Writer* sChunk = nullptr;
 
     template < class T >
     static void copyGrown(Grown< T >& rTo, const Grown< T >& rFrom) {
@@ -784,11 +785,16 @@ namespace Frame {
         return R.mOpenDraw >= 0 ? cEndsOpen : R.mSeam ? cEndsThrough : cEndsClosed;
     }
 
-    static void chunkBegin() {
+    static void categoryRun(u8 category);
+
+    // A chunk's start (chunkBegin, deferChunk), on the game thread: its writer, its mark in the main store, its values
+    // from the main writer's, its own store with the scene's camera and view listed as the main list has them (its
+    // passes name them). The chunk's writer is in use after it. Null, and nothing done, when the run stays on the main
+    // writer: a sort run, a move or a target pass open here would span the seam.
+    static Writer* chunkStart() {
         Recorder& M = sMainRecorder;
-        // A sort run, a move or a target pass open here would span the seam: the run stays on the main writer.
         if (M.mSortRun != NEBULA_NONE32 || M.mMove != 0 || M.mTarget != 0) {
-            return;
+            return nullptr;
         }
         Store* const pMain = store();
         while (sChunkWriters.mCount <= sChunkCount) {
@@ -805,13 +811,11 @@ namespace Frame {
         // The main writer's draw pass open here is behind the chunk's records: its next draw opens a pass, a seam.
         M.mOpenDraw = -1;
         M.mSeam = true;
-        sChunk = pWriter;
         useWriter(pWriter);
         Recorder& C = pWriter->mRecorder;
         C.mCurrent = nullptr;
         Store* const pChunk = store();  // a store of its own, taken now
         seedRecorder(C, M);
-        // The scene's camera and view, listed in the chunk as the main list has them (its passes name them).
         if (M.mSceneCamera != NEBULA_NONE32) {
             const NebulaFrameCamera& rCamera = pMain->mCameras.mData[M.mSceneCamera];
             C.mSceneCamera = camera(rCamera.view, rCamera.role);
@@ -826,33 +830,95 @@ namespace Frame {
             }
             C.mSceneView = pChunk->mViews.mCount - 1;
         }
+        return pWriter;
     }
 
-    static void chunkEnd() {
-        Writer* const pWriter = sChunk;
-        Recorder& C = pWriter->mRecorder;
+    // The chunk's store is the list's (its mark names it, the main store holds it until the list is let go of), and the
+    // main writer's draws after the mark are of no category: the main store's runs before the mark are never continued
+    // past it. Game thread, the chunk's writer no longer in use.
+    static void chunkLink(Store* pMain, ChunkMark& rMark, Store* pChunk) {
+        rMark.mStore = pChunk;
+        pChunk->mNextChunk = pMain->mChunks;
+        pMain->mChunks = pChunk;
+        pMain->mCategories.add() = pMain->mItems.mCount;
+        pMain->mCategories.add() = 0;
+    }
+
+    // A chunk's end, by the thread that recorded it: nothing left open, the pass state as the main writer's was at its
+    // start (the pass its draws go in is the main writer's), and how it leaves the draw pass, into its mark.
+    static void chunkFinish(Recorder& C, ChunkMark& rMark, u8 layer, u8 mainLayer, u8 phase) {
         if (C.mSortRun != NEBULA_NONE32 || C.mMove != 0 || C.mTarget != 0) {
             NEBULA_PANIC("Frame: a sort run, a move or a target open at the end of a category run recorded on its own (G3.6 part 2c)");
         }
-        Recorder& M = sMainRecorder;
-        // The pass a chunk's draws go in is the main writer's: a chunk leaves the layer and the phase as it found them.
-        if (C.mLayer != M.mLayer || C.mMainLayer != M.mMainLayer || C.mPhase != M.mPhase) {
+        if (C.mLayer != layer || C.mMainLayer != mainLayer || C.mPhase != phase) {
             NEBULA_PANIC("Frame: a category run recorded on its own changed the layer or the phase (G3.6 part 2c)");
         }
+        rMark.mChunkEnds = endsOf(C);
+        C.mCurrent = nullptr;
+    }
+
+    static void chunkBegin() {
+        Writer* const pWriter = chunkStart();
+        if (pWriter != nullptr) {
+            sChunk = pWriter;
+        }
+    }
+
+    static void chunkEnd() {
+        Recorder& C = sChunk->mRecorder;
+        const Recorder& M = sMainRecorder;
         Store* const pChunk = store();
+        Store* const pMain = M.mCurrent;
+        ChunkMark& rMark = pMain->mMarks.mData[pMain->mMarks.mCount - 1];
+        chunkFinish(C, rMark, M.mLayer, M.mMainLayer, M.mPhase);
         useWriter(nullptr);
         sChunk = nullptr;
-        Store* const pMain = store();
-        ChunkMark& rMark = pMain->mMarks.mData[pMain->mMarks.mCount - 1];
-        rMark.mStore = pChunk;
-        rMark.mChunkEnds = endsOf(C);
-        pChunk->mNextChunk = pMain->mChunks;
-        pMain->mChunks = pChunk;
-        C.mCurrent = nullptr;
-        // The draws after the chunk are of no category (it ended with category 0, or with the list), and the main store's
-        // runs before the mark are never continued past it.
-        pMain->mCategories.add() = pMain->mItems.mCount;
-        pMain->mCategories.add() = 0;
+        chunkLink(pMain, rMark, pChunk);
+    }
+
+    // ---- G3.6 part 2c-3: deferred chunks, recorded on the workers ----
+
+    // A deferred run: its writer (its store taken), its mark, its category, and the main writer's pass state at its start.
+    struct ChunkJob {
+        Writer* mWriter;
+        u32 mMark;
+        u8 mCategory;
+        u8 mLayer;
+        u8 mMainLayer;
+        u8 mPhase;
+    };
+    Grown< ChunkJob > sJobs;
+    // runChunks' order of the jobs: each group's first job, and each job's next in its group (NEBULA_NONE32: none).
+    Grown< u32 > sGroupFirst;
+    Grown< u32 > sJobNext;
+
+    struct ChunkPass {
+        Store* mpMain;
+        const u32* mpFirst;
+        const u32* mpNext;
+        void (*mDraw)(void* context, u32 job);
+        void* mpContext;
+    };
+
+    // One deferred run recorded by this thread, in its own writer.
+    static void recordChunk(const ChunkPass& rPass, u32 job) {
+        const ChunkJob& rJob = sJobs.mData[job];
+        Recorder* const pBefore = sRecorder;
+        sRecorder = &rJob.mWriter->mRecorder;
+        categoryRun(rJob.mCategory);
+        rPass.mDraw(rPass.mpContext, job);
+        categoryRun(0);
+        chunkFinish(rec(), rPass.mpMain->mMarks.mData[rJob.mMark], rJob.mLayer, rJob.mMainLayer, rJob.mPhase);
+        sRecorder = pBefore;
+    }
+
+    static void recordGroups(void* pContext, u32 first, u32 last) {
+        const ChunkPass& rPass = *static_cast< const ChunkPass* >(pContext);
+        for (u32 g = first; g < last; g++) {
+            for (u32 job = rPass.mpFirst[g]; job != NEBULA_NONE32; job = rPass.mpNext[job]) {
+                recordChunk(rPass, job);
+            }
+        }
     }
 
     // The chunks spliced into the main store at their marks, in order (FRAME-MODEL 2.17). The passes, items, category runs
@@ -1173,6 +1239,9 @@ namespace Frame {
     void end() {
         if (sChunk != nullptr) {
             chunkEnd();
+        }
+        if (sJobs.mCount != 0) {
+            NEBULA_PANIC("Frame: %u deferred category runs never recorded (runChunks) at the list's end (G3.6 part 2c-3)", sJobs.mCount);
         }
         Recorder& R = rec();
         Store* pStore = store();
@@ -2251,6 +2320,9 @@ namespace Frame {
     }
 
     void category(u8 category) {
+        if (sJobs.mCount != 0 && sRecorder == &sMainRecorder) {
+            NEBULA_PANIC("Frame: a category run on the main writer with deferred runs not recorded (G3.6 part 2c-3)");
+        }
         if (category != 0 && sChunk == nullptr && sRecorder == &sMainRecorder &&
             sPaths.of(RenderPath::Group_FrameChunks) == RenderPath::Path_New) {
             chunkBegin();
@@ -2259,6 +2331,77 @@ namespace Frame {
         if (category == 0 && sChunk != nullptr) {
             chunkEnd();
         }
+    }
+
+    bool deferChunk(u8 category) {
+        if (category == 0 || sChunk != nullptr || sRecorder != &sMainRecorder ||
+            sPaths.of(RenderPath::Group_FrameChunks) != RenderPath::Path_New) {
+            return false;
+        }
+        const Recorder& M = sMainRecorder;
+        Writer* const pWriter = chunkStart();
+        if (pWriter == nullptr) {
+            return false;
+        }
+        Store* const pChunk = store();
+        useWriter(nullptr);
+        Store* const pMain = M.mCurrent;
+        ChunkJob& rJob = sJobs.add();
+        rJob.mWriter = pWriter;
+        rJob.mMark = pMain->mMarks.mCount - 1;
+        rJob.mCategory = category;
+        rJob.mLayer = M.mLayer;
+        rJob.mMainLayer = M.mMainLayer;
+        rJob.mPhase = M.mPhase;
+        chunkLink(pMain, pMain->mMarks.mData[rJob.mMark], pChunk);
+        return true;
+    }
+
+    u32 deferredChunks() {
+        return sJobs.mCount;
+    }
+
+    void runChunks(u32 groupCount, const u32* pGroupOf, void (*draw)(void* context, u32 job), void* context) {
+        const u32 jobs = sJobs.mCount;
+        if (jobs == 0) {
+            return;
+        }
+        if (sRecorder != &sMainRecorder || sChunk != nullptr) {
+            NEBULA_PANIC("Frame: the deferred category runs recorded from inside one (G3.6 part 2c-3)");
+        }
+        // Each group's jobs in their order: built back to front, each job put first in its group.
+        sGroupFirst.mCount = 0;
+        sJobNext.mCount = 0;
+        u32* const pFirst = sGroupFirst.addRun(groupCount);
+        u32* const pNext = sJobNext.addRun(jobs);
+        for (u32 g = 0; g < groupCount; g++) {
+            pFirst[g] = NEBULA_NONE32;
+        }
+        for (u32 job = jobs; job-- != 0;) {
+            const u32 group = pGroupOf[job];
+            if (group >= groupCount) {
+                NEBULA_PANIC("Frame: a deferred category run's group %u of %u (G3.6 part 2c-3)", group, groupCount);
+            }
+            pNext[job] = pFirst[group];
+            pFirst[group] = job;
+        }
+        ChunkPass pass;
+        pass.mpMain = sMainRecorder.mCurrent;
+        pass.mpFirst = pFirst;
+        pass.mpNext = pNext;
+        pass.mDraw = draw;
+        pass.mpContext = context;
+#if defined(NEBULA_PLAIN_MODULE)
+        // On the workers in the plain module only: a mod's hook may run in any draw and was written for the game thread.
+        if (groupCount > 1) {
+            NebulaHost::parallelFor(groupCount, 1, &recordGroups, &pass);
+        } else {
+            recordGroups(&pass, 0, groupCount);
+        }
+#else
+        recordGroups(&pass, 0, groupCount);
+#endif
+        sJobs.mCount = 0;
     }
 
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring) {
@@ -2298,8 +2441,9 @@ namespace Frame {
     }
 
     void cameraCut(u32 cuts) {
-        Recorder& R = rec();
-        R.mCuts = cuts;
+        // The cuts are the list's (its camera_epoch), whichever writer records the run they come in: the main writer's,
+        // which the list is handed over with (G3.6). A cut comes from the game thread (the camera's step, a mod's view).
+        sMainRecorder.mCuts = cuts;
     }
 
 }  // namespace Frame

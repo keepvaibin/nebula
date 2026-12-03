@@ -70,10 +70,13 @@ public:
         return sRoot;
     }
 
-    // Where plain `new` allocates. Only the game thread allocates (the sound engine's thread takes nothing).
+    // Where plain `new` allocates. Only the game thread allocates (the sound engine's thread takes nothing), except
+    // while shareBetweenThreads(true) holds: the frame list's category runs on the workers (G3.6 part 2c-3), while the
+    // game thread waits in their pass, each allocation and free taking a lock. Game thread.
     static NebulaArena* current() {
         return sCurrent;
     }
+    static void shareBetweenThreads(bool shared);
 
 private:
     friend class ArenaOwned;
