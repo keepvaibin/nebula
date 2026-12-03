@@ -655,27 +655,35 @@ void ParticleResource::drawC(EmitterWork* work) {
 }
 
 namespace {
-    // runtime/src/render/materials/particle.hlsl for the emitter's draws: the base shape's modes and alpha test, the
-    // textures the emitter's functions chose, the blending, depth and culling the
-    // shape and the manager set.
-    // The particle material in use and the colours the emitter and particle functions set (ParticleMaterial): each
-    // emitter's draw starts from its own (ParticleRegistPrmEnv, P-150), and they travel on the particles' instances and
-    // corners.
-    SiteMaterial sParticle;
-    // The textures the emitter's functions chose, by slot.
-    const SiteTexture* sParticleTextures[4] = {nullptr, nullptr, nullptr, nullptr};
-    NebulaColor8 sPrm = {0, 0, 0, 0};
-    NebulaColor8 sEnv = {0, 0, 0, 0};
-    // The indirect matrix the emitter's extra texture shape gives (its rows scaled by 2^exponent), or none.
-    f32 sIndirect[2][4];
+    // The particle material a writer of lists draws with (G3.6: each its own, Frame::local).
+    struct MaterialState {
+        // runtime/src/render/materials/particle.hlsl for the emitter's draws: the base shape's modes and alpha test, the
+        // textures the emitter's functions chose, the blending, depth and culling the
+        // shape and the manager set.
+        // The particle material in use and the colours the emitter and particle functions set (ParticleMaterial): each
+        // emitter's draw starts from its own (ParticleRegistPrmEnv, P-150), and they travel on the particles' instances and
+        // corners.
+        SiteMaterial mParticle;
+        // The textures the emitter's functions chose, by slot.
+        const SiteTexture* mParticleTextures[4] = {nullptr, nullptr, nullptr, nullptr};
+        NebulaColor8 mPrm = {0, 0, 0, 0};
+        NebulaColor8 mEnv = {0, 0, 0, 0};
+        // The indirect matrix the emitter's extra texture shape gives (its rows scaled by 2^exponent), or none.
+        f32 mIndirect[2][4];
+    };
+
+    MaterialState& drawerState() {
+        return Frame::local< MaterialState >(Frame::Local_ParticleMaterial);
+    }
 
     // runtime/src/render/materials/particle.hlsl for the emitter's draws, made once per resource and shape (P-150): the
-    // base shape's modes and alpha test, the indirect matrix (rows 0-1 of its own, sIndirect as setIndirect left it), the
+    // base shape's modes and alpha test, the indirect matrix (rows 0-1 of its own, the indirect matrix as setIndirect left it), the
     // alpha test's references, the blending, depth and culling the shape sets and, for the base shape's draws
     // (`animation`), its coordinate animation (particle_shapes.hlsl). prm and env are not in its constants: the shader
     // reads them from each particle's instance or corner. `place` and `coord`: the first corner place and coordinate of
     // the draws' quad in the quad tables.
     void makeParticleMaterial(SiteMaterial& material, const ParticleShape* pShape, u32 flags, u32 place, u32 coord, bool animation) {
+        MaterialState& rLocal = drawerState();
         material.init(NEBULA_SHADER_PARTICLE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false,
                            NEBULA_CULL_NONE);
         material.mState.blend_op = pShape->getBlendMode();
@@ -699,7 +707,7 @@ namespace {
         material.constants[93] = static_cast< f32 >(pShape->getAlphaRef1());
         for (u32 row = 0; row < 2; row++) {
             for (u32 c = 0; c < 4; c++) {
-                material.constants[48 + row * 4 + c] = (flags & 1) != 0 ? sIndirect[row][c] : 0.0f;
+                material.constants[48 + row * 4 + c] = (flags & 1) != 0 ? rLocal.mIndirect[row][c] : 0.0f;
             }
         }
         material.constants[80] = material.constants[88 + 4] / 255.0f;
@@ -723,16 +731,18 @@ namespace {
 
     // The emitter's draw takes its record and the textures the emitter's functions load (the drawing state's maps).
     void useParticleMaterial(const SiteMaterial& rRecord) {
+        MaterialState& rLocal = drawerState();
         ParticleDraw::begin();
-        sParticle = rRecord;
+        rLocal.mParticle = rRecord;
         for (u32 slot = 0; slot < 4; slot++) {
-            if (sParticleTextures[slot] != nullptr) {
-                sParticle.setTexture(slot, *sParticleTextures[slot]);
+            if (rLocal.mParticleTextures[slot] != nullptr) {
+                rLocal.mParticle.setTexture(slot, *rLocal.mParticleTextures[slot]);
             }
         }
     }
 
     void setIndirect(const f32 (*pMtx)[3], s8 scaleExp) {
+        MaterialState& rLocal = drawerState();
         f32 scale = 1.0f;
         for (s32 e = scaleExp; e > 0; e--) {
             scale *= 2.0f;
@@ -742,9 +752,9 @@ namespace {
         }
         for (u32 row = 0; row < 2; row++) {
             for (u32 c = 0; c < 3; c++) {
-                sIndirect[row][c] = pMtx[row][c] * scale;
+                rLocal.mIndirect[row][c] = pMtx[row][c] * scale;
             }
-            sIndirect[row][3] = 0.0f;
+            rLocal.mIndirect[row][3] = 0.0f;
         }
     }
 
@@ -752,52 +762,62 @@ namespace {
 
 namespace ParticleMaterial {
     const SiteMaterial& material() {
-        return sParticle;
+        MaterialState& rLocal = drawerState();
+        return rLocal.mParticle;
     }
 
     void lineWidth(f32 pixels) {
-        sParticle.mState.spread_lines = true;
+        MaterialState& rLocal = drawerState();
+        rLocal.mParticle.mState.spread_lines = true;
         // Each line's own (the shape's), the run kept.
         ParticleDraw::size(pixels);
     }
 
     void pointSize(f32 pixels) {
-        sParticle.mState.spread_points = true;
+        MaterialState& rLocal = drawerState();
+        rLocal.mParticle.mState.spread_points = true;
         ParticleDraw::size(pixels);
     }
 
     void texture(u32 slot, const SiteTexture* pTexture) {
-        if (sParticleTextures[slot] == pTexture) {
+        MaterialState& rLocal = drawerState();
+        if (rLocal.mParticleTextures[slot] == pTexture) {
             return;
         }
         ParticleDraw::flush();
-        sParticleTextures[slot] = pTexture;
-        sParticle.setTexture(slot, *pTexture);
+        rLocal.mParticleTextures[slot] = pTexture;
+        rLocal.mParticle.setTexture(slot, *pTexture);
     }
 
     u32 prmWord() {
-        return (static_cast< u32 >(sPrm.r) << 24) | (static_cast< u32 >(sPrm.g) << 16) | (static_cast< u32 >(sPrm.b) << 8) | sPrm.a;
+        MaterialState& rLocal = drawerState();
+        return (static_cast< u32 >(rLocal.mPrm.r) << 24) | (static_cast< u32 >(rLocal.mPrm.g) << 16) | (static_cast< u32 >(rLocal.mPrm.b) << 8) | rLocal.mPrm.a;
     }
     u32 envWord() {
-        return (static_cast< u32 >(sEnv.r) << 24) | (static_cast< u32 >(sEnv.g) << 16) | (static_cast< u32 >(sEnv.b) << 8) | sEnv.a;
+        MaterialState& rLocal = drawerState();
+        return (static_cast< u32 >(rLocal.mEnv.r) << 24) | (static_cast< u32 >(rLocal.mEnv.g) << 16) | (static_cast< u32 >(rLocal.mEnv.b) << 8) | rLocal.mEnv.a;
     }
     void prm(const NebulaColor8& rColor) {
-        sPrm = rColor;
+        MaterialState& rLocal = drawerState();
+        rLocal.mPrm = rColor;
     }
 
     void env(const NebulaColor8& rColor) {
-        sEnv = rColor;
+        MaterialState& rLocal = drawerState();
+        rLocal.mEnv = rColor;
     }
 
     void prmEnv(const NebulaColor8& rPrm, const NebulaColor8& rEnv) {
-        sPrm = rPrm;
-        sEnv = rEnv;
+        MaterialState& rLocal = drawerState();
+        rLocal.mPrm = rPrm;
+        rLocal.mEnv = rEnv;
     }
 
     void projection(const f32 (*pRows)[4]) {
+        MaterialState& rLocal = drawerState();
         for (u32 row = 0; row < 3; row++) {
             for (u32 c = 0; c < 4; c++) {
-                sParticle.constants[row * 4 + c] = pRows[row][c];
+                rLocal.mParticle.constants[row * 4 + c] = pRows[row][c];
             }
         }
     }

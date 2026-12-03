@@ -60,18 +60,27 @@ const SiteMesh< VertexPC >& ShadowSurfaceDrawInit::box(u32 arrangement) {
 }
 
 namespace {
-    SiteMaterial sSurface;
+    // The shadow surface's material of a writer of lists (G3.6: each its own, Frame::local).
+    struct SurfaceState {
+        SiteMaterial mSurface;
+    };
+
+    SurfaceState& drawerState() {
+        return Frame::local< SurfaceState >(Frame::Local_ShadowSurface);
+    }
 }
 
 void ShadowSurfaceDrawInit::sendColor(const Color8& rColor) {
-    sSurface.init(NEBULA_SHADER_FLAT_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false, NEBULA_CULL_BACK);
-    sSurface.mState.color_write = 1;
-    sSurface.mState.alpha_write = 1;
-    sSurface.setColor(0, rColor.r, rColor.g, rColor.b, rColor.a);
+    SurfaceState& rLocal = drawerState();
+    rLocal.mSurface.init(NEBULA_SHADER_FLAT_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false, NEBULA_CULL_BACK);
+    rLocal.mSurface.mState.color_write = 1;
+    rLocal.mSurface.mState.alpha_write = 1;
+    rLocal.mSurface.setColor(0, rColor.r, rColor.g, rColor.b, rColor.a);
 }
 
 const SiteMaterial& ShadowSurfaceDrawInit::material() {
-    return sSurface;
+    SurfaceState& rLocal = drawerState();
+    return rLocal.mSurface;
 }
 
 void ShadowSurfaceDrawInit::initDraw() {
