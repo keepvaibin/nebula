@@ -72,7 +72,10 @@ static int msac_cmp(const MsacContext *const a, const MsacContext *const b) {
     }
 
     /* Only check valid dif bits, ignoring partial bytes at the end */
-    const ec_win dif_mask = ~((~(ec_win)0) >> (imax(a->cnt, 0) + 16));
+    /* Nebula: the top cnt + 16 bits are valid. At the window's width or more that is every bit; the shift by the width
+     * itself is undefined in C (UBSan stops on it, and x86 took the count modulo the width, which compared no bit). */
+    const int dif_shift = imax(a->cnt, 0) + 16;
+    const ec_win dif_mask = dif_shift >= (int)(sizeof(ec_win) * 8) ? ~(ec_win)0 : ~((~(ec_win)0) >> dif_shift);
     return !!((a->dif ^ b->dif) & dif_mask);
 }
 
