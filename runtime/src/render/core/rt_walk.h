@@ -19,6 +19,10 @@
 //     Sun          the sun's visibility, one ray a pixel (rt_sun.hlsl), and its filter: the penumbra's tiles, the
 //                  average over time, two blurs as wide as the penumbra (rt_sun_tiles, rt_sun_time, rt_sun_blur)
 //     Apply        the factor the renderer multiplies the scene's colour by (rt_apply.hlsl; RenderCore::rt_scene_end)
+//   or, for the reference picture (--diagnostics rt-reference, RtFrameInput::reference), PrimaryVis and Surface, then the
+//   Sun pass kRtReferenceSamples times, each with the next sample of its sequence, added into a running mean with no
+//   filter (rt_accumulate.hlsl), and Apply from that mean: the same model at 1024 samples a pixel, the truth the
+//   real-time filter is measured against (tools/rt_verify).
 // The bindings of each node are the shaders' own registers, by position (rt_bindings.hlsli: t9 up read, u0 up written),
 // as the ray-tracing branch's walk bound the same shaders (51ccb7646 rt_walk.cpp rt_pass_surface, rt_pass_sun,
 // rt_sun_filter). The radiance cache's buffers (SHaRC, spec 2.2) are made at the start; its passes join the graph with
@@ -53,6 +57,7 @@ enum class RtRes : std::uint8_t {
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
     Factor,                                            // what the renderer multiplies the scene's colour by
+    MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
     Count
 };
 inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count);
@@ -76,6 +81,7 @@ struct RtNode {
     RtGrid grid;
     std::uint8_t step;  // b1 g_pass.y: a filter's step
     std::uint8_t last;  // b1 g_pass.z: 1 on a filter's last step
+    bool reference = false;  // a node of the reference picture's frame alone
 };
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
@@ -93,12 +99,23 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunOut},
      RtCache::None, RtGrid::Pixels, 1u, 1u},
     {RtShader::Apply, "apply", {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material}, {RtRes::Factor}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
+    // then B and A by turns, so the last of an even count of samples is in B.
+    {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
+    {RtShader::Accumulate, "accumulate", {RtRes::SunRaw, RtRes::MeanA}, {RtRes::MeanB}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
+    {RtShader::Accumulate, "accumulate-back", {RtRes::SunRaw, RtRes::MeanB}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
+    {RtShader::Apply, "apply-reference", {RtRes::Guide, RtRes::Normals, RtRes::MeanB, RtRes::Material}, {RtRes::Factor}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, true},
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// The reference picture's samples a pixel (even: the last mean is in MeanB).
+inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
+static_assert(kRtReferenceSamples % 2u == 0u);
 
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
-enum class RtSize : std::uint8_t { Full, Tiles, Noise };
+// Reference: full size, made only while the reference picture is asked for.
+enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -197,6 +214,7 @@ struct RtFrameInput {
     float stage_seconds = 0.0f;            // the game's time, wrapped at an hour (g_stage.z)
     std::uint32_t parts = kRtPartsMedium;
     bool cut = false;                      // the camera cut or the stage changed: no history
+    bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool under_water = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
@@ -262,7 +280,7 @@ public:
     static constexpr std::uint32_t kGiveUpAfter = 30u;
 
 private:
-    bool ensure_images(unsigned width, unsigned height);
+    bool ensure_images(unsigned width, unsigned height, bool reference);
     bool ensure_instance_buffer(std::uint32_t count, std::uint64_t frame_index);
     void free_images(std::uint64_t frame_index) noexcept;
     void release_retired(std::uint64_t frame_index) noexcept;
@@ -277,6 +295,7 @@ private:
     std::uint32_t instance_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
+    bool images_reference_ = false;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool noise_filled_ = false;
@@ -289,14 +308,18 @@ private:
 
 // The passes of a frame in the order they run, or none: false rt_active(), or a frame with nothing to trace. Pure, so a
 // test plans without a GPU.
+// The reference picture's plan lists each of its nodes once, in kRtNodes' order: RtWalk::frame runs the sun pass and an
+// accumulate kRtReferenceSamples times between Surface and Apply.
 struct RtPlanInput {
     bool scene = false;
     bool depth = false;
     bool rows = false;
+    bool reference = false;
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
     std::uint32_t count = 0u;
+    bool reference = false;
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

@@ -132,6 +132,10 @@ enum Diagnostic : std::uint64_t {
     // replay-check (G2.8's proof, not a setting): each replayed pass is walked again at its picture and its ops compared with
     // the replay's, word for word; each pass that differs is logged ([replay-check])
     kDiagnoseReplayCheck = std::uint64_t{1} << 53u,
+    // rt-reference (the ray tracer's proof, tools/rt_verify; not a setting): with ray tracing on, every frame's traced
+    // light is the reference's, the sun pass at 1024 samples a pixel and no filter (core/rt_walk.h), not the real-time
+    // filter's
+    kDiagnoseRtReference = std::uint64_t{1} << 54u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -196,6 +200,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"record-all", kDiagnoseRecordAll},
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
+    {"rt-reference", kDiagnoseRtReference},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},

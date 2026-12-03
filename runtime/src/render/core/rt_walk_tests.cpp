@@ -7,6 +7,7 @@
 
 #include "render/rt/rt_backend_fake.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -130,7 +131,40 @@ bool the_graph_is_in_order() {
         }
     }
     ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
+    // Each plan, real-time and reference, starts with the visibility buffer and ends with the factor; the reference's
+    // has none of the filter's passes, the real-time one none of the reference's.
+    rt::fake::ScopedRtOn on;
+    RtWalk started;  // active needs a started tracer
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool reference : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.reference = reference;
+        const RtPlan plan = rt_plan(in);
+        if (!expect(plan.count > 2u && plan.reference == reference, "a plan with everything it needs has its passes")) {
+            ok = false;
+            continue;
+        }
+        ok &= expect(kRtNodes[plan.nodes[0]].shader == RtShader::PrimaryVis && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply,
+                     "each plan starts with the visibility buffer and ends with the factor");
+        bool filter = false, own = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtShader shader = kRtNodes[plan.nodes[n]].shader;
+            filter = filter || shader == RtShader::SunTime || shader == RtShader::SunBlur || shader == RtShader::SunTiles;
+            own = own || kRtNodes[plan.nodes[n]].reference;
+        }
+        ok &= expect(reference ? !filter && own && plan.count == 7u : filter && !own,
+                     reference ? "the reference: the sun and its mean, no filter" : "the real-time plan: the filter, none of the reference's");
+    }
     return ok;
+}
+
+// The real-time graph's node count.
+std::uint32_t real_time_nodes() {
+    std::uint32_t count = 0u;
+    for (const RtNode& node : kRtNodes) {
+        count += node.reference ? 0u : 1u;
+    }
+    return count;
 }
 
 // Spec row 14: not active, nothing scheduled and nothing allocated. Three ways to be not active.
@@ -206,7 +240,7 @@ bool active_runs_the_graph() {
     ok &= expect(first.scene && first.instances == 2u && log.scene_instances == 2u, "the first frame builds its meshes and its scene");
     ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 3u, "the instances are written into a buffer of the tracer's");
     // The instances, the noise (once), and every node.
-    const std::uint32_t nodes = static_cast<std::uint32_t>(kRtNodeCount);
+    const std::uint32_t nodes = real_time_nodes();
     ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
     ok &= expect(log.passes == nodes + 2u, "and the back end saw them with the instances' pass and the noise's");
     ok &= expect(log.faults == 0u, "no buffer is both read and written");
@@ -240,6 +274,42 @@ bool active_runs_the_graph() {
     return ok;
 }
 
+// The reference picture (--diagnostics rt-reference): the sun pass and its mean once for each of kRtReferenceSamples
+// samples, the factor from the last mean; its two images are made only while it is asked for.
+bool the_reference_traces_every_sample() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ++world.frame_index;
+    const RtFrameReport real_time = walk.frame(world.input());
+    const std::uint32_t images = rt::fake::log().images;
+    ok &= expect(real_time.factor && walk.image(RtRes::MeanA) == rt::kNoImage && walk.image(RtRes::MeanB) == rt::kNoImage,
+                 "a real-time frame makes no image of the reference's");
+    ++world.frame_index;
+    RtFrameInput in = world.input();
+    in.reference = true;
+    const RtFrameReport reference = walk.frame(in);
+    ok &= expect(reference.recorded == 2u + 2u * kRtReferenceSamples + 1u && reference.refused == 0u && reference.factor,
+                 "the visibility buffer, the surfaces, the sun and its mean for every sample, and the factor");
+    ok &= expect(walk.image(RtRes::MeanA) != rt::kNoImage && walk.image(RtRes::MeanB) != rt::kNoImage &&
+                     rt::fake::log().images > images,
+                 "the reference's means are made when it is asked for");
+    ok &= expect(reference.ran[static_cast<std::size_t>(std::find_if(std::begin(kRtNodes), std::end(kRtNodes), [](const RtNode& node) {
+                                    return node.shader == RtShader::SunTime;
+                                }) - std::begin(kRtNodes))] == 0u,
+                 "and the real-time filter does not run");
+    ++world.frame_index;
+    const RtFrameReport back = walk.frame(world.input());
+    ok &= expect(back.factor && walk.image(RtRes::MeanA) == rt::kNoImage, "back to real time, the means go");
+    walk.stop();
+    return ok;
+}
+
 // A mesh whose structure is not built yet leaves its instance out of the scene; it comes in once built.
 bool an_instance_waits_for_its_structure() {
     bool ok = true;
@@ -264,6 +334,7 @@ int main() {
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();
     ok &= an_instance_waits_for_its_structure();
+    ok &= the_reference_traces_every_sample();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

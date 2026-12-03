@@ -14,13 +14,13 @@ stop	title	tests	replay	check	gates
 04-honeyhive-falls	Honeyhive, the waterfall and the queen's area	aerated waterfall: bright foam, a thin veil, no back-face twin; calm pool waves; leaf shadows; a cut	048-HoneyBeeKingdomGalaxy-1		flicker,cut
 05-beach-bowl-ocean	Beach Bowl, ocean and lagoon	one water surface: no twin sheets, no lagoon-ocean seam, waves damped at the shore, wave-coupled caustics	035-HeavenlyBeachGalaxy-1		flicker
 06-beach-bowl-under	Beach Bowl, under water looking up	Snell's window (48.6 degrees) and total inner reflection; the same water colour above and below; the waterline split	035-HeavenlyBeachGalaxy-1	snell	flicker
-07-sea-slide-cut	Sea Slide, a camera cut on the ring	a cut resets every history in one frame; flowing ring waves; moving reflections	-		flicker,cut
-08-gusty-garden	Gusty Garden, dandelions and trees	many alpha-tested leaves (opacity micromaps); sun shafts	-		flicker
+07-sea-slide-cut	Sea Slide, a camera cut on the ring	a cut resets every history in one frame; flowing ring waves; moving reflections	068-OceanRingGalaxy-1		flicker,cut
+08-gusty-garden	Gusty Garden, dandelions and trees	many alpha-tested leaves (opacity micromaps); sun shafts	016-CosmosGardenGalaxy-1		flicker
 09-freezeflame	Freezeflame, ice beside lava	ice refraction beside lava's light; colour carried by bounce light	054-IceVolcanoGalaxy-1		flicker
-10-melty-molten	Melty Molten, the caverns	much lava light and flying fireballs: many lights, no trails	-		flicker
+10-melty-molten	Melty Molten, the caverns	much lava light and flying fireballs: many lights, no trails	042-HellProminenceGalaxy-1		flicker
 11-ghostly-mansion	Ghostly Galaxy, the mansion	no sun: lit by lamps, Boos, torches and bounce light	073-PhantomGalaxy-1		flicker
 12-library	Comet Observatory, the library	a closed ceiling (no sun), warm bounce light, the ceiling not black	-		flicker
 13-beacon-jewels	Comet Observatory, the beacon and jewels	the Grand Star's light; gold and silver; three-wavelength dispersion in jewels	-		flicker
-14-moving-planets	Toy Time or Space Junk, moving planets	the radiance cache leaves no glowing trail behind a moving planet	-		flicker
+14-moving-planets	Toy Time or Space Junk, moving planets	the radiance cache leaves no glowing trail behind a moving planet	027-FactoryGalaxy-1		flicker
 15-star-reactor	Bowser's Star Reactor	dark space, lava, the boss's particles; Bowser's skinned shadows and reflections	058-KoopaBattleVs1Galaxy-1		flicker
 16-mod-gold-mario	LumaCore mod: gold Mario and a mod light	a mod's metal material and its own light traced with no code of its own	-		flicker

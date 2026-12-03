@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace galaxy::render::core {
 
@@ -36,9 +37,32 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Sun", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Blue Noise", ImageFormat::Rgba8, RtSize::Noise, false},
     {"Nebula RT Factor", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reference Mean A", ImageFormat::Rgba32f, RtSize::Reference, false},
+    {"Nebula RT Reference Mean B", ImageFormat::Rgba32f, RtSize::Reference, false},
 };
 
 constexpr bool is_before(RtRes res) noexcept { return rt_res_base(res) != res; }
+
+// The node of kRtNodes named `name` (each name is one node's).
+constexpr std::size_t node_named(std::string_view name) noexcept {
+    for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+        if (kRtNodes[i].name == name) {
+            return i;
+        }
+    }
+    return kRtNodeCount;
+}
+constexpr std::size_t kNodeSun = node_named("sun");
+constexpr std::size_t kNodeAccumulateFirst = node_named("accumulate-first");
+constexpr std::size_t kNodeAccumulate = node_named("accumulate");
+constexpr std::size_t kNodeAccumulateBack = node_named("accumulate-back");
+static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
+              kNodeAccumulateBack < kRtNodeCount);
+
+// A node of the reference picture's plan: its own, and the ones it shares with the real-time graph before the filter.
+constexpr bool in_reference(const RtNode& node) noexcept {
+    return node.reference || node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface || node.shader == RtShader::Sun;
+}
 
 unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
 
@@ -67,8 +91,11 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     if (plan.why != nullptr) {
         return plan;
     }
+    plan.reference = in.reference;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-        plan.nodes[plan.count++] = static_cast<std::uint8_t>(i);
+        if (in.reference ? in_reference(kRtNodes[i]) : !kRtNodes[i].reference) {
+            plan.nodes[plan.count++] = static_cast<std::uint8_t>(i);
+        }
     }
     return plan;
 }
@@ -175,15 +202,15 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
 }
 
 // Every image the graph names, at this size (all of them or none). The noise is made with the rest and filled once.
-bool RtWalk::ensure_images(unsigned width, unsigned height) {
-    if (width == images_width_ && height == images_height_) {
+bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference) {
+    if (width == images_width_ && height == images_height_ && reference == images_reference_) {
         return true;
     }
     free_images(last_frame_);
     bool all = true;
     for (std::size_t r = 1; r < kRtResCount && all; ++r) {
         const RtResInfo& info = kInfo[r];
-        if (is_before(static_cast<RtRes>(r))) {
+        if (is_before(static_cast<RtRes>(r)) || (info.size == RtSize::Reference && !reference)) {
             continue;
         }
         const unsigned w = info.size == RtSize::Noise ? kRtBlueNoiseSize : info.size == RtSize::Tiles ? ceil_div(width, 16u) : width;
@@ -208,6 +235,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height) {
     }
     images_width_ = width;
     images_height_ = height;
+    images_reference_ = reference;
     return true;
 }
 
@@ -370,13 +398,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.scene = report.scene;
     plan_in.depth = in.depth.texture != nullptr;
     plan_in.rows = rows;
+    plan_in.reference = in.reference;
     const RtPlan plan = rt_plan(plan_in);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
         finish();
         return report;
     }
-    if (!ensure_images(in.width, in.height)) {
+    if (!ensure_images(in.width, in.height, plan.reference)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
         finish();
@@ -449,11 +478,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
 
     // Every pass in its order. A pass whose inputs an earlier pass of this frame did not write (no shader in this build,
-    // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them.
+    // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them. `step` is g_pass.y;
+    // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
-    for (std::uint32_t n = 0; n < plan.count; ++n) {
-        const std::size_t node_index = plan.nodes[n];
+    const auto run = [&](std::size_t node_index, std::uint32_t step, const decltype(common.constants)& constants) {
         const RtNode& node = kRtNodes[node_index];
         bool ready = true;
         for (const RtRes res : node.reads) {
@@ -466,6 +495,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ready = ready && written[static_cast<std::size_t>(RtRes::ItemMap)] != 0u;
         }
         rt::PassBinds binds = common;
+        binds.constants = constants;
         ready = ready && bind_node(node, binds);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
@@ -479,7 +509,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         bool done = false;
         if (ready && pass.cpu != nullptr) {
             RtPassConstants pc{};
-            pc.pass[1] = node.step;
+            pc.pass[1] = step;
             pc.pass[2] = node.last;
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
@@ -507,6 +537,48 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
         } else {
             ++report.refused;
+        }
+    };
+    bool reference_whole = true;  // every sample of the reference went into its mean
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        const std::size_t node_index = plan.nodes[n];
+        if (!plan.reference) {
+            run(node_index, kRtNodes[node_index].step, common.constants);
+            continue;
+        }
+        // The reference picture: the sun pass once for each sample, the frame's constants with that sample's number
+        // (g_more.y: rt_sample's sequence), each added into the mean; the other nodes once, in order.
+        if (node_index == kNodeAccumulateFirst || node_index == kNodeAccumulate || node_index == kNodeAccumulateBack) {
+            continue;
+        }
+        if (node_index != kNodeSun) {
+            // A mean short of its samples is no reference: the frame gives no factor rather than a noisier one.
+            if (reference_whole || !kRtNodes[node_index].reference) {
+                run(node_index, kRtNodes[node_index].step, common.constants);
+            }
+            continue;
+        }
+        RtFrameConstants sample_fc = fc;
+        for (std::uint32_t sample = 0; sample < kRtReferenceSamples; ++sample) {
+            const RtUpload sample_constants = in.allocate(512u, 256u);
+            if (sample_constants.cpu == nullptr) {
+                reference_whole = false;
+                break;
+            }
+            sample_fc.more[1] = sample;
+            std::memcpy(sample_constants.cpu, &sample_fc, sizeof(sample_fc));
+            written[static_cast<std::size_t>(RtRes::SunRaw)] = 0u;
+            const std::uint32_t recorded = report.recorded;
+            run(kNodeSun, 0u, {sample_constants.gpu, 512u});
+            run(sample == 0u ? kNodeAccumulateFirst : (sample & 1u) != 0u ? kNodeAccumulate : kNodeAccumulateBack, sample,
+                common.constants);
+            if (report.recorded != recorded + 2u) {
+                reference_whole = false;
+                break;
+            }
+        }
+        if (!reference_whole) {
+            tell("the reference's samples could not all be recorded (upload memory, or a pass refused): no factor this frame");
         }
     }
     backend_.end_counters();

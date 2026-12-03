@@ -7,6 +7,7 @@
 
 #if defined(NEBULA_RT_HOST)
 
+#include "galaxy/launch_args.h"
 #include "galaxy/render/affine.h"
 #include "galaxy/render/ambient_occlusion_shape.h"
 #include "galaxy/render/rt/rt_active.h"
@@ -181,6 +182,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->view_before = view_now;
         rt_->view_before_known = invertible;
         in.cut = walk_.now->cut || walk_.time.reset || !invertible;
+        if (walk_.now->cut) {
+            // Where the game's camera cut (the cut stops' frames, tools/rt_verify/capture.py).
+            std::fprintf(stderr, "[rt] camera cut at game frame %u\n", static_cast<unsigned>(list.game_frame));
+        }
+        in.reference = ::galaxy::diagnosing(::galaxy::kDiagnoseRtReference);
         in.budget_triangles = kRtBuildBudget;
         if (list.sky_up_known != 0u) {
             std::memcpy(in.up, list.sky_up, sizeof(list.sky_up));
@@ -200,10 +206,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
             std::fprintf(stderr,
-                         "[rt] frame %llu: %u instances (%u wait for structures), scene %s, %u passes (%u refused), factor %s; "
+                         "[rt] frame %llu: %u instances (%u wait for structures), scene %s, %u passes (%u refused), factor %s%s; "
                          "pixels named %u, not named %u, darkened by the sun %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.waiting, report.scene ? "built" : "none",
-                         report.recorded, report.refused, report.factor ? "applied" : "none", counts ? counted[30] : 0u,
+                         report.recorded, report.refused, report.factor ? "applied" : "none",
+                         in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u);
         }
         // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed) evaluates as
