@@ -166,6 +166,9 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #if !defined(NEBULA_HOST_NATIVE_APPLE)
 #include <SDL3/SDL_main.h>
 #endif
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <SDL3/SDL_video.h>  // the start check's window size (P-345)
+#endif
 #endif
 #if defined(NEBULA_HOST_APPLE)
 #include "apple_host.h"
@@ -2130,6 +2133,11 @@ void show_benchmark_report(const fs::path& result) {
 #endif
 #endif
 
+// --start-check-resize WxH: the start check sizes its window to W x H points at its middle frame, as a player dragging
+// its edge (P-345). 0 x 0: not asked.
+unsigned gStartCheckResizeWidth = 0u;
+unsigned gStartCheckResizeHeight = 0u;
+
 // An argument a restart adds (each a word of its own).
 [[maybe_unused]] void add_restart_argument(const fs::path& argument) {
 #if defined(_WIN32)
@@ -2154,12 +2162,24 @@ void submit_frame_unchecked(bool present, bool black, bool list_shows = false) {
     gSubmissions.fetch_add(1, std::memory_order_relaxed);
 }
 
+#if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
+// The game's window (the host has one), or null.
+SDL_Window* start_check_window() {
+    int count = 0;
+    SDL_Window** const windows = SDL_GetWindows(&count);
+    SDL_Window* const window = windows != nullptr && count > 0 ? windows[0] : nullptr;
+    SDL_free(windows);
+    return window;
+}
+#endif
+
 // --start-check N (the push workflow's check, docs/plan/01-AGENT-1-ENGINE.md E0.3): the program's own start without the
 // game's files, on a computer with no game data and perhaps no graphics card. The settings, the window and the renderer
 // start (a software adapter is allowed in this mode alone), then N frames of a cleared picture go through the frame
 // walk and the present as the game's do. Exit 0: every frame was drawn and at least one picture shown; 3: the renderer
 // did not start; 4: no picture was shown; 5: the renderer kept a frame for 10 seconds; 6 (Apple): the display clock
-// gave vsyncs while held, or none once let go. A crash ends it as a crash.
+// gave vsyncs while held, or none once let go; 7 (desktop Linux): the swap chain's size is not the window's size in
+// pixels at the end (after --start-check-resize's resize too: Wayland's scaled outputs, P-345). A crash ends it as a crash.
 int run_start_check(unsigned frames) {
     // The two clocks the host knows, side by side (frame_due.h): equal on a machine that never slept (GitHub's), hours apart on a
     // Mac that has. The program keeps its moments on the runtime's clock only.
@@ -2202,6 +2222,16 @@ int run_start_check(unsigned frames) {
         // its own window and is not looked at this way (its pump would toggle the window's full screen in this check).
         galaxy::sdl::pump_events(0);
 #endif
+#if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
+        if (frame == frames / 2u && gStartCheckResizeWidth != 0u) {
+            if (SDL_Window* const window = start_check_window()) {
+                const bool sized = SDL_SetWindowSize(window, static_cast<int>(gStartCheckResizeWidth), static_cast<int>(gStartCheckResizeHeight));
+                (void)SDL_SyncWindow(window);  // the compositor's answer, before the frames that follow
+                std::printf("start check: frame %u: the window asked for %u x %u points (%s)\n", frame, gStartCheckResizeWidth,
+                            gStartCheckResizeHeight, sized ? "asked" : SDL_GetError());
+            }
+        }
+#endif
         NebulaFrameList& list = lists[frame % 3u];
         const auto asked = std::chrono::steady_clock::now();
         while (nebula_frame_list_released(&list) == 0u) {
@@ -2219,6 +2249,26 @@ int run_start_check(unsigned frames) {
     galaxy::render::wait_for_render_idle();
     const galaxy::render::DisplayPresentStats shown = galaxy::render::display_present_stats();
     std::printf("start check: %u frames drawn, %llu pictures shown\n", frames, static_cast<unsigned long long>(shown.presented));
+#if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
+    // The swap chain against the window, in pixels (P-345): a scaled Wayland output gives the window's points and pixels
+    // apart, and the swap chain must be the pixels (swapchain_extent.h), after a resize as at the start.
+    if (SDL_Window* const window = start_check_window()) {
+        int width = 0;
+        int height = 0;
+        const unsigned chain_width = galaxy::render::host_window::backbuffer_width;
+        const unsigned chain_height = galaxy::render::host_window::backbuffer_height;
+        if (SDL_GetWindowSizeInPixels(window, &width, &height) && width > 0 && height > 0) {
+            const bool same = chain_width == static_cast<unsigned>(width) && chain_height == static_cast<unsigned>(height);
+            std::printf("start check: the swap chain is %u x %u, the window %d x %d pixels%s\n", chain_width, chain_height, width,
+                        height, same ? ": the same" : ": they differ");
+            if (!same) {
+                galaxy::whole_lines::flush();
+                std::fflush(stdout);
+                return 7;
+            }
+        }
+    }
+#endif
     galaxy::whole_lines::flush();
 #if defined(NEBULA_HOST_SDL) && defined(__APPLE__)
     // P-034: the display clock held for a second gives no vsyncs, and gives them again once let go (6 when not).
@@ -6162,6 +6212,14 @@ void read_launch_args(int argc, char** argv) {
             args.timed = std::atof(argv[i + 1]) > 0.0;
         } else if (key == "--start-check") {
             args.start_check = static_cast<unsigned>(std::strtoul(argv[i + 1], nullptr, 10));
+        } else if (key == "--start-check-resize") {
+            unsigned width = 0u;
+            unsigned height = 0u;
+            if (std::sscanf(argv[i + 1], "%ux%u", &width, &height) == 2 && width != 0u && height != 0u && width <= 16384u &&
+                height <= 16384u) {
+                gStartCheckResizeWidth = width;
+                gStartCheckResizeHeight = height;
+            }
         } else if (key == "--software-device") {
             args.software_device = argv[i + 1][0] == '1';
         } else if (key == "--diagnostics") {
@@ -6446,7 +6504,7 @@ int main(int argc, char** argv) {
                    key == "--gpu-start-retry" || key == "--extension" || key == "--import" || key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
-                   key == "--gpu-driver-hooks" || key == "--start-check" ||
+                   key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
             // Read above, before anything uses them.
         } else if (key == "--seconds") {
