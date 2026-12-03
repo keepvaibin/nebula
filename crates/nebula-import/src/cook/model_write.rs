@@ -488,7 +488,7 @@ impl Blob {
 }
 
 /// Which mesh corners the program reads comes with the generator; here a mesh holds what its source held.
-fn mesh_bounds(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+pub(super) fn mesh_bounds(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
     if positions.is_empty() {
         return ([0.0; 3], [0.0; 3]);
     }
@@ -503,6 +503,11 @@ fn mesh_bounds(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
 }
 
 pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeline_list::Pipelines) -> Result<Vec<u8>> {
+    write_model(ir, stem, written, pipelines, true)
+}
+
+/// write; `tracer` false leaves out the sections only the tracer reads (RTMT), as a test's reference for the raster's own.
+fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeline_list::Pipelines, tracer: bool) -> Result<Vec<u8>> {
     // The game binds a clip's tracks by these hashes (Clip::bind, ModelData::findMaterial): two names a clip could
     // tell apart must not share one, or the tracks land on the wrong joint or material with nothing said.
     for (kind, names) in [
@@ -1025,6 +1030,15 @@ pub fn write(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipeli
         }
         table.push(Section { name: *b"RTGN", flags: 0, at, size: b.at() - at, count: records.len() as u32, stride: RTGN_BYTES as u32 });
     }
+    // RTMT, for the tracer alone and optional (Section flags 0: a reader that does not know it skips it): what a ray
+    // reads of each material, a record a material and then the stage copies they point at (rt_measure.rs). Written
+    // after every raster section, so the bytes before it are the model's own; none for a model with no materials.
+    let at = (b.at() + 3) & !3;
+    if let Some(section) = tracer.then(|| super::rt_measure::rtmt(ir, stem, &meshes, at)).flatten() {
+        b.align(4);
+        b.0.extend_from_slice(&section);
+        table.push(Section { name: *b"RTMT", flags: 0, at, size: b.at() - at, count: ir.materials.len() as u32, stride: super::rt_measure::RTMT_BYTES as u32 });
+    }
     let sections_at = b.at();
     for section in &table {
         b.u32(u32::from_le_bytes(section.name));
@@ -1258,6 +1272,92 @@ mod tests {
         let mut plain = ir;
         plain.materials[0].channels[0].material_source = 0;
         assert!(rt_gains(&plain, "testmodel", &meshes).is_none(), "no painted material, no RTGN");
+    }
+
+    /// One triangle drawn with material 0 (`material` NONE: a model with none), and the materials given.
+    fn triangle_model(materials: Vec<MaterialIr>) -> ModelIr {
+        let mut ir = ModelIr::default();
+        ir.arrays.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        ir.source_vertex_count = 3;
+        ir.full_weight_count = 2;
+        let corners = (0..3).map(|n| Corner { position: n, normal: 0, tangent: 0, binormal: 0, color: [0; 2], coord: Vec::new(), matrix: 0, texture_matrix: Vec::new() }).collect();
+        let material = if materials.is_empty() { NONE } else { 0 };
+        ir.shapes.push(ShapeIr {
+            groups: vec![GroupIr { attributes: 0, coordinates: Vec::new(), corners, indices: vec![0, 1, 2], use_table: vec![0], places: 3 }],
+            material, matrix_type: 0, radius: 0.0, min: [0.0; 3], max: [0.0; 3],
+        });
+        ir.materials = materials;
+        ir
+    }
+
+    /// Two materials: one painted from its vertex colour (de-baked), one unlit with a stage and a plain colour.
+    fn two_materials() -> Vec<MaterialIr> {
+        let mut ground = MaterialIr { name: "Ground_v".into(), channel_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
+        ground.channels[0].material_source = 1;
+        let mut plain = MaterialIr { name: "Plain".into(), channel_count: 1, pixel_stage_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
+        plain.stages.push(StageIr { coord: 0xFF, map: 0xFF, channel: 0, color_in: [15, 15, 15, 10], alpha_in: [7, 7, 7, 5], color_clamp: 1, alpha_clamp: 1, ..Default::default() });
+        plain.material_color = [[255; 4]; 2];
+        plain.swaps = [[0, 1, 2, 3]; 4];
+        vec![ground, plain]
+    }
+
+    /// RTMT is the model's last section, optional (flags 0), a record a material and then their stage copies; a model
+    /// with no material has none.
+    #[test]
+    fn rtmt_holds_a_record_a_material_and_none_without_materials() {
+        let ir = triangle_model(two_materials());
+        let bytes = write(&ir, "rtmt", &Written::unknown(), &mut Default::default()).unwrap();
+        let table = sections(&bytes).unwrap();
+        let rtmt = table.last().unwrap();
+        assert_eq!(&rtmt.name, b"RTMT");
+        assert_eq!((rtmt.flags, rtmt.count, rtmt.stride), (0, 2, super::super::rt_measure::RTMT_BYTES as u32), "optional: a reader that does not know it skips it");
+        assert!(table.iter().filter(|s| &s.name != b"RTMT").all(|s| s.at + s.size <= rtmt.at), "after every other section");
+        // Two records, then the second material's one stage.
+        let (records, stage) = (2 * super::super::rt_measure::RTMT_BYTES, super::super::rt_measure::RTMT_STAGE_BYTES);
+        assert_eq!(rtmt.size as usize, records + stage);
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let record = |i: usize| rtmt.at as usize + i * super::super::rt_measure::RTMT_BYTES;
+        assert_eq!((bytes[record(0)], bytes[record(0) + 1], word(record(0) + 48)), (7, 0, 0), "painted, no stages");
+        assert_eq!((bytes[record(1)], bytes[record(1) + 1], word(record(1) + 48)), (7, 1, rtmt.at + records as u32), "one stage, copied after the records");
+        let none = write(&triangle_model(Vec::new()), "rtmt", &Written::unknown(), &mut Default::default()).unwrap();
+        assert!(sections(&none).unwrap().iter().all(|s| &s.name != b"RTMT"), "no materials, no RTMT");
+    }
+
+    /// The model's raster sections are the bytes they were without RTMT: same places, same contents.
+    #[test]
+    fn rtmt_leaves_every_raster_byte_where_it_was() {
+        let ir = triangle_model(two_materials());
+        let with = write(&ir, "rtmt", &Written::unknown(), &mut Default::default()).unwrap();
+        let without = write_model(&ir, "rtmt", &Written::unknown(), &mut Default::default(), false).unwrap();
+        let (with_table, without_table) = (sections(&with).unwrap(), sections(&without).unwrap());
+        assert_eq!(with_table.len(), without_table.len() + 1);
+        for s in &without_table {
+            let t = section(&with_table, &s.name).unwrap();
+            assert_eq!((t.flags, t.at, t.size, t.count, t.stride), (s.flags, s.at, s.size, s.count, s.stride), "{}", String::from_utf8_lossy(&s.name));
+            assert_eq!(with[s.at as usize..(s.at + s.size) as usize], without[s.at as usize..(s.at + s.size) as usize], "{}", String::from_utf8_lossy(&s.name));
+        }
+        // Everything before RTMT, the padding between the sections too.
+        let rtmt = section(&with_table, b"RTMT").unwrap();
+        let end = without_table.iter().map(|s| s.at + s.size).max().unwrap();
+        assert_eq!(rtmt.at, (end + 3) & !3);
+        assert_eq!(with[HEADER_WORDS * 4..end as usize], without[HEADER_WORDS * 4..end as usize]);
+    }
+
+    /// A painted material whose vertex colour de-bakes is lit by the tracer (record flags 2); one that does not de-bake
+    /// keeps its paint as the light, and a lit material is no painted one.
+    #[test]
+    fn a_painted_material_that_debakes_is_painted_lit() {
+        use super::super::rt_measure::{rtmt, HIT2_PAINTED_LIT, RTMT_BYTES};
+        let (mut ir, meshes) = painted_model();
+        // Material 0 paints from its vertex colour (de-bakes), material 1 is a plain unlit colour (does not).
+        let flag = |ir: &ModelIr, i: usize| rtmt(ir, "testmodel", &meshes, 0).unwrap()[i * RTMT_BYTES + 101];
+        assert_eq!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7, "painted: not lit, opaque");
+        assert_eq!((flag(&ir, 0), flag(&ir, 1)), (HIT2_PAINTED_LIT, 0));
+        // Lit by the game's lights, its colour the vertex's: de-baked but a lit class, not Painted.
+        ir.materials[0].channels[0].enable = 1;
+        ir.materials[0].channels[0].light_mask = 1;
+        assert_ne!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7);
+        assert_eq!(flag(&ir, 0), 0, "only a painted class is painted lit");
     }
 
     #[test]

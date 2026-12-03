@@ -1,6 +1,6 @@
 # Per-material settings for ray tracing, applied last by the cooker
 # (hit_record::finish). A row a material: the model's file stem, the material's name (a trailing * matches names that
-# begin so), then any of: class (dielectric gloss metal glass ramp emissive painted translucent water), roughness,
+# begin so), then any of: class (dielectric gloss metal glass ramp emissive painted translucent water water_foam), roughness,
 # metal, ior, thickness (units), tint keep, body, shine (0 to 16), emission (r g b), traced (hidden: a stand-in the
 # tracer replaces, neither drawn nor met by a ray while tracing reflections), a metal's kind (gold silver
 # copper iron chrome brass platinum, or art: its own colour), and through (0 to 1: the share of the sun its far
@@ -176,7 +176,7 @@ hatchwaterplanetlow	orangemetal_v(2)	gloss	0.25	0							painted metal: was diele
 hatchwaterplanetlow	redmetalLod_v	gloss	0.25	0							painted metal: was dielectric; a coloured coat over metal: a glossy dielectric
 hatchwaterplanetlow	redmetalLod_v(2)	gloss	0.25	0							painted metal: was dielectric; a coloured coat over metal: a glossy dielectric
 hatchwaterplanetlow	silvermetalLod_v	metal	0.30	1							metal: was dielectric; named as a metal: mirror metal, no diffuse, no painted light
-heavenlybeachplanetwater	ExFallMatSplash_v	translucent	1.0	0			0				falling water: was painted; white water scatters: no tint, no mirror
+heavenlybeachplanetwater	ExFallMatSplash_v	water_foam	1.0	0			0				falling water: was painted; white water scatters: no tint, no mirror
 driftwood	wood011_v	gloss	0.30	0							a wet log: was metal (unlit, a painted reflection); wood, gloss
 heavensdoorinsideplanet	metalwall_v	metal	0.30	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 heavensdoormiddleplanet	chain3_v	metal	0.30	1							metal: was dielectric; named as a metal: mirror metal, no diffuse, no painted light
@@ -392,7 +392,7 @@ reversegravityroompressgroundc	metal_v	metal	0.29	1							metal: was gloss; name
 reversegravityroompressgroundd	metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 reversegravityroompressgrounde	metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 reversegravitytowerplanetlow	IceMat_v	glass	0.05	0	1.31		0	0			ice: was translucent; ice, ior 1.31, through-colour 0.35 of the art's
-reversekingdomplanet	taki_ike_v	translucent	1.0	0			0				falling water: was painted; white water scatters: no tint, no mirror
+reversekingdomplanet	taki_ike_v	water_foam	1.0	0			0				falling water: was painted; white water scatters: no tint, no mirror
 rollingovalplanet	bolt_v	metal	0.30	1							metal: was dielectric; named as a metal: mirror metal, no diffuse, no painted light
 rollingovalplanet	metalmat_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 rollingovalplanetparts	metalmat_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
