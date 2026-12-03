@@ -24,17 +24,15 @@ namespace MotionSignal {
         ScenePhase_ImageEffect,
     };
 
-    // The object with this slot (0: none yet) and generation draws next.
+    // The object with this slot and generation draws next. Every slot is given out when its owner is made (NameObj,
+    // Pane, EmitterCore, ...), on the game thread, never here: a list's draws may record on any writer (G3.6).
 
-    inline void drawObject(u32& rSlot, u32 generation) {
-        if (rSlot == 0) {
-            rSlot = Frame::newSlot();
-        }
-        Frame::setObject(rSlot, generation);
+    inline void drawObject(u32 slot, u32 generation) {
+        Frame::setObject(slot, generation);
     }
 
     // An emitter's particles draw next (its children under a slot of their own). Returns the name of its effect.
-    u32 drawEmitter(const ParticleResource* pResource, EmitterCore* pEmitter, bool child);
+    u32 drawEmitter(const EmitterCore* pEmitter, bool child);
 
     // GameScene::draw3D's begin: the camera's world-to-eye rows, then the player's up (against its gravity) and 1, or zeros
     // without a player. The renderer's sky light comes from that up.
@@ -50,6 +48,9 @@ namespace MotionSignal {
     u32 playerLife();
     // EmitterCore::init: a pooled emitter starts a new effect.
     void emitterInit(EmitterCore* pEmitter);
+    // EmitterManager::createSimpleEmitterID, its resource and manager set: "Effect/<ParticleNames.bcsv name>" of the
+    // emitter in the game's particle archive, 0 for another archive's (kept in EmitterCore::mEffectName for its draws).
+    u32 emitterName(const EmitterCore* pEmitter);
     // A camera cut: CameraViewInterpolator::reduceOscillation took its target without blending (a forced change: a
     // restart, a warp, a scene start), a camera animation played across one of its own cuts, or the director's camera
     // man started taking its view without blending (CameraDirector::switchAntiOscillation). The list carries the count

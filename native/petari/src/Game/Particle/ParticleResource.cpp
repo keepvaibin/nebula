@@ -494,7 +494,7 @@ void ParticleResource::draw(EmitterWork* work, EmitterCore* emtr) {
 }
 
 void ParticleResource::drawP(EmitterWork* work) {
-    ParticleDraw::setSource(MotionSignal::drawEmitter(this, work->mpEmtr, false));
+    ParticleDraw::setSource(MotionSignal::drawEmitter(work->mpEmtr, false));
     work->mpEmtr->clearStatus(0x80);
 
     work->mGlobalPtclScl.x = work->mpEmtr->mGlobalPScl.x * mpBaseShape->getBaseSizeX();
@@ -593,7 +593,7 @@ void ParticleResource::drawP(EmitterWork* work) {
 }
 
 void ParticleResource::drawC(EmitterWork* work) {
-    ParticleDraw::setSource(MotionSignal::drawEmitter(this, work->mpEmtr, true));
+    ParticleDraw::setSource(MotionSignal::drawEmitter(work->mpEmtr, true));
     work->mpEmtr->setStatus(0x80);
 
     if (mpChildShape->isScaleInherited()) {

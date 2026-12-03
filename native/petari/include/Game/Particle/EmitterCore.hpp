@@ -286,6 +286,7 @@ public:
     u32 mGroupID;
     u32 mResMgrID;
     u32 mDrawSlot;  // names its draws from frame to frame
+    u32 mEffectName;  // its effect's name for its draws (MotionSignal::emitterName), set when it is made
     u32 mMotionEpoch;  // counts the pooled emitter's effects (MotionSignal)
     // The workers' pass (G3.5): the calc it was handed to (the manager's count), the next emitter of its resource's
     // bucket, and its calc's answer.

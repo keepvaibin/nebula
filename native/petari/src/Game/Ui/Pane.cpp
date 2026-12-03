@@ -74,6 +74,7 @@ namespace Ui {
 
     void Pane::Init() {
         mKind = UiPaneKind_Pane;
+        mDrawSlot = Frame::newSlot();
         mpParent = NULL;
         mpMaterial = NULL;
     }
@@ -84,7 +85,7 @@ namespace Ui {
     }
 
     void Pane::RenewDrawIdentity() {
-        mDrawSlot = 0;
+        mDrawSlot = Frame::newSlot();
         for (Pane* pChild : mChildList) {
             pChild->RenewDrawIdentity();
         }

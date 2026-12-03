@@ -66,9 +66,6 @@ namespace {
     u32 sOwnSlots[Own_Count];
 
     void drawOwn(u32 which) {
-        if (sOwnSlots[which] == 0) {
-            sOwnSlots[which] = Frame::newSlot();
-        }
         Frame::setObject(sOwnSlots[which], 0);
     }
 }  // namespace
@@ -109,6 +106,9 @@ void GameSystem::init() {
     initNerve(GET_NERVE(GameSystem, GameSystemInitializeAudio));
     mSequenceDirector = new GameSequenceDirector();
     Frame::initDefaults();
+    for (u32& rSlot : sOwnSlots) {
+        rSlot = Frame::newSlot();
+    }
     mSceneController = new GameSystemSceneController();
     mObjHolder->init();
     mErrorWatcher = new GameSystemErrorWatcher();

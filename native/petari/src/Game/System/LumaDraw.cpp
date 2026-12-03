@@ -89,7 +89,7 @@ namespace luma {
             // A mod that set a function or holds a texture or font: its counts and its frame slots.
             struct ModDraw {
                 const LumaMod* mod;  // null: a free slot
-                u32 slots[LUMA_DRAW_POINTS];  // Frame slots, one a point (made the first time it draws there)
+                u32 slots[LUMA_DRAW_POINTS];  // Frame slots, one a point (given out when the mod's draw is made)
                 u32 frame;                    // the frame `primitives` counts
                 u32 primitives;
                 bool limitSaid;               // Service.Limit said this frame
@@ -266,6 +266,9 @@ namespace luma {
                 memset(pFree, 0, sizeof(*pFree));
                 pFree->mod = pMod;
                 pFree->lastGlyphCode = 0xFFFFFFFFu;
+                for (u32& rSlot : pFree->slots) {
+                    rSlot = Frame::newSlot();
+                }
                 return pFree;
             }
 
@@ -1891,6 +1894,7 @@ namespace luma {
             void registered(void* pUser, const LumaServiceKernel* pKernel) {
                 (void)pUser;
                 sKernel = pKernel;
+                sSubtitleSlot = Frame::newSlot();
             }
 
             const LumaServiceProvider cProvider = {
@@ -1922,9 +1926,6 @@ namespace luma {
             LumaDrawScreen screen;
             screenNow(screen, LUMA_DRAW_HUD_AFTER);
             MR::setupScreen2D();
-            if (sSubtitleSlot == 0) {
-                sSubtitleSlot = Frame::newSlot();
-            }
             Frame::setObject(sSubtitleSlot, 0);
             Ui::WideTextWriter writer;
             setupWriter(writer, pFont, cSubtitleSize, LUMA_DRAW_CENTRE, screen.safe_w * cSubtitleWidth);
@@ -2000,9 +2001,6 @@ namespace luma {
                 }
                 ModDraw* const pDraw = modDraw(rHandler.mod, true);
                 if (pDraw != nullptr) {
-                    if (pDraw->slots[point] == 0) {
-                        pDraw->slots[point] = Frame::newSlot();
-                    }
                     Frame::setObject(pDraw->slots[point], 0);
                 }
                 sMod = rHandler.mod;
