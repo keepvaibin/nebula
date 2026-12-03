@@ -5,7 +5,7 @@
 struct MaterialConstants {
     float4 water;          // the water's colour (rgb), subtracted from the screen's, and the filter's alpha (a)
     float4 filter_row[2];  // coordinate 0 -> the filter texture's s and t (the wave's turn about the middle)
-    float4 warp;           // xy: the warp per indirect step, in screen texture coordinates
+    float4 warp;           // xy: the warp per indirect step, a share of the picture (0.05 authored texels)
 };
 
 #define NATIVE_COORDS 2

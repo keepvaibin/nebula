@@ -22,14 +22,9 @@ namespace {
     // between never draws a bloom over a scene that was not kept.
     u32 sBloomRoute;
 
-    u32 floatBits(f32 value) {
-        u32 bits;
-        __builtin_memcpy(&bits, &value, sizeof(bits));
-        return bits;
-    }
 };  // namespace
 
-BloomEffect::BloomEffect(const char* pName) : ImageEffectBase(pName), mBloomIntensity(255), mIntensity1(1.0f / ::sL1RoundPoints), mIntensity2(1.0f / ::sL2RoundPoints), mThreshold(128) {
+BloomEffect::BloomEffect(const char* pName) : ImageEffectBase(pName), mBloomIntensity(255.0f), mIntensity1(1.0f / ::sL1RoundPoints), mIntensity2(1.0f / ::sL2RoundPoints), mThreshold(128.0f) {
     lumacore::setClass(this, lumacore::kClassId< BloomEffect >);
     MR::connectToSceneNormalBloom(this);
     MR::createImageEffectSystemHolder();
@@ -44,7 +39,7 @@ void BloomEffect::preDraw() const {
     if (sBloomRoute == 0) {
         return;
     }
-    Frame::bloom(NEBULA_PASS_BLOOM_HOLD, 0, 0);
+    Frame::bloom(NEBULA_PASS_BLOOM_HOLD, nullptr, 0, 1.0f);
 
     MR::fillScreen(Color8(0, 0, 0, 0xFF).mRGBA);
     MR::loadViewMtx();
@@ -57,12 +52,9 @@ void BloomEffect::postDraw() const {
     }
 
     // Drawn by the renderer at the frame's own size: the threshold, both blurs' tap weights, the intensity and the
-    // rings' horizontal radius per unit.
-    const u8 intensity = mBloomIntensity * getFadeLevel();
-    const u32 tap1 = static_cast< u8 >(static_cast< s32 >(mIntensity1 * 255.0f));
-    const u32 tap2 = static_cast< u8 >(static_cast< s32 >(mIntensity2 * 255.0f));
-    Frame::bloom(NEBULA_PASS_BLOOM_NORMAL, mThreshold | tap1 << 8 | tap2 << 16 | static_cast< u32 >(intensity) << 24,
-                              floatBits(1.0f / MR::getAspect()));
+    // rings' horizontal radius per unit, as floats (a fade moves smoothly).
+    const f32 values[4] = {mThreshold, mIntensity1, mIntensity2, mBloomIntensity / 255.0f * getFadeLevel()};
+    Frame::bloom(NEBULA_PASS_BLOOM_NORMAL, values, 0, 1.0f / MR::getAspect());
     initDraw();
 }
 

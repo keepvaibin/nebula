@@ -16,6 +16,7 @@
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/PlayerUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
+#include "Game/System/NebulaFrameClock.hpp"
 #include <nebula_geometry.hpp>
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Render/GameTexture.hpp"
@@ -26,8 +27,9 @@
 
 namespace {
     // runtime/src/render/materials/water_camera.hlsl: the screen (texture 1) warped by the filter texture (texture 0,
-    // turned by `rFilterMtx`) 0.05 screen texels per indirect step, less the water's colour; blended by the filter's
-    // alpha where above zero, depth neither tested nor written.
+    // turned by `rFilterMtx`) 0.05 authored texels per indirect step, a share of the picture (the same look at every
+    // size and resolution scale), less the water's colour; blended by the filter's alpha where above zero, depth
+    // neither tested nor written.
     SiteMaterial filterMaterial(GameTexture* pFilter, GameTexture* pScreen, const Mtx34f& rFilterMtx, const Color8& rWater) {
         SiteMaterial material;
         material.init(NEBULA_SHADER_WATER_CAMERA, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false,
@@ -39,8 +41,8 @@ namespace {
                 material.constants[4 + row * 4 + column] = rFilterMtx.mMtx[row][column];
             }
         }
-        material.constants[12] = 0.05f / pScreen->getWidth();
-        material.constants[13] = 0.05f / pScreen->getHeight();
+        material.constants[12] = 0.05f / NebulaFrameClock::cEffectTexelsAcross;
+        material.constants[13] = 0.05f / NebulaFrameClock::cScreenHeight;
         material.setTexture(0, pFilter);
         material.setTexture(1, pScreen);
         return material;

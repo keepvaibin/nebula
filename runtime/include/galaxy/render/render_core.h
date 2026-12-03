@@ -7,6 +7,7 @@
 
 #include "galaxy/platform_time.h"
 #include "galaxy/render/list_still.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/movie_playback.h"
@@ -344,6 +345,7 @@ private:
     void walk_show();
     // draw.post (docs/modding/reference/services/draw.md): a mod's post program full screen into a new picture, the frame from there.
     void walk_post(const NebulaFrameList& list, const NebulaFramePass& pass);
+    static bloom::Values bloom_values(const NebulaFrameList& list, const NebulaFramePass& pass);
     // draw.native (docs/modding/reference/services/draw.md): a mod's own GPU commands at a draw point, on this thread.
     void walk_native(const NebulaFrameList& list, const NebulaFramePass& pass);
     [[nodiscard]] bool generated_written(std::uint32_t texture) const noexcept;

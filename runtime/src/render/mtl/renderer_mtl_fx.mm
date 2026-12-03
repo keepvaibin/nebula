@@ -68,13 +68,13 @@ void RendererMtl::record_scene_ao() {
 
 // The game's bloom at this point of the stream: the scene pass ends for the passes that copy or read the scene, and
 // the composite is drawn in it again.
-void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b) {
+void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (!bloom_.ready() || !live_->color || target_pass_active_) {
         return;
     }
     const float strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
     if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->samples <= 1u &&
-        bloom::adds_nothing(a & 0xFFu, (a >> 8u) & 0xFFu, (a >> 16u) & 0xFFu, a >> 24u, strength)) {
+        bloom::adds_nothing(v.threshold, v.channel, v.tap1, v.intensity, strength)) {
         return;  // a simple bloom that adds nothing leaves the frame, and its pass open
     }
     const GpuPassScope scope{*this, GpuPass::Bloom};
@@ -99,18 +99,18 @@ void RendererMtl::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t 
         static_cast<void>(bloom_.keep(commands_, in));
     } else {
         mtl::GameBloom::Params p{};
-        p.threshold = a & 0xFFu;
-        p.intensity = a >> 24u;
+        p.threshold = v.threshold;
+        p.intensity = v.intensity;
         if (kind == NEBULA_PASS_BLOOM_NORMAL) {
             p.kind = mtl::GameBloom::Kind::Normal;
-            p.tap1 = (a >> 8u) & 0xFFu;
-            p.tap2 = (a >> 16u) & 0xFFu;
-            p.ring_x = std::bit_cast<float>(b);
+            p.tap1 = v.tap1;
+            p.tap2 = v.tap2;
+            p.ring_x = v.ring;
         } else {
             p.kind = mtl::GameBloom::Kind::Simple;
-            p.channel = (a >> 8u) & 0xFFu;
-            p.tap1 = (a >> 16u) & 0xFFu;
-            p.ring_y = std::bit_cast<float>(b);
+            p.channel = v.channel;
+            p.tap1 = v.tap1;
+            p.ring_y = v.ring;
         }
         if (!(p.ring_x > 0.0f && p.ring_x < 16.0f) || !(p.ring_y > 0.0f && p.ring_y < 16.0f)) {
             p.ring_x = p.ring_y = 1.0f;

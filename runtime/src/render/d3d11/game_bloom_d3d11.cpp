@@ -305,7 +305,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         c.size[1] = s.h1;
         c.size[3] = 1u;
         c.params[0] = s.box;
-        c.params[1] = static_cast<float>(std::min(p.threshold, 255u));
+        c.params[1] = bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);
         c.params[2] = static_cast<float>(normal ? 0u : std::min(p.channel, 3u));
         dispatch(context, box_.Get(), c, {across ? box_tmp : work, nullptr, nullptr}, {mask, nullptr, nullptr}, s.w1,
                  s.h1);
@@ -322,7 +322,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = widths.y1[i];
         c.params[0] =
-            (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * static_cast<float>(std::min(p.tap1, 255u)) / 255.0f;
+            (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
         c.params[1] = normal ? 1.0f : 0.0f;
         dispatch(context, blur_.Get(), c, {blur0, blur1, nullptr}, {level1, nullptr, nullptr}, s.w1, s.h1);
     }
@@ -346,7 +346,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         dispatch(context, blur_.Get(), c, {level2_in, nullptr, nullptr}, blur2, s.w2, s.h2);
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = widths.y2[i];
-        c.params[0] = bloom::kLevel2Taps * static_cast<float>(std::min(p.tap2, 255u)) / 255.0f;
+        c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
         c.params[1] = 1.0f;
         dispatch(context, blur_.Get(), c, blur2, {level2_.texture.get(), nullptr, nullptr}, s.w2, s.h2);
     }
@@ -358,7 +358,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
 
     // The kept scene plus the bloom, over the frame.
     Constants c{};
-    c.params[0] = static_cast<float>(std::min(p.intensity, 255u)) / 255.0f;
+    c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
     // The simple bloom's second level is level 1 again.

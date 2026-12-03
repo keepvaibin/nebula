@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The one path every presented frame takes through a frame list: a real frame at t = 1, a generated one at its t.
 #include "galaxy/render/present_pointer.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_core.h"
 #include "galaxy/render/render_queue.h"
@@ -2121,7 +2122,7 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
         case NEBULA_PASS_BLOOM_HOLD:
         case NEBULA_PASS_BLOOM_NORMAL:
         case NEBULA_PASS_BLOOM_SIMPLE:
-            renderer_.game_bloom(pass.kind, pass.arg0, pass.arg1);
+            renderer_.game_bloom(pass.kind, bloom_values(list, pass));
             break;
         case NEBULA_PASS_SHOW:
             walk_show();
@@ -2136,6 +2137,25 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             break;
         }
     }
+}
+
+// A bloom pass's values: its row (threshold, level 1's and level 2's tap weights, intensity), the channel in `arg0` and
+// the ring's radius per unit in `arg1` (Frame::bloom). The hold has none; a pass whose row is outside the list adds
+// nothing.
+bloom::Values RenderCore::bloom_values(const NebulaFrameList& list, const NebulaFramePass& pass) {
+    bloom::Values values{};
+    if (pass.kind == NEBULA_PASS_BLOOM_HOLD || list.instance_rows == nullptr || pass.item_count != 1u ||
+        pass.first_item >= list.instance_row_count) {
+        return values;
+    }
+    const float* const row = list.instance_rows[pass.first_item];
+    values.threshold = row[0];
+    values.tap1 = row[1];
+    values.tap2 = row[2];
+    values.intensity = row[3];
+    values.channel = pass.arg0;
+    values.ring = std::bit_cast<float>(pass.arg1);
+    return values;
 }
 
 void RenderCore::walk_post(const NebulaFrameList& list, const NebulaFramePass& pass) {

@@ -39,3 +39,4 @@ tour/022-EggStarGalaxy-1 arrive pc * * :: R6.2 as well as R10.4: every point lig
 tour/066-OceanPhantomCaveGalaxy-4 after pc * * :: R6.2 as well as R10.4: Mario lit by both blue lamps, not only the nearest (up to 105 levels)
 tour/066-OceanPhantomCaveGalaxy-4 arrive pc * * :: R6.2 as well as R10.4: Mario lit by both blue lamps, not only the nearest (up to 168 levels)
 engine/lens-flare-hidden behind-house pc * * :: R6.2 as well as R10.4: every point light asked is lit; Mario a little brighter (up to 15 levels)
+tour/068-OceanRingGalaxy-1 after pc * * :: R8.3 and R8.4: the simple bloom's values as floats (its ring's tap weight exactly 1/8, not 31/255) and its ring's vertical radius from the frame's aspect; a step of 1 on 95222 pixels

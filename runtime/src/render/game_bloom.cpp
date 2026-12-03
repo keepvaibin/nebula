@@ -525,7 +525,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[1] = s.h1;
         c.size[3] = 1u;
         c.params[0] = s.box;
-        c.params[1] = static_cast<float>(std::min(p.threshold, 255u));
+        c.params[1] = bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);
         c.params[2] = static_cast<float>(normal ? 0u : std::min(p.channel, 3u));
         transition(list, mask_, gpu::Use::ComputeWrite);
         dispatch(box_.Get(), c,
@@ -551,7 +551,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma1y[i];
         c.params[0] =
-            (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * static_cast<float>(std::min(p.tap1, 255u)) / 255.0f;
+            (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
         c.params[1] = normal ? 1.0f : 0.0f;
         transition(list, level1_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
@@ -587,7 +587,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         for (Target& t : blur2_h_) transition(list, t, kRead);
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma2y[i];
-        c.params[0] = bloom::kLevel2Taps * static_cast<float>(std::min(p.tap2, 255u)) / 255.0f;
+        c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
         c.params[1] = 1.0f;
         transition(list, level2_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
@@ -599,7 +599,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
 
     // The kept scene plus the bloom, over the frame.
     Constants c{};
-    c.params[0] = static_cast<float>(std::min(p.intensity, 255u)) / 255.0f;
+    c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});

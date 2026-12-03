@@ -1598,10 +1598,18 @@ namespace Frame {
         rRuns.add() = category;
     }
 
-    void bloom(u32 kind, u32 arg0, u32 arg1) {
+    void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring) {
+        u32 first = 0;
+        if (pValues != nullptr) {
+            Grown< InstanceRow >& rRows = store()->mInstanceRows;
+            first = rRows.mCount;
+            memcpy(rRows.addRun(1), pValues, sizeof(InstanceRow));
+        }
         NebulaFramePass& rPass = addPass(static_cast< u8 >(kind));
-        rPass.arg0 = arg0;
-        rPass.arg1 = arg1;
+        rPass.first_item = first;
+        rPass.item_count = pValues != nullptr ? 1 : 0;
+        rPass.arg0 = channel;
+        __builtin_memcpy(&rPass.arg1, &ring, sizeof(rPass.arg1));
     }
 
     void post(u32 program, const f32 (*pRows)[4]) {

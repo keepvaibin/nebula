@@ -6,7 +6,7 @@
 // it) into u0.
 // BoxCS: a box of c_params.x texels along axis c_size.w (the game's 4 x 4 pixel workspace texel at the internal
 // resolution); with c_params.y >= 0 the selection after it: the colour where its intensity or channel
-// c_params.z (red, green or blue) exceeds the threshold, else black.
+// c_params.z (red, green or blue) reaches the boundary c_params.y (bloom::selection_boundary), else black.
 // BlurCS: axis 0, up to three Gaussians (widths c_sigma.xyz in texels) of t0 into u0..u2; axis 1, the Gaussians of
 // t0..t2 summed, times c_params.x, clamped to 1 when c_params.y is 1, into u0.
 // CompositeVS/CompositePS: the kept scene plus the bloom (bilinear from its levels) over the game's frame.
@@ -127,11 +127,10 @@ void BoxCS(uint3 id : SV_DispatchThreadID) {
     }
     float3 c = sum / c_params.x;
     if (c_params.y >= 0.0f) {
-        // The 8-bit value the copy would hold: intensity as the scene target copy converts it (BT.601, 16-235), or a channel.
+        // Intensity by BT.601's weights (summing to 1), or a channel, against the boundary in the same linear units.
         const uint channel = uint(c_params.z);
-        const float value = channel == 0u ? dot(c, float3(66.0f, 129.0f, 25.0f)) * (255.0f / 256.0f) + 16.0f
-                                          : c[min(channel, 3u) - 1u] * 255.0f;
-        c = floor(value + 0.5f) > c_params.y ? c : 0.0f;
+        const float value = channel == 0u ? dot(c, float3(66.0f, 129.0f, 25.0f) / 220.0f) : c[min(channel, 3u) - 1u];
+        c = value >= c_params.y ? c : 0.0f;
     }
     u_first[id.xy] = float4(c, 1.0f);
 }

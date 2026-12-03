@@ -17,11 +17,11 @@
 namespace {
     // runtime/src/render/materials/screen_blur.hlsl: the blurred picture (texture 0) at the effect's alpha where the
     // depth capture (texture 1) lies beyond 240 (of 255); depth tested, not written; blended by its alpha.
-    SiteMaterial blurMaterial(GameTexture* pPicture, GameTexture* pDepth, u8 alpha) {
+    SiteMaterial blurMaterial(GameTexture* pPicture, GameTexture* pDepth, f32 alpha) {
         SiteMaterial material;
         material.init(NEBULA_SHADER_SCREEN_BLUR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false,
                            NEBULA_CULL_NONE);
-        material.constants[0] = alpha / 255.0f;
+        material.constants[0] = alpha < 1.0f ? alpha : 1.0f;
         material.constants[1] = 240 / 255.0f;
         material.setTexture(0, pPicture);
         material.setTexture(1, pDepth);
@@ -74,7 +74,7 @@ void ScreenBlurEffect::drawBlur() const {
     view.perspective(projectionMtx, MR::getRenderNearZ(), MR::getFarZ(), MR::getRenderFovy());
     Frame::useView(view);
 
-    const SiteMaterial material = blurMaterial(mFullTexture, mHalfTexture, static_cast< u8 >(static_cast< s32 >(getFadeLevel() * 220.0f * mIntensity)));
+    const SiteMaterial material = blurMaterial(mFullTexture, mHalfTexture, getFadeLevel() * (220.0f / 255.0f) * mIntensity);
     TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
 
     f32 y = MR::tanDegree(MR::getRenderFovy() * 0.5f) * mScale;

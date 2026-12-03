@@ -331,7 +331,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
             c.size[1] = s.h1;
             c.size[3] = 1u;
             c.params[0] = s.box;
-            c.params[1] = static_cast<float>(std::min(p.threshold, 255u));
+            c.params[1] = bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);
             c.params[2] = static_cast<float>(normal ? 0u : std::min(p.channel, 3u));
             dispatch(encoder, kBox, c, {(across ? box_tmp_ : work_).get(), nullptr, nullptr}, {mask_.get(), nullptr, nullptr},
                      s.w1, s.h1);
@@ -348,7 +348,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
                      {blur_h_[0].get(), blurs1 > 1u ? blur_h_[1].get() : nullptr, nullptr}, s.w1, s.h1);
             c.size[3] = 1u;
             for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y1[i];
-            c.params[0] = (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * static_cast<float>(std::min(p.tap1, 255u)) / 255.0f;
+            c.params[0] = (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
             c.params[1] = normal ? 1.0f : 0.0f;
             dispatch(encoder, kBlur, c, {blur_h_[0].get(), blurs1 > 1u ? blur_h_[1].get() : nullptr, nullptr},
                      {level1_.get(), nullptr, nullptr}, s.w1, s.h1);
@@ -371,7 +371,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
                      {blur2_h_[0].get(), blur2_h_[1].get(), blur2_h_[2].get()}, s.w2, s.h2);
             c.size[3] = 1u;
             for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y2[i];
-            c.params[0] = bloom::kLevel2Taps * static_cast<float>(std::min(p.tap2, 255u)) / 255.0f;
+            c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
             c.params[1] = 1.0f;
             dispatch(encoder, kBlur, c, {blur2_h_[0].get(), blur2_h_[1].get(), blur2_h_[2].get()},
                      {level2_.get(), nullptr, nullptr}, s.w2, s.h2);
@@ -379,7 +379,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
         [compute endEncoding];
     }
     Constants& c = composite_constants_;
-    c.params[0] = static_cast<float>(std::min(p.intensity, 255u)) / 255.0f;
+    c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
     // The simple bloom's second level is level 1 again.

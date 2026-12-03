@@ -54,11 +54,11 @@ public:
     enum class Kind : std::uint8_t { Normal = 1, Simple = 2 };
     struct Params {
         Kind kind = Kind::Normal;
-        unsigned threshold = 128;     // the selection's 8-bit threshold
+        float threshold = 128.0f;     // the selection's threshold (authored 8-bit units)
         unsigned channel = 0;         // what passes it: 0 intensity, 1 red, 2 green, 3 blue
-        unsigned tap1 = 42;           // normal: level 1's tap weight (/255); simple: its ring's
-        unsigned tap2 = 21;           // normal: level 2's
-        unsigned intensity = 255;     // the bloom's weight (/255; the effect's fade included)
+        float tap1 = 42.0f / 255.0f;  // normal: level 1's tap weight (0-1); simple: its ring's
+        float tap2 = 21.0f / 255.0f;  // normal: level 2's
+        float intensity = 1.0f;       // the bloom's weight (0-1; the effect's fade included)
         float ring_x = 1.0f;          // a ring's horizontal and vertical radius per unit (frame width, height)
         float ring_y = 1.0f;
         float strength = 1.0f;        // the player's setting (1 the game's)

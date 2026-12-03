@@ -18,6 +18,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/d3d11/constants_watch_d3d11.h"
 #include "galaxy/render/d3d11/d3d11_context.h"
@@ -94,7 +95,7 @@ public:
     void record_scene_ao();
     // The game's bloom (d3d11::GameBloom): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
-    void game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b);
+    void game_bloom(std::uint32_t kind, const bloom::Values& v);
     // Interpolation re-walks the newest list for each picture between game steps (RenderCore); no frame generation or
     // temporal upscaler on Direct3D 11, so a generated picture costs what a scene picture costs.
     void reset_generated_gpu_ema() noexcept { frame_gpu_.reset_generated_ema(); }

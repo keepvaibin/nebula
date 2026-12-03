@@ -17,6 +17,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/render/temporal_hold.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/frame_pass.h"
@@ -100,7 +101,7 @@ public:
     void record_scene_ao();
     // The game's bloom (mtl::GameBloom): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
-    void game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b);
+    void game_bloom(std::uint32_t kind, const bloom::Values& v);
     void reset_generated_gpu_ema() noexcept { frame_gpu_.reset_generated_ema(); }
     [[nodiscard]] double generated_gpu_ema_ms() const noexcept { return frame_gpu_.generated_ema_ms(); }
     [[nodiscard]] double interpolation_gpu_cost_ms() const noexcept {

@@ -136,8 +136,9 @@ void ImageEffectLocalUtil::sendTextureVertex(TypedDraw& rDraw) {
 void ImageEffectLocalUtil::blurTexture(GameTexture* pSource, GameTexture* pScratch, GameTexture* pTarget, f32 radius,
                                        NebulaTargetChannels channels, f32 alphaGain) {
     // A ring of `radius` spreads radius^2 / 2 along each axis, and a tap's bilinear footprint at the picture this blur
-    // was made for (160 x 114) adds texel^2 / 6: the same width at every resolution.
-    const f32 verticalRadius = radius * (MR::isScreen16Per9() ? 1.333f : 1.0f);
+    // was made for (160 x 114) adds texel^2 / 6: the same width at every resolution. The vertical radius is stretched
+    // by the frame's aspect over 4:3 (the one the camera uses), so the blur keeps its shape on every screen.
+    const f32 verticalRadius = radius * MR::getScreenAspect() * 0.75f;
     const f32 texelX = 1.0f / 160.0f;
     const f32 texelY = 1.0f / 114.0f;
     const f32 widthX = __builtin_sqrtf(radius * radius / 2.0f + texelX * texelX / 6.0f);

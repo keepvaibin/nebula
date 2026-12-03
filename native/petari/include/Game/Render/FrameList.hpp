@@ -238,7 +238,9 @@ namespace Frame {
     void phase(u8 phase);
     // The draws from here on are of this category (NEBULA_CATEGORY_*; 0 none): what the game draws them as.
     void category(u8 category);
-    void bloom(u32 kind, u32 arg0, u32 arg1);
+    // A bloom pass: `pValues` (threshold, level 1's and level 2's tap weights, intensity; none for the hold) in its
+    // row, the channel and the ring's radius per unit.
+    void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring);
     // draw.post: the host's program `program` over the frame, its params four rows of four.
     void post(u32 program, const f32 (*pRows)[4]);
     // draw.native: `fn(pUser, frame)` called by the host at draw point `point`.

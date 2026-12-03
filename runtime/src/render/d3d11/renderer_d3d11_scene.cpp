@@ -902,13 +902,13 @@ void RendererD3D11::record_scene_ao() {
 
 // The game's bloom on the scene target's single-sample colour (MSAA resolves it first); the composite lands on every
 // sample of a multisampled scene target (renderer_d3d12.cpp game_bloom).
-void RendererD3D11::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b) {
+void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (!bloom_.ready() || !live_->color) {
         return;
     }
     const float strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
     if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->samples <= 1u &&
-        bloom::adds_nothing(a & 0xFFu, (a >> 8u) & 0xFFu, (a >> 16u) & 0xFFu, a >> 24u, strength)) {
+        bloom::adds_nothing(v.threshold, v.channel, v.tap1, v.intensity, strength)) {
         return;  // a simple bloom that adds nothing leaves the frame as it is
     }
     const GpuPassScope scope{*this, GpuPass::Bloom};
@@ -940,18 +940,18 @@ void RendererD3D11::game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_
         return;
     }
     d3d11::GameBloom::Params p{};
-    p.threshold = a & 0xFFu;
-    p.intensity = a >> 24u;
+    p.threshold = v.threshold;
+    p.intensity = v.intensity;
     if (kind == NEBULA_PASS_BLOOM_NORMAL) {
         p.kind = d3d11::GameBloom::Kind::Normal;
-        p.tap1 = (a >> 8u) & 0xFFu;
-        p.tap2 = (a >> 16u) & 0xFFu;
-        p.ring_x = std::bit_cast<float>(b);
+        p.tap1 = v.tap1;
+        p.tap2 = v.tap2;
+        p.ring_x = v.ring;
     } else {
         p.kind = d3d11::GameBloom::Kind::Simple;
-        p.channel = (a >> 8u) & 0xFFu;
-        p.tap1 = (a >> 16u) & 0xFFu;
-        p.ring_y = std::bit_cast<float>(b);
+        p.channel = v.channel;
+        p.tap1 = v.tap1;
+        p.ring_y = v.ring;
     }
     if (!(p.ring_x > 0.0f && p.ring_x < 16.0f) || !(p.ring_y > 0.0f && p.ring_y < 16.0f)) {
         p.ring_x = p.ring_y = 1.0f;

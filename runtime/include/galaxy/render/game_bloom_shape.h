@@ -143,20 +143,35 @@ inline Widths widths_of(bool normal, const Shape& s, unsigned frame_width, unsig
     return w;
 }
 
-// The selection's largest 8-bit value (game_bloom.hlsl BoxCS): DownCS clamps every texel to 1 before its box, the wide
-// scene's too, and the boxes after it average, so the selection reads colours of at most 1; the intensity of white,
-// 220 * 255 / 256 + 16 = 235.14, rounds to 235; a channel's to 255.
-inline constexpr unsigned kLargestIntensity = 235u;
-inline constexpr unsigned kLargestChannel = 255u;
-static_assert(static_cast<unsigned>((66.0 + 129.0 + 25.0) * (255.0 / 256.0) + 16.0 + 0.5) == kLargestIntensity);
+// What a bloom pass is given (BloomEffect::postDraw, BloomEffectSimple::draw): floats the game writes once a step in
+// the pass's row, read by the walker (draw_walker.cpp bloom_values).
+struct Values {
+    float threshold = 255.0f;  // the selection's threshold in its authored 8-bit units (an area's content)
+    unsigned channel = 0u;     // simple: what passes it: 0 intensity, 1 red, 2 green, 3 blue
+    float tap1 = 0.0f;         // normal: level 1's tap weight (0-1); simple: its ring's
+    float tap2 = 0.0f;         // normal: level 2's
+    float intensity = 0.0f;    // the bloom's weight (0-1, the effect's fade included)
+    float ring = 1.0f;         // normal: a ring's horizontal radius per unit; simple: its vertical
+};
+
+// The selection (game_bloom.hlsl BoxCS) passes a colour whose intensity (BT.601's weights, summing to 1) or channel
+// reaches this linear value: the authored threshold t turned once into the boundary that selects the pixels the
+// console's 8-bit copy selected. The copy held round(intensity * 220 * 255 / 256 + 16) or round(channel * 255), and a
+// pixel passed where that exceeded t: a value of at least t + 0.5. DownCS clamps every texel to 1 before its box (the
+// wide scene's too) and the boxes average, so the selection reads colours of at most 1: a boundary above 1 passes
+// nothing (t 235 and above for the intensity, 255 for a channel).
+inline float selection_boundary(float threshold, unsigned channel) {
+    const float t = threshold + 0.5f;
+    return channel == 0u ? std::max((t - 16.0f) * (256.0f / 255.0f) / 220.0f, 0.0f) : t / 255.0f;
+}
 
 // The chain adds exactly zero to every pixel: no intensity or strength, no weight on level 1 (the normal bloom's level 2
 // is made from it), or a threshold no selection passes (it keeps a value above the threshold). The composite then writes
 // the scene back unchanged: its colour is the scene plus a bloom term of +0 (no clamp or scale of the sum), its alpha the
 // scene's. `channel` as the selection reads it: 0 (the normal bloom's) the intensity, else a channel.
-inline bool adds_nothing(unsigned threshold, unsigned channel, unsigned tap1, unsigned intensity, float strength) {
-    return intensity == 0u || !(strength > 0.0f) || tap1 == 0u ||
-           threshold >= (channel == 0u ? kLargestIntensity : kLargestChannel);
+inline bool adds_nothing(float threshold, unsigned channel, float tap1, float intensity, float strength) {
+    return !(intensity > 0.0f) || !(strength > 0.0f) || !(tap1 > 0.0f) ||
+           !(selection_boundary(threshold, channel) <= 1.0f);
 }
 
 }  // namespace galaxy::render::bloom

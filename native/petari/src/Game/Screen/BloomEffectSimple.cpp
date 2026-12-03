@@ -4,6 +4,7 @@
 #include "Game/Screen/ImageEffectSystemHolder.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include "Game/Util/Color.hpp"
+#include "Game/Util/ScreenUtil.hpp"
 #include "Game/Util/SystemUtil.hpp"
 #include <nebula_game_api.h>
 #include "Game/System/NebulaHost.hpp"
@@ -22,15 +23,10 @@ void BloomEffectSimple::draw() const {
     }
 
     // Drawn by the renderer at the frame's own size: the threshold, the channel, the ring's tap weight, the intensity
-    // and the ring's vertical radius per unit.
-    const u8 alpha = 255.0f * mIntensity * getFadeLevel();
-    const u32 tap = static_cast< u8 >(static_cast< s32 >(255.0f * 1.0f / 8));
-    const f32 vertical = MR::isScreen16Per9() ? 1.333f : 1.0f;
-    u32 verticalBits;
-    __builtin_memcpy(&verticalBits, &vertical, sizeof(verticalBits));
-    Frame::bloom(NEBULA_PASS_BLOOM_SIMPLE,
-                          mThreshold | static_cast< u32 >(mMaskFilter & 0xFF) << 8 | tap << 16 | static_cast< u32 >(alpha) << 24,
-                          verticalBits);
+    // and the ring's vertical radius per unit: the frame's aspect over 4:3 (the one the camera uses), so the ring
+    // keeps its shape on every screen (1.333 at 16:9).
+    const f32 values[4] = {static_cast< f32 >(mThreshold), 1.0f / 8.0f, 0.0f, mIntensity * getFadeLevel()};
+    Frame::bloom(NEBULA_PASS_BLOOM_SIMPLE, values, static_cast< u32 >(mMaskFilter & 0xFF), MR::getScreenAspect() * 0.75f);
     MR::resetDrawState();
     ImageEffectLocalUtil::setupDrawTexture();
 }

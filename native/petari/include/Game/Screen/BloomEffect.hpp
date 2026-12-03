@@ -16,8 +16,9 @@ public:
     bool isForEachModel() const;
     void initDraw() const;
 
-    u8 mBloomIntensity;
+    // As eased (ImageEffectState): the intensity and threshold in the authored 8-bit units, the tap weights 0-1.
+    f32 mBloomIntensity;
     f32 mIntensity1;
     f32 mIntensity2;
-    u8 mThreshold;
+    f32 mThreshold;
 };

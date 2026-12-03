@@ -16,6 +16,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/temporal_hold.h"
+#include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/gpu_types.h"
@@ -164,7 +165,7 @@ public:
     void record_scene_ao();
     // The game's bloom (game_bloom_vk.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
-    void game_bloom(std::uint32_t kind, std::uint32_t a, std::uint32_t b);
+    void game_bloom(std::uint32_t kind, const bloom::Values& v);
     // draw.post (mod_post.h, mod_post_vk.cpp): `program` full screen over `picture` (the frame so far, from
     // take_frame_picture) into the scene target, in a pass of its own; `depth_known` the walker could give the depth terms.
     void record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,

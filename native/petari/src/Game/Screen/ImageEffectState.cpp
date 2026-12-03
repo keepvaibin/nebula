@@ -78,10 +78,12 @@ namespace ImageEffectStateImpl {
             mIsSnap = false;
         } else {
             f32 rate = 0.1f;
-            mBloomIntensityNow += ((mBloomIntensity + 0.5f) - mBloomIntensityNow) * rate;
-            mThresholdNow += ((mThreshold + 0.5f) - mThresholdNow) * rate;
-            mIntensity1Now += ((mIntensity1 + 0.5f) - mIntensity1Now) * rate;
-            mIntensity2Now += ((mIntensity2 + 0.5f) - mIntensity2Now) * rate;
+            // Toward the set values themselves: the bloom takes the floats (the console aimed half a unit past each
+            // and cut it to a byte).
+            mBloomIntensityNow += (mBloomIntensity - mBloomIntensityNow) * rate;
+            mThresholdNow += (mThreshold - mThresholdNow) * rate;
+            mIntensity1Now += (mIntensity1 - mIntensity1Now) * rate;
+            mIntensity2Now += (mIntensity2 - mIntensity2Now) * rate;
 
             if (mBloomIntensityNow > 255.0f) {
                 mBloomIntensityNow = 255.0f;
@@ -100,17 +102,11 @@ namespace ImageEffectStateImpl {
             }
         }
 
-        u8 bloomIntensity = (s32)(mBloomIntensityNow);
-        static_cast< BloomEffect* >(StateBloomNormal::getEffect())->mBloomIntensity = bloomIntensity;
-
-        u8 threshold = (s32)(mThresholdNow);
-        static_cast< BloomEffect* >(StateBloomNormal::getEffect())->mThreshold = threshold;
-
-        u8 intensity1 = (s32)(mIntensity1Now);
-        static_cast< BloomEffect* >(StateBloomNormal::getEffect())->mIntensity1 = intensity1 / 255.0f;
-
-        u8 intensity2 = (s32)(mIntensity2Now);
-        static_cast< BloomEffect* >(StateBloomNormal::getEffect())->mIntensity2 = intensity2 / 255.0f;
+        BloomEffect* const pBloom = static_cast< BloomEffect* >(StateBloomNormal::getEffect());
+        pBloom->mBloomIntensity = mBloomIntensityNow;
+        pBloom->mThreshold = mThresholdNow;
+        pBloom->mIntensity1 = mIntensity1Now / 255.0f;
+        pBloom->mIntensity2 = mIntensity2Now / 255.0f;
 
         ImageEffectState::update();
     }

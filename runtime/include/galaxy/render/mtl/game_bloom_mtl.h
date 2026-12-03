@@ -33,11 +33,11 @@ public:
     enum class Kind : std::uint8_t { Restore = 0, Normal = 1, Simple = 2 };
     struct Params {
         Kind kind = Kind::Normal;
-        unsigned threshold = 128;
+        float threshold = 128.0f;
         unsigned channel = 0;
-        unsigned tap1 = 42;
-        unsigned tap2 = 21;
-        unsigned intensity = 255;
+        float tap1 = 42.0f / 255.0f;
+        float tap2 = 21.0f / 255.0f;
+        float intensity = 1.0f;
         float ring_x = 1.0f;
         float ring_y = 1.0f;
         float strength = 1.0f;
