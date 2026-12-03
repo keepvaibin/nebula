@@ -13,6 +13,7 @@
 #include "Game/System/LumaGrowTable.hpp"
 #include "Game/System/LumaNumbers.hpp"
 #include "Game/System/LumaWeak.hpp"
+#include "Game/System/LumaText.hpp"
 #include "Game/System/NebulaText.hpp"
 #include <luma_host.h>
 #include <luma_modlog.h>
@@ -1254,7 +1255,7 @@ namespace luma {
             apiGameThread, apiUnhook, apiAlloc, apiFree, apiReport, apiOwnClass, apiAsClass, apiMethod, apiOverrider, apiCallMethod,
             apiKeep, apiKept, apiDefineClass, apiClassData, apiNumber, apiSetNumber, apiTable, apiSetTable, apiMake,
             apiAliasClass, apiPlacementOf, apiPlacedAt, apiMakeGravity, luma::guard::callMod, apiCanCall, apiHolds,
-            luma::weak::make, luma::weak::get,
+            luma::weak::make, luma::weak::get, luma::text::runs, luma::text::write,
         };
 
         // One import: its function (functions and hooks) or number (fields, sizes, classes). False: the game has none,
@@ -1645,6 +1646,7 @@ namespace luma {
             luma::numbers::modGone(pMod);
             tellDependentGone(pMod);
             luma::services::modGone(pMod);
+            luma::text::modGone(pMod);
             // A begun mod may have bound to this one's exports: it never started, so this one has nothing of it to drop,
             // and it must not be told about it later, when this one's library is closed (a mod that needs this one is
             // dropped before its start).
@@ -2262,6 +2264,7 @@ namespace luma {
             }
             tellDependentGone(pMod);
             luma::services::modGone(pMod);
+            luma::text::modGone(pMod);  // after its stop, which may give the game texts
             endMod(pMod);
             frame();
             return;

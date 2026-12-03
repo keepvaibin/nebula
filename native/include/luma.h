@@ -385,6 +385,19 @@ typedef struct LumaCore {
        a handle never given. Any thread. */
     uint64_t (*weak)(const LumaMod* mod, const void* object);
     const void* (*weak_get)(uint64_t handle);
+
+    /* A mod's text in the game's runs, the form every text of the game takes (TextRuns, Game/Util/TextRuns.hpp: a
+       message's, a name plate's, a talk's): utf8 (size bytes; the game's message tags written in brackets,
+       luma_text_tags.h) parsed once and kept while the mod runs, so the same text of a mod gives the same runs and the
+       game may hold them as it holds a message file's. *out, the game's TextRuns, is written. 0: written; -2: not on the
+       game thread; -4: a null mod or out, or a null text with a size; -6: no memory. LumaScript gives a `text` so
+       where the game takes runs (docs/modding/language/compiled-form.md). */
+    int32_t (*text_runs)(const LumaMod* mod, const char* utf8, uint64_t size, void* out);
+    /* The game's runs at `runs` (a TextRuns) as UTF-8 with the tags in brackets: "[[" for a '[', a tag the table has
+       no word for as "[tag G T u...]", a tag's argument set while playing as its own text in place. Its first room - 1
+       bytes and a NUL go to out when room is not 0; returns the bytes of the whole text, without the NUL (0 for none).
+       Any thread: it reads only the runs. LumaScript reads the game's runs as a `text` so. */
+    uint64_t (*runs_text)(const void* runs, char* out, uint64_t room);
 } LumaCore;
 
 /* What a mod's `cut` is told (LumaModInfo.cut; docs/modding/concepts/when-a-mod-fails.md, "Code cut short"): a fault in
