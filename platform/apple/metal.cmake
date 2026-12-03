@@ -67,7 +67,10 @@ add_custom_target(nebula_apple_utility_files DEPENDS "${nebula_apple_utility_msl
 get_target_property(nebula_apple_vk_sources galaxy_render_vk SOURCES)
 set(nebula_apple_mtl_sources)
 foreach(source IN LISTS nebula_apple_vk_sources)
-    if(source MATCHES "/render/vk/" OR source MATCHES "_vk\\.cpp$" OR source MATCHES "utility_spirv_data\\.h$")
+    # The tracer's host code is listed below, once, with Metal's own shader table (mtl/rt_mtl_backend.mm): what the Vulkan
+    # library might hold of runtime/src/render/rt is not taken a second time.
+    if(source MATCHES "/render/vk/" OR source MATCHES "_vk\\.cpp$" OR source MATCHES "utility_spirv_data\\.h$"
+       OR source MATCHES "/render/rt/" OR source MATCHES "rt_shaders_spirv\\.h$")
         continue()
     endif()
     list(APPEND nebula_apple_mtl_sources "${source}")
@@ -83,6 +86,30 @@ add_library(galaxy_render_mtl STATIC ${nebula_apple_mtl_sources} ${nebula_apple_
     "${nebula_apple_utility_msl_dir}/utility_msl_data.h")
 target_link_libraries(galaxy_render_mtl PRIVATE nebula_shader_compiler)
 target_compile_features(galaxy_render_mtl PUBLIC cxx_std_20)
+# The ray tracer's Metal back end (mtl/rt_mtl_backend.mm, in the glob above) and the code every API's tracer shares: the
+# capability record, the gate rt_active() and its start rule, the denoiser choice, the scene and its geometry
+# (runtime/src/render/rt/rt_sources.cmake lists the same for the other APIs). Not rt_shaders.cpp: Metal's shader table is
+# the back end's own (rt_shader() and rt_shaders_present() are defined there). With the option off, or as plain C++, the
+# back end is a refusal the render core links against and nothing here is used. Nothing runs until the render core
+# starts it, which asks rt_start_allowed() first: with the setting off nothing is allocated. Direct3D 11 and Android are
+# not built from this file.
+option(NEBULA_METAL_RAY_TRACING "Build the ray tracer's Metal back end (it starts only on a device that can trace)" ON)
+set(nebula_apple_rt_dir "${nebula_root}/runtime/src/render/rt")
+target_sources(galaxy_render_mtl PRIVATE
+    "${nebula_apple_rt_dir}/rt_caps.cpp"
+    "${nebula_apple_rt_dir}/rt_active.cpp"
+    "${nebula_apple_rt_dir}/rt_denoiser.cpp"
+    "${nebula_apple_rt_dir}/rt_geometry.cpp"
+    "${nebula_apple_rt_dir}/rt_scene.cpp")
+if(NEBULA_METAL_RAY_TRACING)
+    target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_METAL_RAY_TRACING=1)
+    # The tracer's MSL (the shader lane's rule makes rt_shaders_msl.h: kRtShaders, each shader's text and threadgroup size,
+    # in RtShader's order). A build without it holds none: the back end logs that and does not start.
+    if(GALAXY_RT_SHADER_DIR_MSL)
+        target_include_directories(galaxy_render_mtl PRIVATE "${GALAXY_RT_SHADER_DIR_MSL}")
+        target_compile_definitions(galaxy_render_mtl PRIVATE GALAXY_RT_MSL=1)
+    endif()
+endif()
 # The game's version, from the main project's file (as platform/sdl reads it for its own targets).
 file(STRINGS "${nebula_root}/CMakeLists.txt" nebula_apple_project_line REGEX "^project\\(Nebula VERSION ")
 string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nebula_apple_version "${nebula_apple_project_line}")
