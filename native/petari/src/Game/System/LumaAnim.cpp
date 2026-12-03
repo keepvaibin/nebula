@@ -1,4 +1,5 @@
 #include "Game/System/LumaAnim.hpp"
+#include "Game/System/LumaGrowTable.hpp"
 
 #include "Game/Animation/XanimePlayer.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
@@ -41,8 +42,6 @@
 namespace luma {
     namespace anim {
         namespace {
-            const u32 kMostOpen = LUMA_ANIM_MOST_PLAYS * 8u;  // across mods
-            const u32 kMostEvents = kMostOpen * 4u;          // marks and ends waiting or being given, across mods
             const u32 cMissingAnimationCode = 627;            // content's block (references.md 6)
             const u32 cEventPastEndCode = 670;
             const u32 kClipMost = 128;                        // a clip name's bytes with its 0
@@ -87,11 +86,14 @@ namespace luma {
             };
 
             const LumaServiceKernel* sKernel = nullptr;
-            Play sPlays[kMostOpen];
-            u32 sHigh = 0;  // slots below are in use or were
+            // Plays and events of every mod, as many as memory holds (M-087): a mod is refused only at its own
+            // LUMA_ANIM_MOST_PLAYS, never for what other mods hold; an event (an END among them) is lost only when no
+            // memory is left, and then reported. Entries never move (a posted event's node is the kernel's).
+            luma::GrowTable< Play > sPlays;
+            u32 sHigh = 0;  // slots below are in use or were (all reserved)
             u32 sLive = 0;  // plays going
             LumaHandle sNextHandle = 0;
-            Event sEvents[kMostEvents];
+            luma::GrowTable< Event > sEvents;
 
             // ---- Calls ----
 
@@ -156,8 +158,8 @@ namespace luma {
                     return nullptr;
                 }
                 for (u32 i = 0; i < sHigh; i++) {
-                    if (sPlays[i].handle == handle) {
-                        return sPlays[i].mod == pMod ? &sPlays[i] : nullptr;
+                    if (sPlays.at(i).handle == handle) {
+                        return sPlays.at(i).mod == pMod ? &sPlays.at(i) : nullptr;
                     }
                 }
                 return nullptr;
@@ -332,11 +334,18 @@ namespace luma {
                 if (rPlay.fn == nullptr) {
                     return;
                 }
-                for (u32 i = 0; i < kMostEvents; i++) {
-                    Event& rEvent = sEvents[i];
-                    if (rEvent.busy) {
-                        continue;
+                const u32 reserved = sEvents.reserved();
+                Event* pFree = nullptr;
+                for (u32 i = 0; i < reserved && pFree == nullptr; i++) {
+                    if (!sEvents.at(i).busy) {
+                        pFree = &sEvents.at(i);
                     }
+                }
+                if (pFree == nullptr) {
+                    pFree = sEvents.reserve(reserved);
+                }
+                if (pFree != nullptr) {
+                    Event& rEvent = *pFree;
                     rEvent.busy = true;
                     rEvent.node.mod = rPlay.mod;
                     rEvent.node.deliver = deliverEvent;
@@ -359,7 +368,8 @@ namespace luma {
                     }
                     return;
                 }
-                nebula_log("anim: no room for an event of %s; it is not given\n", sKernel->mod_id(rPlay.mod));
+                // No memory for one more: the mod is told in its log (its END may be the one lost).
+                report(rPlay.mod, "anim", 104u, "memory", nullptr, nullptr);
             }
 
             // `pName`: an event row's name (null: one of the mod's own marks).
@@ -455,7 +465,7 @@ namespace luma {
                 }
                 rPlay = Play();
                 sLive--;
-                while (sHigh > 0 && sPlays[sHigh - 1].handle == 0) {
+                while (sHigh > 0 && sPlays.at(sHigh - 1).handle == 0) {
                     sHigh--;
                 }
             }
@@ -548,29 +558,30 @@ namespace luma {
                     return LUMA_E_ARGUMENT;
                 }
                 u32 open = 0;
-                u32 slot = kMostOpen;
-                for (u32 i = 0; i < kMostOpen; i++) {
-                    if (sPlays[i].handle == 0) {
-                        if (slot == kMostOpen) {
+                u32 slot = sHigh;  // a free one below, else the next (reserved or reserved now)
+                for (u32 i = 0; i < sHigh; i++) {
+                    if (sPlays.at(i).handle == 0) {
+                        if (slot == sHigh) {
                             slot = i;
                         }
-                        if (i >= sHigh) {
-                            break;
-                        }
-                    } else if (sPlays[i].mod == pMod) {
+                    } else if (sPlays.at(i).mod == pMod) {
                         open++;
                     }
                 }
-                if (open >= LUMA_ANIM_MOST_PLAYS || slot == kMostOpen) {
+                if (open >= LUMA_ANIM_MOST_PLAYS) {
                     char text[16];
-                    nebula_snprintf(text, sizeof(text), "%u", open >= LUMA_ANIM_MOST_PLAYS ? LUMA_ANIM_MOST_PLAYS : kMostOpen);
+                    nebula_snprintf(text, sizeof(text), "%u", LUMA_ANIM_MOST_PLAYS);
                     report(pMod, pWhere, 104u, text, nullptr, nullptr);
                     return LUMA_E_LIMIT;
                 }
+                if (sPlays.reserve(slot) == nullptr) {
+                    report(pMod, pWhere, 104u, "memory", nullptr, nullptr);
+                    return LUMA_E_MEMORY;
+                }
                 // Earlier plays on the actor of a kind this one starts are replaced (any mod's).
                 for (u32 i = 0; i < sHigh; i++) {
-                    if (sPlays[i].handle != 0 && sPlays[i].actor == pActor && (sPlays[i].kinds & kinds) != 0) {
-                        end(sPlays[i], LUMA_ANIM_REPLACED);
+                    if (sPlays.at(i).handle != 0 && sPlays.at(i).actor == pActor && (sPlays.at(i).kinds & kinds) != 0) {
+                        end(sPlays.at(i), LUMA_ANIM_REPLACED);
                     }
                 }
                 // The slot may be above sHigh now (the ends lowered it); it is free either way.
@@ -597,7 +608,7 @@ namespace luma {
                     }
                 }
 
-                Play& rPlay = sPlays[slot];
+                Play& rPlay = sPlays.at(slot);
                 rPlay = Play();
                 rPlay.handle = ++sNextHandle;
                 rPlay.mod = pMod;
@@ -826,8 +837,8 @@ namespace luma {
             void modGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
                 for (u32 i = 0; i < sHigh; i++) {
-                    if (sPlays[i].handle != 0 && sPlays[i].mod == pMod) {
-                        end(sPlays[i], LUMA_ANIM_MOD);
+                    if (sPlays.at(i).handle != 0 && sPlays.at(i).mod == pMod) {
+                        end(sPlays.at(i), LUMA_ANIM_MOD);
                     }
                 }
             }
@@ -888,7 +899,7 @@ namespace luma {
                 return;
             }
             for (u32 i = 0; i < sHigh; i++) {
-                Play& rPlay = sPlays[i];
+                Play& rPlay = sPlays.at(i);
                 if (rPlay.handle == 0) {
                     continue;
                 }
@@ -931,7 +942,7 @@ namespace luma {
                 return;
             }
             for (u32 i = 0; i < sHigh; i++) {
-                Play& rPlay = sPlays[i];
+                Play& rPlay = sPlays.at(i);
                 if (rPlay.handle != 0 && static_cast< const char* >(static_cast< const void* >(rPlay.actor)) >= static_cast< const char* >(pStart) &&
                     static_cast< const char* >(static_cast< const void* >(rPlay.actor)) < static_cast< const char* >(pEnd)) {
                     end(rPlay, LUMA_ANIM_SCENE);

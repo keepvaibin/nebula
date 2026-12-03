@@ -92,8 +92,9 @@ typedef struct LumaAnimService {
        or dead actor, one that is not one or has no model, an empty name, a rate below 0, not a number or above
        LUMA_ANIM_MOST_RATE, a blend below -1, a loop outside the enum, a start outside the clip, more than
        LUMA_ANIM_MOST_MARKS marks, null marks with a count, a null out: LUMA_E_ARGUMENT, reported; a how below 1.0's
-       size: LUMA_E_ARGUMENT, reported (Service.StructSize); LUMA_ANIM_MOST_PLAYS going: LUMA_E_LIMIT, reported. Off
-       the game thread: LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
+       size: LUMA_E_ARGUMENT, reported (Service.StructSize); LUMA_ANIM_MOST_PLAYS of the mod's going: LUMA_E_LIMIT,
+       reported; no memory: LUMA_E_MEMORY, reported. Off the game thread: LUMA_E_THREAD, reported; while the game
+       takes the mod out: LUMA_E_CANCELLED. */
     /* events: END(socket, status, value), MARK(socket, value, data) */
     int32_t (*play)(const LumaMod* mod, LumaActor actor, const char* clip, const LumaAnimHow* how, LumaEventFn fn,
                     void* user, LumaAnimPlay* out);
@@ -101,8 +102,9 @@ typedef struct LumaAnimService {
        skeleton-follow model's joints stay its actor's; its other kinds play. `how`, `fn` and `user` as play. LUMA_OK and
        *out. No clip of that name, or a model that shows nothing (neither it nor the placeholder in a store):
        LUMA_E_NOT_FOUND, Content.MissingAnimation in the mod log. An ended model: LUMA_E_HANDLE, reported. A clip, how
-       or out play refuses: LUMA_E_ARGUMENT, reported; LUMA_ANIM_MOST_PLAYS going: LUMA_E_LIMIT, reported. Off the game
-       thread: LUMA_E_THREAD, reported; while the game takes the mod out: LUMA_E_CANCELLED. */
+       or out play refuses: LUMA_E_ARGUMENT, reported; LUMA_ANIM_MOST_PLAYS of the mod's going: LUMA_E_LIMIT,
+       reported; no memory: LUMA_E_MEMORY, reported. Off the game thread: LUMA_E_THREAD, reported; while the game
+       takes the mod out: LUMA_E_CANCELLED. */
     /* events: END(socket, status, value), MARK(socket, value, data) */
     int32_t (*play_on_model)(const LumaMod* mod, LumaContentModel model, const char* clip, const LumaAnimHow* how,
                              LumaEventFn fn, void* user, LumaAnimPlay* out);
