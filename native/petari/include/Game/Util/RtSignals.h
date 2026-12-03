@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* What the game tells a ray tracer, in a record of its own: the world's lights, where the player stands, the fake drop
+   shadows the game drew, and how many camera cuts there have been. Plain C, one definition shared by the game module (which
+   fills it, Game/Util/GameLightSignal.cpp) and the runtime (which reads it, runtime/src/rt_game_bridge.cpp).
+
+   The record is not the frame list and the game never reads it: filling it changes nothing the game does, with a
+   tracer or without one. The game module exports it as `nebula_rt_signals`:
+
+       const NebulaRtSignals* nebula_rt_signals(void);
+
+   The game publishes the record once a frame drawn, at the end of the scene's draw (GameScene::draw3D), from the game
+   thread. A reader on another thread takes a whole record with the sequence number: it reads `sequence`, copies, reads
+   it again, and keeps the copy only if both reads gave the same even number (rt_game_bridge.h rt_game_read does this). */
+#ifndef NEBULA_RT_SIGNALS_H
+#define NEBULA_RT_SIGNALS_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define NEBULA_RT_SIGNALS_VERSION 1u
+#define NEBULA_RT_SIGNALS_EXPORT "nebula_rt_signals"
+
+/* Capacities. A frame with more lights or drop shadows keeps the first ones and counts the rest in *_overflow. */
+#define NEBULA_RT_MAX_LIGHTS 512u
+#define NEBULA_RT_MAX_DROP_SHADOWS 128u
+
+/* What a light is. */
+enum {
+    NEBULA_RT_LIGHT_NONE = 0,
+    NEBULA_RT_LIGHT_SUN = 1,       /* the visible sun: `position` its place in the world, `reach` 0, white */
+    NEBULA_RT_LIGHT_STAR_CORE = 2, /* the Comet Observatory's star core: its place; `radius` its scale */
+    NEBULA_RT_LIGHT_ACTOR = 3,     /* an actor's lamp (a fireball, a star bit, a Luma's glow): any actor asking for the game's one point light */
+    NEBULA_RT_LIGHT_MOD = 4,       /* a mod's draw.light */
+};
+
+/* Light flags. */
+enum {
+    NEBULA_RT_LIGHT_CASTS = 1u << 0, /* a mod asked for shadows (LUMA_DRAW_LIGHT_CASTS) */
+};
+
+/* A light of the world, in the world's own units and axes. `id` names it from frame to frame (its owner's address, 0 for
+   none). `reach`: the distance where its light halves (the game's lamp falloff; 0 when it has none). `candela`: a mod's
+   own intensity, 0 for the game's lamps. `radius`: the glowing body's size, 0 for a point. Colour 0 to 1 (sRGB). */
+typedef struct NebulaRtLight {
+    uint64_t id;
+    uint32_t kind;  /* NEBULA_RT_LIGHT_* */
+    uint32_t flags; /* NEBULA_RT_LIGHT_* flags */
+    float position[3];
+    float reach;
+    float color[3];
+    float radius;
+    float candela;
+    uint32_t reserved[3];
+} NebulaRtLight;
+
+/* A fake drop shadow the game drew this frame (a stencil volume under an actor, ShadowVolumeDrawer): it falls from
+   `position` along `direction` (unit length) for `length`. `caster` and `volume` are the draw slots of the model that casts
+   it and of the volume's own draws in the frame's list (the item's `slot`): a tracer that traces the shadow hides
+   `volume`; a frame with no tracer draws it as the game does. */
+typedef struct NebulaRtDropShadow {
+    float position[3];
+    float length;
+    float direction[3];
+    uint32_t caster;
+    uint32_t volume;
+    uint32_t reserved[3];
+} NebulaRtDropShadow;
+
+/* The landing cue's input: where the player's feet are and which way gravity pulls on them. `valid` 0: no player now. */
+typedef struct NebulaRtLanding {
+    uint32_t valid;
+    float feet[3];
+    float gravity[3]; /* the player's gravity vector, as the game has it (unit length) */
+    uint32_t reserved;
+} NebulaRtLanding;
+
+typedef struct NebulaRtSignals {
+    uint32_t version;  /* NEBULA_RT_SIGNALS_VERSION: fixed when the module starts */
+    uint32_t size;     /* sizeof(NebulaRtSignals) as the module was built */
+    uint32_t sequence; /* odd while the game writes it, even when whole; it grows by 2 at each publish */
+    uint32_t frame;    /* records published so far */
+    uint32_t camera_epoch;  /* the camera cuts so far (the frame list's camera_epoch): a tracer's history from before a cut is stale */
+    uint32_t scene_serial;  /* scenes started so far (LightDirector's construction) */
+    uint32_t steady_frames; /* published frames since the last camera cut or scene start: a measure waits for it to settle */
+    uint32_t light_count;   /* lights[0 .. light_count) */
+    uint32_t light_overflow;       /* lights this frame that did not fit */
+    uint32_t drop_shadow_count;    /* drop_shadows[0 .. drop_shadow_count) */
+    uint32_t drop_shadow_overflow; /* drop shadows this frame that did not fit */
+    uint32_t reserved;
+    NebulaRtLanding landing;
+    NebulaRtLight lights[NEBULA_RT_MAX_LIGHTS];
+    NebulaRtDropShadow drop_shadows[NEBULA_RT_MAX_DROP_SHADOWS];
+} NebulaRtSignals;
+
+#ifdef __cplusplus
+static_assert(sizeof(NebulaRtLight) == 64, "NebulaRtLight layout");
+static_assert(sizeof(NebulaRtDropShadow) == 48, "NebulaRtDropShadow layout");
+static_assert(sizeof(NebulaRtLanding) == 32, "NebulaRtLanding layout");
+static_assert(sizeof(NebulaRtSignals) == 48 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS,
+              "NebulaRtSignals layout");
+static_assert(sizeof(NebulaRtLight) % 8 == 0 && sizeof(NebulaRtSignals) % 8 == 0, "NebulaRtSignals alignment");
+#else
+_Static_assert(sizeof(NebulaRtLight) == 64, "NebulaRtLight layout");
+_Static_assert(sizeof(NebulaRtDropShadow) == 48, "NebulaRtDropShadow layout");
+_Static_assert(sizeof(NebulaRtLanding) == 32, "NebulaRtLanding layout");
+_Static_assert(sizeof(NebulaRtSignals) == 48 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS,
+               "NebulaRtSignals layout");
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

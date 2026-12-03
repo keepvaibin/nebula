@@ -162,6 +162,8 @@ pub struct MapShape {
     pub spread: f64,
     /// The brightest texel's luminance.
     pub peak: f64,
+    /// The share of the texels at half the brightest one's luminance or more (the spot).
+    pub spot: f64,
 }
 
 pub fn map_shape(width: u32, height: u32, texels: &[[u8; 4]]) -> Option<MapShape> {
@@ -222,6 +224,7 @@ pub fn map_shape(width: u32, height: u32, texels: &[[u8; 4]]) -> Option<MapShape
     let explained = |rest: f64| if total > 1e-9 { 1.0 - rest / total } else { 1.0 };
     let lum = |t: [u8; 4]| (0.2126 * f64::from(t[0]) + 0.7152 * f64::from(t[1]) + 0.0722 * f64::from(t[2])) / 255.0;
     let peak = texels[..w * h].iter().map(|&t| lum(t)).fold(0.0f64, f64::max);
+    let spot = if peak > 0.0 { texels[..w * h].iter().filter(|&&t| lum(t) >= 0.5 * peak).count() as f64 / n } else { 0.0 };
     let hue_span = if saturated < 1.0 {
         0.0
     } else {
@@ -246,6 +249,7 @@ pub fn map_shape(width: u32, height: u32, texels: &[[u8; 4]]) -> Option<MapShape
         dark: dark / n,
         spread: (total / (3.0 * n)).sqrt(),
         peak,
+        spot,
     })
 }
 
@@ -253,6 +257,16 @@ pub fn map_shape(width: u32, height: u32, texels: &[[u8; 4]]) -> Option<MapShape
 pub fn is_highlight(s: &MapShape) -> bool {
     const SPRITE_DARK: f64 = 0.6;
     s.dark >= SPRITE_DARK && !is_ramp(s) && s.peak > 0.05
+}
+
+/// The roughness of the highlight a sprite paints. The map stands for the normal's x and y over -1..1 (its
+/// square 4, the disc pi): a spot of share A of the texels is a disc of radius sqrt(4A / pi) in n.xy, the angle
+/// asin of that between the normal at its edge and the centre's: the GGX lobe's half width at half its peak, where
+/// tan = 0.6436 alpha; roughness = sqrt(alpha) (enh_highlight: a2 = rough^4). 0.08 to 0.8.
+pub fn sprite_roughness(s: &MapShape) -> f32 {
+    let radius = (4.0 * s.spot / std::f64::consts::PI).sqrt().min(0.999);
+    let alpha = radius.asin().tan() / 0.6436;
+    (alpha.sqrt() as f32).clamp(0.08, 0.8)
 }
 
 /// Whether a map is ADDED to the stages' colour (a highlight) and not multiplied in (a mask, which hiding would
@@ -268,9 +282,10 @@ fn sprite_adds(m: &MaterialIr, sprite: u8) -> bool {
     on <= 1e-3 || off >= 0.25 * on
 }
 
-/// Each material's normal-indexed maps that are painted highlight sprites (MaterialIr highlight_maps).
+/// Each material's normal-indexed maps that are painted highlight sprites (MaterialIr highlight_maps), and the
+/// first one's roughness (highlight_rough).
 pub fn mark_highlights(ir: &mut ModelIr) {
-    let found: Vec<Vec<u8>> = ir
+    let found: Vec<Vec<(u8, MapShape)>> = ir
         .materials
         .iter()
         .map(|m| {
@@ -278,12 +293,13 @@ pub fn mark_highlights(ir: &mut ModelIr) {
                 .into_iter()
                 .filter(|map| !m.ramp_maps.contains(map))
                 .filter(|&map| sprite_adds(m, map))
-                .filter(|&map| map_texels(ir, m, map).and_then(|(w, h, t)| map_shape(w, h, &t)).is_some_and(|s| is_highlight(&s)))
+                .filter_map(|map| map_texels(ir, m, map).and_then(|(w, h, t)| map_shape(w, h, &t)).filter(is_highlight).map(|s| (map, s)))
                 .collect()
         })
         .collect();
     for (m, sprites) in ir.materials.iter_mut().zip(found) {
-        m.highlight_maps = sprites;
+        m.highlight_rough = sprites.first().map_or(0.0, |(_, s)| sprite_roughness(s));
+        m.highlight_maps = sprites.into_iter().map(|(map, _)| map).collect();
     }
 }
 
@@ -320,7 +336,7 @@ pub fn mark_ramps(ir: &mut ModelIr) {
 }
 
 /// The maps a material reads through a coordinate made from the normal.
-fn normal_maps(m: &MaterialIr) -> Vec<u8> {
+pub(super) fn normal_maps(m: &MaterialIr) -> Vec<u8> {
     let mut maps = Vec::new();
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     for s in &m.stages[..count] {
@@ -336,11 +352,11 @@ fn normal_maps(m: &MaterialIr) -> Vec<u8> {
     maps
 }
 
-fn luminance(c: [f32; 3]) -> f32 {
+pub(super) fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
-fn hue_saturation(c: [f32; 3]) -> (f32, f32) {
+pub(super) fn hue_saturation(c: [f32; 3]) -> (f32, f32) {
     let (high, low) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
     if high <= 1e-4 || high - low <= 1e-4 {
         return (0.0, 0.0);

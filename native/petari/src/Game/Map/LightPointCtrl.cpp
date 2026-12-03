@@ -1,6 +1,7 @@
 #include "Game/Map/LightPointCtrl.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Map/LightFunction.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
@@ -141,6 +142,9 @@ void LightPointCtrl::update() {
 }
 
 void LightPointCtrl::requestPointLight(const LiveActor* pActor, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
+    // Every request, chosen or not, is a light of the ray-tracing record (its body: the actor's binder sphere).
+    GameLightSignal::pointRequest(pActor, pos, color, intensity,
+                                  pActor != nullptr && pActor->getBinder() != nullptr ? MR::getBinderRadius(pActor) : 0.0f);
     requestPointLightBy(pActor, MR::calcDistanceToPlayer(pActor), pos, color, intensity, duration);
 }
 

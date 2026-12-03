@@ -8,6 +8,7 @@ pub mod audio_data;
 pub mod budget;
 pub mod beside;
 pub mod block_forms;
+pub mod debake;
 pub mod distance;
 pub mod dol;
 pub mod ghost;
@@ -17,6 +18,7 @@ pub mod formats;
 pub mod flac;
 pub mod fur;
 pub mod material;
+pub mod hit_record;
 pub mod material_marks;
 pub mod kcl;
 pub mod layout_anim;
@@ -40,6 +42,7 @@ pub mod mesh_order;
 pub mod model_ir;
 pub mod limits;
 pub mod model_write;
+pub mod rt_measure;
 pub mod pipeline_list;
 pub mod native_data;
 pub mod effects;
@@ -480,6 +483,7 @@ pub fn write_cooked_pak(
     impl Drop for Collecting {
         fn drop(&mut self) {
             *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            hit_record::twins_clear();
         }
     }
     let _collecting = Collecting;

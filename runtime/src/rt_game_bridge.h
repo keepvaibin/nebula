@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// What the game tells the ray tracer, read from the loaded game module (native/petari/include/Game/Util/RtSignals.h).
+// The module exports `nebula_rt_signals`; this finds it, refuses a record of another version, and hands the renderer the
+// record, or nothing while the module has none (an older module, no module loaded). The game only writes the record: reading
+// it changes nothing in the game.
+#pragma once
+
+#include "../../native/petari/include/Game/Util/RtSignals.h"
+
+namespace galaxy {
+
+// A way to find a symbol of the loaded game module by name; null when it has none. The host already has one for the module
+// it loaded (host_main.cpp: GetProcAddress / dlsym on the module's handle); it is the same kind as the mod log's and the
+// audio replacements'.
+using RtSymbolResolver = void* (*)(const char* name);
+
+// The record from the module `resolve` looks in: bound when the module has `nebula_rt_signals`, and its record is this
+// header's version and size. Anything else (no resolver, no export, an export that gives nothing, another version or size):
+// not bound, and the answer is false. Binding again replaces the one before.
+bool rt_game_bind(RtSymbolResolver resolve);
+
+// The same, finding the module among those the process has loaded: smg_game.dll or smg_game_plain.dll on Windows; on the other
+// systems the symbol among all loaded ones, then libsmg_game and libsmg_game_plain by name (only when already loaded: nothing
+// is loaded here). False when none is found.
+bool rt_game_bind_loaded();
+
+// Forgets the record (the module is unloaded, or a test ends).
+void rt_game_unbind();
+
+// The game's record, or null when none is bound. While unbound, a call now and then looks for the loaded module itself
+// (rt_game_bind_loaded), so a renderer that only calls this finds the record once the game has started. The record is the
+// game's own memory, written from the game thread: read it whole with rt_game_read from any other thread.
+[[nodiscard]] const NebulaRtSignals* rt_game_signals();
+
+// A whole copy of the record as the game last published it, safe from any thread (the sequence number around the copy; a
+// few tries while the game is mid-publish). False (`out` then holds nothing to use) when none is bound, none was published yet, or the
+// game kept publishing under every try.
+[[nodiscard]] bool rt_game_read(NebulaRtSignals* out);
+
+}  // namespace galaxy
