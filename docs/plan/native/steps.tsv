@@ -165,7 +165,7 @@ order	step	package	title	package_needs	card_file	state	commit
 164	G9.4	G9	Fixed counts in the 2D screens, and a picture size cap (P-208, P-211)	G6	05-NATIVE-LANE-G.md	landed	7fa775e96
 165	G9.5	G9	The host's menus: stability (P-306)	G6	05-NATIVE-LANE-G.md	landed	7fa775e96
 166	G2.9	G2	Landing 9: the default rate	G2b	05-NATIVE-LANE-G.md	open	
-167	G10.15	G10	Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops	S0.2	05-NATIVE-LANE-G.md	open	
+167	G10.15	G10	Nebula's far drawing and curved surfaces within the GPU budget, faded so nothing pops	S0.2	05-NATIVE-LANE-G.md	landed	eec8d2c07
 168	G10.16	G10	The frame's two full-screen copies cut: the draw-back gone, the last passes drawn into the swap chain image	S0.2	05-NATIVE-LANE-G.md	open	
 169	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
 170	G10.14b	G10	Two refreshes at 60 Hz after a stage load: the depth's way back down predicted, its overheads read at every depth	S0.2	05-NATIVE-LANE-G.md	open	
