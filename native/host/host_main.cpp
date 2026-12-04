@@ -547,7 +547,17 @@ void write_module_counts() {
         return;
     }
     if (void* const write = find_optional_symbol(gModule.module, "nebula_game_write_counts")) {
-        reinterpret_cast<int (*)()>(write)();
+        // Where no LLVM_PROFILE_FILE names their file (an Android run): the settings folder's counts/ (coverage_counts.c).
+        // The host without a renderer has no settings: its counts go where LLVM_PROFILE_FILE says.
+#if defined(NEBULA_HOST_RENDERER)
+        std::error_code error;
+        const fs::path settings = galaxy::runtime_settings_folder();
+        const fs::path counts = settings.empty() ? fs::path() : settings / "counts";
+        const bool made = !counts.empty() && (fs::create_directories(counts, error) || fs::is_directory(counts, error));
+        reinterpret_cast<int (*)(const char*)>(write)(made ? counts.string().c_str() : nullptr);
+#else
+        reinterpret_cast<int (*)(const char*)>(write)(nullptr);
+#endif
     }
 }
 

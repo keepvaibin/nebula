@@ -3,6 +3,14 @@
 # native SDK layer, as a shared library apart from the host runtime.
 cmake_minimum_required(VERSION 3.24)
 project(NebulaGame LANGUAGES C CXX)
+# The profile's training build where the build script keeps its toolchain's own flags (Android, build_apk.ps1
+# -ProfileGenerate): the counters added to them, as native/build.ps1 -ProfileFlags:-fprofile-instr-generate sets them.
+option(NEBULA_PROFILE_GENERATE "Build the game counting what it runs, to train its profile" OFF)
+if(NEBULA_PROFILE_GENERATE)
+    string(APPEND CMAKE_C_FLAGS " -fprofile-instr-generate")
+    string(APPEND CMAKE_CXX_FLAGS " -fprofile-instr-generate")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fprofile-instr-generate")
+endif()
 # The game's version, from the main project's file.
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../CMakeLists.txt" nebula_project_line REGEX "^project\\(Nebula VERSION ")
 string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nebula_version "${nebula_project_line}")
@@ -386,19 +394,37 @@ endif()
 # what has not changed; the build says how much has (the two warnings below stay on, not as errors) and
 # tools/gate/pgo.py check fails a build with more than 5 % of its functions out of date or a file the profile does
 # not know (P-014).
-# The profile names functions as the Windows build mangles them (the Microsoft C++ ABI): on Android, Linux and Apple
-# (the Itanium ABI) no function would find its counts, so those builds take ThinLTO alone, NEBULA_LTO: about 7 % of the
-# game's CPU by itself on Windows (the same table). -ffp-contract=off holds the results bit for bit through either.
+# That profile names functions as the Windows build mangles them (the Microsoft C++ ABI). Android, Linux and Apple (the
+# Itanium ABI) take a second, native/pgo/game-itanium.profdata (P-269), trained on the tablet: the same 102-stop tour in
+# fixed steps, the counts merged by the NDK's llvm-profdata (the oldest LLVM of the three, so each reads it; what made it
+# in game-itanium.profdata.txt). Without its profile a build takes ThinLTO alone, NEBULA_LTO. -ffp-contract=off holds
+# the results bit for bit through either.
 option(NEBULA_PGO "Build the game with ThinLTO and its profile" OFF)
 option(NEBULA_LTO "Build the game with ThinLTO (the players' build where the profile does not apply)" OFF)
-if(NEBULA_PGO AND NOT WIN32)
-    message(WARNING "NEBULA_PGO: the profile is the Windows build's; this build takes ThinLTO alone")
+if(WIN32)
+    set(game_profile "${CMAKE_CURRENT_SOURCE_DIR}/pgo/game.profdata")
+else()
+    set(game_profile "${CMAKE_CURRENT_SOURCE_DIR}/pgo/game-itanium.profdata")
+endif()
+if(NEBULA_PGO AND NOT EXISTS "${game_profile}")
+    message(WARNING "NEBULA_PGO: no profile at ${game_profile}; this build takes ThinLTO alone")
     set(NEBULA_LTO ON)
     set(NEBULA_PGO OFF)
 endif()
+if(NEBULA_PGO AND NOT WIN32)
+    # As NEBULA_LTO below: a linker that cannot read the compiler's bitcode (an Apple linker older than the LLVM in use)
+    # takes the profile without ThinLTO.
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT game_lto_supported OUTPUT game_lto_error LANGUAGES C CXX)
+    if(NOT game_lto_supported)
+        message(WARNING "NEBULA_PGO: this toolchain cannot link ThinLTO, the game takes the profile alone: ${game_lto_error}")
+    endif()
+else()
+    set(game_lto_supported ON)
+endif()
 if(NEBULA_PGO)
-    set(game_profile "${CMAKE_CURRENT_SOURCE_DIR}/pgo/game.profdata")
-    target_compile_options(smg_game_common INTERFACE -flto=thin "-fprofile-instr-use=${game_profile}"
+    set(game_lto "$<$<BOOL:${game_lto_supported}>:-flto=thin>")
+    target_compile_options(smg_game_common INTERFACE ${game_lto} "-fprofile-instr-use=${game_profile}"
                            -Wprofile-instr-unprofiled -Wprofile-instr-out-of-date -Wno-error=profile-instr-unprofiled
                            -Wno-error=profile-instr-out-of-date -Wno-backend-plugin)
     # The line tools/gate/pgo.py check knows a profile build's log by.
@@ -416,7 +442,7 @@ if(NEBULA_PGO)
         list(APPEND game_unprofiled "${luma_types}/luma_types_table.cpp")
     endif()
     set_property(SOURCE ${game_unprofiled} APPEND PROPERTY COMPILE_OPTIONS -fno-profile-instr-use)
-    target_link_options(smg_game_common INTERFACE -flto=thin "-fprofile-instr-use=${game_profile}")
+    target_link_options(smg_game_common INTERFACE ${game_lto} "-fprofile-instr-use=${game_profile}")
 elseif(NEBULA_LTO)
     # CMake links a small library and program with the toolchain's ThinLTO first: a linker that cannot read the
     # compiler's bitcode (an Apple linker older than the LLVM in use) leaves the build plain, as before.
