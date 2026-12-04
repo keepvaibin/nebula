@@ -302,6 +302,10 @@ private:
     // side), registered on first asking; null until made.
     [[nodiscard]] gpu::Pipeline* fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
                                                bool above = false);
+    // Registers the fading forms a far item (`both` false: the one side) or a curved mesh (both sides) of pipeline `id`
+    // can need, and the pattern's, the first time one is drawn at any share: the background workers make them before
+    // its first fade.
+    void ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool both);
     // The dither's steps written into the stencil's high bits over the whole target (erase: set to 0 again), in the pass
     // form `aux` of the draw that asks (no pass change).
     template <class Draws>
@@ -513,6 +517,12 @@ private:
         // G10.15's pops between two real pictures (note_fade_seen): an item whole in one and left out in the next or back,
         // a curved mesh's plain and refined triangles switched with no cross-fade between; at a level change apart.
         std::uint64_t far_pops = 0u, far_pops_level = 0u, curve_pops = 0u, curve_pops_level = 0u;
+        // Jumps that are not the levels' pops, counted apart: at a camera cut of the game's, an item whose far flag the
+        // game changed between the two (its running distance crossed), one drawn whole or left out because its fading
+        // form was not made yet; a curved mesh's switch while it fades as far scenery (inside that fade).
+        std::uint64_t pops_cut = 0u, pops_far_flag = 0u, pops_unmade = 0u, pops_in_fade = 0u;
+        // A jump with NEBULA_ITEM_FAR_NEAR_STEPS game steps or more between the two pictures (a hitch: the screen held).
+        std::uint64_t pops_hitch = 0u;
         std::uint64_t copies_filled = 0u;  // of those, made in the next list where it read them before its own
     };
     DrawCounts draw_counts_{};
@@ -774,16 +784,25 @@ private:
     // of the game's pipelines (id << 1, their ids) and the dither pattern's pipelines (its four bits, the erase).
     float detail_eased_ = 0.0f;
     // What each item of the walk before and of this one drew (--diagnostics gpu-passes, real pictures only): its far share
-    // and its refined share, 0 to kFadeSteps (0xFF: not curved), keyed by its slot, part and pass (count_fade_pops).
+    // and its refined share, 0 to kFadeSteps (0xFF: not curved), keyed by its slot, part, pass, mesh and material and its
+    // turn among the walk's items of that key (count_fade_pops).
     struct FadeSeen {
         std::uint32_t generation = 0u;
         std::uint8_t far_share = 0u, refine_share = 0u;
+        bool far_flag = false, unmade = false;
+        std::uint8_t probe = 0u;  // the n-th item of its key in the walk
+        std::uint32_t mesh = 0u, slot = 0u;
     };
+    unsigned pops_named_ = 0u;
     std::unordered_map<std::uint64_t, FadeSeen> fades_seen_[2];
     int fades_level_[2] = {0, 0};
-    void note_fade_seen(const NebulaFrameItem& item, std::uint32_t pass_index, unsigned far_share, unsigned refine_share);
+    std::uint32_t fades_epoch_[2] = {0u, 0u};
+    std::uint32_t fades_frame_[2] = {0u, 0u};  // the lists' game frames
+    void note_fade_seen(const NebulaFrameItem& item, std::uint32_t pass_index, unsigned far_share, unsigned refine_share,
+                        bool unmade);
     void count_fade_pops();
     std::unordered_map<std::uint32_t, std::uint32_t> fade_ids_;
+    std::vector<std::uint8_t> fade_asked_;  // by game pipeline id: bit 0 the one side asked for, bit 1 both
     std::array<std::uint32_t, 5> pattern_ids_{NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32};
     // RenderConfig::enhanced_lighting, sampled at each frame start; the last draw's eligibility and
     // material word (enhanced_lighting.h), kept until its keys or eligibility change.

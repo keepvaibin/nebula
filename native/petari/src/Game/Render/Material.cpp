@@ -867,6 +867,14 @@ void MaterialDraw::bind(TypedDraw& rDraw) {
     rDraw.setSource(pMaterial->mSourceHash);
 }
 
+// G10.15: a far model's item flags, its near share with them (NEBULA_ITEM_FAR_NEAR_SHIFT).
+static u32 farFlags(const Model* pModel) {
+    if (!pModel->checkFlag(ModelFlag_Far)) {
+        return 0u;
+    }
+    return static_cast< u32 >(NEBULA_ITEM_FAR) | static_cast< u32 >(pModel->mFarNear) << NEBULA_ITEM_FAR_NEAR_SHIFT;
+}
+
 void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     Material* pMaterial = getMaterial();
     if (mFlat) {
@@ -896,8 +904,7 @@ void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) |
-                  (pModel->checkFlag(ModelFlag_Far) ? static_cast< u32 >(NEBULA_ITEM_FAR) : 0u);
+    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) | farFlags(pModel);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }
@@ -948,7 +955,7 @@ void MaterialDraw::drawFlat(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = NEBULA_ITEM_PLAIN_MESH | (pModel->checkFlag(ModelFlag_Far) ? static_cast< u32 >(NEBULA_ITEM_FAR) : 0u);
+    rItem.flags = NEBULA_ITEM_PLAIN_MESH | farFlags(pModel);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }

@@ -1336,7 +1336,15 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
     if (!(detail_eased_ > 0.0f)) {
         return kFadeSteps;
     }
-    const auto fade = [this](float span) { return detail_fade(eased_detail_share(kDetailFarPixels, span, detail_eased_)); };
+    // The near share the game still gives it (its actor crossed its far clip distance in the last few steps): the far
+    // share fades in from drawn whole over those steps, never in one picture.
+    const unsigned near_steps = (item.flags >> NEBULA_ITEM_FAR_NEAR_SHIFT) & 0xFu;
+    const float near_share =
+        near_steps >= NEBULA_ITEM_FAR_NEAR_STEPS ? 1.0f : static_cast<float>(near_steps) / NEBULA_ITEM_FAR_NEAR_STEPS;
+    const auto fade = [this, near_share](float span) {
+        const float share = eased_detail_share(kDetailFarPixels, span, detail_eased_);
+        return detail_fade(share + near_share * (1.0f - share));
+    };
     constexpr float kUnsized = std::numeric_limits<float>::infinity();
     const std::array<float, 4>* bound = view.pixel_scale > 0.0f ? cull_bound(item, pass, state, mesh) : nullptr;
     if (bound == nullptr) {
@@ -1358,7 +1366,7 @@ unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass
 // depth of its bound's nearest point, against the eased level's thresholds (eased_detail_share: none under the level's
 // pixels, all from twice them, a cross-fade between). Level 0 refines every mesh; the last refines none. A mesh of an
 // older cook (no bow) or one the walk cannot size (no bound, an orthographic view, the eye inside its bound) is refined at
-// every level but the last.
+// every level but the last; one shrunk to nothing is sized as the smallest.
 unsigned RenderCore::refine_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                  const core::GpuMesh& mesh, const WalkView& view) const noexcept {
     if (!(detail_eased_ > 0.0f)) {
@@ -1383,8 +1391,11 @@ unsigned RenderCore::refine_fade(const NebulaFrameItem& item, const NebulaFrameP
     const float radius = (*bound)[3] * walk_camera_stretch_[camera];
     const float nearest = depth - radius;
     const float scale = half_diagonal > 0.0f ? radius / half_diagonal : 0.0f;
-    if (!(nearest > 0.0f) || !std::isfinite(nearest) || !(scale > 0.0f) || !std::isfinite(scale)) {
+    if (!(nearest > 0.0f) || !std::isfinite(nearest) || !std::isfinite(scale)) {
         return fade(kUnsized);
+    }
+    if (!(scale > 0.0f)) {
+        return fade(0.0f);  // shrunk to nothing (a model scaled to 0): as the smallest, so its last sizes do not switch it
     }
     return fade(mesh.refined_bow * scale * view.pixel_scale / nearest);
 }
@@ -1403,6 +1414,35 @@ gpu::Pipeline* RenderCore::fade_pipeline(std::uint32_t id, const core::PipelineE
         return nullptr;  // registered this list: the next takes it
     }
     return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+}
+
+void RenderCore::ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool both) {
+    const std::uint8_t want = both ? 3u : 1u;
+    if (id < fade_asked_.size() && (fade_asked_[id] & want) == want) {
+        return;
+    }
+    if (id >= fade_asked_.size()) {
+        fade_asked_.resize(std::size_t{id} + 1u, 0u);
+    }
+    for (unsigned side = 0; side < (both ? 2u : 1u); ++side) {
+        auto [it, added] = fade_ids_.try_emplace(id << 1u | side, NEBULA_NONE32);
+        if (added) {
+            NebulaPipelineDesc desc = entry.desc;
+            desc.state = (desc.state & ~core::kStateRendererBits) | (side != 0u ? core::kStateFadeAbove : core::kStateFadeBelow);
+            it->second = registries_.pipeline_register(desc, entry.inputs.data());
+        }
+    }
+    for (unsigned b = 0; b < 5u; ++b) {
+        std::uint32_t& pattern = pattern_ids_[b];
+        if (pattern == NEBULA_NONE32) {
+            NebulaPipelineDesc desc{};
+            desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_FADE_PATTERN) << 1u;
+            desc.pixel = desc.vertex;
+            desc.state = core::kStatePatternWrite | (b < 4u ? b << core::kStatePatternShift : core::kStateFadeBelow);
+            pattern = registries_.pipeline_register(desc, nullptr);
+        }
+    }
+    fade_asked_[id] |= want;
 }
 
 // The pattern's four writes (one bit of the steps each: the pixels whose step has it) and its erase (the steps set to 0 again,
@@ -1997,7 +2037,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             // left out (a recorded pass is not held then: a later picture walks it).
             const bool far_item = (item.flags & NEBULA_ITEM_FAR) != 0u;
             unsigned fade = kFadeSteps;
+            bool fade_unmade = false;  // drawn whole or left out because a fading form is not made yet
             if (far_item) {
+                if (!state_stencil(state)) {
+                    ask_fade_forms(item.pipeline, entry, false);
+                }
                 fade = far_fade(item, pass, state, mesh, view);
                 if (fade != 0u && fade != kFadeSteps) {
                     // A draw of the game's stencil has no fading form (its stencil is its own): whole or left out.
@@ -2013,6 +2057,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                             }
                         }
                         fade = fade * 2u >= kFadeSteps ? kFadeSteps : 0u;
+                        fade_unmade = true;
                     } else {
                         pattern_live = true;
                         pattern_aux = aux;
@@ -2023,7 +2068,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     ++draw_counts_.far_items;
                     draw_counts_.far_out += fade == 0u ? 1u : 0u;
                     if (fade == 0u) {
-                        note_fade_seen(item, pass_index, 0u, 0xFFu);
+                        note_fade_seen(item, pass_index, 0u, 0xFFu, fade_unmade);
                     }
                 }
                 if (fade == 0u) {
@@ -2040,11 +2085,18 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // G10.15 (e): a curved mesh's refined triangles at their share (refine_fade): whole, none (its plain triangles),
             // or both cross-faded on the dither's two sides, the refined through the fading form, the plain through the
-            // other side's. A mesh that also fades as far scenery, or has a stencil of its own, takes the side with the
-            // larger share alone; so does one whose fading forms are not made yet.
+            // other side's. A mesh that also fades as far scenery takes the side with the larger share alone (inside its
+            // far fade); so does one whose fading forms are not made yet. One with a stencil of its own has no cross-fade:
+            // it is refined at every level but the last, so it switches only where the level changes.
             const bool refinable = mesh != nullptr && !ring && !instanced && curved_refine_ && mesh->site_stride == 0u &&
                                    mesh->refined_index_count != 0u && (item.flags & NEBULA_ITEM_PLAIN_MESH) == 0u;
-            unsigned refine = refinable ? refine_fade(item, pass, state, *mesh, view) : 0u;
+            if (refinable && !state_stencil(state)) {
+                ask_fade_forms(item.pipeline, entry, true);
+            }
+            const bool own_stencil = state_stencil(state);
+            const unsigned stencil_refine =
+                detail_eased_ < static_cast<float>(kDetailLevelCount - 1u) ? kFadeSteps : 0u;
+            unsigned refine = !refinable ? 0u : own_stencil ? stencil_refine : refine_fade(item, pass, state, *mesh, view);
             const unsigned refine_chosen = refine, far_chosen = fade;  // what the run's instances must match
             gpu::Pipeline* plain_pipeline = nullptr;  // the cross-fade's plain side; null: one draw
             if (refinable && refine != 0u && refine != kFadeSteps) {
@@ -2055,6 +2107,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     above = below != nullptr ? fade_pipeline(item.pipeline, entry, target_variant, aux, true) : nullptr;
                     if (below == nullptr || above == nullptr || (!pattern_live && !fade_pattern(encoder, false, aux))) {
                         below = above = nullptr;
+                        fade_unmade = true;
                         if (count_draws_) [[unlikely]] {
                             ++draw_counts_.fade_unmade;
                         }
@@ -2107,7 +2160,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                         next_culled = item_culled(next, pass, state, mesh);
                     }
                     if (next_culled || (far_item && far_fade(next, pass, state, mesh, view) != far_chosen) ||
-                        (refinable && refine_fade(next, pass, state, *mesh, view) != refine_chosen)) {
+                        (refinable && !own_stencil && refine_fade(next, pass, state, *mesh, view) != refine_chosen)) {
                         break;
                     }
                     ++instances;
@@ -2122,7 +2175,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
 
             if (count_draws_) [[unlikely]] {
                 for (std::uint32_t k = 0; k < instances; ++k) {
-                    note_fade_seen(list.items[i + k], pass_index, far_chosen, refinable ? refine : 0xFFu);
+                    note_fade_seen(list.items[i + k], pass_index, far_chosen, refinable ? refine : 0xFFu, fade_unmade);
                 }
                 count_draw(item, mesh, pass, pipeline, instances, ring ? ring_index_count : 0u, refined);
                 draw_counts_.faded_draws += fade != kFadeSteps ? 1u : 0u;
@@ -2521,6 +2574,8 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         if (!walk_.between) {
             count_fade_pops();  // the walk before against the one before it
             fades_level_[1] = static_cast<int>(detail_eased_);
+            fades_epoch_[1] = list.camera_epoch;
+            fades_frame_[1] = list.game_frame;
         }
         ++draw_counts_.walks;
         draw_counts_.detail_sum += detail_eased_;
@@ -2674,7 +2729,8 @@ void RenderCore::report_draw_counts() {
                  "material-ring-blocks=%.1f material-instance-writes=%llu material-instances=%zu ring-vertex-bytes=%.0f "
                  "ring-index-bytes=%.0f light-sets=%.1f lights=%.1f world-lights=%.1f far=%.1f far-out=%.1f faded-draws=%.1f "
                  "fade-unmade=%.1f fade-patterns=%.1f cross-fades=%.1f detail=%.2f copies-unmade=%.2f copies-filled=%llu "
-                 "far-pops=%llu far-pops-level=%llu curve-pops=%llu curve-pops-level=%llu\n",
+                 "far-pops=%llu far-pops-level=%llu curve-pops=%llu curve-pops-level=%llu pops-cut=%llu "
+                 "pops-far-flag=%llu pops-unmade=%llu pops-in-fade=%llu pops-hitch=%llu\n",
                  static_cast<unsigned long long>(c.walks), c.draw_passes / w, c.recorded_passes / w, c.target_passes / w, c.items / w, c.culled / w,
                  c.draws / w, c.instances / w, c.tris_asked / w, c.tris_drawn / w, c.asked_scene / w, c.drawn_scene / w,
                  c.asked_target / w, c.drawn_target / w, c.refined_draws / w, c.refined_extra / w, c.pipeline_changes / w,
@@ -2688,7 +2744,9 @@ void RenderCore::report_draw_counts() {
                  c.fade_unmade / w, c.fade_patterns / w, c.cross_fades / w, c.detail_sum / w, c.copies_unmade / w,
                  static_cast<unsigned long long>(c.copies_filled), static_cast<unsigned long long>(c.far_pops),
                  static_cast<unsigned long long>(c.far_pops_level), static_cast<unsigned long long>(c.curve_pops),
-                 static_cast<unsigned long long>(c.curve_pops_level));
+                 static_cast<unsigned long long>(c.curve_pops_level), static_cast<unsigned long long>(c.pops_cut),
+                 static_cast<unsigned long long>(c.pops_far_flag), static_cast<unsigned long long>(c.pops_unmade),
+                 static_cast<unsigned long long>(c.pops_in_fade), static_cast<unsigned long long>(c.pops_hitch));
     report_uploads(renderer_, c.walks);  // Direct3D 11's uploads (R3.12)
     draw_counts_ = DrawCounts{};
     material_list_bytes_ = 0u;
@@ -2699,12 +2757,22 @@ void RenderCore::report_draw_counts() {
     reported_instance_writes_ = instance_blocks_.writes();
 }
 
-void RenderCore::note_fade_seen(const NebulaFrameItem& item, std::uint32_t pass_index, unsigned far_share, unsigned refine_share) {
+void RenderCore::note_fade_seen(const NebulaFrameItem& item, std::uint32_t pass_index, unsigned far_share,
+                                unsigned refine_share, bool unmade) {
     if (walk_.between) {
         return;
     }
-    const std::uint64_t key = (std::uint64_t{item.slot} << 32u) ^ (std::uint64_t{item.part} << 12u) ^ pass_index;
-    fades_seen_[1][key] = FadeSeen{item.generation, static_cast<std::uint8_t>(far_share), static_cast<std::uint8_t>(refine_share)};
+    // One model draws several meshes and a mesh more than once: the key takes the mesh, the material and the pass, and
+    // the n-th item of a key in this walk takes the n-th slot after it, in the game's order of drawing.
+    std::uint64_t key = (std::uint64_t{item.slot} << 32u) ^ (std::uint64_t{item.part} << 20u) ^ pass_index;
+    key = (key ^ item.mesh) * 0x9E3779B97F4A7C15ull;
+    key = (key ^ item.source_hash) * 0xC2B2AE3D27D4EB4Full;
+    FadeSeen seen{item.generation, static_cast<std::uint8_t>(far_share), static_cast<std::uint8_t>(refine_share),
+                  (item.flags & NEBULA_ITEM_FAR) != 0u, unmade, 0u, item.mesh, item.slot};
+    while (!fades_seen_[1].try_emplace(key, seen).second) {
+        ++key;
+        seen.probe = static_cast<std::uint8_t>(seen.probe < 255u ? seen.probe + 1u : 255u);
+    }
 }
 
 // A pop: whole in one real picture and none in the next, or back, with no step of the fade between (G10.15 proof 2).
@@ -2712,24 +2780,59 @@ void RenderCore::count_fade_pops() {
     const auto jump = [](std::uint8_t a, std::uint8_t b) {
         return a != 0xFFu && b != 0xFFu && ((a == 0u && b == kFadeSteps) || (a == kFadeSteps && b == 0u));
     };
+    const auto inside = [](std::uint8_t share) { return share != 0u && share < kFadeSteps; };
     const bool level_moved = fades_level_[0] != fades_level_[1];
+    const bool cut = fades_epoch_[0] != fades_epoch_[1];
+    const bool hitch = fades_frame_[1] - fades_frame_[0] >= NEBULA_ITEM_FAR_NEAR_STEPS;
     if (!fades_seen_[0].empty()) {
         for (const auto& [key, now] : fades_seen_[1]) {
             const auto at = fades_seen_[0].find(key);
             if (at == fades_seen_[0].end() || at->second.generation != now.generation) {
                 continue;
             }
-            if (jump(at->second.far_share, now.far_share)) {
-                ++(level_moved ? draw_counts_.far_pops_level : draw_counts_.far_pops);
+            const FadeSeen& was = at->second;
+            const bool far_jump = jump(was.far_share, now.far_share);
+            const bool curve_jump = jump(was.refine_share, now.refine_share);
+            if (!far_jump && !curve_jump) {
+                continue;
             }
-            if (jump(at->second.refine_share, now.refine_share)) {
-                ++(level_moved ? draw_counts_.curve_pops_level : draw_counts_.curve_pops);
+            if (cut) {
+                ++draw_counts_.pops_cut;
+            } else if (was.unmade || now.unmade) {
+                ++draw_counts_.pops_unmade;
+            } else if (far_jump && was.far_flag != now.far_flag && hitch) {
+                ++draw_counts_.pops_hitch;  // the fade's whole length of steps went by between the two pictures
+            } else if (far_jump && was.far_flag != now.far_flag) {
+                ++draw_counts_.pops_far_flag;
+            } else if (!far_jump && (inside(was.far_share) || inside(now.far_share))) {
+                ++draw_counts_.pops_in_fade;
+            } else if (level_moved) {
+                ++(far_jump ? draw_counts_.far_pops_level : draw_counts_.curve_pops_level);
+            } else {
+                ++(far_jump ? draw_counts_.far_pops : draw_counts_.curve_pops);
             }
+            const bool counted = !cut && !was.unmade && !now.unmade && !(far_jump && was.far_flag != now.far_flag && hitch) &&
+                                 !(!far_jump && (inside(was.far_share) || inside(now.far_share))) && !level_moved;
+            if (!counted || pops_named_ >= 24u) {
+                continue;
+            }
+            ++pops_named_;
+            std::fprintf(stderr,
+                         "[pop] %s mesh=%u slot=%u probe=%u/%u far=%u->%u refine=%u->%u far-flag=%d->%d unmade=%d->%d "
+                         "level=%d->%d detail=%.3f frames=%u->%u\n",
+                         far_jump ? "far" : "curve", now.mesh, now.slot, static_cast<unsigned>(was.probe),
+                         static_cast<unsigned>(now.probe), static_cast<unsigned>(was.far_share),
+                         static_cast<unsigned>(now.far_share), static_cast<unsigned>(was.refine_share),
+                         static_cast<unsigned>(now.refine_share), was.far_flag ? 1 : 0, now.far_flag ? 1 : 0,
+                         was.unmade ? 1 : 0, now.unmade ? 1 : 0, fades_level_[0], fades_level_[1],
+                         static_cast<double>(detail_eased_), fades_frame_[0], fades_frame_[1]);
         }
     }
     fades_seen_[0].swap(fades_seen_[1]);
     fades_seen_[1].clear();
     fades_level_[0] = fades_level_[1];
+    fades_epoch_[0] = fades_epoch_[1];
+    fades_frame_[0] = fades_frame_[1];
 }
 
 void RenderCore::walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame) {

@@ -109,7 +109,7 @@ void PartsModel::calcViewAndEntry() {
     LiveActor::calcViewAndEntry();
     // A part is far with its host (the console clipped them together).
     if (!MR::isDrawnFar(this) && MR::isDrawnFar(mHost)) {
-        setModelFar(true);
+        setModelFar(true, true);
     }
 }
 

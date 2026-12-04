@@ -199,7 +199,8 @@ enum {
     NEBULA_ITEM_SPREAD_POINTS = 1u << 11,
     NEBULA_ITEM_FAR = 1u << 15,        /* a model the console would not have drawn (its actor unseen by the clipping judge:
                                           past its far clip distance): the renderer leaves it out, faded, where the GPU's
-                                          time runs short (detail_governor.h) */
+                                          time runs short (detail_governor.h); also while it fades between the two after
+                                          its actor crossed that distance (NEBULA_ITEM_FAR_NEAR_SHIFT) */
     NEBULA_ITEM_BAND = 1u << 13,       /* a registered mesh of band records (FRAME-MODEL 2.12's band sites): each vertex a
                                           point's position, side (the normal) and front (the tangent) and its corner's two
                                           numbers (the binormal's x and y): the corner is position + side x + front y */
@@ -409,6 +410,13 @@ typedef enum NebulaPassKind {
    the target (render/core/frame_plan.h); where the next list reads it before its own copy, the renderer makes it there,
    from the frame as it stands (or the picture shown last before the list draws the frame). */
 #define NEBULA_COPY_LIST_ONLY 1u
+
+/* A NEBULA_ITEM_FAR item's flags, bits NEBULA_ITEM_FAR_NEAR_SHIFT and up (4 bits, above the category's): the share of
+   the drawn-whole it still keeps, in steps of 1 / NEBULA_ITEM_FAR_NEAR_STEPS, 0 none (its far share alone). A model
+   whose actor crosses its far clip distance moves one step a game step, out to far or back in, so the renderer's far
+   fade never switches it between two pictures (G10.15). */
+#define NEBULA_ITEM_FAR_NEAR_SHIFT 24u
+#define NEBULA_ITEM_FAR_NEAR_STEPS 12u
 
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */
 typedef LumaDrawNativeFrame NebulaFrame;
