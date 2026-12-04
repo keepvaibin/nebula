@@ -39,6 +39,7 @@
 #include <stdexcept>
 #include <mutex>
 #include <set>
+
 #include <string>
 
 #if !defined(_WIN32)
@@ -1155,7 +1156,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     // whatever the setting is now.
     VkPhysicalDeviceAccelerationStructureFeaturesKHR rt_structures{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR rt_queries{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    const char* rt_empty_extension = nullptr;
     rt_caps_ = RtCaps{};
+    rt_caps_.empty_slots = false;
     rt_caps_.shaders = rt_shaders_present();
     rt_caps_.bindless = bindless_;
     rt_caps_.unified_memory = properties_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
@@ -1182,11 +1185,25 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         }
         // A pass reads the texture a ray meets: an index that differs from pixel to pixel.
         rt_caps_.bindless = bindless_ && have12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+        // A slot a pass leaves empty holds a null descriptor (rt_vk_backend.cpp dispatch): a set from a reset pool keeps
+        // whatever an earlier set left there, a buffer freed since among it.
+        rt_empty_extension = has_device_extension(physical_, VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)   ? VK_KHR_ROBUSTNESS_2_EXTENSION_NAME
+                             : has_device_extension(physical_, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) ? VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
+                                                                                                    : nullptr;
+        if (rt_empty_extension != nullptr) {
+            VkPhysicalDeviceRobustness2FeaturesKHR have_empty{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
+            VkPhysicalDeviceFeatures2 empty_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            empty_features.pNext = &have_empty;
+            vkGetPhysicalDeviceFeatures2(physical_, &empty_features);
+            rt_caps_.empty_slots = have_empty.nullDescriptor == VK_TRUE;
+        } else {
+            rt_caps_.empty_slots = false;
+        }
     }
     // The prepass's pixel stage reads its triangle's number where Vulkan gives a fragment shader one: on a device with
     // geometry shaders. Without them the prepass names its item only and the surface pass finds the triangle by a ray.
     rt_caps_.triangle_ids = available.geometryShader == VK_TRUE;
-    const bool rt_enable = rt_caps_.ray_queries && rt_caps_.acceleration_structures && rt_caps_.bindless;
+    const bool rt_enable = rt_caps_.ray_queries && rt_caps_.acceleration_structures && rt_caps_.bindless && rt_caps_.empty_slots;
     if (rt_enable && rt_caps_.triangle_ids) {
         enabled.geometryShader = VK_TRUE;
     }
@@ -1197,7 +1214,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     rt_queries.rayQuery = VK_TRUE;
     VkPhysicalDeviceOpacityMicromapFeaturesEXT micromaps_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT};
     micromaps_on.micromap = VK_TRUE;
+    VkPhysicalDeviceRobustness2FeaturesKHR empty_on{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_KHR};
+    empty_on.nullDescriptor = VK_TRUE;
     if (rt_enable) {
+        device_extensions.push_back(rt_empty_extension);
         device_extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
         device_extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
         device_extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
@@ -1213,7 +1233,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         device_info.pNext = &depth_clip;
     }
     if (rt_enable) {
-        rt_queries.pNext = const_cast<void*>(device_info.pNext);
+        empty_on.pNext = const_cast<void*>(device_info.pNext);
+        rt_queries.pNext = &empty_on;
         rt_structures.pNext = &rt_queries;
         device_info.pNext = &rt_structures;
     }
@@ -1509,9 +1530,12 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
                  sync2_core ? "core" : sync2_extension ? "extension" : "off",
                  device_fault_binary_ ? "report+binary" : device_fault_ ? "report" : "off", host_image_copy_ ? 1 : 0,
                  present_wait_ ? 1 : 0, present_mode_switching_ ? 1 : 0, pipeline_libraries_ ? 1 : 0);
-    std::fprintf(stderr, "[vulkan] ray tracing: device %s (ray-queries=%d acceleration-structures=%d bindless=%d micromaps=%d triangle-ids=%d shaders=%d)\n",
+    std::fprintf(stderr,
+                 "[vulkan] ray tracing: device %s (ray-queries=%d acceleration-structures=%d bindless=%d null-descriptors=%d micromaps=%d "
+                 "triangle-ids=%d shaders=%d)\n",
                  rt_caps_.enabled ? "made with it" : "made without it", rt_caps_.ray_queries ? 1 : 0, rt_caps_.acceleration_structures ? 1 : 0,
-                 rt_caps_.bindless ? 1 : 0, rt_caps_.micromaps ? 1 : 0, rt_caps_.triangle_ids ? 1 : 0, rt_caps_.shaders ? 1 : 0);
+                 rt_caps_.bindless ? 1 : 0, rt_caps_.empty_slots ? 1 : 0, rt_caps_.micromaps ? 1 : 0, rt_caps_.triangle_ids ? 1 : 0,
+                 rt_caps_.shaders ? 1 : 0);
     // The memory BufferPlace chooses from: each heap's size (L: device-local), each type's heap and flags (L device
     // local, V host visible, C coherent, $ cached).
     {

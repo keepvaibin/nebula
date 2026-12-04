@@ -105,6 +105,7 @@ struct Backend::State {
     [[nodiscard]] VkDescriptorSet allocate_set();
     std::vector<std::shared_ptr<vk::Texture>> images;
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSetLayoutBinding> slots;  // the set's bindings a pass writes (every one but the fixed sampler)
     VkPipelineLayout layout = VK_NULL_HANDLE;  // over the passes' set and the renderer's image set (use_images_layout)
     VkSampler sampler = VK_NULL_HANDLE;        // s0
     VkDescriptorSet texture_set = VK_NULL_HANDLE;  // the renderer's textures, set 1
@@ -338,9 +339,10 @@ bool Backend::State::make_passes() {
     VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     set_info.bindingCount = count;
     set_info.pBindings = bindings;
-    // A pass binds only the images it has (an image not made yet: the second layer's body before glass is seen, a
-    // filter step's pictures it does not read): every binding partially bound, as Direct3D 12's null descriptors; the
-    // shaders read those only under the constants that bind them. The device has it with bindless (the tracer needs it).
+    // A pass binds only what it has (an image not made yet: the second layer's body before glass is seen, a filter
+    // step's pictures it does not read; the mesh arenas the frame does not use): dispatch writes a null descriptor in
+    // each slot it leaves empty, as Direct3D 12's null views. Every binding partially bound as well; the device has it
+    // with bindless (the tracer needs it).
     VkDescriptorBindingFlags flags[std::size(bindings)]{};
     VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
     if (vk::Context::get().bindless()) {
@@ -353,6 +355,12 @@ bool Backend::State::make_passes() {
     }
     if (vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout) != VK_SUCCESS) {
         return false;
+    }
+    slots.clear();
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (bindings[i].descriptorType != VK_DESCRIPTOR_TYPE_SAMPLER) {
+            slots.push_back(bindings[i]);
+        }
     }
     // The pipeline layout waits for the renderer's image set's layout (begin's `descriptors`): the passes' set is
     // set 0, the renderer's textures set 1.
@@ -1245,6 +1253,34 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             const State::OwnBuffer& own = s.buffers[sharc[i]];
             buffers[buffer_count] = {own.buffer, own.offset, own.bytes};
             next(kSharcBindings[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo = &buffers[buffer_count++];
+        }
+    }
+    // Every slot the pass leaves empty gets a null descriptor (the device has them: rt_caps.h empty_slots), as Direct3D
+    // 12's null views: it reads zero. Left alone it would hold what an earlier set in the reset pool left there, a buffer
+    // or image freed since among it.
+    static constexpr VkDescriptorBufferInfo kNoBuffer{VK_NULL_HANDLE, 0u, VK_WHOLE_SIZE};
+    static constexpr VkDescriptorImageInfo kNoImage{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+    const VkAccelerationStructureKHR no_scene = VK_NULL_HANDLE;
+    VkWriteDescriptorSetAccelerationStructureKHR empty_scene{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+    empty_scene.accelerationStructureCount = 1u;
+    empty_scene.pAccelerationStructures = &no_scene;
+    static_assert(kMost == 1u + kPassBuffers + kPassTextures + kPassReads + kPassWrites + 4u + kPassMeshBuffers + 4u,
+                  "a write for every binding of the layout but the fixed sampler");
+    const std::uint32_t given = write_count;
+    for (const VkDescriptorSetLayoutBinding& slot : s.slots) {
+        bool written = false;
+        for (std::uint32_t i = 0; i < given && !written; ++i) {
+            written = writes[i].dstBinding == slot.binding;
+        }
+        if (written) {
+            continue;
+        }
+        VkWriteDescriptorSet& empty = next(slot.binding, slot.descriptorType);
+        switch (slot.descriptorType) {
+            case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: empty.pNext = &empty_scene; break;
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: empty.pImageInfo = &kNoImage; break;
+            default: empty.pBufferInfo = &kNoBuffer; break;
         }
     }
     vkUpdateDescriptorSets(s.device, write_count, writes, 0u, nullptr);

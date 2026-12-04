@@ -784,8 +784,34 @@ const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const Neb
     for (unsigned col = 0; col < 4u; ++col) {
         rows.projection[2][col] *= kFarEps;
     }
-    const float width = std::fabs(view.viewport[2]) * map.sx;
-    const float height = std::fabs(view.viewport[3]) * map.sy;
+    float width = std::fabs(view.viewport[2]) * map.sx;
+    float height = std::fabs(view.viewport[3]) * map.sy;
+    if (rt_sky_face_ >= 0 && view.orthographic == 0u) {
+        // A face of the tracer's sky picture (rt_sky_capture): the view's own depth terms (z' = P22 z + P23 at w = -z, the
+        // distance along -z), a square 90-degree frustum turned to the face (clip = P R x, R's rows the face's right, up
+        // and forward), its square of the picture.
+        const auto face = static_cast<unsigned>(rt_sky_face_);
+        const float* forward = kRtSkyFaces[face][0];
+        const float* up = kRtSkyFaces[face][1];
+        const float right[3] = {forward[1] * up[2] - forward[2] * up[1], forward[2] * up[0] - forward[0] * up[2],
+                                forward[0] * up[1] - forward[1] * up[0]};
+        const float depth_scale = -rows.projection[2][2], depth_offset = rows.projection[2][3];
+        std::memset(rows.projection, 0, sizeof(rows.projection));
+        for (unsigned k = 0; k < 3u; ++k) {
+            rows.projection[0][k] = right[k];
+            rows.projection[1][k] = up[k];
+            rows.projection[2][k] = depth_scale * forward[k];
+            rows.projection[3][k] = forward[k];
+        }
+        rows.projection[2][3] = depth_offset;
+        const auto size = static_cast<float>(kRtSkyFace);
+        const float x = static_cast<float>(face % 3u) * size, y = static_cast<float>(face / 3u) * size;
+        entry.viewport = gpu::ViewportRect{x, y, size, size, scaled.min_depth, scaled.max_depth};
+        entry.scissor = gpu::rect(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), static_cast<std::int32_t>(x + size),
+                                  static_cast<std::int32_t>(y + size));
+        entry.empty = false;
+        width = height = size;
+    }
     float jitter_x = 0.0f, jitter_y = 0.0f;
     if (temporal_scene_ && pass.layer == NEBULA_LAYER_SCENE && view.orthographic == 0u && width > 0.0f && height > 0.0f) {
         jitter_x = 2.0f * scene_jitter_px_[0] / width;
@@ -1799,8 +1825,9 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     const bool layer_window = renderer_.layer_window();
     const bool one_pass = renderer_.motion_pass_only();
     const bool collect_ao = collect_ao_objects_ && scene_layer;
-    // The planner's order of the pass's items (frame_plan.h): the list's, or a sort run's at this picture's camera.
-    const auto pass_index = static_cast<std::uint32_t>(&pass - list.passes);
+    // The planner's order of the pass's items (frame_plan.h): the list's, or a sort run's at this picture's camera. The sky
+    // picture draws a copy of a scene pass in the target layer (rt_sky_capture): the list's pass is the one it names.
+    const auto pass_index = rt_sky_walk_ ? rt_sky_pass_ : static_cast<std::uint32_t>(&pass - list.passes);
     core::ordered_ranges(
         list, pass_index,
         [this](std::uint32_t camera) -> const float* {
@@ -1826,6 +1853,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out.
             if (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(item.slot)) {
+                ++i;
+                continue;
+            }
+            // The tracer's sky picture: the sky's items alone (rt_sky_capture).
+            if (rt_sky_walk_ && !core::item_draws_sky_picture(item)) {
                 ++i;
                 continue;
             }
@@ -2272,6 +2304,71 @@ void RenderCore::walk_target_begin(const NebulaFramePass& pass) {
     }
     renderer_.clear_scene(pass.clear_rgba, true, true);
 }
+
+#if defined(NEBULA_RT_HOST)
+// The tracer's sky picture (render_core.h kRtSkyPicture), at the scene's opaque end (rt_scene_end, before its passes):
+// the scene's sky draws since its begin, again, under each face's view into its square of one target (the target layer:
+// no jitter, no culling by the screen's frustum, no motion), behind them what the screen has there (the frame's last
+// clear before the scene). None where the scene draws no sky: a ray that leaves the scene then reads the dome's own
+// colour (rt_shade.hlsli rt_dome_light).
+void RenderCore::rt_sky_capture(const NebulaFramePass& end) {
+    rt_sky_drawn_ = false;
+    const NebulaFrameList& list = *walk_.now->list;
+    const auto at = static_cast<std::uint32_t>(&end - list.passes);
+    std::uint32_t begin = at;
+    while (begin > 0u && list.passes[begin].kind != NEBULA_PASS_SCENE_BEGIN) {
+        --begin;
+    }
+    if (list.passes[begin].kind != NEBULA_PASS_SCENE_BEGIN) {
+        return;
+    }
+    const auto scene_draw = [&](const NebulaFramePass& pass) {
+        return pass.kind == NEBULA_PASS_DRAW && pass.layer == NEBULA_LAYER_SCENE;
+    };
+    bool any = false;
+    for (std::uint32_t p = begin + 1u; p < at && !any; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        for (std::uint32_t i = pass.first_item; scene_draw(pass) && !any && i < pass.first_item + pass.item_count; ++i) {
+            any = core::item_draws_sky_picture(list.items[i]);
+        }
+    }
+    if (!any) {
+        return;
+    }
+    std::uint32_t clear = 0u;
+    for (std::uint32_t q = begin; q-- > 0u;) {
+        const NebulaFramePass& pass = list.passes[q];
+        if (pass.kind == NEBULA_PASS_CLEAR && pass.layer != NEBULA_LAYER_TARGET && (pass.clear_channels & 1u) != 0u) {
+            clear = pass.clear_rgba;
+            break;
+        }
+    }
+    if (!renderer_.begin_target_pass(kRtSkyPicture, 3u * kRtSkyFace, 2u * kRtSkyFace)) {
+        return;
+    }
+    ++walk_view_stamp_;
+    renderer_.clear_scene(clear, true, true);
+    rt_sky_walk_ = true;
+    for (int face = 0; face < 6; ++face) {
+        rt_sky_face_ = face;
+        ++walk_view_stamp_;  // each view's rows again, for this face
+        for (std::uint32_t p = begin + 1u; p < at; ++p) {
+            if (scene_draw(list.passes[p])) {
+                NebulaFramePass pass = list.passes[p];
+                pass.layer = NEBULA_LAYER_TARGET;
+                rt_sky_pass_ = p;
+                DirectDraws draws(renderer_.encoder(), renderer_);
+                walk_draw_items(pass, draws);
+            }
+        }
+    }
+    rt_sky_walk_ = false;
+    rt_sky_face_ = -1;
+    renderer_.end_target_pass(0u, texture_store_);
+    ++walk_view_stamp_;
+    rt_sky_drawn_ = true;
+}
+#endif
 
 void RenderCore::walk_target_end(std::uint32_t channels) {
     renderer_.end_target_pass(static_cast<std::uint8_t>(channels), texture_store_);

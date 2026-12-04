@@ -109,6 +109,14 @@ constexpr std::uint32_t kRtItemNotPlaced = NEBULA_ITEM_RING | NEBULA_ITEM_INSTAN
                                            NEBULA_ITEM_SPREAD_POINTS | NEBULA_ITEM_BAND | NEBULA_ITEM_PATTERN;
 // A pipeline state's blend (NEBULA_STATE_BLEND: op, source, destination) and depth write (NEBULA_STATE_DEPTH) bits.
 constexpr std::uint32_t kRtBlendBits = 0x3FFu, kRtDepthWrite = 1u << 14u;
+// Its depth test (NEBULA_STATE_DEPTH) and colour write (NEBULA_STATE_COLOR_WRITE).
+constexpr std::uint32_t kRtDepthTest = 1u << 10u, kRtColourWrite = 1u << 17u;
+// rt_common.hlsli kItemAdds: a draw that only adds light to the frame (blend add, destination factor one: a drawn light
+// cone, a beam) takes nothing from a ray that passes it. Never a clear class (glass, water): what those let through is
+// their class's.
+constexpr std::uint32_t kRtItemAdds = 1u << 27u;
+// Clear classes (nebula_model.h NEBULA_HIT_GLASS, NEBULA_HIT_WATER; rt_frame.hlsli kClassGlass, kClassWater).
+constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u;
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 // A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
@@ -326,6 +334,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_curved_ = curved_refine_;
         registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     }
+    rt_sky_capture(pass);
     const Renderer::RtCommands commands = renderer_.rt_commands_begin();
     rt::TextureView depth{};
     unsigned width = 0u, height = 0u;
@@ -333,6 +342,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         renderer_.rt_commands_end();
         return;
     }
+    rt::TextureView sky{};
+    const bool sky_read = rt_sky_drawn_ && renderer_.rt_target_read_begin(kRtSkyPicture, sky);
     core::RtFrameInput in;
     core::RtFrameReport report;
     ao::Constants eye{};
@@ -344,6 +355,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.width = width;
         in.height = height;
         in.depth = depth;
+        in.sky = sky_read ? sky : rt::TextureView{};
         in.allocate = [this](std::size_t bytes, std::size_t alignment) {
             const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
             return core::RtUpload{at.cpu, at.gpu};
@@ -460,28 +472,28 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.dome_mean = rt_->dome_mean;
         std::copy_n(rt_->dome_colour, 3u, in.dome_colour);
-        // The lighting sky is the dome itself: its measured mean in linear light (a night sky's dark blue, a day's
-        // bright one), by the stage's sky gain, at least the starlight. Until it is measured (and where the sky and
-        // bounce light does not run), half the console's ambient, which stands for the sky and the bounce together.
-        // A measured dome is never dimmer than that half of the ambient in linear light (rt_sun: the ambient the
-        // scene's draws read, by the stage's gain; the traced bounce gives the other half): the art's fill, the light
-        // the game gives a face its key does not reach. A dimmer dome keeps its hue and is lifted to it: the dark
-        // blue about a space stage (Good Egg's mean 0.009, Ghostly's 0.03, under an ambient of 0.42) leaves every
-        // face turned from the sun black otherwise.
+        // The lighting sky: the sky's hue as the dome shows it (its measured mean in linear light, read from the sky
+        // picture: a night sky's dark blue, a day's bright one, a nebula's gold), at the strength of the art's fill: half
+        // the console's ambient in linear light (rt_sun: the ambient the scene's draws read, by the stage's gain), the
+        // light the game gives a face its key does not reach; the console's ambient stands for the sky and the bounce
+        // together, and the bounce is traced. By the stage's sky gain, at least the starlight. The screen's sky is the
+        // art's, not a radiance: a space stage's dome is near black (Good Egg's 0.009, Ghostly's 0.03, under an ambient
+        // of 0.42: every face turned from the sun black at its own strength) and a day's is painted brighter than day
+        // light (Dusty Dune's 0.53 against a sun of 1: its saturated blue over the sand turned the gold to mint). Until
+        // the dome is measured (and where the sky and bounce light does not run), the fill in its own hue.
         {
             const core::RtStage& stage_row = core::rt_stage_row(stage_now);
             constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
-            float dome[3]{}, art[3]{}, dome_luma = 0.0f, art_luma = 0.0f;
+            float art[3]{}, dome_luma = 0.0f, art_luma = 0.0f;
             for (unsigned c = 0; c < 3u; ++c) {
-                dome[c] = std::max(rt_->dome_colour[c] * stage_row.sky_gain, 0.0f);
                 art[c] = kRtAmbientShare * std::pow(std::clamp(in.sky_light[c], 0.0f, 4.0f), kRtAmbientGamma);
-                dome_luma += kLuma[c] * dome[c];
+                dome_luma += kLuma[c] * std::max(rt_->dome_colour[c], 0.0f);
                 art_luma += kLuma[c] * art[c];
             }
-            const float lift = dome_luma < art_luma && dome_luma > 1e-5f ? art_luma / dome_luma : 1.0f;
+            const bool hued = rt_->dome_mean > 0.0f && dome_luma > 1e-5f;
             for (unsigned c = 0; c < 3u; ++c) {
-                const float lifted = dome_luma > 1e-5f ? dome[c] * lift : art[c];
-                in.sky_light[c] = rt_->dome_mean > 0.0f ? std::max(lifted, kRtStarlight) : std::max(in.sky_light[c] * 0.5f, kRtStarlight);
+                const float fill = hued ? std::max(rt_->dome_colour[c], 0.0f) * (art_luma / dome_luma) : art[c];
+                in.sky_light[c] = std::max(fill * stage_row.sky_gain, kRtStarlight);
             }
         }
         // The radiance cache's world: from an anchor near the camera, so its floats stay small; the cache is keyed by
@@ -551,13 +563,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4]);
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u items with material records; %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer, %u items with material records; %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
-                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_looks,
+                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_looks,
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u);
         }
@@ -566,6 +578,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (rt::Denoiser* denoiser = renderer_.rt_denoiser(); denoiser != nullptr) {
             denoiser->guides(rt::DenoiseGuides{});
         }
+    }
+    if (sky_read) {
+        renderer_.rt_target_read_end(kRtSkyPicture);
     }
     renderer_.rt_depth_end();
     if (report.factor) {
@@ -888,6 +903,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_player_draws = 0u;
     rt_->frame_player_placed = 0u;
     rt_->frame_cutouts = 0u;
+    rt_->frame_blended = 0u;
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
@@ -968,8 +984,17 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     }
     rt_effect_lamps(list, pass, begin);
     const std::uint32_t base = walk_.rows_base;
-    for (std::uint32_t p = begin; list.passes + p != &pass; ++p) {
+    // The scene's draws to its end: the opaque ones up to the tracer's point (what the depth holds), and the blended ones
+    // (glass, water, a translucent sheet) wherever they are drawn, the second layer a ray passes through (kMaskBlended:
+    // rt_common.hlsli let_through_from, rt_shade.hlsli, rt_transmit.hlsl). The opaque draws after the point are counted
+    // above.
+    const auto tracer_at = static_cast<std::uint32_t>(&pass - list.passes);
+    for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
+        const bool later = p > tracer_at;
+        if (later && draws.kind == NEBULA_PASS_SCENE_BEGIN) {
+            break;
+        }
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
             continue;
         }
@@ -977,6 +1002,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const NebulaFrameItem& item = list.items[i];
             if ((item.flags & kRtItemNotPlaced) != 0u || item.block >= list.block_count) {
                 continue;
+            }
+            const std::uint32_t drawn_state = registries_.pipeline(item.pipeline).desc.state;
+            const bool blended = (drawn_state & kRtBlendBits) != 0u || (drawn_state & kRtDepthWrite) == 0u;
+            if (later && !blended) {
+                continue;  // an opaque draw after the tracer's point: in the picture, never in its scene
             }
             const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
             // The sky's dome is the lighting sky and what a mirror shows where nothing stands: placed for the rays
@@ -994,12 +1024,20 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 ++rt_->frame_left[1];
                 continue;  // rows not in the scene camera's eye, or none made
             }
-            const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
-            if (!dome && ((state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u)) {
+            const std::uint32_t state = drawn_state;
+            const bool second = blended && !dome;  // the second layer's
+            if (later && !second) {
+                continue;  // the sky's dome drawn again after the point: it stands once, from before it
+            }
+            if (second && ((state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u || (state >> 15u & 3u) == NEBULA_CULL_ALL)) {
                 ++rt_->frame_left[2];
-                continue;  // blended or not in the depth: not what the depth shows
+                continue;  // drawn flat over the frame (no depth test) or without colour: nothing a ray meets
             }
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+            if (second && mesh.matrices != 0u) {
+                ++rt_->frame_left[2];
+                continue;  // a blended skinned body (a ghost's veil): its pose is the skin pass's, for opaque bodies alone
+            }
             if (mesh.site_stride != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
                 ++rt_->frame_left[3];
                 continue;  // a mesh rt_want builds no structure for
@@ -1075,6 +1113,11 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[15] = mesh.look.index;
             std::memcpy(&words[17], &mesh.look.thickness, sizeof(float));
             words[20] = words[8];
+            if (second) {
+                const std::uint32_t look_class = mesh.look.look & 255u;
+                const bool clear = look_class == kRtClassGlass || look_class == kRtClassWater;
+                words[1] |= (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE && !clear ? kRtItemAdds : 0u;
+            }
             // Its vertices' de-baking gains (RTGN; rt_shade.hlsli rt_hit_read, rt_surface.hlsl): the first gain's word
             // in the arena, a word a vertex (bits 28-31); 0 where it has none, or fewer than the form it draws.
             if (slot != kRtMeshNone && mesh.gains >= arena && mesh.gain_count >= form.vertex_count && (mesh.gains - arena) % 4u == 0u &&
@@ -1102,7 +1145,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             // quarter of its bound's disc (kRtGlowShare). Listed and a glowing body (word 14 bits 24, 25): a ray that
             // lights something takes its light through the list alone, and it never lights its own object. A part
             // with no bound (skinned) or wider than an emitter may be (a lava sea) lights by the rays that meet it.
-            if ((mesh.look.look & 255u) == kRtClassEmissive && !dome) {
+            if ((mesh.look.look & 255u) == kRtClassEmissive && !dome && !second) {
                 ++rt_->frame_glow_draws;
                 const std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
@@ -1162,9 +1205,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
             instance.key = mesh_key;
             instance.id = id;
-            instance.mask = dome ? rt::kMaskSky : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout ? rt::kMaskCutout : rt::kMaskSolid);
-            instance.kind = cut.cutout && !dome ? rt::kKindCutout : 0u;
-            rt_->frame_cutouts += cut.cutout && !dome ? 1u : 0u;
+            instance.mask = dome     ? rt::kMaskSky
+                            : second ? rt::kMaskBlended
+                                     : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout ? rt::kMaskCutout : rt::kMaskSolid);
+            instance.kind = cut.cutout && !dome && !second ? rt::kKindCutout : 0u;
+            rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
+            rt_->frame_blended += second ? 1u : 0u;
             rt_->frame_domes += dome ? 1u : 0u;
             instances.push_back(instance);
             count_set(item);

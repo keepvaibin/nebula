@@ -2030,6 +2030,33 @@ void RendererVk::rt_depth_end() {
                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 }
 
+bool RendererVk::rt_target_read_begin(std::uint64_t key, rt::TextureView& view) {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color || (target_pass_active_ && target_key_ == key)) {
+        return false;
+    }
+    end_scene_pass();
+    // end_target_pass left it read-only for the fragment stage: the compute stage reads it after its writes as well.
+    const vk::Texture& color = *found->second.set.color;
+    image_barrier(commands_, color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    view = {color.view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)};
+    return true;
+}
+
+void RendererVk::rt_target_read_end(std::uint64_t key) noexcept {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color) {
+        return;
+    }
+    // Its next pass waits for the fragment stage's reads alone (begin_target_pass): the compute reads go first.
+    end_scene_pass();
+    image_barrier(commands_, found->second.set.color->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE);
+}
+
 void RendererVk::record_scene_ao() {
     if (!ao_.ready() || !live_->color || !live_->depth) {
         return;

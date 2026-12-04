@@ -721,6 +721,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool lit_by_lamps = lamps != nullptr && common.buffers[2].bytes != 0u;
     const bool shading_frame = shades && common.buffers[3].bytes != 0u;
     common.textures[0] = in.depth;
+    common.textures[2] = in.sky;  // t7 g_sky_picture (rt_sky.hlsli); none: a null view, never read (g_sky_faces.x 0)
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
         common.mesh[i] = in.mesh[i];
     }
@@ -763,6 +764,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(&fc.kept[3], &history_scale, sizeof(float));
     std::memcpy(fc.sun_light, in.sun_light, sizeof(fc.sun_light));
     std::memcpy(fc.sky_light, in.sky_light, sizeof(fc.sky_light));
+    fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = 1.0f;
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a

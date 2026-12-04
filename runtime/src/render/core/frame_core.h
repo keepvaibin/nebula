@@ -42,6 +42,13 @@ struct TextureHandle;
 
 namespace galaxy::render::core {
 
+// What the tracer's sky picture draws (RenderCore::rt_sky_capture): the sky and the air the game draws around the scene,
+// as the screen shows them; not the sun's sprite (the tracer adds the sun's own glint).
+constexpr bool item_draws_sky_picture(const NebulaFrameItem& item) noexcept {
+    const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+    return category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR || category == NEBULA_CATEGORY_ASTRO_DOME_SKY;
+}
+
 // A light set in the rows: one header row (x the light count, as a float; program.hlsli light_count), then four rows a light.
 // The rows before the sets hold an empty set, the one a draw without lights reads.
 inline constexpr std::uint32_t kLightSetHeaderRows = 1u;

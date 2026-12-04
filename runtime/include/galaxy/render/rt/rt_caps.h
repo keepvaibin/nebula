@@ -16,6 +16,8 @@ struct RtCaps {
     bool enabled = false;                  // the device was made with what the above needs
     bool triangle_ids = true;              // the prepass's pixel stage reads its triangle's number (Vulkan: geometry
                                            // shaders); else the surface pass finds it by a ray (D11)
+    bool empty_slots = true;               // a pass's slot it leaves empty reads zero, never another pass's memory
+                                           // (Direct3D 12's null views; Vulkan: robustness2's null descriptors)
 };
 
 // Why a device cannot trace; null when it can.
@@ -23,6 +25,7 @@ struct RtCaps {
     return !caps.ray_queries               ? "the GPU has no inline ray queries"
            : !caps.acceleration_structures ? "the GPU builds no acceleration structures"
            : !caps.bindless                ? "the GPU cannot index every texture from one shader"
+           : !caps.empty_slots             ? "the GPU cannot leave a pass's slot empty (null descriptors)"
            : !caps.shaders                 ? "this build has no ray tracing shaders for this graphics API"
            : !caps.enabled                 ? "the device was made without ray tracing"
                                            : nullptr;

@@ -455,6 +455,10 @@ public:
     void rt_commands_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
+    // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
+    // without that target.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
+    void rt_target_read_end(std::uint64_t key) noexcept;
     // The tracer's factor (core/rt_walk.h RtRes::Factor, `factor` its ID3D12Resource in shader-read use, `width` by
     // `height` from the scene's corner) multiplied into the scene's colour: a draw over the scene target that blends the
     // colour by it. After rt_depth_end, before rt_commands_end; the scene's targets are bound again after it.

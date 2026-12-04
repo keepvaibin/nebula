@@ -6176,6 +6176,29 @@ void RendererD3D12::rt_depth_end() {
     uses.issue();
 }
 
+bool RendererD3D12::rt_target_read_begin(std::uint64_t key, rt::TextureView& view) {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color || (target_pass_active_ && target_key_ == key)) {
+        return false;
+    }
+    ID3D12Resource* const color = found->second.set.color.Get();
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(color, gpu::Use::PixelRead, gpu::Use::ShaderRead);  // as end_target_pass left it
+    uses.issue();
+    view = {color, static_cast<std::uint32_t>(color->GetDesc().Format)};
+    return true;
+}
+
+void RendererD3D12::rt_target_read_end(std::uint64_t key) noexcept {
+    const auto found = target_slots_.find(key);
+    if (found == target_slots_.end() || !found->second.set.color) {
+        return;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(found->second.set.color.Get(), gpu::Use::ShaderRead, gpu::Use::PixelRead);  // as its next pass takes it
+    uses.issue();
+}
+
 void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, bool add) {
     if (image == nullptr || !live_->color || live_->msaa.samples > 1u || !s_blit_root_sig || width == 0u || height == 0u) {
         return;

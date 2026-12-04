@@ -6,6 +6,7 @@
 #include "galaxy/render/rt/rt_caps.h"
 
 #include <cstring>
+#include <iterator>
 #include <iostream>
 
 namespace {
@@ -28,17 +29,20 @@ RtCaps full() {
 bool each_missing_piece_refuses() {
     bool ok = expect(galaxy::render::rt_capable(full()), "a device with everything traces");
     ok &= expect(!galaxy::render::rt_capable(RtCaps{}), "a device with nothing does not");
+    // empty_slots: a device that cannot leave a pass's slot empty (Vulkan without null descriptors) would read through
+    // whatever an earlier pass left in a reused descriptor set.
     bool RtCaps::* const pieces[] = {&RtCaps::ray_queries, &RtCaps::acceleration_structures, &RtCaps::bindless, &RtCaps::shaders,
-                                     &RtCaps::enabled};
-    const char* reasons[5]{};
-    for (unsigned i = 0; i < 5u; ++i) {
+                                     &RtCaps::enabled, &RtCaps::empty_slots};
+    constexpr unsigned kPieces = static_cast<unsigned>(std::size(pieces));
+    const char* reasons[kPieces]{};
+    for (unsigned i = 0; i < kPieces; ++i) {
         RtCaps caps = full();
         caps.*pieces[i] = false;
         reasons[i] = galaxy::render::rt_refusal(caps);
         ok &= expect(reasons[i] != nullptr && !galaxy::render::rt_capable(caps), "a missing piece refuses");
     }
-    for (unsigned i = 0; ok && i < 5u; ++i) {
-        for (unsigned j = i + 1u; j < 5u; ++j) {
+    for (unsigned i = 0; ok && i < kPieces; ++i) {
+        for (unsigned j = i + 1u; j < kPieces; ++j) {
             ok &= expect(std::strcmp(reasons[i], reasons[j]) != 0, "each missing piece has its own reason");
         }
     }
@@ -56,7 +60,7 @@ bool unified_memory_and_micromaps_refuse_nothing() {
 
 bool the_record_reads_back() {
     bool ok = true;
-    for (unsigned bits = 0; bits < 256u; ++bits) {
+    for (unsigned bits = 0; bits < 512u; ++bits) {
         RtCaps caps;
         caps.ray_queries = (bits & 1u) != 0u;
         caps.acceleration_structures = (bits & 2u) != 0u;
@@ -66,15 +70,17 @@ bool the_record_reads_back() {
         caps.unified_memory = (bits & 32u) != 0u;
         caps.enabled = (bits & 64u) != 0u;
         caps.triangle_ids = (bits & 128u) != 0u;
+        caps.empty_slots = (bits & 256u) != 0u;
         galaxy::render::set_rt_caps(caps);
         const RtCaps back = galaxy::render::rt_caps();
         ok &= back.ray_queries == caps.ray_queries && back.acceleration_structures == caps.acceleration_structures &&
               back.bindless == caps.bindless && back.shaders == caps.shaders && back.micromaps == caps.micromaps &&
               back.unified_memory == caps.unified_memory && back.enabled == caps.enabled &&
-              back.triangle_ids == caps.triangle_ids;
+              back.triangle_ids == caps.triangle_ids && back.empty_slots == caps.empty_slots;
     }
     galaxy::render::set_rt_caps(RtCaps{});
-    return expect(ok, "every record reads back as it was set, the prepass's triangle numbers too");
+    ok &= expect(galaxy::render::rt_caps().empty_slots, "a record never set leaves slots empty as Direct3D 12 does");
+    return expect(ok, "every record reads back as it was set, the prepass's triangle numbers and empty slots too");
 }
 
 // A build with ray tracing (NEBULA_RAY_TRACING) holds every tracer shader; one without holds none.

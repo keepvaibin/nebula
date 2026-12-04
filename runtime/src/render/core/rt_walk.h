@@ -348,6 +348,7 @@ struct RtFrameInput {
     std::uint64_t frame_index = 0u;
     unsigned width = 0u, height = 0u;  // the scene's picture in pixels
     rt::TextureView depth{};           // the renderer's scene depth (t5)
+    rt::TextureView sky{};             // the sky picture (t7, RenderCore::rt_sky_capture); texture null: none this frame
     // t21 up: the mesh arenas the items name (item word 2), then the frame's rows (the matrix ring from its base), each
     // with where its first byte is in its view (mesh_at, Backend::view_of's offset).
     rt::BufferView mesh[rt::kPassMeshBuffers]{};
@@ -478,6 +479,7 @@ public:
     // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
     std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)
+    std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
     // The scene's draws the tracer leaves out this frame, by why (the audit's coverage, G1): not a surface of the world
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
     // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).

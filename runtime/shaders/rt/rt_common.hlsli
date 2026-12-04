@@ -704,7 +704,7 @@ static const uint kClassWaterFoam = 10u;
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;
 
-static const uint kItemAdds = 1u << 27u;  // rt_walk.cpp rt_tables: blend add, destination factor one, not a clear class
+static const uint kItemAdds = 1u << 27u;  // rt_glue.cpp kRtItemAdds: blend add, destination factor one, not a clear class
 // `on_water`: the ray leaves from a water surface (the second layer's water): the point is on the water, never under
 // it, so a layer the ray meets (the next crest of its own waves, the sheet it is drawn twice as) is a face crossed
 // and no way under water.

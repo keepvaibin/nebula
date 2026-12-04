@@ -175,6 +175,10 @@ public:
     void rt_commands_end();
     [[nodiscard]] bool rt_depth_begin(rt::TextureView& depth, unsigned& width, unsigned& height);
     void rt_depth_end();
+    // The colour of the target `key` drew (the tracer's sky picture) as a pass reads it, until rt_target_read_end. False
+    // without that target.
+    [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
+    void rt_target_read_end(std::uint64_t key) noexcept;
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its vk::Texture in shader-read
     // layout, drawn by rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;

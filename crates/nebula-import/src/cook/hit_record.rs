@@ -1173,10 +1173,12 @@ pub fn read(m: &MaterialIr) -> Reading {
         r.roughness = 0.9;
         r.rule = "not lit, opaque";
     } else {
-        // No highlight and no painted reflection: the game shows it matte (grass, earth, wood, stone). A rough
-        // dielectric's lobe, so the traced sun leaves a faint sheen at grazing angles and no glare (at 0.45 the sun's
-        // highlight burned white on a backlit field).
-        r.roughness = 0.8;
+        // No highlight and no painted reflection: the game shows it matte (grass, earth, sand, wood, stone): a fully
+        // rough dielectric. The traced sun leaves a faint sheen at grazing angles and no glare: at 0.45 its highlight
+        // burned white on a backlit field; at 0.8 a backlit dune seen low took 0.15 to 0.43 of the sun's light as a
+        // grey sheen (GGX's forward lobe by Fresnel), as bright as the sand's own gold, and Dusty Dune's sands showed
+        // pale; at 1 a third of that.
+        r.roughness = 1.0;
         r.rule = "lit, opaque, no painted reflection";
     }
     // A lit opaque material whose shine is a painted highlight sprite (no painted reflection of its own): a gloss

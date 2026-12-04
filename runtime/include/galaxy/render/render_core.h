@@ -237,7 +237,23 @@ private:
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
+    // The tracer's sky picture (rt_sky_capture): the sky as the screen draws it, into six faces about the eye (a cube's,
+    // side by side in one picture: three across, two down), every program and map of the sky's as drawn. What a ray that
+    // leaves the scene shows and the lighting sky's colour are read from it along the ray (rt_shade.hlsli rt_sky_picture).
+    static constexpr std::uint64_t kRtSkyPicture = 1ull << 62u | 1ull << 32u;  // its target's key (no game target's)
+    static constexpr std::uint32_t kRtSkyFace = 512u;                         // a face's size in pixels
+    // Each face's forward and up in the eye's space (its right is forward x up), in the picture's order: +x, -x, +y, -y,
+    // +z, -z; face n at column n % 3, row n / 3. rt_sky.hlsli rt_sky_picture_by reads them the same way.
+    static constexpr float kRtSkyFaces[6][2][3] = {
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},  {{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},  {{0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
+        {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},  {{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}}};
+    bool rt_sky_drawn_ = false;  // the picture was drawn at this walk's scene begin
+    int rt_sky_face_ = -1;       // walk_view: the face being drawn, -1 none
+    bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
+    std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
 #if defined(NEBULA_RT_HOST)
+    void rt_sky_capture(const NebulaFramePass& begin);  // the scene's begin, before its first draw
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
     void rt_start();
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
@@ -263,6 +279,7 @@ private:
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}
+    void rt_sky_capture(const NebulaFramePass&) noexcept {}
     void rt_scene_end(const NebulaFramePass&) noexcept {}
 #endif
     // A list and what came with it, from its arrival until nothing can read it.
