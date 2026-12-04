@@ -91,10 +91,10 @@ cbuffer PassConstants : register(b1) {
     float4 g_pass_value[3];  // free for the pass
 };
 
-// The item table (rt_walk.cpp rt_tables: twenty uints an item, kItemBytes). Flags (word 1): bit 0 lit (its program sums the key
+// The item table (rt_walk.cpp rt_tables: twenty-two uints an item, kItemBytes; word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
-static const uint kItemBytes = 84u;  // rt_walk.cpp kRtItemWords
+static const uint kItemBytes = 88u;  // rt_walk.h kRtItemWords
 static const uint kItemLit = 1u, kItemGround = 2u, kItemSurface = 4u, kItemThin = 8u, kItemSky = 16u;
 // Bit 6: a map part its clip areas show (g_clip): a ray meets it where it shows alone. Bit 7: its program alpha-tests
 // (can discard): a clipped part without it is whole where it shows.

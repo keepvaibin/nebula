@@ -391,12 +391,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                         .SampleLevel(g_wrap, coordinate, 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f)))
                         .rgb;
         }
-        base *= m;
+        base *= (hit_flags & kHitBaseAlone) != 0u ? float4(1.0f, 1.0f, 1.0f, m.a) : m;
         sample_ = m;
     }
     // The vertex colour as the hit record reads it (kVertexGrey: the cooker read it mid grey; rt_hit_read the same); its
-    // alpha as it is.
-    if ((hit_flags & 8u) != 0u) {
+    // alpha as it is. A colour that is the record's alone takes neither colour.
+    if ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u) {
         base *= float4(vertex_colour.rgb * kVertexGrey, vertex_colour.a);
     }
     // The light painted into its vertex colour or its map taken out (RTGN, debake.rs; rt_materials.tsv's debake per

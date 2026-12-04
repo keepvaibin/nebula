@@ -367,11 +367,12 @@ void entries(const void* file, std::uint32_t offset, std::uint32_t stride, std::
 }
 
 // The forms of material `material` (FORM, nebula_model.h NebulaModelFormEntry) whose first stage reads a map as its
-// colour: that map's place in the draw's texture table (the form's map numbers, FTEX, in order: Material.cpp builds
-// the table so) and, for an alpha-tested form, its one compare. A test the program makes by itself
-// (NEBULA_FORM_ALPHA_PROGRAM) is none here: a ray meets that draw whole.
-void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t material, std::vector<FormMap>& out,
-                  std::uint32_t& first, std::uint32_t& count) {
+// colour, or that read its painted reflection's map (`environment`, the material's slot: RtLook::environment): each
+// map's place in the draw's texture table (the form's map numbers, FTEX, in order: Material.cpp builds the table so)
+// and, for an alpha-tested form, its one compare. A test the program makes by itself (NEBULA_FORM_ALPHA_PROGRAM) is
+// none here: a ray meets that draw whole.
+void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t material, std::uint8_t environment,
+                  std::vector<FormMap>& out, std::uint32_t& first, std::uint32_t& count) {
     first = static_cast<std::uint32_t>(out.size());
     count = 0u;
     if (material >= view.material_count) {
@@ -381,20 +382,25 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
     const auto* maps = at<std::uint8_t>(file, view.maps_at);
     for (std::uint32_t f = matl.first_form; f < matl.first_form + matl.form_count && f < view.form_count; ++f) {
         const auto& form = entry<NebulaModelFormEntry>(file, view.forms_at, view.form_stride, f);
-        if (form.base_slot == 0xFFu) {  // NEBULA_NONE8: no map is its colour
-            continue;
-        }
-        const bool tested = form.kind == NEBULA_FORM_KIND_ALPHA_TESTED && form.alpha_mode >= NEBULA_FORM_ALPHA_GREATER &&
-                            form.alpha_mode <= NEBULA_FORM_ALPHA_LEQUAL;
-        for (std::uint32_t k = 0; k < form.texture_count && form.first_texture + k < view.maps_size; ++k) {
-            if (maps[form.first_texture + k] == form.base_slot) {
-                out.push_back(FormMap{form.vertex, form.pixel, tested ? form.alpha_cutoff : 0.0f,
-                                      static_cast<std::uint8_t>(tested ? form.alpha_mode : NEBULA_FORM_ALPHA_NONE),
-                                      static_cast<std::uint8_t>(k)});
-                ++count;
-                break;
+        FormMap found{form.vertex, form.pixel};
+        for (std::uint32_t k = 0; k < form.texture_count && k < 0xFFu && form.first_texture + k < view.maps_size; ++k) {
+            const std::uint8_t slot = maps[form.first_texture + k];
+            if (slot == form.base_slot && form.base_slot != 0xFFu && found.map == 0xFFu) {  // NEBULA_NONE8: no map is its colour
+                found.map = static_cast<std::uint8_t>(k);
+            }
+            if (slot == environment && environment != 0xFFu && found.environment == 0xFFu) {
+                found.environment = static_cast<std::uint8_t>(k);
             }
         }
+        if (found.map == 0xFFu && found.environment == 0xFFu) {
+            continue;
+        }
+        const bool tested = found.map != 0xFFu && form.kind == NEBULA_FORM_KIND_ALPHA_TESTED &&
+                            form.alpha_mode >= NEBULA_FORM_ALPHA_GREATER && form.alpha_mode <= NEBULA_FORM_ALPHA_LEQUAL;
+        found.cutoff = tested ? form.alpha_cutoff : 0.0f;
+        found.alpha = static_cast<std::uint8_t>(tested ? form.alpha_mode : NEBULA_FORM_ALPHA_NONE);
+        out.push_back(found);
+        ++count;
     }
 }
 
@@ -404,6 +410,9 @@ constexpr std::uint32_t kRtmtBytes = 120u;
 constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_SHADOW
+constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // rt_measure.rs HIT_ENVIRONMENT
+constexpr std::uint32_t kRtmtEnvMapAt = 100u;        // rt_measure.rs record: env_map (255 none)
+constexpr std::uint32_t kRtmtEnvCoordAt = 116u;      // rt_measure.rs record: env_coord (from 1, 0 none), then env_space
 constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
     out.clear();
@@ -446,6 +455,10 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
         look.known = true;
         look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
+        const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
+        look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
+        look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};
+        look.env_space = environment ? record[kRtmtEnvCoordAt + 1u] : std::uint8_t{0u};
     }
 }
 
@@ -568,7 +581,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         object_slots_of(mesh, at<std::byte>(file, mesh.positions_at),
                         mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, model.object_slots,
                         gpu_mesh.object_slots_first, gpu_mesh.object_slots_count);
-        form_maps_of(file, view, mesh.material, model.form_maps, gpu_mesh.form_maps_first, gpu_mesh.form_maps_count);
+        form_maps_of(file, view, mesh.material, mesh.material < looks.size() ? looks[mesh.material].environment : std::uint8_t{0xFFu},
+                     model.form_maps, gpu_mesh.form_maps_first, gpu_mesh.form_maps_count);
         if (mesh.material < looks.size()) {
             gpu_mesh.look = looks[mesh.material];
         }

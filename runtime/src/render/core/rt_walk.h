@@ -281,8 +281,8 @@ struct RtSkinIn {
     std::uint32_t kind = 0u;         // rt::kKind*
 };
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 21 words an item.
-inline constexpr std::size_t kRtItemWords = 21u;
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 22 words an item.
+inline constexpr std::size_t kRtItemWords = 22u;
 
 // Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
@@ -458,6 +458,7 @@ public:
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
+    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_environment: the blocks, after the live ones
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
@@ -492,6 +493,7 @@ public:
     std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u;
     std::uint32_t frame_domes = 0u;  // the sky's dome draws placed for the rays that look for the sky (rt::kMaskSky)
     std::uint32_t frame_looks = 0u;    // items with their material's record (core::RtLook known)
+    std::uint32_t frame_painted[3]{};  // items whose record names a painted reflection, whose draw has its map, that have its block
     const char* sun_told = nullptr;                // the sun's source last logged
     // The dome's running mean as the bounce rays counted it (rt_shade.hlsli rt_count_dome), and the radiance cache's
     // anchor (a point near the camera on a coarse grid, moved only when the camera goes far).

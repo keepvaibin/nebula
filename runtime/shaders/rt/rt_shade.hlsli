@@ -462,7 +462,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             programmed = true;
         }
     }
-    h.base = programmed ? programmed_colour : h.base * map * h.vertex;
+    // A colour that is the record's alone (kHitBaseAlone): its map and vertex give it none.
+    h.base = programmed ? programmed_colour : (h.flags & kHitBaseAlone) != 0u ? h.base : h.base * map * h.vertex;
     // A ray sees what the screen shows: an emissive-class surface its emission (a ray that lights something
     // shades it where it is a light of the list: word 14 bit 24), any other class its material, shaded, whatever glow
     // row it has. One light, one way: a listed glow lights the others through the list alone; an area glow (word 1: 32,

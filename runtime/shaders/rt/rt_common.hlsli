@@ -13,7 +13,7 @@
 #include "rt_sky.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
-// Twenty uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
+// Twenty-two uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
 // triangle: the arena bound (8 up: none), its attributes' and indices' first bytes there, an index's bytes, its
 // positions' first byte, its matrix's first row; for an alpha-tested material its first map among the textures (all
 // ones: none) and the alpha from which it is there; its matrix stream's first byte from 1 (0: the one row places every
@@ -891,8 +891,10 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
 // S.base    rgb the surface's colour under full light (the record's colour by its first map), a its alpha
 
 static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceEnvironment = 64u, kSurfaceTwoSided = 128u;
-// The hit record's flags (nebula_model.h NEBULA_HIT_*) a pass reads from item word 11.
-static const uint kHitPaintedShadow = 64u;
+// The hit record's flags (nebula_model.h NEBULA_HIT_*) a pass reads from item word 11: its colour is the record's
+// alone (rt_measure.rs HIT_BASE_ALONE: a painted reflection's tint over the dark base its first map is), so its map
+// gives its alpha, never its colour.
+static const uint kHitBaseAlone = 64u;
 
 // A pixel's surface as the surface pass left it.
 struct RtSurface {

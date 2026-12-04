@@ -10,7 +10,7 @@
 //! The section is for the tracer alone; the raster never reads it.
 
 use super::hit_record::{self, Class, Reading};
-use super::model_ir::{MaterialIr, ModelIr, PbrMaterial, PBR_EMISSIVE, PBR_METAL_ROUGH};
+use super::model_ir::{MaterialIr, ModelIr, PbrMaterial, NONE, PBR_EMISSIVE, PBR_METAL_ROUGH};
 use super::model_write::{flatten, mesh_bounds, model_curves, MeshStreams};
 use anyhow::Result;
 use std::collections::HashMap;
@@ -31,9 +31,10 @@ pub const HIT_ALPHA_TEST: u8 = 1 << 2;
 pub const HIT_VERTEX_COLOUR: u8 = 1 << 3; // its material colour is the vertex's
 pub const HIT_ENVIRONMENT: u8 = 1 << 4; // it reads a map through the normal
 pub const HIT_DRAWN_SHADOW: u8 = 1 << 5; // a shadow drawn by hand: a tracer neither draws it nor lets it cast one
-/// Bit 6 (painted shadow: painted on a model whose paint holds the shadows things cast on it) is not written: it came
-/// from the old de-light study, which debake.rs's frequency-split gains (the RTGN section) replace.
-pub const HIT_PAINTED_SHADOW: u8 = 1 << 6;
+/// Its colour is the record's alone (base_alone): a rule took the painted reflection's tint as its colour, and its first
+/// map is the dark base that reflection covers, so a hit reads that map's alpha, never its colour (rt_surface.hlsl,
+/// rt_shade.hlsli rt_hit_read). The bit was the old de-light study's painted shadow, never written.
+pub const HIT_BASE_ALONE: u8 = 1 << 6;
 pub const HIT_DRAWN_SHEEN: u8 = 1 << 7; // a painted sheen drawn as an added layer over a body that mirrors
 
 /// Record flags 2 (byte 101, the record's first reserved byte; every bit of byte 2 is taken).
@@ -307,11 +308,13 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
 /// The classifier's audit (RT-SELF-AUDIT-RUBRIC: every material's class): with NEBULA_RT_CLASS_AUDIT naming a file,
 /// each finished reading appends its row there (the model, the material, the class, roughness, metal, base colour,
 /// the rule that chose it). Nothing is written without it.
+/// The class audit's file, written a row at a time by the cook's threads.
+static AUDIT_WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn audit_row(stem: &str, name: &str, r: &Reading) {
     use std::io::Write;
-    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
-    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             file,
@@ -319,6 +322,45 @@ fn audit_row(stem: &str, name: &str, r: &Reading) {
             r.class, r.roughness, r.metal, r.base[0], r.base[1], r.base[2], r.rule
         );
     }
+}
+
+/// The class audit's row of a material with a painted reflection (NEBULA_RT_CLASS_AUDIT, after its class row): whether
+/// its colour is the record's alone and why, its colour map's mean luminance, the reflection's share, and its coordinate.
+fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2]) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let luma = colour_mean.map_or(-1.0, |m| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            file,
+            "{stem}\t{name}\tpainted reflection\talone {}\ttint {}\tcolour map {luma:.3}\tshare {:.2}\tcoordinate {} space {}",
+            base_alone(r, read_base, colour_mean),
+            r.base == r.signals.environment_tint,
+            r.signals.environment_share,
+            env[0],
+            env[1]
+        );
+    }
+}
+
+/// Whether a finished reading's colour is its record's alone (HIT_BASE_ALONE), with a painted reflection and a colour
+/// other than its stages give (`read_base`): a rule gave it the reflection's tint over a dark base (hit_record.rs: a
+/// metal, or a gloss not of a metal's hue), or it is a metal (its kind's or a review's colour) whose colour map is
+/// dark (`colour_mean`, its map's mean: the base the reflection covers; Space Junk's chrome bands, black under it).
+pub fn base_alone(r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>) -> bool {
+    let dark_map = colour_mean.is_some_and(|m| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2] < DARK_MAP);
+    r.signals.environment && r.base != read_base && (r.base == r.signals.environment_tint || (r.class == Class::Metal && dark_map))
+}
+
+/// A colour map darker than this (its mean's luminance, 0 to 1) is a dark base, not a metal's colour.
+const DARK_MAP: f32 = 0.2;
+
+/// The mean of the map a material's first colour stage reads (program's colour slot); None where none is read or known.
+fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
+    let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    let slot = m.stages[..count].iter().find(|s| s.map != 0xFF && s.color_in.contains(&8))?.map;
+    map_means(ir, m).get(usize::from(slot)).copied().flatten()
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).
@@ -337,9 +379,10 @@ pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
 ///  72 f32 glow[4] (colour, then candela; below 0 a luminance; 0 no light)   88 f32 env_tint[3]
 /// 100 u8 env_map (255 none)   101 u8 flags2 (HIT2_*)   102 u8 wave_scale x 255 (HIT_WAVE_SCALE_AT)
 /// 103 u8 through (share of the sun x 255)
-/// 104 f32 body   108 f32 shine   112 f32 tint_keep   116 f32 reserved
+/// 104 f32 body   108 f32 shine   112 f32 tint_keep
+/// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)   118 u16 reserved
 /// ```
-fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32) -> [u8; RTMT_BYTES] {
+fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, env: [u8; 2]) -> [u8; RTMT_BYTES] {
     let mut out = Vec::with_capacity(RTMT_BYTES);
     let f = |out: &mut Vec<u8>, v: f32| out.extend_from_slice(&v.to_le_bytes());
     out.extend_from_slice(&[r.class as u8, stages as u8, flags[0], glow_source]);
@@ -359,10 +402,47 @@ fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow
         f(&mut out, *v);
     }
     out.extend_from_slice(&[r.env_map, flags[1], wave_scale_byte(r.wave_scale), (r.through.clamp(0.0, 1.0) * 255.0).round() as u8]);
-    for v in [r.body, r.shine, r.tint_keep, 0.0] {
+    for v in [r.body, r.shine, r.tint_keep] {
         f(&mut out, v);
     }
+    out.extend_from_slice(&[env[0], env[1], 0, 0]);
     out.try_into().expect("a record is RTMT_BYTES long")
+}
+
+/// What a painted reflection's coordinate reads (record byte 117, low two bits), as the raster's programs give it
+/// (programs.rs coord_source): the normal in the eye's space, the model's own, or the world's.
+pub const ENV_EYE: u8 = 0;
+pub const ENV_OBJECT: u8 = 1;
+pub const ENV_WORLD: u8 = 2;
+/// Byte 117: a three-row coordinate, divided by its third row (programs.rs is_projective).
+pub const ENV_PROJECTIVE: u8 = 1 << 2;
+
+/// The coordinate the first stage that reads the painted reflection's map (`env_map`) reads it through, from 1, and
+/// what that coordinate reads (ENV_*): the tracer turns the normal at a hit through the same matrix rows the draw
+/// gives it (rt_glue.cpp, rt_reflect.hlsl environment_seen). [0, 0] where no stage reads it through the normal.
+pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
+    if env_map == 0xFF {
+        return [0, 0];
+    }
+    let count = (m.pixel_stage_count as usize).min(m.stages.len());
+    let Some(stage) = m.stages[..count].iter().find(|s| s.map == env_map) else { return [0, 0] };
+    let Some(c) = m.coords.get(usize::from(stage.coord)) else { return [0, 0] };
+    if c.source != 1 || c.kind == 10 || (2..=9).contains(&c.kind) || stage.coord >= 0xFF {
+        return [0, 0];
+    }
+    let mode = if c.matrix != NONE {
+        m.matrices.iter().find(|x| u32::from(x.slot) == c.matrix).map_or(0, |x| x.info & 0x3f)
+    } else {
+        0
+    };
+    let space = if mode == 0 {
+        ENV_OBJECT
+    } else if super::programs::world_mode(mode) || m.on_billboard {
+        ENV_WORLD
+    } else {
+        ENV_EYE
+    };
+    [stage.coord + 1, space | if c.kind == 0 { ENV_PROJECTIVE } else { 0 }]
 }
 
 /// A model's RTMT section: a record a material, then every material's stage copy. `at` is where the section starts
@@ -399,6 +479,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if m.ray.vertex_albedo() {
             r.signals.environment_share = 0.0;
         }
+        let colour_mean = colour_map_mean(ir, m);
+        if r.signals.environment {
+            audit_environment(stem, &m.name, &r, read_base, colour_mean, env_coordinate(m, r.env_map));
+        }
         let s = &r.signals;
         let bit = |on: bool, flag: u8| if on { flag } else { 0 };
         let flags = bit(s.lit, HIT_LIT)
@@ -406,6 +490,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             | bit(s.alpha_test, HIT_ALPHA_TEST)
             | bit(s.vertex_colour, HIT_VERTEX_COLOUR)
             | bit(s.environment, HIT_ENVIRONMENT)
+            | bit(base_alone(&r, read_base, colour_mean), HIT_BASE_ALONE)
             | bit(hit_record::drawn_shadow(stem, &m.name, r.class), HIT_DRAWN_SHADOW)
             | bit(matches!(sheens.get(i), Some(hit_record::SheenRole::Sheen { body: Some(_) })), HIT_DRAWN_SHEEN);
         // A `ray` glow in place of the cook's.
@@ -419,7 +504,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if count != 0 {
             stages.extend_from_slice(&program(m, count, &map_means(ir, m)));
         }
-        records.extend_from_slice(&record(&r, [flags, flags2(m, &r)], count, &m.swaps, glow, r.glow_source | rule << 5, stages_at));
+        let env = env_coordinate(m, r.env_map);
+        records.extend_from_slice(&record(&r, [flags, flags2(m, &r)], count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, env));
     }
     records.extend_from_slice(&stages);
     Some(records)
@@ -499,6 +585,67 @@ mod tests {
         for (stem, name) in [("marioshadow", "kagenasi_v"), ("testmodel", "Rock_v"), ("jumpbeamer", "Beam")] {
             assert_eq!(record_of(stem, name)[2] & HIT_DRAWN_SHADOW, 0, "{stem} {name}");
         }
+    }
+
+    /// A colour a rule took from the painted reflection's tint (over the dark base its map is) is the record's alone;
+    /// the colour its stages give, a reflection's tint some later row replaced, and a material with no painted
+    /// reflection are not.
+    #[test]
+    fn a_colour_from_the_reflections_tint_is_the_records_alone() {
+        assert_eq!(HIT_BASE_ALONE, 1 << 6);
+        let mut r = hit_record::read(&white("Chrome_v"));
+        let read_base = [0.05, 0.05, 0.06];
+        r.signals.environment = true;
+        r.signals.environment_tint = [0.76, 0.78, 0.78];
+        r.base = r.signals.environment_tint;
+        let (dark, bright) = (Some([0.05, 0.05, 0.06, 1.0]), Some([0.6, 0.6, 0.6, 1.0]));
+        assert!(base_alone(&r, read_base, bright), "the rule's tint");
+        assert!(!base_alone(&r, r.base, dark), "the stages' own colour, though it equals the tint");
+        let mut reviewed = r.clone();
+        reviewed.base = [0.2, 0.64, 0.8];
+        reviewed.class = Class::Metal;
+        assert!(base_alone(&reviewed, read_base, dark), "a metal's review colour over a dark map");
+        assert!(!base_alone(&reviewed, read_base, bright), "a metal's review colour over a map with its own colour");
+        assert!(!base_alone(&reviewed, read_base, None), "no colour map known");
+        reviewed.class = Class::Gloss;
+        assert!(!base_alone(&reviewed, read_base, dark), "a gloss's review colour");
+        let mut plain = r.clone();
+        plain.signals.environment = false;
+        assert!(!base_alone(&plain, read_base, dark), "no painted reflection");
+        // A plain material's record has not the bit.
+        assert_eq!(record_of("testmodel", "Rock_v")[2] & HIT_BASE_ALONE, 0);
+    }
+
+    /// A painted reflection's coordinate is in its record (bytes 116 and 117) as the raster's program reads it: its number
+    /// from 1, the eye's normal under an environment matrix, the world's under a world mode, the model's own with no
+    /// matrix, the projective bit for a three-row coordinate; none where the map is not read through the normal.
+    #[test]
+    fn a_painted_reflections_coordinate_is_in_its_record() {
+        use crate::cook::model_ir::{CoordIr, CoordMatrixIr};
+        let mut m = white("Chrome_v");
+        m.pixel_stage_count = 2;
+        m.stages[0] = StageIr { coord: 0, map: 0, channel: 0, color_in: [15, 8, 10, 15], alpha_in: [7, 7, 7, 5], color_clamp: 1, alpha_clamp: 1, ..Default::default() };
+        m.stages.push(StageIr { coord: 1, map: 1, channel: 0xFF, color_in: [15, 8, 15, 0], alpha_in: [7, 7, 7, 0], color_clamp: 1, alpha_clamp: 1, ..Default::default() });
+        let matrix = |slot: u8, info: u8| CoordMatrixIr { slot, projection: 0, info, center: [0.5; 3], scale: [1.0; 2], rotation: 0.0, translation: [0.0; 2], effect: [[0.0; 4]; 4] };
+        m.matrices = vec![matrix(1, 6), matrix(2, 2)];
+        m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 1, matrix: 1 }];
+        assert_eq!(env_coordinate(&m, 1), [2, ENV_EYE], "coordinate 1 from 1, the eye's normal");
+        assert_eq!(env_coordinate(&m, 0), [0, 0], "map 0 is read through the mesh's coordinates");
+        assert_eq!(env_coordinate(&m, 0xFF), [0, 0], "no painted reflection");
+        assert_eq!(env_coordinate(&m, 3), [0, 0], "a map no stage reads");
+        m.coords[1].matrix = 2;
+        assert_eq!(env_coordinate(&m, 1), [2, ENV_WORLD], "a world mode");
+        m.coords[1] = CoordIr { kind: 0, source: 1, matrix: NONE };
+        assert_eq!(env_coordinate(&m, 1), [2, ENV_OBJECT | ENV_PROJECTIVE], "no matrix: the model's own normal; three rows");
+        m.coords[1].kind = 10;
+        assert_eq!(env_coordinate(&m, 1), [0, 0], "a colour's coordinate");
+        // The record holds it.
+        m.coords[1] = CoordIr { kind: 1, source: 1, matrix: 1 };
+        let mut r = hit_record::read(&m);
+        r.env_map = 1;
+        let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, env_coordinate(&m, 1));
+        assert_eq!(bytes[116..120], [2, ENV_EYE, 0, 0]);
+        assert_eq!(bytes[100], 1, "env_map");
     }
 
     /// A back-face twin of a coplanar pair of water sheets has bit 1 of flags 2 (byte 101), its front twin has not, and the

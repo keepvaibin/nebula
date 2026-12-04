@@ -83,7 +83,8 @@ struct FormMap {
     std::uint64_t vertex = 0u, pixel = 0u;
     float cutoff = 0.0f;
     std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
-    std::uint8_t map = 0u;    // the draw's texture table entry the first stage reads as its colour
+    std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
+    std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
 };
 
 // What a ray that meets a mesh's draws shows, from its material's record in the model's RTMT section (written by the
@@ -101,6 +102,12 @@ struct RtLook {
     std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
     bool known = false;
     bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
+    // The material's slot of the map it reads through the normal (the record's env_map, byte 100: its painted
+    // reflection), 0xFF none; the coordinate it reads it through (byte 116, from 1) and what that coordinate reads
+    // (byte 117: rt_measure.rs ENV_*, bit 2 three rows). A record without the coordinate names no map.
+    std::uint8_t environment = 0xFFu;
+    std::uint8_t env_coord = 0u;
+    std::uint8_t env_space = 0u;
 };
 
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
