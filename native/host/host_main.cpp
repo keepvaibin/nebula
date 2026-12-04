@@ -197,6 +197,7 @@ inline void perf_hint_workload_spike(const char*) noexcept {}
 #include <optional>
 #include <span>
 #if defined(_WIN32)
+#include <fcntl.h>
 #include <io.h>
 #endif
 #include <string>
@@ -5062,6 +5063,8 @@ std::wstring gHandOverCooked;
 // The program a start-again runs in this one's place: empty, this program (finish_and_exit); another renderer's
 // program (start_again_on, renderer_restart_program).
 std::wstring gStartAgainProgram;
+// The output is the player's log file (logs/latest.log), not a caller's: a start-again opens its own.
+bool gLogIsFile = false;
 #endif
 
 #if defined(_WIN32) && defined(_M_X64) && defined(NEBULA_HOST_RENDERER)
@@ -5301,6 +5304,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
             HANDLE pass[2] = {};
             DWORD passed = 0;
             for (const DWORD which : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
+                if (gLogIsFile) break;
                 const HANDLE handle = GetStdHandle(which);
                 if (handle == nullptr || handle == INVALID_HANDLE_VALUE || GetFileType(handle) == FILE_TYPE_UNKNOWN) continue;
                 if (passed == 1u && pass[0] == handle) continue;
@@ -6452,19 +6456,41 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
     // A player's start has nowhere to print (a shortcut with no terminal): the log goes to logs/latest.log beside the
     // settings, the last start's to previous.log. A test or a shell capturing the output to a pipe or a file keeps it.
+    // The file is opened for this process to write and every other to read, write over or move: a start-again starts
+    // the new process before this one has written its last lines, and the new one moves latest.log to previous.log
+    // (this one's last lines go there, with the rest of its run) and opens its own. A process of a version before this
+    // held the file with writing denied to others; the new one tries again until it ends (at most 2 s), and with no
+    // file at all writes to NUL: the C runtime closes a stream its reopening fails, and a print to a closed stdout is a
+    // fast fail (0xC0000409), which ended every such start-again 0.13 s in, before any line or crash report.
     {
         const DWORD output = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
         if (output != FILE_TYPE_PIPE && output != FILE_TYPE_DISK && !::galaxy::launch_args().console_log) {
             const fs::path settings = galaxy::runtime_settings_folder();
             std::error_code error;
             if (!settings.empty() && fs::create_directories(settings / "logs", error) | fs::is_directory(settings / "logs", error)) {
-                fs::rename(settings / "logs" / "latest.log", settings / "logs" / "previous.log", error);
-                FILE* log = nullptr;
-                if (_wfreopen_s(&log, (settings / "logs" / "latest.log").c_str(), L"w", stdout) == 0) {
-                    // A window program's error stream has no file to point elsewhere until it is given one.
-                    FILE* error = nullptr;
-                    if (_fileno(stderr) < 0) (void)_wfreopen_s(&error, L"NUL", L"w", stderr);
-                    if (_fileno(stderr) >= 0) _dup2(_fileno(stdout), _fileno(stderr));
+                const fs::path latest = settings / "logs" / "latest.log";
+                HANDLE file = INVALID_HANDLE_VALUE;
+                for (int tries = 0; tries < 100; ++tries) {
+                    fs::rename(latest, settings / "logs" / "previous.log", error);
+                    file = CreateFileW(latest.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (file != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+                    Sleep(20);
+                }
+                // A window program's streams have no file until they are given one; NUL never fails to open.
+                FILE* stream = nullptr;
+                if (_fileno(stdout) < 0) (void)_wfreopen_s(&stream, L"NUL", L"w", stdout);
+                if (_fileno(stderr) < 0) (void)_wfreopen_s(&stream, L"NUL", L"w", stderr);
+                const int fd = file != INVALID_HANDLE_VALUE ? _open_osfhandle(reinterpret_cast<intptr_t>(file), _O_TEXT) : -1;
+                if (fd < 0 && file != INVALID_HANDLE_VALUE) CloseHandle(file);
+                if (fd >= 0) {
+                    std::fflush(stdout);
+                    std::fflush(stderr);
+                    if (_fileno(stdout) >= 0 && _dup2(fd, _fileno(stdout)) == 0) {
+                        gLogIsFile = true;
+                        if (_fileno(stderr) >= 0) (void)_dup2(fd, _fileno(stderr));
+                    }
+                    _close(fd);
                 }
             }
         }
