@@ -6461,7 +6461,8 @@ int main(int argc, char** argv) {
     // (this one's last lines go there, with the rest of its run) and opens its own. A process of a version before this
     // held the file with writing denied to others; the new one tries again until it ends (at most 2 s), and with no
     // file at all writes to NUL: the C runtime closes a stream its reopening fails, and a print to a closed stdout is a
-    // fast fail (0xC0000409), which ended every such start-again 0.13 s in, before any line or crash report.
+    // fast fail (the C runtime's invalid-parameter stop), which ended every such start-again 0.13 s in, before any line
+    // or crash report.
     {
         const DWORD output = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE));
         if (output != FILE_TYPE_PIPE && output != FILE_TYPE_DISK && !::galaxy::launch_args().console_log) {
