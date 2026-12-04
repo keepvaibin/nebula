@@ -560,6 +560,15 @@ public:
     [[nodiscard]] gpu::Address zero_stream(std::uint32_t bytes);
     // The frame so far is the frame's picture now: `fresh` (or a new target) takes its place.
     [[nodiscard]] gpu::TextureRef take_frame_picture(gpu::TextureRef fresh);
+    [[nodiscard]] bool can_direct_present(const DisplayTexture*) const noexcept { return false; }
+    [[nodiscard]] bool direct_present_aa_active() const noexcept { return false; }
+    [[nodiscard]] bool clears_with_draw() const noexcept { return false; }
+    void arm_direct_present(const DisplayTexture*) noexcept {}
+    void disarm_direct_present() noexcept {}
+    [[nodiscard]] bool try_begin_direct_present(const DisplayTexture*) noexcept { return false; }
+    [[nodiscard]] bool direct_present_active() const noexcept { return false; }
+    [[nodiscard]] bool direct_present_finished() const noexcept { return false; }
+    void finish_direct_present() noexcept {}
     // What presents with `dest` when frame generation wants the scene without its 2D layer.
     void copy_fg_hudless_display(const DisplayTexture& dest);
     // A target whose id is freed: every picture it has goes.

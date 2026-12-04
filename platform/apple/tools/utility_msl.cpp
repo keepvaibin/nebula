@@ -97,10 +97,14 @@ int main(int argc, char** argv) {
     Texts texts;
 #define X(name, source, stage, entry, defines)                                                                    \
     {                                                                                                              \
-        const std::string msl = emit(out, #name, vk::utility_spirv(vk::UtilitySpirv::name), stage, ios);          \
-        ok = !msl.empty() && ok;                                                                                   \
-        if (!msl.empty() && mtl::metal_uses(mtl::UtilityShader::name)) {                                           \
-            texts.add(msl, stage_number(stage));                                                                   \
+        if (mtl::metal_uses(mtl::UtilityShader::name)) {                                                           \
+            const std::string msl = emit(out, #name, vk::utility_spirv(vk::UtilitySpirv::name), stage, ios);      \
+            ok = !msl.empty() && ok;                                                                               \
+            if (!msl.empty()) {                                                                                    \
+                texts.add(msl, stage_number(stage));                                                               \
+            }                                                                                                      \
+        } else {                                                                                                   \
+            std::fprintf(out, "static const char g_msl_%s[] = \"\";\n", #name);                                    \
         }                                                                                                          \
     }
 #include "galaxy/render/vk/utility_spirv_table.inc"

@@ -204,6 +204,15 @@ public:
     [[nodiscard]] gpu::Address zero_stream(std::uint32_t bytes);
     // The frame so far is the frame's picture now: `fresh` (or a new target) takes its place.
     [[nodiscard]] gpu::TextureRef take_frame_picture(gpu::TextureRef fresh);
+    [[nodiscard]] bool can_direct_present(const DisplayTexture*) const noexcept { return false; }
+    [[nodiscard]] bool direct_present_aa_active() const noexcept { return false; }
+    [[nodiscard]] bool clears_with_draw() const noexcept { return false; }
+    void arm_direct_present(const DisplayTexture*) noexcept {}
+    void disarm_direct_present() noexcept {}
+    [[nodiscard]] bool try_begin_direct_present(const DisplayTexture*) noexcept { return false; }
+    [[nodiscard]] bool direct_present_active() const noexcept { return false; }
+    [[nodiscard]] bool direct_present_finished() const noexcept { return false; }
+    void finish_direct_present() noexcept {}
     [[nodiscard]] bool can_take_scene() const noexcept;
     bool take_scene(std::uint64_t key, gpu::TextureRef fresh, TextureStore& textures, gpu::TextureRef& released);
     void open_frame_for_pass(std::uint64_t color_key, std::uint8_t channels, std::uint64_t depth_key, TextureStore& textures);

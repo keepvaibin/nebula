@@ -511,7 +511,7 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         depth.back = face(stencil.back);
     }
 
-    const bool target = (variant & kSceneVariantTarget) != 0u;
+    const bool target = variant == kSceneVariantTarget;
     VkPipelineColorBlendAttachmentState color{};
     color.colorWriteMask =
         ((state & NEBULA_STATE_COLOR_WRITE) != 0u ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT : 0u) |

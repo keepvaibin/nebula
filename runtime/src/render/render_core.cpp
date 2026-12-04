@@ -2500,10 +2500,23 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     render_still_run_ = entry.still_run;
     const std::int64_t frame_began = galaxy::qpc_now();
     begin_walk_frame(entry);
+    const bool might_present =
+        shows && !chunk.black &&
+        (chunk.present_swap_chain || (frame_end_presents_.load(std::memory_order_relaxed) && !black_shown_)) &&
+        !interp_on_ && !native_settings_overlay_visible() && !renderer_.temporal_mode() &&
+        !frame_generation_running();
+    bool rate_checked = false;
+    bool rate_skipped = false;
+    if (might_present && display_pictures_.latest() != nullptr) {
+        rate_checked = true;
+        rate_skipped = skip_for_present_rate();
+    }
+    const bool want_present =
+        might_present && !rate_skipped && present_snapshot_path(NEBULA_EXT_PICTURE_GAME).empty();
     const std::int64_t walk_began = calibration_.stage != 0u ? galaxy::qpc_now() : 0;
     galaxy::timeline::record(galaxy::timeline::Event::WalkBegin, entry.data.serial, 0u);
     galaxy::pacing::walk_began();
-    walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{});
+    walk_list(entry.data, entry.before != nullptr ? &entry.before->data : nullptr, core::WalkTime{}, want_present);
     galaxy::pacing::walk_ended();
     galaxy::timeline::record(galaxy::timeline::Event::WalkEnd, entry.data.serial, 0u);
     if (calibration_.stage != 0u) [[unlikely]] {
@@ -2511,18 +2524,22 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
                               static_cast<double>(galaxy::qpc_now() - walk_began) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()));
     }
 
+    const bool direct_finished = renderer_.direct_present_finished();
     const bool frame_end_present = !chunk.present_swap_chain && picture_made_in_chunk_ && frame_end_presents_.load(std::memory_order_relaxed) &&
                               !interp_on_ && !black_shown_ && !native_settings_overlay_visible() && !renderer_.temporal_mode() &&
                               !frame_generation_running();
-    const bool presents = chunk.present_swap_chain || frame_end_present;
-    const DisplayTexture* selected_display = chunk.black ? nullptr : display_pictures_.latest();
+    const bool presents = direct_finished || chunk.present_swap_chain || frame_end_present;
+    const DisplayTexture* selected_display =
+        direct_finished ? &direct_present_picture_ : (chunk.black ? nullptr : display_pictures_.latest());
     const bool duplicate_display_present =
-        selected_display != nullptr && selected_display->picture_number == last_presented_picture_.load(std::memory_order_relaxed);
-    const bool skip_duplicate_present = presents && duplicate_display_present && !native_settings_overlay_visible();
+        !direct_finished && selected_display != nullptr &&
+        selected_display->picture_number == last_presented_picture_.load(std::memory_order_relaxed);
+    const bool skip_duplicate_present = !direct_finished && presents && duplicate_display_present && !native_settings_overlay_visible();
     const bool skip_rate_present =
-        presents && selected_display != nullptr && !skip_duplicate_present && !native_settings_overlay_visible() && skip_for_present_rate();
-    const bool present_swap_chain = presents && selected_display != nullptr && !skip_duplicate_present && !skip_rate_present;
-    const bool present_black = chunk.present_swap_chain && chunk.black;
+        !direct_finished && presents && selected_display != nullptr && !skip_duplicate_present &&
+        !native_settings_overlay_visible() && (rate_checked ? rate_skipped : skip_for_present_rate());
+    const bool present_swap_chain = direct_finished || (presents && selected_display != nullptr && !skip_duplicate_present && !skip_rate_present);
+    const bool present_black = !direct_finished && chunk.present_swap_chain && chunk.black;
     if (!present_black && presents) {
         black_shown_ = false;
     }
@@ -2530,7 +2547,9 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         note_interp_real_present();
     }
     if (present_swap_chain) {
-        const std::string snapshot_path = present_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
+        const std::string snapshot_path = direct_finished
+            ? std::string{}
+            : present_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths(snapshot_path);
         }
@@ -2547,7 +2566,9 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
             galaxy::pacing::describe(asked, content_moment_qpc(step, 1.0, asked), step, false);
             galaxy::pacing::shows_still_run(presented_still_run(*selected_display));
         }
-        renderer_.present(selected_display, !snapshot_path.empty());
+        if (!direct_finished) {
+            renderer_.present(selected_display, !snapshot_path.empty());
+        }
         if (!snapshot_path.empty()) {
             renderer_.set_debug_capture_paths({});
         }

@@ -43,6 +43,7 @@ enum class UtilityStage : std::uint8_t { Vertex, Fragment, Compute };
 // occlusion's half-size and two-channel forms).
 [[nodiscard]] constexpr bool metal_uses(UtilityShader shader) noexcept {
     switch (shader) {
+    case UtilityShader::DirectPresentPs:
     case UtilityShader::LayerMergePs:
     case UtilityShader::AoUpsamplePs:
     case UtilityShader::AoOcclusionRgCs:

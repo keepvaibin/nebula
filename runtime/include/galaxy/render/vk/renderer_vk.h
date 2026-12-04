@@ -102,6 +102,10 @@ struct RenderLayout {
     // A texture target's pass (kSceneVariantTarget): RGBA8, one sample.
     VkRenderPass target_pass = VK_NULL_HANDLE;
     VkRenderPass target_pass_clear = VK_NULL_HANDLE;
+    // Direct-to-swapchain 2-subpass pass (kSceneVariantPresent): single-sample scene colour + depth in Subpass 0,
+    // swapchain image written from tile memory in Subpass 1.
+    VkRenderPass direct_present_pass = VK_NULL_HANDLE;
+    VkRenderPass direct_present_pass_clear = VK_NULL_HANDLE;
     // A temporal scene's passes: the scene target and depth with one more target, single-sample (aux 1 the
     // motion vectors, 2 the reactive mask, 3 the reactive mask and the effects layer's colour and transmittance, which are
     // attachments 3 and 4), over the 8-bit or the wide scene's colour. Aux 3 is null where the device cannot make it.
@@ -114,6 +118,9 @@ struct RenderLayout {
         return clear ? aux_passes_clear[wide][aux - 1u] : aux_passes[wide][aux - 1u];
     }
     [[nodiscard]] VkRenderPass pass_for(unsigned samples_log2, bool clear) const noexcept {
+        if (samples_log2 == kSceneVariantPresent) {
+            return clear ? direct_present_pass_clear : direct_present_pass;
+        }
         if ((samples_log2 & kSceneVariantTarget) != 0u) {
             return clear ? target_pass_clear : target_pass;
         }
@@ -295,6 +302,24 @@ public:
     [[nodiscard]] gpu::Address zero_stream(std::uint32_t bytes);
     // The frame so far is the frame's picture now: `fresh` (or a new target) takes its place.
     [[nodiscard]] gpu::TextureRef take_frame_picture(gpu::TextureRef fresh);
+    // Direct-to-swapchain 2-subpass final scene pass (G10.16 (b)).
+    [[nodiscard]] bool can_direct_present(const DisplayTexture* latest) const;
+    [[nodiscard]] bool direct_present_aa_active() const noexcept {
+        return post_.ready() && post_.settings().aa != PostProcessSettings::Aa::kOff;
+    }
+    [[nodiscard]] bool clears_with_draw() const noexcept { return vk::Context::get().quirks().clear_with_draw; }
+    void arm_direct_present(const DisplayTexture* latest) noexcept {
+        direct_present_pending_ = true;
+        direct_present_latest_ = latest;
+    }
+    void disarm_direct_present() noexcept {
+        direct_present_pending_ = false;
+        direct_present_latest_ = nullptr;
+    }
+    [[nodiscard]] bool try_begin_direct_present(const DisplayTexture* latest);
+    [[nodiscard]] bool direct_present_active() const noexcept { return direct_present_active_; }
+    [[nodiscard]] bool direct_present_finished() const noexcept { return direct_present_finished_; }
+    void finish_direct_present();
     // The frame so far becomes picture `key`; the frame goes on in `fresh`, which starts empty. `released` is the
     // picture `key` had.
     [[nodiscard]] bool can_take_scene() const noexcept;
@@ -411,6 +436,9 @@ public:
     }
     // The pipelines' scene target variant (render_state_key.h RenderStateKey::samples_log2): no HDR scene scene target here.
     [[nodiscard]] std::uint8_t scene_variant() const noexcept {
+        if (direct_present_active_) {
+            return kSceneVariantPresent;
+        }
         return static_cast<std::uint8_t>(scene_samples_log2() | (live_->wide ? kSceneVariantHdr : 0u) |
                                          (target_pass_active_ ? kSceneVariantTarget : 0u));
     }
@@ -518,7 +546,7 @@ private:
         GpuPass mark = GpuPass::Count;  // the pass its opening timestamp names
         unsigned variant = 0u, ops = 0u;  // scene_render_pass's: its stores are chosen as it ends
     } held_pass_;
-    void end_held_pass();
+    void end_held_pass(bool discard_msaa = false);
     // `commands` begun to record into the held pass (held_pass_.inherit), and made the one the frame records into.
     void begin_held_commands(VkCommandBuffer commands);
     bool scene_records_parallel_ = false;
@@ -663,7 +691,8 @@ private:
                                                      VkColorComponentFlags write_mask, bool blend, bool strip,
                                                      bool depth_write,
                                                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
-                                                     bool color_attachment = true);
+                                                     bool color_attachment = true,
+                                                     std::uint32_t subpass = 0u);
     [[nodiscard]] VkShaderModule utility_module(vk::UtilitySpirv shader);
 
     // Frame recording.
@@ -680,10 +709,12 @@ private:
     // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored). None: all loaded and
     // stored.
     static constexpr unsigned kColorClear = 1u, kColorDiscard = 2u, kDepthClear = 4u, kStencilClear = 8u,
-                              kDepthDropped = 16u, kDepthUnstored = 32u;
+                              kDepthDropped = 16u, kDepthUnstored = 32u, kMsaaUnstored = 64u;
     // The scene pass of `variant` (scene_variant()) with `ops`, made at its first use and kept.
     [[nodiscard]] VkRenderPass scene_render_pass(unsigned variant, unsigned ops);
     std::unordered_map<unsigned, VkRenderPass> scene_render_passes_;
+    [[nodiscard]] VkRenderPass direct_present_render_pass(unsigned ops);
+    std::unordered_map<std::uint64_t, VkRenderPass> direct_present_render_passes_;
     // --diagnostics store-check: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
     // ends, so a read of them the plan did not foresee changes the pictures.
     bool store_check_ = false;
@@ -693,7 +724,7 @@ private:
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
         return aux == 4u ? 1u : aux == 3u ? (layer_window_ ? 3u : 2u) : aux;
     }
-    void end_scene_pass(const char* caller = __builtin_FUNCTION());
+    void end_scene_pass(const char* caller = __builtin_FUNCTION(), bool discard_msaa = false);
     const char* scene_pass_closed_by_ = "frame start";
     void reset_draw_bindings() noexcept;
     [[nodiscard]] VkDescriptorSet allocate_frame_set(VkDescriptorSetLayout layout);
@@ -839,6 +870,29 @@ private:
     VkRenderPass rgba8_pass_ = VK_NULL_HANDLE;    // the same at RGBA8: a window-format picture
     VkRenderPass color_pass_wide_ = VK_NULL_HANDLE;  // the same at RGBA16F: the frame shown with float_scene_
     VkRenderPass present_pass_ = VK_NULL_HANDLE;  // the swapchain image, cleared, ends presentable
+    VkRenderPass present_pass_discard_ = VK_NULL_HANDLE;  // same, loadOp = DONT_CARE when content covers whole image
+    VkFormat direct_present_format_ = VK_FORMAT_UNDEFINED;
+    VkDescriptorSetLayout direct_present_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout direct_present_layout_ = VK_NULL_HANDLE;
+    VkPipeline direct_present_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline direct_overlay_pipeline_ = VK_NULL_HANDLE;  // Android only: Subpass 1 of direct_present_pass
+    struct DirectPresentFramebuffer {
+        std::uint32_t swap_image = 0u;
+        VkImageView color = VK_NULL_HANDLE;
+        VkImageView depth = VK_NULL_HANDLE;
+        std::uint32_t width = 0u, height = 0u;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        std::uint64_t last_used = 0u;
+    };
+    std::vector<DirectPresentFramebuffer> direct_present_framebuffers_;
+    [[nodiscard]] VkFramebuffer direct_present_framebuffer();
+    void destroy_direct_present_framebuffers(bool defer) noexcept;
+    void retire_direct_present_framebuffers(VkImageView view) noexcept;
+    [[nodiscard]] bool acquire_swapchain_image(bool capture_backbuffer);
+    bool direct_present_pending_ = false;
+    bool direct_present_active_ = false;
+    bool direct_present_finished_ = false;
+    const DisplayTexture* direct_present_latest_ = nullptr;
     VkSampler linear_clamp_ = VK_NULL_HANDLE;
     VkDescriptorPool persistent_pool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> persistent_overflow_;
@@ -1100,7 +1154,7 @@ private:
     touch_overlay::Picture overlay_picture_;
     std::array<std::shared_ptr<vk::Buffer>, kFramesInFlight> overlay_staging_{};
     void upload_touch_overlay(VkCommandBuffer commands);
-    void draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h);
+    void draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h, VkPipeline pipeline = VK_NULL_HANDLE);
 #endif
 
     // draws.

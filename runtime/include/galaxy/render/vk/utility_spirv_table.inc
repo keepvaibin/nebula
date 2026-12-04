@@ -4,6 +4,7 @@ X(BlitVs, annotate(blit_vertex_shader_source(), kUtilityBindings), Vertex, "main
 X(BlitPs, annotate(blit_pixel_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(PresentVs, annotate(kPresentVs, kUtilityBindings), Vertex, "main", {})
 X(OverlayPs, annotate(kOverlayPs, kUtilityBindings), Fragment, "main", {})
+X(DirectPresentPs, kDirectPresentPs, Fragment, "main", {})
 X(SceneConversionPs, annotate(scene_conversion_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(DisplayFilterPs, annotate(display_filter_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(LayerMergePs, annotate(layer_merge_shader_source(), kLayerMergeBindings), Fragment, "main", {})

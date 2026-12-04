@@ -420,6 +420,45 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
     return 2u;
 }
 
+void Pipelines::prepare_one(std::uint32_t id, const PipelineEntry& entry, unsigned variant, unsigned aux) {
+    if (has(id, variant, aux)) {
+        return;
+    }
+    std::atomic<gpu::Pipeline*>* const at = cell(id, variant, aux);
+    if (at->load(std::memory_order_acquire) != nullptr) {
+        return;
+    }
+    const std::uint32_t key = key_of(variant, aux);
+    const std::uint64_t form = std::uint64_t{id} << 9u | key;
+    std::atomic<std::uint32_t>& missed = page_of(id)->missed[id & kPageMask][key >> 5u];
+    const std::uint32_t bit = 1u << (key & 31u);
+    if ((missed.load(std::memory_order_relaxed) & bit) != 0u) {
+        return;
+    }
+    if (pair_refused(entry)) {
+        missed.fetch_or(bit, std::memory_order_relaxed);
+        return;
+    }
+    std::shared_ptr<const PipelineEntry> shared;
+    bool queued = false;
+    {
+        std::lock_guard guard(lock_);
+        if (quit_ || refused_.count(form) != 0u) {
+            missed.fetch_or(bit, std::memory_order_relaxed);
+            return;
+        }
+        if ((missed.fetch_or(bit, std::memory_order_relaxed) & bit) == 0u) {
+            shared = std::make_shared<const PipelineEntry>(entry);
+            pending_.fetch_add(1u, std::memory_order_relaxed);
+            jobs_.push_back(Job{id, std::move(shared), variant, aux});
+            queued = true;
+        }
+    }
+    if (queued) {
+        wake_.notify_one();
+    }
+}
+
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its

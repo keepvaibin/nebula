@@ -35,6 +35,9 @@ namespace galaxy::render {
 inline constexpr std::uint8_t kSceneVariantSamplesMask = 3u;
 inline constexpr std::uint8_t kSceneVariantHdr = 4u;
 inline constexpr std::uint8_t kSceneVariantTarget = 8u;
+// Direct-to-swapchain 2-subpass final scene pass (G10.16 (b), Vulkan only): single-sample scene colour without destination
+// alpha, identical in pipeline state to variant 0 except for its Subpass 0 render pass.
+inline constexpr std::uint8_t kSceneVariantPresent = kSceneVariantTarget | kSceneVariantHdr;
 // Every variant those bits make (a target pass with samples or the wide scene among them): the size of every cache kept
 // by variant.
 inline constexpr std::size_t kSceneVariantCount = std::size_t{kSceneVariantTarget} * 2u;

@@ -75,6 +75,35 @@ float main(float4 pos : SV_Position) : SV_Depth {
 }
 )HLSL";
 
+// Direct-to-swapchain Subpass 1 write (G10.16 (b)): reads Subpass 0's scene colour attachment from tile memory and writes
+// the 8-bit swapchain image with the same triangular-noise quantization as post_process.hlsl's FinalWrite.
+constexpr char kDirectPresentPs[] = R"HLSL(
+[[vk::input_attachment_index(0)]] [[vk::binding(0, 0)]] SubpassInput<float4> t_scene;
+uint NoiseHash(uint v) {
+    const uint state = v * 747796405u + 2891336453u;
+    const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+float3 TriangularNoise(int2 p) {
+    const uint first = NoiseHash(uint(p.x) | (uint(p.y) << 16u));
+    const uint second = NoiseHash(first);
+    const float3 a = float3(uint3(first >> 22u, (first >> 12u) & 1023u, (first >> 2u) & 1023u));
+    const float3 b = float3(uint3(second >> 22u, (second >> 12u) & 1023u, (second >> 2u) & 1023u));
+    return (a + b + 1.0) * (1.0 / 1024.0) - 1.0;
+}
+float4 main(float4 pos : SV_Position) : SV_Target {
+    const float3 color = t_scene.SubpassLoad().rgb;
+    const int2 p = int2(pos.xy);
+    const float3 level = color * 255.0;
+    const float3 between = step(0.02, abs(level - round(level)));
+    float3 written = color;
+    [branch] if (max(between.r, max(between.g, between.b)) != 0.0) {
+        written = saturate((level + TriangularNoise(p) * between) / 255.0);
+    }
+    return float4(written, 1.0);
+}
+)HLSL";
+
 // post_process.hlsl's registers: textures t0-t2 in set 0, the linear and point samplers in set 1, the constants
 // pushed.
 constexpr RegisterBinding kPostBindings[] = {{"b0", 0, 0, true}, {"t0", 0, 0}, {"t1", 0, 1},

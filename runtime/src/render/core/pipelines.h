@@ -56,6 +56,12 @@ public:
         }
         return made;
     }
+    [[nodiscard]] bool has(std::uint64_t id, unsigned variant, unsigned aux) const noexcept {
+        const Page* page = page_of(id);
+        return page != nullptr && page->rows[id & kPageMask][key_of(variant, aux)].load(std::memory_order_acquire) != nullptr;
+    }
+    // Queues a single form on the background workers without counting a draw miss, at most once per id/variant/aux.
+    void prepare_one(std::uint32_t id, const PipelineEntry& entry, unsigned variant, unsigned aux);
 
     // An entry to prepare: its id and a copy its jobs share.
     struct Prepared {

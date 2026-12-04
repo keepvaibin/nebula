@@ -108,6 +108,7 @@ VkDescriptorPool vk_detail::create_pool(VkDevice device, std::uint32_t sets, con
     }
     if (counts.storage != 0u) sizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, counts.storage});
     if (counts.storage_images != 0u) sizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, counts.storage_images});
+    if (counts.input_attachments != 0u) sizes.push_back({VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, counts.input_attachments});
     VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     info.maxSets = sets;
     info.poolSizeCount = static_cast<std::uint32_t>(sizes.size());
@@ -143,6 +144,9 @@ std::FILE* present_records();  // below, with the present's records
 // With MSAA its targets are multisampled and a third attachment, the single-sample colour, takes their resolve. Passes of
 // one variant differ in their load and store operations only, so each is compatible with its pass_for pass.
 VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
+    if (variant == kSceneVariantPresent) {
+        return direct_present_render_pass(ops);
+    }
     const unsigned key = variant << 8u | ops;
     if (const auto found = scene_render_passes_.find(key); found != scene_render_passes_.end()) {
         return found->second;
@@ -156,7 +160,9 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[0].loadOp = (ops & kColorClear) != 0u     ? VK_ATTACHMENT_LOAD_OP_CLEAR
                             : (ops & kColorDiscard) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                                           : VK_ATTACHMENT_LOAD_OP_LOAD;
-    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[0].storeOp = (samples_log2 != 0u && (ops & kMsaaUnstored) != 0u)
+                                 ? VK_ATTACHMENT_STORE_OP_DONT_CARE
+                                 : VK_ATTACHMENT_STORE_OP_STORE;
     attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -173,6 +179,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[2] = attachments[0];
     attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -207,6 +214,107 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     VkRenderPass pass = VK_NULL_HANDLE;
     vk::check(vkCreateRenderPass(vk::Context::get().device(), &info, nullptr, &pass), "scene target render pass");
     scene_render_passes_.emplace(key, pass);
+    return pass;
+}
+
+VkRenderPass RendererVk::direct_present_render_pass(unsigned ops) {
+    const VkFormat swap_format = direct_present_format_ != VK_FORMAT_UNDEFINED ? direct_present_format_ : swapchain_.format;
+    const std::uint64_t key = (static_cast<std::uint64_t>(ops) << 32u) | static_cast<std::uint64_t>(swap_format);
+    if (const auto found = direct_present_render_passes_.find(key); found != direct_present_render_passes_.end()) {
+        return found->second;
+    }
+    VkAttachmentDescription attachments[3]{};
+    // Att 0: scene colour (tile-resident across Subpass 0 -> Subpass 1, never stored back to RAM).
+    attachments[0].format = vk::kSceneColorFormat;
+    attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[0].loadOp = (ops & kColorClear) != 0u     ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                            : (ops & kColorDiscard) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
+                                                          : VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    // Att 1: scene depth (used in Subpass 0 only, never stored back to RAM).
+    attachments[1].format = depth_format_;
+    attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
+    const VkAttachmentLoadOp kept = (ops & kDepthDropped) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+    attachments[1].loadOp = (ops & kDepthClear) != 0u ? VK_ATTACHMENT_LOAD_OP_CLEAR : kept;
+    attachments[1].stencilLoadOp = (ops & kStencilClear) != 0u ? VK_ATTACHMENT_LOAD_OP_CLEAR : kept;
+    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    // Att 2: swapchain image (written whole in Subpass 1, ends presentable).
+    attachments[2].format = swap_format;
+    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[2].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[2].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    attachments[2].finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+    const VkAttachmentReference s0_color{0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference s0_depth{1u, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference s1_input{0u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkAttachmentReference s1_color{2u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpasses[2]{};
+    subpasses[0].pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpasses[0].colorAttachmentCount = 1u;
+    subpasses[0].pColorAttachments = &s0_color;
+    subpasses[0].pDepthStencilAttachment = &s0_depth;
+    subpasses[1].pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpasses[1].inputAttachmentCount = 1u;
+    subpasses[1].pInputAttachments = &s1_input;
+    subpasses[1].colorAttachmentCount = 1u;
+    subpasses[1].pColorAttachments = &s1_color;
+
+    VkSubpassDependency dependencies[4]{};
+    // EXTERNAL -> 0: scene colour & depth writes before Subpass 0.
+    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[0].dstSubpass = 0u;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                   VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                   VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependencies[0].dstStageMask = dependencies[0].srcStageMask;
+    dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    // 0 -> 1: tile-local scene colour output to Subpass 1 input attachment read.
+    dependencies[1].srcSubpass = 0u;
+    dependencies[1].dstSubpass = 1u;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+    dependencies[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    // EXTERNAL -> 1: synchronize swapchain acquire semaphore at COLOR_ATTACHMENT_OUTPUT_BIT.
+    dependencies[2].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[2].dstSubpass = 1u;
+    dependencies[2].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[2].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[2].srcAccessMask = 0u;
+    dependencies[2].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[2].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    // 1 -> EXTERNAL: present & end-of-pass attachment 0 layout return.
+    dependencies[3].srcSubpass = 1u;
+    dependencies[3].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[3].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[3].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    dependencies[3].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[3].dstAccessMask = 0u;
+
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.attachmentCount = 3u;
+    info.pAttachments = attachments;
+    info.subpassCount = 2u;
+    info.pSubpasses = subpasses;
+    info.dependencyCount = 4u;
+    info.pDependencies = dependencies;
+    VkRenderPass pass = VK_NULL_HANDLE;
+    vk::check(vkCreateRenderPass(vk::Context::get().device(), &info, nullptr, &pass), "direct present render pass");
+    direct_present_render_passes_.emplace(key, pass);
     return pass;
 }
 
@@ -631,6 +739,21 @@ bool RendererVk::create_layouts() {
         info.pushConstantRangeCount = 1;
         info.pPushConstantRanges = &push;
         vk::check(vkCreatePipelineLayout(device, &info, nullptr, &utility_layout_), "utility pipeline layout");
+    }
+    {
+        const VkDescriptorSetLayoutBinding binding{0u, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1u,
+                                                   VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        set_info.bindingCount = 1u;
+        set_info.pBindings = &binding;
+        vk::check(vkCreateDescriptorSetLayout(device, &set_info, nullptr, &direct_present_set_layout_),
+                  "direct present set layout");
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.setLayoutCount = 1u;
+        info.pSetLayouts = &direct_present_set_layout_;
+        info.pushConstantRangeCount = 1u;
+        info.pPushConstantRanges = &push;
+        vk::check(vkCreatePipelineLayout(device, &info, nullptr, &direct_present_layout_), "direct present layout");
     }
 
     // MSAA: the counts the device renders the scene's format and the depth format with and samples the depth with.
@@ -1246,6 +1369,10 @@ bool RendererVk::create_swapchain() {
             vkDestroyRenderPass(device, present_pass_, nullptr);
             present_pass_ = VK_NULL_HANDLE;
         }
+        if (present_pass_discard_ != VK_NULL_HANDLE) {
+            vkDestroyRenderPass(device, present_pass_discard_, nullptr);
+            present_pass_discard_ = VK_NULL_HANDLE;
+        }
         VkAttachmentDescription attachment{};
         attachment.format = format.format;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1277,6 +1404,8 @@ bool RendererVk::create_swapchain() {
         pass_info.dependencyCount = 1;
         pass_info.pDependencies = &dependency;
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &present_pass_), "present render pass");
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &present_pass_discard_), "present discard render pass");
         present_pass_format_ = format.format;
         if (present_pass_replaced) {
             // The format changed (HDR10 on or off; the device is idle): the chain's last passes and the plain blit are made again
@@ -1298,6 +1427,23 @@ bool RendererVk::create_swapchain() {
                                                                 VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
                                                             true, false, false);
             }
+        }
+    }
+    if (!hdr_made && draw_layout_.direct_present_pass == VK_NULL_HANDLE) {
+        direct_present_format_ = format.format;
+        draw_layout_.direct_present_pass = direct_present_render_pass(0u);
+        draw_layout_.direct_present_pass_clear = direct_present_render_pass(kColorClear | kDepthClear | kStencilClear);
+        if (present_pass_replaced && direct_present_pipeline_ == VK_NULL_HANDLE) {
+            constexpr VkColorComponentFlags kAll = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            direct_present_pipeline_ = create_utility_pipeline(
+                draw_layout_.direct_present_pass, direct_present_layout_, vk::UtilitySpirv::PresentVs,
+                vk::UtilitySpirv::DirectPresentPs, kAll, false, false, false, VK_SAMPLE_COUNT_1_BIT, true, 1u);
+#if defined(__ANDROID__)
+            direct_overlay_pipeline_ = create_utility_pipeline(
+                draw_layout_.direct_present_pass, utility_layout_, vk::UtilitySpirv::PresentVs,
+                vk::UtilitySpirv::OverlayPs, kAll, true, false, false, VK_SAMPLE_COUNT_1_BIT, true, 1u);
+#endif
         }
     }
     for (VkImage image : swapchain_.images) {
@@ -1422,6 +1568,7 @@ void RendererVk::apply_hdr_metadata(const PostOutput& levels) {
 }
 
 void RendererVk::destroy_swapchain() noexcept {
+    destroy_direct_present_framebuffers(false);
     const VkDevice device = vk::Context::get().device();
     if (device == VK_NULL_HANDLE) {
         return;
@@ -1563,7 +1710,8 @@ VkShaderModule RendererVk::utility_module(vk::UtilitySpirv shader) {
 VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayout layout, vk::UtilitySpirv vs_shader,
                                                vk::UtilitySpirv ps_shader, VkColorComponentFlags write_mask,
                                                bool blend, bool strip, bool depth_write,
-                                               VkSampleCountFlagBits samples, bool color_attachment) {
+                                               VkSampleCountFlagBits samples, bool color_attachment,
+                                               std::uint32_t subpass) {
     const VkDevice device = vk::Context::get().device();
     const VkShaderModule vs = utility_module(vs_shader);
     const VkShaderModule ps = utility_module(ps_shader);
@@ -1624,6 +1772,7 @@ VkPipeline RendererVk::create_utility_pipeline(VkRenderPass pass, VkPipelineLayo
     info.pDynamicState = &dynamic;
     info.layout = layout;
     info.renderPass = pass;
+    info.subpass = subpass;
     VkPipeline pipeline = VK_NULL_HANDLE;
     const VkResult result = vkCreateGraphicsPipelines(device, vk::shared_pipeline_cache(), 1, &info, nullptr, &pipeline);
     vkDestroyShaderModule(device, vs, nullptr);
@@ -1663,6 +1812,16 @@ bool RendererVk::create_utility_pipelines() {
     overlay_pipeline_ = create_utility_pipeline(present_pass_, utility_layout_, vk::UtilitySpirv::PresentVs,
                                                 vk::UtilitySpirv::OverlayPs, kAll, true, false, false);
 #endif
+    if (draw_layout_.direct_present_pass != VK_NULL_HANDLE && direct_present_pipeline_ == VK_NULL_HANDLE) {
+        direct_present_pipeline_ = create_utility_pipeline(
+            draw_layout_.direct_present_pass, direct_present_layout_, vk::UtilitySpirv::PresentVs,
+            vk::UtilitySpirv::DirectPresentPs, kAll, false, false, false, VK_SAMPLE_COUNT_1_BIT, true, 1u);
+#if defined(__ANDROID__)
+        direct_overlay_pipeline_ = create_utility_pipeline(
+            draw_layout_.direct_present_pass, utility_layout_, vk::UtilitySpirv::PresentVs,
+            vk::UtilitySpirv::OverlayPs, kAll, true, false, false, VK_SAMPLE_COUNT_1_BIT, true, 1u);
+#endif
+    }
     return true;
 }
 
@@ -1751,7 +1910,8 @@ void RendererVk::shutdown() {
         pictures_.clear();
         for (VkPipeline* pipeline : {&conversion_pipeline_, &display_filter_pipeline_,
                                      &conversion_pipeline_wide_, &display_filter_pipeline_wide_,
-             &depth_resolve_pipeline_, &blit_pipeline_, &overlay_pipeline_, &depth_copy_pipeline_}) {
+             &depth_resolve_pipeline_, &blit_pipeline_, &overlay_pipeline_, &depth_copy_pipeline_,
+             &direct_present_pipeline_, &direct_overlay_pipeline_}) {
             if (*pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, *pipeline, nullptr);
             *pipeline = VK_NULL_HANDLE;
         }
@@ -1836,7 +1996,7 @@ void RendererVk::shutdown() {
         stats_sum_.fill(0.0);
         profile_frame_ = pass_recording_ = false;
         destroy_swapchain();
-        for (VkRenderPass pass : {present_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
+        for (VkRenderPass pass : {present_pass_, present_pass_discard_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
             if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
         }
         // The scene passes (draw_layout_'s among them).
@@ -1844,6 +2004,11 @@ void RendererVk::shutdown() {
             vkDestroyRenderPass(device, pass, nullptr);
         }
         scene_render_passes_.clear();
+        for (const auto& [key, pass] : direct_present_render_passes_) {
+            vkDestroyRenderPass(device, pass, nullptr);
+        }
+        direct_present_render_passes_.clear();
+        direct_present_format_ = VK_FORMAT_UNDEFINED;
         wide_base_sampled_ = false;
         for (auto* group : {&draw_layout_.aux_passes, &draw_layout_.aux_passes_clear})
         for (auto& passes : *group) {
@@ -1859,19 +2024,20 @@ void RendererVk::shutdown() {
         for (auto* passes : {&draw_layout_.ms_passes, &draw_layout_.ms_passes_clear, &draw_layout_.wide_passes, &draw_layout_.wide_passes_clear}) {
             passes->fill(VK_NULL_HANDLE);
         }
-        present_pass_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ = depth_alone_pass_ = draw_layout_.target_pass =
-            draw_layout_.target_pass_clear =
+        present_pass_ = present_pass_discard_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ =
+            depth_alone_pass_ = draw_layout_.target_pass = draw_layout_.target_pass_clear =
+            draw_layout_.direct_present_pass = draw_layout_.direct_present_pass_clear =
             draw_layout_.scene_pass = draw_layout_.scene_pass_clear = VK_NULL_HANDLE;
-        for (VkPipelineLayout layout : {draw_layout_.layout, utility_layout_, layer2d_layout_}) {
+        for (VkPipelineLayout layout : {draw_layout_.layout, utility_layout_, layer2d_layout_, direct_present_layout_}) {
             if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
         }
-        draw_layout_.layout = utility_layout_ = layer2d_layout_ = VK_NULL_HANDLE;
+        draw_layout_.layout = utility_layout_ = layer2d_layout_ = direct_present_layout_ = VK_NULL_HANDLE;
         for (VkDescriptorSetLayout layout : {draw_layout_.sets[0], draw_layout_.sets[1], draw_layout_.sets[2],
-                                             utility_set_layout_, layer2d_set_layout_}) {
+                                             utility_set_layout_, layer2d_set_layout_, direct_present_set_layout_}) {
             if (layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, layout, nullptr);
         }
         draw_layout_.sets.fill(VK_NULL_HANDLE);
-        utility_set_layout_ = layer2d_set_layout_ = VK_NULL_HANDLE;
+        utility_set_layout_ = layer2d_set_layout_ = direct_present_set_layout_ = VK_NULL_HANDLE;
         if (linear_clamp_ != VK_NULL_HANDLE) vkDestroySampler(device, linear_clamp_, nullptr);
         linear_clamp_ = VK_NULL_HANDLE;
         context.collect();
@@ -2118,6 +2284,10 @@ void RendererVk::begin_frame() {
     pass_depth_unstored_ = false;
     swap_image_ = UINT32_MAX;
     scene_drawn_ = false;
+    direct_present_pending_ = false;
+    direct_present_active_ = false;
+    direct_present_finished_ = false;
+    direct_present_latest_ = nullptr;
 }
 
 std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback on_submitted,
@@ -3571,9 +3741,10 @@ void RendererVk::upload_touch_overlay(VkCommandBuffer commands) {
 // The platform overlay over the picture, inside the present pass: its texture spread over the whole swap chain image and
 // turned as the picture is (PresentVs), each piece's rectangle alone drawn (the scissor), blended source-over. The view's
 // pixels map to the image's by its size; a piece's edges are rounded, so pieces that touch in the view still do not overlap.
-void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h) {
+void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h, VkPipeline pipeline) {
+    const VkPipeline active_pipeline = pipeline != VK_NULL_HANDLE ? pipeline : overlay_pipeline_;
     const touch_overlay::Picture& picture = overlay_picture_;
-    if (picture.pieces.empty() || !overlay_texture_ || overlay_pipeline_ == VK_NULL_HANDLE || present_black_ ||
+    if (picture.pieces.empty() || !overlay_texture_ || active_pipeline == VK_NULL_HANDLE || present_black_ ||
         picture.view_width <= 0 || picture.view_height <= 0) {
         return;
     }
@@ -3591,7 +3762,7 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
     write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
     write.pImageInfo = &image_info;
     vkUpdateDescriptorSets(vk::Context::get().device(), 1, &write, 0, nullptr);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, active_pipeline);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &set, 0, nullptr);
     struct {
         std::uint32_t transform;
@@ -3616,15 +3787,94 @@ void RendererVk::draw_touch_overlay(VkCommandBuffer commands, int bb_w, int bb_h
 }
 #endif
 
-bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, bool black) {
-    end_layer_2d();  // a frame that took no picture after its 2D layer
-    const GpuPassScope pass{*this, GpuPass::Present};
-    present_black_ = black;
-    if (source == nullptr || !source->texture) {
-        throw std::runtime_error("present requested without a valid display picture blit source");
+void RendererVk::destroy_direct_present_framebuffers(bool defer) noexcept {
+    const VkDevice device = vk::Context::get().device();
+    if (device == VK_NULL_HANDLE) {
+        direct_present_framebuffers_.clear();
+        return;
     }
-    debug_log_backbuffer_readback();
-    end_scene_pass();
+    for (const DirectPresentFramebuffer& entry : direct_present_framebuffers_) {
+        if (entry.framebuffer == VK_NULL_HANDLE) {
+            continue;
+        }
+        const VkFramebuffer fb = entry.framebuffer;
+        if (defer) {
+            vk::Context::get().defer([device, fb] { vkDestroyFramebuffer(device, fb, nullptr); });
+        } else {
+            vkDestroyFramebuffer(device, fb, nullptr);
+        }
+    }
+    direct_present_framebuffers_.clear();
+}
+
+void RendererVk::retire_direct_present_framebuffers(VkImageView view) noexcept {
+    if (view == VK_NULL_HANDLE || direct_present_framebuffers_.empty()) {
+        return;
+    }
+    const VkDevice device = vk::Context::get().device();
+    for (std::size_t i = 0; i < direct_present_framebuffers_.size();) {
+        const DirectPresentFramebuffer& entry = direct_present_framebuffers_[i];
+        if (entry.color == view || entry.depth == view) {
+            const VkFramebuffer fb = entry.framebuffer;
+            if (fb != VK_NULL_HANDLE && device != VK_NULL_HANDLE) {
+                vk::Context::get().defer([device, fb] { vkDestroyFramebuffer(device, fb, nullptr); });
+            }
+            direct_present_framebuffers_[i] = direct_present_framebuffers_.back();
+            direct_present_framebuffers_.pop_back();
+        } else {
+            ++i;
+        }
+    }
+}
+
+VkFramebuffer RendererVk::direct_present_framebuffer() {
+    if (swap_image_ >= swapchain_.views.size() || !live_->color || !live_->depth ||
+        draw_layout_.direct_present_pass == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    const VkImageView color = live_->color->target_view;
+    const VkImageView depth = live_->depth->target_view;
+    const std::uint32_t w = swapchain_.image.width;
+    const std::uint32_t h = swapchain_.image.height;
+    for (DirectPresentFramebuffer& entry : direct_present_framebuffers_) {
+        if (entry.swap_image == swap_image_ && entry.color == color && entry.depth == depth &&
+            entry.width == w && entry.height == h) {
+            entry.last_used = frame_index_;
+            return entry.framebuffer;
+        }
+    }
+    const VkDevice device = vk::Context::get().device();
+    // Retire stale entries not used in the last 16 frames to bound cache growth.
+    for (std::size_t i = 0; i < direct_present_framebuffers_.size();) {
+        if (frame_index_ > direct_present_framebuffers_[i].last_used + 16u) {
+            const VkFramebuffer fb = direct_present_framebuffers_[i].framebuffer;
+            if (fb != VK_NULL_HANDLE) {
+                vk::Context::get().defer([device, fb] { vkDestroyFramebuffer(device, fb, nullptr); });
+            }
+            direct_present_framebuffers_[i] = direct_present_framebuffers_.back();
+            direct_present_framebuffers_.pop_back();
+        } else {
+            ++i;
+        }
+    }
+    const VkImageView attachments[3] = {color, depth, swapchain_.views[swap_image_]};
+    VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    info.renderPass = draw_layout_.direct_present_pass;
+    info.attachmentCount = 3u;
+    info.pAttachments = attachments;
+    info.width = w;
+    info.height = h;
+    info.layers = 1u;
+    VkFramebuffer made = VK_NULL_HANDLE;
+    vk::check(vkCreateFramebuffer(device, &info, nullptr, &made), "direct present framebuffer");
+    direct_present_framebuffers_.push_back({swap_image_, color, depth, w, h, made, frame_index_});
+    return made;
+}
+
+bool RendererVk::acquire_swapchain_image(bool capture_backbuffer) {
+    if (swap_image_ != UINT32_MAX) {
+        return true;
+    }
     vk::Context& context = vk::Context::get();
     Frame& frame = *frame_;
     surface_lock_ = std::unique_lock<std::timed_mutex>(host_window::surface_use, host_window::kSurfaceHandOver);
@@ -3683,6 +3933,148 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         vk::check(result, "vkAcquireNextImageKHR");
     }
     swap_image_ = image;
+    return true;
+}
+
+bool RendererVk::can_direct_present(const DisplayTexture* latest) const {
+    if (latest == nullptr || !latest->texture || ::galaxy::diagnosing(::galaxy::kDiagnoseOverlayProbe)) {
+        return false;
+    }
+    if (float_scene_ || swapchain_.hdr || wide_live_ || layer2d_live_ || target_pass_active_ || output_scene_active_) {
+        return false;
+    }
+    if (live_ != &scene_set_ || live_->samples != 1u || !live_->color || !live_->depth) {
+        return false;
+    }
+    if (temporal_mode() || scene_motion_ || frame_generation_running() || swapchain_fsr_) {
+        return false;
+    }
+    if (swapchain_.handle == VK_NULL_HANDLE || swapchain_dirty_ || surface_lost_ ||
+        host_window::surface_overdue.load(std::memory_order_acquire) ||
+        host_window::surface_withdrawn.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (swapchain_.format != direct_present_format_ || swapchain_.transform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+        return false;
+    }
+    if (draw_layout_.direct_present_pass == VK_NULL_HANDLE || direct_present_pipeline_ == VK_NULL_HANDLE) {
+        return false;
+    }
+#if defined(__ANDROID__)
+    if (direct_overlay_pipeline_ == VK_NULL_HANDLE) {
+        return false;
+    }
+#endif
+    if (post_.ready() && post_.settings().sharpness != 0u) {
+        return false;
+    }
+    const int bb_w = static_cast<int>(swapchain_.extent.width);
+    const int bb_h = static_cast<int>(swapchain_.extent.height);
+    if (bb_w <= 0 || bb_h <= 0) {
+        return false;
+    }
+    if (live_map_->width != bb_w || live_map_->height != bb_h ||
+        scene_extent_.width != bb_w || scene_extent_.height != bb_h ||
+        scene_rectangle_.width != bb_w || scene_rectangle_.height != bb_h) {
+        return false;
+    }
+    if (live_->color->width != swapchain_.image.width || live_->color->height != swapchain_.image.height ||
+        live_->depth->width != swapchain_.image.width || live_->depth->height != swapchain_.image.height) {
+        return false;
+    }
+    const auto aspect = galaxy::drawn_display_aspect();
+    const auto content_aspect = galaxy::presentation_content_aspect(
+        aspect ? aspect->content_aspect : galaxy::kDesignContentAspect, latest->prerecorded_movie);
+    galaxy::ContentViewport content = galaxy::fit_content_viewport(bb_w, bb_h, content_aspect);
+    if (content.width <= 0 || content.height <= 0) {
+        content = galaxy::ContentViewport{0, 0, bb_w, bb_h};
+    }
+    return content.left == 0 && content.top == 0 && content.width == bb_w && content.height == bb_h;
+}
+
+bool RendererVk::try_begin_direct_present(const DisplayTexture* latest) {
+    if (direct_present_active_) {
+        return true;
+    }
+    if (scene_pass_open_ || !can_direct_present(latest)) {
+        return false;
+    }
+    if (!acquire_swapchain_image(false)) {
+        return false;
+    }
+    if (direct_present_framebuffer() == VK_NULL_HANDLE) {
+        return false;
+    }
+#if defined(__ANDROID__)
+    upload_touch_overlay(commands_);
+#endif
+    present_black_ = false;
+    direct_present_pending_ = false;
+    direct_present_latest_ = nullptr;
+    direct_present_active_ = true;
+    return true;
+}
+
+void RendererVk::finish_direct_present() {
+    if (!direct_present_active_) {
+        return;
+    }
+    const GpuPassScope pass{*this, GpuPass::Present};
+    if (!scene_pass_open_) {
+        begin_scene_pass_with(0u, nullptr, false, "finish_direct_present");
+    }
+    const VkCommandBuffer commands = commands_;
+    vkCmdNextSubpass(commands, VK_SUBPASS_CONTENTS_INLINE);
+    const int bb_w = static_cast<int>(swapchain_.extent.width);
+    const int bb_h = static_cast<int>(swapchain_.extent.height);
+    const VkRect2D scissor{{0, 0}, {static_cast<std::uint32_t>(bb_w), static_cast<std::uint32_t>(bb_h)}};
+    const VkViewport viewport{0.0f, static_cast<float>(bb_h), static_cast<float>(bb_w), -static_cast<float>(bb_h), 0.0f, 1.0f};
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+    vkCmdSetScissor(commands, 0, 1, &scissor);
+
+    const VkDescriptorSet set = allocate_frame_set(direct_present_set_layout_);
+    const VkDescriptorImageInfo image_info{VK_NULL_HANDLE, live_->color->target_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.dstBinding = 0u;
+    write.descriptorCount = 1u;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+    write.pImageInfo = &image_info;
+    vkUpdateDescriptorSets(vk::Context::get().device(), 1u, &write, 0u, nullptr);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, direct_present_pipeline_);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, direct_present_layout_, 0u, 1u, &set, 0u, nullptr);
+    const std::uint32_t transform = 0u;
+    vkCmdPushConstants(commands, direct_present_layout_, kPushStages, 0u, sizeof(transform), &transform);
+    vkCmdDraw(commands, 3u, 1u, 0u, 0u);
+#if defined(__ANDROID__)
+    draw_touch_overlay(commands, bb_w, bb_h, direct_overlay_pipeline_);
+#endif
+    vkCmdEndRenderPass(commands);
+    scene_pass_open_ = false;
+    open_pass_mark_ = kNoPassMark;
+    scene_pass_closed_by_ = "finish_direct_present";
+    pass_depth_unstored_ = false;
+    direct_present_active_ = false;
+    direct_present_finished_ = true;
+    (void)galaxy::g_presentation_content.publish(bb_w, bb_h, galaxy::ContentViewport{0, 0, bb_w, bb_h});
+    host_window::native_settings_present();
+    reset_draw_bindings();
+}
+
+bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, bool black) {
+    end_layer_2d();  // a frame that took no picture after its 2D layer
+    const GpuPassScope pass{*this, GpuPass::Present};
+    present_black_ = black;
+    if (source == nullptr || !source->texture) {
+        throw std::runtime_error("present requested without a valid display picture blit source");
+    }
+    debug_log_backbuffer_readback();
+    end_scene_pass();
+    vk::Context& context = vk::Context::get();
+    if (!acquire_swapchain_image(capture_backbuffer)) {
+        return false;
+    }
+    const std::uint32_t image = swap_image_;
     const VkCommandBuffer commands = commands_;
     vk::Texture& display_picture = *source->texture;
     if (display_picture.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
@@ -3733,16 +4125,19 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
 #if defined(__ANDROID__)
     upload_touch_overlay(commands);
 #endif
+    const bool full_cover = !present_black_ && content.left == 0 && content.top == 0 &&
+                            content.width == bb_w && content.height == bb_h;
+    const bool skip_clear = full_cover && !::galaxy::diagnosing(::galaxy::kDiagnoseOverlayProbe);
     VkClearValue clear{};
     clear.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = present_pass_;
+    begin.renderPass = skip_clear ? present_pass_discard_ : present_pass_;
     begin.framebuffer = swapchain_.framebuffers[image];
     begin.renderArea = {{0, 0}, swapchain_.image};
-    begin.clearValueCount = 1;
-    begin.pClearValues = &clear;
+    begin.clearValueCount = skip_clear ? 0u : 1u;
+    begin.pClearValues = skip_clear ? nullptr : &clear;
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
-    if (vk::Context::get().quirks().clear_by_command) {
+    if (!skip_clear && vk::Context::get().quirks().clear_by_command) {
         const VkClearAttachment attachment{VK_IMAGE_ASPECT_COLOR_BIT, 0, clear};
         const VkClearRect rect{{{0, 0}, swapchain_.image}, 0, 1};
         vkCmdClearAttachments(commands, 1, &attachment, 1, &rect);

@@ -190,6 +190,8 @@ public:
         const FramePassRequest& params,
         std::uint64_t frame_index);
     void mark_display_copied(DisplayTexture& texture, std::uint64_t frame_index);
+    // Advances the picture number when a frame is written directly to the swapchain without copying to a DisplayTexture.
+    [[nodiscard]] std::uint64_t take_picture_number() noexcept { return next_picture_number_++; }
     // Native presentation: `texture` (a handed-over scene target colour target, its picture from the top left, taller than the
     // display picture) becomes the display picture's; the one it had is released as a copied display picture's would be.
     void adopt_picture(DisplayTexture& display_picture, gpu::TextureRef texture);

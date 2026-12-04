@@ -39,6 +39,7 @@ struct PoolSizes {
     std::uint32_t dynamic_storage = 0;
     std::uint32_t storage = 0;
     std::uint32_t storage_images = 0;
+    std::uint32_t input_attachments = 0;
 };
 // Sampled images the renderer's passes take in one frame's pool: all passes on come to about 80.
 inline constexpr std::uint32_t kPassSampledImages = 256u;
@@ -63,6 +64,7 @@ constexpr PoolSizes scaled(PoolSizes sizes, std::uint32_t factor) {
     sizes.dynamic_storage *= factor;
     sizes.storage *= factor;
     sizes.storage_images *= factor;
+    sizes.input_attachments *= factor;
     return sizes;
 }
 // A frame's descriptor pool: its constants sets, the renderer's own passes' sets, and without descriptor indexing a bound
@@ -73,7 +75,7 @@ constexpr PoolSizes frame_pool(bool bound_tables, std::uint32_t sets = kFrameSet
     const std::uint32_t pass_images = kPassSampledImages * (sets > kFrameSets ? sets / kFrameSets : 1u);
     return constants_sets(sets, {.images = (bound_tables ? sets * vk::kBoundTableSlots : 0u) + pass_images,
                                  .samplers = kFrameUtilitySamplers, .storage = kPassStorageBuffers,
-                                 .storage_images = kPassStorageImages});
+                                 .storage_images = kPassStorageImages, .input_attachments = 4u});
 }
 // The first pools hold a handful of sets; an overflow pool (a new pool when one is full, full size) is made as the content
 // asks, in every session.

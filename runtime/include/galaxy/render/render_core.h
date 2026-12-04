@@ -279,7 +279,7 @@ private:
     void plan_compose(core::ListData& now, const core::ListData* before, bool moving, std::uint8_t placed);
     [[nodiscard]] bool keep_compose_inputs(core::ListData& now);
     void release_compose_inputs(core::ListData& now) noexcept;
-    void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
+    void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time, bool want_present = false);
     void walk_pass(core::ListData& now, std::uint32_t index, std::uint32_t& target_channels);
     // NEBULA_PASS_COPY_FRAME: the frame so far, or before the list draws it the picture shown last, as `target`'s.
     void walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame);
@@ -733,6 +733,8 @@ private:
         MonotonicCadenceAccumulator& accumulator) noexcept;
     TextureStore texture_store_;
     DisplayPictures display_pictures_;
+    DisplayTexture direct_present_picture_{};
+    std::vector<std::uint32_t> walk_exec_passes_;
     WindowOwner window_owner_;
     Renderer renderer_;
 

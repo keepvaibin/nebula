@@ -1908,7 +1908,7 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
             (pass.layer == NEBULA_LAYER_TARGET ? draw_counts_.asked_target : draw_counts_.asked_scene) += tris;
         }
     }
-    const unsigned workers = recording_workers(pass);
+    const unsigned workers = renderer_.direct_present_active() ? 0u : recording_workers(pass);
     // G2.8: a list's later pictures replay what its first in-between picture recorded of a pass, with their own addresses.
     if (replay_walk_ != ReplayWalk::None) {
         const auto index = static_cast<std::uint32_t>(&pass - walk_.now->list->passes);
@@ -2563,7 +2563,7 @@ void RenderCore::walk_target_end(std::uint32_t channels) {
 // A target pass breaks the frame's pass where it stands: on a tiled GPU the frame target's colour, depth and stencil are
 // stored and loaded again around it (about 100 MB at 2960x1848). The planner (frame_plan.h) draws a target run that
 // touches no key of the frame just after the runs it depends on: its picture is the same, the frame unbroken.
-void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time) {
+void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time, bool want_present) {
     if (now.refused) {
         return;  // it names an id no table holds (Registries::bad_id): nothing of it is drawn, the picture shown stays
     }
@@ -2656,9 +2656,119 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     // Until the list's first pass the depth may hold what the list before left for it.
     renderer_.set_scene_depth_needed(true, false);
     renderer_.set_scene_records_parallel(now.records_parallel);
+    std::uint32_t direct_present_arm_exec = NEBULA_NONE32;
+    std::uint32_t direct_present_show_exec = NEBULA_NONE32;
+    bool direct_present_arm_deferred = false;
+    if (want_present && !walk_.between && !wide_scene_ &&
+        renderer_.can_direct_present(display_pictures_.latest())) {
+        walk_exec_passes_.clear();
+        for (const core::PlannedRun& run : now.plan_runs) {
+            for (std::uint32_t p = run.first; p < run.end; ++p) {
+                walk_exec_passes_.push_back(p);
+            }
+        }
+        std::size_t show_exec = walk_exec_passes_.size();
+        for (std::size_t idx = 0; idx < walk_exec_passes_.size(); ++idx) {
+            if (list.passes[walk_exec_passes_[idx]].kind == NEBULA_PASS_SHOW) {
+                show_exec = idx;
+                break;
+            }
+        }
+        if (show_exec > 0u && show_exec < walk_exec_passes_.size()) {
+            const bool aa_may_run = renderer_.direct_present_aa_active();
+            const bool clear_draws = renderer_.clears_with_draw();
+            const auto& unmade = unmade_copies_[0];
+            const auto reads_unmade = [&](const NebulaFramePass& pass) {
+                if (unmade.empty()) {
+                    return false;
+                }
+                const std::uint32_t* keys = list.pass_keys + pass.first_key;
+                for (std::uint32_t k = 0; k < pass.read_count; ++k) {
+                    for (const auto& u : unmade) {
+                        if (u.first == keys[k]) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            std::size_t segment_start = 0u;
+            bool deferred = false;
+            for (std::size_t idx = show_exec; idx-- > 0u;) {
+                const NebulaFramePass& pass = list.passes[walk_exec_passes_[idx]];
+                if (reads_unmade(pass)) {
+                    segment_start = idx + 1u;
+                    break;
+                }
+                bool breaks = false;
+                bool starts_pass_inside = false;
+                switch (pass.kind) {
+                case NEBULA_PASS_TAKE_FRAME:
+                case NEBULA_PASS_COPY_FRAME:
+                case NEBULA_PASS_COPY_DEPTH:
+                case NEBULA_PASS_POST:
+                case NEBULA_PASS_NATIVE:
+                case NEBULA_PASS_BLOOM_HOLD:
+                    breaks = true;
+                    break;
+                case NEBULA_PASS_DRAW:
+                    breaks = pass.layer == NEBULA_LAYER_TARGET;
+                    break;
+                case NEBULA_PASS_SCENE_END:
+                    breaks = aa_may_run;
+                    break;
+                case NEBULA_PASS_BLOOM_NORMAL:
+                case NEBULA_PASS_BLOOM_SIMPLE:
+                    starts_pass_inside = true;
+                    break;
+                case NEBULA_PASS_OPAQUE_END:
+                    starts_pass_inside = ambient_occlusion_;
+                    break;
+                case NEBULA_PASS_CLEAR:
+                    breaks = (pass.clear_channels & NEBULA_CLEAR_DEPTH) == 0u &&
+                             (pass.clear_channels & NEBULA_CLEAR_STENCIL) != 0u && clear_draws;
+                    break;
+                default:
+                    break;
+                }
+                if (starts_pass_inside) {
+                    segment_start = idx;
+                    deferred = true;
+                    break;
+                }
+                if (breaks) {
+                    segment_start = idx + 1u;
+                    break;
+                }
+            }
+            if (segment_start < show_exec) {
+                bool all_ready = true;
+                const std::size_t check_from = deferred ? segment_start + 1u : segment_start;
+                for (std::size_t idx = check_from; idx < show_exec; ++idx) {
+                    const NebulaFramePass& pass = list.passes[walk_exec_passes_[idx]];
+                    if (pass.kind != NEBULA_PASS_DRAW) {
+                        continue;
+                    }
+                    for (std::uint32_t i = pass.first_item; i < pass.first_item + pass.item_count; ++i) {
+                        const std::uint32_t id = list.items[i].pipeline;
+                        if (!pipelines_.has(id, kSceneVariantPresent, 0u)) {
+                            all_ready = false;
+                            pipelines_.prepare_one(id, registries_.pipeline(id), kSceneVariantPresent, 0u);
+                        }
+                    }
+                }
+                if (all_ready) {
+                    direct_present_arm_exec = static_cast<std::uint32_t>(segment_start);
+                    direct_present_show_exec = static_cast<std::uint32_t>(show_exec);
+                    direct_present_arm_deferred = deferred;
+                }
+            }
+        }
+    }
     // The planner's runs (frame_plan.h). A run drawn away from its place touches no key of the frame: it is drawn with
     // its target opened and closed around it, under the sky of the scene it sat in.
     std::uint32_t open_scene = NEBULA_NONE32;
+    std::uint32_t exec_idx = 0u;
     walk_frame_drawn_ = false;
     for (const core::PlannedRun& run : now.plan_runs) {
         if (run.moved) {
@@ -2668,7 +2778,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             if (run.scene != NEBULA_NONE32) {
                 set_scene_sky(list.passes[run.scene]);  // as its views had it in place
             }
-            for (std::uint32_t p = run.first; p < run.end; ++p) {
+            for (std::uint32_t p = run.first; p < run.end; ++p, ++exec_idx) {
                 walk_pass(now, p, target_channels);
             }
             if (target_open_) {
@@ -2679,7 +2789,17 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             }
             continue;
         }
-        for (std::uint32_t p = run.first; p < run.end; ++p) {
+        for (std::uint32_t p = run.first; p < run.end; ++p, ++exec_idx) {
+            if (exec_idx == direct_present_arm_exec) {
+                if (direct_present_arm_deferred) {
+                    renderer_.arm_direct_present(display_pictures_.latest());
+                } else {
+                    (void)renderer_.try_begin_direct_present(display_pictures_.latest());
+                }
+            } else if (direct_present_arm_deferred && exec_idx > direct_present_arm_exec &&
+                       exec_idx < direct_present_show_exec && !renderer_.direct_present_active()) {
+                (void)renderer_.try_begin_direct_present(display_pictures_.latest());
+            }
             // What the renderer may drop of the frame's depth and stencil (plan_depth_needs).
             const std::uint8_t depth = p < now.scene_depth.size() ? now.scene_depth[p] : core::kDepthNeeded;
             renderer_.set_scene_depth_needed((depth & core::kDepthNeeded) != 0u, (depth & core::kDepthDies) != 0u);
@@ -2692,6 +2812,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             }
         }
     }
+    renderer_.disarm_direct_present();
     if (target_open_) {
         walk_target_end(target_channels);
     }
@@ -3132,6 +3253,27 @@ void RenderCore::walk_native(const NebulaFrameList& list, const NebulaFramePass&
 }
 
 void RenderCore::walk_show() {
+    if (renderer_.direct_present_active()) {
+        const bool real = !walk_.between;
+        renderer_.finish_direct_present();
+        if (real) {
+            galaxy::timeline::record(galaxy::timeline::Event::DisplayCopy, stat_pictures_made_);
+            picture_made_in_chunk_ = true;
+            ++stat_pictures_made_;
+            record_monotonic_cadence_sample(picture_made_cadence_);
+        }
+        const DisplayTexture* latest = display_pictures_.latest();
+        direct_present_picture_ = {};
+        direct_present_picture_.slot = latest != nullptr ? latest->slot : 0u;
+        direct_present_picture_.frame_stamp = frame_index_;
+        direct_present_picture_.picture_number = display_pictures_.take_picture_number();
+        direct_present_picture_.pointer_response = render_pointer_response_;
+        direct_present_picture_.still_run = render_still_run_;
+        direct_present_picture_.prerecorded_movie = render_movie_content_;
+        direct_present_picture_.presentable = true;
+        ++walk_view_stamp_;
+        return;
+    }
     FramePassRequest request{};
     request.display = true;
     const bool real = !walk_.between;

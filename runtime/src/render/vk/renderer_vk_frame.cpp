@@ -173,6 +173,12 @@ void RendererVk::destroy_scene_set(SceneSet& set) {
         vk::Context::get().defer([device, retired] { vkDestroyFramebuffer(device, retired, nullptr); });
         set.framebuffer = VK_NULL_HANDLE;
     }
+    if (set.color && set.color->target_view != VK_NULL_HANDLE) {
+        retire_direct_present_framebuffers(set.color->target_view);
+    }
+    if (set.depth && set.depth->target_view != VK_NULL_HANDLE) {
+        retire_direct_present_framebuffers(set.depth->target_view);
+    }
     retire(std::move(set.color));
     retire(std::move(set.depth));
     retire(std::move(set.ms_color));
@@ -553,7 +559,8 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     pass_variant_ = scene_variant();
     pass_area_ = begin.renderArea;
     const bool hold_depth = frame_depth && !pass_depth_unstored_ && scene_depth_dies_;
-    if (!secondary && (hold_depth || scene_records_parallel_) && (!stats_open || vk::Context::get().inherited_queries())) {
+    if (!secondary && !direct_present_active_ && (hold_depth || scene_records_parallel_) &&
+        (!stats_open || vk::Context::get().inherited_queries())) {
         const VkCommandBuffer held = take_record_commands();
         if (held != VK_NULL_HANDLE) {
             VkCommandBufferInheritanceInfo& inherit = held_pass_.inherit;
@@ -612,7 +619,7 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
 }
 
-void RendererVk::end_scene_pass(const char* caller) {
+void RendererVk::end_scene_pass(const char* caller, bool discard_msaa) {
     if (!scene_pass_open_) {
         return;
     }
@@ -620,7 +627,7 @@ void RendererVk::end_scene_pass(const char* caller) {
     pass_depth_unstored_ = false;
     if (held_pass_.open) {
         scene_pass_closed_by_ = caller;
-        end_held_pass();
+        end_held_pass(discard_msaa);
         return;
     }
     vkCmdEndRenderPass(commands_);
@@ -658,7 +665,7 @@ void RendererVk::begin_held_commands(VkCommandBuffer commands) {
 
 // The held pass ends: begun in the frame's command buffer (the scene target's with its depth stored only if the walk still
 // needs it), its recorded commands run in order, ended. Its timestamps stand where an inline pass's would.
-void RendererVk::end_held_pass() {
+void RendererVk::end_held_pass(bool discard_msaa) {
     vk::check(vkEndCommandBuffer(held_pass_.commands), "vkEndCommandBuffer (held scene pass)");
     held_pass_.ran.push_back(held_pass_.commands);
     const VkCommandBuffer frame = frames_[frame_slot_].commands;
@@ -670,7 +677,11 @@ void RendererVk::end_held_pass() {
     next_mark_label_ = held_pass_.caller;
     (void)gpu_pass_mark(held_pass_.mark, true);
     next_mark_label_ = nullptr;
-    const unsigned ops = held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored);
+    const unsigned ops = held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored) |
+                         (discard_msaa && held_pass_.frame_depth &&
+                                  (held_pass_.variant & kSceneVariantSamplesMask) != 0u
+                              ? kMsaaUnstored
+                              : 0u);
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = held_pass_.frame_depth ? scene_render_pass(held_pass_.variant, ops) : held_pass_.pass;
     begin.framebuffer = held_pass_.framebuffer;
@@ -1962,6 +1973,9 @@ void RendererVk::record_scene_ao() {
                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
                   VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    if (direct_present_pending_) {
+        (void)try_begin_direct_present(direct_present_latest_);
+    }
     begin_scene_pass();
     if (made) {
         ao_.finish(commands_, draw_layout_.pass_for(scene_variant(), false), scene_samples_log2(), allocate);
@@ -1984,6 +1998,12 @@ bool RendererVk::ensure_wide_set(SceneSet& set, VkFormat format) {
         const VkFramebuffer retired = set.framebuffer;
         context.defer([device, retired] { vkDestroyFramebuffer(device, retired, nullptr); });
         set.framebuffer = VK_NULL_HANDLE;
+    }
+    if (set.color && set.color->target_view != VK_NULL_HANDLE) {
+        retire_direct_present_framebuffers(set.color->target_view);
+    }
+    if (set.depth && set.depth->target_view != VK_NULL_HANDLE) {
+        retire_direct_present_framebuffers(set.depth->target_view);
     }
     retire(std::move(set.color));
     retire(std::move(set.ms_color));
@@ -2241,8 +2261,11 @@ void RendererVk::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             bloom_.give_glow(std::move(glow));
         }
         if (bloom_.prepare(commands_, in, p, allocate)) {
+            if (direct_present_pending_) {
+                (void)try_begin_direct_present(direct_present_latest_);
+            }
             begin_scene_pass_with(0u, nullptr, false);
-            bloom_.finish(commands_, scene_pass, scene_samples_log2(), allocate);
+            bloom_.finish(commands_, draw_layout_.pass_for(scene_variant(), false), scene_samples_log2(), allocate);
         }
     }
     reset_draw_bindings();
@@ -2252,6 +2275,9 @@ void RendererVk::game_bloom(std::uint32_t kind, const bloom::Values& v) {
 void RendererVk::retire(gpu::TextureRef texture) {
     if (!texture) {
         return;
+    }
+    if (texture->target_view != VK_NULL_HANDLE) {
+        retire_direct_present_framebuffers(texture->target_view);
     }
     const std::uint64_t bytes = allocation_bytes(texture.get());
     retire_ring_.retire(frame_slot_, std::move(texture), bytes);
@@ -2524,7 +2550,7 @@ gpu::TextureRef RendererVk::take_frame_picture(gpu::TextureRef fresh) {
         end_wide_scene();
     }
     end_layer_2d();
-    end_scene_pass();
+    end_scene_pass("take_frame_picture", true);
     return swap_scene_color(std::move(fresh));
 }
 
@@ -3267,6 +3293,9 @@ gpu::TextureRef RendererVk::swap_scene_color(gpu::TextureRef fresh, bool preserv
 }
 
 VkFramebuffer RendererVk::scene_framebuffer() {
+    if (direct_present_active_) {
+        return direct_present_framebuffer();
+    }
     const bool multisampled = live_->samples > 1u;
     if (!live_->turned) {
         return live_->framebuffer;

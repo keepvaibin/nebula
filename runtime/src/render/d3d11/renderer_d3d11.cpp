@@ -1465,8 +1465,13 @@ gpu::Address RendererD3D11::zero_stream(std::uint32_t bytes) {
 void RendererD3D11::draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width,
                                            unsigned height, const galaxy::ContentViewport& content) {
     ID3D11DeviceContext1* const ctx = context();
-    constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    ctx->ClearRenderTargetView(target, kBlack);
+    const bool full_cover = !present_black_ && content.left == 0 && content.top == 0 &&
+                            content.width == static_cast<int>(swap_width_) &&
+                            content.height == static_cast<int>(swap_height_);
+    if (!full_cover) {
+        constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        ctx->ClearRenderTargetView(target, kBlack);
+    }
     if (present_black_) {
         return;
     }
