@@ -295,12 +295,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release.outputs.ref }}
-      - name: LumaLink at the version installer/lumakit names
+      - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
         shell: bash
         run: |
           # Byte for byte (no CRLF on Windows): the kit's sources are packed as they are, and the check compares them.
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/lumalink.git "$RUNNER_TEMP/lumalink"
-          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < installer/lumakit/lumalink-version.txt)"
+          # The one pin: the mod tests and the gate build LumaLink at it, and installer/lumakit/lumakit.luma is built with it.
+          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
           # LumaLink builds with the Nebula commit it names (its crates use Nebula's importer).
           git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
           git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"

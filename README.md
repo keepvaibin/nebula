@@ -194,7 +194,7 @@ On Linux and macOS, `cmake -S tests/unit -B build/unit` builds the same unit tes
 
 Each script lists its arguments at the top. Each takes a folder holding `lumakit.luma` (`-ShippedMods`, `--shipped`
 or `-m`): copy `installer/lumakit/lumakit.luma` there. `tools/build_lumakit.py` builds LumaKit from LumaLink's
-`lumakit` folder, at the LumaLink version in `installer/lumakit/lumalink-version.txt`, and checks that the file in
+`lumakit` folder, at the LumaLink commit in `tools/lumacore/lumalink.commit`, and checks that the file in
 `installer/lumakit` is that build.
 
 ### Make a release
