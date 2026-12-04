@@ -333,6 +333,7 @@ mod tests {
         assert!(stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "4"));
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "4"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
+        assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
         assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.0000015"));
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
         assert_eq!(effects.rows.len(), 3327, "the effects of data/rt_effects.tsv");
