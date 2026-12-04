@@ -169,6 +169,6 @@ order	step	package	title	package_needs	card_file	state	commit
 168	G10.16	G10	The frame's two full-screen copies cut: the draw-back gone, the last passes drawn into the swap chain image	S0.2	05-NATIVE-LANE-G.md	open	
 169	G10.10	G10	Pacing invisible on every device	S0.2	05-NATIVE-LANE-G.md	open	
 170	G10.14b	G10	Two refreshes at 60 Hz after a stage load: the depth's way back down predicted, its overheads read at every depth	S0.2	05-NATIVE-LANE-G.md	open	
-171	Z.1	Z	Profiles taken again	everything	05-NATIVE-LANE-G.md	open	
+171	Z.1	Z	Profiles taken again	everything	05-NATIVE-LANE-G.md	landed	b1103768a
 172	Z.2	Z	The end check	everything	05-NATIVE-LANE-G.md	open	
 173	Z.3	Z	The statement and the two builds	everything	05-NATIVE-LANE-G.md	open	
