@@ -1,0 +1,10 @@
+The game's second profile, for the Itanium-ABI builds (Android, Linux, macOS): the tour's 102 stops in fixed steps on the
+tablet (SM-X810) with the rows module (smg_game, the harness's), merged with the counts of the plain module
+(smg_game_plain, the players' start) over the in-game benchmark's 15 stages on the tablet (Harness.java nebula.benchmark).
+A function outside an unnamed namespace and a static function are named with their file's name only (no folder), so a
+build in any folder reads it as it is (no rekey).
+commit: dc5d07f18 (tour, rows module), 2772e015d (benchmark, plain module)
+made: 2026-12-04
+llvm: the NDK's llvm-profdata (Android clang 19.0.1, NDK 28.2.13676358), the oldest LLVM of the three builds that read it
+processes: 103 (102 tour stops, 1 benchmark)
+tour: 102 of 102 stops (exit 0); benchmark: 15 of 15 stages (exit 0, the plain module)

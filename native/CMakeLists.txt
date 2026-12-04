@@ -437,8 +437,11 @@ if(NEBULA_PGO)
     # The line tools/gate/pgo.py check knows a profile build's log by.
     message(STATUS "Nebula game profile: ${game_profile}")
     # Every object is compiled with the profile's counts: a new profile builds them again (an incremental build kept the
-    # old profile's objects, and its log had no staleness line for pgo.py check to read).
-    set_property(SOURCE ${module_sources} ${game_sources} APPEND PROPERTY OBJECT_DEPENDS "${game_profile}")
+    # old profile's objects, and its log had no staleness line for pgo.py check to read). The game's math files too: an
+    # old profile's summary left in nebula_math.c's bitcode stops the ThinLTO link ("ProfileSummary: IDs have
+    # conflicting values"). Named here, not as game_runtime_sources, whose Windows entry is a generator expression.
+    set_property(SOURCE ${module_sources} ${game_sources} math/src/nebula_math.c math/src/nebula_libm.c math/src/nebula_libc.c
+                 APPEND PROPERTY OBJECT_DEPENDS "${game_profile}")
     # Two files the profile can never hold are built without it (pgo.py check would name them unknown on every build):
     # math/src/nebula_runtime_win.c, which an instrumented module leaves out (its counters need the C runtime in the
     # module, nebula_module_with_crt); and the generated luma_types_table.cpp, whose functions sit in an unnamed

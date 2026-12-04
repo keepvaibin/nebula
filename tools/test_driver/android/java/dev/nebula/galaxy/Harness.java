@@ -16,7 +16,9 @@ import java.util.List;
  * game screen with the intent extra "nebula.harness" naming it; the game then runs as the desktop runner runs it
  * (tools/test_driver/luma_test): the run's own folders, the test extension, a time limit. With the extra
  * "nebula.start_check" (frames) the start is the push workflow's start check instead (host_main.cpp run_start_check):
- * the run's settings and data folders, no game data, no extension.
+ * the run's settings and data folders, no game data, no extension. With "nebula.benchmark" (1) the game plays the in-game
+ * benchmark in the run's folders and exits (--benchmark 1): the host's own module (the players' plain one), no extension,
+ * no time limit; the profile's training reads the plain module's counts from it (settings/counts, tools/gate/pgo.py).
  */
 final class Harness {
     private Harness() {}
@@ -92,6 +94,17 @@ final class Harness {
                 "--data", new File(folder, "appdata").getPath(),
                 "--settings", new File(folder, "settings").getPath(),
                 "--crash-dumps", folder.getPath()};
+        }
+        if (activity.getIntent().getIntExtra("nebula.benchmark", 0) > 0) {
+            return new String[] {
+                "--benchmark", "1",
+                "--data", new File(folder, "appdata").getPath(),
+                "--pak", GameFiles.pak(activity).getPath(),
+                "--saves", new File(folder, "saves").getPath(),
+                "--settings", new File(folder, "settings").getPath(),
+                "--crash-dumps", folder.getPath(),
+                // The rows module's path, as the shipped app gives it (GameActivity): the host loads the plain one beside it.
+                "--module", activity.getApplicationInfo().nativeLibraryDir + "/libsmg_game.so"};
         }
         final String libraries = activity.getApplicationInfo().nativeLibraryDir;
         final List<String> arguments = new ArrayList<>(List.of(
