@@ -43,8 +43,9 @@ struct RtLamp {
 };
 
 // The stage's exposure, lux: the light a fully lit surface of it stands in, from its ambient and key brightness
-// (0 to 1 each): 40 in the dark of space, where a glow carries far, to 150 on a bright day.
-[[nodiscard]] float rt_stage_exposure(float ambient, float key) noexcept;
+// (0 to 1 each): 40 in the dark of space, where a glow carries far, to 150 on a bright day; or between a stage's own
+// limits (rt_stages.h exposure low, exposure high).
+[[nodiscard]] float rt_stage_exposure(float ambient, float key, float low = 40.0f, float high = 150.0f) noexcept;
 
 class RtEmitterList {
 public:

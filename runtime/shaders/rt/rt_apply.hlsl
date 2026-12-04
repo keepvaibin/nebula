@@ -8,6 +8,8 @@
 // A pixel with no surface the tracer named keeps 1.
 // On a frame with the game's lamps (rt_lights.hlsl), also what they add: their light D, a share of the surface's
 // colour, on that colour (S.base): the renderer adds it after the multiply (out = scene x factor + base x D).
+// Under the player, the landing cue: the game's drop shadow under him (drawn by the raster no more) as a soft disc of
+// shade along his drop, so where he will land shows as it does in the game.
 #include "rt_common.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
@@ -19,6 +21,29 @@ Texture2D<float4> g_lamps : register(t14);     // rgb D, the lamps' light filter
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // bit 1: rgb what the lamps add, base x D
+
+// How much of the light the landing cue takes at its middle.
+static const float kLandingCue = 0.30f;
+
+// The landing cue (g_more.z bit 13; its line in g_pass_value, core::RtFrameInput::cue): on a face looking up against the
+// drop, from above the feet to the drop's end, a disc as wide as the body, its edge widening with the fall as the drop
+// light's (g_stage.w) and its shade fading toward the end. 1: no cue there.
+float landing_cue(int2 pixel, float3 normal) {
+    const float3 place = place_at(pixel);
+    const float4 feet = g_pass_value[0], way = g_pass_value[1];
+    const float start = g_pass_value[2].x;
+    const float3 off = place - feet.xyz;
+    const float along = dot(off, way.xyz);
+    if (place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+        return 1.0f;
+    }
+    const float height = along - start;
+    const float aside = length(off - along * way.xyz);
+    const float wide = max(height * g_stage.w, 1.0f);
+    const float under = 1.0f - smoothstep(feet.w - wide, feet.w + wide, aside);
+    const float fade = 1.0f - saturate(height / max(way.w - start, 1.0f));
+    return lerp(1.0f, 1.0f - under * fade, kLandingCue);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -50,8 +75,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The raster clamps its channel at 1 (GX: ambient + key x facing, saturated): a face lit past white keeps white
     // until the traced light takes it under 1.
     // No sun traced (a stage without one): the scene keeps its own light; the lamps still add theirs.
-    const float3 factor = (g_more.z & 1u) == 0u ? float3(1.0f, 1.0f, 1.0f)
-                                                : lit * min(sky * open_ + sun * v, 1.0f) / max(min(whole, 1.0f), 1e-5f) + (1.0f - lit);
+    float3 factor = (g_more.z & 1u) == 0u ? float3(1.0f, 1.0f, 1.0f)
+                                          : lit * min(sky * open_ + sun * v, 1.0f) / max(min(whole, 1.0f), 1e-5f) + (1.0f - lit);
+    if ((g_more.z & 8192u) != 0u) {
+        const float cue = landing_cue(pixel.xy, smooth_);
+        rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
+        factor *= cue;
+    }
     rt_count_sum(32u, dot(factor, float3(0.2126f, 0.7152f, 0.0722f)) < 0.98f ? 1u : 0u);  // pixels the traced sun darkens
     g_factor[id.xy] = float4(saturate(factor), 1.0f);
     if ((g_pass.w & 2u) != 0u) {

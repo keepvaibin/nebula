@@ -235,7 +235,7 @@ struct RtPassConstants {
 static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
-inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u;
+inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high): all medium.
 inline constexpr std::uint32_t kRtPartsMedium = 0xAAAu;
 
@@ -273,6 +273,12 @@ struct RtFrameInput {
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool under_water = false;
+    float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
+    // The landing cue under the player (rt_apply.hlsl landing_cue), in the eye's space: the feet and the body's radius
+    // across the drop; the drop's way (unit) and how far it falls from the feet; where the cue starts (from the feet
+    // along the drop: less than 0, above them). Read where landing_cue.
+    float cue[3][4]{};
+    bool landing_cue = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -342,8 +348,17 @@ public:
     std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
     std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its first draw lit by
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
+    // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
+    // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
+    std::vector<std::uint32_t> frame_hidden_volumes;
+    std::vector<std::uint32_t> frame_drawn_slots, frame_player_slots;  // the scene's opaque draws' slots, the player's
+    float frame_cue[2][4]{};
+    bool frame_cue_on = false;
+    bool sun_traced = false;                       // the last frame traced a sun (the drops it shadows itself)
+    std::uint32_t frame_drops_taken = 0u;          // drop shadows the tracer draws in place of the game's
     RtEmitterList frame_lamps;                     // and as the lights pass reads them
     bool stage_light_told = false;                 // the log has said the shares come from the key light
+    std::uint32_t stage_told = 0xFFFFFFFFu;        // the stage whose row the log last named
     // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
     std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)

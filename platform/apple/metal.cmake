@@ -98,6 +98,7 @@ set(nebula_apple_rt_dir "${nebula_root}/runtime/src/render/rt")
 target_sources(galaxy_render_mtl PRIVATE
     "${nebula_apple_rt_dir}/rt_caps.cpp"
     "${nebula_apple_rt_dir}/rt_active.cpp"
+    "${nebula_root}/runtime/src/render/core/rt_stages.cpp"
     "${nebula_apple_rt_dir}/rt_denoiser.cpp"
     "${nebula_apple_rt_dir}/rt_geometry.cpp"
     "${nebula_apple_rt_dir}/rt_scene.cpp"

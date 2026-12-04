@@ -70,6 +70,7 @@
 #include "galaxy/pointer_control.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
+#include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/calibration_scene.h"
@@ -2327,6 +2328,9 @@ void submit_frame(bool present, bool black, bool list_shows = false) {
 void svc_game_stage(void*, const char* name) {
     if (name != nullptr && gSceneStage != name) {
         gSceneStage = name;
+#if defined(NEBULA_HOST_RENDERER)
+        galaxy::render::rt::note_rt_stage(name);  // the tracer's row for the stage (render/core/rt_stages.h)
+#endif
         // Another stage is loaded (the name comes with each 3D scene, so only a change is one): its first cycles are not
         // the hint session's measure of the work (Android, API 36).
         galaxy::host::perf_hint_workload_spike("stage load");
@@ -3212,6 +3216,21 @@ const galaxy::assets::AssetStore& asset_table() {
     return gPak.store;
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+// Ray tracing's table of each stage's numbers in the pak (nebula-import cook/rt_data.rs, with the mods' rows), read once
+// before the renderer starts; a pak without it leaves every stage the defaults.
+void load_rt_stage_table() {
+    std::string text;
+    const std::optional<galaxy::assets::Entry> entry = asset_table().find(galaxy::render::rt::kRtStagesPath);
+    if (entry && !entry->folder) {
+        text.resize(static_cast<std::size_t>(entry->length));
+        if (!gPak.store.read(entry->position, text.size(), text.data())) {
+            text.clear();
+        }
+    }
+    galaxy::render::rt::set_rt_stage_table(text);
+}
+#endif
 
 int asset_entry_out(const std::optional<galaxy::assets::Entry>& entry, NebulaAssetEntry* out) {
     if (!entry) {
@@ -6753,6 +6772,9 @@ int main(int argc, char** argv) {
             galaxy::render::set_movie_mod_folders(galaxy::mods::movie_folders(mods));
             prepare_mod_files(settings_folder, game_id, std::move(mods));
         }
+#if defined(NEBULA_HOST_RENDERER)
+        load_rt_stage_table();  // with the mods' rows, now that their store is attached
+#endif
         {
             // The session's mods, for crash reports: one line each, and whether one changes the game itself.
             std::string lines;

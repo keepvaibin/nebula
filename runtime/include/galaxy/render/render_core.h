@@ -52,6 +52,8 @@
 #include <unordered_set>
 #include <vector>
 
+struct NebulaRtSignals;  // the game's ray-tracing record (native/petari/include/Game/Util/RtSignals.h)
+
 namespace galaxy::render {
 
 namespace core {
@@ -247,8 +249,14 @@ private:
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
     bool rt_takes_lamps();
+    // The game's drop shadows of this walk's record (rt_takes_lamps reads them): those the tracer draws, and the landing
+    // cue's line under the player.
+    void rt_drops(const NebulaRtSignals& signals);
+    // A slot whose drop shadow the tracer draws this walk: its stencil volume's draws are left out (draw_walker.cpp).
+    [[nodiscard]] bool rt_hides(std::uint32_t slot) const noexcept;
 #else
     bool rt_takes_lamps() noexcept { return false; }
+    [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}

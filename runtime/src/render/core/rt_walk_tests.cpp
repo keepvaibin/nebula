@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
 
 #include "render/rt/rt_backend_fake.h"
@@ -483,6 +484,38 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
 
 }  // namespace
 
+// The pak's stage table: each row's numbers by the stage's name in any case, a cell out of its range held to it, an
+// empty cell the default, a stage without a row the defaults; the exposure between a row's limits.
+bool the_stage_rows_are_read() {
+    bool ok = true;
+    RtStageTable table;
+    const std::size_t rows = table.read(
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\tnote\r\n"
+        "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t\r\n"
+        "TestB\tkey\r\n"
+        "\tobject\r\n");
+    ok &= expect(rows == 3u && table.size() == 3u, "three named rows are read (a row without a name is not)");
+    const RtStage* library = table.find(rt_stage_hash("libraryroom"));
+    ok &= expect(library != nullptr && library->sun == RtStage::Sun::None && library->sun_gain == 1.0f &&
+                     library->water_clear == kRtStageDefaults.water_clear,
+                 "a row is found by its name in any case; its empty cells keep the defaults");
+    const RtStage* a = table.find(rt_stage_hash("TestA"));
+    ok &= expect(a != nullptr && a->sun == RtStage::Sun::Fixed && a->direction[1] == 1.0f && a->direction[0] == 0.0f,
+                 "a direction toward the sun is a fixed sun, unit length");
+    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
+                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept,
+                 "a cell out of range is held to it; exposure high is never under low; every column is read");
+    const RtStage* b = table.find(rt_stage_hash("TestB"));
+    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key, "a short row keeps its cells' defaults");
+    ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
+                 "a stage without a row, and no stage, are the defaults");
+    ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
+    ok &= expect(rt_stage_exposure(0.0f, 0.0f, 60.0f, 90.0f) == 60.0f && rt_stage_exposure(1.0f, 1.0f, 60.0f, 90.0f) == 90.0f,
+                 "a stage's exposure lies between its row's limits");
+    return ok;
+}
+
 int main() {
     bool ok = true;
     ok &= the_graph_is_in_order();
@@ -493,6 +526,7 @@ int main() {
     ok &= the_reference_traces_every_sample();
     ok &= the_lamps_plan_their_passes();
     ok &= the_emitters_are_finished_binned_and_linked();
+    ok &= the_stage_rows_are_read();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

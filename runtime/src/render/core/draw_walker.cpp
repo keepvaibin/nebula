@@ -1062,6 +1062,10 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
                    : !walk_same_material(next.constants, head.constants)) {
             break;
         }
+        // A drop shadow's volume the tracer draws is left out by itself: it never rides in a run that is drawn.
+        if (rt_hides(next.slot) != rt_hides(head.slot)) {
+            break;
+        }
         index_count += next.count;
         ++count;
     }
@@ -1820,6 +1824,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     encoder.occluder(item.block, item.mesh);
                 }
             }
+            // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out.
+            if (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(item.slot)) {
+                ++i;
+                continue;
+            }
             const WalkView& view = walk_view(item.view, pass);
             // A recorded pass leaves out only what every picture of the pair would (item_culled_pair).
             bool culled = false;
@@ -1894,8 +1903,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     } else {
                         next_culled = item_culled(next, pass, state, mesh);
                     }
-                    if (next_culled) {
-                        break;
+                    if (next_culled || (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(next.slot))) {
+                        break;  // a traced drop shadow's volume: left out when its turn comes
                     }
                     ++instances;
                 }

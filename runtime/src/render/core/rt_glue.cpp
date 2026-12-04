@@ -12,6 +12,7 @@
 #include "galaxy/render/ambient_occlusion_shape.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
+#include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
 #include "rt_game_bridge.h"
 
@@ -37,16 +38,50 @@ constexpr std::uint32_t kRtBlendBits = 0x3FFu, kRtDepthWrite = 1u << 14u;
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
+constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
 // The game's draw3D phase after the shadow volumes (NebulaFramePass.phase, MotionSignal::ScenePhase_OpaBeforeSilhouette):
 // what is drawn in it takes no drop shadow.
 constexpr std::uint8_t kRtPhaseNoShadow = 1u;
 constexpr std::uint32_t kRtNoMap = 0xFFFFFFFFu;
-// The sun's disc: the tangent of its half angle (0.4 degrees, a soft edge the filter keeps).
-constexpr float kRtSunTangent = 0.00698f;
 // The share of a lit face's light the sun gives, the rest the lighting sky's, where no key light is named.
 constexpr float kRtSunShare = 0.7f;
 // Frames between the tracer's summary lines in the log.
 constexpr std::uint64_t kRtSummaryFrames = 300u;
+// The landing cue (rt_apply.hlsl landing_cue): the player's body across his drop, in game units (the game holds him in a
+// ball of 60, MarioActor's binder: his body inside it), and how far above his feet the cue starts (the ground on a slope
+// under one foot, the tops of his shoes).
+constexpr float kRtCueRadius = 50.0f, kRtCueAbove = 30.0f;
+
+// A character's draws (the player, an enemy, a friend, what one rides): a skinned body its own rays pass over at their
+// start (rt_common.hlsli g_ray_own_slot); a planet's, lit by the planet set.
+constexpr std::uint32_t item_set_kind(const NebulaFrameItem& item) noexcept {
+    switch ((item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT) {
+    case NEBULA_CATEGORY_NPC:
+    case NEBULA_CATEGORY_RIDE:
+    case NEBULA_CATEGORY_ENEMY:
+    case NEBULA_CATEGORY_ENEMY_DECORATION:
+    case NEBULA_CATEGORY_PLAYER:
+    case NEBULA_CATEGORY_PLAYER_DECORATION:
+    case NEBULA_CATEGORY_PLAYER_PARTS:
+    case NEBULA_CATEGORY_INDIRECT_NPC:
+    case NEBULA_CATEGORY_INDIRECT_ENEMY:
+    case NEBULA_CATEGORY_DRAW_PLAYER:
+        return kRtItemSetCharacter;
+    case NEBULA_CATEGORY_PLANET:
+    case NEBULA_CATEGORY_PLANET_LOW:
+    case NEBULA_CATEGORY_INDIRECT_PLANET:
+        return kRtItemSetPlanet;
+    default:
+        return 0u;
+    }
+}
+
+// The player's body and what he wears (the landing cue's caster; the summary's count of his draws).
+constexpr bool item_is_player(const NebulaFrameItem& item) noexcept {
+    const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+    return category == NEBULA_CATEGORY_DRAW_PLAYER || category == NEBULA_CATEGORY_PLAYER || category == NEBULA_CATEGORY_PLAYER_PARTS ||
+           category == NEBULA_CATEGORY_PLAYER_DECORATION;
+}
 
 // What a ray reads of a draw's maps where it meets it: the slot among the renderer's textures of the map its first
 // stage shows as its colour (kRtNoMap: none known), and for an alpha-tested draw that it is a cutout and the least
@@ -249,6 +284,27 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         const std::uint32_t key_set = rt_scene_items(pass, in);
         rt_sun(list, pass, key_set, view_now, in);
+        rt_->sun_traced = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
+        if (rt_->frame_cue_on) {
+            // The landing cue's line (rt_drops) in the eye's space.
+            float feet[3], way[3];
+            affine_transform_point(view_now, rt_->frame_cue[0], feet);
+            for (unsigned r = 0; r < 3u; ++r) {
+                way[r] = view_now[r * 4u] * rt_->frame_cue[1][0] + view_now[r * 4u + 1u] * rt_->frame_cue[1][1] +
+                         view_now[r * 4u + 2u] * rt_->frame_cue[1][2];
+            }
+            const float size = vector_length(way);
+            if (size > 1e-6f && std::isfinite(size + feet[0] + feet[1] + feet[2])) {
+                for (unsigned r = 0; r < 3u; ++r) {
+                    in.cue[0][r] = feet[r];
+                    in.cue[1][r] = way[r] / size;
+                }
+                in.cue[0][3] = rt_->frame_cue[0][3];
+                in.cue[1][3] = rt_->frame_cue[1][3];
+                in.cue[2][0] = -kRtCueAbove;
+                in.landing_cue = true;
+            }
+        }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
         // exposure, binned to the picture's tiles and linked to the frame before's.
         const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
@@ -256,7 +312,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         for (const core::RtLamp& lamp : rt_->frame_lamp_input) {
             static_cast<void>(rt_->frame_lamps.add_lamp(lamp, view_now.data()));
         }
-        rt_->frame_lamps.finish(core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light)));
+        const core::RtStage& stage = core::rt_stage_row(core::rt_stage_now());
+        rt_->frame_lamps.finish(core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high));
         rt_->frame_lamps.bin(width, height, in.ray);
         rt_->frame_lamps.link(!in.cut && !in.no_history);
         in.emitters = &rt_->frame_lamps;
@@ -275,14 +332,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u; the player: %u of %u draws placed; %u cutouts, %u items with material records; %u lamps traced%s\n",
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u; the player: %u of %u draws placed; %u cutouts, %u items with material records; %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u,
                          rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_looks,
-                         static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "");
+                         static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
+                         rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u);
         }
         // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed) evaluates as
         // DLSS alone: this graph makes no guides for it yet.
@@ -309,12 +367,19 @@ bool RenderCore::rt_takes_lamps() {
     }
     std::vector<core::RtLamp>& lamps = rt_->frame_lamp_input;
     lamps.clear();
-    if (!rt::rt_active() || ::galaxy::diagnosing(::galaxy::kDiagnoseRtReference)) {
+    rt_->frame_hidden_volumes.clear();
+    rt_->frame_cue_on = false;
+    rt_->frame_drops_taken = 0u;
+    if (!rt::rt_active()) {
         return false;
     }
     NebulaRtSignals signals{};
     if (!galaxy::rt_game_read(&signals)) {
         return false;
+    }
+    rt_drops(signals);
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseRtReference)) {
+        return false;  // the reference is the sun's and the sky's: the raster's lamps stay
     }
     for (std::uint32_t l = 0; l < signals.light_count && l < NEBULA_RT_MAX_LIGHTS; ++l) {
         const NebulaRtLight& light = signals.lights[l];
@@ -333,6 +398,84 @@ bool RenderCore::rt_takes_lamps() {
         }
     }
     return !lamps.empty();
+}
+
+// The game's drop shadows (NebulaRtDropShadow: a stencil volume under an actor, along its drop) the tracer draws in place
+// of the game's: those whose caster the scene's opaque draws hold. The player's is the landing cue (rt_apply.hlsl): a
+// soft disc of shade under his feet along the drop, where the game's shows him where he will land. Another's is the
+// traced sun's shadow, so its volume is left out only while a sun is traced (a stage with none keeps the game's).
+void RenderCore::rt_drops(const NebulaRtSignals& signals) {
+    std::vector<std::uint32_t>& drawn = rt_->frame_drawn_slots;
+    std::vector<std::uint32_t>& players = rt_->frame_player_slots;
+    std::vector<std::uint32_t>& hidden = rt_->frame_hidden_volumes;
+    drawn.clear();
+    players.clear();
+    const std::uint32_t count = std::min(signals.drop_shadow_count, NEBULA_RT_MAX_DROP_SHADOWS);
+    if (count == 0u || walk_.now == nullptr || walk_.now->list == nullptr) {
+        return;
+    }
+    const NebulaFrameList& list = *walk_.now->list;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& draws = list.passes[p];
+        if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
+            continue;
+        }
+        for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
+            const NebulaFrameItem& item = list.items[i];
+            const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            if (item.slot == 0u || (state & kRtBlendBits) != 0u || (state & kRtDepthWrite) == 0u) {
+                continue;
+            }
+            drawn.push_back(item.slot);
+            if (item_is_player(item)) {
+                players.push_back(item.slot);
+            }
+        }
+    }
+    for (std::vector<std::uint32_t>* slots : {&drawn, &players}) {
+        std::sort(slots->begin(), slots->end());
+        slots->erase(std::unique(slots->begin(), slots->end()), slots->end());
+    }
+    const auto holds = [](const std::vector<std::uint32_t>& slots, std::uint32_t slot) {
+        return std::binary_search(slots.begin(), slots.end(), slot);
+    };
+    const NebulaRtLanding& landing = signals.landing;
+    for (std::uint32_t d = 0; d < count; ++d) {
+        const NebulaRtDropShadow& drop = signals.drop_shadows[d];
+        const float size = vector_length(drop.direction);
+        if (drop.caster == 0u || drop.volume == 0u || !holds(drawn, drop.caster) || !(size > 1e-6f) || !(drop.length > 0.0f) ||
+            !std::isfinite(size + drop.length + drop.position[0] + drop.position[1] + drop.position[2])) {
+            continue;  // the game's volume stays
+        }
+        bool taken = rt_->sun_traced;
+        if (holds(players, drop.caster) && landing.valid != 0u && !rt_->frame_cue_on &&
+            std::isfinite(landing.feet[0] + landing.feet[1] + landing.feet[2])) {
+            // From the feet along the drop to where the game's ends.
+            float way[3], reach = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                way[r] = drop.direction[r] / size;
+                reach += (drop.position[r] + way[r] * drop.length - landing.feet[r]) * way[r];
+            }
+            if (std::isfinite(reach) && reach > 1.0f) {
+                std::copy_n(landing.feet, 3u, rt_->frame_cue[0]);
+                rt_->frame_cue[0][3] = kRtCueRadius;
+                std::copy_n(way, 3u, rt_->frame_cue[1]);
+                rt_->frame_cue[1][3] = reach;
+                rt_->frame_cue_on = taken = true;
+            }
+        }
+        if (taken) {
+            hidden.push_back(drop.volume);
+            ++rt_->frame_drops_taken;
+        }
+    }
+    std::sort(hidden.begin(), hidden.end());
+    hidden.erase(std::unique(hidden.begin(), hidden.end()), hidden.end());
+}
+
+bool RenderCore::rt_hides(std::uint32_t slot) const noexcept {
+    return rt_ != nullptr && slot != 0u && !rt_->frame_hidden_volumes.empty() &&
+           std::binary_search(rt_->frame_hidden_volumes.begin(), rt_->frame_hidden_volumes.end(), slot);
 }
 
 // The scene's opaque draws the tracer places, from the scene's begin to this opaque end: a registered mesh whose structure
@@ -403,11 +546,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     while (begin > 0u && list.passes[begin].kind != NEBULA_PASS_SCENE_BEGIN) {
         --begin;
     }
-    const auto player = [](const NebulaFrameItem& item) {
-        const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
-        return category == NEBULA_CATEGORY_DRAW_PLAYER || category == NEBULA_CATEGORY_PLAYER ||
-               category == NEBULA_CATEGORY_PLAYER_PARTS || category == NEBULA_CATEGORY_PLAYER_DECORATION;
-    };
+    const auto player = item_is_player;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind == NEBULA_PASS_DRAW && draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u) {
@@ -478,7 +617,8 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const NebulaPipelineDesc& program = registries_.pipeline(item.pipeline).desc;
             words[1] = kRtItemSurface | (program_lit(program.pixel) ? kRtItemLit : 0u) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                        ((program.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
-                       (item.light_set != NEBULA_NONE32 && item.light_set < (1u << 19u) ? (item.light_set + 1u) << 8u : 0u);
+                       (item.light_set != NEBULA_NONE32 && item.light_set < (1u << 19u) ? (item.light_set + 1u) << 8u : 0u) |
+                       item_set_kind(item);
             words[2] = slot;
             if (slot != kRtMeshNone) {
                 words[3] = offset(mesh.attributes);
@@ -551,11 +691,24 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
 void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                         core::RtFrameInput& in) {
     (void)pass;
+    // The stage's row (rt_stages.tsv): which sun it has, and its gains.
+    const std::uint32_t stage_hash = core::rt_stage_now();
+    const core::RtStage& stage = core::rt_stage_row(stage_hash);
+    using Sun = core::RtStage::Sun;
     float toward[3]{};
     bool found = false;
     const char* source = "none";
+    if (stage.sun == Sun::Fixed) {
+        // A direction in the stage's world: turned into the eye's.
+        for (unsigned r = 0; r < 3u; ++r) {
+            toward[r] = view_now[r * 4u] * stage.direction[0] + view_now[r * 4u + 1u] * stage.direction[1] +
+                        view_now[r * 4u + 2u] * stage.direction[2];
+        }
+        found = true;
+        source = "the stage's row";
+    }
     NebulaRtSignals signals{};
-    if (galaxy::rt_game_read(&signals)) {
+    if ((stage.sun == Sun::Auto || stage.sun == Sun::Object) && galaxy::rt_game_read(&signals)) {
         for (std::uint32_t l = 0; l < signals.light_count && l < NEBULA_RT_MAX_LIGHTS && !found; ++l) {
             if (signals.lights[l].kind == NEBULA_RT_LIGHT_SUN) {
                 affine_transform_point(view_now, signals.lights[l].position, toward);
@@ -564,7 +717,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
             }
         }
     }
-    if (!found && key_set != NEBULA_NONE32 && list.light_sets[key_set].count != 0u) {
+    if (!found && (stage.sun == Sun::Auto || stage.sun == Sun::Key) && key_set != NEBULA_NONE32 && list.light_sets[key_set].count != 0u) {
         const NebulaFrameLightSet& set = list.light_sets[key_set];
         const NebulaFrameLight& key = list.lights[set.first];
         const bool follows = set.follow_first < list.light_follow_count && (list.light_follow[set.follow_first] & 1u) != 0u;
@@ -584,7 +737,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         for (int c = 0; c < 3; ++c) {
             in.sun[c] = toward[c] / length;
         }
-        in.sun[3] = kRtSunTangent;
+        in.sun[3] = stage.sun_size;
     }
     // The light the raster gives the scene's lit faces (GX's channel: ambient + key x facing, program.hlsli light_term):
     // the key light's colour (0-255 in the list) and the ambient its draws read (0-1), channel by channel; the factor's
@@ -604,8 +757,17 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
         stage_named = key_sum > 0.02f;
     }
     for (int c = 0; c < 3; ++c) {
-        in.sun_light[c] = stage_named ? key_light[c] : kRtSunShare;
-        in.sky_light[c] = stage_named ? ambient_light[c] : 1.0f - kRtSunShare;
+        in.sun_light[c] = (stage_named ? key_light[c] : kRtSunShare) * stage.sun_gain;
+        in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
+    }
+    in.water_clear = stage.water_clear;
+    if (stage_hash != rt_->stage_told) {
+        rt_->stage_told = stage_hash;
+        std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, exposure %.0f to %.0f lux, water clear %.0f)\n",
+                     static_cast<unsigned>(stage_hash), &stage != &core::kRtStageDefaults ? "its row" : "the defaults",
+                     static_cast<unsigned>(stage.sun), static_cast<double>(stage.sun_gain), static_cast<double>(stage.ambient_gain),
+                     static_cast<double>(stage.exposure_low), static_cast<double>(stage.exposure_high),
+                     static_cast<double>(stage.water_clear));
     }
     if (stage_named != rt_->stage_light_told) {
         rt_->stage_light_told = stage_named;

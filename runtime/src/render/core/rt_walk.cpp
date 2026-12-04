@@ -632,12 +632,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     fc.more[1] = static_cast<std::uint32_t>(in.frame_index);
     const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
-    fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u);
+    fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u) | (in.landing_cue ? kRtLandingCue : 0u);
     fc.more[3] = in.parts;
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
     fc.stage[2] = in.stage_seconds;
     fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
-    fc.look[3] = 1770.0f;  // the water's clear, the default of rt_stages.tsv
+    fc.look[3] = in.water_clear;  // the water's clear (the stage's row, rt_stages.tsv)
     std::memcpy(fc.mesh_at, in.mesh_at, sizeof(in.mesh_at));
     std::memcpy(fc.up, in.up, sizeof(fc.up));
     std::memcpy(fc.ray_before, in.ray_before, sizeof(fc.ray_before));
@@ -697,6 +697,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             pc.pass[3] = node.shader == RtShader::NearTime                    ? (history ? 1u : 0u)
                          : node.shader == RtShader::Apply && !node.reference ? 1u | (node.writes[1] == RtRes::Added ? 2u : 0u)
                                                                              : 0u;
+            if (node.shader == RtShader::Apply && in.landing_cue) {
+                std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
+            }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);

@@ -31,10 +31,11 @@ std::uint32_t emitter_id(std::uint64_t id) noexcept {
 
 }  // namespace
 
-float rt_stage_exposure(float ambient, float key) noexcept {
-    constexpr float kLow = 40.0f, kHigh = 150.0f;
+float rt_stage_exposure(float ambient, float key, float low, float high) noexcept {
     const float lit = std::isfinite(ambient + key) ? std::clamp((ambient + key) / 1.2f, 0.0f, 1.0f) : 0.5f;
-    return kLow + (kHigh - kLow) * lit;
+    low = std::isfinite(low) ? std::max(low, 1.0f) : 40.0f;
+    high = std::isfinite(high) ? std::max(high, low) : std::max(150.0f, low);
+    return low + (high - low) * lit;
 }
 
 void RtEmitterList::begin() noexcept {
