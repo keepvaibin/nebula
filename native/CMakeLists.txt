@@ -403,6 +403,9 @@ if(NEBULA_PGO)
                            -Wno-error=profile-instr-out-of-date -Wno-backend-plugin)
     # The line tools/gate/pgo.py check knows a profile build's log by.
     message(STATUS "Nebula game profile: ${game_profile}")
+    # Every object is compiled with the profile's counts: a new profile builds them again (an incremental build kept the
+    # old profile's objects, and its log had no staleness line for pgo.py check to read).
+    set_property(SOURCE ${module_sources} ${game_sources} APPEND PROPERTY OBJECT_DEPENDS "${game_profile}")
     target_link_options(smg_game_common INTERFACE -flto=thin "-fprofile-instr-use=${game_profile}")
 elseif(NEBULA_LTO)
     # CMake links a small library and program with the toolchain's ThinLTO first: a linker that cannot read the
