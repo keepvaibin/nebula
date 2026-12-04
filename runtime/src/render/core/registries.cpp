@@ -401,6 +401,8 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
 // RTMT's record (rt_measure.rs RTMT_BYTES) as the item table's words (RtLook). The section is optional: a model
 // without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out` empty).
 constexpr std::uint32_t kRtmtBytes = 120u;
+constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
+constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
@@ -429,6 +431,19 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         const bool clear = klass == kRtmtGlass || klass == kRtmtWater || klass == kRtmtWaterFoam;
         look.index = clear && ior > 1.0f ? std::min(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 255u) << 12u : 0u;
         look.thickness = std::max(number(68u), 0.0f);
+        // Its colour program (stage count, byte 1; its first byte, 48): whole, after the records and in the section.
+        std::uint32_t program_at = 0u;
+        std::memcpy(&program_at, record + 48u, sizeof(program_at));
+        const std::uint64_t programs_from = std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * view.material_count;
+        const std::uint64_t program_end = std::uint64_t{program_at} + kRtProgramHeadBytes + std::uint64_t{record[1]} * kRtProgramStageBytes;
+        // Its head names its stage count and carries the mark (an older pak's stage copies have neither).
+        std::uint32_t head = 0u;
+        const bool inside = record[1] != 0u && program_at >= programs_from && (program_at & 3u) == 0u &&
+                            program_end <= std::uint64_t{rtmt->at} + rtmt->size;
+        if (inside) {
+            std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
+        }
+        look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
         look.known = true;
         look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
     }
@@ -460,17 +475,51 @@ std::size_t rt_gains_offset(const NebulaModelView& view) noexcept {
     return (std::size_t{view.geometry_size} + 15u) & ~std::size_t{15u};
 }
 
-// A model's placed bytes: its geometry, and its gains where it has them.
+// The colour programs (RTMT after its records, rt_measure.rs program): the bytes from `from` in the file, `size` of
+// them; none (size 0) where the section has no program or does not fit.
+struct RtPrograms {
+    std::uint32_t from = 0u, size = 0u;
+};
+RtPrograms rt_programs_of(const void* file, const NebulaModelView& view) {
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtmt = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'M', 'T'));
+    if (rtmt == nullptr || rtmt->stride < kRtmtBytes || rtmt->count < view.material_count || (rtmt->at & 3u) != 0u ||
+        std::uint64_t{rtmt->at} + rtmt->size > header.size) {
+        return {};
+    }
+    const std::uint64_t from = std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * rtmt->count;
+    if (from >= std::uint64_t{rtmt->at} + rtmt->size || (from & 3u) != 0u) {
+        return {};
+    }
+    return {static_cast<std::uint32_t>(from), static_cast<std::uint32_t>(std::uint64_t{rtmt->at} + rtmt->size - from)};
+}
+
+// Where the programs lie in a model's placed bytes: after its gains (or its geometry), on 16 bytes.
+std::size_t rt_programs_offset(const void* file, const NebulaModelView& view) {
+    const RtGains gains = rt_gains_of(file, view);
+    const std::size_t before = gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
+    return (before + 15u) & ~std::size_t{15u};
+}
+
+// A model's placed bytes: its geometry, its gains and its colour programs where it has them.
 std::size_t model_bytes(const void* file, const NebulaModelView& view) {
     const RtGains gains = rt_gains_of(file, view);
+    const RtPrograms programs = rt_programs_of(file, view);
+    if (programs.size != 0u) {
+        return rt_programs_offset(file, view) + programs.size;
+    }
     return gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
 }
 
-// The gains into the placed bytes (`cpu`: their first byte).
+// The gains and the colour programs into the placed bytes (`cpu`: their first byte).
 void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) noexcept {
     const RtGains gains = rt_gains_of(file, view);
     if (gains.word_count != 0u && cpu != nullptr) {
         std::memcpy(cpu + rt_gains_offset(view), gains.words, std::size_t{gains.word_count} * 4u);
+    }
+    const RtPrograms programs = rt_programs_of(file, view);
+    if (programs.size != 0u && cpu != nullptr) {
+        std::memcpy(cpu + rt_programs_offset(file, view), at<std::byte>(file, programs.from), programs.size);
     }
 }
 
@@ -538,6 +587,7 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
         return offset != 0u ? placed.gpu + (offset - view.geometry_at) : gpu::Address{0u};
     };
     const RtGains gains = rt_gains_of(live.file, view);
+    const RtPrograms programs = rt_programs_of(live.file, view);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(live.file, view.meshes_at, view.mesh_stride, m);
         GpuMesh& gpu_mesh = meshes[m];
@@ -554,6 +604,10 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
                 gpu_mesh.gains = placed.gpu + rt_gains_offset(view) + std::size_t{first} * 4u;
                 gpu_mesh.gain_count = count;
             }
+        }
+        if (programs.size != 0u && placed.gpu != 0u && gpu_mesh.look.program_at >= programs.from &&
+            gpu_mesh.look.program_at < std::uint64_t{programs.from} + programs.size) {
+            gpu_mesh.program = placed.gpu + rt_programs_offset(live.file, view) + (gpu_mesh.look.program_at - programs.from);
         }
         gpu_mesh.arena = placed.arena;
         gpu_mesh.model = id;

@@ -1532,13 +1532,16 @@ mod tests {
         assert_eq!(&rtmt.name, b"RTMT");
         assert_eq!((rtmt.flags, rtmt.count, rtmt.stride), (0, 2, super::super::rt_measure::RTMT_BYTES as u32), "optional: a reader that does not know it skips it");
         assert!(table.iter().filter(|s| &s.name != b"RTMT").all(|s| s.at + s.size <= rtmt.at), "after every other section");
-        // Two records, then the second material's one stage.
-        let (records, stage) = (2 * super::super::rt_measure::RTMT_BYTES, super::super::rt_measure::RTMT_STAGE_BYTES);
+        // Two records, then the second material's colour program: its head and one stage.
+        let (records, stage) = (
+            2 * super::super::rt_measure::RTMT_BYTES,
+            super::super::rt_measure::RTMT_PROGRAM_HEAD_BYTES + super::super::rt_measure::RTMT_STAGE_BYTES,
+        );
         assert_eq!(rtmt.size as usize, records + stage);
         let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         let record = |i: usize| rtmt.at as usize + i * super::super::rt_measure::RTMT_BYTES;
         assert_eq!((bytes[record(0)], bytes[record(0) + 1], word(record(0) + 48)), (7, 0, 0), "painted, no stages");
-        assert_eq!((bytes[record(1)], bytes[record(1) + 1], word(record(1) + 48)), (7, 1, rtmt.at + records as u32), "one stage, copied after the records");
+        assert_eq!((bytes[record(1)], bytes[record(1) + 1], word(record(1) + 48)), (7, 1, rtmt.at + records as u32), "one stage, its program after the records");
         let none = write(&triangle_model(Vec::new()), "rtmt", &Written::unknown(), &mut Default::default()).unwrap();
         assert!(sections(&none).unwrap().iter().all(|s| &s.name != b"RTMT"), "no materials, no RTMT");
     }

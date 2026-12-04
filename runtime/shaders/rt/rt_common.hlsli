@@ -157,6 +157,207 @@ uint mesh_at(uint n) {
     return n < 4u ? g_mesh_at[0][n] : n < 8u ? g_mesh_at[1][n - 4u] : g_mesh_at[2][n - 8u];
 }
 
+uint4 arena_words4(uint arena, uint at) {
+    switch (arena) {
+    case 0u: return g_arena0.Load4(at);
+    case 1u: return g_arena1.Load4(at);
+    case 2u: return g_arena2.Load4(at);
+    case 3u: return g_arena3.Load4(at);
+    case 4u: return g_arena4.Load4(at);
+    case 5u: return g_arena5.Load4(at);
+    case 6u: return g_arena6.Load4(at);
+    case 7u: return g_arena7.Load4(at);
+    default: return g_rows.Load4(at);
+    }
+}
+
+// A game material's colour program (rt_measure.rs program; item word 18: its first word from the mesh's arena start,
+// kRtProgramFlag set where it has one): its stages run on the map's sample at the hit and the vertex's colour under
+// full light, as material_marks.rs evaluate and the generated programs combine them, so a ray meets the colour the game
+// draws where one colour by the map and the vertex has none (a stage that blends by the vertex colour, adds a register
+// or stretches its result: the Dusty Dune sands). Maps the hit does not sample are their means.
+static const uint kRtProgramFlag = 1u << 28u;
+static const uint kRtProgramHeadWords = 28u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES / 4
+static const uint kRtProgramStageWords = 5u;  // RTMT_STAGE_BYTES / 4
+static const float kRtFraction[8] = {1.0f, 223.0f / 255.0f, 191.0f / 255.0f, 159.0f / 255.0f, 128.0f / 255.0f, 96.0f / 255.0f,
+                                     64.0f / 255.0f, 32.0f / 255.0f};
+
+float4 rt_rgba8(uint w) {
+    return float4(float(w & 255u), float(w >> 8u & 255u), float(w >> 16u & 255u), float(w >> 24u)) / 255.0f;
+}
+
+// A swap table (a byte a channel: which channel it takes).
+float4 rt_swapped(float4 v, uint table) {
+    return float4(v[table & 3u], v[table >> 8u & 3u], v[table >> 16u & 3u], v[table >> 24u & 3u]);
+}
+
+// A register read as an operand: its low 8 bits (programs.rs operand; a value in 0 to 1 is unchanged).
+float4 rt_low8(float4 x) {
+    return x - floor(x * (255.0f / 256.0f)) * (256.0f / 255.0f);
+}
+
+// Colour channel `code` as the rasteriser hands it over under full light (material_marks.rs raster_colour, hit_record.rs):
+// the material colour (the register, or the vertex's), by the ambient alone where the channel is on and sums no light.
+float4 rt_program_raster(uint code, uint channels, uint bits, float4 material[2], float4 ambient[2], float4 vertex) {
+    const uint n = (code == 0u || code == 4u) ? 0u : (code == 1u || code == 5u) ? 1u : 2u;
+    if (n == 2u) {
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    if (n >= channels) {
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+    const uint colour = bits >> (8u * n) & 15u, alpha = bits >> (8u * n + 4u) & 15u;
+    float4 out_;
+    out_.rgb = (colour & 2u) != 0u ? vertex.rgb : material[n].rgb;
+    if ((colour & 5u) == 1u) {
+        out_.rgb *= ambient[n].rgb;
+    }
+    out_.a = (alpha & 2u) != 0u ? vertex.a : material[n].a;
+    if ((alpha & 5u) == 1u) {
+        out_.a *= ambient[n].a;
+    }
+    return out_;
+}
+
+float3 rt_program_input(uint sel, bool operand, float4 reg[4], float4 t, float4 ras, float3 k) {
+    sel &= 15u;
+    if (sel < 8u) {
+        const float4 r = operand ? rt_low8(reg[sel >> 1u]) : reg[sel >> 1u];
+        return (sel & 1u) != 0u ? r.aaa : r.rgb;
+    }
+    switch (sel) {
+    case 8u: return t.rgb;
+    case 9u: return t.aaa;
+    case 10u: return ras.rgb;
+    case 11u: return ras.aaa;
+    case 12u: return float3(1.0f, 1.0f, 1.0f);
+    case 13u: return float3(128.0f, 128.0f, 128.0f) / 255.0f;
+    case 14u: return k;
+    default: return float3(0.0f, 0.0f, 0.0f);
+    }
+}
+
+float rt_program_alpha_input(uint sel, bool operand, float4 reg[4], float4 t, float4 ras, float k) {
+    sel &= 7u;
+    if (sel < 4u) {
+        return operand ? rt_low8(reg[sel]).a : reg[sel].a;
+    }
+    return sel == 4u ? t.a : sel == 5u ? ras.a : sel == 6u ? k : 0.0f;
+}
+
+float rt_program_finish(float v, uint bias, uint scale, bool clamp_) {
+    const uint b = bias % 3u;
+    v += b == 1u ? 128.0f / 255.0f : b == 2u ? -128.0f / 255.0f : 0.0f;
+    const uint s = scale & 3u;
+    v *= s == 1u ? 2.0f : s == 2u ? 4.0f : s == 3u ? 0.5f : 1.0f;
+    return clamp_ ? saturate(v) : v;
+}
+
+// Compares of the most significant channel first: channels n - 1 down to 0 (red; green then red; blue, green, red).
+bool rt_key_greater(float3 a, float3 b, uint n) {
+    [unroll] for (int i = 2; i >= 0; --i) {
+        if (uint(i) < n && a[i] != b[i]) {
+            return a[i] > b[i];
+        }
+    }
+    return false;
+}
+
+bool rt_key_equal(float3 a, float3 b, uint n) {
+    bool same = true;
+    [unroll] for (uint i = 0u; i < 3u; ++i) {
+        same = same && (i >= n || a[i] == b[i]);
+    }
+    return same;
+}
+
+// `at`: the program's first byte in the arena's view; `map` the hit's sample of the map it samples (RGBA), `vertex` the
+// vertex's colour (de-lit where its light is taken out). The colour the game draws, before light, 0 to 1.
+float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex) {
+    const uint4 h0 = arena_words4(arena, at), h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u),
+                h3 = arena_words4(arena, at + 48u), h4 = arena_words4(arena, at + 64u), h5 = arena_words4(arena, at + 80u),
+                h6 = arena_words4(arena, at + 96u);
+    const uint count = min(h0.x & 255u, 16u), slot = h0.x >> 8u & 255u, channels = min(h0.x >> 16u & 255u, 2u);
+    const uint swaps[4] = {h0.y, h0.z, h0.w, h1.x};
+    // Registers C0-C2 (words 5-10): signed 16 bits a channel.
+    const uint regs[6] = {h1.y, h1.z, h1.w, h2.x, h2.y, h2.z};
+    float4 reg[4];
+    reg[0] = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    [unroll] for (uint r = 0u; r < 3u; ++r) {
+        const uint lo = regs[r * 2u], hi = regs[r * 2u + 1u];
+        reg[r + 1u] = float4(float(int(lo << 16u) >> 16), float(int(lo) >> 16), float(int(hi << 16u) >> 16), float(int(hi) >> 16)) / 255.0f;
+    }
+    const float4 konst[4] = {rt_rgba8(h2.w), rt_rgba8(h3.x), rt_rgba8(h3.y), rt_rgba8(h3.z)};
+    float4 material[2] = {rt_rgba8(h3.w), rt_rgba8(h4.x)};
+    float4 ambient[2] = {rt_rgba8(h4.y), rt_rgba8(h4.z)};
+    const uint bits = h4.w;
+    const float4 means[8] = {rt_rgba8(h5.x), rt_rgba8(h5.y), rt_rgba8(h5.z), rt_rgba8(h5.w),
+                             rt_rgba8(h6.x), rt_rgba8(h6.y), rt_rgba8(h6.z), rt_rgba8(h6.w)};
+    [loop] for (uint i = 0u; i < count; ++i) {
+        const uint s_at = at + (kRtProgramHeadWords + i * kRtProgramStageWords) * 4u;
+        const uint4 s = arena_words4(arena, s_at);
+        const uint s4 = arena_word(arena, s_at + 16u);
+        const uint map_n = s.x & 255u;
+        float4 t = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (map_n != 255u) {
+            t = rt_swapped(map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f), swaps[s.x >> 20u & 3u]);
+        }
+        const float4 ras = rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex), swaps[s.x >> 16u & 3u]);
+        // The constants: a fraction, a constant colour or one channel of one.
+        const uint kc = s.x >> 24u, ka = s.z >> 24u;
+        float3 k = float3(0.0f, 0.0f, 0.0f);
+        if (kc < 8u) {
+            k = kRtFraction[kc].xxx;
+        } else if (kc >= 0x0Cu && kc <= 0x0Fu) {
+            k = konst[kc - 0x0Cu].rgb;
+        } else if (kc >= 0x10u && kc <= 0x1Fu) {
+            k = konst[(kc - 0x10u) % 4u][(kc - 0x10u) / 4u].xxx;
+        }
+        const float k_alpha = ka < 8u ? kRtFraction[ka] : (ka >= 0x10u && ka <= 0x1Fu) ? konst[(ka - 0x10u) % 4u][(ka - 0x10u) / 4u] : 0.0f;
+        // Colour.
+        const float3 a = rt_program_input(s.y & 255u, true, reg, t, ras, k), b = rt_program_input(s.y >> 8u & 255u, true, reg, t, ras, k),
+                     c = rt_program_input(s.y >> 16u & 255u, true, reg, t, ras, k), d = rt_program_input(s.y >> 24u, false, reg, t, ras, k);
+        const uint op = s.z & 255u, bias = s.z >> 8u & 15u, scale = s.z >> 12u & 15u;
+        const bool clamp_ = (s.z >> 16u & 1u) != 0u;
+        float3 out_;
+        if (op <= 1u) {
+            const float3 mix = a + (b - a) * c;
+            const float3 v = op == 1u ? d - mix : d + mix;
+            out_ = float3(rt_program_finish(v.r, bias, scale, clamp_), rt_program_finish(v.g, bias, scale, clamp_),
+                          rt_program_finish(v.b, bias, scale, clamp_));
+        } else {
+            const uint group = op & ~1u;
+            const uint n = group == 8u ? 1u : group == 10u ? 2u : group == 12u ? 3u : 0u;
+            [unroll] for (uint ch = 0u; ch < 3u; ++ch) {
+                bool passes;
+                if (op >= 14u) {
+                    passes = op == 14u ? a[ch] > b[ch] : a[ch] == b[ch];
+                } else {
+                    passes = (op & 1u) == 0u ? rt_key_greater(a, b, n) : rt_key_equal(a, b, n);
+                }
+                const float v = d[ch] + (passes ? c[ch] : 0.0f);
+                out_[ch] = clamp_ ? saturate(v) : v;
+            }
+        }
+        // Alpha.
+        const float aa = rt_program_alpha_input(s.w & 255u, true, reg, t, ras, k_alpha), ab = rt_program_alpha_input(s.w >> 8u & 255u, true, reg, t, ras, k_alpha),
+                    ac = rt_program_alpha_input(s.w >> 16u & 255u, true, reg, t, ras, k_alpha), ad = rt_program_alpha_input(s.w >> 24u, false, reg, t, ras, k_alpha);
+        const uint aop = s4 & 255u;
+        const bool aclamp = (s4 >> 16u & 1u) != 0u;
+        float alpha_out;
+        if (aop <= 1u) {
+            const float mix = aa + (ab - aa) * ac;
+            alpha_out = rt_program_finish(aop == 1u ? ad - mix : ad + mix, s4 >> 8u & 15u, s4 >> 12u & 15u, aclamp);
+        } else {
+            const float v = ad + (((aop & 1u) == 0u ? aa > ab : aa == ab) ? ac : 0.0f);
+            alpha_out = aclamp ? saturate(v) : v;
+        }
+        reg[s.z >> 20u & 3u].rgb = out_;
+        reg[s4 >> 20u & 3u].a = alpha_out;
+    }
+    return saturate(reg[0].rgb);
+}
+
 // The first byte of the six rows that place vertex `vertex` of a mesh: the item's row, or the matrix the vertex names
 // in the mesh's matrix stream (`stream`: its first byte from 1, 0 when one row places the mesh).
 uint vertex_rows(uint arena, uint base, uint first_row, uint stream, uint vertex) {

@@ -370,6 +370,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.far = far_;
     float3 map = float3(1.0f, 1.0f, 1.0f);
     const uint arena = w0.z;
+    bool programmed = false;  // its colour from its material's program (rt_program_colour)
+    float3 programmed_colour = float3(0.0f, 0.0f, 0.0f);
     if (arena < kMeshNone) {
         const uint base = mesh_at(arena);
         const uint3 corner = triangle_corners(w0, w1, triangle_);
@@ -446,8 +448,20 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         if ((h.flags & kRtHitVertexColour) == 0u && gains != 0u) {
             map = rt_gained(map, rt_map_gain(gain[0]) * u + rt_map_gain(gain[1]) * v + rt_map_gain(gain[2]) * w);
         }
+        // Its material's program (item word 18) on the map's sample and the vertex's colour, de-lit as above.
+        const uint program = g_items.Load(at + 72u);
+        if ((program & kRtProgramFlag) != 0u) {
+            float4 vertex = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            for (uint k = 0u; k < 3u; ++k) {
+                const float3 rgb = float3(float(colour[k] & 255u), float(colour[k] >> 8u & 255u), float(colour[k] >> 16u & 255u)) / 255.0f;
+                vertex += float4((h.flags & kRtHitVertexColour) != 0u ? rt_vertex_gain(rgb, gain[k]) : rgb, float(colour[k] >> 24u) / 255.0f) *
+                          (k == 0u ? u : k == 1u ? v : w);
+            }
+            programmed_colour = rt_program_colour(arena, base + (program & 0x0FFFFFFFu) * 4u, float4(map, h.alpha), vertex);
+            programmed = true;
+        }
     }
-    h.base = h.base * map * h.vertex;
+    h.base = programmed ? programmed_colour : h.base * map * h.vertex;
     // A ray sees what the screen shows: an emissive-class surface its emission (a ray that lights something
     // shades it where it is a light of the list: word 14 bit 24), any other class its material, shaded, whatever glow
     // row it has. One light, one way: a listed glow lights the others through the list alone; an area glow (word 1: 32,

@@ -781,7 +781,7 @@ fn glow_probe(m: &MaterialIr) -> Option<(u8, [f32; 3])> {
 
 /// The maps a material reads through a coordinate made from the normal that are its painted reflections: not those
 /// that hold a colour ramp.
-fn environment_maps(m: &MaterialIr) -> Vec<u8> {
+pub fn environment_maps(m: &MaterialIr) -> Vec<u8> {
     normal_maps(m).into_iter().filter(|map| !m.ramp_maps.contains(map) && !m.highlight_maps.contains(map)).collect()
 }
 

@@ -91,6 +91,7 @@ struct RtLook {
     std::uint32_t through = 0u;
     std::uint32_t index = 0u;
     float thickness = 0.0f;
+    std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
     bool known = false;
     bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
 };
@@ -107,6 +108,9 @@ struct GpuMesh {
     // out, placed after the model's geometry; 0 where the mesh has none. For the tracer alone.
     gpu::Address gains = 0u;
     std::uint32_t gain_count = 0u;
+    // Its material's colour program (RTMT, rt_measure.rs program), placed after the gains: the stages a ray's hit runs
+    // for the colour the game draws (rt_common.hlsli rt_program_colour). 0 where it has none.
+    gpu::Address program = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`

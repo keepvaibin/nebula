@@ -376,6 +376,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Its colour: the record's under its first map at the pixel (the map's level by the pixel's footprint on it), by
     // the vertex's colour where the material takes it.
     float4 base = float4(float(fourth.x & 255u), float(fourth.x >> 8u & 255u), float(fourth.x >> 16u & 255u), 255.0f) / 255.0f;
+    float4 sample_ = float4(1.0f, 1.0f, 1.0f, 1.0f);  // the map's colour at the pixel, for the program
     if (third.x != 0xFFFFFFFFu) {
         uint map_width, map_height;
         g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
@@ -391,6 +392,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                         .rgb;
         }
         base *= m;
+        sample_ = m;
     }
     // The vertex colour as the hit record reads it (kVertexGrey: the cooker read it mid grey; rt_hit_read the same); its
     // alpha as it is.
@@ -401,6 +403,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     // material): the tracer lights it again. As a hit reads it (rt_hit_read).
     if (gains != 0u) {
         base.rgb = rt_gained(base.rgb, gain);
+    }
+    // Its material's program (item word 18; rt_hit_read): on the map's sample and the vertex's colour, the light painted
+    // into whichever carries it taken out first.
+    const uint program = g_items.Load(at_item + 72u);
+    if ((program & kRtProgramFlag) != 0u && shaded.z < kMeshNone) {
+        float4 vertex = vertex_colour;
+        if (gains != 0u) {
+            if ((hit_flags & 8u) != 0u) {
+                vertex.rgb = rt_gained(vertex.rgb, gain);
+            } else {
+                sample_.rgb = rt_gained(sample_.rgb, gain);
+            }
+        }
+        base.rgb = rt_program_colour(shaded.z, mesh_at(shaded.z) + (program & 0x0FFFFFFFu) * 4u, sample_, vertex);
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
     // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is

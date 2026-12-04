@@ -993,6 +993,14 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 (mesh.gains - arena) / 4u < (gpu::Address{1} << 28u)) {
                 words[19] = static_cast<std::uint32_t>((mesh.gains - arena) / 4u) | 1u << 28u;
             }
+            // Its material's colour program (rt_common.hlsli rt_program_colour): its first word in the arena, bit 28 set;
+            // 0 where it has none (the record's colour by the map and the vertex). Not the sky's dome: its stages blend
+            // by maps read through coordinates a hit does not carry (the Dusty Dune sky's second, a gradient), and the
+            // lighting sky is measured from it.
+            if (slot != kRtMeshNone && !dome && mesh.program >= arena && (mesh.program - arena) % 4u == 0u &&
+                (mesh.program - arena) / 4u < (gpu::Address{1} << 28u)) {
+                words[18] = static_cast<std::uint32_t>((mesh.program - arena) / 4u) | 1u << 28u;
+            }
             // A glowing part (an emissive-class record: a lamp's bulb, a rail, a crystal) lights what is near it as an
             // emitter of the frame's list (RtEmitter kind 1): a sphere about its bound in the world (the walk's R5.7
             // bound, a rigid draw's), its radiance its record's emission. A sphere of radiance Le (light units) and

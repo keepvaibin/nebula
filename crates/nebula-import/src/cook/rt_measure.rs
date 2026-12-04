@@ -5,8 +5,9 @@
 //! maps), finishes the reading, and writes one record a material.
 //!
 //! RTMT (Section flags 0: a reader that does not know it skips it): `count` records of RTMT_BYTES, in the materials'
-//! order, then each material's stage copy (RTMT_STAGE_BYTES a stage), which the records point at. The section is
-//! for the tracer alone; the raster never reads it.
+//! order, then the colour programs the records point at (program: RTMT_PROGRAM_HEAD_BYTES, then RTMT_STAGE_BYTES a
+//! stage), which the tracer places beside the model's geometry and runs at each hit (rt_common.hlsli rt_program_colour).
+//! The section is for the tracer alone; the raster never reads it.
 
 use super::hit_record::{self, Class, Reading};
 use super::model_ir::{MaterialIr, ModelIr, PbrMaterial, PBR_EMISSIVE, PBR_METAL_ROUGH};
@@ -16,8 +17,12 @@ use std::collections::HashMap;
 
 /// A material's hit record.
 pub const RTMT_BYTES: usize = 120;
-/// One combiner stage of a material's stage copy, as the game's file orders it.
-pub const RTMT_STAGE_BYTES: usize = 36;
+/// A colour program's head (program): what its stages read besides the map and the vertex, 28 words.
+pub const RTMT_PROGRAM_HEAD_BYTES: usize = 112;
+/// One combiner stage of a colour program, five words.
+pub const RTMT_STAGE_BYTES: usize = 20;
+/// A colour program's mark (its first word's top byte): registries.cpp takes no program without it.
+pub const RTMT_PROGRAM_MARK: u32 = 0x50;
 
 /// Record flags (byte 2).
 pub const HIT_LIT: u8 = 1 << 0; // a colour channel sums lights
@@ -191,24 +196,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
         }
     }
     // What it shows with its own maps (each map's level 0 mean, RGBA): a glow's colour.
-    let means: Vec<Option<[f32; 4]>> = m
-        .textures
-        .iter()
-        .map(|&t| {
-            let (_, _, texels) = super::texture::record_level0(ir.records.get(ir.textures.get(t as usize)?.record)?)?;
-            if texels.is_empty() {
-                return None;
-            }
-            let mut sum = [0.0f64; 4];
-            for texel in &texels {
-                for c in 0..4 {
-                    sum[c] += f64::from(texel[c]);
-                }
-            }
-            let n = texels.len() as f64 * 255.0;
-            Some(sum.map(|v| (v / n) as f32))
-        })
-        .collect();
+    let means = map_means(ir, m);
     r.shown = hit_record::shown_with_maps(m, &|n| means.get(usize::from(n)).copied().flatten());
     let ray = &m.ray;
     hit_record::finish_with(stem, &m.name, thickness, ray, r);
@@ -237,6 +225,83 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
     audit_row(stem, &m.name, r);
+}
+
+/// Each of a material's maps' level 0 mean (RGBA, 0 to 1), by its map number; None where the map cannot be read.
+fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
+    m.textures
+        .iter()
+        .map(|&t| {
+            let (_, _, texels) = super::texture::record_level0(ir.records.get(ir.textures.get(t as usize)?.record)?)?;
+            if texels.is_empty() {
+                return None;
+            }
+            let mut sum = [0.0f64; 4];
+            for texel in &texels {
+                for c in 0..4 {
+                    sum[c] += f64::from(texel[c]);
+                }
+            }
+            let n = texels.len() as f64 * 255.0;
+            Some(sum.map(|v| (v / n) as f32))
+        })
+        .collect()
+}
+
+/// A material's colour program: its stages as the hit runs them (rt_common.hlsli rt_program_colour, the combiner of
+/// material_marks.rs evaluate and of the generated programs), so a ray meets the colour the game draws, not one colour
+/// by the map and the vertex (a stage that blends by the vertex colour, adds a register or stretches the result, as
+/// the Dusty Dune sands do, has no such colour). Little-endian words; the head (RTMT_PROGRAM_HEAD_BYTES):
+/// ```text
+///   0 stage count (bits 0-7), the map the hit samples (8-15: the first stage's that reads a map's colour, as the
+///     form's base_slot; 255 none), colour channels (16-23), RTMT_PROGRAM_MARK (24-31: a reader of the older stage
+///     copies finds none)
+///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
+///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
+///  19 the channels' bits, four a channel (COLOR0 ALPHA0 COLOR1 ALPHA1): 1 enabled, 2 from the vertex, 4 lit
+///  20-27 maps 0-7 where the hit does not sample them: their mean (RGBA8); an environment map black (the traced
+///     reflection is its light), a map past the material's mid grey
+/// ```
+/// then a stage in five words: map | channel << 8 | raster swap << 16 | texture swap << 20 | colour constant << 24;
+/// the colour inputs a b c d; colour op | bias << 8 | scale << 12 | clamp << 16 | alpha constant << 24; the alpha
+/// inputs; alpha op | bias << 8 | scale << 12 | clamp << 16. The colour out and alpha out registers are bits 20-21 of
+/// the third and fifth words.
+pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<u8> {
+    let stages = &m.stages[..count.min(m.stages.len())];
+    let environment = hit_record::environment_maps(m);
+    let colour_slot = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)).map_or(0xFF, |s| s.map);
+    let rgba8 = |v: [f32; 4]| u32::from_le_bytes(v.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8));
+    let half = |a: i16, b: i16| u32::from(a as u16) | u32::from(b as u16) << 16;
+    let mut w: Vec<u32> = Vec::with_capacity(RTMT_PROGRAM_HEAD_BYTES / 4 + stages.len() * RTMT_STAGE_BYTES / 4);
+    w.push(stages.len() as u32 | u32::from(colour_slot) << 8 | m.channel_count.min(2) << 16 | RTMT_PROGRAM_MARK << 24);
+    w.extend(m.swaps.iter().map(|t| u32::from_le_bytes(t.map(|c| c & 3))));
+    for r in &m.registers[..3] {
+        w.extend([half(r[0], r[1]), half(r[2], r[3])]);
+    }
+    w.extend(m.constants.iter().map(|k| u32::from_le_bytes(*k)));
+    w.extend(m.material_color.iter().map(|c| u32::from_le_bytes(*c)));
+    w.extend(m.ambient_color.iter().map(|c| u32::from_le_bytes(*c)));
+    w.push((0..4).fold(0u32, |bits, k| {
+        let c = &m.channels[k];
+        bits | (u32::from(c.enable != 0) | u32::from(c.material_source != 0) << 1 | u32::from(c.light_mask != 0) << 2) << (4 * k)
+    }));
+    for n in 0..8u8 {
+        let mean = if environment.contains(&n) {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            means.get(usize::from(n)).copied().flatten().unwrap_or([0.5, 0.5, 0.5, 1.0])
+        };
+        w.push(rgba8(mean));
+    }
+    debug_assert_eq!(w.len() * 4, RTMT_PROGRAM_HEAD_BYTES);
+    for s in stages {
+        w.push(u32::from(s.map) | u32::from(s.channel) << 8 | u32::from(s.raster_swap & 3) << 16 | u32::from(s.texture_swap & 3) << 20 | u32::from(s.color_constant) << 24);
+        w.push(u32::from_le_bytes(s.color_in));
+        w.push(u32::from(s.color_op) | u32::from(s.color_bias & 15) << 8 | u32::from(s.color_scale & 3) << 12 | u32::from(s.color_clamp != 0) << 16 | u32::from(s.color_out & 3) << 20 | u32::from(s.alpha_constant) << 24);
+        w.push(u32::from_le_bytes(s.alpha_in));
+        w.push(u32::from(s.alpha_op) | u32::from(s.alpha_bias & 15) << 8 | u32::from(s.alpha_scale & 3) << 12 | u32::from(s.alpha_clamp != 0) << 16 | u32::from(s.alpha_out & 3) << 20);
+    }
+    w.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 /// The classifier's audit (RT-SELF-AUDIT-RUBRIC: every material's class): with NEBULA_RT_CLASS_AUDIT naming a file,
@@ -323,6 +388,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             Some(p) => (hit_record::pbr_reading(p, &pbr_means(ir, m, p)), 0),
             None => (hit_record::read(m), (m.pixel_stage_count as usize).min(m.stages.len())),
         };
+        // The colour its stages give, as read (a rule or a review below that gives another keeps its own: no program).
+        let read_base = r.base;
         // A hand-written shader's `ray` rows (materials.md 3.4 layer 3) in place of what its factors say.
         if m.surface.is_some() {
             hit_record::apply_ray_rows(&mut r, &m.ray);
@@ -346,16 +413,11 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             Some(g) => (hit_record::ray_glow(&r, g), hit_record::GLOW_NONE),
             None => hit_record::glow_with_rule(stem, &m.name, &r),
         };
+        // Its colour program (program), where the colour is its stages' as read.
+        let count = if r.base == read_base { count } else { 0 };
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
-        for s in &m.stages[..count] {
-            stages.extend_from_slice(&[s.coord, s.map, s.channel]);
-            stages.extend_from_slice(&s.color_in);
-            stages.extend_from_slice(&[s.color_op, s.color_bias, s.color_scale, s.color_clamp, s.color_out]);
-            stages.extend_from_slice(&s.alpha_in);
-            stages.extend_from_slice(&[s.alpha_op, s.alpha_bias, s.alpha_scale, s.alpha_clamp, s.alpha_out]);
-            stages.extend_from_slice(&[s.raster_swap, s.texture_swap, s.color_constant, s.alpha_constant]);
-            stages.extend_from_slice(&s.warp);
-            stages.extend_from_slice(&[0, 0]);
+        if count != 0 {
+            stages.extend_from_slice(&program(m, count, &map_means(ir, m)));
         }
         records.extend_from_slice(&record(&r, [flags, flags2(m, &r)], count, &m.swaps, glow, r.glow_source | rule << 5, stages_at));
     }
@@ -375,6 +437,48 @@ mod tests {
         m.material_color = [[255; 4]; 2];
         m.swaps = [[0, 1, 2, 3]; 4];
         m
+    }
+
+    /// A colour program holds what the hit's stages read besides the map and the vertex, as rt_common.hlsli
+    /// rt_program_colour reads it: the Dusty Dune quicksand's two stages (C1 x (map x vertex + C2)), its registers,
+    /// its vertex colour channel, map 0's mean, a map it has not as mid grey.
+    #[test]
+    fn a_colour_program_holds_its_stages_and_what_they_read() {
+        let mut m = white("DeathSand_v");
+        m.pixel_stage_count = 2;
+        m.channels[0].material_source = 1;
+        m.channels[1] = super::super::model_ir::ChannelIr { enable: 1, material_source: 1, light_mask: 4, ..Default::default() };
+        m.registers = [[255, 255, 255, 4], [230, 198, 76, 255], [89, 89, 8, 255], [0, 0, 0, 0]];
+        m.registers[0][0] = -3;
+        m.constants[0] = [0, 0, 0, 196];
+        m.stages[0] = StageIr { coord: 0, map: 0, channel: 4, color_in: [15, 8, 10, 6], alpha_in: [6, 7, 5, 7], color_clamp: 1, alpha_clamp: 1, raster_swap: 1, alpha_constant: 0x1C, ..Default::default() };
+        m.stages.push(StageIr { coord: 0xFF, map: 0xFF, channel: 4, color_in: [15, 4, 0, 1], alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, color_constant: 0x1F, color_out: 2, alpha_out: 3, ..Default::default() });
+        m.swaps[1] = [0, 0, 0, 1];
+        let bytes = program(&m, 2, &[Some([0.75, 0.48, 0.0, 1.0])]);
+        assert_eq!(bytes.len(), RTMT_PROGRAM_HEAD_BYTES + 2 * RTMT_STAGE_BYTES);
+        let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!(w(0), 2 | 0 << 8 | 1 << 16 | RTMT_PROGRAM_MARK << 24, "two stages, map 0 sampled, one colour channel, the mark");
+        assert_eq!(w(2), u32::from_le_bytes([0, 0, 0, 1]), "swap table 1");
+        assert_eq!((w(5) & 0xFFFF) as u16 as i16, -3, "a register's signed channel");
+        assert_eq!(w(5) >> 16, 255);
+        assert_eq!((w(7), w(8)), (230 | 198 << 16, 76 | 255 << 16), "C1");
+        assert_eq!(w(11), u32::from_le_bytes([0, 0, 0, 196]), "constant 0");
+        assert_eq!(w(19) & 0xFF, 2 | (1 | 2 | 4) << 4, "COLOR0 from the vertex, off; ALPHA0 on, from the vertex, lit");
+        assert_eq!(w(20), u32::from_le_bytes([191, 122, 0, 255]), "map 0's mean");
+        assert_eq!(w(21), u32::from_le_bytes([128, 128, 128, 255]), "a map it has not: mid grey");
+        let stage = |n: usize, k: usize| w(28 + n * 5 + k);
+        assert_eq!(stage(0, 0), 0 | 4 << 8 | 1 << 16);
+        assert_eq!(stage(0, 1), u32::from_le_bytes([15, 8, 10, 6]));
+        assert_eq!(stage(0, 2), 1 << 16 | 0x1C << 24, "clamped, alpha constant K0_A");
+        assert_eq!(stage(1, 0), 0xFF | 4 << 8 | 0x1F << 24, "no map, colour constant K3_A");
+        assert_eq!(stage(1, 2) >> 20 & 3, 2, "colour out C1");
+        assert_eq!(stage(1, 4) >> 20 & 3, 3, "alpha out A2");
+        // Its record points at it, after the records.
+        let ir = ModelIr { materials: vec![m.clone()], ..Default::default() };
+        let section = rtmt(&ir, "testmodel", &[], 1000).unwrap();
+        let at = u32::from_le_bytes(section[48..52].try_into().unwrap());
+        assert_eq!((section[1], at), (2, 1000 + RTMT_BYTES as u32));
+        assert_eq!(section[RTMT_BYTES..], program(&m, 2, &[])[..], "the model has no maps: mid grey");
     }
 
     /// One material's record (RTMT_BYTES) of the model `stem`.
