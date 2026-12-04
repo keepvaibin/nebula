@@ -16,7 +16,9 @@ With --mods it must hold the game module with the rows and LumaKit.
 Prints what it found, one line each; exit 0 when the package is what was asked, 1 when not, 2 when it cannot be read.
 """
 import pathlib
+import io
 import re
+import struct
 import sys
 import tarfile
 import zipfile
@@ -34,6 +36,29 @@ PLIST_WORDS = ("cfbundledocumenttypes", "utexportedtypedeclarations", "cfbundleu
                "localnetworkusage", ".luma", "dev.nebula.luma")
 
 
+def payload_names(data):
+    """The entry names of the zip a Setup carries in a resource (app/ and start/), read from the zip's own directory; None
+    where the bytes hold no such zip. A scan of the bytes for names cannot tell where a name ends: in the zip's directory
+    a name is followed by the next entry's header, and a file stored as it is (a .luma, itself a zip) by its own first
+    bytes, both starting "PK", so app/luma/mods/lumakit.luma read as lumakit.lumaPK and LumaKit was never found."""
+    end = len(data)
+    while True:
+        at = data.rfind(b"PK\x05\x06", 0, end)
+        if at < 0:
+            return None
+        end = at
+        if at + 22 > len(data):
+            continue
+        comment = struct.unpack_from("<H", data, at + 20)[0]
+        try:
+            with zipfile.ZipFile(io.BytesIO(data[:at + 22 + comment])) as archive:
+                names = [n for n in archive.namelist() if not n.endswith("/")]
+        except (zipfile.BadZipFile, ValueError, struct.error):
+            continue
+        if any(n.startswith(("app/", "start/")) for n in names):
+            return sorted(names)
+
+
 def entries(path):
     """(the entry names of a package, the small files whose text is read: name -> bytes)."""
     name = path.name.lower()
@@ -47,8 +72,12 @@ def entries(path):
             read = [n for n in names if n.endswith((".plist", ".strings", ".desktop")) or n == "AndroidManifest.xml"]
             return sorted(names), {n: archive.read(n) for n in read}
     if name.endswith(".exe"):
-        # Setup carries its files as one zip in a resource; the zip's entry names are stored as they are.
+        # Setup carries its files as one zip in a resource: its names from the zip's directory (payload_names). Bytes
+        # with no such zip (a test's stand-in) are scanned for the names as they are stored.
         data = path.read_bytes()
+        names = payload_names(data)
+        if names is not None:
+            return names, {}
         return sorted({m.decode("ascii") for m in re.findall(rb"app/[A-Za-z0-9_./\-]+", data)}), {}
     raise ValueError("a package is a Setup .exe, a .tar.gz, a .zip or an .apk: " + path.name)
 
