@@ -214,20 +214,28 @@ float4 CompositeVS(uint id : SV_VertexID) : SV_Position {
     return float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
 }
 
+float3 bloom_contribution(float2 position) {
+    float3 bloom = 0.0f;
+    if (c_params.z == 1.0f) {
+        const float3 first = t_second.SampleLevel(s_linear, min(position * c_uv.xy, c_sigma.xy), 0.0f).rgb;
+        const float3 second = t_third.SampleLevel(s_linear, min(position * c_uv.zw, c_sigma.zw), 0.0f).rgb;
+        const float3 sum = c_params.x * (first + second);
+        bloom = (c_params.w != 0.0f ? sum : saturate(sum)) * c_params.y;
+    } else if (c_params.z == 2.0f) {
+        bloom = t_second.SampleLevel(s_linear, min(position * c_uv.xy, c_sigma.xy), 0.0f).rgb * (c_params.x * c_params.y);
+    }
+    return bloom;
+}
+
 // t_source the kept scene, t_second level 1 (normal: the first blur's sum; simple: its one blur), t_third level 2.
 // Kind 0 (the game's own chain restoring its kept scene): the scene alone.
 float4 CompositePS(float4 position : SV_Position) : SV_Target0 {
     const float4 kept = t_source.Load(int3(int2(position.xy), 0));
-    const float3 scene = kept.rgb;
-    float3 bloom = 0.0f;
-    if (c_params.z == 1.0f) {
-        const float3 first = t_second.SampleLevel(s_linear, min(position.xy * c_uv.xy, c_sigma.xy), 0.0f).rgb;
-        const float3 second = t_third.SampleLevel(s_linear, min(position.xy * c_uv.zw, c_sigma.zw), 0.0f).rgb;
-        const float3 sum = c_params.x * (first + second);
-        bloom = (c_params.w != 0.0f ? sum : saturate(sum)) * c_params.y;
-    } else if (c_params.z == 2.0f) {
-        bloom = t_second.SampleLevel(s_linear, min(position.xy * c_uv.xy, c_sigma.xy), 0.0f).rgb *
-                (c_params.x * c_params.y);
-    }
-    return float4(scene + bloom, kept.a);
+    return float4(kept.rgb + bloom_contribution(position.xy), kept.a);
+}
+
+// Additive composite (R8.6, P-289): returns only the bloom energy so additive blending (ONE + ONE, RGB write mask)
+// adds the bloom onto the untouched scene target in place with no t_source read.
+float4 CompositeAddPS(float4 position : SV_Position) : SV_Target0 {
+    return float4(bloom_contribution(position.xy), 0.0f);
 }

@@ -274,7 +274,7 @@ public:
     void wait_for_fence_value(std::uint64_t fence_value);
 
     void bind_scene();
-    [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh);
+    [[nodiscard]] gpu::TextureRef swap_scene_color(gpu::TextureRef fresh, bool preserve_fresh = false);
     // The open set's colour (every channel, the rgba as given) and/or its depth to far with the stencil, over the drawn
     // part.
     void clear_scene(std::uint32_t clear_rgba, bool color, bool depth);

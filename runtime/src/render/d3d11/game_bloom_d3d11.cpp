@@ -13,6 +13,7 @@
 
 #include "bloom_blur_cs.h"
 #include "bloom_box_cs.h"
+#include "bloom_composite_add_ps.h"
 #include "bloom_composite_ps.h"
 #include "bloom_composite_vs.h"
 #include "bloom_down_cs.h"
@@ -65,11 +66,24 @@ bool GameBloom::initialize(ID3D11Device1* device) {
     depth.DepthEnable = FALSE;
     depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    D3D11_BLEND_DESC blend{};
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+    blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].RenderTargetWriteMask =
+        D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
     if (FAILED(device->CreateComputeShader(g_bloom_down_cs, sizeof(g_bloom_down_cs), nullptr, &down_)) ||
         FAILED(device->CreateComputeShader(g_bloom_box_cs, sizeof(g_bloom_box_cs), nullptr, &box_)) ||
         FAILED(device->CreateComputeShader(g_bloom_blur_cs, sizeof(g_bloom_blur_cs), nullptr, &blur_)) ||
         FAILED(device->CreateVertexShader(g_bloom_composite_vs, sizeof(g_bloom_composite_vs), nullptr, &composite_vs_)) ||
         FAILED(device->CreatePixelShader(g_bloom_composite_ps, sizeof(g_bloom_composite_ps), nullptr, &composite_ps_)) ||
+        FAILED(device->CreatePixelShader(g_bloom_composite_add_ps, sizeof(g_bloom_composite_add_ps), nullptr,
+                                         &composite_add_ps_)) ||
+        FAILED(device->CreateBlendState(&blend, &additive_blend_)) ||
         FAILED(device->CreateSamplerState(&sampler, &linear_)) ||
         FAILED(device->CreateRasterizerState(&raster, &raster_)) ||
         FAILED(device->CreateDepthStencilState(&depth, &no_depth_))) {
@@ -84,16 +98,18 @@ bool GameBloom::initialize(ID3D11Device1* device) {
 void GameBloom::shutdown() noexcept {
     ready_ = false;
     kept_ = false;
-    source_given_ = false;
+    glow_given_ = false;
     down_.Reset();
     box_.Reset();
     blur_.Reset();
     composite_vs_.Reset();
     composite_ps_.Reset();
+    composite_add_ps_.Reset();
+    additive_blend_.Reset();
     linear_.Reset();
     raster_.Reset();
     no_depth_.Reset();
-    for (Target* target : {&keep_, &source_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         *target = {};
     }
     for (Target& target : blur_h_) target = {};
@@ -135,6 +151,9 @@ std::shared_ptr<Texture> GameBloom::take_image(Target& target, const Inputs& in)
 
 std::shared_ptr<Texture> GameBloom::take_kept_image(ID3D11DeviceContext1* context, const Inputs& in) {
     static_cast<void>(context);
+    if (std::shared_ptr<Texture> image = take_image(glow_, in)) {
+        return image;
+    }
     return take_image(keep_, in);
 }
 
@@ -157,25 +176,17 @@ std::shared_ptr<Texture> GameBloom::take_kept_back() {
 }
 
 void GameBloom::set_aside(std::shared_ptr<Texture> picture, const Inputs& in) {
-    keep_picture(std::move(picture), in);
+    static_cast<void>(in);
+    glow_.texture = std::move(picture);
+    glow_.used = idle_clock();
     kept_ = false;
 }
 
-bool GameBloom::can_take_source(const Inputs& in) {
+void GameBloom::give_glow(std::shared_ptr<Texture> glow, const Inputs& in) {
     static_cast<void>(in);
-    return ready_;
-}
-
-std::shared_ptr<Texture> GameBloom::take_source_image(ID3D11DeviceContext1* context, const Inputs& in) {
-    static_cast<void>(context);
-    return take_image(source_, in);
-}
-
-void GameBloom::give_source(std::shared_ptr<Texture> picture, const Inputs& in) {
-    static_cast<void>(in);
-    source_.texture = std::move(picture);
-    source_.used = idle_clock();
-    source_given_ = source_.texture != nullptr;
+    glow_.texture = std::move(glow);
+    glow_.used = idle_clock();
+    glow_given_ = glow_.texture != nullptr;
 }
 
 void GameBloom::trim_idle() {
@@ -184,7 +195,7 @@ void GameBloom::trim_idle() {
             target = {};
         }
     };
-    for (Target* target : {&keep_, &source_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         trim(*target);
     }
     for (Target& target : blur_h_) trim(target);
@@ -217,23 +228,17 @@ void GameBloom::dispatch(ID3D11DeviceContext1* context, ID3D11ComputeShader* sha
 bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Params& p) {
     const bool normal = p.kind == Kind::Normal;
     const bool kept = std::exchange(kept_, false);
-    const bool given = std::exchange(source_given_, false);
+    const bool given = std::exchange(glow_given_, false);
     if (!ready_ || in.scene_target == nullptr || in.rtv == nullptr || in.frame_width == 0u || in.frame_height == 0u ||
-        (normal && (!kept || !keep_.texture)) || (given && !source_.texture)) {
+        (normal && !kept && !given) || (normal && !given && !keep_.texture) || (given && !glow_.texture)) {
         return false;
     }
-    // The simple bloom's source over MSAA: the resolved frame where it lies, since the composite writes the
-    // multisampled target (P-025).
-    const bool in_place = !normal && !given && in.samples > 1u;
-    if (bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
-        // The scene alone (kind 0), no level made: the kept scene, the given source, or (multisampled, where the
-        // composite writes every sample from the resolved frame) the frame where it lies. A single-sample simple bloom
-        // leaves the frame as it is.
-        if (!normal && !given && !in_place) {
-            return false;
-        }
-        const Texture& scene = normal ? *keep_.texture : in_place ? *in.scene_target : *source_.texture;
-        draw_composite(context, in, scene, scene, scene, Constants{});
+    const bool additive = !normal || given;
+    if (additive && bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
+        return false;  // untouched scene already in place
+    }
+    if (!additive && bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+        draw_composite(context, in, *keep_.texture, *keep_.texture, *keep_.texture, Constants{}, false);
         return true;
     }
     const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
@@ -241,26 +246,20 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
     const bloom::Capacity cap = bloom::largest_shape(in.whole_width(), in.whole_height(), kAuthoredLines,
                                                      in.lowest_sixteenths);
     const unsigned blurs1 = normal ? 2u : 1u;
-    bool made = ensure_target(work_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom work") &&
-                ensure_target(box_tmp_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom box") &&
-                ensure_target(mask_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom mask") &&
-                ensure_target(level1_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom level 1");
-    for (unsigned i = 0; made && i < blurs1; ++i) {
-        made = ensure_target(blur_h_[i], kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom level 1 blur");
-    }
-    if (made && normal) {
-        made = ensure_target(level2_in_, kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 source") &&
-               ensure_target(level2_, kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2");
-        for (unsigned i = 0; made && i < 3u; ++i) {
-            made = ensure_target(blur2_h_[i], kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 blur");
-        }
-    }
-    if (!made || (!normal && !given && !in_place && !copy_frame(context, in, source_, "bloom source"))) {
-        if (given) {
-            // The scene target is the source's last texture: the frame comes back from its picture (kind 0).
-            draw_composite(context, in, *source_.texture, *source_.texture, *source_.texture, Constants{});
-            return true;
-        }
+    const bool made = ensure_target(work_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom work") &&
+                      ensure_target(box_tmp_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom box") &&
+                      ensure_target(mask_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom mask") &&
+                      ensure_target(level1_, kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom level 1") &&
+                      ensure_target(blur_h_[0], kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom level 1 blur") &&
+                      (blurs1 <= 1u ||
+                       ensure_target(blur_h_[1], kWorkFormat, cap.w1, cap.h1, kWorkBind, "bloom level 1 blur")) &&
+                      (!normal ||
+                       (ensure_target(level2_in_, kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 source") &&
+                        ensure_target(level2_, kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2") &&
+                        ensure_target(blur2_h_[0], kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 blur") &&
+                        ensure_target(blur2_h_[1], kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 blur") &&
+                        ensure_target(blur2_h_[2], kWorkFormat, cap.w2, cap.h2, kWorkBind, "bloom level 2 blur")));
+    if (!made) {
         return false;
     }
 
@@ -276,7 +275,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
     Texture* const blur0 = blur_h_[0].texture.get();
     Texture* const blur1 = blurs1 > 1u ? blur_h_[1].texture.get() : nullptr;
 
-    // The selection's source: the glowing models drawn over black (normal), the scene (simple).
+    // Selection source: the dedicated glow target (given), or in-place resolved scene (simple or MSAA normal).
     {
         Constants c{};
         c.size[0] = s.w1;
@@ -284,8 +283,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
         c.size[2] = s.f;
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
-        dispatch(context, down_.Get(), c,
-                 {normal || in_place ? in.scene_target : source_.texture.get(), nullptr, nullptr},
+        dispatch(context, down_.Get(), c, {given ? glow_.texture.get() : in.scene_target, nullptr, nullptr},
                  {work, nullptr, nullptr}, s.w1, s.h1);
     }
     // The game's 4 x 4 pixel footprint (across, then down with the selection).
@@ -356,7 +354,7 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
     context->CSSetShaderResources(0u, 3u, no_srvs);
     context->CSSetUnorderedAccessViews(0u, 3u, no_uavs, nullptr);
 
-    // The kept scene plus the bloom, over the frame.
+    // Add bloom over the live scene (additive) or draw kept scene + bloom (MSAA fallback).
     Constants c{};
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
@@ -365,25 +363,14 @@ bool GameBloom::apply(ID3D11DeviceContext1* context, const Inputs& in, const Par
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(context, in, normal ? *keep_.texture : in_place ? *in.scene_target : *source_.texture, *level1,
-                   normal ? *level2_.texture : *level1, c);
+    draw_composite(context, in, additive ? *level1 : *keep_.texture, *level1, normal ? *level2_.texture : *level1, c,
+                   additive);
     return true;
 }
 
-bool GameBloom::restore(ID3D11DeviceContext1* context, const Inputs& in) {
-    const bool kept = std::exchange(kept_, false);
-    if (!ready_ || !kept || !keep_.texture || in.rtv == nullptr || in.frame_width == 0u || in.frame_height == 0u) {
-        return false;
-    }
-    // Kind 0: the scene alone, the levels unread.
-    draw_composite(context, in, *keep_.texture, *keep_.texture, *keep_.texture, Constants{});
-    return true;
-}
-
-// The scene (t0) plus the bloom from the levels (t1, t2) over the frame, into the scene target's render target; the
-// views let go after.
+// Add bloom (composite_add_ps_ with ONE+ONE RGB blend) or write kept scene + bloom (composite_ps_); views released after.
 void GameBloom::draw_composite(ID3D11DeviceContext1* context, const Inputs& in, const Texture& scene,
-                               const Texture& first, const Texture& second, const Constants& c) {
+                               const Texture& first, const Texture& second, const Constants& c, bool additive) {
     bind_place(context, kVertexConstants | kPixelConstants, 0u, Context::get().put_constants(&c, sizeof(c)));
     context->OMSetRenderTargets(1u, &in.rtv, nullptr);
     ID3D11ShaderResourceView* const inputs[3] = {scene.view.Get(), first.view.Get(), second.view.Get()};
@@ -392,9 +379,9 @@ void GameBloom::draw_composite(ID3D11DeviceContext1* context, const Inputs& in, 
     context->IASetInputLayout(nullptr);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->VSSetShader(composite_vs_.Get(), nullptr, 0u);
-    context->PSSetShader(composite_ps_.Get(), nullptr, 0u);
+    context->PSSetShader(additive ? composite_add_ps_.Get() : composite_ps_.Get(), nullptr, 0u);
     context->RSSetState(raster_.Get());
-    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+    context->OMSetBlendState(additive ? additive_blend_.Get() : nullptr, nullptr, 0xFFFFFFFFu);
     context->OMSetDepthStencilState(no_depth_.Get(), 0u);
     const D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(in.frame_width), static_cast<float>(in.frame_height),
                                   0.0f, 1.0f};
@@ -402,6 +389,7 @@ void GameBloom::draw_composite(ID3D11DeviceContext1* context, const Inputs& in, 
     context->Draw(3u, 0u);
     ID3D11ShaderResourceView* const none[3] = {};
     context->PSSetShaderResources(0u, 3u, none);
+    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
     context->OMSetRenderTargets(0u, nullptr, nullptr);
 }
 

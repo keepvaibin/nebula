@@ -44,8 +44,10 @@ void GameBloomVk::shutdown() noexcept {
     destroy();
     ready_ = false;
     kept_ = false;
+    glow_given_ = false;
     pending_ = false;
-    for (std::shared_ptr<Texture>* t : {&dummy_, &keep_, &source_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_,
+    pending_additive_ = false;
+    for (std::shared_ptr<Texture>* t : {&dummy_, &keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_,
                                         &level2_}) {
         t->reset();
     }
@@ -54,9 +56,9 @@ void GameBloomVk::shutdown() noexcept {
 }
 
 VkShaderModule GameBloomVk::module(Program program) const {
-    static constexpr UtilitySpirv kShaders[kProgramCount] = {UtilitySpirv::BloomDownCs, UtilitySpirv::BloomBoxCs,
-                                                             UtilitySpirv::BloomBlurCs, UtilitySpirv::BloomCompositeVs,
-                                                             UtilitySpirv::BloomCompositePs};
+    static constexpr UtilitySpirv kShaders[kProgramCount] = {
+        UtilitySpirv::BloomDownCs, UtilitySpirv::BloomBoxCs, UtilitySpirv::BloomBlurCs,
+        UtilitySpirv::BloomCompositeVs, UtilitySpirv::BloomCompositePs, UtilitySpirv::BloomCompositeAddPs};
     const std::span<const std::uint32_t> code = utility_spirv(kShaders[program]);
     VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     info.codeSize = code.size_bytes();
@@ -139,10 +141,10 @@ bool GameBloomVk::build() {
             return false;
         }
     }
-    // The composite's pipelines for every scene target pass, now rather than at a pass's first bloom in play. One that
-    // cannot be made leaves that pass to the game's own bloom (prepare_draw_back says no there).
+    // The composite's pipelines (overwrite + additive) for every scene target pass, now rather than at first use.
     for (const ScenePass& scene : scene_passes_) {
-        (void)composite_pipeline(scene.pass, scene.samples_log2);
+        (void)composite_pipeline(scene.pass, scene.samples_log2, false);
+        (void)composite_pipeline(scene.pass, scene.samples_log2, true);
     }
     return true;
 }
@@ -159,6 +161,7 @@ void GameBloomVk::destroy() noexcept {
     }
     for (const Composite& composite : composites_) {
         if (composite.pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, composite.pipeline, nullptr);
+        if (composite.add_pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, composite.add_pipeline, nullptr);
     }
     composites_.clear();
     if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout_, nullptr);
@@ -174,25 +177,34 @@ void GameBloomVk::destroy() noexcept {
     sampler_ = VK_NULL_HANDLE;
 }
 
-// The kept scene plus the bloom over the frame, RGB only, in a scene target pass of 2^samples_log2 samples: one pipeline
-// per pass, kept while the renderer lives (build() makes them for every pass the renderer named).
-VkPipeline GameBloomVk::composite_pipeline(VkRenderPass pass, unsigned samples_log2) {
+// Overwrite composite (draw_back / MSAA fallback) or additive composite (R8.6: ONE + ONE, RGB mask).
+VkPipeline GameBloomVk::composite_pipeline(VkRenderPass pass, unsigned samples_log2, bool additive) {
     samples_log2 = std::min(samples_log2, 3u);
-    for (const Composite& composite : composites_) {
-        if (composite.pass == pass) {
-            return composite.pipeline;
+    Composite* slot = nullptr;
+    for (Composite& existing : composites_) {
+        if (existing.pass == pass) {
+            slot = &existing;
+            break;
         }
+    }
+    if (slot == nullptr) {
+        composites_.push_back({pass, VK_NULL_HANDLE, VK_NULL_HANDLE});
+        slot = &composites_.back();
+    }
+    VkPipeline& cached = additive ? slot->add_pipeline : slot->pipeline;
+    if (cached != VK_NULL_HANDLE) {
+        return cached;
     }
     const VkDevice device = Context::get().device();
     const VkShaderModule vs = module(kCompositeVs);
-    const VkShaderModule ps = module(kCompositePs);
+    const VkShaderModule ps = module(additive ? kCompositeAddPs : kCompositePs);
     VkPipeline pipeline = VK_NULL_HANDLE;
     if (vs != VK_NULL_HANDLE && ps != VK_NULL_HANDLE) {
         VkPipelineShaderStageCreateInfo stages[2]{};
         stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs,
                      "CompositeVS", nullptr};
         stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, ps,
-                     "CompositePS", nullptr};
+                     additive ? "CompositeAddPS" : "CompositePS", nullptr};
         VkPipelineVertexInputStateCreateInfo vertex_input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo input_assembly{
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -208,8 +220,20 @@ VkPipeline GameBloomVk::composite_pipeline(VkRenderPass pass, unsigned samples_l
         multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(1u << samples_log2);
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         VkPipelineColorBlendAttachmentState target{};
-        target.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                                VK_COLOR_COMPONENT_A_BIT;
+        if (additive) {
+            target.blendEnable = VK_TRUE;
+            target.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            target.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            target.colorBlendOp = VK_BLEND_OP_ADD;
+            target.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            target.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            target.alphaBlendOp = VK_BLEND_OP_ADD;
+            target.colorWriteMask =
+                VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+        } else {
+            target.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                                    VK_COLOR_COMPONENT_A_BIT;
+        }
         VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         blend.attachmentCount = 1;
         blend.pAttachments = &target;
@@ -232,12 +256,13 @@ VkPipeline GameBloomVk::composite_pipeline(VkRenderPass pass, unsigned samples_l
         info.renderPass = pass;
         if (vkCreateGraphicsPipelines(device, shared_pipeline_cache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
             pipeline = VK_NULL_HANDLE;
-            std::cerr << "[bloom] composite pipeline failed for " << (1u << samples_log2) << " samples\n";
+            std::cerr << "[bloom] composite" << (additive ? " add" : "") << " pipeline failed for "
+                      << (1u << samples_log2) << " samples\n";
         }
     }
     if (vs != VK_NULL_HANDLE) vkDestroyShaderModule(device, vs, nullptr);
     if (ps != VK_NULL_HANDLE) vkDestroyShaderModule(device, ps, nullptr);
-    composites_.push_back({pass, pipeline});  // a failure too: it is not tried again each frame
+    cached = pipeline;
     return pipeline;
 }
 
@@ -285,6 +310,9 @@ bool GameBloomVk::copy_frame(VkCommandBuffer commands, const Inputs& in, std::sh
 }
 
 std::shared_ptr<Texture> GameBloomVk::take_kept_image() {
+    if (glow_) {
+        return std::move(glow_);
+    }
     return std::move(keep_);
 }
 
@@ -294,27 +322,32 @@ void GameBloomVk::keep_picture(std::shared_ptr<Texture> picture) {
     kept_ = true;
 }
 
-std::shared_ptr<Texture> GameBloomVk::take_source_image() {
-    return std::move(source_);
+bool GameBloomVk::kept_by_trade(const Inputs& in) const {
+    return kept_ && keep_ && in.color != nullptr && keep_->width == in.color->width &&
+           keep_->height == in.color->height && keep_->format == in.color->format;
 }
 
-void GameBloomVk::give_source(VkCommandBuffer commands, std::shared_ptr<Texture> picture) {
-    source_ = std::move(picture);
-    simple_used_ = idle_clock();
-    source_given_ = true;
-    // The hand-over left it shader-readable for the fragment stage; the selection reads it in a compute pass.
-    BarriersVk read(commands);
-    read.image_scoped(source_->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, 1u);
-    read.issue();
+std::shared_ptr<Texture> GameBloomVk::take_kept_back() {
+    kept_ = false;
+    return std::move(keep_);
+}
+
+void GameBloomVk::set_aside(std::shared_ptr<Texture> picture) {
+    glow_ = std::move(picture);
+    glow_used_ = idle_clock();
+    kept_ = false;
+}
+
+void GameBloomVk::give_glow(std::shared_ptr<Texture> glow) {
+    glow_ = std::move(glow);
+    glow_used_ = idle_clock();
+    glow_given_ = glow_ != nullptr;
 }
 
 void GameBloomVk::trim_idle() {
     const auto idle = [&](std::uint64_t used) { return idle_since(used); };
     if (idle(keep_used_)) keep_.reset();
+    if (idle(glow_used_)) glow_.reset();
     if (idle(work_used_)) {
         for (std::shared_ptr<Texture>* t : {&work_, &box_tmp_, &mask_, &level1_, &blur_h_[0]}) t->reset();
     }
@@ -324,7 +357,6 @@ void GameBloomVk::trim_idle() {
             t->reset();
         }
     }
-    if (idle(simple_used_)) source_.reset();
 }
 
 bool GameBloomVk::keep(VkCommandBuffer commands, const Inputs& in) {
@@ -371,38 +403,41 @@ void GameBloomVk::dispatch(VkCommandBuffer commands, Program program, const Cons
 
 bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Params& p, const SetAllocator& allocate) {
     pending_ = false;
+    pending_additive_ = false;
     const bool kept = std::exchange(kept_, false);
-    const bool given = std::exchange(source_given_, false);
+    const bool given = std::exchange(glow_given_, false);
     const bool restore = p.kind == Kind::Restore;
     const bool normal = p.kind == Kind::Normal;
-    if (!ready_ || in.color == nullptr || in.frame_width == 0u || in.frame_height == 0u || ((normal || restore) && !kept)) {
+    if (!ready_ || in.color == nullptr || in.frame_width == 0u || in.frame_height == 0u ||
+        (restore && !kept) || (normal && !kept && !given)) {
         return false;
     }
-    keep_used_ = idle_clock();
-    if (!restore) {
-        work_used_ = idle_clock();
-        (normal ? normal_used_ : simple_used_) = idle_clock();
-    }
-    composite_width_ = in.frame_width;
-    composite_height_ = in.frame_height;
-    composite_constants_ = {};
+    const bool additive = !restore && (!normal || given);
     if (restore) {
-        // Kind 0: the scene alone, the levels unread.
+        keep_used_ = idle_clock();
+        composite_width_ = in.frame_width;
+        composite_height_ = in.frame_height;
+        composite_constants_ = {};
         composite_inputs_[0] = composite_inputs_[1] = composite_inputs_[2] = keep_.get();
         pending_ = true;
         return true;
     }
-    if (bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
-        // The scene alone (kind 0), no level made: the kept scene, or a copy of the frame (multisampled, where the
-        // composite writes every sample from the resolved frame). A given source is drawn back by the caller.
-        if (!normal && (given || !copy_frame(commands, in, source_, "bloom source"))) {
-            return false;
-        }
+    if (additive && bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
+        return false;  // untouched scene already in place
+    }
+    keep_used_ = idle_clock();
+    work_used_ = idle_clock();
+    if (normal) {
+        normal_used_ = idle_clock();
+    }
+    composite_width_ = in.frame_width;
+    composite_height_ = in.frame_height;
+    composite_constants_ = {};
+    if (!additive && bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
         if (!ensure_unused_slot(commands)) {
             return false;
         }
-        const Texture* const scene = normal ? keep_.get() : source_.get();
-        composite_inputs_[0] = composite_inputs_[1] = composite_inputs_[2] = scene;
+        composite_inputs_[0] = composite_inputs_[1] = composite_inputs_[2] = keep_.get();
         pending_ = true;
         return true;
     }
@@ -426,7 +461,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
             made = ensure(blur2_h_[i], cap.w2, cap.h2, kWorkFormat, true, "bloom level 2 blur");
         }
     }
-    if (!made || (!normal && !given && !copy_frame(commands, in, source_, "bloom source"))) {
+    if (!made) {
         return false;
     }
     // The work images live in GENERAL (written as storage, read as sampled images); the earlier frame's reads of them
@@ -447,8 +482,9 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
     work.issue();
 
     const bloom::Widths w = bloom::widths_of(normal, s, in.frame_width, in.frame_height, p.ring_x, p.ring_y);
-    // The selection's source: the glowing models drawn over black (normal: the scene target itself), the scene (simple).
-    if (normal) {
+    // Selection source: dedicated glow target (`given`), or live `in.color` in place (simple or MSAA normal fallback).
+    const bool read_scene = !given;
+    if (read_scene) {
         image_barrier(commands, in.color->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ComputeRead,
                       gpu::Contents::Keep, 1u);
     }
@@ -461,11 +497,11 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         dispatch(commands, kDown, c,
-                 set_of(allocate, {normal ? in.color : source_.get(), nullptr, nullptr}, {work_.get(), nullptr, nullptr},
+                 set_of(allocate, {given ? glow_.get() : in.color, nullptr, nullptr}, {work_.get(), nullptr, nullptr},
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
                  s.w1, s.h1);
     }
-    if (normal) {
+    if (read_scene) {
         image_barrier(commands, in.color->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ComputeRead, gpu::Use::ColorWrite,
                       gpu::Contents::Keep, 1u);
     }
@@ -543,6 +579,7 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
                         {level2_.get(), nullptr, nullptr}),
                  s.w2, s.h2);
     }
+    // Add bloom over live scene (additive) or write kept scene + bloom (MSAA fallback).
     Constants& c = composite_constants_;
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);
@@ -552,15 +589,16 @@ bool GameBloomVk::prepare(VkCommandBuffer commands, const Inputs& in, const Para
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    composite_inputs_[0] = normal ? keep_.get() : source_.get();
+    composite_inputs_[0] = additive ? level1_.get() : keep_.get();
     composite_inputs_[1] = level1_.get();
     composite_inputs_[2] = normal ? level2_.get() : level1_.get();
     pending_ = true;
+    pending_additive_ = additive;
     return true;
 }
 
 bool GameBloomVk::prepare_draw_back(VkCommandBuffer commands, VkRenderPass pass, unsigned samples_log2) {
-    return ready_ && composite_pipeline(pass, samples_log2) != VK_NULL_HANDLE && ensure_unused_slot(commands);
+    return ready_ && composite_pipeline(pass, samples_log2, false) != VK_NULL_HANDLE && ensure_unused_slot(commands);
 }
 
 bool GameBloomVk::ensure_unused_slot(VkCommandBuffer commands) {
@@ -582,7 +620,7 @@ bool GameBloomVk::ensure_unused_slot(VkCommandBuffer commands) {
 
 void GameBloomVk::draw_back(VkCommandBuffer commands, VkRenderPass pass, unsigned samples_log2,
                             const SetAllocator& allocate, const Texture& picture, unsigned width, unsigned height) {
-    const VkPipeline pipeline = composite_pipeline(pass, samples_log2);  // made by prepare_draw_back
+    const VkPipeline pipeline = composite_pipeline(pass, samples_log2, false);  // made by prepare_draw_back
     const VkDescriptorSet set = set_of(allocate, {&picture, &picture, &picture}, {nullptr, nullptr, nullptr});
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     const VkDescriptorSet sets[2] = {set, sampler_set_};
@@ -599,9 +637,11 @@ void GameBloomVk::draw_back(VkCommandBuffer commands, VkRenderPass pass, unsigne
 void GameBloomVk::finish(VkCommandBuffer commands, VkRenderPass pass, unsigned samples_log2,
                          const SetAllocator& allocate) {
     if (!std::exchange(pending_, false)) {
+        pending_additive_ = false;
         return;
     }
-    const VkPipeline pipeline = composite_pipeline(pass, samples_log2);
+    const bool additive = std::exchange(pending_additive_, false);
+    const VkPipeline pipeline = composite_pipeline(pass, samples_log2, additive);
     if (pipeline == VK_NULL_HANDLE) {
         return;
     }

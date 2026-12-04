@@ -116,27 +116,20 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = strength;
-        // The composite covers all of the target that is read: the whole target, or dynamic resolution's rectangle
-        // (the scene pass's viewport), outside which no pass reads.
-        const bool whole = in.whole_width() == live_->color->width && in.whole_height() == live_->color->height;
         const mtl::Format color_format = live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
-        // As RendererVk::game_bloom: the simple bloom's source is the frame, traded with the scene instead of copied where
-        // the composite writes all of the target that is read from it; with nothing to draw, the frame is drawn back from
-        // its picture.
-        gpu::TextureRef source;
-        if (p.kind == mtl::GameBloom::Kind::Simple && whole && live_->samples <= 1u &&
-            bloom_.prepare_draw_back(color_format, live_->samples)) {
-            source = swap_scene_color(bloom_.take_source_image());
-            bloom_.give_source(source);
+        if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u && bloom_.kept_by_trade(in)) {
+            gpu::TextureRef glow = swap_scene_color(bloom_.take_kept_back());
+            in.color = live_->color.get();
+            if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+                bloom_.set_aside(std::move(glow));
+                reset_draw_bindings();
+                return;
+            }
+            bloom_.give_glow(std::move(glow));
         }
         if (bloom_.prepare(commands_, in, p)) {
-            // The composite writes every channel of each pixel it covers, unblended (from the kept scene and the
-            // levels): over the whole target the pass opens without loading the colour it replaces.
-            begin_scene_pass_with(0u, nullptr, whole);
+            begin_scene_pass_with(0u, nullptr, false);
             bloom_.finish(pass_, color_format, live_->samples);
-        } else if (source) {
-            begin_scene_pass_with(0u, nullptr, true);
-            bloom_.draw_back(pass_, color_format, live_->samples, *source, in.frame_width, in.frame_height);
         }
     }
     reset_draw_bindings();

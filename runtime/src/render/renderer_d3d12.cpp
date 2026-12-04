@@ -6193,27 +6193,20 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = static_cast<float>(std::min(get_render_config().bloom, kMaxBloom)) / 100.0f;
-        if (live_->msaa.samples <= 1u &&
-            bloom::adds_nothing(p.threshold, kind == NEBULA_PASS_BLOOM_NORMAL ? 0u : p.channel, p.tap1, p.intensity,
-                                p.strength)) {
-            // The bloom adds nothing: the simple one leaves the frame as it is; the normal one's scene, kept by a trade,
-            // trades back (else apply draws it back).
-            if (kind == NEBULA_PASS_BLOOM_SIMPLE) {
-                return;
-            }
-            if (game_bloom_.kept_by_trade(in)) {
+        if (kind == NEBULA_PASS_BLOOM_SIMPLE &&
+            bloom::adds_nothing(p.threshold, p.channel, p.tap1, p.intensity, p.strength)) {
+            return;  // simple bloom adds nothing: leave live scene untouched
+        }
+        // R8.6: single-sample normal bloom trades the untouched kept scene back into place before apply() reads the
+        // glow target and adds only the bloom onto it.
+        if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->msaa.samples <= 1u && game_bloom_.kept_by_trade(in)) {
+            if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
                 game_bloom_.set_aside(swap_scene_color(game_bloom_.take_kept_back(command_list_.Get())), in);
                 return;
             }
-        }
-        // The simple bloom's source is the frame: the scene and the source trade places instead of the scene being
-        // copied, where the composite then writes all of the target that is read from it (as the bloom hold's trade):
-        // the whole target, or dynamic resolution's rectangle, outside which no pass reads.
-        if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->msaa.samples <= 1u &&
-            in.whole_width() == desc.Width && in.whole_height() == desc.Height && game_bloom_.can_take_source(in)) {
-            game_bloom_.give_source(
-                swap_scene_color(game_bloom_.take_source_image(command_list_.Get(), in, frame_index_, kFramesInFlight)), in);
+            game_bloom_.give_glow(swap_scene_color(game_bloom_.take_kept_back(command_list_.Get())), in);
             in.scene_target = live_->color.Get();
+            in.rtv = live_->rtv;
         }
         if (!game_bloom_.apply(command_list_.Get(), srv_ring_, in, p, frame_index_, kFramesInFlight)) {
             return;

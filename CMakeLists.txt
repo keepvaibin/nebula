@@ -393,7 +393,7 @@ add_custom_command(OUTPUT "${galaxy_post_dir}/compose_cs.h"
 set(galaxy_bloom_hlsl "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/game_bloom.hlsl")
 set(galaxy_bloom_headers "")
 foreach(galaxy_bloom_pass down_cs:DownCS:cs_5_0 box_cs:BoxCS:cs_5_0 blur_cs:BlurCS:cs_5_0
-        composite_vs:CompositeVS:vs_5_0 composite_ps:CompositePS:ps_5_0)
+        composite_vs:CompositeVS:vs_5_0 composite_ps:CompositePS:ps_5_0 composite_add_ps:CompositeAddPS:ps_5_0)
     string(REPLACE ":" ";" galaxy_bloom_pair "${galaxy_bloom_pass}")
     list(GET galaxy_bloom_pair 0 galaxy_bloom_name)
     list(GET galaxy_bloom_pair 1 galaxy_bloom_entry)

@@ -76,18 +76,11 @@ public:
     [[nodiscard]] bool kept_by_trade(const Inputs& in) const;
     [[nodiscard]] std::shared_ptr<Texture> take_kept_back();
     void set_aside(std::shared_ptr<Texture> picture, const Inputs& in);
-    // The simple bloom's source without a copy: the scene target continues on the texture this returns (null: the
-    // renderer makes one), and give_source takes the scene's picture as the source; apply() copies nothing then, and with
-    // nothing else to draw draws the frame back from it. can_take_source first (the composite is there to draw).
-    [[nodiscard]] bool can_take_source(const Inputs& in);
-    [[nodiscard]] std::shared_ptr<Texture> take_source_image(ID3D11DeviceContext1* context, const Inputs& in);
-    void give_source(std::shared_ptr<Texture> picture, const Inputs& in);
-    // The game's own chain (the NATIVE setting) where it draws its kept copy back: the kept scene over the frame, as the
-    // scene target held it (RGB; the game's alpha stays).
-    bool restore(ID3D11DeviceContext1* context, const Inputs& in);
-    // BloomEffect::postDraw (the kept scene and the glowing models now in the scene target), BloomEffectSimple::draw (the
-    // scene): the bloom over the frame. A bloom whose parameters add nothing makes no level: the normal one draws its kept
-    // scene back, the simple one draws nothing (false) unless its source was given or the target is multisampled.
+    // R8.6: normal bloom when kept_by_trade swaps the untouched kept scene back before apply() and hands in the glow
+    // target (`give_glow`); simple bloom reads the scene in place (`in.scene_target`) and draws CompositeAddPS additively.
+    void give_glow(std::shared_ptr<Texture> glow, const Inputs& in);
+    // BloomEffect::postDraw (the glowing models in `glow_` or MSAA kept scene), BloomEffectSimple::draw (the scene):
+    // adds the bloom over the frame.
     bool apply(ID3D11DeviceContext1* context, const Inputs& in, const Params& params);
     // Once a frame: the textures no pass has asked for in kIdleSteps game steps (idle_clock.h) (the bloom switched off or a scene without one) are
     // dropped (Direct3D 11 keeps them alive while the GPU still reads them); the next bloom makes them again.
@@ -106,21 +99,23 @@ private:
                   const std::array<Texture*, 3>& srvs, const std::array<Texture*, 3>& uavs, unsigned width,
                   unsigned height);
     void draw_composite(ID3D11DeviceContext1* context, const Inputs& in, const Texture& scene, const Texture& first,
-                        const Texture& second, const Constants& c);
+                        const Texture& second, const Constants& c, bool additive);
 
     bool ready_ = false;
-    bool kept_ = false;          // keep() or keep_picture() ran since the last normal apply
-    bool source_given_ = false;  // give_source ran since the last apply
+    bool kept_ = false;        // keep() or keep_picture() ran since the last normal apply
+    bool glow_given_ = false;  // give_glow ran since the last normal apply (single-sample kept in place)
     ComPtr<ID3D11ComputeShader> down_;
     ComPtr<ID3D11ComputeShader> box_;
     ComPtr<ID3D11ComputeShader> blur_;
     ComPtr<ID3D11VertexShader> composite_vs_;
     ComPtr<ID3D11PixelShader> composite_ps_;
+    ComPtr<ID3D11PixelShader> composite_add_ps_;
+    ComPtr<ID3D11BlendState> additive_blend_;
     ComPtr<ID3D11SamplerState> linear_;
     ComPtr<ID3D11RasterizerState> raster_;
     ComPtr<ID3D11DepthStencilState> no_depth_;
-    Target keep_;     // the scene (the scene target's format, the frame's size)
-    Target source_;   // the simple bloom's scene, its source (as keep_)
+    Target keep_;     // the scene (MSAA fallback) or reusable glow image
+    Target glow_;     // the glow models drawn over black (handed back after keep_ traded back)
     Target work_;     // level 1's resolution: the frame in boxes
     Target box_tmp_;  // the footprint's horizontal box
     Target mask_;     // the selection

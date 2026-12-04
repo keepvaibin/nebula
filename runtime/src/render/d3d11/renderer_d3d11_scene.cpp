@@ -958,18 +958,12 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
         p.ring_x = p.ring_y = 1.0f;
     }
     p.strength = strength;
-    if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u &&
-        bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength) && bloom_.kept_by_trade(in)) {
-        // The normal bloom adds nothing and its scene was kept by a trade: the scene trades back.
-        bloom_.set_aside(swap_scene_color(bloom_.take_kept_back()), in);
-        return;
-    }
-    // The simple bloom's source is the frame: the scene and the source trade places instead of the scene being copied,
-    // where the composite then writes all of the target that is read from it (the whole target, or dynamic
-    // resolution's rectangle, outside which no pass reads).
-    if (kind == NEBULA_PASS_BLOOM_SIMPLE && live_->samples <= 1u && in.whole_width() == live_->color->width &&
-        in.whole_height() == live_->color->height && bloom_.can_take_source(in)) {
-        bloom_.give_source(swap_scene_color(bloom_.take_source_image(ctx, in)), in);
+    if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u && bloom_.kept_by_trade(in)) {
+        if (bloom::adds_nothing(p.threshold, 0u, p.tap1, p.intensity, p.strength)) {
+            bloom_.set_aside(swap_scene_color(bloom_.take_kept_back()), in);
+            return;
+        }
+        bloom_.give_glow(swap_scene_color(bloom_.take_kept_back()), in);
         in.scene_target = live_->color.get();
         in.rtv = live_->rtv();
     }
