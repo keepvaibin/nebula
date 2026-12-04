@@ -481,6 +481,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // of 0.42: every face turned from the sun black at its own strength) and a day's is painted brighter than day
         // light (Dusty Dune's 0.53 against a sun of 1: its saturated blue over the sand turned the gold to mint). Until
         // the dome is measured (and where the sky and bounce light does not run), the fill in its own hue.
+        float art_fill = 0.0f;  // the fill's luma before the floor (the frame's light line)
         {
             const core::RtStage& stage_row = core::rt_stage_row(stage_now);
             constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
@@ -491,6 +492,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 art_luma += kLuma[c] * art[c];
             }
             const bool hued = rt_->dome_mean > 0.0f && dome_luma > 1e-5f;
+            art_fill = art_luma * stage_row.sky_gain;
             for (unsigned c = 0; c < 3u; ++c) {
                 const float fill = hued ? std::max(rt_->dome_colour[c], 0.0f) * (art_luma / dome_luma) : art[c];
                 in.sky_light[c] = std::max(fill * stage_row.sky_gain, kRtStarlight);
@@ -546,11 +548,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          drawn != 0u ? 100.0 * static_cast<double>(counted[30]) / static_cast<double>(drawn) : 0.0,
                          counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
                          counts ? counted[37] : 0u, counts ? counted[38] : 0u, counts ? counted[35] : 0u);
-            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, %u dome draws)\n",
+            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws; the art's fill %.3f)\n",
                          static_cast<unsigned long long>(frame_index_), static_cast<double>(in.sun_light[0]),
                          static_cast<double>(in.sun_light[1]), static_cast<double>(in.sun_light[2]),
                          static_cast<double>(in.sky_light[0]), static_cast<double>(in.sky_light[1]),
-                         static_cast<double>(in.sky_light[2]), static_cast<double>(rt_->dome_mean), rt_->frame_domes);
+                         static_cast<double>(in.sky_light[2]), static_cast<double>(rt_->dome_mean), static_cast<double>(rt_->dome_colour[0]),
+                         static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes,
+                         static_cast<double>(art_fill));
             std::fprintf(stderr,
                          "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws), %u "
                          "particle effects as lamps (of %u draws of a lit effect, %u particles)\n",
@@ -1205,6 +1209,10 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             }
             instance.key = mesh_key;
             instance.id = id;
+            // The faces its draw shows (rt_scene.cpp Scene::add): a ray that sees as the raster does (the eye's) passes the
+            // back of a one-sided draw, as Beach Bowl's ground seen from behind in front of the far sea.
+            const std::uint32_t cull = program.state >> 15u & 3u;
+            instance.faces = cull == NEBULA_CULL_BACK ? rt::Faces::Front : cull == NEBULA_CULL_FRONT ? rt::Faces::Back : rt::Faces::Both;
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
                                      : rt::kMaskOpaque | rt::kMaskEarly | (cut.cutout ? rt::kMaskCutout : rt::kMaskSolid);

@@ -503,8 +503,10 @@ static float g_ray_own_reach = 0.0f;
 static const float kCharacterSkin = 12.0f;
 // The one walk of every ray that wants what it meets (occluder_at_but here, rt_closest in rt_shade.hlsli): the item,
 // triangle, the weights of its second and third corners and the distance of the hit it keeps; false where none.
+// `cull`: RAY_FLAG_CULL_BACK_FACING_TRIANGLES for a ray that sees what the raster draws (the eye's, rt_primary_vis.hlsl):
+// each instance's faces as its draw culls them (rt_scene.cpp: kInstanceNoCull for both, kInstanceFlip by the rows).
 bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, bool any, uint own, out uint item, out uint triangle_,
-                    out float2 where_, out float far_) {
+                    out float2 where_, out float far_, uint cull = RAY_FLAG_NONE) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -514,7 +516,7 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
     const uint own_id = own & ~kOwnWhole;
     const uint flags = (own_whole ? RAY_FLAG_FORCE_NON_OPAQUE
                         : (mask & kMaskCutout) != 0u || own != 0xFFFFFFFFu ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE) |
-                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE);
+                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {

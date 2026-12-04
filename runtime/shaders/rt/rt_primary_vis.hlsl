@@ -6,7 +6,9 @@
 // depth (rt_view.hlsl mode 1's test), so where the tracer's scene holds another surface than the frame drew (a mesh still
 // waiting for its structure, a skinned one) the pixel names no item and keeps the frame's own light. A blended draw
 // that writes the depth (a sea drawn over its bed, a pane of glass) is what the depth holds where it lies: where no
-// opaque surface lies on the depth, the blended surface on it is the pixel's (second_on_depth).
+// opaque surface lies on the depth, the blended surface on it is the pixel's (second_on_depth). Both rays cull faces as
+// their draws do: a one-sided draw seen from behind is not drawn (Beach Bowl's ground, met from behind in front of the
+// far sea, named 40000 of its pixels as another surface).
 #include "rt_common.hlsli"
 
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
@@ -16,8 +18,9 @@ static const uint kItemNoTriangle = 0xFFFFFFFFu;
 // lie nearer; the audit's coverage leaves these out).
 static const float kSkyFar = 60000.0f;
 
-// The blended surface (kMaskBlended) the eye ray meets nearest to the drawn depth, within `slack` of it: one that
-// only adds light (kItemAdds: a beam, a glow) is never one the depth holds.
+// The blended surface (kMaskBlended) the eye ray meets nearest to the drawn depth, within `slack` of it. One that only
+// adds light (kItemAdds: a beam, a glow) is the depth's only where no other is: a glow that writes the depth
+// (Freezeflame's ice crystals round their coins, 13000 of its pixels) is what it holds there, and shows itself.
 bool second_on_depth(float3 direction, float drawn_at, float slack, out uint item, out uint triangle_) {
     item = 0u;
     triangle_ = 0u;
@@ -26,24 +29,33 @@ bool second_on_depth(float3 direction, float drawn_at, float slack, out uint ite
     ray.Direction = direction;
     ray.TMin = max(drawn_at - slack, 0.0f);
     ray.TMax = drawn_at + slack;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
-    float nearest = slack;
-    bool found = false;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, ray);
+    float nearest = slack, nearest_adds = slack;
+    bool found = false, found_adds = false;
+    uint adds_item = 0u, adds_triangle = 0u;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
-        if ((g_items.Load(g_at.x + candidate * kItemBytes + 4u) & kItemAdds) != 0u) {
-            continue;
-        }
         const float off = abs(query.CandidateTriangleRayT() - drawn_at);
-        if (off <= nearest) {
+        if ((g_items.Load(g_at.x + candidate * kItemBytes + 4u) & kItemAdds) != 0u) {
+            if (off <= nearest_adds) {
+                nearest_adds = off;
+                adds_item = candidate;
+                adds_triangle = query.CandidatePrimitiveIndex();
+                found_adds = true;
+            }
+        } else if (off <= nearest) {
             nearest = off;
             item = candidate;
             triangle_ = query.CandidatePrimitiveIndex();
             found = true;
         }
     }
-    return found;
+    if (!found && found_adds) {
+        item = adds_item;
+        triangle_ = adds_triangle;
+    }
+    return found || found_adds;
 }
 
 [numthreads(8, 8, 1)]
@@ -66,7 +78,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float2 where_;
     float met_at;
     bool met = nearest_on_ray(float3(0.0f, 0.0f, 0.0f), direction, drawn_at * 1.05f + 4.0f, kMaskOpaque | kMaskCutout, false,
-                                    0xFFFFFFFFu, item, triangle_, where_, met_at);
+                                    0xFFFFFFFFu, item, triangle_, where_, met_at, RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
     const float slack = max(0.005f * drawn_at, 1.0f);
     if ((!met || abs(met_at - drawn_at) > slack) && second_on_depth(direction, drawn_at, slack, item, triangle_)) {
         met = true;
