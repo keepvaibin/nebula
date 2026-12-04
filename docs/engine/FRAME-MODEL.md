@@ -2366,6 +2366,9 @@ whole in the landing that changes it.
 4. The actors' own skips (ocean bowl, view groups and their hold, the effects' far distances).
 5. The measure (file 00 4.3, every renderer and the tablet, each offered rate; no step over budget): (c) kept, or (b)
    built with the same "seen" volume as its run volume. The replay's reference changes once; said on the board.
+   Taken 12-03 after the step went on the cores (G3.6, G3.7): (c) costs the tablet's step 3.5 -> 7.6 ms at 120 Hz, over
+   the budget, so neither is kept by default: the switch stays, off, and on only for tests (the owner's word of 12-03;
+   decisions.tsv G5.5). The game still runs by the judge, and its run still follows the screen (P-191, P-243 open).
 
 **Proof.** One test plays the same inputs at 4:3, 16:9, 21:9, 48:9 and the tablet's and a tall phone's shape and gets
 the same step hash at every step; every tour stop green and the `soak/long` check passes; the 42 reads above each checked under the new

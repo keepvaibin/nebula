@@ -108,7 +108,7 @@ order	step	package	title	package_needs	card_file	state	commit
 107	G3.4	G3	Animation without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	958845b59
 108	G3.5	G3	Particles without callbacks	S0.2,R6	05-NATIVE-LANE-G.md	landed	058f50b5d
 109	G3.6	G3	The frame list's recorders	S0.2,R6	05-NATIVE-LANE-G.md	landed	46e4372bf
-110	G3.7	G3	First-call stores; the shared state closed	S0.2,R6	05-NATIVE-LANE-G.md	open	
+110	G3.7	G3	First-call stores; the shared state closed	S0.2,R6	05-NATIVE-LANE-G.md	landed	c2bbc981f
 111	G4.0	G4	Take the step-speed commits already written	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
 112	G4.1	G4	Collision	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
 113	G4.2	G4	Gravity, sensors, the judge	G3	05-NATIVE-LANE-G.md	landed	041e10ddc
@@ -118,7 +118,7 @@ order	step	package	title	package_needs	card_file	state	commit
 117	G5.2	G5	Landing 2: running split from the judge	G4,R4	05-NATIVE-LANE-G.md	landed	d047f8c28
 118	G5.3	G5	Landing 3: drawing culled per picture	G4,R4	05-NATIVE-LANE-G.md	landed	90ea454a3
 119	G5.4	G5	Landing 4: the actors' own skips	G4,R4	05-NATIVE-LANE-G.md	landed	59a5cfefe
-120	G5.5	G5	Landing 5: the measure and the choice	G4,R4	05-NATIVE-LANE-G.md	open	
+120	G5.5	G5	Landing 5: the measure and the choice	G4,R4	05-NATIVE-LANE-G.md	landed	c2bbc981f
 121	R7.1	R7	Landing 1: each pass states its reads and writes; the recorded-list fixtures	R6	04-NATIVE-LANE-R.md	landed	1b3dd2247
 122	R7.2	R7	Landing 2: the planner; the mirror's own target; the capture's late answer; translucent order per view	R6	04-NATIVE-LANE-R.md	landed	96d97ef63
 123	R7.3	R7	Landing 3: instances, loads and stores, resolves, transient attachments; clears as load actions; copies read through a swizzle	R6	04-NATIVE-LANE-R.md	landed	37d3e2203
