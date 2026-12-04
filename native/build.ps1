@@ -35,11 +35,30 @@ if (-not $NoBaseline) { $levels["x86-64-v2"] = "$Build/x86-64-v2" }
 $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
 foreach ($level in $levels.Keys) {
     $folder = $levels[$level]
+    # -Pgo: the profile renamed to this folder's paths (native/pgo/rekey.py: a function in an unnamed namespace is named by
+    # the path it was compiled from), made between configuring, which writes the sources' paths, and building. The copy is
+    # placed first so that the configure finds a profile.
+    $profileUse = ""
+    if ($Pgo) {
+        $profileCopy = "$folder/pgo/game.profdata"
+        if (-not (Test-Path -LiteralPath $profileCopy)) {
+            New-Item -ItemType Directory -Force "$folder/pgo" | Out-Null
+            Copy-Item -LiteralPath "$src/pgo/game.profdata" -Destination $profileCopy
+        }
+        $profileUse = " -DNEBULA_PGO_PROFILE=`"$profileCopy`""
+    }
     $configure = "`"$cmake`" -S `"$src`" -B `"$folder`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$($ninja.Replace("\", "/"))`" " +
         "-DCMAKE_BUILD_TYPE=$Config -DCMAKE_C_COMPILER=`"$llvm/clang.exe`" -DCMAKE_CXX_COMPILER=`"$llvm/clang++.exe`" " +
-        "-DCMAKE_RC_COMPILER=`"$llvm/llvm-rc.exe`" -DNEBULA_PETARI_DIR=`"$Petari`" -DNEBULA_CPU_LEVEL=$level -DNEBULA_PGO=$(if ($Pgo) { 'ON' } else { 'OFF' }) -DCMAKE_C_FLAGS=$ProfileFlags -DCMAKE_CXX_FLAGS=$ProfileFlags -DCMAKE_SHARED_LINKER_FLAGS=$ProfileFlags"
+        "-DCMAKE_RC_COMPILER=`"$llvm/llvm-rc.exe`" -DNEBULA_PETARI_DIR=`"$Petari`" -DNEBULA_CPU_LEVEL=$level -DNEBULA_PGO=$(if ($Pgo) { 'ON' } else { 'OFF' }) -DCMAKE_C_FLAGS=$ProfileFlags -DCMAKE_CXX_FLAGS=$ProfileFlags -DCMAKE_SHARED_LINKER_FLAGS=$ProfileFlags$profileUse"
     $compile = "`"$cmake`" --build `"$folder`" --target $Target"
-    cmd.exe /d /c "call `"$vcvars`" >nul && ($configure && $compile) 2>&1"
+    cmd.exe /d /c "call `"$vcvars`" >nul && $configure 2>&1"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Pgo) {
+        python -X utf8 -I "$src/pgo/rekey.py" --profile "$src/pgo/game.profdata" --out $profileCopy --ninja "$folder/build.ninja" `
+            --tree (Split-Path -Parent $src).Replace("\", "/") --build $folder --llvm $llvm
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    cmd.exe /d /c "call `"$vcvars`" >nul && $compile 2>&1"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 exit 0

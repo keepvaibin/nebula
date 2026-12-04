@@ -406,6 +406,13 @@ if(WIN32)
 else()
     set(game_profile "${CMAKE_CURRENT_SOURCE_DIR}/pgo/game-itanium.profdata")
 endif()
+# The profile names a function in an unnamed namespace by a hash of the path it was compiled from (the Microsoft ABI),
+# so a build in another folder reads a copy renamed to its own paths: native/pgo/rekey.py, which native/build.ps1 runs
+# between configuring and building, into the build folder.
+set(NEBULA_PGO_PROFILE "" CACHE FILEPATH "The game profile this build reads (empty: the one in native/pgo)")
+if(NEBULA_PGO_PROFILE)
+    set(game_profile "${NEBULA_PGO_PROFILE}")
+endif()
 if(NEBULA_PGO AND NOT EXISTS "${game_profile}")
     message(WARNING "NEBULA_PGO: no profile at ${game_profile}; this build takes ThinLTO alone")
     set(NEBULA_LTO ON)
