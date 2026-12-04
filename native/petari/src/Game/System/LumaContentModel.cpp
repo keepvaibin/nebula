@@ -443,7 +443,9 @@ namespace luma {
                     return kept;
                 }
 
-                void attachFact(const Attached& rAttached, const char* pName, u32 follow, const char* pJoint, bool placeholder) {
+                // Kept out of line: its texts (about 1.6 KiB) inlined into svcAttach would take that frame past 4 KiB, which
+                // needs a stack probe the module does not have (native/CMakeLists.txt); the players' profiled link inlines it.
+                __attribute__((noinline)) void attachFact(const Attached& rAttached, const char* pName, u32 follow, const char* pJoint, bool placeholder) {
                     char mod[160];
                     char name[300];
                     char joint[160];

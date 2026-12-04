@@ -498,7 +498,9 @@ namespace luma {
 
                 // ---- Facts (harness only) ----
 
-                void startFact(const Effect& rEffect, const char* pJoint, bool follow, bool placeholder) {
+                // Kept out of line: its texts (about 1.8 KiB) inlined into startOn would take that frame past 4 KiB, which
+                // needs a stack probe the module does not have (native/CMakeLists.txt); the players' profiled link inlines it.
+                __attribute__((noinline)) void startFact(const Effect& rEffect, const char* pJoint, bool follow, bool placeholder) {
                     char mod[160];
                     char name[300];
                     char joint[160];
