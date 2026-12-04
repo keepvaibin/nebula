@@ -457,7 +457,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                 vertex += float4((h.flags & kRtHitVertexColour) != 0u ? rt_vertex_gain(rgb, gain[k]) : rgb, float(colour[k] >> 24u) / 255.0f) *
                           (k == 0u ? u : k == 1u ? v : w);
             }
-            programmed_colour = rt_program_colour(arena, base + (program & 0x0FFFFFFFu) * 4u, float4(map, h.alpha), vertex);
+            programmed_colour = rt_program_colour(arena, base + (program & 0x0FFFFFFFu) * 4u, float4(map, h.alpha), vertex,
+                                                  g_items.Load(at + 64u));
             programmed = true;
         }
     }

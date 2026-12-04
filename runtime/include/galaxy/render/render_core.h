@@ -245,6 +245,7 @@ private:
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
     std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out) const;
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                 core::RtFrameInput& in);

@@ -111,6 +111,8 @@ constexpr std::uint32_t kRtItemNotPlaced = NEBULA_ITEM_RING | NEBULA_ITEM_INSTAN
 constexpr std::uint32_t kRtBlendBits = 0x3FFu, kRtDepthWrite = 1u << 14u;
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
+// A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
+constexpr std::uint32_t kRtLiveWords = 16u, kRtLiveFlag = 1u << 31u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
@@ -132,6 +134,11 @@ constexpr float kRtDomeStep = 0.05f;
 // The least light of the lighting sky, linear: open space's starlight (RT-ZERO-CIRCLE-SPEC 3.2), so a silhouette under
 // a black sky is never black.
 constexpr float kRtStarlight = 0.025f;
+// The game's colours to linear light (its ambient, a byte a channel as the display shows it).
+constexpr float kRtAmbientGamma = 2.2f;
+// The share of the game's ambient the lighting sky holds at least: the console's ambient stands for the sky and the
+// bounce together, and the bounce is traced.
+constexpr float kRtAmbientShare = 0.5f;
 // The game's draw3D phase after the shadow volumes (NebulaFramePass.phase, MotionSignal::ScenePhase_OpaBeforeSilhouette):
 // what is drawn in it takes no drop shadow.
 constexpr std::uint8_t kRtPhaseNoShadow = 1u;
@@ -456,11 +463,25 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // The lighting sky is the dome itself: its measured mean in linear light (a night sky's dark blue, a day's
         // bright one), by the stage's sky gain, at least the starlight. Until it is measured (and where the sky and
         // bounce light does not run), half the console's ambient, which stands for the sky and the bounce together.
+        // A measured dome is never dimmer than that half of the ambient in linear light (rt_sun: the ambient the
+        // scene's draws read, by the stage's gain; the traced bounce gives the other half): the art's fill, the light
+        // the game gives a face its key does not reach. A dimmer dome keeps its hue and is lifted to it: the dark
+        // blue about a space stage (Good Egg's mean 0.009, Ghostly's 0.03, under an ambient of 0.42) leaves every
+        // face turned from the sun black otherwise.
         {
             const core::RtStage& stage_row = core::rt_stage_row(stage_now);
+            constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+            float dome[3]{}, art[3]{}, dome_luma = 0.0f, art_luma = 0.0f;
             for (unsigned c = 0; c < 3u; ++c) {
-                in.sky_light[c] = rt_->dome_mean > 0.0f ? std::max(rt_->dome_colour[c] * stage_row.sky_gain, kRtStarlight)
-                                                        : std::max(in.sky_light[c] * 0.5f, kRtStarlight);
+                dome[c] = std::max(rt_->dome_colour[c] * stage_row.sky_gain, 0.0f);
+                art[c] = kRtAmbientShare * std::pow(std::clamp(in.sky_light[c], 0.0f, 4.0f), kRtAmbientGamma);
+                dome_luma += kLuma[c] * dome[c];
+                art_luma += kLuma[c] * art[c];
+            }
+            const float lift = dome_luma < art_luma && dome_luma > 1e-5f ? art_luma / dome_luma : 1.0f;
+            for (unsigned c = 0; c < 3u; ++c) {
+                const float lifted = dome_luma > 1e-5f ? dome[c] * lift : art[c];
+                in.sky_light[c] = rt_->dome_mean > 0.0f ? std::max(lifted, kRtStarlight) : std::max(in.sky_light[c] * 0.5f, kRtStarlight);
             }
         }
         // The radiance cache's world: from an anchor near the camera, so its floats stay small; the cache is keyed by
@@ -789,11 +810,78 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
     }
 }
 
+// The values a material form's draw gives its colour program over the cooked ones (rt_measure.rs program head words
+// 5-18): registers C0-C2, constants 0-3, material colours 0-1, the ambient pair, each as the raster's rows take it
+// (material_block.h block_value: the draw's own, the instance's, the ambient pair in effect). A block of kRtLiveWords:
+// a mask (bit n: value n given), then the values in the head's encoding (a register's channels signed 16 bits in
+// 1/255, the others a byte a channel). False, and nothing added, where the draw gives none (its cooked values stand).
+bool RenderCore::rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out) const {
+    if (item.constants >= list.constants_count) {
+        return false;
+    }
+    const NebulaFrameConstants& constants = list.constants[item.constants];
+    if (constants.rows != nullptr || constants.slot == NEBULA_NONE32 ||
+        (constants.instance == NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u)) {
+        return false;
+    }
+    core::BlockValues values;
+    values.instance = constants.instance != NEBULA_NONE32 ? material_instances_.at(constants.instance, walk_.now->serial) : nullptr;
+    values.ambient = constants.ambient != NEBULA_NONE32 && constants.ambient < list.ambient_count
+                         ? list.ambients + std::size_t{constants.ambient} * 2u
+                         : nullptr;
+    values.sources = constants.sources;
+    values.source_count = constants.source_count;
+    values.source_values = list.source_values;
+    values.source_value_count = list.source_value_count;
+    struct Named {
+        std::uint8_t source;
+        std::uint32_t index;
+    };
+    static constexpr Named kNamed[11] = {{NEBULA_SOURCE_REGISTER, 0u},       {NEBULA_SOURCE_REGISTER, 1u},
+                                         {NEBULA_SOURCE_REGISTER, 2u},       {NEBULA_SOURCE_CONSTANT, 0u},
+                                         {NEBULA_SOURCE_CONSTANT, 1u},       {NEBULA_SOURCE_CONSTANT, 2u},
+                                         {NEBULA_SOURCE_CONSTANT, 3u},       {NEBULA_SOURCE_MATERIAL_COLOR, 0u},
+                                         {NEBULA_SOURCE_MATERIAL_COLOR, 1u}, {NEBULA_SOURCE_AMBIENT, 0u},
+                                         {NEBULA_SOURCE_AMBIENT, 1u}};
+    std::uint32_t block[kRtLiveWords]{};
+    const auto byte = [](float v) {
+        return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f));
+    };
+    const auto half = [](float v) {
+        const long n = std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, -1024.0f / 255.0f, 1023.0f / 255.0f) * 255.0f);
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(static_cast<std::int16_t>(n)));
+    };
+    for (std::uint32_t n = 0; n < 11u; ++n) {
+        NebulaModelRowSource named{};
+        named.source = kNamed[n].source;
+        named.rows = 1u;
+        named.index = kNamed[n].index;
+        const float* v = core::block_value(named, values);
+        if (v == nullptr) {
+            continue;
+        }
+        block[0] |= 1u << n;
+        if (n < 3u) {
+            block[1u + n * 2u] = half(v[0]) | half(v[1]) << 16u;
+            block[2u + n * 2u] = half(v[2]) | half(v[3]) << 16u;
+        } else {
+            block[7u + (n - 3u)] = byte(v[0]) | byte(v[1]) << 8u | byte(v[2]) << 16u | byte(v[3]) << 24u;
+        }
+    }
+    if (block[0] == 0u) {
+        return false;
+    }
+    out.insert(out.end(), std::begin(block), std::end(block));
+    return true;
+}
+
 std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in) {
     const NebulaFrameList& list = *walk_.now->list;
     std::vector<std::uint32_t>& items = rt_->frame_items;
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
+    std::vector<std::uint32_t>& live = rt_->frame_program_live;
     items.clear();
+    live.clear();
     instances.clear();
     rt_->frame_skins.clear();
     rt_->frame_skin_draws.clear();
@@ -1000,6 +1088,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             if (slot != kRtMeshNone && !dome && mesh.program >= arena && (mesh.program - arena) % 4u == 0u &&
                 (mesh.program - arena) / 4u < (gpu::Address{1} << 28u)) {
                 words[18] = static_cast<std::uint32_t>((mesh.program - arena) / 4u) | 1u << 28u;
+                // The values the game gives its stages at this draw (registers C0-C2, constants, material and ambient
+                // colours: an animated or written register, a galaxy's colour of a model), as the raster's rows take
+                // them (material_block.h block_value): word 16 names them (rt_program_live, set after the items).
+                if (rt_program_live(list, item, live)) {
+                    words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
+                }
             }
             // A glowing part (an emissive-class record: a lamp's bulb, a rail, a crystal) lights what is near it as an
             // emitter of the frame's list (RtEmitter kind 1): a sphere about its bound in the world (the walk's R5.7
@@ -1075,6 +1169,18 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             instances.push_back(instance);
             count_set(item);
         }
+    }
+    if (!live.empty()) {
+        items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
+        const auto first = static_cast<std::uint32_t>(items.size() * 4u);
+        const std::size_t count = items.size() / core::kRtItemWords;
+        for (std::size_t n = 0; n < count; ++n) {
+            std::uint32_t& word = items[n * core::kRtItemWords + 16u];
+            if (word != 0u) {
+                word = (first + (word - 1u) * kRtLiveWords * 4u) | kRtLiveFlag;
+            }
+        }
+        items.insert(items.end(), live.begin(), live.end());
     }
     std::uint32_t key_set = NEBULA_NONE32, most = 0u;
     for (std::uint32_t s = 0; s < list.light_set_count; ++s) {

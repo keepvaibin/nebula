@@ -271,12 +271,36 @@ bool rt_key_equal(float3 a, float3 b, uint n) {
     return same;
 }
 
+// The values the draw gives the program over its cooked ones (item word 16, rt_glue.cpp rt_program_live): kLiveFlag
+// set, its block's byte in the item table: a mask (bit n: value n given), registers C0-C2 (two words each), constants
+// 0-3, material colours 0-1, the ambient pair, in the head's encoding.
+static const uint kRtLiveFlag = 1u << 31u;
+
 // `at`: the program's first byte in the arena's view; `map` the hit's sample of the map it samples (RGBA), `vertex` the
-// vertex's colour (de-lit where its light is taken out). The colour the game draws, before light, 0 to 1.
-float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex) {
-    const uint4 h0 = arena_words4(arena, at), h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u),
-                h3 = arena_words4(arena, at + 48u), h4 = arena_words4(arena, at + 64u), h5 = arena_words4(arena, at + 80u),
-                h6 = arena_words4(arena, at + 96u);
+// vertex's colour (de-lit where its light is taken out); `live` the item's word 16. The colour the game draws, before
+// light, 0 to 1.
+float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live) {
+    const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
+    uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
+          h4 = arena_words4(arena, at + 64u);
+    if ((live & kRtLiveFlag) != 0u) {
+        const uint l_at = g_at.x + (live & ~kRtLiveFlag);
+        const uint4 l0 = g_items.Load4(l_at), l1 = g_items.Load4(l_at + 16u), l2 = g_items.Load4(l_at + 32u),
+                    l3 = g_items.Load4(l_at + 48u);
+        const uint mask = l0.x;
+        // Head words 5-18 (h1.y to h4.z) from block words 1-14 (l0.y to l3.z), value by value.
+        if ((mask & 1u) != 0u) { h1.y = l0.y; h1.z = l0.z; }
+        if ((mask & 2u) != 0u) { h1.w = l0.w; h2.x = l1.x; }
+        if ((mask & 4u) != 0u) { h2.y = l1.y; h2.z = l1.z; }
+        if ((mask & 8u) != 0u) { h2.w = l1.w; }
+        if ((mask & 16u) != 0u) { h3.x = l2.x; }
+        if ((mask & 32u) != 0u) { h3.y = l2.y; }
+        if ((mask & 64u) != 0u) { h3.z = l2.z; }
+        if ((mask & 128u) != 0u) { h3.w = l2.w; }
+        if ((mask & 256u) != 0u) { h4.x = l3.x; }
+        if ((mask & 512u) != 0u) { h4.y = l3.y; }
+        if ((mask & 1024u) != 0u) { h4.z = l3.z; }
+    }
     const uint count = min(h0.x & 255u, 16u), slot = h0.x >> 8u & 255u, channels = min(h0.x >> 16u & 255u, 2u);
     const uint swaps[4] = {h0.y, h0.z, h0.w, h1.x};
     // Registers C0-C2 (words 5-10): signed 16 bits a channel.

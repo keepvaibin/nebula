@@ -416,7 +416,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 sample_.rgb = rt_gained(sample_.rgb, gain);
             }
         }
-        base.rgb = rt_program_colour(shaded.z, mesh_at(shaded.z) + (program & 0x0FFFFFFFu) * 4u, sample_, vertex);
+        base.rgb = rt_program_colour(shaded.z, mesh_at(shaded.z) + (program & 0x0FFFFFFFu) * 4u, sample_, vertex,
+                                     g_items.Load(at_item + 64u));
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
     // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
