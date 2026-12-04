@@ -13,10 +13,13 @@
 namespace galaxy::render {
 
 inline constexpr const char* kRendererCheckSwitch = "--check-renderers";
+// The check's one other word (P-367's proof, not a setting): a start that plants no-dxgi14 (launch_args.h) passes it on,
+// so the check takes the cards for ones without DXGI 1.4 as the start's own device choice does.
+inline constexpr const char* kRendererCheckNoDxgi14 = "no-dxgi14";
 
 // The check process's whole work: every hardware card in Windows' order for performance, written to its standard
-// output as format_renderer_check's text. Its exit code.
-int run_renderer_check();
+// output as format_renderer_check's text. Its exit code. `no_dxgi14`: kRendererCheckNoDxgi14 was given.
+int run_renderer_check(bool no_dxgi14 = false);
 
 // The cards the check found, from a check process started on a worker thread the first time this is asked;
 // `done` false until it ended. A check that failed or ran past its time leaves no cards.

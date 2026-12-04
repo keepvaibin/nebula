@@ -5095,8 +5095,10 @@ void start_again_on_another_renderer(const char* why) {
     const std::vector<galaxy::render::CardRenderers> cards = galaxy::render::check_renderers_now(15000u);
     galaxy::render::CardRenderers assumed;  // the check did not answer: Direct3D 11, as before the check
     assumed.set(RendererKind::kD3D11, galaxy::render::RendererRefusal::kNone);
-    const RendererKind next =
-        galaxy::render::fallback_renderer(failed, cards.empty() ? assumed : galaxy::render::renderers_for(cards, {}));
+    // The settings chose it: the renderers above it were never tried (fallback_renderer).
+    const bool chosen = galaxy::render::next_start_renderer() == failed;
+    const RendererKind next = galaxy::render::fallback_renderer(
+        failed, cards.empty() ? assumed : galaxy::render::renderers_for(cards, {}), chosen);
     if (next == RendererKind::kAuto) {
         return;
     }
@@ -6364,8 +6366,9 @@ int main(int argc, char** argv) {
 #endif
 #if defined(_WIN32) && defined(NEBULA_HOST_RENDERER)
     // The renderer check's own run (renderer_check.h): which renderers each card runs, written out, nothing else.
-    if (argc == 2 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) {
-        return galaxy::render::run_renderer_check();
+    if ((argc == 2 || argc == 3) && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) {
+        if (argc == 3 && std::strcmp(argv[2], galaxy::render::kRendererCheckNoDxgi14) != 0) return 2;
+        return galaxy::render::run_renderer_check(argc == 3);
     }
 #endif
 #if defined(NEBULA_HOST_APPLE)

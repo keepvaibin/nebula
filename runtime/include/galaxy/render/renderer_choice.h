@@ -98,9 +98,11 @@ struct CardRenderers {
 // choice, a renderer runs where any card runs it (that renderer's own GPU choice takes such a card), else the first
 // card's refusal stands. A card that is not among `cards` is an automatic choice too (the renderers take another).
 [[nodiscard]] CardRenderers renderers_for(const std::vector<CardRenderers>& cards, std::string_view identity);
-// The next renderer after `failed` in kRendererPreference that `card` runs; kAuto when none. A start whose renderer
-// found no card it runs starts again on it; the chain only moves down the order, so it ends.
-[[nodiscard]] RendererKind fallback_renderer(RendererKind failed, const CardRenderers& card) noexcept;
+// The renderer a start whose renderer found no card it runs starts again on; kAuto when none. An automatic start's
+// chain only moves down kRendererPreference (the renderers above `failed` were tried before it), so it ends. A renderer
+// the player chose (`chosen`) was tried alone: the first renderer of the order that `card` runs, other than `failed`,
+// takes over; the choice is forgotten as it does, so that start's own failure moves down the order from there.
+[[nodiscard]] RendererKind fallback_renderer(RendererKind failed, const CardRenderers& card, bool chosen = false) noexcept;
 
 // The renderer check's output (renderer_check.h): a header line, then a line per card
 // "card <identity> <d3d12> <d3d11> <vulkan> <name>". Parsing takes the cards of well-formed lines.

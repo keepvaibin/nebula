@@ -160,10 +160,10 @@ CardRenderers renderers_for(const std::vector<CardRenderers>& cards, std::string
     return any;
 }
 
-RendererKind fallback_renderer(RendererKind failed, const CardRenderers& card) noexcept {
+RendererKind fallback_renderer(RendererKind failed, const CardRenderers& card, bool chosen) noexcept {
     bool below = false;
     for (const RendererKind kind : kRendererPreference) {
-        if (below && card.runs(kind)) return kind;
+        if ((below || chosen) && kind != failed && card.runs(kind)) return kind;
         below = below || kind == failed;
     }
     return RendererKind::kAuto;

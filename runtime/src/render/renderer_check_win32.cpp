@@ -6,6 +6,7 @@
 
 #include "galaxy/render/renderer_check.h"
 
+#include "galaxy/launch_args.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/windows_paths.h"
@@ -132,7 +133,7 @@ void check_d3d12(std::vector<Card>& cards) {
 
 // d3d11_context.cpp's device choice: feature levels 11_1 to 10_0 asked, 11_0 needed, the 11.1 interfaces and constant
 // buffer offsets.
-void check_d3d11(std::vector<Card>& cards) {
+void check_d3d11(std::vector<Card>& cards, bool no_dxgi14) {
     const SystemLibrary d3d11(L"d3d11.dll");
     const auto create = d3d11.find<PFN_D3D11_CREATE_DEVICE>("D3D11CreateDevice");
     static constexpr D3D_FEATURE_LEVEL kLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
@@ -144,7 +145,7 @@ void check_d3d11(std::vector<Card>& cards) {
         }
         D3D11Facts facts;
         ComPtr<IDXGIFactory4> factory4;
-        facts.dxgi14 = SUCCEEDED(card.adapter->GetParent(IID_PPV_ARGS(&factory4)));
+        facts.dxgi14 = SUCCEEDED(card.adapter->GetParent(IID_PPV_ARGS(&factory4))) && !no_dxgi14;
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
         D3D_FEATURE_LEVEL level{};
@@ -314,6 +315,9 @@ std::string run_check_process(unsigned limit_ms) {
                         UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &write,
                                                   sizeof(write), nullptr, nullptr);
     std::wstring command = L"\"" + self + L"\" " + std::wstring(kRendererCheckSwitch, kRendererCheckSwitch + std::strlen(kRendererCheckSwitch));
+    if (diagnosing(kDiagnoseNoDxgi14)) {
+        command += L" " + std::wstring(kRendererCheckNoDxgi14, kRendererCheckNoDxgi14 + std::strlen(kRendererCheckNoDxgi14));
+    }
     PROCESS_INFORMATION process{};
     const bool started = listed && CreateProcessW(self.c_str(), command.data(), nullptr, nullptr, TRUE,
                                                   CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
@@ -369,13 +373,13 @@ CheckState& check_state() {
 
 }  // namespace
 
-int run_renderer_check() {
+int run_renderer_check(bool no_dxgi14) {
     std::vector<CardRenderers> found;
     {
         const SystemLibrary dxgi(L"dxgi.dll");
         std::vector<Card> cards = hardware_cards(dxgi);
         check_d3d12(cards);
-        check_d3d11(cards);
+        check_d3d11(cards, no_dxgi14);
         check_vulkan(cards);
         for (const RendererKind kind : kRendererPreference) {
             if (!renderer_program(kind).empty()) continue;

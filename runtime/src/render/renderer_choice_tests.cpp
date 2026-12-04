@@ -87,6 +87,10 @@ void test_choice() {
     check(fallback_renderer(RendererKind::kVulkan, modern) == RendererKind::kD3D11, "Vulkan falls to Direct3D 11");
     check(fallback_renderer(RendererKind::kD3D11, modern) == RendererKind::kAuto, "Direct3D 11 is the end");
     check(fallback_renderer(RendererKind::kVulkan, kepler) == RendererKind::kD3D11, "never back up the order");
+    check(fallback_renderer(RendererKind::kD3D11, modern, true) == RendererKind::kD3D12, "a chosen renderer: the first one run");
+    check(fallback_renderer(RendererKind::kD3D12, modern, true) == RendererKind::kVulkan, "a chosen renderer is not taken again");
+    check(fallback_renderer(RendererKind::kD3D11, kepler, true) == RendererKind::kVulkan, "a chosen renderer: what the card runs");
+    check(fallback_renderer(RendererKind::kD3D11, old, true) == RendererKind::kAuto, "a chosen renderer, nothing else run");
 
     const std::vector<CardRenderers> laptop{kepler, old};
     const CardRenderers automatic = renderers_for(laptop, "");
