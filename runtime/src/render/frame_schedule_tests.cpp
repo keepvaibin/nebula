@@ -2106,7 +2106,7 @@ void test_detail_governor() {
           "fade: into the last level over the time too; outside the levels, the end's");
     check(detail_fade(0.0f) == 0u && detail_fade(1.0f) == kFadeSteps && detail_fade(0.5f) == 8u && detail_fade(2.0f) == kFadeSteps &&
               detail_fade(-1.0f) == 0u && detail_fade(0.001f) == 1u && detail_fade(0.999f) == kFadeSteps - 1u,
-          "fade: shares as the draw's dither step, never all or none between");
+          "fade: shares as the draw's pattern step, never all or none between");
     float eased = 0.0f;
     unsigned changes = 0u;
     float last_value = eased;
@@ -2123,9 +2123,9 @@ void test_detail_governor() {
 }
 
 
-// G10.15: the dither the stencil holds (core/fade_stencil.h). The pattern's four writes give each pixel its step; a fading
-// draw at step f keeps the pixels below f and its other side those at or above it: together every pixel once, none twice;
-// the game's stencil keeps its own four bits.
+// G10.15: the fade pattern the stencil holds (core/fade_stencil.h). The pattern's four writes give each pixel its
+// step; a fading draw at step f keeps the pixels below f and its other side those at or above it: together every pixel
+// once, none twice; the game's stencil keeps its own four bits.
 void test_fade_stencil() {
     using namespace galaxy::render::core;
     unsigned steps[16]{};
@@ -2158,20 +2158,20 @@ void test_fade_stencil() {
     for (unsigned f = 1u; f < kFadeSteps; ++f) {
         share = share && shown[f] == f;
     }
-    check(every_step, "dither: the pattern's four writes give each pixel its step and leave the game's bits");
-    check(one_side, "dither: a cross-fade's two sides share no pixel and leave none");
-    check(share, "dither: a fade of f steps keeps f pixels of every 16");
+    check(every_step, "fade pattern: the pattern's four writes give each pixel its step and leave the game's bits");
+    check(one_side, "fade pattern: a cross-fade's two sides share no pixel and leave none");
+    check(share, "fade pattern: a fade of f steps keeps f pixels of every 16");
     check(below.write_mask == 0u && above.write_mask == 0u && below.draw_reference && below.compare_mask == kFadeStencilMask,
-          "dither: a fading draw tests the steps alone and writes nothing");
+          "fade pattern: a fading draw tests the steps alone and writes nothing");
     const StencilState erase = stencil_state(kStatePatternErase);
     check(erase.write_mask == kFadeStencilMask && erase.front.pass == StencilOp::Replace && erase.front.compare == StencilCompare::Always,
-          "dither: the erase writes the four steps' bits, all of them");
+          "fade pattern: the erase writes the four steps' bits, all of them");
     const StencilState volume = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_VOLUME));
     const StencilState if_zero = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_ZERO, NEBULA_STENCIL_KEEP));
     check(volume.enabled && volume.front.pass == StencilOp::TakeWrap && volume.back.pass == StencilOp::AddWrap &&
               volume.write_mask == kGameStencilMask && if_zero.front.compare == StencilCompare::Equal &&
               if_zero.compare_mask == kGameStencilMask && !if_zero.draw_reference && !stencil_state(0u).enabled,
-          "dither: the game's stencil keeps its four bits and its tests");
+          "fade pattern: the game's stencil keeps its four bits and its tests");
 }
 
 }  // namespace
