@@ -406,6 +406,16 @@ if(NEBULA_PGO)
     # Every object is compiled with the profile's counts: a new profile builds them again (an incremental build kept the
     # old profile's objects, and its log had no staleness line for pgo.py check to read).
     set_property(SOURCE ${module_sources} ${game_sources} APPEND PROPERTY OBJECT_DEPENDS "${game_profile}")
+    # Two files the profile can never hold are built without it (pgo.py check would name them unknown on every build):
+    # math/src/nebula_runtime_win.c, which an instrumented module leaves out (its counters need the C runtime in the
+    # module, nebula_module_with_crt); and the generated luma_types_table.cpp, whose functions sit in an unnamed
+    # namespace whose Microsoft-ABI name carries a hash of the file's path, so a build in another folder (the release
+    # job's) never finds them in the profile.
+    set(game_unprofiled math/src/nebula_runtime_win.c)
+    if(NEBULA_LUMA_HOOKS)
+        list(APPEND game_unprofiled "${luma_types}/luma_types_table.cpp")
+    endif()
+    set_property(SOURCE ${game_unprofiled} APPEND PROPERTY COMPILE_OPTIONS -fno-profile-instr-use)
     target_link_options(smg_game_common INTERFACE -flto=thin "-fprofile-instr-use=${game_profile}")
 elseif(NEBULA_LTO)
     # CMake links a small library and program with the toolchain's ThinLTO first: a linker that cannot read the
