@@ -39,6 +39,7 @@
     "screen-texts",
     "screen-texts-pal",
     "screen-texts-jp",
-    "stream-cold-store"
+    "stream-cold-store",
+    "title-reset-benchmark"
   ]
 }

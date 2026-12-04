@@ -27,6 +27,7 @@
 #include "Game/System/NebulaMods.hpp"
 #include "Game/System/LumaClasses.hpp"
 #include "Game/System/LumaEvents.hpp"
+#include "Game/Mii/MiiHead.hpp"
 
 
 namespace {
@@ -179,6 +180,11 @@ void GameSystemSceneController::destroyScene() {
     mScene = nullptr;
 
     mObjHolder->clearArray();
+    // The scene's objects are never destroyed one by one (their arena goes whole below), so no destructor lets go of what
+    // a file-scope table holds of the scene: the Mii parts (MiiHead.cpp) point into its MiiFaceDatabase and keep their
+    // textures in its arena. They go here, while that memory is still theirs; a later title screen (an in-place reset, a
+    // second visit) makes them anew instead of freeing memory another scene now owns.
+    Mii::clearParts();
 
     if (stopSound) {
         MR::stopAllSound(0);
