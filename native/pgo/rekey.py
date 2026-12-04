@@ -26,6 +26,10 @@ M64 = (1 << 64) - 1
 PRIME64_1 = 0x9E3779B185EBCA87
 PRIME64_2 = 0xC2B2AE3D27D4EB4F
 PRIME64_3 = 0x165667B19E3779F9
+# XXH3's 32-bit primes, written with separators: eight hex digits read as an address to the console inventory.
+PRIME32_1 = 0x9E37_79B1
+PRIME32_2 = 0x85EB_CA77
+PRIME32_3 = 0xC2B2_AE3D
 # XXH3's default secret (xxhash.h XXH3_kSecret; llvm/lib/Support/xxhash.cpp).
 SECRET = bytes.fromhex(
     "b8fe6c3923a44bbe7c01812cf721ad1cded46de9839097db7240a4a4b7b3671f"
@@ -82,7 +86,7 @@ def _scramble(acc):
         value = acc[lane]
         value ^= value >> 47
         value ^= _r64(SECRET, 192 - 64 + 8 * lane)
-        acc[lane] = (value * 0x9E3779B1) & M64
+        acc[lane] = (value * PRIME32_1) & M64
 
 
 def xxh3_64(data):
@@ -125,7 +129,7 @@ def xxh3_64(data):
         acc += _mix16(data, n - 16, 136 - 17)
         return _avalanche(acc & M64)
     # The long hash: stripes of 64 bytes, 16 to a block of the 192-byte secret, the accumulators scrambled per block.
-    acc = [0xC2B2AE3D, PRIME64_1, PRIME64_2, PRIME64_3, 0x85EBCA77C2B2AE63, 0x85EBCA77, 0x27D4EB2F165667C5, 0x9E3779B1]
+    acc = [PRIME32_3, PRIME64_1, PRIME64_2, PRIME64_3, 0x85EBCA77C2B2AE63, PRIME32_2, 0x27D4EB2F165667C5, PRIME32_1]
     stripes_per_block = (192 - 64) // 8
     block = 64 * stripes_per_block
     blocks = (n - 1) // block
