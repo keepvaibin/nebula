@@ -291,22 +291,19 @@ bool Backend::start(gpu::Device* device, void*) {
         delete state;
         return false;
     }
-    // Opacity micromaps: DXR 1.2, and the opt-in for the tracer's ray queries (Shader Model 6.6) taken: the
-    // micromap pass's pipeline is made with it here (a runtime without the flag refuses it, and none are made).
+    // Opacity micromaps: DXR 1.2 as released meets them in the ray queries of Shader Model 6.9 shaders
+    // (RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS). The tracer's are 6.6 (tools/dev/compile_rt_shaders.py), and the opt-in
+    // flag for older shaders (D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS) was the
+    // preview runtime's: the shipped Agility runtime (1.620.2) refuses it as an invalid bit, a debug-layer error at
+    // every start. Off until the shaders are 6.9; the device's tier is only told.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
-    if (SUCCEEDED(state->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) &&
-        options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_2) {
-        const RtShaderBytes code = rt_shader(RtShader::Omm);
-        D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-        desc.pRootSignature = state->pass_root.Get();
-        desc.CS = {code.data, code.size};
-        desc.Flags = D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS;
-        const auto omm = static_cast<unsigned>(RtShader::Omm);
-        state->micromaps = code.size != 0u && SUCCEEDED(state->device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&state->pipelines[omm])));
-        state->pipeline_flags = state->micromaps ? desc.Flags : D3D12_PIPELINE_STATE_FLAG_NONE;
+    if (FAILED(state->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)))) {
+        options5 = {};
     }
-    std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps %s\n", static_cast<unsigned>(options5.RaytracingTier) / 10u,
-                 static_cast<unsigned>(options5.RaytracingTier) % 10u, state->micromaps ? "on" : "off");
+    state->micromaps = false;
+    state->pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps off (the tracer's shaders are Shader Model 6.6)\n",
+                 static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use): those at their first dispatch. A pass
     // the driver refuses here leaves no tracer to run: the start fails, as on a device that cannot trace.
