@@ -3,6 +3,7 @@
 // A pipeline is a render pipeline state (the two programs, the vertex layout, the blends and the targets' formats),
 // a depth and stencil state shared by every pipeline with the same one, and the raster state the encoder sets.
 #include "render/core/pipelines.h"
+#include "render/core/fade_stencil.h"
 
 #include "galaxy/render/mtl/draw_types.h"
 #include "galaxy/render/mtl/mtl_context.h"
@@ -313,9 +314,11 @@ constexpr MTLCompareFunction kDepth[8] = {
     MTLCompareFunctionLess,  MTLCompareFunctionNotEqual, MTLCompareFunctionLessEqual, MTLCompareFunctionAlways,
 };
 
-// The depth and stencil state of a state word: bits 10 to 14 (test, function, write), 20 to 23 and 26 (stencil).
+// The depth and stencil state of a state word: bits 10 to 14 (test, function, write), 20 to 23 and 26 (stencil), 27 to 31
+// (the fade's, core/fade_stencil.h).
 mtl::Object depth_state_of(std::uint32_t state) {
-    constexpr std::uint32_t kDepthBits = 0x1Fu << 10u, kStencilBits = 0xFu << 20u | NEBULA_STATE_STENCIL_VOLUME;
+    constexpr std::uint32_t kDepthBits = 0x1Fu << 10u,
+                            kStencilBits = 0xFu << 20u | NEBULA_STATE_STENCIL_VOLUME | core::kStateRendererBits;
     const bool test = (state & (1u << 10u)) != 0u;
     // Without the test nothing of the function or the write counts.
     const std::uint32_t key = (test ? state & kDepthBits : 0u) | (state & kStencilBits);
@@ -327,28 +330,28 @@ mtl::Object depth_state_of(std::uint32_t state) {
         MTLDepthStencilDescriptor* const descriptor = [MTLDepthStencilDescriptor new];
         descriptor.depthCompareFunction = test ? kDepth[(state >> 11u) & 7u] : MTLCompareFunctionAlways;
         descriptor.depthWriteEnabled = test && (state & (1u << 14u)) != 0u;
-        if (const std::uint32_t stencil = (state >> 20u) & 3u; stencil != 0u) {
-            static constexpr MTLCompareFunction kStencilTest[4] = {MTLCompareFunctionAlways, MTLCompareFunctionAlways,
-                                                                  MTLCompareFunctionEqual, MTLCompareFunctionNotEqual};
-            static constexpr MTLStencilOperation kStencilOp[4] = {MTLStencilOperationKeep, MTLStencilOperationIncrementClamp,
-                                                                  MTLStencilOperationDecrementClamp, MTLStencilOperationZero};
-            MTLStencilDescriptor* const face = [MTLStencilDescriptor new];
-            face.stencilFailureOperation = MTLStencilOperationKeep;
-            face.depthFailureOperation = MTLStencilOperationKeep;
-            face.depthStencilPassOperation = kStencilOp[(state >> 22u) & 3u];
-            face.stencilCompareFunction = kStencilTest[stencil];
-            face.readMask = 0xFFu;
-            face.writeMask = 0xFFu;
-            descriptor.frontFaceStencil = face;
-            descriptor.backFaceStencil = face;
-            if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
-                MTLStencilDescriptor* const back = [face copy];
-                // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
-                face.depthStencilPassOperation = MTLStencilOperationDecrementWrap;
-                back.depthStencilPassOperation = MTLStencilOperationIncrementWrap;
-                descriptor.frontFaceStencil = face;
-                descriptor.backFaceStencil = back;
-            }
+        // The game's stencil in its four bits, a fading draw's test or the fade pattern's write (core/fade_stencil.h); the
+        // reference is the draw's (gpu::Encoder::set_stencil_reference), the pipeline's own 0.
+        if (const core::StencilState stencil = core::stencil_state(state); stencil.enabled) {
+            static constexpr MTLCompareFunction kCompare[5] = {MTLCompareFunctionAlways, MTLCompareFunctionEqual,
+                                                               MTLCompareFunctionNotEqual, MTLCompareFunctionGreater,
+                                                               MTLCompareFunctionLessEqual};
+            static constexpr MTLStencilOperation kOp[7] = {MTLStencilOperationKeep,          MTLStencilOperationIncrementClamp,
+                                                           MTLStencilOperationDecrementClamp, MTLStencilOperationZero,
+                                                           MTLStencilOperationReplace,        MTLStencilOperationIncrementWrap,
+                                                           MTLStencilOperationDecrementWrap};
+            const auto face = [&stencil](const core::StencilFace& side) {
+                MTLStencilDescriptor* const f = [MTLStencilDescriptor new];
+                f.stencilFailureOperation = MTLStencilOperationKeep;
+                f.depthFailureOperation = MTLStencilOperationKeep;
+                f.depthStencilPassOperation = kOp[static_cast<unsigned>(side.pass)];
+                f.stencilCompareFunction = kCompare[static_cast<unsigned>(side.compare)];
+                f.readMask = stencil.compare_mask;
+                f.writeMask = stencil.write_mask;
+                return f;
+            };
+            descriptor.frontFaceStencil = face(stencil.front);
+            descriptor.backFaceStencil = face(stencil.back);
         }
         id<MTLDepthStencilState> const made = [metal_device() newDepthStencilStateWithDescriptor:descriptor];
         const mtl::Object held = made != nil ? (__bridge_retained void*)made : nullptr;

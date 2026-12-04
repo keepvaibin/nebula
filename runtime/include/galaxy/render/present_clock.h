@@ -105,6 +105,9 @@ inline std::atomic<double> g_resolution_budget_ms{0.0};
 // side (both 16 while it is off).
 inline std::atomic<unsigned> g_resolution_sixteenths{16u};
 inline std::atomic<unsigned> g_resolution_floor{16u};
+// The detail level the renderer last chose, eased between levels (detail_governor.h, G10.15: 0 draws Nebula's far
+// scenery and refined surfaces whole), read where the scene's items are walked.
+inline std::atomic<float> g_detail_eased{0.0f};
 // The pictures missed their slots for a sustained time with the resolution at its floor (FrameSchedule::target_missed):
 // the settings' TARGET FRAME RATE row says what to change.
 inline std::atomic<bool> g_target_missed{false};

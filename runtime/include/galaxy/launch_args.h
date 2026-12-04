@@ -132,6 +132,10 @@ enum Diagnostic : std::uint64_t {
     // replay-check (G2.8's proof, not a setting): each replayed pass is walked again at its picture and its ops compared with
     // the replay's, word for word; each pass that differs is logged ([replay-check])
     kDiagnoseReplayCheck = std::uint64_t{1} << 53u,
+    // G10.15's test of the detail levels (not a setting): the level walks from all of Nebula's added detail to the
+    // console's picture and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
+    // (dynamic_resolution.h); in a run of fixed steps it replaces the held level 0
+    kDiagnoseDetailSteps = std::uint64_t{1} << 54u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -196,6 +200,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"record-all", kDiagnoseRecordAll},
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
+    {"detail-steps", kDiagnoseDetailSteps},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},

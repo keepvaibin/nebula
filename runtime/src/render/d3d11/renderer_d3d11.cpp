@@ -1089,6 +1089,7 @@ void RendererD3D11::flush_draws() {
     std::size_t written = write_roots(0u, true);
     bind_root(root_carried_first_);
     D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    const d3d11::Pipeline* bound = nullptr;  // its depth and stencil state takes a StencilReference's value
     for (std::size_t index = 0; index < pass_ops_.size(); ++index) {
         const gpu::DrawOp& op = pass_ops_[index];
         switch (op.kind) {
@@ -1103,6 +1104,7 @@ void RendererD3D11::flush_draws() {
             ctx->OMSetBlendState(pipeline->blend.Get(), nullptr, pipeline->sample_mask);
             ctx->RSSetState(pipeline->rasterizer.Get());
             ctx->OMSetDepthStencilState(pipeline->depth_stencil.Get(), pipeline->stencil_reference);
+            bound = pipeline;
             if (pipeline->topology != topology) {
                 topology = pipeline->topology;
                 ctx->IASetPrimitiveTopology(topology);
@@ -1155,6 +1157,11 @@ void RendererD3D11::flush_draws() {
             ctx->RSSetScissorRects(1u, &scissor);
             break;
         }
+        case gpu::DrawOp::Kind::StencilReference:
+            if (bound != nullptr) {
+                ctx->OMSetDepthStencilState(bound->depth_stencil.Get(), op.w[0]);
+            }
+            break;
         case gpu::DrawOp::Kind::Viewport: {
             gpu::ViewportRect rect;
             std::memcpy(&rect, op.w, sizeof(rect));

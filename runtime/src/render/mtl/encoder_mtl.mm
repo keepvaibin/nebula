@@ -41,13 +41,19 @@ void Encoder::bind_pipeline(Pipeline* pipeline) noexcept {
     if (before == nullptr || before->fill != pipeline->fill) {
         [encoder setTriangleFillMode:static_cast<MTLTriangleFillMode>(pipeline->fill)];
     }
-    if (before == nullptr || before->stencil_reference != pipeline->stencil_reference) {
+    if (before == nullptr || stencil_reference_ != pipeline->stencil_reference) {
         [encoder setStencilReferenceValue:pipeline->stencil_reference];
+        stencil_reference_ = pipeline->stencil_reference;
     }
     if (before == nullptr || before->depth_bias != pipeline->depth_bias || before->depth_slope != pipeline->depth_slope ||
         before->depth_bias_clamp != pipeline->depth_bias_clamp) {
         [encoder setDepthBias:pipeline->depth_bias slopeScale:pipeline->depth_slope clamp:pipeline->depth_bias_clamp];
     }
+}
+
+void Encoder::apply_stencil_reference(std::uint32_t reference) noexcept {
+    [metal(encoder_) setStencilReferenceValue:reference];
+    stencil_reference_ = reference;
 }
 
 void Encoder::flush_constants() noexcept {

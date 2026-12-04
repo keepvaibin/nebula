@@ -22,6 +22,10 @@ void Encoder::emit_pipeline(Pipeline* pipeline) noexcept {
     next(ops_, DrawOp::Kind::Pipeline).a[0] = reinterpret_cast<std::uintptr_t>(pipeline);
 }
 
+void Encoder::emit_stencil_reference(std::uint32_t reference) noexcept {
+    next(ops_, DrawOp::Kind::StencilReference).w[0] = reference;
+}
+
 void Encoder::emit_view(Address view) noexcept {
     next(ops_, DrawOp::Kind::View).a[0] = view;
 }

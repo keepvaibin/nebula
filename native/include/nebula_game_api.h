@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 175u
+#define NEBULA_GAME_API_VERSION 176u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -163,7 +163,8 @@ typedef struct NebulaEffectLine {
    not. The operation runs where the test and the depth test pass; add and take stop at the ends. Volume: one draw of a
    closed shape, no face culled: back faces add and front faces take, both wrapping past the ends (the faces of its two
    saturating passes: add with front faces culled, take with back faces culled). Where the camera is outside every
-   shape and at most 255 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). */
+   shape and at most 15 overlap a pixel the count is theirs in any order of faces (FRAME-MODEL 2.12, P-143). The count is
+   four bits: the stencil's other four are the renderer's (the fade of its own far scenery, G10.15). */
 enum {
     NEBULA_STENCIL_OFF = 0,
     NEBULA_STENCIL_ALWAYS,
@@ -250,6 +251,8 @@ typedef enum NebulaShaderId {
     NEBULA_SHADER_PARTICLE_SHAPES = 49, /* the particle material's vertex stage building each shape from the picture's camera */
     NEBULA_SHADER_FIELD_MASK = 50, /* FallOutFieldDraw: where the field marked the nearest depth, as a mask (the frame's
                                       depth read by name) */
+    NEBULA_SHADER_FADE_PATTERN = 51, /* the renderer's own, never the game's: the fade's dither steps into the stencil's
+                                        high bits (G10.15, runtime/src/render/core/fade_stencil.h) */
     NEBULA_SHADER_COUNT
 } NebulaShaderId;
 

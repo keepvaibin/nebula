@@ -896,7 +896,8 @@ void MaterialDraw::draw(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0);
+    rItem.flags = static_cast< u32 >(mKey.mReplace != 0 || mKey.mPass != 0 ? NEBULA_ITEM_PLAIN_MESH : 0) |
+                  (pModel->checkFlag(ModelFlag_Far) ? static_cast< u32 >(NEBULA_ITEM_FAR) : 0u);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }
@@ -947,7 +948,7 @@ void MaterialDraw::drawFlat(Model* pModel, Mesh* pMesh) {
     rItem.matrix = pMesh->mFile->single_matrix != NEBULA_MODEL_NONE ? pMesh->mFile->single_matrix : 0;
     rItem.view = Frame::viewId();
     rItem.light_set = Frame::currentLightSet(rItem.block);
-    rItem.flags = NEBULA_ITEM_PLAIN_MESH;
+    rItem.flags = NEBULA_ITEM_PLAIN_MESH | (pModel->checkFlag(ModelFlag_Far) ? static_cast< u32 >(NEBULA_ITEM_FAR) : 0u);
     rItem.line_width = 0.0f;
     rItem.point_size = 0.0f;
 }

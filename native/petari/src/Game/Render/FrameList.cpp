@@ -2127,10 +2127,11 @@ namespace Frame {
         return id;
     }
 
-    void copyFrame(const void* pKey) {
+    void copyFrame(const void* pKey, bool listOnly) {
         const u32 texture = RenderTexture::idOf(pKey);
         NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
         rPass.target = texture;
+        rPass.arg0 = listOnly ? NEBULA_COPY_LIST_ONLY : 0u;
     }
 
     void copyDepth(const void* pKey) {

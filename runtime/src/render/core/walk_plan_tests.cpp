@@ -252,6 +252,59 @@ void test_frame_plan() {
         check(plan.dropped == 0u && plan.runs.size() == 3u, "a target's last version stays");
     }
     {
+        // The distortion capture (a list-only copy) that no pass of its list reads is not made (G10.16).
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 2u} && plan.dropped == 1u, "a list-only copy nothing in its list reads is dropped");
+    }
+    {
+        // Read after it (the indirect models): made.
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 2u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a list-only copy read after it is made");
+    }
+    {
+        // Read before it (a screen blur reads the list before's): the next list's do too, so it is made.
+        List l;
+        l.draw({{0u, 2u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a list-only copy its list reads before it is made");
+    }
+    {
+        // Without the flag the same list keeps its copy: the frames after it may read it.
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 0u}});
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 1u, 2u} && plan.dropped == 0u, "a copy for later lists stays");
+    }
+    {
+        // A list-only copy replaced by a later copy for later lists is the plain rule's: that one stays, this one drops.
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        const Planned plan = plan_of(l);
+        check(plan.firsts() == Firsts{0u, 2u} && plan.dropped == 1u, "a later plain copy is the last version");
+    }
+    {
         // A run whose target is drawn again from its start before anything read it.
         List l;
         l.target(kTargetA, {{0u, 0u}});

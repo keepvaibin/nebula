@@ -252,6 +252,8 @@ private:
         gpu::Rect scissor{};
         gpu::ViewportRect viewport{};
         float frame_height = 0.0f;
+        // Pixels a distance of 1 at depth 1 spans on the picture shown (far_fade); 0 for an orthographic view.
+        float pixel_scale = 0.0f;
         bool empty = false;
     };
     // A generated frame's target has a copy of its own, named by this bit.
@@ -279,11 +281,31 @@ private:
     void release_compose_inputs(core::ListData& now) noexcept;
     void walk_list(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     void walk_pass(core::ListData& now, std::uint32_t index, std::uint32_t& target_channels);
+    // NEBULA_PASS_COPY_FRAME: the frame so far, or before the list draws it the picture shown last, as `target`'s.
+    void walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame);
+    // A list-only copy the list before left unmade, read by `pass` before this list's own: made here (frame_plan.h).
+    void fill_unmade_copies(const NebulaFrameList& list, const NebulaFramePass& pass);
     void set_scene_sky(const NebulaFramePass& scene_begin);
     void walk_draw_pass(const NebulaFramePass& pass);
     // The pass's draws, resolved in order and handed to `encoder` (draw_walker.cpp: drawn at once, or recorded for chunks).
     template <class Draws>
     void walk_draw_items(const NebulaFramePass& pass, Draws& encoder);
+    // G10.15: far scenery's (NEBULA_ITEM_FAR) share of the eased detail level as a fade (detail_fade: kFadeSteps all of it,
+    // 0 none), by its bound's span on the picture shown.
+    [[nodiscard]] unsigned far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                                    const core::GpuMesh* mesh, const WalkView& view) const noexcept;
+    // A curved mesh's refined triangles' share as a fade (kFadeSteps all of them, 0 the plain ones), by how far its plain
+    // bow (the cook's) stands off the round shape on the picture shown.
+    [[nodiscard]] unsigned refine_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
+                                       const core::GpuMesh& mesh, const WalkView& view) const noexcept;
+    // A game pipeline's fading form (core/fade_stencil.h: kStateFadeBelow, or kStateFadeAbove for a cross-fade's other
+    // side), registered on first asking; null until made.
+    [[nodiscard]] gpu::Pipeline* fade_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux,
+                                               bool above = false);
+    // The dither's steps written into the stencil's high bits over the whole target (erase: set to 0 again), in the pass
+    // form `aux` of the draw that asks (no pass change).
+    template <class Draws>
+    bool fade_pattern(Draws& encoder, bool erase, std::uint8_t aux);
     [[nodiscard]] unsigned recording_workers(const NebulaFramePass& pass) const;
     void submit_recorded(const gpu::DrawRecorder& record, unsigned workers);
     gpu::DrawRecorder draw_record_;
@@ -463,6 +485,10 @@ private:
     float sky_up_[3]{0.0f, 1.0f, 0.0f};
     std::uint32_t view_flags_ = 0u;  // ViewRows::view_flags
     bool target_open_ = false;
+    // The list-only copies the last list walked left unmade, {target, channels} (fill_unmade_copies): a real walk's and an
+    // in-between one's, which name their own pictures.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> unmade_copies_[2];
+    bool walk_frame_drawn_ = false;  // the walk has drawn a pass of the list in place: the frame is this list's
     std::uint64_t stat_items_culled_ = 0u, stat_draws_no_pipeline_ = 0u;
     // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
     std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
@@ -477,6 +503,17 @@ private:
         std::uint64_t pipeline_changes = 0u, material_changes = 0u, texture_changes = 0u;
         std::uint64_t asked_scene = 0u, drawn_scene = 0u, asked_target = 0u, drawn_target = 0u;
         std::uint64_t light_sets = 0u, lights = 0u, world_lights = 0u;  // the list's, each walk (FRAME-MODEL 2.14)
+        // G10.15: far items, those the detail level left out, the draws through a fading form, the fading draws whose form
+        // was not made yet (drawn whole from half their share, else left out), the dither's writes and erases, and the
+        // eased detail level summed.
+        std::uint64_t far_items = 0u, far_out = 0u, faded_draws = 0u, fade_unmade = 0u, fade_patterns = 0u;
+        std::uint64_t cross_fades = 0u;  // curved meshes drawn on both sides of the dither (refined and plain)
+        double detail_sum = 0.0;
+        std::uint64_t copies_unmade = 0u;  // list-only copies the plans left unmade (G10.16)
+        // G10.15's pops between two real pictures (note_fade_seen): an item whole in one and left out in the next or back,
+        // a curved mesh's plain and refined triangles switched with no cross-fade between; at a level change apart.
+        std::uint64_t far_pops = 0u, far_pops_level = 0u, curve_pops = 0u, curve_pops_level = 0u;
+        std::uint64_t copies_filled = 0u;  // of those, made in the next list where it read them before its own
     };
     DrawCounts draw_counts_{};
     bool count_draws_ = false;  // sampled at each walk's start
@@ -484,7 +521,7 @@ private:
     std::uint32_t count_last_material_ = NEBULA_NONE32, count_last_textures_ = NEBULA_NONE32;
     void report_draw_counts();
     void count_draw(const NebulaFrameItem& item, const core::GpuMesh* mesh, const NebulaFramePass& pass, const void* pipeline,
-                    std::uint32_t instances, std::uint32_t ring_indices) noexcept;
+                    std::uint32_t instances, std::uint32_t ring_indices, bool refined) noexcept;
 
     // Render thread: the chunk being rendered ended a game frame (a new picture).
     bool picture_made_in_chunk_ = false;
@@ -733,6 +770,21 @@ private:
     float scene_mip_bias_ = 0.0f;
     // RenderConfig::curved_surfaces, sampled at each frame start.
     bool curved_refine_ = false;
+    // G10.15: the eased detail level (g_detail_eased, dynamic_resolution.h), sampled at each frame start; the fading forms
+    // of the game's pipelines (id << 1, their ids) and the dither pattern's pipelines (its four bits, the erase).
+    float detail_eased_ = 0.0f;
+    // What each item of the walk before and of this one drew (--diagnostics gpu-passes, real pictures only): its far share
+    // and its refined share, 0 to kFadeSteps (0xFF: not curved), keyed by its slot, part and pass (count_fade_pops).
+    struct FadeSeen {
+        std::uint32_t generation = 0u;
+        std::uint8_t far_share = 0u, refine_share = 0u;
+    };
+    std::unordered_map<std::uint64_t, FadeSeen> fades_seen_[2];
+    int fades_level_[2] = {0, 0};
+    void note_fade_seen(const NebulaFrameItem& item, std::uint32_t pass_index, unsigned far_share, unsigned refine_share);
+    void count_fade_pops();
+    std::unordered_map<std::uint32_t, std::uint32_t> fade_ids_;
+    std::array<std::uint32_t, 5> pattern_ids_{NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32, NEBULA_NONE32};
     // RenderConfig::enhanced_lighting, sampled at each frame start; the last draw's eligibility and
     // material word (enhanced_lighting.h), kept until its keys or eligibility change.
     bool enhanced_lighting_ = false;

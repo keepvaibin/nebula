@@ -5,6 +5,7 @@
 // the same program bytes (the driver compiles each once); Direct3D 11 itself returns the same state object for the same
 // description.
 #include "render/core/pipelines.h"
+#include "render/core/fade_stencil.h"
 
 #include "galaxy/render/d3d11/d3d11_context.h"
 #include "galaxy/render/program_table.h"
@@ -296,20 +297,22 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
     face.StencilFunc = D3D11_COMPARISON_ALWAYS;
     depth.FrontFace = depth.BackFace = face;
     depth.StencilReadMask = depth.StencilWriteMask = 0xFFu;
-    if (const std::uint32_t test = (state >> 20u) & 3u; test != 0u) {
-        static constexpr D3D11_COMPARISON_FUNC kStencilTest[4] = {D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_ALWAYS,
-                                                                  D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_NOT_EQUAL};
-        static constexpr D3D11_STENCIL_OP kStencilOp[4] = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_INCR_SAT, D3D11_STENCIL_OP_DECR_SAT,
-                                                           D3D11_STENCIL_OP_ZERO};
+    // The game's stencil in its four bits, a fading draw's test or the fade pattern's write (core/fade_stencil.h); the
+    // reference is the draw's (gpu::Encoder::set_stencil_reference), the pipeline's own 0.
+    if (const core::StencilState stencil = core::stencil_state(state); stencil.enabled) {
+        static constexpr D3D11_COMPARISON_FUNC kCompare[5] = {D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_EQUAL,
+                                                              D3D11_COMPARISON_NOT_EQUAL, D3D11_COMPARISON_GREATER,
+                                                              D3D11_COMPARISON_LESS_EQUAL};
+        static constexpr D3D11_STENCIL_OP kOp[7] = {D3D11_STENCIL_OP_KEEP,    D3D11_STENCIL_OP_INCR_SAT, D3D11_STENCIL_OP_DECR_SAT,
+                                                    D3D11_STENCIL_OP_ZERO,    D3D11_STENCIL_OP_REPLACE,  D3D11_STENCIL_OP_INCR,
+                                                    D3D11_STENCIL_OP_DECR};
         depth.StencilEnable = TRUE;
-        face.StencilPassOp = kStencilOp[(state >> 22u) & 3u];
-        face.StencilFunc = kStencilTest[test];
-        depth.FrontFace = depth.BackFace = face;
-        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
-            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
-            depth.FrontFace.StencilPassOp = D3D11_STENCIL_OP_DECR;
-            depth.BackFace.StencilPassOp = D3D11_STENCIL_OP_INCR;
-        }
+        depth.StencilReadMask = stencil.compare_mask;
+        depth.StencilWriteMask = stencil.write_mask;
+        depth.FrontFace.StencilPassOp = kOp[static_cast<unsigned>(stencil.front.pass)];
+        depth.FrontFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.front.compare)];
+        depth.BackFace.StencilPassOp = kOp[static_cast<unsigned>(stencil.back.pass)];
+        depth.BackFace.StencilFunc = kCompare[static_cast<unsigned>(stencil.back.compare)];
     }
 
     auto pipeline = std::make_unique<gpu::Pipeline>();

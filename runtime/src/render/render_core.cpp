@@ -2063,6 +2063,8 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     enhanced_lighting_ = render.enhanced_lighting;
     pixel_lit_ = lights_at_pixel(render);
     curved_refine_ = render.curved_surfaces;
+    // G10.15: the renderer's last choice (dynamic_resolution.h: 0 in a run of fixed steps unless a test's switch walks it).
+    detail_eased_ = g_detail_eased.load(std::memory_order_relaxed);
     wide_scene_ = scene_wide(render);
     ambient_occlusion_ = render.ambient_occlusion && renderer_.ambient_occlusion_ready();
     // The complete native list is available before begin_frame can resize a

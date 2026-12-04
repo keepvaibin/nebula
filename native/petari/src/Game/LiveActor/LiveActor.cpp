@@ -205,7 +205,20 @@ void LiveActor::calcViewAndEntry() {
         return;
     }
 
+    setModelFar(MR::isDrawnFar(this));
     mModelManager->calcView();
+}
+
+void LiveActor::setModelFar(bool shownFar) {
+    Model* const pModel = mModelManager != nullptr ? mModelManager->getModel() : nullptr;
+    if (pModel == nullptr) {
+        return;
+    }
+    if (shownFar) {
+        pModel->onFlag(ModelFlag_Far);
+    } else {
+        pModel->offFlag(ModelFlag_Far);
+    }
 }
 
 bool LiveActor::receiveMessage(u32 msg, HitSensor* pSender, HitSensor* pReceiver) {

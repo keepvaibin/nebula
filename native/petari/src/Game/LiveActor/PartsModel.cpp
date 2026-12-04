@@ -107,6 +107,10 @@ void PartsModel::calcViewAndEntry() {
     }
 
     LiveActor::calcViewAndEntry();
+    // A part is far with its host (the console clipped them together).
+    if (!MR::isDrawnFar(this) && MR::isDrawnFar(mHost)) {
+        setModelFar(true);
+    }
 }
 
 void PartsModel::initFixedPosition(const Vec3f& rLocalTrans, const Vec3f& rLocalRotate, const char* pJointName) {

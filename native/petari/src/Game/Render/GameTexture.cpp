@@ -69,9 +69,9 @@ void GameTexture::set(const ModelTexture& rTexture) {
     decide();
 }
 
-void GameTexture::copyFrame() {
+void GameTexture::copyFrame(bool listOnly) {
     if (mOwned != nullptr) {
-        Frame::copyFrame(mImage);
+        Frame::copyFrame(mImage, listOnly);
     }
 }
 

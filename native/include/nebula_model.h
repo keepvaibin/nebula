@@ -36,6 +36,7 @@ enum {
 #define NEBULA_STATE_STENCIL_OWN (1u << 24) /* its stencil, not the pass's; gone from the state a pipeline takes */
 #define NEBULA_STATE_PIXEL_SHADING (1u << 25) /* alpha test cannot reject: shade per pixel, keep MSAA coverage */
 #define NEBULA_STATE_STENCIL_VOLUME (1u << 26) /* the stencil's operation is NEBULA_STENCIL_VOLUME (bits 22-23 zero) */
+/* Bits 27-31 are the renderer's, never a game's or a mod's (its fade of far scenery, G10.15: runtime core/fade_stencil.h). */
 
 /* A conservative proof independent of alpha and both reference values. Other compares may vary; NEVER and ALWAYS
    are constant. Used by dynamic materials to avoid sample-frequency shading for a uniformly passing alpha test. */
@@ -333,7 +334,8 @@ typedef struct NebulaModelMesh {
     /* Its bending triangles refined: the streams hold refined_vertex_count vertices, vertex_count of them the plain mesh's;
        refined_index_count indices at refined_indices_at draw it round, 0 when it has no bending triangles. */
     uint32_t refined_vertex_count, refined_index_count, refined_indices_at;
-    uint32_t reserved2; /* 0 */
+    float refined_bow; /* the largest distance a plain edge the refined triangles round stands off its arc, model units;
+                          0 unknown (an older cook: the refined triangles are drawn wherever curved surfaces are on) */
     uint32_t coord_count, coords_at; /* NebulaModelMeshCoord by coordinate number, at coords_at from this record */
 } NebulaModelMesh;
 

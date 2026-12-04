@@ -769,6 +769,18 @@ namespace MR {
         return pActor->mFlag.mIsInvalidClipping;
     }
 
+    bool isDrawnFar(const LiveActor* pActor) {
+        if (pActor->mFlag.mIsInvalidClipping) {
+            return false;
+        }
+        const ClippingActorHolder* const pHolder = MR::getClippingDirector()->mActorHolder;
+        ClippingActorInfo* const pInfo = pHolder->find(pActor);
+        if (pInfo == nullptr || (pInfo->mList != pHolder->mTargets && pInfo->mList != pHolder->mGroupTargets)) {
+            return false;
+        }
+        return !pInfo->isSeen();
+    }
+
     void setBaseTRMtx(LiveActor* pActor, MtxPtr pMtx) {
         NebulaMtxCopy(pMtx, getModel(pActor)->mBaseTransformMtx);
     }

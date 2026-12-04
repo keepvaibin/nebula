@@ -54,6 +54,9 @@ public:
     /// @brief Calculates and sets the base matrix of the actor.
     virtual void calcAndSetBaseMtx();
     void prepareDrawClipped();
+    // The model's far flag (ModelFlag_Far): its draws are marked NEBULA_ITEM_FAR, which the renderer leaves out where the
+    // GPU's time runs short (G10.15). Never changes what the game does.
+    void setModelFar(bool shownFar);
 
     // What a startClipped or endClipped in progress changes, its actor's overrides and parts included: everything (the
     // actor left or entered both its running distance and the camera's view), its running alone (still seen past its

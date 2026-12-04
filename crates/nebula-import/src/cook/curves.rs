@@ -871,23 +871,28 @@ fn refine_edge_normal(a: &Vertex, b: &Vertex) -> Vec3 {
     unpack_normal(if crease { a.crease } else { a.bend })
 }
 
-/// How many times the edge halves: the arc of a chord of length L turning by angle t stands L t / 8 off it, and n segments
-/// divide that by n squared.
-fn refine_level(a: &Vertex, b: &Vertex, tolerance: f32) -> u32 {
+/// How far the plain edge stands off its arc, in model units: the arc of a chord of length L turning by angle t stands
+/// L t / 8 off it. 0 for an edge that does not bend.
+fn edge_bow(a: &Vertex, b: &Vertex) -> f32 {
     if a.matrix != b.matrix {
-        return 0;
+        return 0.0;
     }
     let e = [b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]];
     let length = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
     if length.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return 0;
+        return 0.0;
     }
     let (na, nb) = (refine_edge_normal(a, b), refine_edge_normal(b, a));
     let tilt = (e[0] * na[0] + e[1] * na[1] + e[2] * na[2]).abs().max((e[0] * nb[0] + e[1] * nb[1] + e[2] * nb[2]).abs()) / length;
     if tilt.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return 0;
+        return 0.0;
     }
-    let off = length * 2.0 * tilt.min(1.0).asin() / (8.0 * tolerance);
+    length * 2.0 * tilt.min(1.0).asin() / 8.0
+}
+
+/// How many times the edge halves: n segments divide its bow (edge_bow) by n squared.
+fn refine_level(a: &Vertex, b: &Vertex, tolerance: f32) -> u32 {
+    let off = edge_bow(a, b) / tolerance;
     let mut level = 0;
     let mut n2 = 1.0f32;
     while n2 < off && level < MOST_LEVELS {
@@ -1012,8 +1017,9 @@ impl Refiner<'_> {
     }
 }
 
-/// A group's triangles with the bending ones refined: the vertices it adds behind `corners` and the new triangles.
-pub fn refine(corners: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>) {
+/// A group's triangles with the bending ones refined: the vertices it adds behind `corners`, the new triangles, and the largest
+/// bow of an edge it halves (model units): how far the plain triangles stand off the round shape (0: nothing bends).
+pub fn refine(corners: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>, f32) {
     // A group the size of the stage is seen from afar or from on it, where its arc's depth does not show: its tolerance grows
     // with its largest extent, and a sky or a planet costs what it shows.
     let (mut low, mut high) = ([1e30f32; 3], [-1e30f32; 3]);
@@ -1025,6 +1031,7 @@ pub fn refine(corners: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>) {
     }
     let tolerance = TOLERANCE.max(OF_EXTENT * (high[0] - low[0]).max(high[1] - low[1]).max(high[2] - low[2]));
     let mut r = Refiner { corners, added: Vec::new(), indices: Vec::with_capacity(indices.len()), points: HashMap::with_capacity(indices.len()), triangle: [0; 3] };
+    let mut bow = 0.0f32;
     for tri in indices.chunks_exact(3) {
         let (t0, t1, t2) = (&corners[tri[0] as usize], &corners[tri[1] as usize], &corners[tri[2] as usize]);
         r.triangle = [tri[0], tri[1], tri[2]];
@@ -1032,9 +1039,15 @@ pub fn refine(corners: &[Vertex], indices: &[u32]) -> (Vec<Vertex>, Vec<u32>) {
         let a = RefineCorner { id: tri[0], w: [1.0, 0.0, 0.0] };
         let b = RefineCorner { id: tri[1], w: [0.0, 1.0, 0.0] };
         let c = RefineCorner { id: tri[2], w: [0.0, 0.0, 1.0] };
-        r.split(a, b, c, refine_level(t0, t1, tolerance), refine_level(t1, t2, tolerance), refine_level(t2, t0, tolerance), one_matrix);
+        let levels = [refine_level(t0, t1, tolerance), refine_level(t1, t2, tolerance), refine_level(t2, t0, tolerance)];
+        for (k, (p, q)) in [(t0, t1), (t1, t2), (t2, t0)].into_iter().enumerate() {
+            if levels[k] > 0 {
+                bow = bow.max(edge_bow(p, q));
+            }
+        }
+        r.split(a, b, c, levels[0], levels[1], levels[2], one_matrix);
     }
-    (r.added, r.indices)
+    (r.added, r.indices, bow)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/pipelines.h"
 
+#include "render/core/fade_stencil.h"
 #include "render/core/pipeline_cache_file.h"
 #include "render/core/present_gate.h"
 #include "render/core/utility_pipeline_d3d12.h"
@@ -404,26 +405,28 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         pd.DepthStencilState.DepthFunc = kDepth[(state >> 11u) & 7u];
         pd.DepthStencilState.DepthWriteMask = (state & (1u << 14u)) != 0u ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
     }
-    if (const std::uint32_t test = (state >> 20u) & 3u; test != 0u) {
-        static constexpr D3D12_COMPARISON_FUNC kStencilTest[4] = {D3D12_COMPARISON_FUNC_ALWAYS, D3D12_COMPARISON_FUNC_ALWAYS,
-                                                                  D3D12_COMPARISON_FUNC_EQUAL, D3D12_COMPARISON_FUNC_NOT_EQUAL};
-        static constexpr D3D12_STENCIL_OP kStencilOp[4] = {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_INCR_SAT, D3D12_STENCIL_OP_DECR_SAT,
-                                                           D3D12_STENCIL_OP_ZERO};
+    // The game's stencil in its four bits, a fading draw's test or the fade pattern's write (core/fade_stencil.h); the
+    // reference is the list's (gpu::Encoder::set_stencil_reference).
+    if (const core::StencilState stencil = core::stencil_state(state); stencil.enabled) {
+        static constexpr D3D12_COMPARISON_FUNC kCompare[5] = {D3D12_COMPARISON_FUNC_ALWAYS, D3D12_COMPARISON_FUNC_EQUAL,
+                                                              D3D12_COMPARISON_FUNC_NOT_EQUAL, D3D12_COMPARISON_FUNC_GREATER,
+                                                              D3D12_COMPARISON_FUNC_LESS_EQUAL};
+        static constexpr D3D12_STENCIL_OP kOp[7] = {D3D12_STENCIL_OP_KEEP,    D3D12_STENCIL_OP_INCR_SAT, D3D12_STENCIL_OP_DECR_SAT,
+                                                    D3D12_STENCIL_OP_ZERO,    D3D12_STENCIL_OP_REPLACE,  D3D12_STENCIL_OP_INCR,
+                                                    D3D12_STENCIL_OP_DECR};
         pd.DepthStencilState.StencilEnable = TRUE;
-        pd.DepthStencilState.StencilReadMask = 0xFFu;
-        pd.DepthStencilState.StencilWriteMask = 0xFFu;
-        D3D12_DEPTH_STENCILOP_DESC face{};
-        face.StencilFailOp = D3D12_STENCIL_OP_KEEP;
-        face.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
-        face.StencilPassOp = kStencilOp[(state >> 22u) & 3u];
-        face.StencilFunc = kStencilTest[test];
-        pd.DepthStencilState.FrontFace = face;
-        pd.DepthStencilState.BackFace = face;
-        if ((state & NEBULA_STATE_STENCIL_VOLUME) != 0u) {
-            // nebula_game_api.h NEBULA_STENCIL_VOLUME: back faces add, front faces take, wrapping.
-            pd.DepthStencilState.FrontFace.StencilPassOp = D3D12_STENCIL_OP_DECR;
-            pd.DepthStencilState.BackFace.StencilPassOp = D3D12_STENCIL_OP_INCR;
-        }
+        pd.DepthStencilState.StencilReadMask = stencil.compare_mask;
+        pd.DepthStencilState.StencilWriteMask = stencil.write_mask;
+        const auto face = [](const core::StencilFace& side) {
+            D3D12_DEPTH_STENCILOP_DESC f{};
+            f.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+            f.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+            f.StencilPassOp = kOp[static_cast<unsigned>(side.pass)];
+            f.StencilFunc = kCompare[static_cast<unsigned>(side.compare)];
+            return f;
+        };
+        pd.DepthStencilState.FrontFace = face(stencil.front);
+        pd.DepthStencilState.BackFace = face(stencil.back);
     }
 
     pd.SampleMask = UINT_MAX;

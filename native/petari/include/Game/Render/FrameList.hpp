@@ -270,7 +270,9 @@ namespace Frame {
         TablesHeld& operator=(const TablesHeld&) = delete;
     };
     u32 textureTable(const NebulaFrameTexture* pList, u32 count);
-    void copyFrame(const void* pKey);
+    // `listOnly`: the picture is read by this list and the next one's passes before its own copy, never later
+    // (NEBULA_COPY_LIST_ONLY): the renderer makes it only where a pass of the list reads it.
+    void copyFrame(const void* pKey, bool listOnly = false);
     // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
     void copyDepth(const void* pKey);
     void takeFrame(const void* pKey);

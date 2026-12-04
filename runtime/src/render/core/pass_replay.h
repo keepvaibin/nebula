@@ -62,6 +62,7 @@ struct ReplayKey {
     unsigned variant = 0u;                 // the renderer's scene variant (the pipelines' target form)
     std::uint32_t settings = 0u;           // the pipelines' settings
     std::uint32_t flags = 0u;              // the walk's switches (RenderCore::replay_flags)
+    float detail = 0.0f;                   // the eased detail level the far scenery's fades were chosen at (G10.15)
     [[nodiscard]] bool operator==(const ReplayKey&) const noexcept = default;
 };
 
