@@ -66,7 +66,7 @@ float3 sharc_vertex(RtHit h, float3 o, inout uint seed, out float3 albedo) {
     }
     const float facing = rt_hit_facing(h);
     const float3 v = facing > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : float3(0.0f, 0.0f, 0.0f);
-    const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, false, seed);
+    const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, true, seed);  // shadowed: no lamp through the ground
     const ShadeLobes lobes = shade_lobes(m, max(dot(h.ns, h.view), kShadeNvLeast));
     albedo = lobes.diffuse;
     return lobes.diffuse * (rt_sun_light() * v * facing + d + o) + m.emit;

@@ -236,6 +236,24 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     }
     // A metal's F0 by its kind, the art a tint.
     hit_record::metal_finish(stem, &m.name, r);
+    audit_row(stem, &m.name, r);
+}
+
+/// The classifier's audit (RT-SELF-AUDIT-RUBRIC: every material's class): with NEBULA_RT_CLASS_AUDIT naming a file,
+/// each finished reading appends its row there (the model, the material, the class, roughness, metal, base colour,
+/// the rule that chose it). Nothing is written without it.
+fn audit_row(stem: &str, name: &str, r: &Reading) {
+    use std::io::Write;
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            file,
+            "{stem}\t{name}\t{:?}\t{:.2}\t{:.2}\t{:.2} {:.2} {:.2}\t{}",
+            r.class, r.roughness, r.metal, r.base[0], r.base[1], r.base[2], r.rule
+        );
+    }
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).

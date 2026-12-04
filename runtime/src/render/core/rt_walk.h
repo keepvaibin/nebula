@@ -64,9 +64,21 @@ enum class RtRes : std::uint8_t {
     // moments; over space by turns; D, the light they add as a share of the surface's colour (rgb).
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec, LightsAverage, LightsAverageBefore, Moments, MomentsBefore,
     LightsBlurA, LightsBlurB, LightsOut,
+    // The sky and bounce light (rt_indirect.hlsl) at half size: its reservoirs (the sample's place, normal and M; its
+    // light and W), the receivers' guide and motion, I raw; over time and space by the lamps' filters at half size; I
+    // at full size (rt_indirect_up.hlsl), in light units.
+    GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectGuide, IndirectGuideBefore, IndirectMotion,
+    IndirectRaw, IndirectAverage, IndirectAverageBefore, IndirectMoments, IndirectMomentsBefore, IndirectBlurA,
+    IndirectBlurB, IndirectHalf, Indirect, IndirectBefore,
+    // The reflections (rt_reflect*.hlsl): R raw (rgb the radiance seen, a the ray's length); over time, with where it
+    // moved and the frames its average holds (n); over space by two steps; the opaque layer's specular picture (rgb)
+    // and its diffuse share (a), which the apply composes.
+    ReflectRaw, ReflectAverage, ReflectAverageBefore, ReflectMoved, ReflectFrames, ReflectFramesBefore, ReflectBlur, Reflect,
+    Mirror,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
     Factor,                                            // what the renderer multiplies the scene's colour by
-    Added,                                             // what the renderer adds to the scene's colour: base x D
+    Added,                                             // what the renderer adds to the scene's colour: the traced colour
+    LampsSeen, LampsSeenBefore,                        // the lamps' light D in light units, for the next frame's hits
     MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
     Count
 };
@@ -77,7 +89,11 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 
 // How a pass's groups cover its picture: 8 x 8 pixels a group; the sun's penumbra tiles ((size + 15) / 16 groups a
 // side, rt_sun_tiles.hlsl); the noise image's 128 x 128 texels.
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise };
+// Half: 8 x 8 pixels of the half-size images; Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
+// Sparse: 8 x 8 of one pixel in kRtSharcStride by kRtSharcStride (the cache's update rays).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Half, Cells, Sparse };
+inline constexpr unsigned kRtSharcStride = 4u;
+inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
 
 // One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
 // the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
@@ -92,6 +108,8 @@ struct RtNode {
     std::uint8_t step;  // b1 g_pass.y: a filter's step
     std::uint8_t last;  // b1 g_pass.z: 1 on a filter's last step
     bool reference = false;  // a node of the reference picture's frame alone
+    bool indirect = false;   // a node of the sky and bounce light (planned where its part is on)
+    bool reflect = false;    // a node of the reflections (planned where their part and the sky and bounce light's are on)
 };
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
@@ -123,21 +141,79 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::Pixels, 2u, 0u},
     {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::Moments, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
      RtGrid::Pixels, 4u, 1u},
-    // The factor, and on a frame with the game's lamps what they add (rt_plan takes one of the two).
-    {RtShader::Apply, "apply", {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage}, {RtRes::Factor},
-     RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
+    // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather at half size reads it.
+    {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
+    {RtShader::SharcUpdate, "sharc-update", {}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
+    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
+    {RtShader::Indirect, "indirect",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
+      RtRes::IndirectGuideBefore, RtRes::IndirectBefore, RtRes::LampsSeenBefore},
+     {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectGuide, RtRes::IndirectMotion, RtRes::IndirectRaw}, RtCache::Read,
+     RtGrid::Half, 0u, 0u, false, true},
+    {RtShader::LightsTime, "indirect-time",
+     {RtRes::IndirectRaw, RtRes::IndirectAverageBefore, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion,
+      RtRes::IndirectMomentsBefore},
+     {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::Half, 0u, 0u, false, true},
+    {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
+     RtCache::None, RtGrid::Half, 1u, 0u, false, true},
+    {RtShader::LightsSpace, "indirect-space-2", {RtRes::IndirectBlurA, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectBlurB},
+     RtCache::None, RtGrid::Half, 2u, 0u, false, true},
+    {RtShader::LightsSpace, "indirect-space-4", {RtRes::IndirectBlurB, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
+     RtCache::None, RtGrid::Half, 4u, 1u, false, true},
+    {RtShader::IndirectUp, "indirect-up", {RtRes::IndirectHalf, RtRes::IndirectGuide, RtRes::Guide, RtRes::NearAverage}, {RtRes::Indirect},
+     RtCache::None, RtGrid::Pixels, 0u, 0u, false, true},
+    // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
+    // cache, so with the sky and bounce light). R traced (I at t13 and the lamps' highlights at t14 where they ran this
+    // frame: rt_optional_read), over time, over space.
+    {RtShader::Reflect, "reflect",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore},
+     {RtRes::ReflectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
+    {RtShader::ReflectTime, "reflect-time",
+     {RtRes::ReflectRaw, RtRes::ReflectAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::Material,
+      RtRes::ReflectFramesBefore},
+     {RtRes::ReflectAverage, RtRes::ReflectMoved, RtRes::ReflectFrames}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, true},
+    {RtShader::ReflectSpace, "reflect-space-1",
+     {RtRes::ReflectAverage, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::ReflectBlur},
+     RtCache::None, RtGrid::Pixels, 1u, 0u, false, false, true},
+    {RtShader::ReflectSpace, "reflect-space-2",
+     {RtRes::ReflectBlur, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::Reflect},
+     RtCache::None, RtGrid::Pixels, 2u, 1u, false, false, true},
+    // The opaque layer's specular picture, every frame: R where it was traced (t9), else I's (or the open sky's) over
+    // the specular albedo with the lamps' highlights; the sun's highlight; the diffuse share in alpha. R, the lamps'
+    // highlights and I where they ran (rt_optional_read).
+    {RtShader::ReflectOut, "reflect-out",
+     {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect},
+     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
+    // and the specular picture (t17) are read where they were written this frame (rt_optional_read).
+    {RtShader::Apply, "apply",
+     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::None, RtRes::Base, RtRes::Indirect,
+      RtRes::Mirror},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-lit",
-     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base},
-     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base, RtRes::Indirect,
+      RtRes::Mirror},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
     // then B and A by turns, so the last of an even count of samples is in B.
     {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
     {RtShader::Accumulate, "accumulate", {RtRes::SunRaw, RtRes::MeanA}, {RtRes::MeanB}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
     {RtShader::Accumulate, "accumulate-back", {RtRes::SunRaw, RtRes::MeanB}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
-    {RtShader::Apply, "apply-reference", {RtRes::Guide, RtRes::Normals, RtRes::MeanB, RtRes::Material}, {RtRes::Factor}, RtCache::None,
-     RtGrid::Pixels, 0u, 0u, true},
+    {RtShader::Apply, "apply-reference",
+     {RtRes::Guide, RtRes::Normals, RtRes::MeanB, RtRes::Material, RtRes::None, RtRes::None, RtRes::Base}, {RtRes::Factor, RtRes::Added},
+     RtCache::None, RtGrid::Pixels, 0u, 0u, true},
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
+// none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
+// reflections did not run, the specular picture where its pass was refused.
+[[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
+    const bool traced = node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut;
+    return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror)) ||
+           (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
+           (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
+}
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
 static_assert(kRtReferenceSamples % 2u == 0u);
@@ -145,7 +221,8 @@ static_assert(kRtReferenceSamples % 2u == 0u);
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
 // Reference: full size, made only while the reference picture is asked for.
-enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference };
+// Half: (size + 1) / 2 a side (the sky and bounce light's).
+enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference, Half };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -162,6 +239,15 @@ struct RtResInfo {
            : res == RtRes::ReservoirsBefore    ? RtRes::Reservoirs
            : res == RtRes::LightsAverageBefore ? RtRes::LightsAverage
            : res == RtRes::MomentsBefore       ? RtRes::Moments
+           : res == RtRes::GiReservoirsBefore    ? RtRes::GiReservoirs
+           : res == RtRes::GiWeightsBefore       ? RtRes::GiWeights
+           : res == RtRes::IndirectGuideBefore   ? RtRes::IndirectGuide
+           : res == RtRes::IndirectAverageBefore ? RtRes::IndirectAverage
+           : res == RtRes::IndirectMomentsBefore ? RtRes::IndirectMoments
+           : res == RtRes::IndirectBefore        ? RtRes::Indirect
+           : res == RtRes::ReflectAverageBefore  ? RtRes::ReflectAverage
+           : res == RtRes::ReflectFramesBefore   ? RtRes::ReflectFrames
+           : res == RtRes::LampsSeenBefore       ? RtRes::LampsSeen
                                              : res;
 }
 inline constexpr unsigned kRtBlueNoiseSize = 128u;
@@ -225,6 +311,20 @@ struct RtFrameConstants {
     std::uint32_t sharc[4];
     float water[4];
 };
+
+// The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
+// the world light grid after it.
+struct RtShadeFrame {
+    float ambient[4], key[4], fill[4], sky[4], gains[4];
+    float axis[3][4];   // the world light grid's axes (RtEmitterList::grid_axis)
+    float look[4];      // z 1 / the dome's mean luminance (0: not known yet)
+    float authored[4];
+    std::uint32_t grid[4];  // x the cells' first byte from the frame's, y the entries', z 1 when it holds any, w the frame's number
+    float dome[4];          // rgb 1 / the dome's mean colour, w 1 when known
+    float form[4];
+    std::uint32_t spare[3][4];
+};
+static_assert(sizeof(RtShadeFrame) == 256u);
 static_assert(sizeof(RtFrameConstants) == 30u * 16u);
 
 // b1: a pass's own (rt_frame.hlsli PassConstants).
@@ -235,7 +335,8 @@ struct RtPassConstants {
 static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
-inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u;
+inline constexpr std::uint32_t kRtSunTraced = 1u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u, kRtViewShift = 16u,
+                                 kRtWideScene = 1u << 19u;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high): all medium.
 inline constexpr std::uint32_t kRtPartsMedium = 0xAAAu;
 
@@ -274,11 +375,25 @@ struct RtFrameInput {
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
+    // The radiance cache's world (rt_sharc.hlsli): `world_from_eye` from the anchor near the camera; the camera in it,
+    // w the near cells' size; the key of the stage and the anchor (a new one: the cache is cleared).
+    float sharc_anchor[4]{};
+    std::uint32_t sharc_key = 0u;
+    // The dome as the bounce rays see it (the counters' running mean, RtWalk::note_dome): its mean luminance and colour
+    // (0: not known yet).
+    float dome_mean = 0.0f;
+    float dome_colour[3]{};
     // The landing cue under the player (rt_apply.hlsl landing_cue), in the eye's space: the feet and the body's radius
     // across the drop; the drop's way (unit) and how far it falls from the feet; where the cue starts (from the feet
     // along the drop: less than 0, above them). Read where landing_cue.
     float cue[3][4]{};
     bool landing_cue = false;
+    // A developer's view of the composite (rt_apply.hlsl; NEBULA_RT_VIEW): 0 the picture, 1 what each pixel is shaded
+    // from, 2 the surface's colour, 3 its light, 4 the sun's.
+    std::uint32_t view = 0u;
+    // The scene's target keeps light past white (the wide scene: HDR output): the traced colour goes as it is;
+    // else it rolls off by AgX into the display's range (rt_apply.hlsl rt_tone).
+    bool wide = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
 
@@ -362,8 +477,27 @@ public:
     // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
     std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)
+    // The scene's draws the tracer leaves out this frame, by why (the audit's coverage, G1): not a surface of the world
+    // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
+    // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).
+    std::uint32_t frame_left[5]{};
+    // The frame's other lights (rt_scene_items), in the world: the particle effects' draws that are lights
+    // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
+    // how many of each the scene drew and how many the list took (the audit's G6).
+    std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
+    std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u;
+    std::uint32_t frame_lamps_game = 0u, frame_lamps_glows = 0u, frame_lamps_effects = 0u;
+    std::uint32_t frame_domes = 0u;  // the sky's dome draws placed for the rays that look for the sky (rt::kMaskSky)
     std::uint32_t frame_looks = 0u;    // items with their material's record (core::RtLook known)
     const char* sun_told = nullptr;                // the sun's source last logged
+    // The dome's running mean as the bounce rays counted it (rt_shade.hlsli rt_count_dome), and the radiance cache's
+    // anchor (a point near the camera on a coarse grid, moved only when the camera goes far).
+    float dome_mean = 0.0f, dome_colour[3]{};
+    std::uint32_t dome_stage = 0xFFFFFFFFu;        // the stage the dome's mean is of
+    float sun_world[3]{};                          // the game's sun as it last named it, in the world (rt_sun)
+    std::uint32_t sun_world_stage = 0xFFFFFFFFu;   // the stage it named it on
+    double sharc_anchor[3]{};
+    bool sharc_anchored = false;
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
 
     static constexpr std::uint32_t kGiveUpAfter = 30u;
@@ -393,6 +527,11 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
+    bool lamps_seen_before_ = false;  // the frame before wrote LampsSeen (the lamps' light read at hits the screen shows)
+    bool reflect_before_ = false;     // the frame before ran the reflections: their average and its frames are its
+    bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs, filters and I are its
+    bool sharc_clear_ = true;       // the radiance cache is cleared before its next update (new, or a new stage or anchor)
+    std::uint32_t sharc_key_ = 0u;
     bool noise_filled_ = false;
     std::uint64_t last_frame_ = 0u;
     std::uint32_t image_failures_ = 0u;
@@ -412,12 +551,16 @@ struct RtPlanInput {
     bool rows = false;
     bool reference = false;
     bool lamps = false;  // the frame has emitters: the lights passes and the apply that adds their light
+    bool indirect = false;  // the sky and bounce light's part is on: the cache, the gather, its filters, I
+    bool reflect = false;   // the reflections' part is on: R traced and filtered (with the sky and bounce light alone)
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
     std::uint32_t count = 0u;
     bool reference = false;
     bool lamps = false;
+    bool indirect = false;
+    bool reflect = false;
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

@@ -22,7 +22,8 @@
 // its normal and M in Rgba32ui, its radiance and W in Rgba16f.
 // Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs and I count, bit 1 the near field
 // runs (rt_near.hlsl: the gather from its reach on), bit 2 the host reads the dome's and the hits' counts
-// (rt_dome_read), bit 3 the walk before's blended guide (t18) is bound (rt_screen_lights); g_pass.w the shading
+// (rt_dome_read), bit 3 the walk before's blended guide (t18) is bound (rt_screen_lights), bit 4 the walk before's
+// lamps' light (t17, LampsSeen: D in light units) is there to read at hits the screen shows; g_pass.w the shading
 // frame's first byte in t4; g_pass_value[0..2] this frame's eye space from the frame before's (3x4 rows).
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -36,11 +37,11 @@ Texture2D<uint4> g_reservoirs_before : register(t13);
 Texture2D<float4> g_weights_before : register(t14);
 Texture2D<float4> g_half_guide_before : register(t15);
 Texture2D<float4> g_out_before : register(t16);  // the frame before's I out (full res): the screen's own
-Texture2D<float4> g_added_before : register(t17);    // the walk before's D out (the local lights' share): the screen's own
+Texture2D<float4> g_added_before : register(t17);    // the walk before's D in light units (LampsSeen): the screen's own
 Texture2D<float4> g_blended_before : register(t18);  // the walk before's blended guide (rt_screen_lights)
 RT_FORMAT(rgba32ui) RWTexture2D<uint4> g_reservoirs : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_weights : register(u1);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_half_guide : register(u2);
+RT_FORMAT(rgba32f) RWTexture2D<float4> g_half_guide : register(u2);  // r: the receiver's own distance, whole (gi_drawn_from)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_half_motion : register(u3);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u4);
 
@@ -188,7 +189,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const RtSurface s = rt_surface(pixel, guide, g_normals.Load(here), motion.w);
     const float3 n = s.smooth_;
     const float3 x = s.at;
-    g_half_guide[id.xy] = guide;
+    g_half_guide[id.xy] = float4(s.away, guide.gba);  // the distance `x` is placed by, not the guide's half float
     g_half_motion[id.xy] = float4(motion.xy * 0.5f, motion.z, 0.0f);
     uint seed = rt_seed(id.xy, g_more.y, 29u);
     const uint mode = g_pass.y;
@@ -241,7 +242,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 fresh.light = rt_sky_lighting(rt_dome_light(h));  // against the dome's mean: rt_count_dome_directions
             } else {
                 fresh.n = h.ng;
-                const uint options = kRtShadeSunRay | kRtShadeLighting | (mode == kModeHigh ? kRtShadeLightRay : 0u);
+                const uint options = kRtShadeSunRay | kRtShadeLighting | kRtShadeLightRay;
                 // The hit's own sky and bounce light: the screen's I where the screen shows that very surface (more than
                 // one bounce over time), else the open sky's.
                 float3 o = rt_sky_mean();
@@ -253,7 +254,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 // The lamps on a hit the screen shows, as the screen has them, else the grid's.
                 float3 d_seen;
-                const bool d_known = (g_pass.z & 1u) != 0u &&
+                const bool d_known = (g_pass.z & 16u) != 0u &&
                                      rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, h, d_seen);
                 fresh.light = rt_hit_radiance_with(h, options, o, d_known, d_seen, seed);
             }
@@ -272,7 +273,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const GiReservoir fresh_only = r;  // what a hidden earlier sample falls back to (High)
     float3 own_at = r.at;              // the sample kept before the neighbours
 
-    // The frame before's: its reservoir of the same surface, then neighbours' around it.
+    // The frame before's: its reservoir of the same surface, then neighbours' around it (none in the developer's view
+    // 7: the new sample and the frame before's alone).
     if ((g_pass.z & 1u) != 0u) {
         const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
         float2 before_half = float2(-1.0f, -1.0f);
@@ -300,7 +302,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         own_at = r.at;
-        const uint neighbours = mode == kModeHigh ? 3u : 1u;
+        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : mode == kModeHigh ? 3u : 1u;
         const float2 centre = before_half.x >= 0.0f ? before_half : float2(id.xy) + 0.5f;
         for (uint k = 0u; k < neighbours; ++k) {
             const float2 u = rt_random2(seed);

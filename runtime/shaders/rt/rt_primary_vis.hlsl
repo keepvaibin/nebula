@@ -10,6 +10,9 @@
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
 // No triangle named (rt_surface.hlsl kItemNoTriangle).
 static const uint kItemNoTriangle = 0xFFFFFFFFu;
+// A drawn pixel no surface of the tracer's scene meets, past this distance: the sky's dome (the scene's own surfaces
+// lie nearer; the audit's coverage leaves these out).
+static const float kSkyFar = 60000.0f;
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -35,6 +38,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float slack = max(0.005f * drawn_at, 1.0f);
     if (!met || abs(met_at - drawn_at) > slack) {
         rt_count(31u);  // a drawn pixel whose surface the tracer's scene does not hold
+        // Of those: none met and far (the sky's dome, most likely), none met and near (a draw the scene leaves out),
+        // another surface met (the scene's and the draw's shapes differ).
+        rt_count(!met ? (drawn_at > kSkyFar ? 36u : 37u) : 38u);
         g_vis[id.xy] = uint2(0u, kItemNoTriangle);
         return;
     }

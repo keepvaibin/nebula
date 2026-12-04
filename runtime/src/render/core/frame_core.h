@@ -103,6 +103,10 @@ struct GpuMesh {
     gpu::Address further = 0u;
     gpu::Address indices = 0u;
     gpu::Address refined_indices = 0u;
+    // The de-baking gains (the model's RTGN section, debake.rs): a u32 a vertex, the light painted into its colour taken
+    // out, placed after the model's geometry; 0 where the mesh has none. For the tracer alone.
+    gpu::Address gains = 0u;
+    std::uint32_t gain_count = 0u;
     std::uint32_t vertex_count = 0u, refined_vertex_count = 0u;
     std::uint32_t index_count = 0u, refined_index_count = 0u;
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`

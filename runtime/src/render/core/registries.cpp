@@ -434,6 +434,46 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
     }
 }
 
+// RTGN (model_write.rs rt_gains): a record a mesh (its first gain word, how many: 0 none), then a u32 a vertex. The
+// words go to the GPU after the model's geometry, for the tracer; a section that does not fit is read as none.
+struct RtGains {
+    const std::uint32_t* records = nullptr;
+    const std::uint32_t* words = nullptr;
+    std::uint32_t word_count = 0u;
+};
+RtGains rt_gains_of(const void* file, const NebulaModelView& view) {
+    RtGains out;
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    const NebulaModelSection* rtgn = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'G', 'N'));
+    if (rtgn == nullptr || rtgn->stride != 8u || rtgn->count != view.mesh_count || (rtgn->at & 3u) != 0u ||
+        std::uint64_t{rtgn->at} + rtgn->size > header.size || std::uint64_t{rtgn->count} * 8u > rtgn->size) {
+        return out;
+    }
+    out.records = at<std::uint32_t>(file, rtgn->at);
+    out.words = at<std::uint32_t>(file, rtgn->at + rtgn->count * 8u);
+    out.word_count = (rtgn->size - rtgn->count * 8u) / 4u;
+    return out;
+}
+
+// Where the gains lie in a model's placed bytes: after its geometry, on 16 bytes.
+std::size_t rt_gains_offset(const NebulaModelView& view) noexcept {
+    return (std::size_t{view.geometry_size} + 15u) & ~std::size_t{15u};
+}
+
+// A model's placed bytes: its geometry, and its gains where it has them.
+std::size_t model_bytes(const void* file, const NebulaModelView& view) {
+    const RtGains gains = rt_gains_of(file, view);
+    return gains.word_count != 0u ? rt_gains_offset(view) + std::size_t{gains.word_count} * 4u : std::size_t{view.geometry_size};
+}
+
+// The gains into the placed bytes (`cpu`: their first byte).
+void fill_gains(std::byte* cpu, const void* file, const NebulaModelView& view) noexcept {
+    const RtGains gains = rt_gains_of(file, view);
+    if (gains.word_count != 0u && cpu != nullptr) {
+        std::memcpy(cpu + rt_gains_offset(view), gains.words, std::size_t{gains.word_count} * 4u);
+    }
+}
+
 // What a model's file says, with no device involved.
 void read_model(const void* file, const NebulaModelView& view, GpuModel& model, std::vector<GpuMesh>& meshes) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -497,6 +537,7 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     const auto stream = [&](std::uint32_t offset) -> gpu::Address {
         return offset != 0u ? placed.gpu + (offset - view.geometry_at) : gpu::Address{0u};
     };
+    const RtGains gains = rt_gains_of(live.file, view);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(live.file, view.meshes_at, view.mesh_stride, m);
         GpuMesh& gpu_mesh = meshes[m];
@@ -507,6 +548,13 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
         gpu_mesh.further = stream(mesh.further_at);
         gpu_mesh.indices = stream(mesh.indices_at);
         gpu_mesh.refined_indices = stream(mesh.refined_indices_at);
+        if (gains.word_count != 0u && placed.gpu != 0u) {
+            const std::uint32_t first = gains.records[m * 2u], count = gains.records[m * 2u + 1u];
+            if (count != 0u && std::uint64_t{first} + count <= gains.word_count) {
+                gpu_mesh.gains = placed.gpu + rt_gains_offset(view) + std::size_t{first} * 4u;
+                gpu_mesh.gain_count = count;
+            }
+        }
         gpu_mesh.arena = placed.arena;
         gpu_mesh.model = id;
         incoming_.meshes.emplace_back(live.first_mesh + m, gpu_mesh);
@@ -537,7 +585,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         std::uint32_t id;
         {
             const std::lock_guard guard(lock_);
-            placed = view.geometry_size != 0u ? place(view.geometry_size) : Placed{};
+            placed = view.geometry_size != 0u ? place(model_bytes(file, view)) : Placed{};
             if (!free_models_.empty()) {
                 id = free_models_.back();
                 free_models_.pop_back();
@@ -553,6 +601,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         }
         if (view.geometry_size != 0u) {
             fill(placed, at<std::byte>(file, view.geometry_at), view.geometry_size);
+            fill_gains(placed.cpu, file, view);
         }
         return id;
     });
@@ -672,10 +721,11 @@ void Registries::restart(gpu::Device* device) {
         GpuModel model;
         std::vector<GpuMesh> meshes;
         read_model(live.file, view, model, meshes);
-        const Placed placed = view.geometry_size != 0u ? place(view.geometry_size) : Placed{};
+        const Placed placed = view.geometry_size != 0u ? place(model_bytes(live.file, view)) : Placed{};
         place_model(id, live, std::move(model), meshes, placed);
         if (view.geometry_size != 0u) {
             fill(placed, at<std::byte>(live.file, view.geometry_at), view.geometry_size);
+            fill_gains(placed.cpu, live.file, view);
         }
     }
     for (const auto& [id, live] : live_meshes_) {

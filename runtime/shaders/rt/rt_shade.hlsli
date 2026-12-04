@@ -331,9 +331,7 @@ float3 rt_vertex_gain(float3 c, uint gain) {
     if (gain == 0u) {
         return c;
     }
-    const int3 steps = int3(gain << 24u, gain << 16u, gain << 8u) >> 24;
-    const float3 g = max(c, 0.0f) * exp2(float3(steps) / 42.0f);
-    return g / max(max(max(g.r, g.g), g.b), 1.0f);
+    return rt_gained(c, rt_gain(gain));
 }
 
 // The same gain as a multiplier, for a mesh painted by its map alone (no vertex colour; programs.rs
@@ -342,8 +340,7 @@ float3 rt_map_gain(uint gain) {
     if (gain == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
     }
-    const int3 steps = int3(gain << 24u, gain << 16u, gain << 8u) >> 24;
-    return exp2(float3(steps) / 42.0f);
+    return rt_gain(gain);
 }
 
 void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
@@ -447,8 +444,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         // A mesh painted by its map alone (gains, no vertex colour): its map de-lit as the raster's traced form,
         // bounded by its largest channel (traced_map_shown).
         if ((h.flags & kRtHitVertexColour) == 0u && gains != 0u) {
-            const float3 g = max(map, 0.0f) * (rt_map_gain(gain[0]) * u + rt_map_gain(gain[1]) * v + rt_map_gain(gain[2]) * w);
-            map = g / max(max(max(g.r, g.g), g.b), 1.0f);
+            map = rt_gained(map, rt_map_gain(gain[0]) * u + rt_map_gain(gain[1]) * v + rt_map_gain(gain[2]) * w);
         }
     }
     h.base = h.base * map * h.vertex;
@@ -498,10 +494,10 @@ float3 rt_dome_light(RtHit h) {
 }
 
 // The two skies. What a ray that looks sees where it meets nothing is the dome as the screen draws it
-// (rt_sky_light, rt_dome_light). What lights a surface is the lighting sky: the stage's ambient A, the art's chosen
-// sky light, by the drawn dome's luminance along the direction over its cosine mean, so a brighter part of the dome
-// lights more and the open sky's mean is lin(A) whatever the picture's own level (a starfield lights nothing). Unity
-// HDRP's static lighting sky and Unreal's sky light beside the visual sky are the same split.
+// (rt_sky_light, rt_dome_light). What lights a surface is the lighting sky: the dome itself as light (its measured
+// cosine mean in linear light, by the stage's sky gain, at least open space's starlight: the host's g_sky_light), by
+// the drawn dome's luminance along the direction over that mean, so a brighter part of the dome lights more, a night
+// sky lights a little and blue, a day sky much (a 360-degree image light, RT-ZERO-CIRCLE-SPEC 3.2).
 // The lighting sky's mean radiance: what a white surface open to the whole sky shows.
 float3 rt_sky_mean() {
     return g_sky_light.rgb;  // lin(A), the host's (rt_frame.hlsli)
@@ -513,10 +509,13 @@ float rt_dome_mean_lum() {
     }
     return g_shade.look.z > 0.0f ? 1.0f / g_shade.look.z : 0.0f;
 }
-// The lighting sky along a direction where the dome there shows `dome` (linear, as drawn).
+// The lighting sky along a direction where the dome there shows `dome` (linear, as drawn): at most kSkyPatchMost
+// times its mean (a dark dome's painted sun is the traced sun's light, and a patch a hundred times the mean is a
+// sample the reservoirs spread as discs).
+static const float kSkyPatchMost = 8.0f;
 float3 rt_sky_lighting(float3 dome) {
     const float mean = rt_dome_mean_lum();
-    return mean > 0.0f ? rt_sky_mean() * (rt_lum(dome) / mean) : rt_sky_mean();
+    return mean > 0.0f ? rt_sky_mean() * min(rt_lum(dome) / mean, kSkyPatchMost) : rt_sky_mean();
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions
@@ -699,7 +698,7 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
 
 // ---- What a hit shows, for the real-time passes. Options:
 static const uint kRtShadeSunRay = 1u;      // trace the sun from the hit (Medium, High); else Vh = 1 where it faces it
-static const uint kRtShadeLightRay = 2u;    // the grid's light shadowed (High)
+static const uint kRtShadeLightRay = 2u;    // the grid's light shadowed (every pass that lights a hit)
 static const uint kRtShadeSkyOnly = 8u;     // Low: a hit is kHitDark, nothing read
 static const uint kRtShadeLighting = 16u;   // a ray that lights something: a listed glow lights through the list, not by its hit
 

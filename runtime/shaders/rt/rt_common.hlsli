@@ -79,6 +79,27 @@ float3 rt_lin(float3 c) {
 // the surface (rt_surface.hlsl S.base).
 static const float kVertexGrey = 2.0f;
 
+// sRGB's encode, unclamped above 1 (rt_lin's inverse).
+float3 rt_enc(float3 c) {
+    c = max(c, 0.0f);
+    return lerp(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, c * 12.92f, step(c, 0.0031308f));
+}
+
+// A de-baking gain word (RTGN, debake.rs encode): a signed log2 byte a channel, red low, kRtGainSteps an octave;
+// a gain of linear light. 0: 1.
+static const float kRtGainSteps = 63.0f;  // debake.rs GAIN_STEPS
+float3 rt_gain(uint word) {
+    const int3 steps = int3(word << 24u, word << 16u, word << 8u) >> 24;
+    return exp2(float3(steps) / kRtGainSteps);
+}
+
+// An encoded colour with the light painted into it taken out: its linear light by the gain, held under 1 by its
+// largest channel (its hue kept), encoded again.
+float3 rt_gained(float3 c, float3 gain) {
+    const float3 l = rt_lin(c) * gain;
+    return rt_enc(l / max(max(max(l.r, l.g), l.b), 1.0f));
+}
+
 // A ray cone's width (Akenine-Moller et al., ray cones): where the ray starts, the eye's own cone (a pixel's angle,
 // |g_ray.x|, times the start's distance from the eye: what a pixel covers there), then `spread` a unit of the way.
 float rt_cone_width(float3 origin, float far_, float spread) {

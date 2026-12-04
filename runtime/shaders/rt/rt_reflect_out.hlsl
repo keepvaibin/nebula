@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The opaque layer's specular picture the programs read (program.hlsli traced_colour: colour = base x
-// keep x (Light + D) + this): rgb the surface's specular radiance, lobes.mirror x Spec + the sun's highlight, a 1.
+// keep x (Light + D) + this): rgb the surface's specular radiance, lobes.mirror x Spec + the sun's highlight, a keep:
+// the diffuse share, (1 - metal) x (1 - the specular albedo's luminance), 1 where the surface has no lobe.
 //   Spec  where the reflections pass traced the lobe (R held: a > 0), R filtered, which already carries the local
 //         lights' highlights over the specular albedo (rt_reflect.hlsl); elsewhere (a lobe past the preset's
 //         roughness, Medium's pixels with no R yet) I, the sky and bounce light, the mean radiance over the surface's
@@ -11,7 +12,8 @@
 // lobes are the pixel's material (rt_mirror.hlsli mirror_material, from the surface images and item word 15) at its
 // n.v. A surface that shows itself (emissive, painted) has no lobe: 0. Glass and water on the second layer are the light
 // pass's (rt_light.hlsl).
-// Pass constants: g_pass.w bit 0: R is the reference's mean, and the local lights' highlights join it here.
+// Pass constants: g_pass.w bit 0: R is the reference's mean, and the local lights' highlights join it here; bit 1 the
+// local lights' highlights are bound (t14), bit 2 I (t16), bit 3 R (t9): each where a pass wrote it this frame.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_mirror.hlsli"
@@ -38,6 +40,9 @@ float3 unoct(float2 o) {
 // The local lights' highlight at the pixel, over it and its four neighbours on the same object (one light a pixel is
 // noisy; where R is traced its filter takes that noise).
 float3 highlight_near(int2 pixel, float4 guide, uint width, uint height) {
+    if ((g_pass.w & 2u) == 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
     float3 sum = g_lights_spec.Load(int3(pixel, 0)).rgb;
     float taps = 1.0f;
     const int2 steps[4] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
@@ -79,18 +84,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint word = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
     const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, word);
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
-    const float3 i = (g_more.z & 256u) != 0u ? max(g_indirect.Load(here).rgb, 0.0f) : g_sky_light.rgb;
+    const float3 i = (g_pass.w & 4u) != 0u ? rt_indirect_held(g_indirect.Load(here).rgb) : g_sky_light.rgb;
     const float3 v = (g_more.z & 1u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
     const float3 sun = shade_highlight(m, lobes, n, -look, g_sun.xyz, g_sun.w) * g_sun_light.rgb * v;
-    float4 r = g_reflect.Load(here);
+    float4 r = (g_pass.w & 8u) != 0u ? g_reflect.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 spec;
     if (r.a > 0.0f) {
-        if ((g_pass.w & 1u) != 0u) {
+        if ((g_pass.w & 3u) == 3u) {
             r.rgb += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
         }
         spec = lobes.mirror * r.rgb;
     } else {
         spec = lobes.mirror * i + highlight_near(pixel, guide, width, height);
     }
-    g_mirror[id.xy] = float4(spec + sun, 1.0f);
+    const float keep = (1.0f - m.metal) * (1.0f - dot(lobes.mirror, float3(0.2126f, 0.7152f, 0.0722f)));
+    g_mirror[id.xy] = float4(spec + sun, saturate(keep));
 }

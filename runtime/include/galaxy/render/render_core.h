@@ -235,6 +235,7 @@ private:
     // scheduled (spec row 14).
     core::RtWalk* rt_ = nullptr;
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
+    bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
 #if defined(NEBULA_RT_HOST)
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
@@ -244,6 +245,7 @@ private:
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
     std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
                 core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the

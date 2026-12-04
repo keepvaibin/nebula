@@ -25,7 +25,7 @@ struct RtEmitter {
     float colour[3]{}, reach = 0.0f;   // collected: linear colour x candela; finished: the share of a surface's colour
                                        // at the source's radius; where its light ends
     std::uint32_t slot = 0xFFFFFFFFu;  // the draw slot of the body it belongs to (none: a lamp of no body)
-    std::uint32_t kind = 0u;           // 0 a lamp the game asked (1 a glowing mesh, 2 a particle: not yet collected)
+    std::uint32_t kind = 0u;           // 0 a lamp the game asked, 1 a glowing mesh, 2 a particle effect's draw
     std::uint32_t shape = 0u;          // a glowing mesh's shape (bits 0-2: 5 a disc); 0 a sphere
     std::uint32_t id = 0u;             // what it is from one frame to the next
 };
@@ -40,6 +40,8 @@ struct RtLamp {
     float colour[3]{};
     float radius = 0.0f;
     float candela = 0.0f;
+    std::uint32_t kind = 0u;            // RtEmitter::kind
+    std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
 };
 
 // The stage's exposure, lux: the light a fully lit surface of it stands in, from its ambient and key brightness
@@ -65,8 +67,18 @@ public:
     // before's eye space with their reach (0: not there). A frame with no history (a cut) links none. Then this list
     // is kept as the next frame's before.
     void link(bool history);
+    // The world light grid the bounce rays read where the screen does not show their hit (rt_shade.hlsli
+    // rt_grid_light): kRtGridAcross x kRtGridUp x kRtGridAcross cells of kRtGridCell units about the eye, the middle
+    // axis `up` (the player's, the eye's space). Two words a cell (its first entry, how many), then the entries: an
+    // emitter's number in the low 16 bits, how many it stands for in the high 16 (past kRtGridMostEntries particles are
+    // kept one in two, then four...).
+    void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
+    // The grid's axes: cell k along axis i is floor(dot(at, axis[i].xyz) + axis[i].w).
+    [[nodiscard]] const float (&grid_axis() const noexcept)[3][4] { return grid_axis_; }
+    [[nodiscard]] std::span<const std::uint32_t> grid_words() const noexcept { return grid_words_; }
+    [[nodiscard]] std::uint32_t grid_entries() const noexcept { return grid_entries_; }
     [[nodiscard]] std::uint32_t across() const noexcept { return across_; }
     [[nodiscard]] std::uint32_t down() const noexcept { return down_; }
     [[nodiscard]] std::span<const std::uint32_t> tiles() const noexcept { return tiles_; }      // two words a tile
@@ -81,6 +93,13 @@ private:
     std::uint32_t across_ = 0u, down_ = 0u;
     std::vector<std::uint32_t> tiles_, entries_, remap_;
     std::vector<float> places_before_;
+    float grid_axis_[3][4]{};
+    std::vector<std::uint32_t> grid_words_;
+    std::uint32_t grid_entries_ = 0u;
 };
+
+inline constexpr unsigned kRtGridAcross = 32u, kRtGridUp = 16u, kRtGridCells = kRtGridAcross * kRtGridUp * kRtGridAcross;
+inline constexpr float kRtGridCell = 400.0f;
+inline constexpr std::size_t kRtGridMostEntries = std::size_t{1} << 19u;
 
 }  // namespace galaxy::render::core

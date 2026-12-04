@@ -12,8 +12,9 @@
 // mirror image by (NRD's in-lobe hit distance). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
 // Pass constants: g_pass.y 2 High (every reflecting class, the lights shadowed at hits), 1 Medium; g_pass.z bit 0 the
-// sky and bounce light's I is there to read, bit 1 the walk before's local lights (Added, t16), bit 3 the walk before's
-// blended guide (t17) is bound (rt_screen_lights); g_pass.w the shading frame's first byte in t4.
+// sky and bounce light's I is there to read, bit 1 the walk before's local lights (LampsSeen, t16), bit 2 the local
+// lights' highlights (t14), bit 3 the walk before's blended guide (t17) is bound (rt_screen_lights); g_pass.w the
+// shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
@@ -124,12 +125,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             d_known = (g_pass.z & 2u) != 0u &&
                       rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
         }
-        end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | (high ? kRtShadeLightRay : 0u), o, d_known, d_seen, seed);
+        end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
     }
     float3 seen = look_.added + look_.tint * end;
     const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
-    seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
+    if ((g_pass.z & 4u) != 0u) {
+        seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
+    }
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
     g_raw[id.xy] = float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder));

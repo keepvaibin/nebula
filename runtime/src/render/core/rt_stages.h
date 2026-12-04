@@ -28,7 +28,9 @@ struct RtStage {
     Sun sun = Sun::Auto;
     float direction[3] = {0.0f, 1.0f, 0.0f};  // Fixed: toward the sun in the stage's world, unit length
     float sun_gain = 1.0f;
-    float sun_size = 0.00698f;  // 0.4 degrees: a soft edge the filter keeps
+    // About 1 degree (RT-ZERO-CIRCLE-SPEC 3.1): softer than Earth's sun, so the worlds' contact shadows read soft
+    // and lush rather than as hard binary edges.
+    float sun_size = 0.0175f;
     float ambient_gain = 1.0f;
     float sky_gain = 1.0f;
     float exposure_low = 40.0f;
@@ -50,6 +52,31 @@ public:
 private:
     std::unordered_map<std::uint32_t, RtStage> rows_;
 };
+
+// The particle effects that are lights: the pak's NebulaData/RtEffects.tsv, cooked from crates/nebula-import/data/
+// rt_effects.tsv (a mod's pack may lay rows over it; cook/rt_data.rs checks every cell). Columns: effect (its
+// ParticleNames.bcsv name), class, luminance (cd/m^2 of a particle's face at full colour; 0: no light), behaviour (how
+// its light moves: the game's own particles move it, so the renderer reads none).
+struct RtEffect {
+    float luminance = 0.0f;
+};
+
+class RtEffectTable {
+public:
+    // Replaces the rows with the text's; returns how many give light. A luminance out of 0 to 100000 is held to it.
+    std::size_t read(std::string_view text);
+    // The effect's row by rt_effect_hash, or null.
+    [[nodiscard]] const RtEffect* find(std::uint32_t hash) const noexcept;
+
+private:
+    std::unordered_map<std::uint32_t, RtEffect> rows_;
+};
+
+// An effect's name as the frame list names its draws (NebulaFrameItem.source_hash, MotionSignal::effectName): FNV-1a
+// over "effect/" and its name, lower case.
+[[nodiscard]] std::uint32_t rt_effect_hash(std::string_view name) noexcept;
+// The effect's row from the pak's table (set_rt_effect_table), or null: an effect that gives no light.
+[[nodiscard]] const RtEffect* rt_effect_row(std::uint32_t hash) noexcept;
 
 // A stage's name as the rows are found by: FNV-1a over its letters in lower case, 32 bits; 0 for no name.
 [[nodiscard]] std::uint32_t rt_stage_hash(std::string_view name) noexcept;

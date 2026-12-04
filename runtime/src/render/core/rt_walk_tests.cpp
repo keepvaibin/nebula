@@ -15,6 +15,8 @@
 #include <deque>
 #include <iostream>
 #include <limits>
+#include <string_view>
+#include <vector>
 #include <vector>
 
 namespace {
@@ -166,8 +168,9 @@ bool the_graph_is_in_order() {
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
-        const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                           node.shader == RtShader::LightsSpace || (node.shader == RtShader::Apply && node.writes[1] == RtRes::Added);
+        const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
+                                              node.shader == RtShader::LightsSpace ||
+                                              (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
         count += node.reference || lamps ? 0u : 1u;
     }
     return count;
@@ -187,10 +190,13 @@ bool the_lamps_plan_their_passes() {
         std::uint32_t lights = 0u, plain = 0u, lit = 0u, at_lit = 0u, at_near = 0u;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
-            lights += node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsSpace ? 1u : 0u;
+            lights += !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
+                                         node.shader == RtShader::LightsSpace)
+                          ? 1u
+                          : 0u;
             if (node.shader == RtShader::Apply) {
-                (node.writes[1] == RtRes::Added ? lit : plain) += 1u;
-                at_lit = node.writes[1] == RtRes::Added ? n : at_lit;
+                (node.reads[5] == RtRes::LightsOut ? lit : plain) += 1u;
+                at_lit = node.reads[5] == RtRes::LightsOut ? n : at_lit;
             }
             at_near = node.shader == RtShader::NearTime ? n : at_near;
         }
@@ -209,6 +215,107 @@ bool the_lamps_plan_their_passes() {
         any = any || kRtNodes[plan.nodes[n]].shader == RtShader::Lights;
     }
     ok &= expect(!any && !plan.lamps, "the reference traces no lamps");
+    return ok;
+}
+
+// The sky and bounce light's part plans the radiance cache (cleared, updated, resolved), the gather at half size, its
+// filters over time and space and the step up to full size, all before the apply that reads I; with the part off, or
+// in the reference, none of them.
+bool the_indirect_light_plans_its_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool indirect : {false, true}) {
+        RtPlanInput in{true, true, true};
+        in.indirect = indirect;
+        const RtPlan plan = rt_plan(in);
+        std::vector<std::string_view> names;
+        std::uint32_t at_apply = 0u, at_up = 0u;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            if (node.indirect) {
+                names.emplace_back(node.name);
+            }
+            at_apply = node.shader == RtShader::Apply ? n : at_apply;
+            at_up = node.shader == RtShader::IndirectUp ? n : at_up;
+        }
+        const std::vector<std::string_view> expected{"sharc-clear",      "sharc-update",     "sharc-resolve",    "indirect",   "indirect-time",
+                                                     "indirect-space-1", "indirect-space-2", "indirect-space-4", "indirect-up"};
+        ok &= expect(plan.indirect == indirect, "the plan says whether the sky and bounce light is traced");
+        ok &= expect(indirect ? names == expected && at_up < at_apply : names.empty(),
+                     indirect ? "with the part on: the cache, the gather, its filters, I at full size, then the apply"
+                              : "with the part off: none of them");
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.indirect = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].indirect;
+    }
+    ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
+    // The reads a pass may go without: I and the specular picture at the apply; I and the lamps' highlights at the
+    // reflections and their composite, R at the composite. The gather's histories are pairs.
+    for (const RtNode& node : kRtNodes) {
+        for (const RtRes res : node.reads) {
+            const bool allowed = (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror)) ||
+                                 ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
+                                  (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
+                                 (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
+            ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
+        }
+    }
+    ok &= expect(rt_res_info(RtRes::GiReservoirs).history && rt_res_info(RtRes::GiReservoirs).size == RtSize::Half &&
+                     rt_res_info(RtRes::Indirect).size == RtSize::Full && rt_res_info(RtRes::LampsSeen).history,
+                 "the reservoirs keep their history at half size, I at full size, the lamps' light for the next gather");
+    return ok;
+}
+
+// The world light grid (RtEmitterList::grid): an emitter is listed in the cells its reach touches about the eye, and in
+// no other; one past the grid in none.
+bool the_light_grid_lists_each_emitter_where_it_reaches() {
+    bool ok = true;
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    RtEmitterList list;
+    list.begin();
+    RtLamp near_lamp;
+    near_lamp.id = 1u;
+    near_lamp.position[0] = 100.0f;
+    near_lamp.reach = 100.0f;
+    near_lamp.colour[0] = near_lamp.colour[1] = near_lamp.colour[2] = 1.0f;
+    RtLamp far_lamp = near_lamp;
+    far_lamp.id = 2u;
+    far_lamp.position[0] = 100000.0f;
+    ok &= expect(list.add_lamp(near_lamp, eye) && list.add_lamp(far_lamp, eye), "two lamps");
+    list.finish(100.0f);
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    list.grid(up);
+    const auto& axis = list.grid_axis();
+    const std::span<const std::uint32_t> words = list.grid_words();
+    ok &= expect(words.size() >= std::size_t{kRtGridCells} * 2u + 1u, "two words a cell, then the entries");
+    const auto cell_at = [&](const float at[3]) {
+        int c[3];
+        for (unsigned a = 0; a < 3u; ++a) {
+            c[a] = static_cast<int>(std::floor(at[0] * axis[a][0] + at[1] * axis[a][1] + at[2] * axis[a][2] + axis[a][3]));
+        }
+        return (static_cast<std::uint32_t>(c[2]) * kRtGridUp + static_cast<std::uint32_t>(c[1])) * kRtGridAcross + static_cast<std::uint32_t>(c[0]);
+    };
+    const float at_lamp[3] = {100.0f, 0.0f, 0.0f};
+    const std::uint32_t cell = cell_at(at_lamp);
+    const std::uint32_t first = words[cell * 2u], count = words[cell * 2u + 1u];
+    ok &= expect(count == 1u && (words[std::size_t{kRtGridCells} * 2u + first] & 0xFFFFu) == 0u &&
+                     words[std::size_t{kRtGridCells} * 2u + first] >> 16u == 1u,
+                 "the near lamp is listed in its own cell, standing for itself");
+    std::uint32_t total = 0u, far_listed = 0u;
+    for (std::uint32_t c = 0; c < kRtGridCells; ++c) {
+        total += words[c * 2u + 1u];
+        for (std::uint32_t e = 0; e < words[c * 2u + 1u]; ++e) {
+            far_listed += (words[std::size_t{kRtGridCells} * 2u + words[c * 2u] + e] & 0xFFFFu) == 1u ? 1u : 0u;
+        }
+    }
+    ok &= expect(total == list.grid_entries() && total >= 1u && far_listed == 0u, "the far lamp is in no cell");
     return ok;
 }
 
@@ -354,7 +461,8 @@ bool active_runs_the_graph() {
     ++world.frame_index;
     const std::uint32_t passes = log.passes;
     const RtFrameReport second = walk.frame(world.input());
-    ok &= expect(second.recorded == nodes && log.passes == passes + nodes + 1u, "the next frame fills no noise again");
+    // The radiance cache is cleared on its first frame alone.
+    ok &= expect(second.recorded == nodes - 1u && log.passes == passes + nodes, "the next frame fills no noise and clears no cache again");
     ok &= expect(log.images == images, "and makes no image at the same size");
 
     // What the frame lacks: it says why and records no pass of the graph.
@@ -516,6 +624,39 @@ bool the_stage_rows_are_read() {
     return ok;
 }
 
+// The effects that are lights: found by the name the game's draws carry (MotionSignal::effectName: FNV-1a over
+// "Effect", "/" and the name, lower case), a row of no light is none, a later row wins.
+bool the_effect_rows_are_read() {
+    bool ok = true;
+    const auto game_hash = [](std::string_view name) {
+        std::uint32_t h = 2166136261u;
+        for (const std::string_view part : {std::string_view("Effect"), std::string_view("/"), name}) {
+            for (const char c : part) {
+                h = (h ^ static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c)) * 16777619u;
+            }
+        }
+        return h != 0u ? h : 1u;
+    };
+    RtEffectTable table;
+    const std::size_t rows = table.read(
+        "# notes\r\neffect\tclass\tluminance\tbehaviour\r\n"
+        "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\r\n"
+        "AppleHit00\tnot added to the picture\t0\tsteady\r\n"
+        "Fire00\tfire or lava\t250000\tflicker\r\n"
+        "Spark00\tstar sparkle\t40\town\r\n"
+        "spark00\tstar sparkle\t0\town\r\n");
+    ok &= expect(rows == 2u, "two effects give light (none, and one a later row puts out, do not)");
+    const RtEffect* glow = table.find(game_hash("2PGlowActiveLoop00"));
+    ok &= expect(glow != nullptr && glow->luminance == 300.0f && rt_effect_hash("2pglowactiveloop00") == game_hash("2PGlowActiveLoop00"),
+                 "a row is found by the hash the game's draw carries");
+    const RtEffect* fire = table.find(game_hash("Fire00"));
+    ok &= expect(fire != nullptr && fire->luminance == 100000.0f, "a luminance out of range is held to it");
+    ok &= expect(table.find(game_hash("AppleHit00")) == nullptr && table.find(game_hash("Spark00")) == nullptr,
+                 "an effect of no light is no row");
+    ok &= expect(rt_effect_hash("") == 0u && table.read("") == 0u, "no name, no table: none");
+    return ok;
+}
+
 int main() {
     bool ok = true;
     ok &= the_graph_is_in_order();
@@ -525,8 +666,11 @@ int main() {
     ok &= a_skinned_draw_is_posed_on_the_gpu();
     ok &= the_reference_traces_every_sample();
     ok &= the_lamps_plan_their_passes();
+    ok &= the_indirect_light_plans_its_passes();
+    ok &= the_light_grid_lists_each_emitter_where_it_reaches();
     ok &= the_emitters_are_finished_binned_and_linked();
     ok &= the_stage_rows_are_read();
+    ok &= the_effect_rows_are_read();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

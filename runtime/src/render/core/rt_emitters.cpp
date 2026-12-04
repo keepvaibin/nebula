@@ -69,6 +69,8 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     // Its body's size where the game knows it, else a small lamp's.
     e.radius = lamp.radius > 0.0f ? std::clamp(lamp.radius, 5.0f, 400.0f) : 25.0f;
     e.id = emitter_id(lamp.id);
+    e.kind = lamp.kind;
+    e.slot = lamp.slot;
     return true;
 }
 
@@ -209,6 +211,118 @@ void RtEmitterList::link(bool history) {
         }
     }
     before_ = emitters_;
+}
+
+void RtEmitterList::grid(const float up_in[3]) {
+    // The axes in the eye's space: the player's up the middle one, the eye's right flattened against it the first.
+    float up[3] = {up_in[0], up_in[1], up_in[2]};
+    const float up_size = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (!(up_size > 1e-6f) || !std::isfinite(up_size)) {
+        up[0] = 0.0f;
+        up[1] = 1.0f;
+        up[2] = 0.0f;
+    } else {
+        for (float& v : up) {
+            v /= up_size;
+        }
+    }
+    float right[3] = {1.0f, 0.0f, 0.0f};
+    const auto flatten = [&] {
+        const float along = right[0] * up[0] + right[1] * up[1] + right[2] * up[2];
+        for (unsigned c = 0; c < 3u; ++c) {
+            right[c] -= up[c] * along;
+        }
+        return std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+    };
+    float size = flatten();
+    if (size < 0.1f) {
+        right[0] = 0.0f;
+        right[2] = 1.0f;
+        size = flatten();
+    }
+    for (float& v : right) {
+        v /= std::max(size, 1e-6f);
+    }
+    const float depth[3] = {right[1] * up[2] - right[2] * up[1], right[2] * up[0] - right[0] * up[2], right[0] * up[1] - right[1] * up[0]};
+    const float* const axes[3] = {right, up, depth};
+    const int counts[3] = {static_cast<int>(kRtGridAcross), static_cast<int>(kRtGridUp), static_cast<int>(kRtGridAcross)};
+    for (unsigned a = 0; a < 3u; ++a) {
+        for (unsigned c = 0; c < 3u; ++c) {
+            grid_axis_[a][c] = axes[a][c] / kRtGridCell;
+        }
+        grid_axis_[a][3] = 0.5f * static_cast<float>(counts[a]);  // the eye in the middle
+    }
+    // Each emitter's cells, as ranges along the three axes.
+    struct Range {
+        int low[3], high[3];
+    };
+    const std::size_t count = std::min<std::size_t>(emitters_.size(), 0xFFFFu);
+    std::vector<Range> ranges(count);
+    std::size_t entries = 0u, particle_entries = 0u;
+    for (std::size_t e = 0; e < count; ++e) {
+        const RtEmitter& emitter = emitters_[e];
+        Range& r = ranges[e];
+        const float reach = std::max(emitter.reach, emitter.radius) / kRtGridCell;
+        std::size_t cells = 1u;
+        for (unsigned a = 0; a < 3u; ++a) {
+            const float centre = emitter.centre[0] * grid_axis_[a][0] + emitter.centre[1] * grid_axis_[a][1] +
+                                 emitter.centre[2] * grid_axis_[a][2] + grid_axis_[a][3];
+            if (!std::isfinite(centre) || !std::isfinite(reach)) {
+                cells = 0u;
+                r.low[a] = 1;
+                r.high[a] = 0;
+                continue;
+            }
+            r.low[a] = static_cast<int>(std::max(std::floor(centre - reach), 0.0f));
+            r.high[a] = static_cast<int>(std::min(std::floor(centre + reach), static_cast<float>(counts[a] - 1)));
+            cells = r.low[a] > r.high[a] ? 0u : cells * static_cast<std::size_t>(r.high[a] - r.low[a] + 1);
+        }
+        if (cells == 0u) {
+            r.low[0] = 1;
+            r.high[0] = 0;
+        }
+        entries += cells;
+        particle_entries += emitter.kind == 2u ? cells : 0u;
+    }
+    std::uint32_t keep_every = 1u;
+    while (entries - particle_entries + particle_entries / keep_every > kRtGridMostEntries && keep_every < 64u) {
+        keep_every *= 2u;
+    }
+    const auto kept = [&](std::size_t e) { return emitters_[e].kind != 2u || e % keep_every == 0u; };
+    const auto each_cell = [&](const Range& r, auto&& with) {
+        for (int z = r.low[2]; z <= r.high[2]; ++z) {
+            for (int y = r.low[1]; y <= r.high[1]; ++y) {
+                for (int x = r.low[0]; x <= r.high[0]; ++x) {
+                    with((static_cast<std::uint32_t>(z) * kRtGridUp + static_cast<std::uint32_t>(y)) * kRtGridAcross + static_cast<std::uint32_t>(x));
+                }
+            }
+        }
+    };
+    // Count, then place (a counting sort by cell).
+    grid_words_.assign(std::size_t{kRtGridCells} * 2u, 0u);
+    for (std::size_t e = 0; e < count; ++e) {
+        if (kept(e)) {
+            each_cell(ranges[e], [&](std::uint32_t cell) { ++grid_words_[cell * 2u + 1u]; });
+        }
+    }
+    std::uint32_t first = 0u;
+    for (std::uint32_t cell = 0; cell < kRtGridCells; ++cell) {
+        grid_words_[cell * 2u] = first;
+        first += grid_words_[cell * 2u + 1u];
+        grid_words_[cell * 2u + 1u] = 0u;
+    }
+    grid_words_.resize(grid_words_.size() + std::max<std::size_t>(first, 1u), 0u);
+    std::uint32_t* const entry = grid_words_.data() + std::size_t{kRtGridCells} * 2u;
+    for (std::size_t e = 0; e < count; ++e) {
+        if (!kept(e)) {
+            continue;
+        }
+        const std::uint32_t stands_for = emitters_[e].kind == 2u ? keep_every : 1u;
+        each_cell(ranges[e], [&](std::uint32_t cell) {
+            entry[grid_words_[cell * 2u] + grid_words_[cell * 2u + 1u]++] = static_cast<std::uint32_t>(e) | stands_for << 16u;
+        });
+    }
+    grid_entries_ = first;
 }
 
 }  // namespace galaxy::render::core

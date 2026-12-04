@@ -1161,11 +1161,22 @@ pub fn read(m: &MaterialIr) -> Reading {
         r.class = Class::Gloss;
         r.roughness = if s.environment { 0.2 } else { 0.3 };
         r.rule = if s.environment { "a painted reflection over a lit base" } else { "an authored highlight" };
+        if s.environment && s.environment_share >= 0.5 && dark_base {
+            // Half its look or more is the painted reflection over a dark base (a painted pipe's green, a lacquered
+            // post's red): its colour is the reflection's tint, as a metal's is; the dark base alone traced it black
+            // under a night sky.
+            r.base = s.environment_tint;
+            r.rule = "a painted reflection carries half the look or more over a dark base, not a metal's hue: its tint is the colour";
+        }
     } else if !s.lit {
         r.class = Class::Painted;
         r.roughness = 0.9;
         r.rule = "not lit, opaque";
     } else {
+        // No highlight and no painted reflection: the game shows it matte (grass, earth, wood, stone). A rough
+        // dielectric's lobe, so the traced sun leaves a faint sheen at grazing angles and no glare (at 0.45 the sun's
+        // highlight burned white on a backlit field).
+        r.roughness = 0.8;
         r.rule = "lit, opaque, no painted reflection";
     }
     // A lit opaque material whose shine is a painted highlight sprite (no painted reflection of its own): a gloss
@@ -1447,13 +1458,17 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
         }
     }
     r.through = foliage_through(&stem, &name.to_ascii_lowercase(), r);
-    // An eye read as metal (an environment map's) is a small gloss, never a mirror ball. The rows after.
+    // An eye read as metal (an environment map's) is a small gloss, never a mirror ball; a lit opaque eye a wet
+    // cornea's gloss (the sun's catchlight), still a plain surface (face_plain). The rows after.
     if r.class == Class::Metal && is_eye(name) {
         r.class = Class::Gloss;
         r.roughness = 0.2;
         r.metal = 0.0;
         r.ior = 1.5;
         r.rule = "an eye: a small gloss";
+    } else if r.class == Class::Dielectric && is_eye(name) && r.roughness > 0.2 {
+        r.roughness = 0.2;
+        r.rule = "an eye: a wet gloss";
     }
     ray_numbers(r, ray);
     for table in review {
@@ -1993,6 +2008,14 @@ mod tests {
         (metal_eye.class, metal_eye.metal) = (Class::Metal, 1.0);
         finish("powerstar", "Eye", 0.0, &mut metal_eye);
         assert!(metal_eye.class == Class::Gloss && metal_eye.metal == 0.0 && metal_eye.roughness == 0.2);
+        let mut lit_eye = read(&m);
+        (lit_eye.class, lit_eye.roughness, lit_eye.metal) = (Class::Dielectric, 0.8, 0.0);
+        finish("mario", "EyeballL_v", 0.0, &mut lit_eye);
+        assert!(lit_eye.class == Class::Dielectric && lit_eye.roughness == 0.2, "{:?}", lit_eye.class);
+        let mut lid = read(&m);
+        (lid.class, lid.roughness, lid.metal) = (Class::Dielectric, 0.8, 0.0);
+        finish("mario", "EyeLid_v", 0.0, &mut lid);
+        assert!(lid.roughness == 0.8, "a lid is no eye");
         assert!(is_eye("Eye") && is_eye("Eye1_v") && !is_eye("EyeLightCone_v_x") && !is_eye("EyeLid_v"));
         assert_eq!(face_kind("EyeballL_v"), 2);
         assert_eq!(face_kind("Penguin_EyeM_Mat_v"), 2);

@@ -159,6 +159,7 @@ crystalswitch	lambert4	glass	0.02	0	1.8		0	0			crystal: was dielectric; crystal,
 cylinderinsideplaneta	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 dinopackunfireball	FireBullet_Mat	emissive								1.000 1.000 0.000	fire: was dielectric; named fire or flame: shown as is and a light; emission = its base colour
 fireball	FireBall_v	emissive								1.000 1.000 1.000	fire: was dielectric; named fire or flame: shown as is and a light; emission = its base colour
+electricbullet	FireBullet_Mat	emissive								1.000 1.000 0.000	the same material as firebullet's: was dielectric; emission = its base colour
 firebullet	FireBullet_Mat	emissive								1.000 1.000 0.000	fire: was dielectric; named fire or flame: shown as is and a light; emission = its base colour
 flippanel	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 flippanelplaneta	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
@@ -630,6 +631,12 @@ assemblyblockpartse	coreE_v	gloss	0.15	0							a painted reflection 0.60 of its 
 astrobasea	bluetile_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was dielectric			
 astrobasea	colortile_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was dielectric			
 astrobasea	glass_v_x	glass	0.02	0	1.5						room surface: a see-through glass or window, was translucent			
+astrostarplatebedroom	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
+astrostarplatekitchen	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
+astrostarplatemachine	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
+astrostarplateobservatory	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
+astrostarplatetower	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
+astrostarplatewell	golddoorwalu_v	metal	0.30	1							the star plates' gold trim, as the base's: was unlit paint		art	
 astrobasea	golddoorwalu_v	metal	0.30	1							room surface: a metal fitting by its name, was painted		art	
 astrobasea	yellowtile_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was dielectric			
 astrobaseb	WoodMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric			

@@ -61,6 +61,11 @@ RtStageTable& table() {
     return rows;
 }
 
+RtEffectTable& effect_table() {
+    static RtEffectTable rows;
+    return rows;
+}
+
 std::atomic<std::uint32_t> g_stage{0u};
 
 }  // namespace
@@ -150,6 +155,61 @@ std::size_t RtStageTable::read(std::string_view text) {
     return rows_.size();
 }
 
+std::uint32_t rt_effect_hash(std::string_view name) noexcept {
+    std::string full = "effect/";
+    full.append(name);
+    return name.empty() ? 0u : rt_stage_hash(full);
+}
+
+std::size_t RtEffectTable::read(std::string_view text) {
+    rows_.clear();
+    std::vector<std::string> head;
+    std::size_t start = 0u;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        const std::string_view line = text.substr(start, end - start);
+        start = end + 1u;
+        if (trimmed_lower(line).empty() || line.front() == '#') {
+            continue;
+        }
+        std::vector<std::string> cells;
+        for (const std::string_view cell : split(line, '\t')) {
+            cells.push_back(trimmed_lower(cell));
+        }
+        if (head.empty()) {
+            head = std::move(cells);
+            continue;
+        }
+        std::string name, luminance;
+        for (std::size_t i = 0; i < head.size() && i < cells.size(); ++i) {
+            if (head[i] == "effect") {
+                name = cells[i];
+            } else if (head[i] == "luminance") {
+                luminance = cells[i];
+            }
+        }
+        float v = 0.0f;
+        if (name.empty() || !number(luminance, v) || !(v > 0.0f)) {
+            rows_.erase(rt_effect_hash(name));  // a later row of none takes an earlier one's light away
+            continue;
+        }
+        rows_[rt_effect_hash(name)].luminance = std::min(v, 100000.0f);
+    }
+    return rows_.size();
+}
+
+const RtEffect* RtEffectTable::find(std::uint32_t hash) const noexcept {
+    const auto it = rows_.find(hash);
+    return it != rows_.end() ? &it->second : nullptr;
+}
+
+const RtEffect* rt_effect_row(std::uint32_t hash) noexcept {
+    return hash != 0u ? effect_table().find(hash) : nullptr;
+}
+
 const RtStage* RtStageTable::find(std::uint32_t hash) const noexcept {
     const auto it = rows_.find(hash);
     return it != rows_.end() ? &it->second : nullptr;
@@ -172,6 +232,11 @@ namespace galaxy::render::rt {
 void set_rt_stage_table(std::string_view text) {
     const std::size_t rows = core::table().read(text);
     std::fprintf(stderr, "[rt] the pak's stage table: %zu stage rows\n", rows);
+}
+
+void set_rt_effect_table(std::string_view text) {
+    const std::size_t rows = core::effect_table().read(text);
+    std::fprintf(stderr, "[rt] the pak's effect table: %zu effects give light\n", rows);
 }
 
 void note_rt_stage(const char* name) noexcept {

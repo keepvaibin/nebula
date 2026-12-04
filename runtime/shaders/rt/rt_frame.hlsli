@@ -62,6 +62,19 @@ cbuffer FrameConstants : register(b0) {
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
 };
 
+// I, the sky and bounce light at a surface, as a surface takes it: held to a quarter (the art's ambient: a corner is
+// never black) to two and a half (a bright bounce) of the open lighting sky's luminance, its hue kept (rt_walk.cpp
+// kIndirectSkyMin, kIndirectBounceMax; a hot sample the filters spread stays inside it).
+static const float kIndirectLeast = 0.25f, kIndirectMost = 2.5f;
+float3 rt_indirect_held(float3 i) {
+    const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
+    const float3 sky = max(g_sky_light.rgb, 0.0f);
+    i = max(i, 0.0f);
+    const float open_sky = dot(sky, kLum), seen = dot(i, kLum);
+    return open_sky > 1e-6f && seen > 1e-6f ? i * (clamp(seen / open_sky, kIndirectLeast, kIndirectMost) * open_sky / seen)
+                                            : sky * kIndirectLeast;
+}
+
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting
 // sky the point's I holds, at most 1 (a room's key is hidden by what hides its sky: under a table, in a corner).
 float3 rt_untraced_v(float3 i) {

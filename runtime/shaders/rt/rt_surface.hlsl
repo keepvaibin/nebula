@@ -78,8 +78,9 @@ bool triangle_place(uint4 first, uint4 second, uint stream, uint triangle_, floa
 // coordinate and colour at the pixel; `texels_per_pixel` how much of the map (in its own units: multiply by its size)
 // a pixel covers there.
 float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, uint triangle_, float3 at, float3 geometric,
-                      out float3 lifted, out float3 before, out bool known, out float2 coordinate, out float4 vertex_colour,
-                      out float map_per_pixel) {
+                      uint gains, out float3 lifted, out float3 before, out bool known, out float2 coordinate,
+                      out float4 vertex_colour, out float map_per_pixel, out float3 gain) {
+    gain = float3(1.0f, 1.0f, 1.0f);
     lifted = at;
     before = at;
     known = false;
@@ -92,7 +93,7 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
     }
     const uint base = mesh_at(arena);
     const uint3 corner = triangle_corners(first, second, triangle_);
-    float3 place[3], normal[3], place_before[3];
+    float3 place[3], normal[3], place_before[3], gain_at[3];
     float2 uv[3];
     float4 colour[3];
     for (uint c = 0u; c < 3u; ++c) {
@@ -106,6 +107,9 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
         const uint3 rest = arena_words(arena, base + first.w + corner[c] * 24u + 12u);  // colour word, first coordinate
         colour[c] = float4(float(rest.x & 255u), float(rest.x >> 8u & 255u), float(rest.x >> 16u & 255u), float(rest.x >> 24u)) / 255.0f;
         uv[c] = asfloat(rest.yz);
+        // Its de-baking gain (item word 19: the first gain's word in the arena, bits 28-31 the words a vertex).
+        gain_at[c] = gains != 0u ? rt_gain(arena_word(arena, base + (gains & 0x0FFFFFFFu) * 4u + corner[c] * ((gains >> 28u) * 4u)))
+                                 : float3(1.0f, 1.0f, 1.0f);
         const uint old_row = vertex_rows(arena, base, row_before, stream, corner[c]);
         const float4 b0 = asfloat(g_rows.Load4(old_row)), b1 = asfloat(g_rows.Load4(old_row + 16u)), b2 = asfloat(g_rows.Load4(old_row + 32u));
         place_before[c] = float3(dot(b0, p), dot(b1, p), dot(b2, p));
@@ -126,6 +130,7 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
     known = true;
     coordinate = (uv[0] * u + uv[1] * v + uv[2] * w) / total;
     vertex_colour = (colour[0] * u + colour[1] * v + colour[2] * w) / total;
+    gain = (gain_at[0] * u + gain_at[1] * v + gain_at[2] * w) / total;
     // The map's footprint, as a ray's cone (rt_hit_read; Akenine-Moller et al., "Improved Shader and Texture Level of
     // Detail Using Ray Cones", JCGT 2021): the triangle's area on the map over its area in the eye's space, times the
     // pixel's width at the point squared over the facing squared (lambda = 0.5 log2(ta / pa) + log2 w - log2 |n.d|).
@@ -331,8 +336,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float2 coordinate;
     float4 vertex_colour;
     float map_per_pixel;
-    const float3 smooth_ = shading_normal(shaded, mesh, third.z, fourth.y, triangle_, at, normal, lifted, before, before_known,
-                                          coordinate, vertex_colour, map_per_pixel);
+    float3 gain;
+    const uint gains = shaded.z < kMeshNone ? g_items.Load(at_item + 76u) : 0u;  // item word 19
+    const float3 smooth_ = shading_normal(shaded, mesh, third.z, fourth.y, triangle_, at, normal, gains, lifted, before,
+                                          before_known, coordinate, vertex_colour, map_per_pixel, gain);
     {
         // Where the point was the frame before (both layers: each follows its own surfaces).
         if (!before_known) {
@@ -390,5 +397,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((hit_flags & 8u) != 0u) {
         base *= float4(vertex_colour.rgb * kVertexGrey, vertex_colour.a);
     }
-    g_base[id.xy] = saturate(base);
+    // The light painted into its vertex colour or its map taken out (RTGN, debake.rs; rt_materials.tsv's debake per
+    // material): the tracer lights it again. As a hit reads it (rt_hit_read).
+    if (gains != 0u) {
+        base.rgb = rt_gained(base.rgb, gain);
+    }
+    rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
+    // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
+    // known (no triangle, or a skinned draw: rt_apply.hlsl).
+    g_base[id.xy] = float4(saturate(base.rgb), shaded.z < kMeshNone ? 1.0f : 0.0f);
 }

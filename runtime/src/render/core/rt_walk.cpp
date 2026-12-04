@@ -49,9 +49,37 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Lights Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Half, true},
+    {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Half, false},
+    {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Half, true},
+    {"gi-weights-before", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Guide", ImageFormat::Rgba32f, RtSize::Half, true},  // r whole: rt_indirect.hlsl gi_drawn_from
+    {"indirect-guide-before", ImageFormat::Rgba32f, RtSize::Half, false},
+    {"Nebula RT Indirect Motion", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Average", ImageFormat::Rgba16f, RtSize::Half, true},
+    {"indirect-average-before", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Moments", ImageFormat::Rgba16f, RtSize::Half, true},
+    {"indirect-moments-before", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Blur A", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Blur B", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect Half", ImageFormat::Rgba16f, RtSize::Half, false},
+    {"Nebula RT Indirect", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"indirect-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"reflect-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect Moved", ImageFormat::R8, RtSize::Full, false},
+    {"Nebula RT Reflect Frames", ImageFormat::R16f, RtSize::Full, true},
+    {"reflect-frames-before", ImageFormat::R16f, RtSize::Full, false},
+    {"Nebula RT Reflect Blur", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Mirror", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Blue Noise", ImageFormat::Rgba8, RtSize::Noise, false},
     {"Nebula RT Factor", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Added", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lamps Seen", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"lamps-seen-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reference Mean A", ImageFormat::Rgba32f, RtSize::Reference, false},
     {"Nebula RT Reference Mean B", ImageFormat::Rgba32f, RtSize::Reference, false},
 };
@@ -71,8 +99,21 @@ constexpr std::size_t kNodeSun = node_named("sun");
 constexpr std::size_t kNodeAccumulateFirst = node_named("accumulate-first");
 constexpr std::size_t kNodeAccumulate = node_named("accumulate");
 constexpr std::size_t kNodeAccumulateBack = node_named("accumulate-back");
+constexpr std::size_t kNodeSharcClear = node_named("sharc-clear");
 static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
-              kNodeAccumulateBack < kRtNodeCount);
+              kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
+
+// The sky and bounce light's modes (rt_indirect.hlsl g_pass.y) by its part's level (rt_frame.hlsli rt_part): low the
+// sky alone, medium one bounce with ReSTIR GI, high three neighbours, the grid's lights shadowed, the screen's own I.
+constexpr std::uint32_t kIndirectSky = 0u, kIndirectMedium = 1u, kIndirectHigh = 2u;
+constexpr std::uint32_t kPartIndirect = 2u;  // rt_frame.hlsli kPartIndirect
+constexpr float kIndirectSkyMin = 0.25f, kIndirectBounceMax = 2.5f;  // rt_indirect_up.hlsl g_pass_value[0].xy
+constexpr float kSharcNearCell = 15.0f;  // rt_frame.hlsli g_sharc_anchor.w
+constexpr std::uint32_t indirect_level(std::uint32_t parts) noexcept { return parts >> (kPartIndirect * 2u) & 3u; }
+// The reflections' part (rt_frame.hlsli kPartReflect): off, or traced; High (3) every reflecting class up to roughness
+// 0.6 with the lamps shadowed at hits, below it to 0.25 on a quarter of the pixels a frame (rt_reflect.hlsl g_pass.y).
+constexpr std::uint32_t kPartReflect = 3u;
+constexpr std::uint32_t reflect_level(std::uint32_t parts) noexcept { return parts >> (kPartReflect * 2u) & 3u; }
 
 // A node of the reference picture's plan: its own, and the ones it shares with the real-time graph before the filter.
 constexpr bool in_reference(const RtNode& node) noexcept {
@@ -82,11 +123,11 @@ constexpr bool in_reference(const RtNode& node) noexcept {
 // A node the game's lamps need (rt_lights.hlsl, its filters, the apply that adds their light): planned on a frame with
 // emitters alone; the plain apply on a frame without.
 constexpr bool for_lamps(const RtNode& node) noexcept {
-    return node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsSpace ||
-           (node.shader == RtShader::Apply && node.writes[1] == RtRes::Added);
+    return !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsSpace ||
+                              (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
 }
 constexpr bool without_lamps(const RtNode& node) noexcept {
-    return node.shader == RtShader::Apply && !node.reference && node.writes[1] != RtRes::Added;
+    return node.shader == RtShader::Apply && !node.reference && node.reads[5] != RtRes::LightsOut;
 }
 
 unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
@@ -126,8 +167,13 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     }
     plan.reference = in.reference;
     plan.lamps = in.lamps && !in.reference;
+    plan.indirect = in.indirect && !in.reference;
+    plan.reflect = in.reflect && plan.indirect;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
+            continue;
+        }
+        if ((kRtNodes[i].indirect && !plan.indirect) || (kRtNodes[i].reflect && !plan.reflect)) {
             continue;
         }
         if (in.reference ? in_reference(kRtNodes[i]) : !kRtNodes[i].reference) {
@@ -253,8 +299,14 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference) {
         if (is_before(static_cast<RtRes>(r)) || (info.size == RtSize::Reference && !reference)) {
             continue;
         }
-        const unsigned w = info.size == RtSize::Noise ? kRtBlueNoiseSize : info.size == RtSize::Tiles ? ceil_div(width, 16u) : width;
-        const unsigned h = info.size == RtSize::Noise ? kRtBlueNoiseSize : info.size == RtSize::Tiles ? ceil_div(height, 16u) : height;
+        const unsigned w = info.size == RtSize::Noise ? kRtBlueNoiseSize
+                           : info.size == RtSize::Tiles ? ceil_div(width, 16u)
+                           : info.size == RtSize::Half  ? ceil_div(width, 2u)
+                                                        : width;
+        const unsigned h = info.size == RtSize::Noise ? kRtBlueNoiseSize
+                           : info.size == RtSize::Tiles ? ceil_div(height, 16u)
+                           : info.size == RtSize::Half  ? ceil_div(height, 2u)
+                                                        : height;
         for (unsigned set = 0; set < (info.history ? 2u : 1u) && all; ++set) {
             std::uint32_t& image = images_[set][r];
             image = backend_.make_image(info.format, std::max(w, 1u), std::max(h, 1u), info.name);
@@ -535,6 +587,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.rows = rows;
     plan_in.reference = in.reference;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty();
+    plan_in.indirect = indirect_level(in.parts) != 0u;
+    plan_in.reflect = reflect_level(in.parts) != 0u;
     const RtPlan plan = rt_plan(plan_in);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
@@ -576,9 +630,69 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     common.buffers[1] = backend_.view_of(sets.gpu, set_bytes, sets_at);
     // t3: the emitters, then where the frame before's are in this list (a word each, at least one), then where this
     // list's were (four floats each, at least one); t4: the tiles' runs, then their entries (rt_frame.hlsli g_glow, g_kept).
+    // The passes that shade hits (the sky and bounce light, the cache's update) find the shading frame (RtShadeFrame) and
+    // the world light grid after the tiles' entries in t4, at `shade_at` (g_pass.w).
     const RtEmitterList* const lamps = in.emitters != nullptr && !in.emitters->emitters().empty() ? in.emitters : nullptr;
-    std::uint32_t drops_at = 0u, tiles_at = 0u, remap_at = 0u, entries_at = 0u;
-    if (lamps != nullptr) {
+    std::uint32_t drops_at = 0u, tiles_at = 0u, remap_at = 0u, entries_at = 0u, shade_at = 0u;
+    const bool shades = plan.indirect;
+    const std::size_t lamp_tile_bytes = lamps != nullptr ? lamps->tiles().size_bytes() + lamps->entries().size_bytes() : 0u;
+    const std::size_t shade_from = (lamp_tile_bytes + 255u) & ~std::size_t{255u};
+    const std::size_t grid_bytes = shades && lamps != nullptr ? lamps->grid_words().size_bytes() : 0u;
+    if (shades) {
+        const std::size_t tile_bytes = shade_from + sizeof(RtShadeFrame) + grid_bytes;
+        const RtUpload tiles = in.allocate(tile_bytes, 256u);
+        RtUpload drops{};
+        std::size_t drop_bytes = 16u;
+        if (lamps != nullptr) {
+            const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
+            drop_bytes = lamps->emitters().size_bytes() + remap_words * 4u + lamps->places_before().size_bytes();
+            drops = in.allocate(drop_bytes, 256u);
+        }
+        if (tiles.cpu != nullptr && (lamps == nullptr || drops.cpu != nullptr)) {
+            auto* const t = static_cast<std::uint8_t*>(tiles.cpu);
+            std::memset(t, 0, tile_bytes);
+            RtShadeFrame frame{};
+            if (lamps != nullptr) {
+                const std::size_t emitter_bytes = lamps->emitters().size_bytes();
+                const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
+                auto* const d = static_cast<std::uint8_t*>(drops.cpu);
+                std::memset(d, 0, drop_bytes);
+                std::memcpy(d, lamps->emitters().data(), emitter_bytes);
+                if (!lamps->remap().empty()) {
+                    std::memcpy(d + emitter_bytes, lamps->remap().data(), lamps->remap().size_bytes());
+                }
+                std::memcpy(d + emitter_bytes + remap_words * 4u, lamps->places_before().data(), lamps->places_before().size_bytes());
+                std::memcpy(t, lamps->tiles().data(), lamps->tiles().size_bytes());
+                std::memcpy(t + lamps->tiles().size_bytes(), lamps->entries().data(), lamps->entries().size_bytes());
+                common.buffers[2] = backend_.view_of(drops.gpu, drop_bytes, drops_at);
+                remap_at = static_cast<std::uint32_t>(emitter_bytes);
+                entries_at = static_cast<std::uint32_t>(lamps->tiles().size_bytes());
+                std::memcpy(frame.axis, lamps->grid_axis(), sizeof(frame.axis));
+                frame.grid[0] = static_cast<std::uint32_t>(sizeof(RtShadeFrame));
+                frame.grid[1] = frame.grid[0] + kRtGridCells * 2u * 4u;
+                frame.grid[2] = lamps->grid_entries() != 0u ? 1u : 0u;
+                std::memcpy(t + shade_from + sizeof(RtShadeFrame), lamps->grid_words().data(), grid_bytes);
+            }
+            // The dome against its own mean (rt_shade.hlsli rt_sky_lighting): a channel's mean at least a tenth of the
+            // mean luminance.
+            if (in.dome_mean > 1e-3f && std::isfinite(in.dome_mean)) {
+                frame.look[2] = 1.0f / in.dome_mean;
+                if (in.dome_colour[0] + in.dome_colour[1] + in.dome_colour[2] > 0.0f) {
+                    for (unsigned c = 0; c < 3u; ++c) {
+                        frame.dome[c] = 1.0f / std::max(in.dome_colour[c], 0.1f * in.dome_mean);
+                    }
+                    frame.dome[3] = 1.0f;
+                }
+            }
+            frame.grid[3] = static_cast<std::uint32_t>(in.frame_index);
+            std::memcpy(t + shade_from, &frame, sizeof(frame));
+            common.buffers[3] = backend_.view_of(tiles.gpu, tile_bytes, tiles_at);
+            shade_at = tiles_at + static_cast<std::uint32_t>(shade_from);
+        } else {
+            std::fprintf(stderr, "[rt] frame %llu: the upload memory is full: no emitters, no shading frame\n",
+                         static_cast<unsigned long long>(in.frame_index));
+        }
+    } else if (lamps != nullptr) {
         const std::size_t emitter_bytes = lamps->emitters().size_bytes();
         const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
         const std::size_t drop_bytes = emitter_bytes + remap_words * 4u + lamps->places_before().size_bytes();
@@ -605,6 +719,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     const bool lit_by_lamps = lamps != nullptr && common.buffers[2].bytes != 0u;
+    const bool shading_frame = shades && common.buffers[3].bytes != 0u;
     common.textures[0] = in.depth;
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
         common.mesh[i] = in.mesh[i];
@@ -632,7 +747,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     fc.more[1] = static_cast<std::uint32_t>(in.frame_index);
     const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
-    fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u) | (in.landing_cue ? kRtLandingCue : 0u);
+    fc.more[2] = (sun ? kRtSunTraced : 0u) | (in.under_water ? kRtUnderWater : 0u) | (in.landing_cue ? kRtLandingCue : 0u) |
+                  (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u);
     fc.more[3] = in.parts;
     std::memcpy(fc.sun, in.sun, sizeof(fc.sun));
     fc.stage[2] = in.stage_seconds;
@@ -649,6 +765,22 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_light, in.sky_light, sizeof(fc.sky_light));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = 1.0f;
+    // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
+    // cell's most samples; cleared first where its key (the stage, the anchor) is new.
+    if (plan.indirect) {
+        if (in.sharc_key != sharc_key_) {
+            sharc_key_ = in.sharc_key;
+            sharc_clear_ = true;
+        }
+        std::memcpy(fc.sharc_anchor, in.sharc_anchor, sizeof(fc.sharc_anchor));
+        if (fc.sharc_anchor[3] <= 0.0f) {
+            fc.sharc_anchor[3] = kSharcNearCell;
+        }
+        fc.sharc[0] = sharc_key_;
+        fc.sharc[1] = shading_frame ? 3u : 0u;
+        fc.sharc[2] = kRtSharcStride;
+        fc.sharc[3] = kRtSharcMostSamples;
+    }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
     common.constants = {frame_constants.gpu, 512u};
     common.reads[rt::kPassReads - 1u] = image(RtRes::BlueNoise);  // t20, every pass that samples
@@ -661,18 +793,25 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them. `step` is g_pass.y;
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
+    const bool indirect_history = history && indirect_before_;
+    const std::uint32_t level = indirect_level(in.parts);
+    const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     const auto run = [&](std::size_t node_index, std::uint32_t step, const decltype(common.constants)& constants) {
         const RtNode& node = kRtNodes[node_index];
         bool ready = true;
         for (const RtRes res : node.reads) {
-            if (res == RtRes::None || is_before(res)) {
+            if (res == RtRes::None || is_before(res) || rt_optional_read(node, res)) {
                 continue;  // a frame with no history binds the pair's other image; the shader reads none (g_kept.z 0)
             }
             ready = ready && written[static_cast<std::size_t>(res)] != 0u;
         }
         if (node.shader != RtShader::PrimaryVis) {
             ready = ready && written[static_cast<std::size_t>(RtRes::ItemMap)] != 0u;
+        }
+        // The cache's passes, the gather and the reflections shade hits: they need the shading frame in t4.
+        if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect) {
+            ready = ready && shading_frame;
         }
         rt::PassBinds binds = common;
         binds.constants = constants;
@@ -694,11 +833,49 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // g_pass.w: the near field's filter, that its history holds the frame before's (rt_near_time.hlsl); the
             // real-time apply, that the near field is bound (the reference's has none: it is open).
             // The near field's time pass: 1 its history is there. The apply: bit 0 the near field is bound, bit 1 the lamps'.
+            // The apply: bit 2 I is bound (the sky and bounce light ran this frame: it holds the near field's openness).
+            // The apply: bit 3 the specular picture is bound (rt_reflect_out.hlsl).
+            const bool indirect_ran = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
+            const bool lights_spec = written[static_cast<std::size_t>(RtRes::LightsSpec)] != 0u;
+            const bool mirror_ran = written[static_cast<std::size_t>(RtRes::Mirror)] != 0u;
             pc.pass[3] = node.shader == RtShader::NearTime                    ? (history ? 1u : 0u)
-                         : node.shader == RtShader::Apply && !node.reference ? 1u | (node.writes[1] == RtRes::Added ? 2u : 0u)
+                         : node.shader == RtShader::Apply && !node.reference ? 1u | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
+                                                                                   (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u)
+                         : node.shader == RtShader::SharcUpdate              ? shade_at
                                                                              : 0u;
             if (node.shader == RtShader::Apply && in.landing_cue) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
+            }
+            // The near field is the gather's only on High (the gather then starts past its reach); I multiplies it in
+            // then, and below High the gather reaches every distance itself.
+            const bool near_in_indirect = indirect_mode == kIndirectHigh && written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u;
+            if (node.shader == RtShader::Indirect) {
+                // g_pass.y the mode; z bit 0 the histories, 1 the near field, 2 the dome's counts, 4 the walk before's
+                // lamps' light (Added) at the pixels it shows; w the shading frame; the values this frame's eye from
+                // the frame before's.
+                pc.pass[1] = indirect_mode;
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (near_in_indirect ? 2u : 0u) | 4u |
+                             (history && lamps_seen_before_ ? 16u : 0u);
+                pc.pass[3] = shade_at;
+                std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
+            } else if (node.shader == RtShader::IndirectUp) {
+                pc.value[0][0] = kIndirectSkyMin;
+                pc.value[0][1] = kIndirectBounceMax;
+                pc.value[0][2] = near_in_indirect ? 1.0f : 0.0f;
+            } else if (node.shader == RtShader::Reflect) {
+                // g_pass.y 2 High, 1 below it; z bit 0 I is there to read, 1 the walk before's lamps' light (LampsSeen),
+                // 2 the lamps' highlights; w the shading frame.
+                pc.pass[1] = reflect_level(in.parts) == 3u ? 2u : 1u;
+                pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u);
+                pc.pass[3] = shade_at;
+            } else if (node.shader == RtShader::ReflectTime) {
+                pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
+            } else if (node.shader == RtShader::ReflectSpace) {
+                pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
+            } else if (node.shader == RtShader::ReflectOut) {
+                // g_pass.w bit 1 the lamps' highlights, 2 I, 3 R.
+                pc.pass[3] = (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
+                             (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u);
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
@@ -708,6 +885,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 groups_y = ceil_div(in.height, 16u);
             } else if (node.grid == RtGrid::Noise) {
                 groups_x = groups_y = kRtBlueNoiseSize / 8u;
+            } else if (node.grid == RtGrid::Half) {
+                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
+                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
+            } else if (node.grid == RtGrid::Cells) {
+                groups_x = rt::kSharcCells / 64u;
+                groups_y = 1u;
+            } else if (node.grid == RtGrid::Sparse) {
+                groups_x = ceil_div(ceil_div(in.width, kRtSharcStride), 8u);
+                groups_y = ceil_div(ceil_div(in.height, kRtSharcStride), 8u);
             }
             done = backend_.dispatch(node.shader, binds, groups_x, groups_y);
         }
@@ -728,6 +914,26 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ++report.refused;
         }
     };
+    // The sky and bounce light: its histories are the frame before's only where that frame ran it. Its filters at half
+    // size read the eye's terms for a half-size pixel (each twice a pixel's step, the viewport's corner halved).
+    auto half_constants = common.constants;
+    if (plan.indirect) {
+        const RtUpload half = in.allocate(512u, 256u);
+        if (half.cpu != nullptr) {
+            RtFrameConstants half_fc = fc;
+            half_fc.ray[0] *= 2.0f;
+            half_fc.ray[2] *= 2.0f;
+            half_fc.ray_before[0] *= 2.0f;
+            half_fc.ray_before[2] *= 2.0f;
+            half_fc.viewport[0] *= 0.5f;
+            half_fc.viewport[1] *= 0.5f;
+            half_fc.viewport[2] = static_cast<float>(ceil_div(in.width, 2u));
+            half_fc.viewport[3] = static_cast<float>(ceil_div(in.height, 2u));
+            half_fc.kept[2] = indirect_history ? 1u : 0u;
+            std::memcpy(half.cpu, &half_fc, sizeof(half_fc));
+            half_constants = {half.gpu, 512u};
+        }
+    }
     // The lamps' passes read their histories (the reservoirs, the average, the moments) only where the frame before ran
     // them too: else their own constants say there is none.
     auto lamp_constants = common.constants;
@@ -745,7 +951,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     for (std::uint32_t n = 0; n < plan.count; ++n) {
         const std::size_t node_index = plan.nodes[n];
         if (!plan.reference) {
-            run(node_index, kRtNodes[node_index].step, for_lamps(kRtNodes[node_index]) ? lamp_constants : common.constants);
+            const RtNode& node = kRtNodes[node_index];
+            if (node_index == kNodeSharcClear) {
+                if (sharc_clear_) {
+                    const std::uint32_t recorded = report.recorded;
+                    run(node_index, node.step, common.constants);
+                    sharc_clear_ = report.recorded == recorded;  // tried again next frame where it was not recorded
+                }
+                continue;
+            }
+            const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
+            run(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants);
             continue;
         }
         // The reference picture: the sun pass once for each sample, the frame's constants with that sample's number
@@ -796,6 +1012,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
+    lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
+    reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
+    indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
     last_frame_ = in.frame_index;
     if (report.recorded == 0u) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");

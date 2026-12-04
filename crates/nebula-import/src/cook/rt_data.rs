@@ -329,7 +329,8 @@ mod tests {
     #[test]
     fn the_shipped_tables_pass_their_parsers() {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
-        assert_eq!(stages.rows.len(), 11, "the stages of data/rt_stages.tsv");
+        assert_eq!(stages.rows.len(), 12, "the stages of data/rt_stages.tsv");
+        assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "4"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.0000015"));
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
