@@ -3420,6 +3420,25 @@ void test_drive_delay() {
     }
 }
 
+// --diagnostics file-reads (N-1083): the pages the calling thread read from the drive since its last [read] line (Linux
+// and Android count a thread's major faults; 0 elsewhere), so the pages a step waits for are named by the file it
+// read or mapped before them.
+unsigned long long thread_page_reads_since_last() {
+#if defined(__linux__)
+    thread_local unsigned long long last = 0;
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) != 0) {
+        return 0;
+    }
+    const auto now = static_cast<unsigned long long>(usage.ru_majflt);
+    const unsigned long long since = now - last;
+    last = now;
+    return since;
+#else
+    return 0;
+#endif
+}
+
 const void* svc_asset_map(void*, int32_t file) {
     test_drive_delay();
     if (galaxy::luma_assets::is_provided(file)) {
@@ -3430,8 +3449,11 @@ const void* svc_asset_map(void*, int32_t file) {
         return nullptr;
     }
     if (::galaxy::diagnosing(::galaxy::kDiagnoseFileReads)) {
-        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s shared\n", static_cast<unsigned long long>(gDeterministicFrames.load()),
-                     file, static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?");
+        const auto cold = gPak.store.residency(entry->position, static_cast<std::size_t>(entry->length));
+        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s shared, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load()), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", cold.cold,
+                     cold.pages, thread_page_reads_since_last());
     }
     return gPak.store.map(entry->position, static_cast<std::size_t>(entry->length));
 }
@@ -3506,11 +3528,15 @@ void* svc_asset_map_private(void*, int32_t file) {
     if (!entry) {
         return nullptr;
     }
-    void* const data = gPak.store.map_private(entry->position, static_cast<std::size_t>(entry->length));
     const bool trace_reads = ::galaxy::diagnosing(::galaxy::kDiagnoseFileReads);
+    const auto cold = trace_reads ? gPak.store.residency(entry->position, static_cast<std::size_t>(entry->length))
+                                  : galaxy::assets::AssetStore::Residency{};
+    void* const data = gPak.store.map_private(entry->position, static_cast<std::size_t>(entry->length));
     if (trace_reads) {
-        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s at %p\n", static_cast<unsigned long long>(gDeterministicFrames.load()), file,
-                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", data);
+        std::fprintf(stderr, "[read] frame %llu entry %d mapped size %llu %s at %p, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load()), file,
+                     static_cast<unsigned long long>(entry->length), entry->name != nullptr ? entry->name : "?", data,
+                     cold.cold, cold.pages, thread_page_reads_since_last());
     }
     return data;
 }
@@ -3535,8 +3561,13 @@ int32_t read_asset(int32_t file, uint64_t file_offset, uint32_t size, void* dst,
         std::fprintf(stderr, "[read] ahead entry %d at %llu size %u %s\n", file, static_cast<unsigned long long>(file_offset), size,
                      entry && entry->name != nullptr ? entry->name : "?");
     } else if (trace_reads) {
-        std::fprintf(stderr, "[read] frame %llu entry %d at %llu size %u %s\n", static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)),
-                     file, static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?");
+        const auto cold = entry && !provided && file_offset <= entry->length && entry->length - file_offset >= size
+                              ? gPak.store.residency(entry->position + file_offset, size)
+                              : galaxy::assets::AssetStore::Residency{};
+        std::fprintf(stderr, "[read] frame %llu entry %d at %llu size %u %s, cold %zu of %zu pages, thread page reads before %llu\n",
+                     static_cast<unsigned long long>(gDeterministicFrames.load(std::memory_order_relaxed)), file,
+                     static_cast<unsigned long long>(file_offset), size, entry && entry->name != nullptr ? entry->name : "?",
+                     cold.cold, cold.pages, thread_page_reads_since_last());
     }
     if (provided) {
         return galaxy::luma_assets::provided_read(file, file_offset, size, dst) ? static_cast<int32_t>(size) : -1;

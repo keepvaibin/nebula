@@ -52,6 +52,14 @@ public:
     // them does not wait for the drive. It waits for nothing itself beyond asking the system, and changes no byte any
     // view or read gives. Out of range: nothing.
     void read_ahead(std::uint64_t position, std::size_t size) const;
+    // How many of the pages under `size` bytes at `position` are not in memory now (a read of them goes to the drive), and
+    // how many pages that is in all: Linux and Android (mincore); 0 of 0 elsewhere, and for a store loaded whole. A look
+    // only (--diagnostics file-reads, N-1083): it reads nothing.
+    struct Residency {
+        std::size_t cold = 0;
+        std::size_t pages = 0;
+    };
+    [[nodiscard]] Residency residency(std::uint64_t position, std::size_t size) const;
     // A start-again's hand-over (host_main.cpp finish_and_exit), with every other thread of the process stopped: the
     // store's files are let go (its view, mapping and file, the overlays' too) without freeing anything, so the new
     // process can replace them. Views given out by map_private are the caller's to unmap. Nothing may read the store

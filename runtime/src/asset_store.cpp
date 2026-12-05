@@ -295,6 +295,33 @@ void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
 #endif
 }
 
+AssetStore::Residency AssetStore::residency(std::uint64_t position, std::size_t size) const {
+    if (position >= kOverlayPosition) {
+        return overlay_ != nullptr ? overlay_->residency(position - kOverlayPosition, size) : Residency{};
+    }
+    Residency found;
+#if defined(__linux__)
+    if (image_ != nullptr || view_ == nullptr || size == 0u || position > size_ || size_ - position < size) {
+        return found;
+    }
+    static const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    const auto at = reinterpret_cast<std::uintptr_t>(view_ + position);
+    const std::uintptr_t first = at & ~(page - 1u);
+    const std::size_t length = size + (at - first);
+    found.pages = (length + page - 1u) / page;
+    std::vector<unsigned char> in(found.pages);
+    if (mincore(reinterpret_cast<void*>(first), length, in.data()) != 0) {
+        return Residency{};
+    }
+    for (const unsigned char flag : in) {
+        found.cold += (flag & 1u) == 0u ? 1u : 0u;
+    }
+#else
+    (void)size;
+#endif
+    return found;
+}
+
 void AssetStore::release_pages() const noexcept {
 #if !defined(_WIN32)
     // PROT_READ and MAP_PRIVATE: no page of the view was ever written, so nothing is lost.
