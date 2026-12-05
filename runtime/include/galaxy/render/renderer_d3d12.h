@@ -462,9 +462,13 @@ public:
     // The tracer's factor (core/rt_walk.h RtRes::Factor, `factor` its ID3D12Resource in shader-read use, `width` by
     // `height` from the scene's corner) multiplied into the scene's colour: a draw over the scene target that blends the
     // colour by it. After rt_depth_end, before rt_commands_end; the scene's targets are bound again after it.
-    void rt_apply(void* factor, unsigned width, unsigned height) { rt_blit(factor, width, height, false); }
+    void rt_apply(void* factor, unsigned width, unsigned height) { rt_blit(factor, width, height, RtBlit::Multiply); }
     // The lamps' light (RtRes::Added) added to the scene's colour, after rt_apply.
-    void rt_add(void* added, unsigned width, unsigned height) { rt_blit(added, width, height, true); }
+    void rt_add(void* added, unsigned width, unsigned height) { rt_blit(added, width, height, RtBlit::Add); }
+    // The clear layer's colour (RtRes::Clear) over the scene's by its alpha, in the walk (RenderCore::rt_clear_over); whether
+    // the scene's target takes such a picture (rt_over_ready: a single-sampled one, as rt_apply's).
+    void rt_over(void* picture, unsigned width, unsigned height) { rt_blit(picture, width, height, RtBlit::Over); }
+    [[nodiscard]] bool rt_over_ready() const noexcept;
     void rt_wait_idle() { wait_for_gpu(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
@@ -1221,10 +1225,11 @@ private:
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,
         kSwapChainBuffers> backbuffers_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> blit_pipeline_;
-    // rt_apply's multiply blend and rt_add's add, two scene colour formats each (made at the first use).
-    void rt_blit(void* texture, unsigned width, unsigned height, bool add);
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> rt_apply_pipelines_[2][2];
-    DXGI_FORMAT rt_apply_formats_[2][2]{};
+    // rt_apply's multiply blend, rt_add's add and rt_over's alpha over, two scene colour formats each (made at the first use).
+    enum class RtBlit : unsigned { Multiply, Add, Over, Count };
+    void rt_blit(void* texture, unsigned width, unsigned height, RtBlit mode);
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> rt_apply_pipelines_[static_cast<unsigned>(RtBlit::Count)][2];
+    DXGI_FORMAT rt_apply_formats_[static_cast<unsigned>(RtBlit::Count)][2]{};
     // Presentation image quality; present() keeps the plain blit while it is
     // not ready.
     PostProcessor post_process_;

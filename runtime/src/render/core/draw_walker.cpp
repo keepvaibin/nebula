@@ -1088,8 +1088,9 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
                    : !walk_same_material(next.constants, head.constants)) {
             break;
         }
-        // A drop shadow's volume the tracer draws is left out by itself: it never rides in a run that is drawn.
-        if (rt_hides(next.slot) != rt_hides(head.slot)) {
+        // A drop shadow's volume the tracer draws, and water or glass whose colour it gave, are left out by themselves:
+        // they never ride in a run that is drawn.
+        if (rt_hides(next.slot) != rt_hides(head.slot) || rt_hides_clear(first + count) != rt_hides_clear(first)) {
             break;
         }
         index_count += next.count;
@@ -1770,9 +1771,16 @@ void RenderCore::walk_draw_pass(const NebulaFramePass& pass) {
             (pass.layer == NEBULA_LAYER_TARGET ? draw_counts_.asked_target : draw_counts_.asked_scene) += tris;
         }
     }
-    const unsigned workers = recording_workers(pass);
+    // The pass at whose draw the clear layer's colour is drawn over the scene (rt_clear_over) makes its draws at once, in
+    // the walk's order with that draw: neither recorded nor replayed.
+    const bool clear_over = rt_clear_over_in(pass);
+    const unsigned workers = clear_over ? 0u : recording_workers(pass);
     // G2.8: a list's later pictures replay what its first in-between picture recorded of a pass, with their own addresses.
-    if (replay_walk_ != ReplayWalk::None) {
+    if (clear_over && replay_walk_ != ReplayWalk::None) {
+        if (const auto index = static_cast<std::uint32_t>(&pass - walk_.now->list->passes); index < replays_.size()) {
+            replays_[index].held = false;
+        }
+    } else if (replay_walk_ != ReplayWalk::None) {
         const auto index = static_cast<std::uint32_t>(&pass - walk_.now->list->passes);
         core::PassReplay& replay = replays_[index];
         if (replay_walk_ == ReplayWalk::Replay) {
@@ -1822,6 +1830,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     encoder.set_rows(walk_.rows_address, walk_.instances);
     const unsigned target_variant = renderer_.scene_variant();
     const bool scene_layer = pass.layer == NEBULA_LAYER_SCENE;
+    // The scene's own picture (not a picture drawn into a texture, not the sky picture): where the clear layer's colour is.
+    const bool scene_picture = scene_layer && pass.target == 0u && !rt_sky_walk_;
     const bool layer_window = renderer_.layer_window();
     const bool one_pass = renderer_.motion_pass_only();
     const bool collect_ao = collect_ao_objects_ && scene_layer;
@@ -1853,6 +1863,13 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // A drop shadow's stencil volume whose shadow the tracer draws (rt_drops) is left out.
             if (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(item.slot)) {
+                ++i;
+                continue;
+            }
+            // Water or glass whose colour the tracer gave (rt_clear.hlsl) is left out; at the first, that colour is drawn
+            // over the scene (the pass is walked with its draws made at once: walk_draw_pass).
+            if (scene_picture && rt_hides_clear(i)) {
+                rt_clear_over();
                 ++i;
                 continue;
             }
@@ -1935,7 +1952,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     } else {
                         next_culled = item_culled(next, pass, state, mesh);
                     }
-                    if (next_culled || (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(next.slot))) {
+                    if (next_culled || (scene_layer && !state_color_write(state) && state_stencil(state) && rt_hides(next.slot)) ||
+                        (scene_picture && rt_hides_clear(i + instances))) {
                         break;  // a traced drop shadow's volume: left out when its turn comes
                     }
                     ++instances;
@@ -2238,6 +2256,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
 }
 
 void RenderCore::walk_scene_end() {
+    rt_clear_over();  // a clear layer whose draws the walk never reached (all culled): over the scene as it ends
     pipelines_.scene_drawn();
     scene_phase_ = false;
     temporal_scene_ = false;

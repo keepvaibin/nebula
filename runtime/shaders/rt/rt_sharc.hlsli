@@ -76,14 +76,16 @@ uint rt_sharc_murmur(uint h) {
     return h;
 }
 
-// The key of a point of the eye's space with its normal (facing the ray). Neither half is 0 (0: an empty slot).
-uint2 rt_sharc_key(float3 eye_at, float3 eye_n) {
-    const float3 w = rt_sharc_world(eye_at);
-    const float away = length(w - g_sharc_anchor.xyz);
-    const uint level = min(uint(floor(log2(max(away / kSharcLevelReach, 1.0f)))), kSharcLevels);
-    const float size = max(g_sharc_anchor.w, 1.0f) * float(1u << level);
-    const int3 cell = int3(floor(w / size));
-    const uint tail = rt_sharc_side(rt_sharc_world_dir(eye_n)) | (level << 3u);
+// A point's cell level (by its distance from the anchor) and that level's cell size, in world units.
+uint rt_sharc_level(float3 w) {
+    return min(uint(floor(log2(max(length(w - g_sharc_anchor.xyz) / kSharcLevelReach, 1.0f)))), kSharcLevels);
+}
+float rt_sharc_size(uint level) {
+    return max(g_sharc_anchor.w, 1.0f) * float(1u << level);
+}
+
+// The key of a cell (its place on its level's grid; `tail` the side and the level). Neither half is 0 (0: an empty slot).
+uint2 rt_sharc_key_cell(int3 cell, uint tail) {
     uint a = rt_sharc_pcg(asuint(cell.x) ^ g_sharc.x);
     a = rt_sharc_pcg(a ^ asuint(cell.y));
     a = rt_sharc_pcg(a ^ asuint(cell.z));
@@ -92,6 +94,13 @@ uint2 rt_sharc_key(float3 eye_at, float3 eye_n) {
     b = rt_sharc_murmur(b ^ (asuint(cell.y) * 0x85EBCA77u));
     b = rt_sharc_murmur(b ^ (asuint(cell.z) * 0xC2B2AE3Du));
     return uint2(max(a, 1u), max(b, 1u));
+}
+
+// The key of a point of the eye's space with its normal (facing the ray).
+uint2 rt_sharc_key(float3 eye_at, float3 eye_n) {
+    const float3 w = rt_sharc_world(eye_at);
+    const uint level = rt_sharc_level(w);
+    return rt_sharc_key_cell(int3(floor(w / rt_sharc_size(level))), rt_sharc_side(rt_sharc_world_dir(eye_n)) | (level << 3u));
 }
 
 uint rt_sharc_slot(uint2 key, uint probe) {
@@ -187,6 +196,58 @@ bool rt_sharc_find(float3 eye_at, float3 eye_n, out float3 light) {
         }
     }
     return false;
+}
+
+// A cell's mean light by its key, where the cache holds it (read only).
+bool rt_sharc_find_key(uint2 key, out float3 light) {
+    light = float3(0.0f, 0.0f, 0.0f);
+    for (uint p = 0u; p < kSharcProbes; ++p) {
+        const uint at = rt_sharc_slot(key, p);
+        const uint2 held = g_sharc_hash_read.Load2(at * 8u);
+        if (held.x == key.x && held.y == key.y) {
+            const uint4 cell = g_sharc_data_read.Load4(at * 16u);
+            light = rt_sharc_mean(cell);
+            return (cell.w & kSharcSampleBits) != 0u;
+        }
+    }
+    return false;
+}
+
+// The cache's light at a point seen directly (through water or glass, in a mirror), where a cell's flat mean would
+// show the grid: the four cells about the point in the plane its normal faces, weighed bilinearly by the point's place
+// between their middles (those the cache does not hold left out, the rest weighed up). False where it holds none.
+bool rt_sharc_find_smooth(float3 eye_at, float3 eye_n, out float3 light) {
+    light = float3(0.0f, 0.0f, 0.0f);
+    if (!rt_sharc_on()) {
+        return false;
+    }
+    const float3 w = rt_sharc_world(eye_at);
+    const uint level = rt_sharc_level(w);
+    const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
+    const uint tail = side | (level << 3u);
+    const float3 g = w / rt_sharc_size(level);
+    const uint axis = side >> 1u;
+    const uint u = axis == 0u ? 1u : 0u, v = axis == 2u ? 1u : 2u;  // the plane's two axes
+    const float3 low = floor(g - 0.5f);
+    const float2 f = float2(g[u] - 0.5f - low[u], g[v] - 0.5f - low[v]);
+    int3 base = int3(floor(g));
+    float weight = 0.0f;
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        int3 cell = base;
+        cell[u] = int(low[u]) + int(k & 1u);
+        cell[v] = int(low[v]) + int(k >> 1u);
+        const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k >> 1u) != 0u ? f.y : 1.0f - f.y);
+        float3 held;
+        if (wk > 0.0f && rt_sharc_find_key(rt_sharc_key_cell(cell, tail), held)) {
+            light += held * wk;
+            weight += wk;
+        }
+    }
+    if (!(weight > 1e-4f)) {
+        return false;
+    }
+    light /= weight;
+    return true;
 }
 #endif
 

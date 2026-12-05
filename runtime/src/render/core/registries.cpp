@@ -413,6 +413,7 @@ constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // rt_measure.rs HIT_ENVIRONMENT
 constexpr std::uint32_t kRtmtEnvMapAt = 100u;        // rt_measure.rs record: env_map (255 none)
 constexpr std::uint32_t kRtmtEnvCoordAt = 116u;      // rt_measure.rs record: env_coord (from 1, 0 none), then env_space
+constexpr std::uint32_t kRtmtWaveScaleAt = 102u;     // rt_measure.rs HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
     out.clear();
@@ -439,6 +440,8 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         const float ior = number(12u);
         const bool clear = klass == kRtmtGlass || klass == kRtmtWater || klass == kRtmtWaterFoam;
         look.index = clear && ior > 1.0f ? std::min(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 255u) << 12u : 0u;
+        // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
+        look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
         look.thickness = std::max(number(68u), 0.0f);
         // Its colour program (stage count, byte 1; its first byte, 48): whole, after the records and in the section.
         std::uint32_t program_at = 0u;

@@ -579,10 +579,10 @@ static const float kWaterLayer = 2.0f;  // water hits this near one another are 
 // Pure water's absorption against green's (Pope and Fry 1997: 0.340, 0.0565, 0.0092 per metre at 650, 550, 450 nm):
 // the way is in units of the stage's water clear, green's 1/e way.
 static const float3 kWaterAbsorb = float3(0.340f, 0.0565f, 0.0092f) / 0.0565f;
-// Water's colour, every body of it alike: kWaterHue of its hue (what its way absorbs, the view from under it) with
-// its brightness whole: water reads as water, a slight blue, never the game's full cyan (program.hlsli
-// traced_water_tint, traced_water_hue, water_camera.hlsl alike).
-static const float kWaterHue = 0.5f;
+// Water's colour, every body of it alike: what its way absorbs, at kWaterHue of its hue. Whole (1): the way's own
+// absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
+// half, red came back halfway toward grey and Beach Bowl's lagoon read a grey violet over its sand).
+static const float kWaterHue = 1.0f;
 float3 rt_water_hue(float3 c) {
     const float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
     return lerp(float3(l, l, l), c, kWaterHue);
@@ -599,8 +599,10 @@ float rt_water_cover(float way) {
 // The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
 // single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
 // game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at kWaterHue of its hue, at luminance
-// 0.3. program.hlsli kWaterBody is the same (the camera under water).
-static const float3 kWaterBody = float3(0.1955f, 0.3208f, 0.4014f);
+// 0.12. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
+// to 0.05 in the open ocean); at 0.3 deep water read as pale paint over its bed, hiding what lies under it (Beach
+// Bowl's sunken arch, its shells and weed) and the sky its surface mirrors.
+static const float3 kWaterBody = float3(0.0367f, 0.1369f, 0.1993f);
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.
@@ -692,7 +694,7 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
         return 1.0f;
     }
     const float deep = depth / scale;  // in the mesh's units
-    const float3 h = sea_curvature(at_mesh, normalize(n_mesh), max(2.0f * g_sun.w * deep, 1.0f));
+    const float3 h = sea_curvature(at_mesh, normalize(n_mesh), max(2.0f * g_sun.w * deep, 1.0f), sea_calm(g_items.Load(at + 60u)));
     const float c = deep * (1.0f - 1.0f / 1.333f);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticMost), kCausticMost);
@@ -748,7 +750,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
             }
             counts = !watered;
             passes = !counts ? float3(1.0f, 1.0f, 1.0f)
-                             : 0.98f * (rt_part(kPartTransmit) >= 3u  // 1 - F head on
+                             : 0.98f * (rt_part(kPartTransmit) >= 2u  // 1 - F head on; the caustics with the clear layer
                                            ? caustic_there(item, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(),
                                                            on_water ? 0.0f : query.CandidateTriangleRayT())
                                            : 1.0f).xxx;

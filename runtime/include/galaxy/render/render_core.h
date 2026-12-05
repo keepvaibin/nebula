@@ -275,9 +275,19 @@ private:
     void rt_drops(const NebulaRtSignals& signals);
     // A slot whose drop shadow the tracer draws this walk: its stencil volume's draws are left out (draw_walker.cpp).
     [[nodiscard]] bool rt_hides(std::uint32_t slot) const noexcept;
+    // A draw (its item's place in the frame's list) of water or glass whose colour the tracer gave this walk
+    // (rt_clear.hlsl): left out after the tracer's point (draw_walker.cpp).
+    [[nodiscard]] bool rt_hides_clear(std::uint32_t draw) const noexcept;
+    // The clear layer's colour drawn over the scene, once a walk: at the first hidden clear draw's turn (draw_walker.cpp),
+    // else at the scene's end. A pass that holds that turn is walked with its draws made at once (rt_clear_over_in).
+    void rt_clear_over();
+    [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
 #else
     bool rt_takes_lamps() noexcept { return false; }
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
+    void rt_clear_over() noexcept {}
+    [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}

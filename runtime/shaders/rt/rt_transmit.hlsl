@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // What is seen through glass, crystal, ice and water, bent:
-// one pass over the second layer's pixels (the nearest blended surface a pixel) of class glass or water, High only.
+// one pass over the clear layer's pixels (the nearest water or glass in front of the opaque depth: core/rt_walk.h
+// "primary-vis-clear"), where the clear layer's part is on (Medium and up).
 //   Water, one medium: the eye's ray refracted at the surface (index 1.33) on to the bed (the nearest solid or cut-out
 //     thing) or the body's own far face (an exit: refracted out there, then on into the scene), what that sends back by
 //     the shared model (rt_hit_radiance: its sun traced), times T = exp(-a d) over the way d under water (pure water's
@@ -22,8 +23,9 @@
 //     cos_t); the far wall (the instance's next face on the ray, before which a solid inside is seen) also 1 - F
 //     (Schlick).
 // Writes T: rgb the radiance that comes out through the surface toward the eye (what is seen, through the medium's
-// absorption, and a water's own scattered light; no Fresnel of the first face: the programs weigh it, program.hlsli
-// traced_colour: F R + (1 - F) T), a 1 where traced, 0 elsewhere (the programs blend as on Medium there).
+// absorption, and a water's own scattered light; no Fresnel of the first face: rt_clear.hlsl weighs it, F R + (1 - F) T),
+// a 1 where traced, 0 elsewhere (the pixel is left to the opaque layer). Water's refracted ray that slips past the bed
+// (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -43,6 +45,10 @@ RT_FORMAT(rgba32f) RWTexture2D<float4> g_t_mean : register(u1);  // this walk's:
 #endif
 
 static const float kThinGlass = 4.0f;      // units: thinner is a shell (a soap film, a dome's pane)
+// Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
+// normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
+// past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
+static const float kBedWays = 4.0f, kBedSlack = 30.0f;
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 static const uint kInsideSegments = 2u;
@@ -109,7 +115,7 @@ float3 transmit_shade(TransmitLook k, inout uint seed) {
     // floor, the bed, the room behind the glass), else the open sky's mean.
     float3 o = rt_sky_mean();
     float3 cached;
-    if (k.l.hit && rt_sharc_find(k.l.h.at, k.l.h.ns, cached)) {
+    if (k.l.hit && rt_sharc_find_smooth(k.l.h.at, k.l.h.ns, cached)) {
         o = cached;
     }
     return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay, o, seed);
@@ -210,6 +216,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
+    // Behind the drawn surface (primary-vis-clear allows a sheet up to half a percent behind the depth, for its
+    // precision; a shore's sheet runs on under the sand's edge): hidden by it, as the raster's depth test hides it. The
+    // pixel is left to the opaque layer.
+    {
+        const float3 drawn = place_at(int2(id.xy));
+        const float clear_way = length(s.at);
+        if (dot(drawn, drawn) > 0.0f && length(drawn) < clear_way - max(0.001f * clear_way, 0.5f)) {
+            g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            return;
+        }
+    }
     const float3 look = normalize(s.at);
     const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
     // The filter's colour in linear light at its own thickness: its class's through-colour
@@ -315,7 +332,22 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float look_reach = !solid || !own_met ? kSeenReach
                                      : way_kind == kWayWater ? own_far + 2.0f * to_surface
                                                              : own_far;
-            const TransmitLook k = transmit_look(look_from, dir, look_reach, cone, solid);
+            TransmitLook k = transmit_look(look_from, dir, look_reach, cone, solid);
+            if (way_kind == kWayWater && first) {
+                const float3 bed = place_at(int2(id.xy));
+                const float eye_way = dot(bed, bed) > 0.0f ? length(bed) - length(s.at) : -1.0f;
+                const float bent_way = k.met ? k.far_ - to_surface : 1e30f;
+                if (eye_way > 0.0f && bent_way > kBedWays * eye_way + kBedSlack) {
+                    const float3 to_bed = bed - above;
+                    const float reach = length(to_bed);
+                    const TransmitLook again = transmit_look(above, to_bed / reach, reach + kBedSlack, cone, true);
+                    if (again.met) {
+                        k = again;
+                        dir = again.dir;
+                        to_surface = s.skin / max(-dot(dir, n), 0.05f);
+                    }
+                }
+            }
             if (!solid || k.met) {
                 // The end: a solid thing met, or the look on into the scene.
                 last = k;

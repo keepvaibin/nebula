@@ -1961,13 +1961,24 @@ void RendererVk::rt_commands_end() {
     }
     // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour; then the lamps'
     // light (rt_add) added.
-    rt_draw_over(*factor, SceneUtility::Multiply);
+    rt_draw_over(*factor, SceneUtility::Multiply, rt_factor_width_, rt_factor_height_);
     if (added != nullptr) {
-        rt_draw_over(*added, SceneUtility::Add);
+        rt_draw_over(*added, SceneUtility::Add, rt_factor_width_, rt_factor_height_);
     }
 }
 
-void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind) {
+bool RendererVk::rt_over_ready() const noexcept {
+    return live_->color && live_->samples <= 1u;
+}
+
+void RendererVk::rt_over(void* picture, unsigned width, unsigned height) {
+    if (picture == nullptr || !rt_over_ready() || !scene_pass_open_ || width == 0u || height == 0u) {
+        return;
+    }
+    rt_draw_over(*static_cast<vk::Texture*>(picture), SceneUtility::Over, width, height);
+}
+
+void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned width, unsigned height) {
     const VkPipeline pipeline = scene_utility_pipeline(kind);
     if (pipeline == VK_NULL_HANDLE) {
         return;
@@ -1976,7 +1987,7 @@ void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind) {
     const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
     write_conversion_input(source, image.view);
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
-        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(rt_factor_width_), static_cast<float>(rt_factor_height_));
+        0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(width), static_cast<float>(height));
     // The scene's part, as the clears' draws set it (the pass's dynamic state was reset with its bindings).
     const VkExtent2D part = scene_part();
     const VkViewport viewport{0.0f, static_cast<float>(part.height), static_cast<float>(part.width), -static_cast<float>(part.height),

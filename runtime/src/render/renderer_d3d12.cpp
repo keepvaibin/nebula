@@ -6199,21 +6199,26 @@ void RendererD3D12::rt_target_read_end(std::uint64_t key) noexcept {
     uses.issue();
 }
 
-void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, bool add) {
-    if (image == nullptr || !live_->color || live_->msaa.samples > 1u || !s_blit_root_sig || width == 0u || height == 0u) {
+bool RendererD3D12::rt_over_ready() const noexcept {
+    return live_->color && live_->msaa.samples <= 1u && s_blit_root_sig;
+}
+
+void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, RtBlit mode) {
+    if (image == nullptr || !rt_over_ready() || width == 0u || height == 0u) {
         return;
     }
     auto* const texture = static_cast<ID3D12Resource*>(image);
     const DXGI_FORMAT format = live_->color->GetDesc().Format;
-    auto& pipelines = rt_apply_pipelines_[add ? 1 : 0];
-    auto& formats = rt_apply_formats_[add ? 1 : 0];
+    auto& pipelines = rt_apply_pipelines_[static_cast<unsigned>(mode)];
+    auto& formats = rt_apply_formats_[static_cast<unsigned>(mode)];
     ID3D12PipelineState* pipeline = nullptr;
     for (std::size_t i = 0; i < std::size(pipelines) && pipeline == nullptr; ++i) {
         if (pipelines[i] && formats[i] == format) {
             pipeline = pipelines[i].Get();
         } else if (!pipelines[i]) {
             // The blit's programs (one texture, linear and clamped, over the whole target) under a multiply blend (the
-            // colour becomes colour x factor) or an add (colour + the lamps' light); the alpha stays.
+            // colour becomes colour x factor), an add (colour + the lamps' light) or the picture over the colour by its
+            // alpha (the clear layer's); the target's alpha stays.
             const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
             const UtilityShaderBytes ps = utility_shader(UtilityShader::BlitPs);
             D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
@@ -6222,8 +6227,10 @@ void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, bool a
             pd.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
             D3D12_RENDER_TARGET_BLEND_DESC& blend = pd.BlendState.RenderTarget[0];
             blend.BlendEnable = TRUE;
-            blend.SrcBlend = add ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
-            blend.DestBlend = add ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_COLOR;
+            blend.SrcBlend = mode == RtBlit::Multiply ? D3D12_BLEND_ZERO : mode == RtBlit::Add ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+            blend.DestBlend = mode == RtBlit::Multiply ? D3D12_BLEND_SRC_COLOR
+                              : mode == RtBlit::Add    ? D3D12_BLEND_ONE
+                                                       : D3D12_BLEND_INV_SRC_ALPHA;
             blend.BlendOp = D3D12_BLEND_OP_ADD;
             blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
             blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -6269,6 +6276,8 @@ void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, bool a
     command_list_->RSSetScissorRects(1, &scissor);
     command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     command_list_->DrawInstanced(3, 1, 0, 0);
+    // The draws' root signature again: rt_over draws in the middle of a pass, whose next draw sets only its arguments.
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
     bind_scene();
 }

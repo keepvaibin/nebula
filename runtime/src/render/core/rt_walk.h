@@ -80,6 +80,11 @@ enum class RtRes : std::uint8_t {
     Added,                                             // what the renderer adds to the scene's colour: the traced colour
     LampsSeen, LampsSeenBefore,                        // the lamps' light D in light units, for the next frame's hits
     MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
+    // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
+    // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it, T
+    // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
+    // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over).
+    ItemMap2, Guide2, Normals2, Motion2, Material2, Base2, LayerItem, SunRaw2, Transmit, Clear,
     Count
 };
 inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count);
@@ -110,6 +115,7 @@ struct RtNode {
     bool reference = false;  // a node of the reference picture's frame alone
     bool indirect = false;   // a node of the sky and bounce light (planned where its part is on)
     bool reflect = false;    // a node of the reflections (planned where their part and the sky and bounce light's are on)
+    bool clear = false;      // a node of the clear layer: t6 is its visibility buffer, g_pass.x 1 (planned with RtPlan::clear)
 };
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
@@ -185,6 +191,22 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::ReflectOut, "reflect-out",
      {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect},
      {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
+    // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
+    // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
+    // then its colour: Fresnel's share of a mirror ray's light and the sun's glint, the rest T, in the display's range
+    // (rt_clear.hlsl). The raster leaves those draws out (RenderCore::rt_hides_clear).
+    {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    {RtShader::Surface, "surface-clear", {},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem}, RtCache::None, RtGrid::Pixels,
+     0u, 0u, false, false, false, true},
+    {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    {RtShader::Transmit, "transmit", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2}, {RtRes::Transmit},
+     RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    {RtShader::Clear, "clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2},
+     {RtRes::Clear},
+     RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
     // and the specular picture (t17) are read where they were written this frame (rt_optional_read).
     {RtShader::Apply, "apply",
@@ -207,7 +229,8 @@ inline constexpr RtNode kRtNodes[] = {
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
 // none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
-// reflections did not run, the specular picture where its pass was refused.
+// reflections did not run, the specular picture where its pass was refused, the clear layer's colour on a frame
+// without it.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool traced = node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut;
     return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror)) ||
@@ -376,6 +399,7 @@ struct RtFrameInput {
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
+    bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)
     // The radiance cache's world (rt_sharc.hlsli): `world_from_eye` from the anchor near the camera; the camera in it,
     // w the near cells' size; the key of the stage and the anchor (a new one: the cache is cleared).
     float sharc_anchor[4]{};
@@ -393,7 +417,7 @@ struct RtFrameInput {
     // from, 2 the surface's colour, 3 its light, 4 the sun's.
     std::uint32_t view = 0u;
     // The scene's target keeps light past white (the wide scene: HDR output): the traced colour goes as it is;
-    // else it rolls off by AgX into the display's range (rt_apply.hlsl rt_tone).
+    // else it bends into the display's range by the shoulder that keeps its hue (rt_tone.hlsli rt_tone).
     bool wide = false;
     std::uint64_t budget_triangles = 0u;   // structures' builds this frame (0: no limit; rt::Geometry::frame)
 };
@@ -409,6 +433,9 @@ struct RtFrameReport {
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
     void* added_texture = nullptr;   // with `factor`, on a frame lit by lamps: what the renderer adds after the factor (null: none)
+    void* clear_texture = nullptr;   // with `factor`: the clear layer's colour (RtRes::Clear: rgb the display's, a 1 where it
+                                     // covers) in the use the draws' programs sample, which the renderer draws over the scene
+                                     // where the game's first water or glass was (null: no clear layer this frame)
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
@@ -469,6 +496,16 @@ public:
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
     std::vector<std::uint32_t> frame_hidden_volumes;
+    // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
+    // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
+    // them, rt_clear.hlsl), those whose structure is built.
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
+    std::vector<std::uint32_t> frame_hidden_clear;
+    // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
+    // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
+    // stay under it, those after it over it. Null once drawn, or with none this walk.
+    void* frame_clear_picture = nullptr;
+    unsigned frame_clear_size[2]{};
     std::vector<std::uint32_t> frame_drawn_slots, frame_player_slots;  // the scene's opaque draws' slots, the player's
     float frame_cue[2][4]{};
     bool frame_cue_on = false;
@@ -558,6 +595,7 @@ struct RtPlanInput {
     bool lamps = false;  // the frame has emitters: the lights passes and the apply that adds their light
     bool indirect = false;  // the sky and bounce light's part is on: the cache, the gather, its filters, I
     bool reflect = false;   // the reflections' part is on: R traced and filtered (with the sky and bounce light alone)
+    bool clear = false;     // the frame holds water or glass and the clear layer's part is on (with the sky and bounce light)
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
@@ -566,6 +604,7 @@ struct RtPlan {
     bool lamps = false;
     bool indirect = false;
     bool reflect = false;
+    bool clear = false;
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

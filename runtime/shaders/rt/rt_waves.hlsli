@@ -87,9 +87,12 @@ float sea_noise(float2 p) {
 static const float3 kSeaPatch = float3(6000.0f, 2400.0f, 900.0f);
 static const float kSeaWander = 3000.0f;
 static const float kSeaBend = 260.0f;
-// The stage's calm (rt_water.tsv wave_scale: 1 the open sea, 0.25 to 0.45 a spring or a pool; 0 unset: 1).
-float sea_calm() {
-    return g_water.x > 0.0f ? g_water.x : 1.0f;
+// The body's calm (rt_water.tsv wave_scale: 1 the open sea, 0.25 to 0.45 a lagoon, a spring or a pool): its item's
+// (word 15 bits 20-27, the record's byte 102 x 255), which the caller passes to the field; where the record gives none,
+// the stage's (g_water.x; 0 unset: 1).
+float sea_calm(uint word15) {
+    const uint scale = word15 >> 20u & 255u;
+    return scale != 0u ? float(scale) / 255.0f : (g_water.x > 0.0f ? g_water.x : 1.0f);
 }
 // The crests a little sharper than a sine's (a Gerstner wave's: slopes steeper toward a crest, flatter in a trough):
 // kSeaCrest the steepness share, mild, so no wave folds over.
@@ -97,7 +100,7 @@ static const float kSeaCrest = 0.6f;
 // The field on a plane: the slope (dh/da, dh/db), its curvature (d2h/da2, d2h/dadb, d2h/db2) for the caustics, and
 // the slope variance the footprint's filter took away. The current (g_water.zw, units a second along the plane)
 // carries the whole field along a river or a ring of water.
-void sea_waves_at(float2 at, float pixel, out float2 slope, out float3 curvature, out float variance) {
+void sea_waves_at(float2 at, float pixel, float calm, out float2 slope, out float3 curvature, out float variance) {
     slope = float2(0.0f, 0.0f);
     curvature = float3(0.0f, 0.0f, 0.0f);
     variance = 0.0f;
@@ -106,7 +109,6 @@ void sea_waves_at(float2 at, float pixel, out float2 slope, out float3 curvature
     const float2 drift = seconds * float2(0.004f, 0.0027f);  // the patterns' slow drift, in their cells a second
     const float2 bend = float2(sea_noise(at / kSeaWander + drift), sea_noise(at / kSeaWander + float2(37.2f, 11.9f) - drift)) - 0.5f;
     const float2 place = at + 2.0f * kSeaBend * bend;
-    const float calm = sea_calm();
     float patch_[3];
     [unroll] for (uint b = 0u; b < 3u; ++b) {
         patch_[b] = 0.35f + 1.3f * sea_noise(at / kSeaPatch[b] + float2(17.0f * float(b), 5.0f * float(b)) + drift);
@@ -126,10 +128,10 @@ void sea_waves_at(float2 at, float pixel, out float2 slope, out float3 curvature
         variance += (1.0f - kept * kept) * 0.5f * steep * steep;
     }
 }
-float2 sea_waves(float2 at, float pixel, out float variance) {
+float2 sea_waves(float2 at, float pixel, float calm, out float variance) {
     float2 slope;
     float3 curvature;
-    sea_waves_at(at, pixel, slope, curvature, variance);
+    sea_waves_at(at, pixel, calm, slope, curvature, variance);
     return slope;
 }
 
@@ -137,9 +139,9 @@ float2 sea_waves(float2 at, float pixel, out float variance) {
 // (x = 0, y = 0, z = 0; the level sea is the y plane's, the wind along x), each a slope on its plane, blended by how
 // the surface faces them (the normal's components to the fourth power: triplanar, so a sphere, a ring or a wall of
 // water takes waves all round and a level sea one plane's alone). `at` the point, `n` the smooth normal, both in the
-// mesh's space; `pixel` the footprint in its units. The gradient (dh/dx, dh/dy, dh/dz); `variance` the slope the
+// mesh's space; `pixel` the footprint in its units; `calm` the body's (sea_calm). The gradient (dh/dx, dh/dy, dh/dz); `variance` the slope the
 // filter took away (sea_waves).
-float3 sea_field(float3 at, float3 n, float pixel, out float variance) {
+float3 sea_field(float3 at, float3 n, float pixel, float calm, out float variance) {
     float3 w = n * n;
     w *= w;
     w = max(w / (w.x + w.y + w.z) - 0.02f, 0.0f);
@@ -148,17 +150,17 @@ float3 sea_field(float3 at, float3 n, float pixel, out float variance) {
     variance = 0.0f;
     float v;
     if (w.y > 0.0f) {
-        const float2 s = sea_waves(at.xz, pixel, v);
+        const float2 s = sea_waves(at.xz, pixel, calm, v);
         gradient += w.y * float3(s.x, 0.0f, s.y);
         variance += w.y * v;
     }
     if (w.x > 0.0f) {
-        const float2 s = sea_waves(at.zy + float2(3719.0f, 1931.0f), pixel, v);  // offset: the planes' waves unalike
+        const float2 s = sea_waves(at.zy + float2(3719.0f, 1931.0f), pixel, calm, v);  // offset: the planes' waves unalike
         gradient += w.x * float3(0.0f, s.y, s.x);
         variance += w.x * v;
     }
     if (w.z > 0.0f) {
-        const float2 s = sea_waves(at.xy + float2(-2659.0f, 4421.0f), pixel, v);
+        const float2 s = sea_waves(at.xy + float2(-2659.0f, 4421.0f), pixel, calm, v);
         gradient += w.z * float3(s.x, s.y, 0.0f);
         variance += w.z * v;
     }
@@ -167,13 +169,13 @@ float3 sea_field(float3 at, float3 n, float pixel, out float variance) {
 // The waves' curvature on the plane a surface faces most (its mesh's space; `n` its normal there), as sea_field
 // places the planes: (d2h/da2, d2h/dadb, d2h/db2). `pixel`: the footprint the caustic is seen at (waves shorter than
 // it focus nothing that shows).
-float3 sea_curvature(float3 at, float3 n, float pixel) {
+float3 sea_curvature(float3 at, float3 n, float pixel, float calm) {
     const float3 a = abs(n);
     const float2 plane = a.y >= a.x && a.y >= a.z ? at.xz : a.x >= a.z ? at.zy + float2(3719.0f, 1931.0f) : at.xy + float2(-2659.0f, 4421.0f);
     float2 slope;
     float3 curvature;
     float variance;
-    sea_waves_at(plane, pixel, slope, curvature, variance);
+    sea_waves_at(plane, pixel, calm, slope, curvature, variance);
     return curvature;
 }
 

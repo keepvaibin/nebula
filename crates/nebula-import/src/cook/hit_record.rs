@@ -2361,7 +2361,8 @@ mod tests {
             assert_eq!(row.twin_backface, named, "{} {}", row.model, row.material);
         }
         // The open sea 1, the calm bodies 0.25 to 0.45, and what the cook reads.
-        assert_eq!(finished("heavenlybeachplanetwater", "CxSeaMat").wave_scale, 1.0);
+        assert_eq!(finished("floaterlandplanetwater", "CxSeaMat_v_x").wave_scale, 1.0);
+        assert_eq!(finished("heavenlybeachplanetwater", "CxSeaMat").wave_scale, 0.45, "Beach Bowl's lagoon");
         assert_eq!(finished("astrobasea", "SpringMat_v_x").wave_scale, 0.25);
         assert_eq!(finished("honeyqueenplanet", "WaterMat_v_x").wave_scale, 0.35);
         assert_eq!(finished("teresaroomplanet", "WaterFace").wave_scale, 1.0, "an empty cell is 1");

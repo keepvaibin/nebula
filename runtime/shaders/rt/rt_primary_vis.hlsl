@@ -9,6 +9,9 @@
 // opaque surface lies on the depth, the blended surface on it is the pixel's (second_on_depth). Both rays cull faces as
 // their draws do: a one-sided draw seen from behind is not drawn (Beach Bowl's ground, met from behind in front of the
 // far sea, named 40000 of its pixels as another surface).
+// The clear layer's (g_pass.x 1: core/rt_walk.h "primary-vis-clear"): the nearest water, glass or ice (a blended item of
+// class water or glass, not one that only adds light) in front of the drawn depth, or anywhere along the ray where the
+// depth holds the sky, its faces culled as drawn; the raster leaves those draws out and rt_clear.hlsl gives their colour.
 #include "rt_common.hlsli"
 
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
@@ -17,6 +20,8 @@ static const uint kItemNoTriangle = 0xFFFFFFFFu;
 // A drawn pixel no surface of the tracer's scene meets, past this distance: the sky's dome (the scene's own surfaces
 // lie nearer; the audit's coverage leaves these out).
 static const float kSkyFar = 60000.0f;
+// The clear layer's reach where the depth holds the sky (a sea to the horizon): rt_transmit.hlsl's kSeenReach.
+static const float kClearReach = 4000000.0f;
 
 // The blended surface (kMaskBlended) the eye ray meets nearest to the drawn depth, within `slack` of it. One that only
 // adds light (kItemAdds: a beam, a glow) is the depth's only where no other is: a glow that writes the depth
@@ -58,6 +63,32 @@ bool second_on_depth(float3 direction, float drawn_at, float slack, out uint ite
     return found || found_adds;
 }
 
+// The clear layer's surface on the eye ray before `reach`: the nearest face of a water or glass item.
+bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangle_) {
+    item = 0u;
+    triangle_ = 0u;
+    RayDesc ray;
+    ray.Origin = float3(0.0f, 0.0f, 0.0f);
+    ray.Direction = direction;
+    ray.TMin = 0.0f;
+    ray.TMax = reach;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, ray);
+    while (query.Proceed()) {
+        const uint at = g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes;
+        const uint klass = g_items.Load(at + 44u) & 255u;
+        if ((klass == kClassWater || klass == kClassGlass) && (g_items.Load(at + 4u) & kItemAdds) == 0u) {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return false;
+    }
+    item = rt_hit_item(query.CommittedInstanceID());
+    triangle_ = query.CommittedPrimitiveIndex();
+    return true;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -67,6 +98,17 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float2 centre = float2(id.xy) + 0.5f;
     const float depth = g_depth_map.Load(int3(id.xy, 0));
+    if (g_pass.x != 0u) {
+        // The clear layer: in front of the opaque surface the depth holds (a blended surface on the depth itself, a sea
+        // that writes it, within the slack), or anywhere where the depth holds the sky.
+        uint clear_item, clear_triangle;
+        const bool far_ = rt_far(g_depth, depth);
+        const float drawn = far_ ? 0.0f : -rt_eye_z(g_depth, depth);
+        const float reach = far_ ? kClearReach : drawn + max(0.005f * drawn, 1.0f);
+        const bool met = in_viewport(centre) && clear_on_ray(rt_eye_ray(g_ray, centre), reach, clear_item, clear_triangle);
+        g_vis[id.xy] = met ? uint2(clear_item + 1u, clear_triangle) : uint2(0u, kItemNoTriangle);
+        return;
+    }
     if (!in_viewport(centre) || rt_far(g_depth, depth)) {
         g_vis[id.xy] = uint2(0u, kItemNoTriangle);
         return;

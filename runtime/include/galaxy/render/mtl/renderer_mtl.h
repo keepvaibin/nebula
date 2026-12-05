@@ -119,6 +119,9 @@ public:
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
     // The lamps' light (renderer_d3d12.h rt_add): Metal's back end refuses to start (rt_backend_mtl), so no frame has it.
     void rt_add(void*, unsigned, unsigned) noexcept {}
+    // The clear layer (renderer_d3d12.h rt_over): none, as rt_add.
+    void rt_over(void*, unsigned, unsigned) noexcept {}
+    [[nodiscard]] bool rt_over_ready() const noexcept { return false; }
     void rt_wait_idle() { wait_for_gpu_idle(); }
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone

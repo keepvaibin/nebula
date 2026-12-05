@@ -18,9 +18,13 @@
 // lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
 // The lamps' light D in light units goes to LampsSeen, which the next frame's gather and reflections read at the hits
 // the screen shows (rt_screen_lights).
+// Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
+// display's range already) goes in place of the scene's; the raster leaves those draws out. The lamps' light the next
+// frame's hits read stays the opaque surface's.
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17).
+// specular picture (t17), bit 4 the clear layer's colour (t18).
 #include "rt_common.hlsli"
+#include "rt_tone.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -37,45 +41,15 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in
 
 // How much of the light the landing cue takes at its middle.
 static const float kLandingCue = 0.30f;
-// The display key over the exposure (which shows a face square to the sun, in full sun and open sky, at its colour),
-// and how much of the exposure follows the sun's height over the player's ground (0 none, 1 the ground in full sun
-// always at its colour), the height held at 17.5 degrees at least: a camera exposes for the ground the player stands
-// on, so a low sun (Dusty Dune's 19 degrees) does not leave the sand at half its painted brightness, and the bound
-// and the shoulder keep a face square to a low sun from burning white (at most 1.8 times the key).
-static const float kDisplayKey = 0.95f, kGroundExposure = 0.75f, kGroundLowest = 0.3f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
-// The display curve's shoulder: a colour whose brightest channel is under kShoulder shows as it is; past it the
-// brightest channel bends to 1 along an exponential (slope 1 where it starts), the colour scaled with it so its hue
-// and saturation stay, and it loses a little saturation toward white as the light past white grows.
-static const float kShoulder = 0.6f, kShoulderWhitening = 0.15f;
 
-// sRGB's encode, unclamped above 1 (the wide scene keeps light past white).
-float3 rt_display(float3 c) {
-    c = max(c, 0.0f);
-    return lerp(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, c * 12.92f, step(c, 0.0031308f));
-}
-
-// Linear light into the display's range, linear out: lit sand, white stone and snow past white keep their hue and
-// their texture's steps (the shoulder's slope at twice the start is still a third) and never clip.
-float3 rt_shoulder(float3 c) {
-    c = max(c, 0.0f);
-    const float peak = max(c.r, max(c.g, c.b));
-    if (peak <= kShoulder) {
-        return c;
-    }
-    const float span = 1.0f - kShoulder;
-    const float top = kShoulder + span * (1.0f - exp(-(peak - kShoulder) / span));
-    const float whiten = 1.0f - 1.0f / (kShoulderWhitening * (peak - top) + 1.0f);
-    return lerp(c * (top / peak), float3(top, top, top), whiten);
-}
-
-// The traced colour as the scene's target takes it, by the display key: the shoulder into the display's range, or in
-// the wide scene (g_more.z bit 19) the light past white as it is.
-float3 rt_tone(float3 c, float key) {
-    c *= key;
-    return (g_more.z & 524288u) != 0u ? rt_display(c) : rt_display(rt_shoulder(c));
+// The pixel's factor and added colour. The clear layer (rt_clear.hlsl) is drawn over them by the renderer where the
+// game drew its first water or glass (RenderCore::rt_clear_over).
+void apply_put(uint2 id, float4 factor, float4 added) {
+    g_factor[id] = factor;
+    g_added[id] = added;
 }
 
 // The landing cue (g_more.z bit 13; its line in g_pass_value, core::RtFrameInput::cue): on a face looking up against the
@@ -112,16 +86,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (rt_indirect.hlsl), each by the exposure.
     const uint view = g_more.z >> 16u & 7u;
     if (guide.a == 0.0f) {
-        g_factor[id.xy] = view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f);
-        g_added[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     const float3 smooth_ = rt_unoct(g_normals.Load(pixel).rg);
     const uint flags = uint(g_material.Load(pixel).b * 255.0f + 0.5f);
     if ((flags & kSurfaceEmissive) != 0u) {
-        g_factor[id.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);  // shows itself
-        g_added[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        apply_put(id.xy, float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));  // shows itself
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
@@ -147,14 +119,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         sky_seen = rt_indirect_held(g_indirect.Load(pixel).rgb);
     }
     // The light it takes; the exposure that shows a surface square to the sun, in full sun and open sky, as its colour
-    // (the light units the lamps and the specular picture are kept in).
-    const float exposure = 1.0f / max(dot(sun, kLuminance) + dot(sky, kLuminance), 1e-4f);
-    // The display's key: the exposure lifted toward the one that shows the player's ground in full sun at its colour.
-    const float up_length = length(g_up.xyz);
-    const float rise = up_length > 0.5f ? max(dot(g_sun.xyz, g_up.xyz) / up_length, kGroundLowest) : 1.0f;
-    const float sun_luma = dot(sun, kLuminance), sky_luma = dot(sky, kLuminance);
-    const float key = kDisplayKey * (sun_luma + sky_luma) /
-                      max(sun_luma * (1.0f - kGroundExposure + kGroundExposure * min(rise, 1.0f)) + sky_luma, 1e-4f);
+    // (the light units the lamps and the specular picture are kept in), and the display's key over it.
+    const float exposure = rt_exposure(sun, sky);
+    const float key = rt_display_key(sun, sky);
     const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float cue = 1.0f;
@@ -180,14 +147,17 @@ void main(uint3 id : SV_DispatchThreadID) {
                            : view == 5u ? max(mirror.rgb, 0.0f) * exposure
                            : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * exposure * 0.5f
                            : sun * facing * v * exposure * 0.5f;
-        g_factor[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-        g_added[id.xy] = float4(rt_display(shown), 0.0f);
+        if (view == 1u) {
+            apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
+        } else {
+            g_factor[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+            g_added[id.xy] = float4(rt_display(shown), 0.0f);
+        }
         return;
     }
     // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it.
     const float3 shaded = colour * saturate(mirror.a) * (light * exposure * cue + lamps) + max(mirror.rgb, 0.0f) * exposure * cue;
     rt_count_sum(32u, dot(light * exposure, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    g_factor[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    g_added[id.xy] = float4(rt_tone(shaded, key), 0.0f);
+    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(shaded, key), 0.0f));
 }

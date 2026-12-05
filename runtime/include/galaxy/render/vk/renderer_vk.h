@@ -184,6 +184,9 @@ public:
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
     // The lamps' light (renderer_d3d12.h rt_add) added to the scene's colour after the factor, drawn by rt_commands_end too.
     void rt_add(void* added, unsigned width, unsigned height) noexcept;
+    // The clear layer's colour over the scene's by its alpha (renderer_d3d12.h rt_over), drawn at once in the scene's pass.
+    void rt_over(void* picture, unsigned width, unsigned height);
+    [[nodiscard]] bool rt_over_ready() const noexcept;
     void rt_wait_idle() { wait_for_gpu_idle(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
@@ -1117,10 +1120,13 @@ private:
     // and whole-colour and depth clears as draws (DeviceQuirks::clear_with_draw only; null otherwise), and the output scene's
     // first draw, the scene resampled as conversion_pipeline_ and display_filter_pipeline_ do (enter_output_scene).
     // Multiply: a picture of the scene's size times the scene's colour (RGB; the alpha stays): the tracer's factor.
-    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Count };
+    // Over: the clear layer's colour over the scene's by its alpha (rt_over).
+    enum class SceneUtility : unsigned { ClearRgba, ClearDepth, Conversion, DisplayFilter, Multiply, Add, Over, Count };
     std::array<std::array<VkPipeline, kSceneVariantCount>, static_cast<std::size_t>(SceneUtility::Count)> scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
-    void rt_draw_over(vk::Texture& image, SceneUtility kind);  // rt_commands_end's draw of the factor or the lamps' light
+    // rt_commands_end's draw of the factor or the lamps' light, rt_over's of the clear layer: `width` by `height` from the
+    // scene's corner.
+    void rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned width, unsigned height);
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
     VkPipeline depth_resolve_pipeline_ = VK_NULL_HANDLE;
     VkPipeline blit_pipeline_ = VK_NULL_HANDLE;

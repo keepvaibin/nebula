@@ -681,7 +681,8 @@ mod tests {
         assert!((decoded(&pool) - 0.25).abs() <= 1.0 / 255.0 && pool[HIT_WAVE_SCALE_AT] == 64, "{}", pool[HIT_WAVE_SCALE_AT]);
         let hive = record_of("honeyqueenplanet", "WaterMat_v_x");
         assert!((decoded(&hive) - 0.35).abs() <= 1.0 / 255.0);
-        assert_eq!(record_of("heavenlybeachplanetwater", "CxSeaMat")[HIT_WAVE_SCALE_AT], 255, "the open sea");
+        assert_eq!(record_of("floaterlandplanetwater", "CxSeaMat_v_x")[HIT_WAVE_SCALE_AT], 255, "the open sea");
+        assert_eq!(record_of("heavenlybeachplanetwater", "CxSeaMat")[HIT_WAVE_SCALE_AT], 115, "Beach Bowl's lagoon, 0.45");
         assert_eq!(record_of("teresaroomplanet", "WaterFace")[HIT_WAVE_SCALE_AT], 255, "an empty cell is 1.0");
         assert_eq!(record_of("testmodel", "Rock_v")[HIT_WAVE_SCALE_AT], 255, "no water row: 1.0");
         assert_eq!([0.0, 1.0, 0.5, -1.0, 2.0].map(wave_scale_byte), [0, 255, 128, 0, 255]);

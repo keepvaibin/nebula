@@ -558,7 +558,25 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.view = rt_view();
         in.parts = rt_parts_given();
         in.wide = wide_scene_;
+        in.clear = !rt_->frame_clear_draws.empty();
         report = rt_->frame(in);
+        // The clear layer's draws the raster leaves out from here, those whose colour the tracer gave, where the renderer
+        // can draw that colour over the scene (not into a multisampled target).
+        rt_->frame_hidden_clear.clear();
+        rt_->frame_clear_picture = nullptr;
+        if (report.clear_texture != nullptr && renderer_.rt_over_ready()) {
+            rt_->frame_clear_picture = report.clear_texture;
+            rt_->frame_clear_size[0] = width;
+            rt_->frame_clear_size[1] = height;
+            for (const auto& [draw, key] : rt_->frame_clear_draws) {
+                if (rt_->geometry().name(key) != 0u) {
+                    rt_->frame_hidden_clear.push_back(draw);
+                }
+            }
+            std::sort(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end());
+            rt_->frame_hidden_clear.erase(std::unique(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end()),
+                                          rt_->frame_hidden_clear.end());
+        }
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
@@ -632,6 +650,8 @@ bool RenderCore::rt_takes_lamps() {
     std::vector<core::RtLamp>& lamps = rt_->frame_lamp_input;
     lamps.clear();
     rt_->frame_hidden_volumes.clear();
+    rt_->frame_hidden_clear.clear();
+    rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
     rt_->frame_drops_taken = 0u;
     if (!rt::rt_active()) {
@@ -740,6 +760,28 @@ void RenderCore::rt_drops(const NebulaRtSignals& signals) {
 bool RenderCore::rt_hides(std::uint32_t slot) const noexcept {
     return rt_ != nullptr && slot != 0u && !rt_->frame_hidden_volumes.empty() &&
            std::binary_search(rt_->frame_hidden_volumes.begin(), rt_->frame_hidden_volumes.end(), slot);
+}
+
+bool RenderCore::rt_hides_clear(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && !rt_->frame_hidden_clear.empty() &&
+           std::binary_search(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), draw);
+}
+
+void RenderCore::rt_clear_over() {
+    if (rt_ == nullptr || rt_->frame_clear_picture == nullptr) {
+        return;
+    }
+    void* const picture = rt_->frame_clear_picture;
+    rt_->frame_clear_picture = nullptr;
+    renderer_.rt_over(picture, rt_->frame_clear_size[0], rt_->frame_clear_size[1]);
+}
+
+bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
+    if (rt_ == nullptr || rt_->frame_clear_picture == nullptr) {
+        return false;
+    }
+    const auto first = std::lower_bound(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end(), pass.first_item);
+    return first != rt_->frame_hidden_clear.end() && *first < pass.first_item + pass.item_count;
 }
 
 // The scene's opaque draws the tracer places, from the scene's begin to this opaque end: a registered mesh whose structure
@@ -988,6 +1030,7 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_player_placed = 0u;
     rt_->frame_cutouts = 0u;
     rt_->frame_blended = 0u;
+    rt_->frame_clear_draws.clear();
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
@@ -1110,7 +1153,12 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 continue;  // rows not in the scene camera's eye, or none made
             }
             const std::uint32_t state = drawn_state;
-            const bool second = blended && !dome;  // the second layer's
+            // The second layer's: a blended draw, and water however it is drawn (a shore's shallows drawn opaque before
+            // the tracer's point, Beach Bowl's): a ray passes through water, never stops on it as on ground. Where the
+            // depth holds such a sheet the visibility pass names it as the second layer's (rt_primary_vis.hlsl
+            // second_on_depth) and the clear layer covers it.
+            const bool water_body = (registries_.mesh(item.mesh).look.look & 255u) == kRtClassWater;
+            const bool second = (blended || water_body) && !dome;
             if (later && !second) {
                 continue;  // the sky's dome drawn again after the point: it stands once, from before it
             }
@@ -1140,6 +1188,15 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             const std::uint32_t add = rigid ? item.matrix * core::kRowsPerMatrix : 0u;
             const std::uint32_t row = base + walk_block_rows_[item.block] + add;
             const std::uint64_t seen_key = std::uint64_t{item.mesh} << 32u | row;
+            // Water and glass of the second layer: the clear layer's (rt_clear.hlsl), its blended draw left out where its
+            // structure is built (each draw of it, a mesh drawn twice too; by the draw, not its object's slot, which
+            // names the object's other parts as well). Water drawn opaque keeps its draw: its depth stands against the
+            // opaque draws after it, and the clear layer, drawn over later, covers its colour.
+            const std::uint32_t look_class = mesh.look.look & 255u;
+            if (second && blended && (look_class == kRtClassGlass || look_class == kRtClassWater)) {
+                const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
+                rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
+            }
             if (!rt_->frame_seen.insert(seen_key).second) {
                 continue;
             }
@@ -1206,7 +1263,6 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                 ++rt_->frame_painted[2];
             }
             if (second) {
-                const std::uint32_t look_class = mesh.look.look & 255u;
                 const bool clear = look_class == kRtClassGlass || look_class == kRtClassWater;
                 words[1] |= (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE && !clear ? kRtItemAdds : 0u;
             }

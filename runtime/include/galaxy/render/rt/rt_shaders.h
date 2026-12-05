@@ -14,13 +14,14 @@ namespace galaxy::render {
 // SharcClear zeroes the hash and data on a stage change, SharcUpdate adds the sparse rays' radiance to the cells, SharcResolve
 // folds the sums into averages. Instances writes the scene's instances from the frame's rows on the GPU, PrimaryVis the
 // visibility buffer (a camera ray a pixel), Apply the factor the renderer multiplies the scene's colour by, Accumulate the
-// reference picture's running mean of the sun pass (--diagnostics rt-reference).
+// reference picture's running mean of the sun pass (--diagnostics rt-reference), Clear the colour of water and glass
+// the apply puts in place of the scene's (rt_clear.hlsl).
 enum class RtShader : unsigned {
     Probe, View, Skin, Light, LightSpace, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Signal, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, Count
 };
 
 // The reference path tracer's passes (rt_bounce.cpp: dispatched only where rt_fb_reference(), the Reference preset or

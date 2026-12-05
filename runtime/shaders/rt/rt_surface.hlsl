@@ -213,9 +213,10 @@ uint triangle_by_ray(uint item, float2 centre, float away) {
 
 // A water surface's normal at the pixel under ray tracing: bent by the sea's waves alone (sea_field, in the mesh's
 // space: a code-drawn sea as model water). The game's moving ripple maps are its colour, not its shape: their tiles,
-// added to the waves, repeated as a grid across a whole sea. `place`: the pixel's point on the triangle (eye space).
+// added to the waves, repeated as a grid across a whole sea. `place`: the pixel's point on the triangle (eye space);
+// `calm_body` the body's calm (rt_waves.hlsli sea_calm).
 static const float kShoreCalm = 60.0f;
-float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_,
+float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
                     out float wave_variance) {
     wave_variance = 0.0f;
     const uint arena = first.z;
@@ -253,7 +254,7 @@ float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, floa
     }
     // The pixel's footprint on the surface, in the mesh's units.
     const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.05f) / scale;
-    float3 g = sea_field(at_mesh, normalize(n_mesh), pixel, wave_variance);
+    float3 g = sea_field(at_mesh, normalize(n_mesh), pixel, calm_body, wave_variance);
     // The shore's calm: the waves die down where the bed is near under the surface (smoothstep over kShoreCalm units
     // to it), so the water laps onto a beach and does not break over it.
     {
@@ -360,7 +361,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // resolved `triangle_`: with no triangle found its slot is kMeshNone and the ripple stays out.
     float wave_variance = 0.0f;  // the slope variance the waves' filter took away
     const float3 shading = (third.w & 255u) == kClassWater
-                               ? water_ripple(shaded, mesh, third.z, triangle_, at, smooth_, wave_variance)
+                               ? water_ripple(shaded, mesh, third.z, triangle_, at, smooth_, sea_calm(g_items.Load(at_item + 60u)), wave_variance)
                                : smooth_;
     g_normals[id.xy] = float4(rt_oct(shading), rt_oct(normal));
     // The material: the hit record's numbers as the item table carries them.

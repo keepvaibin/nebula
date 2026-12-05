@@ -1741,6 +1741,11 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
         pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
                                            kRgb, false, false, false, samples, true, false, true);
         break;
+    case SceneUtility::Over:
+        // The source's alpha over (the overlay's blend); the write mask keeps the target's alpha.
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
+                                           kRgb, true, false, false, samples);
+        break;
     case SceneUtility::Count:
         break;
     }

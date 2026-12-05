@@ -163,15 +163,24 @@ bool the_graph_is_in_order() {
     return ok;
 }
 
-// The real-time graph's node count on a frame without the game's lamps: every node but the reference's, the lamps' passes
-// and the apply that adds their light.
+// The clear layer's nodes (planned on a frame with water or glass).
+std::uint32_t clear_nodes() {
+    std::uint32_t count = 0u;
+    for (const RtNode& node : kRtNodes) {
+        count += node.clear ? 1u : 0u;
+    }
+    return count;
+}
+
+// The real-time graph's node count on a frame without the game's lamps, water or glass: every node but the reference's,
+// the lamps' passes, the apply that adds their light and the clear layer's.
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
                                               node.shader == RtShader::LightsSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
-        count += node.reference || lamps ? 0u : 1u;
+        count += node.reference || lamps || node.clear ? 0u : 1u;
     }
     return count;
 }
@@ -267,6 +276,37 @@ bool the_indirect_light_plans_its_passes() {
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
+    // The clear layer: planned with water or glass and the sky and bounce light (its shading frame and radiance cache),
+    // its visibility first and its colour before the apply; never in the reference.
+    for (const bool with_indirect : {false, true}) {
+        RtPlanInput clear_in{true, true, true};
+        clear_in.clear = true;
+        clear_in.indirect = with_indirect;
+        const RtPlan clear_plan = rt_plan(clear_in);
+        std::vector<std::string_view> clear_names;
+        std::uint32_t at_clear = 0u, at_apply = 0u;
+        for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
+            const RtNode& node = kRtNodes[clear_plan.nodes[n]];
+            if (node.clear) {
+                clear_names.emplace_back(node.name);
+            }
+            at_clear = node.shader == RtShader::Clear ? n : at_clear;
+            at_apply = node.shader == RtShader::Apply ? n : at_apply;
+        }
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear"};
+        ok &= expect(clear_plan.clear == with_indirect && (with_indirect ? clear_names == expected && at_clear < at_apply : clear_names.empty()),
+                     with_indirect ? "water or glass: the clear layer's five passes before the apply" : "without the sky and bounce light: none");
+    }
+    RtPlanInput clear_reference{true, true, true};
+    clear_reference.reference = true;
+    clear_reference.clear = true;
+    clear_reference.indirect = true;
+    const RtPlan clear_ref_plan = rt_plan(clear_reference);
+    bool clear_any = false;
+    for (std::uint32_t n = 0; n < clear_ref_plan.count; ++n) {
+        clear_any = clear_any || kRtNodes[clear_ref_plan.nodes[n]].clear;
+    }
+    ok &= expect(!clear_any && !clear_ref_plan.clear, "the reference plans no clear layer");
     ok &= expect(rt_res_info(RtRes::GiReservoirs).history && rt_res_info(RtRes::GiReservoirs).size == RtSize::Half &&
                      rt_res_info(RtRes::Indirect).size == RtSize::Full && rt_res_info(RtRes::LampsSeen).history,
                  "the reservoirs keep their history at half size, I at full size, the lamps' light for the next gather");
@@ -481,6 +521,15 @@ bool active_runs_the_graph() {
     // The radiance cache is cleared on its first frame alone.
     ok &= expect(second.recorded == nodes - 1u && log.passes == passes + nodes, "the next frame fills no noise and clears no cache again");
     ok &= expect(log.images == images, "and makes no image at the same size");
+    ok &= expect(second.clear_texture == nullptr, "a frame with no water or glass gives the clear layer's colour to no pixel");
+
+    // A frame with water or glass records the clear layer's passes too, and the apply takes its colour.
+    ++world.frame_index;
+    RtFrameInput with_clear = world.input();
+    with_clear.clear = true;
+    const RtFrameReport clear = walk.frame(with_clear);
+    ok &= expect(clear_nodes() == 5u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun, T and colour, then the apply");
 
     // What the frame lacks: it says why and records no pass of the graph.
     ++world.frame_index;
