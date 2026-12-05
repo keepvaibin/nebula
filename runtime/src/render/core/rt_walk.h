@@ -294,8 +294,8 @@ struct RtInstanceIn {
 struct RtSkinIn {
     std::uint64_t key = 0u;          // its structure's name: the mesh, and which of the frame's draws of it
     gpu::Address positions = 0u;     // three floats a vertex
-    gpu::Address matrices = 0u;      // one uint a vertex: its draw matrix in the block
-    gpu::Address indices = 0u;
+    gpu::Address matrices = 0u;      // one uint a vertex: its draw matrix in the block (0 with one_matrix: none read)
+    gpu::Address indices = 0u;       // 0: the vertices in threes (code-drawn water's corners, rt_glue.cpp)
     std::uint32_t vertex_count = 0u, index_count = 0u, index_bytes = 4u;
     std::uint32_t rows_byte = 0u;    // the draw's first row, in bytes from the rows' view's first byte (mesh_at)
     bool one_matrix = false;         // every vertex through the first matrix, whatever it names (NEBULA_ITEM_ONE_MATRIX)
@@ -518,6 +518,14 @@ public:
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
     std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)
     std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
+    std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
+    // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
+    // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
+    struct SiteWaterPart {
+        std::uint32_t id = 0u, skin = 0u, at = 0u;
+    };
+    std::vector<std::uint32_t> frame_water_words;
+    std::vector<SiteWaterPart> frame_water_parts;
     // The scene's draws the tracer leaves out this frame, by why (the audit's coverage, G1): not a surface of the world
     // (a dome, a glow, a drawn shadow); another camera's or no rows; blended or not in the depth; a mesh with no
     // structure; drawn after the tracer's point in the list (in the depth the apply sees, not in the scene).

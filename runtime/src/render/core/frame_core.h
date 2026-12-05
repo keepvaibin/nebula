@@ -365,6 +365,30 @@ public:
         assert(id < meshes_.size());
         return meshes_[id];
     }
+    // A mesh registered on its own (mesh_register) as the game gave it: visit(vertices, vertex_bytes, stride, indices or
+    // null, index_count) under the registry's lock, the game being free to let it go meanwhile; false where the id names
+    // none now. A mesh the game let go stays until its GPU copy retires (apply): the list walking now may draw it, as
+    // the game's code-drawn sea does, sent anew each frame and let go once drawn. Ray tracing's code-drawn water copies
+    // its corners so (rt_glue.cpp rt_site_water).
+    template <class Visit>
+    bool with_live_mesh(std::uint32_t id, Visit&& visit) {
+        const std::lock_guard guard(lock_);
+        auto found = live_meshes_.find(id);
+        if (found == live_meshes_.end()) {
+            found = freed_live_meshes_.find(id);
+            if (found == freed_live_meshes_.end()) {
+                return false;
+            }
+        }
+        if (!found->second.bytes) {
+            return false;
+        }
+        const LiveMesh& live = found->second;
+        const std::byte* const bytes = live.bytes.get();
+        visit(bytes, live.vertex_bytes, live.stride,
+              live.index_count != 0u ? reinterpret_cast<const std::uint32_t*>(bytes + live.vertex_bytes) : nullptr, live.index_count);
+        return true;
+    }
     // Every mesh now placed (its vertices on the GPU), by id: ray tracing's start asks for the structures of what is there.
     template <class Visit>
     void for_each_placed_mesh(Visit&& visit) const {
@@ -483,6 +507,8 @@ private:
     std::vector<Arena> arenas_;
     std::unordered_map<std::uint32_t, LiveModel> live_models_;
     std::unordered_map<std::uint32_t, LiveMesh> live_meshes_;
+    // Meshes the game let go whose GPU copies have not retired yet (with_live_mesh).
+    std::unordered_map<std::uint32_t, LiveMesh> freed_live_meshes_;
     std::vector<Retired> retired_;
     // The frees the list walking now came with (render thread).
     std::vector<std::uint32_t> held_freed_models_, held_freed_meshes_;

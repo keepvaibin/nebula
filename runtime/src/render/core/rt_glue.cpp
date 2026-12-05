@@ -117,6 +117,31 @@ constexpr std::uint32_t kRtDepthTest = 1u << 10u, kRtColourWrite = 1u << 17u;
 constexpr std::uint32_t kRtItemAdds = 1u << 27u;
 // Clear classes (nebula_model.h NEBULA_HIT_GLASS, NEBULA_HIT_WATER; rt_frame.hlsli kClassGlass, kClassWater).
 constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u;
+// Code-drawn water: a site's own shader for a body of water, not a model's material (OceanBowl, OceanSphere, OceanRing:
+// Sea Slide's sea, WaterRoad). Its vertices are the game's each frame (a ring's near parts are sent again as the waves
+// move them), so it has no standing structure: each draw's corners are copied as a mesh in the tracer's layout
+// (positions, attributes, a list corner by corner) into the frame's water arena (one upload, a mesh slot of its own) and
+// posed by the skin pass through the draw's row (core/rt_walk.h RtSkinIn, no indices: the corners in threes).
+constexpr std::uint64_t kRtSiteWaterKey = std::uint64_t{3} << 62u;
+// Its record: water (item word 11's class), roughness 0.03 (bits 16-23: 8 of 255, as falling water's; its index bits
+// stay 0, water's 1.333 by its class, so rt_common.hlsli rt_clear_fall never takes it for a fall).
+constexpr std::uint32_t kRtSiteWaterLook = kRtClassWater | 8u << 16u;
+// The corners one draw of it may give: OceanRing's near part is 2 x 9 points across x 16 along, 6 corners a quad.
+constexpr std::uint32_t kRtSiteWaterCorners = 1u << 18u;
+// The tracer's mesh layout a corner takes: its place (12 bytes), its attributes (24: normal, colour, first coordinate)
+// and its list entry (4).
+constexpr std::uint32_t kRtSiteCornerBytes = 12u + 24u + 4u;
+// All of a frame's code-drawn water (Sea Slide's ring: about half a megabyte); more stays the raster's.
+constexpr std::size_t kRtSiteWaterBytes = std::size_t{8} << 20u;
+
+bool rt_site_water(std::uint64_t vertex_program) noexcept {
+    if ((vertex_program & NEBULA_PROGRAM_SITE) == 0u) {
+        return false;
+    }
+    const auto shader = static_cast<std::uint32_t>((vertex_program & ~NEBULA_PROGRAM_SITE) >> 1u);
+    return shader == NEBULA_SHADER_OCEAN_BOWL || shader == NEBULA_SHADER_OCEAN_SPHERE || shader == NEBULA_SHADER_OCEAN_RING ||
+           shader == NEBULA_SHADER_WATER_ROAD;
+}
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 // A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
@@ -610,13 +635,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4]);
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
+                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water), %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
                          counts ? counted[31] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
-                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_looks,
+                         rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_site_water, rt_->frame_looks,
                          rt_->frame_painted[0], rt_->frame_painted[1], rt_->frame_painted[2],
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
                          rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u);
@@ -1030,6 +1055,9 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
     rt_->frame_player_placed = 0u;
     rt_->frame_cutouts = 0u;
     rt_->frame_blended = 0u;
+    rt_->frame_site_water = 0u;
+    rt_->frame_water_words.clear();
+    rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
     std::fill(std::begin(rt_->frame_left), std::end(rt_->frame_left), 0u);
     rt_->frame_domes = 0u;
@@ -1170,6 +1198,128 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             if (second && mesh.matrices != 0u) {
                 ++rt_->frame_left[2];
                 continue;  // a blended skinned body (a ghost's veil): its pose is the skin pass's, for opaque bodies alone
+            }
+            if (mesh.site_stride != 0u && second && rt_site_water(registries_.pipeline(item.pipeline).desc.vertex)) {
+                // Code-drawn water (rt_site_water): its corners as the tracer's mesh (the frame's water arena, sent after the
+                // loop), posed by the skin pass.
+                const core::PipelineEntry& site = registries_.pipeline(item.pipeline);
+                const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
+                if (id >= rt::kItemsMost) {
+                    break;
+                }
+                // Where its vertices keep the normal, colour and first coordinate (the pipeline's layout: stream 0, the place
+                // first); without one, a normal of 0 (the facet's serves: rt_surface.hlsl shading_normal) and white.
+                std::uint32_t normal_at = NEBULA_NONE32, colour_at = NEBULA_NONE32, coordinate_at = NEBULA_NONE32;
+                for (const NebulaLayoutInput& input : site.inputs) {
+                    if (input.stream != 0u) {
+                        continue;
+                    }
+                    if (input.semantic == NEBULA_INPUT_NORMAL && input.format == 0u && input.offset + 12u <= mesh.site_stride) {
+                        normal_at = input.offset;
+                    } else if (input.semantic == NEBULA_INPUT_COLOR0 && input.format == 2u && input.offset + 4u <= mesh.site_stride) {
+                        colour_at = input.offset;
+                    } else if (input.semantic == NEBULA_INPUT_COORD0 && input.format == 1u && input.offset + 8u <= mesh.site_stride) {
+                        coordinate_at = input.offset;
+                    }
+                }
+                std::vector<std::uint32_t>& water_words = rt_->frame_water_words;
+                std::uint32_t water_at = 0u, corners = 0u;
+                const auto copy_water = [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride, const std::uint32_t* list_of,
+                                      std::uint32_t index_count) {
+                    if (stride != mesh.site_stride || stride < 12u) {
+                        return;  // the id names another mesh now (the game let the drawn one go and took its number again)
+                    }
+                    const std::uint32_t vertex_total = vertex_bytes / stride;
+                    // As the raster draws it (draw_walker.cpp): the item's run of the list where the mesh has one, else
+                    // every vertex.
+                    const bool listed = list_of != nullptr && index_count != 0u;
+                    const std::uint32_t first_index = listed ? std::min(item.first, index_count) : 0u;
+                    const std::uint32_t drawn = listed ? std::min(item.count, index_count - first_index) : vertex_total;
+                    corners = std::min(drawn - drawn % 3u, kRtSiteWaterCorners - kRtSiteWaterCorners % 3u);
+                    if (corners == 0u) {
+                        return;
+                    }
+                    if (water_words.size() * 4u + std::size_t{corners} * kRtSiteCornerBytes > kRtSiteWaterBytes) {
+                        corners = 0u;
+                        return;
+                    }
+                    water_at = static_cast<std::uint32_t>(water_words.size() * 4u);
+                    water_words.resize(water_words.size() + std::size_t{corners} * (kRtSiteCornerBytes / 4u));
+                    // A vertex past the mesh's own reads zeros.
+                    const auto vertex_of = [&](std::uint32_t c) -> const std::byte* {
+                        const std::uint32_t v = listed ? list_of[first_index + c] : c;
+                        return v < vertex_total ? vertices + std::size_t{v} * stride : nullptr;
+                    };
+                    std::uint32_t* water_out = water_words.data() + water_at / 4u;
+                    for (std::uint32_t c = 0; c < corners; ++c, water_out += 3) {
+                        const std::byte* const from = vertex_of(c);
+                        std::uint32_t place[3]{};
+                        if (from != nullptr) {
+                            std::memcpy(place, from, sizeof(place));
+                        }
+                        std::memcpy(water_out, place, sizeof(place));
+                    }
+                    for (std::uint32_t c = 0; c < corners; ++c, water_out += 6) {
+                        const std::byte* const from = vertex_of(c);
+                        std::uint32_t attributes[6] = {0u, 0u, 0u, 0xFFFFFFFFu, 0u, 0u};
+                        if (from != nullptr) {
+                            if (normal_at != NEBULA_NONE32) {
+                                std::memcpy(attributes, from + normal_at, 12u);
+                            }
+                            if (colour_at != NEBULA_NONE32) {
+                                std::memcpy(attributes + 3, from + colour_at, 4u);
+                            }
+                            if (coordinate_at != NEBULA_NONE32) {
+                                std::memcpy(attributes + 4, from + coordinate_at, 8u);
+                            }
+                        }
+                        std::memcpy(water_out, attributes, sizeof(attributes));
+                    }
+                    for (std::uint32_t c = 0; c < corners; ++c) {
+                        *water_out++ = c;  // a list, corner by corner
+                    }
+                };
+                if (!registries_.with_live_mesh(item.mesh, copy_water) || corners == 0u) {
+                    ++rt_->frame_left[3];
+                    continue;
+                }
+                const std::uint32_t water_mesh = water_at;
+                const std::uint32_t row = base + walk_block_rows_[item.block];
+                std::uint32_t words[core::kRtItemWords]{};
+                words[0] = item.block;
+                words[1] = kRtItemSurface | (program_lit(site.desc.pixel) ? kRtItemLit : 0u) |
+                           (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                           ((site.desc.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
+                           (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
+                           item_set_kind(item) | kRtItemDynamic;
+                words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
+                words[3] = water_mesh + corners * 12u;
+                words[4] = water_mesh + corners * 36u;
+                words[5] = 4u;
+                words[6] = water_mesh;
+                words[7] = row;
+                words[8] = kRtNoMap;
+                words[11] = kRtSiteWaterLook;
+                words[12] = 0x00FFFFFFu;  // white, no painted reflection
+                words[13] = walk_previous_[item.block];
+                words[20] = words[8];
+                items.insert(items.end(), std::begin(words), std::end(words));
+                core::RtSkinIn skin;
+                // Named by the draw (its object's slot and part), not the mesh, which the game sends again as the waves move.
+                skin.key = kRtSiteWaterKey | std::uint64_t{item.slot} << 24u | (item.part & 0xFFFFFFu);
+                skin.positions = 0u;  // in the water arena, once it is sent after the loop
+                skin.vertex_count = corners;
+                skin.rows_byte = row * 16u;
+                skin.one_matrix = true;
+                skin.id = id;
+                skin.mask = rt::kMaskBlended;
+                rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
+                rt_->frame_skins.push_back(skin);
+                rt_->frame_clear_draws.emplace_back(i, skin.key);  // its raster draw left out once its structure is built
+                ++rt_->frame_blended;
+                ++rt_->frame_site_water;
+                count_set(item);
+                continue;
             }
             if (mesh.site_stride != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
                 ++rt_->frame_left[3];
@@ -1366,6 +1516,33 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             rt_->frame_domes += dome ? 1u : 0u;
             instances.push_back(instance);
             count_set(item);
+        }
+    }
+    // Code-drawn water's corners, gathered above, sent in one piece and bound as an arena of their own. Without room (the
+    // eight arenas taken, no upload memory) its draws stay the raster's.
+    if (!rt_->frame_water_parts.empty()) {
+        const std::size_t water_bytes = rt_->frame_water_words.size() * 4u;
+        const UploadRing::Allocation water =
+            arenas < rt::kPassMeshArenas ? renderer_.constant_ring().allocate(water_bytes, 256u) : UploadRing::Allocation{};
+        if (water.cpu != nullptr) {
+            std::memcpy(water.cpu, rt_->frame_water_words.data(), water_bytes);
+            std::uint32_t water_offset = 0u;
+            in.mesh[arenas] = rt_->backend().view_of(water.gpu, water_bytes, water_offset);
+            in.mesh_at[arenas] = water_offset;
+            for (const auto& part : rt_->frame_water_parts) {
+                items[std::size_t{part.id} * core::kRtItemWords + 2u] = arenas;
+                rt_->frame_skins[part.skin].positions = water.gpu + part.at;
+            }
+            ++arenas;
+        } else {
+            for (auto part = rt_->frame_water_parts.rbegin(); part != rt_->frame_water_parts.rend(); ++part) {
+                rt_->frame_skins.erase(rt_->frame_skins.begin() + part->skin);
+            }
+            std::erase_if(rt_->frame_clear_draws, [](const auto& draw) { return (draw.second >> 62u) == 3u; });
+            const auto parts = static_cast<std::uint32_t>(rt_->frame_water_parts.size());
+            rt_->frame_blended -= parts;
+            rt_->frame_left[3] += parts;
+            rt_->frame_site_water = 0u;
         }
     }
     const std::size_t item_count = items.size() / core::kRtItemWords;  // before the blocks join them

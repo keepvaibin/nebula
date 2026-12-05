@@ -408,7 +408,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
         const RtSkinIn& skin = in.skins[i];
         const std::uint64_t first = out_at;
         out_at += std::uint64_t{skin.vertex_count} * 12u;
-        if (skin.vertex_count == 0u || skin.positions == 0u || skin.matrices == 0u || skin.indices == 0u) {
+        if (skin.vertex_count == 0u || skin.positions == 0u || (skin.matrices == 0u && !skin.one_matrix)) {
             continue;
         }
         const RtUpload constants = in.allocate(256u, 256u);
@@ -418,7 +418,9 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
         rt::PassBinds binds;
         std::uint32_t positions_at = 0u, matrices_at = 0u;
         binds.buffers[0] = backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 12u, positions_at);
-        binds.buffers[1] = backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
+        // Under one matrix the stream is not read: the positions stand in its binding.
+        binds.buffers[1] = skin.matrices != 0u ? backend_.view_of(skin.matrices, std::uint64_t{skin.vertex_count} * 4u, matrices_at)
+                                               : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
         binds.buffers[2] = rows;
         binds.write_buffer = skin_buffer_;
         SkinConstants sc{};

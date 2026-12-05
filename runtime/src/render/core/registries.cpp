@@ -724,7 +724,9 @@ std::uint32_t Registries::mesh_register(const NebulaFrameMesh& mesh) {
 void Registries::mesh_free(std::uint32_t mesh) {
     const auto hold = gate_->hold();
     const std::lock_guard guard(lock_);
-    live_meshes_.erase(mesh);
+    if (auto node = live_meshes_.extract(mesh); !node.empty()) {
+        freed_live_meshes_.insert(std::move(node));
+    }
     incoming_.freed_meshes.push_back(mesh);
 }
 
@@ -766,6 +768,7 @@ void Registries::lose_device() noexcept {
     retired_.clear();
     held_freed_models_.clear();
     held_freed_meshes_.clear();
+    freed_live_meshes_.clear();
     slot_pages_.clear();
     slot_page_ = {};
     slot_page_used_ = 0u;
@@ -1001,6 +1004,12 @@ void Registries::apply(RegistryOps& ops, std::uint64_t submitted_fence) {
     for (const std::uint32_t id : held_freed_meshes_) {
         const GpuMesh& mesh = meshes_[id];
         retired_.push_back({submitted_fence, mesh.arena, 0u, id, 1u, mesh.arena_size != 0u, mesh.arena_offset, mesh.arena_size});
+    }
+    if (!held_freed_meshes_.empty()) {
+        const std::lock_guard guard(lock_);
+        for (const std::uint32_t id : held_freed_meshes_) {
+            freed_live_meshes_.erase(id);
+        }
     }
     held_freed_models_ = std::move(ops.freed_models);
     held_freed_meshes_ = std::move(ops.freed_meshes);
