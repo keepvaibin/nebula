@@ -9,7 +9,7 @@ Judges run folders written here (run.log, facts.jsonl, a dump) with luma_test.ev
 - crash-at-stop that stopped cleanly: its crash checks fail;
 - crash-at-stop without a "crash: " log expectation, or an unknown ends: refused when the test is read;
 - ends "end" with a crash after the end step: still "crashed";
-- ends "crash": a crash before the end step passes its checks, as before;
+- ends "crash": a crash before the end step passes its checks, as before.
 - ends "crash" on an Android device (HOST android-arm64, whatever computer runs the harness): no dump asked for, a signal's
   end (128 + the signal) passes and a code of 0 does not.
 - a picture reference's "{renderer}" on an Android run names android-<renderer>; on a PC the renderer alone.
