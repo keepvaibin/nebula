@@ -321,8 +321,12 @@ void set_played_language(std::string folder);
 // set_played_language first.
 [[nodiscard]] ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::string& game_id,
                                          const std::string& language, std::vector<ModInfo> scanned);
-// plan_text is the plan as the cooker reads it (first line: the game id). plan_signature adds the files' sizes and
-// times, so a changed mod is cooked again.
+// The game's placement facts (smg_game.luma-placement.json: what a stage patch's arguments by name mean), as the start
+// found them: --luma-facts (Android's app unpacks them), else its package's luma folder. Empty: the cooker reads them
+// beside itself (a build's bins). Set once at start, before the cook.
+void set_placement_facts(const std::filesystem::path& file);
+// plan_text is the plan as the cooker reads it (first line: the game id; `%facts` the placement facts when set).
+// plan_signature adds the files' sizes and times, so a changed mod (or other facts) is cooked again.
 [[nodiscard]] std::string plan_text(const ModPlan& plan, const std::string& game_id);
 [[nodiscard]] std::string plan_signature(const ModPlan& plan, const std::string& game_id);
 // True when `mods` (the current choices) differ from what this run started with; a restart applies them.

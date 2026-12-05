@@ -6405,6 +6405,8 @@ void read_launch_args(int argc, char** argv) {
             args.safe_start = argv[i + 1][0] == '1';
         } else if (key == "--shipped-mods") {
             args.shipped_mods = path_at(i + 1);
+        } else if (key == "--luma-facts") {
+            args.luma_facts = path_at(i + 1);
         } else if (key == "--gpu-driver") {
             args.gpu_driver = path_at(i + 1);
         } else if (key == "--gpu-driver-library") {
@@ -6733,7 +6735,7 @@ int main(int argc, char** argv) {
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
                    key == "--gpu-start-retry" || key == "--extension" || key == "--import" || key == "--imports-taken" ||
-                   key == "--safe-start" || key == "--shipped-mods" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
@@ -6829,6 +6831,15 @@ int main(int argc, char** argv) {
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
             }
+            // The placement facts the stage cook reads (a stage patch's arguments by name): where the package keeps
+            // them, which is not beside the cooker in an installed game or on Android.
+            fs::path facts = ::galaxy::launch_args().luma_facts;
+            if (facts.empty() && !galaxy::package_directory().empty()) {
+                const fs::path packaged = galaxy::package_directory() / "luma" / "smg_game.luma-placement.json";
+                std::error_code facts_error;
+                if (fs::is_regular_file(packaged, facts_error)) facts = packaged;
+            }
+            galaxy::mods::set_placement_facts(facts);
             safe = galaxy::mods::take_safe_start(safe_start_asked()) != galaxy::mods::SafeStart::kNo;
         }
         std::string why;

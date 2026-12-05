@@ -105,6 +105,34 @@ def main():
     check(luma_test.ref_renderer("vulkan", "android-arm64") == "android-vulkan", "an Android run's references are refs/android-vulkan")
     check(luma_test.ref_renderer("vulkan", "windows-x64") == "vulkan" and luma_test.ref_renderer("d3d12", "") == "d3d12",
           "a PC run's references stay refs/<renderer>")
+    # A reference shared by every PC renderer is the device's own in a folder of the device's name beside it (N-2043).
+    f = pathlib.Path("T")
+    check(luma_test.ref_path(f, "2404-f90", "vulkan", "android-arm64") == f / "android-vulkan" / "2404-f90"
+          and luma_test.ref_path(f, "refs/a.png", "vulkan", "android-arm64") == f / "refs" / "android-vulkan" / "a.png",
+          "a device's own copy of a reference shared by the PC's renderers")
+    check(luma_test.ref_path(f, "2404-f90", "d3d12", "windows-x64") == f / "2404-f90"
+          and luma_test.ref_path(f, "refs/{renderer}/x.png", "vulkan", "android-arm64") == f / "refs" / "android-vulkan" / "x.png"
+          and luma_test.ref_path(f, "refs/{renderer}/x.png", "d3d11", "windows-x64") == f / "refs" / "d3d11" / "x.png",
+          "a PC run reads the shared reference; a named renderer is named as before")
+
+    # A step taken on some systems only (the MODS page's buttons row is shorter on Android): left out elsewhere; never
+    # an end, a picture or a step after a condition.
+    plan = {"steps": [{"at": 5, "key": "right"}, {"at": 6, "key": "right", "systems": ["windows", "linux", "macos", "ios"]},
+                      {"at": 7, "key": "space", "systems": ["android"]}, {"at": 20, "end": True}]}
+    kept = {}
+    for system in ("windows", "android"):
+        luma_test.HOST_SYSTEM = system
+        kept[system] = [x["line"] for x in luma_test.read_steps(plan, False, None)]
+    check(kept == {"windows": ["key right", "key right", "end"], "android": ["key right", "key space", "end"]},
+          "a step's systems keep it on those systems only: %s" % kept)
+    for bad in ({"at": 20, "end": True, "systems": ["windows"]}, {"at": 5, "picture": "x", "systems": ["windows"]},
+                {"at": 5, "key": "up", "systems": []}, {"at": 5, "key": "up", "systems": ["dos"]},
+                {"after": {"fact": "a", "exists": True}, "key": "up", "systems": ["windows"]}):
+        try:
+            luma_test.read_steps({"steps": [bad, {"at": 30, "end": True}]}, False, None)
+            check(False, "a step's systems: took %s" % bad)
+        except luma_test.HarnessError:
+            pass
 
     print("\n".join(failed) if failed else "harness ends: every case holds")
     return 1 if failed else 0

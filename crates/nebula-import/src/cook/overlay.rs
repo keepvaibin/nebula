@@ -1,7 +1,7 @@
 //! Mods' files as the game reads them: each file a mod changes or adds is cooked as the disc's were at import and
 //! written to a store of its own, which the game reads over game.pak (runtime/src/asset_store.cpp). The plan names them,
 //! one a line: the game id, then `path<TAB>source file`; `%mods` and `%patch` lines give the patches by key
-//! (overlay_patches), whose facts go in `<store>.facts`.
+//! (overlay_patches), whose facts go in `<store>.facts`; `%facts` names the game's placement facts.
 
 use super::overlay_patches::{apply_patches, facts_text, read_patches, PlanPatches};
 use super::patch::Fact;
@@ -26,6 +26,20 @@ pub struct Change {
 /// The game's store a plan names (`base<TAB>path`, after the game id), if it does.
 fn plan_base(text: &str) -> Option<PathBuf> {
     text.lines().nth(1)?.strip_prefix("base\t").map(PathBuf::from)
+}
+
+/// The game's placement facts the plan names (`%facts<TAB>file`: the game knows where its package keeps them, which
+/// is not always beside the running program: a package's luma folder, an Android app's unpacked copy). None: the
+/// plan names none and the facts are read beside the running program (placement_args).
+pub fn plan_facts(text: &str) -> Result<Option<PathBuf>> {
+    let mut found = None;
+    for file in text.lines().filter_map(|line| line.strip_prefix("%facts\t")) {
+        if file.is_empty() || found.is_some() {
+            bail!("the plan's %facts line names no file, or there are two");
+        }
+        found = Some(PathBuf::from(file));
+    }
+    Ok(found)
 }
 
 /// The plan's game id and files.
@@ -1112,6 +1126,9 @@ fn cook_plan_inner(plan: &Path, output: &Path, facts: &mut Vec<Fact>) -> Result<
     let text = fs::read_to_string(plan).with_context(|| format!("{} cannot be read", plan.display()))?;
     let (game_id, changes) = read_plan(&text)?;
     let patches = read_patches(&text)?;
+    if let Some(file) = plan_facts(&text)? {
+        super::placement_args::use_file(&file);
+    }
     let mut stats = Stats::default();
     let mut written = BTreeMap::new();
     for line in text.lines().filter_map(|line| line.strip_prefix("=material\t")) {
@@ -1643,6 +1660,14 @@ mod tests {
         assert_eq!(changes[1].source, PathBuf::from("/m/B.arc"));
         assert!(read_plan("").is_err());
         assert!(read_plan("short\n").is_err());
+        // The game's placement facts: one %facts line, which the files and the patches pass over.
+        let with_facts = "RMGE01\nObjectData/B.arc\t/m/B.arc\n%facts\t/data/app/luma/smg_game.luma-placement.json\n";
+        assert_eq!(plan_facts(with_facts).unwrap(), Some(PathBuf::from("/data/app/luma/smg_game.luma-placement.json")));
+        assert_eq!(read_plan(with_facts).unwrap().1.len(), 1);
+        assert!(super::super::overlay_patches::read_patches(with_facts).is_ok());
+        assert_eq!(plan_facts("RMGE01\nObjectData/B.arc\t/m/B.arc\n").unwrap(), None);
+        assert!(plan_facts("RMGE01\n%facts\t\n").is_err());
+        assert!(plan_facts("RMGE01\n%facts\ta\n%facts\tb\n").is_err());
         let with_base = "RMGE01\nbase\tD:/g/game.pak\nStageData/A.arc\t/m/A.arc\n";
         assert_eq!(plan_base(with_base), Some(PathBuf::from("D:/g/game.pak")));
         assert_eq!(read_plan(with_base).unwrap().1.len(), 1);

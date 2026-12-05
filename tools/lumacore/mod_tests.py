@@ -2,6 +2,12 @@
 
     mod_tests.py --renderer d3d12|vulkan|d3d11 --bin <folder> --work <folder> [--only suite[/test]] [--lock <file>]
                  [--jobs n] [--pak <file>]
+    mod_tests.py --renderer vulkan --device SERIAL --bin <test-bin-ABI> --work <folder> [--device-lock <file>] ...
+
+With --device the tests run on an Android device over adb (luma_test.py --device, luma_test_android.py: the test app
+dev.nebula.galaxy.test prepared with its game data, the device's lock held by the caller or taken with --device-lock), one
+at a time, and every mod is built for the device's platform (android-arm64 from test-bin-arm64-v8a) in place of this
+computer's: a mod whose luma.json names this computer's platform, or none, is built for the device's (N-2043).
 
 The lumalink program and LumaLink's tree are the LumaLink commit in tools/lumacore/lumalink.commit: without LUMALINK,
 that commit is fetched into a checkout of its own (--lumalink-cache, default ./lumalink-pin, kept between runs so the
@@ -48,6 +54,17 @@ INCLUDED = ["tools/test_driver/extension/luma_test_services.h"]
 HOST_PLATFORM = {"Windows": "windows-x64", "Linux": "linux-x64"}.get(platform.system(), "windows-x64")
 if platform.machine().lower() in ("arm64", "aarch64"):
     HOST_PLATFORM = HOST_PLATFORM.replace("x64", "arm64")
+# A device's mod platform by the ABI of build_apk.ps1's test-bin-<ABI> folder (luma_test_android.py ABIS).
+DEVICE_PLATFORMS = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}
+
+
+def device_platform(bin_dir):
+    """The mod platform of a device run, read from its bin folder's name (test-bin-<ABI>); android-arm64 when it names none."""
+    name = pathlib.Path(bin_dir).name
+    for abi, code in DEVICE_PLATFORMS.items():
+        if name.endswith(abi):
+            return code
+    return "android-arm64"
 
 
 def copies(ll_tree):
@@ -97,19 +114,27 @@ def needed_ids(mod: pathlib.Path):
     return [n.get("id") for n in manifest_of(mod).get("needs", []) if isinstance(n, dict)]
 
 
-def platforms_of(mod: pathlib.Path):
+def platforms_of(mod: pathlib.Path, target=HOST_PLATFORM):
+    """The platforms a mod is built for: its luma.json's, else `target` (the platform the game runs on). For another target
+    than this computer (a device), this computer's platform in the list stands for the target's."""
     try:
         manifest = json.loads((mod / "luma.json").read_text(encoding="utf-8"))
     except ValueError:
-        return [HOST_PLATFORM]
+        return [target]
     code = manifest.get("code") if isinstance(manifest, dict) else None
     platforms = code.get("platforms") if isinstance(code, dict) else None
-    return list(platforms) if isinstance(platforms, list) and platforms else [HOST_PLATFORM]
+    if not (isinstance(platforms, list) and platforms):
+        return [target]
+    listed = list(platforms)
+    if target != HOST_PLATFORM and HOST_PLATFORM in listed:
+        listed = [p for p in listed if p != HOST_PLATFORM]
+        listed += [] if target in listed else [target]
+    return listed
 
 
-def build_one(lumalink, mod, names, sdk, log_folder):
+def build_one(lumalink, mod, names, sdk, log_folder, target=HOST_PLATFORM):
     cmd = [str(lumalink), "build", str(mod), "--names", str(names), "--sdk", str(sdk)]
-    for p in platforms_of(mod):
+    for p in platforms_of(mod, target):
         cmd += ["--platform", p]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -127,7 +152,8 @@ def prepare(args, lumalink, work, ll_tree):
     if not (names / "luma_types.json").exists() and (pathlib.Path(args.bin) / "luma_types.json").exists():
         names = pathlib.Path(args.bin)
     # What is built depends on the selection too: a run of some tests builds only their mods.
-    stamp = stamp_of(lumalink, ll_tree, names) + ("" if not args.only else " only " + " ".join(sorted(args.only)))
+    stamp = (stamp_of(lumalink, ll_tree, names) + ("" if not args.only else " only " + " ".join(sorted(args.only)))
+             + " for " + getattr(args, "target", HOST_PLATFORM))
     stamp_file = work / "tree.stamp"
     failed_file = work / "tree.failed.json"
     if stamp_file.exists() and stamp_file.read_text() == stamp and failed_file.exists():
@@ -168,7 +194,7 @@ def prepare(args, lumalink, work, ll_tree):
             if not wave:
                 # Needs in a circle (a loader test of exactly that): built as they are, each without the others.
                 wave = left
-            for mod, why in pool.map(lambda m: build_one(lumalink, m, names, sdk, logs), wave):
+            for mod, why in pool.map(lambda m: build_one(lumalink, m, names, sdk, logs, getattr(args, "target", HOST_PLATFORM)), wave):
                 if why is not None:
                     failed[mod] = why
             left = [m for m in left if m not in wave]
@@ -230,7 +256,9 @@ def run_unit(args, unit, work):
            "--lock", str(lock)]
     for name in unit["tests"]:
         cmd += ["--test", name]
-    if args.pak:
+    if getattr(args, "device", None):
+        cmd += ["--device", args.device] + (["--device-lock", args.device_lock] if args.device_lock else [])
+    elif args.pak:
         cmd += ["--pak", args.pak]
     while args.wait_while and pathlib.Path(args.wait_while).exists():
         time.sleep(30)
@@ -304,6 +332,23 @@ def chains(names, tests):
     return list(units.values())
 
 
+def pc_start_only(test: dict):
+    """Why a test is not for an Android device ("" when it is): it proves a start only a computer's game makes (a mod installed
+    by the import start argument, game files hidden from the start, a safe start asked by argument: the Android app imports
+    with its own screen, its game files are its own and its game screen takes no start arguments, so luma_test_android.py
+    run_on_device refuses all three), or its "systems" leave Android out. The computers' runs of the same test prove it."""
+    for m in test.get("mods", []):
+        if isinstance(m, dict) and m.get("install") == "import":
+            return "a mod installed by the import start argument"
+    if test.get("hide_game_files"):
+        return "game files hidden from the start"
+    if test.get("safe_start") == "asked":
+        return "a safe start asked by argument"
+    if isinstance(test.get("systems"), list) and "android" not in test["systems"]:
+        return "it runs on %s" % ", ".join(test["systems"])
+    return ""
+
+
 def plan_origin(args, prefix, copy, run_root, build_failed):
     """What one origin's suites run: (rows already known, units, the tests to judge). A test the selection takes
     brings the tests it continues from. Each test's run folder is emptied first."""
@@ -326,6 +371,9 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
             folder = suite / name
             test = tests[name]
             if test.get("renderers") and args.renderer not in test["renderers"]:
+                continue
+            if getattr(args, "device", None) and pc_start_only(test):
+                print("mod_tests: %s/%s left out on a device: %s" % (label, name, pc_start_only(test)), flush=True)
                 continue
             broken = [m for m in test_mods(folder, test) if m in build_failed]
             if broken:
@@ -580,7 +628,15 @@ def main():
     parser.add_argument("--lumalink-cache", default=os.environ.get("LUMALINK_CACHE", "lumalink-pin"),
                         help="the pinned LumaLink's checkout and build when LUMALINK is not given (or LUMALINK_CACHE)")
     parser.add_argument("--commit", help="the commit the results are recorded under (default: the tree's HEAD)")
+    parser.add_argument("--device", help="an Android device's adb serial: the tests run there, one at a time, with --bin "
+                                         "build_apk.ps1's test-bin-<ABI> (the test app prepared on it)")
+    parser.add_argument("--device-lock", help="the device's lock, taken by each runner (none: the caller holds it)")
     args = parser.parse_args()
+    args.target = HOST_PLATFORM
+    if args.device:
+        if args.renderer != "vulkan":
+            raise SystemExit("a device runs Vulkan only: --renderer vulkan")
+        args.target, args.parallel = device_platform(args.bin), 1
     lumalink = os.environ.get("LUMALINK")
     if not lumalink:
         lumalink, ll_checkout = pinned_lumalink(pathlib.Path(args.lumalink_cache).resolve())

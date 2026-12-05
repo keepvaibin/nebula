@@ -12,6 +12,10 @@
     "name": "EggStarGalaxy",
     "scenario": 1
   },
+  "window": [
+    1280,
+    720
+  ],
   "steps": [
     {
       "at": 40,

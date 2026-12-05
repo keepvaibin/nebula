@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2221-facts",
-  "about": "facts: the system's platform, x64, the run's renderer, the disc's region and id, LumaCore 1.0, en-US, os and gpu empty",
+  "about": "facts: the system's platform, x64 on Windows and Linux and ARM64 on Android and iOS, the run's renderer, the disc's region and id, LumaCore 1.0, en-US, os and gpu empty",
   "proves": [
     "services.system"
   ],
@@ -65,7 +65,19 @@
     },
     {
       "fact": "mod.sys-facts.arch",
-      "is": 0
+      "is": 0,
+      "systems": [
+        "windows",
+        "linux"
+      ]
+    },
+    {
+      "fact": "mod.sys-facts.arch",
+      "is": 1,
+      "systems": [
+        "android",
+        "ios"
+      ]
     },
     {
       "fact": "mod.sys-facts.renderer",

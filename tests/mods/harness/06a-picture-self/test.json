@@ -6,6 +6,10 @@
     "harness.self"
   ],
   "bare": true,
+  "window": [
+    1280,
+    720
+  ],
   "steps": [
     {
       "at": 300,

@@ -2562,6 +2562,21 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     return plan;
 }
 
+namespace {
+std::mutex g_placement_facts_mutex;
+fs::path g_placement_facts;
+
+fs::path placement_facts() {
+    const std::lock_guard<std::mutex> lock(g_placement_facts_mutex);
+    return g_placement_facts;
+}
+}  // namespace
+
+void set_placement_facts(const fs::path& file) {
+    const std::lock_guard<std::mutex> lock(g_placement_facts_mutex);
+    g_placement_facts = file;
+}
+
 std::string plan_text(const ModPlan& plan, const std::string& game_id) {
     std::string text = game_id + "\n";
     {
@@ -2590,6 +2605,7 @@ std::string plan_text(const ModPlan& plan, const std::string& game_id) {
     for (const ModPlan::Patch& texture : plan.textures) {
         text += "%texture\t" + texture.mod_id + "\t" + texture.entry + "\t" + galaxy::path_text(texture.host) + "\n";
     }
+    if (const fs::path facts = placement_facts(); !facts.empty()) text += "%facts\t" + galaxy::path_text(facts) + "\n";
     return text;
 }
 
@@ -2636,6 +2652,13 @@ std::string plan_signature(const ModPlan& plan, const std::string& game_id) {
         const auto time = fs::last_write_time(texture.host, ec).time_since_epoch().count();
         text += "%texture\t" + texture.mod_id + "\t" + texture.entry + "\t" + galaxy::path_text(texture.host) + "\t" +
                 std::to_string(size) + "\t" + std::to_string(static_cast<long long>(time)) + "\n";
+    }
+    // Other placement facts (a game updated, or found where it was not before) cook the stage patches again.
+    if (const fs::path facts = placement_facts(); !facts.empty()) {
+        std::error_code ec;
+        const auto size = fs::file_size(facts, ec);
+        const auto time = fs::last_write_time(facts, ec).time_since_epoch().count();
+        text += "%facts\t" + galaxy::path_text(facts) + "\t" + std::to_string(size) + "\t" + std::to_string(static_cast<long long>(time)) + "\n";
     }
     return text;
 }

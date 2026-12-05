@@ -18,6 +18,10 @@
       "loads": false
     }
   ],
+  "window": [
+    1280,
+    720
+  ],
   "steps": [
     {
       "at": 120,

@@ -116,6 +116,12 @@ final class Harness {
             "--crash-dumps", folder.getPath(),
             "--module", libraries + "/libsmg_game.so",
             "--extension", libraries + "/libnebula_test_extension.so"));
+        // The game's placement facts, as the player's start names them (GameActivity): a stage patch's arguments by name.
+        final File facts = GameFiles.lumaFacts(activity);
+        if (facts != null) {
+            arguments.add("--luma-facts");
+            arguments.add(facts.getPath());
+        }
         // The run's --diagnostics (luma_test_android.py writes the runner's and the test's names to diagnostics.txt);
         // the game checks the names, so one it does not know ends the start with its message.
         final String diagnostics = diagnostics(new File(folder, "diagnostics.txt"));
@@ -134,6 +140,36 @@ final class Harness {
     static boolean diagnosing(Activity activity, String name) {
         final String run = run(activity);
         return run != null && ("," + diagnostics(new File(folder(activity, run), "diagnostics.txt")) + ",").contains("," + name + ",");
+    }
+
+    /**
+     * The window the run's test names, {width, height} in pixels (luma_test_android.py writes window.txt: "1280 720"),
+     * or null: no harness run, or a test that names none (it plays at the screen's size, as the tablet's tour).
+     */
+    static int[] window(Activity activity) {
+        final String run = run(activity);
+        if (run == null) {
+            return null;
+        }
+        final File file = new File(folder(activity, run), "window.txt");
+        if (!file.isFile()) {
+            return null;
+        }
+        try {
+            final String line = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+            if (!line.matches("[0-9]{2,5} [0-9]{2,5}")) {
+                throw new IllegalStateException("harness run: window.txt takes a width and a height: " + line);
+            }
+            final String[] parts = line.split(" ");
+            final int width = Integer.parseInt(parts[0]);
+            final int height = Integer.parseInt(parts[1]);
+            if (width < 64 || height < 64 || width > 16384 || height > 16384) {
+                throw new IllegalStateException("harness run: window.txt's size is 64 to 16384 a side: " + line);
+            }
+            return new int[] {width, height};
+        } catch (IOException failed) {
+            throw new IllegalStateException("harness run: window.txt could not be read", failed);
+        }
     }
 
     /** The overlay probe (OverlayProbe) when this harness run's --diagnostics names overlay-probe. */

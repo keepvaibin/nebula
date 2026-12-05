@@ -1,0 +1,97 @@
+"""harness_mod_tests_device_test.py: mod_tests.py on an Android device (N-2043), without a device.
+
+python -X utf8 -I tools/lumacore/tests/harness_mod_tests_device_test.py
+
+1. device_platform: the mod platform of test-bin-<ABI> (arm64-v8a: android-arm64, x86_64: android-x64; android-arm64 else).
+2. platforms_of: a mod naming this computer's platform, or none, is built for the device's; one naming only others keeps them.
+3. pc_start_only: a test of a start only a computer's game makes (import by start argument, hidden game files, a safe start
+   asked), or whose "systems" leave Android out, is named, so a device run leaves it out; every other test is run.
+4. run_unit: a device run gives the runner --device (and --device-lock when given) and no --pak; a computer's run gives --pak.
+The runner is not started: subprocess.run is replaced by one that records what it was given.
+Exit 0 when every case holds.
+"""
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import mod_tests  # noqa: E402
+
+
+def main():
+    failures = []
+
+    def check(ok, what):
+        if not ok:
+            failures.append(what)
+
+    check(mod_tests.device_platform("D:/x/test-bin-arm64-v8a") == "android-arm64", "test-bin-arm64-v8a is android-arm64")
+    check(mod_tests.device_platform("D:/x/test-bin-x86_64") == "android-x64", "test-bin-x86_64 is android-x64")
+    check(mod_tests.device_platform("D:/x/bins") == "android-arm64", "a folder naming no ABI: android-arm64")
+
+    host = mod_tests.HOST_PLATFORM
+    with tempfile.TemporaryDirectory() as tmp:
+        t = pathlib.Path(tmp)
+
+        def mod(name, manifest):
+            folder = t / name
+            folder.mkdir()
+            (folder / "luma.json").write_text(json.dumps(manifest), encoding="utf-8")
+            return folder
+
+        plain = mod("plain", {"id": "plain"})
+        mine = mod("mine", {"id": "mine", "code": {"platforms": [host, "linux-arm64"]}})
+        other = mod("other", {"id": "other", "code": {"platforms": ["macos-arm64"]}})
+        check(mod_tests.platforms_of(plain) == [host], "no platforms: this computer's")
+        check(mod_tests.platforms_of(plain, "android-arm64") == ["android-arm64"], "no platforms on a device: the device's")
+        check(mod_tests.platforms_of(mine, "android-arm64") == ["linux-arm64", "android-arm64"],
+              "this computer's platform stands for the device's: %s" % mod_tests.platforms_of(mine, "android-arm64"))
+        check(mod_tests.platforms_of(mine) == [host, "linux-arm64"], "on this computer the list as written")
+        check(mod_tests.platforms_of(other, "android-arm64") == ["macos-arm64"], "a mod built for others only keeps them")
+
+        check(mod_tests.pc_start_only({"mods": [{"path": "../m", "install": "import"}]}) != "", "import by start argument")
+        check(mod_tests.pc_start_only({"hide_game_files": ["NebulaData/x"]}) != "", "hidden game files")
+        check(mod_tests.pc_start_only({"safe_start": "asked"}) != "", "a safe start asked by argument")
+        check(mod_tests.pc_start_only({"safe_start": "crash", "mods": ["../m", {"path": "../n", "install": "placed"}]}) == "",
+              "a placed mod and the crash record's safe start run on a device")
+        check(mod_tests.pc_start_only({"systems": ["windows", "linux", "macos"]}) != ""
+              and mod_tests.pc_start_only({"systems": ["windows", "android"]}) == "",
+              "a test whose systems leave Android out is left out on a device; one that names Android runs")
+        listed = sorted("%s/%s" % (p.parent.parent.name, p.parent.name) for p in mod_tests.TESTS.glob("*/*/test.json")
+                        if mod_tests.pc_start_only(json.loads(p.read_text(encoding="utf-8"))))
+        check("import/6102-import-refused" in listed and "draw/2404-draw-text" not in listed and len(listed) < 20,
+              "tests/mods: the import tests are left out on a device, the drawing ones are not: %s" % listed)
+
+        seen = []
+        real = subprocess.run
+
+        def fake(cmd, **kw):
+            seen.append([str(c) for c in cmd])
+            return subprocess.CompletedProcess(cmd, 0)
+        subprocess.run = fake
+        try:
+            unit = {"origin": "", "suite": t / "draw", "index": 0, "tag": "", "tests": ["2404-draw-text"], "run_root": t / "runs"}
+            base = dict(bin="B", renderer="vulkan", commit="c", wait_while=None, pak="P.pak")
+            mod_tests.run_unit(argparse.Namespace(device="SER", device_lock="L", **base), unit, t / "w1")
+            mod_tests.run_unit(argparse.Namespace(device=None, device_lock=None, **base), unit, t / "w2")
+            mod_tests.run_unit(argparse.Namespace(**base), unit, t / "w3")
+        finally:
+            subprocess.run = real
+        dev, pc, old = seen
+        check("--device" in dev and dev[dev.index("--device") + 1] == "SER" and "--device-lock" in dev and "--pak" not in dev,
+              "a device run: --device and --device-lock, no --pak: %s" % dev)
+        check("--device" not in pc and "--pak" in pc and "--device" not in old and "--pak" in old,
+              "a computer's run: --pak, no --device (and an args without the device fields)")
+
+    for f in failures:
+        print("FAIL:", f)
+    print("mod_tests on a device: %s" % ("holds" if not failures else "%d failures" % len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

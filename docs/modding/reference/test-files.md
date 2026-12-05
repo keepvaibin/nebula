@@ -79,6 +79,7 @@ Any key that is not on this page, anywhere in the file, stops the test with an e
 | `diagnostics` | No | The game's own records for the run, as a list of the names its `--diagnostics` option takes (`present-stats`, `frame-times`, `timeline`; the list is `runtime/include/galaxy/launch_args.h`). With `timeline`, the record is the run folder's `timeline.bin`. |
 | `bare` | No | `true` runs the game with no test code in it. Only `wait`, `picture`, `key`, `text`, `settings` and `end` steps are allowed, and only log, picture and sound checks. A bare test has no mods. |
 | `hide_game_files` | No | Paths inside the game's folder that the run's copy of the game leaves out. |
+| `systems` | No | Any of `windows`, `linux`, `macos`, `android` and `ios`: the systems the test runs on. Elsewhere its result is `not-run`, naming them. |
 
 ## Mod entries
 
@@ -144,6 +145,8 @@ With `"time": "real"`, the game steps on the computer's own clock, as when you p
 ## Steps
 
 Each step has `at` (a frame) or `after` (a condition), and exactly one action. Steps on the same frame run in the order written. Input steps can overlap: the buttons held are all the buttons of every input step that is running.
+
+A step with `systems` (any of `windows`, `linux`, `macos`, `android` and `ios`) is taken on those systems only, for a menu whose buttons differ by system: the **Mods** page's row of buttons is shorter on Android, so one key press fewer reaches **DETAILS** there. Such a step has `at`, and is not an `end` or `picture` step.
 
 ### Waiting for a condition
 
