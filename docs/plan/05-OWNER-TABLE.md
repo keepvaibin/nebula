@@ -15,17 +15,17 @@ Kept 12-05. The step board (docs/plan/native/steps.tsv on main 6b1828bf27): 167 
 | N-1040, N-1042, N-1043, N-1044, N-1049, N-1052, N-1063, N-1069, N-1070, P-338 | Changes to the gate itself (tools/gate: pictures.py, band.py, gate.py's lanes and lock, the coverage and measure jobs) | Agent B's brief forbids edits to tools/gate and to fast_pipeline.py | Name the agent that may change tools/gate, or allow it for these rows |
 | P-191, P-243 | Game rules that follow the screen's shape (the run volumes, the frustum rules) | Gameplay changes wait for the owner (11-13) | The answers already given 11-19 to be confirmed as the rule for the remaining actors |
 | N-1017 | A run that switches a visible window to borderless full screen | Test windows stay hidden (the owner's rule); the switch is proved by unit tests and window-resize | Allow one visible run over the owner's display |
-| P-049, P-057, P-030 | DLSS made off the render thread | DLSS is not installed on this PC (`[streamline] not installed`); installing it is a download | Allow the Streamline and DLSS download, or leave the rows to a tester with it |
+| P-049, P-057 | DLSS made off the render thread | DLSS is not installed on this PC (`[streamline] not installed`); installing it is a download | Allow the Streamline and DLSS download, or leave the rows to a tester with it |
 | Z.2 | The end check's first check, "every row of the plan is closed" | The rows in "Hardware not here" below cannot be closed on this PC, its tablet or Icarus; the owner's order of 12-05 detaches them (and ray tracing) from the 173 steps | Z.2 is run with those rows listed as detached, not closed |
 | Z.3 | The two builds installed and run: "the apk is installed over the tablet's game" | Agent B's brief allows only the test package (dev.nebula.galaxy.test) on the tablet, never the player's game (dev.nebula.galaxy); no release, tag or upload is the agents' | Install the final apk over the player's game yourself, or let the test package stand in for it; release, tag and upload after |
-| P-368 | The three program hooks the tracer filled | They may be filled again by the ray tracing merge | Decide after the rt/integrated merge (B5) |
+| P-368 | The three program hooks the tracer filled (ENV_FETCH, AMBIENT_TERM, the fog curve) | rt/integrated keeps them as main does; removing them regenerates every program text, which the ray tracing merge also does, so it is done once, right after that merge | Approve the rt/integrated merge (B5); P-368 follows it |
 
 ## Hardware not here
 
 | Rows | Needs | What is owed |
 | --- | --- | --- |
 | G10.10 (device part) | A low-end Android phone (about 4 GB, Mali), a variable-refresh PC display | The pacing matrix run on each |
-| G10.16 (Metal part), M-074, P-031, P-035, P-302 | A Mac with Apple silicon, an iPhone | Metal's depth and stencil store and pictures; draw.native on Metal; the scene pass's stores measured; the released app on Apple silicon; Metal's AA wait and bloom pipelines |
+| G10.16 (Metal part), M-074, P-030 (Metal part), P-031, P-035, P-302 | A Mac with Apple silicon, an iPhone | Metal's depth and stencil store and pictures; draw.native on Metal; Metal's frame waits (renderer_mtl_draw.mm, the MetalFX upscaler replaced; Vulkan's part is done); the scene pass's stores measured; the released app on Apple silicon; Metal's AA wait and bloom pipelines |
 | M-031 (macOS), M-012 (macOS, iOS) | A Mac, an iPhone | The fatal handler with mods on; the microphone and camera backends |
 | M-031 (Linux game run), M-012 (Linux), P-344, P-366 | A Linux desktop with a graphics card (an NVIDIA one for P-344) | tests/mods/aftercrash there; the microphone and camera backends; the present-wait quirk bounded by driver; FSR 3 on a real Linux driver |
 | M-006 | A Windows on ARM64 machine | The game and the game module's guard built and run there |

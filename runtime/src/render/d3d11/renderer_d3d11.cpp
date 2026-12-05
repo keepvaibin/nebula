@@ -155,6 +155,12 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
             set_post_process_status(off);
             std::cerr << "[post-process] off; presenting with the plain blit\n";
         }
+        // Frame generation (DLSS's or FSR 3's) runs on Direct3D 12 and Vulkan only: a setting asking for it is named
+        // here, and every picture drawn is presented as drawn.
+        if (const unsigned generation = get_render_config().frame_generation; generation != 0u) {
+            std::cerr << "[frame-generation] not offered on Direct3D 11 (setting " << generation
+                      << "): each picture drawn is presented\n";
+        }
     } catch (const std::exception& error) {
         std::cerr << "[Renderer] Direct3D 11 initialize failed: " << error.what() << '\n';
         init_error_ = error.what();
