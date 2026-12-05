@@ -168,6 +168,16 @@ void hdr_output() {
            "HDR last write constants");
     set_post_output(constants, PostOutput{}, 1920u, 1080u);
     expect(constants.origin[2] == 1 && constants.origin[3] == 0, "SDR last write constants are the window's, as before HDR");
+    // A 10-bit SDR window: the SDR write at 1023 levels; its capture the 8-bit write (the gates' pictures stay 8-bit).
+    PostOutput ten_bit{};
+    ten_bit.ten_bit = true;
+    set_post_output(constants, ten_bit, 1920u, 1080u);
+    expect(constants.origin[2] == 3 && constants.origin[3] == 0, "a 10-bit SDR window's last write");
+    expect(capture_output(ten_bit) == PostOutput{}, "a 10-bit window's capture: the 8-bit SDR write");
+    PostOutput both = levels;
+    both.ten_bit = true;
+    set_post_output(constants, both, 1920u, 1080u);
+    expect(constants.origin[2] == 2, "HDR10 over 10-bit SDR");
     // A capture of the calibration: the SDR write with the test box's word; of any other HDR picture, the plain SDR write.
     const PostOutput capture = capture_output(levels);
     expect(!capture.hdr && capture.pattern == HdrPattern::Black && capture.black == 100u && capture.peak_nits == 1000u,
@@ -236,6 +246,68 @@ void hdr_output() {
     expect(hdr_pattern_code(peak_test, box_left + 2, box_top + 2, 1920, 1080) == 0.0f &&
                close_to(hdr_pattern_code(peak_test, middle_x, middle_y, 1920, 1080), pq_encode(2.0f), 1e-6f),
            "the black test: a star at the black level on true black");
+    // The paper white step's still: over the test box's rows, 16:9 at most the picture's width, the window's half the
+    // game's; its white card at the SDR white, its lights past it, the encode the game's (the live levels apply).
+    for (const std::array<int, 2>& shape : shapes) {
+        const HdrBox b = hdr_still_box(shape[0], shape[1]);
+        const int wide = hdr_still_width(shape[0], shape[1]);
+        expect(b.left >= 0 && b.left + wide <= shape[0] && b.top == hdr_box(shape[0], shape[1]).top &&
+                   b.side == hdr_box(shape[0], shape[1]).side && wide >= b.side,
+               "the still over the test box's rows at every shape");
+        float rgb[3]{};
+        expect(!hdr_still_picture(b.left + wide / 2, b.top + b.side, shape[0], shape[1], rgb) &&
+                   !hdr_still_picture(b.left + wide / 2, shape[1] - 1, shape[0], shape[1], rgb),
+               "the window's half is the game's");
+    }
+    {
+        const HdrBox b = hdr_still_box(1920, 1080);
+        const int wide = hdr_still_width(1920, 1080);
+        expect(wide == static_cast<int>(16.0f / 9.0f * static_cast<float>(b.side) + 0.5f) && b.left == (1920 - wide) / 2,
+               "16:9 at 1920x1080, centred");
+        const auto at = [&](float u, float v, float rgb[3]) {
+            return hdr_still_picture(b.left + static_cast<int>(u * static_cast<float>(wide)),
+                                     b.top + static_cast<int>(v * static_cast<float>(b.side)), 1920, 1080, rgb);
+        };
+        float rgb[3]{};
+        expect(at(0.18f, 0.40f, rgb) && rgb[0] == 1.0f && rgb[1] == 1.0f && rgb[2] == 1.0f, "the white card at the SDR white");
+        expect(at(0.40f, 0.50f, rgb) && close_to(std::pow(rgb[0], 2.2f), 0.18f, 1e-4f), "the 18% grey card");
+        expect(at(0.66f, 0.24f, rgb) && close_to(std::pow(rgb[0], 2.2f), kHdrStillStarLight, 1e-3f), "the star at six times white");
+        expect(at(0.84f, 0.24f, rgb) && close_to(std::pow(rgb[0], 2.2f), kHdrStillDiscLight, 1e-3f), "the disc at twice white");
+        expect(at(0.08f, 0.86f, rgb) && rgb[0] == 0.0f && at(0.92f, 0.86f, rgb) && rgb[0] == 1.0f, "the ramp, black to white");
+        float sky_top[3]{};
+        float sky_low[3]{};
+        float grass[3]{};
+        expect(at(0.40f, 0.02f, sky_top) && at(0.40f, 0.30f, sky_low) && at(0.97f, 0.75f, grass) && sky_top[2] > sky_top[0] &&
+                   sky_low[0] > sky_top[0] && grass[1] > grass[0] && grass[1] > grass[2],
+               "the sky paling to the horizon, grass below");
+        // Through the encode at the live levels: the card at the paper white, the star rolled into the display's peak.
+        float card[3]{};
+        float star[3]{};
+        at(0.18f, 0.40f, rgb);
+        hdr10_encode(rgb, 240u, 600u, card);
+        at(0.66f, 0.24f, rgb);
+        hdr10_encode(rgb, 240u, 600u, star);
+        expect(close_to(pq_decode(card[1]), 240.0f, 3.0f), "the card at the paper white");
+        expect(pq_decode(star[1]) > pq_decode(card[1]) && pq_decode(star[1]) <= 600.5f, "the star past it, within the peak");
+    }
+    PostOutput still_shown = levels;
+    still_shown.pattern = HdrPattern::None;
+    still_shown.still = true;
+    set_post_output(constants, still_shown, 1920u, 1080u);
+    expect(constants.turn[3] == 1 && constants.origin[2] == 2, "the HDR write draws the still");
+    const PostOutput still_capture = capture_output(still_shown);
+    expect(!still_capture.hdr && still_capture.still, "a capture keeps the still");
+    set_post_output(constants, levels, 1920u, 1080u);
+    expect(constants.turn[3] == 0, "no still otherwise");
+    {
+        galaxy::render::HdrCalibration still_up;
+        still_up.active = true;
+        still_up.still = true;
+        galaxy::render::set_hdr_calibration(still_up);
+        expect(post_output_for(cfg, display).still, "the calibration's still reaches the write");
+        galaxy::render::set_hdr_calibration(galaxy::render::HdrCalibration{});
+        expect(!post_output_for(cfg, display).still, "and leaves with it");
+    }
     // HDR is wanted only with the setting and a display that offers it.
     cfg.hdr = false;
     expect(!hdr_output_wanted(cfg, display), "HDR off in the settings");

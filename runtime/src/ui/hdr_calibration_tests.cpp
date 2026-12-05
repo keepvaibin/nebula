@@ -52,8 +52,6 @@ int main() {
         check(cal::level_text(cal::Step::Black, cal::Levels{1000u, 0u, 200u}) == "0 NITS", "true black's text");
         check(cal::level_text(cal::Step::Black, cal::Levels{1000u, 127u, 200u}) == "2.0000 NITS", "the black's text at its slider's right end");
         check(cal::status_number(cal::Step::Black, 5u, 127u) == (2 | 5 << 4 | 127 << 16), "the status number's fields");
-        check(cal::status_number(cal::Step::PaperWhite, 5u, 127u, true) == (3 | 5 << 4 | 127 << 16 | 1 << 28),
-              "the reference stage's wait bit");
 
         // Nothing up: nothing taken, nothing drawn.
         galaxy::render::NativeSettingsView view;
@@ -108,7 +106,23 @@ int main() {
         cal::fill(view);
         check(step_of(view) == 3u && last_of(view) == 42u && view.status_text == "240 NITS", "the paper white step");
         check(galaxy::render::hdr_calibration().pattern == HdrPattern::None && galaxy::render::hdr_calibration().active,
-              "the game itself at the paper white step");
+              "no test box at the paper white step");
+        // No scene of the player's (no check set yet: the title): the still; with a file in play, the scene itself.
+        check(galaxy::render::hdr_calibration().still, "the still where no scene is in play");
+        bool in_play = true;
+        cal::set_scene_check([&in_play] { return in_play; });
+        cal::fill(view);
+        check(!galaxy::render::hdr_calibration().still && galaxy::render::hdr_calibration().active,
+              "the player's scene itself where a file is in play");
+        in_play = false;
+        cal::fill(view);
+        check(galaxy::render::hdr_calibration().still, "the still follows the scene under the menu");
+        cal::key(VK_BACK, false);
+        check(!galaxy::render::hdr_calibration().still, "no still at the black step");
+        cal::key(VK_RETURN, false);
+        check(galaxy::render::hdr_calibration().still, "the still again at the paper white step");
+        in_play = true;
+        cal::fill(view);
         cal::key(VK_RIGHT, false);
         check(!saved, "nothing saved before Save");
         cal::key(VK_SPACE, false);
@@ -116,7 +130,7 @@ int main() {
               "save hands over the levels found");
         check(!galaxy::render::hdr_calibration().active, "the settings' levels again after save");
 
-        // Cancel keeps nothing: Escape, closing the menu, the picture leaving HDR.
+        // Cancel keeps nothing: Escape, closing the menu, the display no longer taking HDR.
         saved.reset();
         cal::open(settings, display, [&saved](const cal::Levels& levels) { saved = levels; });
         cal::key(VK_RIGHT, false);
@@ -125,11 +139,33 @@ int main() {
         cal::open(settings, display, [&saved](const cal::Levels& levels) { saved = levels; });
         cal::close();
         check(!cal::up() && !saved && !galaxy::render::hdr_calibration().active, "the menu closed cancels");
+        // A moment without the HDR swap chain (a resize, Alt+Tab) holds it where it is, the levels kept.
         cal::open(settings, display, [&saved](const cal::Levels& levels) { saved = levels; });
+        cal::key(VK_RIGHT, false);
+        cal::fill(view);
+        const unsigned held_place = place_of(view);
         display.active = false;
         galaxy::render::set_display_hdr(display);
+        check(cal::fill(view) && cal::up() && place_of(view) == held_place && galaxy::render::hdr_calibration().active,
+              "a moment without the HDR swap chain holds it");
+        display.active = true;
+        galaxy::render::set_display_hdr(display);
+        check(cal::fill(view) && place_of(view) == held_place, "and it goes on where it was");
+        // Frame generation holding the picture SDR, or the display leaving HDR: cancelled.
+        display.active = false;
+        display.held_sdr = true;
+        galaxy::render::set_display_hdr(display);
         check(!cal::fill(view) && !cal::up() && !saved && !galaxy::render::hdr_calibration().active,
-              "the picture leaving HDR cancels");
+              "frame generation holding the picture SDR cancels");
+        display.held_sdr = false;
+        display.active = true;
+        galaxy::render::set_display_hdr(display);
+        cal::open(settings, display, [&saved](const cal::Levels& levels) { saved = levels; });
+        display.active = false;
+        display.available = false;
+        galaxy::render::set_display_hdr(display);
+        check(!cal::fill(view) && !cal::up() && !saved && !galaxy::render::hdr_calibration().active,
+              "the display leaving HDR cancels");
         std::cout << "HDR calibration: passed\n";
         return 0;
     } catch (const std::exception& error) {

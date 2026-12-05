@@ -201,6 +201,7 @@ PostOutput post_output_for(const RenderConfig& cfg, const DisplayHdr& display) n
     output.peak_nits = std::clamp(peak, std::max(output.paper_white_nits, kHdrPeakMin), kHdrPeakMax);
     output.black = std::min(calibration.active ? calibration.black : cfg.hdr_black, kHdrBlackSteps);
     output.pattern = calibration.active ? calibration.pattern : HdrPattern::None;
+    output.still = calibration.active && calibration.still;
     return output;
 }
 
@@ -213,6 +214,7 @@ PostOutput capture_output(const PostOutput& shown, bool highlights) noexcept {
     } else if (shown.hdr && highlights) {
         capture.pattern = HdrPattern::Highlights;
     }
+    capture.still = shown.hdr && shown.still;
     return capture;
 }
 
@@ -227,10 +229,11 @@ std::int32_t post_output_word(const PostOutput& output) noexcept {
 
 void set_post_output(PostConstants& constants, const PostOutput& output, unsigned picture_width,
                      unsigned picture_height) noexcept {
-    constants.origin[2] = output.hdr ? 2 : 1;
+    constants.origin[2] = output.hdr ? 2 : output.ten_bit ? 3 : 1;
     constants.origin[3] = output.hdr || output.pattern != HdrPattern::None ? post_output_word(output) : 0;
     constants.turn[1] = static_cast<std::int32_t>(picture_width);
     constants.turn[2] = static_cast<std::int32_t>(picture_height);
+    constants.turn[3] = output.still ? 1 : 0;
 }
 
 float pq_encode(float nits) noexcept {
@@ -338,6 +341,59 @@ bool hdr_star(float x, float y) noexcept {
     const float at_x = distance * std::cos(angle) - 1.0f;
     const float at_y = distance * std::sin(angle);
     return edge_x * at_y - edge_y * at_x >= 0.0f;
+}
+
+bool hdr_still_picture(int x, int y, int width, int height, float rgb[3]) noexcept {
+    // HdrStill in post_process.hlsl is the same.
+    const HdrBox box = hdr_still_box(width, height);
+    const int wide = hdr_still_width(width, height);
+    if (box.side <= 0 || wide <= 0 || x < box.left || y < box.top || x >= box.left + wide || y >= box.top + box.side) {
+        return false;
+    }
+    const float u = (static_cast<float>(x - box.left) + 0.5f) / static_cast<float>(wide);
+    const float v = (static_cast<float>(y - box.top) + 0.5f) / static_cast<float>(box.side);
+    const float across = static_cast<float>(wide) / static_cast<float>(box.side);
+    const auto set = [rgb](float r, float g, float b) {
+        rgb[0] = r;
+        rgb[1] = g;
+        rgb[2] = b;
+    };
+    const auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+    const auto inside = [u, v](float left, float top, float right, float bottom) {
+        return u >= left && u < right && v >= top && v < bottom;
+    };
+    // The sky, deep at the top to pale at the horizon; the grass below it, darker toward the foot.
+    if (v < 0.70f) {
+        const float t = v / 0.70f;
+        set(mix(0.20f, 0.72f, t), mix(0.38f, 0.84f, t), mix(0.78f, 0.96f, t));
+    } else {
+        const float t = (v - 0.70f) / 0.30f;
+        set(mix(0.30f, 0.14f, t), mix(0.62f, 0.36f, t), mix(0.22f, 0.12f, t));
+    }
+    if (inside(0.06f, 0.16f, 0.30f, 0.62f)) {
+        set(1.0f, 1.0f, 1.0f);  // the paper: the SDR white, at the paper white
+    } else if (inside(0.34f, 0.40f, 0.46f, 0.62f)) {
+        const float grey = std::pow(0.18f, 1.0f / 2.2f);
+        set(grey, grey, grey);
+    } else if (inside(0.50f, 0.40f, 0.62f, 0.62f)) {
+        set(0.87f, 0.67f, 0.55f);
+    } else if (inside(0.06f, 0.80f, 0.94f, 0.92f)) {
+        const float level = std::floor(std::min((u - 0.06f) / 0.88f * 11.0f, 10.0f)) / 10.0f;
+        set(level, level, level);
+    }
+    // The lights: the star at (0.66, 0.24), radius 0.10 of the still's height; the disc at (0.84, 0.24), radius 0.08.
+    const float sx = (u - 0.66f) * across;
+    const float sy = 0.24f - v;
+    const float dx = (u - 0.84f) * across;
+    const float dy = v - 0.24f;
+    if (hdr_star(sx / 0.10f, sy / 0.10f)) {
+        const float light = std::pow(kHdrStillStarLight, 1.0f / 2.2f);
+        set(light, light, light);
+    } else if (dx * dx + dy * dy <= 0.08f * 0.08f) {
+        const float light = std::pow(kHdrStillDiscLight, 1.0f / 2.2f);
+        set(light, light, light);
+    }
+    return true;
 }
 
 HdrMetadata hdr10_metadata(const DisplayHdr& display, const PostOutput& levels) noexcept {

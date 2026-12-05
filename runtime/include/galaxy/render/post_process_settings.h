@@ -61,11 +61,12 @@ struct PostConstants {
     std::uint32_t con3[4];
     float params[4];         // resample: source size, target size
     // origin[0..1]: the pass viewport's origin in the target. origin[2]: 0 an intermediate picture, 1 the last write into an
-    // 8-bit window (dithered), 2 the last write as HDR10 (set_post_output). origin[3]: with 2, the levels
-    // (post_output_word).
+    // 8-bit window (triangular noise), 2 the last write as HDR10, 3 the last write into a 10-bit SDR window
+    // (set_post_output). origin[3]: with 2, the levels (post_output_word).
     std::int32_t origin[4];
     // turn[0]: the target turned by 0-3 quarter turns clockwise (a pre-rotated Vulkan swap chain image), so the passes
-    // turn its pixels back to the picture's; turn[1..2]: the picture's width and height (every last write's, set_post_output).
+    // turn its pixels back to the picture's; turn[1..2]: the picture's width and height (every last write's, set_post_output);
+    // turn[3]: 1 where the last write draws the HDR calibration's still (hdr_still_picture), else 0.
     std::int32_t turn[4];
 };
 // 128 bytes: Vulkan's least push constant size.
@@ -171,6 +172,27 @@ struct HdrBox {
 }
 // Whether (x, y) is inside a regular five-pointed star whose points reach 1 from its middle, one straight up (y up).
 [[nodiscard]] bool hdr_star(float x, float y) noexcept;
+// The paper white step's still where no scene of the player's is in play (the boot, the title, the save select): a
+// picture the last write draws in place of the game's over the test box's rows, kHdrStillAspect wide (at most the
+// picture's width), so the window below stays the game's. A sky over grass, a white card at the paper white, an 18% grey
+// card, a skin tone card, a grey ramp in eleven steps, and two lights past white: a disc at twice the paper white and a
+// star at six times it, which the roll-off shows as the display takes them. Display-referred like the game's picture
+// (1.0 the SDR white, gamma 2.2), so it goes through the same encode at the live levels.
+inline constexpr float kHdrStillAspect = 16.0f / 9.0f;
+inline constexpr float kHdrStillDiscLight = 2.0f;  // times the paper white, in linear light
+inline constexpr float kHdrStillStarLight = 6.0f;
+[[nodiscard]] constexpr HdrBox hdr_still_box(int width, int height) noexcept {
+    HdrBox box = hdr_box(width, height);
+    const int wide = static_cast<int>(kHdrStillAspect * static_cast<float>(box.side) + 0.5f);
+    box.left = (width - (wide < width ? wide : width)) / 2;
+    return box;
+}
+[[nodiscard]] constexpr int hdr_still_width(int width, int height) noexcept {
+    const int wide = static_cast<int>(kHdrStillAspect * static_cast<float>(hdr_box(width, height).side) + 0.5f);
+    return wide < width ? wide : width;
+}
+// The still's picture at the picture's pixel (x, y) of a `width` x `height` picture into `rgb`; false outside it.
+bool hdr_still_picture(int x, int y, int width, int height, float rgb[3]) noexcept;
 enum class HdrPattern : unsigned {
     None = 0,
     Peak = 1,   // surround at 10000 nits, the pattern at the peak
@@ -184,6 +206,7 @@ enum class HdrPattern : unsigned {
 struct HdrCalibration {
     bool active = false;
     HdrPattern pattern = HdrPattern::None;
+    bool still = false;  // the paper white step with no scene of the player's: the still (hdr_still_picture)
     unsigned peak_nits = 1000u;
     unsigned black = 0u;  // a step of hdr_black_nits
     unsigned paper_white_nits = kPaperWhiteDefault;
@@ -197,6 +220,8 @@ struct PostOutput {
     unsigned peak_nits = 1000u;
     unsigned black = 0u;  // a step of hdr_black_nits: the display's darkest visible level, which the picture's black lifts to
     HdrPattern pattern = HdrPattern::None;
+    bool still = false;   // the calibration's still over the test box's rows (turn[3])
+    bool ten_bit = false;  // an SDR window of 10 bits a channel (RenderConfig::ten_bit_output): origin[2] 3
     friend bool operator==(const PostOutput&, const PostOutput&) = default;
 };
 // What the display reports and what the renderer made of it: published by the renderer for the settings page and the logs.
@@ -205,6 +230,7 @@ struct DisplayHdr {
     bool switchable = false;       // the display takes HDR but Windows has it off: the game turns it on (os_hdr.h)
     bool active = false;           // the swap chain is HDR10 now
     bool held_sdr = false;         // HDR is on in the settings but frame generation keeps the picture SDR
+    bool ten_bit = false;          // the SDR swap chain is 10 bits a channel now (RenderConfig::ten_bit_output)
     unsigned peak_nits = 0;        // the output's MaxLuminance (0: not reported)
     unsigned full_frame_nits = 0;  // MaxFullFrameLuminance
     unsigned min_nits_10000 = 0;   // MinLuminance in units of 0.0001 nit
@@ -222,8 +248,10 @@ void set_display_hdr(const DisplayHdr& display);
 // A capture of an HDR picture: its SDR picture drawn again, with the calibration's test box as its HDR10 signal's levels
 // in grey (a star at 325 nits a mid grey in the white box, at 0.5 nits a dark grey on black), so the picture shows it.
 // `highlights` (an HDR picture without a test box): the capture shows its light past white (HdrPattern::Highlights) instead.
+// The calibration's still is drawn in the capture too, its light past white held at white.
 [[nodiscard]] PostOutput capture_output(const PostOutput& shown, bool highlights = false) noexcept;
-// Sets origin[2] and origin[3] for the chain's last write (the SDR window write for output.hdr false; its origin[3] is the
+// Sets origin[2] and origin[3] for the chain's last write (the SDR window write for output.hdr false, at 10 bits for
+// output.ten_bit; its origin[3] is the
 // word only for a capture's test box), and turn[1..2] the picture's size in it (its pixels from the pass viewport's origin).
 void set_post_output(PostConstants& constants, const PostOutput& output, unsigned picture_width,
                      unsigned picture_height) noexcept;

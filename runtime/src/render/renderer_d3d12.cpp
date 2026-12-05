@@ -2332,6 +2332,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                                     : "the GPU has no multisampled scene target formats");
         caps.msaa_max_samples = std::max(msaa_max_samples(), 1u);
         caps.hdr_output = make_render_feature_status(true, true, true, true, "HDR10 to a display in HDR");
+        caps.ten_bit_output = make_render_feature_status(true, true, true, true, "10-bit SDR swap chain, 8-bit where refused");
         caps.taa = make_render_feature_status(
             false,
             false,
@@ -3005,6 +3006,8 @@ void RendererD3D12::shutdown() {
     hdr_capture_rtv_heap_.Reset();
     hdr_active_ = false;
     hdr_failed_ = false;
+    ten_bit_active_ = false;
+    ten_bit_failed_ = false;
     hdr_output_ = PostOutput{};
     display_read_ = false;
     display_reading_ = OutputHdr{};
@@ -3097,8 +3100,9 @@ bool RendererD3D12::create_swap_chain(bool fsr) {
     scd.BufferCount  = kSwapChainBuffers;
     scd.Width        = host_window::backbuffer_width;
     scd.Height       = host_window::backbuffer_height;
-    scd.Format       = kBackbufferFormat;  // HDR10 is switched to by reconcile_hdr_output (ResizeBuffers)
+    scd.Format       = kBackbufferFormat;  // HDR10 and 10-bit SDR are switched to by reconcile_hdr_output (ResizeBuffers)
     hdr_active_      = false;
+    ten_bit_active_  = false;
     scd.BufferUsage  = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     scd.SwapEffect   = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     scd.SampleDesc.Count = 1;
@@ -3833,6 +3837,7 @@ void RendererD3D12::publish_display_hdr() {
     hdr.available = display_reading_.hdr && swap_chain_ != nullptr && post_process_.ready();
     hdr.switchable = !display_reading_.hdr && os_display_.supported && !os_display_.blocked && swap_chain_ != nullptr && post_process_.ready();
     hdr.active = hdr_active_;
+    hdr.ten_bit = ten_bit_active_;
     hdr.held_sdr = held_sdr_;
     hdr.peak_nits = display_reading_.known && display_reading_.hdr ? display_reading_.peak_nits : 0u;
     hdr.full_frame_nits = display_reading_.known && display_reading_.hdr ? display_reading_.full_frame_nits : 0u;
@@ -3885,9 +3890,74 @@ void RendererD3D12::reconcile_hdr_output() {
         }
         hdr_output_ = levels;
     }
-    if (display.active != hdr_active_) {
+    // 10-bit SDR where it is asked for: not with HDR10 (10 bits already), nor where frame generation takes the 8-bit chain;
+    // the post chain's R10G10B10A2 pipelines first.
+    const bool ten_wanted = !hdr_active_ && cfg.ten_bit_output && !fsr_swap_chain_ && !frame_generation_running() &&
+                            post_process_.ready();
+    if (!ten_wanted) {
+        ten_bit_failed_ = false;
+    }
+    if (ten_wanted != ten_bit_active_ && !(ten_wanted && ten_bit_failed_)) {
+        (void)set_swap_chain_ten_bit(ten_wanted);
+    }
+    if (display.active != hdr_active_ || display.ten_bit != ten_bit_active_) {
         publish_display_hdr();
     }
+}
+
+bool RendererD3D12::resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what) {
+    wait_for_gpu();
+    for (auto& buffer : backbuffers_) {
+        buffer.Reset();
+    }
+    const HRESULT resized = swap_chain_->ResizeBuffers(kSwapChainBuffers, current.Width, current.Height, format, current.Flags);
+    if (FAILED(resized)) {
+        // The buffers are released already: this is as fatal as a failed resize.
+        dump_device_removal(device_.Get());
+        d3d_check(resized, what);
+        return false;
+    }
+    const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    D3D12_CPU_DESCRIPTOR_HANDLE h = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    for (unsigned i = 0; i < kSwapChainBuffers; ++i) {
+        d3d_check(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&backbuffers_[i])), what);
+        device_->CreateRenderTargetView(backbuffers_[i].Get(), nullptr, h);
+        h.ptr += stride;
+    }
+    return true;
+}
+
+bool RendererD3D12::set_swap_chain_ten_bit(bool ten_bit) {
+    Microsoft::WRL::ComPtr<IDXGISwapChain3> chain3;
+    DXGI_SWAP_CHAIN_DESC1 current{};
+    if (FAILED(swap_chain_.As(&chain3)) || FAILED(swap_chain_->GetDesc1(&current))) {
+        return false;
+    }
+    if (ten_bit && !post_process_.prepare_hdr()) {
+        ten_bit_failed_ = true;
+        return false;
+    }
+    if (!resize_swap_chain_format(ten_bit ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current, "ResizeBuffers (10-bit)")) {
+        return false;
+    }
+    // The 10-bit buffers must present in the sRGB colour space here: else back to 8 bits.
+    UINT support = 0u;
+    if (ten_bit && (FAILED(chain3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, &support)) ||
+                    (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) == 0u)) {
+        std::cerr << "[output] the swap chain cannot present 10-bit SDR here: staying 8-bit\n";
+        ten_bit_failed_ = true;
+        if (!resize_swap_chain_format(kBackbufferFormat, current, "ResizeBuffers (8-bit)")) {
+            return false;
+        }
+        ten_bit = false;
+    }
+    if (FAILED(chain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709))) {
+        std::cerr << "[output] SetColorSpace1 failed\n";
+    }
+    ten_bit_active_ = ten_bit;
+    std::cerr << (ten_bit ? "[output] 10-bit SDR\n" : "[output] 8-bit SDR\n");
+    publish_display_hdr();
+    return ten_bit_active_ || !ten_bit_failed_;
 }
 
 bool RendererD3D12::set_swap_chain_hdr(bool hdr, const PostOutput& levels) {
@@ -3911,25 +3981,11 @@ bool RendererD3D12::set_swap_chain_hdr(bool hdr, const PostOutput& levels) {
             return false;
         }
     }
-    wait_for_gpu();
-    for (auto& buffer : backbuffers_) {
-        buffer.Reset();
-    }
-    const HRESULT resized = swap_chain_->ResizeBuffers(kSwapChainBuffers, current.Width, current.Height,
-                                                       hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current.Flags);
-    if (FAILED(resized)) {
-        // The buffers are released already: this is as fatal as a failed resize.
-        dump_device_removal(device_.Get());
-        d3d_check(resized, "ResizeBuffers (HDR)");
+    if (!resize_swap_chain_format(hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : kBackbufferFormat, current, "ResizeBuffers (HDR)")) {
         return false;
     }
-    const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-    D3D12_CPU_DESCRIPTOR_HANDLE h = rtv_heap_->GetCPUDescriptorHandleForHeapStart();
-    for (unsigned i = 0; i < kSwapChainBuffers; ++i) {
-        d3d_check(swap_chain_->GetBuffer(i, IID_PPV_ARGS(&backbuffers_[i])), "HDR GetBuffer");
-        device_->CreateRenderTargetView(backbuffers_[i].Get(), nullptr, h);
-        h.ptr += stride;
-    }
+    // HDR10's buffers take over a 10-bit SDR chain's; one turned off leaves 8 bits, which reconcile_hdr_output follows.
+    ten_bit_active_ = false;
     if (FAILED(chain3->SetColorSpace1(hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709))) {
         std::cerr << "[hdr] SetColorSpace1 failed\n";
     }
@@ -6514,9 +6570,10 @@ bool RendererD3D12::present(
         // The frame shows black : the display picture is not scanned out.
     } else if (post_process_.ready()) {
         // The picture: an display picture copy's whole texture, or the top rows of a handed-over scene target.
-        post_process_.record(
-            command_list_.Get(), srv_ring_, source->texture.Get(), source->width, source->height,
-            back_rtv, vp, frame_index_, kFramesInFlight, hdr_active_ ? hdr_output_ : PostOutput{});
+        PostOutput shown = hdr_active_ ? hdr_output_ : PostOutput{};
+        shown.ten_bit = ten_bit_active_;
+        post_process_.record(command_list_.Get(), srv_ring_, source->texture.Get(), source->width, source->height, back_rtv, vp,
+                             frame_index_, kFramesInFlight, shown);
         // The overlay reads a copy: publish when what it shows changes.
         const PostProcessStatus& post = post_process_.status();
         static PostProcessStatus published{};
@@ -6552,10 +6609,11 @@ bool RendererD3D12::present(
 
     host_window::native_settings_present();
 
-    // A capture is the SDR picture whatever the swap chain is: the HDR10 buffer itself is not a picture the gates compare.
+    // A capture is the 8-bit SDR picture whatever the swap chain is: neither the HDR10 buffer nor a 10-bit one is a picture
+    // the gates compare.
     ID3D12Resource* capture_from = nullptr;
     if (capture_backbuffer) {
-        capture_from = hdr_active_ ? hdr_capture_picture(*source, vp) : backbuffers_[buf_idx].Get();
+        capture_from = hdr_active_ || ten_bit_active_ ? hdr_capture_picture(*source, vp) : backbuffers_[buf_idx].Get();
         if (capture_from == nullptr) {
             std::cerr << "[backbuffer-dump] skipped=no-sdr-picture-for-hdr\n";
             capture_backbuffer = false;

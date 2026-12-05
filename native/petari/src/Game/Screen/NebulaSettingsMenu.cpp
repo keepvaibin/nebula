@@ -3128,9 +3128,8 @@ void NebulaSettingsScreen::placeHdr(const NebulaSettingsView& rView, f32 panelWi
     const s32 last = rView.status_number >> NEBULA_HDR_LAST_SHIFT & NEBULA_HDR_FIELD_MASK;
     mQuestion->mTranslate = Vec3f(mHdrX, mHdrY, 0.0f);
     mQuestion->mScale = Vec2f(mHdrScale, mHdrScale);
-    const bool box = step == NEBULA_HDR_STEP_PEAK || step == NEBULA_HDR_STEP_BLACK;
-    // Black at the test box's steps, and at the paper white's until its reference stage is ready (it loads under them).
-    const bool black = box || (rView.status_number & NEBULA_HDR_SCENE_WAIT) != 0;
+    // Black at the test box's steps; at the paper white's, the game held still under it (or the last write's still).
+    const bool black = step == NEBULA_HDR_STEP_PEAK || step == NEBULA_HDR_STEP_BLACK;
     mHdrBlack->SetVisible(black);
     if (black) {
         // As large as the screen three times over wherever the window is: its corners never show.
@@ -5624,8 +5623,8 @@ namespace NebulaSettingsMenu {
         const bool freezing = sView.open || (sScreen->isShown() && !sScreen->isHome());
         setFreezing(freezing);
         AudSystem* pAudio = AudWrap::getSystem();
-        // Again whenever it plays under the open menu: a scene there (the HDR calibration's reference stage) lets its
-        // music go at each start (AudSystem::initSceneVolume).
+        // Again whenever a scene starts under the open menu: it lets its music go at each start
+        // (AudSystem::initSceneVolume).
         if (freezing && sScreen->isOpenFully() && pAudio != nullptr && !pAudio->mIsPaused && !pAudio->isPauseMenuActive() &&
             !pAudio->isHomeButtonMenuActive()) {
             pAudio->pause();

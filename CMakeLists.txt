@@ -459,7 +459,6 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/galaxy_select.cpp
     runtime/src/benchmark_recommend.cpp
     runtime/src/benchmark.cpp
-    runtime/src/calibration_scene.cpp
     runtime/src/benchmark_stats.cpp
     runtime/src/benchmark_results.cpp
     runtime/src/render/window_owner.cpp
@@ -668,7 +667,6 @@ galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphi
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
-galaxy_test(galaxy_calibration_scene_tests SOURCES ${rt}/calibration_scene_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_os_hdr_tests SOURCES ${rt}/render/os_hdr_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_window_owner_tests SOURCES ${render_src}/window_owner_tests.cpp ${render_src}/window_owner.cpp)
 target_link_libraries(galaxy_window_owner_tests PRIVATE dwmapi)
@@ -800,7 +798,6 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/galaxy_select.cpp
         runtime/src/benchmark_recommend.cpp
         runtime/src/benchmark.cpp
-        runtime/src/calibration_scene.cpp
         runtime/src/benchmark_stats.cpp
         runtime/src/benchmark_results.cpp
         runtime/src/render/frame_interpolation.cpp
@@ -947,7 +944,6 @@ if(NEBULA_D3D11)
         runtime/src/render/galaxy_select.cpp
         runtime/src/benchmark_recommend.cpp
         runtime/src/benchmark.cpp
-        runtime/src/calibration_scene.cpp
         runtime/src/benchmark_stats.cpp
         runtime/src/benchmark_results.cpp
         runtime/src/render/frame_interpolation.cpp

@@ -23,6 +23,9 @@ public:
     bool refused = false;
     bool vsync_fixed = false;
     bool variable = false;
+    bool ten_bit = false;
+    bool ten_bit_in_use = false;
+    bool ten_bit_active = false;
     mutable int last = -1;
     mutable int calibrations = 0;
     galaxy::ui::DisplayPageState query(const galaxy::ui::RenderConfig& render) const override {
@@ -41,6 +44,9 @@ public:
         state.hdr_display_on = hdr && display_on;
         state.hdr_held_sdr = held;
         state.hdr_refused = refused;
+        state.ten_bit_offered = ten_bit;
+        state.ten_bit_in_use = ten_bit_in_use;
+        state.ten_bit_active = ten_bit_active;
         return state;
     }
     void calibrate_hdr(const galaxy::ui::RenderConfig&) const override { ++calibrations; }
@@ -148,6 +154,34 @@ int main() {
         row(rows, "HDR CALIBRATION").press(config, 0u);
         check(host.calibrations == 1, "calibrate opens the calibration");
         check(row(rows, "PAPER WHITE").value == "200 NITS", "paper white label");
+        {
+            // 10-BIT OUTPUT: only where the renderer offers it, not over an HDR picture (10 bits already); its wait named.
+            Host ten;
+            galaxy::ui::RenderConfig plain;
+            auto ten_rows = galaxy::ui::display_page(plain, ten);
+            check(std::none_of(ten_rows.begin(), ten_rows.end(), [](const auto& r) { return r.label == "10-BIT OUTPUT"; }),
+                  "no 10-bit row where the renderer has none");
+            ten.ten_bit = true;
+            ten_rows = galaxy::ui::display_page(plain, ten);
+            check(row(ten_rows, "10-BIT OUTPUT").value == "OFF" &&
+                      row(ten_rows, "10-BIT OUTPUT").help == "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS",
+                  "the 10-bit row, off");
+            row(ten_rows, "10-BIT OUTPUT").change(plain, 1);
+            check(plain.ten_bit_output, "the 10-bit row turns it on");
+            ten.ten_bit_in_use = true;
+            ten_rows = galaxy::ui::display_page(plain, ten);
+            check(row(ten_rows, "10-BIT OUTPUT").value == "ON" &&
+                      row(ten_rows, "10-BIT OUTPUT").help == "WAITING: THE DISPLAY OR FRAME GENERATION KEEPS IT AT EIGHT BITS",
+                  "8 bits kept: named");
+            ten.ten_bit_active = true;
+            ten_rows = galaxy::ui::display_page(plain, ten);
+            check(row(ten_rows, "10-BIT OUTPUT").help.find("WAITING") == std::string::npos, "10 bits: no wait");
+            ten.hdr = true;
+            plain.hdr = true;
+            ten_rows = galaxy::ui::display_page(plain, ten);
+            check(std::none_of(ten_rows.begin(), ten_rows.end(), [](const auto& r) { return r.label == "10-BIT OUTPUT"; }),
+                  "an HDR picture is 10 bits already");
+        }
         row(rows, "PAPER WHITE").change(config, 3);
         check(config.paper_white == 230u, "paper white steps by 10");
         row(rows, "PAPER WHITE").change(config, -100);

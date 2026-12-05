@@ -584,6 +584,8 @@ private:
         bool vsync = true;      // wants_vsync() when it was made (FIFO may be all a surface offers with VSync off)
         bool hdr_asked = false; // wants_hdr() when it was made (the surface may not offer the format: then no HDR10 and no remake)
         bool hdr = false;       // the images are HDR10 (a 10-bit format in the ST 2084 colour space)
+        bool ten_bit_asked = false;  // wants_ten_bit() when it was made (the surface may not list a 10-bit sRGB format)
+        bool ten_bit = false;        // the images are 10-bit SDR (A2B10G10R10 or A2R10G10B10 in the sRGB colour space)
         bool relaxed = false;   // made with {FIFO, FIFO_RELAXED}: a late present may ask for the second (present_swapchain_image)
         bool copyable = false;  // transfer source (test snapshots of the backbuffer)
         // Made for present timing (Context::present_timing and the surface's support): its presents carry present
@@ -762,6 +764,9 @@ private:
     // last write then encodes with hdr_output_'s levels. read_display_hdr publishes what the display offers (the settings page
     // shows its HDR rows from it) at the first frame, after a move to another monitor and when the post chain becomes ready.
     [[nodiscard]] bool wants_hdr() const;
+    // 10-bit SDR asked for (RenderConfig::ten_bit_output) and possible now: not with HDR10, nor where frame generation takes
+    // the 8-bit chain.
+    [[nodiscard]] bool wants_ten_bit() const;
     void read_display_hdr();
     void apply_hdr_metadata(const PostOutput& levels);
     // A capture while the swap chain is HDR10 is the SDR picture, drawn again into hdr_capture_ and copied out.

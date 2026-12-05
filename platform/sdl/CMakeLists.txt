@@ -151,7 +151,6 @@ add_library(galaxy_render_vk STATIC
     ${rt}/render/galaxy_select.cpp
     ${rt}/benchmark_recommend.cpp
     ${rt}/benchmark.cpp
-    ${rt}/calibration_scene.cpp
     ${rt}/benchmark_stats.cpp
     ${rt}/benchmark_results.cpp
     ${rt}/strict_json.cpp

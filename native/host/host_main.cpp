@@ -73,7 +73,6 @@
 #include "galaxy/display_aspect.h"
 #include "galaxy/pacing_recorder.h"
 #include "galaxy/benchmark.h"
-#include "galaxy/calibration_scene.h"
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/hdr_calibration.h"
 #include "galaxy/ui/settings_benchmark_page.h"
@@ -2468,11 +2467,8 @@ void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t p
 #if defined(NEBULA_HOST_RENDERER)
     if (power_stars >= 0) {  // GameScene::start (the file select reports -1)
         galaxy::bench::scene_started();
-        galaxy::calibration_scene::scene_started();
         galaxy::host::perf_hint_workload_spike("scene start");  // the hint session's spike (Android, API 36)
     }
-    // The HDR calibration's reference stage is not the player's: neither play nor what Discord shows.
-    if (galaxy::calibration_scene::live()) return;
     // A file is in play on a stage (the title's stage has no galaxy name): the benchmark's question says what it loses.
     const bool title = power_stars >= 0 && (galaxy == nullptr || galaxy[0] == 0);
     gInPlay.store(power_stars >= 0 && !title, std::memory_order_relaxed);
@@ -2525,8 +2521,8 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
     (void)id, (void)name, (void)capacity;
     return 0;
 #else
-    // A benchmark and the HDR calibration's reference stage unlock nothing.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) return 0;
+    // A benchmark unlocks nothing.
+    if (galaxy::bench::running()) return 0;
     const galaxy::achievements::Info* info = id != nullptr ? galaxy::achievements::find(id) : nullptr;
     if (info == nullptr || !galaxy::achievements::unlock(id)) return 0;
     uint32_t i = 0;
@@ -2587,8 +2583,8 @@ int32_t svc_mod_achievement_unlocked(void*) {
 // The all-time counters the achievement board shows (stats.ini). The headless host keeps none.
 void svc_stat_add(void*, const char* name, uint64_t delta) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark and the HDR calibration's reference stage count nothing.
-    if (name != nullptr && !galaxy::bench::running() && !galaxy::calibration_scene::live()) galaxy::stats::add(name, delta);
+    // A benchmark counts nothing.
+    if (name != nullptr && !galaxy::bench::running()) galaxy::stats::add(name, delta);
 #else
     (void)name, (void)delta;
 #endif
@@ -2682,7 +2678,6 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               galaxy::ui::hdr_calibration::kPlaceShift == NEBULA_HDR_PLACE_SHIFT &&
               galaxy::ui::hdr_calibration::kLastShift == NEBULA_HDR_LAST_SHIFT &&
               galaxy::ui::hdr_calibration::kFieldMask == NEBULA_HDR_FIELD_MASK &&
-              galaxy::ui::hdr_calibration::kSceneWaitBit == NEBULA_HDR_SCENE_WAIT &&
               galaxy::render::kHdrBoxSide == NEBULA_HDR_BOX_SIDE &&
               galaxy::render::kHdrBoxCentreY == NEBULA_HDR_BOX_CENTRE_Y &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Leave) == NEBULA_SETTINGS_STATUS_LEAVE &&
@@ -2754,7 +2749,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.long_text = source.long_text;
     next.picture = source.picture;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
-    next.scene_live = galaxy::calibration_scene::live() ? 1u : 0u;
+    next.scene_live = 0u;
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -3310,7 +3305,6 @@ void svc_game_context(void*, uint32_t what, int32_t value) {
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_PLAY) {
 #if defined(NEBULA_HOST_RENDERER)
-        galaxy::calibration_scene::note_play(value != 0);
         galaxy::bench::note_play(value != 0);
 #endif
     } else if (what == NEBULA_CONTEXT_SCENE_LOADING) {
@@ -4029,12 +4023,6 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
                                                        request->buffer, request->size, request->length);
         return;
     }
-    if (galaxy::calibration_scene::saves_in_memory()) {  // the HDR calibration's reference stage: as a benchmark's
-        *request->status = galaxy::calibration_scene::save_request(
-            static_cast<int>(request->op), request->name != nullptr ? request->name : "", request->buffer, request->size,
-            request->length);
-        return;
-    }
 #endif
     *request->status = NEBULA_SAVE_PENDING;
     gSavesPending.fetch_add(1, std::memory_order_acq_rel);
@@ -4339,9 +4327,8 @@ uint32_t svc_input_players(void*) {
 
 uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, NebulaInputSample* sample) {
 #if defined(NEBULA_HOST_RENDERER)
-    // A benchmark, and the HDR calibration's reference stage under the menu, play nothing: player 1's remote connected
-    // and at rest.
-    if (galaxy::bench::running() || galaxy::calibration_scene::live()) {
+    // A benchmark plays nothing: player 1's remote connected and at rest.
+    if (galaxy::bench::running()) {
         if (device != nullptr) {
             *device = {};
             device->connected = player == kHostPlayerMain ? 1 : 0;
@@ -4789,10 +4776,9 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_TEXT:
         return static_cast<int>(galaxy::ui::launcher_text(value >> 16, value & 0xFFFFu));
     case NEBULA_HOME_MENU_RESET:
-        return galaxy::bench::take_reset() || galaxy::calibration_scene::take_reset() ? 1 : 0;
+        return galaxy::bench::take_reset() ? 1 : 0;
     case NEBULA_HOME_MENU_RESET_DONE:
         galaxy::bench::reset_done();
-        galaxy::calibration_scene::reset_done();
         return 0;
     default:
         break;
@@ -4972,7 +4958,6 @@ void attach_extensions() {
 int svc_galaxy_travel(void*, char* stage, uint32_t capacity, int32_t* star) {
 #if defined(NEBULA_HOST_RENDERER)
     if (galaxy::bench::running()) return galaxy::bench::scene_frame(gSceneStage, stage, capacity, star);
-    if (galaxy::calibration_scene::live()) return galaxy::calibration_scene::scene_frame(gSceneStage, stage, capacity, star);
     std::size_t index = 0u;
     std::uint32_t chosen = 0u;
     if (galaxy::render::take_galaxy_travel(index, chosen)) {
@@ -7222,12 +7207,9 @@ int main(int argc, char** argv) {
     if (!benchmark) {
         galaxy::ui::benchmark_menu::set_runner(
             {start_benchmark_here, []() { return gInPlay.load(std::memory_order_relaxed); }});
-        // The HDR calibration's reference stage, from the title or the save select: nothing of the player's is in play
-        // there, and the game's reset works once the title has shown (not at the boot, nor under the home screen).
-        galaxy::calibration_scene::set_gate([]() {
-            return gTitleShown.load(std::memory_order_relaxed) && !gInPlay.load(std::memory_order_relaxed) &&
-                   !galaxy::bench::running() && !galaxy::ui::launcher_visible();
-        });
+        // The HDR calibration's paper white step: the player's own scene, held still, where a file is in play; else
+        // (the boot, the title, the save select, the home screen: no Mario to look at) its synthetic still.
+        galaxy::ui::hdr_calibration::set_scene_check([]() { return gInPlay.load(std::memory_order_relaxed); });
     }
 #if defined(NEBULA_DIAG_REPORTS)
     // Send to developer, where the build has the developer's endpoint; What is sent where the system has a viewer.

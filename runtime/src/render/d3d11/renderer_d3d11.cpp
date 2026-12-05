@@ -273,6 +273,7 @@ void RendererD3D11::report_adapter() {
                                            msaa ? "the scene target is multisampled" : "the GPU has no multisampled scene target formats");
     caps.msaa_max_samples = std::max(draw_layout_.max_samples, 1u);
     caps.hdr_output = make_render_feature_status(false, false, false, false, "HDR output runs on Direct3D 12 and Vulkan");
+    caps.ten_bit_output = make_render_feature_status(false, false, false, false, "10-bit output runs on Direct3D 12 and Vulkan");
     caps.taa = make_render_feature_status(false, false, false, false, "temporal upscaling runs on Direct3D 12 and Vulkan");
     caps.streamline_bridge_built = false;
     caps.streamline = make_render_feature_status(false, false, false, false, "NVIDIA Streamline runs on Direct3D 12");

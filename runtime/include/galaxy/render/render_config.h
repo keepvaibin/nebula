@@ -128,6 +128,11 @@ struct RenderConfig {
     unsigned paper_white         = 200;
     unsigned hdr_peak            = 0;
     unsigned hdr_black           = 0;
+    // 10 bits a channel to an SDR display (RenderFeatureCaps::ten_bit_output): the window's buffers R10G10B10A2 in the
+    // sRGB colour space, the last write rounding to 1023 levels with triangular noise; 8 bits where the display or the
+    // swap chain does not take it, or frame generation holds the 8-bit chain. An HDR picture is 10 bits already. Captures
+    // stay 8-bit.
+    bool     ten_bit_output      = false;
 
     // Texture packs (texture_pack.h): replacements from the mods'
     // textures/ folders. preload loads the whole pack at start instead of each texture at its first
@@ -327,6 +332,8 @@ struct RenderFeatureCaps {
     unsigned msaa_max_samples = 0;
     // The renderer writes HDR10 to a display in HDR (the DISPLAY page offers HDR only then).
     RenderFeatureStatus hdr_output;
+    // The renderer can present SDR at 10 bits a channel (the DISPLAY page's 10-BIT OUTPUT).
+    RenderFeatureStatus ten_bit_output;
     RenderFeatureStatus taa;
     RenderFeatureStatus streamline;
     RenderFeatureStatus reflex;

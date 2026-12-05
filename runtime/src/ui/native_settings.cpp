@@ -2112,6 +2112,9 @@ public:
 #if defined(_WIN32)
             state.hdr_refused = render::os_hdr::refused();
 #endif
+            state.ten_bit_offered = get_render_feature_caps().ten_bit_output.settings_exposed;
+            state.ten_bit_in_use = get_render_config_chosen().ten_bit_output;
+            state.ten_bit_active = hdr.ten_bit;
         }
         state.output_size = settings_output_size(render);
         state.window_sizes = settings_window_sizes(current, render.aspect_mode);

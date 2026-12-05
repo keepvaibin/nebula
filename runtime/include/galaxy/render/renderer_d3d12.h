@@ -1295,6 +1295,14 @@ private:
     void reconcile_hdr_output();
     void publish_display_hdr();
     bool set_swap_chain_hdr(bool hdr, const PostOutput& levels);
+    // 10-bit SDR (RenderConfig::ten_bit_output): the swap chain R10G10B10A2 in the sRGB colour space while ten_bit_active_,
+    // the last write rounding to 1023 levels; followed by reconcile_hdr_output after HDR's switch. ten_bit_failed_: the
+    // swap chain refused it, not tried again until the setting changes.
+    bool ten_bit_active_ = false;
+    bool ten_bit_failed_ = false;
+    bool set_swap_chain_ten_bit(bool ten_bit);
+    // The swap chain's buffers in `format` at their size, the render target views made again (the GPU waited for first).
+    bool resize_swap_chain_format(DXGI_FORMAT format, const DXGI_SWAP_CHAIN_DESC1& current, const char* what);
     void apply_hdr_metadata(const PostOutput& levels);
     // The SDR picture of the frame for a capture while the swap chain is HDR: the post chain's last write again, into an
     // R8G8B8A8 target of the swap chain's size (kept). Null when the target cannot be made.

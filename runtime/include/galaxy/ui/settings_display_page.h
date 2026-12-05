@@ -28,6 +28,9 @@ struct DisplayPageState {
     bool hdr_in_use = false;          // the settings in use (not the draft) have HDR on
     bool hdr_held_sdr = false;        // frame generation keeps the picture SDR
     bool hdr_refused = false;         // Windows keeps HDR off for the display (it refused, or it was turned off outside the game)
+    bool ten_bit_offered = false;     // the renderer presents SDR at 10 bits (RenderFeatureCaps::ten_bit_output)
+    bool ten_bit_in_use = false;      // the settings in use (not the draft) have 10-BIT OUTPUT on
+    bool ten_bit_active = false;      // the SDR swap chain is 10 bits now
 };
 enum class DisplayChange { Monitor, Mode, Resolution, Aspect };
 class DisplayPageHost {

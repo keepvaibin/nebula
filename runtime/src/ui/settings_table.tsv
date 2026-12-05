@@ -24,6 +24,7 @@ hdr	config	hdr	bool	0|1	0	Display	-	y	y	the display reports HDR	HDR
 paper_white	config	paper_white	int	80..500/10	200	Display	-	y	y	HDR on	Paper white
 hdr_peak	config	hdr_peak	int	0..10000	0	Display	-	y	-	HDR on (HDR calibration); 0 the display's report	Peak brightness
 hdr_black	config	hdr_black	int	0..127	0	Display	-	y	-	HDR on (HDR calibration)	Black level
+ten_bit_output	config	ten_bit_output	bool	0|1	0	Display	-	y	-	Direct3D 12 and Vulkan; an SDR picture (Metal's is 10 bits always)	10-bit output
 hud_output_resolution	config	hud_output_resolution	bool	0|1	0	Display	-	y	y	-	HUD at display resolution
 hud_internal_resolution	config	hud_internal_resolution	bool	0|1	0	Display	-	y	-	-	HUD at internal resolution
 gpu	config	gpu	text	-	-	System	-	y	-	more than one GPU; applies at the next start	Graphics card

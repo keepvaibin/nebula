@@ -149,6 +149,14 @@ std::vector<SettingsRow> display_page(const RenderConfig& render, const DisplayP
                                                            : waiting));
         }
     }
+    // 10 bits a channel to an SDR display: smoother skies and shadows. An HDR picture is 10 bits already: not shown then.
+    if (state.ten_bit_offered && !(render.hdr && state.hdr_offered)) {
+        const bool waits = state.ten_bit_in_use && !state.ten_bit_active;
+        rows.push_back({"10-BIT OUTPUT", render.ten_bit_output ? "ON" : "OFF",
+                        [](RenderConfig& draft, int) { draft.ten_bit_output = !draft.ten_bit_output; },
+                        render.ten_bit_output && waits ? "WAITING: THE DISPLAY OR FRAME GENERATION KEEPS IT AT EIGHT BITS"
+                                                       : "TEN BITS A CHANNEL TO THE DISPLAY: SMOOTHER SKIES AND SHADOWS"});
+    }
     rows.push_back({"INTERFACE", {}, nullptr, {}, true});
     // A temporal upscaler always draws the HUD at the display's. With an exact internal resolution INTERNAL is
     // hud_internal_resolution (the scene not enlarged before the HUD: one enlarge at present) and DISPLAY its default.

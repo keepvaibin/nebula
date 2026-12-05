@@ -2,7 +2,6 @@
 // hdr_calibration.h: the settings menu's HDR calibration.
 #include "galaxy/ui/hdr_calibration.h"
 
-#include "galaxy/calibration_scene.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/virtual_keys.h"
 
@@ -31,6 +30,12 @@ struct State {
     std::function<void(const Levels&)> save;
 };
 State s_state;
+std::function<bool()> s_scene_check;
+
+// The paper white step's still: no scene of the player's under the menu.
+bool shows_still() {
+    return s_state.up && s_state.step == Step::PaperWhite && !(s_scene_check && s_scene_check());
+}
 
 unsigned last_place(Step step) noexcept {
     switch (step) {
@@ -69,6 +74,7 @@ void show() noexcept {
                    : s_state.step == Step::Peak  ? HdrPattern::Peak
                    : s_state.step == Step::Black ? HdrPattern::Black
                                                  : HdrPattern::None;
+    live.still = shows_still();
     live.peak_nits = s_state.levels.peak_nits;
     live.black = s_state.levels.black;
     live.paper_white_nits = s_state.levels.paper_white_nits;
@@ -90,7 +96,6 @@ void end(bool saved) {
     std::function<void(const Levels&)> save = std::move(s_state.save);
     s_state = State{};
     show();
-    calibration_scene::stop();
     if (saved && save) {
         save(found);
     }
@@ -147,6 +152,10 @@ std::string level_text(Step step, const Levels& levels) {
     return text;
 }
 
+void set_scene_check(std::function<bool()> check) {
+    s_scene_check = std::move(check);
+}
+
 void open(const render::RenderConfig& settings, const render::DisplayHdr& display, std::function<void(const Levels&)> save) {
     s_state = State{};
     s_state.up = true;
@@ -154,7 +163,6 @@ void open(const render::RenderConfig& settings, const render::DisplayHdr& displa
     s_state.save = std::move(save);
     show();
     std::cerr << "[settings] HDR CALIBRATION: OPEN peak " << s_state.levels.peak_nits << " nits\n";
-    (void)calibration_scene::start();
 }
 
 bool up() noexcept {
@@ -209,14 +217,20 @@ bool fill(render::NativeSettingsView& view) {
     if (!s_state.up) {
         return false;
     }
-    // The picture left HDR (frame generation turned on, the display left HDR mode): nothing to calibrate.
-    if (!render::get_display_hdr().active) {
+    // The display no longer takes HDR (Windows' HDR turned off, another display, frame generation holding the picture
+    // SDR): nothing to calibrate. Without the HDR swap chain for a moment while the display still takes it (a resize,
+    // Alt+Tab, the swap chain made again), the calibration waits where it is and the levels show again with it.
+    const render::DisplayHdr display = render::get_display_hdr();
+    if (!display.active && (!display.available || display.held_sdr)) {
         end(false);
         return false;
     }
+    // The scene under the menu can change between frames (the boot's title arriving), so the still follows it.
+    if (render::hdr_calibration().still != shows_still()) {
+        show();
+    }
     view.status = render::NativeSettingsStatus::HdrCalibration;
-    view.status_number = status_number(s_state.step, place_of(s_state.step, s_state.levels), last_place(s_state.step),
-                                       calibration_scene::waiting());
+    view.status_number = status_number(s_state.step, place_of(s_state.step, s_state.levels), last_place(s_state.step));
     view.status_text = level_text(s_state.step, s_state.levels);
     return true;
 }
