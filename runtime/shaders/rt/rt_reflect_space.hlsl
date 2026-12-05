@@ -8,6 +8,11 @@
 // While the average holds fewer frames than it will (n of `frames`, rt_reflect_time.hlsl), the footprint is wider by
 // sqrt(frames / n): the estimate's variance goes as 1 / (n taps) and taps as the radius squared, so the blur stands in
 // for the frames not yet held (ReBLUR: the accumulated frame count drives the radius, widest just after a disocclusion).
+// The ray's length sets apart near and far mirror images, which matters for a near mirror alone: in a rough lobe the
+// rays meet things at every distance (Battlerock's saucers at roughness 0.3: a ray now and then on a small dark rock
+// floating far off, the rest on the sky) and each is a sample of the same lobe. So the length's bound eases out from
+// roughness 0.05 to 0.25, and the footprint takes the neighbours' mean length there, not the pixel's own (ReBLUR's hit
+// distance reconstruction): one short ray would shrink the pixel's own footprint to itself and keep it a dark speck.
 // Channels: rgb the radiance seen, a the ray's length (0: no reflection here). Pass constants: g_pass.y the step;
 // g_pass.w bit 1: S.normal bound at t13 (the lobe by the shading normal, the plane by the geometric one, each whole;
 // without it the guide's packed normal for both); bit 2: n bound at t14.
@@ -53,7 +58,29 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * rt_history_scale();
         widen = sqrt(frames / clamp(g_frames.Load(int3(pixel, 0)), 1.0f, frames));
     }
-    const float footprint = centre.a * tan(half_angle) / ((guide.r + centre.a) * abs(g_ray.x)) * widen;  // pixels
+    // The length the footprint is set by: the pixel's own for a near mirror, the mean of its 3 x 3 on the same object for
+    // a rough lobe (above).
+    const float length_eased = saturate((roughness - 0.05f) / 0.2f);
+    float reach = centre.a;
+    if (length_eased > 0.0f) {
+        float lengths = centre.a, count = 1.0f;
+        for (int ny = -1; ny <= 1; ++ny) {
+            for (int nx = -1; nx <= 1; ++nx) {
+                const int2 at = pixel + int2(nx, ny);
+                if ((nx == 0 && ny == 0) || at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
+                    continue;
+                }
+                const float4 near = g_guide.Load(int3(at, 0));
+                const float t = g_in.Load(int3(at, 0)).a;
+                if (near.a != 0.0f && t > 0.0f && near.g == guide.g && near.b == guide.b) {
+                    lengths += t;
+                    count += 1.0f;
+                }
+            }
+        }
+        reach = lerp(centre.a, lengths / count, length_eased);
+    }
+    const float footprint = reach * tan(half_angle) / ((guide.r + reach) * abs(g_ray.x)) * widen;  // pixels
     const float rough_norm = roughness * roughness * 0.99f + 0.01f;
     float3 sum = centre.rgb * (kTap[0] * kTap[0]);
     float weight = kTap[0] * kTap[0];
@@ -77,7 +104,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float same = saturate(1.0f - apart / (off_plane * float(step_)));
             const float3 near_normal = whole ? rt_unoct(g_normals.Load(int3(at, 0)).rg) : rt_unpack_normal(near.a);
             const float facing = pow(max(dot(normal, near_normal), 0.0f), lobe);
-            const float length_like = exp(-abs(value.a - centre.a) / (0.1f * centre.a + 10.0f));
+            const float length_like = lerp(exp(-abs(value.a - centre.a) / (0.1f * centre.a + 10.0f)), 1.0f, length_eased);
             const float rough_like = saturate(1.0f - abs(g_material.Load(int3(at, 0)).r - roughness) / rough_norm);
             const float w = kTap[abs(x)] * kTap[abs(y)] * same * facing * length_like * rough_like * within;
             sum += value.rgb * w;
