@@ -215,6 +215,7 @@ struct ListData {
     std::vector<core::PlannedRun> plan_runs;
     std::uint32_t plan_dropped = 0u;
     std::vector<std::uint8_t> scene_depth;  // each pass's core::kDepth* bits (plan_depth_needs)
+    bool color_fresh = false;  // the list's first touch of the frame's colour writes it whole (core::written_whole_first)
     std::vector<std::uint32_t> copies_unmade;  // the passes of the list-only copies the plan dropped (core::list_only_copy)
     bool records_parallel = false;          // a draw pass drawn is recorded in parallel (RenderCore::recording_workers)
 

@@ -43,6 +43,7 @@
     "title-reset-benchmark",
     "file-select",
     "ending-movie",
-    "fsr-generation-resize"
+    "fsr-generation-resize",
+    "msaa-scene"
   ]
 }

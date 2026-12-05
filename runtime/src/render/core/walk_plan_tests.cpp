@@ -496,6 +496,35 @@ std::vector<std::uint8_t> depth_of(List& l, std::uint32_t* dropped = nullptr) {
     return out;
 }
 
+// The frame's colour written whole by the list's first touch (written_whole_first): what the list before left of it
+// is read by nothing, so a renderer may leave its multisampled colour unstored where the scene ends (P-006).
+void test_colour_first() {
+    {
+        List l;
+        l.clear(5u);                             // the colour and the depth
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);
+        check(written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a list opening with the colour's clear");
+    }
+    {
+        List l;
+        l.clear(4u);                             // the depth alone
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);  // the colour drawn over what the list before left
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a draw before any colour clear reads it");
+        check(written_whole_first(keyed(l), NEBULA_KEY_FRAME_DEPTH), "the depth is written whole first");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetA;  // a copy reads the colour before its clear
+        l.clear(5u);
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a copy before the clear reads it");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_SHOW);
+        check(!written_whole_first(keyed(l), NEBULA_KEY_FRAME_COLOR), "a list that never writes it keeps it");
+    }
+}
+
 void test_depth_needs() {
     {
         // A frame as the game makes it (HoneyBeeKingdomGalaxy): the scene, a copy for the refraction and its draws, the
@@ -821,6 +850,7 @@ int main() {
     test_random_plans();
     test_sort_order();
     test_depth_needs();
+    test_colour_first();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");

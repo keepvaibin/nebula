@@ -449,6 +449,7 @@ public:
     void set_scene_depth_needed(bool, bool) noexcept {}
     // A recorded pass's command lists continue the bound targets (parallel_record_end): nothing is held for them.
     void set_scene_records_parallel(bool) noexcept {}
+    void set_scene_color_fresh(bool) noexcept {}  // no pass end to leave the multisampled colour unstored at
     // The game's effects begin (the scene's ShadowSurface draw type, after its translucent lists) in a scene whose
     // blended draws write the reactive mask: the effects layer opens (cleared: nothing added, everything let through)
     // and its draws record what they blend over the scene target until the water's composite (kRenderStateLayerTarget).

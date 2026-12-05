@@ -77,25 +77,30 @@ inline bool is_frame_key(std::uint32_t key) noexcept {
 
 // The list's last version of `key` may be read after it: always, but for the frame's depth and stencil when the list's
 // first touch of them writes them whole (each list then does the same, so none reads what the one before left).
-inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
-    if (key != NEBULA_KEY_FRAME_DEPTH && key != NEBULA_KEY_FRAME_STENCIL) {
-        return true;
-    }
+// The list's first touch of `key` writes it whole: nothing reads what the list before left of it.
+inline bool written_whole_first(const NebulaFrameList& list, std::uint32_t key) noexcept {
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
         const std::uint32_t* keys = list.pass_keys + pass.first_key;
         for (std::uint32_t k = 0; k < pass.read_count; ++k) {
             if (keys[k] == key) {
-                return true;
+                return false;
             }
         }
         for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
             if (keys[k] == key) {
-                return !writes_whole(pass, key);
+                return writes_whole(pass, key);
             }
         }
     }
-    return true;
+    return false;
+}
+
+inline bool carried(const NebulaFrameList& list, std::uint32_t key) noexcept {
+    if (key != NEBULA_KEY_FRAME_DEPTH && key != NEBULA_KEY_FRAME_STENCIL) {
+        return true;
+    }
+    return !written_whole_first(list, key);
 }
 
 // A frame copy whose picture only its list and the next one's passes before its own copy read (NEBULA_COPY_LIST_ONLY).

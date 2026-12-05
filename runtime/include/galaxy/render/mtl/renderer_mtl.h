@@ -261,6 +261,7 @@ public:
     void set_scene_depth_needed(bool needed, bool dies);
     // On Apple's GPUs a recorded pass's chunks run inside the open parallel encoder (parallel_record_in_pass).
     void set_scene_records_parallel(bool) noexcept {}
+    void set_scene_color_fresh(bool) noexcept {}  // no pass end to leave the multisampled colour unstored at
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
     // A present rate above 60.

@@ -2630,6 +2630,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         const PlanLookup lookup{registries_};
         now.plan_dropped = core::plan_frame(list, now.plan_runs);
         core::plan_depth_needs(list, now.plan_runs, now.scene_depth);
+        now.color_fresh = core::written_whole_first(list, NEBULA_KEY_FRAME_COLOR);
         now.copies_unmade.clear();
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             if (!core::list_only_copy(list.passes[p])) {
@@ -2656,6 +2657,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     // Until the list's first pass the depth may hold what the list before left for it.
     renderer_.set_scene_depth_needed(true, false);
     renderer_.set_scene_records_parallel(now.records_parallel);
+    renderer_.set_scene_color_fresh(now.color_fresh);
     // The planner's runs (frame_plan.h). A run drawn away from its place touches no key of the frame: it is drawn with
     // its target opened and closed around it, under the sky of the scene it sat in.
     std::uint32_t open_scene = NEBULA_NONE32;

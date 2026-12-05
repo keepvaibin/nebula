@@ -231,6 +231,7 @@ void RendererVk::record_mod_post(const ModPostProgram& program, ModPostConstants
     if (pipeline == VK_NULL_HANDLE) {
         return;
     }
+    live_->samples_dead = false;  // the program draws every sample
     const std::uint32_t width = live_map_->width;
     const std::uint32_t height = live_map_->height;
     constants.size[0] = static_cast<float>(width);
@@ -371,6 +372,9 @@ void RendererVk::record_native_call(const NebulaCall& call, LumaDrawNativeFrame&
     const GpuPassScope pass_scope{*this, GpuPass::FramePass};
     end_scene_pass("native_call");
     const bool msaa = live_->samples > 1u && live_->ms_color;
+    if (msaa && std::exchange(live_->samples_dead, false)) {
+        (void)note_samples_loaded("native_call");  // the call may read them
+    }
     const vk::Texture& target = msaa ? *live_->ms_color : *live_->color;
     const vk::Texture* depth = scene_point ? (msaa ? live_->ms_depth.get() : live_->depth.get()) : nullptr;
     vk::Context& context = vk::Context::get();

@@ -515,6 +515,7 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     // The frame's own depth (not a target's, not a motion pass's attachments).
     const bool frame_depth = aux == 0u && !target_pass_active_;
     unsigned ops = 0u;
+    bool spoil_samples = false;
     if (aux != 0u) {
         begin.renderPass = draw_layout_.aux_pass_for(scene_variant(), aux, clear != nullptr);
     } else if (!frame_depth) {
@@ -527,6 +528,12 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
                                                : (discard_color ? kColorDiscard : 0u) | (clear != nullptr ? clears : 0u);
         if (!scene_depth_needed_ && !secondary) {
             ops |= kDepthDropped | kDepthUnstored;
+        }
+        // A multisampled colour left unstored (enter_output_scene) is written whole by the list's first touch; a pass
+        // that would load it reads what no store kept (spoil_samples).
+        if (std::exchange(live_->samples_dead, false) && (ops & (kColorClear | kColorDiscard)) == 0u) {
+            spoil_samples = note_samples_loaded(caller);
+            ops |= spoil_samples ? kColorClear : 0u;
         }
         begin.renderPass = scene_render_pass(scene_variant(), ops);
     }
@@ -545,6 +552,11 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
         begin.clearValueCount = aux != 0u ? 3u : 2u;
         begin.pClearValues = values;
     }
+    if (spoil_samples) {  // store-check: magenta, which no frame of the game has as its whole colour
+        values[0].color = VkClearColorValue{{1.0f, 0.0f, 1.0f, 1.0f}};
+        begin.clearValueCount = std::max(begin.clearValueCount, 1u);
+        begin.pClearValues = values;
+    }
     // A pass is held (recorded in secondary command buffers, begun as it ends) where its depth dies later in the list, to
     // store the depth as the walk then has it, and in a list with a pass recorded in parallel, whose chunks then run inside
     // it. Not while the frame's statistics query runs without inherited queries.
@@ -554,7 +566,10 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     pass_variant_ = scene_variant();
     pass_area_ = begin.renderArea;
     const bool hold_depth = frame_depth && !pass_depth_unstored_ && scene_depth_dies_;
-    if (!secondary && (hold_depth || scene_records_parallel_) && (!stats_open || vk::Context::get().inherited_queries())) {
+    // And with MSAA where the list writes the colour whole first: the pass the output scene ends leaves its samples
+    // unstored (P-006).
+    const bool hold_samples = frame_depth && live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
+    if (!secondary && (hold_depth || hold_samples || scene_records_parallel_) && (!stats_open || vk::Context::get().inherited_queries())) {
         const VkCommandBuffer held = take_record_commands();
         if (held != VK_NULL_HANDLE) {
             VkCommandBufferInheritanceInfo& inherit = held_pass_.inherit;
@@ -647,6 +662,15 @@ void RendererVk::spoil_unstored_depth(VkFramebuffer framebuffer, unsigned varian
     vkCmdEndRenderPass(commands_);
 }
 
+bool RendererVk::note_samples_loaded(const char* caller) {
+    ++gpu_window_.samples_loaded;
+    if (!std::exchange(samples_kept_, true)) {
+        std::cerr << "[msaa-store] " << (caller != nullptr ? caller : "a pass")
+                  << " loaded the multisampled colour left unstored: stored from here on\n";
+    }
+    return store_check_;
+}
+
 void RendererVk::begin_held_commands(VkCommandBuffer commands) {
     VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
@@ -671,7 +695,9 @@ void RendererVk::end_held_pass() {
     next_mark_label_ = held_pass_.caller;
     (void)gpu_pass_mark(held_pass_.mark, true);
     next_mark_label_ = nullptr;
-    const unsigned ops = held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored);
+    unsigned ops = held_pass_.ops | (scene_depth_needed_ ? 0u : kDepthUnstored);
+    samples_unstored_ = samples_end_ && held_pass_.frame_depth && (held_pass_.variant & kSceneVariantSamplesMask) != 0u;
+    ops |= samples_unstored_ ? kColorUnstored : 0u;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = held_pass_.frame_depth ? scene_render_pass(held_pass_.variant, ops) : held_pass_.pass;
     begin.framebuffer = held_pass_.framebuffer;
@@ -1731,7 +1757,19 @@ bool RendererVk::enter_output_scene(const FrameMap& output) {
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(kCopyLayoutDisplay, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
                                         static_cast<float>(part.width), static_cast<float>(part.height));
+    // The scene's samples end here: their resolve is sampled and the output target takes the set's place for the rest
+    // of the frame. Where the list writes the colour whole first, the held pass leaves them unstored (P-006).
+    samples_end_ = live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
     end_scene_pass();
+    samples_end_ = false;
+    if (std::exchange(samples_unstored_, false)) {
+        live_->samples_dead = true;
+        ++gpu_window_.samples_unstored;
+        static bool noted = false;
+        if (!std::exchange(noted, true)) {
+            std::cerr << "[msaa-store] the multisampled colour is left unstored where the scene ends\n";
+        }
+    }
     transition_scene_for_sampling(commands_, false);
     const VkDescriptorSet source = scene_color_source();
     swap_scene_sets();

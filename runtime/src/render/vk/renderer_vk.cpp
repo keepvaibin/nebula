@@ -156,7 +156,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[0].loadOp = (ops & kColorClear) != 0u     ? VK_ATTACHMENT_LOAD_OP_CLEAR
                             : (ops & kColorDiscard) != 0u ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                                           : VK_ATTACHMENT_LOAD_OP_LOAD;
-    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[0].storeOp = (ops & kColorUnstored) != 0u ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
     attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -173,6 +173,7 @@ VkRenderPass RendererVk::scene_render_pass(unsigned variant, unsigned ops) {
     attachments[2] = attachments[0];
     attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // the resolve, whatever the samples' store
     const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -2215,10 +2216,13 @@ void RendererVk::report_window() {
     if (gpu_window_.frames != 0u) {
         const double frames = static_cast<double>(gpu_window_.frames);
         std::fprintf(stderr, "[vk-gpu] frame %.2f ms average, %.2f ms longest; %.1f scene target passes and %.1f scene target copies a "
-                     "frame; scene target %ux%u, swap chain %ux%u\n", gpu_window_.ms / frames, gpu_window_.max_ms,
+                     "frame; scene target %ux%u, swap chain %ux%u; multisampled colour stores left out %.2f a frame, loads "
+                     "of one left out %llu\n", gpu_window_.ms / frames, gpu_window_.max_ms,
                      static_cast<double>(gpu_window_.passes) / gpu_window_.recorded,
                      static_cast<double>(gpu_window_.copies) / gpu_window_.recorded, scene_extent_.width,
-                     scene_extent_.height, swapchain_.image.width, swapchain_.image.height);
+                     scene_extent_.height, swapchain_.image.width, swapchain_.image.height,
+                     static_cast<double>(gpu_window_.samples_unstored) / gpu_window_.recorded,
+                     static_cast<unsigned long long>(gpu_window_.samples_loaded));
         galaxy::whole_lines::Line line;
         line.add("[vk-gpu] scene target opened a frame (closed by > opened by):");
         for (const GpuWindow::Open& open : gpu_window_.opens) {

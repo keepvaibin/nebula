@@ -360,6 +360,10 @@ public:
     // Whether a draw pass of the list being walked is recorded in parallel: its scene passes are held, and a recorded
     // pass's chunks run inside the held pass between the commands before and after them (P-007).
     void set_scene_records_parallel(bool on) noexcept { scene_records_parallel_ = on; }
+    // Whether the list being walked writes the frame's colour whole before anything reads it (frame_plan.h
+    // written_whole_first). With MSAA its scene passes are then held, and the one the output scene ends leaves the
+    // multisampled colour unstored: its resolve is what the frame reads from there on (P-006).
+    void set_scene_color_fresh(bool fresh) noexcept { scene_color_fresh_ = fresh; }
     // Test builds: the motion vectors as colour over the 8-bit scene target (RendererD3D12's); nothing otherwise.
     void reset_temporal_history() noexcept { temporal_history_valid_ = false; }
     void set_present_game_frame(bool) noexcept {}
@@ -525,6 +529,13 @@ private:
     bool scene_depth_needed_ = true;
     bool scene_depth_dies_ = false;
     bool pass_depth_unstored_ = false;  // the open scene pass leaves its depth and stencil unstored
+    bool scene_color_fresh_ = false;    // set_scene_color_fresh
+    // The held pass ending now leaves the multisampled colour unstored (enter_output_scene), and it did.
+    bool samples_end_ = false;
+    bool samples_unstored_ = false;
+    // A pass loaded a multisampled colour left unstored (a list that read what the one before left): from then on it is
+    // always stored.
+    bool samples_kept_ = false;
     // The open scene pass's framebuffer, variant and area (spoil_unstored_depth).
     VkFramebuffer pass_framebuffer_ = VK_NULL_HANDLE;
     unsigned pass_variant_ = 0u;
@@ -677,17 +688,21 @@ private:
                                const char* caller = __builtin_FUNCTION(),
                                unsigned clears = 0u, bool secondary = false);
     // A scene pass's loads and stores (scene_render_pass), beside its variant: the colour cleared or not loaded; the
-    // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored). None: all loaded and
-    // stored.
+    // depth, the stencil cleared; both not loaded (kDepthDropped) or not stored (kDepthUnstored); the multisampled colour
+    // not stored, its resolve still written (kColorUnstored). None: all loaded and stored.
     static constexpr unsigned kColorClear = 1u, kColorDiscard = 2u, kDepthClear = 4u, kStencilClear = 8u,
-                              kDepthDropped = 16u, kDepthUnstored = 32u;
+                              kDepthDropped = 16u, kDepthUnstored = 32u, kColorUnstored = 64u;
     // The scene pass of `variant` (scene_variant()) with `ops`, made at its first use and kept.
     [[nodiscard]] VkRenderPass scene_render_pass(unsigned variant, unsigned ops);
     std::unordered_map<unsigned, VkRenderPass> scene_render_passes_;
     // --diagnostics store-check: the depth and stencil a scene pass leaves unstored are cleared to values no frame has as it
-    // ends, so a read of them the plan did not foresee changes the pictures.
+    // ends, so a read of them the plan did not foresee changes the pictures; a pass that would load a multisampled colour
+    // left unstored opens it cleared to magenta instead.
     bool store_check_ = false;
     void spoil_unstored_depth(VkFramebuffer framebuffer, unsigned variant, const VkRect2D& area);
+    // A pass (`caller`) is to load a multisampled colour left unstored: counted, the samples stored from then on; true
+    // under store-check, where the pass opens it magenta.
+    bool note_samples_loaded(const char* caller);
     // The draw targets a walker's aux names (set_draw_aux): aux 4 draws in the motion pass, aux 3 in the effects layer's only
     // while its window is open.
     [[nodiscard]] unsigned effective_draw_aux(unsigned aux) const noexcept {
@@ -888,6 +903,7 @@ private:
         gpu::TextureRef ms_depth;
         VkDescriptorSet ms_depth_source = VK_NULL_HANDLE;
         bool depth_dirty = false;
+        bool samples_dead = false;  // its multisampled colour was left unstored: the next pass on it writes it whole
         // Its colour is an image a hand-over gave it (E-10): framebuffer and colour input per image (scene_framebuffer).
         bool turned = false;
         std::uint64_t depth_serial = 0;  // its depth target's (create_scene_set): the per-image framebuffers' key
@@ -1301,6 +1317,8 @@ private:
             std::uint64_t count = 0;
         };
         std::array<Open, 24> opens{};
+        std::uint64_t samples_unstored = 0;  // multisampled colour stores left out
+        std::uint64_t samples_loaded = 0;    // passes that loaded a multisampled colour left unstored
     };
     GpuWindow gpu_window_;
     struct PresentStats {
