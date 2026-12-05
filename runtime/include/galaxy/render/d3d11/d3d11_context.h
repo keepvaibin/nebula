@@ -7,11 +7,12 @@
 // threads (texture decoding, pipeline workers) create objects on the device, which is free-threaded.
 //
 // Upload memory (gpu::create_upload_memory) is system memory the CPU writes through the mapped pointer as on the other back
-// ends (VirtualAlloc with MEM_WRITE_WATCH), and the buffers in video memory draws read. Direct3D 11 fixes a buffer's binds
+// ends, pages of one reservation made with MEM_WRITE_WATCH (Context::upload_arena_), and the buffers in video memory
+// draws read. Direct3D 11 fixes a buffer's binds
 // when it is made, and a constant buffer can be nothing else, so a Buffer has one video-memory buffer for each way draws
 // bind it (BufferUse), made at the first such bind from the whole copy. Before the draws that read it run, the pages written
-// since the last upload reach each of them (Context::upload_written: GetWriteWatch, then UpdateSubresource1 of each run of
-// pages with D3D11_COPY_NO_OVERWRITE: a range written in a frame is never one a frame in flight still reads). The shared code
+// since the last upload reach each of them (Context::upload_written: one GetWriteWatch over the reservation, then
+// UpdateSubresource1 of each run of a buffer's pages with D3D11_COPY_NO_OVERWRITE: a range written in a frame is never one a frame in flight still reads). The shared code
 // needs no call of its own.
 #pragma once
 
@@ -21,6 +22,7 @@
 #include <dxgi1_6.h>
 
 #include <array>
+#include <map>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -69,7 +71,7 @@ enum class BufferUse : std::uint8_t {
 
 // Upload memory: the copy the CPU writes, its address range, and its video-memory buffers by use.
 struct Buffer {
-    std::byte* shadow = nullptr;  // VirtualAlloc with MEM_WRITE_WATCH
+    std::byte* shadow = nullptr;  // whole pages of the upload reservation (Context::upload_arena_)
     std::uint64_t size = 0u;      // a multiple of 256
     std::uint64_t address = 0u;   // its first byte in the address space (gpu::Address)
     std::array<ComPtr<ID3D11Buffer>, static_cast<std::size_t>(BufferUse::Count)> gpu{};
@@ -276,7 +278,17 @@ private:
     std::string device_name_;
     std::string failure_;
     std::mutex buffers_mutex_;
-    std::vector<Buffer*> upload_buffers_;  // every buffer with a system-memory copy
+    std::vector<Buffer*> upload_buffers_;  // every buffer with a system-memory copy, by its copy's address
+    // The upload memory (P-064): one reservation of kUploadArenaBytes made with MEM_WRITE_WATCH at the first buffer, kept
+    // for the process's life. A buffer has whole pages of it, committed when it is made and given back (decommitted,
+    // their written state reset) when it goes, so a page is one buffer's; upload_written reads the written pages of all
+    // of it below arena_high_ in one GetWriteWatch. arena_free_: the ranges given back, by offset, joined when adjacent.
+    static constexpr std::uint64_t kUploadArenaBytes = std::uint64_t{64} << 30u;
+    std::byte* upload_arena_ = nullptr;
+    std::uint64_t arena_high_ = 0u;
+    std::map<std::uint64_t, std::uint64_t> arena_free_;
+    [[nodiscard]] std::byte* arena_take(std::uint64_t bytes);  // buffers_mutex_ held; null when it is full
+    void arena_give(std::byte* at, std::uint64_t bytes);       // buffers_mutex_ held
     std::vector<void*> written_pages_;     // upload_written's page list, made once (P-064)
 
 public:

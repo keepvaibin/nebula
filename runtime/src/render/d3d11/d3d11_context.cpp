@@ -49,6 +49,9 @@ void set_name(ID3D11DeviceChild* object, const char* name) {
     }
 }
 
+// The system's page: the unit of the upload reservation and of its write watch.
+constexpr std::uint64_t kUploadPage = 4096u;
+
 std::uint64_t round_up(std::uint64_t value, std::uint64_t step) {
     return (value + step - 1u) / step * step;
 }
@@ -495,8 +498,10 @@ std::shared_ptr<Buffer> Context::create_buffer(std::uint64_t size, const char*, 
     }
     auto buffer = std::make_shared<Buffer>();
     buffer->size = round_up(size, 256u);
-    buffer->shadow = static_cast<std::byte*>(
-        VirtualAlloc(nullptr, buffer->size, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE));
+    {
+        std::lock_guard guard(buffers_mutex_);
+        buffer->shadow = arena_take(round_up(buffer->size, kUploadPage));
+    }
     if (buffer->shadow == nullptr) {
         return {};
     }
@@ -509,8 +514,64 @@ std::shared_ptr<Buffer> Context::create_buffer(std::uint64_t size, const char*, 
         return {};
     }
     std::lock_guard guard(buffers_mutex_);
-    upload_buffers_.push_back(buffer.get());
+    const auto at = std::upper_bound(upload_buffers_.begin(), upload_buffers_.end(), buffer->shadow,
+                                     [](const std::byte* p, const Buffer* b) { return p < b->shadow; });
+    upload_buffers_.insert(at, buffer.get());
     return buffer;
+}
+
+std::byte* Context::arena_take(std::uint64_t bytes) {
+    if (upload_arena_ == nullptr) {
+        upload_arena_ = static_cast<std::byte*>(VirtualAlloc(nullptr, kUploadArenaBytes, MEM_RESERVE | MEM_WRITE_WATCH,
+                                                              PAGE_READWRITE));
+        if (upload_arena_ == nullptr) {
+            return nullptr;
+        }
+    }
+    std::uint64_t offset = arena_high_;
+    const auto fit = std::find_if(arena_free_.begin(), arena_free_.end(), [bytes](const auto& r) { return r.second >= bytes; });
+    if (fit != arena_free_.end()) {
+        offset = fit->first;
+        const std::uint64_t left = fit->second - bytes;
+        arena_free_.erase(fit);
+        if (left != 0u) {
+            arena_free_.emplace(offset + bytes, left);
+        }
+    } else if (kUploadArenaBytes - arena_high_ < bytes) {
+        return nullptr;
+    }
+    // Committed pages read as zero, as a new buffer's must.
+    if (VirtualAlloc(upload_arena_ + offset, bytes, MEM_COMMIT, PAGE_READWRITE) == nullptr) {
+        if (offset != arena_high_) {
+            arena_give(upload_arena_ + offset, bytes);
+        }
+        return nullptr;
+    }
+    if (offset == arena_high_) {
+        arena_high_ += bytes;
+    }
+    return upload_arena_ + offset;
+}
+
+void Context::arena_give(std::byte* at, std::uint64_t bytes) {
+    // Decommitted, and its pages' written state reset: the next buffer here is not told of this one's writes.
+    VirtualFree(at, bytes, MEM_DECOMMIT);
+    ResetWriteWatch(at, bytes);
+    std::uint64_t offset = static_cast<std::uint64_t>(at - upload_arena_);
+    auto next = arena_free_.lower_bound(offset);
+    if (next != arena_free_.end() && next->first == offset + bytes) {
+        bytes += next->second;
+        next = arena_free_.erase(next);
+    }
+    if (next != arena_free_.begin()) {
+        const auto before = std::prev(next);
+        if (before->first + before->second == offset) {
+            offset = before->first;
+            bytes += before->second;
+            arena_free_.erase(before);
+        }
+    }
+    arena_free_.emplace(offset, bytes);
 }
 
 ID3D11Buffer* Buffer::bound(BufferUse use, bool late) {
@@ -596,70 +657,75 @@ ID3D11UnorderedAccessView* Buffer::rows_storage() {
 Buffer::~Buffer() {
     Context& context = Context::get();
     context.release_address(address);
-    {
-        std::lock_guard guard(context.buffers_mutex_);
-        std::erase(context.upload_buffers_, this);
-    }
+    std::lock_guard guard(context.buffers_mutex_);
+    std::erase(context.upload_buffers_, this);
     if (shadow != nullptr) {
-        VirtualFree(shadow, 0u, MEM_RELEASE);
+        context.arena_give(shadow, round_up(size, kUploadPage));
     }
 }
 
 void Context::upload_written() {
     std::lock_guard guard(buffers_mutex_);
     ++upload_counts_.calls;
+    if (upload_arena_ == nullptr || arena_high_ == 0u) {
+        return;
+    }
     std::vector<void*>& pages = written_pages_;
     if (pages.size() < 4096u) {
         pages.resize(4096u);
     }
-    for (Buffer* buffer : upload_buffers_) {
-        bool any = false;
-        for (const ComPtr<ID3D11Buffer>& made : buffer->gpu) {
-            any = any || made != nullptr;
+    // A run [begin, end) of the reservation's written bytes into every video-memory copy of each buffer it covers. A
+    // buffer with no copy yet takes none: Buffer::bound makes its copy from the whole system copy.
+    const auto copy_run = [this](const std::byte* begin, const std::byte* end) {
+        auto it = std::upper_bound(upload_buffers_.begin(), upload_buffers_.end(), begin,
+                                   [](const std::byte* p, const Buffer* b) { return p < b->shadow; });
+        if (it != upload_buffers_.begin()) {
+            --it;
         }
-        // No video-memory copy yet: nothing to bring up to date (Buffer::bound makes one from the whole system copy;
-        // pages written before it are then copied once more, the same bytes) (P-064).
-        if (!any) {
-            continue;
-        }
-        ULONG_PTR count = pages.size();
-        DWORD page_bytes = 4096u;
-        // Every written page since the last call; read and reset in one call, so a write after it is seen next time.
-        while (GetWriteWatch(WRITE_WATCH_FLAG_RESET, buffer->shadow, buffer->size, pages.data(), &count, &page_bytes) == 0u) {
-            ++upload_counts_.watch_calls;
-            upload_counts_.pages += count;
-            if (count != 0u) {
-                // Runs of adjacent pages, each one UpdateSubresource1 into every video-memory buffer made.
-                std::size_t i = 0;
-                while (i < count) {
-                    const auto* first = static_cast<const std::byte*>(pages[i]);
-                    std::size_t j = i + 1u;
-                    while (j < count && static_cast<const std::byte*>(pages[j]) ==
-                                            static_cast<const std::byte*>(pages[j - 1u]) + page_bytes) {
-                        ++j;
-                    }
-                    const std::uint64_t begin = static_cast<std::uint64_t>(first - buffer->shadow);
-                    const std::uint64_t end = std::min<std::uint64_t>(begin + (j - i) * page_bytes, buffer->size);
-                    for (std::size_t use = 0; use < buffer->gpu.size(); ++use) {
-                        if (buffer->gpu[use] == nullptr) {
-                            continue;
-                        }
-                        // Constant buffers are written in 16-byte steps (ConstantBufferPartialUpdate); pages are aligned.
-                        const D3D11_BOX box{static_cast<UINT>(begin), 0u, 0u, static_cast<UINT>(end), 1u, 1u};
-                        immediate_->UpdateSubresource1(buffer->gpu[use].Get(), 0u, &box, buffer->shadow + begin, 0u, 0u,
-                                                       D3D11_COPY_NO_OVERWRITE);
-                        ++upload_counts_.copies;
-                        upload_counts_.copy_bytes += end - begin;
-                    }
-                    i = j;
+        for (; it != upload_buffers_.end() && (*it)->shadow < end; ++it) {
+            Buffer* const buffer = *it;
+            const std::byte* const from = std::max<const std::byte*>(begin, buffer->shadow);
+            const std::byte* const to = std::min<const std::byte*>(end, buffer->shadow + buffer->size);
+            if (from >= to) {
+                continue;
+            }
+            const auto first = static_cast<UINT>(from - buffer->shadow);
+            const auto last = static_cast<UINT>(to - buffer->shadow);
+            for (const ComPtr<ID3D11Buffer>& made : buffer->gpu) {
+                if (made == nullptr) {
+                    continue;
                 }
+                // Constant buffers are written in 16-byte steps (ConstantBufferPartialUpdate); pages are aligned.
+                const D3D11_BOX box{first, 0u, 0u, last, 1u, 1u};
+                immediate_->UpdateSubresource1(made.Get(), 0u, &box, from, 0u, 0u, D3D11_COPY_NO_OVERWRITE);
+                ++upload_counts_.copies;
+                upload_counts_.copy_bytes += last - first;
             }
-            if (count < pages.size()) {
-                break;
-            }
-            // More pages than the array holds: the rest after a second call (the first reset only those it returned).
-            count = pages.size();
         }
+    };
+    ULONG_PTR count = pages.size();
+    DWORD page_bytes = static_cast<DWORD>(kUploadPage);
+    // Every page of the reservation written since the last call; read and reset in one call, so a write after it is
+    // seen next time.
+    while (GetWriteWatch(WRITE_WATCH_FLAG_RESET, upload_arena_, static_cast<SIZE_T>(arena_high_), pages.data(), &count,
+                         &page_bytes) == 0u) {
+        ++upload_counts_.watch_calls;
+        upload_counts_.pages += count;
+        std::size_t i = 0;
+        while (i < count) {
+            const auto* first = static_cast<const std::byte*>(pages[i]);
+            std::size_t j = i + 1u;
+            while (j < count && static_cast<const std::byte*>(pages[j]) == static_cast<const std::byte*>(pages[j - 1u]) + page_bytes) {
+                ++j;
+            }
+            copy_run(first, first + (j - i) * page_bytes);
+            i = j;
+        }
+        if (count < pages.size()) {
+            break;
+        }
+        // More pages than the array holds: the rest after a second call (the first reset only those it returned).
+        count = pages.size();
     }
 }
 
