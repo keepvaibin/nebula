@@ -2886,14 +2886,16 @@ void RendererD3D12::grow_texture_heap(std::uint32_t index) {
 }
 
 std::uint32_t RendererD3D12::texture_slot(const TextureHandle& handle) const noexcept {
-    return handle.resource != nullptr ? handle.srv_index : null_texture_slot_;
+    // A view past the heap's texture region (publish_view left it out) reads the null view, never a slot past it.
+    const bool placed = mirrored_store_ == nullptr || handle.srv_index < null_texture_slot_;
+    return handle.resource != nullptr && placed ? handle.srv_index : null_texture_slot_;
 }
 
 std::uint32_t RendererD3D12::sampler_slot(const SamplerKey& key) {
     const RenderConfig cfg = get_render_config();
-    const auto allocation = sampler_slots_.get_or_allocate(make_sampler_slot_key(key, cfg));
-    if (allocation.index >= kSamplerHeapSlots) {
-        throw std::runtime_error("[samplers] more new samplers in one frame than the sampler heap holds");
+    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), kSamplerHeapSlots);
+    if (allocation.stand_in && sampler_slots_.nears() == 1u) {
+        std::fprintf(stderr, "[samplers] the heap is full inside a frame: new samplers draw with near ones until the next frame\n");
     }
     if (allocation.created) {
         const D3D12_SAMPLER_DESC desc = build_sampler_desc_from_key(key, cfg);

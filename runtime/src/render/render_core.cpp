@@ -1380,6 +1380,7 @@ void RenderCore::render_thread_main() {
     for (;;) {
         render_loop();
         if (!device_lost_ || !restart_device()) {
+            if (movie_drawn_since_report_) report_movie_stats();  // a movie still playing at the end
             return;
         }
     }
@@ -2058,6 +2059,29 @@ void RenderCore::enforce_video_memory() {
     }
 }
 
+// The movie counts so far (decoded, shown, late): after a movie's first 60 frames, every four seconds while it plays, and
+// once more when it stops or the render thread ends, so a short run (a test's fixed steps) logs them too (N-1017).
+void RenderCore::report_movie_stats() {
+    movie_drawn_since_report_ = false;
+    const MoviePlayback::Stats stats = movie_playback_.stats();
+    if (stats.decoded != 0u) {
+        std::fprintf(stderr, "[movie] decoded=%llu shown=%llu late=%llu seeks=%llu convert-ms=%.2f/frame\n",
+                     static_cast<unsigned long long>(stats.decoded), static_cast<unsigned long long>(stats.shown),
+                     static_cast<unsigned long long>(stats.late), static_cast<unsigned long long>(stats.seeks),
+                     stats.convert_ms / static_cast<double>(stats.decoded));
+    }
+    if (stats.cooked_decoded != 0u) {
+        std::fprintf(stderr,
+                     "[movie] cooked decoded=%llu shown=%llu late=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame\n",
+                     static_cast<unsigned long long>(stats.cooked_decoded),
+                     static_cast<unsigned long long>(stats.cooked_shown),
+                     static_cast<unsigned long long>(stats.cooked_late),
+                     static_cast<unsigned long long>(stats.cooked_seeks),
+                     static_cast<unsigned long long>(stats.cooked_failed),
+                     stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
+    }
+}
+
 void RenderCore::begin_walk_frame(ListEntry& entry) {
     const RenderConfig render = get_render_config();
     enhanced_lighting_ = render.enhanced_lighting;
@@ -2286,26 +2310,17 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     texture_store_.apply_texture_packs();
     // The movie frame this walk draws, as the movie quad's planes.
     if (render_movie_frame_.frame != MovieFrameMark::kNone || texture_store_.movie_override_active()) {
-        if (movie_stats_report_.due()) {
-            const MoviePlayback::Stats stats = movie_playback_.stats();
-            if (stats.decoded != 0u) {
-                std::fprintf(stderr, "[movie] decoded=%llu shown=%llu late=%llu seeks=%llu convert-ms=%.2f/frame\n",
-                             static_cast<unsigned long long>(stats.decoded), static_cast<unsigned long long>(stats.shown),
-                             static_cast<unsigned long long>(stats.late), static_cast<unsigned long long>(stats.seeks),
-                             stats.convert_ms / static_cast<double>(stats.decoded));
-            }
-            if (stats.cooked_decoded != 0u) {
-                std::fprintf(stderr,
-                             "[movie] cooked decoded=%llu shown=%llu late=%llu seeks=%llu failed=%llu decode-ms=%.3f/frame\n",
-                             static_cast<unsigned long long>(stats.cooked_decoded),
-                             static_cast<unsigned long long>(stats.cooked_shown),
-                             static_cast<unsigned long long>(stats.cooked_late),
-                             static_cast<unsigned long long>(stats.cooked_seeks),
-                             static_cast<unsigned long long>(stats.cooked_failed),
-                             stats.cooked_decode_ms / static_cast<double>(stats.cooked_decoded));
-            }
-        }
+        movie_drawn_since_report_ = true;
+        const bool due = movie_stats_report_.due();
         texture_store_.set_movie_override(render_movie_frame_, movie_playback_.frame(render_movie_frame_));
+        // Once after its first 60 frames as well: a process ends without stopping this thread, and a test's fixed
+        // steps play a movie in less wall time than the first four seconds.
+        if (++movie_walks_ == 60u || due) {
+            report_movie_stats();
+        }
+    } else if (movie_drawn_since_report_) {
+        movie_walks_ = 0u;
+        report_movie_stats();  // the movie stopped: its counts once more
     }
     // Pipelines not yet asked for, for the settings in use.
     {

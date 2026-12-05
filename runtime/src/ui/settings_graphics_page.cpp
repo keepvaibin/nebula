@@ -142,7 +142,8 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     }
 
     rows.push_back({"FRAME RATE", {}, nullptr, {}, true});
-    const Interpolation mode = interpolation_of(render);
+    // What runs, not what was saved: a frame generation saved on another renderer shows as what this one does (P-009).
+    const Interpolation mode = interpolation_acting(render, state.frame_rates);
     // A display no faster than the game's step rate offers nothing between: no row with one choice.
     if (interpolation_modes(state.frame_rates).size() > 1u || mode != Interpolation::kOff) {
         std::string value = mode == Interpolation::kOff      ? "OFF"
@@ -164,8 +165,9 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         }
         rows.push_back({"INTERPOLATION", value,
                         [&host, fsr_generation_upscaler](RenderConfig& draft, int delta) {
-                            const auto modes = interpolation_modes(host.query(draft).frame_rates);
-                            const Interpolation current = interpolation_of(draft);
+                            const FrameRateCaps caps = host.query(draft).frame_rates;
+                            const auto modes = interpolation_modes(caps);
+                            const Interpolation current = interpolation_acting(draft, caps);
                             std::size_t index = 0u;
                             for (std::size_t i = 0; i < modes.size(); ++i) {
                                 if (modes[i] == current) index = i;
@@ -202,8 +204,9 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     char now[48]{};
     std::snprintf(now, sizeof(now), "SHOWING %.1f FPS", measured);
     if (mode == Interpolation::kOff) {
+        // 0 is the display's rate, which no faster than the step is the step's.
         const unsigned rate = frame_rate_target(render.max_fps);
-        rows.push_back({"FRAME RATE LIMIT", std::to_string(rate <= kHalfStepRate ? kHalfStepRate : kStepRate) + " FPS",
+        rows.push_back({"FRAME RATE LIMIT", std::to_string(rate != 0u && rate <= kHalfStepRate ? kHalfStepRate : kStepRate) + " FPS",
                         [&host](RenderConfig& draft, int delta) {
                             draft.max_fps = static_cast<float>(delta < 0 ? kHalfStepRate : kStepRate);
                         },
@@ -221,7 +224,8 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         }
         rows.push_back({"TARGET FRAME RATE", text,
                         [&host](RenderConfig& draft, int delta) {
-                            const auto targets = interpolation_targets(interpolation_of(draft), host.query(draft).frame_rates);
+                            const FrameRateCaps caps = host.query(draft).frame_rates;
+                            const auto targets = interpolation_targets(interpolation_acting(draft, caps), caps);
                             if (targets.empty()) return;
                             const unsigned current = frame_rate_target(draft.max_fps);
                             std::size_t index = targets.size() - 1u;

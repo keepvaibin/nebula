@@ -188,7 +188,13 @@ void TextureBackend::publish_view(std::uint32_t index) {
             mirror_grow_(mirror_owner_, index);
         }
         if (index >= mirror_count_) {
-            throw std::runtime_error("[textures] more texture views than the device's image array holds");
+            // The device gives no larger array (its limit, or it refused one): the view stays out of the array and its
+            // draws read the null view (RendererVk::texture_slot). Told once.
+            if (views_past_array_++ == 0u) {
+                std::fprintf(stderr, "[textures] view %u is past the device's image array of %u: it draws empty\n", index,
+                             mirror_count_ + 1u);
+            }
+            return;
         }
     }
     const VkDescriptorImageInfo image{VK_NULL_HANDLE, views_[index], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};

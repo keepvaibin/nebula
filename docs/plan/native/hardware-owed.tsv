@@ -1,0 +1,15 @@
+id	part	needs	what is owed	why it is apart
+G10.10	device part	a low-end Android phone (about 4 GB, Mali), a variable-refresh PC display	the pacing matrix run on each	the owner gives the phone or not (G10.10's card); no variable-refresh display here
+G10.16	Metal part	a Mac	Metal's depth and stencil store (proof 10) and Metal's pictures (proof 1's Mac part)	Metal runs only on Apple hardware
+M-006	whole	a Windows on ARM64 machine	a Windows on ARM64 build of the game and the game module's guard, run on that machine	no such machine here; the owner's word stands: no mods built for Windows on ARM until the game builds there
+M-012	macOS, iOS and Linux backends	a Mac, an iPhone, a Linux desktop with a microphone and a camera	the microphone and camera services' backends on those systems, each run with a real device	no Mac or iPhone here; WSL and Icarus have no microphone or camera to test a Linux backend against
+M-031	macOS part	a Mac	the fatal handler on macOS (a fault with mods on leaves the crash record) and tests/mods/aftercrash run there	no Mac here; Windows and Android are proved here (tests/mods/aftercrash 13 of 13 on each)
+M-031	Linux game run	a Linux desktop with a graphics card and the game's data	tests/mods/aftercrash run there (the guard's code is Android's, built and unit-tested on Linux by the gate's Icarus lane)	no Linux desktop here; Icarus (WSL) has no game data and runs no picture checks (the owner's rule)
+M-063	whole	a mouse plugged into the tablet	a mouse click on the picture keeps the mouse hold on Android, run with a real mouse	no mouse for the tablet here; touch and the PC's mouse are tested
+M-074	whole	a Mac and an iPhone	draw.native on Metal: at() runs the function, backend() answers Metal	Metal runs only on Apple hardware
+P-031	whole	a Mac with Apple silicon	the Metal scene pass's depth, stencil and multisampled colour not stored where nothing reads them, measured before and after	Metal runs only on Apple hardware
+P-035	whole	a Mac with Apple silicon	the released Mac app run on Apple silicon (the tree's Mac runs are Intel)	no Mac here
+P-302	whole	a Mac	Metal's AA self-test wait, the bloom composite pipelines and the render-thread throws run and proved	Metal runs only on Apple hardware
+P-344	whole	a Linux PC with an NVIDIA card	the NVIDIA present-wait quirk bounded by driver version, run on that driver	WSL's GPU is not the Linux NVIDIA driver
+P-363	display part	a display at 75 or 82 Hz, a variable-refresh display, an Android device at a rate that is not a multiple of 60	the frame pacing measured on each	no such display or device here; the code's own tests run on the PC and the tablet
+P-366	whole	a Linux PC with a Vulkan graphics card	FSR 3 made and run on a real Linux driver	Mesa's software device on GitHub refuses it, and WSL is not a Linux graphics driver

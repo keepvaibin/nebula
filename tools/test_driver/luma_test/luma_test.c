@@ -549,6 +549,7 @@ static int32_t file_from, file_to;
 static int file_mario = 1;
 static char pending_stage[64];
 static int32_t pending_scenario;
+static int pending_loaded; /* the stage's "ready": "loaded": ready once it is the asked stage and scenario (no player) */
 static int32_t pending_file; /* the user file `setup file` made current; 0 before one */
 static uint32_t pending_frames;
 static int pending_is_step;
@@ -600,6 +601,8 @@ static int stage_ready(Out* why) {
         put_int(why, pending_scenario);
         put(why, " expected, found ");
         put_int(why, scenario);
+    } else if (pending_loaded) {
+        return 1; /* a stage with no player: loaded is ready */
     } else if (opening != 0) {
         put(why, "ready: MR::isStageStateScenarioOpeningCamera still true");
     } else if (starting != 0) {
@@ -813,7 +816,7 @@ static void file_step_tick(void) {
     finish(1, 0);
 }
 
-static void start_stage(const char* name, const char* scenario_text, int is_step) {
+static void start_stage(const char* name, const char* scenario_text, int is_step, int loaded) {
     int good = 0;
     const int64_t scenario = to_int(scenario_text, &good);
     void* parser = 0;
@@ -831,6 +834,7 @@ static void start_stage(const char* name, const char* scenario_text, int is_step
         pending_stage[i] = name[i];
     }
     pending_scenario = (int32_t)scenario;
+    pending_loaded = loaded;
     pending_frames = 0;
     pending_is_step = is_step;
     pending = Pending_Stage;
@@ -1546,8 +1550,8 @@ static void do_line(const char* line) {
         const char* const item = w.word[1];
         if (same(item, "file") && w.count == 3u) {
             setup_file(w.word[2]);
-        } else if (same(item, "stage") && w.count == 4u) {
-            start_stage(w.word[2], w.word[3], 0);
+        } else if (same(item, "stage") && (w.count == 4u || (w.count == 5u && same(w.word[4], "loaded")))) {
+            start_stage(w.word[2], w.word[3], 0, w.count == 5u);
         } else if (item[0] == 's' && item[1] == 'a' && item[2] == 'v' && item[3] == 'e' && item[4] == '.') {
             setup_save(&w);
         } else if (item[0] == 'p' && item[1] == 'l' && item[2] == 'a' && item[3] == 'y' && item[4] == 'e' && item[5] == 'r' && item[6] == '.') {
@@ -1586,8 +1590,8 @@ static void do_line(const char* line) {
         }
         return;
     }
-    if (same(w.word[0], "stage") && w.count == 3u) {
-        start_stage(w.word[1], w.word[2], 1);
+    if (same(w.word[0], "stage") && (w.count == 3u || (w.count == 4u && same(w.word[3], "loaded")))) {
+        start_stage(w.word[1], w.word[2], 1, w.count == 4u);
         return;
     }
     if (same(w.word[0], "file") && w.count >= 3u) {

@@ -363,6 +363,12 @@ private:
     std::array<std::uint32_t, 3> movie_ids_{};
     std::array<TextureHandle, 3> movie_handles_{};
     std::vector<std::vector<std::shared_ptr<TextureBackend::UploadChunk>>> movie_staging_;
+    // The movie's planes before its first picture: the quad is drawn from the frame the movie opens, the decoder's first
+    // picture comes a frame or more later. Black (Y 0, U and V 128: the movie's conversion gives 0, 0, 0), made once;
+    // without them the planes sampled 0, which that conversion draws dark green.
+    std::array<MoviePlane, 3> movie_black_{};
+    ChunkRef movie_black_staging_;
+    [[nodiscard]] TextureHandle movie_black(unsigned plane);
 
     TextureBackend backend_;
     static constexpr std::uint32_t kViewPageSize = 65536u;

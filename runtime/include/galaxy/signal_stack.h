@@ -2,8 +2,10 @@
 // A thread's own stack for a fatal signal's handler, and the bounds of its stack for the handler's walk (P-017). A
 // stack overflow leaves no room on the thread's stack for the handler: without a stack of its own (SA_ONSTACK asks for
 // it), the report is never written and the process is killed with nothing said. Each host thread takes one when it
-// starts (host_main.cpp name_thread, the render thread, the SDL host's main thread); a thread that has one already
-// (the mod guard's, luma_guard.cpp thread_enter) keeps it. Windows has no signals: nothing there.
+// starts (host_main.cpp name_thread, the render thread, the SDL host's main thread); a thread that has one of kBytes or
+// more already (the mod guard's, luma_guard.cpp thread_enter) keeps it. A smaller one is replaced: Android gives every
+// thread one of about 16 KB, which the guard's handler and the crash log's walk overran, so a mod's stack overflow
+// ended the game with nothing said and no crash record (M-031). Windows has no signals: nothing there.
 #pragma once
 
 #include <cstddef>
@@ -88,7 +90,7 @@ inline void enter() noexcept {
     detail::Owned& owned = detail::t_owned;
     owned.bounds = detail::read_bounds();
     stack_t now{};
-    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0) return;  // one already
+    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0 && now.ss_size >= kBytes) return;  // one already
     // Only a stack that is given back when the thread ends is taken.
     (void)pthread_once(&detail::g_stack_key_once, detail::make_stack_key);
     if (!detail::g_stack_key_made) return;
@@ -108,10 +110,10 @@ inline Bounds bounds() noexcept {
     return detail::t_owned.bounds;
 }
 
-// Whether the calling thread has an alternate stack now.
+// Whether the calling thread has an alternate stack of kBytes or more now.
 inline bool has_one() noexcept {
     stack_t now{};
-    return sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0;
+    return sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0 && now.ss_size >= kBytes;
 }
 
 #else

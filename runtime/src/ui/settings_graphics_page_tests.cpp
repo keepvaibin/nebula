@@ -76,6 +76,32 @@ int main() {
         check(config.upscaler == 1, "upscaler action");
         row(rows, "INTERPOLATION").change(config, 1);
         check(config.frame_generation == 0 && config.max_fps == 0, "native interpolation action");
+        {
+            // G2.9, P-009: a frame generation saved on another renderer, on one that does not offer it (Direct3D 11, Metal):
+            // the rows show what runs, Nebula's own frames at the saved target, and step from there.
+            galaxy::ui::RenderConfig saved = config;
+            saved.max_fps = 0.0f;
+            for (const unsigned generation : {1u, 2u}) {
+                saved.frame_generation = generation;
+                auto shown = galaxy::ui::graphics_page(saved, host);
+                check(row(shown, "INTERPOLATION").value == "NATIVE", "a frame generation not offered shows as what runs");
+                check(has(shown, "TARGET FRAME RATE") && !has(shown, "FRAME RATE LIMIT"), "the target row of what runs");
+                galaxy::ui::RenderConfig stepped = saved;
+                row(shown, "INTERPOLATION").change(stepped, -1);
+                check(stepped.frame_generation == 0u && stepped.max_fps == 60.0f, "the mode before native is off, generation cleared");
+            }
+            // A display no faster than the step: nothing between runs, so no interpolation row, and the limit row says 60.
+            host.refresh_hz = 60;
+            saved.frame_generation = 1u;
+            auto sixty = galaxy::ui::graphics_page(saved, host);
+            check(!has(sixty, "INTERPOLATION") && row(sixty, "FRAME RATE LIMIT").value == "60 FPS",
+                  "at 60 Hz a saved frame generation or the display's rate shows the step's limit");
+            saved.frame_generation = 0u;
+            sixty = galaxy::ui::graphics_page(saved, host);
+            check(!has(sixty, "INTERPOLATION") && row(sixty, "FRAME RATE LIMIT").value == "60 FPS",
+                  "the display's rate at 60 Hz is the step's limit, not 30");
+            host.refresh_hz = 144;
+        }
         row(rows, "TEXTURE DUMPS FOLDER").press(config, 0);
         check(host.opened == static_cast<int>(galaxy::ui::GraphicsFolder::TextureDumps), "texture folder action");
         row(rows, "MOVIES FOLDER").press(config, 0);

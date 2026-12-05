@@ -1271,6 +1271,9 @@ TextureHandle TextureStore::handle(std::uint32_t id) {
                 return movie_handles_[p];
             }
         }
+    } else if (id >= NEBULA_TEXTURE_MOVIE_Y && id <= NEBULA_TEXTURE_MOVIE_V) [[unlikely]] {
+        // The movie's quad before its first picture: black, not an image that never came.
+        return movie_black(id - NEBULA_TEXTURE_MOVIE_Y);
     }
     if (id < entries_.size() && entries_[id] != nullptr) {
         Entry& entry = *entries_[id];
@@ -1684,6 +1687,44 @@ void TextureStore::set_movie_override(const MovieFrameMark& mark, const MovieFra
     }
     movie_active_ = true;
     ++revision_;
+}
+
+TextureHandle TextureStore::movie_black(unsigned plane) {
+    if (!movie_black_[0].texture) {
+        if (!backend_.has_upload_list()) {
+            return {};  // no frame to write them in yet: this draw reads nothing (the frame after has them)
+        }
+        // One texel a plane, each at its own placement in one staging chunk of its own, kept with them.
+        const std::uint64_t step = TextureBackend::kPlacementAlignment;
+        auto* chunk = new TextureBackend::UploadChunk(backend_.create_upload_chunk(3u * step));
+        movie_black_staging_ = ChunkRef(chunk, [](TextureBackend::UploadChunk* gone) {
+            TextureBackend::release_upload_chunk(*gone);
+            delete gone;
+        });
+        const std::uint32_t pitch = TextureBackend::kPitchAlignment;
+        const std::uint64_t level_offset = 0u;
+        for (unsigned p = 0; p < 3u; ++p) {
+            chunk->cpu_base[p * step] = p == 0u ? 0u : 128u;
+            MoviePlane& black = movie_black_[p];
+            std::uint64_t bytes = 0;
+            black.texture = backend_.create_texture(1u, 1u, 1u, bytes, TexelFormat::R8);
+            black.width = 1u;
+            black.height = 1u;
+            black.srv_index = allocate_srv_index();
+            backend_.write_view(black.srv_index, gpu::raw(black.texture), 1u);
+            backend_.record_upload(gpu::raw(black.texture), false, *chunk, p * step, 1u, 1u, 1u, &level_offset, &pitch);
+            black.uploaded = true;
+        }
+    }
+    const MoviePlane& black = movie_black_[plane];
+    backend_.note_named(gpu::raw(black.texture));
+    TextureHandle handle{};
+    handle.resource = gpu::raw(black.texture);
+    handle.srv_index = black.srv_index;
+    handle.width = 1u;
+    handle.height = 1u;
+    handle.mip_levels = 1u;
+    return handle;
 }
 
 std::uint64_t texture_convert_ns() noexcept {

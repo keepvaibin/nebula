@@ -413,7 +413,6 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
         }
         [compute endEncoding];
     }
-    const bool additive = !normal || given;
     Constants& c = composite_constants_;
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
     c.params[1] = std::max(p.strength, 0.0f);

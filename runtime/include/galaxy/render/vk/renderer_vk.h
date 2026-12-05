@@ -1129,6 +1129,8 @@ private:
     bool sampler_slots_ready_ = false;
     std::uint32_t null_texture_slot_ = 0u;
     std::uint32_t texture_array_slots_ = 0u;
+    // A larger image array was refused (install_texture_array): the array keeps its size, as at the device's limit.
+    bool texture_array_refused_ = false;
     std::uint32_t texture_array_limit_ = 0u;
     // The driver takes a variable-length set's room from its layout's upper bound, not from the length asked for (probed
     // when the layouts are made): the layout is kBindlessTextureSlotsWhole long and every image set has its full length.

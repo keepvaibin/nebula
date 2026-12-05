@@ -75,6 +75,35 @@ inline void raise_waited_thread(std::thread& thread) noexcept {
     (void)SetThreadInformation(handle, ThreadPowerThrottling, &state, sizeof(state));
 }
 
+// The calling thread's id, for raise_thread_for_wait.
+inline unsigned long current_thread_id() noexcept {
+    return GetCurrentThreadId();
+}
+
+// A thread of this process below the normal priority, by its id, raised as raise_waited_thread does while another thread
+// waits for what it holds (a Present for a pipeline creation in flight: present_gate.h). True when it was below and is
+// raised now; false when it already ran at the normal priority or above, or could not be opened. The raised thread lowers
+// itself again when its own work allows (Pipelines::worker).
+inline bool raise_thread_for_wait(unsigned long id) noexcept {
+    const HANDLE handle = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (handle == nullptr) {
+        return false;
+    }
+    const int before = GetThreadPriority(handle);
+    bool raised = false;
+    if (before != THREAD_PRIORITY_ERROR_RETURN && before < THREAD_PRIORITY_NORMAL &&
+        SetThreadPriority(handle, THREAD_PRIORITY_NORMAL) != FALSE) {
+        THREAD_POWER_THROTTLING_STATE state{};
+        state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+        state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+        state.StateMask = 0u;
+        (void)SetThreadInformation(handle, ThreadPowerThrottling, &state, sizeof(state));
+        raised = true;
+    }
+    (void)CloseHandle(handle);
+    return raised;
+}
+
 // timeBeginPeriod(1) while held; repeated calls with the same value do nothing.
 inline void hold_high_resolution_timer(bool hold) noexcept {
     static std::atomic<bool> held{false};
@@ -183,6 +212,13 @@ inline void set_current_thread_waited_for(bool waited) noexcept {
 // A waited-for lowered thread keeps its class here: Linux's fair scheduler gives nice 10 its share of a contended core and
 // Apple's utility class is not starved, so a join is not held as on Windows (N-1072).
 inline void raise_waited_thread(std::thread&) noexcept {}
+// The present gate is Direct3D 12's alone: nothing to raise here.
+inline unsigned long current_thread_id() noexcept {
+    return 0u;
+}
+inline bool raise_thread_for_wait(unsigned long) noexcept {
+    return false;
+}
 inline void opt_out_of_power_throttling_process() noexcept {}
 }  // namespace galaxy::host
 #endif

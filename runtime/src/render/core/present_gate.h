@@ -6,31 +6,59 @@
 // the API: a Present waits for the creations already in flight and runs alone; a creation waits while a Present is
 // due or running. The pipelines are made at the start and while a load waits for them (pipelines.h, set_hurried); in
 // play none is in flight unless a draw missed one or a setting changed, and a Present only takes and drops one lock.
+// A Present that waits raises the creations' workers to the normal priority first (P-333): they run at the lowest, and
+// beside busy threads of the normal priority Windows runs such a thread only when it lifts it against starvation, about
+// 4 s apart (Presents in play waited 4.5 to 7.1 s on a loaded PC). A raised worker lowers itself again at its next job.
 // Only Direct3D 12's creations take the gate (pipelines_d3d12.cpp): Vulkan, Direct3D 11 and Metal have none.
 #pragma once
 
 #include "galaxy/frame_timeline.h"
+#include "galaxy/windows_power.h"
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
+#include <utility>
+#include <vector>
 
 namespace galaxy::render::core {
+
+// Set on a creation's worker that a waiting Present raised, when its creation ends (take_present_raise).
+inline thread_local bool tRaisedForPresent = false;
+// Whether a Present raised this thread since it last asked: it runs at the normal priority until it lowers itself.
+[[nodiscard]] inline bool take_present_raise() noexcept {
+    return std::exchange(tRaisedForPresent, false);
+}
 
 class PresentGate {
 public:
     void begin_creation() {
+        const unsigned long self = galaxy::host::current_thread_id();
         std::unique_lock held(lock_);
         turn_.wait(held, [this] { return presents_ == 0u; });
+        creators_.push_back({self, false});
         ++creations_;
     }
     void end_creation() {
+        const unsigned long self = galaxy::host::current_thread_id();
         bool last = false;
+        bool raised = false;
         {
             const std::lock_guard held(lock_);
             last = --creations_ == 0u;
+            for (std::size_t i = 0; i < creators_.size(); ++i) {
+                if (creators_[i].thread == self) {
+                    raised = creators_[i].raised;
+                    creators_[i] = creators_.back();
+                    creators_.pop_back();
+                    break;
+                }
+            }
+        }
+        if (raised) {
+            tRaisedForPresent = true;
         }
         if (last) {
             turn_.notify_all();
@@ -47,6 +75,10 @@ public:
         }
         const unsigned creations = creations_;
         const auto began = std::chrono::steady_clock::now();
+        // No new creation starts now: the ones in flight are all there are to raise.
+        for (Creator& creator : creators_) {
+            creator.raised = creator.raised || galaxy::host::raise_thread_for_wait(creator.thread);
+        }
         ::galaxy::timeline::record(::galaxy::timeline::Event::GateWaitBegin, creations);
         turn_.wait(held, [this] { return creations_ == 0u; });
         ::galaxy::timeline::record(::galaxy::timeline::Event::GateWaitEnd);
@@ -76,8 +108,13 @@ public:
 
 private:
     static constexpr unsigned kPlayWaitLines = 100u;  // then counted only (play_waits, the timeline)
+    struct Creator {
+        unsigned long thread;
+        bool raised;  // by a waiting Present (begin_present)
+    };
     std::mutex lock_;
     std::condition_variable turn_;
+    std::vector<Creator> creators_;  // the creations in flight, by thread
     unsigned creations_ = 0u;
     unsigned presents_ = 0u;
     std::atomic<bool> in_play_{false};

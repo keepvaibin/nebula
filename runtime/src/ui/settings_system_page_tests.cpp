@@ -29,7 +29,35 @@ int main() {
         check(row(rows, "GRAPHICS CARD").value == "TEST GPU", "adapter description trimmed");
         check(std::none_of(rows.begin(), rows.end(), [](const auto& r) { return r.label == "RAY TRACING HARDWARE"; }),
               "no ray tracing row");
-        check(row(rows, "NVIDIA STREAMLINE").value == "HIDDEN", "unexposed feature");
+#if defined(_WIN32)
+        // P-009: each NVIDIA row says why its feature is not running, from its status, and READY when it runs, though no
+        // settings page shows it.
+        check(row(rows, "NVIDIA STREAMLINE").value == "NOT ON THIS RENDERER" && row(rows, "DLSS").value == "NOT ON THIS RENDERER" &&
+                  row(rows, "NVIDIA REFLEX").value == "NOT IN THIS VERSION" &&
+                  row(rows, "DLSS FRAME GENERATION").value == "NOT IN THIS VERSION",
+              "a renderer without NVIDIA's features says so");
+        {
+            galaxy::render::RenderFeatureCaps nvidia = caps;
+            nvidia.streamline.implemented = nvidia.dlss_super_resolution.implemented = true;
+            auto absent = galaxy::ui::system_page(nvidia, "POST: SMAA", record);
+            check(row(absent, "NVIDIA STREAMLINE").value == "NOT INSTALLED" && row(absent, "DLSS").value == "NEEDS NVIDIA STREAMLINE",
+                  "Streamline not installed: DLSS needs it");
+            nvidia.streamline.runtime_supported = nvidia.streamline.renderer_ready = true;
+            nvidia.streamline.settings_exposed = false;
+            auto running = galaxy::ui::system_page(nvidia, "POST: SMAA", record);
+            check(row(running, "NVIDIA STREAMLINE").value == "READY" && row(running, "DLSS").value == "NEEDS AN NVIDIA RTX GPU",
+                  "Streamline running reads READY; DLSS without an RTX GPU needs one");
+            nvidia.dlss_super_resolution.runtime_supported = true;
+            auto stopped = galaxy::ui::system_page(nvidia, "POST: SMAA", record);
+            check(row(stopped, "DLSS").value == "NOT RUNNING", "supported but not started");
+            nvidia.dlss_super_resolution.renderer_ready = true;
+            auto dlss = galaxy::ui::system_page(nvidia, "POST: SMAA", record);
+            check(row(dlss, "DLSS").value == "READY", "DLSS running reads READY");
+        }
+#else
+        check(std::none_of(rows.begin(), rows.end(), [](const auto& r) { return r.label.rfind("NVIDIA", 0) == 0 || r.label == "DLSS"; }),
+              "no NVIDIA rows off Windows");
+#endif
         check(row(rows, "POST-PROCESS").value == "SMAA", "post-process label");
         galaxy::ui::RenderConfig config;
         row(rows, "DIAGNOSTICS").press(config, 0);

@@ -167,6 +167,7 @@ private:
     std::uint32_t host_formats_ = 0u;  // bit per TexelFormat the device host-copies to at full speed
     VkDescriptorSet mirror_ = VK_NULL_HANDLE;
     std::uint32_t mirror_count_ = 0;
+    std::uint32_t views_past_array_ = 0;  // views publish_view could not place in the array (it tells the first)
     GrowFn mirror_grow_ = nullptr;
     void* mirror_owner_ = nullptr;
     VkCommandBuffer upload_list_ = VK_NULL_HANDLE;

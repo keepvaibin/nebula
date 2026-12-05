@@ -102,6 +102,10 @@ void set_pipelines_hurried(bool hurried) noexcept;
 // Deterministic runs, at a scene's load gate: the render thread makes every pipeline registered so far and every form left
 // for a load before its next picture (the workers hurried, the render thread waiting), so the scene's pictures find them made. Any thread.
 void drain_pipelines() noexcept;
+// The start check (P-346): the walks count their draws from here on, and the draws drawn so far (read once the render
+// thread is idle).
+void count_every_draw(bool on) noexcept;
+[[nodiscard]] std::uint64_t draws_counted() noexcept;
 [[nodiscard]] TextureStore& textures() noexcept;
 // The list the next render_frame hands over.
 void attach_frame_list(NebulaFrameList* list) noexcept;

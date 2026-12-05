@@ -64,6 +64,14 @@ void drain_pipelines() noexcept {
     backend().drain_pipelines();
 }
 
+void count_every_draw(bool on) noexcept {
+    backend().count_every_draw(on);
+}
+
+std::uint64_t draws_counted() noexcept {
+    return backend().draws_counted();
+}
+
 TextureStore& textures() noexcept {
     return backend().textures();
 }

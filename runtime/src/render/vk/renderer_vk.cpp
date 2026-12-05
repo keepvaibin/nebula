@@ -411,17 +411,21 @@ void RendererVk::report_adapter() {
     caps.taa = make_render_feature_status(false, false, false, false,
                                           "motion vectors, jitter, and history resources are not built");
 #if defined(_WIN32)
+    // The bridge is built into every Windows Vulkan renderer (streamline_vk.cpp): Streamline missing or refused is this
+    // PC's lack, not the renderer's (the System page's words, P-009).
+    constexpr bool bridge = true;
     const bool dlss_ready = streamline::dlss_supported();
 #else
+    constexpr bool bridge = false;
     const bool dlss_ready = false;
 #endif
-    caps.streamline_bridge_built = dlss_ready;
-    caps.streamline = make_render_feature_status(dlss_ready, dlss_ready, dlss_ready, false,
+    caps.streamline_bridge_built = bridge;
+    caps.streamline = make_render_feature_status(bridge, dlss_ready, dlss_ready, false,
                                                  dlss_ready ? "NVIDIA Streamline is running"
                                                             : "NVIDIA Streamline is not running");
     caps.reflex = make_render_feature_status(false, false, false, false, "Streamline Reflex integration is not built");
     caps.dlss_super_resolution = make_render_feature_status(
-        dlss_ready, dlss_ready, dlss_ready, dlss_ready,
+        bridge, dlss_ready, dlss_ready, dlss_ready,
         dlss_ready ? "DLSS super resolution is available" : "DLSS needs Streamline and an NVIDIA RTX GPU");
     caps.dlss_frame_generation = make_render_feature_status(
         false, false, false, false, "DLFG requires Streamline, Reflex, motion vectors, and UI tagging");

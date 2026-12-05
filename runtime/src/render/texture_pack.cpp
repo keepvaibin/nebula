@@ -186,16 +186,17 @@ void TexturePacks::shutdown() noexcept {
 }
 
 void TexturePacks::stop_workers() noexcept {
+    // A worker in a job finishes it at the normal priority: the caller waits for it (N-1072). Raised before the lock is
+    // taken, as the pipeline workers are (P-333): a worker preempted inside it would hold the caller too.
+    for (std::thread& worker : workers_) {
+        if (worker.joinable()) galaxy::host::raise_waited_thread(worker);
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
         jobs_.clear();
     }
     wake_.notify_all();
-    // A worker in a job finishes it at the normal priority: the caller waits for it (N-1072).
-    for (std::thread& worker : workers_) {
-        if (worker.joinable()) galaxy::host::raise_waited_thread(worker);
-    }
     for (std::thread& worker : workers_) {
         if (worker.joinable()) worker.join();
     }

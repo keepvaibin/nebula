@@ -7,6 +7,7 @@
 #include "render/core/sampler_renewal.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/windows_power.h"
 #include <atomic>
 #include <chrono>
 #include <initializer_list>
@@ -187,6 +188,52 @@ int main() {
         passed &= expect(fake.waits == 0, "nothing waits for the GPU");
     }
     {
+        // P-293: a frame that makes more new samplers than the array has left draws the rest with near ones and throws
+        // nothing; the made ones keep their slots, and the next frame starts the array again with the asked ones made.
+        constexpr unsigned limit = 64u;
+        SamplerSlotCache full;
+        auto made = a;
+        made.sampler.min_lod = 0.0f;
+        made.sampler.max_lod = 8.0f;
+        unsigned last_index = 0u;
+        for (unsigned i = 0; full.used() < limit; ++i) {
+            made.sampler.lod_bias = static_cast<float>(i);
+            const auto allocation = full.get_within(made, limit);
+            passed &= expect(allocation.created && !allocation.stand_in && allocation.index < limit, "a slot is made while there is room");
+            last_index = allocation.index;
+        }
+        auto asked = made;
+        asked.sampler.lod_bias = 2.25f;  // nearest the one made with a bias of 2
+        const auto nearest = full.get_within(asked, limit);
+        made.sampler.lod_bias = 2.0f;
+        const auto two = full.get_within(made, limit);
+        passed &= expect(nearest.stand_in && !nearest.created && nearest.index == two.index && full.used() == limit,
+                         "a full array gives the made sampler of the same filter with the nearest bias, and makes nothing");
+        asked.sampler.lod_bias = 1000.0f;
+        const auto far_bias = full.get_within(asked, limit);
+        passed &= expect(far_bias.stand_in && far_bias.index == last_index, "past the last bias made, the last one is nearest");
+        auto other_filter = asked;
+        other_filter.sampler.filter ^= 16u;
+        const auto fallback = full.get_within(other_filter, limit);
+        passed &= expect(fallback.stand_in && fallback.index == kSamplerReservedSlots - 1u,
+                         "no made sampler of the same filter: the default sampler's slot");
+        auto other_settings = made;
+        other_settings.config ^= 1u;
+        passed &= expect(full.get_within(other_settings, limit).index == kSamplerReservedSlots - 1u,
+                         "a made sampler of other settings is never given");
+        passed &= expect(!two.stand_in && !two.created, "a made sampler is found as before");
+        passed &= expect(full.nears() == 4u && full.get_within(asked, limit).stand_in, "a near key is not kept, so it is asked again");
+        unsigned within = 0u;
+        for (unsigned i = 0; i < 4u * kSamplerHeapSlots; ++i) {
+            asked.sampler.max_lod = static_cast<float>(i) * 0.5f;
+            within += full.get_within(asked, limit).index < limit ? 1u : 0u;
+        }
+        passed &= expect(within == 4u * kSamplerHeapSlots, "every slot given lies inside the array, however many are asked");
+        full.reset();
+        const auto renewed = full.get_within(asked, limit);
+        passed &= expect(renewed.created && !renewed.stand_in && full.nears() == 0u, "after the array starts again the asked one is made");
+    }
+    {
         // A bound table's key: its length and settings count.
         const SamplerKey two[2] = {key, biased_key};
         const auto table = make_sampler_table_key(two, 2u, cfg);
@@ -305,6 +352,42 @@ int main() {
         gate.begin_present();
         gate.end_present();
         passed &= expect(gate.play_waits() == 1u, "a Present with no creation in flight does not wait");
+#if defined(_WIN32)
+        // P-333: a Present held by a creation on a lowered worker raises it to the normal priority for the wait, and the
+        // worker is told when its creation ends; a worker already at the normal priority is left as it is and not told.
+        const auto raised_by_present = [](bool lowered, int& during) {
+            core::PresentGate raising;
+            std::atomic<int> stage{0};
+            bool told = false;
+            std::thread creator([&] {
+                if (lowered) galaxy::host::lower_current_thread_priority();
+                raising.begin_creation();
+                stage.store(1);
+                while (stage.load() != 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                during = GetThreadPriority(GetCurrentThread());
+                raising.end_creation();
+                told = core::take_present_raise() && !core::take_present_raise();
+            });
+            while (stage.load() != 1) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::thread present([&] {
+                raising.begin_present();
+                raising.end_present();
+            });
+            // Held means begin_present is in its wait: the raise came before it, under the gate's lock.
+            for (int i = 0; i < 2000 && !raising.present_held(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            stage.store(2);
+            creator.join();
+            present.join();
+            return told;
+        };
+        int during_lowered = THREAD_PRIORITY_ERROR_RETURN, during_normal = THREAD_PRIORITY_ERROR_RETURN;
+        const bool told_lowered = raised_by_present(true, during_lowered);
+        passed &= expect(told_lowered && during_lowered == THREAD_PRIORITY_NORMAL,
+                         "a Present waiting for a lowered worker's creation raises it to the normal priority and tells it");
+        const bool told_normal = raised_by_present(false, during_normal);
+        passed &= expect(!told_normal && during_normal == THREAD_PRIORITY_NORMAL,
+                         "a worker already at the normal priority is not told of a raise");
+#endif
     }
     {
         // texture_table: one id per list content, from the lookup or this thread's remembered answer alike.

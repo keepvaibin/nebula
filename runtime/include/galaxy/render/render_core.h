@@ -94,6 +94,8 @@ public:
     }
     // Services, on the game's thread.
     [[nodiscard]] core::Registries& registries() noexcept { return registries_; }
+    void count_every_draw(bool on) noexcept { count_every_draw_.store(on, std::memory_order_relaxed); }
+    [[nodiscard]] std::uint64_t draws_counted() const noexcept { return draws_counted_.load(std::memory_order_relaxed); }
     [[nodiscard]] PipelineProgress pipeline_progress() const noexcept {
         const std::uint32_t queued = pipelines_queued_.load(std::memory_order_relaxed);
         // Registered counts from the moment the game names a pipeline: the cook's list, registered at the start, is
@@ -530,6 +532,11 @@ private:
     const void* count_last_pipeline_ = nullptr;
     std::uint32_t count_last_material_ = NEBULA_NONE32, count_last_textures_ = NEBULA_NONE32;
     void report_draw_counts();
+    // The start check (host --start-check, P-346): every walk counts its draws, whatever the diagnostics ask; the draws
+    // drawn so far, for the check to read once the render thread is idle.
+    std::atomic<bool> count_every_draw_{false};
+    std::atomic<std::uint64_t> draws_counted_{0u};
+    std::uint64_t draws_reported_ = 0u;  // render thread: the draws of the counts reported (report_draw_counts) so far
     void count_draw(const NebulaFrameItem& item, const core::GpuMesh* mesh, const NebulaFramePass& pass, const void* pipeline,
                     std::uint32_t instances, std::uint32_t ring_indices, bool refined) noexcept;
 
@@ -699,6 +706,9 @@ private:
     MoviePlayback movie_playback_;
     std::uint64_t movie_mods_generation_ = ~0ull;
     galaxy::ClockInterval movie_stats_report_{4'000};  // [movie] every four seconds while one plays
+    bool movie_drawn_since_report_ = false;            // and once more when it stops or the render thread ends
+    std::uint32_t movie_walks_ = 0;                    // walks that drew the movie: a report after its first 60
+    void report_movie_stats();
     std::array<std::uint64_t,512> pointer_latency_bins_{};
     std::uint64_t pointer_response_count_{}, pointer_latency_total_{}, pointer_latency_max_{}, pointer_report_ns_{};
     std::array<std::uint64_t,512> pointer_acquisition_age_bins_{};

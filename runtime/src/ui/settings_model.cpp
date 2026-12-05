@@ -80,6 +80,20 @@ Interpolation interpolation_of(const RenderConfig& render) {
     return rate != 0u && rate <= kStepRate + 1u ? Interpolation::kOff : Interpolation::kNative;
 }
 
+Interpolation interpolation_acting(const RenderConfig& render, const FrameRateCaps& caps) {
+    Interpolation mode = interpolation_of(render);
+    if ((mode == Interpolation::kFrameGeneration && !caps.generated_offered) ||
+        (mode == Interpolation::kFsrGeneration && !caps.fsr_generation_offered)) {
+        RenderConfig plain = render;
+        plain.frame_generation = 0u;
+        mode = interpolation_of(plain);
+    }
+    if (mode == Interpolation::kNative && interpolation_targets(Interpolation::kNative, caps).empty()) {
+        mode = Interpolation::kOff;  // the display is no faster than the game's step: nothing between
+    }
+    return mode;
+}
+
 // The targets a mode offers, lowest first (0: the display's refresh rate): the standard rates
 // below the display's, then its own, then Unlimited for native interpolation without VSync. Frame generation without
 // dynamic multi frame generation runs at multiples of the step rate (and at most the multiplier the GPU runs).

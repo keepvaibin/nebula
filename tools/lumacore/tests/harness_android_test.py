@@ -15,6 +15,12 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
 - the start check (the push workflow's, on an emulator) starts the test app with its own extras and no game data, and
   its verdict is the game process's exit record: 0 passes, a status or a crash is that code, a process that never
   ends is stopped at the limit, one that never starts is reported;
+- pidof can name two game processes (one still ending, a crash's deep stack being dumped, beside a newer one): the
+  runner follows its own while it is there, else the newest; and a process in place of the run's is restartGame's only
+  when the old one ended by restartGame's SIGKILL, any other end is the run's (M-031: the runner took "28565 28785" for
+  one pid and never found the record);
+- the run's folder read back from the device replaces the run folder's saves and settings whole: a file the game
+  removed there (the crash record a start takes, M-031) is gone from the folder a continued test starts from;
 - a device that leaves adb during a test is luma_test.DeviceLost (verdict `device-lost`, the suite's other tests not
   run), not the test's own failure; a failure while the device still answers stays the test's; remove on a device
   that does not answer fails instead of saying the test app is not installed (seen 11-17: the tablet left adb mid-tour,
@@ -22,8 +28,11 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
 Exit 0 when every case holds.
 """
 import importlib.util
+import io
 import pathlib
+import shutil
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -102,6 +111,19 @@ class StartDevice(android.Device):
         self.now += seconds
 
 
+class PidsDevice(android.Device):
+    """pidof names `pids`; dumpsys holds `record` for the old process."""
+
+    def __init__(self, pids, record=""):
+        super().__init__("fake")
+        self.pids, self.record = pids, record
+
+    def shell(self, command, timeout=600):
+        if command.startswith("pidof "):
+            return (0, self.pids + "\n") if self.pids else (1, "")
+        return 0, self.record
+
+
 class GoneDevice(android.Device):
     """A device that answers adb or not, as told."""
 
@@ -131,6 +153,14 @@ def main():
     for reason, status, want in ((1, 3, 3), (2, 9, 137), (4, 0, 134), (5, 0, 134), (10, 0, None)):
         found, code = FakeDevice(RECORD % (reason, status), late=0).exit_record("4321")
         check(found and code == want, "reason %d status %d gives %s: %s" % (reason, status, want, code))
+    two = PidsDevice("4321 4400")
+    check(two.pid("4321") == "4321", "two game processes: the one followed is kept (%r)" % two.pid("4321"))
+    check(two.pid() == "4400" and two.pid("4000") == "4400", "two game processes, none followed: the newest (%r)" % two.pid())
+    check(PidsDevice("").pid("4321") == "", "no game process: none")
+    for reason, status, want in ((5, 11, 134), (2, 11, 139), (1, 0, 0), (2, 9, None)):
+        old = PidsDevice("4400", RECORD % (reason, status))
+        got = android.end_before_replaced(old, "4321", clock=lambda: 0.0, sleep=lambda s: None)
+        check(got == want, "another process in place, the old one's reason %d status %d: %s (%s)" % (reason, status, want, got))
     settling = ScriptedDevice([RECORD % (0, 0)] * 3 + [RECORD % (1, 0)])
     found, code = settling.exit_record("4321")
     check(found and code == 0 and settling.asked == 4,
@@ -214,6 +244,31 @@ def main():
         device = "fake"
     check(android.remove(Args()) == 1, "remove on a device that does not answer fails")
     android.Device = real_device
+
+    run = work / "take-back"
+    if run.exists():
+        shutil.rmtree(run)
+    (run / "settings" / "mods").mkdir(parents=True)
+    (run / "settings" / "mods" / ".crash").write_bytes(b"nebula crash 1\nphase play\ncode 1\n")
+    (run / "saves").mkdir()
+    (run / "saves" / "old.bin").write_bytes(b"old")
+    back = work / "take-back.tar"
+    with tarfile.open(back, "w") as tar:
+        for path, data in (("run-1/settings/config.ini", b"vsync=0\n"), ("run-1/saves/new.bin", b"new"),
+                           ("run-1/run.log", b"log"), ("../escape.txt", b"no")):
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        info = tarfile.TarInfo("run-1/settings/mods")
+        info.type = tarfile.DIRTYPE
+        tar.addfile(info)
+    android.take_back(back, run, "run-1")
+    check(not (run / "settings" / "mods" / ".crash").exists() and (run / "settings" / "mods").is_dir(),
+          "a crash record the game took on the device is gone from the run folder")
+    check((run / "settings" / "config.ini").read_bytes() == b"vsync=0\n" and (run / "saves" / "new.bin").is_file()
+          and not (run / "saves" / "old.bin").exists() and (run / "run.log").is_file(),
+          "the device's saves and settings replace the run folder's")
+    check(not (work / "escape.txt").exists(), "a member outside the run's name is not taken")
 
     check(android.host_for("arm64-v8a")["code"] == "code/android-arm64/mod.so", "arm64 code path")
     check(android.host_for("x86_64")["platform"] == "android-x64", "x86_64 platform")

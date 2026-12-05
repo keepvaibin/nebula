@@ -261,6 +261,8 @@ private:
     std::atomic<bool> reported_{false};
     std::chrono::steady_clock::time_point started_{};
     bool quit_ = false;
+    // From the start of a stop to its end: every worker is raised (shutdown), and none lowers itself again (worker).
+    std::atomic<bool> stopping_{false};
 };
 
 

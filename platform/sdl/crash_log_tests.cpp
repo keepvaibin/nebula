@@ -2,7 +2,9 @@
 // The crash report (platform/sdl/crash_log.cpp, P-017, P-280) on Linux and the Mac: a child process installs it and
 // faults. A null read on the main thread is reported with its address, the faulting pc, the frames and the modules; a
 // stack overflow on a host thread that took its own signal stack (galaxy/signal_stack.h) is reported too, and said to
-// be one. A thread with no stack of its own for the handler writes nothing there: the overflow case fails. Each child
+// be one. A thread with no stack of its own for the handler writes nothing there: the overflow case fails. A thread
+// that comes with a small one (Android gives each thread about 16 KB) takes a larger one, as the handlers need (M-031):
+// kept, the small one was overrun and the overflow ended the game with nothing written. Each child
 // still ends by its signal (the handler before it runs, then the default action). Under a sanitizer, which owns the
 // fault signals, the cases are not run.
 #include "sdl_host.h"
@@ -63,6 +65,17 @@ void* overflow(void*) {
     return reinterpret_cast<void*>(static_cast<std::intptr_t>(deeper(0)));
 }
 
+// As Android starts its threads: a signal stack of 16 KB is the thread's before the host's enter() (M-031).
+void* overflow_small_stack(void*) {
+    constexpr std::size_t kSmall = 16u * 1024u;
+    static char small[kSmall];
+    stack_t alt{};
+    alt.ss_sp = small;
+    alt.ss_size = kSmall;
+    (void)sigaltstack(&alt, nullptr);
+    return overflow(nullptr);
+}
+
 // Runs `body` in a child with the report going to `log`; the child's end and the report's text.
 template <typename Body>
 std::string crash_child(const char* log, Body body, int& signal_out) {
@@ -92,6 +105,26 @@ int main() {
 #else
     const std::string folder = std::getenv("TMPDIR") != nullptr ? std::getenv("TMPDIR") : "/tmp";
     const std::string log = folder + "/nebula-crash-log-" + std::to_string(getpid()) + ".txt";
+
+    // A thread that comes with a 16 KB signal stack (Android's) leaves enter() with one the handlers fit in (M-031).
+    {
+        pthread_t thread;
+        std::size_t size = 0;
+        pthread_create(&thread, nullptr, [](void* out) -> void* {
+            static char small[16u * 1024u];
+            stack_t alt{};
+            alt.ss_sp = small;
+            alt.ss_size = sizeof(small);
+            (void)sigaltstack(&alt, nullptr);
+            galaxy::signal_stack::enter();
+            stack_t now{};
+            (void)sigaltstack(nullptr, &now);
+            *static_cast<std::size_t*>(out) = (now.ss_flags & SS_DISABLE) == 0 ? now.ss_size : 0u;
+            return nullptr;
+        }, &size);
+        pthread_join(thread, nullptr);
+        check(size >= galaxy::signal_stack::kBytes, "a 16 KB signal stack is replaced by one of 64 KB (" + std::to_string(size) + ")");
+    }
 
     int signal = 0;
     std::string text = crash_child(log.c_str(), [] { (void)read_nothing(); }, signal);
@@ -124,6 +157,19 @@ int main() {
     check(signal == SIGSEGV || signal == SIGBUS, "a stack overflow ends the child by its signal");
     check(text.find("[crash] SIG") != std::string::npos && text.find("the stack is used up") != std::string::npos,
           "a stack overflow on a host thread is reported, as one:\n" + text);
+
+    text = crash_child(log.c_str(), [] {
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_setstacksize(&attributes, 256u * 1024u);
+        pthread_t thread;
+        pthread_create(&thread, &attributes, overflow_small_stack, nullptr);
+        pthread_join(thread, nullptr);
+    }, signal);
+    check(signal == SIGSEGV || signal == SIGBUS, "a stack overflow on a thread with a small signal stack ends by its signal");
+    check(text.find("[crash] SIG") != std::string::npos && text.find("the stack is used up") != std::string::npos &&
+              text.find("[crash]   #0 0x") != std::string::npos,
+          "a thread that came with a 16 KB signal stack takes a larger one: its overflow is reported whole:\n" + text);
 
     std::remove(log.c_str());
     if (sFailures != 0) return 1;

@@ -40,6 +40,8 @@
     "screen-texts-pal",
     "screen-texts-jp",
     "stream-cold-store",
-    "title-reset-benchmark"
+    "title-reset-benchmark",
+    "file-select",
+    "ending-movie"
   ]
 }

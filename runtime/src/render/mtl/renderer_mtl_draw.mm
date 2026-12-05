@@ -127,9 +127,9 @@ void RendererMtl::fill_sampler_array(mtl::Object sampler) {
 
 std::uint32_t RendererMtl::sampler_slot(const SamplerKey& key) {
     const RenderConfig cfg = get_render_config();
-    const auto allocation = sampler_slots_.get_or_allocate(make_sampler_slot_key(key, cfg));
-    if (allocation.index >= sampler_array_slots_) {
-        throw std::runtime_error("[samplers] more new samplers in one frame than the sampler array holds");
+    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), sampler_array_slots_);
+    if (allocation.stand_in && sampler_slots_.nears() == 1u) {
+        std::fprintf(stderr, "[samplers] the array is full inside a frame: new samplers draw with near ones until the next frame\n");
     }
     if (allocation.created) {
         write_sampler(allocation.index, sampler_for(key, cfg));

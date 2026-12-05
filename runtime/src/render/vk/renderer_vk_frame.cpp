@@ -24,6 +24,7 @@
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/crash_report.h"
 
 #include <span>
 #include <tuple>
@@ -2309,7 +2310,22 @@ void RendererVk::install_texture_array(TextureStore& cache, std::uint32_t slots)
     pool_info.maxSets = 1;
     pool_info.poolSizeCount = 1;
     pool_info.pPoolSizes = &size;
-    vk::check(vkCreateDescriptorPool(device, &pool_info, nullptr, &pool), "image array descriptor pool");
+    // A larger array the device refuses (its pool or its set) is told once and the array keeps its size, as at the
+    // device's limit: publish_view reports a view past it. Only the first array, made before any draw, has none to keep.
+    const auto refused = [&](VkResult result, const char* what) {
+        if (bindless_images_ == VK_NULL_HANDLE) {
+            vk::check(result, what);
+        }
+        if (!texture_array_refused_) {
+            texture_array_refused_ = true;
+            std::fprintf(stderr, "[textures] the device refused an image array of %u slots (%s, %d): it keeps %u\n", slots, what,
+                         static_cast<int>(result), texture_array_slots_);
+        }
+    };
+    if (const VkResult made_pool = vkCreateDescriptorPool(device, &pool_info, nullptr, &pool); made_pool != VK_SUCCESS) {
+        refused(made_pool, "image array descriptor pool");
+        return;
+    }
     VkDescriptorSetVariableDescriptorCountAllocateInfo variable{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO};
     variable.descriptorSetCount = 1;
     variable.pDescriptorCounts = &slots;
@@ -2322,7 +2338,8 @@ void RendererVk::install_texture_array(TextureStore& cache, std::uint32_t slots)
     const VkResult made = vkAllocateDescriptorSets(device, &allocate, &set);
     if (made != VK_SUCCESS) {
         vkDestroyDescriptorPool(device, pool, nullptr);
-        vk::check(made, "image array descriptor set");
+        refused(made, "image array descriptor set");
+        return;
     }
     // Every slot of a new set holds the null view before any view is written (in chunks of kFillChunk), so a grow copies
     // defined descriptors only and a slot no view has taken yet reads an empty map.
@@ -2370,14 +2387,16 @@ void RendererVk::grow_texture_array(std::uint32_t index) {
         slots *= 2u;
     }
     slots = std::min<std::uint64_t>(slots, texture_array_limit_);
-    if (mirrored_store_ == nullptr || slots < std::uint64_t{index} + 2u || slots <= texture_array_slots_) {
+    if (mirrored_store_ == nullptr || slots < std::uint64_t{index} + 2u || slots <= texture_array_slots_ || texture_array_refused_) {
         return;  // publish_view reports the limit
     }
     install_texture_array(*mirrored_store_, static_cast<std::uint32_t>(slots));
 }
 
 std::uint32_t RendererVk::texture_slot(const TextureHandle& handle) const noexcept {
-    return handle.resource != nullptr ? handle.srv_index : null_texture_slot_;
+    // A view past the image array (publish_view left it out) reads the null view, never a slot past the set.
+    const bool placed = bindless_images_ == VK_NULL_HANDLE || handle.srv_index < null_texture_slot_;
+    return handle.resource != nullptr && placed ? handle.srv_index : null_texture_slot_;
 }
 
 void RendererVk::write_sampler(unsigned slot, VkSampler sampler) {
@@ -2420,9 +2439,9 @@ void RendererVk::fill_sampler_array(VkSampler sampler) {
 
 std::uint32_t RendererVk::sampler_slot(const SamplerKey& key) {
     const RenderConfig cfg = get_render_config();
-    const auto allocation = sampler_slots_.get_or_allocate(make_sampler_slot_key(key, cfg));
-    if (allocation.index >= kSamplerHeapSlots) {
-        throw std::runtime_error("[samplers] more new samplers in one frame than the sampler array holds");
+    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), kSamplerHeapSlots);
+    if (allocation.stand_in && sampler_slots_.nears() == 1u) {
+        std::fprintf(stderr, "[samplers] the array is full inside a frame: new samplers draw with near ones until the next frame\n");
     }
     if (allocation.created) {
         write_sampler(allocation.index, sampler_for(key, cfg));
@@ -3236,7 +3255,8 @@ gpu::TextureRef RendererVk::swap_scene_color(gpu::TextureRef fresh, bool preserv
             true, "scene target color");
         preserve_fresh = false;
         if (!fresh) {
-            throw std::runtime_error("scene target colour unavailable");
+            // Out of memory, reported as such (crash::classify); a lost device fails the frame's submit and is borne there.
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the scene target colour", false));
         }
     }
     const VkCommandBuffer commands = commands_;

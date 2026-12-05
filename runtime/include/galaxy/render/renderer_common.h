@@ -80,18 +80,27 @@ struct SamplerSlotKeyHasher {
 // GPU past them, when the array is nearly full.
 class SamplerSlotCache {
 public:
-    struct Allocation { unsigned index; bool created; };
+    // `stand_in`: the array was full, and `index` is the slot of the made sampler nearest the asked one (the same filter and
+    // wrap with the nearest levels and bias, else the default sampler's); nothing is made and the key is not kept.
+    struct Allocation { unsigned index; bool created; bool stand_in = false; };
     // The index may pass kSamplerHeapSlots: the renderer checks it where it writes the slot.
     [[nodiscard]] Allocation get_or_allocate(const SamplerSlotKey& key);
+    // As get_or_allocate, within `limit` slots. A frame that makes more new samplers than the array has left draws the
+    // rest with near ones; the array starts again before the next frame (core::renew_samplers, the frame room).
+    [[nodiscard]] Allocation get_within(const SamplerSlotKey& key, unsigned limit);
+    // Samplers drawn with a near one since the last reset.
+    [[nodiscard]] unsigned nears() const noexcept { return nears_; }
     void reset() noexcept {
         slots_.clear();
         cursor_ = kSamplerReservedSlots;
+        nears_ = 0u;
     }
     // Slots taken, the reserved ones included.
     [[nodiscard]] unsigned used() const noexcept { return cursor_; }
 private:
     std::unordered_map<SamplerSlotKey, unsigned, SamplerSlotKeyHasher> slots_;
     unsigned cursor_ = kSamplerReservedSlots;
+    unsigned nears_ = 0u;
 };
 
 // A bound table's samplers (Vulkan without descriptor indexing): one descriptor set holds them all, as many as the table

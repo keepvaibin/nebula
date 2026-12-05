@@ -1,0 +1,130 @@
+{
+  "harness": 1,
+  "name": "mii-picker",
+  "about": "The file select's Mii picker (the old mii.sh, N-1017): past the title with A, the pointer on the empty file 2 and A, Yes to make it; the picker opens for the new file (FileSelector.mIsMiiSelectStartFirst), Yoshi is chosen (MiiSelect.mSelectedIndex 1), Yes to use the icon, and the picker is done with the file made.",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 500,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 850,
+      "pointer": [
+        0.62,
+        0.52
+      ],
+      "frames": 200
+    },
+    {
+      "at": 950,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1120,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1200,
+      "read": "FileSelector.mIsMiiSelectStartFirst",
+      "of": "class:FileSelector#0",
+      "type": "bool",
+      "fact": "mii.before"
+    },
+    {
+      "at": 1360,
+      "pointer": [
+        0.406,
+        0.3
+      ],
+      "frames": 140
+    },
+    {
+      "at": 1400,
+      "read": "FileSelector.mIsMiiSelectStartFirst",
+      "of": "class:FileSelector#0",
+      "type": "bool",
+      "fact": "mii.open"
+    },
+    {
+      "at": 1420,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1480,
+      "read": "MiiSelect.mSelectedIndex",
+      "of": "class:MiiSelect#0",
+      "type": "s32",
+      "fact": "mii.picked"
+    },
+    {
+      "at": 1500,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1560,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1900,
+      "read": "FileSelector.mIsMiiSelectStartFirst",
+      "of": "class:FileSelector#0",
+      "type": "bool",
+      "fact": "mii.done"
+    },
+    {
+      "at": 1960,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mii.before",
+      "is": false
+    },
+    {
+      "fact": "mii.open",
+      "is": true
+    },
+    {
+      "fact": "mii.picked",
+      "is": 1
+    },
+    {
+      "fact": "mii.done",
+      "is": false
+    }
+  ]
+}

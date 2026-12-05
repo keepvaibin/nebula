@@ -2569,7 +2569,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     }
     prepare_walk(now, before, time);
     const NebulaFrameList& list = *now.list;
-    count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses);
+    count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) || count_every_draw_.load(std::memory_order_relaxed);
     if (count_draws_) [[unlikely]] {
         if (!walk_.between) {
             count_fade_pops();  // the walk before against the one before it
@@ -2704,8 +2704,11 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
             unmade.emplace_back(pass.target, pass.channels);
         }
     }
-    if (count_draws_ && draw_counts_.walks >= kDrawCountWalks) [[unlikely]] {
-        report_draw_counts();
+    if (count_draws_) [[unlikely]] {
+        draws_counted_.store(draws_reported_ + draw_counts_.draws, std::memory_order_relaxed);
+        if (draw_counts_.walks >= kDrawCountWalks) {
+            report_draw_counts();
+        }
     }
 }
 
@@ -2748,6 +2751,7 @@ void RenderCore::report_draw_counts() {
                  static_cast<unsigned long long>(c.pops_far_flag), static_cast<unsigned long long>(c.pops_unmade),
                  static_cast<unsigned long long>(c.pops_in_fade), static_cast<unsigned long long>(c.pops_hitch));
     report_uploads(renderer_, c.walks);  // Direct3D 11's uploads (R3.12)
+    draws_reported_ += c.draws;
     draw_counts_ = DrawCounts{};
     material_list_bytes_ = 0u;
     material_lists_ = 0u;

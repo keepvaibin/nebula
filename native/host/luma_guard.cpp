@@ -12,6 +12,7 @@
 // there before (the default one ends the process), after one line on stderr naming the mod.
 #include "galaxy/luma_guard_host.h"
 #include "galaxy/mod_crash.h"
+#include "galaxy/signal_stack.h"
 #include "luma_guard_spans.h"
 #include "luma_guard_unwind.h"
 #include "luma_guard_words.h"
@@ -576,33 +577,22 @@ int32_t thread_enter(LumaGuardThread*) { return -1; }
 #else
 #define LUMA_GUARD_HANDLER 1
 pthread_key_t g_slot;
-pthread_key_t g_alt;  // the alternate signal stack this module gave the thread, freed when the thread ends
 struct sigaction g_previous[4];
 const int kSignals[4] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE};
-constexpr std::size_t kAltBytes = 64 * 1024;
-
-void drop_alt(void* stack) {
-    stack_t off{};
-    off.ss_flags = SS_DISABLE;
-    sigaltstack(&off, nullptr);
-    munmap(stack, kAltBytes);
-}
 
 int32_t thread_enter(LumaGuardThread* thread) {
     if (pthread_setspecific(g_slot, thread) != 0) return -1;
-    stack_t now{};
-    if (sigaltstack(nullptr, &now) == 0 && (now.ss_flags & SS_DISABLE) == 0) return 0;  // the thread has one
-    void* const stack = mmap(nullptr, kAltBytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (stack == MAP_FAILED) return -1;
-    stack_t alt{};
-    alt.ss_sp = stack;
-    alt.ss_size = kAltBytes;
-    if (sigaltstack(&alt, nullptr) != 0) {
-        munmap(stack, kAltBytes);
-        return -1;
-    }
-    pthread_setspecific(g_alt, stack);
-    return 0;
+    // The thread's stack bounds, which tell a stack overflow (on_signal), and a signal stack that holds the handlers
+    // (the crash log's walk after the guard's): Android's threads come with one of about 16 KB, which they overran
+    // (signal_stack.h, M-031).
+    galaxy::signal_stack::enter();
+    return galaxy::signal_stack::has_one() ? 0 : -1;
+}
+
+// Below the thread's stack (its guard), as signal_stack::enter read it on this thread; false when it did not say.
+bool below_stack(std::uintptr_t at) noexcept {
+    const galaxy::signal_stack::Bounds stack = galaxy::signal_stack::bounds();
+    return stack.low != 0u && at < stack.low;
 }
 
 struct Registers {
@@ -641,7 +631,7 @@ void chain_by_records(Chain& chain, const LumaGuardFrame* frame, const Registers
     const std::uintptr_t top = static_cast<std::uintptr_t>(frame->regs[LUMA_GUARD_SP]);
     std::uintptr_t record = regs.fp;
     for (unsigned n = 0; n < 4096; ++n) {
-        if (record < regs.sp || record + 16u > top || (record & 7u) != 0u) break;
+        if (record < regs.sp || record + 16u > top || (record & 7u) != 0u || below_stack(record)) break;
         const std::uintptr_t ret = reinterpret_cast<const std::uintptr_t*>(record)[1];
         if (ret == frame->call_return) return;  // the boundary: every frame was followed
         if (in_mod_code(frame, ret)) {
@@ -746,8 +736,20 @@ void on_signal(int signal, siginfo_t* info, void* raw) {
     const Registers regs = registers_of(context);
     if (signal == SIGSEGV || signal == SIGBUS) {
         const auto address = reinterpret_cast<std::uintptr_t>(info->si_addr);
-        // A touch just below the stack pointer is the stack running out.
-        fault = address <= regs.sp + 256u && regs.sp - address < 65536u ? LUMA_GUARD_STACK : LUMA_GUARD_ACCESS;
+        // The stack running out: a touch just below the stack pointer, or the stack pointer or the touch within 64 KB
+        // of the thread's lowest stack address, either side: the system's guard below it, and on Android ART's own
+        // protected pages at the bottom of a Java thread's stack, inside the bounds the system gives. A large frame's
+        // first touch can be far above the stack pointer, which is then in those pages: read as an access fault, the
+        // word scan read there and faulted again inside this handler, and the kernel ended the game with no report
+        // (M-031, a 4 KB frame on Android). The bounds are read only on a thread inside a boundary (thread_enter read
+        // them there).
+        const galaxy::signal_stack::Bounds stack =
+            pthread_getspecific(g_slot) != nullptr ? galaxy::signal_stack::bounds() : galaxy::signal_stack::Bounds{};
+        const auto in_guard = [&stack](std::uintptr_t at) {
+            return stack.low != 0u && at < stack.low + 65536u && at + 65536u > stack.low;
+        };
+        const bool overflowed = (address <= regs.sp + 256u && regs.sp - address < 65536u) || in_guard(regs.sp) || in_guard(address);
+        fault = overflowed ? LUMA_GUARD_STACK : LUMA_GUARD_ACCESS;
     } else if (signal == SIGILL) {
         fault = LUMA_GUARD_ILLEGAL;
     } else if (signal == SIGFPE && (info->si_code == FPE_INTDIV || info->si_code == FPE_INTOVF)) {
@@ -810,7 +812,7 @@ bool install(void* (*find_symbol)(const char*)) noexcept {
     // First: a mod's fault is the guard's before any other handler sees it; everything else passes on.
     if (AddVectoredExceptionHandler(1, on_fault) == nullptr) return false;
 #else
-    if (pthread_key_create(&g_slot, nullptr) != 0 || pthread_key_create(&g_alt, drop_alt) != 0) return false;
+    if (pthread_key_create(&g_slot, nullptr) != 0) return false;
     struct sigaction action{};
     action.sa_sigaction = on_signal;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
