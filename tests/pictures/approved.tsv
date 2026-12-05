@@ -42,6 +42,12 @@ picture	pc	engine	luigi-stages	vulkan	third	1280	720	e95356e9bdfd5ac146503bbd046
 picture	pc	engine	menu-key-icons	d3d11	menu	1280	720	1b7497e18f0f550c942497eb6c94c9b7ef0766ebf3c2026165f230638e3454c3
 picture	pc	engine	menu-key-icons	d3d12	menu	1280	720	202db0ec18ddf24e4c154d84decf11944c3954b4132d0c4a37eeb52bffef89da
 picture	pc	engine	menu-key-icons	vulkan	menu	1280	720	38979512ce31550c81efb38c27d199c8ce44aa0ba52e6fef84b7775192afbc87
+picture	pc	engine	msaa-scene	d3d11	arrive	1280	720	3a3b107a3439a7a4445af7091bac5fc00dadd02971db3b4fb6e8fbf3d9c7d80f
+picture	pc	engine	msaa-scene	d3d11	later	1280	720	e62d78f93a966cda26e8b96f6774e39817f7694b9d137ffa0738686a2292e188
+picture	pc	engine	msaa-scene	d3d12	arrive	1280	720	bf90a16be372c7ffc7283de1b5e78f5154bcac1b76eac6dd0aeee8fa818ab5ee
+picture	pc	engine	msaa-scene	d3d12	later	1280	720	043ff9d3e87a8f6d36e033a557f58a3a02c38eb61e553719e6b515d9e416ca8d
+picture	pc	engine	msaa-scene	vulkan	arrive	1280	720	0b8e840ffe2039213c855dbee7de67d01108108248e214a84777fb57f9c9c950
+picture	pc	engine	msaa-scene	vulkan	later	1280	720	48aa353b27e9e875667f62432447578b64243b2761a4aad8053ca398d19d34bd
 picture	pc	engine	pictures-in-a-row	d3d11	row-1	1280	720	eec5871775da5abeff93555bb0953e7c79185dc18d4ddf9e2a535267fe1ddcd5
 picture	pc	engine	pictures-in-a-row	d3d11	row-2	1280	720	4227d18891266e66fb0a5841c1eba5d55dd36d84d94677b9bd3499b055f4b40c
 picture	pc	engine	pictures-in-a-row	d3d11	row-3	1280	720	e17ad0873c302e196bf9199ba972e9bbc2d11e069690863d7fcfdb3e07d92188
