@@ -56,6 +56,8 @@ void set_scene_check(std::function<bool()> check);
 void open(const render::RenderConfig& settings, const render::DisplayHdr& display, std::function<void(const Levels&)> save);
 // It is up: the page under it waits.
 [[nodiscard]] bool up() noexcept;
+// The same from any thread (the achievement hook holds its events while it is up).
+[[nodiscard]] bool up_any_thread() noexcept;
 // A key while up(): Left and Right (the D-pad, a stick) move the slider a step, again while held; Enter, Space or A goes to
 // the next step, or saves at the last; Backspace (X) goes back a step; Escape or F1 (B) cancels. True when taken.
 bool key(std::uintptr_t key, bool was_down);

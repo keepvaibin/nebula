@@ -9,8 +9,8 @@ contentType: reference
 
 | | `system` | `system.clipboard` | `system.links` |
 |---|---|---|---|
-| What it does | Facts about the platform and the game, and the window's display | Reads and writes text and pictures on the clipboard | Opens web pages in the player's browser |
-| Version | 1.0 | 1.0 | 1.0 |
+| What it does | Facts about the platform and the game, the window's display, and the live pause | Reads and writes text and pictures on the clipboard | Opens web pages in the player's browser |
+| Version | 1.1 | 1.0 | 1.0 |
 | Header | `luma_system.h` | `luma_system.h` | `luma_system.h` |
 | Permission | None | `system.clipboard` | `system.links` |
 | LumaScript | `use svc.system` | `use svc.system.clipboard`, then `clipboard.get_text(...)` | `use svc.system.links`, then `links.open(...)` |
@@ -48,6 +48,37 @@ system.display() -> system.Display
 ```
 
 Game thread. Returns `LUMA_OK`. A null `out`, or an `out->size` below 56 (the 1.0 struct), is `LUMA_E_ARGUMENT`, reported. The call reads a copy the platform keeps, so it makes no system call. Compare `changes` with the value you read last to know whether anything changed.
+
+### set_live_pause
+
+1.1. Keeps the game playing while the player has the settings menu open, for a mod whose game must not stop, such as one that plays with others online.
+
+```c
+int32_t (*set_live_pause)(const LumaMod* mod, uint32_t on);
+```
+
+```lumascript
+system.set_live_pause(on: u32)
+```
+
+Game thread. `on` is 1 to hold the live pause and 0 to let it go. It is off at the start.
+
+While any mod holds it:
+
+* The settings menu does not hold the game. The scene, its sound and its music go on under the menu.
+* While the menu is open, the player's own controls go to the menu and give the game nothing (the controller at rest). Input your mod injects with the `input` service still reaches the game.
+* The HOME Menu still holds the game.
+* A benchmark does not start. The settings menu's **Run benchmark** and the home screen's **Benchmark** are refused, and the log says why.
+
+Your mod's hold ends when your mod stops, crashes or is taken out, and every mod's hold ends when the game returns to the title screen or the file select. Call it again when your mod needs it once more, such as when a file is in play again.
+
+| Status | When |
+|---|---|
+| `LUMA_OK` | Held, or let go. Letting go when your mod does not hold it is also `LUMA_OK`. |
+| `LUMA_E_BUSY` | A benchmark runs. Nothing changes. An answer, not reported. Letting go is never refused. |
+| `LUMA_E_ARGUMENT` (reported) | `on` is not 0 or 1. |
+
+The game's log notes each mod that holds or lets go of it.
 
 ## system structs
 
@@ -360,7 +391,7 @@ The mod's `luma.json` lists the `system.clipboard` permission.
 | 140 | `System.LinkOpened` | Note | `{mod} opened a page on {site} in your browser.` |
 | 141 | `System.ClipboardRead` | Note | `{mod} read your clipboard.` |
 
-The services also use the common messages: `Service.Argument` (`out`, `url`, `text`, `width`, `height`, `size`, `fn`), `Service.Limit`, `Service.Handle`, `Service.Thread` and `Service.StructSize` (`LumaSystemFacts` 320 bytes, `LumaSystemDisplay` 56). For more information, see [Calling services](calling-services.md#mod-log-messages).
+The services also use the common messages: `Service.Argument` (`out`, `on`, `url`, `text`, `width`, `height`, `size`, `fn`), `Service.Limit`, `Service.Handle`, `Service.Thread` and `Service.StructSize` (`LumaSystemFacts` 320 bytes, `LumaSystemDisplay` 56). For more information, see [Calling services](calling-services.md#mod-log-messages).
 
 ## Further reading
 

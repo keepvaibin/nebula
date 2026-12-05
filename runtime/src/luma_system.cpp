@@ -7,6 +7,7 @@
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/host_extension.h"
+#include "galaxy/live_pause.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 
@@ -621,6 +622,29 @@ std::int32_t system_display(const LumaMod* mod, LumaSystemDisplay* out) {
     return LUMA_OK;
 }
 
+std::int32_t system_set_live_pause(const LumaMod* mod, std::uint32_t on) {
+    const char* const where = "system.set_live_pause";
+    if (const std::int32_t status = enter(mod, where, false); status != LUMA_OK) {
+        return status;
+    }
+    if (on > 1u) {
+        return argument(mod, where, "on");
+    }
+    ModState* state = state_of(mod);
+    if (state == nullptr) {
+        return LUMA_E_CANCELLED;
+    }
+    const bool was = galaxy::live_pause::held_by(mod);
+    if (galaxy::live_pause::set(mod, on != 0u) == galaxy::live_pause::Answer::Busy) {
+        return LUMA_E_BUSY;  // a benchmark runs: an answer, not reported
+    }
+    if (g_log != nullptr && was != (on != 0u)) {
+        const std::string line = "LumaCore: " + state->id + (on != 0u ? " holds a live pause" : " lets go of its live pause");
+        g_log(line.c_str());
+    }
+    return LUMA_OK;
+}
+
 bool clipboard_images() noexcept {
     if (deterministic()) {
         return true;
@@ -1044,6 +1068,14 @@ void mod_gone(void*, const LumaMod* mod) {
     }
     state->clipboard_open = 0;
     state->link_open = false;
+    // Its live pause ends with it (its stop, a crash, its take-out).
+    if (galaxy::live_pause::held_by(mod)) {
+        galaxy::live_pause::forget(mod);
+        if (g_log != nullptr) {
+            const std::string line = "LumaCore: " + state->id + "'s live pause ends with it";
+            g_log(line.c_str());
+        }
+    }
 }
 
 void mod_end(void*, const LumaMod* mod) {
@@ -1063,6 +1095,7 @@ const LumaSystemService kSystem = {
     {sizeof(LumaSystemService), LUMA_SYSTEM_MAJOR, LUMA_SYSTEM_MINOR},
     system_facts,
     system_display,
+    system_set_live_pause,
 };
 
 const LumaSystemClipboardService kClipboard = {

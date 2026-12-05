@@ -1653,6 +1653,7 @@ namespace {
     NebulaSettingsScreen* sScreen = nullptr;
     NebulaSettingsView sView;
     bool sFreezing = false;     // the scene waits: the menu open, dropping in or rising away
+    bool sSoundHeld = false;    // its sound is held (sFreezing, and no mod's live pause)
     bool sMusicPaused = false;  // the music stopped once faded, as under the pause menu
 };  // namespace
 
@@ -5578,20 +5579,27 @@ namespace NebulaSettingsMenu {
         sScreen->initWithoutIter();
     }
 
-    // The scene waits (and its sound with it) or goes on: on each change only.
-    void setFreezing(bool freezing) {
-        if (freezing == sFreezing) {
+    // The scene's sound is held while the scene waits under the menu, not while it plays there (a mod's live pause):
+    // on each change only.
+    void setSoundHeld(bool held) {
+        if (held == sSoundHeld) {
             return;
         }
-        sFreezing = freezing;
+        sSoundHeld = held;
         AudSystem* pAudio = AudWrap::getSystem();
         if (pAudio != nullptr) {
-            pAudio->holdForSettingsMenu(freezing, NebulaCutsceneSkip::isFreezingScene() || NebulaCutsceneSkip::isSkipping());
-            if (!freezing && sMusicPaused) {
+            pAudio->holdForSettingsMenu(held, NebulaCutsceneSkip::isFreezingScene() || NebulaCutsceneSkip::isSkipping());
+            if (!held && sMusicPaused) {
                 pAudio->unpause();
             }
         }
         sMusicPaused = false;
+    }
+
+    // The menu is up (dropping in, open or rising away), and the scene waits with its sound unless a live pause holds.
+    void setFreezing(bool freezing) {
+        sFreezing = freezing;
+        setSoundHeld(isFreezingScene());
     }
 
     void update() {
@@ -5618,14 +5626,15 @@ namespace NebulaSettingsMenu {
         }
         sScreen->step(sView, NebulaHomeMenu::view());
         // The whole game waits from the first frame of the drop to the last of the rise. Its sound fades and the music
-        // stops as under the pause menu, and both come back as they were. The HOME Menu holds the game itself
-        // (HomeButtonLayout).
+        // stops as under the pause menu, and both come back as they were. Under a mod's live pause (scene_live) the
+        // scene and its sound play on, and the host gives the game none of the player's controls. The HOME Menu holds
+        // the game itself (HomeButtonLayout).
         const bool freezing = sView.open || (sScreen->isShown() && !sScreen->isHome());
         setFreezing(freezing);
         AudSystem* pAudio = AudWrap::getSystem();
         // Again whenever a scene starts under the open menu: it lets its music go at each start
         // (AudSystem::initSceneVolume).
-        if (freezing && sScreen->isOpenFully() && pAudio != nullptr && !pAudio->mIsPaused && !pAudio->isPauseMenuActive() &&
+        if (sSoundHeld && sScreen->isOpenFully() && pAudio != nullptr && !pAudio->mIsPaused && !pAudio->isPauseMenuActive() &&
             !pAudio->isHomeButtonMenuActive()) {
             pAudio->pause();
             sMusicPaused = true;

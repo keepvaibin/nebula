@@ -6,6 +6,7 @@
 #include "galaxy/virtual_keys.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <iostream>
 #include <utility>
@@ -30,6 +31,7 @@ struct State {
     std::function<void(const Levels&)> save;
 };
 State s_state;
+std::atomic<bool> s_up{false};  // s_state.up for other threads
 std::function<bool()> s_scene_check;
 
 // The paper white step's still: no scene of the player's under the menu.
@@ -95,6 +97,7 @@ void end(bool saved) {
     const Levels found = s_state.levels;
     std::function<void(const Levels&)> save = std::move(s_state.save);
     s_state = State{};
+    s_up.store(false, std::memory_order_release);
     show();
     if (saved && save) {
         save(found);
@@ -159,6 +162,7 @@ void set_scene_check(std::function<bool()> check) {
 void open(const render::RenderConfig& settings, const render::DisplayHdr& display, std::function<void(const Levels&)> save) {
     s_state = State{};
     s_state.up = true;
+    s_up.store(true, std::memory_order_release);
     s_state.levels = starting_levels(settings, display);
     s_state.save = std::move(save);
     show();
@@ -167,6 +171,10 @@ void open(const render::RenderConfig& settings, const render::DisplayHdr& displa
 
 bool up() noexcept {
     return s_state.up;
+}
+
+bool up_any_thread() noexcept {
+    return s_up.load(std::memory_order_acquire);
 }
 
 bool key(std::uintptr_t key, bool was_down) {

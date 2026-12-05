@@ -18,6 +18,7 @@
     "2232b-links-undeclared",
     "2233-read-noted",
     "2234-taken-out",
-    "2235-bad-pointers"
+    "2235-bad-pointers",
+    "2236-live-pause"
   ]
 }

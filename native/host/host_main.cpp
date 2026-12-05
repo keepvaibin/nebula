@@ -40,6 +40,7 @@
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
 #include "galaxy/luma_system_platform.h"
+#include "galaxy/live_pause.h"
 #include "message_text.h"
 #if defined(_WIN32)
 #include "crash_watch.h"
@@ -102,6 +103,7 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/wiimote_motion.h"
 #include "galaxy/achievements.h"
+#include "galaxy/achievement_hook.h"
 #include "galaxy/stats.h"
 #if (defined(_WIN32) && !defined(NEBULA_HOST_SDL)) || defined(__ANDROID__)
 // A real Wii Remote (wiimote_hid.h): over Windows HID, or on a DolphinBar through Android's USB host.
@@ -2464,6 +2466,10 @@ constexpr uint32_t kResultsAfterTitleFrames = 30u;
 
 // What the player is doing, for Discord: the galaxy (or the file select) and the star, else the Power Stars.
 void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t power_stars) {
+    // The title or the file select: every mod's live pause ends (luma_system.h set_live_pause).
+    if ((power_stars < 0 || galaxy == nullptr || galaxy[0] == 0) && ::galaxy::live_pause::end_all()) {
+        log_line("mods:", "the live pause ends at the title");
+    }
 #if defined(NEBULA_HOST_RENDERER)
     if (power_stars >= 0) {  // GameScene::start (the file select reports -1)
         galaxy::bench::scene_started();
@@ -2647,6 +2653,7 @@ SettingsViewStorage g_settings_view;
 // The game's reads of the menu's view in a row that found it open (svc_settings_view; 0 once one finds it closed): at 1
 // the game has not yet drawn it, so a close then is the game's, not a press on it (svc_settings_input).
 std::uint32_t g_settings_open_views = 0;
+std::atomic<bool> gSettingsViewOpen{false};  // the menu is open (svc_settings_view): a live pause's controls go to it
 #endif
 
 #if defined(NEBULA_HOST_RENDERER)
@@ -2713,6 +2720,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     SettingsContent next;
     next.open = source.open ? 1u : 0u;
     g_settings_open_views = source.open ? g_settings_open_views + 1u : 0u;
+    gSettingsViewOpen.store(source.open, std::memory_order_relaxed);
     next.page = source.page;
     next.pages = source.pages;
     next.controls_page = source.controls_page;
@@ -2749,7 +2757,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.long_text = source.long_text;
     next.picture = source.picture;
     next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
-    next.scene_live = 0u;
+    next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
 
     SettingsViewStorage& held = g_settings_view;
     if (!held.built || !(next == held.content)) {
@@ -4325,6 +4333,14 @@ uint32_t svc_input_players(void*) {
     return kHostPlayers;
 }
 
+#if defined(NEBULA_HOST_RENDERER)
+// A mod's live pause with the settings menu open: the scene plays on, and the menu takes the player's controls, so the
+// game is given them at rest; a mod's injected input (luma_input game_read) still reaches it.
+bool local_input_held() noexcept {
+    return galaxy::live_pause::active() && gSettingsViewOpen.load(std::memory_order_relaxed);
+}
+#endif
+
 uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, NebulaInputSample* sample) {
 #if defined(NEBULA_HOST_RENDERER)
     // A benchmark plays nothing: player 1's remote connected and at rest.
@@ -4358,7 +4374,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
                 device->connected = 1;
                 device->battery = 4;
                 if (sample != nullptr) {
-                    *sample = input_sample(co_star);
+                    *sample = local_input_held() ? rest_input_sample() : input_sample(co_star);
                     // Player 2 is always a controller (the last one attached); the worker drives no motor for it.
                     galaxy::luma_input::game_read(1u, sample, LUMA_INPUT_DEVICE_PAD, false);
                     return 1;
@@ -4390,6 +4406,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         const galaxy::input::PlayerInput input = controls_input();
         *sample = input_sample(input);
         gControlsMotion.apply(input, *sample);
+        if (local_input_held()) *sample = rest_input_sample();
         const bool missing = input_device_missing(gRemoteConnected.load(std::memory_order_relaxed));
         galaxy::host::set_input_missing_shown(missing);
         gInputConnected.store(missing ? 0u : 1u, std::memory_order_relaxed);
@@ -4406,6 +4423,7 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         }
         sample->spin_presses = frame.spin_presses;
         sample->sub_spin_presses = frame.sub_spin_presses;
+        if (local_input_held()) *sample = rest_input_sample();
         galaxy::luma_input::game_read(0u, sample, LUMA_INPUT_DEVICE_MOTION, main_motor(LUMA_INPUT_DEVICE_MOTION));
 #if defined(NEBULA_REAL_WIIMOTE)
         // Its motor is on or off: a strength is how often it is on (the game's, or a mod's when stronger).
@@ -4685,11 +4703,55 @@ void svc_audio_control(void*, uint32_t what, uint32_t value) {
 }
 
 #if defined(NEBULA_HOST_RENDERER)
+// The achievements' events for other programs (achievement_hook.h, docs/achievements-hook.md): --achievement-hook, else
+// NEBULA_ACHIEVEMENT_HOOK, and the host extensions that take them. None in a test run (a hidden, timed or start-check
+// start, or one with extensions that take none), during a benchmark (dropped) or under the HDR calibration (held).
+void start_achievement_hook() {
+    const galaxy::LaunchArgs& args = galaxy::launch_args();
+    std::string spec = args.achievement_hook;
+    if (spec.empty()) {
+        if (const char* value = std::getenv(galaxy::achievement_hook::kEnvironmentName)) spec = value;
+    }
+    const bool extensions = galaxy::extensions::takes_achievements();
+    if (spec.empty() && !extensions) return;
+    const bool test_run = args.started_hidden || args.timed || args.start_check != 0u || (!args.extensions.empty() && !extensions);
+    if (test_run && !extensions) {
+        log_line("achievements:", "hook: off in a test run");
+        return;
+    }
+    std::optional<galaxy::achievement_hook::Target> target;
+    if (!spec.empty()) {
+        std::string error;
+        target = galaxy::achievement_hook::parse(spec, error);
+        if (!target) {
+            const std::string line = "hook: " + spec + " is not taken: " + error;
+            log_line("achievements:", line.c_str());
+            if (!extensions) return;
+        }
+    }
+    galaxy::achievement_hook::set_quiet([]() {
+        if (galaxy::bench::running()) return galaxy::achievement_hook::Quiet::Drop;
+        if (galaxy::ui::hdr_calibration::up_any_thread()) return galaxy::achievement_hook::Quiet::Hold;
+        return galaxy::achievement_hook::Quiet::No;
+    });
+    if (extensions) {
+        galaxy::achievement_hook::set_extension_sink(
+            {galaxy::extensions::achievement_unlocked, galaxy::extensions::achievements_catalog});
+    }
+    galaxy::achievements::set_unlock_listener(galaxy::achievement_hook::unlocked);
+    (void)galaxy::achievement_hook::start(target);
+}
+
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
 // menu opens on its result.
 std::filesystem::path gPakFolder;
 bool start_benchmark_here() {
+    // A mod's live pause holds: the benchmark would measure a game the mod keeps playing (luma_system.h set_live_pause).
+    if (galaxy::live_pause::active()) {
+        log_line("host:", "a mod's live pause holds: the benchmark does not start");
+        return false;
+    }
     galaxy::bench::Options options;
     options.pak_folder = gPakFolder;
     options.here = true;
@@ -6410,6 +6472,8 @@ void read_launch_args(int argc, char** argv) {
             args.timeline = path_at(i + 1);
         } else if (key == "--extension") {
             args.extensions.push_back(path_at(i + 1));
+        } else if (key == "--achievement-hook") {
+            args.achievement_hook = argv[i + 1];
         } else if (key == "--import") {
             args.imports.push_back(path_at(i + 1));
         } else if (key == "--imports-taken") {
@@ -6745,7 +6809,8 @@ int main(int argc, char** argv) {
             module = arg_path(i + 1);
         } else if (key == "--diagnostics" || key == "--timeline" || key == "--data" || key == "--settings" ||
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
-                   key == "--gpu-start-retry" || key == "--extension" || key == "--import" || key == "--imports-taken" ||
+                   key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
+                   key == "--imports-taken" ||
                    key == "--safe-start" || key == "--shipped-mods" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
@@ -6862,6 +6927,8 @@ int main(int argc, char** argv) {
     // P-283: the achievement and stat stores read now, off the game's thread; the game's unlocks, counts and reads
     // find them in memory (the Mii library is read below, before the game starts). A call that comes before the read
     // ends waits for it on the store's lock and reads no file of its own.
+    galaxy::live_pause::set_benchmark_check([]() { return galaxy::bench::running(); });
+    start_achievement_hook();
     std::thread([] {
         galaxy::achievements::load();
         galaxy::stats::load();

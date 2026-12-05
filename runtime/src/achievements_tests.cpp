@@ -4,6 +4,7 @@
 #include "galaxy/test_temp.h"
 #include "galaxy/test_wait.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -123,6 +124,48 @@ int main() {
     expect(!std::filesystem::exists(path.parent_path() / std::string(ach::kImportFileName)), "and its file removed");
     ach::set_path_for_tests(path);
     expect(ach::unlocked("gateway"), "and kept in the file");
+
+    // achievements_state.json beside the file (schema 1): every achievement in the catalogue's order, a locked one's time
+    // null, the mods' unlocks after; written with the file, and at the first read when it is missing.
+    {
+        ach::flush();
+        const std::filesystem::path state = path.parent_path() / std::string(ach::kStateFileName);
+        std::filesystem::remove(state);
+        ach::set_path_for_tests(path);
+        ach::load();
+        std::string json = read_file(state);
+        expect(json.starts_with("{\n  \"schema\": 1,\n"), "the state file names its schema");
+        expect(json.find("{\"id\": \"gateway\",\"group\": \"story\",\"name\": \"Welcome Aboard\",\"unlocked\": \"2026-06-06T00:00:00Z\"}") !=
+                   std::string::npos,
+               "an unlocked achievement with its time");
+        expect(json.find("{\"id\": \"first_star\",\"group\": \"story\",\"name\": \"A Star Is Born\",\"unlocked\": null}") != std::string::npos,
+               "a locked one: null");
+        expect(json.find("\"mods\": [") != std::string::npos && json.find("{\"id\": \"mod:other/one\"") != std::string::npos,
+               "the mods' unlocks after");
+        expect(json.find("\"total\": 35") != std::string::npos, "its total");
+        expect(json.find("first_star") < json.find("gateway") && json.find("gateway") < json.find("coins999"),
+               "in the catalogue's order");
+        const auto [before, total] = ach::counts();
+        expect(total == 35u && before >= 1u, "counts");
+        static std::string heard;
+        ach::set_unlock_listener([](std::string_view id, std::string_view when) {
+            heard = std::string(id) + "@" + std::string(when);
+        });
+        expect(ach::unlock("first_star"), "an unlock with a listener");
+        expect(heard.starts_with("first_star@20") && heard.ends_with("Z"), "the listener hears the id and its time");
+        heard.clear();
+        expect(!ach::unlock("first_star") && heard.empty(), "nothing heard for an unlock already made");
+        ach::set_unlock_listener(nullptr);
+        ach::flush();
+        json = read_file(state);
+        expect(json.find("{\"id\": \"first_star\",\"group\": \"story\",\"name\": \"A Star Is Born\",\"unlocked\": \"20") !=
+                   std::string::npos,
+               "the state file follows the unlocks");
+        expect(ach::counts().first == before + 1u, "one more unlocked");
+        const std::string line = ach::state_json(true);
+        expect(line.find('\n') == std::string::npos && line.starts_with("{\"schema\":1,\"unlocked\":"), "on one line for the hook");
+        std::filesystem::remove(state);
+    }
 
     // Loaded at start (P-283): the game's later reads find memory, not the file, which is not read again.
     ach::set_path_for_tests(path);

@@ -1,4 +1,4 @@
-/* H's services-system conformance mods (contract services-system 11), against the host's system services 1.0
+/* H's services-system conformance mods (contract services-system 11), against the host's system services 1.1
    (native/include/luma_system.h). One source, one case each (-DCASE=n):
    sys-facts          (1)  2221, 2222: facts and display at k 1.
    sys-struct         (2)  2223: facts and display with structs of 8 bytes at k 1.
@@ -20,6 +20,8 @@
    sys-badptr         (14) 2235 (M-029): at k 1 every pointer facts, display, the clipboard and links read, write or
                             call given wrong (lt_bad.h), then a good set_text; at k 2 a good get_text, whose event's
                             call takes into a wrong buf, then a good one; at k 3 the events counted.
+   sys-live           (15) 2236: set_live_pause 1, 2 (not 0 or 1) and 1 again at k 1; 0, 0 again and 1 at k 2; the run
+                            takes the mod out after k 2 (its hold ends with it).
    Run steps call MR::getRandom(0, 4240 + k) and the hook gives 1. Facts are numbers (lt.h); texts are compared here. */
 #include "../loader/lt.h"
 #include "../loader/lt_bad.h"
@@ -218,6 +220,17 @@ static int32_t trigger(LumaCall* call, void* user) {
     }
     if (k == 2) lt_fact("get_good", clip->get_text(lt_mod, on_event, 0, &handle));
     if (k == 3) lt_fact("events", events);
+#elif CASE == 15
+    if (k == 1) {
+        lt_fact("held", sys->set_live_pause(lt_mod, 1));
+        lt_fact("bad", sys->set_live_pause(lt_mod, 2));
+        lt_fact("held_again", sys->set_live_pause(lt_mod, 1));
+    }
+    if (k == 2) {
+        lt_fact("off", sys->set_live_pause(lt_mod, 0));
+        lt_fact("off_again", sys->set_live_pause(lt_mod, 0));
+        lt_fact("on", sys->set_live_pause(lt_mod, 1));
+    }
 #endif
     LUMA_RESULT(call, int32_t) = 1;
     return 0;
@@ -226,6 +239,8 @@ static int32_t trigger(LumaCall* call, void* user) {
 static const LumaImport imports[] = {
 #if CASE == 1 || CASE == 2
     LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.0"),
+#elif CASE == 15
+    LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.1"),
 #elif CASE == 14
     LUMA_SERVICE(sys, LUMA_SYSTEM_NAME, "1.0"),
     LUMA_SERVICE(clip, LUMA_SYSTEM_CLIPBOARD_NAME, "1.0"),
