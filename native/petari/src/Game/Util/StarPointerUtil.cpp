@@ -497,6 +497,10 @@ namespace MR {
         pActor->mStarPointerTarget->mRadius3d = radius;
     }
 
+    void setStarPointerTargetArea(LiveActor* pActor) {
+        pActor->mStarPointerTarget->mGivesDepth = false;
+    }
+
     bool isStarPointerPointing(const Vec3f& rPos, f32 radius, s32 channel, bool enableTouch) {
         StarPointerTarget target(radius, &rPos, nullptr, Vec3f(0.0f, 0.0f, 0.0f));
 
@@ -593,7 +597,7 @@ namespace MR {
         const Vec3f viewDir = ScenePointRay::calcViewDir(rScreenPos.x, rScreenPos.y, MR::getScreenWidth(), MR::getScreenHeight(),
                                                          proj.mMtx[0][0], proj.mMtx[0][2], proj.mMtx[1][1], proj.mMtx[1][2]);
 
-        // The nearest drawn target's sphere along the ray.
+        // The nearest drawn target's sphere along the ray; an area's sphere (a flower bed) is not a surface.
         f32 nearest = MR::getFarZ();
         const AllLiveActorGroup* pGroup = MR::getAllLiveActorGroup();
         for (s32 i = 0; i < pGroup->getPointerTargetNum(); i++) {
@@ -606,10 +610,7 @@ namespace MR {
             Vec3f worldPos, viewPos;
             pTarget->calcPosition(&worldPos);
             NebulaMtxMultVec(pViewMtx, &worldPos, &viewPos);
-            f32 depth;
-            if (ScenePointRay::calcDepthToSphere(viewDir, viewPos, pTarget->mRadius3d, &depth) && depth < nearest) {
-                nearest = depth;
-            }
+            ScenePointRay::takeNearerSphere(viewDir, viewPos, pTarget->mRadius3d, pTarget->mGivesDepth, &nearest);
         }
 
         // The map's collision, up to that depth.

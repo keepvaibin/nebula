@@ -86,6 +86,9 @@ void PlantGroup::init(const TableIter& rIter) {
     initEffectKeeper(0, "Bush");
     MR::setEffectHostSRT(this, "HintShakeLeaf", &mHintPosition, &mHintRotation, nullptr);
     MR::initStarPointerTarget(this, 0.0f, Vec3f(0.0f));
+    // The bed's sphere (set to cover every flower, PlantGroup::control) is pointed at as a whole; Star Bits among and
+    // behind the flowers stay pointable, as between the drawn flowers on the console.
+    MR::setStarPointerTargetArea(this);
     MR::useStageSwitchSleep(this, rIter);
     MR::useStageSwitchReadAppear(this, rIter);
 

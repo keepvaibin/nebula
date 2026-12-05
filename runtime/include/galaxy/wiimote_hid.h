@@ -111,12 +111,32 @@ struct Ack {
 [[nodiscard]] bool is_wii_u_pro_name(const wchar_t* product_string) noexcept;
 // A Nunchuk's 6 id bytes end a4 20 00 00.
 [[nodiscard]] bool is_nunchuk(std::span<const std::uint8_t> id) noexcept;
-// A MotionPlus not yet on: a6 20 00 05 at 0xA600FA. One on: a4 20 0m 05 at 0xA400FA, m its mode (4 alone, 5 Nunchuk,
-// 7 Classic Controller).
+// A MotionPlus not yet on: xx xx a6 20 0m 05 at 0xA600FA (m 0, or a mode it was left in; the first two bytes differ
+// between the attachment, the RVL-CNT-01-TR's built-in one and other makers'). Read only after 0x55 is written to
+// 0xA600F0 (probe_motion_plus). One on: a4 20 0m 05 at 0xA400FA, m its mode (4 alone, 5 Nunchuk, 7 Classic Controller).
 [[nodiscard]] bool is_inactive_motion_plus(std::span<const std::uint8_t> id) noexcept;
 [[nodiscard]] bool is_active_motion_plus(std::span<const std::uint8_t> id) noexcept;
 // The status report's battery byte (0xc8 full) as a level, 0 (empty) to 4, by the SDK's thresholds.
 [[nodiscard]] std::uint8_t battery_level(std::uint8_t battery) noexcept;
+
+// A remote's registers as the setup steps below use them: a write acknowledged without error, a read answered without
+// error, and a wait that reads (and keeps) whatever reports come meanwhile.
+class RegisterBus {
+public:
+    virtual ~RegisterBus() = default;
+    virtual bool write(std::uint32_t address, std::span<const std::uint8_t> data) = 0;
+    virtual bool read(std::uint32_t address, std::span<std::uint8_t> out) = 0;
+    virtual void settle(std::uint32_t ms) = 0;
+};
+
+// Whether a MotionPlus is there, not yet on. Its registers at 0xA6 answer only once 0x55 is written to 0xA600F0: the
+// RVL-CNT-01-TR's built-in MotionPlus refuses a read of 0xA600FA before that, so the order is init, then the id (as the
+// Linux kernel's hid-wiimote reads it, wiimote_cmd_read_mp). A refused write is no MotionPlus; a refused read is tried
+// once more after 50 ms (a remote just woken).
+[[nodiscard]] bool probe_motion_plus(RegisterBus& bus);
+// The MotionPlus on, alone or passing a Nunchuk's reports on (`nunchuk`): init, its mode, 400 ms for it to take the
+// extension's place, then its id at 0xA400FA (true when it reads as an active MotionPlus).
+[[nodiscard]] bool activate_motion_plus(RegisterBus& bus, bool nunchuk);
 
 }  // namespace galaxy::input::wiimote
 

@@ -119,7 +119,30 @@ bool is_nunchuk(std::span<const std::uint8_t> id) noexcept {
 }
 
 bool is_inactive_motion_plus(std::span<const std::uint8_t> id) noexcept {
-    return id.size() >= 6u && id[2] == 0xa6u && id[3] == 0x20u && id[5] == 0x05u;
+    return id.size() >= 6u && id[2] == 0xa6u && id[3] == 0x20u && id[5] == 0x05u &&
+           (id[4] == 0x00u || id[4] == 0x04u || id[4] == 0x05u || id[4] == 0x07u);
+}
+
+bool probe_motion_plus(RegisterBus& bus) {
+    const std::uint8_t init = 0x55;
+    if (!bus.write(kMotionPlusInit, std::span(&init, 1))) return false;
+    std::array<std::uint8_t, 6> id{};
+    if (!bus.read(kMotionPlusInactiveId, id)) {
+        bus.settle(50);
+        if (!bus.read(kMotionPlusInactiveId, id)) return false;
+    }
+    return is_inactive_motion_plus(id);
+}
+
+bool activate_motion_plus(RegisterBus& bus, bool nunchuk) {
+    const std::uint8_t init = 0x55;
+    const std::uint8_t mode = nunchuk ? kMotionPlusNunchuk : kMotionPlusAlone;
+    if (!bus.write(kMotionPlusInit, std::span(&init, 1)) || !bus.write(kMotionPlusMode, std::span(&mode, 1))) {
+        return false;
+    }
+    bus.settle(400);
+    std::array<std::uint8_t, 6> id{};
+    return bus.read(kExtensionId, id) && is_active_motion_plus(id);
 }
 
 bool is_active_motion_plus(std::span<const std::uint8_t> id) noexcept {

@@ -51,6 +51,8 @@ namespace MR {
     void tryShowTimeoutedStarPointerGuidance();
     bool isExistStarPointerTarget(const LiveActor*);
     void setStarPointerTargetRadius3d(LiveActor*, f32);
+    // The actor's pointer sphere is an area, not a body: the pointer's depth never stops at it (StarPointerTarget::mGivesDepth).
+    void setStarPointerTargetArea(LiveActor*);
     bool isStarPointerPointing(const Vec3f&, f32, s32, bool);
     MtxPtr getStarPointerViewMtx();
     Mtx44Ptr getStarPointerProjMtx();
