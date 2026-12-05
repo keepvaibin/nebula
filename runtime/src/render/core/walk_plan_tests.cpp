@@ -752,6 +752,57 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
     return lists;
 }
 
+// A lookup that notes a pipeline or table it does not hold being asked for.
+struct ShapeLookup {
+    mutable bool asked_past = false;
+    std::uint32_t state(std::uint32_t pipeline) const {
+        if (pipeline >= sizeof(pipeline_states) / sizeof(pipeline_states[0])) {
+            asked_past = true;
+            return 0u;
+        }
+        return pipeline_states[pipeline];
+    }
+    template <class Fn>
+    void textures(std::uint32_t table, Fn&& fn) const {
+        if (table >= tables.size()) {
+            asked_past = true;
+            return;
+        }
+        for (const std::uint32_t texture : tables[table]) {
+            fn(texture);
+        }
+    }
+    static bool is_target(std::uint32_t texture) { return (texture & kTarget) != 0u; }
+};
+
+// A list's shape (walk_plan_shape.h) reads the items of its draw passes only: a bloom or post pass's first_item is an
+// instance row and a native pass's a native call, not an item; here they name items whose pipeline and table no lookup
+// holds, as a row past the items does in a run (the walk's lookup would stop the game on them).
+void test_plan_shape() {
+    List l;
+    l.draw({{1u, 1u}});
+    l.pass(NEBULA_PASS_BLOOM_NORMAL).first_item = 1u;
+    l.passes.back().item_count = 1u;
+    l.pass(NEBULA_PASS_POST).first_item = 2u;
+    l.passes.back().item_count = 1u;
+    l.pass(NEBULA_PASS_NATIVE).first_item = 1u;
+    l.passes.back().item_count = 2u;
+    NebulaFrameItem none{};
+    none.pipeline = 99u;
+    none.textures = 99u;
+    l.items.push_back(none);
+    l.items.push_back(none);
+    const NebulaFrameList& list = keyed(l);
+    const ShapeLookup lookup;
+    std::string text;
+    write_plan_shape(list, lookup, {}, 0u, {}, text);
+    check(!lookup.asked_past, "a list's shape asks nothing of a bloom, post or native pass's first_item");
+    check(text.find("p 7 2 0 0 0 0 0 0\nk") != std::string::npos && text.find("p 11 2 0 0 0 0 0 0\nk") != std::string::npos &&
+              text.find("p 12 2 0 0 0 0 0 0\nk") != std::string::npos,
+          "a bloom, post or native pass's shape has no items");
+    check(text.find("p 0 2 0 0 0 0 0 1\ni 1 ") != std::string::npos, "a draw pass's shape has its items");
+}
+
 void test_recorded_lists() {
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(WALK_PLAN_FIXTURES)) {
@@ -851,6 +902,7 @@ int main() {
     test_sort_order();
     test_depth_needs();
     test_colour_first();
+    test_plan_shape();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");
