@@ -52,6 +52,7 @@ namespace galaxy::render::vk {
 
 namespace {
 std::array<std::atomic<std::int64_t>, static_cast<unsigned>(DriverCall::Count)> g_driver_cpu{};
+void count_pass_commands() noexcept;  // below: --diagnostics gpu-passes
 }  // namespace
 
 std::int64_t thread_cpu_ns() noexcept {
@@ -1332,6 +1333,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         return fail("vkCreateDevice failed");
     }
     volkLoadDevice(device_);
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses)) {
+        count_pass_commands();
+    }
     fault_reported_.store(false, std::memory_order_relaxed);
     simulated_loss_.store(false, std::memory_order_relaxed);
     loss_was_simulated_ = false;
@@ -1768,6 +1772,52 @@ bool Context::wait(std::uint64_t value, std::uint64_t timeout_ns) {
 
 namespace {
 
+// --diagnostics gpu-passes: volk's draw and attachment clear pointers wrapped to count (Context::pass_commands).
+std::atomic<std::uint64_t> g_pass_commands{0};
+PFN_vkCmdDraw g_draw = nullptr;
+PFN_vkCmdDrawIndexed g_draw_indexed = nullptr;
+PFN_vkCmdDrawIndirect g_draw_indirect = nullptr;
+PFN_vkCmdDrawIndexedIndirect g_draw_indexed_indirect = nullptr;
+PFN_vkCmdClearAttachments g_clear_attachments = nullptr;
+
+void VKAPI_PTR counted_draw(VkCommandBuffer c, std::uint32_t n, std::uint32_t i, std::uint32_t v, std::uint32_t f) {
+    g_pass_commands.fetch_add(1u, std::memory_order_relaxed);
+    g_draw(c, n, i, v, f);
+}
+void VKAPI_PTR counted_draw_indexed(VkCommandBuffer c, std::uint32_t n, std::uint32_t i, std::uint32_t x, std::int32_t v,
+                                    std::uint32_t f) {
+    g_pass_commands.fetch_add(1u, std::memory_order_relaxed);
+    g_draw_indexed(c, n, i, x, v, f);
+}
+void VKAPI_PTR counted_draw_indirect(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, std::uint32_t n, std::uint32_t s) {
+    g_pass_commands.fetch_add(1u, std::memory_order_relaxed);
+    g_draw_indirect(c, b, o, n, s);
+}
+void VKAPI_PTR counted_draw_indexed_indirect(VkCommandBuffer c, VkBuffer b, VkDeviceSize o, std::uint32_t n,
+                                             std::uint32_t s) {
+    g_pass_commands.fetch_add(1u, std::memory_order_relaxed);
+    g_draw_indexed_indirect(c, b, o, n, s);
+}
+void VKAPI_PTR counted_clear_attachments(VkCommandBuffer c, std::uint32_t n, const VkClearAttachment* a, std::uint32_t r,
+                                         const VkClearRect* rects) {
+    g_pass_commands.fetch_add(1u, std::memory_order_relaxed);
+    g_clear_attachments(c, n, a, r, rects);
+}
+
+// After volkLoadDevice, which sets the pointers again.
+void count_pass_commands() noexcept {
+    g_draw = vkCmdDraw;
+    vkCmdDraw = counted_draw;
+    g_draw_indexed = vkCmdDrawIndexed;
+    vkCmdDrawIndexed = counted_draw_indexed;
+    g_draw_indirect = vkCmdDrawIndirect;
+    vkCmdDrawIndirect = counted_draw_indirect;
+    g_draw_indexed_indirect = vkCmdDrawIndexedIndirect;
+    vkCmdDrawIndexedIndirect = counted_draw_indexed_indirect;
+    g_clear_attachments = vkCmdClearAttachments;
+    vkCmdClearAttachments = counted_clear_attachments;
+}
+
 const char* fault_address_type(VkDeviceFaultAddressTypeEXT type) noexcept {
     switch (type) {
     case VK_DEVICE_FAULT_ADDRESS_TYPE_NONE_EXT: return "none";
@@ -1782,6 +1832,10 @@ const char* fault_address_type(VkDeviceFaultAddressTypeEXT type) noexcept {
 }
 
 }  // namespace
+
+std::uint64_t Context::pass_commands() noexcept {
+    return g_pass_commands.load(std::memory_order_relaxed);
+}
 
 // vkGetDeviceFaultInfoEXT twice, as the extension asks: the counts first, then the arrays sized by them (capped, so a driver
 // that reports a huge count cannot make this allocate without end).

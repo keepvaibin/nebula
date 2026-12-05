@@ -102,6 +102,9 @@ struct MappedBuffer {
 class Context {
 public:
     static Context& get() noexcept;
+    // --diagnostics gpu-passes: the draws and attachment clears recorded since the device was made, on any thread (volk's
+    // command pointers counted); 0 always otherwise. A scene pass that ends with this unchanged recorded nothing (P-053).
+    [[nodiscard]] static std::uint64_t pass_commands() noexcept;
 
     // `chosen_gpu`: the GPU chosen in Nebula Settings (RenderConfig::gpu, gpu_identity), taken first when present.
     // A discrete GPU comes first otherwise. `validation` (--gpu-validation) loads the

@@ -536,6 +536,11 @@ private:
     // A pass loaded a multisampled colour left unstored (a list that read what the one before left): from then on it is
     // always stored.
     bool samples_kept_ = false;
+    // The open scene pass's opening (gpu_window_.opens, or -1), whether it opened with a clear, and the commands
+    // recorded before it (vk::Context::pass_commands): an empty pass is counted as it ends.
+    int pass_open_entry_ = -1;
+    bool pass_opened_cleared_ = false;
+    std::uint64_t pass_commands_at_open_ = 0;
     // The open scene pass's framebuffer, variant and area (spoil_unstored_depth).
     VkFramebuffer pass_framebuffer_ = VK_NULL_HANDLE;
     unsigned pass_variant_ = 0u;
@@ -1315,6 +1320,7 @@ private:
             const char* opened = nullptr;
             bool cleared = false;
             std::uint64_t count = 0;
+            std::uint64_t empty = 0;  // ended with no draw or clear recorded (vk::Context::pass_commands)
         };
         std::array<Open, 24> opens{};
         std::uint64_t samples_unstored = 0;  // multisampled colour stores left out

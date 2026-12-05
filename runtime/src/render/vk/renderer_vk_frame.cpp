@@ -603,14 +603,19 @@ void RendererVk::begin_scene_pass_with(unsigned aux, const SceneClearValues* cle
     }
     scene_pass_open_ = true;
     ++gpu_window_.passes;
+    pass_open_entry_ = -1;
+    pass_opened_cleared_ = clear != nullptr || spoil_samples;
+    pass_commands_at_open_ = vk::Context::pass_commands();
     for (GpuWindow::Open& open : gpu_window_.opens) {
         if (open.count == 0u) {
             open = GpuWindow::Open{scene_pass_closed_by_, caller, clear != nullptr, 1u};
+            pass_open_entry_ = static_cast<int>(&open - gpu_window_.opens.data());
             break;
         }
         if (open.cleared == (clear != nullptr) && std::strcmp(open.closed, scene_pass_closed_by_) == 0 &&
             std::strcmp(open.opened, caller) == 0) {
             ++open.count;
+            pass_open_entry_ = static_cast<int>(&open - gpu_window_.opens.data());
             break;
         }
     }
@@ -632,6 +637,12 @@ void RendererVk::end_scene_pass(const char* caller) {
     if (!scene_pass_open_) {
         return;
     }
+    // --diagnostics gpu-passes: a pass that opened without a clear and recorded no draw or clear (P-053).
+    if (pass_open_entry_ >= 0 && !pass_opened_cleared_ && pass_commands_at_open_ != 0u &&
+        vk::Context::pass_commands() == pass_commands_at_open_) [[unlikely]] {
+        ++gpu_window_.opens[static_cast<std::size_t>(pass_open_entry_)].empty;
+    }
+    pass_open_entry_ = -1;
     const bool unstored = pass_depth_unstored_;
     pass_depth_unstored_ = false;
     if (held_pass_.open) {

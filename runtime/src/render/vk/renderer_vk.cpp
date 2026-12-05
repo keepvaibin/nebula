@@ -2227,8 +2227,12 @@ void RendererVk::report_window() {
         line.add("[vk-gpu] scene target opened a frame (closed by > opened by):");
         for (const GpuWindow::Open& open : gpu_window_.opens) {
             if (open.count != 0u) {
-                line.add(" %s > %s%s %.2f;", open.closed, open.opened, open.cleared ? " (clear)" : "",
+                line.add(" %s > %s%s %.2f", open.closed, open.opened, open.cleared ? " (clear)" : "",
                          static_cast<double>(open.count) / gpu_window_.recorded);
+                if (open.empty != 0u) {
+                    line.add(" (%llu empty)", static_cast<unsigned long long>(open.empty));
+                }
+                line.add(";");
             }
         }
         line.write(stderr);
