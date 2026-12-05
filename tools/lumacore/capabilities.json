@@ -204,6 +204,7 @@
     "anim.end": "A once clip's end comes as LUMA_ANIM_EVENT_END LUMA_OK; stop, another play, detach give LUMA_E_CANCELLED with the why",
     "anim.frame": "anim reads a play's frame and its clip's last frame",
     "anim.many": "anim's plays and their events, of every mod together, take as many as memory holds: nine mods with 64 plays alive each (576, past the 512 every mod once shared) all play, a mod is refused only at its own LUMA_ANIM_MOST_PLAYS (LUMA_E_LIMIT, reported) and every END comes (M-087)",
+    "draw.view.mirror": "The game's mirror reflects the camera the picture is drawn from: with a mod's main camera (draw.view main_eye) the mirror camera's view is the main camera's reflected in the mirror's plane, and the game's own again once the mod gives the camera back (M-056)",
     "anim.refusals": "anim's refusals answer their status and write no handle; a missing clip is Content.MissingAnimation",
     "content.model.set_param": "A material shader's parameter set by name on an attached model (its <model>.params place), refused by name when the model lacks it (content.model 1.1)",
     "anim.game_clip": "A clip a mod's animation file replaced is the one the game plays and anim plays",

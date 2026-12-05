@@ -4,6 +4,7 @@
     "01-fact-pass",
     "02-fact-fail",
     "03-stage-missing",
+    "03b-scenario-missing",
     "04a-spin-granted",
     "04b-spin-withheld",
     "04d-spin-why",

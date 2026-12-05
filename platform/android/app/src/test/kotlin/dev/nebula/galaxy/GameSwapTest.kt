@@ -111,6 +111,13 @@ class GameSwapTest {
         assertEquals(4L, GameSwap.sweep(folder))
         assertEquals("old", File(folder, GameSwap.PAK).readText())
 
+        // A setup cut while the importer built the new game: its file (not yet game.pak.new) counts and goes too.
+        File(folder, GameSwap.IMPORTING).writeText("a fifth")
+        assertEquals(3L + record("old").length + 7L, GameSwap.reclaimable(folder))
+        assertEquals(7L, GameSwap.sweep(folder))
+        assertFalse(File(folder, GameSwap.IMPORTING).exists())
+        assertEquals(".game.pak.new.importing", GameSwap.IMPORTING)
+
         // A first setup cut off: a game.pak with no install file.
         File(folder, GameSwap.INSTALL).delete()
         assertEquals(3L, GameSwap.sweep(folder))

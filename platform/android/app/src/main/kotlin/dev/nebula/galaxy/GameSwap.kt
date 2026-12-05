@@ -15,6 +15,8 @@ object GameSwap {
     const val INSTALL = "install.properties"
     const val NEW = "game.pak.new"
     const val INSTALL_NEW = "install.properties.new"
+    /** The importer's file while it builds game.pak.new (nebula-import's write_pak: ".<name>.importing", renamed when whole). */
+    const val IMPORTING = ".$NEW.importing"
 
     /** How a setup makes room. */
     enum class Room {
@@ -35,13 +37,13 @@ object GameSwap {
 
     /** The bytes setup may take back: the game in place and any leftover of a setup that was cut off. */
     fun reclaimable(folder: File): Long =
-        listOf(PAK, NEW, INSTALL, INSTALL_NEW).sumOf { name -> File(folder, name).let { if (it.isFile) it.length() else 0L } }
+        listOf(PAK, NEW, IMPORTING, INSTALL, INSTALL_NEW).sumOf { name -> File(folder, name).let { if (it.isFile) it.length() else 0L } }
 
     /**
      * What a setup that was cut off (the app ended, the device turned off) left. A swap cut after the pak's rename (no
      * game.pak.new, and a new record naming game.pak's size) is finished: the record takes its place. A new game never
-     * swapped in goes, with its record; so does a game.pak with no record (a first setup that never finished). Not while a
-     * setup runs. Returns the bytes freed.
+     * swapped in goes, with its record, and so does the importer's file of one cut while it was built; so does a game.pak
+     * with no record (a first setup that never finished). Not while a setup runs. Returns the bytes freed.
      */
     fun sweep(folder: File): Long {
         var freed = 0L
@@ -52,9 +54,11 @@ object GameSwap {
             val swapped = !new.exists() && pak.isFile && recordBytes(record) == pak.length()
             if (!swapped || !replaceFile(record, File(folder, INSTALL))) record.delete()
         }
-        if (new.isFile) {
-            val bytes = new.length()
-            if (new.delete()) freed += bytes
+        for (left in listOf(new, File(folder, IMPORTING))) {
+            if (left.isFile) {
+                val bytes = left.length()
+                if (left.delete()) freed += bytes
+            }
         }
         if (pak.isFile && !File(folder, INSTALL).isFile) {
             val bytes = pak.length()
@@ -94,6 +98,7 @@ object GameSwap {
     /** A setup that failed or was cancelled: its new game goes, the game in place stays. */
     fun abandon(folder: File) {
         File(folder, NEW).delete()
+        File(folder, IMPORTING).delete()
     }
 
     /** The launcher's copy of a file a mod import reads, in the app's files folder: "<this><n>". */

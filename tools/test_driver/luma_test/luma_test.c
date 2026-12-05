@@ -25,6 +25,7 @@ static const LumaFunction* opening_camera;  /* bool MR::isStageStateScenarioOpen
 static const LumaFunction* scenario_start;  /* bool MR::isExecScenarioStarter() */
 static const LumaFunction* scenario_parser; /* ScenarioDataParser *ScenarioDataFunction::getScenarioDataParser() */
 static const LumaFunction* scenario_data;   /* const ScenarioData *ScenarioDataParser::getScenarioData(const char *) const */
+static const LumaFunction* scenario_max;    /* s32 ScenarioData::getScenarioNoMax() const */
 static const LumaFunction* player_actor;    /* MarioActor *MarioAccess::getPlayerActor() */
 static const LumaFunction* player_pos;      /* Vec3f *MR::getPlayerPos() */
 static const LumaFunction* set_player_pos;  /* void MR::setPlayerPos(const Vec3f &) */
@@ -828,6 +829,23 @@ static void start_stage(const char* name, const char* scenario_text, int is_step
     }
     if (!good || data == 0 || length(name) + 1u > sizeof(pending_stage)) {
         finish(0, "the game has no stage of that name");
+        return;
+    }
+    /* A scenario the galaxy's table does not have is refused here: the game, asked for one, crashes at the stage change. */
+    int32_t most = 0;
+    void* max_args[] = {(void*)data};
+    scenario_max->invoke(max_args, &most);
+    if (scenario < 1 || scenario > most) {
+        static Out text;
+        out_empty(&text);
+        put(&text, "the galaxy ");
+        put(&text, name);
+        put(&text, " has no scenario ");
+        put_int(&text, scenario);
+        put(&text, " (its scenarios are 1 to ");
+        put_int(&text, most);
+        put(&text, ")");
+        finish(0, text.text);
         return;
     }
     for (uint32_t i = 0; i <= length(name); i++) {
@@ -1718,6 +1736,7 @@ static const LumaImport imports[] = {
     LUMA_FUNCTION(scenario_start, "MR::isExecScenarioStarter", "bool()"),
     LUMA_FUNCTION(scenario_parser, "ScenarioDataFunction::getScenarioDataParser", "ScenarioDataParser *()"),
     LUMA_FUNCTION(scenario_data, "ScenarioDataParser::getScenarioData", "const ScenarioData *(const char *) const"),
+    LUMA_FUNCTION(scenario_max, "ScenarioData::getScenarioNoMax", "s32() const"),
     LUMA_FUNCTION(player_actor, "MarioAccess::getPlayerActor", "MarioActor *()"),
     LUMA_FUNCTION(player_pos, "MR::getPlayerPos", "Vec3f *()"),
     LUMA_FUNCTION(set_player_pos, "MR::setPlayerPos", "void(const Vec3f &)"),

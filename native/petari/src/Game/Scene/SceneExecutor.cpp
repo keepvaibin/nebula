@@ -31,8 +31,9 @@ void SceneFunction::executeMovementList() {
     pStopScene->movementDelayRequests();
     luma::draw::view::mainCameraBeforeGame();  // a mod's main camera: the game's own view under its camera (one load with none)
     CategoryList::execute(MR::MovementType_Camera);
-    CategoryList::execute(MR::MovementType_MirrorCamera);
     luma::draw::view::mainCameraAfterGame();  // a mod's main camera before anything reads the camera (one load with none)
+    // The mirror reflects the camera the picture is drawn from: a mod's main camera too (M-056).
+    CategoryList::execute(MR::MovementType_MirrorCamera);
     MR::setStarPointerCameraMtxAtGameScene();
     MR::loadViewMtx();
     CategoryList::execute(MR::MovementType_ClippingDirector);

@@ -90,6 +90,7 @@
 #include "Game/System/LumaDrawPost.hpp"
 #include <luma_draw_post.h>
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/LiveActor/MirrorCamera.hpp"
 
 namespace {
     CometRetryButton* getCometRetryButton() {
@@ -414,6 +415,9 @@ void GameScene::calcAnim() {
 
     CategoryList::execute(MR::CalcAnimType_AnimParticleIgnorePause);
     luma::draw::view::mainCamera();  // a mod's main camera (draw.view main_eye) before the poses take it (one load with none)
+    if (luma::draw::view::mainWatchPos() != nullptr && MR::isExistMirrorCamera()) {
+        MR::getMirrorCamera()->movement();  // the mirror from the main camera as set again (M-056)
+    }
     SceneFunction::executeCalcViewAndEntryList();
     luma::draw::inst::frame();  // the mods' overrides onto this frame's materials and draw poses (one load with none)
 }
