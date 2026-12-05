@@ -108,6 +108,9 @@ struct RtLook {
     std::uint8_t environment = 0xFFu;
     std::uint8_t env_coord = 0u;
     std::uint8_t env_space = 0u;
+    // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
+    // scrolling fall's); 0 the mesh's own first.
+    std::uint8_t base_coord = 0u;
 };
 
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.

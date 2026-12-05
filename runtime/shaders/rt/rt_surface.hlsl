@@ -342,6 +342,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 smooth_ = shading_normal(shaded, mesh, third.z, fourth.y, triangle_, at, normal, gains, lifted, before,
                                           before_known, coordinate, vertex_colour, map_per_pixel, gain);
     {
+        float stretch;  // the colour map's coordinate as the draw moves it (a scrolling fall's)
+        coordinate = rt_base_coordinate(at_item, coordinate, stretch);
+        map_per_pixel *= stretch;
+    }
+    {
         // Where the point was the frame before (both layers: each follows its own surfaces).
         if (!before_known) {
             const float4 here = float4(at, 1.0f);

@@ -146,8 +146,10 @@ bool rt_site_water(std::uint64_t vertex_program) noexcept {
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
 // A program's live block (rt_program_live; rt_common.hlsli kRtLiveFlag): its words, and word 16's flag.
 constexpr std::uint32_t kRtLiveWords = 16u, kRtLiveFlag = 1u << 31u;
-// A painted reflection's block (rt_environment; rt_reflect.hlsl environment_seen): its words.
-constexpr std::uint32_t kRtEnvironmentWords = 16u;
+// A draw's coordinate block (rt_coordinates; rt_reflect.hlsl environment_seen, rt_common.hlsli rt_base_coordinate): its
+// words, and word 3's flags: the painted reflection's rows are there, the colour map's are.
+constexpr std::uint32_t kRtEnvironmentWords = 24u;
+constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
@@ -232,6 +234,7 @@ struct DrawMap {
     float from = 0.5f;
     bool cutout = false;
     std::uint32_t environment = kRtNoMap;
+    std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
 };
 
 // The draw's form (core::FormMap, by its pipeline's programs) and the texture slot its table holds for the form's
@@ -259,6 +262,10 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
                        : table.list_pairs[at];
         };
         out.environment = slot(form.environment);
+        if (out.environment != kRtNoMap && form.environment < table.list.size()) {
+            const NebulaFrameTexture& t = table.list[form.environment];
+            out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
+        }
         out.map = slot(form.map);
         if (out.map != kRtNoMap && (form.alpha == NEBULA_FORM_ALPHA_GREATER || form.alpha == NEBULA_FORM_ALPHA_GEQUAL)) {
             out.cutout = true;
@@ -987,16 +994,49 @@ bool RenderCore::rt_program_live(const NebulaFrameList& list, const NebulaFrameI
     return true;
 }
 
-// A draw's painted reflection as its vertex program reads it (rt_reflect.hlsl environment_seen), a block of
-// kRtEnvironmentWords: the map's slot among the renderer's textures, what its coordinate reads (RtLook::env_space), two
-// words free, then the coordinate's three matrix rows (program.hlsli: a coordinate's rows at ROW_COORD + 3c, CROW's
-// NEBULA_SOURCE_COORD) as the draw's rows hold them at this walk's t (walk_material_rows: the game's matrix, a turned
-// billboard's, one moving between two steps), the third (0, 0, 0, 1) for a two-row coordinate. GX's environment modes
-// make the matrix from the game's SRT and effect matrix (MaterialSources.cpp CoordMatrix::make): Battlerock's swirl turns
-// in it. False where the draw's block names no such rows.
-bool RenderCore::rt_environment(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t map, const core::RtLook& look,
-                                std::vector<std::uint32_t>& out) {
-    if (item.constants >= list.constants_count || look.env_coord == 0u) {
+namespace {
+
+// A coordinate's matrix rows (program.hlsli: a coordinate's rows at ROW_COORD + 3c, CROW's NEBULA_SOURCE_COORD) as the
+// draw's rows hold them, `parts` of them (2 or 3) into `matrix`; false where the draw names fewer or one is not finite.
+bool coordinate_rows(const NebulaModelRowSource* sources, std::uint32_t count, const float* rows, std::uint32_t coord,
+                     std::uint32_t parts, float (&matrix)[3][4]) {
+    std::uint32_t found = 0u;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const NebulaModelRowSource& s = sources[k];
+        if (s.source != NEBULA_SOURCE_COORD || s.index != coord || s.rows != 3u || s.part >= parts) {
+            continue;
+        }
+        std::memcpy(matrix[s.part], rows + std::size_t{k} * 4u, sizeof(matrix[0]));
+        found |= 1u << s.part;
+    }
+    if (found != (1u << parts) - 1u) {
+        return false;
+    }
+    for (std::uint32_t p = 0; p < parts; ++p) {
+        for (const float v : matrix[p]) {
+            if (!std::isfinite(v)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+// A draw's coordinates as its vertex program makes them, for the tracer, a block of kRtEnvironmentWords: the painted
+// reflection's map's slot among the renderer's textures, what its coordinate reads (RtLook::env_space), the map's
+// addressing (DrawMap::environment_wrap), which rows follow (kRtCoord*), the painted reflection's coordinate's three
+// matrix rows (rt_reflect.hlsl environment_seen; the third (0, 0, 0, 1) for a two-row coordinate), then the colour map's
+// coordinate's two (rt_common.hlsli rt_base_coordinate: the mesh's first coordinate through them, as program.hlsli makes
+// it: a scrolling fall's streaks, a lava's flow). The rows are the draw's at this walk's t (walk_material_rows: the
+// game's matrix, a turned billboard's, one moving between two steps). GX's environment modes make the matrix from the
+// game's SRT and effect matrix (MaterialSources.cpp CoordMatrix::make): Battlerock's swirl turns in it. False where the
+// draw's block names neither's rows.
+bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t map, std::uint32_t wrap,
+                                const core::RtLook& look, std::vector<std::uint32_t>& out) {
+    const bool environment = map != kRtNoMap && look.env_coord != 0u;
+    if (item.constants >= list.constants_count || (!environment && look.base_coord == 0u)) {
         return false;
     }
     const NebulaFrameConstants& constants = list.constants[item.constants];
@@ -1009,32 +1049,23 @@ bool RenderCore::rt_environment(const NebulaFrameList& list, const NebulaFrameIt
     }
     walk_material_settle(item.constants);
     const float* rows = walk_material_rows(item.constants);
-    const std::uint32_t coord = look.env_coord - 1u;
-    const bool projective = (look.env_space & 4u) != 0u;
-    float matrix[3][4] = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
-    std::uint32_t found = 0u;
-    for (std::uint32_t k = 0; k < constants.vertex_rows; ++k) {
-        const NebulaModelRowSource& s = sources[k];
-        if (s.source != NEBULA_SOURCE_COORD || s.index != coord || s.rows != 3u || s.part > (projective ? 2u : 1u)) {
-            continue;
-        }
-        std::memcpy(matrix[s.part], rows + std::size_t{k} * 4u, sizeof(matrix[0]));
-        found |= 1u << s.part;
+    std::uint32_t block[kRtEnvironmentWords]{};
+    float env_rows[3][4] = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    if (environment && coordinate_rows(sources, constants.vertex_rows, rows, look.env_coord - 1u, (look.env_space & 4u) != 0u ? 3u : 2u, env_rows)) {
+        block[0] = map;
+        block[1] = look.env_space;
+        block[2] = wrap;
+        block[3] |= kRtCoordEnvironment;
+        std::memcpy(&block[4], env_rows, sizeof(env_rows));
     }
-    if (found != (projective ? 7u : 3u)) {
+    float base_rows[3][4]{};
+    if (look.base_coord != 0u && coordinate_rows(sources, constants.vertex_rows, rows, look.base_coord - 1u, 2u, base_rows)) {
+        block[3] |= kRtCoordBase;
+        std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+    }
+    if (block[3] == 0u) {
         return false;
     }
-    for (const auto& row : matrix) {
-        for (const float v : row) {
-            if (!std::isfinite(v)) {
-                return false;
-            }
-        }
-    }
-    std::uint32_t block[kRtEnvironmentWords]{};
-    block[0] = map;
-    block[1] = look.env_space;
-    std::memcpy(&block[4], matrix, sizeof(matrix));
     out.insert(out.end(), std::begin(block), std::end(block));
     return true;
 }
@@ -1405,12 +1436,13 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
             words[15] = mesh.look.index;
             std::memcpy(&words[17], &mesh.look.thickness, sizeof(float));
             words[20] = words[8];
-            // Its painted reflection (rt_environment): word 21 names its block from 1, a byte offset after the items.
+            // Its coordinates (rt_coordinates: its painted reflection's, its colour map's where a matrix moves it): word
+            // 21 names its block from 1, a byte offset after the items.
             rt_->frame_painted[0] += mesh.look.environment != 0xFFu ? 1u : 0u;
             rt_->frame_painted[1] += cut.environment != kRtNoMap ? 1u : 0u;
-            if (cut.environment != kRtNoMap && rt_environment(list, item, cut.environment, mesh.look, environments)) {
+            if (slot != kRtMeshNone && rt_coordinates(list, item, cut.environment, cut.environment_wrap, mesh.look, environments)) {
                 words[21] = static_cast<std::uint32_t>(environments.size() / kRtEnvironmentWords);
-                ++rt_->frame_painted[2];
+                rt_->frame_painted[2] += (environments[environments.size() - kRtEnvironmentWords + 3u] & kRtCoordEnvironment) != 0u ? 1u : 0u;
             }
             if (second) {
                 const bool clear = look_class == kRtClassGlass || look_class == kRtClassWater;

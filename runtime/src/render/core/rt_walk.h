@@ -485,7 +485,7 @@ public:
     // The caller's lists of a frame (RtFrameInput::items, instances), kept here so a frame allocates nothing new.
     std::vector<std::uint32_t> frame_items;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
-    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_environment: the blocks, after the live ones
+    std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame

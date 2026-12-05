@@ -413,6 +413,7 @@ constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // rt_measure.rs HIT_ENVIRONMENT
 constexpr std::uint32_t kRtmtEnvMapAt = 100u;        // rt_measure.rs record: env_map (255 none)
 constexpr std::uint32_t kRtmtEnvCoordAt = 116u;      // rt_measure.rs record: env_coord (from 1, 0 none), then env_space
+constexpr std::uint32_t kRtmtBaseCoordAt = 118u;     // rt_measure.rs record: base_coord (from 1, 0 the mesh's own first)
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;     // rt_measure.rs HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
@@ -462,6 +463,7 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
         look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};
         look.env_space = environment ? record[kRtmtEnvCoordAt + 1u] : std::uint8_t{0u};
+        look.base_coord = record[kRtmtBaseCoordAt];
     }
 }
 

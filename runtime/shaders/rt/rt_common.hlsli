@@ -415,6 +415,24 @@ float3 within(float3 toward, float spread, float2 noise) {
     return normalize(toward + (side * cos(turn) + up * sin(turn)) * out_);
 }
 
+// The coordinate the colour map of the item whose row starts at `at` is read through: the mesh's first coordinate `uv`
+// through the two rows its draw moves it by (item word 21's block, words 16-23 under word 3's kCoordBase: rt_glue.cpp
+// rt_coordinates), as program.hlsli makes it (float4(uv, 1, 1) by each row): a scrolling fall's streaks, a lava's flow,
+// a stretched tile, where the raster draws them. `uv` where the draw moves it by none. `stretch`: the map's area per
+// area of the mesh's coordinate (the rows' determinant), for the map's level.
+static const uint kCoordEnvironment = 1u, kCoordBase = 2u;
+float2 rt_base_coordinate(uint at, float2 uv, out float stretch) {
+    stretch = 1.0f;
+    const uint block = g_items.Load(at + 84u);
+    if (block == 0u || (g_items.Load(block + 12u) & kCoordBase) == 0u) {
+        return uv;
+    }
+    const float4 r0 = asfloat(g_items.Load4(block + 64u)), r1 = asfloat(g_items.Load4(block + 80u));
+    const float4 c = float4(uv, 1.0f, 1.0f);
+    stretch = max(abs(r0.x * r1.y - r0.y * r1.x), 1e-8f);
+    return float2(dot(c, r0), dot(c, r1));
+}
+
 // The alpha of item `item`'s first map where a ray meets its triangle `triangle_` at `where_` (1: no map to read).
 float alpha_there(uint item, uint triangle_, float2 where_) {
     const uint at = g_at.x + item * kItemBytes;
@@ -428,7 +446,8 @@ float alpha_there(uint item, uint triangle_, float2 where_) {
     const float2 c0 = asfloat(arena_words(first.z, base + first.w + corner.x * 24u + 12u).yz);
     const float2 c1 = asfloat(arena_words(first.z, base + first.w + corner.y * 24u + 12u).yz);
     const float2 c2 = asfloat(arena_words(first.z, base + first.w + corner.z * 24u + 12u).yz);
-    const float2 coordinate = c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y;
+    float stretch;
+    const float2 coordinate = rt_base_coordinate(at, c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y, stretch);
     return g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, coordinate, 0.0f).a;
 }
 
@@ -488,7 +507,8 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
     const float2 c0 = asfloat(arena_words(arena, base + first.w + corner.x * 24u + 12u).yz);
     const float2 c1 = asfloat(arena_words(arena, base + first.w + corner.y * 24u + 12u).yz);
     const float2 c2 = asfloat(arena_words(arena, base + first.w + corner.z * 24u + 12u).yz);
-    const float2 coordinate = c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y;
+    float stretch;
+    const float2 coordinate = rt_base_coordinate(at, c0 * (1.0f - where_.x - where_.y) + c1 * where_.x + c2 * where_.y, stretch);
     rt_count(21u);
     return g_textures[NonUniformResourceIndex(map.x)].SampleLevel(g_wrap, coordinate, 0.0f).a >= asfloat(map.y);
 }

@@ -66,7 +66,7 @@ bool reflects(uint bits, float roughness, bool high, bool painted) {
 }
 
 // What a surface with a painted reflection mirrors where no ray says otherwise: its own map of it, in linear light, as
-// its draw reads it (item word 21: its block, rt_glue.cpp rt_environment): the smooth normal `n` (the eye's, unit) made
+// its draw reads it (item word 21: its block, rt_glue.cpp rt_coordinates): the smooth normal `n` (the eye's, unit) made
 // the normal the draw's coordinate reads (the eye's, the world's or the model's own: rt_measure.rs ENV_*; the eye's and
 // the world's keep the model's scale, as program.hlsli eye_normal_rigid does: a large model repeats its map), then
 // through the coordinate's matrix rows as the game made them at this draw (its SRT and effect matrix: Battlerock's
@@ -82,7 +82,10 @@ bool environment_seen(int3 here, float3 n, float roughness, out float3 seen) {
     if (block == 0u) {
         return false;
     }
-    const uint2 head = g_items.Load2(block);
+    const uint4 head = g_items.Load4(block);
+    if ((head.w & kCoordEnvironment) == 0u) {
+        return false;
+    }
     const float4 c0 = asfloat(g_items.Load4(block + 16u)), c1 = asfloat(g_items.Load4(block + 32u)), c2 = asfloat(g_items.Load4(block + 48u));
     // The draw's matrix (word 7): its place rows, or for a draw whose vertices name their own (word 10) the first
     // matrix's normal rows, as program.hlsli eye_normal_skinned reads them. Its scale is the cube root of its volume.
@@ -101,10 +104,23 @@ bool environment_seen(int3 here, float3 n, float roughness, out float3 seen) {
     if (!(abs(q) > 1e-6f)) {
         return false;
     }
-    const float2 uv = float2(dot(c, c0), dot(c, c1)) / q;
+    float2 uv = float2(dot(c, c0), dot(c, c1)) / q;
     const uint map = head.x;
     uint map_width, map_height;
     g_textures[NonUniformResourceIndex(map)].GetDimensions(map_width, map_height);
+    // Addressed as the draw samples its map (block word 2: s | t << 2; 0 clamp, 1 repeat, 2 mirror), the passes' own
+    // sampler repeating: a large model's coordinate runs far past the map, and a clamped map reads its edge there where
+    // a repeated one reads its streaks again (Space Junk's chrome sides: dark with light streaks, the raster's silver).
+    [unroll] for (uint axis = 0u; axis < 2u; ++axis) {
+        const uint mode = head.z >> (axis * 2u) & 3u;
+        const float size = float(max(axis == 0u ? map_width : map_height, 1u));
+        if (mode == 0u) {
+            uv[axis] = clamp(uv[axis], 0.5f / size, 1.0f - 0.5f / size);
+        } else if (mode == 2u) {
+            const float folded = uv[axis] - 2.0f * floor(uv[axis] * 0.5f);  // 0 to 2
+            uv[axis] = folded > 1.0f ? 2.0f - folded : folded;
+        }
+    }
     const float level = roughness * log2(float(max(max(map_width, map_height), 1u)));
     seen = rt_lin(g_textures[NonUniformResourceIndex(map)].SampleLevel(g_wrap, uv, level).rgb);
     return all(isfinite(seen));

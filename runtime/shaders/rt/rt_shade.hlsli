@@ -410,7 +410,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                 }
             }
         }
-        h.uv = coordinate[0] * u + coordinate[1] * v + coordinate[2] * w;
+        float stretch;  // the map's area per area of the mesh's coordinate
+        h.uv = rt_base_coordinate(at, coordinate[0] * u + coordinate[1] * v + coordinate[2] * w, stretch);
         if ((h.flags & kRtHitVertexColour) != 0u) {
             float3 vc = float3(0.0f, 0.0f, 0.0f);
             for (uint k = 0u; k < 3u; ++k) {
@@ -428,7 +429,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             const float wide = rt_cone_width(origin, far_, cone) / max(abs(dot(h.ng, direction)), 0.05f);
             uint map_width, map_height;
             g_textures[NonUniformResourceIndex(w2.x)].GetDimensions(map_width, map_height);
-            const float level = max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * float(map_width) * float(map_height) / area, 1e-12f)) +
+            const float level = max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * stretch * float(map_width) * float(map_height) / area, 1e-12f)) +
                                         log2(wide),
                                     0.0f);
             const float4 m = g_textures[NonUniformResourceIndex(w2.x)].SampleLevel(g_wrap, h.uv, level);
@@ -437,7 +438,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             if (colour_map != w2.x && colour_map != 0xFFFFFFFFu) {
                 g_textures[NonUniformResourceIndex(colour_map)].GetDimensions(map_width, map_height);
                 const float colour_level =
-                    max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * float(map_width) * float(map_height) / area, 1e-12f)) +
+                    max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * stretch * float(map_width) * float(map_height) / area, 1e-12f)) +
                             log2(wide),
                         0.0f);
                 map = g_textures[NonUniformResourceIndex(colour_map)].SampleLevel(g_wrap, h.uv, colour_level).rgb;
