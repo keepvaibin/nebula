@@ -3,7 +3,8 @@
 python -X utf8 -I tools/lumacore/tests/harness_mod_tests_device_test.py
 
 1. device_platform: the mod platform of test-bin-<ABI> (arm64-v8a: android-arm64, x86_64: android-x64; android-arm64 else).
-2. platforms_of: a mod naming this computer's platform, or none, is built for the device's; one naming only others keeps them.
+2. platforms_of: a mod naming none is built for the device's; one naming this computer's platform for each it names and the
+   device's (the game refuses a mod naming a platform whose library is missing); one naming only others keeps them.
 3. pc_start_only: a test of a start only a computer's game makes (import by start argument, hidden game files, a safe start
    asked), or whose "systems" leave Android out, is named, so a device run leaves it out; every other test is run.
 4. run_unit: a device run gives the runner --device (and --device-lock when given) and no --pak; a computer's run gives --pak.
@@ -48,8 +49,8 @@ def main():
         other = mod("other", {"id": "other", "code": {"platforms": ["macos-arm64"]}})
         check(mod_tests.platforms_of(plain) == [host], "no platforms: this computer's")
         check(mod_tests.platforms_of(plain, "android-arm64") == ["android-arm64"], "no platforms on a device: the device's")
-        check(mod_tests.platforms_of(mine, "android-arm64") == ["linux-arm64", "android-arm64"],
-              "this computer's platform stands for the device's: %s" % mod_tests.platforms_of(mine, "android-arm64"))
+        check(mod_tests.platforms_of(mine, "android-arm64") == [host, "linux-arm64", "android-arm64"],
+              "every platform named and the device's: %s" % mod_tests.platforms_of(mine, "android-arm64"))
         check(mod_tests.platforms_of(mine) == [host, "linux-arm64"], "on this computer the list as written")
         check(mod_tests.platforms_of(other, "android-arm64") == ["macos-arm64"], "a mod built for others only keeps them")
 

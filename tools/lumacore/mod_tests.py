@@ -6,8 +6,9 @@
 
 With --device the tests run on an Android device over adb (luma_test.py --device, luma_test_android.py: the test app
 dev.nebula.galaxy.test prepared with its game data, the device's lock held by the caller or taken with --device-lock), one
-at a time, and every mod is built for the device's platform (android-arm64 from test-bin-arm64-v8a) in place of this
-computer's: a mod whose luma.json names this computer's platform, or none, is built for the device's (N-2043).
+at a time, and every mod is built for the device's platform (android-arm64 from test-bin-arm64-v8a) where it would be built
+for this computer's: a mod whose luma.json names none is built for the device's, one that names this computer's platform for
+the device's too (N-2043).
 
 The lumalink program and LumaLink's tree are the LumaLink commit in tools/lumacore/lumalink.commit: without LUMALINK,
 that commit is fetched into a checkout of its own (--lumalink-cache, default ./lumalink-pin, kept between runs so the
@@ -116,7 +117,8 @@ def needed_ids(mod: pathlib.Path):
 
 def platforms_of(mod: pathlib.Path, target=HOST_PLATFORM):
     """The platforms a mod is built for: its luma.json's, else `target` (the platform the game runs on). For another target
-    than this computer (a device), this computer's platform in the list stands for the target's."""
+    than this computer (a device), a list that names this computer's platform gains the target's: every platform it
+    names is built, since the game refuses a mod whose luma.json names a platform its library is missing for (L501)."""
     try:
         manifest = json.loads((mod / "luma.json").read_text(encoding="utf-8"))
     except ValueError:
@@ -126,9 +128,8 @@ def platforms_of(mod: pathlib.Path, target=HOST_PLATFORM):
     if not (isinstance(platforms, list) and platforms):
         return [target]
     listed = list(platforms)
-    if target != HOST_PLATFORM and HOST_PLATFORM in listed:
-        listed = [p for p in listed if p != HOST_PLATFORM]
-        listed += [] if target in listed else [target]
+    if target != HOST_PLATFORM and HOST_PLATFORM in listed and target not in listed:
+        listed.append(target)
     return listed
 
 
