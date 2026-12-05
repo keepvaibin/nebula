@@ -60,8 +60,23 @@ EXPECTED = {
     ("txPure", "int(TxBase *, const char *)"): ([None, None], {2: "given to TxBase::pure int(const char *) argument 1"}),
     ("txOwnLook", "int(TxKeeper *, const char *)"): ([None, IN], {}),
     ("txSum", "int(int, ...)"): ([None], {}),
-    ("txGivesToDots", "int(const char *)"): ([None], {1: "given to txSum's ..."}),
+    ("txGivesToDots", "int(const char *)"): ([IN], {}),
     ("txLog", "int(const char *, ...)"): ([None], {1: "a variadic function"}),
+    ("txKeepDots", "void(int, ...)"): ([None], {"...": ": stored"}),
+    ("txGivesToKeepDots", "void(const char *)"): ([None], {1: "given to txKeepDots void(int, ...) argument 2"}),
+    ("txVRead", "int(const char *, va_list)"): ([IN, None], {}),
+    ("txFormatted", "int(const char *, ...)"): ([None], {1: "a variadic function"}),
+    ("txUsesFormatted", "int(const char *)"): ([IN], {}),
+    ("txVKeep", "void(va_list)"): ([None], {"1 (a va_list)": ": stored"}),
+    ("txKeepFormatted", "void(int, ...)"): ([None], {"...": "given to txVKeep void(va_list) argument 1"}),
+    ("txGivesToKeepFormatted", "void(const char *)"): ([None], {1: "given to txKeepFormatted void(int, ...) argument 2"}),
+    ("txCopyList", "int(int, ...)"): ([None], {}),
+    ("txGivesToCopyList", "int(const char *)"): ([IN], {}),
+    ("txListAddress", "void(int, ...)"): ([None], {"...": "a va_list used where no rule reads it"}),
+    ("txNebulaFormat", "int(const char *)"): ([IN], {}),
+    ("txNebulaFormatList", "int(const char *, va_list)"): ([IN, None], {}),
+    ("txIndexFind", "int(const char *)"): ([IN], {}),
+    ("txIndexKeep", "void(const char *)"): ([None], {1: "given to TxIndex<TxKeyRead>::keep void(const char *) argument 1"}),
     ("txLateCopy", "void(const char *)"): ([None], {1: ": stored"}),
     ("txBranch", "void(const char *, bool)"): ([None, None], {1: ": stored"}),
     ("txList", "int(const char *)"): ([None], {1: "kept in an initializer list"}),
@@ -81,6 +96,7 @@ EXPECTED = {
 HELPERS_LEFT = {
     ("txHeaderKeep", "void(const char *)", 1): ": stored",
     ("TxShownKeeper::show", "int(const char *)", 1): ": stored",
+    ("TxIndex<TxKeyRead>::keep", "void(const char *)", 1): ": stored",
 }
 
 
@@ -132,7 +148,8 @@ def main():
         if f["marks"] != marks:
             failed.append("%s %s: marks %s, not %s" % (name, signature, f["marks"], marks))
         for number, reason in why.items():
-            head = "%s %s parameter %d: " % (name, signature, number)
+            # A parameter by number; a va_list parameter as "N (a va_list)"; a variadic function's `...` as "...".
+            head = "%s %s %s: " % (name, signature, "its ..." if number == "..." else "parameter %s" % number)
             lines = [line for line in left if line.startswith(head)]
             named.update(lines)
             if len(lines) != 1 or reason not in lines[0]:

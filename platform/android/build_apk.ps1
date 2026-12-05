@@ -16,7 +16,8 @@
 #                  With it (and -Debuggable, so the app is dev.nebula.galaxy.test beside the game) the APK carries the
 #                  test extension, and <Work>\test-bin-<ABI> is the Android runner's bin folder: libsmg_game.so,
 #                  libsmg_game_plain.so, libnebula_test_extension.so, the game half luma-test.so, luma_types.json,
-#                  luma_functions.json and luma_numbers.json: the names a test mod is built against]
+#                  luma_functions.json, luma_numbers.json, and luma\ (those and the module's luma tree): the names a test
+#                  mod is built against]
 #                 [-Plain: no ThinLTO for the game module and host; links in a fraction of the time, for development]
 #                 [-ProfileGenerate: the game modules count what they run (native/CMakeLists.txt NEBULA_PROFILE_GENERATE),
 #                  the build that trains native/pgo/game-itanium.profdata; a test build only]
@@ -205,6 +206,14 @@ foreach ($abi in $Abis -split ",") {
         Copy-Item "$testBin/libnebula_test_extension.so" $dest -Force
         Copy-Item "$module/libsmg_game.so", "$module/libsmg_game_plain.so", "$module/luma_types/luma_types.json", `
             "$module/luma_types/luma_functions.json", "$module/luma_types/luma_numbers.json" $testBin -Force
+        # The names a test mod is built against, laid out as the Windows bin's luma folder (tools/gate/build_windows.ps1):
+        # the game's names and the module's luma tree (Game/: where LumaLink finds what a name is).
+        $testNames = Join-Path $testBin "luma"
+        if (Test-Path -LiteralPath $testNames) { Remove-Item -Recurse -Force -LiteralPath $testNames }
+        New-Item -ItemType Directory -Force $testNames | Out-Null
+        Copy-Item -Recurse "$module/luma/*" $testNames
+        Copy-Item "$module/luma_types/luma_types.json", "$module/luma_types/luma_functions.json", `
+            "$module/luma_types/luma_numbers.json", "$module/smg_game.luma-placement.json" $testNames -Force
     }
 }
 

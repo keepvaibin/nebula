@@ -108,6 +108,70 @@ int txSum(int n, ...) {
     return sum;
 }
 int txGivesToDots(const char* pText) { return txSum(1, pText); }
+
+// A game variadic function's `...`: its va_list read one value at a time (a pointer followed as a text is), or handed to
+// a va_list parameter (a va_list sibling's); copied with va_copy; its address taken.
+void txKeepDots(int n, ...) {
+    va_list args;
+    va_start(args, n);
+    sTxKept = va_arg(args, const char*);
+    va_end(args);
+}
+void txGivesToKeepDots(const char* pText) { txKeepDots(1, pText); }
+int txVRead(const char* pFormat, va_list args) {
+    char line[32];
+    return vsnprintf(line, sizeof(line), pFormat, args);
+}
+int txFormatted(const char* pFormat, ...) {
+    va_list args;
+    va_start(args, pFormat);
+    const int n = txVRead(pFormat, args);
+    va_end(args);
+    return n;
+}
+int txUsesFormatted(const char* pText) { return txFormatted("%s", pText); }
+void txVKeep(va_list args) { sTxKept = va_arg(args, const char*); }
+void txKeepFormatted(int n, ...) {
+    va_list args;
+    va_start(args, n);
+    txVKeep(args);
+    va_end(args);
+}
+void txGivesToKeepFormatted(const char* pText) { txKeepFormatted(1, pText); }
+int txCopyList(int n, ...) {
+    va_list args, again;
+    va_start(args, n);
+    va_copy(again, args);
+    const char* first = va_arg(again, const char*);
+    va_end(again);
+    va_end(args);
+    return n > 0 ? first[0] : 0;
+}
+int txGivesToCopyList(const char* pText) { return txCopyList(1, pText); }
+// The game module's own C library (gen_types.py TEXT_READERS): read.
+int txNebulaFormat(const char* pText) {
+    char line[16];
+    return nebula_snprintf(line, sizeof(line), "%s", pText);
+}
+int txNebulaFormatList(const char* pFormat, va_list args) {
+    char line[16];
+    return nebula_vsnprintf(line, sizeof(line), pFormat, args);
+}
+int txIndexFind(const char* pText) {
+    const TxIndex< TxKeyRead > index;
+    return index.find(pText);
+}
+void txIndexKeep(const char* pText) {
+    TxIndex< TxKeyRead > index;
+    index.keep(pText);
+}
+va_list* sTxList = nullptr;
+void txListAddress(int n, ...) {
+    va_list args;
+    va_start(args, n);
+    sTxList = &args;
+    va_end(args);
+}
 int txLog(const char* pFormat, ...) {
     char line[32];
     va_list args;
