@@ -605,10 +605,9 @@ void scene_aa_on_warp() {
     expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the scene passes");
 }
 
-// DescriptorRing::write_view (P-026): a view is made once and copied after; another description or a null view is
-// another view; bytes a description's dimension does not read never make a new one; the cache keeps a reference to
-// what it views and lets it go once no frame has written the view in frames_in_flight + 1 frames.
-void view_cache_on_warp() {
+// DescriptorRing::write_view (P-026): each view is made in its table's slot, the same one written again and again,
+// null views and UAVs too, over more frames than are in flight, and no view holds the resource it names.
+void write_view_on_warp() {
     using Microsoft::WRL::ComPtr;
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> adapter;
@@ -661,62 +660,21 @@ void view_cache_on_warp() {
     uav.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 
-    ring.begin_frame(0u);
-    galaxy::render::DescriptorRing::Table t = ring.allocate(8u);
-    ring.write_view(slot(t, 0), texture.Get(), srv);
-    ring.write_view(slot(t, 1), texture.Get(), srv);
-    expect(ring.views_made() == 1u, "the same view twice is made once");
-    expect(references() == alone + 1u, "the cache holds a reference to what it views");
-    D3D12_SHADER_RESOURCE_VIEW_DESC srgb = srv;
-    srgb.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    ring.write_view(slot(t, 2), texture.Get(), srgb);
-    expect(ring.views_made() == 2u, "another format is another view");
-    ring.write_view(slot(t, 3), nullptr, srv);
-    ring.write_view(slot(t, 4), nullptr, srv);
-    expect(ring.views_made() == 3u, "a null view is made once");
-    ring.write_view(slot(t, 5), texture.Get(), uav);
-    expect(ring.views_made() == 4u, "a UAV of the same resource is its own view");
-    // Bytes of the union the dimension does not read: the same view.
-    D3D12_SHADER_RESOURCE_VIEW_DESC noisy;
-    std::memset(&noisy, 0xAB, sizeof(noisy));
-    noisy.Format = srv.Format;
-    noisy.ViewDimension = srv.ViewDimension;
-    noisy.Shader4ComponentMapping = srv.Shader4ComponentMapping;
-    noisy.Texture2D = srv.Texture2D;
-    ring.write_view(slot(t, 6), texture.Get(), noisy);
-    expect(ring.views_made() == 4u, "unread bytes of a description make no new view");
-    expect(ring.views_kept() == 4u, "four views kept");
-
-    // A frame that writes only the first view keeps the others for frames_in_flight + 1 frames, then drops them.
-    for (unsigned frame = 1u; frame <= kFrames + 2u; ++frame) {
+    for (unsigned frame = 0u; frame < kFrames * 40u; ++frame) {
         ring.begin_frame(frame % kFrames);
-        t = ring.allocate(1u);
+        galaxy::render::DescriptorRing::Table t = ring.allocate(6u);
         ring.write_view(slot(t, 0), texture.Get(), srv);
+        ring.write_view(slot(t, 1), texture.Get(), srv);
+        D3D12_SHADER_RESOURCE_VIEW_DESC srgb = srv;
+        srgb.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        ring.write_view(slot(t, 2), texture.Get(), srgb);
+        ring.write_view(slot(t, 3), nullptr, srv);
+        ring.write_view(slot(t, 4), texture.Get(), uav);
+        ring.write_view(slot(t, 5), nullptr, uav);
+        ring.flush();
     }
-    expect(ring.views_made() == 4u, "a view written every frame is not made again");
-    expect(ring.views_kept() == 1u, "views no frame wrote are dropped");
-    expect(references() == alone + 1u, "the kept view still holds its resource");
-    for (unsigned frame = 0u; frame <= kFrames + 1u; ++frame) {
-        ring.begin_frame(frame % kFrames);
-    }
-    expect(ring.views_kept() == 0u && references() == alone, "a dropped view lets its resource go");
-
-    // More views than the cache's first heap: it grows, and the views made before stay usable.
-    std::vector<ComPtr<ID3D12Resource>> many(80u);
-    ring.begin_frame(0u);
-    for (ComPtr<ID3D12Resource>& r : many) {
-        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON,
-                                                   nullptr, IID_PPV_ARGS(&r)))) {
-            expect(false, "WARP texture for the growth case");
-            return;
-        }
-        t = ring.allocate(1u);
-        ring.write_view(slot(t, 0), r.Get(), srv);
-    }
-    t = ring.allocate(1u);
-    ring.write_view(slot(t, 0), many[0].Get(), srv);
-    expect(ring.views_made() == 84u && ring.views_kept() == 80u, "the cache grows past its first heap");
-    expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the view cache");
+    expect(references() == alone, "no view holds the resource it names");
+    expect(device->GetDeviceRemovedReason() == S_OK, "device alive after the views");
 }
 
 // P-052: the passes' pipelines go through the driver cache: a second post-processor loads every pipeline the first
@@ -821,7 +779,7 @@ int main() {
     fallbacks();
     self_test_on_warp();
     scene_aa_on_warp();
-    view_cache_on_warp();
+    write_view_on_warp();
     prepared_pipelines_on_warp();
     if (failures != 0) {
         std::cerr << failures << " post-process checks failed\n";
