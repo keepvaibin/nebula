@@ -52,6 +52,11 @@ static const float kBedWays = 4.0f, kBedSlack = 30.0f;
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 static const uint kInsideSegments = 2u;
+static const float kUnderDiffuse = 0.5f;  // the sun's share spread into diffuse light under water (transmit_shade's fill)
+// The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade).
+float3 under_fill(float way, float3 sun_v) {
+    return rt_water_scattered(1e30f, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
+}
 
 // Schlick's F of a face of index `ior` crossed at cosine `c`.
 float transmit_fresnel(float ior, float c) {
@@ -101,7 +106,13 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
 #endif
     return k;
 }
-float3 transmit_shade(TransmitLook k, inout uint seed) {
+// `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
+// reaches it from every side (the light under the sea is diffuse: what the water scatters back toward the eye it scatters
+// toward the bed as well), and the share of the sun's light its waves and its body spread into every direction on the way
+// down (kUnderDiffuse of it, as a diffuse light's mean radiance: / pi, through the water's way); the open sky's mean, a
+// dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
+// where it drops to the sea floor) took the sky's dim blue alone and drew a dark ribbon along the shore.
+float3 transmit_shade(TransmitLook k, float3 fill, inout uint seed) {
 #if RT_TRANSMIT_REFERENCE
     // The mean of the walk's paths (its light traced on, mirrors traced on).
     const uint paths = max(uint(g_pass_value[0].x), 1u);
@@ -118,7 +129,7 @@ float3 transmit_shade(TransmitLook k, inout uint seed) {
     if (k.l.hit && rt_sharc_find_smooth(k.l.h.at, k.l.h.ns, cached)) {
         o = cached;
     }
-    return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay, o, seed);
+    return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay, max(o, fill), seed);
 #endif
 }
 
@@ -203,12 +214,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 under;
         if (dot(out_dir, out_dir) > 0.0f) {
             const TransmitLook k = transmit_look(u.at - un * u.skin, out_dir, kSeenReach, abs(g_ray.x), false);
-            under = transmit_shade(k, under_seed);
+            under = transmit_shade(k, float3(0.0f, 0.0f, 0.0f), under_seed);
         } else {
             const float3 down = reflect(eye_dir, un);
             const TransmitLook k = transmit_look(u.at + un * u.skin, down, kSeenReach, abs(g_ray.x), false);
             const float way = k.met ? k.far_ : 1e30f;
-            under = (k.met ? transmit_shade(k, under_seed) * rt_water_absorb(way) : float3(0.0f, 0.0f, 0.0f)) +
+            under = (k.met ? transmit_shade(k, under_fill(way, under_sun.xxx), under_seed) * rt_water_absorb(way)
+                           : float3(0.0f, 0.0f, 0.0f)) +
                     rt_water_scattered(way, under_sun.xxx);
         }
         rt_count(24u);
@@ -297,6 +309,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         bool deep = false;       // water: no bed, the way endless
         bool deep_test = false;  // water: the last look meeting nothing is deep water
         bool shade = false;      // the walk ends on `last`
+        bool bed = false;        // water: `last` is the bed, under the water (transmit_shade's fill)
         TransmitLook last;
         uint phase = kStepFirst;
         [loop] for (uint step = 0u; step < kWalkSteps; ++step) {
@@ -353,6 +366,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 last = k;
                 shade = true;
                 if (way_kind == kWayWater && first) {
+                    bed = true;
                     way = max(k.far_ - to_surface, 0.0f);
                     why_colour = float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (way_kind == kWayBody && solid) {
@@ -399,7 +413,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         if (shade) {
-            seen = transmit_shade(last, seed);
+            seen = transmit_shade(last, bed ? under_fill(way, sun_v) : float3(0.0f, 0.0f, 0.0f), seed);
         }
         if (way_kind == kWayWater) {
             // Out through its own far face onto no solid or cut-out thing: deep water, as an open sheet.

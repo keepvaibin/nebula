@@ -599,10 +599,11 @@ float rt_water_cover(float way) {
 // The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
 // single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
 // game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at kWaterHue of its hue, at luminance
-// 0.12. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
-// to 0.05 in the open ocean); at 0.3 deep water read as pale paint over its bed, hiding what lies under it (Beach
-// Bowl's sunken arch, its shells and weed) and the sky its surface mirrors.
-static const float3 kWaterBody = float3(0.0367f, 0.1369f, 0.1993f);
+// 0.16. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
+// to 0.05 in the open ocean, more over a pale bed); at 0.3 deep water read as pale paint over its bed, hiding what lies
+// under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at 0.12 it read dim and
+// grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise.
+static const float3 kWaterBody = float3(0.0489f, 0.1825f, 0.2657f);
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.
