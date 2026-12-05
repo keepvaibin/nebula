@@ -752,6 +752,68 @@ std::uint32_t test_recorded_file(const std::filesystem::path& path) {
     return lists;
 }
 
+// An empty bloom (frame_plan.h, P-319): a hold and the normal bloom after it with nothing drawn between are dropped
+// together; a bloom object, a native call or a target started between them keeps both, and so does a hold alone.
+void test_empty_bloom() {
+    {
+        List l;
+        l.clear(5u);                                // 0
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);     // 1
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 2
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 3
+        l.draw({{0u, 0u}});                         // 4
+        l.pass(NEBULA_PASS_SHOW);                   // 5
+        const Planned p = plan_of(l);
+        check(p.dropped == 2u && p.firsts() == Firsts({0u, 1u, 4u, 5u}), "a hold and its normal bloom, nothing between: dropped");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 1: no items
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 2: no items
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 3
+        l.pass(NEBULA_PASS_SHOW);                   // 4
+        const Planned p = plan_of(l);
+        check(p.dropped == 4u && p.firsts() == Firsts({4u}), "passes between that draw nothing: the bloom dropped with them");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);     // 1: a bloom object
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        const Planned p = plan_of(l);
+        check(p.dropped == 0u && p.firsts() == Firsts({0u, 1u, 2u, 3u}), "a bloom object between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_NATIVE);                 // 1
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        check(plan_of(l).dropped == 0u, "a native call between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE).load = 1u;  // 1: a start that clears
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 2
+        l.pass(NEBULA_PASS_SHOW);                   // 3
+        check(plan_of(l).dropped == 0u, "a pass that clears between: the bloom stays");
+    }
+    {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.pass(NEBULA_PASS_SHOW);                   // 1
+        check(plan_of(l).dropped == 0u, "a hold with no normal bloom after it: kept");
+        List s;
+        s.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        s.pass(NEBULA_PASS_BLOOM_SIMPLE);           // 1
+        s.pass(NEBULA_PASS_SHOW);                   // 2
+        check(plan_of(s).dropped == 0u, "a simple bloom after a hold: kept");
+    }
+}
+
 // A lookup that notes a pipeline or table it does not hold being asked for.
 struct ShapeLookup {
     mutable bool asked_past = false;
@@ -903,6 +965,7 @@ int main() {
     test_depth_needs();
     test_colour_first();
     test_plan_shape();
+    test_empty_bloom();
     test_recorded_lists();
     if (failures == 0) {
         std::printf("walk plan tests: all pass\n");

@@ -22,6 +22,9 @@
 //   HUD's depth clear before 2D draws that leave the depth alone is dropped). Nor a list-only copy's (list_only_copy)
 //   when no pass of the list reads its target: its readers are the list's and the next one's before its own copy, and
 //   the walk makes it for the next one where that reads it first (RenderCore::fill_unmade_copies).
+//   An empty bloom. A bloom's hold and the normal bloom after it with nothing drawn between them are dropped together
+//   (empty_bloom): the hold leaves the frame black over the scene it keeps aside, and the bloom of black puts the kept
+//   scene back as it was. The game draws the bloom's objects there, and in many scenes none (P-319).
 //   Depth needs (plan_depth_needs). What the frame's depth and stencil are to each pass in the order drawn: used, their
 //   contents needed later, dead from there on. A renderer whose pass ends write its attachments out stores them only
 //   while needed (P-006).
@@ -143,6 +146,25 @@ inline bool droppable(const NebulaFramePass& pass) noexcept {
            pass.kind == NEBULA_PASS_TAKE_FRAME;
 }
 
+// A draw pass that draws nothing: no items, no target start and no copy of the frame.
+inline bool draws_nothing(const NebulaFramePass& pass) noexcept {
+    return pass.kind == NEBULA_PASS_DRAW && pass.item_count == 0u && pass.load == 0u && pass.over_frame_texture == 0u &&
+           pass.over_frame_depth == 0u;
+}
+
+// The passes [hold, end) are a bloom's hold, passes that draw nothing, and the normal bloom that ends it: 0 when pass
+// `hold` does not begin one.
+inline std::uint32_t empty_bloom(const NebulaFrameList& list, std::uint32_t hold) noexcept {
+    if (hold >= list.pass_count || list.passes[hold].kind != NEBULA_PASS_BLOOM_HOLD) {
+        return 0u;
+    }
+    std::uint32_t p = hold + 1u;
+    while (p < list.pass_count && draws_nothing(list.passes[p])) {
+        ++p;
+    }
+    return p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL ? p + 1u : 0u;
+}
+
 // The keys a run reads of the versions before it (its own passes' reads of keys it has not written yet, and its partial
 // writes' keys) and the keys it writes (each with whether its first write of it is whole).
 struct RunKeys {
@@ -214,6 +236,18 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
     // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last
     // and carried.
     std::vector<std::uint8_t> kept(n, 1u);
+    // Each empty bloom's runs (each of its passes is a run alone) before anything else: nothing reads what they write.
+    for (std::size_t r = 0; r < n;) {
+        const std::uint32_t end = empty_bloom(list, runs[r].first);
+        if (end == 0u) {
+            ++r;
+            continue;
+        }
+        for (; r < n && runs[r].first < end; ++r) {
+            kept[r] = 0u;
+            dropped += runs[r].end - runs[r].first;
+        }
+    }
     {
         std::vector<std::uint32_t> unneeded;  // keys whose version at this point nothing after reads
         for (const std::uint32_t key : {std::uint32_t{NEBULA_KEY_FRAME_DEPTH}, std::uint32_t{NEBULA_KEY_FRAME_STENCIL}}) {
@@ -232,6 +266,9 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
             return std::find(unneeded.begin(), unneeded.end(), key) == unneeded.end();
         };
         for (std::size_t r = n; r-- > 0u;) {
+            if (kept[r] == 0u) {
+                continue;
+            }
             const RunKeys& k = keys[r];
             bool can_drop = !k.writes.empty();
             for (std::uint32_t p = runs[r].first; p < runs[r].end && can_drop; ++p) {

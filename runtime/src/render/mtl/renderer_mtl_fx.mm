@@ -90,13 +90,14 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->samples <= 1u) {
             // The scene and the bloom's texture trade places instead of the scene being copied (the wide scene's too: a
-            // pass takes its target's format from the texture). The game draws the bloom's objects on black into the new
-            // target, over the same depth.
+            // pass takes its target's format from the texture). The hold leaves the new target black for the bloom's
+            // objects, over the same depth.
             bloom_.keep_picture(swap_scene_color(bloom_.take_kept_image()));
             clear_scene(0x000000FFu, true, false);
             return;
         }
         static_cast<void>(bloom_.keep(commands_, in));
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
     } else {
         mtl::GameBloom::Params p{};
         p.threshold = v.threshold;

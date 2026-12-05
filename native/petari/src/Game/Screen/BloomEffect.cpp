@@ -39,9 +39,10 @@ void BloomEffect::preDraw() const {
     if (sBloomRoute == 0) {
         return;
     }
+    // The hold leaves the frame black under the bloom's objects (nebula_frame_list.h); with none drawn, the renderer
+    // draws no bloom at all (render/core/frame_plan.h, empty_bloom).
     Frame::bloom(NEBULA_PASS_BLOOM_HOLD, nullptr, 0, 1.0f);
 
-    MR::fillScreen(Color8(0, 0, 0, 0xFF).mRGBA);
     MR::loadViewMtx();
     MR::loadProjectionMtx();
 }

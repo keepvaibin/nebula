@@ -6030,8 +6030,8 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->msaa.samples <= 1u) {
             // The scene and the bloom's image trade places instead of the scene being copied (the wide scene's too: its
-            // set keeps its own conversion table). The game draws the bloom's objects on black into the new target, over
-            // the same depth.
+            // set keeps its own conversion table). The hold leaves the new target black for the bloom's objects, over the
+            // same depth.
             gpu::TextureRef picture =
                 swap_scene_color(game_bloom_.take_kept_image(command_list_.Get(), in, frame_index_, kFramesInFlight));
             game_bloom_.keep_picture(std::move(picture), in);
@@ -6042,6 +6042,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             resolve_scene(false, true);
             static_cast<void>(game_bloom_.keep(command_list_.Get(), in, frame_index_, kFramesInFlight));
         }
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
         return;
     }
     {

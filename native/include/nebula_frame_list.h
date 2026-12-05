@@ -390,7 +390,9 @@ typedef enum NebulaPassKind {
     NEBULA_PASS_TAKE_FRAME,  /* the frame so far is `target` now; the frame goes on in a new picture, the next draw fills it */
     NEBULA_PASS_OPAQUE_END,  /* the scene's opaque surfaces are drawn: occlusion goes here */
     NEBULA_PASS_SCENE_END,   /* the 3D scene ends: the upscaled, antialiased picture is the frame from here on */
-    NEBULA_PASS_BLOOM_HOLD,  /* the game's bloom, named by host (game_bloom.h); normal and simple: their values in the
+    NEBULA_PASS_BLOOM_HOLD,  /* the game's bloom, named by host (game_bloom.h); the hold keeps the frame's colour aside
+                                and leaves it black (alpha 1), its depth and stencil kept, for the bloom's objects;
+                                normal and simple: their values in the
                                 instance row at `first_item` (threshold in authored 8-bit units, level 1's and level
                                 2's tap weights 0-1, intensity 0-1), `arg0` the channel, `arg1` the ring's radius per
                                 unit (float bits) */
