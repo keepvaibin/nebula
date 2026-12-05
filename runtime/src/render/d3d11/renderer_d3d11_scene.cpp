@@ -133,10 +133,19 @@ unsigned RendererD3D11::wanted_msaa_samples() const {
     return std::min(std::bit_floor(std::clamp(get_render_config().msaa_samples, 1u, 8u)), draw_layout_.max_samples);
 }
 
-// Before the scene target's single-sample colour is read: the multisampled colour drawn since the last resolve.
+// Before the scene target's single-sample colour is read: the multisampled colour drawn since the last resolve. The
+// scene pass's draws recorded and not yet run are among them: running them is what marks the colour stale
+// (flush_draws), so they run before the mark is read (P-387: a frame copy's resolve, then draws that read the copy, then
+// the scene's end found the mark clear and left them out of the picture).
 void RendererD3D11::resolve_scene_color() {
     SceneSet& set = *live_;
-    if (set.samples <= 1u || !set.color_dirty || !set.ms_color || !set.color) {
+    if (set.samples <= 1u || !set.ms_color || !set.color) {
+        return;
+    }
+    if (scene_pass_open_) {
+        flush_draws();
+    }
+    if (!set.color_dirty) {
         return;
     }
     end_scene_pass();
@@ -820,6 +829,9 @@ bool RendererD3D11::draw_frame_pass(const FramePassRequest& params, TextureStore
 }
 
 bool RendererD3D11::draw_shown_frame_pass(const FramePassRequest& params, const DisplayTexture& shown, TextureStore& textures) {
+    if (live_->samples > 1u && scene_pass_open_) {
+        flush_draws();  // the scene's draws recorded mark the multisampled colour stale when they run (resolve_scene_color)
+    }
     if (!shown.texture || output_scene_active_ || target_pass_active_ || live_->wide || live_->color_dirty) {
         return draw_frame_pass(params, textures);
     }
@@ -929,14 +941,15 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     in.lowest_sixteenths = *live_extent_ == scene_extent_ ? dynamic_resolution_.lowest_sixteenths() : 16u;
     if (kind == NEBULA_PASS_BLOOM_HOLD) {
         if (live_->samples <= 1u) {
-            // The scene and the bloom's image trade places instead of the scene being copied. The game draws the bloom's
-            // objects on black into the new target, over the same depth.
+            // The scene and the bloom's image trade places instead of the scene being copied. The hold leaves the new
+            // target black for the bloom's objects, over the same depth.
             gpu::TextureRef picture = swap_scene_color(bloom_.take_kept_image(ctx, in));
             bloom_.keep_picture(std::move(picture), in);
             clear_scene(0x000000FFu, true, false);
             return;
         }
         (void)bloom_.keep(ctx, in);
+        clear_scene(0x000000FFu, true, false);  // kept: the frame black for the bloom's objects
         reset_draw_bindings();
         return;
     }

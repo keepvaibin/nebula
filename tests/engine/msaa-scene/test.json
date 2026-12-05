@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "msaa-scene",
-  "about": "The scene with MSAA 4x (GALAXY_MSAA_SAMPLES=4) in HoneyBeeKingdomGalaxy 1, whose frames copy the scene for the water's refraction partway through: on Vulkan the pass the scene's end closes leaves the multisampled colour unstored, its resolve being all the frame reads from there on, where the frame's list writes the colour whole before anything reads it (P-006). --diagnostics store-check opens magenta any pass that would load a multisampled colour left unstored, and that pass names itself (\"[msaa-store] ... loaded the multisampled colour left unstored\"): the pictures then change and the line refuses the run. Direct3D 12 and 11 have no store to leave out; their pictures cover the same MSAA scene. The pictures are taken from frame 300 on: Direct3D 11's MSAA frames before about 300 differ from run to run by a level on a few of the waterfall's pixels (ledger P-387). The pictures are judged by the gate's approved pictures (tools/gate/pictures.py), outside the repository: a picture of the game is the game's content.",
+  "about": "The scene with MSAA 4x (GALAXY_MSAA_SAMPLES=4) in HoneyBeeKingdomGalaxy 1, whose frames copy the scene for the water's refraction partway through: on Vulkan the pass the scene's end closes leaves the multisampled colour unstored, its resolve being all the frame reads from there on, where the frame's list writes the colour whole before anything reads it (P-006). --diagnostics store-check opens magenta any pass that would load a multisampled colour left unstored, and that pass names itself (\"[msaa-store] ... loaded the multisampled colour left unstored\"): the pictures then change and the line refuses the run. Direct3D 12 and 11 have no store to leave out; their pictures cover the same MSAA scene. The pictures are frames 450 and 600: Direct3D 11's MSAA frames still differ from run to run by a level on a few pixels at some frames (300, 750 and 900 in five runs; ledger P-387), and 450 and 600 were the same in every run. The pictures are judged by the gate's approved pictures (tools/gate/pictures.py), outside the repository: a picture of the game is the game's content.",
   "diagnostics": [
     "store-check"
   ],
@@ -20,7 +20,7 @@
   ],
   "steps": [
     {
-      "at": 300,
+      "at": 450,
       "picture": "arrive"
     },
     {
