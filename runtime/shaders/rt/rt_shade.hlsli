@@ -831,6 +831,26 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     return shade_surface(m, lobes, sun * facing + d + o, o, highlight);
 }
 
+// As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
+// which the sun reaches along its way refracted into the water (rt_transmit.hlsl bed_sun), not along its way in air.
+float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
+    if ((h.item_flags & kItemSky) != 0u) {
+        return rt_dome_light(h);
+    }
+    const bool lighting = (options & kRtShadeLighting) != 0u;
+    const ShadeMaterial m = rt_hit_material(h, lighting);
+    if (h.glows) {
+        return m.emit;
+    }
+    const float turned = dot(h.ns, toward);
+    const float facing = max((h.item_flags & kItemThin) != 0u ? abs(turned) : turned, 0.0f);
+    const float3 sun = rt_sun_light() * v;
+    const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed);
+    const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
+    const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
+    return shade_surface(m, lobes, sun * facing + d + o, o, highlight);
+}
+
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.
 // The sun's own disc is never added by a ray that meets it: the sun's mirror image is its highlight (shade_highlight,
 // GGX widened by the disc), so it is counted once whatever the roughness, and a mirror ray never makes a firefly of it.

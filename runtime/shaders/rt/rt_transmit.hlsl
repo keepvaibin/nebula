@@ -106,6 +106,82 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
 #endif
     return k;
 }
+
+#if !RT_TRANSMIT_REFERENCE
+// A bed under water as the light there meets it (bed_light). Everything that enters the water travels within Snell's
+// cone about the surface's normal (48.6 degrees at 1.333: the whole sky and the sun refracted into it), spread further
+// by the waves' facets and the water's forward scattering: a bed is lit from overhead, as by a wide area light. A
+// Lambertian face under such a light takes it by the light's mean direction over its tilt: its normal leans toward the
+// surface's by kBedLean (the bent normal: a steep face, the island's skirt where it drops to the sea floor, as lit as
+// the sand beside it is, less by what it turns away). The floor about a steep face lights it too: what the lit sand
+// sends back up, (1 - n.up) / 2 of the floor's view, by the floor's albedo (the face's own colour: the skirt is the
+// floor's sand), under the sun's light refracted into the water (its cosine there, sqrt(1 - (1 - mu^2) / 1.333^2)) and
+// the water's absorption over the way.
+static const float kBedLean = 0.5f;
+static const float kWaterIndex = 1.333f;
+
+// What of the sun's light crosses the surface into the water at cosine `mu` in air (1 - F, Schlick at 1.333's 0.02).
+float water_entry(float mu) {
+    const float g = 1.0f - saturate(mu);
+    return 1.0f - (0.02f + 0.98f * g * g * g * g * g);
+}
+
+// The way toward the sun under water, the surface's normal `up` (unit, toward the air): Snell's law, the tangential part
+// over the index, the normal part what makes it unit (a low sun stands high in the water: 40 degrees up in air, 63
+// under). Zero where the sun is under the surface's horizon.
+float3 water_sun(float3 up) {
+    const float mu = dot(g_sun.xyz, up);
+    if (mu <= 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 across = (g_sun.xyz - up * mu) / kWaterIndex;
+    return across + up * sqrt(saturate(1.0f - dot(across, across)));
+}
+
+// The sun's visibility at a bed `depth` units under the surface (along `up`): up the refracted way `toward` to the
+// surface, then on in air along the sun's own; the water over that way where the sun pass counts what blended things
+// let through (rt_hit_sun's let_through). Traced along the sun's way in air from the bed, as a dry surface's is, the
+// island's own skirt cast its shadow over twice as far across the sea floor and drew a dark band along every shore.
+// The light's power through a level area is kept across the surface (less what it mirrors): the beam narrowed into the
+// water's steeper way is brighter across it by mu / mu_water, which the visibility carries (a level bed takes the sun's
+// light by mu (1 - F), as it would in air, less the mirror's share).
+float3 bed_sun(RtHit h, float3 up, float3 toward, float depth) {
+    if (!rt_sun_traced()) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    if (dot(toward, toward) == 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float rise = max(dot(toward, up), 0.05f);
+    const float to_surface = max(depth, 0.0f) / rise;
+    const float3 from = rt_off(h.at, dot(h.ng, toward) < 0.0f ? -h.ng : h.ng);
+    const uint mask = rt_sun_mask((h.item_flags & kItemLit) != 0u);
+    float3 v = rt_through_of(from, toward, to_surface, 0xFFFFFFFFu, mask);
+    if (any(v > 0.0f)) {
+        const float3 surface = from + toward * to_surface + up * max(0.003f * length(h.at), 0.5f);
+        v *= rt_through_of(surface, g_sun.xyz, kRtFarAway, 0xFFFFFFFFu, mask);
+    }
+    if (rt_part(kPartSun) >= 3u) {
+        v *= rt_water_absorb(to_surface);
+    }
+    const float mu = dot(g_sun.xyz, up);
+    return v * (mu * water_entry(mu) / rise);
+}
+float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
+    if (!k.l.hit) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 ns = k.l.h.ns;
+    const float rise = dot(ns, up);
+    const float3 leaned = ns + up * kBedLean;
+    if (dot(leaned, leaned) > 1e-6f) {
+        k.l.h.ns = normalize(leaned);
+    }
+    const float mu = saturate(dot(g_sun.xyz, up));
+    const float3 down = g_sun_light.rgb * sun_v * (mu * water_entry(mu)) * rt_water_absorb(way);  // the sun's light on the floor
+    return k.l.h.base * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);
+}
+#endif
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
 // reaches it from every side (the light under the sea is diffuse: what the water scatters back toward the eye it scatters
 // toward the bed as well), and the share of the sun's light its waves and its body spread into every direction on the way
@@ -413,7 +489,26 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         if (shade) {
-            seen = transmit_shade(last, bed ? under_fill(way, sun_v) : float3(0.0f, 0.0f, 0.0f), seed);
+#if !RT_TRANSMIT_REFERENCE
+            if (bed && last.l.hit) {
+                // The bed under water: its light as the water gives it (bed_light, under_fill), the sun along its way
+                // refracted into the water (water_sun, bed_sun). Its depth: the way along the refracted ray by its
+                // cosine to the surface's normal.
+                const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
+                float3 o = rt_sky_mean();
+                float3 cached;
+                if (rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, cached)) {
+                    o = cached;
+                }
+                const float3 toward = water_sun(n);
+                const float3 v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)));
+                seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, kRtShadeLightRay, max(o, fill), toward, v, seed);
+            } else {
+                seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), seed);
+            }
+#else
+            seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), seed);
+#endif
         }
         if (way_kind == kWayWater) {
             // Out through its own far face onto no solid or cut-out thing: deep water, as an open sheet.

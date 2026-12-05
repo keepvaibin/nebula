@@ -79,8 +79,10 @@ bool triangle_place(uint4 first, uint4 second, uint stream, uint triangle_, floa
 // a pixel covers there.
 float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, uint triangle_, float3 at, float3 geometric,
                       uint gains, out float3 lifted, out float3 before, out bool known, out float2 coordinate,
-                      out float4 vertex_colour, out float map_per_pixel, out float3 gain) {
+                      out float4 vertex_colour, out float map_per_pixel, out float3 gain, out float3 along_u, out float3 along_v) {
     gain = float3(1.0f, 1.0f, 1.0f);
+    along_u = float3(0.0f, 0.0f, 0.0f);
+    along_v = float3(0.0f, 0.0f, 0.0f);
     lifted = at;
     before = at;
     known = false;
@@ -136,6 +138,15 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
     // pixel's width at the point squared over the facing squared (lambda = 0.5 log2(ta / pa) + log2 w - log2 |n.d|).
     // Its corners' screen places would not do: a corner behind the eye (a large floor's) has none.
     const float2 m1 = uv[1] - uv[0], m2 = uv[2] - uv[0];
+    // The surface's way along the map's two directions (eye space, unit): e0 = m1.x Pu + m1.y Pv, e1 = m2.x Pu + m2.y Pv.
+    {
+        const float det = m1.x * m2.y - m1.y * m2.x;
+        if (abs(det) > 1e-12f) {
+            const float3 pu = (e0 * m2.y - e1 * m1.y) / det, pv = (e1 * m1.x - e0 * m2.x) / det;
+            along_u = dot(pu, pu) > 1e-18f ? normalize(pu) : along_u;
+            along_v = dot(pv, pv) > 1e-18f ? normalize(pv) : along_v;
+        }
+    }
     // |e0 x e1| from the cross itself: `scale` is its square only in exact arithmetic (a long sliver's d00 d11 - d01^2
     // cancels to below 0, and its root is NaN).
     const float3 across = cross(e0, e1);
@@ -216,6 +227,8 @@ uint triangle_by_ray(uint item, float2 centre, float away) {
 // added to the waves, repeated as a grid across a whole sea. `place`: the pixel's point on the triangle (eye space);
 // `calm_body` the body's calm (rt_waves.hlsli sea_calm).
 static const float kShoreCalm = 60.0f;
+// A fall's sheet (main): its foam's density by the map's luminance, its clear streaks' roughness, its streaks' relief.
+static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFallGloss = 0.22f, kFoamRelief = 6.0f;
 float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
                     out float wave_variance) {
     wave_variance = 0.0f;
@@ -337,10 +350,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float2 coordinate;
     float4 vertex_colour;
     float map_per_pixel;
-    float3 gain;
+    float3 gain, along_u, along_v;
     const uint gains = shaded.z < kMeshNone ? g_items.Load(at_item + 76u) : 0u;  // item word 19
     const float3 smooth_ = shading_normal(shaded, mesh, third.z, fourth.y, triangle_, at, normal, gains, lifted, before,
-                                          before_known, coordinate, vertex_colour, map_per_pixel, gain);
+                                          before_known, coordinate, vertex_colour, map_per_pixel, gain, along_u, along_v);
     {
         float stretch;  // the colour map's coordinate as the draw moves it (a scrolling fall's)
         coordinate = rt_base_coordinate(at_item, coordinate, stretch);
@@ -424,6 +437,29 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         base.rgb = rt_program_colour(shaded.z, mesh_at(shaded.z) + (program & 0x0FFFFFFFu) * 4u, sample_, vertex,
                                      g_items.Load(at_item + 64u));
+    }
+    // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
+    // of the sky and the sun's glint on the ribbons and the lip), its aerated white rough (droplets scatter light every
+    // way). The art's scrolling map says which is where, by its brightness: the foam's density (kFoamClear to
+    // kFoamWhite, luminance), the roughness from kFallGloss to 1. The streaks are relief too: the map's brightness as a
+    // height, its slope across the map (one texel either way at the pixel's level, along the map's directions on the
+    // surface) tilting the shading normal by kFoamRelief, so the ribbons catch the light along their length.
+    if (class_ == kClassWaterFoam && third.x != 0xFFFFFFFFu && dot(along_u, along_u) > 0.0f && dot(along_v, along_v) > 0.0f) {
+        uint map_width, map_height;
+        g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
+        const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
+        const float2 texel = exp2(level) / float2(max(map_width, 1u), max(map_height, 1u));
+        const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+        const float hu = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), level).rgb, luma);
+        const float hv = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
+        const float3 relief = smooth_ - kFoamRelief * 0.5f * (hu * along_u + hv * along_v);
+        const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
+        g_normals[id.xy] = float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal));
+        const float foam = smoothstep(kFoamClear, kFoamWhite, dot(sample_.rgb, luma));
+        g_material[id.xy] = float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
+                                   float(fourth.x >> 24u)) / 255.0f;
     }
     rt_count_sum(35u, gains != 0u ? 1u : 0u);  // pixels de-baked
     // a: 1 where the colour is the mesh's own (its maps and vertices read at the pixel), 0 where only the record's is
