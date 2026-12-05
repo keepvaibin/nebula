@@ -46,6 +46,7 @@
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPrepare.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
+#include "Game/Screen/NebulaFrameCounter.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
@@ -263,12 +264,15 @@ void GameSystem::draw() {
     // A diagnostics run's start: black under its panel until its first stage shows.
     SingletonHolder< GameSystemRestartProcess >::get()->drawHoldCover();
     NebulaBenchmarkPanel::draw();
+    NebulaFrameCounter::draw();
     // The mods' present point: every frame shown, over the game's screens and under Nebula's settings menu.
     luma::draw::point(LUMA_DRAW_PRESENT);
     if (isSettingsShown) {
         drawOwn(Own_Settings);
         NebulaSettingsMenu::draw();
-        mObjHolder->drawStarPointer();
+        if (NebulaSettingsMenu::isPointerShown()) {
+            mObjHolder->drawStarPointer();
+        }
     }
     drawOwn(Own_Restart);
     SingletonHolder< GameSystemRestartProcess >::get()->draw();

@@ -459,6 +459,15 @@ enum {
        shadow's drop, P-140) again and logs "[kept-steps] differ" where the two disagree, with counts of the kept and the
        made. Read once. */
     NEBULA_OPTION_CHECK_KEPT_STEPS,
+    /* The frame counter (runtime settings SHOW FPS, NebulaFrameCounter): 0 off, 1 the frame rate, 2 with the frame time.
+       0 while a benchmark runs and while a test's extension is attached, so no measured or kept picture has it. */
+    NEBULA_OPTION_SHOW_FPS,
+    /* The pictures the window showed a second over the last second (every present), as the renderer measured it, in
+       hundredths; 0 not known yet. */
+    NEBULA_OPTION_PRESENT_RATE,
+    /* The window's safe area (notches, rounded corners, system bars) at its top right: the top inset in thousandths of
+       the window's height in the low 16 bits, the right inset in thousandths of its width in the high 16; 0 none. */
+    NEBULA_OPTION_SAFE_TOP_RIGHT,
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

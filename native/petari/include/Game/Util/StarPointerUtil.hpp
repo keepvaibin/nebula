@@ -110,6 +110,8 @@ namespace MR {
     void updateStarPointerModeWhileSceneHeld();
     void requestStarPointerModePictureBook(void*);
     void requestStarPointerModePauseMenu(void*);
+    // Nebula's settings and HOME Menu: the pause menu's finger pointer over every scene's mode (the title's hides it).
+    void requestStarPointerModeOverlay(void*);
     void requestStarPointerModeBlueStarReady(void*);
     // Each frame `pActor` can be grabbed: a finger landing on it grabs it (NEBULA_CONTEXT_TOUCH_TARGET).
     void reportStarPointerGrabTarget(const LiveActor* pActor);

@@ -51,6 +51,9 @@ public:
     void setStateToBase(void*);
     void popState(void*);
     void requestMode(void*, StarPointerModeEnum);
+    // A menu over the whole game (Nebula's settings and HOME Menu): its mode this frame, above every scene's mode but
+    // the error window's.
+    void requestOverlayMode(void*, StarPointerModeEnum);
     void updateMode();
     void clearInfo();
     void incModeCounter(void*, s32);
@@ -68,4 +71,5 @@ public:
     s32 mModeCounter[StarPointerMode_Count];
     bool mRequested[StarPointerMode_Count];
     s32 mMode;
+    s32 mOverlayMode = -1;
 };

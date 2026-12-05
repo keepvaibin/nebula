@@ -12,6 +12,14 @@ The keys stay on this PC, so this script finishes the draft:
 1. The Android app (Nebula-Android-unsigned.apk) is signed with the key signing.properties names (the file
    platform/android/app/build.gradle.kts reads: storeFile, storePassword, keyAlias, keyPassword), checked with
    apksigner, and uploaded as Nebula-Android.apk. The unsigned file is removed from the release.
+With -AuthenticodeCert (the SHA-1 thumbprint of a code-signing certificate in this PC's store, installer\authenticode.ps1)
+the Windows Setup is first given its Authenticode signature, so Windows Smart App Control runs it (it refuses unsigned
+programs it does not know: error 4551). Setup is downloaded, signed (time-stamped with -TimestampServer), uploaded
+again and its manifest written again (tools/release_manifest.py: the signed file's size and SHA-256), all before the
+release-key signatures below, which cover the signed file. A Setup that has its release-key signature already is left
+as it is: signing it now would break that signature. The programs inside Setup are signed only where Setup is built
+(installer/build-native-setup.ps1 -AuthenticodeCert).
+
 2. The release-key signatures the updates check (RSA PKCS#1 v1.5, SHA-256, base64) are added: Nebula-Setup.exe.sig
    and Nebula-Android.apk.sig over the files (Setup's own update and the Android launcher's check those), and
    <package>.manifest.sig over the Windows Setup's, the Linux and the macOS packages' manifests (tools/release_manifest.py;
@@ -32,10 +40,15 @@ param(
     # The app signing key: a properties file as platform/android/app/build.gradle.kts's nebula.signing reads it.
     [string]$AndroidSigning = '',
     # The release key's private half (RSA XML).
-    [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml')
+    [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml'),
+    # A code-signing certificate's SHA-1 thumbprint, and its authority's RFC 3161 time-stamp server.
+    [string]$AuthenticodeCert = '',
+    [string]$TimestampServer = ''
 )
 $ErrorActionPreference = 'Stop'
 $installer = Split-Path -Parent $PSCommandPath
+. (Join-Path $installer 'authenticode.ps1')
+if ($AuthenticodeCert) { [void](Get-AuthenticodeCertificate $AuthenticodeCert); [void](Find-SignTool) }
 
 function Invoke-Checked([string]$File, [string[]]$Arguments) {
     & $File @Arguments
@@ -125,6 +138,26 @@ try {
         Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', (Join-Path $folder $apk))
         Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
         $assets = @($assets | Where-Object { $_ -ne $unsignedApk }) + $apk
+    }
+
+    # 1b. Setup's Authenticode signature, before the release-key signatures over Setup and its manifest.
+    if ($AuthenticodeCert -and ($assets -contains $setup)) {
+        if (($assets -contains "$setup.sig") -or ($assets -contains "$setup.manifest.sig")) {
+            Write-Host "$setup has its release-key signature already: its Authenticode signature is left as it is."
+        } else {
+            Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', $setup, '--dir', $folder) | Out-Null
+            $local = Join-Path $folder $setup
+            if ((Get-AuthenticodeSignature -LiteralPath $local).Status -eq 'Valid') {
+                Write-Host "$setup is signed with Authenticode already."
+            } else {
+                Invoke-Authenticode @($local) $AuthenticodeCert $TimestampServer
+                Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', $local)
+            }
+            # The manifest names the file as it is now: written again, it agrees with the signed Setup.
+            Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path (Split-Path -Parent $installer) 'tools\release_manifest.py'), $local, $version)
+            Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', "$local.manifest")
+            if ($assets -notcontains "$setup.manifest") { $assets += "$setup.manifest" }
+        }
     }
 
     # 2. The release-key signatures.

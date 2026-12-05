@@ -1552,6 +1552,7 @@ void configure_once() {
     r.runtime = get_runtime_settings();
     RuntimeSettings settings = r.runtime;
     settings.focus_loss = FocusLoss::KeepRunning;
+    settings.show_fps = ShowFps::Off;  // the counter is never in a measured picture (NEBULA_OPTION_SHOW_FPS too)
     set_runtime_settings(settings);
     r.gpu_timing_was_on = render::gpu_timing_on();
     render::set_gpu_timing(true);

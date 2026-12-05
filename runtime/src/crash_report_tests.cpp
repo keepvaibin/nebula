@@ -171,6 +171,28 @@ int main() {
         expect(std::string(no.code) == "NEB-S03" && std::string(no.title) == "The system refused a part of Nebula" &&
                    std::strstr(no.detail, "code signature invalid") != nullptr,
                "a module file the system refused: the reason is in the detail");
+        // Windows' Smart App Control (error 4551, the host's windows_error_text form): said by name, and no
+        // "install again" loop.
+        Facts blocked;
+        blocked.kind = Facts::Kind::Startup;
+        blocked.text = "cannot load the game module smg_game_plain.dll: the system refused it: An Application Control "
+                       "policy has blocked this file. (error 4551)";
+        const Report sac = classify(blocked);
+        expect(std::string(sac.code) == "NEB-S03" &&
+                   std::string(sac.title) == "Windows Smart App Control blocked a part of Nebula" &&
+                   std::strstr(sac.advice, "does not change that") != nullptr &&
+                   std::strstr(sac.detail, "error 4551") != nullptr,
+               "error 4551: Smart App Control named, installing again not offered as the answer");
+        // Its words in every language the crash dialog reads (C. rows of NebulaText.tsv).
+        for (const char* language : {"UsFrench", "EuGerman", "JpJapanese", "KrKorean", "CnSimpChinese", "TwTradChinese"}) {
+            expect(galaxy::crash::translated(sac.title, language) != sac.title &&
+                       galaxy::crash::translated(sac.advice, language) != sac.advice,
+                   "error 4551: the title and advice are translated");
+        }
+        Facts other;
+        other.kind = Facts::Kind::Startup;
+        other.text = "cannot load the game module smg_game.dll: the system refused it: Access is denied. (error 5)";
+        expect(std::string(classify(other).title) == "The system refused a part of Nebula", "another refusal keeps its words");
     }
     expect(startup("the game module's API version differs from the host's (15)") == "NEB-S03", "module version");
     expect(startup("the renderer did not start: no adapter") == "NEB-S04", "no renderer");

@@ -193,6 +193,29 @@ void test_evaluation() {
     levels = project_key_positions(levels, KeyPositionMap{});
     kb = evaluate_keyboard_bindings(config.table(ControlScheme::Keyboard), levels);
     expect(approx(kb.stick_x, 0.0f), "A and D cancel like the fixed map");
+    // The HOME Menu closes with the keyboard's HOME binding (key_opens_home): its places turned into keys.
+    {
+        const BindingTable keys = key_position_labels(config.table(ControlScheme::Keyboard), KeyPositionMap{});
+        bool any = false;
+        for (unsigned vk = 1u; vk < 256u; ++vk) {
+            if (bindings_take_key(keys[GameInput::Home], static_cast<std::uint8_t>(vk))) {
+                any = true;
+                expect(evaluate_keyboard_bindings(config.table(ControlScheme::Keyboard),
+                                                  project_key_positions([vk] {
+                                                      KeyboardMouseLevels one{};
+                                                      one.set_key(static_cast<std::uint8_t>(vk), true);
+                                                      return one;
+                                                  }(), KeyPositionMap{}))
+                           .held(GameInput::Home),
+                       "a key that closes the HOME Menu is one that presses HOME");
+            }
+        }
+        expect(any, "the default keyboard gives HOME a key");
+        TargetBindings rebound{};
+        rebound[0] = InputSource{SourceKind::Key, static_cast<std::uint8_t>('J')};
+        expect(bindings_take_key(rebound, 'J') && !bindings_take_key(rebound, 'H') && !bindings_take_key(rebound, 0u),
+               "a rebound HOME: its own key, no other");
+    }
     levels = {};
     levels.mouse = 1u << static_cast<unsigned>(MouseButton::Right);
     expect(mouse_bound_targets(config.table(ControlScheme::Keyboard), levels.mouse) ==

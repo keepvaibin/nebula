@@ -27,6 +27,18 @@ struct SettingsTabs {
     return shown;
 }
 
+// The page a key turns to: Tab and Page Down the next (+1), Shift+Tab and Page Up the one before (-1); other keys 0.
+// Keys are Win32 virtual-key codes (the SDL host gives the same).
+inline constexpr std::size_t kKeyTab = 0x09u;     // VK_TAB
+inline constexpr std::size_t kKeyPageUp = 0x21u;  // VK_PRIOR
+inline constexpr std::size_t kKeyPageDown = 0x22u;  // VK_NEXT
+[[nodiscard]] constexpr int settings_tab_key_step(std::size_t key, bool shift) noexcept {
+    if (key == kKeyTab) return shift ? -1 : 1;
+    if (key == kKeyPageDown) return 1;
+    if (key == kKeyPageUp) return -1;
+    return 0;
+}
+
 [[nodiscard]] constexpr bool settings_tab_shown(unsigned tab, bool advanced, bool mods) noexcept {
     const SettingsTabs shown = settings_tabs(advanced, mods);
     for (unsigned i = 0u; i < shown.count; ++i) {

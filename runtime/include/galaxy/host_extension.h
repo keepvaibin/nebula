@@ -18,6 +18,9 @@ namespace galaxy::extensions {
 
 // Every extension's NEBULA_EXT_* flags together.
 [[nodiscard]] std::uint32_t flags() noexcept;
+// Whether any extension is attached (a test's harness): the game shows nothing of the player's own then (the frame
+// counter).
+[[nodiscard]] bool attached() noexcept;
 
 // Game thread, once a game frame.
 void frame(const NebulaExtensionFrame& frame) noexcept;

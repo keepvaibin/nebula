@@ -606,9 +606,11 @@ LiveControlsResult LiveControlsEngine::sample(const LiveControlsFrame& frame, Li
     if (rest_hidden) {
         pointer_active = false;
     }
-    // In menus a key press acts on the pointer's position, so a resting mouse pointer stays.
+    // In menus a key press acts on the pointer's position, so a resting mouse pointer stays; over the host's own menus
+    // (settings, HOME, the benchmark's results, the HDR calibration) too, whatever the game's mode under them says (the
+    // title's and the boot's report none: -1 reads as play).
     if (s_mouse_rest_hide.update(owner == galaxy::input::PointerSource::Mouse && pointer_active && window_focused &&
-                                     play_context == galaxy::input::PlayContext::Play,
+                                     play_context == galaxy::input::PlayContext::Play && !frame.host_menu,
                                  mouse_moved || mouse_button_held, now_us)) {
         pointer_active = false;
     }

@@ -1103,6 +1103,10 @@ void set_platform(const Platform* platform) noexcept {
     g_platform.store(platform, std::memory_order_release);
 }
 
+LumaSystemDisplay current_display() noexcept {
+    return read_display();
+}
+
 void display_changed(const LumaSystemDisplay& now) noexcept {
     const std::lock_guard<std::mutex> lock(g_display_write);
     LumaSystemDisplay next = now;

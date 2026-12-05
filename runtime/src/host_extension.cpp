@@ -207,6 +207,10 @@ std::uint32_t flags() noexcept {
     return g_flags;
 }
 
+bool attached() noexcept {
+    return g_count != 0u;
+}
+
 void frame(const NebulaExtensionFrame& frame) noexcept {
     for (std::size_t i = 0; i < g_count; ++i) {
         if (g_extensions[i].frame != nullptr) {

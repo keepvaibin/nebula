@@ -921,6 +921,10 @@ namespace MR {
         ::getStarPointerOnOffController()->requestMode(pRequester, StarPointerMode_PauseMenu);
     }
 
+    void requestStarPointerModeOverlay(void* pRequester) {
+        ::getStarPointerOnOffController()->requestOverlayMode(pRequester, StarPointerMode_PauseMenu);
+    }
+
     void requestStarPointerModeBlueStarReady(void* pRequester) {
         ::getStarPointerOnOffController()->requestMode(pRequester, StarPointerMode_BlueStarReady);
     }

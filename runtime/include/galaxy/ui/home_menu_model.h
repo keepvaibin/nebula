@@ -28,6 +28,15 @@ struct HomeMenuModel {
         visible.store(true, std::memory_order_release);
     }
 
+    // The game asks for the menu while another of the host's menus is open (the settings): never two at once, so it is
+    // answered at once with "return to the game" and nothing shows.
+    void refuse() {
+        const std::lock_guard<std::mutex> lock(mutex);
+        asking.store(0, std::memory_order_relaxed);
+        choice.store(0, std::memory_order_release);
+        visible.store(false, std::memory_order_release);
+    }
+
     int poll() const { return choice.load(std::memory_order_acquire); }
     void hide() { visible.store(false, std::memory_order_release); }
 

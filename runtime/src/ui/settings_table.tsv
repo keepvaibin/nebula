@@ -69,6 +69,7 @@ language	runtime	language	enum	auto|english|german|french|spanish|italian|dutch|
 button_icons	runtime	button_icons	enum	auto|game|xbox|nintendo|playstation|keyboard	auto	General	-	y	y	-	Button icons
 menu_text_size	runtime	menu_text_size	int	0..200	0	General	-	y	y	0 automatic, else 70..200	Menu text size
 focus_loss	runtime	focus_loss	enum	keep|pause|mute	keep	General	-	y	y	desktop	On losing focus
+show_fps	runtime	show_fps	enum	off|fps|fps_frame_time	off	General	-	y	y	-	Show FPS
 discord_status	runtime	discord_status	bool	0|1	1	General	-	y	y	desktop	Discord status
 controls_version	runtime	-	state	-	-	-	-	-	-	-	-
 tune.*.stick_deadzone	runtime	stick_deadzone	float	0..0.9	scheme	Controls	-	y	y	-	Stick deadzone %

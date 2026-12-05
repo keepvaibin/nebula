@@ -1301,6 +1301,7 @@ public:
     void endFitCheck(const NebulaSettingsView& rView);
     bool isOpenFully() const { return mOpen >= 1.0f && !mClosing; }
     bool isHome() const { return mHome; }
+    bool isPointerHidden() const { return mPointerHidden; }
 
 private:
     bool build();
@@ -1563,6 +1564,10 @@ private:
     f32 mScrollTarget;
     f32 mHighlightY;
     bool mPointerMode;  // the pointer moved last: the row under it is the selected one
+    // The keys or a controller moved the selection last: the pointer is not drawn until it moves, presses or a finger
+    // touches (the mouse, a remote, the gyro or a touch screen point again at once).
+    bool mPointerHidden = false;
+    s32 mHomePointed = -1;  // the HOME Menu's answer the pointer asked for last; -1 none
     f32 mPointerX;
     f32 mPointerY;
     s32 mPointerRow;  // the row the pointer asked for
@@ -3863,6 +3868,10 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
     // A mouse or a remote moving takes the selection; a finger only by what it presses.
     if (mTouch ? mPressed : (__builtin_fabsf(x - mPointerX) > 0.5f || __builtin_fabsf(y - mPointerY) > 0.5f)) {
         mPointerMode = true;
+        mPointerHidden = false;
+    }
+    if (mPressed) {
+        mPointerHidden = false;
     }
     mPointerX = x;
     mPointerY = y;
@@ -4349,6 +4358,7 @@ void NebulaSettingsScreen::readHomePointer(f32 x, f32 y) {
     }
     if (!mTouch && mPointerMode && hovered != (mHomeView & 0xFF)) {
         NebulaHomeMenu::point(hovered);
+        mHomePointed = hovered;
     }
     if (mTapped) {
         NebulaHomeMenu::choose(hovered);
@@ -5365,6 +5375,8 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             mScroll = 0.0f;
             mScrollTarget = 0.0f;
             mPointerMode = false;
+            mPointerHidden = false;
+            mHomePointed = -1;
             mPointerRow = -1;
             mPressing = false;
             mScrollDrag = false;
@@ -5464,6 +5476,11 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     }
     if (mHome) {
         if (homeView >= 0 && homeView != mHomeView) {
+            // Another answer chosen that the pointer did not ask for: the keys or a controller moved it.
+            if (mHomeView >= 0 && (homeView & 0xFF) != (mHomeView & 0xFF) && (homeView & 0xFF) != mHomePointed) {
+                mPointerHidden = true;
+                mPointerMode = false;
+            }
             fillHome(homeView);
         }
     } else if (view.open && (view.open != mShown.open || view.revision != mShown.revision)) {
@@ -5491,6 +5508,7 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             // Moving through the rows is silent; a change or a press sounds.
             if (static_cast< s32 >(rView.selected) != mPointerRow) {
                 mPointerMode = false;  // the keys or a controller moved it: the pointer waits until it moves
+                mPointerHidden = true;
                 mGlide = 0.0f;         // and the list follows the selection, not a flick
                 mModGlide[0] = 0.0f;
                 mModGlide[1] = 0.0f;
@@ -5615,7 +5633,7 @@ namespace NebulaSettingsMenu {
         }
         setSharp(SharpSettings, sScreen->isShown());
         if (sScreen->isShown()) {
-            MR::requestStarPointerModePauseMenu(sScreen);
+            MR::requestStarPointerModeOverlay(sScreen);
             // A scene playing under the menu updates the pointer's mode itself.
             if (isFreezingScene()) {
                 MR::updateStarPointerModeWhileSceneHeld();
@@ -5644,6 +5662,10 @@ namespace NebulaSettingsMenu {
 
     bool isShown() {
         return sScreen != nullptr && sScreen->isShown();
+    }
+
+    bool isPointerShown() {
+        return isShown() && !sScreen->isPointerHidden();
     }
 
     void requestOpen() {

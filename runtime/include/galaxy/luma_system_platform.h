@@ -62,6 +62,8 @@ void apple_window_changed(void* window) noexcept;
 // The platform's window thread, with each new snapshot (section 4); the same values as the last: nothing happens.
 // `changes` is counted here (the caller's is ignored).
 void display_changed(const LumaSystemDisplay& now) noexcept;
+// The last snapshot (zero before the first). Any thread.
+[[nodiscard]] LumaSystemDisplay current_display() noexcept;
 // The renderer, once its device is made (render_config's record_render_adapter): LumaSystemRenderer and the device's
 // name.
 void set_renderer(std::uint32_t renderer, std::string_view gpu) noexcept;

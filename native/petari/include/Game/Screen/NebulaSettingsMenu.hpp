@@ -14,6 +14,7 @@ namespace NebulaSettingsMenu {
     bool isFreezingScene();  // up, and the scene waits (it plays under the menu while isSceneLive)
     bool isSceneLive();      // the HDR calibration's reference stage plays under the menu
     bool isShown();          // drawn this frame (the pointer is drawn over it)
+    bool isPointerShown();   // shown, and the pointer drawn over it: not while the keys or a controller move the selection
     void requestOpen();      // the pause menu's Settings
     // A host text (English capitals, as the host's rows give it) in the played language as the menu shows it, into pDst
     // (at most `capacity` units with the terminator); its length. The mod log's host sentences (LumaModLog).

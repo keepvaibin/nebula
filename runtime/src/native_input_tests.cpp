@@ -78,6 +78,12 @@ bool settings_pad_toggles_navigates_and_hides_buttons() {
     s = step(0u, true, 640u);
     s = step(pad::kA, true, 650u);
     ok &= expect(only_key(s, pad::kKeyAccept), "A changes the selected setting (the overlay reads it as Right)");
+    s = step(0u, true, 652u);
+    s = step(pad::kHome, true, 654u);
+    ok &= expect(only_key(s, pad::kKeyHome) && s.game_neutral, "the home button in a menu: VK_HOME (closes the HOME Menu)");
+    s = step(pad::kHome, true, 656u);
+    ok &= expect(s.key_count == 0u, "a held home button does not repeat");
+    s = step(0u, true, 658u);
     s = step(pad::kShoulderRight, true, 660u);
     ok &= expect(only_key(s, pad::kKeyNextPage), "RB selects the next page");
     s = step(pad::kShoulderLeft, true, 670u);

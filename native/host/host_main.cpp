@@ -39,6 +39,7 @@
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
 #include "galaxy/luma_guard_host.h"
+#include "galaxy/luma_system_platform.h"
 #include "message_text.h"
 #if defined(_WIN32)
 #include "crash_watch.h"
@@ -3927,6 +3928,33 @@ uint32_t svc_option(void*, uint32_t what) {
 #else
         return 0u;
 #endif
+    case NEBULA_OPTION_SHOW_FPS:
+        // Never in a benchmark's measured pictures or a test's kept ones; the plain host (no renderer) has no counter.
+#if defined(NEBULA_HOST_RENDERER)
+        if (galaxy::bench::running() || galaxy::extensions::attached()) {
+            return 0u;
+        }
+        return static_cast<uint32_t>(galaxy::get_runtime_settings().show_fps);
+#else
+        return 0u;
+#endif
+    case NEBULA_OPTION_PRESENT_RATE: {
+#if defined(NEBULA_HOST_RENDERER)
+        const double hz = galaxy::render::host_window::measured_present_hz.load(std::memory_order_relaxed);
+        return hz > 0.0 && hz < 1.0e6 ? static_cast<uint32_t>(hz * 100.0 + 0.5) : 0u;
+#else
+        return 0u;
+#endif
+    }
+    case NEBULA_OPTION_SAFE_TOP_RIGHT: {
+        const LumaSystemDisplay display = galaxy::luma_system::current_display();
+        if (display.width == 0u || display.height == 0u) {
+            return 0u;
+        }
+        const uint64_t top = uint64_t{display.safe_top} * 1000u / display.height;
+        const uint64_t right = uint64_t{display.safe_right} * 1000u / display.width;
+        return static_cast<uint32_t>(std::min<uint64_t>(top, 0xFFFFu) | (std::min<uint64_t>(right, 0xFFFFu) << 16));
+    }
     default:
         return 0;
     }

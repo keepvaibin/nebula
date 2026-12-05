@@ -48,6 +48,13 @@ int main() {
     ok &= expect(ui::settings_tab_shown(ui::kSettingsTabMods, false, true) && !ui::settings_tab_shown(ui::kSettingsTabMods, false, false) &&
                      !ui::settings_tab_shown(ui::kSettingsTabAdvanced, false, true) && ui::settings_tab_shown(0u, false, false),
                  "settings_tab_shown follows the list");
+    // The page keys: Tab and Page Down forward, Shift+Tab and Page Up back, Shift alone changes nothing else.
+    ok &= expect(ui::settings_tab_key_step(ui::kKeyTab, false) == 1 && ui::settings_tab_key_step(ui::kKeyTab, true) == -1,
+                 "Tab turns forward, Shift+Tab back");
+    ok &= expect(ui::settings_tab_key_step(ui::kKeyPageDown, true) == 1 && ui::settings_tab_key_step(ui::kKeyPageUp, false) == -1,
+                 "Page Down forward and Page Up back, with Shift or without");
+    ok &= expect(ui::settings_tab_key_step(0x25u, true) == 0 && ui::settings_tab_key_step(0x0Du, false) == 0,
+                 "other keys turn no page");
     std::cout << (ok ? "mod support tests passed" : "mod support tests FAILED") << '\n';
     return ok ? 0 : 1;
 }
