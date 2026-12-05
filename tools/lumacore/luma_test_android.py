@@ -47,7 +47,8 @@ start-check is the push workflow's start check (host_main.cpp run_start_check) o
 app starts with the intent extra nebula.start_check (its Harness.java gives the game a run folder of its own and no
 game data); the settings, the window and the Vulkan renderer start and N cleared pictures are shown. Its exit status
 (0: pass; 3: no renderer; 4: no picture shown; 5: a frame held 10 seconds) is read from Android's exit record, as a
-run's is. --apk installs the test app first (adb installs by the APK's own id: dev.nebula.galaxy.test only).
+run's is. --apk installs the test app first: adb installs by the APK's own id, so the id is read from the APK and any but
+dev.nebula.galaxy.test is refused before adb is asked.
 
 The bin folder is build_apk.ps1's test-bin-<ABI>: libsmg_game.so, libsmg_game_plain.so, libnebula_test_extension.so,
 luma-test.so, luma_types.json, luma_functions.json, luma_numbers.json (the names test mods are built against). A test's "disc" runs only when the device's game is of that disc.
@@ -365,6 +366,68 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     return None, "the start check did not end in %d seconds; stopped\n%s" % (limit, seen)
 
 
+def apk_package(apk):
+    """The application id an APK installs as: the package attribute of AndroidManifest.xml's <manifest> element, read from
+    the compiled (binary) XML in the archive. None when the file is no APK or the manifest cannot be read."""
+    import struct
+    import zipfile
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            data = archive.read("AndroidManifest.xml")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+    if len(data) < 8 or struct.unpack_from("<H", data, 0)[0] != 0x0003:
+        return None
+    strings = []
+    at = struct.unpack_from("<H", data, 2)[0]
+    while at + 8 <= len(data):
+        kind, head, size = struct.unpack_from("<HHI", data, at)
+        if size < 8 or at + size > len(data):
+            return None
+        if kind == 0x0001:  # the string pool
+            count, _, flags, start = struct.unpack_from("<IIII", data, at + 8)
+            utf8 = bool(flags & 0x100)
+            for n in range(count):
+                pos = at + start + struct.unpack_from("<I", data, at + head + n * 4)[0]
+                if utf8:
+                    pos += 2 if data[pos] & 0x80 else 1  # the length in characters
+                    length = data[pos]
+                    if length & 0x80:
+                        length = ((length & 0x7F) << 8) | data[pos + 1]
+                        pos += 1
+                    strings.append(data[pos + 1:pos + 1 + length].decode("utf-8", "replace"))
+                else:
+                    length = struct.unpack_from("<H", data, pos)[0]
+                    if length & 0x8000:
+                        length = ((length & 0x7FFF) << 16) | struct.unpack_from("<H", data, pos + 2)[0]
+                        pos += 2
+                    strings.append(data[pos + 2:pos + 2 + length * 2].decode("utf-16-le", "replace"))
+        elif kind == 0x0102:  # an element's start: the first is <manifest>
+            name, attr_start, attr_size, attr_count = struct.unpack_from("<IHHH", data, at + 20)
+            if name >= len(strings) or strings[name] != "manifest":
+                return None
+            for n in range(attr_count):
+                ns, attr, raw, _, _, kind_of, value = struct.unpack_from("<IIIHBBI", data, at + 16 + attr_start + n * attr_size)
+                if ns == 0xFFFFFFFF and attr < len(strings) and strings[attr] == "package":
+                    index = raw if raw != 0xFFFFFFFF else (value if kind_of == 0x03 else None)
+                    return strings[index] if index is not None and index < len(strings) else None
+            return None
+        at += size
+    return None
+
+
+def install_test_app(device, apk):
+    """adb install -r of `apk` once its own id is PACKAGE: adb installs by the APK's id, so a player's build (dev.nebula.galaxy)
+    would replace the player's game. Returns adb's last line; raises SystemExit, before adb is asked, for any other APK."""
+    found = apk_package(apk)
+    if found != PACKAGE:
+        raise SystemExit("refused: %s installs as %s, not the test app %s (nothing was installed)" % (
+            apk, found or "an unreadable id", PACKAGE))
+    r = device.adb("install", "-r", apk)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
+    return said[-1] if said else "adb install said nothing"
+
+
 def device_lock(path, who):
     """The device's lock (a folder, made at once or not at all): None when taken, else who holds it. The holder line ends with this
     process's `since T pid N` (tools/gate/lockholder.py); a holder whose process has ended loses the lock, with one printed line, so that a
@@ -647,12 +710,10 @@ def prepare(args):
     if taken is not None:
         raise SystemExit("the device's lock %s is held: %s" % (args.device_lock, taken))
     try:
-        r = device.adb("install", "-r", args.apk)
-        said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
-        print("install:", said[-1] if said else "adb install said nothing")
-        if r.returncode != 0 or not device.installed():
-            # The APK is not the test app (a build without -Debuggable is dev.nebula.galaxy): it went nowhere, as
-            # adb installs by the APK's own id; nothing of the player's game was touched.
+        # The APK's own id is read first (install_test_app): a build without -Debuggable is dev.nebula.galaxy, which adb
+        # would install over the player's game.
+        print("install:", install_test_app(device, args.apk))
+        if not device.installed():
             raise SystemExit("the test app %s is not on the device after the install" % PACKAGE)
         push_pak(device, args.pak, getattr(args, "key", ""))
     finally:
@@ -876,9 +937,7 @@ def start_check_command(args):
         raise SystemExit("the device's lock %s is held: %s" % (args.device_lock, taken))
     try:
         if args.apk:
-            r = device.adb("install", "-r", args.apk)
-            said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
-            print("install:", said[-1] if said else "adb install said nothing")
+            print("install:", install_test_app(device, args.apk))
         code, seen = start_check(device, args.frames, args.limit)
         log = read_log(device, "-d", "-v", "brief", "-s", *LOG_TAGS)
         print(log.strip())
