@@ -902,7 +902,16 @@ bool safe_start_asked() {
 bool open_pak(const fs::path& path) {
     gPak.store_file = path;
     if (!gPak.store.open(path)) {
+#if defined(_WIN32)
         log_line("import:", "The game files need importing again. Open Nebula Setup and import the game.");
+#elif defined(__linux__) && !defined(__ANDROID__)
+        // nebula-launch and the AppImage's AppRun prepare a game of another form again before the game starts (N-1094).
+        // Its start is what luma_test.py looks for.
+        log_line("import:", "The game files need importing again: start Nebula from its menu entry or its AppImage, which prepares "
+                            "them again from your disc image, or run install.sh --disc <image>.");
+#else
+        log_line("import:", "The game files need importing again from your disc image.");
+#endif
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
         if (!::galaxy::launch_args().started_hidden) {
             MessageBoxW(nullptr, L"Open Nebula Setup and import the game again.", L"Nebula", MB_OK | MB_ICONINFORMATION);
