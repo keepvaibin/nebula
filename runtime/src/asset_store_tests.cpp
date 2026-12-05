@@ -178,6 +178,7 @@ int main() {
     table.read_ahead(bytes.size(), 8);
     passed &= expect(table.map(0, 4) != nullptr && std::memcmp(table.map(0, 4), "NBST", 4) == 0,
                      "read ahead on a store in memory: nothing changes");
+    passed &= expect(table.residency(0, bytes.size()).pages == 0u, "a store in memory has no pages to count");
     // From a file: every byte where the store says it is, and the mapping gone with the store.
     const auto path = galaxy::test_temp_path("nebula_asset_store_test.pak");
     {
@@ -204,6 +205,18 @@ int main() {
         if (own != nullptr) {
             from_file.unmap_private(own, bytes.size());
         }
+        // Residency (--diagnostics file-reads, N-1083): bytes just read are in memory, so none of their pages is cold;
+        // a range outside the store, or no bytes, is 0 of 0; so is every range off Linux and Android.
+        const AssetStore::Residency whole = from_file.residency(0, bytes.size());
+        const AssetStore::Residency outside = from_file.residency(bytes.size(), 8);
+        const AssetStore::Residency none = from_file.residency(0, 0);
+#if defined(__linux__)
+        passed &= expect(whole.pages >= 1u && whole.cold == 0u, "a store's pages just read are not cold");
+#else
+        passed &= expect(whole.pages == 0u && whole.cold == 0u, "residency is 0 of 0 where it is not counted");
+#endif
+        passed &= expect(outside.pages == 0u && outside.cold == 0u && none.pages == 0u && none.cold == 0u,
+                         "residency outside the store or of no bytes is 0 of 0");
     }
     std::filesystem::remove(path);
 
