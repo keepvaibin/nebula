@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/pipelines.h"
+#include "render/core/fade_stencil.h"
 
 #include "galaxy/atomic_file.h"
 #include "galaxy/cpu_count.h"
@@ -639,7 +640,10 @@ void Pipelines::drain() {
 }
 
 void Pipelines::note_registered(const PipelineEntry& entry) {
-    if (!scene_shown_.load(std::memory_order_relaxed)) {
+    // A form the renderer derives from a game pipeline (the fade's sides and the pattern's writes, state bits from 27,
+    // fade_stencil.h) is never the cook's: it is asked when its draw is first walked, and its draw is drawn whole or
+    // left out until it is made (draw_walker.cpp, G10.15).
+    if (!scene_shown_.load(std::memory_order_relaxed) || (entry.desc.state & kStateRendererBits) != 0u) {
         return;
     }
     std::fprintf(stderr, "[pipelines] registered after the first picture, not in the cook's list: programs %llx %llx; record %s\n",
