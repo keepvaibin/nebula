@@ -133,7 +133,7 @@ order	step	package	title	package_needs	card_file	state	commit
 132	R8.3	R8	P-213: image-effect constants as floats written once a step	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab
 133	R8.4	R8	P-185 and P-301: the blur's vertical factor from the frame's aspect; the Gaussian's taps capped	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab
 134	R8.5	R8	P-207: the underwater warp as a share of the picture	R7	04-NATIVE-LANE-R.md	landed	28b51d1ab
-135	R8.6	R8	P-289: the glow draws into its own target and the composite only adds; HDR bloom from the real brightness	R7	04-NATIVE-LANE-R.md	open	
+135	R8.6	R8	P-289: the glow draws into its own target and the composite only adds; HDR bloom from the real brightness	R7	04-NATIVE-LANE-R.md	landed	0c30a0cc6a
 136	R9.1	R9	P-291: each texture cooked in the forms devices sample	S0.1	04-NATIVE-LANE-R.md	landed	5a3092677
 137	R9.2	R9	P-292: the movie file gets a frame table in its header	S0.1	04-NATIVE-LANE-R.md	landed	b8b02d46c
 138	R10.1	R10	The layout file's next version, cooked beside the old	S0.1	04-NATIVE-LANE-R.md	landed	d752d6a6f
