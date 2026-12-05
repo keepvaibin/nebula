@@ -68,6 +68,12 @@ private:
 // kMostPeriods). An under-run (a wake that finds the device holding nothing) shows the fill it happened at was too
 // small: the floor rises above it and stays for the session, so a level once needed is never left again. A raise past
 // the floor comes down a period after kQuietNs with no trouble.
+//
+// The fill is always whole periods, never a part of one: a low-latency stream's buffer is often not a whole number of
+// periods (1056 frames for 480-frame periods), and a fill counted down from it in periods once reached 96 frames, a
+// fifth of what each wake drains, so the device starved for as long as the session ran (80 game sound blocks a second
+// instead of 400). When the periods wanted are more than the buffer holds, wants_bigger_buffer() asks the device to
+// open the endpoint again with a larger buffer; a new endpoint forgets the last one's floor (forget()).
 class FillPolicy {
 public:
     static constexpr std::uint32_t kStartPeriods = 2u;
@@ -119,8 +125,18 @@ public:
         return to_ns - from_ns > period_ns_ * 3 / 4 ? raise(to_ns) : Change::None;
     }
 
-    // The frames to keep written: whole periods, at most the buffer.
-    [[nodiscard]] std::uint32_t fill() const noexcept { return std::min(periods_ * period_, buffer_); }
+    // Another endpoint: the last one's floor says nothing about it. The under-runs counted stay (the session's report).
+    void forget() noexcept {
+        periods_floor_ = kStartPeriods;
+        periods_ = kStartPeriods;
+    }
+
+    // The whole periods the buffer holds (at least one).
+    [[nodiscard]] std::uint32_t capacity() const noexcept { return std::max(buffer_ / period_, 1u); }
+    // More periods wanted than the buffer holds: the stream should be opened again with a larger buffer.
+    [[nodiscard]] bool wants_bigger_buffer() const noexcept { return periods_ > capacity(); }
+    // The frames to keep written: whole periods, as many as are wanted and the buffer holds.
+    [[nodiscard]] std::uint32_t fill() const noexcept { return std::min(periods_, capacity()) * period_; }
     [[nodiscard]] std::uint32_t periods() const noexcept { return periods_; }
     [[nodiscard]] std::uint32_t floor_periods() const noexcept { return std::max(periods_floor_, kStartPeriods); }
     [[nodiscard]] std::uint64_t underruns() const noexcept { return underruns_; }
@@ -145,6 +161,49 @@ private:
     std::int64_t last_wake_ns_ = 0;
     std::int64_t last_trouble_ns_ = 0;
     std::uint64_t underruns_ = 0u;
+};
+
+// A gain that moves in a straight line over `length` frames instead of a step: the sound starting again after silence
+// (the stream's start, an under-run, a pause ending) and the sound stopping for a pause, with no click either way.
+class GainRamp {
+public:
+    // The frames a whole move takes: 5 ms at `rate`, at least one.
+    void set_rate(std::uint32_t rate) noexcept { step_ = 1.0f / static_cast<float>(std::max(rate / 200u, 1u)); }
+    // The next frames written start from nothing and rise to full.
+    void from_silence() noexcept {
+        gain_ = 0.0f;
+        target_ = 1.0f;
+    }
+    // Towards full (`on`) or nothing.
+    void toward(bool on) noexcept { target_ = on ? 1.0f : 0.0f; }
+    // Down to nothing: what is written now would be heard as silence.
+    [[nodiscard]] bool silent() const noexcept { return gain_ == 0.0f && target_ == 0.0f; }
+    [[nodiscard]] float gain() const noexcept { return gain_; }
+
+    // `frames` interleaved frames of `channels` channels scaled in place; nothing touched at full gain.
+    void apply(float* samples, std::uint32_t frames, std::uint32_t channels) noexcept {
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            if (gain_ == target_) {
+                if (gain_ == 1.0f) {
+                    return;
+                }
+                if (gain_ == 0.0f) {
+                    std::fill(samples + static_cast<std::size_t>(i) * channels,
+                              samples + static_cast<std::size_t>(frames) * channels, 0.0f);
+                    return;
+                }
+            }
+            gain_ = gain_ < target_ ? std::min(gain_ + step_, target_) : std::max(gain_ - step_, target_);
+            for (std::uint32_t c = 0; c < channels; ++c) {
+                samples[static_cast<std::size_t>(i) * channels + c] *= gain_;
+            }
+        }
+    }
+
+private:
+    float gain_ = 1.0f;
+    float target_ = 1.0f;
+    float step_ = 1.0f / 240.0f;
 };
 
 // A device's request for `frames` frames of `channels` channels, made by `render` in pieces of at most `room` frames

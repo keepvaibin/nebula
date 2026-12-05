@@ -884,12 +884,130 @@ void test_fill_policy() {
     expect(fill.wake(now, 0u) == FillPolicy::Change::None && fill.periods() == 4u, "never past four periods", fill.periods());
     (void)steady(900 * 1000 * kMs);
     expect(fill.periods() == 4u, "the floor rose with the under-run at four", fill.periods());
-    // A stream opened again keeps the session's floor; a small buffer caps the frames.
+    // A stream opened again keeps the session's floor; a small buffer caps the fill at the whole periods it holds and
+    // asks for a larger one.
     fill.open(480u, 1000u, 48000u);
-    expect(fill.periods() == 4u && fill.fill() == 1000u, "reopened: the floor kept, the buffer the most", fill.fill());
+    expect(fill.periods() == 4u && fill.fill() == 960u && fill.wants_bigger_buffer(),
+           "reopened: the floor kept, the buffer's whole periods the most", fill.fill());
     FillPolicy fresh;
     fresh.open(480u, 4800u, 48000u);
     expect(fresh.fill() == 960u && fresh.underruns() == 0u, "a new session starts at two periods", fresh.fill());
+}
+
+// A device that drains one period each wake, fed the fill less what it holds, as audio_device_wasapi.cpp does: the
+// frames written in `seconds` and the wakes that found it empty.
+struct DrainResult {
+    std::uint64_t written = 0u;
+    std::uint64_t empty_wakes = 0u;
+    std::uint32_t least_fill = 0xFFFFFFFFu;
+    bool whole_periods = true;
+    bool within_buffer = true;
+};
+
+DrainResult drain(galaxy::host::FillPolicy& fill, std::uint32_t period, std::uint32_t buffer, std::uint32_t rate,
+                  std::int64_t& now, std::int64_t seconds, std::uint32_t trouble_every = 0u) {
+    DrainResult out;
+    const std::int64_t period_ns = static_cast<std::int64_t>(period) * 1'000'000'000 / rate;
+    std::uint32_t padding = fill.fill();
+    const std::int64_t wakes = seconds * 1'000'000'000 / period_ns;
+    for (std::int64_t i = 0; i < wakes; ++i) {
+        now += period_ns;
+        padding = padding > period ? padding - period : 0u;
+        if (trouble_every != 0u && i % trouble_every == 0) {
+            padding = 0u;  // a stall: the device ran dry
+        }
+        out.empty_wakes += padding == 0u ? 1u : 0u;
+        (void)fill.wake(now, padding);
+        const std::uint32_t f = fill.fill();
+        out.least_fill = std::min(out.least_fill, f);
+        out.whole_periods = out.whole_periods && f % period == 0u;
+        out.within_buffer = out.within_buffer && f <= buffer;
+        if (padding < f) {
+            out.written += f - padding;
+            padding = f;
+        }
+    }
+    return out;
+}
+
+// The low-latency stream of the 2-core laptop's logs (buffer 1056, period 480 frames, 2.2 periods): the fill is whole
+// periods inside the buffer however many under-runs and quiet minutes pass, the device is fed the whole rate, and the
+// periods wanted past the buffer ask for a larger one. The fill once counted down from 1056 in periods to 96 frames and
+// fed a fifth of the rate (80 sound blocks a second): never again.
+void test_fill_low_latency_buffer() {
+    using galaxy::host::FillPolicy;
+    constexpr std::int64_t kMs = 1'000'000;
+    FillPolicy fill;
+    fill.open(480u, 1056u, 48000u);
+    std::int64_t now = 0;
+    fill.started(now);
+    expect(fill.capacity() == 2u && fill.fill() == 960u && !fill.wants_bigger_buffer(),
+           "1056/480: two whole periods to start", fill.fill());
+    // Repeated under-runs (a stall every half second for a minute), then ten quiet minutes, three times over.
+    for (int round = 0; round < 3; ++round) {
+        const DrainResult stalls = drain(fill, 480u, 1056u, 48000u, now, 60, 50u);
+        expect(stalls.whole_periods && stalls.within_buffer && stalls.least_fill >= 960u,
+               "1056/480 under-runs: whole periods inside the buffer", stalls.least_fill);
+        const DrainResult quiet = drain(fill, 480u, 1056u, 48000u, now, 600);
+        expect(quiet.whole_periods && quiet.within_buffer && quiet.least_fill >= 960u && quiet.empty_wakes == 0u,
+               "1056/480 quiet: never below two periods, never empty", quiet.least_fill);
+        const double per_second = static_cast<double>(quiet.written) / 600.0;
+        expect(per_second > 47900.0 && per_second < 48100.0, "1056/480 quiet: the whole rate fed", per_second);
+    }
+    expect(fill.wants_bigger_buffer(), "1056/480: under-runs want more periods than the buffer holds", fill.periods());
+    // The larger buffer (40 ms, 1920 frames): the same floor, four periods held, nothing more asked.
+    fill.open(480u, 1920u, 48000u);
+    expect(fill.capacity() == 4u && fill.fill() == fill.periods() * 480u && !fill.wants_bigger_buffer(),
+           "the larger buffer holds the periods wanted", fill.fill());
+    const DrainResult larger = drain(fill, 480u, 1920u, 48000u, now, 600);
+    expect(larger.empty_wakes == 0u && larger.whole_periods && larger.within_buffer, "the larger buffer: never empty",
+           static_cast<double>(larger.empty_wakes));
+    // Another endpoint: the last one's floor is forgotten.
+    fill.forget();
+    fill.open(480u, 1056u, 48000u);
+    expect(fill.periods() == 2u && fill.fill() == 960u && !fill.wants_bigger_buffer(),
+           "a new endpoint starts at two periods", fill.periods());
+    // 44.1 kHz: 448-frame periods (10.16 ms, not a whole number of milliseconds) in a 1032-frame buffer (2.3 periods).
+    FillPolicy cd;
+    cd.open(448u, 1032u, 44100u);
+    std::int64_t t = 0;
+    cd.started(t);
+    const DrainResult at44 = drain(cd, 448u, 1032u, 44100u, t, 60, 37u);
+    expect(at44.whole_periods && at44.within_buffer && at44.least_fill == 896u, "44.1 kHz: whole 448-frame periods",
+           at44.least_fill);
+    const DrainResult at44_quiet = drain(cd, 448u, 1032u, 44100u, t, 600);
+    const double cd_rate = static_cast<double>(at44_quiet.written) / 600.0;
+    expect(at44_quiet.empty_wakes == 0u && cd_rate > 44000.0 && cd_rate < 44200.0, "44.1 kHz: the whole rate fed", cd_rate);
+    // A buffer smaller than one period still keeps one whole period.
+    FillPolicy tiny;
+    tiny.open(480u, 300u, 48000u);
+    expect(tiny.fill() == 480u, "a buffer under a period: one period", tiny.fill());
+    (void)kMs;
+}
+
+// The gain ramp: from silence to full in 5 ms with no step, full untouched, down to nothing and silent after.
+void test_gain_ramp() {
+    galaxy::host::GainRamp ramp;
+    ramp.set_rate(48000u);  // 240 frames
+    std::vector<float> ones(600u * 2u, 1.0f);
+    ramp.apply(ones.data(), 600u, 2u);
+    expect(ones.front() == 1.0f && ones.back() == 1.0f, "ramp: full gain leaves the sound alone", ones.front());
+    ramp.from_silence();
+    std::fill(ones.begin(), ones.end(), 1.0f);
+    ramp.apply(ones.data(), 600u, 2u);
+    float largest_step = ones[0];
+    for (std::size_t i = 1; i < 600u; ++i) {
+        largest_step = std::max(largest_step, std::fabs(ones[i * 2u] - ones[(i - 1u) * 2u]));
+    }
+    expect(ones[0] < 0.01f && ones[0] == ones[1], "ramp: rises from silence, both channels alike", ones[0]);
+    expect(largest_step <= 1.0f / 239.0f && ones[242u * 2u] == 1.0f && ones.back() == 1.0f,
+           "ramp: full in 240 frames, no step larger than 1/240", largest_step);
+    ramp.toward(false);
+    std::fill(ones.begin(), ones.end(), 1.0f);
+    expect(!ramp.silent(), "ramp: not silent while falling", ramp.gain());
+    ramp.apply(ones.data(), 600u, 2u);
+    expect(ones[0] > 0.99f && ones[242u * 2u] == 0.0f && ones.back() == 0.0f && ramp.silent(),
+           "ramp: falls to nothing in 240 frames and stays", ones[120u * 2u]);
 }
 
 // A device's request is made in pieces no larger than the buffer made before it, with no allocation, the same samples
@@ -953,6 +1071,8 @@ int main() {
     test_fir_longest();
     test_pull_clock();
     test_fill_policy();
+    test_fill_low_latency_buffer();
+    test_gain_ramp();
     test_pull_in_pieces();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", g_failures);

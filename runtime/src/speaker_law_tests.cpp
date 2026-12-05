@@ -6,6 +6,7 @@
 #include "galaxy/test_temp.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -679,7 +680,75 @@ void test_device_change() {
 }  // namespace
 
 #if !defined(SPEAKER_LAW_REFERENCE)
+// Point 8 on the platforms' own tables: a Windows channel mask names its channels in bit order (ksmedia.h's SPEAKER_*
+// values written out here, apart from the library), SDL's order is SDL_audio.h's for every count, and every layout of
+// point 9 comes back from its mask as the tests above take it. A 5.1 receiver's side pair and a 7.1's backs are never
+// swapped, and the low frequency is the fourth channel wherever it is present.
+void test_channel_maps() {
+    constexpr std::uint32_t FL = 0x1, FR = 0x2, FC = 0x4, LF = 0x8, BL = 0x10, BR = 0x20, FLC = 0x40, FRC = 0x80, BC = 0x100,
+                            SL = 0x200, SR = 0x400, TC = 0x800, TFL = 0x1000, TFR = 0x4000, TBL = 0x8000, TBR = 0x20000;
+    constexpr Speaker L = Speaker::Left, R = Speaker::Right, C = Speaker::Center, LFE = Speaker::LowFrequency,
+                      SLs = Speaker::SideLeft, SRs = Speaker::SideRight, BLs = Speaker::BackLeft, BRs = Speaker::BackRight,
+                      O = Speaker::Other;
+    struct Case {
+        const char* name;
+        std::uint32_t mask;
+        std::vector<Speaker> order;
+    };
+    const Case cases[] = {
+        {"stereo", FL | FR, {L, R}},
+        {"3.0", FL | FR | FC, {L, R, C}},
+        {"quad", FL | FR | BL | BR, {L, R, BLs, BRs}},
+        {"5.1 back (KSAUDIO_SPEAKER_5POINT1)", FL | FR | FC | LF | BL | BR, {L, R, C, LFE, BLs, BRs}},
+        {"5.1 side (KSAUDIO_SPEAKER_5POINT1_SURROUND)", FL | FR | FC | LF | SL | SR, {L, R, C, LFE, SLs, SRs}},
+        {"7.1 (KSAUDIO_SPEAKER_7POINT1_SURROUND)", FL | FR | FC | LF | BL | BR | SL | SR, {L, R, C, LFE, BLs, BRs, SLs, SRs}},
+        {"7.1 wide (KSAUDIO_SPEAKER_7POINT1)", FL | FR | FC | LF | BL | BR | FLC | FRC, {L, R, C, LFE, BLs, BRs, O, O}},
+        {"6.1", FL | FR | FC | LF | BC | SL | SR, {L, R, C, LFE, O, SLs, SRs}},
+        {"7.1.4", FL | FR | FC | LF | BL | BR | SL | SR | TFL | TFR | TBL | TBR, {L, R, C, LFE, BLs, BRs, SLs, SRs, O, O, O, O}},
+        {"top centre and reserved bits", FL | FR | TC | 0x40000u | 0x80000000u, {L, R, O}},
+    };
+    for (const Case& c : cases) {
+        std::array<Speaker, 18> got{};
+        const std::size_t n = galaxy::audio::speakers_of_channel_mask(c.mask, got);
+        const bool same = n == c.order.size() && std::equal(c.order.begin(), c.order.end(), got.begin());
+        expect(same, std::string("channel mask ") + c.name + ": bit order, each named from its bit", static_cast<double>(n));
+    }
+    // A short span is never overrun.
+    std::array<Speaker, 3> short_span{};
+    expect(galaxy::audio::speakers_of_channel_mask(FL | FR | FC | LF | BL | BR, short_span) == 3u && short_span[2] == C,
+           "channel mask: at most the span's size written");
+    // Every layout of point 9 is what its mask gives.
+    const std::map<std::string, std::uint32_t> masks = {
+        {"2.0", FL | FR}, {"3.0", FL | FR | FC}, {"4.0", FL | FR | BL | BR}, {"5.1 side", FL | FR | FC | LF | SL | SR},
+        {"5.1 back", FL | FR | FC | LF | BL | BR}, {"7.1", FL | FR | FC | LF | BL | BR | SL | SR},
+        {"7.1.4", FL | FR | FC | LF | BL | BR | SL | SR | TFL | TFR | TBL | TBR}};
+    for (const Layout& layout : layouts()) {
+        std::array<Speaker, 18> got{};
+        const std::size_t n = galaxy::audio::speakers_of_channel_mask(masks.at(layout.name), got);
+        expect(n == layout.speakers.size() && std::equal(layout.speakers.begin(), layout.speakers.end(), got.begin()),
+               std::string("layout ") + layout.name + " is its Windows mask", static_cast<double>(n));
+    }
+    // SDL_audio.h's orders.
+    const std::vector<std::vector<Speaker>> sdl = {
+        {L, R}, {L, R}, {L, R}, {L, R, LFE}, {L, R, BLs, BRs}, {L, R, LFE, BLs, BRs}, {L, R, C, LFE, BLs, BRs},
+        {L, R, C, LFE, O, SLs, SRs}, {L, R, C, LFE, BLs, BRs, SLs, SRs}};
+    for (int count = 0; count <= 8; ++count) {
+        const auto got = galaxy::audio::sdl_channel_order(count);
+        const auto& want = sdl[static_cast<std::size_t>(count)];
+        expect(got.size() == want.size() && std::equal(want.begin(), want.end(), got.begin()),
+               "SDL order for " + std::to_string(count) + " channels", static_cast<double>(got.size()));
+    }
+    expect(galaxy::audio::sdl_channel_order(12).size() == 8u, "SDL: more than eight channels open as eight");
+    // The kinds each platform reports for the same 7.1 device agree.
+    std::array<Speaker, 18> win{};
+    const std::size_t n = galaxy::audio::speakers_of_channel_mask(FL | FR | FC | LF | BL | BR | SL | SR, win);
+    expect(galaxy::audio::speaker_kinds(std::span<const Speaker>(win.data(), n)) ==
+               galaxy::audio::speaker_kinds(galaxy::audio::sdl_channel_order(8)),
+           "7.1: Windows and SDL report the same speakers");
+}
+
 int main() {
+    test_channel_maps();
     test_law_grid();
     test_choices();
     test_renders();
