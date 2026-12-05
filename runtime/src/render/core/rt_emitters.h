@@ -49,6 +49,17 @@ struct RtLamp {
 // limits (rt_stages.h exposure low, exposure high).
 [[nodiscard]] float rt_stage_exposure(float ambient, float key, float low = 40.0f, float high = 150.0f) noexcept;
 
+// The colour a sun takes through a day's air at a height over the ground (rise: the sine of that height, 0 to 1): the
+// air's Rayleigh scattering takes more blue than red out of its beam on the longer path of a low sun. Linear red,
+// green and blue at a luminance of 1; an overhead sun is white.
+void rt_sun_through_air(float rise, float out[3]) noexcept;
+
+// The lighting sky's colour from the dome's mean colour (linear), at a luminance of 1: a sky's light is a smooth power
+// of the wavelength, so only its blue against its red is read from the dome (a painted cyan or green sky's green set
+// back between them), at most `most` of its saturation, and its brightest channel never over `ratio` times its
+// dimmest (a clear sky's light is some 10,000 to 15,000 K: about twice as blue as red). A dome with no colour: grey.
+void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept;
+
 class RtEmitterList {
 public:
     // Whether a lamp gives light: a reach or a candela, every value finite.

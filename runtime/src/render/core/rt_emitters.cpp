@@ -38,6 +38,51 @@ float rt_stage_exposure(float ambient, float key, float low, float high) noexcep
     return low + (high - low) * lit;
 }
 
+namespace {
+constexpr float kLumaRgb[3] = {0.2126f, 0.7152f, 0.0722f};
+
+void to_unit_luma(float c[3]) noexcept {
+    const float luma = kLumaRgb[0] * c[0] + kLumaRgb[1] * c[1] + kLumaRgb[2] * c[2];
+    for (unsigned i = 0; i < 3u; ++i) {
+        c[i] = luma > 1e-6f ? c[i] / luma : 1.0f;
+    }
+}
+}  // namespace
+
+void rt_sun_through_air(float rise, float out[3]) noexcept {
+    // Rayleigh's optical depth of the whole air at sea level at the primaries' wavelengths (610, 550, 465 nm:
+    // 0.008735 x lambda^-4.08, lambda in micrometres), by the air mass past the zenith's (Kasten and Young 1989).
+    constexpr float kDepth[3] = {0.0657f, 0.1003f, 0.198f};
+    rise = std::isfinite(rise) ? std::clamp(rise, 0.0f, 1.0f) : 1.0f;
+    const float degrees = std::asin(rise) * 57.29578f;
+    const float mass = 1.0f / (rise + 0.50572f * std::pow(degrees + 6.07995f, -1.6364f));
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = std::exp(-kDepth[c] * std::max(mass - 1.0f, 0.0f));
+    }
+    to_unit_luma(out);
+}
+
+void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept {
+    const float red = std::isfinite(dome[0]) ? std::max(dome[0], 0.0f) : 0.0f;
+    const float blue = std::isfinite(dome[2]) ? std::max(dome[2], 0.0f) : 0.0f;
+    if (!(red > 1e-6f && blue > 1e-6f)) {
+        out[0] = out[1] = out[2] = 1.0f;
+        return;
+    }
+    // On a power of the wavelength through red's and blue's, green lies 0.381 of the way from red to blue in log space.
+    float hue[3] = {red, std::pow(red, 0.619f) * std::pow(blue, 0.381f), blue};
+    to_unit_luma(hue);
+    const float high = std::max(hue[0], std::max(hue[1], hue[2]));
+    const float low = std::min(hue[0], std::min(hue[1], hue[2]));
+    // The share s of the saturation where (1 + (high - 1) s) / (1 + (low - 1) s) is the ratio.
+    const float span = (high - 1.0f) - ratio * (low - 1.0f);
+    const float share = span > 1e-6f ? std::min(most, (ratio - 1.0f) / span) : most;
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = 1.0f + (hue[c] - 1.0f) * std::clamp(share, 0.0f, 1.0f);
+    }
+    to_unit_luma(out);
+}
+
 void RtEmitterList::begin() noexcept {
     emitters_.clear();
 }

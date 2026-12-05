@@ -343,6 +343,23 @@ bool the_emitters_are_finished_binned_and_linked() {
     const float exposure = rt_stage_exposure(0.39f, 1.0f);
     ok &= expect(exposure > 40.0f && exposure <= 150.0f && rt_stage_exposure(0.0f, 0.0f) == 40.0f &&
                      rt_stage_exposure(1.0f, 1.0f) == 150.0f, "the exposure lies between space's and a bright day's");
+    const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    float overhead[3]{}, low_sun[3]{};
+    rt_sun_through_air(1.0f, overhead);
+    rt_sun_through_air(0.32f, low_sun);  // 18.7 degrees, Dusty Dune's
+    ok &= expect(std::fabs(overhead[0] - 1.0f) < 1e-4f && std::fabs(overhead[2] - 1.0f) < 1e-4f, "an overhead sun is white");
+    ok &= expect(std::fabs(luma(low_sun) - 1.0f) < 1e-4f && low_sun[0] > 1.05f && low_sun[0] < 1.1f && low_sun[2] > 0.78f &&
+                     low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
+    const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
+    float sky[3]{};
+    rt_sky_hue(cyan, 0.55f, 2.2f, sky);
+    ok &= expect(std::fabs(luma(sky) - 1.0f) < 1e-4f && sky[0] < sky[1] && sky[1] < sky[2] &&
+                     std::fabs(sky[2] / sky[0] - 2.2f) < 0.01f, "a painted cyan sky lights as a blue sky, twice as blue as red at most");
+    const float grey_dome[3] = {0.3f, 0.3f, 0.3f}, black[3] = {0.0f, 0.0f, 0.0f};
+    float grey[3]{}, none[3]{};
+    rt_sky_hue(grey_dome, 0.55f, 2.2f, grey);
+    rt_sky_hue(black, 0.55f, 2.2f, none);
+    ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-4f && std::fabs(grey[2] - 1.0f) < 1e-4f && none[1] == 1.0f, "a grey or black dome lights grey");
     list.finish(150.0f);
     // 150 cd over (150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
     // game's falloff halves (r^2 / (d^2 + r^2)); reach sqrt(150 / 3) m.

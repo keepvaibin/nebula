@@ -149,6 +149,9 @@ constexpr float kRtAmbientGamma = 2.2f;
 // The share of the game's ambient the lighting sky holds at least: the console's ambient stands for the sky and the
 // bounce together, and the bounce is traced.
 constexpr float kRtAmbientShare = 0.5f;
+// The lighting sky's least share of the sun's light where a sun is traced; how much of the dome's own saturation its
+// hue keeps at most (1 all of it, 0 grey), and its bluest channel against its reddest at most (core::rt_sky_hue).
+constexpr float kRtSkyOfSun = 0.08f, kRtSkyHue = 0.55f, kRtSkyRatio = 2.2f;
 // The game's draw3D phase after the shadow volumes (NebulaFramePass.phase, MotionSignal::ScenePhase_OpaBeforeSilhouette):
 // what is drawn in it takes no drop shadow.
 constexpr std::uint8_t kRtPhaseNoShadow = 1u;
@@ -500,9 +503,24 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             }
             const bool hued = rt_->dome_mean > 0.0f && dome_luma > 1e-5f;
             art_fill = art_luma * stage_row.sky_gain;
+            // Never under a share of the sun's light where a sun is traced: a clear sky gives a face turned from the sun
+            // a twelfth or so of what the sun gives one square to it, the bounce traced on top: reference 1's shade reads
+            // at 0.38 of its lit face (encoded, the audit's G4: its grass and wood under the tree); at 0.10 of the sun
+            // Good Egg read 0.45 and Dusty Dune 0.46.
+            // The dome's hue as a sky's light (core::rt_sky_hue): a painted sky's pure blue, cyan or gold over every
+            // shade turned sand mint, stone violet and white sand lilac (Beach Bowl's dome is 17 times as blue as red);
+            // reference 1's shade is two to three times as blue as red against its lit face.
+            const float sun_luma = kLuma[0] * in.sun_light[0] + kLuma[1] * in.sun_light[1] + kLuma[2] * in.sun_light[2];
+            const bool sunned = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
+            const float fill_luma = std::max(art_fill, sunned ? kRtSkyOfSun * sun_luma : 0.0f);
+            float hue[3] = {1.0f, 1.0f, 1.0f};
+            if (hued) {
+                core::rt_sky_hue(rt_->dome_colour, kRtSkyHue, kRtSkyRatio, hue);
+            } else if (art_luma > 1e-6f) {
+                core::rt_sky_hue(art, kRtSkyHue, kRtSkyRatio, hue);
+            }
             for (unsigned c = 0; c < 3u; ++c) {
-                const float fill = hued ? std::max(rt_->dome_colour[c], 0.0f) * (art_luma / dome_luma) : art[c];
-                in.sky_light[c] = std::max(fill * stage_row.sky_gain, kRtStarlight);
+                in.sky_light[c] = std::max(hue[c] * fill_luma, kRtStarlight);
             }
         }
         // The radiance cache's world: from an anchor near the camera, so its floats stay small; the cache is keyed by
@@ -1437,6 +1455,18 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     for (int c = 0; c < 3; ++c) {
         in.sun_light[c] = (stage_named ? key_light[c] : kRtSunShare) * stage.sun_gain;
         in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
+    }
+    // A stage with air (its row's, rt_stages.tsv) sees its sun through it: lower, warmer, at the same brightness (a
+    // white sun 19 degrees up over a painted gold sand under a blue sky lit it sage). Space keeps the key's colour.
+    const float up_length = vector_length(in.up);
+    if (stage.air > 0.0f && (in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f) && up_length > 0.5f &&
+        std::isfinite(up_length)) {
+        const float rise = (in.sun[0] * in.up[0] + in.sun[1] * in.up[1] + in.sun[2] * in.up[2]) / up_length;
+        float air[3]{};
+        core::rt_sun_through_air(rise, air);
+        for (int c = 0; c < 3; ++c) {
+            in.sun_light[c] *= air[c];
+        }
     }
     in.water_clear = stage.water_clear;
     if (stage_hash != rt_->stage_told) {
