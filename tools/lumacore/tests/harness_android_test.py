@@ -204,6 +204,15 @@ def main():
         code, _ = android.start_check(StartDevice(alive=2, record=RECORD % (reason, status)), 300, 120,
                                       clock=lambda: 0.0, sleep=lambda s: None)
         check(code == want, "a start check that ends with reason %d status %d gives %s: %s" % (reason, status, want, code))
+    killed = StartDevice(alive=2, record=RECORD % (2, 9))
+    code, seen = android.start_check(killed, 300, 120, clock=killed.clock, sleep=killed.sleep)
+    check(code == 137 and "the activity's life and the process's end" in seen
+          and any(c.startswith("logcat -d -b events") for c in killed.commands)
+          and any(c == "logcat -b events -c" for c in killed.commands),
+          "a start check ended by a signal: the red names the system's events since am start: %s" % seen)
+    clean = StartDevice(alive=2, record=RECORD % (1, 0))
+    code, seen = android.start_check(clean, 300, 120, clock=clean.clock, sleep=clean.sleep)
+    check(code == 0 and "the activity's life" not in seen, "a clean start check reads no events: %s" % seen)
     hung = StartDevice(alive=-1, record="")
     code, seen = android.start_check(hung, 300, 120, clock=hung.clock, sleep=hung.sleep)
     hung_seen = seen

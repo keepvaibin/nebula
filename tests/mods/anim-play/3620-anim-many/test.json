@@ -1,0 +1,445 @@
+{
+  "harness": 1,
+  "name": "3620-anim-many",
+  "about": "nine mods (ja-many1 to ja-many9) each attach 64 cubes and play Sway on each: 576 plays alive at once, past the 512 every mod once shared (M-087); a 65th play of a mod is refused at its own limit (LUMA_E_LIMIT, reported), every play's frame reads, every stop answers and every END comes, as stopped",
+  "proves": [
+    "anim.many"
+  ],
+  "mods": [
+    "../mods/ja-many1",
+    "../mods/ja-many2",
+    "../mods/ja-many3",
+    "../mods/ja-many4",
+    "../mods/ja-many5",
+    "../mods/ja-many6",
+    "../mods/ja-many7",
+    "../mods/ja-many8",
+    "../mods/ja-many9"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3601
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3602
+      ]
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3603
+      ]
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ja-many1.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many1.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many1.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many1.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many1.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many1.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many1.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many1.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many2.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many2.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many2.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many3.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many3.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many3.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many4.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many4.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many4.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many5.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many5.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many5.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many6.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many6.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many6.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many7.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many7.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many7.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many8.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many8.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many8.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.attached",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.played",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.past_limit",
+      "is": -4
+    },
+    {
+      "fact": "mod.ja-many9.past_limit_written",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-many9.going",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.stopped",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.ends",
+      "is": 64
+    },
+    {
+      "fact": "mod.ja-many9.stopped_ends",
+      "is": 64
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many1",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many2",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many3",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many4",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many5",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many6",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many7",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many8",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "ja-many9",
+        "source": "code",
+        "level": "error",
+        "code": 104,
+        "file": "anim.play_on_model"
+      },
+      "when": "any"
+    }
+  ]
+}

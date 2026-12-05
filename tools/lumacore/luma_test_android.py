@@ -283,6 +283,10 @@ def end_before_replaced(device, old_pid, clock=time.time, sleep=time.sleep):
 # app's own, from the log since the check's am start.
 START_LOG_TAGS = ("ActivityManager", "ActivityTaskManager", "Zygote", "linker", "nativeloader") + LOG_TAGS
 START_LOG_LINES = 150
+# The system's record of the activity's life and the process's end (logcat's events buffer), for a start check whose
+# process ended other than by its own exit: am_* and wm_* lines naming the test app, and every kill and process death.
+LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash")
+LIFE_LINES = 80
 
 
 def device_state(device):
@@ -299,6 +303,17 @@ def device_state(device):
                "; ".join(resumed) or "none", len(log.strip().splitlines()), len(lines), "\n".join(lines)))
 
 
+def life_events(device):
+    """What the system did to the test app since the start check's am start (logcat -b events): which activity was
+    paused, stopped, finished or made again, and who ended the process (a kill names its reason), so a start check ended
+    by a signal says whether the system or the game ended it."""
+    log = device.adb("logcat", "-d", "-b", "events", "-v", "brief").stdout.decode("utf-8", "replace")
+    lines = [line for line in log.strip().splitlines()
+             if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS)]
+    return ("the activity's life and the process's end (logcat events, %d lines, the last %d):\n%s"
+            % (len(lines), min(len(lines), LIFE_LINES), "\n".join(lines[-LIFE_LINES:]) or "none"))
+
+
 def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     """The start check on the device (start-check above): (code, what was seen). code is the game process's exit code
     from Android's record (0 passes), None when no end was read: the test app missing, a start refused, a process that
@@ -311,6 +326,7 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
         return None, "the start check's folder could not be made: %s" % out.strip()[:200]
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
+    device.adb("logcat", "-b", "events", "-c")
     began = clock()
     code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
                              % (ACTIVITY, START_CHECK, frames))
@@ -325,6 +341,8 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
             found, ended = device.exit_record(game_pid)
             if not found and device.pid(game_pid) == game_pid:
                 continue  # pidof's answer lost, not the process
+            if ended is not None and ended > 128:
+                return ended, device.exit_seen + "\n" + life_events(device)
             return ended, device.exit_seen
         elif clock() > began + START_SECONDS:
             return None, "the game process %s never appeared in %d seconds\n%s" % (GAME_PROCESS, START_SECONDS,
