@@ -42,6 +42,7 @@
     "stream-cold-store",
     "title-reset-benchmark",
     "file-select",
-    "ending-movie"
+    "ending-movie",
+    "fsr-generation-resize"
   ]
 }

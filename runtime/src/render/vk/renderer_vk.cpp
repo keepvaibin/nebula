@@ -1088,6 +1088,7 @@ bool RendererVk::create_swapchain() {
         vkDeviceWaitIdle(device);
         fsr_generation_.destroy(swapchain_.handle);
     }
+    std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     if (fsr || swapchain_fsr_) {
         // AMD's is made anew: its handle is no swap chain Vulkan could take as the old one.
         vkDeviceWaitIdle(device);
@@ -1972,6 +1973,7 @@ void RendererVk::begin_frame() {
     apply_window_size();
     grow_rings();
     prepare_temporal_upscaler();
+    prepare_frame_generation();
     apply_dynamic_resolution();
     // draw.post: a program reading motion registers only while a temporal upscaler makes it.
     set_mod_post_motion(temporal_ != nullptr && temporal_mode());
@@ -3321,6 +3323,30 @@ void RendererVk::refresh_display_rate(bool ask) {
 // Swapchain changes (window size, VSYNC) and Match Output's internal resolution, between frames.
 // FSR 3 frame generation: chosen, with an upscaler that gives it depth and motion (FSR 3, XeSS, SGSR 2), and not DLSS,
 // whose presents are Streamline's.
+// Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names the step's
+// own size), and the swap chain's: a step change makes nothing again. Its making needs the device idle, so it is done
+// here, not when the frame's upscale is recorded.
+void RendererVk::prepare_frame_generation() {
+    if (!swapchain_fsr_ || temporal_render_w_ == 0u) {
+        return;
+    }
+    const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, swapchain_.image.width, swapchain_.image.height};
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
+        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+        return;
+    }
+    vkDeviceWaitIdle(vk::Context::get().device());
+    fsr_generation_.destroy(swapchain_.handle);
+    const bool made = fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format);
+    if (made) {
+        std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
+    } else {
+        std::copy(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_));
+    }
+    std::cerr << "[fsr3-fg] context " << sizes[0] << "x" << sizes[1] << " -> " << sizes[2] << "x" << sizes[3]
+              << (made ? ": made at the frame's start\n" : ": refused, not tried again for these sizes\n");
+}
+
 bool RendererVk::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
     const vk::Context& context = vk::Context::get();

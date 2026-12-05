@@ -95,6 +95,45 @@ Adapters& adapters() {
 }  // namespace
 #endif
 
+std::optional<HeapBytes> process_heap_bytes() {
+#if defined(_WIN32)
+    // HeapSummary (Windows 10 and later) gives a heap's committed bytes without walking it, so the fact stays cheap at
+    // any heap's size; it is looked up, so a system without it gives none.
+    struct Summary {
+        DWORD cb;
+        SIZE_T allocated;
+        SIZE_T committed;
+        SIZE_T reserved;
+        SIZE_T max_reserve;
+    };
+    using SummaryCall = BOOL(WINAPI*)(HANDLE, DWORD, Summary*);
+    static const SummaryCall summary = reinterpret_cast<SummaryCall>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "HeapSummary")));
+    if (summary == nullptr) return std::nullopt;
+    std::vector<HANDLE> heaps(64);
+    for (;;) {
+        const DWORD count = GetProcessHeaps(static_cast<DWORD>(heaps.size()), heaps.data());
+        if (count == 0) return std::nullopt;
+        if (count <= heaps.size()) {
+            heaps.resize(count);
+            break;
+        }
+        heaps.resize(count + 16u);  // heaps made since: asked again
+    }
+    const HANDLE own = GetProcessHeap();
+    HeapBytes bytes;
+    for (const HANDLE heap : heaps) {
+        Summary s{};
+        s.cb = sizeof(s);
+        if (!summary(heap, 0, &s)) continue;  // a heap destroyed since the list was taken
+        (heap == own ? bytes.own : bytes.other) += static_cast<std::uint64_t>(s.committed);
+    }
+    return bytes;
+#else
+    return std::nullopt;
+#endif
+}
+
 std::optional<std::uint64_t> process_video_bytes() {
 #if defined(_WIN32)
     const Adapters& a = adapters();

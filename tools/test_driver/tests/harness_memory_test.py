@@ -9,9 +9,11 @@ python -X utf8 -I tools/test_driver/tests/harness_memory_test.py [--work <folder
    it): `memory 1` writes process.memory at frame 0 with the seconds since frame 0 and the process's own bytes (not
    zero); no memory line writes none; `memory 0`, `memory 3601` and a bare `memory`
    are refused (the run does not start). Each fact's `video` is the process's video memory in bytes on Windows (a whole
-   number) and null elsewhere (P-376).
+   number) and null elsewhere (P-376); its `heap` and `heaps_other` the committed bytes of the default heap and of every
+   other heap on Windows, null elsewhere (P-343).
 3. Windows: process_memory_selftest.cpp (process_video_bytes against a 64 MB render target on the first hardware adapter:
-   the figure rises by at least 60 MB and falls back when it is released). Without a hardware adapter it is said, and the
+   the figure rises by at least 60 MB and falls back when it is released; process_heap_bytes against 64 MB from malloc and
+   32 MB in a heap of its own, each in its own part and given back). Without a hardware adapter it is said, and the
    test fails unless --no-gpu is given (a machine with no graphics card).
 Exit 0 only when every check holds.
 """
@@ -110,17 +112,23 @@ def main():
             if os.name == "nt":
                 check(isinstance(v.get("video"), int) and not isinstance(v.get("video"), bool) and v["video"] >= 0,
                       "the process's video memory, a whole number: %r" % v)
+                for part in ("heap", "heaps_other"):
+                    check(isinstance(v.get(part), int) and not isinstance(v.get(part), bool) and v[part] > 0,
+                          "the process's %s bytes, a whole number above 0 (P-343): %r" % (part, v))
+                check(v.get("heap", 0) + v.get("heaps_other", 0) <= v.get("bytes", 0),
+                      "the heaps are a part of private bytes: %r" % v)
             else:
                 check("video" in v and v["video"] is None, "no video memory figure off Windows: %r" % v)
+                check(v.get("heap", 0) is None and v.get("heaps_other", 0) is None, "no heap figures off Windows: %r" % v)
 
-    # 3. The video memory figure against a known allocation.
+    # 3. The heap figures and the video memory figure against known allocations.
     if os.name == "nt":
         code, said = selftest(work)
         print("process_memory_selftest: exit %d: %s" % (code, said))
         if code == 3:
-            check("--no-gpu" in sys.argv, "no hardware adapter to read the video memory figure on: " + said)
+            check("--no-gpu" in sys.argv, "no hardware adapter to read the video memory figure on (the heaps held): " + said)
         else:
-            check(code == 0, "a 64 MB render target is seen in the video memory figure: " + said)
+            check(code == 0, "the heaps' 64 MB and 32 MB and a 64 MB render target are seen in their figures: " + said)
 
     for f in failed:
         print("FAIL", f)

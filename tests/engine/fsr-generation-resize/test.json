@@ -1,0 +1,52 @@
+{
+  "harness": 1,
+  "name": "fsr-generation-resize",
+  "about": "FSR 3 with its frame generation (AMD's swap chain) through window sizes: the generation context is made for each size at a frame's start, while no command list records, and never refused (P-050: before, it was matched while the frame's list recorded, after a full GPU wait, and a refused one was tried again, with that wait, every frame). No pictures: FSR 3 frame generation presents through its own swap chain on its own timing, so a picture is not the same pixels from run to run (two runs of one build differed in every picture on both renderers, 12-05)",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "settings": [
+    "GALAXY_UPSCALER=2",
+    "GALAXY_FRAME_GENERATION=2"
+  ],
+  "steps": [
+    {
+      "at": 120,
+      "window": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "at": 260,
+      "window": [
+        960,
+        540
+      ]
+    },
+    {
+      "at": 400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[fsr3-fg\\] context [0-9]+x[0-9]+ -> 1920x1080: made at the frame's start"
+    },
+    {
+      "log": "\\[fsr3-fg\\] context [0-9]+x[0-9]+ -> 960x540: made at the frame's start"
+    },
+    {
+      "no_log": "\\[fsr3-fg\\] context .*refused"
+    }
+  ]
+}

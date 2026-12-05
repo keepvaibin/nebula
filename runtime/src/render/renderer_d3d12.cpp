@@ -3213,6 +3213,30 @@ void RendererD3D12::shutdown() {
 }
 
 // FSR 3 frame generation: chosen, with an upscaler that gives it depth and motion, and not DLSS, whose presents are Streamline's.
+// Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names the step's
+// own size), and the swap chain's: a step change makes nothing again. Its making needs the GPU idle, so it is done here
+// while no list records, not when the frame's upscale is recorded.
+void RendererD3D12::prepare_frame_generation() {
+    if (!fsr_swap_chain_ || temporal_render_w_ == 0u) {
+        return;
+    }
+    const unsigned sizes[4]{temporal_render_w_, temporal_render_h_, host_window::backbuffer_width, host_window::backbuffer_height};
+    if (fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3]) ||
+        std::equal(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_))) {
+        return;
+    }
+    wait_for_gpu();
+    fsr_generation_.destroy(swap_chain_.Get());
+    const bool made = fsr_generation_.create(device_.Get(), sizes[0], sizes[1], sizes[2], sizes[3], kBackbufferFormat);
+    if (made) {
+        std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
+    } else {
+        std::copy(std::begin(sizes), std::end(sizes), std::begin(fsr_generation_refused_));
+    }
+    std::cerr << "[fsr3-fg] context " << sizes[0] << "x" << sizes[1] << " -> " << sizes[2] << "x" << sizes[3]
+              << (made ? ": made at the frame's start\n" : ": refused, not tried again for these sizes\n");
+}
+
 bool RendererD3D12::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
     return fsr_frame_generation_compiled() && cfg.frame_generation == 2u && (cfg.upscaler == 2u || cfg.upscaler == 4u);
@@ -3295,6 +3319,7 @@ void RendererD3D12::recreate_swap_chain(bool fsr) {
     if (fsr_swap_chain_) {
         fsr_generation_.destroy(swap_chain_.Get());
     }
+    std::fill(std::begin(fsr_generation_refused_), std::end(fsr_generation_refused_), 0u);
     BOOL fullscreen = FALSE;
     if (SUCCEEDED(swap_chain_->GetFullscreenState(&fullscreen, nullptr)) && fullscreen) {
         (void)swap_chain_->SetFullscreenState(FALSE, nullptr);
@@ -3656,6 +3681,7 @@ void RendererD3D12::begin_frame() {
     reconcile_hdr_output();
     apply_window_size();
     prepare_temporal_upscaler();
+    prepare_frame_generation();
     apply_dynamic_resolution();
     sync_post_process_settings();
     {
@@ -5108,16 +5134,8 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     if (recorded && fsr_swap_chain_) {
         const unsigned display_width = host_window::backbuffer_width;
         const unsigned display_height = host_window::backbuffer_height;
-        // Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names
-        // the step's own size): a step change makes nothing again.
-        bool ready = fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height);
-        if (!ready) {
-            wait_for_gpu();
-            fsr_generation_.destroy(swap_chain_.Get());
-            ready = fsr_generation_.create(device_.Get(), temporal_render_w_, temporal_render_h_, display_width,
-                                           display_height, kBackbufferFormat);
-        }
-        if (ready) {
+        // Its context was matched at the frame's start (prepare_frame_generation); one refused draws no generated frame.
+        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, display_width, display_height)) {
             FsrFrameGeneration::Prepare prepare{};
             prepare.list = command_list_.Get();
             prepare.depth = in.depth;

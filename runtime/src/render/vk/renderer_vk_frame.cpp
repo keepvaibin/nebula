@@ -1521,15 +1521,8 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
     if (recorded && swapchain_fsr_) {
         const unsigned width = swapchain_.image.width;
         const unsigned height = swapchain_.image.height;
-        // Made for the upscaler context's render size, the largest a dynamic resolution step draws (each prepare names
-        // the step's own size): a step change makes nothing again.
-        bool ready = fsr_generation_.matches(temporal_render_w_, temporal_render_h_, width, height);
-        if (!ready) {
-            vkDeviceWaitIdle(vk::Context::get().device());
-            fsr_generation_.destroy(swapchain_.handle);
-            ready = fsr_generation_.create(temporal_render_w_, temporal_render_h_, width, height, swapchain_.format);
-        }
-        if (ready) {
+        // Its context was matched at the frame's start (prepare_frame_generation); one refused draws no generated frame.
+        if (fsr_generation_.matches(temporal_render_w_, temporal_render_h_, width, height)) {
             (void)fsr_generation_.prepare(commands_, in);
         }
     } else if (recorded && frame_generation_running()) {

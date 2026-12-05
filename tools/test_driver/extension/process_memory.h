@@ -21,4 +21,14 @@ std::optional<std::uint64_t> process_private_bytes();
 // Apple have no per-process figure a driver keeps for every API.
 std::optional<std::uint64_t> process_video_bytes();
 
+// The committed bytes of the process's heaps, the parts of private bytes a growth is told by (P-343): `own`, the process's
+// default heap, which the C runtime's allocations (the game's, the host's, the harness's) take; `other`, every other heap
+// of the process (a graphics driver's own, a system library's). Private bytes less both is memory committed outside any
+// heap (VirtualAlloc: a driver's pools, thread stacks, mapped copies). Windows only; elsewhere none.
+struct HeapBytes {
+    std::uint64_t own = 0;
+    std::uint64_t other = 0;
+};
+std::optional<HeapBytes> process_heap_bytes();
+
 }  // namespace harness

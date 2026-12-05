@@ -729,6 +729,11 @@ private:
     bool fg_hudless_ready_ = false;
     galaxy::ContentViewport fsr_rect_{};
     [[nodiscard]] bool fsr_generation_wanted() const;
+    // FSR 3's frame generation context for this frame's sizes, made at the frame's start (P-050).
+    void prepare_frame_generation();
+    // The sizes (render, display) a context was last refused for: not tried again until they change or the swap chain is
+    // made again.
+    unsigned fsr_generation_refused_[4]{};
     void take_fg_hudless_scene();
     void present_fg_hudless(const DisplayTexture& source, const galaxy::ContentViewport& content);
     [[nodiscard]] bool wants_vsync() const;

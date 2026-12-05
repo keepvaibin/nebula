@@ -9,9 +9,10 @@
 //   device pad                     the controls are a controller's (NEBULA_EXT_CONTROLS_PAD); its motor is the fact
 //                                  input.motor (0 to 255) at each change
 //   time real|steps                the host's own clocks, or fixed steps (the default)
-//   memory <seconds>               the fact process.memory {"seconds", "bytes"} at frame 0 and each <seconds> (1 to
-//                                  3600) of wall time after it: the process's own memory (process_memory.h), what a
-//                                  soak run (tools/gate/soak.py) watches for growth
+//   memory <seconds>               the fact process.memory {"seconds", "bytes", "video", "heap", "heaps_other"} at
+//                                  frame 0 and each <seconds> (1 to 3600) of wall time after it: the process's own
+//                                  memory (process_memory.h), what a soak run (tools/gate/soak.py) watches for growth,
+//                                  with its video memory and its heaps' (null where the system does not say)
 //   setup <item ...>               given to the game half in order ("setup save.spin 1", ..., "setup done")
 //   step <at|after> <action ...>   a step; `at` a frame of the test clock, or `after` with the cond lines below it
 //   cond fact <key> <op> <within|-> <JSON>   the step above waits for this fact (its newest value) to hold
@@ -1278,11 +1279,14 @@ static void sample_memory() {
     }
     const std::optional<std::uint64_t> bytes = process_private_bytes();
     const std::optional<std::uint64_t> video = process_video_bytes();  // what private bytes do not see (P-376)
+    const std::optional<HeapBytes> heaps = process_heap_bytes();      // whose private bytes they are (P-343)
     char at[32];
     std::snprintf(at, sizeof(at), "%.3f", seconds);
     write_fact("process.memory", std::string("{\"seconds\":") + at + ",\"bytes\":" +
                                      (bytes ? std::to_string(*bytes) : std::string("null")) + ",\"video\":" +
-                                     (video ? std::to_string(*video) : std::string("null")) + "}");
+                                     (video ? std::to_string(*video) : std::string("null")) + ",\"heap\":" +
+                                     (heaps ? std::to_string(heaps->own) : std::string("null")) + ",\"heaps_other\":" +
+                                     (heaps ? std::to_string(heaps->other) : std::string("null")) + "}");
 }
 
 void frame(std::uint64_t game_frames) {
