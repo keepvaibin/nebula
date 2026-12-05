@@ -287,6 +287,18 @@ START_LOG_LINES = 150
 # process ended other than by its own exit: am_* and wm_* lines naming the test app, and every kill and process death.
 LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash")
 LIFE_LINES = 80
+# A start check's read of the device's log: a log service that stops answering (the emulator's, once, after the game's
+# process was killed) is named after this long, not waited for, so the check's verdict and what it saw still print.
+LOG_SECONDS = 60
+LOG_STUCK = "the device's log did not answer"
+
+
+def read_log(device, *args):
+    """logcat with `args` (a read or a clear): its text, or a line saying it did not answer in LOG_SECONDS."""
+    try:
+        return device.adb("logcat", *args, timeout=LOG_SECONDS).stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return "%s in %d s (logcat %s)\n" % (LOG_STUCK, LOG_SECONDS, " ".join(args))
 
 
 def device_state(device):
@@ -296,7 +308,7 @@ def device_state(device):
     mine = [line for line in ps.splitlines()[1:] if PACKAGE in line]
     code, top = device.shell("dumpsys activity activities")
     resumed = [line.strip() for line in top.splitlines() if "ResumedActivity" in line][:4]
-    log = device.adb("logcat", "-d", "-v", "brief", "-s", *START_LOG_TAGS).stdout.decode("utf-8", "replace")
+    log = read_log(device, "-d", "-v", "brief", "-s", *START_LOG_TAGS)
     lines = log.strip().splitlines()[-START_LOG_LINES:]
     return ("the test app's processes: %s\nthe activity on top: %s\nthe log since am start (%d lines, the last %d):\n%s"
             % ("; ".join(" ".join(line.split()) for line in mine) or "none",
@@ -307,9 +319,9 @@ def life_events(device):
     """What the system did to the test app since the start check's am start (logcat -b events): which activity was
     paused, stopped, finished or made again, and who ended the process (a kill names its reason), so a start check ended
     by a signal says whether the system or the game ended it."""
-    log = device.adb("logcat", "-d", "-b", "events", "-v", "brief").stdout.decode("utf-8", "replace")
+    log = read_log(device, "-d", "-b", "events", "-v", "brief")
     lines = [line for line in log.strip().splitlines()
-             if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS)]
+             if PACKAGE in line or any(kill in line for kill in LIFE_EVENT_KILLS) or line.startswith(LOG_STUCK)]
     return ("the activity's life and the process's end (logcat events, %d lines, the last %d):\n%s"
             % (len(lines), min(len(lines), LIFE_LINES), "\n".join(lines[-LIFE_LINES:]) or "none"))
 
@@ -325,8 +337,8 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     if code != 0:
         return None, "the start check's folder could not be made: %s" % out.strip()[:200]
     device.shell("am force-stop " + PACKAGE)
-    device.adb("logcat", "-c")
-    device.adb("logcat", "-b", "events", "-c")
+    read_log(device, "-c")
+    read_log(device, "-b", "events", "-c")
     began = clock()
     code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
                              % (ACTIVITY, START_CHECK, frames))
@@ -856,7 +868,7 @@ def start_check_command(args):
             said = (r.stdout + r.stderr).decode("utf-8", "replace").strip().splitlines()
             print("install:", said[-1] if said else "adb install said nothing")
         code, seen = start_check(device, args.frames, args.limit)
-        log = device.adb("logcat", "-d", "-v", "brief", "-s", *LOG_TAGS).stdout.decode("utf-8", "replace")
+        log = read_log(device, "-d", "-v", "brief", "-s", *LOG_TAGS)
         print(log.strip())
         print(seen.strip())
         print("start check: %s" % ("pass" if code == 0 else "FAILED (exit %s)" % code))

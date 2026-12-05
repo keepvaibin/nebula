@@ -31,6 +31,7 @@ import importlib.util
 import io
 import pathlib
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -109,6 +110,17 @@ class StartDevice(android.Device):
 
     def sleep(self, seconds):
         self.now += seconds
+
+
+class StuckLogDevice(StartDevice):
+    """A start device whose log service stops answering once the game's process is gone (main's Check 47507046580)."""
+
+    def adb(self, *args, timeout=600, stdin=None):
+        if args[:1] == ("logcat",) and self.looks > (self.alive or 0):
+            self.commands.append(" ".join(args))
+            self.waits = getattr(self, "waits", []) + [timeout]
+            raise subprocess.TimeoutExpired(["adb"] + list(args), timeout)
+        return super().adb(*args, timeout=timeout, stdin=stdin)
 
 
 class PidsDevice(android.Device):
@@ -210,6 +222,17 @@ def main():
           and any(c.startswith("logcat -d -b events") for c in killed.commands)
           and any(c == "logcat -b events -c" for c in killed.commands),
           "a start check ended by a signal: the red names the system's events since am start: %s" % seen)
+    log_seconds = getattr(android, "LOG_SECONDS", 60)  # (getattr: the old code, without it, fails the check, not the run)
+    stuck = StuckLogDevice(alive=2, record=RECORD % (2, 9))
+    try:
+        code, seen = android.start_check(stuck, 300, 120, clock=stuck.clock, sleep=stuck.sleep)
+        stuck_said = (code, seen)
+    except subprocess.TimeoutExpired as error:
+        stuck_said = (None, "raised: %s" % error)
+    check(stuck_said[0] == 137 and "did not answer in %d s" % log_seconds in stuck_said[1]
+          and getattr(stuck, "waits", []) == [log_seconds],
+          "a log that stops answering after a kill: the check still gives its code and names the log, waited for %d s: %s"
+          % (log_seconds, stuck_said))
     clean = StartDevice(alive=2, record=RECORD % (1, 0))
     code, seen = android.start_check(clean, 300, 120, clock=clean.clock, sleep=clean.sleep)
     check(code == 0 and "the activity's life" not in seen, "a clean start check reads no events: %s" % seen)

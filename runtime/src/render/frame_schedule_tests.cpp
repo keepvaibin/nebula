@@ -544,6 +544,29 @@ void test_varying_lateness() {
     check(delay_ms > 1.8 && delay_ms < 2.4, what);
 }
 
+// P-377: the lists that a run walks twice at one t, or at a t below one it walked (each picture's t; a frame's is 1), or
+// whose frame it shows more than once. A walk at a t already walked starts a new history (walk_time), so it does not draw
+// what the first walk drew; RenderCore walks a superseded sequence once more, at t = 1, which only a sequence that has not
+// shown its frame can be (supersede), so pictures of strictly rising t keep that walk single too.
+std::size_t lists_walked_twice_at_one_t(const Run& r) {
+    std::size_t lists = 0;
+    int list = -1;
+    double last = -1.0;
+    bool twice = false;
+    for (const Shown& s : r.shown) {
+        const double t = s.picture.kind == SchedulePicture::Kind::Frame ? 1.0 : s.picture.t;
+        if (s.frame != list) {
+            lists += twice ? 1u : 0u;
+            list = s.frame;
+            last = -1.0;
+            twice = false;
+        }
+        twice |= t <= last;
+        last = t;
+    }
+    return lists + (twice ? 1u : 0u);
+}
+
 // Every rate of file E A.5 and the head's "Any refresh rate" sample points (G2.1 proof 1): the named rates, 300 random
 // ones between 40 and 500 Hz from a fixed seed (most not whole numbers), each on timed vblanks and on a swap chain that
 // tears, under steady, varying and spiking load. No picture is early, none is two in a vblank, each slot of a timed
@@ -591,13 +614,14 @@ void test_every_rate() {
                 const double lead = interpolated ? expected_lead(refresh, timed) : 0.0;
                 bool leads = true;
                 for (const Shown& s : r.shown) leads &= std::abs(s.lead - lead) < 1e-9;
+                const std::size_t twice = lists_walked_twice_at_one_t(r);
                 const bool ok = e.early == 0u && e.frames_once && (!interpolated || (e.rising && e.on_grid)) &&
-                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads;
+                                (!interpolated || l == 2 || e.lag_max < kStep / 2.0) && leads && twice == 0u;
                 if (!ok && bad++ < 10u) {
                     std::printf("  %.2f Hz %s %s: early %zu, frames once %d, rising %d, on grid %d, lag %.0f ticks, "
-                                "lead %s\n",
+                                "lead %s, lists walked twice at one t %zu\n",
                                 refresh, timed ? "timed" : "tearing", load_names[l], e.early, e.frames_once ? 1 : 0,
-                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG");
+                                e.rising ? 1 : 0, e.on_grid ? 1 : 0, e.lag_max, leads ? "right" : "WRONG", twice);
                 }
             }
         }
@@ -1375,6 +1399,9 @@ void test_walk_pairing() {
     w = schedule.walk_time(&a, nullptr, false, 1.0f, true);
     check(!w.reset && w.t_prev == 0.5f, "the same pair: motion from t = 1/2");
     schedule.walked(&a, 1.0f);
+    // P-377: the same list again at the t it was walked at has no picture before it on its clock: a new history, so it
+    // does not draw what its first walk drew (the R3.2a double walk). Play never asks for one (lists_walked_twice_at_one_t).
+    check(schedule.walk_time(&a, nullptr, false, 1.0f, false).reset, "the same list at the same t: a new history");
     arrive(schedule, kFrequency * 2, kFrequency * 2, 0, true);
     w = schedule.walk_time(&b, &a, false, 0.5f, true);
     check(!w.reset && w.t_prev == 0.0f, "the next pair from its frame before's end: t = 0");
