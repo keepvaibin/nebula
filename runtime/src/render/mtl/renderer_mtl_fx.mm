@@ -3,6 +3,7 @@
 // anti-aliasing and the wide scene with its camera. As the same functions of vk/renderer_vk_frame.cpp.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/host_extension.h"
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
@@ -235,13 +236,13 @@ void RendererMtl::record_wide_end() {
     const bool per_sample = live_->samples > 1u;
     const gpu::TextureRef wide = live_->color;
     const gpu::TextureRef wide_ms = live_->ms_color;
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
-    camera_metered_ = now;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     resolve_scene_depth();
-    // The drawn part of the wide set: what the camera meters and writes. After a load or a long pause the eye starts open.
+    // The drawn part of the wide set: what the camera meters and writes.
     const FrameMap part = scene_part();
-    scene_camera_.meter(commands_, *wide, *live_->depth, part.width, part.height, seconds > 1.0f ? -1.0f : seconds);
+    scene_camera_.meter(commands_, *wide, *live_->depth, part.width, part.height, seconds);
     const bool depth_dirty = live_->depth_dirty;
     const bool resolve_output = live_->samples > 1u && output_frame_for_window() == *live_map_ &&
                                 ensure_output_set(*live_map_, false);

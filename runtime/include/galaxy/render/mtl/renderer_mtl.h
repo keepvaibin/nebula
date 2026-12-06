@@ -18,6 +18,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/frame_pass.h"
@@ -590,7 +591,7 @@ private:
     bool ensure_wide_set(SceneSet& set);
     void record_wide_begin(const SceneClearValues* initial_clear);
     void record_wide_end();
-    std::chrono::steady_clock::time_point camera_metered_{};
+    camera::MeterClock camera_clock_;
     std::uint64_t scene_depth_serial_ = 0;
     SceneSet alt_scene_;
     FrameMap alt_scene_map_{};
