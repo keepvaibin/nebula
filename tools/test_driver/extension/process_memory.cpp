@@ -17,7 +17,10 @@
 #include <vector>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #else
+#include <malloc.h>
+
 #include <cstdio>
 #include <cstring>
 #endif
@@ -132,6 +135,28 @@ std::optional<HeapBytes> process_heap_bytes() {
         (heap == own ? bytes.own : bytes.other) += static_cast<std::uint64_t>(s.committed);
         if (heap == own) bytes.own_allocated = static_cast<std::uint64_t>(s.allocated);
     }
+    return bytes;
+#elif defined(__APPLE__)
+    // Every malloc zone together: what they took from the system and what their blocks in use hold.
+    malloc_statistics_t s{};
+    malloc_zone_statistics(nullptr, &s);
+    HeapBytes bytes;
+    bytes.own = static_cast<std::uint64_t>(s.size_allocated);
+    bytes.own_allocated = static_cast<std::uint64_t>(s.size_in_use);
+    return bytes;
+#elif defined(__ANDROID__)
+    // Bionic's mallinfo (its fields are size_t): the allocator's bytes from the system and its blocks in use.
+    const struct mallinfo m = mallinfo();
+    HeapBytes bytes;
+    bytes.own = static_cast<std::uint64_t>(m.arena) + static_cast<std::uint64_t>(m.hblkhd);
+    bytes.own_allocated = static_cast<std::uint64_t>(m.uordblks);
+    return bytes;
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    // glibc's mallinfo2: the main and other arenas' bytes from the system and the blocks in use, mapped blocks in both.
+    const struct mallinfo2 m = mallinfo2();
+    HeapBytes bytes;
+    bytes.own = static_cast<std::uint64_t>(m.arena) + static_cast<std::uint64_t>(m.hblkhd);
+    bytes.own_allocated = static_cast<std::uint64_t>(m.uordblks) + static_cast<std::uint64_t>(m.hblkhd);
     return bytes;
 #else
     return std::nullopt;

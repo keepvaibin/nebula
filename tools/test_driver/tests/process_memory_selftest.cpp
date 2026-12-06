@@ -5,16 +5,22 @@
 // printed beside it. First, process_heap_bytes (P-343): 64 MB from malloc in 256 KB blocks raises the default heap's
 // figure by at least 60 MB and not the other heaps'; 32 MB in a heap of its own raises the other heaps' by at least 30 MB
 // and not the default's; each falls back when freed. Exit 0: both hold; 1: one does not; 3: no hardware adapter (the test
-// says so, never passes on it).
+// says so, never passes on it). Elsewhere (Linux, built with c++) the heap half alone, against the C allocator's count:
+// 64 MB in 16 MB blocks (mapped on glibc: above its mmap threshold, which a freed mapped block raises, so they go first)
+// and 64 MB in 1 KB blocks (the arenas) each raise `own` and `own_allocated` by at least 60 MB, and freeing them takes
+// `own_allocated` back by 60.
 #include "process_memory.h"
 
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_4.h>
+#endif
 
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -25,6 +31,34 @@ double mb(std::uint64_t bytes) {
     return static_cast<double>(bytes) / (1024.0 * 1024.0);
 }
 
+#if !defined(_WIN32)
+// `count` blocks of `size` bytes, every page written: true when both figures see them and the in-use one gives them back.
+bool allocator_holds(std::size_t size, int count, const char* name) {
+    const auto before = harness::process_heap_bytes();
+    std::vector<char*> blocks;
+    for (int i = 0; i < count; ++i) {
+        char* block = static_cast<char*>(std::malloc(size));
+        if (block == nullptr) return false;
+        for (std::size_t at = 0; at < size; at += 4096) static_cast<volatile char*>(block)[at] = 1;
+        blocks.push_back(block);
+    }
+    const auto with = harness::process_heap_bytes();
+    for (char* block : blocks) std::free(block);
+    const auto after = harness::process_heap_bytes();
+    if (!before || !with || !after) {
+        std::printf("a heap figure is missing\n");
+        return false;
+    }
+    const double own_rise = mb(with->own) - mb(before->own);
+    const double in_use_rise = mb(with->own_allocated) - mb(before->own_allocated);
+    const double in_use_back = mb(with->own_allocated) - mb(after->own_allocated);
+    std::printf("heap, %s: own +%.1f MB, in use +%.1f, back %.1f; other %.1f\n", name, own_rise, in_use_rise, in_use_back,
+                mb(with->other));
+    return own_rise >= 60.0 && in_use_rise >= 60.0 && in_use_back >= 60.0 && with->other == 0;
+}
+#endif
+
+#if defined(_WIN32)
 void settle(ID3D11DeviceContext* context) {
     context->Flush();
     Sleep(200);  // the driver's residency is made after the work is sent
@@ -62,9 +96,17 @@ bool heaps_hold() {
                 own_rise, own_side, other_rise, other_back);
     return own_rise >= 60.0 && own_side < 8.0 && other_rise >= 30.0 && other_back >= 30.0;
 }
+#endif
 
 }  // namespace
 
+#if !defined(_WIN32)
+int main() {
+    const bool large = allocator_holds(std::size_t{16} << 20u, 4, "64 MB in 16 MB blocks");
+    const bool small = allocator_holds(1024, 65536, "64 MB in 1 KB blocks");
+    return small && large ? 0 : 1;
+}
+#else
 int main() {
     const bool heaps = heaps_hold();
     IDXGIFactory1* factory = nullptr;
@@ -139,3 +181,4 @@ int main() {
                 mb(*video_held), mb(*video_after), rise, back, mb(*private_before), mb(*private_held));
     return heaps && rise >= 60.0 && back >= 48.0 ? 0 : 1;
 }
+#endif
