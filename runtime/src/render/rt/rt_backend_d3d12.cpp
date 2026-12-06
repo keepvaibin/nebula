@@ -306,9 +306,11 @@ bool Backend::start(gpu::Device* device, void*) {
                  static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use): those at their first dispatch. A pass
-    // the driver refuses here leaves no tracer to run: the start fails, as on a device that cannot trace.
+    // the driver refuses here leaves no tracer to run: the start fails, as on a device that cannot trace. Made side
+    // by side (rt_make_each).
     const auto making = std::chrono::steady_clock::now();
-    unsigned made = 0u, later = 0u;
+    unsigned later = 0u;
+    std::vector<unsigned> passes;
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !state->micromaps) {
             continue;
@@ -317,11 +319,14 @@ bool Backend::start(gpu::Device* device, void*) {
             ++later;
             continue;
         }
-        if (state->pipelines[index] == nullptr && !state->make_pipeline(index)) {
-            delete state;  // (make_pipeline named the pass)
-            return false;
+        if (state->pipelines[index] == nullptr) {
+            passes.push_back(index);
         }
-        ++made;
+    }
+    const auto made = static_cast<unsigned>(passes.size());
+    if (!rt_make_each(passes, [state](unsigned index) { return state->make_pipeline(index); })) {
+        delete state;  // (make_pipeline named the pass)
+        return false;
     }
     std::fprintf(stderr, "[rt] passes: %u pipelines made at the start in %.1f ms, %u at their first use\n", made,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - making).count(), later);

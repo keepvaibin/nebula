@@ -492,7 +492,8 @@ bool Backend::State::make_pipeline(unsigned index) {
 // (rt_shader_made_on_first_use) are made at their first dispatch instead. False at the first pass refused.
 bool Backend::State::make_pipelines() {
     const auto making = std::chrono::steady_clock::now();
-    unsigned made = 0u, later = 0u;
+    unsigned later = 0u;
+    std::vector<unsigned> passes;
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !micromaps) {
             continue;
@@ -504,10 +505,14 @@ bool Backend::State::make_pipelines() {
             ++later;
             continue;
         }
-        if (pipelines[index] == VK_NULL_HANDLE && !make_pipeline(index)) {
-            return false;  // (make_pipeline named the pass)
+        if (pipelines[index] == VK_NULL_HANDLE) {
+            passes.push_back(index);
         }
-        ++made;
+    }
+    // Side by side (rt_make_each): each pass's module and pipeline its own.
+    const auto made = static_cast<unsigned>(passes.size());
+    if (!rt_make_each(passes, [this](unsigned index) { return make_pipeline(index); })) {
+        return false;  // (make_pipeline named the pass)
     }
     std::fprintf(stderr, "[rt] passes: %u pipelines made in %.1f ms, %u at their first use\n", made,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - making).count(), later);
