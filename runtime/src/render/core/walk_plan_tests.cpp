@@ -958,7 +958,51 @@ void test_sort_order() {
     check(ranges_of(list, 2u, ahead).empty(), "a pass the list lacks draws nothing");
 }
 
+// 2D: a list goes undrawn only where nothing it copies from the frame is for the lists after it alone.
+void test_undrawn() {
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        check(may_go_undrawn(keyed(l)), "a list that copies nothing may go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 2u}});
+        check(may_go_undrawn(keyed(l)), "a copy its own list reads (a lens flare's) lets it go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_FRAME).target = kTargetB;
+        l.draw({{0u, 0u}});
+        check(!may_go_undrawn(keyed(l)), "a copy for the lists after it alone (the pause screen's capture) keeps it drawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        l.pass(NEBULA_PASS_COPY_DEPTH).target = kTargetB;
+        check(!may_go_undrawn(keyed(l)), "a depth copy no pass of it reads keeps it drawn");
+        List t;
+        t.draw({{0u, 0u}});
+        t.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        t.draw({{0u, 2u}});
+        check(may_go_undrawn(keyed(t)), "a frame taken and read in its list lets it go undrawn");
+    }
+    {
+        List l;
+        l.draw({{0u, 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetB;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+        l.draw({{0u, 0u}});
+        check(may_go_undrawn(keyed(l)), "a list-only copy (the next list makes its own) lets it go undrawn");
+    }
+}
+
 int main() {
+    test_undrawn();
     test_frame_plan();
     test_random_plans();
     test_sort_order();
