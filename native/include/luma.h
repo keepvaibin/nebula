@@ -232,7 +232,8 @@ typedef struct LumaCore {
        out; -1: this mod has no such hook; -3: not on the game thread (nothing changes). */
     int32_t (*unhook)(const LumaMod* mod, const LumaFunction* function, uint32_t kind, LumaHook hook, void* user);
     /* Memory for the mod, `size` bytes aligned to `align` (a power of two up to 65536), counted on the Mods screen and
-       freed when the mod is taken out. Null: none left (the mod says so). From any thread. A write in front of a block
+       freed when the mod is taken out. Null: none left (the mod says so), or the mod would hold more than
+       LUMA_MEMORY_MOST bytes at once (said once in the game's log). From any thread. A write in front of a block
        or past its end is found when the block is freed or the mod taken out: the mod is turned off (MEMORY, the mod
        log's Memory.WrittenBefore or Memory.WrittenAfter) and the game goes on. */
     void* (*alloc)(const LumaMod* mod, uint64_t size, uint64_t align);
@@ -422,6 +423,10 @@ typedef struct LumaCut {
 #define LUMA_CALL_MOD 1
 /* This luma.h has LumaCore.can_call and LumaCore.holds. */
 #define LUMA_CAN_CALL 1
+
+/* The most memory one mod holds from `alloc` at once: 512 MiB. Past it `alloc` gives null, so a mod that allocates
+   without end runs out of its own memory, not the game's. */
+#define LUMA_MEMORY_MOST (512ull * 1024ull * 1024ull)
 
 /* report's own codes (docs/modding/concepts/how-nebula-loads-mods.md, `report`). */
 #define LUMA_REPORT_OUT_OF_MEMORY 1u /* Hook.OutOfMemory: args[0] the size; luma.h's `new` then traps, a fault the

@@ -1,0 +1,41 @@
+{
+  "harness": 1,
+  "name": "1123-memory-most",
+  "about": "A mod that allocates without end: alloc stops at LUMA_MEMORY_MOST (512 MiB held, 8 blocks of 64 MiB), said once in the log; a block given back makes room again; the game goes on",
+  "proves": [
+    "kernel.memory"
+  ],
+  "mods": [
+    "../mods/lt-membomb"
+  ],
+  "steps": [
+    {
+      "at": 40,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.lt-membomb.blocks",
+      "is": 8
+    },
+    {
+      "fact": "mod.lt-membomb.again",
+      "is": 1
+    },
+    {
+      "fact": "mod.lt-membomb.full_null",
+      "is": 1
+    },
+    {
+      "fact": "mod.lt-membomb.room_after_free",
+      "is": 1
+    },
+    {
+      "log": "\\[mod lt-membomb\\] alloc\\(67108864\\): it holds 512 MiB and a mod may hold at most 512 MiB; it gave nothing \\(said once\\)"
+    },
+    {
+      "no_log": "\\[mod lt-membomb\\] alloc\\(1\\): it holds"
+    }
+  ]
+}
