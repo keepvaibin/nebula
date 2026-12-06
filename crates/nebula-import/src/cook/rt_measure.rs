@@ -330,6 +330,53 @@ fn audit_row(stem: &str, name: &str, r: &Reading) {
     }
 }
 
+/// The columns of the full census (NEBULA_RT_CENSUS naming a file): a row a material record as the renderer reads it.
+pub const CENSUS_HEAD: &str = "model\tmaterial\tclass\troughness\tmetal\tior\ttransmission\ttint keep\tbase\temission\tenvironment share\t\
+lit\tblend\thidden\tlens\tdrawn sheen\tdrawn shadow\ttwin backface\tglow\tglow strength\tglow rule\tmetal kind\tthrough\twave scale\trule";
+
+/// The full census's row of one record (NEBULA_RT_CENSUS): what the record says, its hit flags read back into words,
+/// its glow and the rule that chose its class. Nothing is written without it.
+fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4], glow_rule: u8) {
+    use std::io::Write;
+    let Some(path) = std::env::var_os("NEBULA_RT_CENSUS") else { return };
+    let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
+    let on = |f: u8, bit: u8| u8::from(f & bit != 0);
+    let tint_keep = if r.tint_keep < 0.0 { "class".to_string() } else { format!("{:.2}", r.tint_keep) };
+    let _ = writeln!(
+        file,
+        "{stem}\t{name}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{tint_keep}\t{:.2} {:.2} {:.2}\t{:.2} {:.2} {:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.2} {:.2} {:.2}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{}",
+        r.class.name(),
+        r.roughness,
+        r.metal,
+        r.ior,
+        r.transmission,
+        r.base[0],
+        r.base[1],
+        r.base[2],
+        r.emission[0],
+        r.emission[1],
+        r.emission[2],
+        r.signals.environment_share,
+        on(flags[0], HIT_LIT),
+        r.signals.blend,
+        on(flags[1], HIT2_HIDDEN),
+        on(flags[1], HIT2_LENS),
+        on(flags[0], HIT_DRAWN_SHEEN),
+        on(flags[0], HIT_DRAWN_SHADOW),
+        on(flags[1], HIT2_TWIN_BACKFACE),
+        glow[0],
+        glow[1],
+        glow[2],
+        glow[3],
+        ["none", "row", "name", "class", "bloom"].get(usize::from(glow_rule)).unwrap_or(&"?"),
+        r.metal_kind,
+        r.through,
+        r.wave_scale,
+        r.rule
+    );
+}
+
 /// The class audit's row of a material with a painted reflection (NEBULA_RT_CLASS_AUDIT, after its class row): whether
 /// its colour is the record's alone and why, its colour map's mean luminance, the reflection's share, and its coordinate.
 fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2]) {
@@ -523,6 +570,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             Some(g) => (hit_record::ray_glow(&r, g), hit_record::GLOW_NONE),
             None => hit_record::glow_with_rule(stem, &m.name, &r),
         };
+        // A layer the tracer leaves out (a painted sheen or highlight shell, a black hole's core) is no light: its
+        // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
+        let (glow, rule) = if r.traced_hidden || r.traced_lens { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
         // Its colour program (program), where the colour is its stages' as read.
         let count = if r.base == read_base { count } else { 0 };
         let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
@@ -531,7 +581,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let coords = [env[0], env[1], base_coordinate(m)];
-        records.extend_from_slice(&record(&r, [flags, flags2(m, &r)], count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
+        let flags = [flags, flags2(m, &r)];
+        census_row(stem, &m.name, &r, flags, glow, rule);
+        records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
     records.extend_from_slice(&stages);
     Some(records)

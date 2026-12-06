@@ -303,10 +303,17 @@ pub fn twin_of(stem: &str, material: &str, by_name: bool) -> Option<(String, Str
     near.iter().find(|(_, r)| r.class == most).map(|(n, r)| (base.to_string(), n.clone(), r.clone()))
 }
 
-/// A far twin's material takes its near model's class and numbers (twin_of), unless a review row chose
-/// its own. Its colour, maps and emission stay its own.
+/// The rules that read a material's own row or name and stand over its near twin's class: a review row, a water row
+/// (still or falling) and lava or a sun by its name. A far twin's water (cocotwinalow water_low_v) stays water and its
+/// magma (koopavs3cylinderinsideplanetlow magma_lod_v) a hot body, where the near model's most common class would
+/// have made each an opaque dielectric.
+pub const OWN_ROW_RULES: [&str; 4] =
+    ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun, by its name"];
+
+/// A far twin's material takes its near model's class and numbers (twin_of), unless its own row or name chose its class
+/// (OWN_ROW_RULES). Its colour, maps and emission stay its own.
 pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
-    if r.rule == "the review (rt_materials.tsv)" {
+    if OWN_ROW_RULES.contains(&r.rule) {
         return;
     }
     let Some((_, _, near)) = twin_of(stem, material, false) else { return };
@@ -2169,6 +2176,14 @@ mod tests {
         none.class = Class::Metal;
         follow_twin("othermodellow", "Road_v", &mut none);
         assert_eq!(none.class, Class::Metal);
+        // A far twin's own water row or lava name keeps its class over the near model's most common one.
+        for (rule, class) in [("water (rt_water.tsv)", Class::Water), ("falling water or foam (rt_water.tsv)", Class::WaterFoam),
+                              ("lava or a sun, by its name", Class::Emissive)] {
+            let mut own = read(&painted());
+            (own.class, own.rule) = (class, rule);
+            follow_twin("testtwinlow", "Water_low_v", &mut own);
+            assert!(own.class == class && own.rule == rule, "{rule}: {:?}", own.class);
+        }
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
         assert_eq!(glow_with_rule("testtwinlow", "Grass_v", &plain).1, GLOW_BLOOM, "the near one's glow");
         assert_eq!(glow_with_rule("testtwin", "Rock_v", &plain).1, GLOW_NONE);

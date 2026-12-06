@@ -1103,3 +1103,78 @@ vrorbit	Space_Mat_v														0.5
 waterbazooka	WaterBazooka2_v														0.5
 waterbazookacapsule	WBCapsuleFrame_Mat_v														0.5
 waterbazookacapsule	WBCapsuleFrame_Mat_v(2)														0.5
+
+# The full-game census (rt_census.rs; rt-work/assets/full-material-audit.md): every model and material pair the cook
+# reads, by family, against what the family must be. Rows below are the census's findings; a later row wins field by field.
+# Crystal cages: the body and its facets one clear crystal (index 1.78, roughness 0.015, 0.05 of the art's tint through
+# it); the painted highlight and dust layers (environment maps added over the body) left out while tracing.
+crystalcagel	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcages	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagem	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagemoving	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagestick	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagelbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagesbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalbox	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalboxbreak	IndTex*	glass	0.015	0	1.78		0.05				census: a crystal cage's body: clear crystal, index 1.78, 0.05 of its art's tint through it	
+crystalcagel	CrackMat*	glass	0.015	0	1.78		0.05				census: the cage's cyan facets: the same crystal as its body (0.35 of their tint read as cyan paint)	
+crystalcagelbreak	CrackMat*	glass	0.015	0	1.78		0.05				census: the cage's cyan facets: the same crystal as its body (0.35 of their tint read as cyan paint)	
+crystalcagelbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
+crystalcagesbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
+crystalboxbreak	HiLightMat*										census: a breaking cage's painted highlight layers, the traced Fresnel mirror instead	hidden
+crystalcagel	DustMat*										census: the cage's painted dust sparkle (blended over the crystal), left out while tracing	hidden
+crystalcagestick	DustMat*										census: the cage's dust layer, drawn opaque here: the flag marks it, the renderer leaves out only blended layers, so it stays drawn	hidden
+# Space Junk's crystal pillars: both of a pillar's materials one clear crystal (CryB_v was opaque grey paint).
+assemblyblockplanet	CryA_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
+assemblyblockplanet	CryB_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
+starduststartplanet	CryA_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
+starduststartplanet	CryB_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
+# Ice: planets' ice index 1.31, roughness 0.03, 0.06 of its tint; ice beings 0.04 and 0.12 (a cyan body, its glow a
+# rt_glow row); Mario frozen in a block 0.06 so he reads through it; the block's and a rock's painted highlights left out.
+iceringiceplanet	FaceMat	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+iceringfireplanet	Ice_01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+iceringfireplanet	MeltIce_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainplanet	Ice01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainplanet	Hyouga03_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainplanet	AIceBack01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainseesawslipa	BIceBack01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainseesawslipb	BIceBack01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainseesawslipc	BIceBack01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainseesawslipd	BIceBack01_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+twinfalllakeplanet	kori_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+twinfalllakeplanetlow	kori_v	glass	0.03	0	1.31		0.06				census: planet ice, index 1.31, roughness 0.03, 0.06 of its tint	
+icemountainseesawslipa	DIceFace01_v										census: the seesaw's painted ice sheen (an environment map added over its body), as its siblings b to d	hidden
+icemountainplanet	BIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light	
+icemountainseesawslipb	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light	
+icemountainseesawslipc	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light	
+icemountainseesawslipd	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light	
+iceringfireplanet	Ice_02_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light	
+icemeramera	MiniIga23:MiniIga7:lambert20_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+icemerameraking	BodyMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+icemerameraking	CrownMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+icemeramerakingbreak	BodyMat_v*	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+icemeramerakingshock	Beam_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+basabasaice	IceBasaBasaBodyMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+basabasaice	IceBasabasaBody2_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+basabasaicehang	IceBasaBasaHangBodyMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+karikarifreeze	Karikari1_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+karikariice	OmoteMat_v*	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+karikariice	UraMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+iceman	BodyMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+icemanice	IceManIceMat_v	glass	0.04	0	1.31		0.12				census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)	
+mariofreezeice	IndTex	glass	0.03	0	1.31		0.06				census: the block Mario is frozen in: clear ice, 0.06 of its tint, Mario seen through it	
+mariofreezeice	Break_IndTex*	glass	0.03	0	1.31		0.06				census: the block Mario is frozen in: clear ice, 0.06 of its tint, Mario seen through it	
+mariofreezeice	HiLightMat										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
+mariofreezeice	Break_HiLightMat*										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
+rock	HiLightMat_v										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
+# Fire and lamps: a fire being and the lamps the art shows lit, self-lit surfaces (each its rt_glow light).
+meramera	MiniIga23:MiniIga7:lambert20_v	emissive		0							census: a fire being (Li'l Cinder): self-lit fire, not a metal (its painted reflection read as one)	
+lavabegomanplanet	GlowLightLine	emissive		0							census: the planet's glowing seam lines, self-lit	
+lavabegomanplanetmiddle	GlowLightLine	emissive		0							census: the planet's glowing seam lines, self-lit	
+reversegravityroomplanet	blue_lamp_v*	emissive		0							census: the gravity room's signal lamps, self-lit	
+reversegravityroomplanet	red_lamp_v*	emissive		0							census: the gravity room's signal lamps, self-lit	
+quarterrollgravityroomarrow	sankakulamp_v	emissive		0							census: the arrow's lamp, self-lit	
+mirrormodelpeachcastle	MadoLight_v	emissive		0							census: the castle's lit windows (the mirror's model), self-lit	
+# Falling water: Twin Falls' opaque fall sheets foam, as its blended one (taki_v_x) and every other fall.
+twinfalllakeplanet	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	
+twinfalllakeplanetlow	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	

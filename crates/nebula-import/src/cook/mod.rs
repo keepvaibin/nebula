@@ -45,6 +45,7 @@ pub mod model_ir;
 pub mod limits;
 pub mod model_write;
 pub mod rt_data;
+pub mod rt_census;
 pub mod rt_measure;
 pub mod pipeline_list;
 pub mod native_data;
