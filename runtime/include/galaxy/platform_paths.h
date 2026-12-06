@@ -37,8 +37,14 @@ namespace galaxy {
         return {};
     }
     for (const std::filesystem::path& root : {program, program.parent_path().parent_path()}) {
+        if (root.empty()) {
+            continue;
+        }
+        // A statement of its own: MSVC 14.44 leaves a temporary made on the right of `&&` (or in one arm of `?:`) alive in
+        // some functions; `!root.empty() && is_regular_file(root / "portable.txt")` lost two names a call (P-343).
+        const std::filesystem::path marker = root / "portable.txt";
         std::error_code error;
-        if (!root.empty() && std::filesystem::is_regular_file(root / "portable.txt", error)) {
+        if (std::filesystem::is_regular_file(marker, error)) {
             return root / "data";
         }
     }

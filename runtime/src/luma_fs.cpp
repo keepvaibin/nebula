@@ -1021,7 +1021,10 @@ void work(Request* request) {
 
 stdfs::path data_root() {
     const stdfs::path base = galaxy::nebula_data_directory();
-    return base.empty() ? stdfs::path() : base / "mod-data";
+    if (base.empty()) {
+        return stdfs::path();
+    }
+    return base / "mod-data";
 }
 
 // The checks every request shares: the mod, fn and out, the permission's grant (fs.exchange is bound only when
@@ -1473,7 +1476,10 @@ std::filesystem::path data_folder(std::string_view id) {
 
 std::filesystem::path exchange_folder() {
     const stdfs::path base = galaxy::nebula_data_directory();
-    return base.empty() ? stdfs::path() : base / "Exchange";
+    if (base.empty()) {
+        return stdfs::path();
+    }
+    return base / "Exchange";
 }
 
 bool path_in_rule(std::string_view path, bool empty_ok) noexcept {

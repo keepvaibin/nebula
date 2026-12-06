@@ -198,7 +198,10 @@ std::filesystem::path state_path_of(const std::filesystem::path& file) {
 std::filesystem::path file_path_locked(const State& s) {
     if (!s.path.empty()) return s.path;
     const std::filesystem::path folder = runtime_settings_folder();
-    return folder.empty() ? folder : folder / "achievements.ini";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / "achievements.ini";
 }
 
 // An imported unlock's id: one of the catalogue or a mod's key.
