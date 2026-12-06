@@ -1300,7 +1300,9 @@ static void sample_memory() {
             g.census_next += g.census_every;
         }
         if (const std::optional<std::string> census = process_heap_census()) {
-            write_fact("process.heap_census", "{\"seconds\":" + std::string(at) + ",\"heap\":" + *census + "}");
+            const std::optional<std::string> vm = process_vm_census();
+            write_fact("process.heap_census", "{\"seconds\":" + std::string(at) + ",\"heap\":" + *census +
+                                                  (vm ? ",\"vm\":" + *vm : std::string()) + "}");
         }
     }
 }

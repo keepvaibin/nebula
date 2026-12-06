@@ -41,4 +41,11 @@ std::optional<HeapBytes> process_heap_bytes();
 // virtual table, so its class): [module, rva in hex, count, bytes]. Windows only; elsewhere none.
 std::optional<std::string> process_heap_census();
 
+// The process's private memory outside the heaps' blocks, by what reserved it (P-343: private bytes grew where the default
+// heap did not): the address space walked (VirtualQuery), each reservation's committed private bytes added up under the power
+// of two of the reservation's size, as a JSON array of [log2 of the reservation's size, reservations, committed bytes]. The
+// game module's arenas reserve 4 GiB each (NebulaArena.cpp cSpan: the bucket 32), thread stacks 1 MiB or the size their
+// thread asked for, the heaps' segments and their large blocks other sizes. Windows only; elsewhere none.
+std::optional<std::string> process_vm_census();
+
 }  // namespace harness
