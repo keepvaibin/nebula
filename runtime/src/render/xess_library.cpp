@@ -42,7 +42,10 @@ bool signature_trusted(const wchar_t* path) {
 
 std::wstring directory() {
     const std::filesystem::path data = galaxy::nebula_data_directory();
-    return data.empty() ? std::wstring{} : (data / L"vendor" / L"xess-3.0.2").wstring();
+    if (data.empty()) {
+        return std::wstring{};
+    }
+    return (data / L"vendor" / L"xess-3.0.2").wstring();
 }
 
 HMODULE module() noexcept {

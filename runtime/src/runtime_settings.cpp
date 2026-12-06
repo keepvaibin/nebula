@@ -219,7 +219,10 @@ void apply_kv(RuntimeSettings& settings, const char* key, const char* value) {
 std::filesystem::path settings_path() {
     const std::filesystem::path& named = launch_args().settings;
     const std::filesystem::path folder = named.empty() ? nebula_data_directory() : named;
-    return folder.empty() ? folder : folder / "runtime_settings.ini";
+    if (folder.empty()) {
+        return folder;
+    }
+    return folder / "runtime_settings.ini";
 }
 
 // A file of an older controls version carries that version's defaults: those bindings move to the

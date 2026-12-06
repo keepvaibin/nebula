@@ -333,7 +333,10 @@ Record& record() {
 
 std::filesystem::path record_path() {
     const std::filesystem::path settings = galaxy::mods::mods_settings_file();
-    return settings.empty() ? std::filesystem::path() : settings.parent_path() / "mod-ids.json";
+    if (settings.empty()) {
+        return std::filesystem::path();
+    }
+    return settings.parent_path() / "mod-ids.json";
 }
 
 // ---- The record's form: {"format": 1, "spaces": {"<space>": {"<key>": number}}} --------------------------------------
