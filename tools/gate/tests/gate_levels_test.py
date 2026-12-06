@@ -203,6 +203,10 @@ def main():
         pace = {"pace/pc"}
         check(pace <= m and not pace & (q | lg | f), "the pace check is the main level's alone: %s" % sorted(pace & (q | lg | f)))
         check((m | lg) - step - pace <= f | {"pictures/tablet", "mods/tablet-quick"} and "measure/full" in f, "final has main's and long's: %s" % sorted((m | lg) - f))
+        # The final check's full measures (N-1043) are built: checks of the final level alone, nothing of them planned.
+        full = {"measure/full", "measure/full/tablet"}
+        check(full <= f and not full & (q | m | lg) and not any(r["check"].startswith("measure/full") for r in gate.read_lists()[1].values()),
+              "final: measure/full and measure/full/tablet run, at no other level, and are not planned: %s" % sorted(n for n in f if n.startswith("measure")))
         # A declaration of this test's own that names a stop: the main level's other discs play it on Direct3D 11 and Vulkan too.
         declared.write_text("tour/018-CosmosGardenGalaxy-4 arrive pc * RMGJ01 :: a declared picture\n", encoding="utf-8")
         named = set(gate.run_checks(args_for("--main", "--tablet", "T", "--work", str(work)), known, planned, dry=True).needs)
