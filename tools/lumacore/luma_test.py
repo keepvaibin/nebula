@@ -337,7 +337,7 @@ def read_test(folder, types=None):
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
-                       "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "saves", "clock", "rate", "paths",
+                       "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
                        "systems"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
@@ -391,6 +391,11 @@ def read_test(folder, types=None):
     census = whole(t, "census", "", 60) if "census" in t else None
     if census is not None and (census > 3600 or memory is None):
         raise HarnessError("census is 60 to 3600 seconds, with memory")
+    # "callers": true, with "census": each census also lists the heap's live blocks by the call stacks that made them
+    # (heap_callers.h: every heap call of the executable then takes a stack walk, a diagnostic run only). Windows only.
+    callers = t.get("callers", False)
+    if not isinstance(callers, bool) or (callers and census is None):
+        raise HarnessError("callers is true or false, true only with census")
     # "rate": the world clock's rate from the run's first step, in thousandths of real time, a whole number of steps a frame
     # (1000, 2000 ... 16000); the plan then counts world steps (read_rate, read_steps).
     rate = read_rate(t, bare)
@@ -586,7 +591,7 @@ def read_test(folder, types=None):
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "rate": rate, "systems": systems,
+            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
             "paths": paths}
 
 
@@ -1584,7 +1589,8 @@ def plan_text(test, out):
     if test.get("time", "steps") == "real":
         lines.append("time real")
     if test.get("memory"):
-        lines.append("memory %d" % test["memory"] + (" census %d" % test["census"] if test.get("census") else ""))
+        lines.append("memory %d" % test["memory"] + (" census %d" % test["census"] if test.get("census") else "") +
+                     (" callers" if test.get("callers") else ""))
     if test.get("paths"):
         lines.append("paths %s" % test["paths"])
     lines += test["setup"]

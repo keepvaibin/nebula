@@ -212,7 +212,7 @@ foreach ($abi in $Abis -split ",") {
         Invoke-Logged (Join-Path $Work "test-extension-$abi.log") {
             & (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
                 -Wall -Wextra -Werror "-I$root/runtime/include" "-I$root/native/include" "-I$root/native/petari/include" `
-                "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" `
+                "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" "$ext/heap_callers.cpp" `
                 "$root/runtime/src/hidden_start.cpp" -ldl -llog -o "$testBin/libnebula_test_extension.so"
         }
         Invoke-Logged (Join-Path $Work "test-half-$abi.log") {
