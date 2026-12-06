@@ -331,12 +331,15 @@ mod tests {
     #[test]
     fn the_shipped_tables_pass_their_parsers() {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
-        assert_eq!(stages.rows.len(), 12, "the stages of data/rt_stages.tsv");
-        assert!(stages.find("PhantomGalaxy").is_none(), "Ghostly lit by its art's fill, as every space stage");
-        assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain").is_empty()));
+        assert_eq!(stages.rows.len(), 48, "the stages of data/rt_stages.tsv: every stage the game loads");
+        assert!(
+            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "ambient gain") == "1"),
+            "Ghostly lit by its art's fill, as every space stage"
+        );
+        assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
-        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.0000015"));
+        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00008"));
         assert!(stages.find("HeavenlyBeachGalaxy").is_some_and(|r| stages.cell(r, "wave scale") == "0.45"));
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
         assert_eq!(effects.rows.len(), 3327, "the effects of data/rt_effects.tsv");
@@ -561,7 +564,7 @@ mod tests {
         let stages = merge(Table::Stages, STAGES, "stage\twater clear\nSurfingLv1Galaxy\t900\n", "p").unwrap();
         let parsed = parse(Table::Stages, &stages, "m", false).unwrap();
         let row = parsed.find("SurfingLv1Galaxy").unwrap();
-        assert_eq!((parsed.cell(row, "water clear"), parsed.cell(row, "air")), ("900", "0.000001"));
+        assert_eq!((parsed.cell(row, "water clear"), parsed.cell(row, "air")), ("900", "0.00003"));
         assert_eq!(stages.lines().count(), STAGES.lines().count());
         let effects = merge(Table::Effects, EFFECTS, "effect\tluminance\n2PGlowActiveLoop00\t450\n", "p").unwrap();
         let parsed = parse(Table::Effects, &effects, "m", false).unwrap();
