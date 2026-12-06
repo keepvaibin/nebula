@@ -14,7 +14,8 @@
 //                                  process's own memory (process_memory.h), what a soak run (tools/gate/soak.py) watches
 //                                  for growth, with its video memory and its heaps' (null where the system does not
 //                                  say); with census, also process.heap_census (process_heap_census) at frame 0 and each
-//                                  <s> (60 to 3600) after it, the default heap walked (P-343: whose blocks it holds)
+//                                  <s> (60 to 3600) after it, the default heap walked (P-343: whose blocks it holds);
+//                                  with callers too, its live blocks by the stacks that made them (heap_callers.h)
 //   setup <item ...>               given to the game half in order ("setup save.spin 1", ..., "setup done")
 //   step <at|after> <action ...>   a step; `at` a frame of the test clock, or `after` with the cond lines below it
 //   cond fact <key> <op> <within|-> <JSON>   the step above waits for this fact (its newest value) to hold
@@ -30,6 +31,7 @@
 // harness.end {"frame"} at the end step; harness.stop {"verdict", "reason"} when setup or a step failed. The runner
 // decides every verdict from these files.
 #include "harness.h"
+#include "heap_callers.h"
 #include "process_memory.h"
 
 #include "Game/Render/RenderPath.hpp"
@@ -636,13 +638,18 @@ bool read_line(const std::string& line, std::string& why) {
     }
     if (w[0] == "memory") {
         double census = 0.0;
-        if ((w.size() != 2u && w.size() != 4u) || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0) ||
-            (w.size() == 4u && (w[2] != "census" || !number(w[3], census) || !(census >= 60.0 && census <= 3600.0)))) {
-            why = "a memory line is `memory <seconds>`, 1 to 3600, then optionally `census <seconds>`, 60 to 3600";
+        if ((w.size() != 2u && w.size() != 4u && w.size() != 5u) || !number(w[1], value) || !(value >= 1.0 && value <= 3600.0) ||
+            (w.size() >= 4u && (w[2] != "census" || !number(w[3], census) || !(census >= 60.0 && census <= 3600.0))) ||
+            (w.size() == 5u && w[4] != "callers")) {
+            why = "a memory line is `memory <seconds>`, 1 to 3600, then optionally `census <seconds>`, 60 to 3600, and `callers`";
             return false;
         }
         g.memory_every = value;
         g.census_every = census;
+        if (w.size() == 5u && !track_heap_callers()) {
+            why = "`callers`: the heap's calls cannot be tallied here (Windows only)";
+            return false;
+        }
         return true;
     }
     if (w[0] == "paths") {
@@ -1301,8 +1308,10 @@ static void sample_memory() {
         }
         if (const std::optional<std::string> census = process_heap_census()) {
             const std::optional<std::string> vm = process_vm_census();
+            const std::optional<std::string> callers = heap_callers_census();
             write_fact("process.heap_census", "{\"seconds\":" + std::string(at) + ",\"heap\":" + *census +
-                                                  (vm ? ",\"vm\":" + *vm : std::string()) + "}");
+                                                  (vm ? ",\"vm\":" + *vm : std::string()) +
+                                                  (callers ? ",\"callers\":" + *callers : std::string()) + "}");
         }
     }
 }
