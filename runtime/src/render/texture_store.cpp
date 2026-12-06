@@ -1199,7 +1199,12 @@ void TextureStore::free_entry(std::uint32_t id) {
     }
     retire(std::move(entry.texture), entry.own.srv_index);
     entries_[id].reset();
-    blank_images_.insert(id);
+    // Below entries_.size(): a target's id (kTargetBit) is never an entry.
+    const std::size_t word = id / 64u;
+    if (freed_images_.size() <= word) {
+        freed_images_.resize(entries_.size() / 64u + 1u, 0u);
+    }
+    freed_images_[word] |= std::uint64_t{1} << (id % 64u);
     // Tables holding it read nothing from now on.
     ++revision_;
 }
@@ -1340,7 +1345,9 @@ TextureHandle TextureStore::handle(std::uint32_t id) {
         return entry.current;
     }
     // An image that never came: blank. One that went with its scene is blank too and has lost nothing.
-    if (blank_images_.insert(id).second) {
+    const std::size_t word = id / 64u;
+    const bool freed = word < freed_images_.size() && ((freed_images_[word] >> (id % 64u)) & 1u) != 0u;
+    if (!freed && blank_images_.insert(id).second) {
         galaxy::loss::note(galaxy::loss::Kind::BlankTexture);
         std::fprintf(stderr, "[texture] no image for texture %u (drawn blank)\n", id);
     }

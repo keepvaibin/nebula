@@ -331,7 +331,11 @@ private:
     bool refused_ = false;
     std::uint64_t refusals_ = 0u;
     std::uint64_t reductions_ = 0u, freed_bytes_total_ = 0u, restores_ = 0u;
+    // The images drawn blank that never came, each reported once. An image freed (free_entry) is marked in freed_images_
+    // instead, one bit an id: drawn after, it is blank and has lost nothing. Ids are never given again, so a set of the
+    // freed ones grew by a node with every image the game let go of (P-343: 2,700 a soak lap).
     std::unordered_set<std::uint32_t> blank_images_;
+    std::vector<std::uint64_t> freed_images_;
     // The frees the list walking now came with.
     std::vector<std::uint32_t> held_frees_;
     std::vector<std::vector<Retired>> retired_;
