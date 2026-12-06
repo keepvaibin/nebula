@@ -368,7 +368,12 @@ bool RendererMtl::configure_layer() {
         // Three drawables, Metal's default. With two (the one on the screen and the one being drawn) nothing can
         // wait in line, but a frame whose drawable is still up waits for it: measured in a window, one slow frame
         // then held every frame after it to every second refresh. The line is kept short in present().
-        layer.maximumDrawableCount = 3u;
+        // Set before the Metal display link takes the layer: CoreAnimation throws an NSException (uncaught on the
+        // render thread: the game ends) for -setMaximumDrawableCount: on a layer a CAMetalDisplayLink runs on, and
+        // every resize and the change to full screen configure the layer again with its link on it.
+        if (link_layer_ != (__bridge void*)layer && layer.maximumDrawableCount != 3u) {
+            layer.maximumDrawableCount = 3u;
+        }
     }
     if (layer_.width != width || layer_.height != height || layer_.vsync != vsync || layer_.layer == nullptr) {
         std::fprintf(stderr, "[metal] layer %ux%u %s vsync=%d\n", width, height, TARGET_OS_OSX ? "BGR10A2" : "BGRA8", vsync ? 1 : 0);
