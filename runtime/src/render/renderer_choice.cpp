@@ -102,14 +102,11 @@ RendererRefusal d3d12_refusal(const D3D12Facts& facts) noexcept {
     return RendererRefusal::kNone;
 }
 
-// Feature level 11_0 (the programs' shader model 5.0), constant buffers bound at an offset and written in part (the
-// draws' rows live in shared buffers), and DXGI 1.4 (the swap chain is a flip-model IDXGISwapChain3: Windows 10).
+// Feature level 11_0 (the programs' shader model 5.0). Without the Direct3D 11.1 interfaces or constant buffer offsets
+// the renderer takes its plain path, without DXGI 1.4 a bit-block-transfer swap chain (d3d11/d3d11_context.h): Windows 7.
 RendererRefusal d3d11_refusal(const D3D11Facts& facts) noexcept {
     if (!facts.device) return RendererRefusal::kNoDevice;
     if (facts.feature_level < 0xb000u) return RendererRefusal::kFeatureLevel;
-    if (!facts.device1) return RendererRefusal::kNoD3D11_1;
-    if (!facts.constant_buffer_offsets) return RendererRefusal::kConstantBufferOffsets;
-    if (!facts.dxgi14) return RendererRefusal::kNoDxgi14;
     return RendererRefusal::kNone;
 }
 

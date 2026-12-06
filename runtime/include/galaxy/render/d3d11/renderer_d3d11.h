@@ -7,8 +7,9 @@
 // a multisampled pair resolved as on Direct3D 12. A frame is recorded on the immediate context, kFramesInFlight ahead of
 // the GPU (Context::signal and wait). A scene pass's draws are recorded as ops (gpu::Encoder) and replayed after the
 // upload memory they read has reached the GPU (flush_draws), when the pass ends or the renderer draws in it itself.
-// The swap chain is a flip-model one (FLIP_DISCARD, kSwapChainBuffers, a waitable object, tearing where offered); the
-// picture is drawn into its buffer by the post chain's last pass or the plain blit, never copied.
+// The swap chain is a flip-model one (FLIP_DISCARD, kSwapChainBuffers, a waitable object, tearing where offered); without
+// DXGI 1.4 (Windows 7 and 8) a bit-block-transfer one (DXGI_SWAP_EFFECT_DISCARD, kLegacySwapChainBuffers, the device's
+// frame latency). The picture is drawn into its buffer by the post chain's last pass or the plain blit, never copied.
 //
 // The renderer's parts (d3d11/fx_d3d11.h): the post chain, the game's bloom, ambient occlusion and the scene camera, each
 // called on the immediate context with no scene pass open.
@@ -355,7 +356,7 @@ public:
     // For the renderer's parts (post chain, bloom, occlusion, camera): the immediate context with no scene pass open
     // and every recorded draw run (flush_draws, end_scene_pass); a part leaves its own state bound, and the renderer
     // binds its own again (encoder_.reset, bound_).
-    [[nodiscard]] ID3D11DeviceContext1* context() const noexcept { return d3d11::Context::get().immediate(); }
+    [[nodiscard]] ID3D11DeviceContext* context() const noexcept { return d3d11::Context::get().immediate(); }
     using GpuPass = ::galaxy::render::GpuPass;
     static constexpr unsigned kGpuPassSlots = 256u;
 
@@ -436,6 +437,8 @@ private:
     bool create_device();
     bool create_states();
     bool create_swap_chain();
+    bool create_legacy_swap_chain();  // without DXGI 1.4 (d3d11::Context::flip_model false)
+    bool take_swap_buffer(UINT width, UINT height);  // the new swap chain's buffer 0 drawn into, its size kept
     bool resize_swap_chain(std::uint32_t width, std::uint32_t height);
     void report_adapter();
     bool create_scene_targets(const FrameMap& map, unsigned samples);
@@ -476,6 +479,11 @@ private:
     void bind_constants(unsigned slot, gpu::Address address, bool vertex, bool pixel);
     void bind_rows(gpu::Address rows, gpu::Address instances);
     void reset_draw_bindings() noexcept;
+    // The plain path (d3d11/d3d11_context.h): what constant slot `slot` (b0..b3, both stages) shows from the next draw on,
+    // `window` 16-byte constants from `data` (null: nothing); plain_bind copies what the bound pipeline's programs read of
+    // each slot that changed into a buffer of its own and binds it, before a draw.
+    void plain_source(unsigned slot, const std::byte* data, UINT window) noexcept;
+    void plain_bind(ID3D11DeviceContext* ctx);
     void sync_post_process();
     [[nodiscard]] bool wants_vsync() const;
     [[nodiscard]] bool wants_hdr() const;
@@ -511,8 +519,9 @@ private:
     TextureStore* mirrored_store_ = nullptr;
 
     // The swap chain.
-    d3d11::ComPtr<IDXGISwapChain3> swap_chain_;
+    d3d11::ComPtr<IDXGISwapChain> swap_chain_;
     HANDLE frame_latency_waitable_ = nullptr;
+    bool device_latency_ = false;  // the bit-block-transfer swap chain's frame latency set on the device (IDXGIDevice1)
     // The refresh the next present is drawn for (set_present_moment), and the display model its statistics feed.
     std::int64_t present_moment_ = 0;
     DisplayModel display_model_{galaxy::qpc_frequency()};
@@ -530,6 +539,7 @@ private:
     bool presented_ = false;  // the backbuffer holds this frame's picture (present drew it)
     std::unique_lock<std::timed_mutex> surface_lock_;
     static constexpr unsigned kSwapChainBuffers = 3u;
+    static constexpr unsigned kLegacySwapChainBuffers = 2u;
 
     std::array<Frame, kFramesInFlight> frames_{};
     unsigned frame_slot_ = 0;
@@ -548,6 +558,18 @@ private:
     gpu::DrawRoot root_carried_{};             // the last root written: the next pass starts with it bound
     std::uint64_t forms_carried_ = 0u;         // and its table's channel forms
     UINT root_carried_first_ = 0u;             // where this pass's copy of it lies
+    // The plain path's (d3d11/d3d11_context.h): the roots written in system memory (write_roots), what b0..b3 show
+    // (plain_source), and the pipeline the draws are bound to.
+    std::vector<std::byte> root_cpu_;
+    struct PlainSource {
+        const std::byte* data = nullptr;
+        UINT window = 0u;              // 16-byte constants from data
+        bool dirty = true;             // copied again at the next draw
+        std::uint16_t shown = 0u;      // what the bound buffer holds: the pipeline's count when copied
+        std::uint64_t signal = 0u;     // the frame fence's last value when copied: a later signal copies it again
+    };
+    std::array<PlainSource, 4> plain_sources_{};
+    const d3d11::Pipeline* plain_pipeline_ = nullptr;
     std::array<d3d11::ComPtr<ID3D11PixelShader>, static_cast<std::size_t>(Utility::Count)> utility_ps_{};
     d3d11::ComPtr<ID3D11VertexShader> full_screen_vs_;
     // --diagnostics constants-watch: once a frame, a compute read of a ring piece checked against what was written

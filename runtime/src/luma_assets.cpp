@@ -31,6 +31,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #elif !defined(__APPLE__)
 #include <dlfcn.h>
 #endif
@@ -814,7 +815,7 @@ const Cooker* cooker() {
 #if defined(_WIN32)
         // As mod_start_check.cpp loads it: its own C runtime comes from System32.
         HMODULE const library =
-            LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            ::galaxy::win::load_beside_program(L"nebula_import.dll");
         const auto symbol = [library](const char* name) -> void* {
             return library != nullptr ? reinterpret_cast<void*>(GetProcAddress(library, name)) : nullptr;
         };

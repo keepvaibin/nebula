@@ -75,6 +75,7 @@ namespace galaxy::render::vk {
 
 #include <android/log.h>
 #include <android/native_window.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <unistd.h>
 #elif !defined(_WIN32)
@@ -431,19 +432,49 @@ std::atomic<bool> g_display_arr{false};
 // (g_pacing_quiet_qpc, PresentDepth::quiet): the late pictures of the 2 s after it do not deepen it. G10.8's A/B for the
 // game's own frames (diagnostics values, G10.5m): vote-default votes DEFAULT in place of FIXED_SOURCE, vote-always
 // switches ALWAYS in place of ONLY_IF_SEAMLESS.
+// ANativeWindow_setFrameRate (API 30) and its change-strategy form (API 31), looked up by name: below Android 11 the
+// surface casts no vote, and the activity's display mode is the request (GameActivity.applyDisplayRate).
+struct FrameRateVote {
+    int32_t (*rate)(ANativeWindow*, float, int8_t) = nullptr;
+    int32_t (*strategy)(ANativeWindow*, float, int8_t, int8_t) = nullptr;
+    FrameRateVote() {
+        if (void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL)) {
+            rate = reinterpret_cast<decltype(rate)>(dlsym(library, "ANativeWindow_setFrameRate"));
+            strategy = reinterpret_cast<decltype(strategy)>(dlsym(library, "ANativeWindow_setFrameRateWithChangeStrategy"));
+        }
+    }
+};
+
+// The change strategies' values (native_window.h's ANativeWindow_ChangeFrameRateStrategy, whose names are API 31's).
+constexpr int8_t kChangeOnlyIfSeamless = 0;
+constexpr int8_t kChangeAlways = 1;
+
+const FrameRateVote& frame_rate_vote() {
+    static const FrameRateVote vote;
+    return vote;
+}
+
 void vote_frame_rate(ANativeWindow* native, float max_fps) {
     galaxy::render::g_pacing_quiet_qpc.store(galaxy::qpc_now(), std::memory_order_relaxed);
+    const FrameRateVote& vote = frame_rate_vote();
+    if (vote.rate == nullptr || vote.strategy == nullptr) {
+        // Android 11 has the vote without its strategy: the game's own frames voted as a fixed source, as above it.
+        if (vote.rate != nullptr && galaxy::own_frame_rate(max_fps)) {
+            vote.rate(native, max_fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        }
+        return;
+    }
     if (galaxy::own_frame_rate(max_fps)) {
         const bool by_default = galaxy::diagnosing(galaxy::kDiagnoseVoteDefault);
         const bool always = galaxy::diagnosing(galaxy::kDiagnoseVoteAlways);
         if (!by_default && !always) {
-            ANativeWindow_setFrameRate(native, max_fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            vote.rate(native, max_fps, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
             return;
         }
-        ANativeWindow_setFrameRateWithChangeStrategy(
+        vote.strategy(
             native, max_fps,
             by_default ? ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT : ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-            always ? ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS : ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+            always ? kChangeAlways : kChangeOnlyIfSeamless);
         std::fprintf(stderr, "[display] vote %.0f: %s, %s\n", static_cast<double>(max_fps),
                      by_default ? "DEFAULT" : "FIXED_SOURCE", always ? "ALWAYS" : "ONLY_IF_SEAMLESS");
         return;
@@ -451,9 +482,9 @@ void vote_frame_rate(ANativeWindow* native, float max_fps) {
     const float rate = max_fps > 0.0f && std::isfinite(max_fps) ? max_fps : g_panel_fastest_hz.load(std::memory_order_relaxed);
     // --diagnostics vote-fixed (G10.12's A/B): the rate pinned as a fixed source, beside the activity's display mode.
     const bool fixed = galaxy::diagnosing(galaxy::kDiagnoseVoteFixed);
-    ANativeWindow_setFrameRateWithChangeStrategy(
+    vote.strategy(
         native, rate, fixed ? ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE : ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT,
-        ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS);
+        kChangeAlways);
     std::fprintf(stderr, "[display] vote %.0f: %s, ALWAYS\n", static_cast<double>(rate), fixed ? "FIXED_SOURCE" : "DEFAULT");
 }
 

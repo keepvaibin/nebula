@@ -130,6 +130,9 @@ $rowsModule = (-not $NoMods) -or ($Harness -ne "")
 [string[]]$gameTargets = if ($rowsModule) { @("smg_game", "smg_game_plain", "luma_self_description") } else { @("smg_game_plain") }
 $placementFacts = $null
 [string[]]$hostTargets = if ($NoMods) { @("main") } else { @("main", "nebula_mods") }
+# The native code's lowest Android: API 26 (Android 8), as the app's minSdk (app/build.gradle.kts). A call of a later
+# API is looked up when it runs (dlsym), never linked.
+$minimumApi = 26
 foreach ($abi in $Abis -split ",") {
     $triple = @{ "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android" }[$abi]
     if (-not $triple) { throw "unknown ABI $abi" }
@@ -137,7 +140,7 @@ foreach ($abi in $Abis -split ",") {
     $module = "$Work/module-$abi" -replace '\\', '/'
     Invoke-Logged (Join-Path $Work "module-$abi.log") {
         cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
+            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
             "-DNEBULA_PROFILE_GENERATE=$generate"
         # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
         # plain one only, but in a test build, whose game half is a mod).
@@ -146,14 +149,14 @@ foreach ($abi in $Abis -split ",") {
     $hostBuild = "$Work/host-$abi" -replace '\\', '/'
     Invoke-Logged (Join-Path $Work "host-$abi.log") {
         cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
-            "-DANDROID_PLATFORM=android-31" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
+            "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
         if ($LASTEXITCODE -eq 0) { cmake --build $hostBuild --target @hostTargets }
     }
     $upper = ($triple -replace '-', '_').ToUpper()
     $lower = $triple -replace '-', '_'
-    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}31-clang$wrapper")
-    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}31-clang$wrapper")
-    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}31-clang++$wrapper")
+    Set-Item "env:CARGO_TARGET_${upper}_LINKER" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+    Set-Item "env:CC_$lower" (Join-Path $llvm "${triple}$minimumApi-clang$wrapper")
+    Set-Item "env:CXX_$lower" (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper")
     Set-Item "env:AR_$lower" (Join-Path $llvm "llvm-ar$exe")
     $env:CARGO_TARGET_DIR = Join-Path $Work "cargo"
     # Source paths the library keeps (panic messages, the C its crates build) name no build machine's folders.
@@ -192,13 +195,13 @@ foreach ($abi in $Abis -split ",") {
         New-Item -ItemType Directory -Force $testBin | Out-Null
         $ext = "$driver/extension"
         Invoke-Logged (Join-Path $Work "test-extension-$abi.log") {
-            & (Join-Path $llvm "${triple}31-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
+            & (Join-Path $llvm "${triple}$minimumApi-clang++$wrapper") -std=c++20 -O2 -fPIC -shared -static-libstdc++ "-Wl,--no-undefined" `
                 -Wall -Wextra -Werror "-I$root/runtime/include" "-I$root/native/include" "-I$root/native/petari/include" `
                 "$ext/test_extension.cpp" "$ext/harness.cpp" "$ext/test_services.cpp" "$ext/data_guard.cpp" "$ext/process_memory.cpp" `
                 "$root/runtime/src/hidden_start.cpp" -ldl -llog -o "$testBin/libnebula_test_extension.so"
         }
         Invoke-Logged (Join-Path $Work "test-half-$abi.log") {
-            & (Join-Path $llvm "${triple}31-clang$wrapper") -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
+            & (Join-Path $llvm "${triple}$minimumApi-clang$wrapper") -O2 -shared -fPIC -nostdlib -ffreestanding -fno-stack-protector `
                 -fvisibility=hidden -fno-use-init-array -fuse-ld=lld "-Wl,-T,$root/native/include/luma_ctors.ld" `
                 "-Wl,--no-undefined" "-Wl,-z,defs" -Wall -Wextra -Werror "-I$root/native/include" `
                 "$driver/luma_test/luma_test.c" -o "$testBin/luma-test.so"

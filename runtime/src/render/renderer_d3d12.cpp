@@ -1,5 +1,6 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
 #include "galaxy/render/present_clock.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/render/utility_shaders.h"
 #include "dxgi_pacing.h"
 #include "galaxy/host_extension.h"
@@ -316,7 +317,7 @@ ComPtr<ID3D12DeviceFactory> agility_device_factory() {
     using GetInterface = HRESULT(WINAPI*)(REFCLSID, REFIID, void**);
     HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
     if (d3d12 == nullptr) {
-        d3d12 = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        d3d12 = ::galaxy::win::load_system_library(L"d3d12.dll");
     }
     // Looked up, not linked: a Windows without the configuration interface has no D3D12GetInterface.
     const auto get = d3d12 != nullptr ? reinterpret_cast<GetInterface>(reinterpret_cast<void*>(GetProcAddress(d3d12, "D3D12GetInterface")))
@@ -1972,6 +1973,8 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
 
     // --gpu-validation: 1 enables the D3D12 debug layer, 2 also GPU-based validation.
     const unsigned d3d_debug_level = ::galaxy::launch_args().gpu_validation;
+    using CreateFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
+    const auto create_factory2 = ::galaxy::win::system_function<CreateFactory2>(L"dxgi.dll", "CreateDXGIFactory2");
     // The runtime the device comes from: the Agility SDK's by its factory, else Windows' own. The debug layer and
     // the removal data are asked of the same one.
     const ComPtr<ID3D12DeviceFactory> agility = agility_device_factory();
@@ -1982,6 +1985,18 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
     };
     bool debug_layer_on = false;
     try {
+        // Windows without Direct3D 12 (Windows 7: no d3d12.dll, no CreateDXGIFactory2): no card runs this renderer,
+        // said before any of its calls (d3d12.dll is delay-loaded, CMakeLists.txt nebula_host_delay_loads), and the
+        // start goes on with the next renderer (host_main.cpp start_again_on_another_renderer).
+        if (::galaxy::win::system_module(L"d3d12.dll") == nullptr || create_factory2 == nullptr) {
+            if (::galaxy::launch_args().software_device) {
+                const std::string missing = software_device_missing_line(RendererKind::kD3D12);
+                std::cout << missing << '\n';
+                throw std::runtime_error(missing.substr(std::string("[gpu] ").size()));
+            }
+            if (!same_card_only_) note_no_device();
+            throw std::runtime_error("Windows has no Direct3D 12 (d3d12.dll or CreateDXGIFactory2 is missing)");
+        }
         if (d3d_debug_level >= 1) {
             ComPtr<ID3D12Debug> d;
             if (SUCCEEDED(configuration(kClsidDebug, IID_PPV_ARGS(&d)))) {
@@ -2020,7 +2035,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             flags |= DXGI_CREATE_FACTORY_DEBUG;
         }
         ComPtr<IDXGIFactory4> factory;
-        d3d_check(CreateDXGIFactory2(flags, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
+        d3d_check(create_factory2(flags, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2");
 
         // Every hardware adapter is tried in preference order and the first that
         // creates a D3D12 device is kept (entry zero may not). Legacy enumeration

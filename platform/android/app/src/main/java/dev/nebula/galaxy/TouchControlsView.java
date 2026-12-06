@@ -4,7 +4,6 @@ package dev.nebula.galaxy;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
@@ -130,7 +129,7 @@ final class TouchControlsView extends View {
     private float scale;
     private boolean haptics;
     private boolean shown = true;
-    private Insets safe = Insets.NONE;
+    private int safeLeft, safeTop, safeRight, safeBottom;  // the room the cutout and the edge gestures take
 
     // The D-pad: centre and reach.
     private float dpadX, dpadY, dpadRadius;
@@ -183,7 +182,8 @@ final class TouchControlsView extends View {
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
-        text.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+        text.setTypeface(android.os.Build.VERSION.SDK_INT >= 28 ? Typeface.create(Typeface.DEFAULT, 700, false)
+                                                                 : Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         setFocusable(false);
         configure(0.6f, true);
     }
@@ -270,7 +270,23 @@ final class TouchControlsView extends View {
 
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
-        safe = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout() | WindowInsets.Type.systemGestures());
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            final android.graphics.Insets safe =
+                insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout() | WindowInsets.Type.systemGestures());
+            safeLeft = safe.left;
+            safeTop = safe.top;
+            safeRight = safe.right;
+            safeBottom = safe.bottom;
+        } else if (android.os.Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+            // Android 9 and 10: the cutout's room (no gesture navigation's to keep clear of before Android 10's bars).
+            final android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            safeLeft = cutout.getSafeInsetLeft();
+            safeTop = cutout.getSafeInsetTop();
+            safeRight = cutout.getSafeInsetRight();
+            safeBottom = cutout.getSafeInsetBottom();
+        } else {
+            safeLeft = safeTop = safeRight = safeBottom = 0;
+        }
         layoutControls(getWidth(), getHeight());
         return insets;
     }
@@ -453,10 +469,10 @@ final class TouchControlsView extends View {
         }
         scale = Float.isNaN(layout.size) ? startingSize(width, height) : layout.size;
         final float u = dp * scale;
-        final float left = Math.max(safe.left, 0) + 20 * dp;
-        final float right = width - Math.max(safe.right, 0) - 20 * dp;
-        final float top = Math.max(safe.top, 0) + 14 * dp;
-        final float bottom = height - Math.max(safe.bottom, 0) - 18 * dp;
+        final float left = Math.max(safeLeft, 0) + 20 * dp;
+        final float right = width - Math.max(safeRight, 0) - 20 * dp;
+        final float top = Math.max(safeTop, 0) + 14 * dp;
+        final float bottom = height - Math.max(safeBottom, 0) - 18 * dp;
 
         // The right thumb's arc: A at its centre, Spin, B and Z around it.
         final float ra = 40 * u;
@@ -807,9 +823,9 @@ final class TouchControlsView extends View {
                 target = TARGET_STICK;
                 stickPointer = id;
                 // The stick centres under the thumb, kept whole on the screen.
-                stickBaseX = Math.min(Math.max(x, stickRadius + Math.max(safe.left, 0) + 8 * dp),
-                        getWidth() - stickRadius - Math.max(safe.right, 0) - 8 * dp);
-                stickBaseY = Math.min(y, getHeight() - Math.max(safe.bottom, 0) - stickRadius - 8 * dp);
+                stickBaseX = Math.min(Math.max(x, stickRadius + Math.max(safeLeft, 0) + 8 * dp),
+                        getWidth() - stickRadius - Math.max(safeRight, 0) - 8 * dp);
+                stickBaseY = Math.min(y, getHeight() - Math.max(safeBottom, 0) - stickRadius - 8 * dp);
                 stickKnobX = x;
                 stickKnobY = y;
             }

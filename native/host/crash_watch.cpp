@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The crash watcher (crash_watch.h).
 #include "crash_watch.h"
+#include "galaxy/windows_later.h"
 
 #if defined(_WIN32)
 #include <dbghelp.h>
@@ -81,14 +82,14 @@ BOOL write_dump(decltype(&MiniDumpWriteDump) write, HANDLE game, DWORD pid, HAND
         PSS_CAPTURE_HANDLE_TYPE_SPECIFIC_INFORMATION | PSS_CAPTURE_HANDLE_TRACE | PSS_CAPTURE_THREADS | PSS_CAPTURE_THREAD_CONTEXT |
         PSS_CAPTURE_THREAD_CONTEXT_EXTENDED | PSS_CREATE_BREAKAWAY | PSS_CREATE_BREAKAWAY_OPTIONAL | PSS_CREATE_USE_VM_ALLOCATIONS |
         PSS_CREATE_RELEASE_SECTION);
-    *snapshot_error = PssCaptureSnapshot(game, flags, CONTEXT_ALL, &snapshot);
+    *snapshot_error = ::galaxy::win::pss_capture_snapshot(game, flags, CONTEXT_ALL, &snapshot);
     if (*snapshot_error != ERROR_SUCCESS) {
         return write(game, pid, file, type, exception, nullptr, nullptr);
     }
     MINIDUMP_CALLBACK_INFORMATION callback{snapshot_callback, nullptr};
     const BOOL ok = write(reinterpret_cast<HANDLE>(snapshot), pid, file, type, exception, nullptr, &callback);
     const DWORD error = ok ? 0u : GetLastError();
-    PssFreeSnapshot(GetCurrentProcess(), snapshot);
+    ::galaxy::win::pss_free_snapshot(GetCurrentProcess(), snapshot);
     SetLastError(error);
     return ok;
 }

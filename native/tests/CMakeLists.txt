@@ -234,3 +234,14 @@ native_test(native_main_camera_cut_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/main
 native_test(native_luma_table_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_table_tests.cpp")
 # A mod's text read as code points by the draw and ui services (Game/System/LumaTextPoints.hpp, header only; P-374).
 native_test(native_luma_text_points_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/luma_text_points_tests.cpp")
+
+# Windows 7 SP1 x64: the game modules import nothing Windows 7 lacks (tools/check_win7_imports.py).
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(native_win7_modules "$<TARGET_FILE:smg_game>")
+    if(TARGET smg_game_plain)
+        list(APPEND native_win7_modules "$<TARGET_FILE:smg_game_plain>")
+    endif()
+    add_test(NAME native_win7_imports_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_win7_imports.py"
+                ${native_win7_modules})
+endif()

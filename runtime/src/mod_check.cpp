@@ -4,6 +4,7 @@
 #include "mod_check.h"
 
 #include "galaxy/asset_store.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/luma_game_store.h"
 #include "galaxy/mods.h"
 #include "galaxy/platform_paths.h"
@@ -43,7 +44,7 @@ const Validator* validator() {
 #else
 #if defined(_WIN32)
     void* const library =
-        LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ::galaxy::win::load_beside_program(L"nebula_import.dll");
     const auto symbol = [library](const char* name) {
         return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
     };

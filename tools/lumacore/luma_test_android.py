@@ -41,7 +41,8 @@ folder, writes the plan and judges the files that come back; this module only mo
      a capture that fails no verdict;
   3. how the process ended comes from Android's own record (ApplicationExitInfo), which Android writes a little after
      the process is gone: it is waited for until the record is there, at most EXIT_RECORD_SECONDS; a record that never
-     comes is the verdict no-exit-record (kind tool), never a verdict on the game;
+     comes is the verdict no-exit-record (kind tool), never a verdict on the game. Android 8 to 10 (API 26 to 29) keep no
+     ApplicationExitInfo: there the record is the system's log (Device.log_exit_record);
   4. the folder comes back over the local one, the app's log of the run is run.log, the device copy is removed.
 start-check is the push workflow's start check (host_main.cpp run_start_check) on a device or an emulator: the test
 app starts with the intent extra nebula.start_check (its Harness.java gives the game a run folder of its own and no
@@ -87,9 +88,19 @@ DATA_REGISTRY = os.environ.get("LUMA_TEST_DATA_REGISTRY", "D:/NebulaWork/build/g
 # The start check's run folder (files/harness/<it>) and how long the game process may take to appear after am start.
 START_CHECK = "start-check"
 START_SECONDS = 60.0
+# How long am start -W is waited for. It answers once the activity has shown its first frame; on Android 8 it never
+# answers when the process ends before one (the start check's exit 3 on a device without Vulkan): past this the start is
+# taken as made, and the process watch that follows gives the verdict.
+AM_START_SECONDS = 20.0
+# The first API level with ApplicationExitInfo (Android 11). Below it the end is read from the system's log, and an end
+# that left no line there within LOG_RECORD_SECONDS of the process going is an exit with status 0 (log_exit_record).
+EXIT_INFO_API = 30
+LOG_RECORD_SECONDS = 3.0
 
 
 class Device:
+    api = None  # the device's API level (ro.build.version.sdk), read once by api_level
+
     def __init__(self, serial):
         sdk = os.environ.get("ANDROID_HOME") or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk")
         self.adb_path = os.path.join(sdk, "platform-tools", "adb")
@@ -137,6 +148,34 @@ class Device:
 
     def abi(self):
         return self.shell("getprop ro.product.cpu.abi")[1].strip()
+
+    def api_level(self):
+        """The device's API level, read once; 0 when it could not be read (then taken as one with ApplicationExitInfo)."""
+        if self.api is None:
+            code, out = self.shell("getprop ro.build.version.sdk")
+            self.api = int(out.strip()) if code == 0 and out.strip().isdigit() else 0
+        return self.api
+
+    def start_activity(self, extras):
+        """am start -W of the test app's game screen with `extras`: (code, answer). An am that has not answered in
+        AM_START_SECONDS (Android 8's, for a process that ended before its first frame) is a start made: (0, ""), and
+        the caller looks for the process with first_pid."""
+        try:
+            return self.shell("am start -W -n %s %s" % (ACTIVITY, extras), timeout=AM_START_SECONDS)
+        except subprocess.TimeoutExpired:
+            return 0, ""
+
+    def first_pid(self):
+        """After an am start that did not answer: the game process, or, when it is gone already (it started and ended
+        while am start was waited for), the one the system's log of events last names starting (am_proc_start); ""
+        when neither."""
+        now = self.pid()
+        if now:
+            return now
+        r = self.adb("logcat", "-d", "-b", "events", timeout=60)
+        text = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+        started = re.findall(r"\bam_proc_start\b[^\[]*\[\d+,(\d+),\d+,%s," % re.escape(GAME_PROCESS), text)
+        return started[-1] if started else ""
 
     def free_bytes(self, path="/data"):
         """Free room of the partition `path` is in (df), or None when df said nothing readable."""
@@ -238,7 +277,10 @@ class Device:
         Android writes the record after the process is gone (tens of milliseconds later, more on a busy device), and
         first with reason 0 (UNKNOWN), its real reason and status following: until the record is there with a known
         reason this asks again, for up to EXIT_RECORD_SECONDS (read on `clock`, waited with `sleep`). Returns (found,
-        code): found False is a record that never came, which is the tool's fault and no verdict on the game."""
+        code): found False is a record that never came, which is the tool's fault and no verdict on the game.
+        Below EXIT_INFO_API the record is the system's log (log_exit_record)."""
+        if 0 < self.api_level() < EXIT_INFO_API:
+            return self.log_exit_record(pid, clock, sleep)
         began = clock()
         deadline = began + EXIT_RECORD_SECONDS
         pause = 0.1
@@ -269,6 +311,36 @@ class Device:
             # Asked again a little less often the longer it takes: adb calls do not hurry a record that is slow.
             sleep(pause)
             pause = min(1.0, pause * 1.5)
+
+    def log_exit_record(self, pid, clock=time.time, sleep=time.sleep):
+        """The end of process `pid` on Android 8 to 10, which keep no ApplicationExitInfo, from the system's log, as
+        exit_record's codes: a crash, Java or native (the activity manager's am_crash), 134; an exit with a status other
+        than 0 (Zygote, which reaps every app process: "Process <pid> exited cleanly (<status>)"), that status; a signal
+        other than SIGKILL (Zygote: "exited due to signal (<n>)"), 128 + n; a kill (am_kill, or lmkd's killinfo), 137.
+        Zygote writes no line for status 0 or for SIGKILL, and the process is reaped before pidof stops naming it: none of
+        these lines within LOG_RECORD_SECONDS is an exit with status 0. Always found."""
+        began = clock()
+        crash = re.compile(r"\bam_crash\b[^\[]*\[\d+,%s," % pid)
+        kill = re.compile(r"(\bam_kill\b[^\[]*\[\d+,%s,|\bkillinfo\b[^\[]*\[%s,)" % (pid, pid))
+        zygote = re.compile(r"Process %s (exited cleanly|exited due to signal) \((\d+)\)" % pid)
+        while True:
+            events = self.adb("logcat", "-d", "-b", "events", timeout=60).stdout.decode("utf-8", "replace").splitlines()
+            reaped = self.adb("logcat", "-d", "-s", "Zygote", timeout=60).stdout.decode("utf-8", "replace").splitlines()
+            line = next((e for e in events if crash.search(e)), None)
+            code = 134 if line else None
+            if code is None:
+                line = next((z for z in reaped if zygote.search(z)), None)
+                if line:
+                    m = zygote.search(line)
+                    code = int(m.group(2)) + (128 if m.group(1) == "exited due to signal" else 0)
+            if code is None:
+                line = next((e for e in events if kill.search(e)), None)
+                code = 137 if line else None
+            if code is not None or clock() >= began + LOG_RECORD_SECONDS:
+                said = line.strip() if line else "no crash, kill or Zygote line in %.1f s: status 0" % (clock() - began)
+                self.exit_seen = "pid %s (API %d, the system's log): %s\n" % (pid, self.api_level(), said)
+                return True, 0 if code is None else code
+            sleep(0.5)
 
 
 def end_before_replaced(device, old_pid, clock=time.time, sleep=time.sleep):
@@ -423,11 +495,10 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     read_log(device, "-b", "events", "-c")
     starts = system_starts(device)
     began = clock()
-    code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
-                             % (ACTIVITY, START_CHECK, frames))
+    code, out = device.start_activity("--es nebula.harness %s --ei nebula.start_check %d" % (START_CHECK, frames))
     if code != 0 or "Error" in out:
         return None, "am start: %s" % out.strip()[:300]
-    game_pid = ""
+    game_pid = device.first_pid() if not out else ""
     memory, memory_at = [], began
     while clock() < began + limit:
         if clock() >= memory_at:
@@ -670,11 +741,11 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     device.shell("am force-stop " + PACKAGE)
     device.adb("logcat", "-c")
     began = clock()
-    code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.seconds %d" % (
-        ACTIVITY, name, limit + int(lt.HANG_SECONDS) + 30))
+    code, out = device.start_activity("--es nebula.harness %s --ei nebula.seconds %d" % (
+        name, limit + int(lt.HANG_SECONDS) + 30))
     if code != 0 or "Error" in out:
         raise lt.SetupFailed("am start: %s" % out.strip()[:300])
-    ended, game_pid, gone, starts = None, "", False, 1
+    ended, game_pid, gone, starts = None, device.first_pid() if not out else "", False, 1
     # The game's progress is read from the device's log (lt.Progress). The limit is when the runner looks at how the run
     # stands, judged by the steps as on a PC (luma_test.py watch_run, evaluate): the game's own --seconds is set beyond it.
     # Hung when no step came for lt.HANG_SECONDS while the process lived; a limit that passes in a pause waits for steps to

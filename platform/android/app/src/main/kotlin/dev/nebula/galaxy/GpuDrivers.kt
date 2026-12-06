@@ -37,9 +37,10 @@ object GpuDrivers {
     private const val META = "meta.json"
     private const val MOST_BYTES = 512L shl 20
 
-    /** libadrenotools serves Qualcomm's Adreno GPUs, in 64-bit ARM apps only. */
+    /** libadrenotools serves Qualcomm's Adreno GPUs, in 64-bit ARM apps only; offered from Android 12, where the system
+     * names the chip's maker (Build.SOC_MANUFACTURER). */
     fun supported(): Boolean =
-        Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" &&
             (Build.SOC_MANUFACTURER.equals("QTI", ignoreCase = true) || Build.SOC_MANUFACTURER.contains("qualcomm", ignoreCase = true))
 
     private fun root(context: Context) = File(GameFiles.data(context), "gpu_drivers")

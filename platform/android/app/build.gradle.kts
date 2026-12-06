@@ -145,7 +145,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.nebula.galaxy"
-        minSdk = 31
+        minSdk = 26
         targetSdk = 36
         versionCode = if (betaNumber == null) 126 else 26 + betaNumber
         versionName = "2.0.0$versionSuffix"

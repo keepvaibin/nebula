@@ -225,8 +225,16 @@ wstring FormatBytes(long long bytes) {
 // ---- time and identifiers ----------------------------------------------------------------------------------------
 
 wstring UtcNowIso() {
+    // GetSystemTimePreciseAsFileTime is Windows 8's: Windows 7 gives the clock's tick.
+    using Precise = VOID(WINAPI*)(LPFILETIME);
+    static const Precise precise = reinterpret_cast<Precise>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetSystemTimePreciseAsFileTime")));
     FILETIME file;
-    GetSystemTimePreciseAsFileTime(&file);
+    if (precise) {
+        precise(&file);
+    } else {
+        GetSystemTimeAsFileTime(&file);
+    }
     SYSTEMTIME time;
     FileTimeToSystemTime(&file, &time);
     unsigned long long ticks = (static_cast<unsigned long long>(file.dwHighDateTime) << 32) | file.dwLowDateTime;

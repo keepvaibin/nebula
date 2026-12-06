@@ -9,6 +9,12 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
   clean exit read 0.11 s after the process went said UNKNOWN, and EXIT_SELF status 0 afterwards): the runner asks
   again until the reason is known, and a reason still unknown after the wait is an end with no code;
 - the record's reasons map to codes: an exit's status, a signal's 128 + n, a crash's 134;
+- Android 8 to 10 (API 26 to 29) keep no exit record: there the end is the system's log, the same codes (am_crash 134,
+  Zygote's "exited cleanly (n)" n, "exited due to signal (n)" 128 + n, am_kill or killinfo 137), and no line for the
+  process within LOG_RECORD_SECONDS is status 0; another pid's lines are not the process's; exit-info is never asked;
+- an am start -W that never answers (Android 8's, for a process that ends before its first frame) is a start made, and
+  the start check's verdict is the process's end, read for the pid the log of events names starting when the process
+  came and went while am start was waited for;
 - the package is the test app's and nothing else;
 - the device lock is made at once or not at all, and names its holder;
 - the platform names follow the device's ABI;
@@ -53,6 +59,7 @@ RECORD = ("ApplicationExitInfo #0:\n"
 
 class FakeDevice(android.Device):
     """Answers dumpsys with no record for the first `late` asks, then with `record`."""
+    api = 36
 
     def __init__(self, record, late):
         super().__init__("fake")
@@ -66,6 +73,7 @@ class FakeDevice(android.Device):
 
 class ScriptedDevice(android.Device):
     """Answers dumpsys with each of `answers` in turn, then the last one for good."""
+    api = 36
 
     def __init__(self, answers):
         super().__init__("fake")
@@ -79,6 +87,7 @@ class ScriptedDevice(android.Device):
 class StartDevice(android.Device):
     """A device for the start check: the game process is there for `alive` looks, then gone with `record`; or never
     there (alive None: it never started) or there for good (alive -1)."""
+    api = 36
 
     def __init__(self, alive, record, installed=True):
         super().__init__("fake")
@@ -166,6 +175,7 @@ class RestartDevice(StartDevice):
 
 class PidsDevice(android.Device):
     """pidof names `pids`; dumpsys holds `record` for the old process."""
+    api = 36
 
     def __init__(self, pids, record=""):
         super().__init__("fake")
@@ -175,6 +185,59 @@ class PidsDevice(android.Device):
         if command.startswith("pidof "):
             return (0, self.pids + "\n") if self.pids else (1, "")
         return 0, self.record
+
+
+class LogRecordDevice(android.Device):
+    """An Android 8 device (API 26): no exit-info; its log of events holds `events`, Zygote's log `reaped`."""
+    api = 26
+
+    def __init__(self, events="", reaped=""):
+        super().__init__("fake")
+        self.events, self.reaped, self.commands, self.now = events, reaped, [], 0.0
+
+    def adb(self, *args, timeout=600, stdin=None):
+        self.commands.append(" ".join(args))
+        text = {("logcat", "-d", "-b", "events"): self.events, ("logcat", "-d", "-s", "Zygote"): self.reaped}.get(args, "")
+
+        class Answer:
+            returncode, stderr, stdout = 0, b"", text.encode("utf-8")
+        return Answer()
+
+    def shell(self, command, timeout=600):
+        self.commands.append(command)
+        return 0, ""
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class OldStartDevice(StartDevice):
+    """The start check on Android 8 without Vulkan (seen on the API 26 emulator, 12-05): am start -W never answers,
+    the game process is there for `alive` looks, then Zygote logs its exit status 3."""
+    api = 26
+
+    def shell(self, command, timeout=600):
+        if command.startswith("am start"):
+            self.commands.append(command)
+            self.am_waited = timeout
+            raise subprocess.TimeoutExpired(["adb", "shell", command], timeout)
+        return super().shell(command, timeout)
+
+    def adb(self, *args, timeout=600, stdin=None):
+        if args in (("logcat", "-d", "-b", "events"), ("logcat", "-d", "-s", "Zygote")):
+            self.commands.append(" ".join(args))
+            text = (b"I am_proc_start: [0,4000,10077,dev.nebula.galaxy.test:game,activity,x]\n"
+                    b"I am_proc_start: [0,4321,10077,dev.nebula.galaxy.test:game,activity,x]\n"
+                    b"I am_proc_died: [0,4321,dev.nebula.galaxy.test:game,0,2]\n" if args[2] == "-b" else
+                    b"12-05 21:46:55.807  1533  1533 I Zygote  : Process 4321 exited cleanly (3)\n")
+
+            class Answer:
+                returncode, stderr, stdout = 0, b"", text
+            return Answer()
+        return super().adb(*args, timeout=timeout, stdin=stdin)
 
 
 class GoneDevice(android.Device):
@@ -228,6 +291,28 @@ def main():
     began = time.time()
     found, code = other.exit_record("4321")
     check(not found and code is None and time.time() - began >= 0.3, "no record for the pid: not found, after the wait")
+
+    crash = "12-05 21:00:00.000  1690  2637 I am_crash: [0,4321,dev.nebula.galaxy.test:game,948485700,x,y,z,1]"
+    killed = "12-05 21:00:00.000  1690  2637 I am_kill : [0,4321,dev.nebula.galaxy.test:game,0,stop dev.nebula.galaxy.test]"
+    lmkd = "12-05 21:00:00.000   300   300 I killinfo: [4321,10077,900,201,61440,0,0]"
+    clean3 = "12-05 21:00:00.000  1533  1533 I Zygote  : Process 4321 exited cleanly (3)"
+    signal11 = "12-05 21:00:00.000  1533  1533 I Zygote  : Process 4321 exited due to signal (11)"
+    for events, reaped, want, what in (("", clean3, 3, "an exit with status 3"), (crash, signal11, 134, "a native crash"),
+                                       (crash, "", 134, "a Java crash (SIGKILL: no Zygote line)"),
+                                       ("", signal11, 139, "a signal with no crash"), (killed, "", 137, "am_kill"),
+                                       (lmkd, "", 137, "lmkd's kill"), ("", "", 0, "no line"),
+                                       (crash.replace(",4321,", ",43210,"), clean3.replace(" 4321 ", " 43210 "), 0,
+                                        "another pid's lines")):
+        old = LogRecordDevice(events, reaped)
+        found, code = old.exit_record("4321", clock=old.clock, sleep=old.sleep)
+        check(found and code == want and not any("exit-info" in c for c in old.commands),
+              "API 26, %s: the log gives %s (%s %s, %s)" % (what, want, found, code, old.exit_seen.strip()))
+        if want == 0:
+            check(old.now >= android.LOG_RECORD_SECONDS, "API 26, %s: status 0 only after %.1f s of no line (%.1f)"
+                  % (what, android.LOG_RECORD_SECONDS, old.now))
+        else:
+            check(old.now == 0.0 and "API 26" in old.exit_seen, "API 26, %s: read at once and named (%s)" % (what, old.exit_seen))
+    check(android.Device("fake").api is None and LogRecordDevice().api_level() == 26, "the API level is the device's")
 
     check(android.PACKAGE == "dev.nebula.galaxy.test" and android.GAME_PROCESS == "dev.nebula.galaxy.test:game"
           and android.ACTIVITY.startswith("dev.nebula.galaxy.test/"), "only the test app is named")
@@ -302,6 +387,15 @@ def main():
     code, seen = android.start_check(StartDevice(alive=3, record="", installed=False), 300, 120,
                                      clock=lambda: 0.0, sleep=lambda s: None)
     check(code is None and "not installed" in seen, "no test app: no start: %s" % seen)
+    eight = OldStartDevice(alive=2, record="")
+    code, seen = android.start_check(eight, 120, 120, clock=eight.clock, sleep=eight.sleep)
+    check(code == 3 and "exited cleanly (3)" in seen and getattr(eight, "am_waited", None) == android.AM_START_SECONDS
+          and not any("exit-info" in c for c in eight.commands),
+          "Android 8, no Vulkan: am start -W never answers, the check reads Zygote's exit 3: %s %s" % (code, seen))
+    gone = OldStartDevice(alive=0, record="")
+    code, seen = android.start_check(gone, 120, 120, clock=gone.clock, sleep=gone.sleep)
+    check(code == 3 and "pid 4321 " in seen,
+          "Android 8: a process that came and went while am start was waited for is found by its start: %s %s" % (code, seen))
 
     def failing(*a):
         raise RuntimeError("run-as dev.nebula.galaxy.test gave no folder")

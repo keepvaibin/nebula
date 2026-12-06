@@ -28,7 +28,7 @@ const RendererD3D11::ModPostShaders* RendererD3D11::mod_post_stages(const ModPos
             return &kept;
         }
     }
-    ID3D11Device1* const device = d3d11::Context::get().device();
+    ID3D11Device* const device = d3d11::Context::get().device();
     ModPostShaders made{program.id, nullptr, nullptr};
     const HRESULT vertex = device->CreateVertexShader(program.vertex.data(), program.vertex.size(), nullptr, &made.vertex);
     const HRESULT pixel = FAILED(vertex) ? vertex : device->CreatePixelShader(program.pixel.data(), program.pixel.size(), nullptr, &made.pixel);
@@ -49,7 +49,7 @@ void RendererD3D11::record_mod_post(const ModPostProgram& program, ModPostConsta
     if (!picture || !picture->view || !live_->color) {
         return;
     }
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     const ModPostShaders* const stages = mod_post_stages(program);
     if (stages == nullptr || !stages->vertex || !stages->pixel) {
         return;
@@ -137,7 +137,13 @@ void RendererD3D11::record_native_call(const NebulaCall& call, LumaDrawNativeFra
     if (call.fn == nullptr || !live_->color || native_state_failed_) {
         return;
     }
-    ID3D11Device1* const device = d3d11::Context::get().device();
+    // The function's own context state is Direct3D 11.1's (ID3DDeviceContextState): a Direct3D 11.0 runtime calls none.
+    ID3D11Device1* const device = d3d11::Context::get().device1();
+    if (device == nullptr) {
+        std::cerr << "[draw.native] no Direct3D 11.1 runtime: native functions are not called\n";
+        native_state_failed_ = true;
+        return;
+    }
     if (!native_state_) {
         const D3D_FEATURE_LEVEL level = device->GetFeatureLevel();
         if (FAILED(device->CreateDeviceContextState(0u, &level, 1u, D3D11_SDK_VERSION, __uuidof(ID3D11Device1), nullptr,
@@ -153,7 +159,7 @@ void RendererD3D11::record_native_call(const NebulaCall& call, LumaDrawNativeFra
     const bool msaa = live_->samples > 1u && live_->ms_color;
     const d3d11::Texture& target = msaa ? *live_->ms_color : *live_->color;
     const d3d11::Texture* const depth = scene_point ? (msaa ? live_->ms_depth.get() : live_->depth.get()) : nullptr;
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext1* const ctx = d3d11::Context::get().immediate1();
     frame.backend = LUMA_DRAW_NATIVE_D3D11;
     frame.width = target.width;
     frame.height = target.height;

@@ -45,7 +45,7 @@ the Petari decompilation by SMGCommunity, compiled for the PC with the changes a
   Direct3D 11
 - Linux (x86-64 or ARM64) with Vulkan
 - macOS 12 or later
-- Android 12 or later with Vulkan
+- Android 8 or later with Vulkan
 
 ## Install
 

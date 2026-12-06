@@ -121,8 +121,8 @@ enum Diagnostic : std::uint64_t {
     // those of 1500 or more, so a short run takes the recorded path
     kDiagnoseRecordAll = std::uint64_t{1} << 48u,
     // P-367's proof (Direct3D 11; planted failures, not settings): no-dxgi14 takes the system for one without
-    // IDXGIFactory4 (the start is refused with its reason); fail-swap-create and fail-swap-query fail the swap chain's
-    // making and its IDXGISwapChain3 query with the HRESULTs a driver gives
+    // IDXGIFactory4 (the swap chain is a bit-block-transfer one, as on Windows 7 and 8); fail-swap-create and
+    // fail-swap-query fail the swap chain's making and its IDXGISwapChain3 query with the HRESULTs a driver gives
     kDiagnoseNoDxgi14 = std::uint64_t{1} << 49u,
     kDiagnoseFailSwapCreate = std::uint64_t{1} << 50u,
     kDiagnoseFailSwapQuery = std::uint64_t{1} << 51u,
@@ -140,6 +140,14 @@ enum Diagnostic : std::uint64_t {
     // opens (posix_fadvise DONTNEED; Linux and Android), so the run loads as after a restart of the device: a page
     // nothing has read ahead is a drive read where it is first touched. Windows keeps its cache.
     kDiagnoseColdStore = std::uint64_t{1} << 55u,
+    // d3d11-0 (Direct3D 11; Windows 7's path on a newer system, not a setting): the device is taken as a Direct3D 11.0
+    // one, without ID3D11Device1, constant buffer offsets or ID3D11Fence, and the factory without IDXGIFactory4 (the
+    // plain path, d3d11/d3d11_context.h)
+    kDiagnoseD3D11Level0 = std::uint64_t{1} << 56u,
+    // vk10-min (Vulkan; an Android 8 phone's driver on a newer one, not a setting): a Vulkan 1.0 instance, and of the
+    // extensions only those the 1.0 path needs (swapchains, maintenance1, the physical-device queries): every optional
+    // feature takes its fallback (vk/vk_context.cpp)
+    kDiagnoseVulkan10Min = std::uint64_t{1} << 57u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -207,6 +215,8 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"replay-check", kDiagnoseReplayCheck},
     {"detail-steps", kDiagnoseDetailSteps},
     {"no-dxgi14", kDiagnoseNoDxgi14},
+    {"d3d11-0", kDiagnoseD3D11Level0},
+    {"vk10-min", kDiagnoseVulkan10Min},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},
     {"frames", kDiagnoseFrames},

@@ -86,7 +86,11 @@ class ImportService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.SetupChannel), NotificationManager.IMPORTANCE_LOW)
         )
-        startForeground(NOTIFICATION, notification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION, notification(0, 0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION, notification(0, 0))
+        }
         val gameId = intent.getStringExtra(EXTRA_GAME_ID).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val format = intent.getStringExtra(EXTRA_FORMAT).orEmpty()

@@ -92,7 +92,8 @@ public final class PadSensors {
 
     /** A device that is not a controller but carries a controller's motion sensors (vendor and product ids). */
     private static boolean isMotionNode(InputDevice device) {
-        if (device == null || device.isVirtual() || !device.isExternal() || device.getVendorId() == 0) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || device == null || device.isVirtual() || !device.isExternal()
+            || device.getVendorId() == 0) {
             return false;
         }
         final SensorManager manager = device.getSensorManager();
@@ -166,7 +167,8 @@ public final class PadSensors {
                 drop(deviceId);
                 return;
             }
-            final SensorManager manager = device.getSensorManager();
+            // Below Android 12 a controller lists no sensors of its own: none listened to.
+            final SensorManager manager = android.os.Build.VERSION.SDK_INT >= 31 ? device.getSensorManager() : null;
             final Sensor gyroscope = manager != null ? manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
             final Sensor accelerometer = manager != null ? manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
             Listening entry = listening.get(deviceId);

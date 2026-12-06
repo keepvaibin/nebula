@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // streamline_vk.h.
 #include "galaxy/render/vk/streamline_vk.h"
+#include "galaxy/windows_later.h"
 
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/streamline_bridge.h"
@@ -79,7 +80,7 @@ void log_message(sl::LogType type, const char* message) {
 
 // An NVIDIA RTX adapter, read before any Vulkan object exists: the library is loaded only for those.
 bool rtx_adapter_present() {
-    HMODULE module = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE module = ::galaxy::win::load_system_library(L"dxgi.dll");
     if (module == nullptr) {
         return false;
     }

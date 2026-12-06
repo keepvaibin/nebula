@@ -556,6 +556,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
             error.delete()
             return
         }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
         val activities = app.getSystemService(ActivityManager::class.java)
         val exit = activities.getHistoricalProcessExitReasons(app.packageName, 0, 8)
             .firstOrNull { it.processName.endsWith(":game") && it.timestamp >= launchedAt } ?: return
