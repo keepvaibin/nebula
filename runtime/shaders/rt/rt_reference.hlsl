@@ -93,14 +93,19 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 v = float3(1.0f, 1.0f, 1.0f);
         if (rt_sun_traced()) {
             if (facing > 0.0f) {
+                // As rt_sun.hlsl: a place within the pixel, on the pixel's own triangle.
                 const float3 through_pixel = rt_eye_ray(g_ray, float2(id.xy) + rt_random2(seed));
                 const float slant = dot(s.normal, through_pixel);
                 float3 within_pixel = float3(0.0f, 0.0f, 0.0f);
-                if (abs(slant) > 1e-4f) {
+                if (abs(slant) > 1e-4f && item != 0u) {
                     const float3 moved = through_pixel * (dot(s.normal, s.at) / slant) - s.at;
-                    const float most = 2.0f * abs(g_ray.x) * s.away;
+                    const float most = abs(g_ray.x) * s.away;
                     const float size = length(moved);
-                    within_pixel = size > most ? moved * (most / size) : moved;
+                    const float3 step_ = size > most ? moved * (most / size) : moved;
+                    const uint own_triangle = g_item_map.Load(here).y;
+                    within_pixel = rt_on_triangle(item - 1u, own_triangle, s.at + step_, 0.02f)          ? step_
+                                   : rt_on_triangle(item - 1u, own_triangle, s.at + 0.5f * step_, 0.02f) ? 0.5f * step_
+                                                                                                       : float3(0.0f, 0.0f, 0.0f);
                 }
                 const float3 from = (turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
                 v = rt_through_of(from, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(lit));

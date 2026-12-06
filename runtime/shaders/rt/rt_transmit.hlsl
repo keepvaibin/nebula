@@ -304,13 +304,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
-    // Behind the drawn surface (primary-vis-clear allows a sheet up to half a percent behind the depth, for its
-    // precision; a shore's sheet runs on under the sand's edge): hidden by it, as the raster's depth test hides it. The
-    // pixel is left to the opaque layer.
+    // Behind the drawn surface past the slack primary-vis-clear allows (half a percent of the depth, at least a unit, in
+    // front of the eye: kClearSlack, the same test; a shore's sheet runs on under the sand's edge): hidden by it, as the
+    // raster's depth test hides it, and the pixel is left to the opaque layer. A tighter test here than there named a
+    // sheet the clear layer then showed nothing of.
     {
         const float3 drawn = place_at(int2(id.xy));
-        const float clear_way = length(s.at);
-        if (dot(drawn, drawn) > 0.0f && length(drawn) < clear_way - max(0.001f * clear_way, 0.5f)) {
+        const float drawn_z = -drawn.z;
+        if (dot(drawn, drawn) > 0.0f && -s.at.z > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f) {
             g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return;
         }
@@ -487,6 +488,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                     phase = segment < kInsideSegments ? kStepFirst : kStepLast;
                 }
             }
+        }
+        // A walk that ended in no look (its steps or its turns inside spent): what lies along its last way is open
+        // space as the screen draws it, never black.
+        if (!shade && traced) {
+            seen = rt_sky_light(dir);
         }
         if (shade) {
 #if !RT_TRANSMIT_REFERENCE

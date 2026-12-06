@@ -34,18 +34,9 @@ float3 surface_normal(int2 pixel, float3 at) {
 bool triangle_place(uint4 first, uint4 second, uint stream, uint triangle_, float3 ray, out float3 at, out float3 normal) {
     at = float3(0.0f, 0.0f, 0.0f);
     normal = float3(0.0f, 0.0f, 1.0f);
-    const uint arena = first.z;
-    if (arena >= kMeshNone) {
-        return false;
-    }
-    const uint base = mesh_at(arena);
-    const uint3 corner = triangle_corners(first, second, triangle_);
     float3 place[3];
-    for (uint c = 0u; c < 3u; ++c) {
-        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
-        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
-        const float4 p = float4(asfloat(arena_words(arena, base + second.z + corner[c] * 12u)), 1.0f);
-        place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    if (!triangle_corners_eye(first, second, stream, triangle_, place)) {
+        return false;
     }
     float3 n = cross(place[1] - place[0], place[2] - place[0]);
     const float size = dot(n, n);
@@ -116,16 +107,13 @@ float3 shading_normal(uint4 first, uint4 second, uint stream, uint row_before, u
         const float4 b0 = asfloat(g_rows.Load4(old_row)), b1 = asfloat(g_rows.Load4(old_row + 16u)), b2 = asfloat(g_rows.Load4(old_row + 32u));
         place_before[c] = float3(dot(b0, p), dot(b1, p), dot(b2, p));
     }
-    // Where the pixel lies among the corners.
-    const float3 e0 = place[1] - place[0], e1 = place[2] - place[0], e2 = at - place[0];
-    const float d00 = dot(e0, e0), d01 = dot(e0, e1), d11 = dot(e1, e1), d20 = dot(e2, e0), d21 = dot(e2, e1);
-    const float scale = d00 * d11 - d01 * d01;
-    if (!(abs(scale) > 1e-12f)) {
-        return geometric;
-    }
-    const float v = saturate((d11 * d20 - d01 * d21) / scale);
-    const float w = saturate((d00 * d21 - d01 * d20) / scale);
-    const float u = saturate(1.0f - v - w);
+    // Where the pixel lies among the corners: the exact hit's weights (triangle_weights), held to the triangle. Every
+    // attribute follows from them, a sliver's too (no early way out that left the coordinate at 0 and the colour white:
+    // the dots and dashes along thin strips).
+    const float3 e0 = place[1] - place[0], e1 = place[2] - place[0];
+    const float d00 = dot(e0, e0), d11 = dot(e1, e1);
+    const float3 weights = saturate(triangle_weights(place, at));
+    const float u = weights.x, v = weights.y, w = weights.z;
     const float total = max(u + v + w, 1e-6f);
     // The same point of the triangle, where its corners were.
     before = (place_before[0] * u + place_before[1] * v + place_before[2] * w) / total;
@@ -337,10 +325,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         // The facet's own normal where the triangle is named and its plane passes through the pixel's place: the
         // depth's is quantized, takes a neighbour facet across an edge and moves with the jitter, and a ray's origin
         // and the terminator's lift go along it (the shadow terminator's sawtooth and its shimmer).
+        // Its place too: the eye's ray on the facet's plane, not the depth's quantized point, so its map coordinate, vertex
+        // colour, gains and lifted place are the triangle's at the pixel (a strip one or two pixels wide took its
+        // neighbour's or none from the depth's: dotted and dashed).
         float3 on_facet, facet;
         if (triangle_ != kItemNoTriangle && triangle_place(shaded, mesh, third.z, triangle_, rt_eye_ray(g_ray, centre), on_facet, facet) &&
             abs(-on_facet.z - away) < 0.02f * away + 1.0f) {
             normal = facet;
+            at = on_facet;
+            away = -on_facet.z;
         } else {
             normal = surface_normal(pixel, at);
         }

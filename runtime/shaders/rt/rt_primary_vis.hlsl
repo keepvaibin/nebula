@@ -104,7 +104,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint clear_item, clear_triangle;
         const bool far_ = rt_far(g_depth, depth);
         const float drawn = far_ ? 0.0f : -rt_eye_z(g_depth, depth);
-        const float reach = far_ ? kClearReach : drawn + max(0.005f * drawn, 1.0f);
+        const float reach = far_ ? kClearReach : drawn + max(kClearSlack * drawn, 1.0f);
         const bool met = in_viewport(centre) && clear_on_ray(rt_eye_ray(g_ray, centre), reach, clear_item, clear_triangle);
         g_vis[id.xy] = met ? uint2(clear_item + 1u, clear_triangle) : uint2(0u, kItemNoTriangle);
         return;

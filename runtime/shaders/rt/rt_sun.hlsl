@@ -19,6 +19,9 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_sun_raw : register(u0);
 // kNoOccluder in this image, and a caster past 65488 units then gave the blur no distance: rt_sun_time).
 static const float kFarthestOccluder = 65472.0f;
 
+// A place within the pixel keeps this much of its triangle's least weight (rt_on_triangle): clear of its edges.
+static const float kWithinEdge = 0.02f;
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -62,16 +65,22 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (facing > 0.0f) {
         const float3 toward = within(g_sun.xyz, g_sun.w, rt_sample(id.xy, g_more.y, kSampleSun));
         // From a place within the pixel: where the eye's ray through that place meets the surface's own plane, no
-        // farther than two pixels' width at this distance.
+        // farther than the pixel's width at this distance, and on the pixel's own triangle (rt_on_triangle): half as far
+        // where the whole way leaves it, none where that does too. Off a strip narrower than a pixel the ray started in
+        // the air beside it and met the strip's own edge, or the ground under it: dots of shadow along the strip.
         float3 within_pixel = float3(0.0f, 0.0f, 0.0f);
         {
             const float3 through = rt_eye_ray(g_ray, centre + rt_sample(id.xy, g_more.y, kSampleSunPixel) - 0.5f);
             const float slant = dot(s.normal, through);
-            if (abs(slant) > 1e-4f) {
+            if (abs(slant) > 1e-4f && own_item != 0u) {
                 const float3 moved = through * (dot(s.normal, s.at) / slant) - s.at;
-                const float most = 2.0f * abs(g_ray.x) * s.away;
+                const float most = abs(g_ray.x) * s.away;
                 const float size = length(moved);
-                within_pixel = size > most ? moved * (most / size) : moved;
+                const float3 step_ = size > most ? moved * (most / size) : moved;
+                const uint own_triangle = g_item_map.Load(int3(pixel, 0)).y;
+                within_pixel = rt_on_triangle(own_item - 1u, own_triangle, s.at + step_, kWithinEdge)          ? step_
+                               : rt_on_triangle(own_item - 1u, own_triangle, s.at + 0.5f * step_, kWithinEdge) ? 0.5f * step_
+                                                                                                             : float3(0.0f, 0.0f, 0.0f);
             }
         }
         const float3 from_surface = (turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;

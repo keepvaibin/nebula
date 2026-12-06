@@ -406,6 +406,53 @@ uint3 triangle_corners(uint4 first, uint4 second, uint triangle_) {
     return arena_words(arena, indices + triangle_ * 12u);
 }
 
+// A triangle's corners in the eye's space: `first`, `second` the item's words 0-3 and 4-7, `stream` its word 10 (the
+// matrix stream). False where the item names no mesh.
+bool triangle_corners_eye(uint4 first, uint4 second, uint stream, uint triangle_, out float3 place[3]) {
+    place[0] = place[1] = place[2] = float3(0.0f, 0.0f, 0.0f);
+    const uint arena = first.z;
+    if (arena >= kMeshNone) {
+        return false;
+    }
+    const uint base = mesh_at(arena);
+    const uint3 corner = triangle_corners(first, second, triangle_);
+    for (uint c = 0u; c < 3u; ++c) {
+        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
+        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        const float4 p = float4(asfloat(arena_words(arena, base + second.z + corner[c] * 12u)), 1.0f);
+        place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
+    }
+    return true;
+}
+// A point's weights among a triangle's corners by the sub-triangles' areas over the whole's (e0 x e1): exact for a long
+// sliver, where d00 d11 - d01^2 cancels. (1, 0, 0) for a triangle of no area.
+float3 triangle_weights(float3 place[3], float3 p) {
+    const float3 e0 = place[1] - place[0], e1 = place[2] - place[0], e2 = p - place[0];
+    const float3 across = cross(e0, e1);
+    const float whole = dot(across, across);
+    if (!(whole > 1e-24f)) {
+        return float3(1.0f, 0.0f, 0.0f);
+    }
+    const float v = dot(cross(e2, e1), across) / whole;
+    const float w = dot(cross(e0, e2), across) / whole;
+    return float3(1.0f - v - w, v, w);
+}
+// Whether `p` (eye space, on or near its plane) lies on triangle `triangle_` of item `item` (from 0), its least weight
+// at least `edge` (rt_sun.hlsl: a place within the pixel stays on the pixel's own triangle, a thin strip's too).
+bool rt_on_triangle(uint item, uint triangle_, float3 p, float edge) {
+    const uint at = g_at.x + item * kItemBytes;
+    float3 place[3];
+    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(g_items.Load4(at), g_items.Load4(at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+        return false;
+    }
+    const float3 weight = triangle_weights(place, p);
+    return min(weight.x, min(weight.y, weight.z)) >= edge;
+}
+
+// How far behind the opaque depth a clear sheet may stand and still be the clear layer's: a share of the depth (in front of
+// the eye), at least a unit (rt_primary_vis.hlsl names it, rt_transmit.hlsl keeps it: one test).
+static const float kClearSlack = 0.005f;
+
 // A direction within `spread` (a tangent) of `toward`, by two numbers in 0-1.
 float3 within(float3 toward, float spread, float2 noise) {
     const float turn = 6.2831853f * noise.x;

@@ -146,9 +146,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Medium traces a quarter of the pixels a frame (12.2 item 6: the rays of half resolution, the picture's edges
     // kept at full): one of each 2 x 2 block, the one the frame's turn picks (as the sky and bounce light's), so four
     // frames visit every pixel. The others say so (a -1): the filter over time keeps their history.
+    // A block that is not one surface (a strip one pixel wide, an edge) traces every pixel every frame: its neighbours'
+    // rays are another surface's, so the filter had nothing of its own to hold (a 2 x 2 stipple along thin strips).
     if (!high && (g_more.z & 2048u) == 0u) {  // raw signals for an outside denoiser: every pixel
         static const uint2 kVisit[4] = {uint2(0u, 0u), uint2(1u, 1u), uint2(1u, 0u), uint2(0u, 1u)};
-        if (any((id.xy & 1u) != kVisit[g_more.y & 3u])) {
+        const int2 block = int2(id.xy & ~1u);
+        const uint own = g_item_map.Load(here).x;
+        const bool one_surface = g_item_map.Load(int3(block, 0)).x == own && g_item_map.Load(int3(block + int2(1, 0), 0)).x == own &&
+                                 g_item_map.Load(int3(block + int2(0, 1), 0)).x == own && g_item_map.Load(int3(block + int2(1, 1), 0)).x == own;
+        if (one_surface && any((id.xy & 1u) != kVisit[g_more.y & 3u])) {
             g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
             return;
         }
