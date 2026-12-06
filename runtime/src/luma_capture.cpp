@@ -7,8 +7,9 @@
 //
 // Devices: Windows, WASAPI (shared mode, the default capture endpoint) and Media Foundation (the first video
 // capture source, its video processor converting to RGB32); Android, AAudio (the default input) and the NDK's
-// Camera2 (the first camera through an image reader, YUV 4:2:0 converted to RGBA). Other platforms
-// answer LUMA_E_ABSENT until their backends land (Core Audio and AVFoundation on Apple; PipeWire and V4L2 on Linux).
+// Camera2 (the first camera through an image reader, YUV 4:2:0 converted to RGBA); Linux, SDL3's recording (the
+// default recording device) and camera (the first camera, V4L2 or PipeWire, converted by SDL to RGBA). Other
+// platforms answer LUMA_E_ABSENT until their backends land (Core Audio and AVFoundation on Apple).
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/luma_mod_memory.h"
 
@@ -57,6 +58,15 @@
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 #include <SDL3/SDL_system.h>  // the system's question to the player for a device (the Android host is the SDL host)
+#elif defined(NEBULA_CAPTURE_SDL)
+// Linux: SDL3's recording and camera (the Linux host is the SDL host).
+#include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_camera.h>
+#include <SDL3/SDL_init.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_surface.h>
+
+#include <cmath>
 #endif
 
 namespace galaxy::luma_capture {
@@ -806,6 +816,220 @@ void camera_thread(std::shared_ptr<Item> item) {
     }
     if (manager != nullptr) {
         ACameraManager_delete(manager);
+    }
+}
+
+constexpr bool kHasDevices = true;
+#elif defined(NEBULA_CAPTURE_SDL)
+
+// Linux: SDL3's recording (PipeWire, PulseAudio or ALSA, whichever SDL's audio runs on) and its camera (V4L2 or
+// PipeWire). The host started SDL's audio; the camera's part is started once, on the main thread, by the first open.
+
+constexpr auto kPollWait = std::chrono::milliseconds(4);
+
+// The default recording device until stop, as float at the mod's rate and channels (SDL converts). One opened as the
+// default follows the system's default; one unplugged with nothing to follow gives silence until closed.
+void microphone_thread(std::shared_ptr<Item> item) {
+    std::int32_t status = LUMA_E_ABSENT;
+    SDL_AudioStream* stream = nullptr;
+    Converter converter;
+    std::vector<float> floats;
+    do {
+        if (SDL_WasInit(SDL_INIT_AUDIO) == 0u) {
+            break;
+        }
+        SDL_AudioSpec spec{};
+        spec.format = SDL_AUDIO_F32;
+        spec.channels = static_cast<int>(item->channels);
+        spec.freq = static_cast<int>(item->rate);
+        stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
+        if (stream == nullptr || !SDL_ResumeAudioStreamDevice(stream)) {
+            break;  // none, or the system refuses it: ABSENT
+        }
+        status = LUMA_OK;
+        const std::size_t frame_bytes = sizeof(float) * item->channels;
+        while (!item->stop.load(std::memory_order_acquire)) {
+            const int have = SDL_GetAudioStreamAvailable(stream);
+            if (have < 0) {
+                status = LUMA_E_IO;
+                break;
+            }
+            const std::size_t frames = static_cast<std::size_t>(have) / frame_bytes;
+            if (frames == 0u) {
+                std::this_thread::sleep_for(kPollWait);
+                continue;
+            }
+            floats.resize(frames * item->channels);
+            const int got = SDL_GetAudioStreamData(stream, floats.data(), static_cast<int>(frames * frame_bytes));
+            if (got < 0) {
+                status = LUMA_E_IO;
+                break;
+            }
+            // Already at the mod's rate and channels: the converter only cuts blocks.
+            converter.push(*item, floats.data(), static_cast<std::size_t>(got) / frame_bytes, item->channels,
+                           item->rate);
+        }
+    } while (false);
+    if (status != LUMA_OK) {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        end_locked(item.get(), status);
+    }
+    if (stream != nullptr) {
+        SDL_DestroyAudioStream(stream);
+    }
+}
+
+// SDL's camera part, started on the main thread (SDL_InitSubSystem is the main thread's) during its event pumping.
+// 0: not asked, 1: asked, 2: started, 3: refused.
+std::atomic<int> g_camera_part{0};
+
+void start_camera_part(void*) {
+    g_camera_part.store(SDL_InitSubSystem(SDL_INIT_CAMERA) ? 2 : 3, std::memory_order_release);
+}
+
+// False when the camera part cannot start, or the item closed while it was waited for.
+bool camera_part(const Item& item) {
+    int expected = 0;
+    if (g_camera_part.compare_exchange_strong(expected, 1, std::memory_order_acq_rel) &&
+        !SDL_RunOnMainThread(start_camera_part, nullptr, false)) {
+        g_camera_part.store(3, std::memory_order_release);
+    }
+    for (;;) {
+        const int part = g_camera_part.load(std::memory_order_acquire);
+        if (part >= 2) {
+            return part == 2;
+        }
+        if (item.stop.load(std::memory_order_acquire)) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// Of the camera's own formats, the one nearest the size asked (by area, then shape), then the rate asked; with none
+// asked, SDL's first (its best).
+SDL_CameraSpec nearest_format(SDL_CameraID id, std::uint32_t width, std::uint32_t height, std::uint32_t fps) {
+    SDL_CameraSpec chosen{};
+    int count = 0;
+    SDL_CameraSpec** formats = SDL_GetCameraSupportedFormats(id, &count);
+    if (formats != nullptr && count > 0) {
+        chosen = *formats[0];
+        if ((width != 0u || fps != 0u) && formats[0]->width > 0 && formats[0]->height > 0) {
+            auto miss = [&](const SDL_CameraSpec& s) {
+                const double w = width != 0u ? static_cast<double>(width) : static_cast<double>(formats[0]->width);
+                const double h = height != 0u ? static_cast<double>(height) : static_cast<double>(formats[0]->height);
+                const double size = std::abs(static_cast<double>(s.width) * s.height - w * h) / (w * h) +
+                                    std::abs(static_cast<double>(s.width) / s.height - w / h);
+                const double rate = s.framerate_denominator > 0
+                                        ? static_cast<double>(s.framerate_numerator) / s.framerate_denominator
+                                        : 0.0;
+                return std::make_pair(size, fps != 0u ? std::abs(rate - fps) : 0.0);
+            };
+            for (int i = 1; i < count; ++i) {
+                if (formats[i]->width > 0 && formats[i]->height > 0 && miss(*formats[i]) < miss(chosen)) {
+                    chosen = *formats[i];
+                }
+            }
+        }
+    }
+    SDL_free(formats);
+    return chosen;
+}
+
+bool camera_present(SDL_CameraID id) {
+    int count = 0;
+    SDL_CameraID* ids = SDL_GetCameras(&count);
+    const bool present = ids != nullptr && std::find(ids, ids + count, id) != ids + count;
+    SDL_free(ids);
+    return present;
+}
+
+// The first camera until stop, at its own format nearest the one asked, converted by SDL to RGBA rows top first.
+void camera_thread(std::shared_ptr<Item> item) {
+    std::int32_t status = LUMA_E_ABSENT;
+    SDL_Camera* camera = nullptr;
+    std::vector<std::uint8_t> picture;
+    do {
+        if (!camera_part(*item)) {
+            break;
+        }
+        int count = 0;
+        SDL_CameraID* ids = SDL_GetCameras(&count);
+        const SDL_CameraID id = ids != nullptr && count > 0 ? ids[0] : 0;
+        SDL_free(ids);
+        if (id == 0) {
+            break;
+        }
+        SDL_CameraSpec spec = nearest_format(id, item->width, item->height, item->fps);
+        spec.format = SDL_PIXELFORMAT_RGBA32;  // bytes R, G, B, A in memory
+        camera = SDL_OpenCamera(id, spec.width > 0 ? &spec : nullptr);
+        if (camera == nullptr) {
+            break;
+        }
+        // The system may ask the player (PipeWire's camera portal): until then no frame comes.
+        SDL_CameraPermissionState permission = SDL_CAMERA_PERMISSION_STATE_PENDING;
+        while (!item->stop.load(std::memory_order_acquire) &&
+               (permission = SDL_GetCameraPermissionState(camera)) == SDL_CAMERA_PERMISSION_STATE_PENDING) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (permission != SDL_CAMERA_PERMISSION_STATE_APPROVED) {
+            break;  // refused, or closed while asked: ABSENT (no event follows a close)
+        }
+        status = LUMA_OK;
+        auto looked = std::chrono::steady_clock::now();
+        while (!item->stop.load(std::memory_order_acquire)) {
+            // An unplugged camera gives blank frames until closed: its leaving the list is the end.
+            const auto now = std::chrono::steady_clock::now();
+            if (now - looked >= std::chrono::seconds(1)) {
+                looked = now;
+                if (!camera_present(id)) {
+                    status = LUMA_E_IO;
+                    break;
+                }
+            }
+            SDL_Surface* frame = SDL_AcquireCameraFrame(camera, nullptr);
+            if (frame == nullptr) {
+                std::this_thread::sleep_for(kPollWait);
+                continue;
+            }
+            const auto width = static_cast<std::uint32_t>(frame->w);
+            const auto height = static_cast<std::uint32_t>(frame->h);
+            const std::size_t row = static_cast<std::size_t>(width) * 4u;
+            if (frame->format == SDL_PIXELFORMAT_RGBA32 && width != 0u && height != 0u && frame->pixels != nullptr &&
+                static_cast<std::size_t>(frame->pitch) >= row) {
+                picture.resize(row * height);
+                for (std::uint32_t y = 0; y < height; ++y) {
+                    std::memcpy(picture.data() + y * row,
+                                static_cast<const std::uint8_t*>(frame->pixels) + static_cast<std::size_t>(y) * frame->pitch,
+                                row);
+                }
+                SDL_ReleaseCameraFrame(camera, frame);
+                for (std::size_t i = 3u; i < picture.size(); i += 4u) {
+                    picture[i] = 255u;  // alpha opaque
+                }
+                const auto stamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+                const std::lock_guard<std::mutex> lock(g_lock);
+                if (!item->closed) {
+                    item->skipped |= item->fresh;
+                    item->ready.swap(picture);
+                    item->fresh = true;
+                    item->ready_width = width;
+                    item->ready_height = height;
+                    item->ready_time = stamp;
+                    post_locked(item.get());
+                }
+            } else {
+                SDL_ReleaseCameraFrame(camera, frame);
+            }
+        }
+    } while (false);
+    if (status != LUMA_OK) {
+        const std::lock_guard<std::mutex> lock(g_lock);
+        end_locked(item.get(), status);
+    }
+    if (camera != nullptr) {
+        SDL_CloseCamera(camera);
     }
 }
 

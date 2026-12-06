@@ -296,6 +296,10 @@ if(ANDROID)
     # luma_capture.cpp asks the player for a microphone or camera through SDL (SDL_RequestAndroidPermission, plan
     # 8.2 c): SDL's headers here; the function comes with libSDL3.so, which main links.
     target_link_libraries(galaxy_render_vk PRIVATE SDL3::Headers)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # luma_capture.cpp's Linux backend: SDL3's recording and camera.
+    target_link_libraries(galaxy_render_vk PRIVATE SDL3::SDL3)
+    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_CAPTURE_SDL=1)
 endif()
 
 # The native game's host on SDL (native/host/host_main.cpp with NEBULA_HOST_SDL): libmain.so on Android (SDL's
