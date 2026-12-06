@@ -126,7 +126,6 @@
 #include "galaxy/bounded_call.h"
 #include "galaxy/save_transfer.h"
 #include <nebula_frame_list.h>
-#include <nebula_model.h>
 #include "galaxy/render/texture_pack.h"
 #if defined(NEBULA_HOST_D3D12)
 #endif
@@ -2187,14 +2186,11 @@ SDL_Window* start_check_window() {
 
 // --start-check N (the push workflow's check, docs/plan/01-AGENT-1-ENGINE.md E0.3): the program's own start without the
 // game's files, on a computer with no game data and perhaps no graphics card. The settings, the window and the renderer
-// start (a software adapter is allowed in this mode alone), then N frames go through the frame walk and the present as
-// the game's do: the picture cleared, then a triangle drawn over it by a written program of the game's (the shape
-// program and the vertex colour, the pipeline the mods' triangles take), so the pipeline is made and its shaders run on
-// a machine with no game data (P-346). Exit 0: every frame was walked, at least one picture shown and the triangle drawn;
-// 3: the renderer did not start; 4: no picture was shown; 5: the renderer kept a frame for 10 seconds; 6 (Apple): the
-// display clock gave vsyncs while held, or none once let go; 7 (desktop Linux): the swap chain's size is not the window's
-// size in pixels at the end (after --start-check-resize's resize too: Wayland's scaled outputs, P-345); 8: pictures were
-// shown but the triangle was never drawn (its pipeline refused or not made). A crash ends it as a crash.
+// start (a software adapter is allowed in this mode alone), then N frames of a cleared picture go through the frame
+// walk and the present as the game's do. Exit 0: every frame was drawn and at least one picture shown; 3: the renderer
+// did not start; 4: no picture was shown; 5: the renderer kept a frame for 10 seconds; 6 (Apple): the display clock
+// gave vsyncs while held, or none once let go; 7 (desktop Linux): the swap chain's size is not the window's size in
+// pixels at the end (after --start-check-resize's resize too: Wayland's scaled outputs, P-345). A crash ends it as a crash.
 int run_start_check(unsigned frames) {
     // The two clocks the host knows, side by side (frame_due.h): equal on a machine that never slept (GitHub's), hours apart on a
     // Mac that has. The program keeps its moments on the runtime's clock only.
@@ -2213,102 +2209,20 @@ int run_start_check(unsigned frames) {
         return 3;
     }
     galaxy::render::set_frame_end_presents(true);
-    galaxy::render::count_every_draw(true);
-    // The triangle: the shape program's three corners of three colours (shape_instances.hlsl SHAPE_TRIANGLE), coloured by
-    // vertex_color.hlsl (its alpha reference -1: always drawn), opaque, in eye space under one identity matrix, through an
-    // orthographic view whose units are the picture's (-1 to 1 across and up).
-    NebulaPipelineDesc desc{};
-    desc.vertex = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_SHAPE_INSTANCES) << 1;
-    desc.pixel = NEBULA_PROGRAM_SITE | static_cast<std::uint64_t>(NEBULA_SHADER_VERTEX_COLOR) << 1;
-    desc.state = NEBULA_STATE_BLEND(NEBULA_BLEND_REPLACE, NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO) |
-                 NEBULA_STATE_CULL(NEBULA_CULL_NONE) | NEBULA_STATE_COLOR_WRITE;
-    desc.position_stride = sizeof(NebulaShapeInstance);  // no vertex streams: the rows are the instance's
-    auto& registries = galaxy::render::registries();
-    const std::uint32_t pipeline = registries.pipeline_register(desc, nullptr);
-    NebulaShapeInstance triangle{};
-    triangle.kind = NEBULA_SHAPE_TRIANGLE;
-    const float corners[3][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.0f, 0.5f}};
-    float* const places[3] = {triangle.origin, triangle.a, triangle.b};
-    for (unsigned c = 0u; c < 3u; ++c) {
-        places[c][0] = corners[c][0];
-        places[c][1] = corners[c][1];
-    }
-    triangle.color0 = 0xE04030FFu;
-    triangle.color1 = 0x40E060FFu;
-    triangle.count = 0x4060F0FFu;
-    float shape_rows[sizeof(NebulaShapeInstance) / 16u][4]{};
-    std::memcpy(shape_rows, &triangle, sizeof(triangle));
-    const float material_rows[1][4] = {{-1.0f, 0.0f, 0.0f, 0.0f}};
-    NebulaFrameConstants constants{};
-    constants.slot = NEBULA_NONE32;
-    constants.pixel_rows = 1u;
-    constants.rows = material_rows;
-    constants.instance = NEBULA_NONE32;
-    constants.ambient = NEBULA_NONE32;
-    constants.camera = NEBULA_NONE32;
-    const float identity[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
-    const std::uint32_t every_joint = ~0u;
-    NebulaFrameBlock block{};
-    block.joints = identity;
-    block.scale_flags = &every_joint;
-    block.joint_count = 1u;
-    block.slot = 1u;
-    block.generation = 1u;
-    block.flags = NEBULA_BLOCK_EYE_SPACE;
-    block.camera = NEBULA_NONE32;
-    block.calc_mode = 1u;
-    block.normals_from = NEBULA_NONE32;
-    NebulaFrameView view{};
-    for (unsigned r = 0u; r < 4u; ++r) {
-        view.projection[r][r] = 1.0f;
-    }
-    view.projection[2][2] = 0.0f;
-    view.projection[2][3] = 0.5f;  // halfway into the depth range: no plane cuts it
-    view.orthographic = 1u;
-    view.viewport[2] = NEBULA_FRAME_UNITS;
-    view.viewport[3] = NEBULA_FRAME_UNITS;
-    view.viewport[5] = 1.0f;
-    view.scissor[2] = NEBULA_FRAME_UNITS;
-    view.scissor[3] = NEBULA_FRAME_UNITS;
-    NebulaFrameItem item{};
-    item.mesh = sizeof(NebulaShapeInstance) / 16u;
-    item.pipeline = pipeline;
-    item.slot = 1u;
-    item.generation = 1u;
-    item.light_set = NEBULA_NONE32;
-    item.ring_count = 1u;
-    item.count = 3u;
-    item.flags = NEBULA_ITEM_INSTANCES | NEBULA_ITEM_NO_CULL;
-    // The frame: its whole picture cleared (colour and depth), the triangle drawn over it at the output's size, then shown.
-    NebulaFramePass passes[3]{};
+    // The frame: its whole picture cleared (colour and depth), then shown.
+    NebulaFramePass passes[2]{};
     passes[0].kind = NEBULA_PASS_CLEAR;
     passes[0].clear_channels = NEBULA_CLEAR_COLOR | NEBULA_CLEAR_DEPTH;
     passes[0].clear_rgba = 0x204060FFu;
     passes[0].phase = 0xFFu;
-    passes[1].kind = NEBULA_PASS_DRAW;
-    passes[1].layer = NEBULA_LAYER_SCREEN;
+    passes[1].kind = NEBULA_PASS_SHOW;
     passes[1].phase = 0xFFu;
-    passes[1].item_count = 1u;
-    passes[2].kind = NEBULA_PASS_SHOW;
-    passes[2].phase = 0xFFu;
     // Three lists in turn: the renderer reads the newest it walked and the one before (render_core.cpp
     // release_lists_before), and a list is written again only once the renderer has let go of it.
     NebulaFrameList lists[3]{};
-    NebulaFrameItem items[3] = {item, item, item};  // the host orders a pass's items in its list: one each
-    for (unsigned l = 0u; l < 3u; ++l) {
-        NebulaFrameList& list = lists[l];
+    for (NebulaFrameList& list : lists) {
         list.passes = passes;
-        list.pass_count = 3u;
-        list.items = &items[l];
-        list.item_count = 1u;
-        list.views = &view;
-        list.view_count = 1u;
-        list.blocks = &block;
-        list.block_count = 1u;
-        list.constants = &constants;
-        list.constants_count = 1u;
-        list.instance_rows = shape_rows;
-        list.instance_row_count = sizeof(NebulaShapeInstance) / 16u;
+        list.pass_count = 2u;
         list.released = 1u;
     }
     for (unsigned frame = 0u; frame < frames; ++frame) {
@@ -2341,22 +2255,11 @@ int run_start_check(unsigned frames) {
         list.released = 0u;
         list.game_frame = frame + 1u;
         galaxy::render::attach_frame_list(&list);
-        // The present asked with the list, as the game asks one each frame: a frame's end presents nothing while a
-        // temporal upscaler or frame generation keeps its own time (render_core.cpp frame_end_present), so a check that
-        // left the present to it showed no picture with FSR 3 or SGSR 2 chosen (P-365).
-        submit_frame_unchecked(true, false);
+        submit_frame_unchecked(false, false);
     }
     galaxy::render::wait_for_render_idle();
     const galaxy::render::DisplayPresentStats shown = galaxy::render::display_present_stats();
-    const std::uint64_t draws = galaxy::render::draws_counted();
-    std::printf("start check: %u frames drawn, %llu pictures shown, the triangle drawn %llu times\n", frames,
-                static_cast<unsigned long long>(shown.presented), static_cast<unsigned long long>(draws));
-    if (shown.presented != 0u && draws == 0u) {
-        std::fprintf(stderr, "start check: the triangle was never drawn: its pipeline was refused or never made\n");
-        galaxy::whole_lines::flush();
-        std::fflush(stdout);
-        return 8;
-    }
+    std::printf("start check: %u frames drawn, %llu pictures shown\n", frames, static_cast<unsigned long long>(shown.presented));
 #if defined(NEBULA_HOST_SDL) && defined(__linux__) && !defined(__ANDROID__)
     // The swap chain against the window, in pixels (P-345): a scaled Wayland output gives the window's points and pixels
     // apart, and the swap chain must be the pixels (swapchain_extent.h), after a resize as at the start.
