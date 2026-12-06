@@ -35,16 +35,6 @@ ZipReader* Archive() {
     }();
     return archive.get();
 }
-
-// A payload name as a path under `folder`: relative, no "." or ".." parts.
-wstring SafePath(const wstring& folder, const wstring& relative) {
-    wstring path = Slashes(relative);
-    if (path.empty() || IsRooted(path) || path.find(L':') != wstring::npos) Fail(ErrorKind::InvalidData, L"The Setup holds a bad file name: " + relative);
-    for (const wstring& part : Split(path, L'\\')) {
-        if (part.empty() || part == L"." || part == L"..") Fail(ErrorKind::InvalidData, L"The Setup holds a bad file name: " + relative);
-    }
-    return PathCombine(folder, path);
-}
 }  // namespace
 
 bool Has(const wstring& name) {
@@ -72,7 +62,7 @@ size_t ExtractTree(const wstring& prefix, const wstring& folder, const CancelTok
     for (const auto& entry : Archive()->Entries()) {
         if (entry.directory || entry.name.compare(0, start.size(), start) != 0) continue;
         cancel.ThrowIfCanceled();
-        Archive()->ExtractTo(entry, SafePath(folder, Widen(entry.name.substr(start.size()))), false);
+        Archive()->ExtractTo(entry, SafeArchivePath(folder, Widen(entry.name.substr(start.size()))), false);
         files++;
     }
     return files;

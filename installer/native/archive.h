@@ -22,6 +22,8 @@ public:
     const Entry* Find(const std::string& name) const;
     // The entry's bytes; InvalidData past maximumBytes or when damaged.
     Bytes Read(const Entry& entry, unsigned long long maximumBytes) const;
+    // Writes the entry to path; on any failure (a damaged entry, a full disk, a file another program holds) no part of
+    // it is left there.
     void ExtractTo(const Entry& entry, const wstring& path, bool overwrite) const;
 
 private:
@@ -31,6 +33,11 @@ private:
     std::unique_ptr<State> state_;
     std::vector<Entry> entries_;
 };
+
+// folder joined with an archive entry's relative name, which must stay inside it: InvalidData for an empty, rooted or
+// drive-relative name, a stream (':'), a part that is empty, "." or "..", ends in a dot or a space, or is one of Windows'
+// device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension).
+wstring SafeArchivePath(const wstring& folder, const wstring& relative);
 
 class ZipWriter {
 public:
