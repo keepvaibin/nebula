@@ -641,6 +641,7 @@ bool save_render_config_to_file() {
              << "bloom=" << std::min(cfg.bloom, kMaxBloom) << '\n'
              << "wide_scene=" << (cfg.wide_scene ? 1u : 0u) << '\n'
              << "ambient_occlusion_ssao=" << (cfg.ambient_occlusion_ssao ? 1u : 0u) << '\n'
+             << "post_process=" << (cfg.post_process ? 1u : 0u) << '\n'
              << "aa=" << cfg.aa_mode << '\n'
              << "smaa_quality=" << cfg.smaa_quality << '\n'
              << "msaa_samples=" << cfg.msaa_samples << '\n'
