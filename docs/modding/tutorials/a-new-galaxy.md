@@ -122,6 +122,7 @@ on start {
 
 // A Spikeroll rolls at Mario once he is near.
 fn roll(a: LiveActor) {
+    if not holds("stage") { return }   // a function given as a value proves nothing: ask
     if actor.near_player(a, 900.0) {
         MR::tryStartAction(a, "Roll")
         actor.move_toward_player(a, 0.4)
@@ -152,6 +153,7 @@ task wake(k: ref<LiveActor>) {
 
 // It walks toward Mario, charges at him, then sits dizzy: the time to stomp it.
 fn king_step(k: LiveActor) {
+    if not holds("stage") { return }
     if not awake {
         if actor.near_player(k, 1500.0) {
             awake = true
@@ -184,7 +186,7 @@ fn king_step(k: LiveActor) {
 
 // A stomp while it is dizzy costs it one health; the third beats it and its star appears.
 fn king_hit(k: LiveActor, attack: actor.Attack) -> bool {
-    if mood != "Dizzy" {
+    if not holds("stage") or mood != "Dizzy" {
         return true
     }
     health -= 1
@@ -208,7 +210,7 @@ fn king_hit(k: LiveActor, attack: actor.Attack) -> bool {
 ```
 
 * `stage.define_galaxy` makes the stage a galaxy with one star. `text "..."` refers to a line in `messages.json`, shown in the player's language. `stage.music` plays `NebulaTheme` in the stage instead of the game's music.
-* `actor.define` defines a kind of object from a model: its sensors (`Body` for what touches it and `Attack` for what hurts Mario), the attacks that defeat it, what it drops, and a function that runs every frame. A kind is placed in a stage as `MOD-ID/NAME`.
+* `actor.define` defines a kind of object from a model: its sensors (`Body` for what touches it and `Attack` for what hurts Mario), the attacks that defeat it, what it drops, and a function that runs every frame. A kind is placed in a stage as `MOD-ID/NAME`. A function given as a value proves nothing to LumaLink, so `roll`, `king_step` and `king_hit` first ask `holds("stage")`: the game's actor functions they call need the stage, and a call nothing proves is refused (S0154).
 * `stage.build` runs each time the stage loads. It places the planet with its model and ground, three Spikerolls on its upper half, and the Orb King upside down on the far side so that it stands on the planet. To place other objects when a stage starts, use `on stage "NAME" { }`. It runs once the stage is ready and Mario is at its starting point.
 * The Orb King waits until Mario is within 1500 units. Then it plays its cutscene (the camera turns to it, it slams the ground, and there is a short pause), shows a meter of 3 at the top right of the screen, and switches the music to `BossTheme`. It then walks, charges and sits dizzy in turn. Only a stomp while it is dizzy counts. The third stomp makes the star appear where the Orb King stood, and the galaxy's music returns.
 

@@ -43,7 +43,7 @@ option hide: bool
 
 // The game shows the HUD when a level starts. Put it away on the first frame it is up.
 on frame {
-    if hide and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and MR::isActiveDefaultGameLayout() {
+    if hide and holds("stage") and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and MR::isActiveDefaultGameLayout() {
         MR::deactivateDefaultGameLayout()
     }
 }
@@ -57,16 +57,16 @@ hook before GameSceneLayoutHolder::activateDefaultGameLayout() {
 
 // The option turned off during play: the HUD comes back at once.
 on option hide {
-    if not hide and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and not MR::isDemoActive() {
+    if not hide and holds("player") and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and not MR::isDemoActive() {
         MR::activateDefaultGameLayout()
     }
 }
 ```
 
 * `option hide: bool` declares the option. Your code reads it like a variable.
-* `on frame` runs every frame. When a level is loaded (the HUD's holder exists) and the HUD is showing, it calls the game's own `MR::deactivateDefaultGameLayout`, which hides every counter and the meter.
+* `on frame` runs every frame, in a level or not. `holds("stage")` asks whether a level is loaded: the game's HUD functions need it, and LumaLink refuses a call to them that nothing proves (S0154). When the HUD's holder exists and the HUD is showing, it calls the game's own `MR::deactivateDefaultGameLayout`, which hides every counter and the meter.
 * `hook before GameSceneLayoutHolder::activateDefaultGameLayout()` runs before the game shows the HUD again, for example after a cutscene. `skip` stops the game's call.
-* `on option hide` runs when the player changes the option. When the player turns it off outside a cutscene, the HUD appears again immediately.
+* `on option hide` runs when the player changes the option, wherever they are. `holds("player")` asks whether Mario is in a level, which `MR::activateDefaultGameLayout` needs. When the player turns the option off there outside a cutscene, the HUD appears again immediately.
 
 ## Building and checking the mod
 
