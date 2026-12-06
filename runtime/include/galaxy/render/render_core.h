@@ -236,6 +236,9 @@ private:
         core::RegistryOps registry_ops;
         std::shared_ptr<TextureStore::Ops> texture_ops;
         bool ops_waiting = false;
+        // 2D: not drawn, its picture one the present rate leaves unshown (list_may_go_undrawn); the next list goes back
+        // to the game with it and pairs with the list before it.
+        bool undrawn = false;
     };
     struct WalkState {
         core::ListData* now = nullptr;
@@ -785,6 +788,13 @@ private:
     // shows every other frame at full game speed.
     [[nodiscard]] bool skip_for_present_rate();
     std::int64_t next_rate_present_qpc_ = 0;
+    // 2D: skip_for_present_rate's answer for a present an eighth of its period after now, without moving the cadence: the
+    // walk asks it before the present does.
+    [[nodiscard]] bool present_rate_leaves_out();
+    // 2D: whether a list that shows need not be drawn: its picture would go unshown at the present rate, and nothing the
+    // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
+    [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
+    std::uint64_t undrawn_lists_ = 0u;  // since the start
 
     // A temporal scene's texture level shift in 32nds, from its render scale to the output's (0 outside one).
     float scene_mip_bias_ = 0.0f;

@@ -63,8 +63,32 @@ int main() {
                   "MSAA is the first pass given up");
         }
         {
+            // 2D: nothing holds 60 (480 lines with every pass off: (10 + 20 x 0.41) x 1.1 = 20.0 ms past 13.3); the GPU is
+            // the limit, so the choice is for 30 a second, the richest within 26.7 ms.
             const bench::Recommendation r = bench::recommend(device(10.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0));
-            check(r.valid && !r.fits && r.choice.internal_height == 480u, "nothing fits: the smallest choice, said so");
+            check(r.valid && r.fits && r.choice.max_fps == bench::kHalfRateFps && r.budget_ms > 26.6 && r.budget_ms < 26.7 &&
+                      r.predicted_ms <= r.budget_ms && r.choice.internal_height >= 480u && r.choice.internal_height < 1080u,
+                  "nothing holds 60: the richest choice that holds 30, max_fps 30");
+            const bench::Recommendation full = bench::recommend(device(1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5));
+            check(full.choice.max_fps == 0u && full.budget_ms < 13.4, "a choice that holds 60 leaves the frame rate");
+        }
+        {
+            const bench::Recommendation r = bench::recommend(device(30.0, 40.0, 1.0, 1.0, 1.0, 1.0, 1.0));
+            check(r.valid && !r.fits && r.choice.internal_height == 480u && r.choice.max_fps == bench::kHalfRateFps,
+                  "nothing holds even 30: the smallest choice at 30, said not to fit");
+        }
+        {
+            // The game thread past its step: 30 cannot help it; the 60 choice, CPU-bound.
+            Measured m = device(10.0, 20.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+            m.worst_game_cpu_ms = 14.0;
+            const bench::Recommendation r = bench::recommend(m);
+            check(r.cpu_bound && std::string_view(r.cpu_thread) == "game" && r.choice.max_fps == 0u && !r.fits,
+                  "a game thread past its step gets no 30 choice");
+            // The render thread past it while the game holds: 30 halves the render thread's pictures too.
+            m.worst_game_cpu_ms = 4.0;
+            m.worst_render_cpu_ms = 14.0;
+            const bench::Recommendation half = bench::recommend(m);
+            check(half.choice.max_fps == bench::kHalfRateFps && !half.cpu_bound && half.fits, "a render thread past its step: 30");
         }
         {
             Measured m = device(1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5);
@@ -192,6 +216,19 @@ int main() {
             std::string unknown = head + rec;
             unknown.replace(unknown.find("\"bloom\""), 7, "\"blur\"");
             check(!bench::parse_recommendation(unknown, d), "an unknown key refuses the whole result");
+            // 2D: the 30 choice sets the frame rate and turns generated frames off; no other rate is a value.
+            std::string half = head + rec;
+            const std::string bloom_row = "{\"key\":\"bloom\",\"current\":100,\"recommended\":0}";
+            half.insert(half.find(bloom_row) + bloom_row.size(), ",{\"key\":\"max_fps\",\"current\":60,\"recommended\":30}");
+            galaxy::render::RenderConfig f{};
+            f.frame_generation = 1u;
+            check(bench::parse_recommendation(half, f) && f.max_fps == 30.0f && f.frame_generation == 0u && f.internal_height == 720u,
+                  "max_fps 30: the rate set, generated frames off");
+            galaxy::render::RenderConfig g{};
+            std::string other_rate = half;
+            other_rate.replace(other_rate.find("\"recommended\":30"), 17, "\"recommended\":45");
+            check(!bench::parse_recommendation(other_rate, g) && g.max_fps == galaxy::render::RenderConfig{}.max_fps,
+                  "a frame rate other than 30 refuses the whole result");
         }
         check(bench::kGiveUp[0] == bench::GiveUp::HeightAbovePanel && bench::kGiveUp[6] == bench::GiveUp::HeightBelowPanel,
               "the order starts and ends with lines");
