@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "needs-stage-start",
+  "name": "needs-stage-start",
+  "summary": "needs-stage-start (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

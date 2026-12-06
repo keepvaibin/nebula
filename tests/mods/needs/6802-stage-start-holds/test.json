@@ -1,0 +1,50 @@
+{
+  "harness": 1,
+  "name": "6802-stage-start-holds",
+  "about": "needs-stage-start asks LumaCore.holds(\"stage\") in a handler after GameScene::startStagePlayFirst, where a mod places its stage's objects and gravities (LumaKit kit.stage): the scene is made there (the controller's ReadyToStartScene nerve, before startScene asks for the normal one), so the set holds at every stage start (the run enters two scenes), and holds again in play. Before the fix it read 0 there and LumaKit refused every gravity field a mod's galaxy asked for (\"kit.stage: a gravity field of ... was not made\")",
+  "proves": [
+    "holds.stage"
+  ],
+  "mods": [
+    "../mods/needs-stage-start"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6802
+      ]
+    },
+    {
+      "at": 150,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.needs-stage-start.starts",
+      "at_least": 1,
+      "when": "last"
+    },
+    {
+      "fact": "mod.needs-stage-start.at_start",
+      "is": 1,
+      "when": "all"
+    },
+    {
+      "fact": "mod.needs-stage-start.in_play",
+      "is": 1
+    },
+    {
+      "fact": "guard.needs-stage-start",
+      "absent": true
+    }
+  ]
+}
