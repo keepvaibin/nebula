@@ -63,7 +63,13 @@
     },
     {
       "at": 840,
-      "key": "right"
+      "key": "right",
+      "systems": [
+        "windows",
+        "linux",
+        "macos",
+        "ios"
+      ]
     },
     {
       "at": 900,

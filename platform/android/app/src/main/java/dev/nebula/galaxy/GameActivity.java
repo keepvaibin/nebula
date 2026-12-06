@@ -170,6 +170,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             args.add("--shipped-mods");
             args.add(shipped.getPath());
         }
+        final File facts = GameFiles.lumaFacts(this);
+        if (facts != null) {
+            args.add("--luma-facts");
+            args.add(facts.getPath());
+        }
         addDriver(args);
         return args.toArray(new String[0]);
     }
@@ -303,9 +308,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        oneLayer = !Harness.diagnosing(this, "sf-window-above");
+        // A test run's named window (Harness.window): the game draws into its SurfaceView at that size, the screen
+        // showing it stretched, as the window of the PC's run; the touch controls stay a view above it.
+        final int[] fixed = Harness.window(this);
+        oneLayer = fixed == null && !Harness.diagnosing(this, "sf-window-above");
         if (oneLayer) {
             ((GameSurface) mSurface).takeWindowSurface(this);
+        } else if (fixed != null) {
+            mSurface.getHolder().setFixedSize(fixed[0], fixed[1]);
         }
         // No touch boost (Android 15): a touch would raise the panel to its fastest rate and the idle timer drop it
         // again, a refresh-rate switch each time, while the game's rate is the frame-rate setting's either way.

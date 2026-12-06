@@ -1,0 +1,154 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Starts Nebula from its AppImage (installer/package-linux.sh --appimage builds it; the AppImage runtime runs this
+# script from the mounted image, $APPDIR). The data folder is the one install.sh installs to,
+# ${XDG_DATA_HOME:-~/.local/share}/Nebula, so the AppImage and an installed copy share the prepared game, the saves and
+# the log. On the first start, with no prepared game there, it asks for the player's disc image (a window of the desktop
+# when zenity or kdialog is there, else the terminal) and prepares the game from it with the image's nebula-import, as
+# install.sh does. Arguments go to the game (the menu entry's --import <file or link>); a start that names its own pak or
+# is a start check (--pak, --start-check: the game starting itself again after an update, the release's own check) goes
+# to the game as given.
+# What the game prints goes to <data>/logs/game.log (the run before: game.previous.log) unless a terminal takes it, as
+# nebula-launch does. It never ends without a word: in the terminal if there is one, else in a window of the desktop
+# (zenity, kdialog, notify-send, xmessage), else in nebula-message.txt in the data folder.
+set -eu
+self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+appdir=${APPDIR:-$(cd "$(dirname "$self")" && pwd)}
+program=$appdir/nebula
+data=${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}/Nebula
+
+# Says `$2` where the person will see it: `$1` is "error" or "info". NEBULA_TERMINAL=1 says there is a terminal (the tests).
+terminal() { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${NEBULA_TERMINAL:-}" ]; }
+has_screen() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+tell() {
+    if terminal; then
+        if [ "$1" = error ]; then printf '%s\n' "$2" >&2; else printf '%s\n' "$2"; fi
+        return 0
+    fi
+    if has_screen; then
+        if command -v zenity >/dev/null 2>&1; then
+            status=0
+            zenity "--$1" --no-markup --title=Nebula --text="$2" >/dev/null 2>&1 || status=$?
+            if [ "$status" -gt 1 ]; then
+                status=0
+                zenity "--$1" --title=Nebula --text="$2" >/dev/null 2>&1 || status=$?
+            fi
+            [ "$status" -le 1 ] && return 0
+        fi
+        if command -v kdialog >/dev/null 2>&1; then
+            if [ "$1" = error ]; then kind=--error; else kind=--msgbox; fi
+            kdialog --title Nebula "$kind" "$2" >/dev/null 2>&1 && return 0
+        fi
+        if command -v notify-send >/dev/null 2>&1; then
+            notify-send -u critical Nebula "$2" >/dev/null 2>&1 && return 0
+        fi
+        if command -v xmessage >/dev/null 2>&1; then
+            xmessage -center "$2" >/dev/null 2>&1 && return 0
+        fi
+    fi
+    mkdir -p "$data" 2>/dev/null || true
+    file=$data/nebula-message.txt
+    printf '%s\n' "$2" > "$file" 2>/dev/null || { file=${HOME:-/tmp}/nebula-message.txt; printf '%s\n' "$2" > "$file" 2>/dev/null || true; }
+    return 0
+}
+stop() {
+    tell error "$1"
+    exit 1
+}
+# A note while something takes long, where a person without a terminal can see it (it does not wait for an answer).
+announce() {
+    if terminal; then printf '%s\n' "$1"; return 0; fi
+    has_screen || return 0
+    if command -v notify-send >/dev/null 2>&1; then notify-send Nebula "$1" >/dev/null 2>&1 || true
+    elif command -v kdialog >/dev/null 2>&1; then kdialog --title Nebula --passivepopup "$1" 15 >/dev/null 2>&1 &
+    elif command -v zenity >/dev/null 2>&1; then zenity --info --no-wrap --title=Nebula --text="$1" --timeout=15 >/dev/null 2>&1 &
+    fi
+    return 0
+}
+# A file chooser when the desktop has one, else the terminal; prints nothing when none was chosen.
+choose_disc() {
+    if has_screen && command -v zenity >/dev/null 2>&1; then
+        zenity --file-selection --title="Choose your Super Mario Galaxy disc image" 2>/dev/null || true
+    elif has_screen && command -v kdialog >/dev/null 2>&1; then
+        kdialog --getopenfilename "${HOME:-/}" "*.iso *.rvz *.wbfs *.ciso *.gcz *.wia|Disc images" 2>/dev/null || true
+    elif [ -t 0 ]; then
+        printf 'Path to your Super Mario Galaxy disc image (.iso, .rvz, .wbfs) or extracted game folder: ' >&2
+        read -r answer
+        printf '%s' "$answer"
+    fi
+}
+
+[ -x "$program" ] || stop "This Nebula AppImage is damaged: it has no program ($program). Download it again."
+export LD_LIBRARY_PATH="$appdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+for argument in "$@"; do
+    case $argument in
+        --pak | --pak=* | --start-check | --start-check=*) exec "$program" "$@" ;;
+    esac
+done
+
+# The prepared game's form: bytes 8 to 11 of game.pak, a little-endian number (galaxy/asset_store.h kStoreVersion); this
+# image's importer writes the one STORE_VERSION beside it names. A game prepared by an older version (an update of the
+# AppImage, or an installed copy sharing the data folder) is one this version cannot read.
+store_of() { od -An -tu4 -j8 -N4 "$1" 2>/dev/null | tr -d ' \n'; }
+stale=0
+if [ -f "$data/content/game.pak" ] && [ -f "$appdir/STORE_VERSION" ] &&
+    [ "$(store_of "$data/content/game.pak")" != "$(tr -d ' \r\n' < "$appdir/STORE_VERSION")" ]; then
+    stale=1
+fi
+
+# The game prepared from the player's disc image into <data>/content (content.new first, then in place whole, so a
+# failed import leaves nothing half made): on the first start, and again when the prepared game is of another form, from
+# the disc image it was last prepared from when that is where it was (<data>/game-source.txt: its path and size), else
+# from one the player chooses.
+if [ ! -f "$data/content/game.pak" ] || [ "$stale" = 1 ]; then
+    disc=
+    if [ "$stale" = 1 ] && [ -f "$data/game-source.txt" ]; then
+        remembered=$(sed -n 1p "$data/game-source.txt")
+        size=$(sed -n 2p "$data/game-source.txt")
+        if [ -d "$remembered" ] && [ "$size" = folder ]; then disc=$remembered
+        elif [ -f "$remembered" ] && [ "$(wc -c < "$remembered" | tr -d ' ')" = "$size" ]; then disc=$remembered
+        fi
+    fi
+    if [ -z "$disc" ]; then
+        [ "$stale" = 0 ] || tell info "This version of Nebula reads the game files in a newer form. Choose your Super Mario Galaxy disc image to prepare them again (a few minutes, once)."
+        disc=$(choose_disc)
+    fi
+    [ -n "$disc" ] || stop "Nebula needs your Super Mario Galaxy disc image (.iso, .rvz or .wbfs) to prepare the game once. Start Nebula again and choose it."
+    [ -f "$disc" ] || [ -d "$disc" ] || stop "$disc is not a disc image or folder. Start Nebula again and choose your Super Mario Galaxy disc image."
+    mkdir -p "$data" || stop "The folder $data cannot be made, so the game cannot be prepared there."
+    announce "Reading the disc image and preparing the game. This takes a few minutes. Nebula starts when it is done."
+    rm -rf "$data/content.new"
+    if ! "$appdir/nebula-import" import "$disc" --output "$data/content.new" > "$data/import.log" 2>&1 || [ ! -f "$data/content.new/game.pak" ]; then
+        rm -rf "$data/content.new"
+        stop "The disc image could not be read (is it Super Mario Galaxy?). What the import wrote is in $data/import.log."
+    fi
+    rm -rf "$data/content"
+    mv "$data/content.new" "$data/content" || stop "The prepared game could not be put in $data/content."
+    disc=$(cd "$(dirname "$disc")" && pwd)/$(basename "$disc")
+    if [ -d "$disc" ]; then size=folder; else size=$(wc -c < "$disc" | tr -d ' '); fi
+    printf '%s\n%s\n' "$disc" "$size" > "$data/game-source.txt" 2>/dev/null || true
+fi
+
+# The menu entry started with no file or link: no --import.
+[ "$#" = 1 ] && [ "$1" = "--import" ] && shift
+log=
+if [ ! -t 2 ] && mkdir -p "$data/logs" 2>/dev/null; then
+    [ ! -f "$data/logs/game.log" ] || mv -f "$data/logs/game.log" "$data/logs/game.previous.log" 2>/dev/null || true
+    log=$data/logs/game.log
+fi
+code=0
+if [ -n "$log" ]; then
+    "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" > "$log" 2>&1 || code=$?
+else
+    "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@" || code=$?
+fi
+# An error ends the game (a signal that asks it to end, hang up, interrupt or terminate, is the system's wish, not an error).
+if [ "$code" != 0 ] && [ "$code" != 129 ] && [ "$code" != 130 ] && [ "$code" != 143 ]; then
+    if [ -n "$log" ]; then
+        tell error "Nebula stopped with an error (code $code). What it wrote is in $log (the run before: game.previous.log in the same folder). If you report this, attach that file."
+    else
+        tell error "Nebula stopped with an error (code $code). What it wrote is above."
+    fi
+fi
+exit "$code"

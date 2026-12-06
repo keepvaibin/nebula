@@ -25,6 +25,8 @@ python -X utf8 -I tools/lumacore/tests/harness_android_test.py [--work <folder>]
   run), not the test's own failure; a failure while the device still answers stays the test's; remove on a device
   that does not answer fails instead of saying the test app is not installed (seen 11-17: the tablet left adb mid-tour,
   the runner fell over and remove said "not installed").
+- a test that names its window plays in a surface of that size (window.txt, "W H"); one that names none (the tablet's
+  tour) has no window.txt and plays at the screen's size.
 Exit 0 when every case holds.
 """
 import importlib.util
@@ -309,6 +311,16 @@ def main():
         check(False, "an ABI the app is not built for is refused")
     except SystemExit:
         pass
+
+    win = work / "window-run"
+    win.mkdir(exist_ok=True)
+    android.write_window({"window": [1280, 720], "window_named": True}, win)
+    check((win / "window.txt").read_text(encoding="utf-8") == "1280 720\n", "a named window is the run's window.txt")
+    android.write_window({"window": [1280, 720], "window_named": False}, win)
+    check(not (win / "window.txt").exists(), "a test that names no window (the tablet's tour) has no window.txt")
+    java = (HERE.parents[2] / "tools" / "test_driver" / "android" / "java" / "dev" / "nebula" / "galaxy" / "Harness.java").read_text(encoding="utf-8")
+    check('"window.txt"' in java and "static int[] window(Activity activity)" in java,
+          "the test app's Harness reads window.txt")
 
     print("\n".join(failed) if failed else "harness android: every case holds")
     return 1 if failed else 0

@@ -22,6 +22,7 @@ The Start menu shortcut on Windows and `nebula-launch` on Linux pass `--pak` and
 | `--settings FOLDER` | The folder that holds `config.ini` and `runtime_settings.ini`, with `Movies`, `TextureDumps` and `mods` beside them. | The data folder |
 | `--crash-dumps FOLDER` | Crash dumps and crash reports. | `crashes` in the data folder |
 | `--shipped-mods FOLDER` | The `.luma` files that come with the game. Nebula installs each one at start. The Android app passes the folder it unpacks them to. | `luma/mods` in the program folder (in the Mac app, `Contents/Resources/luma/mods`) |
+| `--luma-facts FILE` | The game's placement facts (`smg_game.luma-placement.json`), which a mod's stage patch needs to give an object's arguments by name. The Android app passes the copy it unpacks. | `luma/smg_game.luma-placement.json` in the program folder, else the file beside the cooker |
 
 ## Starting and renderer
 

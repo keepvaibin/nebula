@@ -1641,16 +1641,27 @@ def merge_text_helpers(folder):
 
 
 # N-4002: the C library functions with no row that only read a text argument during the call: name -> the argument
-# indexes read, or ("from", n): every argument from n on (a formatter's format and its values). A function whose result
-# points into a text argument reads its others (strstr's second); the first is followed (instrument.py TEXT_DERIVED).
+# indexes read, or ("from", n): every argument from n on (a formatter's format and its values). A v-formatter reads its
+# format and the va_list of a `...` (instrument.py TextUses.use_list). A function whose result points into a text
+# argument reads its others (strstr's second); the first is followed (instrument.py TEXT_DERIVED).
 TEXT_READERS = {
     "strcmp": (0, 1), "strncmp": (0, 1), "strcasecmp": (0, 1), "strncasecmp": (0, 1), "stricmp": (0, 1),
     "strnicmp": (0, 1), "_stricmp": (0, 1), "_strnicmp": (0, 1), "strlen": (0,), "strnlen": (0,), "strspn": (0, 1),
     "strcspn": (0, 1), "strcpy": (1,), "strncpy": (1,), "strcat": (1,), "strncat": (1,), "memcmp": (0, 1),
     "memcpy": (1,), "memmove": (1,), "atoi": (0,), "atol": (0,), "atof": (0,), "sscanf": (0, 1), "puts": (0,),
-    "fputs": (0,), "printf": ("from", 0), "sprintf": ("from", 1), "snprintf": ("from", 2), "vsprintf": (1,),
-    "vsnprintf": (2,), "vprintf": (0,), "strstr": (1,), "strpbrk": (1,),
+    "fputs": (0,), "printf": ("from", 0), "sprintf": ("from", 1), "snprintf": ("from", 2), "vsprintf": (1, 2),
+    "vsnprintf": (2, 3), "vprintf": (0, 1), "strstr": (1,), "strpbrk": (1,),
+    # The game module's own C library (it links none: Game/System/NebulaFormat.c and NebulaModule.c, C units, which get
+    # no rows): each formats into its own buffer or the caller's, copying a text's characters (%s) and printing an
+    # address as a number (%p); the log and the fatal error hand the host that buffer, never an argument.
+    "nebula_vsnprintf": (2, 3), "nebula_snprintf": ("from", 2), "nebula_vsprintf": (1, 2), "nebula_sprintf": ("from", 1),
+    "nebula_vlog": (0, 1), "nebula_log": ("from", 0), "nebula_panic": ("from", 0), "nebula_fatal": ("from", 0),
 }
+
+
+def list_entry(t, k):
+    """How luma_texts.left names a "list" text fact: a variadic function's `...`, or a va_list parameter."""
+    return "its ..." if t["list"] == "..." else "parameter %d (a va_list)" % (k + 1)
 
 
 def prove_text_in(functions, helpers=()):
@@ -1658,7 +1669,8 @@ def prove_text_in(functions, helpers=()):
     so: the function lets it out nowhere (instrument.py's TextUses), every callee parameter it hands it to is `in` or a
     C library reader (TEXT_READERS), and so is the parameter in every function that overrides it, at every level (a
     call may reach any of them). The greatest set where that holds (a cycle of calls that keeps nothing is `in`).
-    A variadic function's parameters are not marked (the compiler calls no marked variadic function). `helpers`: the
+    A variadic function's parameters are not marked (the compiler calls no marked variadic function); its `...` and a
+    va_list parameter ("list" facts) are proven as text parameters are, and never marked. `helpers`: the
     text facts of functions with no row (merge_text_helpers), read as rows are and never marked. Takes each row's
     "texts" out and fills an unmarked text parameter's mark; returns luma_texts.left: each text parameter left
     unmarked, and why, and each of a function with no row ("(no row)") that lets one out."""
@@ -1719,7 +1731,10 @@ def prove_text_in(functions, helpers=()):
             if t is None:
                 continue
             key = (f["name"], f["signature"], k)
-            if f["signature"].endswith("...)") or f["signature"].endswith("...) const"):
+            if t.get("list"):
+                if not holds[key]:
+                    left.append("%s %s %s: %s" % (f["name"], f["signature"], list_entry(t, k), why[key]))
+            elif f["signature"].endswith("...)") or f["signature"].endswith("...) const"):
                 left.append("%s %s parameter %d: a variadic function" % (f["name"], f["signature"], k + 1))
             elif holds[key]:
                 if f["marks"][k] is None:
@@ -1730,7 +1745,8 @@ def prove_text_in(functions, helpers=()):
         for k, t in enumerate(h["texts"]["params"]):
             key = (h["name"], h["signature"], k)
             if t is not None and not holds[key]:
-                left.append("%s %s parameter %d (no row): %s" % (h["name"], h["signature"], k + 1, why[key]))
+                entry = list_entry(t, k) if t.get("list") else "parameter %d" % (k + 1)
+                left.append("%s %s %s (no row): %s" % (h["name"], h["signature"], entry, why[key]))
     return "".join(line + "\n" for line in sorted(left))
 
 

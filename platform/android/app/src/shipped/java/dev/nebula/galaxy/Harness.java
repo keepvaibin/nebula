@@ -21,5 +21,9 @@ final class Harness {
         return false;
     }
 
+    static int[] window(Activity activity) {
+        return null;
+    }
+
     static void probe(Activity activity, TouchControlsView controls, android.view.SurfaceView surface) {}
 }

@@ -301,6 +301,7 @@ class Unit:
         self.functions = []
         self.text_calls = []  # N-4002: each function a text parameter is handed to (TextUses.call), as called
         self.text_helpers = []  # N-4002: OUTPUT.texts
+        self.text_types = None  # N-4002: the types reader text_identity names a template instance's record with
         self.marks = {}
         self.left = []
         self.defines = set()
@@ -1296,7 +1297,7 @@ class Unit:
             for body in todo:
                 if api.isNull(body) or not api.isDefinition(body) or api.inSystem(api.location(body)):
                     continue
-                ident = self.identity(body)
+                ident = self.text_identity(body)
                 if ident is None or ident in seen:
                     continue
                 seen.add(ident)
@@ -1304,10 +1305,25 @@ class Unit:
                 if texts is not None:
                     self.text_helpers.append({'name': ident[0], 'signature': ident[1], 'texts': texts})
 
+    def text_identity(self, cursor):
+        """identity(), or for a member function of a class template's instance (no row; the text proof follows its
+        instantiated body, as libclang gives it) the instance's name in the types file and identity_signature()."""
+        known = self.identity(cursor)
+        if known is not None or self.text_types is None:
+            return known
+        api = self.api
+        parent = api.semanticParent(cursor)
+        if parent.kind not in (K_STRUCT, K_UNION, K_CLASS) or api.isNull(api.specialized(parent)):
+            return None
+        record = self.text_types.name(parent)
+        rest = self.identity_signature(cursor)
+        return (f'{record}::{self.string(api.spelling(cursor))}', rest) if record and rest else None
+
     def text_facts(self, cursor, types):
         """N-4002: None for a row with no `const char *` parameter; else {"params": TextUses' facts, "bases": every
         function it overrides, through every level ([name, signature]; gen_types.py's prove_text_in reads a call
         through any of them as able to reach this one)."""
+        self.text_types = types
         params = TextUses(self, cursor).facts()
         if all(p is None for p in params):
             return None
@@ -2170,12 +2186,20 @@ class Needs:
 # compares or tests the address; a local copy, a pointer derived from it (p + n, ++p, &p[i], strchr's result) and a
 # ?: branch are followed to their own uses; a call hands it on to the callee's parameter. Anything else lets it out: kept
 # in a member, a global, a static local or an initializer list, returned, captured by a lambda, cast to a number, its
-# address taken, or given to a call through a function pointer or past a variadic function's named parameters.
+# address taken, or given to a call through a function pointer or past a C library variadic function's named parameters
+# (TEXT_READERS names those that read them).
+# A variadic function's `...` (one more entry, after the declared parameters) and a va_list parameter are proven the same
+# way (TextUses.use_list): the va_list that va_start fills, and a va_list parameter, may be read by va_start, va_end and
+# va_copy (a local copy is followed), read one value at a time by va_arg (a pointer is followed as a text is; a number
+# is read; anything else lets it out) and handed to a callee's va_list parameter. A text given past a game variadic
+# function's named parameters is handed to its `...`.
 U_POST_INC, U_POST_DEC, U_PRE_INC, U_PRE_DEC, U_ADDR_OF = 1, 2, 3, 4, 5
 B_ADD, B_SUB, B_COMMA = 6, 7, 33
 B_READS = (10, 11, 12, 13, 14, 15, 16, 20, 21)  # <=>, <, >, <=, >=, ==, !=, &&, ||
 T_CHARS = (4, 13)  # Char_U, Char_S: plain char
 SC_NONE, SC_AUTO, SC_REGISTER = 1, 6, 7
+T_NUMBERS = tuple(range(3, 24)) + (106,)  # bool, the character, integer and floating types; an enum
+LIST_MARKERS = ('__builtin_va_start', '__builtin_va_end')  # read the list (va_start fills it, va_end ends it)
 # C library functions whose result points into a text argument: (argument index), followed as the text is.
 TEXT_DERIVED = {'strchr': 0, 'strrchr': 0, 'strstr': 0, 'strpbrk': 0}
 
@@ -2196,17 +2220,45 @@ class TextUses:
         pointee = api.pointeeType(t)
         return api.canonicalType(pointee).kind in T_CHARS and bool(api.isConstType(pointee))
 
+    def is_list(self, cxtype):
+        return self.unit.type_text(cxtype) == 'va_list'
+
+    def bare_type(self, cxtype):
+        """A type's canonical spelling without its own const (a record's, written in front; a pointer's is after `*`, and
+        a `const` in front of one is its pointee's)."""
+        canonical = self.api.canonicalType(cxtype)
+        text = self.unit.string(self.api.typeSpelling(canonical))
+        if canonical.kind != T_POINTER and text.startswith('const '):
+            return text[len('const '):]
+        return text
+
+    def list_local(self, cursor):
+        """A non-static local va_list of this function (whatever the compiler's va_list type is)."""
+        api = self.api
+        if cursor.kind != K_VAR or not self.is_list(api.type(cursor)):
+            return False
+        if api.storageClass(cursor) not in (SC_NONE, SC_AUTO, SC_REGISTER) or api.tlsKind(cursor):
+            return False
+        return bool(api.equalCursors(api.semanticParent(cursor), self.function))
+
     def facts(self):
-        """[None or {"escape": "line: why" or None, "passes": [[name, signature, index, line]]}] per parameter."""
+        """[None or {"escape": "line: why" or None, "passes": [[name, signature, index, line]]}] per parameter, a
+        va_list parameter's with "list": "va_list"; a variadic function's has one more, its `...` ("list": "...")."""
         api = self.api
         count = max(api.numArgs(self.function), 0)
-        texts = [None] * count
+        self.dots = count if api.variadic(api.type(self.function)) else None
+        texts = [None] * (count + (self.dots is not None))
         for i in range(count):
             p = api.argument(self.function, i)
             if self.is_text(api.type(p)):
                 texts[i] = {'escape': None, 'passes': []}
                 self.params.setdefault(api.hashCursor(p), []).append((p, i))
-        if not self.params:
+            elif self.is_list(api.type(p)):
+                texts[i] = {'escape': None, 'passes': [], 'list': 'va_list'}
+                self.params.setdefault(api.hashCursor(p), []).append((p, i))
+        if self.dots is not None:
+            texts[self.dots] = {'escape': None, 'passes': [], 'list': '...'}
+        if all(t is None for t in texts):
             return texts
         # The locals that may hold a text parameter, to a fixed point (a copy made after its use in a loop), then the uses.
         while True:
@@ -2252,6 +2304,14 @@ class TextUses:
         unit = self.unit
         for i, child in enumerate(unit.children(node)):
             stack.append((node, i))
+            if child.kind == K_CALL and self.dots is not None and self.api.numArgs(child) >= 1:
+                # va_start(list, last): the local va_list holds the `...` from here.
+                target = self.api.referenced(child)
+                if not self.api.isNull(target) and unit.string(self.api.spelling(target)) == '__builtin_va_start':
+                    list_ref = unit.bare(self.api.argument(child, 0))
+                    local = self.api.referenced(list_ref) if list_ref.kind == K_DECL_REF_EXPR else None
+                    if local is not None and not self.api.isNull(local) and self.list_local(local):
+                        self.hold(local, {self.dots})
             if child.kind == K_DECL_REF_EXPR:
                 indexes = self.held(child)
                 if indexes:
@@ -2287,6 +2347,8 @@ class TextUses:
         api, unit = self.api, self.unit
         if in_lambda:
             return ('escape', 'used in a lambda')
+        if path[-1][0].kind == K_DECL_REF_EXPR and self.is_list(api.type(path[-1][0])):
+            return self.use_list(path)
         at = len(path) - 1
         while True:
             if at == 0:
@@ -2368,6 +2430,58 @@ class TextUses:
                 return ('escape', 'kept by a member initializer')
             return ('escape', 'used where no rule reads it')
 
+    def use_list(self, path):
+        """How a va_list that holds texts (the `...`, a va_list parameter) at the top of `path`, a reference to it, is
+        used: ('read',), ('alias', local), ('pass', ...) or ('escape', why); see the rule's comment above."""
+        api, unit = self.api, self.unit
+        own = self.bare_type(api.type(path[-1][0]))
+        at = len(path) - 1
+        while True:
+            if at == 0:
+                return ('escape', 'a va_list used where no rule reads it')
+            parent, index = path[at - 1]
+            kind = parent.kind
+            if kind == K_PAREN or (kind == K_UNEXPOSED_EXPR or kind in K_CASTS) and (
+                    self.is_list(api.type(parent)) or self.bare_type(api.type(parent)) == own):
+                # The list itself: as written, decayed to a pointer, or made const (a struct va_list about to be copied).
+                at -= 1
+                continue
+            if kind == K_UNEXPOSED_EXPR and at == len(path) - 1 and not unit.string(api.spelling(parent)):
+                # va_arg(list, T) (clang's VAArgExpr, whose operand is the list's name; a conversion of a name is
+                # spelled with the name): one value read from the list.
+                t = api.canonicalType(api.type(parent)).kind
+                if t == T_POINTER:
+                    return self.use(path[:at - 1] + [(parent, -1)], False)
+                if t in T_NUMBERS:
+                    return ('read',)
+                return ('escape', 'read from a va_list as ' + unit.string(api.typeSpelling(api.type(parent))))
+            if kind == K_CALL:
+                target = api.referenced(parent)
+                spelling = '' if api.isNull(target) else unit.string(api.spelling(target))
+                n = max(api.numArgs(parent), 0)
+                j = next((j for j in range(n) if api.equalCursors(api.argument(parent, j), path[at][0])), None)
+                if spelling in LIST_MARKERS and j == 0:
+                    return ('read',)
+                if spelling == '__builtin_va_copy' and j is not None:
+                    if j == 0:
+                        return ('read',)  # the copy's destination given a new list
+                    dest = unit.bare(api.argument(parent, 0))
+                    local = api.referenced(dest) if dest.kind == K_DECL_REF_EXPR else None
+                    if local is not None and not api.isNull(local) and self.list_local(local):
+                        return ('alias', local)
+                    return ('escape', 'copied into a va_list that is not a local')
+                if not api.isNull(target) and target.kind == K_CONSTRUCTOR and self.is_list(api.type(parent)):
+                    at -= 1  # a copy of the list (a va_list that is a struct, given by value)
+                    continue
+                return self.call(parent, path[at][0])
+            if kind == K_VAR:
+                if self.list_local(parent):
+                    return ('alias', parent)
+                return ('escape', 'kept in ' + unit.string(api.spelling(parent)))
+            if kind == K_RETURN:
+                return ('escape', 'returned')
+            return ('escape', 'a va_list used where no rule reads it')
+
     def span(self, cursor):
         """(file, start, end) where an expression is, as expanded; None when unknown."""
         api = self.api
@@ -2412,12 +2526,18 @@ class TextUses:
         library = scope is not None and [name for name, _, _ in scope] in ([], ['std'])
         if library and TEXT_DERIVED.get(spelling) == j:
             return 'derived'
+        # The C library's own (a system header's) is read by its name (TEXT_READERS), also where the header defines it
+        # inline (Android's fortified strcpy, snprintf), which would otherwise be read as a function of this file.
+        ident = None if library and api.inSystem(api.location(target)) else unit.text_identity(target)
         if j >= max(api.numArgs(target), 0):
-            # Past the named parameters: only a C library formatter reads them (gen_types.py's TEXT_READERS).
+            # Past the named parameters: a C library formatter's (gen_types.py's TEXT_READERS), or a game variadic
+            # function's `...`, its entry after the declared parameters (TextUses.facts).
+            if ident is not None and api.variadic(api.type(target)):
+                unit.text_calls.append(target)
+                return ('pass', ident[0], ident[1], max(api.numArgs(target), 0))
             if library:
                 return ('pass', spelling, '...', j)
             return ('escape', f'given to {spelling}\'s ...')
-        ident = unit.identity(target)
         if ident is None:
             if library:
                 return ('pass', spelling, '?', j)

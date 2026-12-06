@@ -50,7 +50,7 @@ game data); the settings, the window and the Vulkan renderer start and N cleared
 run's is. --apk installs the test app first (adb installs by the APK's own id: dev.nebula.galaxy.test only).
 
 The bin folder is build_apk.ps1's test-bin-<ABI>: libsmg_game.so, libsmg_game_plain.so, libnebula_test_extension.so,
-luma-test.so, luma_types.json. A test's "disc" runs only when the device's game is of that disc.
+luma-test.so, luma_types.json, luma_functions.json, luma_numbers.json (the names test mods are built against). A test's "disc" runs only when the device's game is of that disc.
 """
 import argparse
 import datetime
@@ -439,6 +439,17 @@ def frame_timeline_capture(device, run_folder, limit, clock):
     return frametimeline.Capture(device, run_folder, PACKAGE, limit, clock)
 
 
+def write_window(test, run_folder):
+    """A window the test names (its pictures' size, which its boxes and references are in) as the run's window.txt: the
+    test app draws the game in a surface of that size (Harness.java window), the screen showing it stretched. A test
+    that names none plays at the screen's size (the tablet's tour) and has no window.txt."""
+    path = pathlib.Path(run_folder) / "window.txt"
+    if test.get("window_named"):
+        path.write_text("%d %d\n" % tuple(test["window"]), encoding="utf-8", newline="\n")
+    elif path.exists():
+        path.unlink()
+
+
 def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time, sleep=time.sleep):
     for m in test["mods"]:
         if m["install"] == "import":
@@ -483,6 +494,7 @@ def run_on_device(lt, device, test, args, run_folder, previous, clock=time.time,
     diagnostics = lt.run_diagnostics(test, args)
     if diagnostics:
         (run_folder / "diagnostics.txt").write_text(",".join(diagnostics) + "\n", encoding="utf-8", newline="\n")
+    write_window(test, run_folder)
     name = "".join(c if c.isalnum() or c in "._-" else "_" for c in
                    ("%s-%s" % (test["name"], datetime.datetime.now().strftime("%H%M%S")))[:64])
     app_files = device.files()

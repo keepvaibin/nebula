@@ -904,7 +904,16 @@ bool safe_start_asked() {
 bool open_pak(const fs::path& path) {
     gPak.store_file = path;
     if (!gPak.store.open(path)) {
+#if defined(_WIN32)
         log_line("import:", "The game files need importing again. Open Nebula Setup and import the game.");
+#elif defined(__linux__) && !defined(__ANDROID__)
+        // nebula-launch and the AppImage's AppRun prepare a game of another form again before the game starts (N-1094).
+        // Its start is what luma_test.py looks for.
+        log_line("import:", "The game files need importing again: start Nebula from its menu entry or its AppImage, which prepares "
+                            "them again from your disc image, or run install.sh --disc <image>.");
+#else
+        log_line("import:", "The game files need importing again from your disc image.");
+#endif
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
         if (!::galaxy::launch_args().started_hidden) {
             MessageBoxW(nullptr, L"Open Nebula Setup and import the game again.", L"Nebula", MB_OK | MB_ICONINFORMATION);
@@ -6482,6 +6491,8 @@ void read_launch_args(int argc, char** argv) {
             args.safe_start = argv[i + 1][0] == '1';
         } else if (key == "--shipped-mods") {
             args.shipped_mods = path_at(i + 1);
+        } else if (key == "--luma-facts") {
+            args.luma_facts = path_at(i + 1);
         } else if (key == "--gpu-driver") {
             args.gpu_driver = path_at(i + 1);
         } else if (key == "--gpu-driver-library") {
@@ -6811,7 +6822,7 @@ int main(int argc, char** argv) {
                    key == "--crash-dumps" || key == "--gpu-validation" || key == "--console-log" ||
                    key == "--gpu-start-retry" || key == "--extension" || key == "--achievement-hook" || key == "--import" ||
                    key == "--imports-taken" ||
-                   key == "--safe-start" || key == "--shipped-mods" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
+                   key == "--safe-start" || key == "--shipped-mods" || key == "--luma-facts" || key == "--mod-dev" || key == "--renderer" || key == "--started-again" ||
                    key == "--start-again-of" || key == "--hidden" || key == "--no-focus" || key == "--gpu-driver" || key == "--gpu-driver-library" ||
                    key == "--gpu-driver-hooks" || key == "--start-check-resize" || key == "--start-check" ||
                    key == "--software-device") {
@@ -6907,6 +6918,15 @@ int main(int argc, char** argv) {
                                                 : mod.file + " was not installed: " + mod.message;
                 log_line("mods:", said.c_str());
             }
+            // The placement facts the stage cook reads (a stage patch's arguments by name): where the package keeps
+            // them, which is not beside the cooker in an installed game or on Android.
+            fs::path facts = ::galaxy::launch_args().luma_facts;
+            if (facts.empty() && !galaxy::package_directory().empty()) {
+                const fs::path packaged = galaxy::package_directory() / "luma" / "smg_game.luma-placement.json";
+                std::error_code facts_error;
+                if (fs::is_regular_file(packaged, facts_error)) facts = packaged;
+            }
+            galaxy::mods::set_placement_facts(facts);
             safe = galaxy::mods::take_safe_start(safe_start_asked()) != galaxy::mods::SafeStart::kNo;
         }
         std::string why;

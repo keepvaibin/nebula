@@ -2983,12 +2983,15 @@ def mods_on(g):
     return getattr(g, "mods", "off") != "off" and MOD_TESTS.exists()
 
 
-def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None):
+def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None, only=(), device=None, quick=None):
     """The mod tests on one renderer, through the mods' own entry point (it builds the test mods with LumaLink, then
     runs them side by side, --mod-parallel at a time, each game in its own folder): every suite of tests/mods and of
     the pinned LumaLink's tests/game, or at the quick level the quick set (tests/mods/quick.json, one or more of every
     suite). `bin_dir`: another build's bin folder (the sanitizer build's), `label` its runs' name, `more_env` more for
-    the games' environment. Passes when it exits 0; its rows name each test that did not pass."""
+    the games' environment, `only` the tests (suite/test) to run instead of the set. `device`: an Android device's serial
+    (the test app prepared and its lock held by the caller): the tests run there one at a time, on the Android build's
+    test bin, with mods built for the device. `quick` True or False chooses the quick set or all, in place of the level's
+    choice. Passes when it exits 0; its rows name each test that did not pass."""
     def fn(log):
         work = g.work / ("runs-%s-%s" % (label, renderer))
         env = watch_env(renderer, dict(more_env or {}, LUMA_TEST_PAKS=g.paks_text()))
@@ -3001,12 +3004,17 @@ def mod_tests(g, renderer, bin_dir=None, label="mods", more_env=None):
                 pathlib.Path(log).write_text("%s\n" % stop, encoding="utf-8")
                 return False, str(stop)
             env["LUMALINK"], env["LUMALINK_TREE"] = str(program), str(checkout)
-        cmd = [sys.executable, "-X", "utf8", "-I", MOD_TESTS, "--bin", bin_dir or g.bin, "--work", work, "--renderer",
-               renderer, "--lock", g.work / ("harness-%s-%s.lock" % (label, renderer)), "--commit", g.commit, "--jobs", g.args.jobs,
-               "--parallel", str(g.args.mod_parallel)]
-        if g.level in SHORT_LEVELS or g.mods == "short":
+        cmd = [sys.executable, "-X", "utf8", "-I", MOD_TESTS, "--bin", g.android_bin if device else (bin_dir or g.bin), "--work",
+               work, "--renderer", renderer, "--lock", g.work / ("harness-%s-%s.lock" % (label, renderer)), "--commit", g.commit,
+               "--jobs", g.args.jobs, "--parallel", "1" if device else str(g.args.mod_parallel)]
+        if device:
+            cmd += ["--device", device]
+        if only:
+            for name in only:
+                cmd += ["--only", name]
+        elif (g.level in SHORT_LEVELS or g.mods == "short") if quick is None else quick:
             cmd += ["--set", "quick"]
-        with game_slot(g, g.args.mod_parallel):
+        with contextlib.nullcontext() if device else game_slot(g, g.args.mod_parallel):
             code = run(cmd, log, env=env, cwd=g.args.build_root)
         for d in work.rglob("bin"):
             if d.is_dir():
@@ -3723,7 +3731,18 @@ def tablet_needs():
     built = ("build/android",)
     return {"tablet/prepare": built + ("data/RMGE01", "tablet/remove"), "android/tablet": built + ("tablet/prepare",),
             "tour/tablet": built + ("tablet/prepare",), "tablet/remove": (), "tour/tablet-pc": DATA,
-            "replays/tablet": ("tour/tablet", "tour/tablet-pc"), "pictures/tablet": ("tour/tablet",)}
+            "replays/tablet": ("tour/tablet", "tour/tablet-pc"), "pictures/tablet": ("tour/tablet",),
+            "mods/tablet-quick": built + ("tablet/prepare",), "mods/tablet": built + ("tablet/prepare",)}
+
+
+# The mod tests on the tablet (N-2043, file 04 sections 3.2 and 3.3): the quick set in the main level's tablet part, every
+# test in the long run's and the final check's. Only with the mods switch on (tools/gate/scope.tsv or --mods).
+TABLET_MODS = {"main": "mods/tablet-quick", "long": "mods/tablet", "final": "mods/tablet"}
+
+
+def tablet_mods_check(g):
+    """The name of the tablet's mod check for this run's level, or None (no mods, or a level without it)."""
+    return TABLET_MODS.get(g.level) if mods_on(g) else None
 
 
 def tablet_part(g, stops, device=None, pc_tail=True):
@@ -3736,6 +3755,8 @@ def tablet_part(g, stops, device=None, pc_tail=True):
     # The tablet's pictures have rows of their own (place tablet, N-1040) for the main level's twelve stops; the long run's tour
     # takes more.
     checks = TABLET_CHECKS + (("pictures/tablet",) if g.level in ("main", LAND_LEVEL) else ())
+    mods_check = tablet_mods_check(g)
+    checks += (mods_check,) if mods_check else ()
     wanted = [n for n in checks if g.wanted(n, needs[n])]
     if g.dry or not wanted:
         return
@@ -3778,6 +3799,9 @@ def tablet_part(g, stops, device=None, pc_tail=True):
                 g.check("tour/tablet", harness(g, tour, "vulkan", "tour-tablet", g.args.tablet))
                 if "pictures/tablet" in wanted:
                     g.check("pictures/tablet", pictures(g, "tour-tablet", "vulkan", "tablet"), ("tour/tablet",))
+                if mods_check and device.answers():
+                    g.check(mods_check, mod_tests(g, "vulkan", label="mods-tablet", device=g.args.tablet,
+                                                  quick=mods_check == "mods/tablet-quick"), needs[mods_check])
                 if not device.answers():
                     gone = "the tablet left adb"
                     g.owe_last(gone)
@@ -4368,8 +4392,55 @@ def picture_part(g):
 def mods_lane(g, r):
     def lane():
         g.check("mods/%s" % r, mod_tests(g, r), DATA)
+        if r == TWO_MODS_RENDERER and g.level in TWO_MODS_LEVELS:
+            g.check("two-mods", two_mods_check(g, r), DATA + ("mods/%s" % r,))
     lane.copies = g.args.mod_parallel     # each mods lane plays --mod-parallel games at once
     return lane
+
+
+# The two-mod tests (N-2045, file 04 section 3.2): every test of tests/mods whose mods are two or more, at the main level.
+TWO_MODS_RENDERER = "d3d12"
+TWO_MODS_LEVELS = ("main", "final")
+
+
+def two_mod_tests(root=None):
+    """suite/test of every test of tests/mods that loads two or more mods, in order of name."""
+    root = pathlib.Path(root) if root is not None else TREE / "tests" / "mods"
+    out = []
+    for path in sorted(root.glob("*/*/test.json")):
+        try:
+            mods = json.loads(path.read_text(encoding="utf-8")).get("mods") or []
+        except ValueError:
+            continue
+        if len(mods) >= 2:
+            out.append("%s/%s" % (path.parent.parent.name, path.parent.name))
+    return out
+
+
+def two_mods_check(g, renderer, root=None, run_tests=None):
+    """The two-mod tests on one renderer: their rows in the mods lane's log (mods/<renderer>) where it ran them and they
+    passed; the others (a short mod set, a test that did not pass there) run again here by name. Passes when every one
+    passed; a test that ran nowhere is a failure, as is a tree with none."""
+    def fn(log):
+        names = two_mod_tests(root)
+        if not names:
+            pathlib.Path(log).write_text("no test of tests/mods loads two mods\n", encoding="utf-8")
+            return False, "no test of tests/mods loads two mods"
+        lane_log = g.work / ("mods-%s.log" % renderer)
+        seen = verdicts(lane_log, renderer) if lane_log.exists() else {}
+        again = [n for n in names if seen.get(n) != "pass"]
+        if again:
+            (run_tests or mod_tests)(g, renderer, label="two-mods", only=again)(log)
+            seen.update(verdicts(log, renderer) if pathlib.Path(log).exists() else {})
+        else:
+            pathlib.Path(log).write_text("every two-mod test passed in %s\n" % lane_log.name, encoding="utf-8")
+        mine = {n: seen.get(n, "not-run") for n in names}
+        bad = [n for n in names if mine[n] != "pass"]
+        detail = "%d of %d two-mod tests pass (%d run here)" % (len(names) - len(bad), len(names), len(again))
+        if bad:
+            detail += "; not: " + ", ".join("%s %s" % (n, mine[n]) for n in bad[:6]) + (" ..." if len(bad) > 6 else "")
+        return not bad, detail
+    return fn
 
 
 # The validate lane (tools/gate/validate.py): the runner's --gpu-validation 1, and its time limits four times the usual.
@@ -5015,13 +5086,18 @@ class TabletTrack:
         self.pc, self.pc_next, self.no_screen = None, 0, False
         self.needs = tablet_needs()
         self.wanted = []
+        self.mods_check = None
 
     def event(self, i):
         return self.events.setdefault(i, threading.Event())
 
     def start(self):
         g = self.g
-        self.wanted = [n for n in TABLET_CHECKS if g.wanted(n, self.needs[n])]
+        self.mods_check = tablet_mods_check(g)
+        checks = TABLET_CHECKS + ((self.mods_check,) if self.mods_check else ())
+        self.wanted = [n for n in checks if g.wanted(n, self.needs[n])]
+        if self.mods_check not in self.wanted:
+            self.mods_check = None
         if g.dry:
             g.check("build/android", build_android(g))
             return
@@ -5069,6 +5145,9 @@ class TabletTrack:
                     gone = out
                     break
                 self.event(i).set()
+            if gone is None and self.mods_check:
+                ran, out = beside_part(g, "tablet mods", lambda: self.mods_piece(device))
+                gone = ("a tablet piece did not start: " + out) if not ran else (out or None)
             if gone is None and not self.problem():
                 self.rows()
                 self.complete = True
@@ -5080,6 +5159,33 @@ class TabletTrack:
         finally:
             self.sized.set()
             self.finished.set()
+
+    def mods_piece(self, device):
+        """Every mod test on the tablet (mods/tablet, N-2043) under the tablet's lock: install, the tests, remove. None, or why the
+        tablet is gone."""
+        g = self.g
+        held = take_device_lock_wait(g.args.tablet_lock, "gate %s" % g.name, g.args.tablet_wait)
+        if held is not None:
+            return "the tablet's lock stayed held %g minutes: %s" % (g.args.tablet_wait, held)
+        gone = None
+        try:
+            ok, detail = device_step(g, "prepare")(g.work / "tablet-prepare-mods.log")[:2]
+            self.prepared.append((ok, detail))
+            if not ok:
+                if not device.answers():
+                    gone = "the tablet left adb"
+            else:
+                g.check(self.mods_check, mod_tests(g, "vulkan", label="mods-tablet", device=g.args.tablet, quick=False),
+                        self.needs[self.mods_check])
+                if not device.answers():
+                    gone = "the tablet left adb"
+        finally:
+            if gone is None and device.answers():
+                self.removed.append(device_step(g, "remove")(g.work / "tablet-remove-mods.log")[:2])
+            else:
+                self.removed.append(None)
+            shutil.rmtree(g.args.tablet_lock, ignore_errors=True)
+        return gone
 
     def problem(self):
         """Why the pieces cannot be read as one: an install that failed while the tablet answered ('' when none)."""
@@ -5500,7 +5606,7 @@ def select(names_needs, patterns):
     return chosen
 
 
-TABLET_NAMES = TABLET_CHECKS + ("pictures/tablet",)
+TABLET_NAMES = TABLET_CHECKS + ("pictures/tablet",) + tuple(sorted(set(TABLET_MODS.values())))
 
 
 def level_needs(args, level, known, planned):

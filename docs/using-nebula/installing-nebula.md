@@ -41,7 +41,7 @@ By default, the installer installs Nebula for your user in `~/.local/share/Nebul
 
 The unpacked folder holds `install.sh`, `README.txt` and two folders: `files` (the program) and `support` (what the installer copies to the install folder, among it `nebula-launch`, which starts the game). Start the game from the menu entry, or run `nebula-launch`.
 
-If you start `install.sh` from a file manager instead of a terminal, it asks and answers in windows when `zenity` or `kdialog` is installed. When it has nowhere to say something, it writes `nebula-message.txt` beside `install.sh` (or in your home folder). `nebula-launch` does the same when Nebula is not installed yet or the game stops with an error; the game's log is `~/.local/share/Nebula/logs/game.log`.
+If you start `install.sh` from a file manager instead of a terminal, it asks and answers in windows when `zenity` or `kdialog` is installed: whether to install for your user or as a portable folder (a folder named `Nebula` in the folder you choose), and your disc image. With `zenity`, a window shows how far preparing the game is; closing that window stops it, and nothing is installed. When it has nowhere to say something, it writes `nebula-message.txt` beside `install.sh` (or in your home folder). `nebula-launch` does the same when Nebula is not installed yet or the game stops with an error; the game's log is `~/.local/share/Nebula/logs/game.log`.
 
 ### Installer options
 
@@ -55,7 +55,7 @@ To list the options, run `./install.sh --help`.
 
 ### Uninstalling Nebula on Linux
 
-Run `uninstall.sh` in the installed folder.
+Run `uninstall.sh` in the installed folder, or choose **Uninstall Nebula** from the actions of Nebula's menu entry (right-click it in your app menu). Started from the menu, it asks in a window whether to keep your saves, settings, mods and game files; closing the window removes nothing.
 
 ```shell
 ./uninstall.sh

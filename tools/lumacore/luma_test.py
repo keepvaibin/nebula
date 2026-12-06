@@ -332,7 +332,8 @@ def read_test(folder, types=None):
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
-                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate", "paths"})
+                       "time", "visible", "settings", "diagnostics", "disc", "memory", "saves", "clock", "rate", "paths",
+                       "systems"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -357,6 +358,12 @@ def read_test(folder, types=None):
     device = text(t, "device", "") if "device" in t else "keyboard"
     if device not in ("keyboard", "pad"):
         raise HarnessError("device is keyboard or pad")
+    # The systems the whole test runs on (a check's own "systems" narrows one check): elsewhere the test is not run (verdict
+    # not-run, not a pass). For what a system's player has no way to do: a touch-only phone lists no bindings to change.
+    systems = t.get("systems")
+    if systems is not None and (not isinstance(systems, list) or not systems or not all(isinstance(x, str) for x in systems)
+                                or not set(systems) <= SYSTEMS):
+        raise HarnessError("systems is a list of %s" % ", ".join(sorted(SYSTEMS)))
     # The game's clock: fixed steps (the default; two runs match frame for frame) or real time, where the game steps on
     # the host's clock and the display paces the pictures (pacing is measured in these).
     clock = text(t, "time", "") if "time" in t else "steps"
@@ -564,12 +571,12 @@ def read_test(folder, types=None):
     if ends != "end" and not any(c["kind"] == "log" and c["pattern"].startswith("crash: ") for c in expect):
         raise HarnessError("a test that ends in a crash expects its crash line: a log expectation starting \"crash: \"")
     return {"folder": folder, "raw": t, "name": t["name"], "proves": proves, "bare": bare, "mods": mods,
-            "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window,
+            "language": language, "seed": seed, "renderers": renderers, "limit": limit, "window": window, "window_named": "window" in t,
             "continue_from": continue_from, "saves": saves, "faults": faults, "setup": setup, "steps": steps,
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate,
+            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "rate": rate, "systems": systems,
             "paths": paths}
 
 
@@ -759,8 +766,19 @@ def read_steps(t, bare, classes, rate=None):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
             raise HarnessError("%s is not an object" % path)
-        keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type"}
+        keys_known(s, path, actions | {"at", "after", "timeout", "frames", "signature", "args", "fact", "of", "type", "systems"}
                    | ({"wait"} if "take_out" in s or "reload" in s else set()))
+        if "systems" in s:
+            # A step taken on some systems only, as a check's "systems" (read_expect): a menu whose buttons differ by
+            # system (the MODS page's row is shorter on Android) is walked by the keys of the one it runs on.
+            step_systems = s["systems"]
+            if (not isinstance(step_systems, list) or not step_systems or not all(isinstance(x, str) for x in step_systems)
+                    or not set(step_systems) <= SYSTEMS):
+                raise HarnessError("%s.systems is a list of %s" % (path, ", ".join(sorted(SYSTEMS))))
+            if "at" not in s or "end" in s or "picture" in s:
+                raise HarnessError("%s.systems: a step taken on some systems only is at a frame, and is no end or picture" % path)
+            if HOST_SYSTEM not in step_systems:
+                continue
         # take_out's and reload's "wait" (true or false) is their option, not the wait action.
         kinds = [k for k in s if k in actions and not (k == "wait" and ("take_out" in s or "reload" in s))]
         if len(kinds) != 1:
@@ -2762,6 +2780,16 @@ def ref_renderer(renderer, platform):
     return ("android-" + renderer) if str(platform).startswith("android") else renderer
 
 
+def ref_path(folder, ref, renderer, platform):
+    """A picture reference's file: "{renderer}" in its path names the renderer (ref_renderer). On a device, a reference whose
+    path names none (one picture for every PC renderer) is the device's own, in a folder of the device's name beside it
+    (2404-f90 -> android-vulkan/2404-f90): the device draws at its own screen's size (N-2043)."""
+    named = ref_renderer(renderer, platform)
+    if "{renderer}" not in ref and str(platform).startswith("android"):
+        ref = str(pathlib.PurePosixPath(ref).parent / named / pathlib.PurePosixPath(ref).name)
+    return folder / ref.replace("{renderer}", named)
+
+
 def evaluate(test, renderer, run_folder, ran):
     """The verdict and every check, from the run's files."""
     facts = read_facts(run_folder)
@@ -3006,7 +3034,7 @@ def evaluate(test, renderer, run_folder, ran):
                 add("picture %s box %s mean %s within %s" % (c["picture"], box, c["rgb"], c["within"]), distance <= c["within"],
                     [round(m, 2) for m in mean])
                 continue
-            ref = test["folder"] / c["ref"].replace("{renderer}", ref_renderer(renderer, HOST["platform"]))
+            ref = ref_path(test["folder"], c["ref"], renderer, HOST["platform"])
             if not ref.is_file():
                 raise HarnessError("the reference %s is missing (luma_test.py refs writes it after you look)" % ref)
             rw, rh, rrgb = read_png(ref)
@@ -3285,6 +3313,8 @@ def play_once(test, renderer, args, run_folder, previous):
         return ("setup-failed", "continue_from %s: that test did not pass earlier in this suite" % test["continue_from"], [], [], [], {},
                 False, None)
     try:
+        if test.get("systems") and HOST_SYSTEM not in test["systems"]:
+            raise NotRun("the test runs on %s, not %s" % (", ".join(test["systems"]), HOST_SYSTEM))
         ran = run_one(test, renderer, args, run_folder, previous)
         ran["missing_outputs"] = settle_outputs(test, run_folder, ran)
         pictures = finish_pictures(run_folder)
@@ -3408,13 +3438,12 @@ def write_refs(args):
     run_folder = pathlib.Path(args.run).resolve()
     result = run_folder / "result.json"
     platform = json.loads(result.read_text(encoding="utf-8")).get("platform", "") if result.is_file() else ""
-    renderer = ref_renderer(run_folder.name, platform)
     written = set()
     for c in test["expect"]:
         if c["kind"] in ("like", "unlike"):
             # A reference is the picture of the first check that names it; a later check may hold another picture
             # against it (after against before), and must not overwrite it with that picture.
-            target = test["folder"] / c["ref"].replace("{renderer}", renderer)
+            target = ref_path(test["folder"], c["ref"], run_folder.name, platform)
             if target in written:
                 continue
             written.add(target)

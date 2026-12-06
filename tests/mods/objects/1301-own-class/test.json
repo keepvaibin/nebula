@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "1301-own-class",
-  "about": "own_class of the player through a LiveActor pointer is MarioActor's number, the rows' index (1355 since int0406 added MR::PlayerChannelScope before it)",
+  "about": "own_class of the player through a LiveActor pointer is MarioActor's number, the rows' index in the linked game (1355 on Windows, 1390 on Android, since int0406 added MR::PlayerChannelScope before it)",
   "proves": [
     "kernel.objects.own_class",
     "kernel.objects.number"
@@ -40,15 +40,45 @@
     },
     {
       "fact": "mod.to-objects.own",
-      "is": 1355
+      "is": 1355,
+      "systems": [
+        "windows"
+      ]
+    },
+    {
+      "fact": "mod.to-objects.own",
+      "is": 1390,
+      "systems": [
+        "android"
+      ]
     },
     {
       "fact": "mod.to-objects.mario_number",
-      "is": 1355
+      "is": 1355,
+      "systems": [
+        "windows"
+      ]
+    },
+    {
+      "fact": "mod.to-objects.mario_number",
+      "is": 1390,
+      "systems": [
+        "android"
+      ]
     },
     {
       "fact": "mod.to-objects.live_number",
-      "is": 1097
+      "is": 1097,
+      "systems": [
+        "windows"
+      ]
+    },
+    {
+      "fact": "mod.to-objects.live_number",
+      "is": 1119,
+      "systems": [
+        "android"
+      ]
     },
     {
       "fact": "mod.to-objects.own_is_mario",
