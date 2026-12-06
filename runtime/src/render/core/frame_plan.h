@@ -125,6 +125,22 @@ inline bool read_in_list(const NebulaFrameList& list, std::uint32_t key) noexcep
     return false;
 }
 
+// 2D: the list may go undrawn (a frame rate under the game's 60 leaves its picture unshown, RenderCore::render_frame_on_thread):
+// every picture it copies or takes from the frame for its own passes, none for the lists after it alone (the pause screen's
+// capture, which the lists after it read: that list is drawn). A list-only copy's later reader is the next list, which makes
+// the copy itself where its list's is unmade.
+inline bool may_go_undrawn(const NebulaFrameList& list) noexcept {
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const bool copies = pass.kind == NEBULA_PASS_COPY_FRAME || pass.kind == NEBULA_PASS_COPY_DEPTH ||
+                            pass.kind == NEBULA_PASS_TAKE_FRAME;
+        if (copies && !list_only_copy(pass) && !read_in_list(list, pass.target)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The list's last version of `key` is a list-only copy's that no pass of the list reads: it is not carried.
 inline bool unread_list_only(const NebulaFrameList& list, std::uint32_t key) noexcept {
     for (std::uint32_t p = list.pass_count; p-- > 0u;) {

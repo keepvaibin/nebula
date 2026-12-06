@@ -1215,6 +1215,10 @@ Measured measured_inputs(const std::vector<Analysis>& analyses) {
     m.current.aa = c.aa_mode;
     m.current.smaa_quality = c.smaa_quality;
     m.current.bloom = c.bloom;
+    // The frame rate as a whole number (0: the display's rate or unlimited), for the recommendation's row.
+    m.current.max_fps = render::unlimited_frame_rate(c.max_fps) || !(c.max_fps > 0.0f)
+                            ? 0u
+                            : static_cast<unsigned>(std::min(std::lround(c.max_fps), 65535L));
     m.upscaler = c.upscaler != 0u;
     m.current_pixels = scene_pixels(run.yours, m.output_width, m.output_lines);
     const Analysis* worst = nullptr;
@@ -1450,7 +1454,7 @@ void write_result(bool complete) {
         const Choice& c = rec.choice;
         const Choice& now = m.current;
         j.begin_object("recommendation");
-        j.number("budget_ms", render::fit_budget_ms());
+        j.number("budget_ms", rec.budget_ms);
         j.number("predicted_ms", rec.predicted_ms);
         j.boolean("fits", rec.fits);
         j.whole("predicted_vram_mb", static_cast<std::uint64_t>(rec.predicted_vram) >> 20u);
@@ -1477,6 +1481,9 @@ void write_result(bool complete) {
         row("aa", now.aa, c.aa);
         row("smaa_quality", now.smaa_quality, c.smaa_quality);
         row("bloom", now.bloom, c.bloom);
+        if (c.max_fps != 0u) {
+            row("max_fps", now.max_fps, c.max_fps);
+        }
         j.end_array();
         j.end_object();
     }
