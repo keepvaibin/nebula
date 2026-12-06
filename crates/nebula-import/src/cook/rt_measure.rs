@@ -49,6 +49,12 @@ pub const HIT2_PAINTED_LIT: u8 = 1 << 0;
 /// FallBackFaceMat). The tracer leaves the twin out of its scene so the pair is one air-to-water surface, the front
 /// sheet's; the front twin never has the bit.
 pub const HIT2_TWIN_BACKFACE: u8 = 1 << 1;
+/// Bit 2 of flags 2: a black hole's core (rt_materials.tsv `traced` lens, Reading::traced_lens; hidden as well): the
+/// runtime takes its draw's bound as a lens (rt_glue.cpp) that bends the rays passing near it.
+pub const HIT2_LENS: u8 = 1 << 2;
+/// Bit 3 of flags 2: a stand-in the tracer replaces (rt_materials.tsv `traced` hidden or lens, a `ray`'s traced
+/// "hidden"; Reading::traced_hidden): a blended draw of it is neither in the tracer's scene nor drawn while it traces.
+pub const HIT2_HIDDEN: u8 = 1 << 3;
 
 /// Where the record keeps a water surface's wave scale (data/rt_water.tsv `wave_scale`): byte 102, the record's second
 /// reserved byte, one byte = round(wave_scale x 255), so 255 is the open sea's full waves and 0 a flat surface. Every
@@ -363,10 +369,13 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
     map_means(ir, m).get(usize::from(slot)).copied().flatten()
 }
 
-/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE).
+/// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN).
 pub fn flags2(m: &MaterialIr, r: &Reading) -> u8 {
     let painted_lit = r.class == Class::Painted && (super::debake::debakes(m) || super::debake_map::debakes_map(m));
-    (if painted_lit { HIT2_PAINTED_LIT } else { 0 }) | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
+    (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
+        | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
+        | (if r.traced_lens { HIT2_LENS } else { 0 })
+        | (if r.traced_hidden { HIT2_HIDDEN } else { 0 })
 }
 
 /// One material's record (RTMT_BYTES): nebula_model.h's old NebulaModelHit, field for field.
@@ -718,6 +727,20 @@ mod tests {
         assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
         // Any other material: no bit.
         assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+    }
+
+    /// A black hole's core (rt_materials.tsv `traced` lens) is a lens and hidden; a stand-in the review hides (the cup's
+    /// waterfall's back-face twin, a screen-warp layer) is hidden and no lens; an ordinary material is neither.
+    #[test]
+    fn a_black_holes_core_is_a_lens_and_a_hidden_row_is_hidden() {
+        assert_eq!((HIT2_LENS, HIT2_HIDDEN), (4, 8));
+        let core = record_of("blackhole", "BKMat");
+        assert_eq!(core[101] & (HIT2_LENS | HIT2_HIDDEN), HIT2_LENS | HIT2_HIDDEN);
+        for (stem, name) in [("heavenlybeachplanetwater", "AxCupFallMatBackFace_v_x"), ("foresthomeplanetindirect", "FallBackFaceMat_v")] {
+            let twin = record_of(stem, name);
+            assert_eq!(twin[101] & (HIT2_LENS | HIT2_HIDDEN), HIT2_HIDDEN, "{stem} {name}");
+        }
+        assert_eq!(record_of("blackholerange", "DustMat_v_x")[101] & (HIT2_LENS | HIT2_HIDDEN), 0);
     }
 
     /// A water row's wave_scale is one byte of the record (HIT_WAVE_SCALE_AT), the value x 255 within 1/255; an empty cell

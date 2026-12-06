@@ -144,6 +144,9 @@ pub struct Reading {
     /// The review's `traced` "hidden": a stand-in the tracer replaces (an opaque painted inside behind clear
     /// glass, a painted rim): hit flag 7, neither drawn nor met by a ray while tracing reflections.
     pub traced_hidden: bool,
+    /// The review's `traced` "lens": a black hole's core (hidden as well, HIT2_LENS): the tracer bends the rays that pass
+    /// near it about its centre and darkens those it swallows, in place of its painted warp (rt_apply.hlsl rt_lens).
+    pub traced_lens: bool,
     /// A metal's kind (METAL_KINDS' place + 1), 0 not yet chosen, 255 the review's `art` (its colour as it is).
     pub metal_kind: u8,
     /// The share of the sun its far side takes (a crown of leaves, a cloud), 0 none.
@@ -990,6 +993,7 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         shine: -1.0,
         tint_keep: -1.0,
         traced_hidden: false,
+        traced_lens: false,
         metal_kind: 255, // its colour as the file gives it
         through: 0.0,
         twin_backface: false,
@@ -1109,6 +1113,7 @@ pub fn read(m: &MaterialIr) -> Reading {
         shine: -1.0,
         tint_keep: -1.0,
         traced_hidden: false,
+        traced_lens: false,
         metal_kind: 0,
         through: 0.0,
         twin_backface: false,
@@ -1494,6 +1499,7 @@ pub struct ReviewRow {
     shine: Option<f32>,
     emission: Option<[f32; 3]>,
     traced_hidden: Option<bool>,
+    traced_lens: bool,
     through: Option<f32>,
     metal_kind: Option<u8>,
 }
@@ -1514,7 +1520,7 @@ pub(super) const CLASS_LIST: &str = "dielectric, gloss, metal, glass, cutout, ra
 impl ReviewTable {
     /// The table as its text says it; `#` lines and empty lines are skipped, a row may be shorter than the header (the
     /// cells it leaves out are empty). A column that is not REVIEW_COLUMNS, a row without a model or a material, a class
-    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden and
+    /// that is none, a number that is not one, an emission that is not three numbers, a `traced` that is not hidden or lens and
     /// a `kind` that is neither art nor a metal are refused, naming `label`, the line and its row.
     pub fn parse(text: &str, label: &str) -> anyhow::Result<ReviewTable> {
         use anyhow::{anyhow, bail};
@@ -1569,10 +1575,11 @@ impl ReviewTable {
                     Some([numbers[0], numbers[1], numbers[2]])
                 }
             };
+            let traced_lens = cell("traced").eq_ignore_ascii_case("lens");
             let traced_hidden = match cell("traced") {
                 "" => None,
-                v if v.eq_ignore_ascii_case("hidden") => Some(true),
-                v => bail!("{at}: traced {v:?} is not hidden"),
+                v if v.eq_ignore_ascii_case("hidden") || traced_lens => Some(true),
+                v => bail!("{at}: traced {v:?} is not hidden or lens"),
             };
             let metal_kind = match cell("kind").to_ascii_lowercase().as_str() {
                 "" => None,
@@ -1594,6 +1601,7 @@ impl ReviewTable {
                 shine: number_of("shine")?,
                 emission,
                 traced_hidden,
+                traced_lens,
                 through: number_of("through")?,
                 metal_kind,
             });
@@ -1647,6 +1655,9 @@ impl ReviewTable {
             }
             if let Some(v) = row.traced_hidden {
                 r.traced_hidden = v;
+            }
+            if row.traced_lens {
+                r.traced_lens = true;
             }
             if let Some(v) = row.through {
                 r.through = v.clamp(0.0, 1.0);
@@ -2370,7 +2381,7 @@ mod tests {
         for row in table.0.iter().filter(|r| r.wave_scale < 1.0) {
             assert!((0.25..=0.45).contains(&row.wave_scale), "{} {}: {}", row.model, row.material, row.wave_scale);
         }
-        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 8);
+        assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 9, "eight water and fall twins, and the cup fall's");
     }
 
     #[test]

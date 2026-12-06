@@ -42,6 +42,8 @@ heavenlybeachplanetwater	CxSeaMat		0.45
 heavenlybeachplanetwater	GxCupMat		0.45
 heavenlybeachplanetwater	FxSeaMatBuckFace	1	0.45
 heavenlybeachplanetwater	BxCupMatBackFace	1	0.45
+# The cup's waterfall: AxCupFallMatBackFace is the back-face twin of its sheet HxCupFallMat (the lone sheet stays).
+heavenlybeachplanetwater	AxCupFallMatBackFace_v_x	1
 heavensdoormysteriousplanet	WaterMat_v_x
 # 0.35: honeyqueenplanet is the Honeyhive Galaxy's queen planet (spec 3.7: Honeyhive pools are calm); its WaterMat is a pool.
 honeyqueenplanet	WaterMat_v_x		0.35

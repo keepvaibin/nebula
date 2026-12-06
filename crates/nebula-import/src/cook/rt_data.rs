@@ -27,9 +27,9 @@ pub enum Table {
 }
 
 /// The columns of a stage table (the `note` says what a picture showed; the renderer does not read it).
-const STAGE_COLUMNS: [&str; 12] = [
-    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "water clear", "shadow sets",
-    "note",
+const STAGE_COLUMNS: [&str; 13] = [
+    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "water clear", "wave scale",
+    "shadow sets", "note",
 ];
 /// The columns of an effect table.
 const EFFECT_COLUMNS: [&str; 4] = ["effect", "class", "luminance", "behaviour"];
@@ -163,6 +163,7 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
         ("exposure high", 1.0, 10000.0),
         ("air", 0.0, 0.01),
         ("water clear", 1.0, 100000.0),
+        ("wave scale", 0.01, 1.0),
     ] {
         if !cell(name).is_empty() {
             number(at, &name.replace(' ', "_"), cell(name), low, high)?;
@@ -318,7 +319,8 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
 
-    const STAGE_HEAD: &str = "stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\texposure high\tair\twater clear\tshadow sets\tnote\n";
+    const STAGE_HEAD: &str =
+        "stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\texposure high\tair\twater clear\twave scale\tshadow sets\tnote\n";
 
     /// What a table is refused for, as its words say it.
     fn refused(table: Table, text: &str, partial: bool) -> String {
@@ -329,12 +331,13 @@ mod tests {
     #[test]
     fn the_shipped_tables_pass_their_parsers() {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
-        assert_eq!(stages.rows.len(), 13, "the stages of data/rt_stages.tsv");
-        assert!(stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "2"));
+        assert_eq!(stages.rows.len(), 12, "the stages of data/rt_stages.tsv");
+        assert!(stages.find("PhantomGalaxy").is_none(), "Ghostly lit by its art's fill, as every space stage");
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain").is_empty()));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
         assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.0000015"));
+        assert!(stages.find("HeavenlyBeachGalaxy").is_some_and(|r| stages.cell(r, "wave scale") == "0.45"));
         let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
         assert_eq!(effects.rows.len(), 3327, "the effects of data/rt_effects.tsv");
         assert!(effects.rows.iter().all(|r| !effects.cell(r, "class").is_empty() && !effects.cell(r, "behaviour").is_empty()));
@@ -423,7 +426,8 @@ mod tests {
             (row("A\t\t\t\t\t\t\t\t\tclear"), "NebulaData/Rt.tsv line 3 (A): water_clear \"clear\" is not a number"),
             (row("A\t\t\t\t\t\t\t\t\tNaN"), "water_clear \"NaN\" is not a number"),
             (row("A\t\t\t\t\t\t200\t100"), "NebulaData/Rt.tsv line 3 (A): exposure_high \"100\" is below exposure_low \"200\""),
-            (row("A\t\t\t\t\t\t\t\t\t\tyes"), "NebulaData/Rt.tsv line 3 (A): shadow_sets \"yes\" is not keep or empty"),
+            (row("A\t\t\t\t\t\t\t\t\t\t0"), "NebulaData/Rt.tsv line 3 (A): wave_scale \"0\" is not a number from 0.01 to 1"),
+            (row("A\t\t\t\t\t\t\t\t\t\t\tyes"), "NebulaData/Rt.tsv line 3 (A): shadow_sets \"yes\" is not keep or empty"),
             ("# only a note\n".into(), "NebulaData/Rt.tsv: no header row"),
         ];
         for (text, said) in cases {
@@ -433,7 +437,7 @@ mod tests {
         // The words and numbers that are good: any case, the direction not unit length, a BOM and CRLF.
         let good = format!("\u{feff}{head}A\tKEY\n").replace('\n', "\r\n");
         assert!(parse(Table::Stages, &good, "x", false).is_ok());
-        for cells in ["B\t0 0.5 -1\t4\t0.2\t0\t4\t1\t10000\t0.01\t100000\tKeep\tn", "B\tObject\t0\t0\t0\t0\t1\t1\t0\t1", "B\tAUTO", "B"] {
+        for cells in ["B\t0 0.5 -1\t4\t0.2\t0\t4\t1\t10000\t0.01\t100000\t0.45\tKeep\tn", "B\tObject\t0\t0\t0\t0\t1\t1\t0\t1", "B\tAUTO", "B"] {
             assert!(parse(Table::Stages, &format!("{head}{cells}\n"), "x", false).is_ok(), "{cells}");
         }
     }

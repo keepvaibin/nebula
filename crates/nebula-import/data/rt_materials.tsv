@@ -2,7 +2,8 @@
 # (hit_record::finish). A row a material: the model's file stem, the material's name (a trailing * matches names that
 # begin so), then any of: class (dielectric gloss metal glass ramp emissive painted translucent water water_foam), roughness,
 # metal, ior, thickness (units), tint keep, body, shine (0 to 16), emission (r g b), traced (hidden: a stand-in the
-# tracer replaces, neither drawn nor met by a ray while tracing reflections), a metal's kind (gold silver
+# tracer replaces, neither drawn nor met by a ray while tracing reflections; lens: a black hole's core, hidden too, whose
+# bound bends the rays passing near it), a metal's kind (gold silver
 # copper iron chrome brass platinum, or art: its own colour), and through (0 to 1: the share of the sun its far
 # side takes, its sun ray passing its own clump; leaves 0.6 and clouds 0.5 by name). Empty fields keep the
 # cooker's numbers; a note says what the picture showed. A mod's pack may carry a file of the same form.
@@ -114,6 +115,16 @@ choochootrainbody	MetalBase_v(2)	metal	0.29	1							metal: was gloss; named as a
 choochootrainbody	MetalBase_v(3)	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 choochootrainstationplanet	MetalBase_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
 clockworkhandle	Metal_v	metal	0.29	1							metal: was gloss; named as a metal: mirror metal, no diffuse, no painted light
+crystalcagel	IndTex	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
+crystalcagel	CrackMat*	glass	0.02	0	1.8		0.35	0			a crystal cage round a coin: its cyan facets crystal, ior 1.8, 0.35 of their art's cyan through them (drawn blended over the body they read as opaque paint)
+crystalcagel	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcages	IndTex*	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
+crystalcages	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcagem	IndTex*	glass	0.02	0	1.8		0	0			a crystal cage round a coin: crystal, ior 1.8, white mirror, its art's colour through it at the class's share
+crystalcagem	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcagemoving	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalcagestick	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
+crystalbox	HiLightMat*										a crystal cage: its painted sheen (an environment map added over it), the traced Fresnel mirror instead	hidden
 crystalbox	IndTex	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
 crystalboxbreak	IndTex	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
 crystalboxbreak	IndTex(2)	glass	0.02	0	1.8		0	0			crystal: was painted; crystal, ior 1.8, white mirror, through-colour 0.25 of the art's
@@ -608,6 +619,8 @@ capsulecage	IndMat										a screen-warp layer (IndDummy, the fake refraction):
 heavensdoorinsidecage	IndMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 electricbazookaplanetindirect	ind_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 foresthomeplanetindirect	FallBackFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
+heavenlybeachplanetwater	AxCupFallMatBackFace_v_x										the cup's waterfall's back-face twin (rt_water.tsv): traced over its sheet HxCupFallMat it read a second cyan foam sheet; hidden while tracing, the sheet alone	hidden
+blackhole	BKMat										a black hole's core: its painted orange warp traced as glass read a red swirl over the tower; the lens bends the rays past it, its horizon black	lens
 peachcastlegardenplanetindirect	lambert119_v_x										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 reversekingdomplanetindirect	FallBackFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 # Cages' bars and panes, the Goombeetle's helmet.
@@ -856,6 +869,8 @@ ufokinokolow	lambert13_v	metal	0.25	1							the Starshroom, the bands and bolts:
 ufokinokounderconstruction	lambert7_v	gloss	0.10	0							the Starshroom, a painted hull with a strong coat (the art's reflection share is its F0); not a metal: its paint stays			
 ufokinokounderconstruction	wawa:lambert8_v	metal	0.15	1							the Starshroom, a window rim: chrome		chrome	
 ufokinokounderconstruction	lambert13_v	metal	0.25	1							the Starshroom, the bands and bolts: silver		silver	
+iceringiceplanet	FaceMat	glass	0.03	0	1.31		0.15				Freezeflame's frozen lake: its face was an added painted sheen over a screen warp; traced as ice, index 1.31 (F0 0.018), 0.15 of its art's tint kept by what passes
+iceringfireplanet	Ice_01_v	glass	0.03	0	1.31		0.15				Freezeflame's fire planet ice: the body under its painted sheen is ice, not glass 1.5
 iceringiceplanet	CrackMat_v	painted				0					the frozen lake's crack lines (Freezeflame's shards), an added overlay, not a glass body (the transmit pass bent rays through it)			
 icesliproad	CrackMat_v	painted				0					an ice road's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)			
 icecannonplanet	CrackMat_v	painted				0					an ice planet's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)			
