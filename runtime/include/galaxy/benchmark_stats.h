@@ -47,6 +47,15 @@ inline constexpr double kFitsLowFps = 58.0;
 // when not.
 [[nodiscard]] const char* verdict_of(const FrameStats& pictures, const FrameStats& steps, bool thread_bound) noexcept;
 
+// The steps a verdict judges. The game's steps keep to a clock of fixed moments: a step woken late is followed by one
+// woken early (the next moment does not move), and one that took too long by one run at once, so the time between two
+// steps measures the system's wake-up and a single slow step as much as whether the game keeps its rate. A span of
+// kStepSpan steps (a tenth of a second) cancels both and keeps a game that cannot keep its rate (every step of the
+// span late, the clock falling behind); single slow frames are the pictures' stutters. Each span's time per step,
+// spans overlapping, from the times between steps in order; none when there are fewer than kStepSpan.
+inline constexpr std::size_t kStepSpan = 6u;
+[[nodiscard]] std::vector<double> step_spans(const std::vector<double>& step_ms);
+
 // The nearest-rank percentile `p` (0 to 1) of `sorted` (ascending); 0 when empty.
 [[nodiscard]] double percentile(const std::vector<double>& sorted, double p) noexcept;
 

@@ -40,10 +40,37 @@ void verdict_tests() {
     check(std::string(bench::verdict_of(pictures, steps, false)) == "none", "no steps counted: none");
 }
 
+// The steps a verdict judges (step_spans): a step clock of fixed moments woken late and then early holds 60 (the
+// Adreno 740 run of 12-06: steps at 60.000 a second, the slowest 1% between two at 17.4 ms, the game thread's worst
+// 6 ms, said "cpu_bound"); steps that each take longer than a step do not.
+void step_span_tests() {
+    namespace bench = galaxy::bench;
+    std::vector<double> woken;
+    for (int i = 0; i < 3000; ++i) {
+        // Every 50th step woken 1.4 ms late, the next as early: the moments do not move.
+        woken.push_back(i % 50 == 0 ? 1000.0 / 60.0 + 1.4 : i % 50 == 1 ? 1000.0 / 60.0 - 1.4 : 1000.0 / 60.0);
+    }
+    check(bench::frame_stats(woken).low_1_fps < bench::kFitsLowFps, "step by step, the late wake-ups fall below 58");
+    const std::vector<double> spans = bench::step_spans(woken);
+    check(spans.size() == woken.size() - bench::kStepSpan + 1u, "a span ends at each step from the sixth");
+    // A span that ends on the late step holds 1.4 / 6 ms more: 59.2 a second at the slow end.
+    check(bench::frame_stats(spans).low_1_fps >= 59.0, "over spans, a late wake-up and the early one after it hold 60");
+    const std::vector<double> slow(3000u, 18.0);
+    check(bench::frame_stats(bench::step_spans(slow)).low_1_fps < bench::kFitsLowFps, "steps of 18 ms do not hold 60");
+    std::vector<double> behind(woken);
+    for (std::size_t i = 1000u; i < 1060u; ++i) behind[i] = 20.0;  // a second that cannot keep the rate
+    check(bench::frame_stats(bench::step_spans(behind)).low_1_fps < bench::kFitsLowFps, "a second behind is seen");
+    check(bench::step_spans(std::vector<double>(bench::kStepSpan - 1u, 16.0)).empty(), "fewer steps than a span: none");
+    check(near(bench::step_spans(std::vector<double>{10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 40.0}).back(),
+               (20.0 + 10.0 + 20.0 + 10.0 + 20.0 + 40.0) / 6.0),
+          "a span is its six steps' time per step");
+}
+
 int main() {
-    verdict_tests();
     namespace bench = galaxy::bench;
     try {
+        verdict_tests();
+        step_span_tests();
         {
             // 990 frames of 10 ms and 10 of 50 ms: 10.4 s in all.
             std::vector<double> frames(990u, 10.0);

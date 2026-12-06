@@ -181,6 +181,19 @@ bool decode_frame_lists(std::string_view bytes, std::vector<FrameList>& lists) {
     return true;
 }
 
+std::vector<double> step_spans(const std::vector<double>& step_ms) {
+    std::vector<double> spans;
+    if (step_ms.size() < kStepSpan) return spans;
+    spans.reserve(step_ms.size() - kStepSpan + 1u);
+    double sum = std::accumulate(step_ms.begin(), step_ms.begin() + static_cast<std::ptrdiff_t>(kStepSpan), 0.0);
+    spans.push_back(sum / static_cast<double>(kStepSpan));
+    for (std::size_t i = kStepSpan; i < step_ms.size(); ++i) {
+        sum += step_ms[i] - step_ms[i - kStepSpan];
+        spans.push_back(sum / static_cast<double>(kStepSpan));
+    }
+    return spans;
+}
+
 const char* verdict_of(const FrameStats& pictures, const FrameStats& steps, bool thread_bound) noexcept {
     if (pictures.frames == 0u || steps.frames == 0u) return "none";
     if (pictures.low_1_fps >= kFitsLowFps && steps.low_1_fps >= kFitsLowFps) return "fits";

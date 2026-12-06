@@ -756,7 +756,8 @@ struct Analysis {
     std::vector<double> frame_ms;  // each frame's time, in order (the frame list)
     FrameStats frames;
     std::vector<double> step_ms;   // the time between the game's steps, in order
-    FrameStats steps;              // the game's own steps a second: what "holds 60" is judged on
+    FrameStats steps;              // the game's own steps a second, step by step (reported)
+    std::vector<double> step_span_ms;  // step_spans(step_ms): what "holds 60" is judged on
     Spread gpu, render, game;      // count 0: not measured; gpu: the game steps' frames alone
     std::array<Spread, kRenderParts> parts;  // the render thread's time by part, per frame
     double audio_ms = -1.0;        // the mixing thread's CPU per game frame
@@ -841,6 +842,7 @@ Analysis analyse(const Window& w, double scale, double refresh_hz) {
         if (w.steps[i] > w.steps[i - 1u]) a.step_ms.push_back(static_cast<double>(w.steps[i] - w.steps[i - 1u]) / 1e6);
     }
     a.steps = frame_stats(a.step_ms);
+    a.step_span_ms = step_spans(a.step_ms);
 
     // The GPU's cost of a game step's frame: interpolated pictures and frames without the scene left out (P-090).
     std::vector<double> gpu_ms;
@@ -1144,13 +1146,14 @@ void write_scene(JsonWriter& j, const Item& item, const Window& w, const Analysi
 struct PartTotals {
     FrameStats frames;
     FrameStats steps;
+    FrameStats step_spans;  // the stages' step spans together: what the verdict judges
     const char* limiter = "waiting";
     bool display_limited = false;
 };
 
 PartTotals part_totals(const std::vector<const Analysis*>& scenes, double refresh_hz) {
     PartTotals t;
-    std::vector<double> all, steps;
+    std::vector<double> all, steps, spans;
     double gpu = 0.0, render = 0.0, game = 0.0;
     std::size_t gpu_n = 0u, render_n = 0u, game_n = 0u;
     bool generated = false;
@@ -1158,6 +1161,7 @@ PartTotals part_totals(const std::vector<const Analysis*>& scenes, double refres
         generated = generated || a->generated;
         all.insert(all.end(), a->frame_ms.begin(), a->frame_ms.end());
         steps.insert(steps.end(), a->step_ms.begin(), a->step_ms.end());
+        spans.insert(spans.end(), a->step_span_ms.begin(), a->step_span_ms.end());
         gpu += a->gpu.average * static_cast<double>(a->gpu.count);
         gpu_n += a->gpu.count;
         render += a->render.average * static_cast<double>(a->render.count);
@@ -1167,6 +1171,7 @@ PartTotals part_totals(const std::vector<const Analysis*>& scenes, double refres
     }
     t.frames = frame_stats(all);
     t.steps = frame_stats(steps);
+    t.step_spans = frame_stats(spans);
     const char* ceiling = ceiling_of(t.frames, refresh_hz, generated);
     t.display_limited = ceiling != nullptr;
     const auto mean = [](double sum, std::size_t n) { return n != 0u ? sum / static_cast<double>(n) : -1.0; };
@@ -1354,7 +1359,8 @@ void write_result(bool complete) {
     j.begin_array("limits");
     note("frame times are the time between shown pictures, interpolated ones included, with frame pacing off: the frame "
          "rate is what the device can render, not the frame limit");
-    note("game_steps are the game's own steps: the verdict fits only when both they and the pictures hold 60 a second");
+    note("game_steps are the game's own steps: the verdict fits only when both they and the pictures hold 60 a second, "
+         "the steps judged over spans of six (a step woken late and the next early are the system's wake-up)");
     note("gpu_ms and the probes' prices count the frames that drew a game step's scene, not the pictures between");
     note("each stage's window holds its entry (intro camera, star name) without a split: the game does not report when "
          "the intro ends");
@@ -1494,10 +1500,12 @@ void write_result(bool complete) {
     // and steps that fall behind while the pictures keep up are the processor's.
     const FrameStats& f = yours_totals.frames;
     const FrameStats& s = yours_totals.steps;
+    // The steps are judged over spans (step_spans): a late wake-up and the step after it are not the processor's.
+    const FrameStats& spans = yours_totals.step_spans;
     const bool thread_bound = std::strcmp(yours_totals.limiter, "game thread") == 0 ||
                               std::strcmp(yours_totals.limiter, "render thread") == 0 ||
-                              (s.frames != 0u && s.low_1_fps < kFitsLowFps && f.low_1_fps >= kFitsLowFps);
-    const char* verdict = verdict_of(f, s, thread_bound);
+                              (spans.frames != 0u && spans.low_1_fps < kFitsLowFps && f.low_1_fps >= kFitsLowFps);
+    const char* verdict = verdict_of(f, spans, thread_bound);
     std::string worst_stage;
     double worst_fps = 0.0;
     for (std::size_t i = 0; i < analyses.size(); ++i) {
