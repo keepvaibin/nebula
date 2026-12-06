@@ -56,9 +56,25 @@ bool renderer_error(std::string_view text) noexcept {
     return text.starts_with("renderer:") || has(text, "[Renderer") || has(text, "Renderer]") || has(text, "[render");
 }
 
+// "VkResult <code>" with that code whole (vk_context.cpp's text): -1 is not -1000001004.
+bool vk_result(std::string_view text, std::string_view code) noexcept {
+    for (std::size_t at = text.find("VkResult "); at != std::string_view::npos; at = text.find("VkResult ", at + 1u)) {
+        const std::string_view rest = text.substr(at + 9u);
+        if (rest.substr(0, code.size()) == code && (rest.size() == code.size() || rest[code.size()] < '0' || rest[code.size()] > '9')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Host or video memory refused: std::bad_alloc; E_OUTOFMEMORY; VK_ERROR_OUT_OF_HOST_MEMORY (-1), _DEVICE_MEMORY (-2) and
+// _POOL_MEMORY by name or code; the renderers' own texts (gpu::OutOfVideoMemory's "out of memory", an upload ring's "out of
+// upload memory", "no memory for" a registry).
 bool out_of_memory(std::string_view text) noexcept {
-    return has(text, "bad_alloc") || has(text, "out of memory") || has(text, "E_OUTOFMEMORY") ||
-           has(text, "8007000E") || has(text, "OUT_OF_MEMORY");
+    return has(text, "bad_alloc") || has(text, "out of memory") || has(text, "E_OUTOFMEMORY") || has(text, "8007000E") ||
+           has(text, "OUT_OF_MEMORY") || has(text, "OUT_OF_HOST_MEMORY") || has(text, "OUT_OF_DEVICE_MEMORY") ||
+           has(text, "OUT_OF_POOL_MEMORY") || has(text, "out of upload memory") || has(text, "no memory for") ||
+           vk_result(text, "-1") || vk_result(text, "-2") || vk_result(text, "-1000069000");
 }
 
 void set(Report& r, const char* code, const char* title, const char* advice) noexcept {

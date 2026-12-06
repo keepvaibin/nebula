@@ -534,7 +534,11 @@ bool Context::wait(std::uint64_t value) {
 
 std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                  DXGI_FORMAT format, std::uint32_t bind, const char* name,
-                                                 std::uint32_t samples, const D3D11_SUBRESOURCE_DATA* initial) {
+                                                 std::uint32_t samples, const D3D11_SUBRESOURCE_DATA* initial,
+                                                 bool* no_memory) {
+    if (no_memory != nullptr) {
+        *no_memory = false;
+    }
     if (device_ == nullptr || width == 0u || height == 0u) {
         return {};
     }
@@ -555,7 +559,10 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = bind;
     auto texture = std::make_shared<Texture>();
-    if (FAILED(device_->CreateTexture2D(&desc, initial, &texture->texture))) {
+    if (const HRESULT hr = device_->CreateTexture2D(&desc, initial, &texture->texture); FAILED(hr)) {
+        if (no_memory != nullptr) {
+            *no_memory = hr == E_OUTOFMEMORY;
+        }
         return {};
     }
     set_name(texture->texture.Get(), name);

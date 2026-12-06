@@ -89,7 +89,8 @@ public:
     struct MadeTexture {
         gpu::TextureRef texture;
         std::uint64_t allocation_bytes = 0u;
-        bool filled = false;  // its levels are written
+        bool filled = false;     // its levels are written
+        bool no_memory = false;  // none made: the device refused it for want of memory
     };
     static constexpr bool kMakesAnywhere = true;
     [[nodiscard]] MadeTexture make_texture(std::uint32_t width, std::uint32_t height, unsigned levels,

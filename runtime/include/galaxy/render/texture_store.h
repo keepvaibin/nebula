@@ -130,6 +130,8 @@ public:
     void enforce_budget(std::uint64_t usage, std::uint64_t budget);
     static constexpr std::uint64_t kReduceBytesPerBatch = 64ull << 20u;
     static constexpr std::uint64_t kRestoreBytesPerFrame = 32ull << 20u;
+    // Frames after the device refuses a texture for want of video memory with no texture made whole again (10 s at 60).
+    static constexpr std::uint64_t kRefusedHoldFrames = 600u;
     static constexpr std::uint64_t kReduceBatchFrames = 12u;
     struct BudgetStats {
         std::uint32_t resident = 0, reduced = 0;  // ids with a texture, ids whose top levels are left out now
@@ -323,6 +325,11 @@ private:
     std::uint64_t restore_room_ = 0u;
     std::uint64_t restore_demand_ = 0u;  // bytes walks wanted whole this frame with no room: the next enforce_budget makes room
     std::uint64_t reduce_after_frame_ = 0u;
+    // Out of video memory (make_own made a texture smaller than asked): nothing is made whole again before this frame, and
+    // the next enforce_budget reduces what nothing names. The refusals since the start.
+    std::uint64_t refused_until_frame_ = 0u;
+    bool refused_ = false;
+    std::uint64_t refusals_ = 0u;
     std::uint64_t reductions_ = 0u, freed_bytes_total_ = 0u, restores_ = 0u;
     std::unordered_set<std::uint32_t> blank_images_;
     // The frees the list walking now came with.

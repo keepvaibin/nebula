@@ -2,6 +2,7 @@
 // TextureStore's D3D12 side (gpu_texture_backend.h): the view heap, upload staging, placed textures and upload copies.
 
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/gpu_memory_error.h"
 #include "barriers_d3d12.h"
 
 #include <algorithm>
@@ -336,9 +337,12 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
         }
         made.texture.Reset();
     }
-    d3d_check(texture_heap_.create(
-        rd, gpu::Use::CopyDest, nullptr, made.texture, made.allocation_bytes),
-        "create default texture");
+    const HRESULT hr = texture_heap_.create(rd, gpu::Use::CopyDest, nullptr, made.texture, made.allocation_bytes);
+    if (hr == E_OUTOFMEMORY) {
+        throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
+                                    std::to_string(height) + " texture (E_OUTOFMEMORY)");
+    }
+    d3d_check(hr, "create default texture");
     return made;
 }
 
