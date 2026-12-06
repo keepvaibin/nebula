@@ -319,6 +319,7 @@
     "kit.ride": "kit.ride conformance: a mount defined, mounted, moved and dismounted (lumakit 2.21)",
     "kit.shop": "kit.shop conformance: wares bought with coins or star bits, stock counted, a purchase refused when short (lumakit 2.15)",
     "kit.ui.kit": "kit.ui.kit conformance: a panel of widgets opened, changed by input and closed (lumakit 2.20)",
-    "docs.examples": "Each example in docs/modding that is a whole mod builds with lumalink build and, in the game, does what its page says"
+    "docs.examples": "Each example in docs/modding that is a whole mod builds with lumalink build and, in the game, does what its page says",
+    "script.text.scratch": "A text a LumaScript mod makes while it runs, given to a game parameter the game only reads during the call (luma_texts.left does not list it), goes to the frame's scratch: a new text each frame for 10,000 frames does not grow the game's memory (N-1093)"
   }
 }

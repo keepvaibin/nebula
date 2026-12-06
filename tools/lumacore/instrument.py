@@ -2202,6 +2202,26 @@ T_NUMBERS = tuple(range(3, 24)) + (106,)  # bool, the character, integer and flo
 LIST_MARKERS = ('__builtin_va_start', '__builtin_va_end')  # read the list (va_start fills it, va_end ends it)
 # C library functions whose result points into a text argument: (argument index), followed as the text is.
 TEXT_DERIVED = {'strchr': 0, 'strrchr': 0, 'strstr': 0, 'strpbrk': 0}
+# C library number readers (text, end, ...): the text is read when the end pointer given is null; any other end gets an
+# address into the text, which is let out.
+TEXT_NUMBERS = ('strtol', 'strtoul', 'strtoll', 'strtoull', 'strtof', 'strtod', 'strtold')
+# Standard algorithms that call the function object they are given during the call only and keep no copy of it past
+# their return: a lambda given straight to one is read as part of the function that writes it (TextUses.transient_lambda).
+STD_CALLS_ONLY = ('find_if', 'find_if_not', 'any_of', 'all_of', 'none_of', 'count_if', 'for_each', 'remove_if',
+                  'sort', 'stable_sort', 'lower_bound', 'upper_bound', 'equal_range', 'binary_search', 'partition',
+                  'min_element', 'max_element')
+# N-1093: the function pointers of the host's tables (nebula_game_api.h, luma_service_provider.h) whose every implementation
+# only reads a text argument during the call, by "Struct::field" (gen_types.py TEXT_READERS gives each its indexes).
+# Checked against the code: asset_find, asset_find_game and asset_added_child (host_main.cpp svc_asset_*) look the path up
+# as a std::string_view; achievement (svc_achievement) finds and unlocks by std::string_view; movie_frame
+# (RenderCore::attach_movie_frame) copies the name into its mark; copy_text copies the mod's text into the caller's buffer
+# (luma_service_provider.h luma_text_in); report (LumaServices.cpp kernelReport, LumaLoader.cpp record) compares the place
+# and the arguments and keeps its own copies (keepText, the mod log's entry); unknown_mod (kernelUnknownMod, sayCounted)
+# hashes the place and logs it.
+TEXT_FIELDS = ('NebulaHostServices::asset_find', 'NebulaHostServices::asset_find_game',
+               'NebulaHostServices::asset_added_child', 'NebulaHostServices::achievement',
+               'NebulaHostServices::movie_frame', 'LumaServiceKernel::copy_text', 'LumaServiceKernel::report',
+               'LumaServiceKernel::unknown_mod')
 
 
 class TextUses:
@@ -2316,8 +2336,26 @@ class TextUses:
                 indexes = self.held(child)
                 if indexes:
                     self.note(indexes, self.use(stack + [(child, -1)], in_lambda), unit.line(child))
-            self.walk(child, stack, in_lambda or child.kind == K_LAMBDA)
+            self.walk(child, stack, in_lambda or child.kind == K_LAMBDA and not self.transient_lambda(stack))
             stack.pop()
+
+    def transient_lambda(self, stack):
+        """Whether the lambda just entered (stack's top child) is given straight to a standard algorithm that calls it
+        during the call and keeps no copy (STD_CALLS_ONLY): its body is then read as part of this function's (N-1093)."""
+        api, unit = self.api, self.unit
+        at = len(stack) - 1
+        while at >= 0 and (stack[at][0].kind in (K_UNEXPOSED_EXPR, K_PAREN) or stack[at][0].kind in K_CASTS):
+            at -= 1
+        if at < 0 or stack[at][0].kind != K_CALL:
+            return False
+        target = api.referenced(stack[at][0])
+        if api.isNull(target) or target.kind not in FUNCTIONS:
+            return False
+        scope = unit.scope(target)
+        names = [name for name, _, _ in scope] if scope is not None else []
+        # std, or one of its inline namespaces (libc++'s __1, Android's __ndk1).
+        return bool(names) and names[0] == 'std' and all(n.startswith('__') for n in names[1:]) and \
+            unit.string(api.spelling(target)) in STD_CALLS_ONLY
 
     def note(self, indexes, use, line):
         if use[0] == 'alias':
@@ -2514,6 +2552,12 @@ class TextUses:
                 return ('escape', 'used by a call, not as an argument')
             j = inside[0]
         target = api.referenced(call)
+        if not api.isNull(target) and target.kind == K_FIELD:
+            # A host table's function pointer (host->asset_find(...)): read when TEXT_FIELDS names it.
+            parent = api.semanticParent(target)
+            field = '%s::%s' % (unit.string(api.spelling(parent)), unit.string(api.spelling(target)))
+            if field in TEXT_FIELDS:
+                return ('pass', field, '?', j)
         if api.isNull(target) or target.kind not in FUNCTIONS:
             return ('escape', 'given to a call through a function pointer')
         spelling = unit.string(api.spelling(target))
@@ -2526,6 +2570,13 @@ class TextUses:
         library = scope is not None and [name for name, _, _ in scope] in ([], ['std'])
         if library and TEXT_DERIVED.get(spelling) == j:
             return 'derived'
+        if library and spelling in TEXT_NUMBERS and j == 0:
+            end = unit.bare(api.argument(call, 1)) if n >= 2 else None
+            # Null as written (nullptr, NULL, 0): a macro's or a variable's value is not read here.
+            null = end is not None and (unit.text_of(end) or b'').strip() in (b'nullptr', b'NULL', b'0')
+            if not null:
+                return ('escape', f'given to {spelling} with an end pointer')
+            return ('pass', spelling, '?', 0)
         # The C library's own (a system header's) is read by its name (TEXT_READERS), also where the header defines it
         # inline (Android's fortified strcpy, snprintf), which would otherwise be read as a function of this file.
         ident = None if library and api.inSystem(api.location(target)) else unit.text_identity(target)
