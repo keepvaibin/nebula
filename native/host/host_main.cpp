@@ -2233,7 +2233,8 @@ int run_start_check(unsigned frames) {
                  NEBULA_STATE_CULL(NEBULA_CULL_NONE) | NEBULA_STATE_COLOR_WRITE;
     desc.position_stride = sizeof(NebulaShapeInstance);  // no vertex streams: the rows are the instance's
     auto& registries = galaxy::render::registries();
-    const std::uint32_t pipeline = registries.pipeline_register(desc, nullptr);
+    (void)registries;
+    const std::uint32_t pipeline = 0u;  // probe: no pipeline registered
     NebulaShapeInstance triangle{};
     triangle.kind = NEBULA_SHAPE_TRIANGLE;
     const float corners[3][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.0f, 0.5f}};
