@@ -8,6 +8,7 @@
 #include "galaxy/launch_args.h"
 
 #include "galaxy/loss_report.h"
+#include "galaxy/render/gpu_memory_error.h"
 #include "galaxy/render/texture_blocks.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/idle_clock.h"
@@ -1008,36 +1009,79 @@ void TextureStore::apply_built_in(Op& op) {
     look_up(op.id, *entry);
 }
 
-void TextureStore::make_own(Entry& entry, const Op& op, bool once) {
-    std::uint64_t allocation = 0u;
-    {
-        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::TextureCreate);
-        entry.texture = backend_.create_texture(op.staged.width, op.staged.height, op.staged.levels, allocation, op.staged.format, once);
+namespace {
+// Whether a staged image can be made with its top `less` levels left out: a level stays, at least 4 texels on its short side,
+// and a block format's top level whole blocks.
+bool can_leave_out(const std::uint32_t width, const std::uint32_t height, const std::uint32_t levels, const TexelFormat format,
+                   const std::uint32_t less) noexcept {
+    if (less >= levels || less > 15u || (std::min(width, height) >> less) < 4u) {
+        return false;
     }
+    const bool blocks = format == TexelFormat::Bc1 || format == TexelFormat::Astc4x4;
+    return !blocks || (((width >> less) | (height >> less)) & 3u) == 0u;
+}
+}  // namespace
+
+void TextureStore::make_own(Entry& entry, const Op& op, bool once) {
+    const Staged& staged = op.staged;
+    std::uint64_t allocation = 0u;
+    // Out of video memory: the texture is made with its top levels left out, as the budget leaves them out (enforce_budget),
+    // and for a while the budget makes nothing whole again and reduces what nothing names. A texture is never blank for want
+    // of memory while a smaller one fits; with no smaller one the refusal goes on to the caller.
+    std::uint32_t less = 0u;
+    for (;;) {
+        try {
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::TextureCreate);
+            if (less == 0u && op.drop == 0u && ::galaxy::diagnosing(::galaxy::kDiagnoseTextureRefuse) &&
+                staged.width * staged.height >= 128u * 128u &&
+                can_leave_out(staged.width, staged.height, staged.levels, staged.format, 1u)) [[unlikely]] {
+                throw gpu::OutOfVideoMemory("out of memory: texture-refuse");
+            }
+            entry.texture = backend_.create_texture(staged.width >> less, staged.height >> less, staged.levels - less, allocation,
+                                                    staged.format, once);
+            break;
+        } catch (const gpu::OutOfVideoMemory& error) {
+            if (!can_leave_out(staged.width, staged.height, staged.levels, staged.format, less + 1u)) {
+                throw;
+            }
+            ++less;
+            ++refusals_;
+            refused_ = true;
+            refused_until_frame_ = frame_ + kRefusedHoldFrames;
+            if (refusals_ <= 8u || (refusals_ & (refusals_ - 1u)) == 0u) {
+                std::cerr << "[texture] out of video memory (" << error.what() << "): " << staged.width << 'x' << staged.height
+                          << " made " << (staged.width >> less) << 'x' << (staged.height >> less) << "; refusals " << refusals_
+                          << '\n';
+            }
+        }
+    }
+    const std::uint32_t levels = staged.levels - less;
     entry.bytes = allocation;
     // A whole texture is what the budget measures a reduced one against.
-    entry.dropped = op.drop;
+    entry.dropped = op.drop + less;
     entry.trimmed = op.trimmed;
     if (op.drop == 0u) {
-        entry.full_bytes = allocation;
+        // Made smaller than asked: the whole one's bytes as the budget reckons a level's (a quarter of the one above).
+        entry.full_bytes = allocation << (2u * less);
         // The record's levels, generated ones too: the budget leaves top levels out of those.
-        entry.full_levels = std::max(op.full_levels, op.staged.levels);
+        entry.full_levels = std::max(op.full_levels, staged.levels);
     }
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::TextureUpload);
-        backend_.record_upload(gpu::raw(entry.texture), false, *op.staged.chunk, op.staged.offset, op.staged.width, op.staged.height,
-                               op.staged.levels, op.staged.offsets.data(), op.staged.pitches.data());
+        backend_.record_upload(gpu::raw(entry.texture), false, *staged.chunk, staged.offset, staged.width >> less, staged.height >> less,
+                               levels, staged.offsets.data() + less, staged.pitches.data() + less);
     }
-    keep(op.staged.chunk);
+    keep(staged.chunk);
     TextureHandle& own = entry.own;
     own.resource = gpu::raw(entry.texture);
     own.srv_index = allocate_srv_index();
-    own.width = static_cast<std::uint32_t>(op.staged.width);
-    own.height = static_cast<std::uint32_t>(op.staged.height);
-    own.mip_levels = static_cast<std::uint8_t>(op.staged.levels);
+    // The game's size, as a budget-reduced texture keeps it (resize_entry): packs go by it, the samplers by the texture's levels.
+    own.width = static_cast<std::uint32_t>(staged.width);
+    own.height = static_cast<std::uint32_t>(staged.height);
+    own.mip_levels = static_cast<std::uint8_t>(levels);
     own.generated_mips = op.generated;
     own.authored_levels = op.authored;
-    backend_.write_view(own.srv_index, gpu::raw(entry.texture), op.staged.levels);
+    backend_.write_view(own.srv_index, gpu::raw(entry.texture), levels);
 }
 
 void TextureStore::create_entry(Op& op) {
@@ -1345,8 +1389,10 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
         return;
     }
     // A dump wants every image whole, and an unknown budget limits nothing.
+    // Out of video memory a moment ago: nothing comes back whole for a while (it would be refused again).
+    const bool refused = frame_ < refused_until_frame_;
     if (budget == 0u || packs_.dumping()) {
-        restore_room_ = kRestoreBytesPerFrame;
+        restore_room_ = refused ? 0u : kRestoreBytesPerFrame;
         return;
     }
     // What the textures replaced earlier still hold will be gone once their frames finish: it counts as freed already.
@@ -1354,7 +1400,7 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
     const std::uint64_t held = usage - pending;
     // Reduced textures come back while the memory in use is under 80% of the budget.
     const std::uint64_t calm = budget - budget / 5u;
-    restore_room_ = held < calm ? std::min(kRestoreBytesPerFrame, calm - held) : 0u;
+    restore_room_ = held < calm && !refused ? std::min(kRestoreBytesPerFrame, calm - held) : 0u;
     // Down to 95% of the budget when over it, so the next frame is not over again; down to 80% with the demand when walks want
     // reduced textures whole and the memory in use would pass 90% of the budget.
     std::uint64_t need = 0u;
@@ -1365,10 +1411,15 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
     if (demand != 0u && wanted > budget - budget / 10u) {
         need = std::max(need, wanted - calm);
     }
+    // The device refused memory the budget thought it had: a batch of reductions whatever the usage says.
+    if (refused_) {
+        need = kReduceBytesPerBatch;
+    }
     need = std::min(need, kReduceBytesPerBatch);
     if (need == 0u || frame_ < reduce_after_frame_) {
         return;
     }
+    refused_ = false;
     // Not named by this frame's walks or by any frame in flight (a table writes its handles in the walk that names it).
     const std::uint64_t idle = static_cast<std::uint64_t>(retired_.size()) + 2u;
     struct Candidate {

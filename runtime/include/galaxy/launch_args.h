@@ -148,6 +148,10 @@ enum Diagnostic : std::uint64_t {
     // extensions only those the 1.0 path needs (swapchains, maintenance1, the physical-device queries): every optional
     // feature takes its fallback (vk/vk_context.cpp)
     kDiagnoseVulkan10Min = std::uint64_t{1} << 57u,
+    // texture-refuse (not a setting; the out-of-memory degrade's proof, TextureStore::make_own): every whole texture of
+    // 128x128 texels or more that can leave a level out is refused as the device refuses one for want of video memory, so
+    // the store makes it smaller and the run goes on with no texture blank
+    kDiagnoseTextureRefuse = std::uint64_t{1} << 58u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -211,6 +215,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"store-check", kDiagnoseStoreCheck},
     {"record-all", kDiagnoseRecordAll},
     {"cold-store", kDiagnoseColdStore},
+    {"texture-refuse", kDiagnoseTextureRefuse},
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
     {"detail-steps", kDiagnoseDetailSteps},

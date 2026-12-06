@@ -2,6 +2,7 @@
 // TextureStore's Vulkan side (gpu_texture_backend.h).
 
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/gpu_memory_error.h"
 
 #include "barriers_vk.h"
 
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace galaxy::render {
@@ -316,11 +318,16 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
                                                          TexelFormat format, bool writable, const Levels* fill) const {
     const VkFormat vk_format = vulkan_format_of(format);
     const bool host = writable && (host_formats_ & (1u << static_cast<unsigned>(format))) != 0u;
+    bool no_memory = false;
     auto texture = vk::Context::get().create_texture(
         width, height, levels, vk_format,
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (host ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT : 0u), false,
-        nullptr);
+        nullptr, VK_SAMPLE_COUNT_1_BIT, &no_memory);
     if (!texture) {
+        if (no_memory) {
+            throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
+                                        std::to_string(height) + " texture (VK_ERROR_OUT_OF_DEVICE_MEMORY)");
+        }
         throw std::runtime_error("[TextureStore] create default texture failed");
     }
     if (format == TexelFormat::R8 || format == TexelFormat::Rg8) {

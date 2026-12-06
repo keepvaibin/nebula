@@ -2720,6 +2720,10 @@ gpu::Address RendererVk::zero_stream(std::uint32_t bytes) {
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         UploadBuffer memory = gpu::create_upload_memory(device(), zero_stream_bytes_, "zero stream");
+        if (memory.cpu == nullptr) {
+            zero_stream_bytes_ = 0u;
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the zero stream", false));
+        }
         std::memset(memory.cpu, 0, zero_stream_bytes_);
         zero_vertices_ = std::move(memory.buffer);
         zero_stream_address_ = memory.gpu;

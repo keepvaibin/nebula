@@ -5,6 +5,7 @@
 #include "dxgi_pacing.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/benchmark.h"
+#include "galaxy/crash_report.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/renderer_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
@@ -3456,6 +3457,10 @@ gpu::Address RendererD3D12::zero_stream(std::uint32_t bytes) {
         }
         zero_stream_bytes_ = std::max(bytes, 1u << 16u);
         zero_stream_ = gpu::create_upload_memory(device_.Get(), zero_stream_bytes_, "zero stream");
+        if (zero_stream_.cpu == nullptr) {
+            zero_stream_bytes_ = 0u;
+            throw std::runtime_error(galaxy::crash::gpu_allocation_failure("the zero stream", gpu::device_removed(device_.Get())));
+        }
         std::memset(zero_stream_.cpu, 0, zero_stream_bytes_);
     }
     return zero_stream_.gpu;

@@ -269,10 +269,13 @@ public:
     // `samples` per pixel above one: a multisampled target (one level).
     // Replaces an R8 texture's sampled view with one reading R in every channel. False if it fails.
     bool grey_view(Texture& texture) const;
+    // Null when the device refuses it; `no_memory`, when given, says whether it refused it for want of memory
+    // (VK_ERROR_OUT_OF_DEVICE_MEMORY or VK_ERROR_OUT_OF_HOST_MEMORY).
     [[nodiscard]] std::shared_ptr<Texture> create_texture(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                                           VkFormat format, VkImageUsageFlags usage,
                                                           bool render_target, const char* name,
-                                                          VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+                                                          VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+                                                          bool* no_memory = nullptr);
     [[nodiscard]] MappedBuffer create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
                                                     BufferPlace place = BufferPlace::Host);
     // A buffer with a GPU address.

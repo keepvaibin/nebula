@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/render/gpu_texture_backend.h"
+#include "galaxy/render/gpu_memory_error.h"
 
 #include <algorithm>
 #include <cstring>
 #include <new>
+#include <string>
 #include <vector>
 
 namespace galaxy::render {
@@ -71,6 +73,14 @@ void TextureBackend::release_upload_chunk(UploadChunk& chunk) noexcept {
 gpu::TextureRef TextureBackend::create_texture(std::uint32_t width, std::uint32_t height, unsigned levels,
                                                std::uint64_t& allocation_bytes, TexelFormat format, bool writable) {
     MadeTexture made = make_texture(width, height, levels, format, writable);
+    if (made.texture == nullptr) {
+        // 2D: never a null texture in the store (its view and draws would read nothing).
+        if (made.no_memory) {
+            throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
+                                        std::to_string(height) + " texture (E_OUTOFMEMORY)");
+        }
+        throw std::runtime_error("[TextureStore] create default texture failed");
+    }
     adopt_texture(made);
     allocation_bytes = made.allocation_bytes;
     return std::move(made.texture);
@@ -94,7 +104,8 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
         }
     }
     std::shared_ptr<d3d11::Texture> texture = d3d11::Context::get().create_texture(
-        width, height, levels, dxgi, D3D11_BIND_SHADER_RESOURCE, "store texture", 1u, fills ? initial.data() : nullptr);
+        width, height, levels, dxgi, D3D11_BIND_SHADER_RESOURCE, "store texture", 1u, fills ? initial.data() : nullptr,
+        &made.no_memory);
     if (texture == nullptr) {
         return made;
     }
