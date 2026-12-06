@@ -140,6 +140,10 @@ enum Diagnostic : std::uint64_t {
     // one, without ID3D11Device1, constant buffer offsets or ID3D11Fence, and the factory without IDXGIFactory4 (the
     // plain path, d3d11/d3d11_context.h)
     kDiagnoseD3D11Level0 = std::uint64_t{1} << 55u,
+    // vk10-min (Vulkan; an Android 8 phone's driver on a newer one, not a setting): a Vulkan 1.0 instance, and of the
+    // extensions only those the 1.0 path needs (swapchains, maintenance1, the physical-device queries): every optional
+    // feature takes its fallback (vk/vk_context.cpp)
+    kDiagnoseVulkan10Min = std::uint64_t{1} << 56u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -207,6 +211,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"detail-steps", kDiagnoseDetailSteps},
     {"no-dxgi14", kDiagnoseNoDxgi14},
     {"d3d11-0", kDiagnoseD3D11Level0},
+    {"vk10-min", kDiagnoseVulkan10Min},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},
     {"frames", kDiagnoseFrames},

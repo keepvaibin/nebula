@@ -110,7 +110,27 @@ bool has_layer(const char* name) {
                        [name](const VkLayerProperties& layer) { return std::strcmp(layer.layerName, name) == 0; });
 }
 
+// --diagnostics vk10-min: of the extensions only those the Vulkan 1.0 path needs (an Android 8 phone's driver may list
+// no more); every other one reads as missing, so each feature takes its fallback. The debug messenger stays (it reports,
+// it changes nothing drawn), and a portability device's extension stays (it must be enabled where it is listed).
+bool vulkan_10_min() {
+    return ::galaxy::diagnosing(::galaxy::kDiagnoseVulkan10Min);
+}
+
+bool kept_at_vulkan_10_min(const char* name) {
+    for (const char* kept : {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
+                             VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_MAINTENANCE1_EXTENSION_NAME, "VK_KHR_portability_subset"}) {
+        if (std::strcmp(name, kept) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool has_instance_extension(const char* name) {
+    if (vulkan_10_min() && !kept_at_vulkan_10_min(name)) {
+        return false;
+    }
     std::uint32_t count = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> extensions(count);
@@ -206,6 +226,9 @@ Adapter adapter_of(VkPhysicalDevice device) {
 }
 
 bool has_device_extension(VkPhysicalDevice device, const char* name) {
+    if (vulkan_10_min() && !kept_at_vulkan_10_min(name)) {
+        return false;
+    }
     std::uint32_t count = 0;
     vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> extensions(count);
@@ -359,7 +382,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     }
 #if defined(_WIN32)
     // DLSS: what Streamline needs of the instance, where its files and an RTX adapter are here.
-    bool streamline = streamline_vk::start();
+    bool streamline = !vulkan_10_min() && streamline_vk::start();
     if (streamline) {
         for (const char* name : streamline_vk::needs().instance_extensions) {
             streamline = streamline && has_instance_extension(name);
@@ -380,7 +403,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
 #endif
 #if defined(_WIN32)
     // XeSS's instance needs, where its library is here.
-    if (const auto required = xess_library::get<decltype(xessVKGetRequiredInstanceExtensions)>("xessVKGetRequiredInstanceExtensions")) {
+    if (const auto required = vulkan_10_min() ? nullptr
+                              : xess_library::get<decltype(xessVKGetRequiredInstanceExtensions)>("xessVKGetRequiredInstanceExtensions")) {
         std::uint32_t count = 0u;
         const char* const* names = nullptr;
         std::uint32_t version = 0u;
@@ -396,6 +420,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         }
     }
 #endif
+    // --diagnostics vk10-min: the instance an Android 8 phone's loader gives (Vulkan 1.0), whatever this loader offers.
+    if (vulkan_10_min()) {
+        app.apiVersion = VK_API_VERSION_1_0;
+        std::fprintf(stderr, "[vulkan] vk10-min: a Vulkan 1.0 instance, of the extensions only the 1.0 path's\n");
+    }
     // Present modes chosen per present (VK_EXT_swapchain_maintenance1, or its KHR form): it needs the surface extension of its
     // own kind and surface capabilities 2 on the instance; the device side is decided with the device.
     if (const char* const surface_maintenance = has_instance_extension("VK_KHR_surface_maintenance1") ? "VK_KHR_surface_maintenance1"
@@ -613,7 +642,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     device_name_ = properties_.deviceName;
     // Vulkan 1.0 in use (a 1.0 device, or a 1.0 loader's instance): the parts of 1.1 Nebula uses come from the extensions
     // they were promoted from.
-    const bool vulkan_1_0 = std::min(app.apiVersion, properties_.apiVersion) < VK_API_VERSION_1_1;
+    // The version in use: the lower of the instance's and the device's (a device's newer core is not this instance's).
+    const std::uint32_t version_in_use = std::min(app.apiVersion, properties_.apiVersion);
+    const bool vulkan_1_0 = version_in_use < VK_API_VERSION_1_1;
     if (vulkan_1_0) {
         // Every physical-device query of 1.1 below goes to the extension's command of the same signature (spec, "Extending
         // Physical Device Core Functionality").
@@ -814,7 +845,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     // Timeline semaphores: the core feature of Vulkan 1.2 or the extension's, wherever the device has it. One for the graphics
     // queue's frame sync (submit, completed_value, wait) and, with a transfer-only queue family, one for that queue's copies.
     bool timeline_wanted = false;
-    if (properties_.apiVersion >= VK_API_VERSION_1_2 ||
+    if (version_in_use >= VK_API_VERSION_1_2 ||
         has_device_extension(physical_, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) {
         VkPhysicalDeviceTimelineSemaphoreFeatures have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -904,7 +935,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     // its feature, and SHADER_READ_ONLY_OPTIMAL among the layouts it copies into, where the textures rest.
     VkPhysicalDeviceHostImageCopyFeaturesEXT host_copy{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_FEATURES_EXT};
     if (has_device_extension(physical_, VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME) &&
-        (properties_.apiVersion >= VK_API_VERSION_1_3 ||
+        (version_in_use >= VK_API_VERSION_1_3 ||
          (has_device_extension(physical_, VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME) &&
           has_device_extension(physical_, VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME)))) {
         VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -926,7 +957,7 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         }
         if (host_image_copy_) {
             device_extensions.push_back(VK_EXT_HOST_IMAGE_COPY_EXTENSION_NAME);
-            if (properties_.apiVersion < VK_API_VERSION_1_3) {
+            if (version_in_use < VK_API_VERSION_1_3) {
                 device_extensions.push_back(VK_KHR_COPY_COMMANDS_2_EXTENSION_NAME);
                 device_extensions.push_back(VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME);
             }
