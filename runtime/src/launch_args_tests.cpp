@@ -42,6 +42,7 @@ int main() {
     ok &= expect(parses("frames", kDiagnoseFrames), "a set");
     ok &= expect(parses("heaps", kDiagnoseMemory | kDiagnoseHeaps), "heaps include memory");
     ok &= expect(parses("loads,profile", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseProfile), "a set and a name");
+    ok &= expect(parses("loads,cold-store", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseColdStore), "the cold store");
     ok &= expect(refuses("timeline,frame", "frame"), "a prefix is not a name");
     ok &= expect(refuses("Timeline", "Timeline"), "names are lower case");
     ok &= expect(refuses("memory,", ""), "an empty name after a comma");
@@ -63,6 +64,7 @@ int main() {
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
                         kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
                  "P-367's planted failures have their names");
+    ok &= expect(parses("cold-store", kDiagnoseColdStore), "N-1083's cold store has its name");
     ok &= expect(parses("no-dxgi14,d3d11-0", kDiagnoseNoDxgi14 | kDiagnoseD3D11Level0) &&
                      (LaunchArgs{}.diagnostics & kDiagnoseD3D11Level0) == 0u,
                  "Windows 7's Direct3D 11 path has its name and is off by default");

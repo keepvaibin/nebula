@@ -136,14 +136,18 @@ enum Diagnostic : std::uint64_t {
     // console's picture and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
     // (dynamic_resolution.h); in a run of fixed steps it replaces the held level 0
     kDiagnoseDetailSteps = std::uint64_t{1} << 54u,
+    // cold-store (not a setting; N-1083's measure): the store's pages are dropped from the system's file cache as it
+    // opens (posix_fadvise DONTNEED; Linux and Android), so the run loads as after a restart of the device: a page
+    // nothing has read ahead is a drive read where it is first touched. Windows keeps its cache.
+    kDiagnoseColdStore = std::uint64_t{1} << 55u,
     // d3d11-0 (Direct3D 11; Windows 7's path on a newer system, not a setting): the device is taken as a Direct3D 11.0
     // one, without ID3D11Device1, constant buffer offsets or ID3D11Fence, and the factory without IDXGIFactory4 (the
     // plain path, d3d11/d3d11_context.h)
-    kDiagnoseD3D11Level0 = std::uint64_t{1} << 55u,
+    kDiagnoseD3D11Level0 = std::uint64_t{1} << 56u,
     // vk10-min (Vulkan; an Android 8 phone's driver on a newer one, not a setting): a Vulkan 1.0 instance, and of the
     // extensions only those the 1.0 path needs (swapchains, maintenance1, the physical-device queries): every optional
     // feature takes its fallback (vk/vk_context.cpp)
-    kDiagnoseVulkan10Min = std::uint64_t{1} << 56u,
+    kDiagnoseVulkan10Min = std::uint64_t{1} << 57u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -206,6 +210,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"kept-steps", kDiagnoseKeptSteps},
     {"store-check", kDiagnoseStoreCheck},
     {"record-all", kDiagnoseRecordAll},
+    {"cold-store", kDiagnoseColdStore},
     {"walk-every-picture", kDiagnoseWalkEveryPicture},
     {"replay-check", kDiagnoseReplayCheck},
     {"detail-steps", kDiagnoseDetailSteps},

@@ -11,6 +11,7 @@
 #include "Game/System/GameSystem.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include "Game/System/GameSystemObjHolder.hpp"
+#include "Game/System/Language.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/ScenarioDataParser.hpp"
 #include "Game/System/PlayerInputs.hpp"
@@ -97,6 +98,13 @@ void GameSystemSceneController::requestChangeScene() {
         MR::FormattedName path("/StageData/%s", mNextSceneControlInfo.mStage);
         GameAssets::readAhead(path.c_str());
         MR::makeScenarioArchiveFileName(path, mNextSceneControlInfo.mStage);
+        GameAssets::readAhead(path.c_str());
+        // Then the layouts, which a game scene opens at its first load whatever the stage (its HUD, the pause, map and message
+        // screens; N-1083: on the tablet, initAfterScenarioChosen met 54 page reads mapping them). Each layout folder lies in one
+        // block of the store and is read as one; the language's own folder (FileUtil's languagePath) and the region's too.
+        GameAssets::readAhead("/LayoutData");
+        GameAssets::readAhead("/Region/LayoutData");
+        MR::addFilePrefix(path, "/LayoutData", MR::getCurrentLanguagePrefix());
         GameAssets::readAhead(path.c_str());
     }
 

@@ -1,0 +1,98 @@
+{
+  "harness": 1,
+  "name": "borderless-switch",
+  "about": "N-1017, run by hand with the owner's leave (12-05): a visible window switched from the settings' DISPLAY MODE row to borderless full screen and back during play, each change applied (Enter) and kept (Enter at the keep question), the page opened afresh for the way back (its selection then on its first row). The window starts windowed at 1280x720; the host places it over the monitor (WS_POPUP over the monitor's bounds) and back, and each picture is taken at the window's size then. Never in a suite the gate plays: a visible window covers the owner's display.",
+  "visible": true,
+  "settings": [
+    "GALAXY_DISPLAY_MODE=windowed",
+    "GALAXY_WINDOW_WIDTH=1280",
+    "GALAXY_WINDOW_HEIGHT=720"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "BattleShipGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "picture": "windowed-before"
+    },
+    {
+      "at": 120,
+      "settings": "display"
+    },
+    {
+      "at": 200,
+      "key": "down"
+    },
+    {
+      "at": 230,
+      "key": "right"
+    },
+    {
+      "at": 260,
+      "key": "enter"
+    },
+    {
+      "at": 340,
+      "picture": "borderless"
+    },
+    {
+      "at": 370,
+      "key": "enter"
+    },
+    {
+      "at": 400,
+      "key": "esc"
+    },
+    {
+      "at": 440,
+      "settings": "display"
+    },
+    {
+      "at": 500,
+      "key": "down"
+    },
+    {
+      "at": 530,
+      "key": "left"
+    },
+    {
+      "at": 560,
+      "key": "enter"
+    },
+    {
+      "at": 640,
+      "picture": "windowed-after"
+    },
+    {
+      "at": 670,
+      "key": "enter"
+    },
+    {
+      "at": 700,
+      "key": "esc"
+    },
+    {
+      "at": 760,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[Renderer\\] display borderless ",
+      "times": 1
+    },
+    {
+      "log": "\\[Renderer\\] display windowed ",
+      "times": 2
+    },
+    {
+      "no_log": "display change: the window did not respond"
+    }
+  ]
+}

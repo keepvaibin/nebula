@@ -1,4 +1,5 @@
 #include "galaxy/asset_store.h"
+#include "galaxy/launch_args.h"
 #include "galaxy/windows_later.h"
 
 #include <algorithm>
@@ -33,6 +34,25 @@ bool is_archive_name(std::string_view part) {
     for (char& c : ending) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ending == ".arc" || ending == ".szs";
 }
+
+#if !defined(_WIN32)
+// The store's pages asked of the drive ahead of their first touch (MADV_WILLNEED), in pieces of 128 KB. The kernel reads
+// at most one readahead window of a single request (max(io_pages, ra_pages), mm/readahead.c force_page_cache_ra) and
+// drops the rest: on the tablet a 3.3 MB archive read ahead whole came in as its first 1 MB only (N-1083). 128 KB is the
+// kernel's default window (VM_READAHEAD_PAGES), so each piece is read whole wherever the window was not set lower. The
+// advice returns once the reads are queued; nothing waits for the drive here.
+void advise_will_need(const void* data, std::size_t size) {
+    constexpr std::uintptr_t kPiece = std::uintptr_t{128} << 10u;
+    static const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    std::uintptr_t at = reinterpret_cast<std::uintptr_t>(data) & ~(page - 1u);
+    const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(data) + size;
+    while (at < end) {
+        const std::uintptr_t piece = std::min(kPiece, end - at);
+        (void)madvise(reinterpret_cast<void*>(at), static_cast<std::size_t>(piece), MADV_WILLNEED);
+        at += piece;
+    }
+}
+#endif
 
 bool same_letters(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -241,6 +261,11 @@ bool AssetStore::open(const std::filesystem::path& path) {
 #else
     void* const mapped = mmap(nullptr, static_cast<std::size_t>(size_), PROT_READ, MAP_PRIVATE, file_, 0);
     view_ = mapped != MAP_FAILED ? static_cast<const std::uint8_t*>(mapped) : nullptr;
+    // --diagnostics cold-store: the file's pages leave the system's cache before anything is read from the view (the
+    // header and index read above are copies), so the run's loads meet the drive as after a restart.
+    if (view_ != nullptr && ::galaxy::diagnosing(::galaxy::kDiagnoseColdStore)) {
+        (void)posix_fadvise(file_, 0, 0, POSIX_FADV_DONTNEED);
+    }
 #endif
     if (view_ == nullptr) {
         close();
@@ -267,8 +292,7 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
     WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
     ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
-    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
-    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+    advise_will_need(data, size);
 #endif
     return data;
 }
@@ -291,8 +315,7 @@ void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
 #else
     // The read-only view and every private view of the store map the same file, so its pages in the file cache serve
     // them all.
-    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
-    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+    advise_will_need(data, size);
 #endif
 }
 
@@ -369,7 +392,7 @@ std::uint8_t* AssetStore::map_private(std::uint64_t position, std::size_t size) 
     if (base == MAP_FAILED) {
         return nullptr;
     }
-    madvise(base, length, MADV_WILLNEED);
+    advise_will_need(base, length);
 #endif
     return static_cast<std::uint8_t*>(base) + (position - start);
 }
