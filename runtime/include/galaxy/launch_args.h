@@ -88,7 +88,7 @@ enum Diagnostic : std::uint64_t {
     // G10.11's split of the scene's GPU time (not a setting): the game's draws in a perspective view are scissored to one
     // pixel, so what is left of the scene pass is their vertex, binning and draw work (draw_walker.cpp walk_view)
     kDiagnoseScenePixelsOff = std::uint64_t{1} << 37u,
-    // G10.14's bits are 38 to 40; G10.12's switches take 42 to 45 (they land in one batch); 41 is cold-store's.
+    // G10.14's bits are 38 to 40; G10.12's switches take 42 to 45 (they land in one batch), and 41 is free.
     // G10.14 (not a setting): a test's run takes the first start's probe and settings although its settings file is there
     // (render_core.cpp; the tablet's proofs at the first start's settings)
     kDiagnoseFirstStart = std::uint64_t{1} << 38u,
@@ -99,10 +99,6 @@ enum Diagnostic : std::uint64_t {
     // opens again loading it, so gpu-passes times the draw-back apart from the composite, effects and 2D layer (one
     // store and one load more than a frame without it)
     kDiagnoseFramePassSplit = std::uint64_t{1} << 40u,
-    // cold-store (not a setting; N-1083's measure): the store's pages are dropped from the system's file cache as it
-    // opens (posix_fadvise DONTNEED; Linux and Android), so the run loads as after a restart of the device: a page
-    // nothing has read ahead is a drive read where it is first touched. Windows keeps its cache.
-    kDiagnoseColdStore = std::uint64_t{1} << 41u,
     // G10.12's A/B of what the game asks of SurfaceFlinger at 120 Hz (Android; not settings; 38-41 are G10.14's):
     kDiagnoseWindowAbove = std::uint64_t{1} << 42u,  // sf-window-above: the old two layers, SDL's SurfaceView under the
                                                      // activity's window and the touch controls drawn by the window (the
@@ -140,6 +136,10 @@ enum Diagnostic : std::uint64_t {
     // console's picture and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
     // (dynamic_resolution.h); in a run of fixed steps it replaces the held level 0
     kDiagnoseDetailSteps = std::uint64_t{1} << 54u,
+    // cold-store (not a setting; N-1083's measure): the store's pages are dropped from the system's file cache as it
+    // opens (posix_fadvise DONTNEED; Linux and Android), so the run loads as after a restart of the device: a page
+    // nothing has read ahead is a drive read where it is first touched. Windows keeps its cache.
+    kDiagnoseColdStore = std::uint64_t{1} << 55u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.

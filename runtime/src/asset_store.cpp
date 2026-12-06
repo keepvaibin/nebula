@@ -34,6 +34,25 @@ bool is_archive_name(std::string_view part) {
     return ending == ".arc" || ending == ".szs";
 }
 
+#if !defined(_WIN32)
+// The store's pages asked of the drive ahead of their first touch (MADV_WILLNEED), in pieces of 128 KB. The kernel reads
+// at most one readahead window of a single request (max(io_pages, ra_pages), mm/readahead.c force_page_cache_ra) and
+// drops the rest: on the tablet a 3.3 MB archive read ahead whole came in as its first 1 MB only (N-1083). 128 KB is the
+// kernel's default window (VM_READAHEAD_PAGES), so each piece is read whole wherever the window was not set lower. The
+// advice returns once the reads are queued; nothing waits for the drive here.
+void advise_will_need(const void* data, std::size_t size) {
+    constexpr std::uintptr_t kPiece = std::uintptr_t{128} << 10u;
+    static const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    std::uintptr_t at = reinterpret_cast<std::uintptr_t>(data) & ~(page - 1u);
+    const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(data) + size;
+    while (at < end) {
+        const std::uintptr_t piece = std::min(kPiece, end - at);
+        (void)madvise(reinterpret_cast<void*>(at), static_cast<std::size_t>(piece), MADV_WILLNEED);
+        at += piece;
+    }
+}
+#endif
+
 bool same_letters(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
@@ -272,8 +291,7 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
     WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
     PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
 #else
-    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
-    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+    advise_will_need(data, size);
 #endif
     return data;
 }
@@ -296,8 +314,7 @@ void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
 #else
     // The read-only view and every private view of the store map the same file, so its pages in the file cache serve
     // them all.
-    const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
-    madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
+    advise_will_need(data, size);
 #endif
 }
 
@@ -374,7 +391,7 @@ std::uint8_t* AssetStore::map_private(std::uint64_t position, std::size_t size) 
     if (base == MAP_FAILED) {
         return nullptr;
     }
-    madvise(base, length, MADV_WILLNEED);
+    advise_will_need(base, length);
 #endif
     return static_cast<std::uint8_t*>(base) + (position - start);
 }
