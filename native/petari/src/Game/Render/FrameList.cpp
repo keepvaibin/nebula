@@ -200,7 +200,46 @@ namespace {
         }
     }
 
-    template < class T >
+    // A frame's block of cFirstPageBytes to cSpanMostBytes comes from the frame pages' addresses (spanTake), decommitted
+    // when given back (spanGive); a smaller or longer one from the heap. Where a block lies says which it came from.
+    void* spanTake(u32 bytes, size_t* pGot);
+    void spanGive(void* pData, size_t bytes);
+    bool spanFits(size_t bytes);
+    bool inPages(const void* pData);
+
+    // A block of `oldBytes` (or none) made at least `bytes` long, its contents kept up to the shorter of the two, as
+    // realloc; *pGot is its length, the whole of its class's addresses for a block from the pages.
+    void* blockResize(void* pData, size_t oldBytes, size_t bytes, size_t* pGot, const char* pWhat) {
+        const bool fromPages = inPages(pData);
+        const bool toPages = spanFits(bytes);
+        *pGot = bytes;
+        if (!fromPages && !toPages) {
+            return heapRealloc(pData, bytes, pWhat);
+        }
+        void* const pNew = toPages ? spanTake(static_cast< u32 >(bytes), pGot) : heapRealloc(nullptr, bytes, pWhat);
+        if (pData != nullptr) {
+            memcpy(pNew, pData, oldBytes < bytes ? oldBytes : bytes);
+            if (fromPages) {
+                spanGive(pData, oldBytes);
+            } else {
+                heapFree(pData);
+            }
+        }
+        return pNew;
+    }
+
+    // A block blockResize gave, `bytes` (the length it gave, or any more than half of it) long.
+    void blockFree(void* pData, size_t bytes) {
+        if (inPages(pData)) {
+            spanGive(pData, bytes);
+        } else {
+            heapFree(pData);
+        }
+    }
+
+    // A list that grows by doubling. Its storage is a frame block (blockResize) unless cSpans is false: the pages' own free
+    // lists, which grow while the pages are held.
+    template < class T, bool cSpans = true >
     struct Grown {
         T* mData;
         u32 mCount;
@@ -228,12 +267,23 @@ namespace {
         }
 
         void reserve(u32 room) {
-            mData = static_cast< T* >(heapRealloc(mData, static_cast< size_t >(room) * sizeof(T), "a frame's list"));
-            mRoom = room;
+            const size_t bytes = static_cast< size_t >(room) * sizeof(T);
+            if (!cSpans) {
+                mData = static_cast< T* >(heapRealloc(mData, bytes, "a frame's list"));
+                mRoom = room;
+                return;
+            }
+            size_t got;
+            mData = static_cast< T* >(blockResize(mData, static_cast< size_t >(mRoom) * sizeof(T), bytes, &got, "a frame's list"));
+            mRoom = static_cast< u32 >(got / sizeof(T));
         }
 
         void release() {
-            heapFree(mData);
+            if (cSpans) {
+                blockFree(mData, static_cast< size_t >(mRoom) * sizeof(T));
+            } else {
+                heapFree(mData);
+            }
             mData = nullptr;
             mCount = 0;
             mRoom = 0;
@@ -267,12 +317,15 @@ namespace {
     // moved its size with what the renderer was doing and hid what the heap keeps. A page given back is decommitted and
     // its addresses kept for the next page of its size. A page past cPageBytes (one block's own length) stays the heap's.
     // Pages are taken by the writers of the category runs on the workers too (G3.6 part 2c-3): a spin, each holding short.
-    const u32 cPageClasses = 5;        // 64 KB, 128 KB, 256 KB, 512 KB, 1 MB
+    // The stores' lists of 64 KB and more and their rings come from the same addresses (blockResize), up to 16 MB: a store
+    // is let go of whole once idle, with all its lists, and in the heap those moved it by tens of MB as stores came and went.
+    const u32 cSpanMostBytes = 16u << 20;
+    const u32 cPageClasses = 9;        // 64 KB, 128 KB, ... 16 MB
     const u64 cPageSpan = 1ull << 36;  // 64 GB of addresses, reserved at the first page
     bool sPagesLocked = false;
     u8* sPageBase = nullptr;
     u64 sPageUsed = 0;  // of the span, the addresses a page has had
-    Grown< u8* > sPagesFree[cPageClasses];
+    Grown< u8*, false > sPagesFree[cPageClasses];
 
     struct PagesHeld {
         PagesHeld() {
@@ -286,7 +339,7 @@ namespace {
         }
     };
 
-    // The class of a page of `bytes` (at most cPageBytes): the smallest of cFirstPageBytes doubled that holds it.
+    // The class of a page of `bytes` (at most cSpanMostBytes): the smallest of cFirstPageBytes doubled that holds it.
     u32 pageClass(u32 bytes, u32* pRoom) {
         u32 k = 0;
         u32 room = cFirstPageBytes;
@@ -298,12 +351,19 @@ namespace {
         return k;
     }
 
-    // A page of at least `bytes`, its length in *pRoom.
-    Page* takePage(u32 bytes, u32* pRoom) {
-        if (bytes > cPageBytes) {
-            *pRoom = bytes;
-            return static_cast< Page* >(heapRealloc(nullptr, bytes, "a frame's memory"));
-        }
+    bool spanFits(size_t bytes) {
+        return bytes >= cFirstPageBytes && bytes <= cSpanMostBytes;
+    }
+
+    // Set once, at the first page, before any block from the pages exists: a thread holding one reads it set.
+    bool inPages(const void* pData) {
+        const u8* const pBase = __atomic_load_n(&sPageBase, __ATOMIC_ACQUIRE);
+        const u8* const p = static_cast< const u8* >(pData);
+        return pBase != nullptr && p >= pBase && p < pBase + cPageSpan;
+    }
+
+    // Addresses of the class that holds `bytes` (at most cSpanMostBytes), committed; their length in *pRoom.
+    u8* spanTakeRoom(u32 bytes, u32* pRoom) {
         u32 room;
         const u32 k = pageClass(bytes, &room);
         u8* pPage;
@@ -313,10 +373,11 @@ namespace {
                 pPage = sPagesFree[k].mData[--sPagesFree[k].mCount];
             } else {
                 if (sPageBase == nullptr) {
-                    sPageBase = static_cast< u8* >(host()->memory_reserve(host()->user, cPageSpan));
-                    if (sPageBase == nullptr) {
+                    u8* const pBase = static_cast< u8* >(host()->memory_reserve(host()->user, cPageSpan));
+                    if (pBase == nullptr) {
                         NEBULA_PANIC("no addresses left for a frame's memory");
                     }
+                    __atomic_store_n(&sPageBase, pBase, __ATOMIC_RELEASE);
 #ifdef NEBULA_FRAME_PAGES_LSAN
                     __lsan_register_root_region(sPageBase, cPageSpan);
 #endif
@@ -332,7 +393,33 @@ namespace {
             NEBULA_PANIC("out of memory: %u bytes for a frame's memory", static_cast< unsigned >(room));
         }
         *pRoom = room;
-        return reinterpret_cast< Page* >(pPage);
+        return pPage;
+    }
+
+    void* spanTake(u32 bytes, size_t* pGot) {
+        u32 room;
+        u8* const pData = spanTakeRoom(bytes, &room);
+        *pGot = room;
+        return pData;
+    }
+
+    // Addresses spanTake gave, `bytes` (more than half of their class) long: decommitted and kept for the next block of
+    // their class.
+    void spanGive(void* pData, size_t bytes) {
+        u32 room;
+        const u32 k = pageClass(static_cast< u32 >(bytes), &room);
+        host()->memory_decommit(host()->user, pData, room);
+        const PagesHeld held;
+        sPagesFree[k].add() = static_cast< u8* >(pData);
+    }
+
+    // A page of at least `bytes`, its length in *pRoom.
+    Page* takePage(u32 bytes, u32* pRoom) {
+        if (bytes > cPageBytes) {
+            *pRoom = bytes;
+            return static_cast< Page* >(heapRealloc(nullptr, bytes, "a frame's memory"));
+        }
+        return reinterpret_cast< Page* >(spanTakeRoom(bytes, pRoom));
     }
 
     void givePage(Page* pPage) {
@@ -340,11 +427,7 @@ namespace {
             heapFree(pPage);
             return;
         }
-        u32 room;
-        const u32 k = pageClass(pPage->mRoom, &room);
-        host()->memory_decommit(host()->user, pPage, room);
-        const PagesHeld held;
-        sPagesFree[k].add() = reinterpret_cast< u8* >(pPage);
+        spanGive(pPage, pPage->mRoom);
     }
 
     // The offset in the page of its next free byte aligned to `align` (a power of two): aligned by address, as a page is
@@ -754,7 +837,7 @@ namespace {
         pStore->mJoinCategories.release();
         pStore->mJoinCameras.release();
         pStore->mJoinRuns.release();
-        heapFree(pStore->mRingVertices);
+        blockFree(pStore->mRingVertices, pStore->mRingRoom);
         for (Page* p = pStore->mFirstPage; p != nullptr;) {
             Page* const pNext = p->mNext;
             givePage(p);
@@ -1163,12 +1246,13 @@ namespace Frame {
                 const u32 at = (pMain->mRingBytes + 15u) & ~15u;
                 const u32 bytes = pChunk->mRingBytes;
                 if (at + bytes > pMain->mRingRoom) {
-                    u32 room = pMain->mRingRoom != 0 ? pMain->mRingRoom * 2 : 1u << 20;
+                    u32 room = pMain->mRingRoom != 0 ? pMain->mRingRoom * 2 : cFirstPageBytes;
                     while (at + bytes > room) {
                         room *= 2;
                     }
-                    pMain->mRingVertices = static_cast< u8* >(heapRealloc(pMain->mRingVertices, room, "a frame's ring"));
-                    pMain->mRingRoom = room;
+                    size_t got;
+                    pMain->mRingVertices = static_cast< u8* >(blockResize(pMain->mRingVertices, pMain->mRingRoom, room, &got, "a frame's ring"));
+                    pMain->mRingRoom = static_cast< u32 >(got);
                 }
                 memcpy(pMain->mRingVertices + at, pChunk->mRingVertices, bytes);
                 pMain->mRingBytes = at + bytes;
@@ -2659,12 +2743,14 @@ namespace FrameRing {
         Store* pStore = store();
         const u32 at = (pStore->mRingBytes + 15u) & ~15u;
         if (at + bytes > pStore->mRingRoom) {
-            u32 room = pStore->mRingRoom != 0 ? pStore->mRingRoom * 2 : 1u << 20;
+            // From 64 KB, as a store's first page: most chunk stores write a few draws' vertices.
+            u32 room = pStore->mRingRoom != 0 ? pStore->mRingRoom * 2 : cFirstPageBytes;
             while (at + bytes > room) {
                 room *= 2;
             }
-            pStore->mRingVertices = static_cast< u8* >(heapRealloc(pStore->mRingVertices, room, "a frame's ring"));
-            pStore->mRingRoom = room;
+            size_t got;
+            pStore->mRingVertices = static_cast< u8* >(blockResize(pStore->mRingVertices, pStore->mRingRoom, room, &got, "a frame's ring"));
+            pStore->mRingRoom = static_cast< u32 >(got);
         }
         pStore->mRingBytes = at + bytes;
         *pAt = at;

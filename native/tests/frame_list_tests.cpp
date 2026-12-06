@@ -3,7 +3,8 @@
 // and their items, categories by run, cameras once each, world lights ascending by id with the newest values, a camera
 // cut on one list only; a list the renderer holds is never written again and one it
 // let go is, from empty; frame memory aligned and reused, its pages in addresses of their own (not the heap), given back
-// when idle and taken again at the same addresses; the ring past its first room; and Pipelines.bin read whole,
+// when idle and taken again at the same addresses; the ring past its first room, it and the lists of 64 KB and more in
+// the same addresses; and Pipelines.bin read whole,
 // with a short or lying file read no further than its end.
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/Material.hpp"
@@ -259,7 +260,9 @@ int main() {
     pSmall[0] = 1;
     pBig[0] = 1;
     pBig[(3u << 20) - 1] = 2;
-    // The ring past its first MiB, and its indices past their first room.
+    // The ring past its first room, and its indices past theirs: both in the frame pages' addresses (P-343), the heap
+    // giving no block of a page's length for them.
+    sHeapPageSized = 0;
     u32 at = 0;
     u8* const pRing = static_cast< u8* >(FrameRing::vertices(16, &at));
     memset(pRing, 0x5A, 16);
@@ -279,6 +282,8 @@ int main() {
     expect(pSecond->ring_vertex_bytes == at2 + (3u << 20) && (at2 & 15) == 0, "ring vertices 16-byte aligned, counted");
     expect(static_cast< const u8* >(pSecond->ring_vertices)[at] == 0x5A, "earlier ring bytes survive the ring's growth");
     expect(pSecond->ring_index_count == first + 100000 && pSecond->ring_indices[first + 99999] == 7, "ring indices kept");
+    expect(inSpan(pSecond->ring_vertices) && inSpan(pSecond->ring_indices), "the ring and a list of 64 KB and more in the span");
+    expect(sHeapPageSized == 0, "no block of a page's length from the heap for the ring or its indices");
 
     // The renderer lets the first go: the next frame writes it again, from empty, and its memory is reused.
     pFirst->released = 1;
