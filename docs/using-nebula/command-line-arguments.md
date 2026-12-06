@@ -59,7 +59,7 @@ After a crash with mods turned on, the next start is a safe start. If only mod c
 
 | Argument | Value |
 |---|---|
-| `--achievement-hook TARGET` | Sends each achievement unlock, as a line of JSON, to `jsonl:FILE`, `pipe:NAME` or `socket:PORT` (127.0.0.1 only). Without it, the `NEBULA_ACHIEVEMENT_HOOK` environment variable names the target. For more information, see [Achievements hook](../achievements-hook.md). |
+| `--achievement-hook TARGET` | Sends each achievement unlock, as a line of JSON, to `jsonl:FILE`, `pipe:NAME` or `socket:PORT` (127.0.0.1 only). For more information, see [Achievements hook](../achievements-hook.md). |
 
 ## Diagnostics
 

@@ -44,12 +44,12 @@ The game never waits for a listener. Events go through a queue to a thread of th
 
 ## Events
 
-Name a target with `--achievement-hook`, or with the `NEBULA_ACHIEVEMENT_HOOK` environment variable when the argument is not given:
+Name a target with `--achievement-hook`:
 
 | Target | Where the events go |
 |---|---|
 | `jsonl:FILE` | Appended to FILE, one line each. |
-| `pipe:NAME` | Windows: the named pipe `\\.\pipe\NAME`, which your program creates. Linux, macOS and Android: NAME is the path of a FIFO your program has opened for reading. |
+| `pipe:NAME` | Windows: the named pipe `\\.\pipe\NAME`, which your program creates. Linux, macOS and Android: NAME is the path of a named pipe (made with mkfifo) your program has opened for reading. |
 | `socket:PORT` | A TCP connection to PORT on 127.0.0.1, where your program listens. `socket:127.0.0.1:PORT` and `socket:localhost:PORT` are the same. No other host is accepted. |
 
 A target Nebula does not accept is written to the log with the reason, and no events are sent.

@@ -2,9 +2,8 @@
 #pragma once
 
 // The achievements' event stream for other programs (docs/achievements-hook.md): one JSON object a line, schema 1, to a
-// file (jsonl:), a named pipe or FIFO (pipe:) or a socket on this machine (socket:), named by --achievement-hook or the
-// NEBULA_ACHIEVEMENT_HOOK environment variable, and to host extensions that take them (nebula_host_extension.h
-// on_achievement_unlocked, on_achievements_catalog). A "catalog" event (every achievement and what is unlocked) comes
+// file (jsonl:), a named pipe (pipe:) or a socket on this machine (socket:), named by --achievement-hook, and to host
+// extensions that take them (nebula_host_extension.h on_achievement_unlocked, on_achievements_catalog). A "catalog" event (every achievement and what is unlocked) comes
 // first and again at each new connection; an "unlocked" event at each unlock. The game never waits for it: events go
 // through a queue to a thread of their own, and one the listener cannot take is dropped (the state file,
 // achievements_state.json, always has the whole picture). No event during a benchmark or a test run (dropped), nor while
@@ -21,14 +20,13 @@ namespace galaxy::achievement_hook {
 enum class Transport { Jsonl, Pipe, Socket };
 struct Target {
     Transport transport = Transport::Jsonl;
-    std::string where;        // the file, or the pipe's name (Windows) or the FIFO's path (elsewhere)
+    std::string where;        // the file, or the pipe's name (Windows) or the named pipe's path (elsewhere)
     std::uint16_t port = 0u;  // socket: the port on 127.0.0.1
 };
-// "jsonl:<file>", "pipe:<name>" (Windows: \\.\pipe\<name>; elsewhere: <name> is a FIFO's path), "socket:<port>",
+// "jsonl:<file>", "pipe:<name>" (Windows: \\.\pipe\<name>; elsewhere: <name> is a named pipe's path), "socket:<port>",
 // "socket:127.0.0.1:<port>" or "socket:localhost:<port>" (this machine only: no other host is taken). Null with the
 // reason in `error` for anything else.
 [[nodiscard]] std::optional<Target> parse(std::string_view spec, std::string& error);
-inline constexpr const char* kEnvironmentName = "NEBULA_ACHIEVEMENT_HOOK";
 inline constexpr int kSchema = 1;
 // Events waiting at most; past it the oldest is dropped.
 inline constexpr std::size_t kQueueMost = 256u;

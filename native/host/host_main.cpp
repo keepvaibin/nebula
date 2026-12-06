@@ -4713,15 +4713,12 @@ void svc_audio_control(void*, uint32_t what, uint32_t value) {
 }
 
 #if defined(NEBULA_HOST_RENDERER)
-// The achievements' events for other programs (achievement_hook.h, docs/achievements-hook.md): --achievement-hook, else
-// NEBULA_ACHIEVEMENT_HOOK, and the host extensions that take them. None in a test run (a hidden, timed or start-check
+// The achievements' events for other programs (achievement_hook.h, docs/achievements-hook.md): --achievement-hook and
+// the host extensions that take them. None in a test run (a hidden, timed or start-check
 // start, or one with extensions that take none), during a benchmark (dropped) or under the HDR calibration (held).
 void start_achievement_hook() {
     const galaxy::LaunchArgs& args = galaxy::launch_args();
-    std::string spec = args.achievement_hook;
-    if (spec.empty()) {
-        if (const char* value = std::getenv(galaxy::achievement_hook::kEnvironmentName)) spec = value;
-    }
+    const std::string& spec = args.achievement_hook;
     const bool extensions = galaxy::extensions::takes_achievements();
     if (spec.empty() && !extensions) return;
     const bool test_run = args.started_hidden || args.timed || args.start_check != 0u || (!args.extensions.empty() && !extensions);

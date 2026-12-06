@@ -131,7 +131,7 @@ public:
             const ssize_t sent = target_.transport == Transport::Socket ? ::send(fd_, line.data() + done, left, flags)
                                                                         : ::write(fd_, line.data() + done, left);
             if (sent < 0 && errno == EINTR) continue;
-            if (sent <= 0) return false;  // EAGAIN (a full FIFO), EPIPE (the reader left): this line is dropped
+            if (sent <= 0) return false;  // EAGAIN (a full pipe), EPIPE (the reader left): this line is dropped
             done += static_cast<std::size_t>(sent);
 #endif
         }
@@ -169,7 +169,7 @@ private:
         pipe_ = CreateFileW(wide.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         return pipe_ != INVALID_HANDLE_VALUE;
 #else
-        // A FIFO with no reader refuses a non-blocking open (ENXIO): nothing is waited for.
+        // A named pipe with no reader refuses a non-blocking open (ENXIO): nothing is waited for.
         fd_ = ::open(target_.where.c_str(), O_WRONLY | O_NONBLOCK);
         if (fd_ >= 0) (void)fcntl(fd_, F_SETFD, FD_CLOEXEC);
         return fd_ >= 0;
@@ -356,7 +356,7 @@ std::optional<Target> parse(std::string_view spec, std::string& error) {
         }
 #else
         if (target.where.empty()) {
-            error = "pipe: names no FIFO";
+            error = "pipe: names no named pipe";
             return std::nullopt;
         }
 #endif
