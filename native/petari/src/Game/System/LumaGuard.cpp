@@ -324,8 +324,35 @@ namespace luma {
                 __asm__ volatile("" ::: "memory");
                 return a0 + a1;
             }
-            // This thread's stack of frames: constant-initialised, so no first-use code (no _Init_thread).
-            thread_local LumaGuardThread tThread = {nullptr, 0u, 0u};
+            // Each thread's record comes from a pool that is never freed (a thread that ends leaves its record unused), so the
+            // host's watchdog may read a record's `top` and `entries` from its own thread at any time (luma_guard.h). Past the
+            // pool a thread's record is its own and the watchdog does not watch it.
+            constexpr u32 cGuardThreads = 256;
+            LumaGuardThread sGuardThreads[cGuardThreads];
+            u32 sGuardThreadsUsed = 0;
+            // Both constant-initialised, so no first-use code (no _Init_thread, no TLS guard: the module links no runtime for it).
+            thread_local LumaGuardThread tOwnThread = {};
+            thread_local LumaGuardThread* tpThread = nullptr;
+
+            LumaGuardThread* guardThread() {
+                LumaGuardThread* pThread = tpThread;
+                if (pThread == nullptr) {
+                    const u32 at = __atomic_fetch_add(&sGuardThreadsUsed, 1u, __ATOMIC_RELAXED);
+                    pThread = at < cGuardThreads ? &sGuardThreads[at] : &tOwnThread;
+                    pThread->lasting = at < cGuardThreads ? 1u : 0u;
+                    tpThread = pThread;
+                }
+                return pThread;
+            }
+
+            // A boundary begins on the thread: its frame is complete before the host's handler, on this thread, or its
+            // watchdog, on another, can see it.
+            void enterFrame(LumaGuardThread* pThread, LumaGuardFrame* pFrame) {
+                pThread->entries = pThread->entries + 1u;
+                __atomic_signal_fence(__ATOMIC_SEQ_CST);
+                __atomic_store_n(&pThread->top, pFrame, __ATOMIC_RELEASE);
+                __atomic_signal_fence(__ATOMIC_SEQ_CST);
+            }
             // The ticks the boundaries nested in this thread's innermost one took (its own time is its total less them).
             thread_local u64 tNestedTicks = 0;
             // The mod whose code runs on this thread now (current()): the innermost run()'s.
@@ -416,6 +443,7 @@ namespace luma {
                 switch (fault) {
                 case LUMA_GUARD_ACCESS: return "R:Guard.Fault.Access";
                 case LUMA_GUARD_ILLEGAL: return "R:Guard.Fault.Illegal";
+                case LUMA_GUARD_STUCK: return "R:Guard.Fault.Stuck";
                 default: return "R:Guard.Fault.Divide";
                 }
             }
@@ -424,6 +452,7 @@ namespace luma {
                 switch (fault) {
                 case LUMA_GUARD_ACCESS: return "a memory access it may not make";
                 case LUMA_GUARD_ILLEGAL: return "an instruction the processor refuses";
+                case LUMA_GUARD_STUCK: return "code that ran 10 seconds without returning";
                 default: return "a division by zero";
                 }
             }
@@ -789,7 +818,7 @@ namespace luma {
             if (faulted(pMod)) {
                 return false;
             }
-            LumaGuardThread* const pThread = &tThread;
+            LumaGuardThread* const pThread = guardThread();
             if (pThread->entered == 0u) {
                 pThread->entered = 1u;
                 if (sHost != nullptr && sHost->thread_enter(pThread) != 0) {
@@ -820,10 +849,7 @@ namespace luma {
             frame.call_return = reinterpret_cast<uintptr_t>(luma_guard_call_return);
             LumaMod* const pOuterMod = tMod;
             tMod = pMod;
-            // The frame is complete before the host's handler, on this thread, can see it.
-            __atomic_signal_fence(__ATOMIC_SEQ_CST);
-            pThread->top = &frame;
-            __atomic_signal_fence(__ATOMIC_SEQ_CST);
+            enterFrame(pThread, &frame);
             const u64 start = ticks();
             const bool returned = luma_guard_call(&frame) == 0;
             const u64 total = ticks() - start;
@@ -883,7 +909,7 @@ namespace luma {
             if (size == 0) {
                 return true;
             }
-            LumaGuardThread* const pThread = &tThread;
+            LumaGuardThread* const pThread = guardThread();
             if (pThread->entered == 0u) {
                 pThread->entered = 1u;
                 if (sHost != nullptr && sHost->thread_enter(pThread) != 0) {
@@ -916,9 +942,7 @@ namespace luma {
             frame.address = 0;
             frame.resume = luma_guard_resume;
             frame.call_return = reinterpret_cast<uintptr_t>(luma_guard_call_return);
-            __atomic_signal_fence(__ATOMIC_SEQ_CST);
-            pThread->top = &frame;
-            __atomic_signal_fence(__ATOMIC_SEQ_CST);
+            enterFrame(pThread, &frame);
             const bool returned = luma_guard_call(&frame) == 0;
             pThread->top = frame.outer;
             if (!returned) {
@@ -946,7 +970,7 @@ namespace luma {
                 sink += plain(i, 0);
             }
             const u64 t1 = ticks();
-            LumaGuardThread* const pThread = &tThread;
+            LumaGuardThread* const pThread = guardThread();
             u64 measured = 0;  // stands for a mod's slot: the charge is an add to memory, as in run()
             for (u32 i = 0; i < cCount; i++) {
                 const u64 outerNested = tNestedTicks;
@@ -971,9 +995,7 @@ namespace luma {
                 frame.call_return = reinterpret_cast<uintptr_t>(luma_guard_call_return);
                 LumaMod* const pOuterMod = tMod;  // as run() keeps it
                 tMod = nullptr;
-                __atomic_signal_fence(__ATOMIC_SEQ_CST);
-                pThread->top = &frame;
-                __atomic_signal_fence(__ATOMIC_SEQ_CST);
+                enterFrame(pThread, &frame);
                 const u64 start = ticks();
                 if (luma_guard_call(&frame) == 0) {
                     sink += frame.result;

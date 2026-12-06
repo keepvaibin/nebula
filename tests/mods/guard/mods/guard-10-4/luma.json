@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "guard-10-4",
+  "name": "guard-10-4",
+  "summary": "guard-10-4 (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}
