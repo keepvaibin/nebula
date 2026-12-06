@@ -133,24 +133,39 @@ $placementFacts = $null
 # The native code's lowest Android: API 26 (Android 8), as the app's minSdk (app/build.gradle.kts). A call of a later
 # API is looked up when it runs (dlsym), never linked.
 $minimumApi = 26
+# A native build folder configured for another API level keeps that level's configure checks (CMake caches each result:
+# a call found at API 31 stayed found at 26, where it is not declared), so it starts empty. The level a folder was
+# configured for is in its nebula-android-api.txt; a folder without one is from before this file and starts empty too.
+function Clear-OtherApiBuild([string]$Folder) {
+    $stamp = Join-Path $Folder "nebula-android-api.txt"
+    if ((Test-Path $Folder) -and (-not (Test-Path $stamp) -or (Get-Content -Raw $stamp).Trim() -ne "$minimumApi")) {
+        "   $Folder was configured for another Android API level: built again from empty"
+        Remove-Item -Recurse -Force $Folder
+    }
+}
+function Set-ApiStamp([string]$Folder) {
+    Set-Content -Encoding ascii -NoNewline -Path (Join-Path $Folder "nebula-android-api.txt") -Value "$minimumApi"
+}
 foreach ($abi in $Abis -split ",") {
     $triple = @{ "arm64-v8a" = "aarch64-linux-android"; "x86_64" = "x86_64-linux-android" }[$abi]
     if (-not $triple) { throw "unknown ABI $abi" }
     "== $abi"
     $module = "$Work/module-$abi" -replace '\\', '/'
+    Clear-OtherApiBuild $module
     Invoke-Logged (Join-Path $Work "module-$abi.log") {
         cmake -G Ninja -S "$root/native" -B $module "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
             "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_PETARI_DIR=$root/native/petari" "-DNEBULA_LTO=$lto" "-DNEBULA_PGO=$pgo" `
             "-DNEBULA_PROFILE_GENERATE=$generate"
         # Both game modules: the host loads libsmg_game_plain.so unless a mod's code needs the rows (no mod support: the
         # plain one only, but in a test build, whose game half is a mod).
-        if ($LASTEXITCODE -eq 0) { cmake --build $module --target @gameTargets }
+        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $module; cmake --build $module --target @gameTargets }
     }
     $hostBuild = "$Work/host-$abi" -replace '\\', '/'
+    Clear-OtherApiBuild $hostBuild
     Invoke-Logged (Join-Path $Work "host-$abi.log") {
         cmake -G Ninja -S "$root/platform/sdl" -B $hostBuild "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DANDROID_ABI=$abi" `
             "-DANDROID_PLATFORM=android-$minimumApi" -DCMAKE_BUILD_TYPE=Release "-DNEBULA_DEPS=$depsSlash" "-DNEBULA_HOST_TOOLS=$hostToolsSlash" "-DNEBULA_HOST_IPO=$lto" "-DNEBULA_TEST_TOOLS=$(if ($TestTools) { 'ON' } else { 'OFF' })" @ffxArgs
-        if ($LASTEXITCODE -eq 0) { cmake --build $hostBuild --target @hostTargets }
+        if ($LASTEXITCODE -eq 0) { Set-ApiStamp $hostBuild; cmake --build $hostBuild --target @hostTargets }
     }
     $upper = ($triple -replace '-', '_').ToUpper()
     $lower = $triple -replace '-', '_'

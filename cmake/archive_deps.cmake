@@ -12,17 +12,7 @@ set(nebula_archive_android_include "${CMAKE_CURRENT_LIST_DIR}/android")
 
 function(nebula_archive_dep name source)
     set(stamp "${NEBULA_ARCHIVE_PREFIX}/${name}.built")
-    # The stamp names the source and the options: a changed option builds the library again.
-    string(REPLACE ";" " " options "${ARGN}")
-    set(built "${source}\n${options}\n")
-    if(EXISTS "${stamp}")
-        file(READ "${stamp}" was)
-        if(was STREQUAL built)
-            return()
-        endif()
-    endif()
     set(build "${CMAKE_BINARY_DIR}/archive-deps-build/${name}")
-    message(STATUS "Building ${name} for the mods importer")
     set(toolchain)
     if(CMAKE_TOOLCHAIN_FILE)
         list(APPEND toolchain "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}")
@@ -38,6 +28,21 @@ function(nebula_archive_dep name source)
     if(CMAKE_OSX_DEPLOYMENT_TARGET)
         list(APPEND toolchain "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
     endif()
+    # The stamp names the source, the compiler, the toolchain (the Android API level, the Mac's target) and the
+    # options: a change in any builds the library again.
+    string(REPLACE ";" " " options "${toolchain};${ARGN}")
+    set(built "${source}\n${CMAKE_C_COMPILER}\n${options}\n")
+    if(EXISTS "${stamp}")
+        file(READ "${stamp}" was)
+        if(was STREQUAL built)
+            return()
+        endif()
+    endif()
+    message(STATUS "Building ${name} for the mods importer")
+    # From an empty folder: a configured one keeps its check results (libarchive's HAVE_POSIX_SPAWNP found at Android
+    # API 31 stayed when the API became 26, where the call is not declared).
+    file(REMOVE_RECURSE "${build}")
+    file(REMOVE "${stamp}")
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" -G "${CMAKE_GENERATOR}"
                 "-DCMAKE_BUILD_TYPE=Release"
