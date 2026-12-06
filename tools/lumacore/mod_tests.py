@@ -24,7 +24,8 @@ by luma_test.py on the one renderer asked. A test whose test.json lists renderer
 
 The documentation's example mods (docs/modding/examples) are copied and built too, LumaLink's lumakit/ beside them as
 an installed game's kit, and each one's tests/ run as a suite labelled examples/<mod>/tests: every test folder there, in
-name order, LumaKit installed before the mod (a player's game installs it at start; `lumalink test` takes it from there).
+name order, LumaKit installed before a mod that needs it (a player's game installs it at start; `lumalink test` takes it
+from there).
 
 One row per test: suite/name, renderer, verdict, reason. A test with an expected.json (the harness's own tests) passes
 when the runner answered as expected.json says (harness_self.py), so a test that must fail passes by failing. A test
@@ -93,14 +94,16 @@ def example_mods(tree: pathlib.Path):
 
 def write_example_suites(tree: pathlib.Path):
     """Each example's tests/ in the copy made a suite: suite.json lists every folder holding a test.json, in name order
-    (luma_test.py runs a test after the one it continues from, chains), and each test installs the kit first, as a
-    player's game installs it at start, unless it names a kit itself."""
+    (luma_test.py runs a test after the one it continues from, chains), and each test of a mod that needs LumaKit (its
+    luma.json's "needs") installs the kit first, as a player's game installs it at start, unless it names a kit itself.
+    A mod that does not need it gets no kit: the host loads a kit only for a mod that needs it, and the runner checks
+    that every mod a test lists loaded."""
     kit = tree / "examples" / "lumakit"
     for mod in example_mods(tree):
         suite = mod / "tests"
         names = sorted(p.parent.name for p in suite.glob("*/test.json"))
         (suite / "suite.json").write_text(json.dumps({"harness": 1, "tests": names}, indent=2) + "\n", encoding="utf-8")
-        if not (kit / "luma.json").is_file():
+        if not (kit / "luma.json").is_file() or not needs_kit(mod):
             continue
         for name in names:
             path = suite / name / "test.json"
@@ -110,6 +113,15 @@ def write_example_suites(tree: pathlib.Path):
                 continue
             test["mods"] = [os.path.relpath(kit, suite / name).replace(os.sep, "/")] + listed
             path.write_text(json.dumps(test, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def needs_kit(mod: pathlib.Path):
+    """Whether the mod's luma.json names LumaKit among its needs."""
+    try:
+        needs = json.loads((mod / "luma.json").read_text(encoding="utf-8")).get("needs") or []
+    except (OSError, ValueError):
+        return False
+    return any(isinstance(n, dict) and n.get("id") == "lumakit" for n in needs)
 
 
 def example_origins(tree: pathlib.Path, run_root: pathlib.Path):
