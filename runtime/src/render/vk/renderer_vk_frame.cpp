@@ -2173,9 +2173,9 @@ void RendererVk::record_wide_end() {
                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     }
     const auto allocate = [this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); };
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
-    camera_metered_ = now;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     if (live_->samples > 1u) {
         resolve_scene_depth(commands_);
     }
@@ -2183,10 +2183,9 @@ void RendererVk::record_wide_end() {
     image_barrier(commands_, live_->depth->image, aspects, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthSampleLayout,
                   VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    // The drawn part of the wide set: what the camera meters and writes. After a load or a long pause the eye starts open.
+    // The drawn part of the wide set: what the camera meters and writes.
     const VkExtent2D part = scene_part();
-    scene_camera_.meter(commands_, *wide, *live_->depth, kDepthSampleLayout, part.width, part.height,
-                        seconds > 1.0f ? -1.0f : seconds, allocate);
+    scene_camera_.meter(commands_, *wide, *live_->depth, kDepthSampleLayout, part.width, part.height, seconds, allocate);
     image_barrier(commands_, live_->depth->image, aspects, kDepthSampleLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);

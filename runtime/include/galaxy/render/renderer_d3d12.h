@@ -23,6 +23,7 @@
 
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/fsr_frame_generation.h"
 #include "galaxy/render/utility_shaders.h"
 #include "galaxy/render/frame_pass.h"
@@ -1109,7 +1110,7 @@ private:
     void record_hdr_end();
     SceneCamera camera_pass_;
     ComposeRowsD3D12 compose_;
-    std::chrono::steady_clock::time_point camera_metered_{};
+    camera::MeterClock camera_clock_;
     // persistent_views: the conversion-source views live in the descriptor
     // ring's persistent prefix (else the caller writes them per use).
     // unordered_access: the colour target takes compute writes (the temporal

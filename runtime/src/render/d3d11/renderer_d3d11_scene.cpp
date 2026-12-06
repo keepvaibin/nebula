@@ -1070,12 +1070,9 @@ void RendererD3D11::end_wide_scene() {
         const SceneClearValues far_values = make_scene_clear_values(0x000000FFu);
         context()->ClearDepthStencilView(live_->dsv(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, far_values.reversed_depth, 0u);
     }
-    const std::int64_t now = galaxy::qpc_now();
-    const float seconds = camera_metered_qpc_ != 0
-                              ? static_cast<float>(static_cast<double>(now - camera_metered_qpc_) /
-                                                   static_cast<double>(galaxy::qpc_frequency()))
-                              : 2.0f;
-    camera_metered_qpc_ = now;
+    const double now = static_cast<double>(galaxy::qpc_now()) / static_cast<double>(galaxy::qpc_frequency());
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     d3d11::SceneCamera::Inputs in{};
     in.wide = set.color.get();
     in.wide_ms = set.samples > 1u ? set.ms_color.get() : nullptr;
@@ -1087,8 +1084,7 @@ void RendererD3D11::end_wide_scene() {
     in.height = std::min(live_map_->height, set.color->height);
     in.samples = set.samples;
     in.resolve = resolve_output;
-    // After a load or a long pause the eye starts open.
-    in.seconds = seconds > 1.0f ? -1.0f : seconds;
+    in.seconds = seconds;
     (void)scene_camera_.record(context(), in);
     live_->color_dirty |= live_->samples > 1u;
     reset_draw_bindings();

@@ -17,6 +17,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/gpu_types.h"
@@ -943,7 +944,7 @@ private:
     void record_wide_end();
     vk::SceneCameraVk scene_camera_;
     vk::ComposeRowsVk compose_;
-    std::chrono::steady_clock::time_point camera_metered_{};
+    camera::MeterClock camera_clock_;
     std::uint64_t scene_depth_serial_ = 0;
     VkDescriptorSet turn_source_ = VK_NULL_HANDLE;
     const vk::Texture* turn_source_image_ = nullptr;

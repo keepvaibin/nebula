@@ -20,6 +20,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/render/ambient_occlusion_objects.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/d3d11/constants_watch_d3d11.h"
 #include "galaxy/render/d3d11/d3d11_context.h"
@@ -629,7 +630,7 @@ private:
     bool present_game_frame_ = false;
     std::uint64_t wide_scene_used_step_ = 0u;
     std::uint64_t output_scene_used_step_ = 0u;
-    std::int64_t camera_metered_qpc_ = 0;
+    camera::MeterClock camera_clock_;
 
     // The renderer's parts (fx_d3d11.h).
     d3d11::PostProcessor post_;

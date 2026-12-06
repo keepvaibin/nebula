@@ -5789,9 +5789,9 @@ void RendererD3D12::record_hdr_end() {
         command_list_->ClearDepthStencilView(live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
                                              far_values.reversed_depth, 0u, 0u, nullptr);
     }
-    const auto now = std::chrono::steady_clock::now();
-    const float seconds = std::chrono::duration<float>(now - camera_metered_).count();
-    camera_metered_ = now;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float seconds =
+        camera_clock_.since(frame_index_, now, (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u);
     SceneCamera::Inputs in{};
     in.wide = set.color.Get();
     in.wide_ms = set.msaa.samples > 1u ? set.msaa.color.Get() : nullptr;
@@ -5802,8 +5802,7 @@ void RendererD3D12::record_hdr_end() {
     in.height = set.map.height;
     in.samples = set.msaa.samples;
     in.resolve = resolve_output;
-    // After a load or a long pause the eye starts open.
-    in.seconds = seconds > 1.0f ? -1.0f : seconds;
+    in.seconds = seconds;
     static_cast<void>(camera_pass_.record(command_list_.Get(), srv_ring_, in));
     if (live_->msaa.samples > 1u) {
         live_->msaa.color_dirty = true;

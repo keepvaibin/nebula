@@ -203,6 +203,8 @@ galaxy_test(galaxy_frame_schedule_tests SOURCES ${render_src}/frame_schedule_tes
 galaxy_test(galaxy_gpu_pass_times_tests SOURCES ${render_src}/gpu_pass_times_tests.cpp ${render_src}/gpu_pass_times.cpp)
 # The temporal upscaler's hold on generated frames ends (header-only).
 galaxy_test(galaxy_temporal_hold_tests SOURCES ${render_src}/temporal_hold_tests.cpp)
+# The scene camera adapts by the frames in a run of fixed steps, by the clock otherwise (header-only; P-387).
+galaxy_test(galaxy_scene_camera_clock_tests SOURCES ${render_src}/scene_camera_clock_tests.cpp)
 # The renderers' video memory read: at most every 100 ms, at once when the budget moved (P-011).
 galaxy_test(galaxy_video_memory_reading_tests SOURCES ${render_src}/video_memory_reading_tests.cpp)
 # The game thread's place in the render queue (header-only).
