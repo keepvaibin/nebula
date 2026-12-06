@@ -7,9 +7,10 @@
 //
 // A piece is a rectangle of the view in its pixels, its RGBA8 pixels straight alpha (the view draws premultiplied: publish
 // takes them back). Pieces never overlap (the view merges overlapping rectangles), so each pixel is blended once. The
-// renderer keeps one texture of the view's size and writes each piece at its place; it draws each piece's rectangle only,
-// so what an older piece left elsewhere in the texture is never shown.
+// renderer packs each publication's pieces into one texture (pack: shelves, a few MB where the view's size would be 19 MB at
+// 2800x1752, 2A) and draws each piece's rectangle of the view from its place there.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -77,6 +78,64 @@ inline Picture make_picture(int view_width, int view_height, const std::uint8_t*
         picture.pieces.push_back(piece);
     }
     return picture;
+}
+
+// Where a publication's pieces lie in the renderer's texture: piece i's top left at places[i], the whole `width` by `height`.
+struct Place {
+    int x = 0;
+    int y = 0;
+};
+struct Sheet {
+    int width = 0;
+    int height = 0;
+    std::vector<Place> places;
+};
+
+// The pieces packed on shelves, tallest first: the shelves as wide as the widest piece or the side of the square the
+// pieces' area makes, whichever is wider, so the sheet is about square and never much more than the pieces' area.
+inline Sheet pack(const std::vector<Piece>& pieces) {
+    Sheet sheet;
+    if (pieces.empty()) {
+        return sheet;
+    }
+    double area = 0.0;
+    int widest = 0;
+    for (const Piece& piece : pieces) {
+        area += static_cast<double>(piece.width) * static_cast<double>(piece.height);
+        widest = std::max(widest, piece.width);
+    }
+    sheet.width = std::max(widest, static_cast<int>(std::ceil(std::sqrt(area))));
+    std::vector<std::size_t> order(pieces.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [&pieces](std::size_t a, std::size_t b) { return pieces[a].height > pieces[b].height; });
+    sheet.places.resize(pieces.size());
+    int x = 0, y = 0, shelf = 0;
+    for (const std::size_t i : order) {
+        if (x + pieces[i].width > sheet.width) {
+            y += shelf;
+            x = 0;
+            shelf = 0;
+        }
+        sheet.places[i] = {x, y};
+        x += pieces[i].width;
+        shelf = std::max(shelf, pieces[i].height);
+    }
+    sheet.height = y + shelf;
+    return sheet;
+}
+
+// Whether a texture of `width` by `height` takes the sheet: large enough, and not more than four times its area (one made
+// for larger pieces goes once they are gone). A new one is made with each side rounded up to 64 (sheet_side), so pieces
+// that grow a little keep it.
+inline bool sheet_fits(int width, int height, const Sheet& sheet) {
+    return width >= sheet.width && height >= sheet.height &&
+           static_cast<double>(width) * height <= 4.0 * static_cast<double>(sheet.width) * sheet.height;
+}
+inline int sheet_side(int side) {
+    return (std::max(side, 1) + 63) / 64 * 64;
 }
 
 // The latest publication (the platform's thread writes, the render thread reads).
