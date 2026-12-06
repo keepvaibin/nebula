@@ -25,7 +25,7 @@ Not affiliated with or endorsed by Nintendo.
 | Nebula starter | The `Nebula.exe` in the install folder. Starts the installed version of the game. | `installer/native/start.cpp` |
 | Game importer | Reads your disc image and packs the game files for Nebula. Setup and the Android app use it. | `crates/nebula-import` |
 | Android app | Sets up the game from your disc image and runs Nebula on Android. | `platform/android/` |
-| Linux package | A folder with `install.sh` that installs Nebula for the current user or as a portable copy. | `installer/package-linux.sh`, `installer/linux/` |
+| Linux package | An AppImage (one file that runs as it is), and a folder with `install.sh` that installs Nebula for the current user or as a portable copy. | `installer/package-linux.sh`, `installer/linux/` |
 | macOS app | `Nebula.app`. | `platform/apple/` |
 | LumaKit | The library mod that comes with the game, built from LumaLink's source. | `installer/lumakit/` |
 
@@ -51,14 +51,14 @@ the Petari decompilation by SMGCommunity, compiled for the PC with the changes a
 
 - **Windows:** run `Nebula-Setup.exe`, choose your game and select **Install**. Start Nebula from the Start menu.
   Choose **Portable (choose a folder)** to keep Nebula in one folder instead.
-- **Linux:** unpack the package and run `./install.sh`.
+- **Linux:** make the AppImage executable and open it, or unpack the package and run `./install.sh`.
 - **macOS:** open `Nebula.app`.
 - **Android:** install the app and choose your disc image.
 
 Nebula checks GitHub for a new version at start and shows it on the home screen. **Settings > SYSTEM > UPDATES** has
 **Check for updates**, and **Check at start** turns the start's check off. Updates are signed; Nebula verifies each
-download before installing it. On Windows, Nebula Setup installs the update; on macOS and on Linux (a copy installed
-by `install.sh`), Nebula installs it itself. To go back to the previous version on Windows, choose **Restore** in
+download before installing it. On Windows, Nebula Setup installs the update; on macOS and on Linux (the AppImage, or a copy
+installed by `install.sh`), Nebula installs it itself. To go back to the previous version on Windows, choose **Restore** in
 Nebula Setup.
 
 See [Installing Nebula](docs/using-nebula/installing-nebula.md) for details.

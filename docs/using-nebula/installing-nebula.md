@@ -26,7 +26,16 @@ Nebula runs on Windows on ARM through Windows' x64 emulation. Install it with `N
 
 ## Installing Nebula on Linux
 
-Nebula for Linux comes as a package named `Nebula-Linux-<arch>.tar.gz`.
+Nebula for Linux comes as one file, `Nebula-Linux-<arch>.AppImage`, and as a package named `Nebula-Linux-<arch>.tar.gz`.
+
+### The AppImage
+
+1. Make the file executable: `chmod +x Nebula-Linux-x86_64.AppImage`, or tick **Allow executing file as program** in its properties.
+1. Open it. The first start asks for your disc image.
+
+The AppImage keeps the prepared game, your saves and the log in `~/.local/share/Nebula` (`$XDG_DATA_HOME/Nebula` when that is set), the same folder `install.sh` installs to, so the two share them. It needs FUSE (`fusermount3`, installed with most desktops). Without it, start it with `--appimage-extract-and-run`.
+
+### The package
 
 1. Unpack the package and open a terminal in its folder.
 1. Run the installer.
@@ -71,7 +80,7 @@ Updates are signed, and Nebula checks the signature before it installs one.
 
 * **Windows:** select **Update** on the **UPDATES** page. Nebula closes, and Nebula Setup installs the new version.
 * **macOS:** select **Update**, then **Restart**.
-* **Linux:** select **Update**, then **Restart**. This works for a copy installed by `install.sh`, for your user or portable; for any other copy, Nebula shows the new version, and you install it as you installed the old one.
+* **Linux:** select **Update**, then **Restart**. This works for the AppImage (the file is replaced, the old one kept beside it as `<name>.previous`) and for a copy installed by `install.sh`, for your user or portable; for any other copy, Nebula shows the new version, and you install it as you installed the old one.
 * **Android:** install the new app over the old one.
 
 ## Further reading

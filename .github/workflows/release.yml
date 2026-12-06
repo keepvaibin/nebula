@@ -533,8 +533,8 @@ jobs:
             cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
             shipped="--shipped $RUNNER_TEMP/shipped"
           fi
-          # The AppImage goes to its own folder: the release takes it once installer/sign-release.ps1 signs its manifest
-          # (ledger P-353); until then a dry run keeps it.
+          # The AppImage goes to its own folder (the archive's checks read dist/); the release takes it with its manifest, which
+          # installer/sign-release.ps1 signs (P-353).
           # shellcheck disable=SC2086
           sh installer/package-linux.sh --bin "$RUNNER_TEMP/work/bin" --version "$VERSION" $shipped --output "$RUNNER_TEMP/dist" \
             --appimage "$RUNNER_TEMP/appimagetool" --runtime "$RUNNER_TEMP/appimage-runtime"
@@ -657,7 +657,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP"/dist-appimage/* --repo "$GITHUB_REPOSITORY" --clobber
 
   macos:
     name: Mac app

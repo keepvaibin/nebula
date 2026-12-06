@@ -10,7 +10,7 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
   the jobs that need it go on when it is skipped; a pre-release is created as a pre-release with its notes file.
 - cmake/nebula_options.cmake, configured by cmake alone: NEBULA_MODS=OFF (as a variable or in the environment, the variable
   first) defines NEBULA_NO_MODS for every program, the version's label is -beta.<n> or nothing.
-- Every package the game's update check asks for (runtime/src/update: Nebula-Setup.exe, the Linux tar.gz, the Mac zip) gets its
+- Every package the game's update check asks for (runtime/src/update: Nebula-Setup.exe, the Linux tar.gz and AppImage, the Mac zip) gets its
   <package>.manifest in its job (the Windows job's "The update manifest" step is run by bash on a planted Setup), the job
   uploads it, and installer/sign-release.ps1 signs it.
 Exit 0 when every case holds.
@@ -200,10 +200,20 @@ check("dist/*Setup.exe.manifest" in windows.split("Keep its manifest (dry run)")
       "a dry run keeps the Setup's manifest")
 for job, pattern in (("linux", "*.tar.gz"), ("macos", "macOS.zip")):
     check("tools/release_manifest.py" in job_text(job), "the %s job writes its package's manifest" % job)
+linux_job = job_text("linux")
+check(re.search(r'"\$RUNNER_TEMP"/dist-appimage/\*\.AppImage; do\n +python3 tools/release_manifest\.py', linux_job) is not None,
+      "the Linux job writes the AppImage's manifest")
+check(re.search(r'gh release upload "\$TAG" [^\n]*"\$RUNNER_TEMP"/dist-appimage/\*', linux_job) is not None,
+      "the Linux job uploads the AppImage and its manifest")
 signing = (TREE / "installer" / "sign-release.ps1").read_text(encoding="utf-8")
 listed = re.search(r"\$manifests = @\(([^)]*)\)", signing)
 names = re.findall(r'"\$prefix-([^"]+)\.manifest"', listed.group(1)) if listed else []
-check(sorted(names) == ["Linux-x64.tar.gz", "Setup.exe", "macOS.zip"], "sign-release.ps1 signs the three manifests: %s" % names)
+appimage = re.search(r'\$appImage = "\$prefix-([^"]+)"', signing)
+names += [appimage.group(1)] if appimage and '"$appImage.manifest"' in (listed.group(1) if listed else "") else []
+check(sorted(names) == ["Linux-x64.tar.gz", "Linux-x86_64.AppImage", "Setup.exe", "macOS.zip"],
+      "sign-release.ps1 signs the four manifests: %s" % names)
+linux_asset = (TREE / "runtime" / "src" / "update" / "update_install_linux.cpp").read_text(encoding="utf-8")
+check('"Nebula-Linux-"' in linux_asset and '".AppImage"' in linux_asset, "the Linux update check asks for Nebula-Linux-<arch>.AppImage")
 windows_asset = (TREE / "runtime" / "src" / "update" / "update_install_windows.cpp").read_text(encoding="utf-8")
 check('"Nebula-Setup.exe"' in windows_asset and '"Nebula-Beta-Setup.exe"' in windows_asset,
       "the Windows update check asks for Nebula-Setup.exe (and the beta's)")

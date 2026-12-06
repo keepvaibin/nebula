@@ -22,7 +22,7 @@ as it is: signing it now would break that signature. The programs inside Setup a
 
 2. The release-key signatures the updates check (RSA PKCS#1 v1.5, SHA-256, base64) are added: Nebula-Setup.exe.sig
    and Nebula-Android.apk.sig over the files (Setup's own update and the Android launcher's check those), and
-   <package>.manifest.sig over the Windows Setup's, the Linux and the macOS packages' manifests (tools/release_manifest.py;
+   <package>.manifest.sig over the Windows Setup's, the Linux archive's and AppImage's and the macOS package's manifests (tools/release_manifest.py;
    the game's update check, runtime/src/update, takes a package only with its signed manifest).
 3. SHA256SUMS lists the SHA-256 of every package.
 
@@ -123,8 +123,10 @@ try {
     $setup = "$prefix-Setup.exe"
     $apk = "$prefix-Android.apk"
     $unsignedApk = "$prefix-Android-unsigned.apk"
-    $manifests = @("$prefix-Setup.exe.manifest", "$prefix-Linux-x64.tar.gz.manifest", "$prefix-macOS.zip.manifest")
-    $packages = @($setup, $apk, "$prefix-Linux-x64.tar.gz", "$prefix-macOS.zip")
+    # The AppImage is named as update_install_linux.cpp asks for it: Nebula[-Beta]-Linux-<arch>.AppImage.
+    $appImage = "$prefix-Linux-x86_64.AppImage"
+    $manifests = @("$prefix-Setup.exe.manifest", "$prefix-Linux-x64.tar.gz.manifest", "$appImage.manifest", "$prefix-macOS.zip.manifest")
+    $packages = @($setup, $apk, "$prefix-Linux-x64.tar.gz", $appImage, "$prefix-macOS.zip")
     $assets = @(Invoke-Checked gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'assets', '--jq', '.assets[].name'))
     $upload = @()
 
