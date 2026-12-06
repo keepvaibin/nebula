@@ -4,7 +4,10 @@
 // At the surface, with the waves' normal (rt_surface.hlsl's second layer):
 //   F, Schlick's reflectance at the surface's index (item word 15; water 1.333, glass 1.5) and the eye's angle to it;
 //   R, what a mirror ray from the surface meets (rt_look past clear faces, the sky picture where it meets nothing),
-//     shaded by the shared model with its sun traced, the radiance cache's light where it holds that place;
+//     shaded by the shared model with its sun traced, the radiance cache's light where it holds that place; where it
+//     meets nothing, the surface's own painted reflection where that is brighter than the sky (rt_environment.hlsli,
+//     as the reflections pass's: open space's black mirrored made Space Junk's pull-star bubbles and crystal pillar
+//     black glass where the game paints them bright);
 //   the sun's glint: the shared model's GGX lobe widened by the disc (shade_highlight) at the surface's roughness (water's
 //     the slope its waves' filter took away, rt_surface.hlsl), at least a small one that stands for the ripples and the
 //     scratches no mesh holds, by the sun's light and its visibility at the surface;
@@ -24,6 +27,7 @@
 #include "rt_sharc.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
+#include "rt_environment.hlsli"
 
 Texture2D<float4> g_guide : register(t9);     // the clear layer's guide (r its eye distance, a 0 where none)
 Texture2D<float4> g_normals : register(t10);  // its normals (rg the waves' shading normal, ba the facet's)
@@ -102,10 +106,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (l.hit && rt_sharc_find_smooth(l.h.at, l.h.ns, cached)) {
         o = cached;
     }
-    const float3 r = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay, o, seed);
+    float3 r = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay, o, seed);
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
     const float rough = max(material_rough, water || foam ? kWaterGlint : kGlassGlint);
+    // Met nothing: its painted reflection where brighter than the sky, a channel at a time, through the clear faces passed.
+    float3 painted;
+    if (!l.hit && environment_seen(here, n, rough, painted)) {
+        r = max(r, l.added + l.tint * painted);
+    }
     const ShadeMaterial m = shade_material(float3(0.0f, 0.0f, 0.0f), rough, 0.0f, ior,
                                            float3(0.0f, 0.0f, 0.0f), 0u);
     const ShadeLobes lobes = shade_lobes(m, max(c, kShadeNvLeast));

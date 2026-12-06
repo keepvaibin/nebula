@@ -1127,8 +1127,8 @@ crystalcagestick	DustMat*										census: the cage's dust layer, drawn opaque h
 # Space Junk's crystal pillars: both of a pillar's materials one clear crystal (CryB_v was opaque grey paint).
 assemblyblockplanet	CryA_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
 assemblyblockplanet	CryB_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
-starduststartplanet	CryA_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
-starduststartplanet	CryB_v	glass	0.015	0	1.78		0.05				census: a Space Junk crystal pillar: clear crystal, index 1.78, 0.05 of its art's tint	
+starduststartplanet	CryA_v	glass	0.015	0	1.78	0	0.05	0.5			census: a Space Junk crystal pillar's face: the game paints it teal (a constant over its environment map by the vertex's colour): a crystal shell, its painted teal a body over half of it; as a clear solid of index 1.78 in open space it showed black space through it and black space mirrored (e13)	
+starduststartplanet	CryB_v	glass	0.015	0	1.78	0	0.35				census: a Space Junk crystal pillar's inside: the game warps a copy of the frame (IndYugami) by the vertex's colour: a crystal shell (walls that bend nothing), 0.35 of its colour through it, as the crystal cages' bodies (e13: a solid of index 1.78, black)	
 # Ice: planets' ice index 1.31, roughness 0.03, 0.06 of its tint; ice beings 0.04 and 0.12 (a cyan body, its glow a
 # rt_glow row); Mario frozen in a block 0.06 so he reads through it; the block's and a rock's painted highlights left out.
 iceringiceplanet	FaceMat	glass	0.06	0	1.31		0.06	0.7			census: planet ice, index 1.31, 0.06 of its tint; frosted: its painted art (the game's reflection map over the frame's copy, by its alpha) a body over 0.7 of it, roughness 0.06. Clear, the lake showed the green aurora under the planet through it and mirrored it crisp: Freezeflame's whole floor read teal where the game's ice is blue-white (e13)	
