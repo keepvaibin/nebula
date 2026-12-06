@@ -2227,7 +2227,7 @@ std::string Context::memory_type_stats() const {
 }
 
 MappedBuffer Context::create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                           BufferPlace place) {
+                                           BufferPlace place, bool own_memory) {
     MappedBuffer out;
     VkBufferCreateInfo buffer_info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     buffer_info.size = size;
@@ -2251,6 +2251,9 @@ MappedBuffer Context::create_mapped_buffer(std::uint64_t size, VkBufferUsageFlag
         alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
         alloc_info.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     }
+    if (own_memory) {
+        alloc_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
     VmaAllocationInfo allocated{};
     if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info, &out.buffer, &out.allocation, &allocated) != VK_SUCCESS) {
         return {};
@@ -2265,8 +2268,8 @@ MappedBuffer Context::create_mapped_buffer(std::uint64_t size, VkBufferUsageFlag
 }
 
 std::shared_ptr<Buffer> Context::create_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                               BufferPlace place) {
-    MappedBuffer made = create_mapped_buffer(size, usage, name, place);
+                                               BufferPlace place, bool own_memory) {
+    MappedBuffer made = create_mapped_buffer(size, usage, name, place, own_memory);
     if (made.buffer == VK_NULL_HANDLE) {
         return {};
     }
@@ -2407,6 +2410,14 @@ Resource* raw(const BufferRef& buffer) noexcept {
 // (vk::kMaterialConstantRange).
 constexpr std::size_t kBindingRoom = vk::kMaterialConstantRange;
 
+// Upload memory from this size has memory of its own (P-343). The rings make their buffers again at every grow and
+// quiet shrink, and a ring's chunk lives one frame slot: placed in VMA's 16 MB blocks (resources under half a block
+// share one), a 6 MB matrix ring freed left its block held by a small long-lived page placed beside it meanwhile, so
+// the next grow made a new block. Over a 60-minute Vulkan soak the host blocks went 12 -> 27 MB at the same places of
+// each lap, the device-local mapped ones 28 -> 34 MB. Smaller ones (the material slot and instance pages, the 1 MB
+// rings) stay in the blocks: a page of its own each would cost the driver's allocation count, not memory.
+constexpr std::size_t kOwnMemoryFrom = std::size_t{2} << 20u;
+
 bool device_removed(Device*) noexcept {
     return false;
 }
@@ -2423,7 +2434,7 @@ UploadMemory create_upload_memory(Device*, std::size_t bytes, const char* name, 
         bytes + kBindingRoom,
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-        name, local ? vk::BufferPlace::DeviceMapped : vk::BufferPlace::Host);
+        name, local ? vk::BufferPlace::DeviceMapped : vk::BufferPlace::Host, bytes >= kOwnMemoryFrom);
     if (!buffer) {
         return {};
     }

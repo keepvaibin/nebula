@@ -289,11 +289,13 @@ public:
                                                           bool render_target, const char* name,
                                                           VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
                                                           bool* no_memory = nullptr);
+    // `own_memory`: memory of its own, not a place in a shared block, given back whole when the buffer goes (an upload
+    // ring's buffer: made again at each grow and shrink, so a block it shared would be held by its neighbours).
     [[nodiscard]] MappedBuffer create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                                    BufferPlace place = BufferPlace::Host);
+                                                    BufferPlace place = BufferPlace::Host, bool own_memory = false);
     // A buffer with a GPU address.
     [[nodiscard]] std::shared_ptr<Buffer> create_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
-                                                        BufferPlace place = BufferPlace::Host);
+                                                        BufferPlace place = BufferPlace::Host, bool own_memory = false);
     // A mapped transfer-destination buffer the CPU reads (readbacks), in cached host memory (coherent where the driver
     // reads that back faster: DeviceQuirks::coherent_readback); no GPU address. `usage` adds to transfer destination
     // (a storage buffer a compute shader writes).
