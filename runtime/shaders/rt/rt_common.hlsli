@@ -436,7 +436,12 @@ float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint li
         reg[s.z >> 20u & 3u].rgb = out_;
         reg[s4 >> 20u & 3u].a = alpha_out;
     }
-    return saturate(reg[0].rgb);
+    // Past white under full light (a lit channel doubled, the console's light at half: Mario's face is twice his skin's
+    // map by the light), its hue kept: scaled by its brightest channel. Each channel clamped, his peach skin, (1.9, 1.5,
+    // 1.2), read white.
+    const float3 out_colour = max(reg[0].rgb, 0.0f);
+    const float most = max(out_colour.r, max(out_colour.g, out_colour.b));
+    return most > 1.0f ? out_colour / most : out_colour;
 }
 
 // The first byte of the six rows that place vertex `vertex` of a mesh: the item's row, or the matrix the vertex names

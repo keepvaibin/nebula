@@ -99,7 +99,9 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         const float3 toward = off / b;
         const float3 bent = normalize(dir * cos(bend) + toward * sin(bend));
         uint seed = rt_seed(pixel, g_more.y, 71u);
-        const float3 behind = rt_mirror_seen(dir * t, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
+        // From past the lens's reach along the bent ray: from its closest approach the ray met the hole's own swirl
+        // (its art, within kLensReach R) and showed it opaque, a hard red disc at the core.
+        const float3 behind = rt_mirror_seen(dir * t + bent * (kLensReach * r), bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
         share = ease;

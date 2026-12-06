@@ -6363,6 +6363,7 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     // HDR output's float scene: the bloom from the real brightness (P-289). The wide scene of SDR output keeps the
     // 8-bit target's clamp.
     in.unclamped = float_scene_;
+    in.traced = rt::rt_active();
     in.scale = static_cast<float>(live_->map.height / kAuthoredLines);
     in.frame_width = std::min(live_->map.width, static_cast<unsigned>(desc.Width));
     in.frame_height = std::min(live_->map.height, static_cast<unsigned>(desc.Height));

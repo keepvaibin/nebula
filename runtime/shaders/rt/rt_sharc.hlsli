@@ -213,30 +213,18 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
     return false;
 }
 
-// The cache's light at a point seen directly (through water or glass, in a mirror), where a cell's flat mean would
-// show the grid: the four cells about the point in the plane its normal faces, weighed bilinearly by the point's place
+// The cache's light about a point on one level: the eight cells about it, weighed trilinearly by the point's place
 // between their middles (those the cache does not hold left out, the rest weighed up). False where it holds none.
-bool rt_sharc_find_smooth(float3 eye_at, float3 eye_n, out float3 light) {
+bool rt_sharc_smooth_level(float3 w, uint level, uint side, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
-    if (!rt_sharc_on()) {
-        return false;
-    }
-    const float3 w = rt_sharc_world(eye_at);
-    const uint level = rt_sharc_level(w);
-    const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
     const uint tail = side | (level << 3u);
     const float3 g = w / rt_sharc_size(level);
-    const uint axis = side >> 1u;
-    const uint u = axis == 0u ? 1u : 0u, v = axis == 2u ? 1u : 2u;  // the plane's two axes
     const float3 low = floor(g - 0.5f);
-    const float2 f = float2(g[u] - 0.5f - low[u], g[v] - 0.5f - low[v]);
-    int3 base = int3(floor(g));
+    const float3 f = g - 0.5f - low;
     float weight = 0.0f;
-    [unroll] for (uint k = 0u; k < 4u; ++k) {
-        int3 cell = base;
-        cell[u] = int(low[u]) + int(k & 1u);
-        cell[v] = int(low[v]) + int(k >> 1u);
-        const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k >> 1u) != 0u ? f.y : 1.0f - f.y);
+    [unroll] for (uint k = 0u; k < 8u; ++k) {
+        const int3 cell = int3(low) + int3(int(k & 1u), int(k >> 1u & 1u), int(k >> 2u));
+        const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k & 2u) != 0u ? f.y : 1.0f - f.y) * ((k & 4u) != 0u ? f.z : 1.0f - f.z);
         float3 held;
         if (wk > 0.0f && rt_sharc_find_key(rt_sharc_key_cell(cell, tail), held)) {
             light += held * wk;
@@ -248,6 +236,25 @@ bool rt_sharc_find_smooth(float3 eye_at, float3 eye_n, out float3 light) {
     }
     light /= weight;
     return true;
+}
+
+// The cache's light at a point seen directly (through water or glass, in a mirror), where a cell's flat mean would
+// show the grid: its level's eight cells about it (rt_sharc_smooth_level), else the next level's, coarser. Weighed in
+// the plane its normal faces alone, a curved face (a planet seen through Space Junk's glass ball) crossed a layer of
+// cells along that axis at every height step and read the open sky's mean wherever the layer's cell was not held:
+// dark dots along the planet's contour lines (e18). False where neither level holds any.
+bool rt_sharc_find_smooth(float3 eye_at, float3 eye_n, out float3 light) {
+    light = float3(0.0f, 0.0f, 0.0f);
+    if (!rt_sharc_on()) {
+        return false;
+    }
+    const float3 w = rt_sharc_world(eye_at);
+    const uint level = rt_sharc_level(w);
+    const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
+    if (rt_sharc_smooth_level(w, level, side, light)) {
+        return true;
+    }
+    return level < kSharcLevels && rt_sharc_smooth_level(w, level + 1u, side, light);
 }
 #endif
 

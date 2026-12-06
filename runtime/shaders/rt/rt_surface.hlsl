@@ -440,15 +440,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     // height, its slope across the map (one texel either way at the pixel's level, along the map's directions on the
     // surface) tilting the shading normal by kFoamRelief, so the ribbons catch the light along their length.
     if (class_ == kClassWaterFoam && third.x != 0xFFFFFFFFu && dot(along_u, along_u) > 0.0f && dot(along_v, along_v) > 0.0f) {
+        // The map whose colour the sheet shows (item word 20): its streaks and their cover. Honeyhive's fall reads its
+        // streaked map (Fall, intensity as alpha) as its second, warped by its first (an indirect warp map, smooth):
+        // by the first the sheet had no streaks and one cover, a flat cream column (e18).
+        const uint shown = g_items.Load(at_item + 80u);
+        const uint foam_map = shown != 0xFFFFFFFFu ? shown : third.x;
         uint map_width, map_height;
-        g_textures[NonUniformResourceIndex(third.x)].GetDimensions(map_width, map_height);
+        g_textures[NonUniformResourceIndex(foam_map)].GetDimensions(map_width, map_height);
         const float level = 0.5f * log2(max(map_per_pixel * float(map_width) * float(map_height), 1.0f));
         const float2 texel = exp2(level) / float2(max(map_width, 1u), max(map_height, 1u));
         const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
-        const float hu = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), level).rgb, luma);
-        const float hv = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), level).rgb, luma) -
-                         dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
+        const float hu = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(texel.x, 0.0f), level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(texel.x, 0.0f), level).rgb, luma);
+        const float hv = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate + float2(0.0f, texel.y), level).rgb, luma) -
+                         dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate - float2(0.0f, texel.y), level).rgb, luma);
         const float3 relief = smooth_ - kFoamRelief * 0.5f * (hu * along_u + hv * along_v);
         const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
         g_normals[id.xy] = rt_finite(float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal)));
@@ -462,10 +467,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         // veil (kFoamSolid), the streaks (the map over its neighbourhood) give the rest.
         const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
                                                                                       : dot(sample_.rgb, luma);
-        const float fine = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level).rgb, luma);
-        const float near_ = dot(g_textures[NonUniformResourceIndex(third.x)].SampleLevel(g_wrap, coordinate, level + kFoamNear).rgb, luma);
+        const float4 fine_sample = g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, level);
+        const float fine = dot(fine_sample.rgb, luma);
+        const float near_ = dot(g_textures[NonUniformResourceIndex(foam_map)].SampleLevel(g_wrap, coordinate, level + kFoamNear).rgb, luma);
         const float streak = smoothstep(kFoamStreakLow, kFoamStreakHigh, fine - near_);
-        const float foam = saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(base.a);
+        // Its cover: the shown map's alpha by the vertex's where the material takes it (base.a where the shown map is
+        // the first: the same).
+        const float cover = foam_map == third.x ? base.a
+                                                : fine_sample.a * ((hit_flags & 8u) != 0u && (hit_flags & kHitBaseAlone) == 0u ? vertex_colour.a : 1.0f);
+        const float foam = saturate(kFoamSolid * smoothstep(kFoamClear, kFoamWhite, white) + streak) * saturate(cover);
         g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
