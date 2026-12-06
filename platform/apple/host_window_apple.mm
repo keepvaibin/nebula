@@ -18,6 +18,7 @@
 #include "galaxy/controller_hid.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/input/host_input.h"
+#include "galaxy/input/key_positions.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/luma_system_platform.h"
 #include "galaxy/mod_import.h"
@@ -1983,6 +1984,15 @@ input::ButtonIconStyle button_icons_auto_style() noexcept {
 
 void note_keyboard_input() noexcept {
     galaxy::sdl::g_last_input.store(galaxy::sdl::kLastKeyboard, std::memory_order_relaxed);
+}
+
+// The host's virtual keys are physical places (virtual_key: a letter key is the letter at its place on a US keyboard),
+// as SDL's are, so a letter place is its own key.
+bool key_opens_home(std::uintptr_t virtual_key) noexcept {
+    if (virtual_key == 0u || virtual_key > 0xFFu) return false;
+    const input::BindingTable keys = input::key_position_labels(
+        input::get_controls_config().table(input::ControlScheme::Keyboard), input::KeyPositionMap{});
+    return input::bindings_take_key(keys[input::GameInput::Home], static_cast<std::uint8_t>(virtual_key));
 }
 
 namespace {
