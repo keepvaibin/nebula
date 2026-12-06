@@ -3,8 +3,8 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
-#include "galaxy/path_text.h"
 #endif
+#include "galaxy/path_text.h"
 
 #include "galaxy/mod_import.h"
 
