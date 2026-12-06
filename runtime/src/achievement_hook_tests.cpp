@@ -243,18 +243,18 @@ int main() {
         CloseHandle(stalled);
     }
 #else
-    const std::filesystem::path fifo = galaxy::test_temp_path("nebula_hook_stall.fifo");
-    std::filesystem::remove(fifo);
-    expect(mkfifo(fifo.c_str(), 0600) == 0, "a FIFO");
-    const int reader = open(fifo.c_str(), O_RDONLY | O_NONBLOCK);  // open, never read
+    const std::filesystem::path pipe_path = galaxy::test_temp_path("nebula_hook_stall.pipe");
+    std::filesystem::remove(pipe_path);
+    expect(mkfifo(pipe_path.c_str(), 0600) == 0, "a named pipe");
+    const int reader = open(pipe_path.c_str(), O_RDONLY | O_NONBLOCK);  // open, never read
     expect(reader >= 0, "a reader that never reads");
-    expect(hook::start(hook::parse("pipe:" + fifo.string(), error)), "started toward the FIFO");
+    expect(hook::start(hook::parse("pipe:" + pipe_path.string(), error)), "started toward the named pipe");
     std::this_thread::sleep_for(30ms);
     const auto before = std::chrono::steady_clock::now();
     const bool ended = hook::shutdown(500ms);
     expect(ended && std::chrono::steady_clock::now() - before < 500ms, "shutdown ends the hook within its limit");
     if (reader >= 0) close(reader);
-    std::filesystem::remove(fifo);
+    std::filesystem::remove(pipe_path);
 #endif
 
     ach::set_unlock_listener(nullptr);
