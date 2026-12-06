@@ -42,6 +42,7 @@ int main() {
     ok &= expect(parses("frames", kDiagnoseFrames), "a set");
     ok &= expect(parses("heaps", kDiagnoseMemory | kDiagnoseHeaps), "heaps include memory");
     ok &= expect(parses("loads,profile", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseProfile), "a set and a name");
+    ok &= expect(parses("loads,cold-store", kDiagnoseSceneLoads | kDiagnoseFileReads | kDiagnoseColdStore), "the cold store");
     ok &= expect(refuses("timeline,frame", "frame"), "a prefix is not a name");
     ok &= expect(refuses("Timeline", "Timeline"), "names are lower case");
     ok &= expect(refuses("memory,", ""), "an empty name after a comma");

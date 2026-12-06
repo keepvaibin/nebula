@@ -1,4 +1,5 @@
 #include "galaxy/asset_store.h"
+#include "galaxy/launch_args.h"
 
 #include <algorithm>
 #include <array>
@@ -240,6 +241,11 @@ bool AssetStore::open(const std::filesystem::path& path) {
 #else
     void* const mapped = mmap(nullptr, static_cast<std::size_t>(size_), PROT_READ, MAP_PRIVATE, file_, 0);
     view_ = mapped != MAP_FAILED ? static_cast<const std::uint8_t*>(mapped) : nullptr;
+    // --diagnostics cold-store: the file's pages leave the system's cache before anything is read from the view (the
+    // header and index read above are copies), so the run's loads meet the drive as after a restart.
+    if (view_ != nullptr && ::galaxy::diagnosing(::galaxy::kDiagnoseColdStore)) {
+        (void)posix_fadvise(file_, 0, 0, POSIX_FADV_DONTNEED);
+    }
 #endif
     if (view_ == nullptr) {
         close();
