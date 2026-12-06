@@ -12,7 +12,7 @@
     "name": "EggStarGalaxy",
     "scenario": 1
   },
-  "memory": 10,
+  "memory": 1,
   "steps": [
     {
       "at": 10600,
