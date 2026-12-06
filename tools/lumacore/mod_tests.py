@@ -256,6 +256,8 @@ def selected_mods(tree, only, mods):
             label = prefix + suite_json.parent.name
             listed = json.loads((suite_json.parent / COPIED).read_text(encoding="utf-8"))["tests"]
             names = [n for n in listed if label in only or "%s/%s" % (label, n) in only]
+            tests = {n: json.loads((suite_json.parent / n / "test.json").read_text(encoding="utf-8")) for n in listed
+                     if (suite_json.parent / n / "test.json").is_file()}
             seen = set()
             while names:
                 name = names.pop()
@@ -265,8 +267,8 @@ def selected_mods(tree, only, mods):
                 seen.add(name)
                 test = json.loads((folder / "test.json").read_text(encoding="utf-8"))
                 todo += test_mods(folder, test)
-                if isinstance(test.get("continue_from"), str):
-                    names.append(test["continue_from"])
+                if name in tests and follows(tests, name) is not None:
+                    names.append(follows(tests, name))
     wanted = set()
     while todo:
         mod = todo.pop()
@@ -330,7 +332,7 @@ def run_units(args, units, work):
         if unit["tag"]:
             continue
         for name in unit["tests"]:
-            result, _ = read_result(unit["run_root"], unit["suite"].name, name, args.renderer)
+            result, _ = read_result(unit["run_root"], unit["suite"], name, args.renderer)
             if result is not None and isinstance(result.get("seconds"), (int, float)):
                 times["%s%s/%s" % (unit["origin"], unit["suite"].name, name)] = result["seconds"]
     times_file.write_text(json.dumps(times, indent=1, sort_keys=True), encoding="utf-8")
@@ -338,10 +340,21 @@ def run_units(args, units, work):
 
 
 def read_result(run_root, suite, name, renderer):
-    for leaf in (renderer, "-"):
-        path = run_root / "runs" / suite / name / leaf / "result.json"
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8")), path.parent
+    """A test's result.json and its folder, or (None, None). The runner files a run under the test's own "name" (an
+    example's test may name itself apart from its folder: docs/modding/get-started/quickstart.md's jump-counter in
+    tests/jump); the folder's name is tried first."""
+    names = [name]
+    try:
+        declared = json.loads((suite / name / "test.json").read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError):
+        declared = None
+    if isinstance(declared, str) and declared and declared != name:
+        names.append(declared)
+    for run in names:
+        for leaf in (renderer, "-"):
+            path = run_root / "runs" / suite.name / run / leaf / "result.json"
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8")), path.parent
     return None, None
 
 
@@ -351,6 +364,20 @@ def facts_lines(folder, ignored=()):
     if not path.exists():
         return None
     return [line for line in path.read_text(encoding="utf-8").splitlines() if json.loads(line).get("key") not in ignored]
+
+
+def follows(tests, folder):
+    """The folder of the test `folder`'s test continues from, or None. continue_from names a test by the name its test.json
+    gives (luma_test.py keeps a passed test's folder under that name); a suite lists folders, and an example's folder is not
+    its test's name (tests/run holds ghost-run), so the name is looked up among the suite's tests, a folder name being
+    taken as it is when no test gives that name."""
+    before = tests[folder].get("continue_from")
+    if not isinstance(before, str):
+        return None
+    for other, test in tests.items():
+        if test.get("name", other) == before:
+            return other
+    return before
 
 
 def chains(names, tests):
@@ -365,8 +392,8 @@ def chains(names, tests):
         return name
 
     for name in names:
-        before = tests[name].get("continue_from")
-        if isinstance(before, str) and before in group:
+        before = follows(tests, name)
+        if before in group:
             group[root(name)] = root(before)
     units = {}
     for name in names:
@@ -405,7 +432,7 @@ def plan_origin(args, prefix, copy, run_root, build_failed):
         for name in chosen:
             while isinstance(name, str) and name in tests and name not in wanted:
                 wanted.add(name)
-                name = tests[name].get("continue_from")
+                name = follows(tests, name)
         to_run, once, twice = [], {}, []
         for name in listed:
             if name not in wanted:
@@ -448,7 +475,7 @@ def judge(args, judged, run_root, logs_by_suite):
     rows = []
     second = run_root / "second"
     for label, suite, name, expected, twice in judged:
-        result, folder = read_result(run_root, suite.name, name, args.renderer)
+        result, folder = read_result(run_root, suite, name, args.renderer)
         if result is None:
             rows.append((label, name, "no-result", "the runner left no result.json (log: %s)" % logs_by_suite.get(suite, "?")))
             continue
@@ -459,7 +486,7 @@ def judge(args, judged, run_root, logs_by_suite):
         if twice:
             twin = expected["twice_same_facts"]
             ignored = set(twin.get("except", [])) if isinstance(twin, dict) else set()
-            again, folder2 = read_result(second, suite.name, name, args.renderer)
+            again, folder2 = read_result(second, suite, name, args.renderer)
             if again is None or facts_lines(folder2) is None:
                 problems.append("the second run left no facts")
             elif facts_lines(folder, ignored) != facts_lines(folder2, ignored):

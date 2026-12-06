@@ -48,6 +48,12 @@ def case_chains(_root):
     got = mod_tests.chains(list(tests), tests)
     if got != [["a", "b", "d"], ["c", "e"], ["f"]]:
         return "chains %r" % got
+    # an example's folders are not its tests' names: continue_from names the test (tests/run holds ghost-run)
+    named = {"run": {"name": "ghost-run"}, "run-kept": {"name": "ghost-kept", "continue_from": "ghost-run"},
+             "viewer": {"name": "ghost-viewer"}}
+    got = mod_tests.chains(list(named), named)
+    if got != [["run", "run-kept"], ["viewer"]]:
+        return "chains by name %r" % got
     return None
 
 
@@ -65,6 +71,13 @@ def case_plan(root):
     _, units, _ = mod_tests.plan_origin(args, "", copy, root / "runs", {})
     if [u["tests"] for u in units] != [["t1", "t2", "t3"], ["t4"]]:
         return "all: units %r" % [u["tests"] for u in units]
+    # by name: the kept test alone asked brings the folder whose test it continues from, in one runner
+    suite(copy, "ex", {"run": {"name": "ghost-run"}, "run-kept": {"name": "ghost-kept", "continue_from": "ghost-run"},
+                       "viewer": {"name": "ghost-viewer"}})
+    args.only = ["ex/run-kept"]
+    _, units, judged = mod_tests.plan_origin(args, "", copy, root / "runs", {})
+    if [u["tests"] for u in units] != [["run", "run-kept"]] or [j[2] for j in judged] != ["run", "run-kept"]:
+        return "by name, only ex/run-kept: units %r, judged %r" % ([u["tests"] for u in units], [j[2] for j in judged])
     return None
 
 
