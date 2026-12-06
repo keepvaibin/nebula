@@ -153,12 +153,15 @@ constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
                         kRtItemAlphaTested = 128u;  // rt_frame.hlsli kItem*
 constexpr std::uint32_t kRtItemSetCharacter = 1u << 28u, kRtItemSetPlanet = 1u << 29u;
-// A record's class (rt_shade.hlsli kRtEmissive); the glowing parts the emitter list takes, at most, and the widest
-// (an emitter's largest radius, rt_emitters.cpp add_lamp); the share of its bound's disc a part fills; a particle
-// point's radius, units.
-constexpr std::uint32_t kRtClassEmissive = 6u;
+// The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
+// add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
 constexpr std::size_t kRtGlowLampsMost = 128u;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+// rt_shade.hlsli: item word 1's glowing kinds. An area light (a glowing part no emitter stands for: wider than one, or
+// with no bound): the rays that light something take its light where they meet it. A being's glowing body (a
+// character's, or skinned: a Luma, a Tico): lit as its material, its glow over that. A hot body (lava, a sun: the
+// record's glow rule GLOW_NAME): it shows its own colour whatever light reaches it.
+constexpr std::uint32_t kRtItemArea = 32u, kRtItemBeing = 1u << 30u, kRtItemHot = 1u << 31u;
 // rt_sharc.hlsli kItemDynamic: a thing that moves on its own (a skinned body, a character) reads the radiance cache and
 // never writes it, so it leaves no light behind it in the air. The light set's number keeps bits 8 to 25.
 constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 18u) - 1u;
@@ -470,8 +473,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const float exposure = core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high);
         rt_->frame_lamps.begin();
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = 0u;
-        for (core::RtLamp lamp : rt_->frame_glow_lamps) {
-            lamp.candela *= exposure;
+        for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
         for (const core::RtLamp& lamp : rt_->frame_lamp_input) {
@@ -1468,44 +1470,54 @@ std::uint32_t RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFr
                     words[16] = static_cast<std::uint32_t>(live.size() / kRtLiveWords);  // its block from 1
                 }
             }
-            // A glowing part (an emissive-class record: a lamp's bulb, a rail, a crystal) lights what is near it as an
-            // emitter of the frame's list (RtEmitter kind 1): a sphere about its bound in the world (the walk's R5.7
-            // bound, a rigid draw's), its radiance its record's emission. A sphere of radiance Le (light units) and
-            // radius r gives I = Le E r^2 (rt_emitters.cpp finish: at its radius it adds Le); a part fills about a
-            // quarter of its bound's disc (kRtGlowShare). Listed and a glowing body (word 14 bits 24, 25): a ray that
-            // lights something takes its light through the list alone, and it never lights its own object. A part
-            // with no bound (skinned) or wider than an emitter may be (a lava sea) lights by the rays that meet it.
-            if ((mesh.look.look & 255u) == kRtClassEmissive && !dome && !second) {
+            // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
+            // rail, lava) lights what is near it as an emitter of the frame's list (RtEmitter kind 1): a sphere about its
+            // bound in the world (the walk's R5.7 bound, a rigid draw's), of its glow's colour as the game has it now
+            // (rt_record.h rt_live_glow: a lamp the game dims, tints or turns off) and its glow's strength: candela, or
+            // a luminance by the part's size (I = L pi r^2 over the share of its bound's disc it fills, kRtGlowShare).
+            // Listed and a glowing body (word 14 bits 24, 25): a ray that lights something takes its light through the
+            // list alone, and it never lights its own object. A part with no bound (skinned) or wider than an emitter
+            // may be (a lava sea) is an area light (kRtItemArea): it lights by the rays that meet it.
+            if (mesh.look.glow[3] != 0.0f && !dome && !second) {
                 ++rt_->frame_glow_draws;
                 const std::array<float, 4> bound =
                     i < walk_.now->item_bound.size() ? walk_.now->item_bound[i] : std::array<float, 4>{0.0f, 0.0f, 0.0f, -1.0f};
-                float own[3], most = 0.0f;
-                const std::uint32_t own_word = (mesh.look.through & 0xFFFFFFu) != 0u ? mesh.look.through : mesh.look.colour;
-                for (unsigned c = 0; c < 3u; ++c) {
-                    own[c] = static_cast<float>(own_word >> (8u * c) & 255u) / 255.0f;
-                    most = std::max(most, own[c]);
+                // Its row's colour at this draw, where the game gives the program's values (rt_program_live: mask, then
+                // the values) and that row among them.
+                float live_row[3];
+                const float* live_glow = nullptr;
+                const std::uint8_t code = mesh.look.glow_source & 31u;
+                if (words[16] != 0u && code >= 1u && code <= 9u) {
+                    const std::uint32_t* given = live.data() + std::size_t{words[16] - 1u} * kRtLiveWords;
+                    if ((given[0] >> (code - 1u) & 1u) != 0u && core::rt_row_colour(given + 1u, code, live_row)) {
+                        live_glow = live_row;
+                    }
                 }
-                if (bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]) &&
-                    most > 0.02f && rt_->frame_glow_lamps.size() < kRtGlowLampsMost) {
+                float colour[3];
+                const float strength = core::rt_live_glow(mesh.look, live_glow, colour);
+                const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                if (strength != 0.0f && lamp_fits && rt_->frame_glow_lamps.size() < kRtGlowLampsMost) {
                     core::RtLamp lamp;
                     lamp.id = std::uint64_t{1} << 63u | std::uint64_t{item.block} << 32u | item.mesh;
                     std::copy_n(bound.data(), 3u, lamp.position);
                     lamp.radius = bound[3];
-                    const auto linear = [](float x) { return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f); };
-                    float hue_luma = 0.0f, own_luma = 0.0f;
-                    static constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
-                    for (unsigned c = 0; c < 3u; ++c) {
-                        lamp.colour[c] = own[c] / most;
-                        hue_luma += kLuma[c] * lamp.colour[c];
-                        own_luma += kLuma[c] * linear(own[c]);
-                    }
+                    std::copy_n(colour, 3u, lamp.colour);
                     const float metres = bound[3] / core::kRtUnitsPerMetre;
-                    lamp.candela = own_luma / std::max(hue_luma, 1e-3f) * metres * metres * kRtGlowShare;  // by E later
+                    lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * metres * metres * kRtGlowShare;
                     lamp.kind = 1u;
                     lamp.slot = item.block;
                     rt_->frame_glow_lamps.push_back(lamp);
                     words[14] |= 3u << 24u;
+                } else if (strength != 0.0f) {
+                    words[1] |= kRtItemArea;
                 }
+                if (strength != 0.0f && (skinned || item_set_kind(item) == kRtItemSetCharacter)) {
+                    words[1] |= kRtItemBeing;
+                }
+            }
+            // A hot body by its name (lava, a sun: hit_record.rs GLOW_NAME) shows its own colour whatever light reaches it.
+            if (mesh.look.glow_source >> 5u == core::kRtmtGlowName) {
+                words[1] |= kRtItemHot;
             }
             items.insert(items.end(), std::begin(words), std::end(words));
             rt_->frame_player_placed += player(item) ? 1u : 0u;

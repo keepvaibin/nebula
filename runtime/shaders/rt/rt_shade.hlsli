@@ -55,10 +55,12 @@ void rt_shade_begin(uint at) {
 static const uint kRtDielectric = 0u, kRtGloss = 1u, kRtMetal = 2u, kRtGlass = 3u, kRtCutoutClass = 4u, kRtRamp = 5u,
                   kRtEmissive = 6u, kRtPainted = 7u, kRtTranslucent = 8u, kRtWater = 9u;
 static const uint kRtHitVertexColour = 8u, kRtHitEnvironment = 16u;
-// Item word 1: an area light (a glowing mesh too big to be a point of the emitter list).
+// Item word 1 (rt_glue.cpp): an area light (a glowing part no emitter stands for: wider than one, or with no bound).
 static const uint kRtItemArea = 32u;
-static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (rt_walk.cpp)
-static const uint kRtItemHot = 1u << 31u;    // a hot body, lava or a sun (rt_walk.cpp; the raster's draw flag 8192)
+static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (a character's, or skinned): lit, its glow over that
+static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a sun): shows its colour whatever light reaches it
+// Item word 14 bits 0-23: the record's emission, a channel's square root over this (rt_record.h kRtEmissionMost).
+static const float kRtEmissionMost = 4.0f;
 static const float kRtPi = 3.14159265f;
 static const float kRtFarAway = 200000.0f;
 
@@ -308,12 +310,12 @@ struct RtHit {
     float roughness, metal, share, ior, thickness;
     float far;             // the ray's length to it
     float3 view;           // toward where the ray came from
-    bool glows;            // it shows itself and takes no light: an emissive-class surface alone (a ray sees what the
-                           // screen shows)
+    bool glows;            // it shows itself and takes no light: an emissive-class surface, or a hot body (item word 1
+                           // bit 31), not a being (a ray sees what the screen shows)
     bool listed;           // its light is one of the frame's emitter list: a ray that lights something shades it instead
     bool glow_body;        // a glowing mesh that is a light this frame (word 14 bit 25): never duller than
                            // its emission to a ray that only looks
-    bool being;            // a glowing body that is a being (item word 1 bit 30): less of its own colour
+    bool being;            // a glowing body that is a being (item word 1 bit 30): lit as its material, its glow over that
     float through;         // the sun's share on its far side (a crown, a cloud: word 14 bits 26-31; a card's
                            // kCardThrough); its sun ray passes its own item
 };
@@ -471,20 +473,26 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     // never listed) by the rays that light something and meet it (rt_hit_area_glow).
     const bool area = (w0.y & kRtItemArea) != 0u;
     h.listed = (w3.z >> 24u & 1u) != 0u && !area;
-    h.glows = h.klass == kRtEmissive;
     h.glow_body = (w3.z >> 25u & 1u) != 0u;
-    h.being = h.glow_body && (w0.y & kRtItemBeing) != 0u;
+    h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
+    h.glows = (h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u) && !h.being;
     const float cooked_through = float(w3.z >> 26u) / 63.0f;
     h.through = cooked_through > 0.0f ? cooked_through
                                       : (w0.y & kItemThin) != 0u && (w0.y & kItemAlphaTested) != 0u ? kCardThrough : 0.0f;
     if (h.glows || area || h.glow_body) {
-        // The record's emission is in the base's convention (hit_record.rs read(): its colour map's grey undone at the
-        // cook, the vertex's grey kept): what it shows is it by the map and by the vertex's colour (h.vertex: kVertexGrey
-        // x the colour where flagged), as h.base. No doubling here (it doubled again what the cook had undone; the
-        // hue-keeping bound went with it).
-        const float3 own = rt_bytes3(w3.z);
+        // The record's emission (item word 14 bits 0-23) is in the base's convention (hit_record.rs read(): its colour
+        // map's grey undone at the cook, the vertex's grey kept): what it shows is it by the map and by the vertex's
+        // colour (h.vertex: kVertexGrey x the colour where flagged), as h.base. A surface that shows itself with no
+        // emission cooked (an emissive by its class or a hot body whose colour is its light) shows its colour; a
+        // being's emissive body with none, less of it over its shading; another lit glowing part with none (a coin)
+        // nothing over its shading.
+        const float3 root = rt_bytes3(w3.z);
+        const float3 own = root * root * kRtEmissionMost;
         const float own_most = max(own.r, max(own.g, own.b));
-        h.emission = (own_most > 0.02f ? own * map * h.vertex : h.base);
+        h.emission = own_most > 0.002f                       ? own * map * h.vertex
+                     : h.glows                              ? h.base
+                     : h.being && h.klass == kRtEmissive    ? 0.5f * h.base
+                                                            : float3(0.0f, 0.0f, 0.0f);
     }
 }
 

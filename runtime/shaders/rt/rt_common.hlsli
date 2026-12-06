@@ -632,9 +632,9 @@ float3 rt_water_scattered(float way, float3 v) {
 }
 
 // What a clear thing lets through at its own thickness ("everything clear"),
-// linear: lerp(white, its art's colour, k), k by its class as its own numbers say (item word 15's index, word
-// 11's roughness): crystal (index 1.7 and over) 0.12; ice (1.30 to 1.32) 0.15, an ice being (rougher, 0.07 and over)
-// 0.35; other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
+// linear: lerp(white, its art's colour, k), k its record's tint keep (item word 15 bits 0-7: the review's share of its
+// art's colour the light through it keeps), else its class's as its index says: crystal (index 1.7 and over) 0.12;
+// ice (1.30 to 1.32) 0.15; other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
 // A clear thing's index (item word 15 bits 12-19, (ior - 1) x 100; 0: glass's 1.5).
 float rt_clear_ior(uint at) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
@@ -650,11 +650,11 @@ float3 rt_clear_through(uint at) {
     const float3 art = max(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f),
                            0.002f);
     const float ior = rt_clear_ior(at);
-    const float roughness = float(g_items.Load(at + 44u) >> 16u & 255u) / 255.0f;
+    const uint keep = g_items.Load(at + 60u) & 255u;
     const bool ice = ior >= 1.295f && ior <= 1.325f;
-    const float k = ior >= 1.7f ? 0.12f : ice ? (roughness >= 0.07f ? 0.35f : 0.15f) : 0.1f;
+    const float k = keep != 0u ? float(keep) / 255.0f : ior >= 1.7f ? 0.12f : ice ? 0.15f : 0.1f;
     float3 through = lerp(float3(1.0f, 1.0f, 1.0f), art, k);
-    if (!ice && ior < 1.7f) {
+    if (keep == 0u && !ice && ior < 1.7f) {
         // Clear glass keeps at least 0.85 of white's luminance: what it takes, scaled down to that.
         const float lum = dot(through, float3(0.2126f, 0.7152f, 0.0722f));
         through = lum < 0.85f ? 1.0f - (1.0f - through) * (0.15f / max(1.0f - lum, 1e-4f)) : through;

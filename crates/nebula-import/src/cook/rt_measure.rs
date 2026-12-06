@@ -763,6 +763,21 @@ mod tests {
         f32::from_le_bytes(record[at..at + 4].try_into().unwrap())
     }
 
+    /// The fields the tracer reads besides its class and colour lie where its reader takes them (runtime
+    /// render/core/rt_record.h kRtmt*At): glow_source at 3, emission at 32, glow at 72, through at 103, tint_keep at 112.
+    #[test]
+    fn a_records_light_and_tint_lie_where_the_tracer_reads_them() {
+        let mut r = hit_record::read(&white("Rock_v"));
+        r.emission = [2.0, 0.25, 0.0];
+        r.tint_keep = 0.6;
+        r.through = 1.0;
+        let bytes = record(&r, [0, 0], 0, &[[0, 1, 2, 3]; 4], [1.0, 0.5, 0.25, -300.0], 2 | hit_record::GLOW_NAME << 5, 0, [0, 0, 0]);
+        assert_eq!(bytes[3], 2 | hit_record::GLOW_NAME << 5, "glow_source");
+        assert_eq!([32, 36, 40].map(|at| float(&bytes, at)), [2.0, 0.25, 0.0], "emission");
+        assert_eq!([72, 76, 80, 84].map(|at| float(&bytes, at)), [1.0, 0.5, 0.25, -300.0], "glow");
+        assert_eq!((bytes[103], float(&bytes, 112)), (255, 0.6), "through, tint_keep");
+    }
+
     /// A pack's RtMaterials rows stand over the shipped rows of a game material, field by field (a cell it leaves empty
     /// keeps the shipped number), and give its own model's materials their class and numbers; where two layers have a row
     /// for one material the later layer's number stands, in either order.

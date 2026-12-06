@@ -3,6 +3,7 @@
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene
 // is built over them and the frame graph runs in its order; a frame that lacks what the passes read says why and records
 // none.
+#include "render/core/rt_record.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_walk.h"
 
@@ -723,8 +724,80 @@ bool the_effect_rows_are_read() {
     return ok;
 }
 
+// A record as the cook writes it (rt_measure.rs record), read back as the item's words (rt_record.h): the fields the
+// tracer had left unread (emission, glow, glow_source, tint keep) come through, and the game's change to a glow's row
+// scales its light.
+bool a_record_reads_back_whole() {
+    bool ok = true;
+    std::uint8_t record[kRtmtBytes]{};
+    const auto put = [&](std::uint32_t at, float v) { std::memcpy(record + at, &v, sizeof(v)); };
+    record[0] = kRtmtGlass;
+    record[kRtmtGlowSourceAt] = 2u | kRtmtGlowName << 5u;  // register C1, lava by its name
+    put(4u, 0.04f);                                        // roughness
+    put(12u, 1.31f);                                       // ice
+    put(20u, 0.5f), put(24u, 0.75f), put(28u, 1.0f);       // base
+    put(kRtmtEmissionAt, 2.0f), put(kRtmtEmissionAt + 4u, 0.25f), put(kRtmtEmissionAt + 8u, 9.0f);
+    put(kRtmtGlowAt, 1.0f), put(kRtmtGlowAt + 4u, 0.5f), put(kRtmtGlowAt + 8u, 0.25f), put(kRtmtGlowAt + 12u, -300.0f);
+    put(68u, 40.0f);  // thickness
+    record[kRtmtThroughAt] = 255u;
+    put(kRtmtTintKeepAt, 0.6f);
+    RtLook look;
+    rt_look_of_record(record, look);
+    ok &= expect(look.known && (look.look & 255u) == kRtmtGlass && (look.look >> 16u & 255u) == 10u, "its class and roughness");
+    ok &= expect((look.index >> 12u & 255u) == 31u && (look.index & 255u) == 153u, "its index and its tint keep (0.6 x 255)");
+    ok &= expect(look.through >> 26u == 63u, "the sun's share on its far side");
+    const auto channel = [&](unsigned c) {
+        const float root = static_cast<float>(look.through >> (8u * c) & 255u) / 255.0f;
+        return root * root * kRtEmissionMost;
+    };
+    ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
+                 "its emission: a channel's square root over the most, held to it");
+    ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
+                 "its glow: colour, then a luminance");
+    ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");
+    ok &= expect(look.thickness == 40.0f, "its thickness");
+    // The cook's clear default (0) and a record of none (below 0): the class's own; a record of 1: all of it.
+    put(kRtmtTintKeepAt, 0.0f);
+    rt_look_of_record(record, look);
+    ok &= expect((look.index & 255u) == 0u, "a tint keep of 0 is the class's own");
+    put(kRtmtTintKeepAt, -1.0f);
+    rt_look_of_record(record, look);
+    ok &= expect((look.index & 255u) == 0u, "a tint keep below 0 is the class's own");
+    record[0] = 2u;  // metal: no tint keep, no index
+    put(kRtmtTintKeepAt, 1.0f);
+    rt_look_of_record(record, look);
+    ok &= expect(look.index == 0u, "a tint keep is a clear thing's alone");
+    // The row's colour in the program head's encoding (registers signed 16 bits in 1/255; constants a byte a channel).
+    std::uint32_t values[14]{};
+    values[2] = 255u | 128u << 16u;  // C1: r 1, g 128/255
+    values[3] = 0x0000FFC0u;         // C1: b -64/255 (signed)
+    values[6] = 0x00336699u;         // K0: 0x99 0x66 0x33
+    float row[3];
+    ok &= expect(rt_row_colour(values, 2u, row) && row[0] == 1.0f && std::fabs(row[1] - 128.0f / 255.0f) < 1e-6f &&
+                     std::fabs(row[2] + 64.0f / 255.0f) < 1e-6f,
+                 "a register's row");
+    ok &= expect(rt_row_colour(values, 4u, row) && std::fabs(row[0] - 0x99 / 255.0f) < 1e-6f && std::fabs(row[2] - 0x33 / 255.0f) < 1e-6f,
+                 "a constant's row");
+    ok &= expect(!rt_row_colour(values, 16u, row) && !rt_row_colour(values, 0u, row), "the vertex colour, or none: no row");
+    // The live glow: the game's row against the cooked one.
+    look.glow_cooked_known = true;
+    look.glow_cooked[0] = look.glow_cooked[1] = look.glow_cooked[2] = 0.5f;
+    float colour[3];
+    ok &= expect(rt_live_glow(look, nullptr, colour) == -300.0f && colour[1] == 0.5f, "no live row: the cooked glow");
+    const float dimmed[3] = {0.25f, 0.25f, 0.25f};
+    ok &= expect(std::fabs(rt_live_glow(look, dimmed, colour) + 150.0f) < 1e-3f && colour[0] == 1.0f && colour[1] == 0.5f,
+                 "a row the game halves halves the light, its colour kept");
+    const float tinted[3] = {0.0f, 0.5f, 0.5f};
+    ok &= expect(std::fabs(rt_live_glow(look, tinted, colour) + 150.0f) < 1e-3f && colour[0] == 0.0f && colour[1] == 1.0f,
+                 "a row the game tints, tints the light");
+    const float off[3] = {0.0f, 0.0f, 0.0f};
+    ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    return ok;
+}
+
 int main() {
     bool ok = true;
+    ok &= a_record_reads_back_whole();
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();

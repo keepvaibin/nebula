@@ -15,6 +15,7 @@
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
+#include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
 
 #include <nebula_frame_list.h>
@@ -85,32 +86,6 @@ struct FormMap {
     std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
     std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
     std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
-};
-
-// What a ray that meets a mesh's draws shows, from its material's record in the model's RTMT section (written by the
-// cook, crates/nebula-import/src/cook/rt_measure.rs; the raster never reads it), as the item table's words hold it
-// (rt_common.hlsli, rt_shade.hlsli rt_hit_read): word 11 its class, flags, roughness and metal, a byte each; word 12
-// its colour under full light, a byte a channel, and the share of its look a painted reflection carries; word 14 bits
-// 26-31 the sun's share on its far side x 63; word 15 bits 12-19 a clear thing's index, (n - 1) x 100; word 17 its
-// thickness in units. `known` false: a model cooked without RTMT, or a mesh of no material: the table's defaults.
-struct RtLook {
-    std::uint32_t look = 128u << 16u;      // class 0 (a dielectric), no flags, roughness 0.5, no metal
-    std::uint32_t colour = 0x00FFFFFFu;    // white, no painted reflection
-    std::uint32_t through = 0u;
-    std::uint32_t index = 0u;
-    float thickness = 0.0f;
-    std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
-    bool known = false;
-    bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
-    // The material's slot of the map it reads through the normal (the record's env_map, byte 100: its painted
-    // reflection), 0xFF none; the coordinate it reads it through (byte 116, from 1) and what that coordinate reads
-    // (byte 117: rt_measure.rs ENV_*, bit 2 three rows). A record without the coordinate names no map.
-    std::uint8_t environment = 0xFFu;
-    std::uint8_t env_coord = 0u;
-    std::uint8_t env_space = 0u;
-    // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
-    // scrolling fall's); 0 the mesh's own first.
-    std::uint8_t base_coord = 0u;
 };
 
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.

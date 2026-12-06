@@ -404,18 +404,12 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
     }
 }
 
-// RTMT's record (rt_measure.rs RTMT_BYTES) as the item table's words (RtLook). The section is optional: a model
-// without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out` empty).
-constexpr std::uint32_t kRtmtBytes = 120u;
+// RTMT's record (rt_measure.rs RTMT_BYTES) as the item table's words (RtLook, rt_record.h). The section is optional: a
+// model without it, one whose records are fewer than its materials or shorter than this reader's, gives none (`out`
+// empty).
 constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
-constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // rt_measure.rs HIT_DRAWN_SHADOW
-constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // rt_measure.rs HIT_ENVIRONMENT
-constexpr std::uint32_t kRtmtEnvMapAt = 100u;        // rt_measure.rs record: env_map (255 none)
-constexpr std::uint32_t kRtmtEnvCoordAt = 116u;      // rt_measure.rs record: env_coord (from 1, 0 none), then env_space
-constexpr std::uint32_t kRtmtBaseCoordAt = 118u;     // rt_measure.rs record: base_coord (from 1, 0 the mesh's own first)
-constexpr std::uint32_t kRtmtWaveScaleAt = 102u;     // rt_measure.rs HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
-constexpr std::uint8_t kRtmtGlass = 3u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
 void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
     out.clear();
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
@@ -424,26 +418,11 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         std::uint64_t{rtmt->at} + std::uint64_t{rtmt->stride} * view.material_count > header.size) {
         return;
     }
-    const auto byte = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     out.resize(view.material_count);
     for (std::uint32_t m = 0; m < view.material_count; ++m) {
         const auto* record = at<std::uint8_t>(file, rtmt->at + m * rtmt->stride);
-        const auto number = [&](std::uint32_t offset) {
-            float v = 0.0f;
-            std::memcpy(&v, record + offset, sizeof(float));
-            return std::isfinite(v) ? v : 0.0f;
-        };
-        const std::uint8_t klass = record[0], flags = record[2];
         RtLook& look = out[m];
-        look.look = klass | std::uint32_t{flags} << 8u | byte(number(4u)) << 16u | byte(number(8u)) << 24u;
-        look.colour = byte(number(20u)) | byte(number(24u)) << 8u | byte(number(28u)) << 16u | byte(number(44u)) << 24u;
-        look.through = static_cast<std::uint32_t>(std::lround(record[103] * 63.0f / 255.0f)) << 26u;
-        const float ior = number(12u);
-        const bool clear = klass == kRtmtGlass || klass == kRtmtWater || klass == kRtmtWaterFoam;
-        look.index = clear && ior > 1.0f ? std::min(static_cast<std::uint32_t>(std::lround((ior - 1.0f) * 100.0f)), 255u) << 12u : 0u;
-        // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
-        look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
-        look.thickness = std::max(number(68u), 0.0f);
+        rt_look_of_record(record, look);
         // Its colour program (stage count, byte 1; its first byte, 48): whole, after the records and in the section.
         std::uint32_t program_at = 0u;
         std::memcpy(&program_at, record + 48u, sizeof(program_at));
@@ -457,13 +436,12 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
             std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
         }
         look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
-        look.known = true;
-        look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
-        const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
-        look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
-        look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};
-        look.env_space = environment ? record[kRtmtEnvCoordAt + 1u] : std::uint8_t{0u};
-        look.base_coord = record[kRtmtBaseCoordAt];
+        // The row its glow's colour comes from, as cooked (the program head's values): what the game's change to that
+        // row is measured against (rt_record.h rt_live_glow).
+        if (look.program_at != 0u && look.glow[3] != 0.0f) {
+            const auto* values = at<std::uint32_t>(file, look.program_at + kRtProgramValuesAt);
+            look.glow_cooked_known = rt_row_colour(values, look.glow_source & 31u, look.glow_cooked);
+        }
     }
 }
 
