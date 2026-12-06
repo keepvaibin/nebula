@@ -1224,6 +1224,7 @@ Measured measured_inputs(const std::vector<Analysis>& analyses) {
         const Analysis& a = analyses[i];
         if (run.items[i].kind == Kind::Scene) {
             if (worst == nullptr || a.gpu.average > worst->gpu.average) worst = &a;
+            m.vram_peak = std::max(m.vram_peak, static_cast<double>(run.windows[i].gpu_memory_peak));
             if (a.game.count != 0u) m.worst_game_cpu_ms = std::max(m.worst_game_cpu_ms, a.game.average);
             if (a.render.count != 0u) m.worst_render_cpu_ms = std::max(m.worst_render_cpu_ms, a.render.average);
         } else if (run.items[i].kind == Kind::Probe) {
@@ -1231,6 +1232,7 @@ Measured measured_inputs(const std::vector<Analysis>& analyses) {
             probe_window[static_cast<std::size_t>(run.items[i].probe)] = &run.windows[i];
         }
     }
+    m.vram_budget = static_cast<double>(g_gpu_budget.load(std::memory_order_relaxed));
     if (worst != nullptr) {
         m.worst_gpu_ms = worst->gpu.average;
         m.tail = worst->frames.p50_ms > 0.0 ? worst->frames.p95_ms / worst->frames.p50_ms : 1.0;
@@ -1451,6 +1453,8 @@ void write_result(bool complete) {
         j.number("budget_ms", render::fit_budget_ms());
         j.number("predicted_ms", rec.predicted_ms);
         j.boolean("fits", rec.fits);
+        j.whole("predicted_vram_mb", static_cast<std::uint64_t>(rec.predicted_vram) >> 20u);
+        j.boolean("memory_fits", rec.memory_fits);
         j.boolean("cpu_bound", rec.cpu_bound);
         if (rec.cpu_bound) {
             j.text("cpu_thread", rec.cpu_thread);
