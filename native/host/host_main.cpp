@@ -2353,7 +2353,7 @@ int run_start_check(unsigned frames) {
         // The present asked with the list, as the game asks one each frame: a frame's end presents nothing while a
         // temporal upscaler or frame generation keeps its own time (render_core.cpp frame_end_present), so a check that
         // left the present to it showed no picture with FSR 3 or SGSR 2 chosen (P-365).
-        submit_frame_unchecked(true, false);
+        submit_frame_unchecked(false, false);  // probe: the present not asked
     }
     galaxy::render::wait_for_render_idle();
     const galaxy::render::DisplayPresentStats shown = galaxy::render::display_present_stats();
