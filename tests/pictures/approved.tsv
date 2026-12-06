@@ -61,6 +61,10 @@ picture	pc	engine	pictures-in-a-row	vulkan	row-3	1280	720	d337ddd1d707429c026605
 picture	pc	engine	talk-balloon-edge	d3d11	arrive	1280	720	a393321e41152069be279fcb279af65d51ed7f83701bc1288d456ebf0cc47e9d
 picture	pc	engine	talk-balloon-edge	d3d12	arrive	1280	720	1087269ccdbab63c4319ce41a7fdfae423e73bf61ec3629974c9383db48b424e
 picture	pc	engine	talk-balloon-edge	vulkan	arrive	1280	720	a73eaaa3c02e407c15fd3ae08e437f05f7e1d279c216b3ff9003f8bb0dab920c
+picture	pc	engine	ten-bit-output	d3d12	arrive	1280	720	0a35f1fef35d620cdf4ed61832c7952777af56c194513208a715b221e47828a2
+picture	pc	engine	ten-bit-output	d3d12	later	1280	720	9e93728c754562a1343fa914ab19e070b1f52ec8f07000f634e8a82c82b4c62c
+picture	pc	engine	title-pointer	d3d12	home	1280	720	2854d1243fef0cce644a66e95e7191960023c8870cd0d6ffbdf4dc497a885017
+picture	pc	engine	title-pointer	d3d12	settings	1280	720	3a359100b47de5ca022d7ff01983137bd6b5e84f2d276376ce30aa52b7f51fdf
 picture	pc	engine	window-4k	d3d11	play	3840	2160	296287bc37b165a67abbb9cf94ce2a8869680f93d91d2785153cf602b409b996
 picture	pc	engine	window-4k	d3d12	play	3840	2160	a80ee52ecd3b37830e0227c1c03ed9bb6c653e613119f172b983543823ae7028
 picture	pc	engine	window-4k	vulkan	play	3840	2130	8dfbd63ab083bcb98ccabd73bd88c03f27bdd0de23bc737c3e48be15e9d931ff
