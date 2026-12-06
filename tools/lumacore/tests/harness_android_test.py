@@ -125,6 +125,45 @@ class StuckLogDevice(StartDevice):
         return super().adb(*args, timeout=timeout, stdin=stdin)
 
 
+class RestartDevice(StartDevice):
+    """A start device whose Android restarts under the game (main's Check 47583228552): the game process is there for
+    `alive` looks, then every app is gone with no exit record, the system server's start count goes from 1 to 2, and the
+    drop box keeps the watchdog's entry. Its log of events has lmkd's kill."""
+
+    def shell(self, command, timeout=600):
+        gone = self.looks >= (self.alive or 0)
+        if command.startswith("getprop sys.system_server.start_count"):
+            self.commands.append(command)
+            return 0, "2\n" if gone else "1\n"
+        if command.startswith("grep -E '^(MemAvailable|SwapFree):'"):
+            self.commands.append(command)
+            return 0, "MemAvailable:      61440 kB\nSwapFree:          0 kB\n"
+        if command == "service check dropbox":
+            self.commands.append(command)
+            return 0, "Service dropbox: found\n"
+        if command == "dumpsys dropbox":
+            self.commands.append(command)
+            return 0, ("Drop box contents: 3 entries\n2026-12-06 00:15:58 data_app_crash (text, 10 bytes)\n    x\n"
+                       "2026-12-06 00:16:02 system_server_watchdog (text, 900 bytes)\n    Subject: Blocked in handler\n")
+        if command == "dumpsys dropbox --print system_server_watchdog":
+            self.commands.append(command)
+            return 0, "Process: system_server\nSubject: Blocked in handler on main thread (main)\n"
+        if command.startswith("dumpsys activity exit-info"):
+            self.commands.append(command)
+            return 0, ""
+        return super().shell(command, timeout)
+
+    def adb(self, *args, timeout=600, stdin=None):
+        if args[:3] == ("logcat", "-d", "-b"):
+            self.commands.append(" ".join(args))
+
+            class Events:
+                returncode, stderr = 0, b""
+                stdout = b"I/killinfo( 300): [4321,10123,900,201,61440,0,0]\nI/am_wtf  ( 500): [0,1,system,x]\n"
+            return Events()
+        return super().adb(*args, timeout=timeout, stdin=stdin)
+
+
 class PidsDevice(android.Device):
     """pidof names `pids`; dumpsys holds `record` for the old process."""
 
@@ -235,6 +274,15 @@ def main():
           and getattr(stuck, "waits", []) == [log_seconds],
           "a log that stops answering after a kill: the check still gives its code and names the log, waited for %d s: %s"
           % (log_seconds, stuck_said))
+    restarted = RestartDevice(alive=30, record="")
+    code, seen = android.start_check(restarted, 300, 300, clock=restarted.clock, sleep=restarted.sleep)
+    check(code is None and "system server started again" in seen and "start count 1 at the start, 2 after" in seen,
+          "a game gone with no exit record because Android restarted: the red says the system restarted: %s" % seen)
+    check("system_server_watchdog" in seen and "Blocked in handler on main thread" in seen and "data_app_crash" not in seen,
+          "and prints the drop box's system entries: %s" % seen)
+    check("MemAvailable 60 MB" in seen and seen.count("MemAvailable") >= 2,
+          "and the free memory read during the check: %s" % seen)
+    check("killinfo" in seen and "am_wtf" not in seen, "and lmkd's kills among the system's events: %s" % seen)
     clean = StartDevice(alive=2, record=RECORD % (1, 0))
     code, seen = android.start_check(clean, 300, 120, clock=clean.clock, sleep=clean.sleep)
     check(code == 0 and "the activity's life" not in seen, "a clean start check reads no events: %s" % seen)

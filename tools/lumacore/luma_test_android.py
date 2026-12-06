@@ -286,12 +286,93 @@ START_LOG_TAGS = ("ActivityManager", "ActivityTaskManager", "Zygote", "linker", 
 START_LOG_LINES = 150
 # The system's record of the activity's life and the process's end (logcat's events buffer), for a start check whose
 # process ended other than by its own exit: am_* and wm_* lines naming the test app, and every kill and process death.
-LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash")
+LIFE_EVENT_KILLS = ("am_kill", "am_proc_died", "am_low_memory", "am_anr", "am_crash", "killinfo")  # killinfo: lmkd's kill
 LIFE_LINES = 80
 # A start check's read of the device's log: a log service that stops answering (the emulator's, once, after the game's
 # process was killed) is named after this long, not waited for, so the check's verdict and what it saw still print.
 LOG_SECONDS = 60
 LOG_STUCK = "the device's log did not answer"
+
+
+# A start check whose game process went with no exit record (main's Check 47583228552: the process gone, exit-info empty
+# for 60 s, the log not answering): whether Android itself started again under the game, which ends every app and takes
+# the exit records with it. The system server counts its starts (SystemServer: sys.system_server.start_count); once the
+# device answers again (at most SYSTEM_BACK_SECONDS), a count above the one read at the check's start is a restart, and
+# the drop box keeps why across it (a watchdog's or a crash's entry).
+SYSTEM_STARTS = "sys.system_server.start_count"
+SYSTEM_BACK_SECONDS = 180
+SYSTEM_DROPBOX_TAGS = ("system_server_watchdog", "system_server_crash", "system_server_native_crash", "system_server_anr",
+                       "system_server_lowmem", "SYSTEM_TOMBSTONE", "SYSTEM_RESTART")
+SYSTEM_DROPBOX_LINES = 60
+# The device's free memory, read every MEMORY_EVERY seconds while the check runs; the last MEMORY_KEPT readings print on a
+# red, so a red during memory pressure says so.
+MEMORY_EVERY = 5.0
+MEMORY_KEPT = 12
+
+
+def quiet_shell(device, command, timeout=30):
+    """A shell command that may meet a device that stopped answering: (code, text), (None, "") at its time-out."""
+    try:
+        return device.shell(command, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, ""
+
+
+def system_starts(device):
+    """The system server's start count, None when the device does not say."""
+    code, out = quiet_shell(device, "getprop " + SYSTEM_STARTS)
+    text = out.strip()
+    return int(text) if code == 0 and text.isdigit() else None
+
+
+def free_memory(device):
+    """MemAvailable and SwapFree from /proc/meminfo, in MB, as one short line ("" when the device does not say)."""
+    code, out = quiet_shell(device, "grep -E '^(MemAvailable|SwapFree):' /proc/meminfo")
+    found = dict((m.group(1), int(m.group(2)) // 1024) for m in re.finditer(r"(MemAvailable|SwapFree):\s+(\d+) kB", out or ""))
+    return " ".join("%s %d MB" % (k, v) for k, v in sorted(found.items())) if code == 0 else ""
+
+
+def system_view(device, before, clock=time.time, sleep=time.sleep):
+    """What happened to Android when the game went with no exit record: waits (at most SYSTEM_BACK_SECONDS) until the device
+    answers with its system server's start count and a drop box, then says whether the system server started again since
+    the check began (`before`, its count then) and prints the drop box's system entries."""
+    began = clock()
+    now, box = None, False
+    while True:
+        now = system_starts(device)
+        if now is not None:
+            code, out = quiet_shell(device, "service check dropbox")
+            box = code == 0 and ": found" in out
+            if box:
+                break
+        if clock() >= began + SYSTEM_BACK_SECONDS:
+            break
+        sleep(2.0)
+    if now is None:
+        said = "the device gave no system server start count for %d s after the game's end" % SYSTEM_BACK_SECONDS
+    elif before is not None and now > before:
+        said = ("Android's system server started again during the check (its start count %d at the start, %d after): the "
+                "system restarted under the game, which ends every app and its exit record" % (before, now))
+    else:
+        said = "Android's system server did not start again (its start count %s at the start, %d after)" % (before, now)
+    if not box:
+        return said + "\nthe drop box did not answer"
+    code, listing = quiet_shell(device, "dumpsys dropbox", timeout=60)
+    entries = [line.strip() for line in (listing or "").splitlines()
+               if re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (\S+) \(", line) and line.split()[2] in SYSTEM_DROPBOX_TAGS]
+    said += "\nthe drop box's system entries (%d): %s" % (len(entries), "; ".join(entries[-10:]) or "none")
+    for tag in sorted(set(line.split()[2] for line in entries)):
+        code, out = quiet_shell(device, "dumpsys dropbox --print " + tag, timeout=60)
+        lines = (out or "").strip().splitlines()
+        said += "\n%s (the first %d of %d lines):\n%s" % (tag, min(len(lines), SYSTEM_DROPBOX_LINES), len(lines),
+                                                         "\n".join(lines[:SYSTEM_DROPBOX_LINES]))
+    return said
+
+
+def memory_seen(readings):
+    """The free memory read during the check, for a red."""
+    return "the device's free memory during the check (every %g s, the last %d): %s" % (
+        MEMORY_EVERY, len(readings), "; ".join("%.0f s %s" % r for r in readings) or "none read")
 
 
 def read_log(device, *args):
@@ -340,30 +421,38 @@ def start_check(device, frames, limit, clock=time.time, sleep=time.sleep):
     device.shell("am force-stop " + PACKAGE)
     read_log(device, "-c")
     read_log(device, "-b", "events", "-c")
+    starts = system_starts(device)
     began = clock()
     code, out = device.shell("am start -W -n %s --es nebula.harness %s --ei nebula.start_check %d"
                              % (ACTIVITY, START_CHECK, frames))
     if code != 0 or "Error" in out:
         return None, "am start: %s" % out.strip()[:300]
     game_pid = ""
+    memory, memory_at = [], began
     while clock() < began + limit:
+        if clock() >= memory_at:
+            memory = (memory + [(clock() - began, free_memory(device) or "not read")])[-MEMORY_KEPT:]
+            memory_at += MEMORY_EVERY
         now_pid = device.pid(game_pid)
         if now_pid:
             game_pid = now_pid
         elif game_pid:
-            found, ended = device.exit_record(game_pid)
+            found, ended = device.exit_record(game_pid, clock, sleep)
             if not found and device.pid(game_pid) == game_pid:
                 continue  # pidof's answer lost, not the process
+            if not found:
+                return None, "\n".join((device.exit_seen, system_view(device, starts, clock, sleep), memory_seen(memory),
+                                         life_events(device)))
             if ended is not None and ended > 128:
-                return ended, device.exit_seen + "\n" + life_events(device)
-            return ended, device.exit_seen
+                return ended, "\n".join((device.exit_seen, memory_seen(memory), life_events(device)))
+            return ended, device.exit_seen if ended == 0 else device.exit_seen + "\n" + memory_seen(memory)
         elif clock() > began + START_SECONDS:
-            return None, "the game process %s never appeared in %d seconds\n%s" % (GAME_PROCESS, START_SECONDS,
-                                                                                    device_state(device))
+            return None, "the game process %s never appeared in %d seconds\n%s\n%s" % (
+                GAME_PROCESS, START_SECONDS, device_state(device), memory_seen(memory))
         sleep(0.25)
     seen = device_state(device)
     device.shell("am force-stop " + PACKAGE)
-    return None, "the start check did not end in %d seconds; stopped\n%s" % (limit, seen)
+    return None, "the start check did not end in %d seconds; stopped\n%s\n%s" % (limit, seen, memory_seen(memory))
 
 
 def apk_package(apk):
