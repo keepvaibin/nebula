@@ -123,28 +123,53 @@ void Pairing::pair(ListData& now, const ListData* before) {
         }
     }
 
-    // Blocks by slot: a direct table, stamped by list.
-    const std::uint32_t stamp = before->serial + 1u;
+    // Blocks by slot: an open-addressed table at most half full, its entries emptied by the stamp. Not a table indexed by
+    // the slot: a model takes a slot once and never gives it back (Frame::newSlot), so such a table grew with every model
+    // the session ever made (P-343: 4.5 MB to 9 MB at 45 minutes of the soak, and on, doubling).
+    {
+        std::size_t capacity = 64u;
+        while (capacity < std::size_t{last.block_count} * 2u) capacity *= 2u;
+        if (slots_.size() < capacity) {
+            slots_.assign(capacity, SlotEntry{});
+            slot_stamp_ = 0u;
+        }
+        if (++slot_stamp_ == 0u) {
+            for (SlotEntry& entry : slots_) entry.stamp = 0u;
+            slot_stamp_ = 1u;
+        }
+    }
+    const std::uint32_t stamp = slot_stamp_;
+    const auto slot_mask = static_cast<std::uint32_t>(slots_.size() - 1u);
+    // The slot's entry, or the empty entry where it would go.
+    const auto slot_entry = [&](std::uint32_t slot) -> SlotEntry& {
+        auto at = static_cast<std::uint32_t>((std::uint64_t{slot} * 0x9E3779B97F4A7C15ull) >> 32u) & slot_mask;
+        for (;;) {
+            SlotEntry& entry = slots_[at];
+            if (entry.stamp != stamp || entry.slot == slot) {
+                return entry;
+            }
+            at = (at + 1u) & slot_mask;
+        }
+    };
     next_in_slot_.resize(last.block_count);
     used_.assign(last.block_count, 0u);
     for (std::uint32_t i = last.block_count; i != 0u; --i) {
         const std::uint32_t b = i - 1u;
         const std::uint32_t slot = last.blocks[b].slot;
-        if (slot >= slots_.size()) {
-            slots_.resize(std::max<std::size_t>(slot + 1u, slots_.size() * 2u));
-        }
-        SlotEntry& entry = slots_[slot];
-        next_in_slot_[b] = entry.list == stamp ? entry.first : NEBULA_NONE32;
+        SlotEntry& entry = slot_entry(slot);
+        next_in_slot_[b] = entry.stamp == stamp ? entry.first : NEBULA_NONE32;
+        entry.stamp = stamp;
+        entry.slot = slot;
         entry.first = b;
-        entry.list = stamp;
     }
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const NebulaFrameBlock& block = list.blocks[b];
-        if (block.slot >= slots_.size() || slots_[block.slot].list != stamp) {
+        const SlotEntry& found = slot_entry(block.slot);
+        if (found.stamp != stamp) {
             continue;
         }
         const std::uint32_t camera_before = block.camera != NEBULA_NONE32 ? now.camera_before[block.camera] : NEBULA_NONE32;
-        for (std::uint32_t p = slots_[block.slot].first; p != NEBULA_NONE32; p = next_in_slot_[p]) {
+        for (std::uint32_t p = found.first; p != NEBULA_NONE32; p = next_in_slot_[p]) {
             const NebulaFrameBlock& other = last.blocks[p];
             if (used_[p] != 0u || other.generation != block.generation || other.joint_count != block.joint_count ||
                 other.model != block.model || other.calc_mode != block.calc_mode) {
