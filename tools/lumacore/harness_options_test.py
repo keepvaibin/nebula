@@ -5,8 +5,9 @@
      another kind are harness errors naming the option;
   2. a mod kept from the test before (continue_from) gets its new values in its own section: the option's old lines
      give way, the other mods' sections and the mod's other lines stay, and no second section is written;
-  3. an option given {"free_port": "<name>"} gets a port free on this computer, one per name for the run; a malformed
-     one is a harness error naming the option.
+  3. an option given {"free_port": "<name>"} gets a port free on this computer, one per name for the run, and one
+     given {"free_port": "<name>", "text": "...{port}..."} the text with that port in it (a server's address); a
+     malformed one is a harness error naming the option.
 Exit 0 only when every check holds.
 """
 import pathlib
@@ -77,8 +78,18 @@ def main():
         except OSError as error:
             failed.append("the free port %d does not bind: %s" % (ports["split"], error))
     check(luma_test.free_ports({"mods": [{"options": {"port": 16834}}]}) == {}, "no port asked, none picked")
+    # A text option given the port in an address: the server mod's number and the client's address share one port.
+    test = {"mods": [{"options": {"port": {"free_port": "board"}}},
+                     {"options": {"server": {"free_port": "board", "text": "http://127.0.0.1:{port}/board"}}}]}
+    ports = luma_test.free_ports(test)
+    check(sorted(ports) == ["board"], "a text option's name picks a port too: %r" % ports)
+    given = [luma_test.with_ports(m["options"], ports) for m in test["mods"]]
+    check(given[0] == {"port": ports["board"]} and given[1] == {"server": "http://127.0.0.1:%d/board" % ports["board"]},
+          "the address has the server's port in it: %r" % given)
     with tempfile.TemporaryDirectory() as folder:
-        for bad in ({"free_port": "Split"}, {"free_port": 1}, {"free_port": "a", "more": 1}, {"port": "a"}):
+        for bad in ({"free_port": "Split"}, {"free_port": 1}, {"free_port": "a", "more": 1}, {"port": "a"},
+                    {"free_port": "a", "text": "http://127.0.0.1/"}, {"free_port": "a", "text": "{port}:{port}"},
+                    {"free_port": "a", "text": 1}, {"text": "{port}"}):
             (pathlib.Path(folder) / "test.json").write_text(
                 '{"harness": 1, "name": "t", "about": "options", "proves": ["services.net.local"], "mods": [{"path": "m", "options": {"port": %s}}], "steps": [{"at": 1, '
                 '"end": true}], "expect": [{"fact": "f", "is": true}]}' % luma_test.json.dumps(bad), encoding="utf-8")

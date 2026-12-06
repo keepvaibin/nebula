@@ -1,6 +1,9 @@
 use svc.net.local as local
 
-// A leaderboard server on this computer for the Online Leaderboard's tests: HTTP/1.1 on 127.0.0.1:47613 under /board.
+option port: int
+
+// A leaderboard server on this computer for the Online Leaderboard's tests: HTTP/1.1 on 127.0.0.1 under /board, on the
+// port option's port (each test gives it a free port and the Online Leaderboard mod the same one in its address).
 // POST /board/submit takes {"star", "name", "frames"}; GET /board/top?star=&name= answers {"top": the ten best of the
 // star, fastest first, "place": the name's place by its best time, 0 when it has none}. Ten times are there before
 // any is sent. Each request is written as facts.
@@ -24,7 +27,7 @@ on start {
         stars.push(seeded)
         entries.push(Entry { name: names[i], frames: (i as u32 + 1) * 6 })
     }
-    let l = local.tcp_listen(47613, 0, fn(e: local.Event) {
+    let l = local.tcp_listen(port as u16, 0, fn(e: local.Event) {
         match e {
             local.Event.Accepted(socket) => {
                 conns.push(socket)

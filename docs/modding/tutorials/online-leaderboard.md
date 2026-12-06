@@ -609,9 +609,9 @@ The last line of the `check` output is `Errors: 0`.
 
 ## Testing the mod
 
-A test must not reach the internet. The finished mod's `tests/board/server/` folder contains a second small mod that listens on `127.0.0.1:47613` through `net.local` and answers as described in [Setting up a leaderboard server](#setting-up-a-leaderboard-server). It holds ten times for the first star of Good Egg Galaxy, from Rosalina's 0.10 seconds to Spike's 1.00 seconds, and writes each request it receives as facts.
+A test must not reach the internet. The finished mod's `tests/board/server/` folder contains a second small mod that listens on `127.0.0.1`, on the port its `port` option names, through `net.local` and answers as described in [Setting up a leaderboard server](#setting-up-a-leaderboard-server). It holds ten times for the first star of Good Egg Galaxy, from Rosalina's 0.10 seconds to Spike's 1.00 seconds, and writes each request it receives as facts.
 
-The tests set the `server` option to `http://127.0.0.1:47613/board`. The tests for the internet path use domains ending in `.invalid`, which never have an address, so no test connects to a host on the internet.
+Each test gives the server a free port and sets the `server` option to `http://127.0.0.1:` that port `/board` (`{"free_port": "board", "text": "http://127.0.0.1:{port}/board"}`), so tests run side by side. The tests for the internet path use domains ending in `.invalid`, which never have an address, so no test connects to a host on the internet.
 
 ```sh
 lumalink test online-leaderboard

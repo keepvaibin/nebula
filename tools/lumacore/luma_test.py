@@ -507,11 +507,16 @@ def read_test(folder, types=None):
                 for key, value in entry["options"].items():
                     # {"free_port": "<name>"}: a number option given a TCP port free on this computer for the run, one
                     # per name (every option naming it gets the same port), so tests of a fixed-port service run side
-                    # by side.
-                    if isinstance(value, dict) and (set(value) != {"free_port"} or not isinstance(value["free_port"], str)
-                                                    or not FREE_PORT.fullmatch(value["free_port"])):
+                    # by side. With "text" (one {port} in it): a text option, the text with the port in it (a server's
+                    # address, "http://127.0.0.1:{port}").
+                    if isinstance(value, dict) and (set(value) - {"text"} != {"free_port"}
+                                                    or not isinstance(value["free_port"], str)
+                                                    or not FREE_PORT.fullmatch(value["free_port"])
+                                                    or ("text" in value and (not isinstance(value["text"], str)
+                                                                             or value["text"].count("{port}") != 1))):
                         raise HarnessError("%s.options.%s: an object here is {\"free_port\": \"<name>\"}, the name "
-                                           "lowercase letters, digits and -, up to 32" % (path, key))
+                                           "lowercase letters, digits and -, up to 32, and may have \"text\": a text "
+                                           "with {port} in it once" % (path, key))
                 mod["options"] = entry["options"]
             mods.append(mod)
     if bare and mods:
@@ -1651,8 +1656,14 @@ def free_ports(test):
 
 
 def with_ports(options, ports):
-    """A mod entry's options with each {"free_port": "<name>"} replaced by the run's port of that name."""
-    return {k: ports[v["free_port"]] if isinstance(v, dict) else v for k, v in options.items()}
+    """A mod entry's options with each {"free_port": "<name>"} replaced by the run's port of that name, and each
+    {"free_port": "<name>", "text": "...{port}..."} by its text with that port in it."""
+    def given(v):
+        if not isinstance(v, dict):
+            return v
+        port = ports[v["free_port"]]
+        return v["text"].replace("{port}", str(port)) if "text" in v else port
+    return {k: given(v) for k, v in options.items()}
 
 
 def place_mods(test, settings, previous, frozen, ports=None):

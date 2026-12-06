@@ -92,7 +92,7 @@ A mod in `mods` can be an object instead of a path:
 | Key | Default | Description |
 |---|---|---|
 | `path` | Required | The mod folder or `.luma` file. |
-| `options` | The mod's defaults | The mod's options by key, set as the **MODS** page sets them. A number option can be `{"free_port": "NAME"}`: it gets a free TCP port, the same one for every option with that NAME. |
+| `options` | The mod's defaults | The mod's options by key, set as the **MODS** page sets them. A number option can be `{"free_port": "NAME"}`: it gets a free TCP port, the same one for every option with that NAME. A text option can be `{"free_port": "NAME", "text": "http://127.0.0.1:{port}"}`: it gets the text with that port in place of `{port}`, such as the address of a server mod given the same NAME. Tests run side by side, so a server in a test listens on a free port, not a fixed one. |
 | `code` | The test's `code` | `allow`, `deny` or `ask` for this mod. |
 | `permissions` | `"allow"` | `"allow"` or `"deny"` for every permission the mod asks for, or an object with one answer per permission, such as `{"net.internet": "deny"}`. Naming a permission the mod does not ask for is an error. |
 | `install` | `"placed"` | `"placed"` puts the mod straight into the mods folder. `"import"` sends it through the game's own import, as a file dropped on the window, so the import screen's checks run. |

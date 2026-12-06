@@ -1,6 +1,9 @@
 use svc.net.local as local
 
-// A balloon server for the tests: HTTP on this computer's port 18741, the balloons kept while the game runs. It
+option port: int
+
+// A balloon server for the tests: HTTP on this computer's port (the port option; each test gives it a free port and
+// the Balloon World mod the same one in its server address), the balloons kept while the game runs. It
 // starts with one balloon in Good Egg's first star, where the start's path goes ahead, and writes each request it
 // takes as facts.
 
@@ -14,7 +17,7 @@ var sockets: list<local.Request> = []
 var received: list<bytes> = []
 
 on start {
-    let l = local.tcp_listen(18741, 0, heard)
+    let l = local.tcp_listen(port as u16, 0, heard)
     log fact "listening" l != none
 }
 
