@@ -2,7 +2,8 @@
 // The frame-list writer (Game/Render/FrameList.cpp) against the list the renderer reads (nebula_frame_list.h): passes
 // and their items, categories by run, cameras once each, world lights ascending by id with the newest values, a camera
 // cut on one list only; a list the renderer holds is never written again and one it
-// let go is, from empty; frame memory aligned and reused; the ring past its first room; and Pipelines.bin read whole,
+// let go is, from empty; frame memory aligned and reused, its pages in addresses of their own (not the heap), given back
+// when idle and taken again at the same addresses; the ring past its first room; and Pipelines.bin read whole,
 // with a short or lying file read no further than its end.
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/Material.hpp"
@@ -12,6 +13,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/Util/StringUtil.hpp"
 
+#include "frame_pages_host.hpp"
 #include "test_support.h"
 
 #include <stdarg.h>
@@ -42,13 +44,26 @@ namespace {
     u32 sPipelineLength;
 
     bool sHeapEmpty;  // the host's heap has nothing left
+    u32 sHeapPageSized;  // blocks the heap gave of a frame page's length (64 KB to 1 MB)
 
+    void countHeap(void* p, size_t size) {
+        if (p == nullptr && size >= (64u << 10) && size <= (1u << 20)) {
+            sHeapPageSized++;
+        }
+    }
     void* heapAlloc(void*, size_t size) {
+        countHeap(nullptr, size);
         return sHeapEmpty ? nullptr : malloc(size);
     }
     void* heapRealloc(void*, void* p, size_t size) {
+        countHeap(p, size);
         return realloc(p, size);
     }
+
+    using frame_pages_host::inSpan;
+    using frame_pages_host::sCommitted;
+    using frame_pages_host::sHighest;
+    using frame_pages_host::sReserveCalls;
     void heapFree(void*, void* p) {
         free(p);
     }
@@ -71,7 +86,12 @@ namespace {
         }
         return sRegistered;
     }
+    bool sReleaseAtOnce;  // the renderer lets each list go as it is handed over
+
     void submitFrame(void*, NebulaFrameList* pList) {
+        if (sReleaseAtOnce) {
+            pList->released = 1;
+        }
         if (sSubmitCount < 8) {
             sSubmitted[sSubmitCount] = pList;
         }
@@ -178,6 +198,7 @@ int main() {
     sHost.heap_alloc = heapAlloc;
     sHost.heap_realloc = heapRealloc;
     sHost.heap_free = heapFree;
+    frame_pages_host::install(sHost);
     sHost.log = log;
     sHost.option = option;
     sHost.game_stage = gameStage;
@@ -273,6 +294,45 @@ int main() {
                pThird->pass_count == 1,
            "nothing of its last frame left");
     expect(pAgain != nullptr, "frame memory again");
+
+    // P-343: frame memory of up to a page's length lies in addresses of the host's memory services, one span for every
+    // store, not in its heap; a block past a page has a page of its own from the heap.
+    expect(sReserveCalls == 1, "one span of addresses for the frame pages");
+    expect(inSpan(pSmall) && inSpan(pAligned) && inSpan(pAgain), "frame memory in the span");
+    expect(!inSpan(pBig) && !inSpan(pPageAligned), "a block past a page's length from the heap");
+    // A frame of 8 MB of blocks; then cIdleFrames and more of a few bytes each: the pages no list wrote in go back
+    // (decommitted). 8 MB again takes the same addresses, and the heap gives no block of a page's length for it.
+    sReleaseAtOnce = true;
+    const auto bigFrame = [] {
+        Frame::begin();
+        for (u32 i = 0; i < 40; i++) {
+            u8* const p = static_cast< u8* >(Frame::arena(200u << 10, 16));
+            expect(inSpan(p), "a 200 KB block in the span");
+            p[0] = 1;
+            p[(200u << 10) - 1] = 2;
+        }
+        Frame::addItem().mesh = 51;
+        Frame::end();
+    };
+    sHeapPageSized = 0;
+    bigFrame();
+    expect(sHeapPageSized == 0, "no frame page from the heap");
+    const u64 committedBig = sCommitted;
+    u8* const pHighestBig = sHighest;
+    expect(committedBig >= (8u << 20), "8 MB of pages committed");
+    for (u32 f = 0; f < 310; f++) {
+        Frame::begin();
+        static_cast< u8* >(Frame::arena(16, 16))[0] = 1;
+        Frame::addItem().mesh = 52;
+        Frame::end();
+    }
+    expect(sCommitted + (7u << 20) <= committedBig, "the idle pages decommitted");
+    sHeapPageSized = 0;
+    bigFrame();
+    expect(sHeapPageSized == 0, "no frame page from the heap again");
+    expect(sHighest == pHighestBig, "the pages again in the addresses given back");
+    expect(sReserveCalls == 1, "still one span");
+    sReleaseAtOnce = false;
 
     // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
     // defaults again. No group is switched now (R3.13), so the setting is a set of bits no group reads.
