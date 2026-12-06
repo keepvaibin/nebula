@@ -11,7 +11,10 @@ suite.json edited), and a later run reuses the copy while nothing changed.
    Before the N-2031 fix a run rewrote the copy's suite.json to the tests it took and run_origin read that file, so the
    second run took only the first run's test. The runner is not started: subprocess.run is replaced by one that records
    the tests it was given (--test, one runner per test or chain since runs go side by side).
-Exit 0 when both hold.
+3. The documentation's example mods in the copy (examples/<mod>/tests): each made a suite listing every test folder in
+   name order, LumaKit (examples/lumakit) first in each test's mods unless the test names it, and an origin labelled
+   examples/<mod>/.
+Exit 0 when all hold.
 """
 import argparse
 import inspect
@@ -92,10 +95,34 @@ def case_reused(root):
     return None
 
 
+def case_examples(root):
+    tree = root / "tree"
+    for mod, manifest in (("lumakit", {"id": "lumakit"}), ("ex1", {"id": "ex1", "needs": [{"id": "lumakit"}]})):
+        (tree / "examples" / mod / "source").mkdir(parents=True)
+        (tree / "examples" / mod / "luma.json").write_text(json.dumps(manifest), encoding="utf-8")
+    tests = tree / "examples" / "ex1" / "tests"
+    for name, mods in (("b", ["../.."]), ("a", ["../../../lumakit", {"path": "../.."}]), ("c", ["server", "../.."])):
+        (tests / name).mkdir(parents=True)
+        (tests / name / "test.json").write_text(json.dumps({"harness": 1, "name": name, "mods": mods}), encoding="utf-8")
+    (tests / "notes").mkdir()
+    mod_tests.write_example_suites(tree)
+    listed = json.loads((tests / "suite.json").read_text(encoding="utf-8"))["tests"]
+    if listed != ["a", "b", "c"]:
+        return "the example's suite lists %r, not ['a', 'b', 'c']" % listed
+    mods = {n: json.loads((tests / n / "test.json").read_text(encoding="utf-8"))["mods"] for n in listed}
+    want = {"a": ["../../../lumakit", {"path": "../.."}], "b": ["../../../lumakit", "../.."], "c": ["../../../lumakit", "server", "../.."]}
+    if mods != want:
+        return "the tests' mods are %r, not %r" % (mods, want)
+    origins = [(prefix, copy.name) for prefix, copy, _ in mod_tests.example_origins(tree, root)]
+    if origins != [("examples/ex1/", "ex1")]:
+        return "the example origins are %r" % origins
+    return None
+
+
 def main():
     work = pathlib.Path(sys.argv[sys.argv.index("--work") + 1]) if "--work" in sys.argv else None
     failed = []
-    for case in (case_checkout, case_reused):
+    for case in (case_checkout, case_reused, case_examples):
         with tempfile.TemporaryDirectory(dir=work) as root:
             why = case(pathlib.Path(root))
             if why is not None:
