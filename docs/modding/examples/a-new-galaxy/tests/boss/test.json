@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "orb-galaxy-boss",
-  "about": "Coming near the Orb King wakes it: its scene plays, then its meter shows three",
+  "about": "Coming near the Orb King wakes it: its scene plays, then its meter shows three, under the game's life meter",
   "proves": ["kit.actor", "kit.cutscene", "kit.hud", "services.audio.music"],
   "mods": ["../.."],
   "stage": {"name": "OrbKingGalaxy", "scenario": 1},
@@ -13,7 +13,7 @@
   ],
   "expect": [
     {"log": "the Orb King wakes"},
-    {"picture": "fight", "box": [930, 46, 300, 16], "mean_rgb": [240, 192, 64], "within": 30}
+    {"picture": "fight", "box": [930, 228, 280, 8], "mean_rgb": [240, 192, 64], "within": 30}
   ],
   "player": {"position": [0, -400, 940]}
 }

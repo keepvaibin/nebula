@@ -212,7 +212,7 @@ fn king_hit(k: LiveActor, attack: actor.Attack) -> bool {
 * `stage.define_galaxy` makes the stage a galaxy with one star. `text "..."` refers to a line in `messages.json`, shown in the player's language. `stage.music` plays `NebulaTheme` in the stage instead of the game's music.
 * `actor.define` defines a kind of object from a model: its sensors (`Body` for what touches it and `Attack` for what hurts Mario), the attacks that defeat it, what it drops, and a function that runs every frame. A kind is placed in a stage as `MOD-ID/NAME`. A function given as a value proves nothing to LumaLink, so `roll`, `king_step` and `king_hit` first ask `holds("stage")`: the game's actor functions they call need the stage, and a call nothing proves is refused (S0154).
 * `stage.build` runs each time the stage loads. It places the planet with its model and ground, three Spikerolls on its upper half, and the Orb King upside down on the far side so that it stands on the planet. To place other objects when a stage starts, use `on stage "NAME" { }`. It runs once the stage is ready and Mario is at its starting point.
-* The Orb King waits until Mario is within 1500 units. Then it plays its cutscene (the camera turns to it, it slams the ground, and there is a short pause), shows a meter of 3 at the top right of the screen, and switches the music to `BossTheme`. It then walks, charges and sits dizzy in turn. Only a stomp while it is dizzy counts. The third stomp makes the star appear where the Orb King stood, and the galaxy's music returns.
+* The Orb King waits until Mario is within 1500 units. Then it plays its cutscene (the camera turns to it, it slams the ground, and there is a short pause), shows a meter of 3 at the top right of the screen, under the life meter, and switches the music to `BossTheme`. It then walks, charges and sits dizzy in turn. Only a stomp while it is dizzy counts. The third stomp makes the star appear where the Orb King stood, and the galaxy's music returns.
 
 ## Building and checking the mod
 
@@ -228,7 +228,7 @@ lumalink check orb-galaxy
 The finished mod includes two tests:
 
 * `tests/visit` enters the galaxy and takes a picture. The test passes when the stage is ready, the galaxy's music is playing as a stream, and the ground under Mario is the moss green of the planet.
-* `tests/boss` starts Mario near the Orb King. The test passes when the Orb King wakes and, after its cutscene, its meter appears at the top right.
+* `tests/boss` starts Mario near the Orb King. The test passes when the Orb King wakes and, after its cutscene, its meter appears at the top right, under the life meter.
 
 To run the tests, copy the `tests` folder from the finished mod into `orb-galaxy`, then run:
 
