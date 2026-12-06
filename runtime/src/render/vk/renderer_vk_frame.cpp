@@ -407,6 +407,16 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
                  outside.slots,
                  mb(outside.slot_bytes), mb(ring_host), mb(chunk_host),
                  static_cast<unsigned long long>(outside.pipelines));
+    // Where the blocks' unused bytes lie, by memory type (a line of its own: vram_ab.py reads the breakdown's fields).
+    const std::string types = vk::Context::get().memory_type_stats();
+    if (!types.empty()) {
+        std::fprintf(stderr, "[vram] memory types %s\n", types.c_str());
+    }
+    // The allocator's whole map with each breakdown (read offline by vma_map.py; vram_ab.py does not read it).
+    const std::string map = vk::Context::get().allocator_map();
+    if (!map.empty()) {
+        std::fprintf(stderr, "[vram] allocator map %s\n", map.c_str());
+    }
 }
 
 // The scale-dependent memory a new internal resolution adds must fit kFitMemoryShare of the device's budget

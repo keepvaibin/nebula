@@ -1433,8 +1433,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     allocator_info.instance = instance_;
     allocator_info.pVulkanFunctions = &functions;
     // Blocks of a large heap: VMA makes the first ones 1/8, 1/4 and 1/2 of this, so a device holds about what it places
-    // (8 MB first, against 32 MB with VMA's 256 MB default). Larger resources than half of it have memory of their own.
-    allocator_info.preferredLargeHeapBlockSize = VkDeviceSize{64} << 20u;
+    // (2 MB first, against 32 MB with VMA's 256 MB default). Resources larger than half of it (an RGBA8 picture from
+    // 1920x1080 on) have memory of their own, given back whole when freed: with 64 MB blocks a 19 MB picture freed left
+    // its block 45 MB empty, and VMA keeps one empty block a memory type (2A, the tablet's allocator map: 496 MB of
+    // blocks for 312 MB used, 64 + 45 + 45 MB of it in three such blocks; 16 MB blocks: 343 MB).
+    allocator_info.preferredLargeHeapBlockSize = VkDeviceSize{16} << 20u;
     if (memory_budget_) {
         allocator_info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
@@ -2024,6 +2027,7 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
         }
         return {};
     }
+    name_allocation(texture->allocation, name);
     texture->format = format;
     texture->width = width;
     texture->height = height;
@@ -2154,6 +2158,54 @@ bool Context::heap_stats(HeapStats& device_local, HeapStats& other) const noexce
     return true;
 }
 
+void Context::name_allocation(VmaAllocation_T* allocation, const char* name) const noexcept {
+    // --diagnostics memory only: the allocator copies the name (a string per allocation), which allocator_map shows.
+    if (allocation != nullptr && name != nullptr && ::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {
+        vmaSetAllocationName(allocator_, allocation, name);
+    }
+}
+
+std::string Context::allocator_map() const {
+    if (allocator_ == nullptr) {
+        return {};
+    }
+    char* text = nullptr;
+    vmaBuildStatsString(allocator_, &text, VK_TRUE);
+    std::string out = text != nullptr ? text : "";
+    vmaFreeStatsString(allocator_, text);
+    for (char& c : out) {
+        if (c == '\n' || c == '\r' || c == '\t') {
+            c = ' ';
+        }
+    }
+    return out;
+}
+
+std::string Context::memory_type_stats() const {
+    if (allocator_ == nullptr) {
+        return {};
+    }
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator_, &properties);
+    VmaTotalStatistics total{};
+    vmaCalculateStatistics(allocator_, &total);
+    const auto mb = [](VkDeviceSize bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
+    std::string out;
+    char row[192];
+    for (std::uint32_t i = 0; i < properties->memoryTypeCount; ++i) {
+        const VmaDetailedStatistics& type = total.memoryType[i];
+        if (type.statistics.blockCount == 0u) {
+            continue;
+        }
+        std::snprintf(row, sizeof(row), "%st%u/h%u blocks=%u %.1f used=%.1f allocations=%u free-ranges=%u largest-free=%.1f",
+                      out.empty() ? "" : " | ", i, properties->memoryTypes[i].heapIndex, type.statistics.blockCount,
+                      mb(type.statistics.blockBytes), mb(type.statistics.allocationBytes), type.statistics.allocationCount,
+                      type.unusedRangeCount, type.unusedRangeCount != 0u ? mb(type.unusedRangeSizeMax) : 0.0);
+        out += row;
+    }
+    return out;
+}
+
 MappedBuffer Context::create_mapped_buffer(std::uint64_t size, VkBufferUsageFlags usage, const char* name,
                                            BufferPlace place) {
     MappedBuffer out;
@@ -2183,6 +2235,7 @@ MappedBuffer Context::create_mapped_buffer(std::uint64_t size, VkBufferUsageFlag
     if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info, &out.buffer, &out.allocation, &allocated) != VK_SUCCESS) {
         return {};
     }
+    name_allocation(out.allocation, name);
     out.mapped = static_cast<std::byte*>(allocated.pMappedData);
     out.size = size;
     if (name != nullptr) {
@@ -2230,6 +2283,7 @@ std::shared_ptr<Buffer> Context::create_readback_buffer(std::uint64_t size, cons
         buffer->buffer = VK_NULL_HANDLE;
         return {};
     }
+    name_allocation(buffer->allocation, name);
     buffer->mapped = static_cast<std::byte*>(allocated.pMappedData);
     buffer->size = size;
     if (name != nullptr) {
