@@ -103,6 +103,37 @@ int main() {
             check(!bench::recommend(m).valid, "no probe line, no recommendation");
         }
         {
+            // 2D, video memory: the peak at the player's settings (panel lines, no MSAA) with the scene's size-dependent
+            // bytes traded for the choice's (24 bytes a pixel without MSAA, 60 with 4 samples) within 90% of the budget.
+            constexpr double kMiB = 1024.0 * 1024.0;
+            const Measured told = device(1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5);
+            const bench::Recommendation free = bench::recommend(told);
+            check(free.memory_fits && free.predicted_vram == 0.0 && free.choice.msaa_samples == 4u,
+                  "no budget told: no memory rule, MSAA 4 as the time allows");
+
+            Measured m = told;
+            m.vram_peak = 1500.0 * kMiB;
+            m.vram_budget = 1700.0 * kMiB;  // MSAA 4 at 1920x1080: 1500 - 47.5 + 118.7 = 1571 MB, past 1530
+            bench::Recommendation r = bench::recommend(m);
+            check(r.fits && r.memory_fits && r.choice.internal_height == 0u && r.choice.msaa_samples == 1u &&
+                      r.choice.ambient_occlusion && r.choice.enhanced_lighting && r.choice.aa == 1u,
+                  "MSAA 4 past the memory: MSAA goes, the panel's lines and the other passes stay");
+            check(r.predicted_vram > 0.0 && r.predicted_vram <= 0.9 * m.vram_budget, "the predicted memory is within 90%");
+
+            m.vram_budget = 1650.0 * kMiB;  // 1485 MB: the player's own 1500 does not fit; 720 lines: 1474
+            r = bench::recommend(m);
+            check(r.memory_fits && r.choice.internal_height == 720u && r.choice.msaa_samples == 1u && !r.choice.ambient_occlusion &&
+                      r.choice.bloom == 0u,
+                  "the panel's lines past the memory with every pass off: lines below the panel that fit, 720");
+
+            Measured strong = device(0.5, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1);
+            strong.vram_peak = 1000.0 * kMiB;
+            strong.vram_budget = 1400.0 * kMiB;  // 2160 with MSAA 4: 1427 MB, past 1260; 1440: 1164
+            r = bench::recommend(strong);
+            check(r.fits && r.memory_fits && r.choice.internal_height == 1440u && r.choice.msaa_samples == 4u,
+                  "above the panel only as far as the memory goes: 1440, not 2160");
+        }
+        {
             // A player on FXAA is not priced as SMAA (the heavy factor would shrink); auto is.
             const bench::Measured m = device(1.0, 1.0, 0.5, 0.5, 0.5, 2.0, 0.5);
             bench::Choice fxaa = m.current, smaa_auto = m.current, smaa = m.current;
@@ -116,7 +147,7 @@ int main() {
         }
         {
             // The result reader takes what write_result writes, and nothing else.
-            const std::string head = "{\"schema\":3,\"app\":{\"version\":\"2.0.0\",\"commit\":null},\"status\":\"complete\",";
+            const std::string head = "{\"schema\":4,\"app\":{\"version\":\"2.0.0\",\"commit\":null},\"status\":\"complete\",";
             const std::string rec =
                 "\"recommendation\":{\"budget_ms\":13.333,\"predicted_ms\":11.000,\"fits\":true,\"cpu_bound\":false,"
                 "\"cpu_thread\":null,\"height_left_out\":false,\"settings\":[{\"key\":\"internal_height\",\"current\":0,"
@@ -141,7 +172,7 @@ int main() {
             check(!bench::parse_recommendation(odd, d) && d.internal_height == before.internal_height,
                   "a height that is not a value refuses the whole result");
             std::string other = head + rec;
-            other.replace(other.find("\"schema\":3"), 10, "\"schema\":1");
+            other.replace(other.find("\"schema\":4"), 10, "\"schema\":1");
             check(!bench::parse_recommendation(other, d), "another schema is not read");
             const std::string whole = head + rec;
             check(!bench::parse_recommendation(whole.substr(0, whole.size() - 1u), d), "a cut file is not read");
