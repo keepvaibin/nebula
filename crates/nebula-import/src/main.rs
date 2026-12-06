@@ -59,6 +59,23 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("debake-audit: {rows} rows in {}", Path::new(report).display());
             Ok(ExitCode::SUCCESS)
         }
+        // The ray tracing census (cook/rt_census.rs): the ordinary cook, with each material record written a row at a time
+        // to `census` (rt_measure::CENSUS_HEAD's columns, no header) and, if named, the classifier's audit to `audit`.
+        // Not in the usage text: a tool for the people who keep data/rt_*.tsv.
+        [command, input, output, census, rest @ ..] if command == "rt-census" && rest.len() <= 1 => {
+            let reports = cook::rt_measure::Reports { census: Some(census.into()), class_audit: rest.first().map(Into::into) };
+            for path in reports.census.iter().chain(&reports.class_audit) {
+                if path.exists() {
+                    bail!("{} exists: a report is written a row at a time, from empty", path.display());
+                }
+            }
+            cook::rt_measure::set_reports(Some(reports));
+            let mut partition = Partition::open(Path::new(input))?;
+            let size = partition.write_content(Path::new(output), &mut |_, _| true)?;
+            cook::rt_measure::set_reports(None);
+            println!("rt-census: game.pak {size} bytes; census in {}", Path::new(census).display());
+            Ok(ExitCode::SUCCESS)
+        }
         [command, input] if command == "identify" => {
             let identity = identify_input(Path::new(input))?;
             println!("{}", identity.to_json());

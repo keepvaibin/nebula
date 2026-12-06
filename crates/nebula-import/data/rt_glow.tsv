@@ -211,7 +211,7 @@ hellballguidepartsa/light_v	own	60
 assemblyblockpartstimera/crystal_v	own	40
 tripodbossbodya/arrow_v	own	60
 tripodbossfoot/arrow	own	60
-tripodbossleg2a/arrow_v	own	60
+tripodbossleg2a/arrow	own	60
 ufokinoko/cockpitmeter_v	own	30
 ufokinokolanding/cockpitmeter_v	own	30
 # The full-game census's lights (rt_census.rs): lamps the art shows lit that gave no light, each a row of its own material.
@@ -253,3 +253,4 @@ quarterrollgravityroomarrow/sankakulamp_v	own	60
 mirrormodelpeachcastle/madolight_v	own	150
 lavabegomanplanet/glowlightline	own	60
 lavabegomanplanetmiddle/glowlightline	own	60
+nearfire	1.0 0.50 0.15	400

@@ -1178,3 +1178,4 @@ mirrormodelpeachcastle	MadoLight_v	emissive		0							census: the castle's lit wi
 # Falling water: Twin Falls' opaque fall sheets foam, as its blended one (taki_v_x) and every other fall.
 twinfalllakeplanet	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	
 twinfalllakeplanetlow	taki_v	water_foam	1.0	0	1.33		0				census: a waterfall sheet: foam (was opaque paint)	
+firebubble	lambert17	gloss		0							census: the lava bubble's shell: its painted reflection over a dark base read as a metal; a shiny shell, lit by its own fire (rt_glow 400)

@@ -311,15 +311,32 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
     w.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// The classifier's audit (RT-SELF-AUDIT-RUBRIC: every material's class): with NEBULA_RT_CLASS_AUDIT naming a file,
-/// each finished reading appends its row there (the model, the material, the class, roughness, metal, base colour,
-/// the rule that chose it). Nothing is written without it.
-/// The class audit's file, written a row at a time by the cook's threads.
+/// Where the cook's material reports go (`nebula-import rt-census`): the classifier's audit (RT-SELF-AUDIT-RUBRIC: each
+/// finished reading's model, material, class, roughness, metal, base colour and rule, and a painted reflection's row)
+/// and the full census (each record as the renderer reads it). Nothing is written where none is set.
+#[derive(Clone, Debug, Default)]
+pub struct Reports {
+    pub class_audit: Option<std::path::PathBuf>,
+    pub census: Option<std::path::PathBuf>,
+}
+
+static REPORTS: std::sync::RwLock<Option<Reports>> = std::sync::RwLock::new(None);
+
+/// Sets where the cook's material reports go for the cooks that follow (None: none written).
+pub fn set_reports(reports: Option<Reports>) {
+    *REPORTS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = reports;
+}
+
+fn report_path(which: fn(&Reports) -> &Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    REPORTS.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|r| which(r).clone())
+}
+
+/// The reports' files, written a row at a time by the cook's threads.
 static AUDIT_WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn audit_row(stem: &str, name: &str, r: &Reading) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let Some(path) = report_path(|r| &r.class_audit) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
@@ -330,15 +347,15 @@ fn audit_row(stem: &str, name: &str, r: &Reading) {
     }
 }
 
-/// The columns of the full census (NEBULA_RT_CENSUS naming a file): a row a material record as the renderer reads it.
+/// The columns of the full census (Reports::census): a row a material record as the renderer reads it.
 pub const CENSUS_HEAD: &str = "model\tmaterial\tclass\troughness\tmetal\tior\ttransmission\ttint keep\tbase\temission\tenvironment share\t\
 lit\tblend\thidden\tlens\tdrawn sheen\tdrawn shadow\ttwin backface\tglow\tglow strength\tglow rule\tmetal kind\tthrough\twave scale\trule";
 
-/// The full census's row of one record (NEBULA_RT_CENSUS): what the record says, its hit flags read back into words,
+/// The full census's row of one record (Reports::census): what the record says, its hit flags read back into words,
 /// its glow and the rule that chose its class. Nothing is written without it.
 fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4], glow_rule: u8) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("NEBULA_RT_CENSUS") else { return };
+    let Some(path) = report_path(|r| &r.census) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) else { return };
     let on = |f: u8, bit: u8| u8::from(f & bit != 0);
@@ -377,11 +394,11 @@ fn census_row(stem: &str, name: &str, r: &Reading, flags: [u8; 2], glow: [f32; 4
     );
 }
 
-/// The class audit's row of a material with a painted reflection (NEBULA_RT_CLASS_AUDIT, after its class row): whether
+/// The class audit's row of a material with a painted reflection (Reports::class_audit, after its class row): whether
 /// its colour is the record's alone and why, its colour map's mean luminance, the reflection's share, and its coordinate.
 fn audit_environment(stem: &str, name: &str, r: &Reading, read_base: [f32; 3], colour_mean: Option<[f32; 4]>, env: [u8; 2]) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("NEBULA_RT_CLASS_AUDIT") else { return };
+    let Some(path) = report_path(|r| &r.class_audit) else { return };
     let _one = AUDIT_WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let luma = colour_mean.map_or(-1.0, |m| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]);
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -622,7 +639,7 @@ mod tests {
         assert_eq!(bytes.len(), RTMT_PROGRAM_HEAD_BYTES + 2 * RTMT_STAGE_BYTES);
         let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
         assert_eq!(w(0), 2 | 0 << 8 | 1 << 16 | RTMT_PROGRAM_MARK << 24, "two stages, map 0 sampled, one colour channel, the mark");
-        assert_eq!(w(2), u32::from_le_bytes([0, 0, 0, 1]), "swap table 1");
+        assert_eq!(w(2), u32::from_le_bytes([0, 0, 0, 1]), "channel order 1");
         assert_eq!((w(5) & 0xFFFF) as u16 as i16, -3, "a register's signed channel");
         assert_eq!(w(5) >> 16, 255);
         assert_eq!((w(7), w(8)), (230 | 198 << 16, 76 | 255 << 16), "C1");

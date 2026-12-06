@@ -367,7 +367,7 @@ pub fn drawn_shadow(stem: &str, material: &str, class: Class) -> bool {
 /// Whether a material is lava or a sun's surface by its name: lava (Lava_v, LavaMat_v, Lava_m_v, Lava2_v, not
 /// LavaRock_v), magma, yougan ("lava"), sunmat, sun_mat; not on a bloom copy, an Observatory miniature or a sky.
 /// `stem` and `material` lower case.
-fn lava_or_sun(stem: &str, material: &str) -> bool {
+pub(super) fn lava_or_sun(stem: &str, material: &str) -> bool {
     if stem.ends_with("bloom") || stem.starts_with("mini") || stem.starts_with("vr") {
         return false;
     }
@@ -1077,7 +1077,7 @@ fn falling_water(name: &str) -> bool {
 }
 
 /// Falling water by its name (falling_water), or foam.
-fn foam_or_fall(name: &str) -> bool {
+pub(super) fn foam_or_fall(name: &str) -> bool {
     falling_water(name) || name.to_ascii_lowercase().contains("foam")
 }
 
@@ -1494,21 +1494,21 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
 /// it says; None: its cell is empty and the cook's number stays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReviewRow {
-    model: String,
-    material: String,
-    class: Option<Class>,
-    roughness: Option<f32>,
-    metal: Option<f32>,
-    ior: Option<f32>,
-    thickness: Option<f32>,
-    tint_keep: Option<f32>,
-    body: Option<f32>,
-    shine: Option<f32>,
-    emission: Option<[f32; 3]>,
-    traced_hidden: Option<bool>,
-    traced_lens: bool,
-    through: Option<f32>,
-    metal_kind: Option<u8>,
+    pub(super) model: String,
+    pub(super) material: String,
+    pub(super) class: Option<Class>,
+    pub(super) roughness: Option<f32>,
+    pub(super) metal: Option<f32>,
+    pub(super) ior: Option<f32>,
+    pub(super) thickness: Option<f32>,
+    pub(super) tint_keep: Option<f32>,
+    pub(super) body: Option<f32>,
+    pub(super) shine: Option<f32>,
+    pub(super) emission: Option<[f32; 3]>,
+    pub(super) traced_hidden: Option<bool>,
+    pub(super) traced_lens: bool,
+    pub(super) through: Option<f32>,
+    pub(super) metal_kind: Option<u8>,
 }
 
 /// The review's overrides: data/rt_materials.tsv, or a pack's RtMaterials.tsv. Its `debake` column is read by debake.rs.
@@ -1516,7 +1516,7 @@ pub struct ReviewRow {
 pub struct ReviewTable(Vec<ReviewRow>);
 
 /// The columns of a review table (a name's `_` may be a space).
-const REVIEW_COLUMNS: [&str; 16] = [
+pub(super) const REVIEW_COLUMNS: [&str; 16] = [
     "model", "material", "class", "roughness", "metal", "ior", "thickness", "tint keep", "body", "shine", "emission", "note", "traced", "kind",
     "through", "debake",
 ];
@@ -1617,6 +1617,30 @@ impl ReviewTable {
             bail!("{label}: no header row");
         }
         Ok(ReviewTable(rows))
+    }
+
+    /// What the table's rows say of the material `name` of the model `stem`, merged in the table's order (a later row's
+    /// cell over an earlier one's, as apply lays them); None: no row is for it. The census's tests read the tables so.
+    #[cfg(test)]
+    pub(super) fn merged(&self, stem: &str, name: &str) -> Option<ReviewRow> {
+        let mut out: Option<ReviewRow> = None;
+        for row in self.0.iter().filter(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name)) {
+            let m = out.get_or_insert_with(|| ReviewRow { model: row.model.clone(), material: name.to_string(), ..Default::default() });
+            m.class = row.class.or(m.class);
+            m.roughness = row.roughness.or(m.roughness);
+            m.metal = row.metal.or(m.metal);
+            m.ior = row.ior.or(m.ior);
+            m.thickness = row.thickness.or(m.thickness);
+            m.tint_keep = row.tint_keep.or(m.tint_keep);
+            m.body = row.body.or(m.body);
+            m.shine = row.shine.or(m.shine);
+            m.emission = row.emission.or(m.emission);
+            m.traced_hidden = row.traced_hidden.or(m.traced_hidden);
+            m.traced_lens |= row.traced_lens;
+            m.through = row.through.or(m.through);
+            m.metal_kind = row.metal_kind.or(m.metal_kind);
+        }
+        out
     }
 
     /// The table this cooker ships (data/rt_materials.tsv).
