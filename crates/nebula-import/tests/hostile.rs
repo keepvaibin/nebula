@@ -297,6 +297,40 @@ fn zip_case() -> Vec<u8> {
     common::zip(&[common::file("Case/riivolution/case.xml", b"<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>"), common::file("Case/Case/File.arc", b"one"), common::file("Case/Case/file.arc", b"two")])
 }
 
+/// A zip whose names would leave the folder it unpacks into, or name a device or a link, beside the files of a mod:
+/// none of those written anywhere, the mod imported.
+fn zip_escape() -> Vec<u8> {
+    let mut link = common::file("Escape/Escape/link.arc", b"../../../../escape-link.txt");
+    link.unix_mode = Some(0o120777);
+    let mut device = common::file("Escape/Escape/device.arc", b"");
+    device.unix_mode = Some(0o020666);
+    common::zip(&[
+        common::file("Escape/riivolution/escape.xml", b"<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>"),
+        common::file("Escape/Escape/a.arc", b"kept"),
+        common::file("../escape-up.txt", b"x"),
+        common::file("Escape/../../escape-inner.txt", b"x"),
+        common::file("/escape-root.txt", b"x"),
+        common::file("C:/escape-drive.txt", b"x"),
+        common::file("\\\\?\\C:\\escape-long.txt", b"x"),
+        common::file("Escape\\..\\..\\escape-back.txt", b"x"),
+        common::file("Escape/Escape/CON", b"x"),
+        common::file("Escape/Escape/nul.txt", b"x"),
+        common::file("Escape/Escape/com1.arc", b"x"),
+        link,
+        device,
+    ])
+}
+
+/// M-143: a zip cut short inside a file's data (a download that stopped): refused, nothing kept.
+fn zip_cut() -> Vec<u8> {
+    let mut whole = common::zip(&[
+        common::file("Cut/riivolution/cut.xml", b"<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>"),
+        common::deflated("Cut/Cut/big.arc", &(0..65536u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect::<Vec<u8>>()),
+    ]);
+    whole.truncate(whole.len() / 2);
+    whole
+}
+
 type Maker = fn() -> Vec<u8>;
 
 /// Each case's folder and its files with their makers.
@@ -305,6 +339,8 @@ fn makers() -> Vec<(&'static str, Vec<(&'static str, Maker)>)> {
         ("m143-zip-ratio", vec![("Ratio.zip", zip_ratio as Maker)]),
         ("m143-zip-twice", vec![("Twice.zip", zip_twice as Maker)]),
         ("m143-zip-case", vec![("Case.zip", zip_case as Maker)]),
+        ("m143-zip-escape", vec![("Escape.zip", zip_escape as Maker)]),
+        ("m143-zip-cut", vec![("Cut.zip", zip_cut as Maker)]),
         ("m145-gltf-accessor", vec![("Hostile.kcl.gltf", gltf_accessor as Maker)]),
         ("m146-brstm-blocks", vec![("Hostile.brstm", brstm_blocks as Maker)]),
         ("m151-flac-long", vec![("Long.sound.json", sound_json as Maker), ("Long.flac", flac_long as Maker)]),
