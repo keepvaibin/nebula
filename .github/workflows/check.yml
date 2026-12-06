@@ -157,6 +157,30 @@ jobs:
           ctest --test-dir (Join-Path $env:RUNNER_TEMP 'game') --output-on-failure --timeout 600
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # N-1097: installer/lumakit/lumakit.luma must be LumaKit as LumaLink builds it for this game's self-description, as the
+      # release's LumaKit check asks; found here, a change to the game's self-description packs the kit again before a release.
+      - name: LumaLink at the commit tools/lumacore/lumalink.commit pins
+        shell: bash
+        run: |
+          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/lumalink.git "$RUNNER_TEMP/lumalink"
+          git -C "$RUNNER_TEMP/lumalink" checkout "$(tr -d '\r\n' < tools/lumacore/lumalink.commit)"
+          git clone -c core.autocrlf=false --filter=blob:none https://github.com/keepvaibin/nebula.git "$RUNNER_TEMP/lumalink/nebula"
+          git -C "$RUNNER_TEMP/lumalink/nebula" checkout "$(tr -d '\r\n' < "$RUNNER_TEMP/lumalink/nebula.commit")"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: installer/lumakit/lumakit.luma is LumaLink's LumaKit, as built for this game
+        shell: bash
+        run: |
+          (cd "$RUNNER_TEMP/lumalink" && cargo build --release --locked -p lumalink)
+          game="$RUNNER_TEMP/game"
+          self="$RUNNER_TEMP/self"
+          mkdir -p "$self"
+          cp -R "$game/luma/." "$self/"
+          cp "$game"/luma_types/luma_types.json "$game"/luma_types/luma_functions.json "$game"/luma_types/luma_numbers.json \
+            "$game"/luma_types/luma_services.json "$game"/smg_game.luma-placement.json "$game"/smg_game.luma-self.json "$self/"
+          LUMALINK_CLANG="$RUNNER_TEMP/llvm/bin/clang.exe" python tools/build_lumakit.py \
+            --lumalink "$RUNNER_TEMP/lumalink/target/release/lumalink.exe" --kit "$RUNNER_TEMP/lumalink/lumakit" \
+            --names "$self" --verify installer/lumakit/lumakit.luma
+
   rust:
     name: Rust tests (${{ matrix.os }})
     strategy:
