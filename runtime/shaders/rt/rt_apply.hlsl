@@ -228,7 +228,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
     const float3 sky = max(g_sky_light.rgb, 0.0f);
-    const float3 sun_frame = sun_traced ? max(g_sun_light.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
     float3 sky_seen = sky * open_;
@@ -257,8 +256,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float most = max(colour.r, max(colour.g, colour.b));
         sun_tint = most > 1e-4f ? lerp(sun_tint, colour / most, 0.5f) : sun_tint;
     }
-    const float3 sun = sun_frame * own.sun;
-    float3 light = sun * sun_tint * facing * v + sky_seen;
+    const float3 sun = (sun_traced ? rt_sun_facing(facing) : float3(0.0f, 0.0f, 0.0f)) * own.sun;  // by n.l, the raster's curve
+    float3 light = sun * sun_tint * v + sky_seen;
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
@@ -271,7 +270,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                            : view == 3u ? light * 0.5f
                            : view == 5u ? max(mirror.rgb, 0.0f)
                            : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
-                           : sun * facing * v * 0.5f;
+                           : sun * v * 0.5f;
         if (view == 1u) {
             apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
         } else {

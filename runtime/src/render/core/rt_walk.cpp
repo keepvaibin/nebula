@@ -889,6 +889,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
     fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
+    std::memcpy(fc.sun_curve, in.sun_curve, sizeof(fc.sun_curve));  // rt_frame.hlsli rt_sun_facing
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
     // cell's most samples; cleared first where its key (the stage, the anchor) is new.
     if (plan.indirect) {

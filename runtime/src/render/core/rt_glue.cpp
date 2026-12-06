@@ -256,17 +256,17 @@ constexpr std::uint64_t rt_form_key(std::uint64_t vertex, std::uint64_t pixel) n
     return vertex ^ (pixel * 0x9E3779B97F4A7C15ull + (vertex << 6u) + (vertex >> 2u));
 }
 
-// The key light's share of a face square to it in linear light, lin(A + K) - lin(A), A the ambient and K the key (the
-// display's encoding, 0 up): the raster sums them there and clamps at white, so an overlit stage (Dusty Dune's 0.42 +
-// 0.85) shows every face past n.l 0.68 at its art's whole colour. The tracer takes the light whole up to A + K of
-// kRtKeyMost, and the display's shoulder (rt_tone.hlsli) bends what passes white as the console's clamp did: clamped
-// here, a face at n.l 0.5 took 0.50 where the game shows 0.69, and at 0.7 0.67 where it shows 1, every overlit stage a
-// fifth to a third darker than the game. A stage whose A + K stays under 1 is as it was.
-constexpr float kRtKeyMost = 2.0f;
+// The key light's share of a face square to it in linear light, lin(sat(A + K)) - lin(A), A the ambient and K the key
+// (the display's encoding, 0 up): the raster sums them there and clamps at white, so an overlit stage (Dusty Dune's
+// 0.42 + 0.85) shows every face past n.l 0.68 at its art's whole colour and never past it. The shaders follow the same
+// curve along n.l (rt_frame.hlsli rt_sun_facing: lin(sat(A + K n.l)) - lin(A) over this), so a face at n.l 0.5 takes
+// what the game shows it (0.69 on Dusty Dune) and one square to the sun no more than white: taken unclamped (up to
+// A + K of 2, lin 1.69 over 1) and linear in n.l, sunlit sand, foam and grass took 1.7 times the game's light with the
+// sky and the bounce on top, and a sixth of Sea Slide's picture clipped to white.
 float rt_key_share(float ambient, float key) noexcept {
     const float a = std::isfinite(ambient) ? std::clamp(ambient, 0.0f, 1.0f) : 0.0f;
     const float k = std::isfinite(key) ? std::max(key, 0.0f) : 0.0f;
-    return std::max(std::pow(std::min(a + k, kRtKeyMost), kRtAmbientGamma) - std::pow(a, kRtAmbientGamma), 0.0f);
+    return std::max(std::pow(std::min(a + k, 1.0f), kRtAmbientGamma) - std::pow(a, kRtAmbientGamma), 0.0f);
 }
 
 // A lit draw's own light against the frame's (item word 22, rt_common.hlsli rt_item_light). The traced sun and sky are
@@ -2235,8 +2235,8 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     // the key light's colour (0-255 in the list) and the ambient its draws read (0-1), channel by channel; the factor's
     // ratio is that light with the traced visibility over it without. A set without both keeps the even shares. The
     // raster sums them in the display's encoding and multiplies the colour there: in linear light a white face square
-    // to its key shows lin(A + K) and one in shade lin(A), so the sun's light is the difference (rt_key_share: past
-    // white as well, the display's shoulder its clamp; rt_shade.hlsli rt_sun_light) and no exposure stands between the
+    // to its key shows lin(A + K) and one in shade lin(A), so the sun's light is the difference (rt_key_share, at
+    // white as the raster clamps it; along n.l the same curve: rt_frame.hlsli rt_sun_facing) and no exposure stands between the
     // two (rt_tone.hlsli): a dim key stays dim.
     float key_light[3]{}, ambient_light[3]{};
     bool stage_named = false;
@@ -2255,7 +2255,10 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass
     for (int c = 0; c < 3; ++c) {
         in.sun_light[c] = (stage_named ? rt_key_share(ambient_light[c], key_light[c]) : kRtSunShare) * stage.sun_gain;
         in.sky_light[c] = (stage_named ? ambient_light[c] : 1.0f - kRtSunShare) * stage.ambient_gain;
+        in.sun_curve[0][c] = stage_named ? std::min(ambient_light[c], 1.0f) : 0.0f;
+        in.sun_curve[1][c] = stage_named ? key_light[c] : 0.0f;
     }
+    in.sun_curve[0][3] = stage_named ? 1.0f : 0.0f;
     // A stage with air (its row's, rt_stages.tsv) sees its sun through it: lower, warmer, at the same brightness (a
     // white sun 19 degrees up over a painted gold sand under a blue sky lit it sage). Space keeps the key's colour.
     const float up_length = vector_length(in.up);

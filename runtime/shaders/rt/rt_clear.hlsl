@@ -128,12 +128,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (foam) {
         const float density = saturate((material_rough - kFallGloss) / (1.0f - kFallGloss));
         const float facing = dot(n, g_sun.xyz);
-        const float3 lit = sun * v * (max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) + max(g_sky_light.rgb, 0.0f);
+        const float3 lit = (sun_traced ? rt_sun_facing(max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) : float3(0.0f, 0.0f, 0.0f)) * v +
+                           max(g_sky_light.rgb, 0.0f);
         under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {
-            const float3 lit = sun * v * max(dot(n, g_sun.xyz), 0.0f) + sky;
+            const float3 lit = (sun_traced ? rt_sun_facing(dot(n, g_sun.xyz)) : float3(0.0f, 0.0f, 0.0f)) * v + sky;
             under = lerp(rt_clear_art(at) * lit, t, clear_);
         }
     }

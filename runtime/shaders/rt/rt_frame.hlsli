@@ -65,7 +65,27 @@ cbuffer FrameConstants : register(b0) {
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
     float4 g_lens[4];       // the four nearest black holes' cores, the nearest first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
                             // space, w the radius (0: none)
+    float4 g_sun_curve[2];  // the raster's light the sun's follows (rt_sun_facing): [0] rgb A, [1] rgb K (the display's
+                            // encoding), [0] w 1 when known
 };
+
+// The sun's diffuse light on a face at `facing` (its n.l, or the share of the sun a leaf passes) as the raster lights
+// it: GX sums the ambient and the key by n.l in the display's encoding and clamps at white (program.hlsli light_term),
+// so in linear light a face takes lin(sat(A + K n.l)) - lin(A) of the sun, concave in n.l and never past white; this
+// over the same at n.l 1 times g_sun_light (lin(sat(A + K)) - lin(A), the stage's gains and air on it). The sun's
+// visibility multiplies it. Unknown A and K (no key light named): n.l alone.
+float3 rt_sun_facing(float facing) {
+    facing = saturate(facing);
+    const float3 sun = max(g_sun_light.rgb, 0.0f);
+    if (g_sun_curve[0].w == 0.0f) {
+        return sun * facing;
+    }
+    const float3 a = saturate(g_sun_curve[0].rgb), k = max(g_sun_curve[1].rgb, 0.0f);
+    const float3 shade = pow(max(a, 1e-6f), 2.2f);
+    const float3 whole = pow(max(saturate(a + k), 1e-6f), 2.2f) - shade;
+    const float3 part = pow(max(saturate(a + k * facing), 1e-6f), 2.2f) - shade;
+    return sun * select(whole > 1e-6f, saturate(part / max(whole, 1e-6f)), facing.xxx);
+}
 
 // I, the sky and bounce light at a surface, as a surface takes it: as traced (a corner, a ship's underside, a cave as
 // dark as the light that reaches it), held to two and a half times the open lighting sky's luminance at most (a

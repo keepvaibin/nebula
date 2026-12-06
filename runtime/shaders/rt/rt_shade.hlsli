@@ -844,7 +844,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    return shade_surface(m, lobes, sun * facing + d + o, o, highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + o, o, highlight);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water,
@@ -866,7 +866,7 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
                                  rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
-    return shade_surface(m, lobes, sun * facing + d + o, o, highlight);
+    return shade_surface(m, lobes, rt_sun_facing(facing) * own.sun * v + d + o, o, highlight);
 }
 
 // ---- What a mirrored ray sees: one function for every mirror the passes trace.
