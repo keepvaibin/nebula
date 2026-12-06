@@ -21,6 +21,7 @@
 // g_pass.y the preset (0 Medium, 1 High, 2 Low), g_pass.z bit 0 a frame before to read, g_pass.w the shading frame's
 // first byte. Dispatch: 12 x (7 x 48) groups of 8 x 8 (a slice is 7 group rows).
 #include "rt_shade.hlsli"
+#include "rt_air.hlsli"
 #include "rt_sample.hlsli"
 
 Texture3D<float4> g_before_volume : register(t9);
@@ -28,24 +29,14 @@ Texture3D<float4> g_before_lights : register(t10);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_volume : register(u0);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_lights : register(u1);
 
-static const uint3 kCells = uint3(96u, 54u, 48u);
-static const float kNear = 50.0f, kFar = 20000.0f;
 static const float kKeep = 0.9f;          // what of the sum over frames stays each frame
 static const float kSkyReach = 4000.0f;   // the sky ray's reach (High)
 static const float kSkyHidden = 0.25f;    // what of the sky's light a froxel keeps whose sky ray meets something
 
-float slice_depth(float k) {
-    return kNear * pow(kFar / kNear, k / float(kCells.z));
-}
-
-float depth_slice(float depth) {
-    return log(max(depth, 1.0f) / kNear) / log(kFar / kNear) * float(kCells.z);
-}
-
 // The eye-space place of a point of the volume (cell units).
 float3 volume_place(float3 cell) {
-    const float2 pixel = g_viewport.xy + cell.xy / float2(kCells.xy) * g_viewport.zw;
-    return rt_eye_ray(g_ray, pixel) * slice_depth(cell.z);
+    const float2 pixel = g_viewport.xy + cell.xy / float2(kAirCells.xy) * g_viewport.zw;
+    return rt_eye_ray(g_ray, pixel) * air_slice_depth(cell.z);
 }
 
 // The local lights in the air: 4 candidates of the grid's cell by RIS, one kept.
@@ -107,7 +98,7 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint3 froxel = uint3(group.x * 8u + thread.x, (group.y % 7u) * 8u + thread.y, group.y / 7u);
-    if (any(froxel >= kCells)) {
+    if (any(froxel >= kAirCells)) {
         return;
     }
     rt_shade_begin(g_pass.w);
@@ -150,9 +141,9 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
         if (away > 1.0f) {
             const float2 pixel = float2((before.x / away - g_ray_before.y) / g_ray_before.x,
                                         (before.y / away - g_ray_before.w) / g_ray_before.z);
-            const float3 cell = float3((pixel - g_viewport.xy) / g_viewport.zw * float2(kCells.xy), depth_slice(away));
-            if (all(cell >= 0.0f) && all(cell <= float3(kCells))) {
-                const float3 inner = clamp(cell, 0.5f, float3(kCells) - 0.5f) / float3(kCells);
+            const float3 cell = float3((pixel - g_viewport.xy) / g_viewport.zw * float2(kAirCells.xy), air_depth_slice(away));
+            if (all(cell >= 0.0f) && all(cell <= float3(kAirCells))) {
+                const float3 inner = clamp(cell, 0.5f, float3(kAirCells) - 0.5f) / float3(kAirCells);
                 const float4 kept = g_before_volume.SampleLevel(g_wrap, inner, 0.0f);
                 const float4 kept_lamps = g_before_lights.SampleLevel(g_wrap, inner, 0.0f);
                 if (all(kept == kept) && all(kept_lamps == kept_lamps)) {

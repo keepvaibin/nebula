@@ -3,10 +3,9 @@
 // by Factor, then adds Added (out = scene x Factor + Added). Where the tracer knows a surface's own colour (S.base, a
 // 1), the scene's colour goes (Factor 0) and Added is the traced shading: the colour under full light, linear, by the
 // light the surface takes, the sun's (its traced visibility V, its facing), the sky's and the bounce's (I, where the
-// sky and bounce light ran; else the open sky by the near field's openness O), the lamps' (D), brought to the scene's
-// brightness by the stage's exposure (a surface square to the sun in full sun and open sky at its colour), lifted
-// toward the one that shows the player's ground in full sun at its colour, so a ground under a low sun is darker than
-// a face square to it, as it is lit, and a shadow is the sky's share alone, the colour the sky and the bounce give it.
+// sky and bounce light ran; else the open sky by the near field's openness O), the lamps' (D), in the raster's own light
+// (rt_tone.hlsli: no exposure; a dark stage as dark as the game made it), so a ground under a low sun is darker than a
+// face square to it, as it is lit, and a shadow is the sky's share alone, the colour the sky and the bounce give it.
 // Then the display's range: a shoulder on the brightest channel that keeps the hue, so a lit highlight bends to white
 // and never clips; in the wide scene (HDR output) the light past white goes as it is. The console's light, clamped at white, goes with the scene's colour. Where only
 // the record's colour is known (S.base a 0: no triangle found, a mesh past the bound arenas) that colour is shaded the
@@ -21,10 +20,17 @@
 // Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
 // display's range already) goes in place of the scene's; the raster leaves those draws out. The lamps' light the next
 // frame's hits read stays the opaque surface's.
+// About a black hole's core (g_lens) the rays bend (rt_lens): the sky, the stars and what stands behind it are seen
+// warped about its black horizon, and the faces near it take its disc's warm and violet light.
+// Between the eye and what it sees, the air (a stage with air: rt_scatter.hlsl): the light it scatters toward the eye
+// added, what it lets through of the surface's (Beer-Lambert), the sky behind everything too: distance haze, a
+// desert's golden air, shafts of sun between trees.
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17), bit 4 the clear layer's colour (t18).
+// specular picture (t17), bit 4 the air's scatter (t18).
 #include "rt_common.hlsli"
+#include "rt_shade.hlsli"
 #include "rt_tone.hlsli"
+#include "rt_air.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -35,6 +41,7 @@ Texture2D<float4> g_lamps : register(t14);     // rgb D, the lamps' light filter
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 Texture2D<float4> g_indirect : register(t16);  // rgb I, the sky and bounce light (rt_indirect_up.hlsl); bit 2
 Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share; bit 3
+Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in light units (the next frame's hits)
@@ -44,6 +51,76 @@ static const float kLandingCue = 0.30f;
 // The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
 // petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
 static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
+
+// A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within 5R
+// of its centre is bent toward it, by the angle a mass whose horizon is R turns light passing at b (2R / b, Einstein's
+// law for a ray far from it), held under kLensBendMost; the whole bend inside 3R, none from 5R. A ray passing inside R is
+// swallowed: black. The bent ray goes on from its nearest point to the centre and shows what it meets (the reflections'
+// walk, rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), and the light that
+// circles the hole once before it leaves, the photon ring, shows as a thin bright rim at 1.5R. `far_`: how far the
+// pixel's own surface is along the ray (0: none, the sky): a surface nearer than the hole's middle is not bent. False:
+// no lens bends the ray.
+static const float kLensBendMost = 1.4f;                      // radians
+static const float3 kLensRim = float3(0.55f, 0.42f, 0.30f);   // the photon ring's own light, warm, in light units
+static const float kLensRimWidth = 0.12f;                     // of R
+bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen) {
+    seen = float3(0.0f, 0.0f, 0.0f);
+    [loop] for (uint n = 0u; n < 2u; ++n) {
+        const float4 lens = g_lens[n];
+        if (!(lens.w > 0.0f)) {
+            break;  // the nearest first; none past the first empty
+        }
+        const float t = dot(lens.xyz, dir);
+        if (t <= 0.0f || (far_ > 0.0f && far_ < t)) {
+            continue;
+        }
+        const float3 off = lens.xyz - t * dir;
+        const float b = length(off);
+        const float r = lens.w;
+        if (b >= 5.0f * r) {
+            continue;
+        }
+        rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
+        if (b < r) {
+            return true;  // past its horizon: no light comes back
+        }
+        const float bend = min(2.0f * r / b, kLensBendMost) * (1.0f - smoothstep(3.0f * r, 5.0f * r, b));
+        const float3 toward = off / b;
+        const float3 bent = normalize(dir * cos(bend) + toward * sin(bend));
+        uint seed = rt_seed(pixel, g_more.y, 71u);
+        const float3 behind = rt_mirror_seen(dir * t, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
+        const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
+        const float ring = exp(-rim * rim);
+        seen = behind * (1.0f + ring) + kLensRim * ring;
+        return true;
+    }
+    return false;
+}
+
+// The light a black hole's disc gives the faces near it (the dust it pulls in, glowing as it falls): warm orange near the
+// hole, violet farther out, falling as the square of the distance from it, nothing past 12R; at 2R a face square to it
+// takes kAccretion / 4 of it. `place` and `normal` in the eye's space.
+static const float kAccretion = 0.6f;
+static const float3 kAccretionWarm = float3(1.0f, 0.48f, 0.16f), kAccretionViolet = float3(0.52f, 0.30f, 1.0f);
+float3 rt_accretion(float3 place, float3 normal) {
+    float3 light = float3(0.0f, 0.0f, 0.0f);
+    [loop] for (uint n = 0u; n < 2u; ++n) {
+        const float4 lens = g_lens[n];
+        if (!(lens.w > 0.0f)) {
+            break;
+        }
+        const float3 to = lens.xyz - place;
+        const float d = length(to);
+        const float r = lens.w;
+        if (d >= 12.0f * r || d <= r) {
+            continue;
+        }
+        const float near_ = r / d;
+        const float3 hue = lerp(kAccretionWarm, kAccretionViolet, smoothstep(2.0f * r, 10.0f * r, d));
+        light += hue * (kAccretion * near_ * near_ * saturate(dot(normal, to / d)) * (1.0f - smoothstep(8.0f * r, 12.0f * r, d)));
+    }
+    return light;
+}
 
 // The pixel's factor and added colour. The clear layer (rt_clear.hlsl) is drawn over them by the renderer where the
 // game drew its first water or glass (RenderCore::rt_clear_over).
@@ -83,10 +160,27 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 guide = g_guide.Load(pixel);
     // A developer's view (core::RtFrameInput::view): 1 what each pixel is shaded from, 2 its colour, 3 its light, 4 the
     // sun's, 5 the specular picture, 6 I as traced (before its limits), 7 I with no neighbour's reservoir
-    // (rt_indirect.hlsl), each by the exposure.
+    // (rt_indirect.hlsl).
     const uint view = g_more.z >> 16u & 7u;
+    // Through a black hole's lens: the bent ray's light in place of the scene's (the sky's too).
+    if (view == 0u && g_lens[0].w > 0.0f) {
+        const float3 place = guide.a == 0.0f ? float3(0.0f, 0.0f, 0.0f) : place_at(pixel.xy);
+        const float far_ = length(place);
+        const float3 dir = far_ > 0.0f ? place / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f));
+        float3 seen;
+        if (rt_lens(dir, far_, id.xy, seen)) {
+            apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(seen), 0.0f));
+            g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            return;
+        }
+    }
     if (guide.a == 0.0f) {
-        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+        // The sky (the raster's) behind all the air the volume holds: let through by its share, the air's light added.
+        float4 sky_air = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        if ((g_pass.w & 16u) != 0u && view == 0u) {
+            sky_air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, kAirFar);
+        }
+        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(sky_air.aaa, 1.0f), float4(rt_tone(max(sky_air.rgb, 0.0f)), 0.0f));
         g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
@@ -111,17 +205,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
     const float3 sky = max(g_sky_light.rgb, 0.0f);
-    const float3 sun = sun_traced ? max(g_sun_light.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
+    const float3 sun_frame = sun_traced ? max(g_sun_light.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
     float3 sky_seen = sky * open_;
     if ((g_pass.w & 4u) != 0u) {
         sky_seen = rt_indirect_held(g_indirect.Load(pixel).rgb);
     }
-    // The light it takes; the exposure that shows a surface square to the sun, in full sun and open sky, as its colour
-    // (the light units the lamps and the specular picture are kept in), and the display's key over it.
-    const float exposure = rt_exposure(sun, sky);
-    const float key = rt_display_key(sun, sky);
+    // Its own light against the frame's (rt_item_light): the raster's ambient and key for its draw.
+    RtItemLight own = rt_item_light_frame();
+    if (own_item != 0u) {
+        own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
+    }
+    sky_seen = rt_item_sky(own, sky_seen, sky, open_);
+    // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
     const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float cue = 1.0f;
@@ -136,17 +233,21 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float leaf = dot(colour, kLuminance);
         sun_tint = leaf > 1e-4f ? lerp(sun_tint, min(colour / leaf, 3.0f), 0.5f) : sun_tint;
     }
-    const float3 light = sun * sun_tint * facing * v + sky_seen;
-    // The lamps' light in light units, for the next frame's hits the screen shows.
-    g_lamps_seen[id.xy] = float4(lamps / exposure, 0.0f);
+    const float3 sun = sun_frame * own.sun;
+    float3 light = sun * sun_tint * facing * v + sky_seen;
+    if (g_lens[0].w > 0.0f) {
+        light += rt_accretion(place_at(pixel.xy), smooth_);
+    }
+    // The lamps' light, for the next frame's hits the screen shows.
+    g_lamps_seen[id.xy] = float4(lamps, 0.0f);
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (view != 0u) {
         const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * facing)
                            : view == 2u ? colour
-                           : view == 3u ? light * exposure * 0.5f
-                           : view == 5u ? max(mirror.rgb, 0.0f) * exposure
-                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * exposure * 0.5f
-                           : sun * facing * v * exposure * 0.5f;
+                           : view == 3u ? light * 0.5f
+                           : view == 5u ? max(mirror.rgb, 0.0f)
+                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
+                           : sun * facing * v * 0.5f;
         if (view == 1u) {
             apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
         } else {
@@ -156,8 +257,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     // The traced shading in place of the scene's: the diffuse by its share, the specular picture over it.
-    const float3 shaded = colour * saturate(mirror.a) * (light * exposure * cue + lamps) + max(mirror.rgb, 0.0f) * exposure * cue;
-    rt_count_sum(32u, dot(light * exposure, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
+    float3 shaded = colour * saturate(mirror.a) * (light * cue + lamps) + max(mirror.rgb, 0.0f) * cue;
+    if ((g_pass.w & 16u) != 0u) {
+        const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
+        shaded = shaded * saturate(air.a) + max(air.rgb, 0.0f);
+    }
+    rt_count_sum(32u, dot(light, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(shaded, key), 0.0f));
+    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_tone(shaded), 0.0f));
 }

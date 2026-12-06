@@ -181,7 +181,7 @@ std::uint32_t real_time_nodes() {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
                                               node.shader == RtShader::LightsSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
-        count += node.reference || lamps || node.clear ? 0u : 1u;
+        count += node.reference || lamps || node.clear || node.volume ? 0u : 1u;
     }
     return count;
 }
@@ -270,7 +270,8 @@ bool the_indirect_light_plans_its_passes() {
     // reflections and their composite, R at the composite. The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
-            const bool allowed = (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror)) ||
+            const bool allowed = (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter)) ||
+                                 (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
                                  (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
@@ -311,6 +312,57 @@ bool the_indirect_light_plans_its_passes() {
     ok &= expect(rt_res_info(RtRes::GiReservoirs).history && rt_res_info(RtRes::GiReservoirs).size == RtSize::Half &&
                      rt_res_info(RtRes::Indirect).size == RtSize::Full && rt_res_info(RtRes::LampsSeen).history,
                  "the reservoirs keep their history at half size, I at full size, the lamps' light for the next gather");
+    return ok;
+}
+
+// The light in the air: planned where the stage has air and the sky and bounce light runs (its shading frame), the volume
+// then its integral before the clear layer and the apply that read it; never without either, never in the reference.
+// Its images are volumes of kRtFroxels, the volume's two with their frame before's.
+bool the_air_plans_its_passes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    for (const bool air : {false, true}) {
+        for (const bool indirect : {false, true}) {
+            RtPlanInput in{true, true, true};
+            in.volume = air;
+            in.indirect = indirect;
+            in.clear = true;
+            const RtPlan plan = rt_plan(in);
+            std::vector<std::string_view> names;
+            std::uint32_t at_scatter = 0u, at_clear = 0u, at_apply = 0u;
+            for (std::uint32_t n = 0; n < plan.count; ++n) {
+                const RtNode& node = kRtNodes[plan.nodes[n]];
+                if (node.volume) {
+                    names.emplace_back(node.name);
+                }
+                at_scatter = node.shader == RtShader::Scatter ? n : at_scatter;
+                at_clear = node.shader == RtShader::Clear ? n : at_clear;
+                at_apply = node.shader == RtShader::Apply ? n : at_apply;
+            }
+            const bool planned = air && indirect;
+            const std::vector<std::string_view> expected{"volume", "scatter"};
+            ok &= expect(plan.volume == planned && (planned ? names == expected && at_scatter < at_clear && at_clear < at_apply : names.empty()),
+                         planned ? "air and the sky's light: the volume, its integral, then the clear layer and the apply"
+                                 : "no air, or no shading frame: no volume");
+        }
+    }
+    RtPlanInput reference{true, true, true};
+    reference.reference = true;
+    reference.volume = true;
+    reference.indirect = true;
+    const RtPlan plan = rt_plan(reference);
+    bool any = false;
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        any = any || kRtNodes[plan.nodes[n]].volume;
+    }
+    ok &= expect(!any && !plan.volume, "the reference plans no volume");
+    ok &= expect(rt_res_info(RtRes::Volume).size == RtSize::Froxel && rt_res_info(RtRes::Volume).history &&
+                     rt_res_info(RtRes::VolumeLights).history && rt_res_info(RtRes::Scatter).size == RtSize::Froxel &&
+                     !rt_res_info(RtRes::Scatter).history && rt_res_base(RtRes::VolumeBefore) == RtRes::Volume &&
+                     rt_res_base(RtRes::VolumeLightsBefore) == RtRes::VolumeLights,
+                 "the volumes are froxels; the volume's two keep the frame before's, the integral none");
     return ok;
 }
 
@@ -665,9 +717,9 @@ bool the_stage_rows_are_read() {
     bool ok = true;
     RtStageTable table;
     const std::size_t rows = table.read(
-        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\tnote\r\n"
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tnote\r\n"
         "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
-        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t\r\n"
         "TestB\tkey\r\n"
         "\tobject\r\n");
     ok &= expect(rows == 3u && table.size() == 3u, "three named rows are read (a row without a name is not)");
@@ -679,10 +731,12 @@ bool the_stage_rows_are_read() {
     ok &= expect(a != nullptr && a->sun == RtStage::Sun::Fixed && a->direction[1] == 1.0f && a->direction[0] == 0.0f,
                  "a direction toward the sun is a fixed sun, unit length");
     ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
-                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept,
+                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
+                     a->wave_scale == 1.0f,
                  "a cell out of range is held to it; exposure high is never under low; every column is read");
     const RtStage* b = table.find(rt_stage_hash("TestB"));
-    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key, "a short row keeps its cells' defaults");
+    ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale,
+                 "a short row keeps its cells' defaults");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
@@ -792,12 +846,68 @@ bool a_record_reads_back_whole() {
                  "a row the game tints, tints the light");
     const float off[3] = {0.0f, 0.0f, 0.0f};
     ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    // Flags 2 (byte 101): a back-face twin is hidden and a twin; the review's hidden alone is no twin; a lens is a lens.
+    std::uint8_t flagged[kRtmtBytes]{};
+    flagged[0] = kRtmtWater;
+    flagged[kRtmtFlags2At] = kRtmtTwin2;
+    RtLook twin;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.twin && twin.hidden && !twin.lens, "a back-face twin: hidden as a twin");
+    flagged[kRtmtFlags2At] = kRtmtHidden2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.twin && twin.hidden, "the review's hidden: hidden, no twin");
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(!twin.twin && !twin.hidden && !twin.lens, "no flag: neither");
+    flagged[kRtmtFlags2At] = kRtmtLens2 | kRtmtHidden2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.lens && twin.hidden && !twin.twin, "a black hole's core: a lens, hidden");
+    // A painted material shows itself unless the cook de-baked it (HIT2_PAINTED_LIT); no other class ever does.
+    flagged[0] = kRtmtPainted;
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index & kRtLookShowsItself) != 0u, "painted, its light painted in: it shows itself");
+    flagged[kRtmtFlags2At] = kRtmtPaintedLit2;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index & kRtLookShowsItself) == 0u, "painted and de-baked: lit as any surface");
+    flagged[0] = 0u;  // a dielectric
+    flagged[kRtmtFlags2At] = 0u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect(twin.index == 0u, "a dielectric never shows itself");
+    // Water's wave scale (byte 102) in word 15 bits 20-27, a water class's alone.
+    flagged[0] = kRtmtWater;
+    flagged[kRtmtWaveScaleAt] = 115u;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index >> 20u & 255u) == 115u, "water's wave scale");
+    flagged[0] = kRtmtGlass;
+    rt_look_of_record(flagged, twin);
+    ok &= expect((twin.index >> 20u & 255u) == 0u, "glass has no waves");
+    return ok;
+}
+
+// The quality presets as the parts' levels (rt_walk.h rt_parts_of_quality): each part's two bits, Ultra's second ray.
+bool the_quality_presets_set_each_part() {
+    bool ok = true;
+    const auto level = [](std::uint32_t parts, unsigned part) { return parts >> (part * 2u) & 3u; };
+    const std::uint32_t low = rt_parts_of_quality(0u), medium = rt_parts_of_quality(1u), high = rt_parts_of_quality(2u),
+                        ultra = rt_parts_of_quality(3u);
+    ok &= expect(level(low, 0u) == 2u && level(low, 2u) == 1u && level(low, 3u) == 1u && level(low, 5u) == 0u,
+                 "Low: the sun at medium, the sky's light alone for the bounce, reflections low, no volume");
+    bool all_medium = true, all_high = true;
+    for (unsigned part = 0u; part < 6u; ++part) {
+        all_medium &= level(medium, part) == 2u;
+        all_high &= level(high, part) == 3u && level(ultra, part) == 3u;
+    }
+    ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
+    ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
+    ok &= expect(rt_parts_of_quality(9u) == ultra && RtFrameInput{}.parts == high, "past Ultra is Ultra; a frame's own is High");
     return ok;
 }
 
 int main() {
     bool ok = true;
     ok &= a_record_reads_back_whole();
+    ok &= the_quality_presets_set_each_part();
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();
     ok &= active_runs_the_graph();
@@ -806,6 +916,7 @@ int main() {
     ok &= the_reference_traces_every_sample();
     ok &= the_lamps_plan_their_passes();
     ok &= the_indirect_light_plans_its_passes();
+    ok &= the_air_plans_its_passes();
     ok &= the_light_grid_lists_each_emitter_where_it_reaches();
     ok &= the_emitters_are_finished_binned_and_linked();
     ok &= the_stage_rows_are_read();

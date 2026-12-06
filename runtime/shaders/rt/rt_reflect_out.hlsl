@@ -11,7 +11,7 @@
 //         face square to it and its visibility V. It is the sun's mirror image: no ray adds the disc.
 // lobes are the pixel's material (rt_mirror.hlsli mirror_material, from the surface images and item word 15) at its
 // n.v. A surface that shows itself (emissive, painted) has no lobe: 0. Glass and water on the second layer are the light
-// pass's (rt_light.hlsl).
+// pass's (rt_apply.hlsl).
 // Pass constants: g_pass.w bit 0: R is the reference's mean, and the local lights' highlights join it here; bit 1 the
 // local lights' highlights are bound (t14), bit 2 I (t16), bit 3 R (t9): each where a pass wrote it this frame.
 #include "rt_bindings.hlsli"

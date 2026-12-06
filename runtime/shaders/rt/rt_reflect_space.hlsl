@@ -8,11 +8,15 @@
 // While the average holds fewer frames than it will (n of `frames`, rt_reflect_time.hlsl), the footprint is wider by
 // sqrt(frames / n): the estimate's variance goes as 1 / (n taps) and taps as the radius squared, so the blur stands in
 // for the frames not yet held (ReBLUR: the accumulated frame count drives the radius, widest just after a disocclusion).
-// The ray's length sets apart near and far mirror images, which matters for a near mirror alone: in a rough lobe the
-// rays meet things at every distance (Battlerock's saucers at roughness 0.3: a ray now and then on a small dark rock
-// floating far off, the rest on the sky) and each is a sample of the same lobe. So the length's bound eases out from
-// roughness 0.05 to 0.25, and the footprint takes the neighbours' mean length there, not the pixel's own (ReBLUR's hit
-// distance reconstruction): one short ray would shrink the pixel's own footprint to itself and keep it a dark speck.
+// The ray's length sets apart near and far mirror images. In a rough lobe the rays meet things at every distance
+// (Battlerock's saucers at roughness 0.3: a ray now and then on a small dark rock floating far off, the rest on the
+// sky) and each is a sample of the same lobe; so from roughness 0.05 to 0.25 the bound loosens from a tenth of the
+// length to the length itself, against the neighbours' mean length, not the pixel's own (ReBLUR's hit distance
+// reconstruction: one short ray would shrink the pixel's footprint to itself and keep it a dark speck). Never off: a
+// reflection's edge where a near object meets the sky (a pillar mirrored in the floor) stays an edge at any roughness.
+// A sky miss's image is at infinity, where the footprint is the lobe's angle alone (hundreds of pixels at roughness
+// 0.5): it is held to kMissFootprint pixels (times the widening), so the sky's blur does not carry across a near
+// image's edge. The lobe's normal bound is the cosine to the power 0.5 / m (at least 4: 60 degrees apart weigh 0.06).
 // Channels: rgb the radiance seen, a the ray's length (0: no reflection here). Pass constants: g_pass.y the step;
 // g_pass.w bit 1: S.normal bound at t13 (the lobe by the shading normal, the plane by the geometric one, each whole;
 // without it the guide's packed normal for both); bit 2: n bound at t14.
@@ -25,6 +29,9 @@ Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_normals : register(t13);  // S.normal: rg the shading normal, ba the geometric one (rt_oct)
 Texture2D<float> g_frames : register(t14);  // n, this frame's (rt_reflect_time.hlsl)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
+
+// A sky miss's footprint at most, pixels (before the widening): the kernel's reach at step 2 (2 taps of 2, 4 to 5.7).
+static const float kMissFootprint = 4.0f;
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -49,8 +56,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 plane = whole ? rt_unoct(normals.ba) : normal;
     const float3 place = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
     const float off_plane = 1.5f * abs(g_ray.x) * guide.r + 0.002f * guide.r + 0.25f;
-    const float lobe = 0.1f / max(roughness * roughness, 0.001f);
     const float m = roughness * roughness;
+    const float lobe = max(0.5f / max(m, 0.001f), 4.0f);
     const float half_angle = 1.5707963f * m / (1.0f + m);
     float widen = 1.0f;
     if ((g_pass.w & 4u) != 0u) {
@@ -80,7 +87,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         reach = lerp(centre.a, lengths / count, length_eased);
     }
-    const float footprint = reach * tan(half_angle) / ((guide.r + reach) * abs(g_ray.x)) * widen;  // pixels
+    float footprint = reach * tan(half_angle) / ((guide.r + reach) * abs(g_ray.x)) * widen;  // pixels
+    if (centre.a >= kNoOccluder) {
+        footprint = min(footprint, kMissFootprint * widen);
+    }
+    const float length_room = lerp(0.1f, 1.0f, length_eased);
     const float rough_norm = roughness * roughness * 0.99f + 0.01f;
     float3 sum = centre.rgb * (kTap[0] * kTap[0]);
     float weight = kTap[0] * kTap[0];
@@ -104,7 +115,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float same = saturate(1.0f - apart / (off_plane * float(step_)));
             const float3 near_normal = whole ? rt_unoct(g_normals.Load(int3(at, 0)).rg) : rt_unpack_normal(near.a);
             const float facing = pow(max(dot(normal, near_normal), 0.0f), lobe);
-            const float length_like = lerp(exp(-abs(value.a - centre.a) / (0.1f * centre.a + 10.0f)), 1.0f, length_eased);
+            const float length_like = exp(-abs(value.a - reach) / (length_room * reach + 10.0f));
             const float rough_like = saturate(1.0f - abs(g_material.Load(int3(at, 0)).r - roughness) / rough_norm);
             const float w = kTap[abs(x)] * kTap[abs(y)] * same * facing * length_like * rough_like * within;
             sum += value.rgb * w;

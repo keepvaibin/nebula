@@ -343,6 +343,7 @@ public:
         assert(id < meshes_.size());
         return meshes_[id];
     }
+    [[nodiscard]] std::size_t mesh_count() const noexcept { return meshes_.size(); }
     // A mesh registered on its own (mesh_register) as the game gave it: visit(vertices, vertex_bytes, stride, indices or
     // null, index_count) under the registry's lock, the game being free to let it go meanwhile; false where the id names
     // none now. A mesh the game let go stays until its GPU copy retires (apply): the list walking now may draw it, as

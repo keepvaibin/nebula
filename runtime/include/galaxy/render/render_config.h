@@ -78,6 +78,9 @@ struct RenderConfig {
     // Ray tracing (render/rt, core/rt_walk.h): a plain config.ini flag with no settings row, off by default. Off, or on a
     // device that cannot trace, nothing of the tracer is made (rt/rt_active.h).
     bool     ray_tracing_enabled = false;
+    // Its quality (core/rt_walk.h rt_parts_of_quality): 0 Low, 1 Medium, 2 High, 3 Ultra; config.ini's
+    // ray_tracing_quality, a name or a number. High by default: a device that traces at all traces every part well.
+    unsigned ray_tracing_quality = 2;
     // The game's bloom (game_bloom.h) at `bloom` percent of its strength (0 off, up to kMaxBloom).
     unsigned bloom               = 100;
 

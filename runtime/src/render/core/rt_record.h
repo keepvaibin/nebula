@@ -18,6 +18,11 @@ constexpr std::uint32_t kRtmtGlowSourceAt = 3u;   // glow_source: low 5 bits its
 constexpr std::uint32_t kRtmtEmissionAt = 32u;    // f32 emission[3]: what it shows with no light, in the base's convention
 constexpr std::uint32_t kRtmtGlowAt = 72u;        // f32 glow[4]: colour, then candela (below 0 a luminance; 0 no light)
 constexpr std::uint32_t kRtmtEnvMapAt = 100u;     // env_map (255 none)
+constexpr std::uint32_t kRtmtFlags2At = 101u;     // flags 2 (rt_measure.rs HIT2_*)
+constexpr std::uint8_t kRtmtPaintedLit2 = 1u << 0u;  // HIT2_PAINTED_LIT: a painted material de-baked, lit as any surface
+constexpr std::uint8_t kRtmtTwin2 = 1u << 1u;     // HIT2_TWIN_BACKFACE: the back sheet of a coplanar water or fall pair
+constexpr std::uint8_t kRtmtLens2 = 1u << 2u;     // HIT2_LENS: a black hole's core
+constexpr std::uint8_t kRtmtHidden2 = 1u << 3u;   // HIT2_HIDDEN: a stand-in the tracer replaces
 constexpr std::uint32_t kRtmtWaveScaleAt = 102u;  // HIT_WAVE_SCALE_AT: a water row's wave_scale x 255
 constexpr std::uint32_t kRtmtThroughAt = 103u;    // the sun's share on its far side x 255
 constexpr std::uint32_t kRtmtTintKeepAt = 112u;   // f32 tint_keep: below 0 the class's own
@@ -25,7 +30,10 @@ constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none),
 constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
-constexpr std::uint8_t kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+constexpr std::uint8_t kRtmtGlass = 3u, kRtmtEmissive = 6u, kRtmtPainted = 7u, kRtmtWater = 9u, kRtmtWaterFoam = 10u;  // hit_record.rs Class
+// Item word 15 bit 28 (rt_frame.hlsli kLookShowsItself): a painted material whose light is painted into its art and not
+// taken out (no HIT2_PAINTED_LIT): it shows its colour as its light, never lit again by the tracer.
+constexpr std::uint32_t kRtLookShowsItself = 1u << 28u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
@@ -36,7 +44,8 @@ constexpr float kRtEmissionMost = 4.0f;
 // its colour under full light, a byte a channel, and the share of its look a painted reflection carries; word 14 its
 // emission (bits 0-23, kRtEmissionMost) and the sun's share on its far side x 63 (bits 26-31); word 15 a clear thing's
 // share of its art's colour the light through it keeps at its own thickness (bits 0-7 x 255, 0 the class's own), its index ((n - 1) x 100,
-// bits 12-19) and a water row's wave scale (bits 20-27); word 17 its thickness in units. `known` false: a model cooked
+// bits 12-19), a water row's wave scale (bits 20-27) and whether it shows itself (bit 28, kRtLookShowsItself); word 17
+// its thickness in units. `known` false: a model cooked
 // without RTMT, or a mesh of no material: the table's defaults.
 struct RtLook {
     std::uint32_t look = 128u << 16u;      // class 0 (a dielectric), no flags, roughness 0.5, no metal
@@ -47,6 +56,14 @@ struct RtLook {
     std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
     bool known = false;
     bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
+    // A stand-in the tracer replaces (HIT2_HIDDEN: a screen-warp layer, the back-face twin of a fall's sheet): a blended
+    // draw of it is left out of the tracer's scene and of the raster while it traces. `lens` (HIT2_LENS): a black hole's
+    // core, whose bound bends the rays that pass near it (rt_glue.cpp, rt_apply.hlsl rt_lens).
+    // `twin` (HIT2_TWIN_BACKFACE, rt_water.tsv twin_backface): the back sheet of a coplanar front and back pair of water
+    // or falling water; hidden as well, so the pair is one surface, its front's, which the tracer meets from both sides.
+    bool hidden = false;
+    bool twin = false;
+    bool lens = false;
     // The material's slot of the map it reads through the normal (the record's env_map, byte 100: its painted
     // reflection), 0xFF none; the coordinate it reads it through (byte 116, from 1) and what that coordinate reads
     // (byte 117: rt_measure.rs ENV_*, bit 2 three rows). A record without the coordinate names no map.
@@ -63,6 +80,11 @@ struct RtLook {
     // to it scales the light (a lamp it dims, tints or turns off); `glow_cooked_known` false: none to scale by.
     float glow[4]{};
     std::uint8_t glow_source = 0u;
+    // The ambient its first colour channel reads where that channel is lit (its program head's ambient colour 0, word
+    // 17, and channel bits, word 19: enabled and lit by lights): the raster's A for a draw the game names no ambient
+    // for (rt_glue.cpp rt_item_light). `ambient_known` false: no program, or a channel the lights do not reach.
+    float ambient[3]{};
+    bool ambient_known = false;
     bool glow_cooked_known = false;
     float glow_cooked[3]{};
 };
@@ -108,9 +130,13 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     // Water's waves (rt_waves.hlsli sea_calm_from): its row's wave_scale in bits 20-27 (0: the stage's).
     look.index |= klass == kRtmtWater ? std::uint32_t{record[kRtmtWaveScaleAt]} << 20u : 0u;
     look.index |= clear ? rt_tint_keep_byte(number(kRtmtTintKeepAt)) : 0u;
+    look.index |= klass == kRtmtPainted && (record[kRtmtFlags2At] & kRtmtPaintedLit2) == 0u ? kRtLookShowsItself : 0u;
     look.thickness = std::max(number(68u), 0.0f);
     look.known = true;
     look.drawn_shadow = (flags & kRtmtDrawnShadow) != 0u;
+    look.twin = (record[kRtmtFlags2At] & kRtmtTwin2) != 0u;
+    look.hidden = (record[kRtmtFlags2At] & kRtmtHidden2) != 0u || look.twin;
+    look.lens = (record[kRtmtFlags2At] & kRtmtLens2) != 0u;
     const bool environment = (flags & kRtmtEnvironment) != 0u && record[kRtmtEnvCoordAt] != 0u;
     look.environment = environment ? record[kRtmtEnvMapAt] : std::uint8_t{0xFFu};
     look.env_coord = environment ? record[kRtmtEnvCoordAt] : std::uint8_t{0u};

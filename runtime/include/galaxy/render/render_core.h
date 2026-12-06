@@ -273,6 +273,9 @@ private:
     // The game's drop shadows of this walk's record (rt_takes_lamps reads them): those the tracer draws, and the landing
     // cue's line under the player.
     void rt_drops(const NebulaRtSignals& signals);
+    // The blended draws the review hides while tracing (RtLook::hidden), found at the walk's start so the raster leaves
+    // them out before the tracer's point as well as after it (their depth never stands where the scene holds nothing).
+    void rt_review_hidden();
     // A slot whose drop shadow the tracer draws this walk: its stencil volume's draws are left out (draw_walker.cpp).
     [[nodiscard]] bool rt_hides(std::uint32_t slot) const noexcept;
     // A draw (its item's place in the frame's list) of water or glass whose colour the tracer gave this walk
@@ -281,12 +284,16 @@ private:
     // The clear layer's colour drawn over the scene, once a walk: at the first hidden clear draw's turn (draw_walker.cpp),
     // else at the scene's end. A pass that holds that turn is walked with its draws made at once (rt_clear_over_in).
     void rt_clear_over();
+    // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
+    // draw the review hides is not).
+    void rt_clear_over_at(std::uint32_t draw);
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
 #else
     bool rt_takes_lamps() noexcept { return false; }
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
     void rt_clear_over() noexcept {}
+    void rt_clear_over_at(std::uint32_t) noexcept {}
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_stop() noexcept {}

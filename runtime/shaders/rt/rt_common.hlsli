@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// What the passes of a frame's traced light share (rt_surface, rt_sun, rt_lights, rt_light, and the passes of the
+// What the passes of a frame's traced light share (rt_surface, rt_sun, rt_lights, and the passes of the
 // sky, reflections, the light volume and the reference): the frame's bindings by register, the mesh memory and how a
 // pixel or a ray finds its triangle there, rays, and the surface images' encodings. A pass declares its own images
 // (t9-t20 read, u0-u7 written); what it does not use the compiler leaves out of it.
@@ -13,14 +13,54 @@
 #include "rt_sky.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
-// Twenty-two uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
+// Twenty-three uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
 // triangle: the arena bound (8 up: none), its attributes' and indices' first bytes there, an index's bytes, its
 // positions' first byte, its matrix's first row; for an alpha-tested material its first map among the textures (all
 // ones: none) and the alpha from which it is there; its matrix stream's first byte from 1 (0: the one row places every
 // vertex; else a uint a vertex names the matrix, six rows each from the item's first row); what a ray that meets it
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
-// and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare.
+// and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
+// word 22 its own light (rt_item_light).
 ByteAddressBuffer g_items : register(t1);
+// The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
+// the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
+// (the view is a rotation).
+float3 rt_wave_world(float3 p) {
+    const float4 h = float4(p, 1.0f);
+    return float3(dot(g_world_from_eye[0], h), dot(g_world_from_eye[1], h), dot(g_world_from_eye[2], h)) + g_look.xyz;
+}
+float3 rt_world_dir(float3 d) {
+    return float3(dot(g_world_from_eye[0].xyz, d), dot(g_world_from_eye[1].xyz, d), dot(g_world_from_eye[2].xyz, d));
+}
+float3 rt_eye_dir(float3 w) {
+    return g_world_from_eye[0].xyz * w.x + g_world_from_eye[1].xyz * w.y + g_world_from_eye[2].xyz * w.z;
+}
+// A lit draw's own light against the frame's (item word 22, rt_glue.cpp rt_item_light): the game lights each draw by
+// its own set's key and its material's ambient, the traced sun and sky are the set most draws read. Its sky over the
+// frame's sky, channel by channel, and its sun over the frame's sun; 1 where the word is 0.
+struct RtItemLight {
+    float3 sky;
+    float sun;
+};
+RtItemLight rt_item_light(uint at) {
+    const uint word = g_items.Load(at + 88u);
+    RtItemLight own;
+    own.sky = word != 0u ? float3(float(word & 255u), float(word >> 8u & 255u), float(word >> 16u & 255u)) / 32.0f : float3(1.0f, 1.0f, 1.0f);
+    own.sun = word != 0u ? float(word >> 24u & 127u) / 32.0f : 1.0f;
+    return own;
+}
+// The sky and bounce light `held` as a draw with its own ambient takes it: less of it where the ambient is lower; where
+// higher, the extra ambient as open sky (`open_`: how open it is near by) over the bounce as traced, so a bright pod's
+// fill does not multiply the sun its neighbours bounce.
+RtItemLight rt_item_light_frame() {
+    RtItemLight own;
+    own.sky = float3(1.0f, 1.0f, 1.0f);
+    own.sun = 1.0f;
+    return own;
+}
+float3 rt_item_sky(RtItemLight own, float3 held, float3 sky, float open_) {
+    return held * min(own.sky, 1.0f) + sky * open_ * max(own.sky - 1.0f, 0.0f);
+}
 ByteAddressBuffer g_sets : register(t2);   // 16 bytes a set: its lamp's place and radius (0: none)
 ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x) and the reservoirs' remap (g_kept.x)
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
@@ -757,12 +797,19 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
     }
     const float3 at_mesh = q[0] * (1.0f - where_.x - where_.y) + q[1] * where_.x + q[2] * where_.y;
     const float3 n_mesh = cross(q[1] - q[0], q[2] - q[0]);
-    const float scale = (length(float3(r0.x, r1.x, r2.x)) + length(float3(r0.y, r1.y, r2.y)) + length(float3(r0.z, r1.z, r2.z))) / 3.0f;
-    if (!(scale > 1e-9f) || !(dot(n_mesh, n_mesh) > 1e-18f)) {
+    if (!(dot(n_mesh, n_mesh) > 1e-18f)) {
         return 1.0f;
     }
-    const float deep = depth / scale;  // in the mesh's units
-    const float3 h = sea_curvature(at_mesh, normalize(n_mesh), max(2.0f * g_sun.w * deep, 1.0f), sea_calm(g_items.Load(at + 60u)));
+    // The surface's point and normal in the eye's space, then the waves' world (rt_wave_world: the surface's field).
+    const float4 hm = float4(at_mesh, 1.0f);
+    const float3 at_eye = float3(dot(r0, hm), dot(r1, hm), dot(r2, hm));
+    const float3 n_eye = float3(dot(r0.xyz, n_mesh), dot(r1.xyz, n_mesh), dot(r2.xyz, n_mesh));
+    if (!(dot(n_eye, n_eye) > 1e-18f)) {
+        return 1.0f;
+    }
+    const float deep = depth;
+    const float3 h = sea_curvature(rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)), max(2.0f * g_sun.w * deep, 1.0f),
+                                   sea_calm(g_items.Load(at + 60u)));
     const float c = deep * (1.0f - 1.0f / 1.333f);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticMost), kCausticMost);
@@ -771,8 +818,9 @@ float caustic_there(uint item, uint triangle_, float2 where_, float depth) {
 
 // Aerated water: a waterfall's sheet, foam, spray (NEBULA_HIT class 10; and falling water the old cook made clear glass
 // at index 1.33 and roughness 8: rt_clear_fall). Never a metre of sea: a veil kFoamVeil units through, lit as a diffuse
-// surface by the same sun, lamps and bounce as the rocks beside it; its pixels are reactive for the upscalers.
-static const uint kClassWaterFoam = 10u;
+// surface by the same sun and bounce as the rocks beside it (rt_clear.hlsl); its pixels are reactive for the upscalers.
+// Its class: rt_frame.hlsli kClassWaterFoam. A fall's clear streaks' roughness (its foam's from there to 1, rt_surface.hlsl).
+static const float kFallGloss = 0.22f;
 static const float kFoamVeil = 18.0f;  // units at normal incidence (10 to 25: a fall's clear gaps)
 static const float kFoamReactive = 0.85f;
 

@@ -121,8 +121,9 @@ float3 shade_metal_f0(uint kind) {
     return float3(0.673f, 0.637f, 0.585f);
 }
 // A metal's colour (its F0) from its kind and the art's linear colour: a kind's F0 tinted kShadeMetalTint toward the
-// art's hue; with no kind, the art's hue at no less than half its strength (a dark painted base under a painted
-// reflection is a metal whose look the reflection carried).
+// art's hue; with no kind, the art's hue at no less than half its strength: no metal reflects less than about half the
+// light at normal incidence (iron 0.56, aluminium 0.91, silver 0.97), and a dark painted base under a painted
+// reflection is a metal whose look the reflection carried (Battlerock's saucers: a mirror, not a dark one).
 float3 shade_metal_colour(uint kind, float3 art) {
     const float top = max(max(art.x, art.y), art.z);
     const float3 hue = top > 1e-4f ? art / top : float3(1.0f, 1.0f, 1.0f);

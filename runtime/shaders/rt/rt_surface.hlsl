@@ -211,65 +211,49 @@ uint triangle_by_ray(uint item, float2 centre, float away) {
 }
 
 // A water surface's normal at the pixel under ray tracing: bent by the sea's waves alone (sea_field, in the mesh's
-// space: a code-drawn sea as model water). The game's moving ripple maps are its colour, not its shape: their tiles,
+// space: a code-drawn sea as model water; the field in the world's: rt_wave_world). The game's moving ripple maps are its colour, not its shape: their tiles,
 // added to the waves, repeated as a grid across a whole sea. `place`: the pixel's point on the triangle (eye space);
 // `calm_body` the body's calm (rt_waves.hlsli sea_calm).
 static const float kShoreCalm = 60.0f;
-// A fall's sheet (main): its foam's density by the map's luminance, its clear streaks' roughness, its streaks' relief.
-static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFallGloss = 0.22f, kFoamRelief = 6.0f;
+// Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
+// surface, or sand standing out of it, is in front of it.
+static const float kShoreLift = 2.0f;
+static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
+// A fall's sheet (main): its foam's density by how white it shows, its clear streaks' roughness, its streaks' relief.
+static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
 float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, float3 place, float3 smooth_, float calm_body,
                     out float wave_variance) {
     wave_variance = 0.0f;
-    const uint arena = first.z;
-    if (arena >= kMeshNone) {
-        return smooth_;
-    }
-    const uint base = mesh_at(arena);
-    const uint3 corner = triangle_corners(first, second, triangle_);
-    float3 p[3], q[3];
-    float4 r0 = float4(0.0f, 0.0f, 0.0f, 0.0f), r1 = r0, r2 = r0;  // the mesh's matrix (the last corner's rows)
-    for (uint c = 0u; c < 3u; ++c) {
-        const uint row = vertex_rows(arena, base, second.w, stream, corner[c]);
-        r0 = asfloat(g_rows.Load4(row));
-        r1 = asfloat(g_rows.Load4(row + 16u));
-        r2 = asfloat(g_rows.Load4(row + 32u));
-        q[c] = asfloat(arena_words(arena, base + second.z + corner[c] * 12u));
-        const float4 h = float4(q[c], 1.0f);
-        p[c] = float3(dot(r0, h), dot(r1, h), dot(r2, h));
-    }
-    // The point among the corners.
-    const float3 e1 = p[1] - p[0], e2 = p[2] - p[0], e = place - p[0];
-    const float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), de1 = dot(e, e1), de2 = dot(e, e2);
-    const float area = d11 * d22 - d12 * d12;
-    if (!(abs(area) > 1e-12f)) {
-        return smooth_;
-    }
-    const float v = (d22 * de1 - d12 * de2) / area, w = (d11 * de2 - d12 * de1) / area;
-    const float3 at_mesh = q[0] + (q[1] - q[0]) * v + (q[2] - q[0]) * w;
-    // The mesh's scale (its matrix's columns' mean length) and the smooth normal in its space (the transpose: a
-    // rotation and a scale), so the field stands on the mesh and the normal is as continuous as the eye's.
-    const float scale = (length(float3(r0.x, r1.x, r2.x)) + length(float3(r0.y, r1.y, r2.y)) + length(float3(r0.z, r1.z, r2.z))) / 3.0f;
-    const float3 n_mesh = r0.xyz * smooth_.x + r1.xyz * smooth_.y + r2.xyz * smooth_.z;
-    if (!(scale > 1e-9f) || !(dot(n_mesh, n_mesh) > 1e-18f)) {
-        return smooth_;
-    }
-    // The pixel's footprint on the surface, in the mesh's units.
-    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.05f) / scale;
-    float3 g = sea_field(at_mesh, normalize(n_mesh), pixel, calm_body, wave_variance);
+    // The field in the world's space (rt_wave_world): one sea across every body of water. In each mesh's own space
+    // Beach Bowl's lagoon model and its code-drawn sea (OceanBowl) took waves of other sizes on other axes, and met
+    // at a line of changed waves along the reef.
+    const float3 at_world = rt_wave_world(place);
+    const float3 n_world = rt_world_dir(smooth_);
+    // The pixel's footprint on the surface, in units.
+    const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.05f);
+    float3 g = sea_field(at_world, n_world, pixel, calm_body, wave_variance);
     // The shore's calm: the waves die down where the bed is near under the surface (smoothstep over kShoreCalm units
     // to it), so the water laps onto a beach and does not break over it.
     {
         uint met;
-        const float bed = occluder_at(place - smooth_ * 0.5f, -smooth_, kShoreCalm, kMaskSolid | kMaskCutout, false, met);
-        const float calm = met != 0u ? smoothstep(0.0f, kShoreCalm, bed) : 1.0f;
+        const float bed = occluder_at(place + smooth_ * kShoreLift, -smooth_, kShoreCalm + kShoreLift, kMaskSolid | kMaskCutout, false, met) -
+                          kShoreLift;
+        // Sand standing over the point (a sheet that runs on under the shore's edge, inside the depth's slack): no
+        // waves. The probe down started inside the sand there and met nothing, which read as open sea, full waves
+        // against the sand's edge.
+        uint over;
+        occluder_at(place, smooth_, max(0.005f * length(place), 1.0f) + kShoreLift, kMaskSolid | kMaskCutout, false, over);
+        const float calm = over != 0u ? 0.0f : met != 0u ? smoothstep(0.0f, kShoreCalm, bed) : 1.0f;
         g *= calm;
         wave_variance *= calm * calm;
     }
     // The gradient in the eye's space (slopes keep under a scale), along the surface; the normal tilted against it.
-    float3 tilt = float3(dot(r0.xyz, g), dot(r1.xyz, g), dot(r2.xyz, g)) / scale;
+    float3 tilt = rt_eye_dir(g);
     tilt -= smooth_ * dot(tilt, smooth_);
-    const float3 bent = normalize(smooth_ - tilt);
-    return dot(bent, smooth_) > 0.5f ? bent : smooth_;
+    // A slope past kSlopeMost (60 degrees) held to it on its own bearing: a steep crest never snaps to the flat normal.
+    const float slope = length(tilt);
+    tilt *= slope > kSlopeMost ? kSlopeMost / slope : 1.0f;
+    return normalize(smooth_ - tilt);
 }
 
 [numthreads(8, 8, 1)]
@@ -378,7 +362,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The material: the hit record's numbers as the item table carries them.
     const uint look = third.w;
     const uint class_ = look & 255u, hit_flags = look >> 8u & 255u;
-    const uint flags = ((words4.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (class_ == kClassEmissive ? kSurfaceEmissive : 0u) |
+    // It shows itself: an emissive class, or a painted one whose light is painted into its art (kLookShowsItself).
+    const bool shows_itself = class_ == kClassEmissive || (g_items.Load(at_item + 60u) & kLookShowsItself) != 0u;
+    const uint flags = ((words4.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |
                        ((hit_flags & 16u) != 0u ? kSurfaceEnvironment : 0u) | ((words4.y & kItemThin) != 0u ? kSurfaceTwoSided : 0u);
     // Water's roughness is its waves' (Toksvig): alpha^2 the slope variance the level's filter took away,
     // written as sqrt(alpha) as every pass squares it; 0 where nothing was lost (a mirror, as before).
@@ -428,7 +414,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 sample_.rgb = rt_gained(sample_.rgb, gain);
             }
         }
-        base.rgb = rt_program_colour(shaded.z, mesh_at(shaded.z) + (program & 0x0FFFFFFFu) * 4u, sample_, vertex,
+        const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
+        base.rgb = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
                                      g_items.Load(at_item + 64u));
     }
     // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
@@ -450,7 +437,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 relief = smooth_ - kFoamRelief * 0.5f * (hu * along_u + hv * along_v);
         const float3 bumped = dot(relief, relief) > 1e-12f ? normalize(relief) : smooth_;
         g_normals[id.xy] = float4(rt_oct(dot(bumped, normal) > 0.05f ? bumped : smooth_), rt_oct(normal));
-        const float foam = smoothstep(kFoamClear, kFoamWhite, dot(sample_.rgb, luma));
+        // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as
+        // white water is white in every channel and the clear streaks' cyan is not; the map's luminance where no
+        // program draws it. By the map's luminance alone Beach Bowl's fall read foam nowhere: a smooth cyan sheet.
+        const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
+                                                                                      : dot(sample_.rgb, luma);
+        const float foam = smoothstep(kFoamClear, kFoamWhite, white);
         g_material[id.xy] = float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                    float(fourth.x >> 24u)) / 255.0f;
     }

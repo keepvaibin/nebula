@@ -442,6 +442,19 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
             const auto* values = at<std::uint32_t>(file, look.program_at + kRtProgramValuesAt);
             look.glow_cooked_known = rt_row_colour(values, look.glow_source & 31u, look.glow_cooked);
         }
+        // The ambient its lit colour channel reads (head words 17 and 19: rt_measure.rs program; bits 1 enabled, 4 lit
+        // by lights, as rt_common.hlsli rt_program_raster takes them).
+        if (look.program_at != 0u) {
+            std::uint32_t ambient = 0u, bits = 0u;
+            std::memcpy(&ambient, at<std::uint8_t>(file, look.program_at + 17u * 4u), sizeof(ambient));
+            std::memcpy(&bits, at<std::uint8_t>(file, look.program_at + 19u * 4u), sizeof(bits));
+            if ((bits & 5u) == 5u) {
+                for (unsigned c = 0; c < 3u; ++c) {
+                    look.ambient[c] = static_cast<float>(ambient >> (8u * c) & 255u) / 255.0f;
+                }
+                look.ambient_known = true;
+            }
+        }
     }
 }
 

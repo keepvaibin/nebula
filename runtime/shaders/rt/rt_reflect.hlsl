@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The reflections: the specular lobe of every lit surface of the opaque layer, traced up to a roughness (High 0.6,
-// Medium 0.25: Lumen's cut, past which the lobe is so wide that the sky and bounce light I stands for it; glass and
-// water at any). One ray along the view turned at the smooth normal, a mirror's own under roughness 0.03, else about
+// The reflections: the specular lobe of every lit surface of the opaque layer, traced up to a roughness (High and
+// Ultra 0.7, Medium 0.5: past it the lobe is so wide that the sky and bounce light I stands for it; brushed and glossy
+// metal, a saucer at 0.3, is traced; glass and water at any). One ray (Ultra two) along the view turned at the smooth
+// normal, a mirror's own under roughness 0.03, else about
 // a normal of the GGX distribution as the view sees it (Heitz 2018), from the frame's blue noise, drawn again where it
 // falls under the smooth or the geometric surface. Where it lands: that surface's radiance by the shared model
 // (rt_hit_radiance: its sun traced, the grid's lights, the screen's own I where the screen shows that very surface),
@@ -11,7 +12,8 @@
 // rt_reflect_out.hlsl), a the ray's length (0: the pixel does not reflect), which the filter over time reprojects the
 // mirror image by (NRD's in-lobe hit distance). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
-// Pass constants: g_pass.y 2 High (every reflecting class, the lights shadowed at hits), 1 Medium; g_pass.z bit 0 the
+// Pass constants: g_pass.y 3 Ultra (High, two rays a pixel), 2 High (every reflecting class, the lights shadowed at
+// hits), 1 Medium; g_pass.z bit 0 the
 // sky and bounce light's I is there to read, bit 1 the walk before's local lights (LampsSeen, t16), bit 2 the local
 // lights' highlights (t14), bit 3 the walk before's blended guide (t17) is bound (rt_screen_lights); g_pass.w the
 // shading frame's first byte in t4.
@@ -172,59 +174,66 @@ void main(uint3 id : SV_DispatchThreadID) {
     float far_ = kReflectReach;
     const bool painted_only = painted && roughness > (high ? kTracedRoughHigh : kTracedRoughMedium);
     if (!painted_only || !environment_seen(here, s.smooth_, roughness, seen)) {
-        // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
-        // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
-        // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
-        // geometric normal is one the lobe does not hold. After kLobeDraws, the mirror's own direction.
-        float3 dir = reflect(look, n);
-        if (roughness >= 0.03f) {
-            float2 u = rt_sample(id.xy, g_more.y, kSampleReflect);
-            for (uint draw = 0u; draw < kLobeDraws; ++draw) {
-                const float3 l = rt_ggx_reflect(n, -look, roughness * roughness, u);
-                if (dot(l, n) > 0.0f && dot(l, s.normal) > 0.0f) {
-                    dir = l;
-                    break;
+        const uint rays = g_pass.y >= 3u && roughness >= 0.03f ? 2u : 1u;
+        float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
+        for (uint ray_ = 0u; ray_ < rays; ++ray_) {
+            // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
+            // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
+            // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
+            // geometric normal is one the lobe does not hold. After kLobeDraws, the mirror's own direction.
+            float3 dir = reflect(look, n);
+            if (roughness >= 0.03f) {
+                float2 u = ray_ == 0u ? rt_sample(id.xy, g_more.y, kSampleReflect) : rt_random2(seed);
+                for (uint draw = 0u; draw < kLobeDraws; ++draw) {
+                    const float3 l = rt_ggx_reflect(n, -look, roughness * roughness, u);
+                    if (dot(l, n) > 0.0f && dot(l, s.normal) > 0.0f) {
+                        dir = l;
+                        break;
+                    }
+                    u = rt_random2(seed);
                 }
-                u = rt_random2(seed);
             }
-        }
-        if (dot(dir, s.normal) <= 0.0f) {
-            dir = reflect(dir, s.normal);  // the mirror's own under the geometric surface (a smooth normal far off it)
-        }
-        const float3 from = rt_ray_origin(s, dir);
-        const float cone = abs(g_ray.x) + 0.5f * roughness;
-        // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
-        // mirror, rt_light.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
-        // way to the first thing met (kReflectReach where none).
-        const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
-        far_ = look_.far_;
-        float3 end = look_.shown;
-        float3 painted;
-        // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
-        // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
-        // Space Junk's chrome, never black where the game shows it bright), a channel at a time.
-        if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted)) {
-            end = max(end, painted);
-        }
-        if (look_.hit) {
-            float3 o = rt_sky_mean();
-            float3 d_seen = float3(0.0f, 0.0f, 0.0f);
-            bool d_known = false;
-            if (look_.faces == 0u) {
-                // A thing met first (no clear face before it) takes what the screen knows of it: its I, and the lamps on it
-                // as the screen has them (g_pass.z bit 1: the walk before's), else the grid's.
-                float3 known;
-                if ((g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_indirect, look_.h, known)) {
-                    o = known;
-                } else if (rt_sharc_find(look_.h.at, look_.h.ns, known)) {
-                    o = known;
+            if (dot(dir, s.normal) <= 0.0f) {
+                dir = reflect(dir, s.normal);  // the mirror's own under the geometric surface (a smooth normal far off it)
+            }
+            const float3 from = rt_ray_origin(s, dir);
+            const float cone = abs(g_ray.x) + 0.5f * roughness;
+            // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
+            // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
+            // way to the first thing met (kReflectReach where none).
+            const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
+            if (ray_ == 0u) {
+                far_ = look_.far_;
+            }
+            float3 end = look_.shown;
+            float3 painted;
+            // Where it meets nothing, a surface with a painted reflection shows the sky along it (reference 2: the saucers
+            // mirror the galaxy's sky, Battlerock's gold nebula) or its own map where that is brighter (open space's black:
+            // Space Junk's chrome, never black where the game shows it bright), a channel at a time.
+            if (!look_.hit && (bits & kSurfaceEnvironment) != 0u && environment_seen(here, s.smooth_, roughness, painted)) {
+                end = max(end, painted);
+            }
+            if (look_.hit) {
+                float3 o = rt_sky_mean();
+                float3 d_seen = float3(0.0f, 0.0f, 0.0f);
+                bool d_known = false;
+                if (look_.faces == 0u) {
+                    // A thing met first (no clear face before it) takes what the screen knows of it: its I, and the lamps on it
+                    // as the screen has them (g_pass.z bit 1: the walk before's), else the grid's.
+                    float3 known;
+                    if ((g_pass.z & 1u) != 0u && rt_screen_cache(g_guide, g_indirect, look_.h, known)) {
+                        o = known;
+                    } else if (rt_sharc_find(look_.h.at, look_.h.ns, known)) {
+                        o = known;
+                    }
+                    d_known = (g_pass.z & 2u) != 0u &&
+                              rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
                 }
-                d_known = (g_pass.z & 2u) != 0u &&
-                          rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
+                end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
             }
-            end = rt_hit_radiance_with(look_.h, kRtShadeSunRay | kRtShadeLightRay, o, d_known, d_seen, seed);
+            seen_sum += look_.added + look_.tint * end;
         }
-        seen = look_.added + look_.tint * end;
+        seen = seen_sum / float(rays);
     }
     const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
     const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));

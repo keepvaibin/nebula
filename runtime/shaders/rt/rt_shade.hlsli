@@ -460,7 +460,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                 vertex += float4((h.flags & kRtHitVertexColour) != 0u ? rt_vertex_gain(rgb, gain[k]) : rgb, float(colour[k] >> 24u) / 255.0f) *
                           (k == 0u ? u : k == 1u ? v : w);
             }
-            programmed_colour = rt_program_colour(arena, base + (program & 0x0FFFFFFFu) * 4u, float4(map, h.alpha), vertex,
+            const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
+            programmed_colour = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, float4(map, h.alpha), vertex,
                                                   g_items.Load(at + 64u));
             programmed = true;
         }
@@ -475,7 +476,8 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     h.listed = (w3.z >> 24u & 1u) != 0u && !area;
     h.glow_body = (w3.z >> 25u & 1u) != 0u;
     h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
-    h.glows = (h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u) && !h.being;
+    // A painted material whose light is painted into its art (kLookShowsItself) shows its colour as an emissive does.
+    h.glows = (h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u || (w3.w & kLookShowsItself) != 0u) && !h.being;
     const float cooked_through = float(w3.z >> 26u) / 63.0f;
     h.through = cooked_through > 0.0f ? cooked_through
                                       : (w0.y & kItemThin) != 0u && (w0.y & kItemAlphaTested) != 0u ? kCardThrough : 0.0f;
@@ -832,8 +834,10 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     if (facing > 0.0f && (options & kRtShadeSunRay) != 0u) {
         v = rt_hit_sun(h, false, float2(0.0f, 0.0f));
     }
-    const float3 sun = rt_sun_light() * v;
-    const float3 d = d_known ? d_seen : rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed);
+    const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
+    const float3 sun = rt_sun_light() * own.sun * v;
+    const float3 d = rt_item_sky(own, d_known ? d_seen : rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed),
+                                 rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, g_sun.xyz, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
     return shade_surface(m, lobes, sun * facing + d + o, o, highlight);
@@ -852,8 +856,10 @@ float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float
     }
     const float turned = dot(h.ns, toward);
     const float facing = max((h.item_flags & kItemThin) != 0u ? abs(turned) : turned, 0.0f);
-    const float3 sun = rt_sun_light() * v;
-    const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed);
+    const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
+    const float3 sun = rt_sun_light() * own.sun * v;
+    const float3 d = rt_item_sky(own, rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, (options & kRtShadeLightRay) != 0u, seed),
+                                 rt_sky_mean(), 1.0f);
     const ShadeLobes lobes = shade_lobes(m, dot(h.ns, h.view));
     const float3 highlight = facing > 0.0f ? shade_highlight(m, lobes, h.ns, h.view, toward, g_sun.w) * sun : float3(0.0f, 0.0f, 0.0f);
     return shade_surface(m, lobes, sun * facing + d + o, o, highlight);

@@ -3,16 +3,20 @@
 // before, found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth,
 // at most 16 frames (a contact follows its caster as a shadow does), the history held inside what this frame's rays
 // saw over five by five pixels of the same object (their mean give or take 1.25 of their spread: rt_sun_time.hlsl's
-// rule, so a caster that moves leaves no trail). rt_indirect_up.hlsl averages it over three by three pixels.
+// rule, so a caster that moves leaves no trail). The near light (the light the blocked rays met, rgb) the same way,
+// by the same taps and frames, each channel held by its own spread. rt_indirect_up.hlsl averages both over three by
+// three pixels.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 
-Texture2D<float> g_raw : register(t9);             // V_near raw (rt_near.hlsl)
+Texture2D<float4> g_raw : register(t9);            // raw (rt_near.hlsl): rgb the near light, a V_near
 Texture2D<float2> g_history : register(t10);       // the frame before's: x V_near, y frames / most
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);        // xy the move in pixels, z the distance before (0: not known)
+Texture2D<float4> g_light_before : register(t14);  // the frame before's near light (rgb)
 RT_FORMAT(rg16f) RWTexture2D<float2> g_out : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u1);  // the near light over time (rgb)
 // Pass constants: g_pass.w 1: the near field ran the frame before (its history images hold it).
 
 float most_frames() {
@@ -32,20 +36,27 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const int2 pixel = int2(id.xy);
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const float raw = g_raw.Load(int3(pixel, 0));
+    const float4 raw_both = g_raw.Load(int3(pixel, 0));
+    const float raw = raw_both.a;
+    const float3 raw_light = raw_both.rgb;
     if (guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
         g_out[id.xy] = float2(raw, 1.0f / most_frames());
+        g_light[id.xy] = float4(raw_light, 1.0f);
         return;
     }
     float first = 0.0f, square = 0.0f, taps = 0.0f;
+    float3 light_first = float3(0.0f, 0.0f, 0.0f), light_square = float3(0.0f, 0.0f, 0.0f);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
             if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
-                const float value = g_raw.Load(int3(at, 0));
+                const float4 both = g_raw.Load(int3(at, 0));
+                const float value = both.a;
                 first += value;
                 square += value * value;
+                light_first += both.rgb;
+                light_square += both.rgb * both.rgb;
                 taps += 1.0f;
             }
         }
@@ -53,7 +64,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float mean = first / max(taps, 1.0f);
     const float spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
     const float low = min(raw, mean - 1.25f * spread - 0.02f), high = max(raw, mean + 1.25f * spread + 0.02f);
+    const float3 light_mean = light_first / max(taps, 1.0f);
+    const float3 light_spread = sqrt(max(light_square / max(taps, 1.0f) - light_mean * light_mean, 0.0f));
+    const float3 light_low = min(raw_light, max(light_mean - 1.25f * light_spread, 0.0f));
+    const float3 light_high = max(raw_light, light_mean + 1.25f * light_spread);
     float sum = 0.0f, frames = 0.0f, weight = 0.0f;
+    float3 light_sum = float3(0.0f, 0.0f, 0.0f);
     if (rt_history() && g_pass.w != 0u) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
@@ -73,15 +89,18 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float2 history = g_history.Load(int3(from, 0));
                 sum += history.x * w;
                 frames += history.y * w;
+                light_sum += g_light_before.Load(int3(from, 0)).rgb * w;
                 weight += w;
             }
         }
     }
     if (weight < 0.01f) {
         g_out[id.xy] = float2(raw, 1.0f / most_frames());
+        g_light[id.xy] = float4(raw_light, 1.0f);
         return;
     }
     const float count = min(frames / weight * most_frames() + 1.0f, most_frames());
     const float share = max(1.0f / count, 1.0f / most_frames());
     g_out[id.xy] = float2(lerp(clamp(sum / weight, low, high), raw, share), count / most_frames());
+    g_light[id.xy] = float4(lerp(clamp(light_sum / weight, light_low, light_high), raw_light, share), 1.0f);
 }

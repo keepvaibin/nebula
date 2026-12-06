@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference's means (rt_reference.hlsl) as the pictures the programs read, in the real-time passes' own encodings
-// (rt_light_space.hlsl, rt_lights_space.hlsl), so a reference picture differs from a preset's only by its signals.
+// (rt_apply.hlsl, rt_lights_space.hlsl), so a reference picture differs from a preset's only by its signals.
 // Runs after the filters, over what they wrote.
-//   Light: rgb the sun's light by V and the facing (D's a) and I; a keep (rt_light_space.hlsl's). With no traced sun
+//   Light: rgb the sun's light by V and the facing (D's a) and I; a keep (rt_apply.hlsl's). With no traced sun
 //     V from I (rt_untraced_v); the emitters alone (g_more.z bit 7) none.
 //   Added: rgb D.   Mirror: not written here (rt_reflect_out.hlsl composites the reference's R; with the reflections
 //     part off, the light pass's from I).

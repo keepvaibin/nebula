@@ -35,9 +35,11 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"sun-distance-before", ImageFormat::R16f, RtSize::Full, false},
     {"Nebula RT Sun Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Sun", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Near Raw", ImageFormat::R16f, RtSize::Full, false},
+    {"Nebula RT Near Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Near Average", ImageFormat::Rg16f, RtSize::Full, true},
     {"near-average-before", ImageFormat::Rg16f, RtSize::Full, false},
+    {"Nebula RT Near Light", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"near-light-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reservoirs", ImageFormat::Rgba16f, RtSize::Full, true},
     {"reservoirs-before", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -92,6 +94,11 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Volume", ImageFormat::Rgba16f, RtSize::Froxel, true},
+    {"volume-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
+    {"Nebula RT Volume Lights", ImageFormat::Rgba16f, RtSize::Froxel, true},
+    {"volume-lights-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
+    {"Nebula RT Scatter", ImageFormat::Rgba16f, RtSize::Froxel, false},
 };
 
 constexpr bool is_before(RtRes res) noexcept { return rt_res_base(res) != res; }
@@ -117,7 +124,6 @@ static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && 
 // sky alone, medium one bounce with ReSTIR GI, high three neighbours, the grid's lights shadowed, the screen's own I.
 constexpr std::uint32_t kIndirectSky = 0u, kIndirectMedium = 1u, kIndirectHigh = 2u;
 constexpr std::uint32_t kPartIndirect = 2u;  // rt_frame.hlsli kPartIndirect
-constexpr float kIndirectSkyMin = 0.25f, kIndirectBounceMax = 2.5f;  // rt_indirect_up.hlsl g_pass_value[0].xy
 constexpr float kSharcNearCell = 15.0f;  // rt_frame.hlsli g_sharc_anchor.w
 constexpr std::uint32_t indirect_level(std::uint32_t parts) noexcept { return parts >> (kPartIndirect * 2u) & 3u; }
 // The reflections' part (rt_frame.hlsli kPartReflect): off, or traced; High (3) every reflecting class up to roughness
@@ -127,6 +133,12 @@ constexpr std::uint32_t reflect_level(std::uint32_t parts) noexcept { return par
 // The clear layer's part (rt_frame.hlsli kPartTransmit): off, or water and glass traced (rt_transmit.hlsl, rt_clear.hlsl).
 constexpr std::uint32_t kPartTransmit = 4u;
 constexpr std::uint32_t transmit_level(std::uint32_t parts) noexcept { return parts >> (kPartTransmit * 2u) & 3u; }
+
+// The light volume's part (rt_frame.hlsli kPartVolume): off, or the air traced (rt_volume.hlsl g_pass.y 2 Low, 0
+// Medium, 1 High).
+constexpr std::uint32_t kPartVolume = 5u;
+constexpr std::uint32_t volume_level(std::uint32_t parts) noexcept { return parts >> (kPartVolume * 2u) & 3u; }
+constexpr std::uint32_t volume_preset(std::uint32_t level) noexcept { return level >= 3u ? 1u : level == 2u ? 0u : 2u; }
 
 // A node of the reference picture's plan: its own, and the ones it shares with the real-time graph before the filter.
 constexpr bool in_reference(const RtNode& node) noexcept {
@@ -184,11 +196,13 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.indirect = in.indirect && !in.reference;
     plan.reflect = in.reflect && plan.indirect;
     plan.clear = in.clear && plan.indirect;
+    plan.volume = in.volume && plan.indirect;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
             continue;
         }
-        if ((kRtNodes[i].indirect && !plan.indirect) || (kRtNodes[i].reflect && !plan.reflect) || (kRtNodes[i].clear && !plan.clear)) {
+        if ((kRtNodes[i].indirect && !plan.indirect) || (kRtNodes[i].reflect && !plan.reflect) || (kRtNodes[i].clear && !plan.clear) ||
+            (kRtNodes[i].volume && !plan.volume)) {
             continue;
         }
         if (in.reference ? in_reference(kRtNodes[i]) : !kRtNodes[i].reference) {
@@ -314,17 +328,20 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, bool reference) {
         if (is_before(static_cast<RtRes>(r)) || (info.size == RtSize::Reference && !reference)) {
             continue;
         }
+        const bool froxel = info.size == RtSize::Froxel;
         const unsigned w = info.size == RtSize::Noise ? kRtBlueNoiseSize
                            : info.size == RtSize::Tiles ? ceil_div(width, 16u)
                            : info.size == RtSize::Half  ? ceil_div(width, 2u)
+                           : froxel                     ? kRtFroxels[0]
                                                         : width;
         const unsigned h = info.size == RtSize::Noise ? kRtBlueNoiseSize
                            : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                            : info.size == RtSize::Half  ? ceil_div(height, 2u)
+                           : froxel                     ? kRtFroxels[1]
                                                         : height;
         for (unsigned set = 0; set < (info.history ? 2u : 1u) && all; ++set) {
             std::uint32_t& image = images_[set][r];
-            image = backend_.make_image(info.format, std::max(w, 1u), std::max(h, 1u), info.name);
+            image = backend_.make_image(info.format, std::max(w, 1u), std::max(h, 1u), info.name, froxel ? kRtFroxels[2] : 1u);
             all = image != rt::kNoImage;
         }
     }
@@ -607,6 +624,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
+    plan_in.volume = in.air > 0.0f && std::isfinite(in.air) && volume_level(in.parts) != 0u;
     const RtPlan plan = rt_plan(plan_in);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
@@ -773,6 +791,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.stage[2] = in.stage_seconds;
     fc.stage[3] = 0.035f;  // the landing cue's edge (rt_frame.hlsli g_stage.w: kDropTan)
     fc.look[3] = in.water_clear;  // the water's clear (the stage's row, rt_stages.tsv)
+    std::memcpy(fc.look, in.wave_origin, sizeof(in.wave_origin));  // the waves' world origin (rt_common.hlsli rt_wave_world)
     std::memcpy(fc.mesh_at, in.mesh_at, sizeof(in.mesh_at));
     std::memcpy(fc.up, in.up, sizeof(fc.up));
     std::memcpy(fc.ray_before, in.ray_before, sizeof(fc.ray_before));
@@ -784,7 +803,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_light, in.sky_light, sizeof(fc.sky_light));
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
-    fc.water[0] = 1.0f;
+    fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
+    std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
     // cell's most samples; cleared first where its key (the stage, the anchor) is new.
     if (plan.indirect) {
@@ -833,7 +853,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // The cache's passes, the gather, the reflections and the clear layer's light shade hits: they need the shading
         // frame in t4.
         if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
-            node.shader == RtShader::Transmit || node.shader == RtShader::Clear) {
+            node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume) {
             ready = ready && shading_frame;
         }
         rt::PassBinds binds = common;
@@ -865,12 +885,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const bool indirect_ran = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
             const bool lights_spec = written[static_cast<std::size_t>(RtRes::LightsSpec)] != 0u;
             const bool mirror_ran = written[static_cast<std::size_t>(RtRes::Mirror)] != 0u;
+            const bool scatter_ran = written[static_cast<std::size_t>(RtRes::Scatter)] != 0u;
+            // The apply: bit 4 the air's scatter is bound (t18, rt_scatter.hlsl).
             pc.pass[3] = node.shader == RtShader::NearTime                    ? (history ? 1u : 0u)
                          : node.shader == RtShader::Apply && !node.reference ? 1u | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
-                                                                                   (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u)
-                         : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear
+                                                                                   (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u) |
+                                                                                   (scatter_ran ? 16u : 0u)
+                         : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
+                                 node.volume
                              ? shade_at
                              : 0u;
+            if (node.shader == RtShader::NearRays) {
+                // g_pass.z 1: the shading frame is there (t4 at g_pass.w): the near rays' hits are shaded, else V_near alone.
+                pc.pass[2] = shading_frame ? 1u : 0u;
+                pc.pass[3] = shading_frame ? shade_at : 0u;
+            } else if (node.shader == RtShader::Clear) {
+                pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)
+            } else if (node.shader == RtShader::Volume) {
+                pc.pass[1] = volume_preset(volume_level(in.parts));
+                pc.pass[2] = history && volume_before_ ? 1u : 0u;
+            } else if (node.shader == RtShader::Scatter) {
+                pc.value[0][0] = in.air;
+            }
             if (node.shader == RtShader::Apply && in.landing_cue) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
             }
@@ -887,13 +923,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::IndirectUp) {
-                pc.value[0][0] = kIndirectSkyMin;
-                pc.value[0][1] = kIndirectBounceMax;
                 pc.value[0][2] = near_in_indirect ? 1.0f : 0.0f;
             } else if (node.shader == RtShader::Reflect) {
-                // g_pass.y 2 High, 1 below it; z bit 0 I is there to read, 1 the walk before's lamps' light (LampsSeen),
-                // 2 the lamps' highlights; w the shading frame.
-                pc.pass[1] = reflect_level(in.parts) == 3u ? 2u : 1u;
+                // g_pass.y 3 Ultra (two rays a pixel), 2 High, 1 below it; z bit 0 I is there to read, 1 the walk
+                // before's lamps' light (LampsSeen), 2 the lamps' highlights; w the shading frame.
+                pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
                 pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u);
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::ReflectTime) {
@@ -922,6 +956,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::Sparse) {
                 groups_x = ceil_div(ceil_div(in.width, kRtSharcStride), 8u);
                 groups_y = ceil_div(ceil_div(in.height, kRtSharcStride), 8u);
+            } else if (node.grid == RtGrid::Froxels) {
+                groups_x = ceil_div(kRtFroxels[0], 8u);
+                groups_y = ceil_div(kRtFroxels[1], 8u) * kRtFroxels[2];  // a slice is ceil(54 / 8) = 7 group rows
+            } else if (node.grid == RtGrid::FroxelColumns) {
+                groups_x = ceil_div(kRtFroxels[0], 8u);
+                groups_y = ceil_div(kRtFroxels[1], 8u);
             }
             done = backend_.dispatch(node.shader, binds, groups_x, groups_y);
         }
@@ -1050,6 +1090,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
+    volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     last_frame_ = in.frame_index;
     if (report.recorded == 0u) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");

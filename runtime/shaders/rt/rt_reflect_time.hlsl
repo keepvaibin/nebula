@@ -6,7 +6,9 @@
 // camera), as ReBLUR and the stochastic reflection papers do; each counts only on the same object, and the one nearer
 // what this frame's rays saw around the pixel is kept (rough surfaces take (a), mirrors (b)). The history is held
 // inside that neighbourhood's mean, give or take 1.5 of its spread, and holds 8 frames under roughness 0.05, rising
-// to 32 at 0.3 (`frames`).
+// to 32 at 0.3 (`frames`). Where the two places part (the parallax: a reflection sliding over its surface, as on a
+// moving object or under a turning camera; ReBLUR's), the history holds fewer frames (`frames` / (1 + parallax / 2
+// pixels), at least kFramesMoving) and is held to 1 spread from 4 pixels of it, so a moving highlight does not smear.
 // The frames the average holds at each pixel, n (g_frames, the frame before's at t15; ReBLUR's accumulated frame
 // count): a traced pixel with its history n + 1 up to `frames`, a new one 1, an untraced one keeps its history's n
 // (0 with none). This frame's ray takes 1 / n of the average, so a pixel just uncovered is its own ray at once and
@@ -31,6 +33,8 @@ RT_FORMAT(r8) RWTexture2D<unorm float> g_moved : register(u1);
 RT_FORMAT(r16f) RWTexture2D<float> g_frames : register(u2);
 
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
+// The frames a moving reflection's history holds at least (above).
+static const float kFramesMoving = 3.0f;
 
 // How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
 // every history lasts the same time at any frame rate); 1 before that is in the frame's constants.
@@ -42,7 +46,7 @@ float fb_history_scale() {
 #endif
 }
 
-// Whether a tap of the frame before showed this surface (the shared rule, as rt_light_time.hlsl's
+// Whether a tap of the frame before showed this surface (the shared rule, as rt_lights_time.hlsl's
 // same_surface): the same slot, the depth there within 2 % + 1 unit of `away` (where the surface stood then), and,
 // for R, the normal within 0.9 of `normal_before` (this pixel's, in the frame before's eye space). Without them a
 // slot's own far parts (the far side of a sphere turning in, a fold of the same mesh) passed their mirror image on.
@@ -135,12 +139,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (g_kept.z != 0u && (g_pass.w & 1u) != 0u) {
         float3 by_surface = float3(0.0f, 0.0f, 0.0f), by_image = float3(0.0f, 0.0f, 0.0f);
         float surface_weight = 0.0f, image_weight = 0.0f, surface_count = 0.0f, image_count = 0.0f;
+        float2 surface_centre = float2(-1.0e9f, -1.0e9f), image_centre = float2(-1.0e9f, -1.0e9f);
         const float4 motion = g_motion.Load(int3(pixel, 0));
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
         const float3 normal_before = normalize(mul((float3x3)to_before, rt_unpack_normal(guide.a)));
         if (motion.z > 0.0f) {
-            surface_weight = history_at(float2(pixel) + 0.5f + motion.xy, guide, motion.z, normal_before, width, height, by_surface,
-                                        surface_count);
+            surface_centre = float2(pixel) + 0.5f + motion.xy;
+            surface_weight = history_at(surface_centre, guide, motion.z, normal_before, width, height, by_surface, surface_count);
         }
         // The mirror image's point: the surface's, carried on along the view by the ray's length.
         const float3 at = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
@@ -154,6 +159,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (-was.z > 1e-3f && along > 0.0f) {
             const float2 centre = float2((was.x / -was.z - g_ray_before.y) / g_ray_before.x, (was.y / -was.z - g_ray_before.w) / g_ray_before.z);
             if (all(centre > -1.0f) && centre.x < float(width) + 1.0f && centre.y < float(height) + 1.0f) {
+                image_centre = centre;
                 image_weight = history_at(centre, guide, -was.z * along, normal_before, width, height, by_image, image_count);
             }
         }
@@ -170,9 +176,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             found = true;
         }
         const float history_before = dot(history, kLum);  // the change is the averages', the history before its clamp
+        // The parallax, pixels: how far the mirror image's place in the frame before is from the surface's.
+        const float parallax = motion.z > 0.0f && image_centre.x > -1.0e8f ? length(image_centre - surface_centre) : 0.0f;
+        const float frames_now = max(frames / (1.0f + parallax * 0.5f), min(kFramesMoving, frames));
+        const float hold = lerp(1.5f, 1.0f, saturate(parallax * 0.25f));
         if (found && traced) {
-            history = clamp(history, mean - 1.5f * spread - 0.01f, mean + 1.5f * spread + 0.01f);
-            n = min(count + 1.0f, frames);
+            history = clamp(history, mean - hold * spread - 0.01f, mean + hold * spread + 0.01f);
+            n = min(count + 1.0f, frames_now);
             now = lerp(history, raw.rgb, 1.0f / n);
         } else if (found) {
             now = taps > 0.0f ? clamp(history, mean - 2.5f * spread - 0.01f, mean + 2.5f * spread + 0.01f) : history;

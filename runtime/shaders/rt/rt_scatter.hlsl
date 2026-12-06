@@ -18,20 +18,15 @@
 // Binds: t4 the shading frame, t9 this frame's volume, t10 its lights' part, u0 the integral. Dispatch: 12 x 7 groups
 // of 8 x 8.
 #include "rt_shade.hlsli"
+#include "rt_air.hlsli"
 
 Texture3D<float4> g_air : register(t9);
 Texture3D<float4> g_air_lamps : register(t10);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_scatter : register(u0);
 
-static const uint3 kCells = uint3(96u, 54u, 48u);
-static const float kNear = 50.0f, kFar = 20000.0f;
 static const float kForward = 0.6f;  // Henyey-Greenstein's g for the sun: air scatters forward
 static const float kAirReach = 6000.0f;  // how far the air goes (a volumetric fog's view distance): the sky behind
                                          // everything takes no more than this much air
-
-float slice_depth(float k) {
-    return kNear * pow(kFar / kNear, k / float(kCells.z));
-}
 
 // Henyey-Greenstein times 4 pi: 1 for light that goes every way alike.
 float hg4pi(float cosine, float g) {
@@ -41,14 +36,14 @@ float hg4pi(float cosine, float g) {
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= kCells.x || id.y >= kCells.y) {
+    if (id.x >= kAirCells.x || id.y >= kAirCells.y) {
         return;
     }
     rt_shade_begin(g_pass.w);
     // The eye under water (g_more.z bit 12): the water is the medium the eye's way crosses, not air (one
     // medium; the game's fog has the eye's way there). Nothing scattered, everything let through.
     const float sigma = (g_more.z & 4096u) != 0u ? 0.0f : g_pass_value[0].x;
-    const float2 pixel = g_viewport.xy + (float2(id.xy) + 0.5f) / float2(kCells.xy) * g_viewport.zw;
+    const float2 pixel = g_viewport.xy + (float2(id.xy) + 0.5f) / float2(kAirCells.xy) * g_viewport.zw;
     const float3 look = normalize(rt_eye_ray(g_ray, pixel));
     const float phase = hg4pi(dot(look, g_sun.xyz), kForward);
     const bool sun = rt_sun_traced() && (g_more.z & 128u) == 0u;  // the emitters alone: no sun
@@ -59,8 +54,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 sun_share = rt_air_sun() * (0.25f * (sun ? phase : 1.0f)) * stage;  // the sun's at V = 1, by pi p
     float3 light = float3(0.0f, 0.0f, 0.0f);
     float through = 1.0f, from = 0.0f;
-    for (uint z = 0u; z < kCells.z; ++z) {
-        const float to = min(slice_depth(float(z) + 0.5f), kAirReach);
+    for (uint z = 0u; z < kAirCells.z; ++z) {
+        const float to = min(air_slice_depth(float(z) + 0.5f), kAirReach);
         // The eye ray's length in the slice (its distances are along the view's axis); 0 past the air's reach.
         const float d = max(to - from, 0.0f) / max(-look.z, 0.05f);
         const float air_v = g_air.Load(int4(id.xy, z, 0)).a;

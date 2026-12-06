@@ -7,7 +7,7 @@
 //   a    how far along the ray the nearest such thing stood, in units (kNoOccluder: nothing): the sun filter's blur
 //        follows the penumbra's true width by it (rt_sun_time, rt_sun_blur).
 // A surface turned from the sun takes none of its key whatever V is: no ray, V = 1 and no occluder, so the filter
-// draws no edge there; the light pass puts the facing in (rt_light.hlsl).
+// draws no edge there; the light pass puts the facing in (rt_apply.hlsl).
 #include "rt_common.hlsli"
 
 Texture2D<float4> g_guide : register(t9);

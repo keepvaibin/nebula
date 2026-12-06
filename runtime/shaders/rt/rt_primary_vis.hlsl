@@ -3,7 +3,7 @@
 // a pixel through the frame's scene, its nearest opaque hit (a cutout's alpha asked as a shadow ray asks it) named by its
 // item from 1 and its triangle. The raster draws nothing more for it: no prepass, no program form of the game's.
 // The scene's depth stays what the pixel shows (the surface pass reads it): a hit is kept only where it lies on the drawn
-// depth (rt_view.hlsl mode 1's test), so where the tracer's scene holds another surface than the frame drew (a mesh still
+// depth (the coverage test, counters 30-38), so where the tracer's scene holds another surface than the frame drew (a mesh still
 // waiting for its structure, a skinned one) the pixel names no item and keeps the frame's own light. A blended draw
 // that writes the depth (a sea drawn over its bed, a pane of glass) is what the depth holds where it lies: where no
 // opaque surface lies on the depth, the blended surface on it is the pixel's (second_on_depth). Both rays cull faces as
@@ -77,7 +77,7 @@ bool clear_on_ray(float3 direction, float reach, out uint item, out uint triangl
     while (query.Proceed()) {
         const uint at = g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes;
         const uint klass = g_items.Load(at + 44u) & 255u;
-        if ((klass == kClassWater || klass == kClassGlass) && (g_items.Load(at + 4u) & kItemAdds) == 0u) {
+        if ((klass == kClassWater || klass == kClassGlass || klass == kClassWaterFoam) && (g_items.Load(at + 4u) & kItemAdds) == 0u) {
             query.CommitNonOpaqueTriangleHit();
         }
     }

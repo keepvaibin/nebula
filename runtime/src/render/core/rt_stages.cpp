@@ -149,6 +149,7 @@ std::size_t RtStageTable::read(std::string_view text) {
         stage.exposure_high = std::max(stage.exposure_high, stage.exposure_low);
         if (number(cell("air"), v)) stage.air = std::clamp(v, 0.0f, 0.01f);
         if (number(cell("water clear"), v)) stage.water_clear = std::clamp(v, 1.0f, 100000.0f);
+        if (number(cell("wave scale"), v)) stage.wave_scale = std::clamp(v, 0.01f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";
         rows_[rt_stage_hash(name)] = stage;
     }

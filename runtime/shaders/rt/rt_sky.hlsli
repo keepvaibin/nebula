@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's sky picture: the sky as the screen draws it, six faces about the eye side by side (rt_walk.cpp
-// rt_sky_capture), read where g_sky_faces.x is 1. Its own header: rt_light_space.hlsl reads it for --diagnostics rt-sky
-// without the rest of rt_common.hlsli.
+// rt_sky_capture), read where g_sky_faces.x is 1. Its own header, which rt_common.hlsli includes.
 #ifndef NEBULA_RT_SKY_HLSLI
 #define NEBULA_RT_SKY_HLSLI
 

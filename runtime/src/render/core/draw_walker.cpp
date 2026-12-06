@@ -1869,7 +1869,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             // Water or glass whose colour the tracer gave (rt_clear.hlsl) is left out; at the first, that colour is drawn
             // over the scene (the pass is walked with its draws made at once: walk_draw_pass).
             if (scene_picture && rt_hides_clear(i)) {
-                rt_clear_over();
+                rt_clear_over_at(i);
                 ++i;
                 continue;
             }

@@ -13,16 +13,17 @@ cbuffer FrameConstants : register(b0) {
                         // turn); z: bit 0 the sun is traced, bit 3 retired (the sky rays: 22.10), bit 5 mirrors (what
                         // glass, metal and gloss show of the scene), bit 6 the actors' point lights are emitters (the
                         // light set's own lamp is put out), bit 7 the emitters alone (--diagnostics rt-added: no sun, no
-                        // sky), bit 9 the point's motion shown (--diagnostics rt-motion), bit 12 the camera under water
-                        // (the game's report: water is seen from inside), bit 13 the landing cue under the player
-                        // (rt_light_space.hlsl), bit 14 the sky picture shown (--diagnostics rt-sky). Bits 1, 2 and 4 are retired
-                        // (the set's lamp, the drops, the second layer: g_pass.x). w: ray tracing's parts as the
+                        // sky), bit 12 the camera under water (the game's report: water is seen from inside), bit 13 the
+                        // landing cue under the player (rt_apply.hlsl). Bits 1, 2, 4, 9 and 14 are retired (the set's
+                        // lamp, the drops, the second layer: g_pass.x; the motion and sky views of the old light pass's
+                        // compose, NEBULA_RT_VIEW now). w: ray tracing's parts as the
                         // player set them (rt_part), bit 12 the reference preset.
     uint4 g_grid;       // tiles across, tiles down, pixels a tile
     float4 g_sun;       // xyz: the direction to the shadow sun; w: the tangent of its half angle
     float4 g_stage;     // x y free; z: the game's time at the frame in seconds, wrapped at an hour (the caustics'
                         // drift); w: the drop light's tangent (kDropTan 0.035, 2 degrees): the landing cue's edge
-    float4 g_look;      // x y z free; w: the stage's water clear (green's 1/e way under water, units; rt_stages.tsv,
+    float4 g_look;      // x y z: the waves' world origin (the anchor g_world_from_eye is taken from: rt_common.hlsli
+                        // rt_wave_world); w: the stage's water clear (green's 1/e way under water, units; rt_stages.tsv,
                         // 1770 by default): the same above the water and under it
     uint4 g_glow;       // the emitters (48 bytes each: centre, radius; colour, reach; slot): x their first byte in the
                         // drops' buffer, y their tiles' and z their entries' first byte in the tiles' buffer, w how many
@@ -60,19 +61,20 @@ cbuffer FrameConstants : register(b0) {
     float4 g_water;         // x: the stage's calm (rt_water.tsv wave_scale: 1 the open sea, 0.25 to 0.45 a spring or
                             // a pool; 0: 1); y free; z w: its current, units a second along the level plane (a river,
                             // a ring of water: WaterRoad, OceanRing; 0 still water)
+    float4 g_lens[2];       // the two nearest black holes' cores, the nearer first (rt_apply.hlsl rt_lens): xyz the centre in the eye's
+                            // space, w the radius (0: none)
 };
 
-// I, the sky and bounce light at a surface, as a surface takes it: held to a quarter (the art's ambient: a corner is
-// never black) to two and a half (a bright bounce) of the open lighting sky's luminance, its hue kept (rt_walk.cpp
-// kIndirectSkyMin, kIndirectBounceMax; a hot sample the filters spread stays inside it).
-static const float kIndirectLeast = 0.25f, kIndirectMost = 2.5f;
+// I, the sky and bounce light at a surface, as a surface takes it: as traced (a corner, a ship's underside, a cave as
+// dark as the light that reaches it), held to two and a half times the open lighting sky's luminance at most (a
+// bright bounce), its hue kept, so a hot sample the filters spread stays inside it.
+static const float kIndirectMost = 2.5f;
 float3 rt_indirect_held(float3 i) {
     const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     i = max(i, 0.0f);
     const float open_sky = dot(sky, kLum), seen = dot(i, kLum);
-    return open_sky > 1e-6f && seen > 1e-6f ? i * (clamp(seen / open_sky, kIndirectLeast, kIndirectMost) * open_sky / seen)
-                                            : sky * kIndirectLeast;
+    return seen > kIndirectMost * open_sky && seen > 1e-6f ? i * (kIndirectMost * open_sky / seen) : i;
 }
 
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting
@@ -91,10 +93,12 @@ cbuffer PassConstants : register(b1) {
     float4 g_pass_value[3];  // free for the pass
 };
 
-// The item table (rt_walk.cpp rt_tables: twenty-two uints an item, kItemBytes; word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
+// The item table (rt_walk.cpp rt_tables: twenty-three uints an item, kItemBytes; word 22 its own light (rt_item_light); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
-static const uint kItemBytes = 88u;  // rt_walk.h kRtItemWords
+static const uint kItemBytes = 92u;  // rt_walk.h kRtItemWords
+// Item word 15 bit 28 (rt_record.h kRtLookShowsItself): a painted material whose light is painted in, not de-baked.
+static const uint kLookShowsItself = 1u << 28u;
 static const uint kItemLit = 1u, kItemGround = 2u, kItemSurface = 4u, kItemThin = 8u, kItemSky = 16u;
 // Bit 6: a map part its clip areas show (g_clip): a ray meets it where it shows alone. Bit 7: its program alpha-tests
 // (can discard): a clipped part without it is whole where it shows.
@@ -113,7 +117,7 @@ static const float kCardClear = 30.0f, kCardThrough = 0.2f;
 static const uint kOwnWhole = 0x80000000u;
 // Material classes (nebula_model.h NEBULA_HIT_*).
 static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEmissive = 6u, kClassTranslucent = 8u,
-                  kClassWater = 9u;
+                  kClassWater = 9u, kClassWaterFoam = 10u;
 
 // What V raw's distance says where nothing stood on the sun's ray: the largest half float.
 static const float kNoOccluder = 65504.0f;

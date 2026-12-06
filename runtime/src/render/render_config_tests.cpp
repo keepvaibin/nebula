@@ -535,6 +535,14 @@ int main() {
         passed &= expect(loaded.msaa_samples == 8 && loaded == load("msaa_samples=8\n"),
                          "a file's keys it no longer has (taa, ray tracing's) are ignored");
 
+        passed &= expect(load("ray_tracing_quality=Ultra").ray_tracing_quality == 3u &&
+                             load("ray_tracing_quality=low").ray_tracing_quality == 0u &&
+                             load("ray_tracing_quality=1").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=best").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=7").ray_tracing_quality == 1u &&
+                             load("ray_tracing_quality=HIGH").ray_tracing_quality == 2u,
+                         "ray tracing's quality by name or number; anything else keeps what it was");
+
         const galaxy::render::RenderConfig quality =
             load("texture_lod_bias=99\nanisotropic_filtering=99\nenhanced_mipmaps=1\n");
         passed &= expect(

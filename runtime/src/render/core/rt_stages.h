@@ -37,6 +37,9 @@ struct RtStage {
     float exposure_high = 150.0f;
     float air = 0.0f;
     float water_clear = 1770.0f;
+    // The code-drawn water's waves (OceanBowl, OceanRing, OceanSphere: no material row in rt_water.tsv), 0.01 to 1 of the
+    // open sea's (rt_waves.hlsli sea_calm_from).
+    float wave_scale = 1.0f;
     bool shadow_sets_kept = false;
 };
 inline constexpr RtStage kRtStageDefaults{};

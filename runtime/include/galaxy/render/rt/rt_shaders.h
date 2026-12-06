@@ -17,7 +17,7 @@ namespace galaxy::render {
 // reference picture's running mean of the sun pass (--diagnostics rt-reference), Clear the colour of water and glass
 // the apply puts in place of the scene's (rt_clear.hlsl).
 enum class RtShader : unsigned {
-    Probe, View, Skin, Light, LightSpace, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
+    Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Signal, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, Omm, NearRays, NearTime,

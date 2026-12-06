@@ -24,7 +24,8 @@
 //     (Schlick).
 // Writes T: rgb the radiance that comes out through the surface toward the eye (what is seen, through the medium's
 // absorption, and a water's own scattered light; no Fresnel of the first face: rt_clear.hlsl weighs it, F R + (1 - F) T),
-// a 1 where traced, 0 elsewhere (the pixel is left to the opaque layer). Water's refracted ray that slips past the bed
+// a its share over the opaque layer where traced (1; less at a shore's edge), 0 elsewhere (the pixel is left to the
+// opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
@@ -139,13 +140,13 @@ float3 water_sun(float3 up) {
 }
 
 // The sun's visibility at a bed `depth` units under the surface (along `up`): up the refracted way `toward` to the
-// surface, then on in air along the sun's own; the water over that way where the sun pass counts what blended things
+// surface, then on in air by the surface's (`surface_v`); the water over that way where the sun pass counts what blended things
 // let through (rt_hit_sun's let_through). Traced along the sun's way in air from the bed, as a dry surface's is, the
 // island's own skirt cast its shadow over twice as far across the sea floor and drew a dark band along every shore.
 // The light's power through a level area is kept across the surface (less what it mirrors): the beam narrowed into the
 // water's steeper way is brighter across it by mu / mu_water, which the visibility carries (a level bed takes the sun's
 // light by mu (1 - F), as it would in air, less the mirror's share).
-float3 bed_sun(RtHit h, float3 up, float3 toward, float depth) {
+float3 bed_sun(RtHit h, float3 up, float3 toward, float depth, float3 surface_v) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);
     }
@@ -157,10 +158,9 @@ float3 bed_sun(RtHit h, float3 up, float3 toward, float depth) {
     const float3 from = rt_off(h.at, dot(h.ng, toward) < 0.0f ? -h.ng : h.ng);
     const uint mask = rt_sun_mask((h.item_flags & kItemLit) != 0u);
     float3 v = rt_through_of(from, toward, to_surface, 0xFFFFFFFFu, mask);
-    if (any(v > 0.0f)) {
-        const float3 surface = from + toward * to_surface + up * max(0.003f * length(h.at), 0.5f);
-        v *= rt_through_of(surface, g_sun.xyz, kRtFarAway, 0xFFFFFFFFu, mask);
-    }
+    // On in air: the surface's own sun visibility (the sun pass's, filtered: g_sun_seen), not one ray from where the
+    // refracted way comes up, whose hard edge drew a jagged dark ribbon over a shore's shallows.
+    v *= surface_v;
     if (rt_part(kPartSun) >= 3u) {
         v *= rt_water_absorb(to_surface);
     }
@@ -308,12 +308,24 @@ void main(uint3 id : SV_DispatchThreadID) {
     // front of the eye: kClearSlack, the same test; a shore's sheet runs on under the sand's edge): hidden by it, as the
     // raster's depth test hides it, and the pixel is left to the opaque layer. A tighter test here than there named a
     // sheet the clear layer then showed nothing of.
+    // Water at the shore's edge: its share over the drawn ground (the layer's alpha, rt_clear.hlsl) from none where
+    // the ground stands at or in front of its point to whole where the water stands the same slack in front of the
+    // ground, so the water thins into the sand with no line where the sheet runs on under it.
+    float share = 1.0f;
     {
         const float3 drawn = place_at(int2(id.xy));
         const float drawn_z = -drawn.z;
-        if (dot(drawn, drawn) > 0.0f && -s.at.z > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f) {
+        const float slack = max(kClearSlack * drawn_z, 1.0f);
+        if (dot(drawn, drawn) > 0.0f && -s.at.z > drawn_z + slack * 1.001f) {
             g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             return;
+        }
+        if (water && dot(drawn, drawn) > 0.0f) {
+            share = smoothstep(0.0f, slack, drawn_z + s.at.z);
+            if (share < 1.0f / 255.0f) {
+                g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                return;
+            }
         }
     }
     const float3 look = normalize(s.at);
@@ -387,6 +399,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         bool deep_test = false;  // water: the last look meeting nothing is deep water
         bool shade = false;      // the walk ends on `last`
         bool bed = false;        // water: `last` is the bed, under the water (transmit_shade's fill)
+        bool shore = false;      // water: the bed met on the eye's ray at the shore's edge, `shore_way` under water
+        float shore_way = 0.0f;
         TransmitLook last;
         uint phase = kStepFirst;
         [loop] for (uint step = 0u; step < kWalkSteps; ++step) {
@@ -437,6 +451,23 @@ void main(uint3 id : SV_DispatchThreadID) {
                         to_surface = s.skin / max(-dot(dir, n), 0.05f);
                     }
                 }
+                // A sheet under the shore's edge: the water mesh runs on under the sand, and the pixel's point lies
+                // within the depth's slack behind the drawn sand (kClearSlack). The look from over that point starts
+                // inside the sand and meets nothing, which read as deep water: a dark line along every shore. Its bed
+                // is the drawn surface on the eye's ray, met by a look along that ray from just in front of it, and
+                // the way under water the eye's past the surface (none where the sand stands in front of it), so the
+                // water thins to nothing at the sand's edge.
+                if (!k.met && dot(bed, bed) > 0.0f) {
+                    const float bed_far = length(bed);
+                    const float back = max(0.01f * bed_far, 2.0f);
+                    const TransmitLook along = transmit_look(look * max(bed_far - back, 0.0f), look, 2.0f * back, cone, true);
+                    if (along.met) {
+                        k = along;
+                        dir = look;
+                        shore = true;
+                        shore_way = max(eye_way, 0.0f);
+                    }
+                }
             }
             if (!solid || k.met) {
                 // The end: a solid thing met, or the look on into the scene.
@@ -444,8 +475,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 shade = true;
                 if (way_kind == kWayWater && first) {
                     bed = true;
-                    way = max(k.far_ - to_surface, 0.0f);
-                    why_colour = float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
+                    way = shore ? shore_way : max(k.far_ - to_surface, 0.0f);
+                    why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (way_kind == kWayBody && solid) {
                     inside += k.far_;
                 }
@@ -507,7 +538,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     o = cached;
                 }
                 const float3 toward = water_sun(n);
-                const float3 v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)));
+                const float3 v = bed_sun(last.l.h, n, toward, way * saturate(-dot(dir, n)), sun_v);
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun(last.l.h, kRtShadeLightRay, max(o, fill), toward, v, seed);
             } else {
                 seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), seed);
@@ -582,5 +613,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
 #endif
-    g_out[id.xy] = float4(min(t, 64.0f), 1.0f);
+    g_out[id.xy] = float4(min(t, 64.0f), share);
 }
