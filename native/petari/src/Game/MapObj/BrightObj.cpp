@@ -79,12 +79,10 @@ namespace {
         pDst->y = lines * -vec.y / w;
     }
 
+    // From the screen's centre at the camera's own field of view, the same on every screen (P-191); the picture's place is
+    // made from it when drawn (LensFlareModel::calcAndSetBaseMtx).
     void calcNowCenter(Vec2f* pDst, const Vec3f& rTrans) {
-        if (MR::getClippingJudge()->isRunAll()) {
-            ::calcCenterRelative(pDst, rTrans, MR::getCameraViewMtx());
-        } else {
-            ::calcScreenPosition(pDst, rTrans, MR::getCameraViewMtx(), MR::getCameraProjectionMtx());
-        }
+        ::calcCenterRelative(pDst, rTrans, MR::getCameraViewMtx());
     }
 
     // One sample: the point's place in the frame and the depth of `rFront`, the sphere's near surface in front of it.

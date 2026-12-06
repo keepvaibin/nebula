@@ -1,4 +1,7 @@
-"""replays_shapes.py: with G5's switch on, the same play on six screen shapes gives the same step hash at every step (G5.4, G5.5).
+"""replays_shapes.py: the same play on six screen shapes gives the same step hash at every step (G5.4, G5.5, P-191 (b)).
+
+With --switch off (the game as players run it) actors are clipped by the run volume, the size of ReferenceVolume, the same on every
+screen (P-191 (b), P-243): what runs and what is judged seen never follows the window's shape, so the hashes agree as with it on.
 
 With the switch on (the test hook GALAXY_TEST_RUN_ALL=1: FRAME-MODEL 2.18) every actor runs every step and a rule that asks "is it
 seen" asks the reference volume, the same on every screen; nothing the game does follows the window's shape. This check plays each
@@ -14,8 +17,9 @@ A stop is
   tool  the runner broke, or a play left no result;
   env   the PC was not fit.
 
-    python -X utf8 -I tools/verify/replays_shapes.py run --bin BIN --work WORK [--pak PAK] [--renderer d3d12] [--stops "Stage N" ...]
-    python -X utf8 -I tools/verify/replays_shapes.py write OUT [--stops "Stage N" ...]    the suite only
+    python -X utf8 -I tools/verify/replays_shapes.py run --bin BIN --work WORK [--pak PAK] [--renderer d3d12] [--switch on|off]
+                                                          [--stops "Stage N" ...]
+    python -X utf8 -I tools/verify/replays_shapes.py write OUT [--switch on|off] [--stops "Stage N" ...]    the suite only
 
 `run` ends with one `KIND <kind> <check> <test> :: <message>` line for each stop that is not a pass and then `VERDICT pass`, `VERDICT
 fail` or `VERDICT not-judged` (exit 0, 1, 2), and writes result.json, verdict.json and result.txt in WORK.
@@ -50,17 +54,18 @@ LAST_STEP = replays_rates.LAST_STEP
 DEFAULT_STOPS = ["EggStarGalaxy 1", "HeavenlyBeachGalaxy 1", "HoneyBeeKingdomGalaxy 1", "ReverseKingdomGalaxy 1"]
 
 
-def shape_test(test, shape, window, steps):
-    """One play of a stop: the tour test with `steps` at a rate of 1, the switch on, in `window`, named for the shape."""
+def shape_test(test, shape, window, steps, switch=True):
+    """One play of a stop: the tour test with `steps` at a rate of 1, the switch on (or off), in `window`, named for the shape."""
     name = "%s-%s" % (test["name"], shape)
     out = copy.deepcopy(test)
-    out.update({"name": name, "about": "%s, with every actor running, in a %dx%d window" % ((test["about"],) + window),
+    how = "with every actor running" if switch else "with the run volume"
+    out.update({"name": name, "about": "%s, %s, in a %dx%d window" % ((test["about"], how) + window),
                 "steps": steps, "rate": RATE, "window": list(window)})
-    out["settings"] = [s for s in out.get("settings", []) if not s.startswith("GALAXY_TEST_RUN_ALL=")] + [SWITCH]
+    out["settings"] = [s for s in out.get("settings", []) if not s.startswith("GALAXY_TEST_RUN_ALL=")] + ([SWITCH] if switch else [])
     return name, out
 
 
-def shapes_tour(out, stops=None):
+def shapes_tour(out, stops=None, switch=True):
     """The stops (DEFAULT_STOPS or `stops`) written as a suite under `out`, each at every shape of SHAPES with the same plan.
     Returns suite.json's path; the plays of a stop are named `<stop's test>-<shape>`."""
     out = pathlib.Path(out)
@@ -73,7 +78,7 @@ def shapes_tour(out, stops=None):
         test = gate_tour.test_for(index, stage, scenario)[1]
         steps = replays_rates.world_steps(test, RATE)
         for shape, window in SHAPES:
-            name, played = shape_test(test, shape, window, steps)
+            name, played = shape_test(test, shape, window, steps, switch)
             (out / name).mkdir(parents=True, exist_ok=True)
             (out / name / "test.json").write_text(json.dumps(played, indent=2) + "\n", encoding="utf-8")
             names.append(name)
@@ -142,10 +147,10 @@ def run_all(a, say=print, play=None):
     started = time.time()
     work = pathlib.Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
-    suite = shapes_tour(work / SUITE, a.stops)
+    suite = shapes_tour(work / SUITE, a.stops, a.switch == "on")
     names = json.loads(suite.read_text(encoding="utf-8"))["tests"]
-    say("replays_shapes.py: %d stops at %s, the switch on, on %s, run in %s" % (
-        len(stop_names(names)), ", ".join(s for s, _ in SHAPES), a.renderer, work))
+    say("replays_shapes.py: %d stops at %s, the switch %s, on %s, run in %s" % (
+        len(stop_names(names)), ", ".join(s for s, _ in SHAPES), a.switch, a.renderer, work))
     done = play(replays_rates.command(suite, a.bin, a.pak, work, a.who, a.renderer, a.commit or replays_rates.head_commit(TREE)))
     plays, _, problem = kinds.read_cases(work, SUITE, names, a.renderer, lambda verdict: "tool")
     results = {stop: judge_stop(stop, plays, work, a.renderer) for stop in stop_names(names)}
@@ -175,13 +180,15 @@ def main(argv=None):
     r.add_argument("--renderer", default="d3d12", choices=replays_rates.RENDERERS)
     r.add_argument("--who", default="replays-shapes")
     r.add_argument("--commit", default="")
+    r.add_argument("--switch", default="on", choices=("on", "off"), help="G5's test switch (every actor runs); off: the game as played")
     r.add_argument("--stops", nargs="*", default=[], help='these tour stops, "Stage N" each (default: DEFAULT_STOPS)')
     w = sub.add_parser("write")
     w.add_argument("out")
     w.add_argument("--stops", nargs="*", default=[])
+    w.add_argument("--switch", default="on", choices=("on", "off"))
     a = p.parse_args(argv)
     if a.command == "write":
-        print(shapes_tour(a.out, a.stops))
+        print(shapes_tour(a.out, a.stops, a.switch == "on"))
         return 0
     return run_all(a)
 

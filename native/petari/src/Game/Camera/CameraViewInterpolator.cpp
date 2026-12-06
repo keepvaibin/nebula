@@ -191,22 +191,13 @@ bool CameraViewInterpolator::calcBinder(Vec3f* pBindDir, const Vec3f& rTargetPos
     Vec3f grav = Vec3f(0.0f, -1.0f, 0.0f);
     mGravity.set(grav);
 
-    // The near plane the picture is drawn with: the render field of view (taller below 4:3) and the screen's own aspect,
-    // so the ball keeps the near plane out of walls on any screen, not only 16:9. With the switch on, the reference
-    // volume's near plane (the widest and tallest picture offered), the same on every screen (P-256); the renderer keeps
-    // a picture out of walls with its own near plane.
-    f32 nearPlaneHeight = 0.0f;
-    f32 nearPlaneWidth = 0.0f;
-    if (MR::getClippingJudge()->isRunAll()) {
-        f32 across = 0.0f;
-        f32 up = 0.0f;
-        ReferenceVolume::tangents(MR::getFovy(), &across, &up);
-        nearPlaneHeight = up * ::sNearZ;
-        nearPlaneWidth = across * ::sNearZ;
-    } else {
-        nearPlaneHeight = MR::tanDegree(MR::getRenderFovy() * 0.5f) * ::sNearZ;
-        nearPlaneWidth = nearPlaneHeight * MR::getAspect();
-    }
+    // One shape's near plane on every screen (ReferenceVolume::cWallBallAspect), so where the camera stands never follows
+    // the window's shape (P-256); the renderer keeps a picture out of walls with its own near plane.
+    f32 across = 0.0f;
+    f32 up = 0.0f;
+    ReferenceVolume::pictureTangents(MR::getFovy(), ReferenceVolume::cWallBallAspect, &across, &up);
+    const f32 nearPlaneHeight = up * ::sNearZ;
+    const f32 nearPlaneWidth = across * ::sNearZ;
 
     mBinder->mRadius = MR::sqrt(::sCollisionBallRadius + nearPlaneHeight * nearPlaneHeight + nearPlaneWidth * nearPlaneWidth);
     *pBindDir = mBinder->bind(diff);
