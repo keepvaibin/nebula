@@ -174,6 +174,7 @@ galaxy_test(galaxy_settings_advanced_page_tests SOURCES ${rt}/ui/settings_advanc
 galaxy_test(galaxy_settings_system_page_tests SOURCES ${rt}/ui/settings_system_page_tests.cpp
     ${rt}/ui/settings_system_page.cpp ${rt}/ui/settings_model.cpp ${render_src}/renderer_choice.cpp)
 galaxy_test(galaxy_renderer_choice_tests SOURCES ${render_src}/renderer_choice_tests.cpp ${render_src}/renderer_choice.cpp)
+galaxy_test(galaxy_apple_gpu_features_tests SOURCES ${render_src}/apple_gpu_features_tests.cpp)
 galaxy_test(galaxy_settings_benchmark_page_tests SOURCES ${rt}/ui/settings_benchmark_page_tests.cpp
     ${rt}/ui/settings_benchmark_page.cpp ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp)
 if(WIN32)

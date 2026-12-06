@@ -1038,6 +1038,17 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
                 ${nebula_win7_programs})
 endif()
 
+# An Intel Mac's Metal: the renderer's Apple-GPU-only features (tile memory, tile shaders, MetalFX) stay behind the
+# device's answers (tools/check_apple_gpu_features.py, a reading of the source that runs on every system), and the
+# checker's own checks (planted faults refused).
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_apple_gpu_features_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_apple_gpu_features.py"
+                --root "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME galaxy_apple_gpu_features_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_apple_gpu_features_test.py")
+endif()
+
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every
 # renderer; dav1d_checkasm tests the kernels against dav1d's C functions.
 option(NEBULA_AV1 "Decode AV1 movies with dav1d" ON)
