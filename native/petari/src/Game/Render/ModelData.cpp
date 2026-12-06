@@ -290,15 +290,13 @@ s32 ModelData::findTexture(const char* pName) const {
     return -1;
 }
 
-void ModelData::setTexture(u32 index, const ResTIMG& rTexture) {
-    // A disc picture: its sampler from the console's codes until E3 step 4 cooks them (P-155).
+void ModelData::setTexture(u32 index, const GameTexture& rTexture) {
     ModelTexture& rOwn = mTextureOwner->mTextures[index];
     rOwn.mImage = rTexture.image();
     rOwn.mId = 0;
-    rOwn.mWidth = rTexture.mWidth;
-    rOwn.mHeight = rTexture.mHeight;
-    rOwn.mSampler = nebula_sampler_from_codes(rTexture.mWrapS, rTexture.mWrapT, rTexture.mMinType, rTexture.mMagType,
-                                              rTexture.mMaxAnisotropy, rTexture.mMinLod, rTexture.mMaxLod, rTexture.mLodBias);
+    rOwn.mWidth = rTexture.getWidth();
+    rOwn.mHeight = rTexture.getHeight();
+    rOwn.mSampler = rTexture.site().mSampler;
     mTextureOwner->mTextureStamp++;
 }
 

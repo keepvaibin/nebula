@@ -113,6 +113,31 @@ impl Block<'_> {
     }
 }
 
+/// No slot: a register clip's entry for a register no material source keeps (Clip.hpp NEBULA_CLIP_NO_SLOT).
+pub const NO_SLOT: u8 = 0xFF;
+
+/// A register clip's colour register by the material's slot (MaterialSources' registers 0 to 2, P-157): the disc's 0 to 2 are
+/// those registers; its 3 is the combiner's previous result, which no material keeps, so no slot.
+fn register_slot(code: u8) -> u8 {
+    match code {
+        0 => 0,
+        1 => 1,
+        2 => 2,
+        _ => NO_SLOT,
+    }
+}
+
+/// A register clip's constant colour by the material's slot (MaterialSources' constants 0 to 3); a number past them, no slot.
+fn constant_slot(code: u8) -> u8 {
+    match code {
+        0 => 0,
+        1 => 1,
+        2 => 2,
+        3 => 3,
+        _ => NO_SLOT,
+    }
+}
+
 fn targets(b: &Block, ids: usize, names: usize, count: usize, slot: impl Fn(usize) -> Result<u8>, out: &mut Vec<Target>) -> Result<()> {
     let names = b.names(names, count)?;
     for (i, name) in names.into_iter().enumerate() {
@@ -230,7 +255,9 @@ pub fn read(bytes: &[u8]) -> Result<ClipIr> {
                         c.tracks.push(b.key_track(table + e * 28 + k * 6, v, true)?);
                     }
                 }
-                targets(&b, b.u32(0x28 + set * 4)?, b.u32(0x30 + set * 4)?, count, |i| b.u8(table + i * 28 + 24), &mut c.targets)?;
+                let slot = if set == 0 { register_slot } else { constant_slot };
+            targets(&b, b.u32(0x28 + set * 4)?, b.u32(0x30 + set * 4)?, count, |i| Ok(slot(b.u8(table + i * 28 + 24)?)),
+                    &mut c.targets)?;
             }
         }
         b"TPT1" => {
@@ -433,5 +460,25 @@ mod tests {
         let at = word(&bytes, 36) as usize;
         assert_eq!(word(&bytes, 40), 4);
         assert_eq!([word(&bytes, at), word(&bytes, at + 4), word(&bytes, at + 8), word(&bytes, at + 12)], [65_535, 0x01000001, 1 << 31 | 1, u32::MAX]);
+    }
+}
+
+#[cfg(test)]
+mod register_slot_tests {
+    use super::*;
+
+    /// A register clip's targets name the material's slots (P-157): registers 0 to 2 and constants 0 to 3 as the disc numbers
+    /// them; the previous-result register (3) and any number past the constants have no slot, never an index past the
+    /// material's arrays.
+    #[test]
+    fn a_register_clip_names_the_materials_slot() {
+        assert_eq!([0, 1, 2].map(register_slot), [0, 1, 2]);
+        assert_eq!([0, 1, 2, 3].map(constant_slot), [0, 1, 2, 3]);
+        for code in [3u8, 4, 0x7F, 0xFF] {
+            assert_eq!(register_slot(code), NO_SLOT, "register {code}");
+        }
+        for code in [4u8, 5, 0xFE] {
+            assert_eq!(constant_slot(code), NO_SLOT, "constant {code}");
+        }
     }
 }

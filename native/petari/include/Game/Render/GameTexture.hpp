@@ -92,6 +92,15 @@ public:
     void set(const ResTIMG* pInfo);
     // A model's texture: no file record (info() is null).
     void set(const ModelTexture& rTexture);
+    // Another picture's image and sampling (a frame copy put in a file texture's place): what it draws from now on.
+    void set(const GameTexture& rOther) {
+        mInfo = rOther.mInfo;
+        mImage = rOther.mImage;
+        mSite = rOther.mSite;
+        mShareAcross = rOther.mShareAcross;
+        mShareDown = rOther.mShareDown;
+        decide();
+    }
     void set(const CookedResTIMG* pSource) {
         mSourceInfo = ResTIMG::fromCooked(*pSource);
         set(&mSourceInfo);

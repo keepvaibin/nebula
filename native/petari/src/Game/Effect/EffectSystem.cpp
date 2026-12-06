@@ -109,7 +109,7 @@ void EffectSystem::entry(ParticleResourceHolder* pResourceHolder, u32 emitterCou
     mEmitterManager->entryResourceManager(pResourceHolder->mResourceMgr, 0);
     startScene();
     mEmitterHolder = new ParticleEmitterHolder(this, emitterCount);
-    pResourceHolder->swapTexture(MR::getScreenResTIMG(), "IndDummy");
+    pResourceHolder->swapTexture(MR::getScreenTexture(), "IndDummy");
 }
 
 void EffectSystem::startScene() {

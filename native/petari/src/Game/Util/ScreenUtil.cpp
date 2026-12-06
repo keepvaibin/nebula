@@ -136,10 +136,6 @@ namespace MR {
         ::getCaptureScreenDirector()->endTarget();
     }
 
-    const ResTIMG* getScreenResTIMG() {
-        return ::getCaptureScreenDirector()->getResTIMG();
-    }
-
     const GameTexture& getScreenTexture() {
         return ::getCaptureScreenDirector()->texture();
     }

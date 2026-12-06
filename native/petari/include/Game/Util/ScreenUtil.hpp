@@ -4,7 +4,6 @@
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util/SystemUtil.hpp"
 
-struct ResTIMG;
 class GameTexture;
 struct TextRuns;
 
@@ -34,7 +33,6 @@ namespace MR {
     // The capture's target opened for a view drawn into it, when the capture at `pName`'s place would take the frame.
     bool beginCaptureScreenTargetIfAllow(const char* pName);
     void endCaptureScreenTarget();
-    const ResTIMG* getScreenResTIMG();
     // The copy of the screen as its target (R4.0): what a draw names, by id.
     const GameTexture& getScreenTexture();
     void closeWipeCircle(s32 frame = -1);

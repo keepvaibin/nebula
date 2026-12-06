@@ -292,7 +292,7 @@ SiteMaterial OceanRingDrawer::loadMaterial() const {
     // the screen behind (texture 1, by texture matrix 3) tinted by color2 and warped by the indirect texture (2, the third
     // scroll) unless the camera is in the water; blended by the vertex alpha where above zero, depth tested and not
     // written, no culling.
-    GameTexture screen(MR::getScreenResTIMG());
+    const GameTexture& screen = MR::getScreenTexture();
     SiteMaterial material;
     material.init(NEBULA_SHADER_OCEAN_RING, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false,
                        NEBULA_CULL_NONE);

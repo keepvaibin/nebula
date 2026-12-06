@@ -926,6 +926,30 @@ const FACTOR_INV_DST_COLOR: u8 = 9;
 const CULL_NONE: u8 = 0;
 const CULL_BACK: u8 = 1;
 const CULL_FRONT: u8 = 2;
+/// NEBULA_COMPARE_* (nebula_game_api.h): the depth test's function as the renderer takes it.
+const COMPARE_NEVER: u8 = 0;
+const COMPARE_LESS: u8 = 1;
+const COMPARE_EQUAL: u8 = 2;
+const COMPARE_LEQUAL: u8 = 3;
+const COMPARE_GREATER: u8 = 4;
+const COMPARE_NEQUAL: u8 = 5;
+const COMPARE_GEQUAL: u8 = 6;
+const COMPARE_ALWAYS: u8 = 7;
+
+/// The depth test's function by name from the disc's compare code (P-157): the state word holds the renderer's number,
+/// never the disc's. A code past the last the disc defines passes always.
+fn depth_compare(code: u8) -> u8 {
+    match code {
+        0 => COMPARE_NEVER,
+        1 => COMPARE_LESS,
+        2 => COMPARE_EQUAL,
+        3 => COMPARE_LEQUAL,
+        4 => COMPARE_GREATER,
+        5 => COMPARE_NEQUAL,
+        6 => COMPARE_GEQUAL,
+        _ => COMPARE_ALWAYS,
+    }
+}
 
 fn factor(stored: u8, source: bool) -> u8 {
     match (stored, source) {
@@ -1028,7 +1052,7 @@ fn read_material(m: &Mat3, i: usize, names: &[String], source: Source) -> Result
     out.blend_dst = factor(blend[2], false);
     let depth = if init[6] != 0xFF { m.record(0x74, init[6] as usize, 4)? } else { &[1, 3, 1, 0] };
     out.depth_test = depth[0];
-    out.depth_func = depth[1];
+    out.depth_func = depth_compare(depth[1]);
     out.depth_write = depth[2];
     out.early_depth = m.byte(i, 5, 0x78)?.unwrap_or(0);
     out.textures = vec![NONE; tex_num];
@@ -1370,7 +1394,7 @@ pub fn plain_material(name: &str, color: [u8; 4], image: Option<u32>, blend: boo
         blend_src: factor(if blend { 4 } else { 1 }, true),
         blend_dst: factor(if blend { 5 } else { 0 }, false),
         depth_test: 1,
-        depth_func: 3,
+        depth_func: COMPARE_LEQUAL,
         depth_write: u8::from(!blend),
         normal_scale: [1.0; 3],
         stages: vec![stage],
@@ -1487,4 +1511,25 @@ pub fn read_file(bytes: &[u8], source: Source, stats: &mut Stats) -> Result<Mode
     // A material blended only for a fade (its alpha high over its texels and vertices).
     super::material_marks::mark_fades(&mut ir);
     Ok(ir)
+}
+
+#[cfg(test)]
+mod depth_compare_tests {
+    use super::*;
+
+    /// The state word's depth function is the renderer's NEBULA_COMPARE_* by name (nebula_game_api.h: never, less, equal,
+    /// less or equal, greater, not equal, greater or equal, always), and a code past the disc's last passes always
+    /// rather than spilling into the depth-write bit above the function's three bits.
+    #[test]
+    fn the_depth_function_is_the_renderers_by_name() {
+        let names = [COMPARE_NEVER, COMPARE_LESS, COMPARE_EQUAL, COMPARE_LEQUAL, COMPARE_GREATER, COMPARE_NEQUAL, COMPARE_GEQUAL,
+                     COMPARE_ALWAYS];
+        assert_eq!(names, [0, 1, 2, 3, 4, 5, 6, 7]);
+        for (code, name) in names.iter().enumerate() {
+            assert_eq!(depth_compare(code as u8), *name, "code {code}");
+        }
+        for code in [8u8, 0x7F, 0xFF] {
+            assert_eq!(depth_compare(code), COMPARE_ALWAYS, "code {code}");
+        }
+    }
 }

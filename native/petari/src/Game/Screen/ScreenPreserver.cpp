@@ -19,8 +19,7 @@ void ScreenPreserver::draw() const {
     }
 
     MR::setupScreen2D();
-    GameTexture tex(MR::getScreenResTIMG());
-    MR::drawScreenPicture(tex);
+    MR::drawScreenPicture(MR::getScreenTexture());
 }
 
 void ScreenPreserver::activate() {

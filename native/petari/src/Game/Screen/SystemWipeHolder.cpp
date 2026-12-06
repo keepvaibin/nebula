@@ -64,8 +64,7 @@ void SystemWipeHolder::drawGameScreenCapture() const {
     }
 
     MR::setupScreen2D();
-    GameTexture texture(MR::getScreenResTIMG());
-    MR::drawScreenPicture(texture);
+    MR::drawScreenPicture(MR::getScreenTexture());
 }
 
 void SystemWipeHolder::updateWipe(const char* pWipeName) {

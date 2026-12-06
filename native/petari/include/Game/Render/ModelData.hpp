@@ -119,6 +119,8 @@ public:
 // image is in the model file's read-only view, never rewritten, and its id is freed with that view's arena, which
 // also holds the model. A picture swapped in (setTexture) has id 0 and is looked up at use (RenderTexture::idOf),
 // so a rewrite of it is handed over again.
+class GameTexture;
+
 struct ModelTexture {
     const u8* mImage;
     u32 mId;
@@ -199,7 +201,8 @@ public:
     const ModelTexture* getTexture(u32 index) const {
         return &mTextureOwner->mTextures[index];
     }
-    void setTexture(u32 index, const ResTIMG& rTexture);
+    // A game picture in its place (a frame copy, Mario's shadow): its image, size and the sampler it decided (P-155).
+    void setTexture(u32 index, const GameTexture& rTexture);
     // The host id of a texture: kept from load, or looked up for a picture swapped in.
     u32 getTextureId(u32 index) const;
     u32 getTextureStamp() const {

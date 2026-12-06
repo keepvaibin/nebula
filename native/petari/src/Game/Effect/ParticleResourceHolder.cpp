@@ -85,8 +85,8 @@ void ParticleResourceHolder::countAutoEffectNum() {
     }
 }
 
-void ParticleResourceHolder::swapTexture(const ResTIMG* pImage, const char* pName) {
-    mResourceMgr->swapTexture(pImage, pName);
+void ParticleResourceHolder::swapTexture(const GameTexture& rTexture, const char* pName) {
+    mResourceMgr->swapTexture(rTexture, pName);
 }
 
 bool ParticleResourceHolder::isExistInResource(const char* pName, u32* pIndex) const {

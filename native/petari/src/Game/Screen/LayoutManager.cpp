@@ -537,8 +537,7 @@ void LayoutManager::replaceIndDummyTexture() {
                 continue;
             }
             if (mIndDummyTexMap == nullptr) {
-                GameTexture screenTex(MR::getScreenResTIMG());
-                mIndDummyTexMap = new Ui::TexMap(screenTex.site());
+                mIndDummyTexMap = new Ui::TexMap(MR::getScreenTexture().site());
                 mIndDummyTexMap->SetName("IndDummy.tpl");
             }
             pMaterial->SetTexture(texMapIdx, *mIndDummyTexMap);

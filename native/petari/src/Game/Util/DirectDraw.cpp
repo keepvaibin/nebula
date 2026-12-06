@@ -241,7 +241,7 @@ namespace TDDraw {
     }
 
     // The site's native material holds the texture (`pTexture` as it set it).
-    void drawTexture(TypedDraw& rDraw, const Vec2f& rPosition, GameTexture* /*pTexture*/, const Vec2f& rSize) {
+    void drawTexture(TypedDraw& rDraw, const Vec2f& rPosition, const GameTexture* /*pTexture*/, const Vec2f& rSize) {
         // The shape program's quad (R4.6, kind 2): its place and size in numbers.
         NebulaShapeInstance shape = shapeOf(NEBULA_SHAPE_QUAD);
         put(shape.origin, Vec3f(rPosition.x, rPosition.y, 0.0f));

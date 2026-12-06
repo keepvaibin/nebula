@@ -93,12 +93,12 @@ void MaterialUpdater::checkTexture() {
     for (u32 i = 0; i < mModel->getModelData()->getTextureCount(); i++) {
         const char* name = mModel->getModelData()->getTextureName(i);
         if (MR::isEqualString(name, "IndDummy")) {
-            mModel->getModelData()->setTexture(i, *MR::getScreenResTIMG());
+            mModel->getModelData()->setTexture(i, MR::getScreenTexture());
         }
 
         if (MR::isEqualString(name, "ShadowProjDummy")) {
             const GameTexture* texture = MR::getMarioShadowTex();
-            mModel->getModelData()->setTexture(i, *texture->info());
+            mModel->getModelData()->setTexture(i, *texture);
 
             if (!hasShadowSetter) {
                 addMarioShadowProjmapMtxSetter();

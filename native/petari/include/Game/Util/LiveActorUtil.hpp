@@ -31,6 +31,7 @@ class Nerve;
 class PartsModel;
 class ProjmapEffectMtxSetter;
 struct ResTIMG;
+class GameTexture;
 class ResourceHolder;
 class TexMtxCtrl;
 class TriangleFilterBase;
@@ -237,7 +238,7 @@ namespace MR {
     void updateMaterial(LiveActor*);
     void setMirrorReflectionInfoFromMtxYUp(const Pos3f&);
     void setMirrorReflectionInfoFromModel(LiveActor*);
-    void changeModelDataTexAll(LiveActor*, const char*, const ResTIMG&);
+    void changeModelDataTexAll(LiveActor*, const char*, const GameTexture&);
 
     void initJointTransform(const LiveActor*);
     XjointTransform* getJointTransform(const LiveActor*, const char*);

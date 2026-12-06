@@ -46,7 +46,7 @@ void AstroMapBoard::connectToScene(const MapObjActorInitInfo& /*rInfo*/) {
 
 void AstroMapBoard::initAfterPlacement() {
     if (MR::isButlerMapAppear()) {
-        MR::changeModelDataTexAll(this, ::cDummyTexName, *MR::getGalaxyMapResTIMG());
+        MR::changeModelDataTexAll(this, ::cDummyTexName, MR::getGalaxyMapTexture());
     }
 }
 

@@ -618,8 +618,8 @@ typedef struct NebulaModelSampler {
 } NebulaModelSampler;
 
 /* A sampler from the console's codes, the rule the cook applies to a model's textures (model_write.rs
-   sampler_bytes). The game's own uses, a disc picture swapped into a model and the draw sites, go with E3 step 4
-   (P-155), when those pictures' samplers are decoded at their cook. */
+   sampler_bytes). The game's draw sites decide theirs by the same rule once, when a picture is set up
+   (SiteTextures); a picture put in a model's place hands over the sampler it decided (ModelData::setTexture). */
 static inline NebulaModelSampler nebula_sampler_from_codes(uint8_t wrap_s, uint8_t wrap_t, uint8_t min_code, uint8_t mag_code,
                                                            uint8_t anisotropy, float min_lod, float max_lod, float lod_bias) {
     NebulaModelSampler s;

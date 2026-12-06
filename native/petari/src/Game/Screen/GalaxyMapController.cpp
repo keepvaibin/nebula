@@ -686,7 +686,7 @@ namespace MR {
         return !MR::isDead(::getGalaxyMapController());
     }
 
-    const ResTIMG* getGalaxyMapResTIMG() {
-        return ::getGalaxyMapController()->mCaptureTexture->info();
+    const GameTexture& getGalaxyMapTexture() {
+        return *::getGalaxyMapController()->mCaptureTexture;
     }
 };  // namespace MR

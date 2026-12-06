@@ -86,8 +86,7 @@ pub fn pipeline_state(m: &MaterialIr) -> u32 {
     let blend = op | if op == 1 { src << 2 | dst << 6 } else { 0 };
     let test = m.depth_test != 0;
     let depth = if test { 1 << 10 | u32::from(m.depth_func) << 11 } else { 0 } | if m.depth_write != 0 { 1 << 14 } else { 0 };
-    let cull = if m.cull == 3 { 0 } else { u32::from(m.cull) };
-    blend | depth | cull << 15 | 1 << 17 | 1 << 19
+    blend | depth | u32::from(m.cull) << 15 | 1 << 17 | 1 << 19
 }
 
 pub fn name_hash(text: &str) -> u32 {

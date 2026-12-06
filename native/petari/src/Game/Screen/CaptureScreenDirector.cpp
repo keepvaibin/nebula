@@ -79,10 +79,6 @@ void CaptureScreenDirector::invalidateCaptureTiming(const char* pName) {
     }
 }
 
-const ResTIMG* CaptureScreenDirector::getResTIMG() const {
-    return mTexture->info();
-}
-
 const TimingInfo* CaptureScreenDirector::getUsingTiming() const {
     if (mRequestedTiming != nullptr) {
         return mRequestedInfo;
