@@ -375,8 +375,8 @@ struct RtSkinIn {
     std::uint32_t kind = 0u;         // rt::kKind*
 };
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 23 words an item.
-inline constexpr std::size_t kRtItemWords = 25u;
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 26 words an item.
+inline constexpr std::size_t kRtItemWords = 26u;
 
 // Upload memory of this frame (the renderer's constant ring): written by the CPU, read by the GPU.
 struct RtUpload {
@@ -599,6 +599,7 @@ public:
     std::vector<std::uint32_t> frame_items;
     std::vector<std::uint32_t> frame_program_live;  // rt_glue.cpp rt_program_live: the blocks, before they join the items
     std::vector<std::uint32_t> frame_environments;  // rt_glue.cpp rt_coordinates: the blocks, after the live ones
+    std::vector<std::uint32_t> frame_program_maps;  // rt_glue.cpp rt_program_maps: the blocks, after the coordinates
     std::vector<RtInstanceIn> frame_instances;
     std::vector<RtSkinIn> frame_skins;
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
@@ -642,6 +643,7 @@ public:
     std::uint32_t frame_cutouts = 0u;  // instances placed as cutouts (an alpha test their maps decide)
     std::uint32_t frame_blended = 0u;  // instances of the second layer (blended draws: glass, water, a translucent sheet)
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
+    std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
     struct SiteWaterPart {

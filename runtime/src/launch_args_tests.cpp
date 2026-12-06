@@ -63,13 +63,15 @@ int main() {
     ok &= expect(parses("rt-view-source", std::uint64_t{1} << kDiagnoseRtViewShift) &&
                      parses("rt-view-bounce-own", kDiagnoseRtView) && parses("rt-view-light,rt-paths", (std::uint64_t{3} << kDiagnoseRtViewShift) | kDiagnoseRtPaths),
                  "each developer view names its number in the view's bits");
+    ok &= expect(parses("rt-toggle", kDiagnoseRtToggle) && (kDiagnoseRtToggle & kDiagnoseRtView) == 0u,
+                 "the tracer's off-and-on run has its name, apart from the views' bits");
     ok &= expect(parses("rt-no-history", kDiagnoseRtNoHistory), "the tracer's history-free run has its name");
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
                         kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
                  "P-367's planted failures have their names");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseRtView | (kDiagnoseRtView - 1u)): every bit up to the developer views' highest.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRtView | (kDiagnoseRtView - 1u)), "every diagnostic has a name");
+    // line is every == (kDiagnoseRtToggle | (kDiagnoseRtToggle - 1u)): every bit up to the highest, rt-toggle's.
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseRtToggle | (kDiagnoseRtToggle - 1u)), "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

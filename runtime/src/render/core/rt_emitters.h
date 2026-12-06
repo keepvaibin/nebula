@@ -101,6 +101,14 @@ void rt_keep_strongest(std::vector<Lamp>& lamps, std::size_t room, Score score) 
 // green and blue at a luminance of 1; an overhead sun is white.
 void rt_sun_through_air(float rise, float out[3]) noexcept;
 
+// The traced sun's height over the player's ground: `sun` (a unit direction toward it) turned up on its own bearing
+// about `up` (a unit direction) to sin 22 degrees where it is under sin 18 (a grazing sun stretches every shadow past
+// the planet and lights the ground edge on), and, where it is the game's visible sun (`painted`), to the key light's
+// height (`key`, toward it, any length; zeros: none) where that is higher, at most sin 60: the raster lights the scene
+// by the key, so its height says how bright the game draws the ground; the bearing keeps the shadows pointing away
+// from the sun in the sky. A sun straight up or down, or a key not finite, is left as it is.
+void rt_sun_lift(float sun[3], const float up[3], const float key[3], bool painted) noexcept;
+
 // The lighting sky's colour from the dome's mean colour (linear), at a luminance of 1: a sky's light is a smooth power
 // of the wavelength, so only its blue against its red is read from the dome (a painted cyan or green sky's green set
 // back between them), at most `most` of its saturation, and its brightest channel never over `ratio` times its

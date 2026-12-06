@@ -62,6 +62,32 @@ void rt_sun_through_air(float rise, float out[3]) noexcept {
     to_unit_luma(out);
 }
 
+void rt_sun_lift(float sun[3], const float up[3], const float key[3], bool painted) noexcept {
+    constexpr float kLowest = 0.309f, kLifted = 0.375f, kKeyHighest = 0.866f;  // sin 18, 22, 60 degrees
+    const float rise = sun[0] * up[0] + sun[1] * up[1] + sun[2] * up[2];
+    if (!std::isfinite(rise)) {
+        return;
+    }
+    float lifted = rise < kLowest ? kLifted : rise;
+    const float key_length = std::sqrt(key[0] * key[0] + key[1] * key[1] + key[2] * key[2]);
+    if (painted && key_length > 1e-6f && std::isfinite(key_length)) {
+        const float key_rise = (key[0] * up[0] + key[1] * up[1] + key[2] * up[2]) / key_length;
+        lifted = std::max(lifted, std::min(key_rise, kKeyHighest));
+    }
+    if (!(lifted > rise)) {
+        return;
+    }
+    const float flat[3] = {sun[0] - up[0] * rise, sun[1] - up[1] * rise, sun[2] - up[2] * rise};
+    const float flat_size = std::sqrt(flat[0] * flat[0] + flat[1] * flat[1] + flat[2] * flat[2]);
+    if (!(flat_size > 1e-4f)) {
+        return;
+    }
+    const float across = std::sqrt(1.0f - lifted * lifted);
+    for (unsigned c = 0; c < 3u; ++c) {
+        sun[c] = flat[c] / flat_size * across + up[c] * lifted;
+    }
+}
+
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept {
     const float red = std::isfinite(dome[0]) ? std::max(dome[0], 0.0f) : 0.0f;
     const float blue = std::isfinite(dome[2]) ? std::max(dome[2], 0.0f) : 0.0f;

@@ -39,6 +39,9 @@ static const float kWaterIor = 1.333f, kGlassIor = 1.5f;
 // water scatters back most of what reaches it, the art's tint none), and the share of the sun it takes through the
 // sheet from behind (its droplets scatter forward as much as back).
 static const float kFoamAlbedo = 0.8f, kFoamThrough = 0.5f;
+// The most of a fall's sheet its foam covers: a veil of falling water is never a wall (its spray has gaps; at full
+// density Honeyhive's fall read as a grey concrete slab, its rock and the sun's glint behind it gone).
+static const float kFoamMost = 0.78f;
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
 // scratches (0.02: the sun's disc mirrored crisp, not a blur).
 static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f;
@@ -117,7 +120,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float density = saturate((material_rough - kFallGloss) / (1.0f - kFallGloss));
         const float facing = dot(n, g_sun.xyz);
         const float3 lit = sun * v * (max(facing, 0.0f) + kFoamThrough * max(-facing, 0.0f)) + max(g_sky_light.rgb, 0.0f);
-        under = lerp(t, kFoamAlbedo * lit, density);
+        under = lerp(t, kFoamAlbedo * lit, density * kFoamMost);
     } else if (glass) {
         const float clear_ = saturate(optics.clear_ * (1.0f - optics.body));
         if (clear_ < 1.0f) {

@@ -13,7 +13,7 @@
 #include "rt_sky.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
-// Twenty-five uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
+// Twenty-six uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
 // triangle: the arena bound (8 up: none), its attributes' and indices' first bytes there, an index's bytes, its
 // positions' first byte, its matrix's first row; for an alpha-tested material its first map among the textures (all
 // ones: none) and the alpha from which it is there; its matrix stream's first byte from 1 (0: the one row places every
@@ -21,7 +21,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 22 its own light (rt_item_light); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
-// (rt_env_tint), rt_record.h.
+// (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps).
 ByteAddressBuffer g_items : register(t1);
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
 // the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
@@ -220,6 +220,9 @@ uint4 arena_words4(uint arena, uint at) {
 static const uint kRtProgramFlag = 1u << 28u;
 static const uint kRtProgramHeadWords = 28u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES / 4
 static const uint kRtProgramStageWords = 5u;  // RTMT_STAGE_BYTES / 4
+// A stage's first word, bit 18 (rt_measure.rs RTMT_STAGE_SAME_COORD): it reads another map than the colour map through
+// the colour map's coordinate, which the hit samples (rt_program_colour's `maps`) rather than taking its mean.
+static const uint kRtStageSameCoord = 1u << 18u;
 static const float kRtFraction[8] = {1.0f, 223.0f / 255.0f, 191.0f / 255.0f, 159.0f / 255.0f, 128.0f / 255.0f, 96.0f / 255.0f,
                                      64.0f / 255.0f, 32.0f / 255.0f};
 
@@ -318,9 +321,12 @@ bool rt_key_equal(float3 a, float3 b, uint n) {
 static const uint kRtLiveFlag = 1u << 31u;
 
 // `at`: the program's first byte in the arena's view; `map` the hit's sample of the map it samples (RGBA), `vertex` the
-// vertex's colour (de-lit where its light is taken out); `live` the item's word 16. The colour the game draws, before
-// light, 0 to 1.
-float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live) {
+// vertex's colour (de-lit where its light is taken out); `live` the item's word 16; `maps` the item's word 25 (its maps
+// 0-7 among the textures, rt_glue.cpp rt_program_maps; 0 none), `uv` the colour map's coordinate at the hit and `lod`
+// its footprint (a map's level: 0.5 log2(lod.x x its texels) + lod.y, at least 0), for a stage that reads another map
+// through that coordinate (kRtStageSameCoord: Mario's face's second map, a decal over a body); any other map its mean.
+// The colour the game draws, before light, 0 to 1.
+float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint live, uint maps, float2 uv, float2 lod) {
     const uint4 h0 = arena_words4(arena, at), h5 = arena_words4(arena, at + 80u), h6 = arena_words4(arena, at + 96u);
     uint4 h1 = arena_words4(arena, at + 16u), h2 = arena_words4(arena, at + 32u), h3 = arena_words4(arena, at + 48u),
           h4 = arena_words4(arena, at + 64u);
@@ -365,7 +371,17 @@ float3 rt_program_colour(uint arena, uint at, float4 map, float4 vertex, uint li
         const uint map_n = s.x & 255u;
         float4 t = float4(0.0f, 0.0f, 0.0f, 0.0f);
         if (map_n != 255u) {
-            t = rt_swapped(map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f), swaps[s.x >> 20u & 3u]);
+            float4 read = map_n == slot ? map : map_n < 8u ? means[map_n] : float4(0.5f, 0.5f, 0.5f, 1.0f);
+            if (map_n != slot && map_n < 8u && maps != 0u && (s.x & kRtStageSameCoord) != 0u) {
+                const uint texture = g_items.Load(g_at.x + maps + map_n * 4u);
+                if (texture != 0xFFFFFFFFu) {
+                    uint map_width, map_height;
+                    g_textures[NonUniformResourceIndex(texture)].GetDimensions(map_width, map_height);
+                    const float level = max(0.5f * log2(max(lod.x * float(map_width) * float(map_height), 1e-12f)) + lod.y, 0.0f);
+                    read = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, uv, level);
+                }
+            }
+            t = rt_swapped(read, swaps[s.x >> 20u & 3u]);
         }
         const float4 ras = rt_swapped(rt_program_raster(s.x >> 8u & 255u, channels, bits, material, ambient, vertex), swaps[s.x >> 16u & 3u]);
         // The constants: a fraction, a constant colour or one channel of one.
@@ -695,23 +711,34 @@ float3 rt_water_hue(float3 c) {
     const float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
     return lerp(float3(l, l, l), c, kWaterHue);
 }
-// What `way` units under water let through.
+// What `way` units under water let through of a light's beam (the sun's down to a bed, a lamp's, a shadow ray's): the
+// water's absorption alone, its particles scattering the beam forward and keeping it.
 float3 rt_water_absorb(float way) {
     return rt_water_hue(exp(-way / rt_water_clear() * kWaterAbsorb));
 }
-// What the water itself scatters back over `way` units of it (what it takes from the light that passes is what it sends
+// The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
+// they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
+// shelf the pure water's absorption alone turned royal blue: green taken six times faster than blue). The way, in
+// clear ways, over which they leave 1/e of the bed's picture.
+static const float kWaterScatterWay = 3.0f;
+// What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
+float3 rt_water_view(float way) {
+    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * kWaterScatterWay));
+}
+// What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
 // back in its own colour), as a share of its own colour: 1 - luminance(T); 1 where it has no bed (way infinite).
 float rt_water_cover(float way) {
-    return 1.0f - dot(rt_water_absorb(way), float3(0.2126f, 0.7152f, 0.0722f));
+    return 1.0f - dot(rt_water_view(way), float3(0.2126f, 0.7152f, 0.0722f));
 }
 // The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
 // single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
 // game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at kWaterHue of its hue, at luminance
-// 0.16. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
-// to 0.05 in the open ocean, more over a pale bed); at 0.3 deep water read as pale paint over its bed, hiding what lies
-// under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at 0.12 it read dim and
-// grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise.
-static const float3 kWaterBody = float3(0.0489f, 0.1825f, 0.2657f);
+// 0.24. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
+// to 0.05 in the open ocean, more over a pale bed: a lagoon's sand and lime); at 0.3 deep water read as pale paint over
+// its bed, hiding what lies under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at
+// 0.12 it read dim and grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise;
+// at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35.
+static const float3 kWaterBody = float3(0.0734f, 0.2738f, 0.3986f);
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
 // ball of water showed its facets), over `way` units of it.

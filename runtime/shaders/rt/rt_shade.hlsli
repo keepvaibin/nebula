@@ -426,9 +426,11 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         // Its colour from the map whose colour it shows (item word 20), its alpha from its first map (word 8), one
         // map where they are the same.
         const uint colour_map = g_items.Load(at + 80u);
+        float2 lod = float2(0.0f, 0.0f);  // the colour map's footprint (rt_program_colour)
         if (w2.x != 0xFFFFFFFFu && area > 1e-9f) {
             const float2 e1 = coordinate[1] - coordinate[0], e2 = coordinate[2] - coordinate[0];
             const float wide = rt_cone_width(origin, far_, cone) / max(abs(dot(h.ng, direction)), 0.05f);
+            lod = float2(abs(e1.x * e2.y - e1.y * e2.x) * stretch / area, log2(wide));
             uint map_width, map_height;
             g_textures[NonUniformResourceIndex(w2.x)].GetDimensions(map_width, map_height);
             const float level = max(0.5f * log2(max(abs(e1.x * e2.y - e1.y * e2.x) * stretch * float(map_width) * float(map_height) / area, 1e-12f)) +
@@ -462,7 +464,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             }
             const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
             programmed_colour = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, float4(map, h.alpha), vertex,
-                                                  g_items.Load(at + 64u));
+                                                  g_items.Load(at + 64u), g_items.Load(at + 100u), h.uv, lod);
             programmed = true;
         }
     }
@@ -936,7 +938,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
                 // Under it to the thing met (no bed within reach: deep water, its body alone).
                 const float way = met ? max(t - w_t, 0.0f) : 1.0e6f;
                 l.added += l.tint * rt_water_scattered(way, float3(1.0f, 1.0f, 1.0f));
-                l.tint *= rt_water_absorb(way);
+                l.tint *= rt_water_view(way);
                 l.met = true;
                 l.far_ = l.far_ < 0.0f ? run + w_t : l.far_;
                 watered = true;

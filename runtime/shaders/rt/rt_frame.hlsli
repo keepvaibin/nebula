@@ -95,10 +95,10 @@ cbuffer PassConstants : register(b1) {
     float4 g_pass_value[3];  // free for the pass
 };
 
-// The item table (rt_walk.cpp rt_tables: twenty-five uints an item, kItemBytes; word 22 its own light (rt_item_light); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
+// The item table (rt_walk.cpp rt_tables: twenty-six uints an item, kItemBytes; word 22 its own light (rt_item_light); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
-static const uint kItemBytes = 100u;  // rt_walk.h kRtItemWords
+static const uint kItemBytes = 104u;  // rt_walk.h kRtItemWords
 // Item word 15 bit 28 (rt_record.h kRtLookShowsItself): a painted material whose light is painted in, not de-baked.
 static const uint kLookShowsItself = 1u << 28u;
 static const uint kItemLit = 1u, kItemGround = 2u, kItemSurface = 4u, kItemThin = 8u, kItemSky = 16u;

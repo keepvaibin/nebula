@@ -23,6 +23,10 @@ pub const RTMT_PROGRAM_HEAD_BYTES: usize = 112;
 pub const RTMT_STAGE_BYTES: usize = 20;
 /// A colour program's mark (its first word's top byte): registries.cpp takes no program without it.
 pub const RTMT_PROGRAM_MARK: u32 = 0x50;
+/// A stage's first word, bit 18: it reads another map than the colour map through the colour map's own coordinate (the
+/// same coordinate, or one made the same way: its source, kind and matrix), so the hit samples that map at its point
+/// (rt_common.hlsli rt_program_colour) rather than taking its mean: Mario's face's second map, a decal over a body.
+pub const RTMT_STAGE_SAME_COORD: u32 = 1 << 18;
 
 /// Record flags (byte 2).
 pub const HIT_LIT: u8 = 1 << 0; // a colour channel sums lights
@@ -269,14 +273,29 @@ fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
 ///  20-27 maps 0-7 where the hit does not sample them: their mean (RGBA8); an environment map black (the traced
 ///     reflection is its light), a map past the material's mid grey
 /// ```
-/// then a stage in five words: map | channel << 8 | raster swap << 16 | texture swap << 20 | colour constant << 24;
+/// then a stage in five words: map | channel << 8 | raster swap << 16 | RTMT_STAGE_SAME_COORD | texture swap << 20 |
+/// colour constant << 24;
 /// the colour inputs a b c d; colour op | bias << 8 | scale << 12 | clamp << 16 | alpha constant << 24; the alpha
 /// inputs; alpha op | bias << 8 | scale << 12 | clamp << 16. The colour out and alpha out registers are bits 20-21 of
 /// the third and fifth words.
 pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<u8> {
     let stages = &m.stages[..count.min(m.stages.len())];
     let environment = hit_record::environment_maps(m);
-    let colour_slot = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)).map_or(0xFF, |s| s.map);
+    let colour_stage = stages.iter().find(|s| s.map != 0xFF && s.color_in.contains(&8));
+    let colour_slot = colour_stage.map_or(0xFF, |s| s.map);
+    let same_coord = |s: &super::model_ir::StageIr| -> bool {
+        let Some(c) = colour_stage else { return false };
+        if s.map == 0xFF || s.map == c.map || s.coord == 0xFF || c.coord == 0xFF || environment.contains(&s.map) {
+            return false;
+        }
+        if s.coord == c.coord {
+            return true;
+        }
+        match (m.coords.get(usize::from(s.coord)), m.coords.get(usize::from(c.coord))) {
+            (Some(a), Some(b)) => a.kind == b.kind && a.source == b.source && a.matrix == b.matrix,
+            _ => false,
+        }
+    };
     let rgba8 = |v: [f32; 4]| u32::from_le_bytes(v.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8));
     let half = |a: i16, b: i16| u32::from(a as u16) | u32::from(b as u16) << 16;
     let mut w: Vec<u32> = Vec::with_capacity(RTMT_PROGRAM_HEAD_BYTES / 4 + stages.len() * RTMT_STAGE_BYTES / 4);
@@ -302,7 +321,14 @@ pub fn program(m: &MaterialIr, count: usize, means: &[Option<[f32; 4]>]) -> Vec<
     }
     debug_assert_eq!(w.len() * 4, RTMT_PROGRAM_HEAD_BYTES);
     for s in stages {
-        w.push(u32::from(s.map) | u32::from(s.channel) << 8 | u32::from(s.raster_swap & 3) << 16 | u32::from(s.texture_swap & 3) << 20 | u32::from(s.color_constant) << 24);
+        w.push(
+            u32::from(s.map)
+                | u32::from(s.channel) << 8
+                | u32::from(s.raster_swap & 3) << 16
+                | if same_coord(s) { RTMT_STAGE_SAME_COORD } else { 0 }
+                | u32::from(s.texture_swap & 3) << 20
+                | u32::from(s.color_constant) << 24,
+        );
         w.push(u32::from_le_bytes(s.color_in));
         w.push(u32::from(s.color_op) | u32::from(s.color_bias & 15) << 8 | u32::from(s.color_scale & 3) << 12 | u32::from(s.color_clamp != 0) << 16 | u32::from(s.color_out & 3) << 20 | u32::from(s.alpha_constant) << 24);
         w.push(u32::from_le_bytes(s.alpha_in));
@@ -660,6 +686,30 @@ mod tests {
         let at = u32::from_le_bytes(section[48..52].try_into().unwrap());
         assert_eq!((section[1], at), (2, 1000 + RTMT_BYTES as u32));
         assert_eq!(section[RTMT_BYTES..], program(&m, 2, &[])[..], "the model has no maps: mid grey");
+        assert_eq!(stage(0, 0) & RTMT_STAGE_SAME_COORD, 0, "the colour map itself is the hit's sample, not marked");
+    }
+
+    /// A stage that reads another map through the colour map's coordinate (the same one, or one made the same way) is
+    /// marked RTMT_STAGE_SAME_COORD, so the hit samples that map at its point; a map through another coordinate, or an
+    /// environment map (read through the normal), keeps its mean.
+    #[test]
+    fn a_map_through_the_colour_maps_coordinate_is_marked() {
+        use super::super::model_ir::{CoordIr, StageIr};
+        let mut m = white("Face0");
+        let tex0 = CoordIr { kind: 1, source: 4, matrix: NONE };
+        m.coords = vec![tex0, tex0, CoordIr { kind: 1, source: 5, matrix: NONE }, CoordIr { kind: 1, source: 1, matrix: 0 }];
+        let reads = |coord: u8, map: u8| StageIr { coord, map, color_in: [15, 15, 15, 8], alpha_in: [7, 7, 7, 7], ..Default::default() };
+        m.stages = vec![reads(0, 0), reads(0, 1), reads(1, 2), reads(2, 3), reads(3, 4)];
+        m.pixel_stage_count = 5;
+        let bytes = program(&m, 5, &[]);
+        let w = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+        let marked = |n: usize| w(28 + n * 5) & RTMT_STAGE_SAME_COORD != 0;
+        assert!(!marked(0), "the colour map: the hit's own sample");
+        assert!(marked(1), "another map through the same coordinate");
+        assert!(marked(2), "another map through a coordinate made the same way");
+        assert!(!marked(3), "a map through another coordinate keeps its mean");
+        assert!(!marked(4), "an environment map keeps its own path");
+        assert_eq!(w(28 + 5) & 0xFF, 1, "the mark leaves the map's number");
     }
 
     /// One material's record (RTMT_BYTES) of the model `stem`.

@@ -445,6 +445,28 @@ bool the_emitters_are_finished_binned_and_linked() {
     ok &= expect(std::fabs(overhead[0] - 1.0f) < 1e-4f && std::fabs(overhead[2] - 1.0f) < 1e-4f, "an overhead sun is white");
     ok &= expect(std::fabs(luma(low_sun) - 1.0f) < 1e-4f && low_sun[0] > 1.05f && low_sun[0] < 1.1f && low_sun[2] > 0.78f &&
                      low_sun[2] < 0.85f, "a low sun is warmer at the same brightness");
+    {
+        // Dusty Dune: the painted sun 18.7 degrees up, the key light 35.3 (0.577 0.577 0.577) over a ground whose up is y.
+        const float up[3] = {0.0f, 1.0f, 0.0f}, key[3] = {0.577f, 0.577f, 0.577f}, none[3] = {0.0f, 0.0f, 0.0f};
+        const float s187 = std::sin(18.7f / 57.29578f), c187 = std::cos(18.7f / 57.29578f);
+        float painted[3] = {c187, s187, 0.0f}, keyless[3] = {c187, s187, 0.0f}, other[3] = {c187, s187, 0.0f};
+        rt_sun_lift(painted, up, key, true);
+        rt_sun_lift(keyless, up, none, true);
+        rt_sun_lift(other, up, key, false);
+        ok &= expect(std::fabs(painted[1] - 0.577f) < 1e-3f && painted[2] == 0.0f && painted[0] > 0.8f &&
+                         std::fabs(painted[0] * painted[0] + painted[1] * painted[1] - 1.0f) < 1e-4f,
+                     "the game's sun lifted to the key's height on its own bearing");
+        ok &= expect(keyless[1] == s187 && other[1] == s187, "a sun over 18 degrees with no key, or not the game's, stays");
+        float grazing[3] = {std::cos(0.1f), std::sin(0.1f), 0.0f}, high_key_sun[3] = {c187, s187, 0.0f};
+        const float overhead_key[3] = {0.0f, 3.0f, 0.0f};
+        rt_sun_lift(grazing, up, none, false);
+        rt_sun_lift(high_key_sun, up, overhead_key, true);
+        ok &= expect(std::fabs(grazing[1] - 0.375f) < 1e-4f, "a grazing sun lifted to 22 degrees");
+        ok &= expect(std::fabs(high_key_sun[1] - 0.866f) < 1e-4f && high_key_sun[0] > 0.49f, "an overhead key lifts the sun to 60 degrees, no higher");
+        float higher[3] = {0.0f, 0.9f, std::sqrt(1.0f - 0.81f)};
+        rt_sun_lift(higher, up, key, true);
+        ok &= expect(higher[1] == 0.9f, "a sun higher than the key stays");
+    }
     const float cyan[3] = {0.095f, 0.612f, 0.934f};  // Dusty Dune's painted sky
     float sky[3]{};
     rt_sky_hue(cyan, 0.55f, 2.2f, sky);

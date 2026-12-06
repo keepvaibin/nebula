@@ -5,9 +5,11 @@
 //   Water, one medium: the eye's ray refracted at the surface (index 1.33) on to the bed (the nearest solid or cut-out
 //     thing) or the body's own far face (an exit: refracted out there, then on into the scene), what that sends back by
 //     the shared model (rt_hit_radiance: its sun traced), times T = exp(-a d) over the way d under water (pure water's
-//     absorption at the stage's clear way, rt_water_absorb); plus the light the water itself scatters back over that
-//     way in its own colour (rt_water_scattered: the sky and the sun by its visibility at the surface). Deep water (the ray leaves by the far face onto nothing solid, or meets neither bed nor far face: an
-//     open sheet over the void) is the same at d infinite: nothing seen, the water's colour whole. Where even the
+//     absorption at the stage's clear way and its particles' grey scatter, rt_water_view); plus the light the water
+//     itself scatters back over that way in its own colour (rt_water_scattered: the sky and the sun by its visibility
+//     at the surface). Out by the far face onto nothing solid: a body in the open (a ring, a ball of water) shows the
+//     sky past it through its way, a far face many clear ways off (a sea over the void) is deep water; meeting neither
+//     bed nor far face (an open sheet over the void) is deep too: d infinite, nothing seen, the water's colour whole. Where even the
 //     surface's own face is not met again, no T: the programs composite the surface over the frame drawn behind it.
 //   Glass, crystal, ice that is a body (its thickness, item word 17, at least kThinGlass: crystal and ice as measured;
 //     clear glass only by a rt_materials.tsv row, the cook making it a shell): refracted in, traced inside against
@@ -54,6 +56,9 @@ static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the 
 static const float kSeenReach = 4000000.0f;
 static const uint kInsideSegments = 2u;
 static const float kUnderDiffuse = 0.5f;  // the sun's share spread into diffuse light under water (transmit_shade's fill)
+// Water left by its own far face onto nothing: under kThroughWays clear ways inside, a body in the open seen through;
+// past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
+static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
 // The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade).
 float3 under_fill(float way, float3 sun_v) {
     return rt_water_scattered(1e30f, sun_v) + g_sun_light.rgb * sun_v * (kUnderDiffuse / 3.14159265f) * rt_water_absorb(way);
@@ -295,7 +300,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 down = reflect(eye_dir, un);
             const TransmitLook k = transmit_look(u.at + un * u.skin, down, kSeenReach, abs(g_ray.x), false);
             const float way = k.met ? k.far_ : 1e30f;
-            under = (k.met ? transmit_shade(k, under_fill(way, under_sun.xxx), under_seed) * rt_water_absorb(way)
+            under = (k.met ? transmit_shade(k, under_fill(way, under_sun.xxx), under_seed) * rt_water_view(way)
                            : float3(0.0f, 0.0f, 0.0f)) +
                     rt_water_scattered(way, under_sun.xxx);
         }
@@ -550,14 +555,21 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
         }
         if (way_kind == kWayWater) {
-            // Out through its own far face onto no solid or cut-out thing: deep water, as an open sheet.
-            deep = deep || (deep_test && !(last.far_ < kSeenReach));
+            // Out through its own far face onto no solid or cut-out thing: a body of water in the open (a ring of it,
+            // a ball: Sea Slide's OceanRing, an OceanSphere) shows what lies past it through its own way, the sky
+            // through the tube; a far face many clear ways off is the underside of a sea over the void (OceanBowl),
+            // deep water as an open sheet. Between kThroughWays and kBottomlessWays the one gives way to the other.
+            const bool open_end = deep_test && !(last.far_ < kSeenReach);
+            const float bottomless = deep ? 1.0f
+                                     : open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear())
+                                                : 0.0f;
             if (deep_test) {
-                why_colour = deep ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f);
+                why_colour = open_end ? float3(1.0f, 0.0f, 0.0f) * (0.5f + 0.5f * bottomless) : float3(0.0f, 0.0f, 1.0f);
             }
-            // What the way under it lets through of what is seen (Pope and Fry's ratios; rt_water_absorb), and what
-            // the water sends back in its own colour over that way.
-            t = deep ? rt_water_scattered(1e30f, sun_v) : seen * rt_water_absorb(way) + rt_water_scattered(way, sun_v);
+            // What the way under it lets through of what is seen (Pope and Fry's ratios and the particles;
+            // rt_water_view), and what the water sends back in its own colour over that way.
+            const float3 through = seen * rt_water_view(way) + rt_water_scattered(way, sun_v);
+            t = bottomless >= 1.0f ? rt_water_scattered(1e30f, sun_v) : lerp(through, rt_water_scattered(1e30f, sun_v), bottomless);
         } else if (way_kind == kWayWalls) {
             t = factor * seen;
             if (fall) {

@@ -149,7 +149,12 @@ enum Diagnostic : std::uint64_t {
     // (core::RtFrameInput::view, rt_apply.hlsl): source 1 what each pixel is shaded from, colour 2, light 3, sun 4,
     // specular 5 the specular picture, bounce 6 I as traced, bounce-own 7 I with no neighbour's reservoir
     kDiagnoseRtView = std::uint64_t{7} << 57u,
+    // rt-toggle (the tracer's start and stop under the validation layers, not a setting): with ray tracing on, the tracer
+    // is stopped and started again every kRtToggleFrames rendered frames (RenderCore::rt_follow_setting), as a player
+    // turning the setting off and on
+    kDiagnoseRtToggle = std::uint64_t{1} << 60u,
 };
+inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kDiagnoseRtViewShift = 57u;  // kDiagnoseRtView's lowest bit
 
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
@@ -218,6 +223,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"rt-reference", kDiagnoseRtReference},
     {"rt-no-history", kDiagnoseRtNoHistory},
     {"rt-paths", kDiagnoseRtPaths},
+    {"rt-toggle", kDiagnoseRtToggle},
     {"rt-view-source", std::uint64_t{1} << kDiagnoseRtViewShift},
     {"rt-view-colour", std::uint64_t{2} << kDiagnoseRtViewShift},
     {"rt-view-light", std::uint64_t{3} << kDiagnoseRtViewShift},

@@ -218,6 +218,11 @@ static const float kShoreCalm = 60.0f;
 // Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
 // surface, or sand standing out of it, is in front of it.
 static const float kShoreLift = 2.0f;
+// The body's depth (the same probe, further): over a bed nearer than kLagoonDepth under the surface the body keeps its own
+// calm (a lagoon, a spring, a pool); from there to kOpenDepth, or with no bed under it at all, its waves come up to the
+// open sea's (the stage's calm). A lagoon and the sea it opens on then meet with one sea's waves: Beach Bowl's lagoon
+// (0.45) against its code-drawn sea (1) met at a straight line along the reef, both over the void there.
+static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal
 // A fall's sheet (main): its foam's density by how white it shows, its clear streaks' roughness, its streaks' relief.
 static const float kFoamClear = 0.55f, kFoamWhite = 0.9f, kFoamRelief = 6.0f;
@@ -231,13 +236,16 @@ float3 water_ripple(uint4 first, uint4 second, uint stream, uint triangle_, floa
     const float3 n_world = rt_world_dir(smooth_);
     // The pixel's footprint on the surface, in units.
     const float pixel = -place.z * abs(g_ray.x) / max(abs(dot(smooth_, normalize(place))), 0.05f);
-    float3 g = sea_field(at_world, n_world, pixel, calm_body, wave_variance);
+    // The bed under the surface: the nearest solid or cut-out thing along the normal down, to kOpenDepth.
+    uint met;
+    const float bed = occluder_at(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift, kMaskSolid | kMaskCutout, false, met) -
+                      kShoreLift;
+    const float open_sea = met != 0u ? smoothstep(kLagoonDepth, kOpenDepth, bed) : 1.0f;
+    const float calm_here = lerp(calm_body, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea);
+    float3 g = sea_field(at_world, n_world, pixel, calm_here, wave_variance);
     // The shore's calm: the waves die down where the bed is near under the surface (smoothstep over kShoreCalm units
     // to it), so the water laps onto a beach and does not break over it.
     {
-        uint met;
-        const float bed = occluder_at(place + smooth_ * kShoreLift, -smooth_, kShoreCalm + kShoreLift, kMaskSolid | kMaskCutout, false, met) -
-                          kShoreLift;
         // Sand standing over the point (a sheet that runs on under the shore's edge, inside the depth's slack): no
         // waves. The probe down started inside the sand there and met nothing, which read as open sea, full waves
         // against the sand's edge.
@@ -416,7 +424,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         const uint program_arena = program >> 24u & 15u;  // its material's arena (rt_glue.cpp: another model's for a face)
         base.rgb = rt_program_colour(program_arena, mesh_at(program_arena) + (program & 0x00FFFFFFu) * 4u, sample_, vertex,
-                                     g_items.Load(at_item + 64u));
+                                     g_items.Load(at_item + 64u), g_items.Load(at_item + 100u), coordinate, float2(map_per_pixel, 0.0f));
     }
     // Falling water and foam (WaterFoam) as what they are: water, its streaks clear and glossy (water's Fresnel mirror
     // of the sky and the sun's glint on the ribbons and the lip), its aerated white rough (droplets scatter light every
@@ -440,9 +448,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         // Its foam where the fall shows white: the colour its program gives (the raster's) by its least channel, as
         // white water is white in every channel and the clear streaks' cyan is not; the map's luminance where no
         // program draws it. By the map's luminance alone Beach Bowl's fall read foam nowhere: a smooth cyan sheet.
+        // Where the streaks are in the map's alpha (white art the game blends by it: Honeyhive's fall), the foam is
+        // only where that alpha (the map's by the vertex's: a fall's fading edge) covers: by whiteness alone the whole
+        // sheet read foam, a grey slab; a map without alpha reads 1.
         const float white = (program & kRtProgramFlag) != 0u && shaded.z < kMeshNone ? min(base.r, min(base.g, base.b))
                                                                                       : dot(sample_.rgb, luma);
-        const float foam = smoothstep(kFoamClear, kFoamWhite, white);
+        const float foam = smoothstep(kFoamClear, kFoamWhite, white) * saturate(base.a);
         g_material[id.xy] = rt_finite(float4(lerp(kFallGloss, 1.0f, foam) * 255.0f, float(look >> 24u), float((class_ & 15u) | flags),
                                              float(fourth.x >> 24u)) / 255.0f);
     }
