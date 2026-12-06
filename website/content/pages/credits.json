@@ -33,6 +33,7 @@
       "aria_label_1": "On this page",
       "link_1": "THE GAME",
       "link_2": "DECOMPILATION",
+      "link_4": "ARTWORK",
       "link_3": "LIBRARIES"
     },
     "game": {
@@ -45,6 +46,12 @@
       "heading_1": "Petari and SMGCommunity",
       "paragraph_1": "Nebula v2 is built from Petari, SMGCommunity’s decompilation of Super Mario Galaxy, licensed under CC0 1.0.",
       "link_1": "Petari on GitHub ↗"
+    },
+    "art": {
+      "div_1": "ARTWORK",
+      "heading_1": "Icons and brand art",
+      "paragraph_1": "Nebula’s icons and brand artwork were created by laihco. No AI was used for any icons or artwork.",
+      "link_1": "laihco on GitHub ↗"
     },
     "thanks": {
       "div_1": "LIBRARIES",
