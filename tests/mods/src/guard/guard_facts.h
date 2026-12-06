@@ -1,7 +1,9 @@
 /* The guard's test mods (contract guard.md 4): one fault each. Shared: the fault itself and the facts each logs.
    FAULT 1: a write through a null pointer (access); 2: an illegal instruction (x86 ud2, aarch64 udf #0;
    __builtin_trap is brk on arm64, a SIGTRAP, so it is not used); 3: an integer division by zero (x86 only: arm64's
-   division never traps). */
+   division never traps); 4: a loop that never ends, in the mod's own code; 5: one that calls the kernel each time round
+   (LumaCore.game_thread), so the watchdog finds the thread in the game's code as often as in the mod's. 4 and 5 are
+   stopped by the host's watchdog after LUMA_GUARD_STUCK_MS (luma_guard.h). */
 #ifndef GUARD_FACTS_H
 #define GUARD_FACTS_H
 #include <luma.h>
@@ -62,8 +64,18 @@ __attribute__((unused)) static void fault_here(void) {
     uint32_t divisor = zero, quotient = 1;
     __asm__ volatile("xorl %%edx, %%edx\n\tdivl %1" : "+a"(quotient) : "r"(divisor) : "edx", "cc");
     fact("quotient", (int32_t)quotient);
+#elif FAULT == 4
+    volatile uint32_t spin = 0;
+    for (;;) {
+        spin = spin + 1u;
+    }
+#elif FAULT == 5
+    volatile uint32_t spin = 0;
+    for (;;) {
+        spin = spin + (uint32_t)g_core->game_thread();
+    }
 #else
-#error "FAULT is 1 (access), 2 (illegal) or 3 (divide)"
+#error "FAULT is 1 (access), 2 (illegal), 3 (divide), 4 (a loop) or 5 (a loop through the kernel)"
 #endif
     fact("survived", 1);
 }

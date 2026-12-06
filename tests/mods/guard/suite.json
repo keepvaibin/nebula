@@ -49,6 +49,12 @@
     "1650-crash-names-callback",
     "1651-crash-names-callback-next",
     "1652-common-place-page",
-    "1653-callback-late-take-out"
+    "1653-callback-late-take-out",
+    "1654-before-stuck",
+    "1655-before-stuck-calls",
+    "1656-timer-stuck",
+    "1657-start-stuck",
+    "1658-worker-access",
+    "1659-worker-stuck"
   ]
 }
