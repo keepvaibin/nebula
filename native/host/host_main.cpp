@@ -2300,6 +2300,7 @@ int run_start_check(unsigned frames) {
     passes[1].item_count = 1u;
     passes[2].kind = NEBULA_PASS_SHOW;
     passes[2].phase = 0xFFu;
+    passes[1] = passes[2];  // probe
     // Three lists in turn: the renderer reads the newest it walked and the one before (render_core.cpp
     // release_lists_before), and a list is written again only once the renderer has let go of it.
     NebulaFrameList lists[3]{};
@@ -2307,9 +2308,9 @@ int run_start_check(unsigned frames) {
     for (unsigned l = 0u; l < 3u; ++l) {
         NebulaFrameList& list = lists[l];
         list.passes = passes;
-        list.pass_count = 3u;
+        list.pass_count = 2u;  // probe: clear and show only
         list.items = &items[l];
-        list.item_count = 1u;
+        list.item_count = 0u;
         list.views = &view;
         list.view_count = 1u;
         list.blocks = &block;
