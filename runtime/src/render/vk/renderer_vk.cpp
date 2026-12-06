@@ -2083,8 +2083,30 @@ void RendererVk::begin_frame() {
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
     reset_sampler_frame();
     vk::check(vkResetCommandPool(device, frame.pool, 0), "vkResetCommandPool");
-    for (RecordCommands& record : record_commands_[frame_slot_]) {
-        vk::check(vkResetCommandPool(device, record.pool, 0), "vkResetCommandPool (chunk)");
+    // The secondary command buffers' pools (P-343): only those the slot's last frame took hold commands (the rest were
+    // reset after their last use). A pool keeps the memory of the most commands it ever held, and the slot keeps every pool
+    // a frame ever needed: the driver's memory for them rose with each heavier frame of a long play and never went
+    // back. As the overflow descriptor pools: those past the peak no frame of the slot took for kIdleSteps are destroyed
+    // (freeing their buffers), and the kept ones give their memory back (the slot's fence has passed).
+    std::vector<RecordCommands>& slot_records = record_commands_[frame_slot_];
+    const unsigned records_used = record_used_[frame_slot_];
+    record_peak_[frame_slot_] = std::max(record_peak_[frame_slot_], records_used);
+    const bool records_idle = idle_since(record_peak_step_[frame_slot_]);
+    if (records_idle) {
+        while (slot_records.size() > record_peak_[frame_slot_]) {
+            vkDestroyCommandPool(device, slot_records.back().pool, nullptr);  // frees its buffer
+            slot_records.pop_back();
+        }
+        for (RecordCommands& kept : slot_records) {
+            vk::check(vkResetCommandPool(device, kept.pool, VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT),
+                      "vkResetCommandPool (chunk, released)");
+        }
+        record_peak_[frame_slot_] = 0u;
+        record_peak_step_[frame_slot_] = idle_clock();
+    } else {
+        for (unsigned i = 0; i < records_used; ++i) {
+            vk::check(vkResetCommandPool(device, slot_records[i].pool, 0), "vkResetCommandPool (chunk)");
+        }
     }
     record_used_[frame_slot_] = 0u;
     vk::check(vkResetDescriptorPool(device, frame.descriptors, 0), "vkResetDescriptorPool");

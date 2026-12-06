@@ -248,6 +248,10 @@ public:
     // --diagnostics memory (2A): the allocator's detailed map (vmaBuildStatsString: every block and allocation with its
     // name, type and size) as one line of JSON. Empty with no allocator.
     [[nodiscard]] std::string allocator_map() const;
+    // --diagnostics memory (P-343): every heap's use and budget as the driver counts them (VK_EXT_memory_budget: the
+    // process's whole use, the driver's own memory too, which the allocator's figures leave out), as
+    // "h<heap> <local|host> <used MB>/<budget MB>" joined by " | ". Empty without the extension.
+    [[nodiscard]] std::string driver_heaps() const;
 
     // Submits command buffers in order (waiting on `wait_semaphore` at `wait_stage` and signalling `signal_semaphore`
     // when given; `transfer_wait`, when not 0, also waits for the transfer queue to pass that value before the fragment

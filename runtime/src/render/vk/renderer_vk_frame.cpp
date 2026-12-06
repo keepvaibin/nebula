@@ -412,6 +412,13 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
     if (!types.empty()) {
         std::fprintf(stderr, "[vram] memory types %s\n", types.c_str());
     }
+    // The driver's count of every heap (its own memory too: command buffers, pipelines, descriptor pools) and the
+    // secondary command buffers' pools the frame slots keep (P-343: what grows outside the allocator).
+    std::size_t record_pools = 0u;
+    for (const std::vector<RecordCommands>& records : record_commands_) {
+        record_pools += records.size();
+    }
+    std::fprintf(stderr, "[vram] driver heaps %s | command pools %zu\n", vk::Context::get().driver_heaps().c_str(), record_pools);
     // The allocator's whole map with each breakdown (read offline by vma_map.py; vram_ab.py does not read it).
     const std::string map = vk::Context::get().allocator_map();
     if (!map.empty()) {

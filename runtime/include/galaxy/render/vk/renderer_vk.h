@@ -500,6 +500,10 @@ private:
     };
     std::array<std::vector<RecordCommands>, kFramesInFlight> record_commands_;
     std::array<unsigned, kFramesInFlight> record_used_{};
+    // The most a frame of the slot took since record_peak_step_ (idle_clock()): pools past it are destroyed once no frame
+    // took them for kIdleSteps, as the overflow descriptor pools are (P-343).
+    std::array<unsigned, kFramesInFlight> record_peak_{};
+    std::array<std::uint64_t, kFramesInFlight> record_peak_step_{};
     // The frame's statistics query (--diagnostics gpu-passes): vertex, clipped primitives, fragment, compute.
     static constexpr VkQueryPipelineStatisticFlags kStatsQueryFlags =
         VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |

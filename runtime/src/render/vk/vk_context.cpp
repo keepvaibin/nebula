@@ -2181,6 +2181,26 @@ std::string Context::allocator_map() const {
     return out;
 }
 
+std::string Context::driver_heaps() const {
+    if (!memory_budget_ || physical_ == VK_NULL_HANDLE) {
+        return {};
+    }
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT extension{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 memory2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    memory2.pNext = &extension;
+    vkGetPhysicalDeviceMemoryProperties2(physical_, &memory2);
+    std::string out;
+    char row[96];
+    for (std::uint32_t i = 0; i < memory2.memoryProperties.memoryHeapCount; ++i) {
+        const bool local = (memory2.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u;
+        std::snprintf(row, sizeof(row), "%sh%u %s %.1f/%.0f", out.empty() ? "" : " | ", i, local ? "local" : "host",
+                      static_cast<double>(extension.heapUsage[i]) / (1024.0 * 1024.0),
+                      static_cast<double>(extension.heapBudget[i]) / (1024.0 * 1024.0));
+        out += row;
+    }
+    return out;
+}
+
 std::string Context::memory_type_stats() const {
     if (allocator_ == nullptr) {
         return {};
