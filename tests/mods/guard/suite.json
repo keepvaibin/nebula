@@ -55,6 +55,12 @@
     "1656-timer-stuck",
     "1657-start-stuck",
     "1658-worker-access",
-    "1659-worker-stuck"
+    "1659-worker-stuck",
+    "1660-draw-access",
+    "1661-draw-stuck",
+    "1662-audio-event-access",
+    "1663-audio-event-stuck",
+    "1664-paused-frame-access",
+    "1665-paused-frame-stuck"
   ]
 }
