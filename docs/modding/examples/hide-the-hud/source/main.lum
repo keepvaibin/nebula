@@ -2,7 +2,7 @@ option hide: bool
 
 // The game shows the HUD when a level starts. Put it away on the first frame it is up.
 on frame {
-    if hide and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and MR::isActiveDefaultGameLayout() {
+    if hide and holds("stage") and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and MR::isActiveDefaultGameLayout() {
         MR::deactivateDefaultGameLayout()
     }
 }
@@ -16,7 +16,7 @@ hook before GameSceneLayoutHolder::activateDefaultGameLayout() {
 
 // The option turned off during play: the HUD comes back at once.
 on option hide {
-    if not hide and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and not MR::isDemoActive() {
+    if not hide and holds("player") and MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder as i32) and not MR::isDemoActive() {
         MR::activateDefaultGameLayout()
     }
 }
