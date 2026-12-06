@@ -77,6 +77,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build $build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Each program loads on Windows 7 SP1 x64 as it ships: no DLL or function it imports at load time is one Windows 7
+      # lacks (the Visual C++ runtime, which Setup installs beside it, said as such). Setup's build checks all it packs.
+      - name: Windows 7 imports (Nebula, NebulaVk, NebulaD11)
+        shell: bash
+        run: python -X utf8 -I tools/check_win7_imports.py "$RUNNER_TEMP/host/Nebula.exe" "$RUNNER_TEMP/host/NebulaVk.exe" "$RUNNER_TEMP/host/NebulaD11.exe"
       - name: Unit tests
         shell: pwsh
         run: |

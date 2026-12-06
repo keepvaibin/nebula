@@ -155,7 +155,8 @@ std::vector<std::uint8_t> compile_stage(const std::string& source, const fs::pat
                                         const std::vector<std::string>& defines, std::string& problem) {
     const Compiler& c = compiler();
     if (c.compile == nullptr) {
-        problem = "the system's shader compiler (d3dcompiler_47.dll) could not be loaded (error " + std::to_string(c.error) + ")";
+        problem = "the system's shader compiler (d3dcompiler_47.dll) could not be loaded (error " + std::to_string(c.error) +
+                  "; on Windows 7 it comes with Windows update KB4019990)";
         return {};
     }
     std::vector<D3D_SHADER_MACRO> macros;
@@ -223,7 +224,7 @@ std::string mod_shader_compiler_missing(const std::filesystem::path&) {
     const Compiler& c = compiler();
     if (c.compile == nullptr) {
         return "d3dcompiler_47.dll (D3DCompile, D3DStripShader) did not load from the system folder (error " +
-               std::to_string(c.error) + ")";
+               std::to_string(c.error) + "; on Windows 7 it comes with Windows update KB4019990)";
     }
     return {};
 }

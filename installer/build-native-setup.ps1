@@ -226,6 +226,22 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
 
     . (Join-Path $repo 'tools\enter_msvc_environment.ps1')
 
+    # The Visual C++ runtime the programs link to (vcruntime140, msvcp140 and their parts), installed beside them:
+    # Microsoft's app-local deployment, so no PC needs the redistributable installed first and the install for one
+    # account asks for no administrator. vccorlib140 (C++/CX) is left out: nothing uses it and it imports WinRT, which
+    # Windows 7 lacks. The Universal C Runtime is Windows' own (on Windows 7 and 8.1 an update, KB2999226, which Setup's
+    # requirement check asks for).
+    $crtRoot = if ($env:VCToolsRedistDir) { Join-Path $env:VCToolsRedistDir 'x64' } else { '' }
+    $crtFolder = if ($crtRoot -and (Test-Path -LiteralPath $crtRoot)) {
+        Get-ChildItem -LiteralPath $crtRoot -Directory -Filter 'Microsoft.VC*.CRT' | Sort-Object Name | Select-Object -Last 1
+    } else { $null }
+    if (-not $crtFolder) { throw "The Visual C++ runtime's redistributable folder was not found (VCToolsRedistDir: '$env:VCToolsRedistDir')." }
+    $crtFiles = @(Get-ChildItem -LiteralPath $crtFolder.FullName -Filter '*.dll' | Where-Object { $_.Name -notlike 'vccorlib*' })
+    foreach ($name in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+        if (-not ($crtFiles | Where-Object { $_.Name -eq $name })) { throw "$($crtFolder.FullName) has no $name." }
+    }
+    foreach ($file in $crtFiles) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $app $file.Name) }
+
     # nebula-import with the C runtime linked in (Setup runs it on PCs without the Visual C++ runtime) and its file
     # details: the program (Setup's import and cook) and the library (the game cooks mods' files with it).
     $importRes = Write-Resources 'nebula-import' 'Nebula game importer' 'nebula-import.exe' $false
@@ -284,9 +300,15 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
         Invoke-Authenticode $binaries $AuthenticodeCert $TimestampServer
     }
 
+    # Every program and library Setup installs loads on Windows 7 SP1 x64 as it ships (tools/check_win7_imports.py), but
+    # D3D12\D3D12Core.dll: the Agility SDK's runtime, which only Windows 10's own d3d12.dll loads.
+    $payloadRoot = Join-Path $work 'payload'
+    $programFiles = @(Get-ChildItem -LiteralPath $payloadRoot -Recurse -File |
+        Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Directory.Name -ne 'D3D12' } | ForEach-Object { $_.FullName })
+    Invoke-Checked python (@('-X', 'utf8', '-I', (Join-Path $repo 'tools\check_win7_imports.py')) + $programFiles)
+
     # The payload: one zip, entries named with '/', stored as they are where packing gains nothing.
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $payloadRoot = Join-Path $work 'payload'
     $payload = Join-Path $work 'payload.zip'
     $stream = [IO.File]::Open($payload, [IO.FileMode]::CreateNew)
     $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
@@ -305,6 +327,7 @@ inline constexpr unsigned kStoreVersion = $storeVersion;
     $setupRes = Write-Resources 'Nebula-Setup' 'Nebula Setup' $SetupName $true @($payloadLine, $textLine)
     $setup = Join-Path $OutputDirectory $SetupName
     Invoke-Checked link.exe ($linkFlags + @("/OUT:$setup", $setupRes, $objects['setup'], $objects['setup_engine'], $objects['text'], $objects['common'], $objects['archive'], $objects['ui'], $objects['miniz']))
+    Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path $repo 'tools\check_win7_imports.py'), $setup)
 
     # Setup's Authenticode signature comes before its hash and the release-key signature, which cover the signed file.
     if ($AuthenticodeCert) { Invoke-Authenticode @($setup) $AuthenticodeCert $TimestampServer }
