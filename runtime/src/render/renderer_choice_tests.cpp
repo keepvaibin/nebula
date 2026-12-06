@@ -48,11 +48,12 @@ void test_rules() {
 
     check(d3d11_refusal({}) == RendererRefusal::kNoDevice, "d3d11: no device");
     check(d3d11_refusal({true, 0xa100u, true, true, true}) == RendererRefusal::kFeatureLevel, "d3d11: 10_1");
-    check(d3d11_refusal({true, 0xb000u, false, true, true}) == RendererRefusal::kNoD3D11_1, "d3d11: no 11.1 runtime");
-    check(d3d11_refusal({true, 0xb100u, true, false, true}) == RendererRefusal::kConstantBufferOffsets, "d3d11: no offsets");
-    check(d3d11_refusal({true, 0xb000u, true, true, false}) == RendererRefusal::kNoDxgi14, "d3d11: no DXGI 1.4");
-    check(std::string(refusal_reason(RendererRefusal::kNoDxgi14)) == "this renderer needs Windows 10 or later",
-          "d3d11: the plain reason");
+    // Windows 7's systems run: the plain path without the 11.1 runtime or offsets, a bit-block-transfer swap chain
+    // without DXGI 1.4.
+    check(d3d11_refusal({true, 0xb000u, false, false, false}) == RendererRefusal::kNone, "d3d11: an 11.0 runtime runs");
+    check(d3d11_refusal({true, 0xb100u, true, false, true}) == RendererRefusal::kNone, "d3d11: no offsets runs");
+    check(d3d11_refusal({true, 0xb000u, true, true, false}) == RendererRefusal::kNone, "d3d11: no DXGI 1.4 runs");
+    check(d3d11_refusal({false, 0xb000u, true, true, true}) == RendererRefusal::kNoDevice, "d3d11: the device first");
     check(d3d11_refusal({true, 0xb000u, true, true, true}) == RendererRefusal::kNone, "d3d11: 11_0 runs");
 
     constexpr std::uint32_t v10 = 1u << 22u;

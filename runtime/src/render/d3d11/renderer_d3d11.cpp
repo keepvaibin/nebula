@@ -129,7 +129,7 @@ bool RendererD3D11::initialize(int window_width, int window_height, const FrameM
         set_mod_post_compiler(&compile_mod_post_stage, false);
         set_mod_post_motion(false);
         reset_sampler_frame();
-        ID3D11Device1* const d3d = d3d11::Context::get().device();
+        ID3D11Device* const d3d = d3d11::Context::get().device();
         if (!bloom_.initialize(d3d)) {
             std::cerr << "[game-bloom] off on this device; the game's own chain draws it\n";
         }
@@ -187,7 +187,7 @@ bool RendererD3D11::create_device() {
 }
 
 bool RendererD3D11::create_states() {
-    ID3D11Device1* const device = d3d11::Context::get().device();
+    ID3D11Device* const device = d3d11::Context::get().device();
     const auto check = [](HRESULT hr, const char* what) {
         if (FAILED(hr)) {
             throw std::runtime_error(std::string("the renderer's ") + what + " could not be made");
@@ -294,6 +294,9 @@ bool RendererD3D11::wants_hdr() const {
 // frame (renderer_d3d12.cpp create_swap_chain), tearing where the system offers it so that VSync off presents at once.
 bool RendererD3D11::create_swap_chain() {
     d3d11::Context& context = d3d11::Context::get();
+    if (!context.flip_model()) {
+        return create_legacy_swap_chain();
+    }
     const d3d11::DeviceCaps& caps = context.caps();
     DXGI_SWAP_CHAIN_DESC1 scd{};
     scd.BufferCount = kSwapChainBuffers;
@@ -321,19 +324,22 @@ bool RendererD3D11::create_swap_chain() {
     d3d11::ComPtr<IDXGISwapChain1> chain;
     HRESULT hr = ::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapCreate)
                      ? DXGI_ERROR_UNSUPPORTED
-                     : context.factory()->CreateSwapChainForHwnd(context.device(), window_, &scd, nullptr, nullptr, &chain);
+                     : context.factory2()->CreateSwapChainForHwnd(context.device(), window_, &scd, nullptr, nullptr, &chain);
     if (FAILED(hr)) {
         return failed("the swap chain could not be made: CreateSwapChainForHwnd failed", hr);
     }
-    hr = ::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapQuery) ? E_NOINTERFACE : chain.As(&swap_chain_);
+    d3d11::ComPtr<IDXGISwapChain3> chain3;
+    hr = ::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapQuery) ? E_NOINTERFACE : chain.As(&chain3);
     if (FAILED(hr)) {
         return failed("the swap chain could not be made: it does not answer IDXGISwapChain3", hr);
     }
+    swap_chain_ = chain3;
     context.factory()->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
-    if (FAILED(swap_chain_->SetMaximumFrameLatency(kDxgiFrameLatency))) {
+    if (FAILED(chain3->SetMaximumFrameLatency(kDxgiFrameLatency))) {
         std::cerr << "[present] SetMaximumFrameLatency failed\n";
     }
-    frame_latency_waitable_ = swap_chain_->GetFrameLatencyWaitableObject();
+    frame_latency_waitable_ = chain3->GetFrameLatencyWaitableObject();
+    device_latency_ = false;
     {
         static int logged_tearing = -1;
         if (logged_tearing != (tearing_ ? 1 : 0)) {
@@ -344,12 +350,16 @@ bool RendererD3D11::create_swap_chain() {
                       << ", VSync on: Present(1..4) paced by the latency object" << '\n';
         }
     }
-    swap_width_ = scd.Width;
-    swap_height_ = scd.Height;
+    return take_swap_buffer(scd.Width, scd.Height);
+}
+
+bool RendererD3D11::take_swap_buffer(UINT width, UINT height) {
+    swap_width_ = width;
+    swap_height_ = height;
     swap_vsync_ = wants_vsync();
     d3d11::ComPtr<ID3D11Texture2D> buffer;
     if (FAILED(swap_chain_->GetBuffer(0u, IID_PPV_ARGS(&buffer))) ||
-        FAILED(context.device()->CreateRenderTargetView(buffer.Get(), nullptr, &backbuffer_rtv_))) {
+        FAILED(d3d11::Context::get().device()->CreateRenderTargetView(buffer.Get(), nullptr, &backbuffer_rtv_))) {
         init_error_ = "the swap chain's buffer could not be drawn into";
         return false;
     }
@@ -357,8 +367,77 @@ bool RendererD3D11::create_swap_chain() {
     return true;
 }
 
+// Without DXGI 1.4 (Windows 7 and 8; --diagnostics no-dxgi14 or d3d11-0): a bit-block-transfer swap chain
+// (DXGI_SWAP_EFFECT_DISCARD: buffer 0 is always the one drawn) of kLegacySwapChainBuffers 8-bit buffers, made by DXGI 1.2's
+// CreateSwapChainForHwnd where the factory has it, else by DXGI 1.1's CreateSwapChain. No waitable object (DXGI 1.3) and
+// no tearing (DXGI 1.5): the device holds the frame latency (IDXGIDevice1), and VSync off presents without a wait.
+bool RendererD3D11::create_legacy_swap_chain() {
+    d3d11::Context& context = d3d11::Context::get();
+    const UINT width = std::max(host_window::backbuffer_width, 1u);
+    const UINT height = std::max(host_window::backbuffer_height, 1u);
+    tearing_ = false;
+    frame_latency_waitable_ = nullptr;
+    d3d11::ComPtr<IDXGISwapChain> chain;
+    HRESULT hr = DXGI_ERROR_UNSUPPORTED;
+    if (::galaxy::diagnosing(::galaxy::kDiagnoseFailSwapCreate)) {
+        // P-367's planted failure, as on the flip model.
+    } else if (IDXGIFactory2* const factory2 = context.factory2()) {
+        DXGI_SWAP_CHAIN_DESC1 scd{};
+        scd.BufferCount = kLegacySwapChainBuffers;
+        scd.Width = width;
+        scd.Height = height;
+        scd.Format = swap_format_;
+        scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        scd.SampleDesc.Count = 1;
+        scd.Scaling = DXGI_SCALING_STRETCH;
+        scd.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+        d3d11::ComPtr<IDXGISwapChain1> chain1;
+        hr = factory2->CreateSwapChainForHwnd(context.device(), window_, &scd, nullptr, nullptr, &chain1);
+        chain = chain1;
+    } else {
+        DXGI_SWAP_CHAIN_DESC scd{};
+        scd.BufferDesc.Width = width;
+        scd.BufferDesc.Height = height;
+        scd.BufferDesc.Format = swap_format_;
+        scd.SampleDesc.Count = 1;
+        scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        scd.BufferCount = kLegacySwapChainBuffers;
+        scd.OutputWindow = window_;
+        scd.Windowed = TRUE;
+        scd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        hr = context.factory()->CreateSwapChain(context.device(), &scd, &chain);
+    }
+    if (FAILED(hr) || chain == nullptr) {
+        char code[16];
+        std::snprintf(code, sizeof(code), "0x%08lx", static_cast<unsigned long>(hr));
+        init_error_ = std::string("the swap chain could not be made: ") +
+                      (context.factory2() != nullptr ? "CreateSwapChainForHwnd failed" : "CreateSwapChain failed") + " (hr=" +
+                      code + ")";
+        std::cerr << "[Renderer] " << init_error_ << "; asked " << width << 'x' << height << " format "
+                  << static_cast<unsigned>(swap_format_) << ", " << kLegacySwapChainBuffers << " buffers, discard\n";
+        return false;
+    }
+    swap_chain_ = chain;
+    context.factory()->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER);
+    d3d11::ComPtr<IDXGIDevice1> dxgi_device;
+    device_latency_ = SUCCEEDED(context.device()->QueryInterface(IID_PPV_ARGS(&dxgi_device))) &&
+                      SUCCEEDED(dxgi_device->SetMaximumFrameLatency(kDxgiFrameLatency));
+    {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            std::cerr << "[present] bit-block-transfer swap chain (no DXGI 1.4), "
+                      << (context.factory2() != nullptr ? "DXGI 1.2" : "DXGI 1.1")
+                      << ": VSync off presents at once, VSync on: Present(1..4), frame latency "
+                      << (device_latency_ ? "held by the device" : "the driver's") << '\n';
+        }
+    }
+    return take_swap_buffer(width, height);
+}
+
 unsigned RendererD3D11::present_queue() const noexcept {
-    return frame_latency_waitable_ != nullptr ? kDxgiFrameLatency : kDxgiDefaultFrameLatency;
+    return frame_latency_waitable_ != nullptr || device_latency_ ? kDxgiFrameLatency : kDxgiDefaultFrameLatency;
 }
 
 bool RendererD3D11::resize_swap_chain(std::uint32_t width, std::uint32_t height) {
@@ -369,9 +448,10 @@ bool RendererD3D11::resize_swap_chain(std::uint32_t width, std::uint32_t height)
     context()->OMSetRenderTargets(0u, nullptr, nullptr);
     backbuffer_rtv_.Reset();
     context()->Flush();
-    DXGI_SWAP_CHAIN_DESC1 desc{};
-    swap_chain_->GetDesc1(&desc);
-    if (const HRESULT hr = swap_chain_->ResizeBuffers(kSwapChainBuffers, width, height, swap_format_, desc.Flags); FAILED(hr)) {
+    DXGI_SWAP_CHAIN_DESC desc{};
+    swap_chain_->GetDesc(&desc);
+    const UINT buffers = d3d11::Context::get().flip_model() ? kSwapChainBuffers : desc.BufferCount;
+    if (const HRESULT hr = swap_chain_->ResizeBuffers(buffers, width, height, swap_format_, desc.Flags); FAILED(hr)) {
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
             d3d11::Context::get().device()->GetDeviceRemovedReason() != S_OK) {
             throw std::runtime_error("the Direct3D 11 device was lost at a resize");
@@ -594,7 +674,7 @@ void RendererD3D11::begin_frame() {
         if (frame.timed) {
             D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
             UINT64 start = 0u, end = 0u;
-            ID3D11DeviceContext1* const ctx = context();
+            ID3D11DeviceContext* const ctx = context();
             if (ctx->GetData(frame.disjoint.Get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
                 !disjoint.Disjoint && disjoint.Frequency != 0u &&
                 ctx->GetData(frame.frame_time[0].Get(), &start, sizeof(start), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
@@ -622,7 +702,7 @@ void RendererD3D11::begin_frame() {
     sweep_target_slots(target_sweep_.due(g_screen_covered.load(std::memory_order_relaxed)));
     reset_sampler_frame();
     // The frame's GPU time: always for the scene's average (interpolation_gpu_cost_ms), a query pair a frame.
-    ID3D11Device1* const device = d3d11::Context::get().device();
+    ID3D11Device* const device = d3d11::Context::get().device();
     if (!frame.disjoint) {
         D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0u};
         frame.timed = SUCCEEDED(device->CreateQuery(&query, &frame.disjoint));
@@ -685,7 +765,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
     if (mirrored_store_ != nullptr) {
         mirrored_store_->backend().set_upload_list(nullptr);
     }
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     if (constants_watch_ != nullptr) {
         constants_watch_->frame(ctx);  // fenced by this frame's signal below
     }
@@ -868,7 +948,7 @@ void RendererD3D11::read_pass_times(Frame& frame, UINT64 frequency, UINT64 frame
         return;
     }
     std::array<UINT64, kGpuPassSlots + 1u> ticks{};
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     for (unsigned i = 0u; i < marks; ++i) {
         if (ctx->GetData(frame.pass_queries[i].Get(), &ticks[i], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) {
             return;
@@ -999,22 +1079,62 @@ void RendererD3D11::log_video_memory(const VideoMemoryOutside& outside) {
 
 void RendererD3D11::reset_draw_bindings() noexcept {
     encoder_.reset();
+    for (PlainSource& source : plain_sources_) {
+        source.dirty = true;  // the plain path's slots bound again at the next draw: another pass may have bound them
+    }
 }
 
 void RendererD3D11::bind_constants(unsigned slot, gpu::Address address, bool vertex, bool pixel) {
     const d3d11::Context::BufferOffset at = d3d11::Context::get().resolve(address);
+    const UINT count = at.buffer != nullptr ? constants_in(at.buffer->size, at.offset) : 0u;
+    if (!d3d11::Context::get().constant_offsets()) {
+        // The view's constants are both stages' (flush_draws).
+        plain_source(slot, count != 0u ? at.buffer->shadow + at.offset : nullptr, count);
+        return;
+    }
     ID3D11Buffer* buffer = at.buffer != nullptr ? at.buffer->bound(d3d11::BufferUse::Constants) : nullptr;
     const UINT first = static_cast<UINT>(at.offset / 16u);
-    const UINT count = at.buffer != nullptr ? constants_in(at.buffer->size, at.offset) : 0u;
     if (count == 0u) {
         buffer = nullptr;
     }
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext1* const ctx = d3d11::Context::get().immediate1();
     if (vertex) {
         ctx->VSSetConstantBuffers1(slot, 1u, &buffer, &first, &count);
     }
     if (pixel) {
         ctx->PSSetConstantBuffers1(slot, 1u, &buffer, &first, &count);
+    }
+}
+
+void RendererD3D11::plain_source(unsigned slot, const std::byte* data, UINT window) noexcept {
+    PlainSource& source = plain_sources_[slot];
+    source.data = window != 0u ? data : nullptr;
+    source.window = data != nullptr ? window : 0u;
+    source.dirty = true;
+}
+
+// The bytes the upload memory holds where the draws read are those upload_written gave the GPU before the pass's draws
+// (flush_draws), and a range written in a frame is never one a frame in flight reads: the copy is what the offset binding
+// would have shown. A slot copied before a later signal is copied again, so no pool buffer is read past its frame.
+void RendererD3D11::plain_bind(ID3D11DeviceContext* ctx) {
+    d3d11::Context& device = d3d11::Context::get();
+    const std::uint64_t signal = device.submitted_value();
+    for (unsigned slot = 0u; slot < plain_sources_.size(); ++slot) {
+        PlainSource& source = plain_sources_[slot];
+        const std::uint16_t shown = plain_pipeline_ != nullptr ? plain_pipeline_->constants[slot] : 0u;
+        if (!source.dirty && source.shown == shown && source.signal == signal) {
+            continue;
+        }
+        source.dirty = false;
+        source.shown = shown;
+        source.signal = signal;
+        ID3D11Buffer* buffer = nullptr;
+        if (source.data != nullptr && shown != 0u) {
+            const std::size_t bytes = std::size_t{std::min<UINT>(source.window, shown)} * 16u;
+            buffer = device.plain_constants(source.data, bytes, std::size_t{shown} * 16u);
+        }
+        ctx->VSSetConstantBuffers(slot, 1u, &buffer);
+        ctx->PSSetConstantBuffers(slot, 1u, &buffer);
     }
 }
 
@@ -1040,7 +1160,7 @@ void RendererD3D11::compose_rows(const compose::Constants& constants) {
     }
     const GpuPassScope scope{*this, GpuPass::Poses};
     device.upload_written();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     std::array<ID3D11ShaderResourceView*, 2> vs_rows{}, ps_rows{};
     ctx->VSGetShaderResources(16u, 2u, vs_rows.data());
     ctx->PSGetShaderResources(16u, 2u, ps_rows.data());
@@ -1083,12 +1203,23 @@ void RendererD3D11::flush_draws() {
     device.upload_written();
     // The draws go to the scene target: a multisampled one's resolve is stale from here.
     live_->color_dirty |= live_->samples > 1u;
-    ID3D11DeviceContext1* const ctx = context();
-    const auto bind_root = [this, ctx](UINT first) {
-        ID3D11Buffer* const root = root_buffer_.Get();
+    ID3D11DeviceContext* const ctx = context();
+    ID3D11DeviceContext1* const offsets = device.constant_offsets() ? device.immediate1() : nullptr;
+    const bool plain = offsets == nullptr;  // the plain path (d3d11/d3d11_context.h)
+    if (plain) {
+        for (PlainSource& source : plain_sources_) {
+            source.dirty = true;  // the pass's first draw binds every slot again
+        }
+    }
+    const auto bind_root = [this, offsets](UINT first) {
         const UINT count = 16u;  // a DrawRoot's 256 bytes (program.hlsli cbuffer Draw)
-        ctx->VSSetConstantBuffers1(3u, 1u, &root, &first, &count);
-        ctx->PSSetConstantBuffers1(3u, 1u, &root, &first, &count);
+        if (offsets == nullptr) {
+            plain_source(3u, root_cpu_.data() + std::size_t{first} * 16u, count);
+            return;
+        }
+        ID3D11Buffer* const root = root_buffer_.Get();
+        offsets->VSSetConstantBuffers1(3u, 1u, &root, &first, &count);
+        offsets->PSSetConstantBuffers1(3u, 1u, &root, &first, &count);
     };
     // The pass starts with the last root bound (a draw before the pass's first Root keeps it), then each Root its own.
     root_first_.assign(pass_ops_.size(), 0u);
@@ -1111,6 +1242,7 @@ void RendererD3D11::flush_draws() {
             ctx->RSSetState(pipeline->rasterizer.Get());
             ctx->OMSetDepthStencilState(pipeline->depth_stencil.Get(), pipeline->stencil_reference);
             bound = pipeline;
+            plain_pipeline_ = pipeline;
             if (pipeline->topology != topology) {
                 topology = pipeline->topology;
                 ctx->IASetPrimitiveTopology(topology);
@@ -1125,14 +1257,22 @@ void RendererD3D11::flush_draws() {
             ID3D11Buffer* buffers[2] = {};
             UINT first[2] = {};
             UINT count[2] = {};
+            if (plain) {
+                for (unsigned i = 0; i < 2u; ++i) {
+                    const d3d11::Context::BufferOffset at = device.resolve(op.a[i]);
+                    const UINT window = at.buffer != nullptr ? constants_in(at.buffer->size, at.offset) : 0u;
+                    plain_source(1u + i, window != 0u ? at.buffer->shadow + at.offset : nullptr, window);
+                }
+                break;
+            }
             for (unsigned i = 0; i < 2u; ++i) {
                 const d3d11::Context::BufferOffset at = device.resolve(op.a[i]);
                 count[i] = at.buffer != nullptr ? constants_in(at.buffer->size, at.offset) : 0u;
                 buffers[i] = count[i] != 0u ? at.buffer->bound(d3d11::BufferUse::Constants) : nullptr;
                 first[i] = static_cast<UINT>(at.offset / 16u);
             }
-            ctx->VSSetConstantBuffers1(1u, 2u, buffers, first, count);
-            ctx->PSSetConstantBuffers1(1u, 2u, buffers, first, count);
+            offsets->VSSetConstantBuffers1(1u, 2u, buffers, first, count);
+            offsets->PSSetConstantBuffers1(1u, 2u, buffers, first, count);
             break;
         }
         case gpu::DrawOp::Kind::Root:
@@ -1190,9 +1330,15 @@ void RendererD3D11::flush_draws() {
             break;
         }
         case gpu::DrawOp::Kind::DrawIndexed:
+            if (plain) {
+                plain_bind(ctx);
+            }
             ctx->DrawIndexedInstanced(op.w[0], op.w[1], op.w[2], static_cast<INT>(op.w[3]), 0u);
             break;
         case gpu::DrawOp::Kind::Draw:
+            if (plain) {
+                plain_bind(ctx);
+            }
             ctx->DrawInstanced(op.w[0], op.w[1], op.w[2], 0u);
             break;
         case gpu::DrawOp::Kind::Arrays:
@@ -1214,12 +1360,19 @@ std::size_t RendererD3D11::write_roots(std::size_t from, bool carried) {
     d3d11::Context& device = d3d11::Context::get();
     roots = std::min(roots, d3d11::Context::kConstantRingBytes / 4u / 256u);
     d3d11::Context::ConstantPlace place;
-    std::byte* const base = device.begin_constants(roots * 256u, place);
-    if (base == nullptr) {
-        root_buffer_.Reset();  // no roots this pass (the device is lost): its draws read none
-        return pass_ops_.size();
+    std::byte* base = nullptr;
+    if (device.constant_offsets()) {
+        base = device.begin_constants(roots * 256u, place);
+        if (base == nullptr) {
+            root_buffer_.Reset();  // no roots this pass (the device is lost): its draws read none
+            return pass_ops_.size();
+        }
+        root_buffer_ = place.buffer;
+    } else {
+        // The plain path: in system memory, each draw's root copied when it is drawn (plain_bind).
+        root_cpu_.assign(roots * 256u, std::byte{0});
+        base = root_cpu_.data();
     }
-    root_buffer_ = place.buffer;
     std::size_t put_count = 0u;
     // The root, then its texture table's channel forms (program.hlsli draw_forms).
     const auto put = [&](const void* words, std::uint64_t forms) {
@@ -1242,7 +1395,9 @@ std::size_t RendererD3D11::write_roots(std::size_t from, bool carried) {
         std::memcpy(&root_carried_, pass_ops_[i].w, sizeof(gpu::DrawRoot));
         forms_carried_ = pass_ops_[i].a[0];
     }
-    device.end_constants();
+    if (device.constant_offsets()) {
+        device.end_constants();
+    }
     return i;
 }
 
@@ -1255,7 +1410,7 @@ void RendererD3D11::replay_draws(std::uint8_t aux, const gpu::DrawOp* ops, std::
 void RendererD3D11::utility_draw(Utility shader, ID3D11ShaderResourceView* source, const void* constants, std::size_t constant_bytes,
                                  const D3D11_VIEWPORT& viewport, const gpu::Rect& rect, std::uint8_t write_mask, DepthUse depth) {
     flush_draws();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     if (constants != nullptr && constant_bytes != 0u) {
         d3d11::bind_place(ctx, d3d11::kPixelConstants, 0u,
                           d3d11::Context::get().put_constants(constants, std::min<std::size_t>(constant_bytes, 256u)));
@@ -1470,7 +1625,7 @@ gpu::Address RendererD3D11::zero_stream(std::uint32_t bytes) {
 // The picture as the window shows it: black, then the picture in its content rectangle.
 void RendererD3D11::draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width,
                                            unsigned height, const galaxy::ContentViewport& content) {
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     ctx->ClearRenderTargetView(target, kBlack);
     if (present_black_) {

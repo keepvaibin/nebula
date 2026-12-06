@@ -132,11 +132,18 @@ endfunction()
 
 # Libraries only a movie (Media Foundation, D3D11 for its decoder), a download (WinHTTP) and the XeSS library's signature
 # check (WinTrust) call: loaded at that first call instead of before main. A library a back end does not import is
-# skipped by the linker (LNK4199).
+# skipped by the linker (LNK4199). Direct3D 12 and the Windows Runtime (Bluetooth LE controllers, switch2_ble_win.cpp) are
+# delay-loaded so that the programs start on Windows 7, which has neither: renderer_d3d12.cpp says no card runs Direct3D 12
+# there before its first call (the start goes on with the next renderer), and switch2_ble_win.cpp calls the Windows
+# Runtime only where it is.
 function(nebula_host_delay_loads target)
     if(MSVC)
+        # And the FidelityFX libraries' SetThreadDescription, looked up (the file's comment; dxgi.dll is for their
+        # CreateDXGIFactory2).
+        target_sources(${target} PRIVATE native/host/windows7_imports_win32.cpp)
         target_link_options(${target} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
-            /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /IGNORE:4199)
+            /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
+            /DELAYLOAD:api-ms-win-core-winrt-error-l1-1-1.dll /IGNORE:4199)
         target_link_libraries(${target} PRIVATE delayimp)
     endif()
 endfunction()
@@ -1013,6 +1020,22 @@ if(NEBULA_D3D11)
     # The constants watch (P-332): a wrong binding prints its line, the right ones nothing.
     galaxy_test(galaxy_d3d11_constants_watch_tests SOURCES runtime/src/render/d3d11_constants_watch_tests.cpp
         LIBS galaxy_render_d3d11 d3dcompiler)
+endif()
+
+# Windows 7 SP1 x64: the import checker's own checks (planted Windows 8/10 imports are refused), and every host program
+# of this tree checked by it (tools/check_win7_imports.py).
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_test(NAME galaxy_win7_imports_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_win7_imports_test.py")
+    set(nebula_win7_programs)
+    foreach(program Nebula NebulaVk NebulaD11)
+        if(TARGET ${program})
+            list(APPEND nebula_win7_programs "$<TARGET_FILE:${program}>")
+        endif()
+    endforeach()
+    add_test(NAME galaxy_win7_imports_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_win7_imports.py"
+                ${nebula_win7_programs})
 endif()
 
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every

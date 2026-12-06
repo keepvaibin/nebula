@@ -26,6 +26,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include <d3d11.h>
 #include <d3d10.h>
 #include <mfapi.h>
@@ -313,8 +314,8 @@ namespace {
 // Media Foundation is delay-loaded: on a Windows edition without it the first call into it would raise the loader's
 // exception instead of failing, so everything that calls it asks here first (its two libraries, loaded once).
 bool media_foundation_present() {
-    static const bool present = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) != nullptr &&
-                                LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) != nullptr;
+    static const bool present = galaxy::win::system_module(L"mfplat.dll") != nullptr &&
+                                galaxy::win::system_module(L"mfreadwrite.dll") != nullptr;
     return present;
 }
 
@@ -329,12 +330,19 @@ Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> video_device_manager() {
         if (!media_foundation_present()) {
             return;
         }
+        // MFCreateDXGIDeviceManager is Windows 8's: Windows 7's Media Foundation decodes without the GPU's decoder.
+        using CreateManager = HRESULT(STDAPICALLTYPE*)(UINT*, IMFDXGIDeviceManager**);
+        const auto create_manager =
+            galaxy::win::system_function<CreateManager>(L"mfplat.dll", "MFCreateDXGIDeviceManager");
+        if (create_manager == nullptr) {
+            return;
+        }
         UINT reset_token = 0;
         Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> made;
         if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                      D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                      D3D11_SDK_VERSION, &device, nullptr, nullptr)) ||
-            FAILED(MFCreateDXGIDeviceManager(&reset_token, &made)) ||
+            FAILED(create_manager(&reset_token, &made)) ||
             FAILED(made->ResetDevice(device.Get(), reset_token))) {
             device.Reset();
             return;

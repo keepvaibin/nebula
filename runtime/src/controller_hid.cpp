@@ -1,4 +1,5 @@
 #include "galaxy/controller_hid.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/input/rumble_route.h"
 #include "galaxy/content_viewport.h"
@@ -1450,7 +1451,7 @@ public:
     void run(HANDLE stop, HANDLE rescan, HANDLE port) {
         port_ = port;
         setup_ = std::thread([this, stop, rescan] {
-            SetThreadDescription(GetCurrentThread(), L"nebula-controller-setup");
+            ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-setup");
             setup_main(stop, rescan);
         });
         // A test session (a hidden window) never takes the player's controllers over Bluetooth LE.
@@ -2626,7 +2627,7 @@ void ensure_controller_hid_started() noexcept {
         filter.cbSize = sizeof(filter);
         filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
         HidD_GetHidGuid(&filter.u.DeviceInterface.ClassGuid);
-        if (CM_Register_Notification(&filter, h.rescan_event.get(), on_device_change, &h.notification) !=
+        if (::galaxy::win::cm_register_notification(&filter, h.rescan_event.get(), on_device_change, &h.notification) !=
             CR_SUCCESS) {
             h.notification = nullptr;
         }
@@ -2634,7 +2635,7 @@ void ensure_controller_hid_started() noexcept {
         HANDLE rescan = h.rescan_event.get();
         HANDLE port = h.port.get();
         h.worker = std::thread([stop, rescan, port] {
-            SetThreadDescription(GetCurrentThread(), L"nebula-controller-hid");
+            ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-hid");
             Worker worker;
             worker.rescan_handle_ = rescan;
             worker.run(stop, rescan, port);
@@ -2803,11 +2804,11 @@ void ensure_presence_started() noexcept {
             filter.cbSize = sizeof(filter);
             filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
             HidD_GetHidGuid(&filter.u.DeviceInterface.ClassGuid);
-            if (CM_Register_Notification(&filter, p.changed.get(), on_device_change, &p.notification) != CR_SUCCESS) {
+            if (::galaxy::win::cm_register_notification(&filter, p.changed.get(), on_device_change, &p.notification) != CR_SUCCESS) {
                 p.notification = nullptr;
             }
             std::thread([&p] {
-                SetThreadDescription(GetCurrentThread(), L"nebula-controller-presence");
+                ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-presence");
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                 for (;;) {
                     probe_xinput(p);

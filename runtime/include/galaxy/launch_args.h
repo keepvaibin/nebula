@@ -121,8 +121,8 @@ enum Diagnostic : std::uint64_t {
     // those of 1500 or more, so a short run takes the recorded path
     kDiagnoseRecordAll = std::uint64_t{1} << 48u,
     // P-367's proof (Direct3D 11; planted failures, not settings): no-dxgi14 takes the system for one without
-    // IDXGIFactory4 (the start is refused with its reason); fail-swap-create and fail-swap-query fail the swap chain's
-    // making and its IDXGISwapChain3 query with the HRESULTs a driver gives
+    // IDXGIFactory4 (the swap chain is a bit-block-transfer one, as on Windows 7 and 8); fail-swap-create and
+    // fail-swap-query fail the swap chain's making and its IDXGISwapChain3 query with the HRESULTs a driver gives
     kDiagnoseNoDxgi14 = std::uint64_t{1} << 49u,
     kDiagnoseFailSwapCreate = std::uint64_t{1} << 50u,
     kDiagnoseFailSwapQuery = std::uint64_t{1} << 51u,
@@ -136,6 +136,10 @@ enum Diagnostic : std::uint64_t {
     // console's picture and back, kResolutionStepsPictures scene pictures each, whatever the GPU's time
     // (dynamic_resolution.h); in a run of fixed steps it replaces the held level 0
     kDiagnoseDetailSteps = std::uint64_t{1} << 54u,
+    // d3d11-0 (Direct3D 11; Windows 7's path on a newer system, not a setting): the device is taken as a Direct3D 11.0
+    // one, without ID3D11Device1, constant buffer offsets or ID3D11Fence, and the factory without IDXGIFactory4 (the
+    // plain path, d3d11/d3d11_context.h)
+    kDiagnoseD3D11Level0 = std::uint64_t{1} << 55u,
 };
 // gpu-ramp's shape (render_core.cpp): the extra cost of a picture at the whole render size rises linearly to the most in
 // the seconds given, then starts again from nothing.
@@ -202,6 +206,7 @@ inline constexpr DiagnosticName kDiagnosticNames[] = {
     {"replay-check", kDiagnoseReplayCheck},
     {"detail-steps", kDiagnoseDetailSteps},
     {"no-dxgi14", kDiagnoseNoDxgi14},
+    {"d3d11-0", kDiagnoseD3D11Level0},
     {"fail-swap-create", kDiagnoseFailSwapCreate},
     {"fail-swap-query", kDiagnoseFailSwapQuery},
     {"frames", kDiagnoseFrames},

@@ -3,6 +3,7 @@
 // sound (the render callback). The default endpoint is followed; with none, the host's clock pulls the sound and the
 // endpoint is tried again each second. The thread is the device's: its destructor stops and joins it.
 #include "galaxy/audio_device.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/audio_pacing.h"
 
 #include <algorithm>
@@ -500,7 +501,7 @@ std::unique_ptr<AudioDevice> open_audio_device() {
 }
 
 void set_audio_thread_name() {
-    SetThreadDescription(GetCurrentThread(), L"Nebula Host Audio");
+    ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Host Audio");
 }
 
 }  // namespace galaxy::host

@@ -5,6 +5,7 @@
 // links an API it does not render with.
 
 #include "galaxy/render/renderer_check.h"
+#include "galaxy/windows_later.h"
 
 #include "galaxy/launch_args.h"
 #include "galaxy/render/display_modes.h"
@@ -49,7 +50,7 @@ using Microsoft::WRL::ComPtr;
 // A system library for the check's length.
 class SystemLibrary {
 public:
-    explicit SystemLibrary(const wchar_t* name) noexcept : module_(LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {}
+    explicit SystemLibrary(const wchar_t* name) noexcept : module_(::galaxy::win::load_system_library(name)) {}
     ~SystemLibrary() {
         if (module_ != nullptr) FreeLibrary(module_);
     }
@@ -131,8 +132,9 @@ void check_d3d12(std::vector<Card>& cards) {
     }
 }
 
-// d3d11_context.cpp's device choice: feature levels 11_1 to 10_0 asked, 11_0 needed, the 11.1 interfaces and constant
-// buffer offsets.
+// d3d11_context.cpp's device choice: feature levels 11_1 to 10_0 asked (from 11_0 on a Direct3D 11.0 runtime, which
+// refuses 11_1), 11_0 needed; the 11.1 interfaces, constant buffer offsets and DXGI 1.4 recorded (the plain path and the
+// bit-block-transfer swap chain run without them).
 void check_d3d11(std::vector<Card>& cards, bool no_dxgi14) {
     const SystemLibrary d3d11(L"d3d11.dll");
     const auto create = d3d11.find<PFN_D3D11_CREATE_DEVICE>("D3D11CreateDevice");
@@ -149,8 +151,13 @@ void check_d3d11(std::vector<Card>& cards, bool no_dxgi14) {
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
         D3D_FEATURE_LEVEL level{};
-        facts.device = SUCCEEDED(create(card.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0u, kLevels,
-                                        static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION, &device, &level, &context));
+        HRESULT made = create(card.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0u, kLevels, static_cast<UINT>(std::size(kLevels)),
+                              D3D11_SDK_VERSION, &device, &level, &context);
+        if (made == E_INVALIDARG) {
+            made = create(card.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0u, kLevels + 1, static_cast<UINT>(std::size(kLevels) - 1u),
+                          D3D11_SDK_VERSION, &device, &level, &context);
+        }
+        facts.device = SUCCEEDED(made);
         if (facts.device) {
             facts.feature_level = static_cast<unsigned>(level);
             ComPtr<ID3D11Device1> device1;

@@ -163,7 +163,7 @@ void RendererD3D11::resolve_scene_depth() {
     }
     end_scene_pass();
     const GpuPassScope scope{*this, GpuPass::Resolve};
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ctx->OMSetRenderTargets(0u, nullptr, set.depth->depth.Get());
     utility_draw(Utility::DepthResolve, set.ms_depth->view.Get(), nullptr, 0u, whole_viewport(set.depth->width, set.depth->height),
                  whole_rect(set.depth->width, set.depth->height), 0u, DepthUse::Resolve);
@@ -241,7 +241,7 @@ void RendererD3D11::apply_window_size() {
 // ---- the scene pass ----
 
 void RendererD3D11::bind_pass_targets() {
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const rtv = live_->rtv();
     ID3D11DepthStencilView* dsv = live_->dsv();
     // The frame's depth sampled by this pass's draws (open_frame_for_pass) stays testable through the read-only view:
@@ -314,7 +314,7 @@ void RendererD3D11::clear_scene(std::uint32_t clear_rgba, bool color, bool depth
     const SceneClearValues clear = make_scene_clear_values(clear_rgba);
     // The draws before the clear run first.
     flush_draws();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     if (color) {
         live_->color_dirty |= live_->samples > 1u;
         ctx->ClearRenderTargetView(live_->rtv(), clear.color.data());
@@ -585,7 +585,7 @@ void RendererD3D11::conversion_draw(ID3D11ShaderResourceView* source, d3d11::Tex
     const FrameMap part = scene_part();
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(
         copy_format, src_x, src_y, step_x, step_y, static_cast<float>(part.width), static_cast<float>(part.height));
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const target = dest.target.Get();
     ctx->OMSetRenderTargets(1u, &target, nullptr);
     utility_draw(display_filter ? Utility::DisplayFilter : Utility::Convert, source, &constants, sizeof(constants),
@@ -693,7 +693,7 @@ bool RendererD3D11::publish_scene_depth_copy(std::uint64_t key, TextureStore& te
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(0u, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
                                         static_cast<float>(part.width), static_cast<float>(part.height));
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     ID3D11RenderTargetView* const target = dest.texture->target.Get();
     ctx->OMSetRenderTargets(1u, &target, nullptr);
     utility_draw(Utility::DepthCopy, live_->depth->view.Get(), &constants, sizeof(constants),
@@ -927,7 +927,7 @@ void RendererD3D11::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     const GpuPassScope scope{*this, GpuPass::Bloom};
     end_scene_pass();
     resolve_scene_color();
-    ID3D11DeviceContext1* const ctx = context();
+    ID3D11DeviceContext* const ctx = context();
     d3d11::GameBloom::Inputs in{};
     in.scene_target = live_->color.get();
     in.rtv = live_->rtv();

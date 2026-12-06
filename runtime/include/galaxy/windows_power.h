@@ -4,18 +4,24 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include <atomic>
 #include <thread>
 
 #include <cstddef>
 #include <cstdio>
 
+// SetProcessInformation (Windows 8), looked up (windows_later.h); windows_power_tests.cpp defines its own.
+#if !defined(GALAXY_SET_PROCESS_INFORMATION)
+#define GALAXY_SET_PROCESS_INFORMATION ::galaxy::win::set_process_information
+#endif
+
 namespace galaxy::host {
 
 // Names the calling thread for debuggers, profilers and minidumps, and logs the
 // mapping once so a crash line's thread id identifies the thread's role.
 inline void name_current_thread(const wchar_t* name) noexcept {
-    (void)SetThreadDescription(GetCurrentThread(), name);
+    (void)::galaxy::win::set_thread_description(GetCurrentThread(), name);
     char narrow[96]{};
     for (std::size_t i = 0; name[i] != L'\0' && i + 1u < sizeof(narrow); ++i) {
         narrow[i] = name[i] < 0x80 ? static_cast<char>(name[i]) : '?';
@@ -37,7 +43,7 @@ inline void set_current_thread_efficiency(bool efficient) noexcept {
     state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
     state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
     state.StateMask = efficient ? THREAD_POWER_THROTTLING_EXECUTION_SPEED : 0u;
-    (void)SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));
+    (void)::galaxy::win::set_thread_information(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));
 }
 
 // Background work (the shape builder, loaders): the calling thread runs where the game's and the renderer's threads leave a
@@ -72,7 +78,7 @@ inline void raise_waited_thread(std::thread& thread) noexcept {
     state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
     state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
     state.StateMask = 0u;
-    (void)SetThreadInformation(handle, ThreadPowerThrottling, &state, sizeof(state));
+    (void)::galaxy::win::set_thread_information(handle, ThreadPowerThrottling, &state, sizeof(state));
 }
 
 // The calling thread's id, for raise_thread_for_wait.
@@ -97,7 +103,7 @@ inline bool raise_thread_for_wait(unsigned long id) noexcept {
         state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
         state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
         state.StateMask = 0u;
-        (void)SetThreadInformation(handle, ThreadPowerThrottling, &state, sizeof(state));
+        (void)::galaxy::win::set_thread_information(handle, ThreadPowerThrottling, &state, sizeof(state));
         raised = true;
     }
     (void)CloseHandle(handle);
@@ -126,10 +132,10 @@ inline void opt_out_of_power_throttling_process() noexcept {
     // PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION == 0x4.
     state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4u;
     state.StateMask = 0;
-    if (!SetProcessInformation(
+    if (!GALAXY_SET_PROCESS_INFORMATION(
             GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state))) {
         state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-        (void)SetProcessInformation(
+        (void)GALAXY_SET_PROCESS_INFORMATION(
             GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
     }
 }
@@ -147,11 +153,11 @@ inline void set_process_efficiency(bool efficient) noexcept {
     state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
     state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4u;
     state.StateMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4u;
-    if (!SetProcessInformation(
+    if (!GALAXY_SET_PROCESS_INFORMATION(
             GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state))) {
         state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
         state.StateMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-        (void)SetProcessInformation(
+        (void)GALAXY_SET_PROCESS_INFORMATION(
             GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
     }
 }

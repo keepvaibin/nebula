@@ -63,9 +63,12 @@ int main() {
     ok &= expect(parses("no-dxgi14,fail-swap-create,fail-swap-query",
                         kDiagnoseNoDxgi14 | kDiagnoseFailSwapCreate | kDiagnoseFailSwapQuery),
                  "P-367's planted failures have their names");
+    ok &= expect(parses("no-dxgi14,d3d11-0", kDiagnoseNoDxgi14 | kDiagnoseD3D11Level0) &&
+                     (LaunchArgs{}.diagnostics & kDiagnoseD3D11Level0) == 0u,
+                 "Windows 7's Direct3D 11 path has its name and is off by default");
     // Bits 38-41 are G10.14's (its first-start probe and pass split), written on its own branch; once both have landed the
-    // line is every == (kDiagnoseDetailSteps << 1u) - 1u.
-    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseDetailSteps << 1u) - 1u, "every diagnostic has a name");
+    // line is every == (kDiagnoseD3D11Level0 << 1u) - 1u.
+    ok &= expect((every | (std::uint64_t{15} << 38u)) == (kDiagnoseD3D11Level0 << 1u) - 1u, "every diagnostic has a name");
     ok &= expect(parses("overlay-probe", kDiagnoseOverlayProbe) && (LaunchArgs{}.diagnostics & kDiagnoseOverlayProbe) == 0u,
                  "the touch controls' probe has its name and is off by default");
     // G10.12's A/B of what the game asks of SurfaceFlinger (Android): its three names, none on by default.

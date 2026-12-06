@@ -9,6 +9,7 @@
 //   <host> --pak <game.pak> --saves <dir> [--module <smg_game.dll>] [--seconds N] (docs/using-nebula/command-line-arguments.md)
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/windows_paths.h"
 #include "galaxy/windows_child.h"
 #include "run_sibling_win32.h"
@@ -318,7 +319,7 @@ void boot_mark(const char* step) {
 #if defined(_WIN32)
     FILETIME created{}, exited{}, kernel{}, user{}, now{};
     if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-        GetSystemTimePreciseAsFileTime(&now);
+        ::galaxy::win::precise_system_time(&now);
         const auto ticks = [](const FILETIME& f) {
             return static_cast<double>((static_cast<std::uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime);
         };
@@ -933,7 +934,7 @@ bool open_pak(const fs::path& path) {
 void name_thread(const wchar_t* name) {
     galaxy::signal_stack::enter();
 #if defined(_WIN32)
-    SetThreadDescription(GetCurrentThread(), name);
+    ::galaxy::win::set_thread_description(GetCurrentThread(), name);
 #else
     char narrow[16];
     std::snprintf(narrow, sizeof(narrow), "%ls", name);
@@ -1511,7 +1512,7 @@ void report_thread_cpu(double tsc_hz) {
         }
         std::string name;
         PWSTR description = nullptr;
-        if (SUCCEEDED(GetThreadDescription(thread, &description)) && description != nullptr && description[0] != 0) {
+        if (SUCCEEDED(::galaxy::win::get_thread_description(thread, &description)) && description != nullptr && description[0] != 0) {
             // A description longer than the buffer converts to nothing: the thread then shows by its start address.
             char narrow[64] = {};
             if (WideCharToMultiByte(CP_UTF8, 0, description, -1, narrow, sizeof(narrow), nullptr, nullptr) > 0) {
@@ -1991,7 +1992,7 @@ std::wstring wide_of(std::string_view text) {
 }
 
 int show_crash_report_dialog() {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ::galaxy::win::set_process_dpi_awareness_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     int count = 0;
     LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (args == nullptr) return 1;
@@ -6643,7 +6644,7 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_RENDERER) && defined(_WIN32)
     // Physical-pixel DPI awareness before any window (sizes and mouse coordinates in pixels), and CRT assertion and
     // error reports to stderr instead of dialogs.
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ::galaxy::win::set_process_dpi_awareness_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);

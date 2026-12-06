@@ -30,6 +30,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #else
 #include <dlfcn.h>
 #endif
@@ -218,7 +219,7 @@ ValidateMessage validate_message() {
         const std::string why;
 #elif defined(_WIN32)
         void* const importer =
-            LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            ::galaxy::win::load_beside_program(L"nebula_import.dll");
         const std::string why = importer == nullptr ? "nebula_import.dll did not load (" + load_error() + ")" : "";
 #else
         void* const importer = dlopen("libnebula_import.so", RTLD_NOW | RTLD_LOCAL);

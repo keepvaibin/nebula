@@ -16,6 +16,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include "galaxy/windows_paths.h"
 #elif !defined(__APPLE__)
 #include <dlfcn.h>
@@ -54,7 +55,7 @@ std::string importer_missing() {
     }
     // As mod_plugins.cpp loads it: its own C runtime comes from System32.
     HMODULE const library =
-        LoadLibraryExW(L"nebula_import.dll", nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ::galaxy::win::load_beside_program(L"nebula_import.dll");
     if (library == nullptr) {
         return "nebula_import.dll did not load (error " + std::to_string(GetLastError()) + ")";
     }

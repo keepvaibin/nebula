@@ -1,4 +1,5 @@
 #include "galaxy/asset_store.h"
+#include "galaxy/windows_later.h"
 
 #include <algorithm>
 #include <array>
@@ -264,7 +265,7 @@ const std::uint8_t* AssetStore::map(std::uint64_t position, std::size_t size) co
     const std::uint8_t* const data = view_ + position;
 #if defined(_WIN32)
     WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
-    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
     const std::uintptr_t page = reinterpret_cast<std::uintptr_t>(data) & ~std::uintptr_t{4095};
     madvise(reinterpret_cast<void*>(page), size + (reinterpret_cast<std::uintptr_t>(data) - page), MADV_WILLNEED);
@@ -286,7 +287,7 @@ void AssetStore::read_ahead(std::uint64_t position, std::size_t size) const {
     const std::uint8_t* const data = view_ + position;
 #if defined(_WIN32)
     WIN32_MEMORY_RANGE_ENTRY range{const_cast<std::uint8_t*>(data), size};
-    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
     // The read-only view and every private view of the store map the same file, so its pages in the file cache serve
     // them all.
@@ -362,7 +363,7 @@ std::uint8_t* AssetStore::map_private(std::uint64_t position, std::size_t size) 
         return nullptr;
     }
     WIN32_MEMORY_RANGE_ENTRY range{base, length};
-    PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0);
+    ::galaxy::win::prefetch_virtual_memory(GetCurrentProcess(), 1, &range, 0);
 #else
     void* const base = mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_PRIVATE, file_, static_cast<off_t>(start));
     if (base == MAP_FAILED) {

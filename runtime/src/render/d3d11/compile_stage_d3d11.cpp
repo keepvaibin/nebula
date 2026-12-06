@@ -7,6 +7,7 @@
 #include "galaxy/render/mod_shaders.h"
 
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 
 #include <d3dcompiler.h>
 
@@ -59,7 +60,7 @@ std::uint64_t file_version(HMODULE module) {
 const Compiler& compiler() {
     static const Compiler loaded = [] {
         Compiler c;
-        c.module = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        c.module = ::galaxy::win::load_system_library(L"d3dcompiler_47.dll");
         if (c.module == nullptr) {
             c.error = GetLastError();
             return c;

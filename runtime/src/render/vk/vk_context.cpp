@@ -16,6 +16,7 @@
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
+#include "galaxy/windows_later.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <xess/xess_vk.h>
@@ -126,7 +127,7 @@ std::uint32_t dxgi_subsystem(std::uint64_t luid) {
     if (luid == 0u) {
         return 0u;
     }
-    const HMODULE module = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const HMODULE module = ::galaxy::win::load_system_library(L"dxgi.dll");
     using Create = HRESULT(WINAPI*)(REFIID, void**);
     const auto create = module != nullptr ? reinterpret_cast<Create>(GetProcAddress(module, "CreateDXGIFactory1")) : nullptr;
     Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
@@ -154,7 +155,7 @@ std::uint32_t dxgi_subsystem(std::uint64_t luid) {
 // Windows' graphics settings), by LUID, so Vulkan takes the GPU Direct3D takes. Empty where DXGI 1.6 is missing.
 std::vector<std::uint64_t> dxgi_performance_order() {
     std::vector<std::uint64_t> order;
-    const HMODULE module = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const HMODULE module = ::galaxy::win::load_system_library(L"dxgi.dll");
     using Create = HRESULT(WINAPI*)(REFIID, void**);
     const auto create = module != nullptr ? reinterpret_cast<Create>(GetProcAddress(module, "CreateDXGIFactory1")) : nullptr;
     Microsoft::WRL::ComPtr<IDXGIFactory6> factory;
