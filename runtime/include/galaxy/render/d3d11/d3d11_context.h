@@ -12,8 +12,8 @@
 // when it is made, and a constant buffer can be nothing else, so a Buffer has one video-memory buffer for each way draws
 // bind it (BufferUse), made at the first such bind from the whole copy. Before the draws that read it run, the pages written
 // since the last upload reach each of them (Context::upload_written: one GetWriteWatch over the reservation, then
-// UpdateSubresource1 of each run of a buffer's pages with D3D11_COPY_NO_OVERWRITE: a range written in a frame is never one a frame in flight still reads). The shared code
-// needs no call of its own.
+// UpdateSubresource1 of each run of a buffer's pages, in order with the draws given before it: a page is copied again
+// within a frame while those draws may not have run, P-387). The shared code needs no call of its own.
 //
 // The plain path (Context::constant_offsets false: a Direct3D 11.0 runtime without ID3D11Device1, as Windows 7 has, or a
 // driver without constant buffer offsets, or --diagnostics d3d11-0): no constant buffer is bound at an offset. Each

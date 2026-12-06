@@ -833,10 +833,14 @@ void Context::upload_written() {
                     continue;
                 }
                 // Constant buffers are written in 16-byte steps (ConstantBufferPartialUpdate); pages are aligned. The
-                // plain path has no constant buffer here and promises nothing of the range (Direct3D 11.0).
+                // plain path has no constant buffer here (Direct3D 11.0). No copy flag: the copy comes after the draws
+                // given before it, as the call's order says. D3D11_COPY_NO_OVERWRITE promised that none of them reads the
+                // range, and a page can be copied again within one frame while draws given since its first copy have not
+                // run: with MSAA 4x some read the new copy, a level on a few pixels run to run, with the GPU idle at
+                // every frame's end too (P-387).
                 const D3D11_BOX box{first, 0u, 0u, last, 1u, 1u};
                 if (constant_offsets_) {
-                    immediate1_->UpdateSubresource1(made.Get(), 0u, &box, from, 0u, 0u, D3D11_COPY_NO_OVERWRITE);
+                    immediate1_->UpdateSubresource1(made.Get(), 0u, &box, from, 0u, 0u, 0u);
                 } else {
                     immediate_->UpdateSubresource(made.Get(), 0u, &box, from, 0u, 0u);
                 }
