@@ -89,6 +89,16 @@ EXPECTED = {
     ("TxShown::~TxShown", "()"): ([], {}),
     ("TxShown::show", "int(const char *)"): ([None], {1: "overridden by TxShownKeeper::show int(const char *)"}),
     ("txShow", "int(TxShown *, const char *)"): ([None, None], {2: "given to TxShown::show int(const char *) argument 1"}),
+    # N-1093
+    ("txNumber", "unsigned long(const char *)"): ([IN], {}),
+    ("txNumberEnd", "unsigned long(const char *, char **)"): ([None, None], {1: "given to strtoul with an end pointer"}),
+    ("txFindIf", "int(const char *)"): ([IN], {}),
+    ("txLambdaLocal", "int(const char *)"): ([None], {1: "used in a lambda"}),
+    ("txHostFind", "int(const NebulaHostServices *, const char *)"): ([None, IN], {}),
+    ("txHostKeep", "int(const NebulaHostServices *, const char *)"): ([None, None], {2: "a call through a function pointer"}),
+    ("txKernelCopy", "int(const LumaServiceKernel *, const char *)"): ([None, IN], {}),
+    ("txKernelReport", "void(const LumaServiceKernel *, const char *)"): ([None, IN], {}),
+    ("txKernelUnknown", "void(const LumaServiceKernel *, const char *)"): ([None, IN], {}),
 }
 
 # The functions with no row the proof follows (defined in the header) that keep a text: (name, signature, parameter

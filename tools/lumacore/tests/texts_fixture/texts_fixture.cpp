@@ -214,3 +214,32 @@ int txSubstring(const char* pText, const char* pPart) { return strstr(pText, pPa
 TxShown::~TxShown() {}
 int TxShown::show(const char* pText) { return *pText; }
 int txShow(TxShown* pShown, const char* pText) { return pShown->show(pText); }
+
+// N-1093: a number read with no end pointer (read), and with one (kept: the end points into the text).
+unsigned long txNumber(const char* pText) { return strtoul(pText, nullptr, 16); }
+unsigned long txNumberEnd(const char* pText, char** pEnd) { return strtoul(pText, pEnd, 16); }
+// A lambda given straight to a standard algorithm (read as this function's), and one kept in a local (let out).
+int txFindIf(const char* pText) {
+    const int values[] = {1, 2, 3};
+    return (int)(std::find_if(values, values + 3, [&](int v) { return v == pText[0]; }) - values);
+}
+int txLambdaLocal(const char* pText) {
+    auto same = [&](int v) { return v == pText[0]; };
+    const int values[] = {1, 2, 3};
+    return (int)(std::find_if(values, values + 3, same) - values);
+}
+// A host table's function pointer that reads the text, and one no rule names.
+int txHostFind(const NebulaHostServices* pHost, const char* pPath) { return pHost->asset_find(pHost->user, pPath, nullptr); }
+int txHostKeep(const NebulaHostServices* pHost, const char* pPath) { return pHost->asset_keep(pHost->user, pPath); }
+int txKernelCopy(const LumaServiceKernel* pKernel, const char* pText) {
+    char out[16];
+    return pKernel->copy_text(nullptr, pText, out, sizeof(out), nullptr);
+}
+
+void txKernelReport(const LumaServiceKernel* pKernel, const char* pWhere) {
+    pKernel->report(nullptr, pWhere, 1u, nullptr, 0u);
+}
+
+void txKernelUnknown(const LumaServiceKernel* pKernel, const char* pWhere) {
+    pKernel->unknown_mod(pWhere);
+}

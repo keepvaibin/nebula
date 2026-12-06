@@ -1656,6 +1656,14 @@ TEXT_READERS = {
     # address as a number (%p); the log and the fatal error hand the host that buffer, never an argument.
     "nebula_vsnprintf": (2, 3), "nebula_snprintf": ("from", 2), "nebula_vsprintf": (1, 2), "nebula_sprintf": ("from", 1),
     "nebula_vlog": (0, 1), "nebula_log": ("from", 0), "nebula_panic": ("from", 0), "nebula_fatal": ("from", 0),
+    # The number readers, given a null end pointer (instrument.py TEXT_NUMBERS lets any other end out).
+    "strtol": (0,), "strtoul": (0,), "strtoll": (0,), "strtoull": (0,), "strtof": (0,), "strtod": (0,), "strtold": (0,),
+    # N-1093: the host tables' function pointers that only read a text (instrument.py TEXT_FIELDS, each checked against the
+    # host's code): the argument after the table's user or mod (unknown_mod has neither: its first).
+    "NebulaHostServices::asset_find": (1,), "NebulaHostServices::asset_find_game": (1,),
+    "NebulaHostServices::asset_added_child": (1,), "NebulaHostServices::achievement": (1,),
+    "NebulaHostServices::movie_frame": (1,), "LumaServiceKernel::copy_text": (1,),
+    "LumaServiceKernel::report": (1,), "LumaServiceKernel::unknown_mod": (0,),
 }
 
 
