@@ -169,6 +169,7 @@ struct LumaMod {
     u64 bytes;
     u32 blockCount;
     u32 lock;
+    bool saidMemoryMost;  // alloc refused past LUMA_MEMORY_MOST, said once; under `lock`
     // Its library, closed by the kernel.
     void* library;
     LumaCloseLibrary close;
@@ -940,6 +941,20 @@ namespace luma {
         }
 
         // luma.h's types: uint64_t is unsigned long on LP64 Android and Linux, which u64 (unsigned long long) is not.
+        // An alloc past LUMA_MEMORY_MOST: said once per mod; the mod gets null.
+        void refuseMemoryMost(LumaMod* pMod, u64 size) {
+            lockMod(pMod);
+            const bool said = pMod->saidMemoryMost;
+            pMod->saidMemoryMost = true;
+            const u64 held = pMod->bytes;
+            unlockMod(pMod);
+            if (!said) {
+                nebula_log("[mod %s] alloc(%llu): it holds %llu MiB and a mod may hold at most %llu MiB; it gave nothing (said once)\n",
+                           pMod->name, static_cast<unsigned long long>(size), static_cast<unsigned long long>(held >> 20),
+                           static_cast<unsigned long long>(LUMA_MEMORY_MOST >> 20));
+            }
+        }
+
         void* apiAlloc(const LumaMod* pConstMod, uint64_t size, uint64_t align) {
             LumaMod* const pMod = const_cast<LumaMod*>(pConstMod);
             if (pMod == nullptr) {
@@ -952,6 +967,15 @@ namespace luma {
                            pMod->name, static_cast<unsigned long long>(size), static_cast<unsigned long long>(align));
                 return nullptr;
             }
+            // At most LUMA_MEMORY_MOST held at once (luma.h): looked at before the malloc, so a mod asking for more than
+            // it may hold is not given it even for a moment, and again as the block is counted.
+            lockMod(pMod);
+            const bool room = size <= LUMA_MEMORY_MOST - (pMod->bytes < LUMA_MEMORY_MOST ? pMod->bytes : LUMA_MEMORY_MOST);
+            unlockMod(pMod);
+            if (!room) {
+                refuseMemoryMost(pMod, size);
+                return nullptr;
+            }
             const u64 total = kGuardBytes + size + kGuardBytes + align - 1;
             void* const pStart = ::malloc(static_cast<size_t>(total));
             if (pStart == nullptr) {
@@ -961,7 +985,8 @@ namespace luma {
             const uintptr_t at = (reinterpret_cast<uintptr_t>(pStart) + kGuardBytes + align - 1) & ~static_cast<uintptr_t>(align - 1);
             putGuards(at, size);
             lockMod(pMod);
-            const bool kept = pMod->blocks.add(BlockSlot{at, pStart, size});
+            const bool fits = size <= LUMA_MEMORY_MOST - (pMod->bytes < LUMA_MEMORY_MOST ? pMod->bytes : LUMA_MEMORY_MOST);
+            const bool kept = fits && pMod->blocks.add(BlockSlot{at, pStart, size});
             if (kept) {
                 pMod->bytes += size;
                 pMod->blockCount++;
@@ -969,6 +994,9 @@ namespace luma {
             unlockMod(pMod);
             if (!kept) {
                 ::free(pStart);
+                if (!fits) {
+                    refuseMemoryMost(pMod, size);
+                }
                 return nullptr;
             }
             return reinterpret_cast<void*>(at);
